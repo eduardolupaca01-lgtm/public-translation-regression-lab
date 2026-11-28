@@ -1,0 +1,129 @@
+"""Godot R1: independent local IPC and exact-key SQLite, no external service."""
+from __future__ import annotations
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import stat
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+SCHEMA="ia-servidor-godot-r1"
+SIDE="IA Traductora Godot"
+LETTERS=re.compile(r"[A-Za-z\u3040-\u30ff\u3400-\u9fff]")
+JA=re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
+KEY=re.compile(r"^[A-Z0-9_]+$|^[A-Za-z_]\w*(?:\.\w+)+$|^(?:res|user|https?):")
+NUM=re.compile(r"\d+(?:[.,]\d+)*")
+def eligible(s):
+    return isinstance(s,str) and 2<=len(s)<=4096 and bool(LETTERS.search(s)) and not KEY.search(s.strip()) and not any(c in s for c in "[]{}%\\\n\r\t<>/=\0")
+def acceptable(s,t):
+    return eligible(s) and eligible(t) and s!=t and NUM.findall(s)==NUM.findall(t)
+def ordinary(p,folder=False):
+    try:
+        st=p.lstat()
+        return not stat.S_ISLNK(st.st_mode) and not getattr(st,"st_file_attributes",0)&0x400 and (stat.S_ISDIR(st.st_mode) if folder else stat.S_ISREG(st.st_mode))
+    except OSError:return False
+def sha(p):
+    with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+def verify(root,engine):
+    side=root/SIDE
+    if not all(ordinary(p,True) for p in (root,side,side/"engine",root/"ia_godot_bridge")) or engine.resolve()!=(side/"engine").resolve():
+        raise ValueError("IA_GODOT_PROPIEDAD_INVALIDA")
+    p=side/"owner-v1.json"
+    if not ordinary(p) or p.stat().st_size>1048576:raise ValueError("IA_GODOT_PROPIEDAD_INVALIDA")
+    m=json.loads(p.read_text("utf8"))
+    if m.get("schema")!=SCHEMA:raise ValueError("IA_GODOT_PROPIEDAD_INVALIDA")
+    for p,k in ((root/"override.cfg","override_sha256"),(root/"ia_godot_bridge"/"bridge.gd","bridge_sha256")):
+        if not ordinary(p) or p.stat().st_size>262144 or sha(p)!=m.get(k):raise ValueError("IA_GODOT_HOOK_INVALIDO")
+    models=m.get("engine_sha256")
+    required={"IATraductora.exe"}|{f"models/opus_{lang}_es/{n}" for lang in ("en","ja") for n in ("model.bin","source.spm","target.spm","config.json")}
+    if not isinstance(models,dict) or not required.issubset(models):raise ValueError("IA_GODOT_MODELO_INVALIDO")
+    for name,h in models.items():
+        if not isinstance(name,str) or not(name=="IATraductora.exe" or name.startswith(("models/opus_en_es/","models/opus_ja_es/"))) or "\\" in name or ":" in name or any(x in ("",".","..") for x in name.split("/")) or not isinstance(h,str) or not re.fullmatch("[a-f0-9]{64}",h):raise ValueError("IA_GODOT_MODELO_INVALIDO")
+        dest=engine.joinpath(*name.split("/"))
+        if not ordinary(dest) or any(not ordinary(p,True) for p in dest.parents if engine in p.parents) or sha(dest)!=h:raise ValueError("IA_GODOT_MODELO_INVALIDO")
+    return side,hashlib.sha256(json.dumps({k:v for k,v in models.items() if k.startswith("models/")},sort_keys=True).encode()).hexdigest()
+
+class GodotService:
+    def __init__(self,side,identity,neural,quality):
+        self.identity,self.neural,self.quality=identity,neural,quality
+        self.lock=threading.RLock()
+        self.token=secrets.token_hex(32)
+        for p in (side/"memory-v1.sqlite3",side/"memory-v1.sqlite3-wal",side/"memory-v1.sqlite3-shm"):
+            if (p.exists() or p.is_symlink()) and not ordinary(p):raise ValueError("IA_GODOT_CACHE_INVALIDA")
+        self.db=sqlite3.connect(side/"memory-v1.sqlite3",timeout=5,check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute("CREATE TABLE IF NOT EXISTS memory(model TEXT, source TEXT, target TEXT, PRIMARY KEY(model,source))")
+        self.db.commit()
+    def translate(self,s):
+        if not eligible(s):return s
+        lang="ja" if JA.search(s) else "en"
+        with self.lock:
+            row=self.db.execute("SELECT target FROM memory WHERE model=? AND source=?",(self.identity,s)).fetchone()
+            if row and acceptable(s,row[0]) and not self.quality(lang,s,row[0]):return row[0]
+            try:
+                t=self.neural.translate(lang,s)
+                if not acceptable(s,t) or self.quality(lang,s,t):return s
+            except (ValueError,RuntimeError,TypeError):return s
+            self.db.execute("INSERT OR REPLACE INTO memory VALUES(?,?,?)",(self.identity,s,t))
+            self.db.commit()
+            return t
+    def close(self):self.db.close()
+
+def handler(service):
+    class Local(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass
+        def reply(self,code,value):
+            raw=json.dumps(value,ensure_ascii=True).encode("ascii")
+            self.send_response(code)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(raw)))
+            self.end_headers()
+            try:self.wfile.write(raw)
+            except OSError:pass
+        def do_POST(self):
+            if self.path!="/translate" or not secrets.compare_digest(self.headers.get("Authorization",""),"Bearer "+service.token):
+                self.reply(403,{});return
+            try:
+                size=int(self.headers.get("Content-Length","0"))
+                if not 0<size<=32768:raise ValueError()
+                self.connection.settimeout(10)
+                s=json.loads(self.rfile.read(size)).get("source")
+                if not isinstance(s,str) or len(s)>4096:raise ValueError()
+            except (OSError,ValueError,TypeError,AttributeError):
+                self.reply(400,{});return
+            self.reply(200,{"source":s,"text":service.translate(s)})
+    return Local
+
+def run_godot(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint=lambda code:None):
+    if not re.fullmatch("[a-f0-9]{32}",nonce) or parent<=0:raise ValueError("IA_GODOT_SESION_INVALIDA")
+    root=root.absolute()
+    side=root/SIDE
+    if not ordinary(side,True) or (root/".ia-godot-install.lock").exists():raise ValueError("IA_GODOT_OPERACION_BLOQUEADA")
+    active=side/"active.lock"
+    lock=active.open("x")
+    session=side/f"session-{nonce}.json"
+    server=service=None
+    published=False
+    try:
+        if (root/".ia-godot-install.lock").exists() or session.exists():raise ValueError("IA_GODOT_OPERACION_BLOQUEADA")
+        side,identity=verify(root,engine)
+        service=GodotService(side,identity,neural_factory(engine),quality)
+        server=ThreadingHTTPServer(("127.0.0.1",0),handler(service))
+        server.daemon_threads=False
+        server.block_on_close=True
+        monitor(server,parent)
+        with session.open("x",encoding="ascii") as f:
+            published=True
+            json.dump({"schema":SCHEMA,"nonce":nonce,"parent":parent,"port":server.server_port,"token":service.token},f)
+        checkpoint("IA_GODOT_MOTOR_LISTO")
+        server.serve_forever(poll_interval=.25)
+    finally:
+        if server is not None:server.server_close()
+        if service is not None:service.close()
+        if published:session.unlink(missing_ok=True)
+        lock.close()
+        active.unlink(missing_ok=True)
