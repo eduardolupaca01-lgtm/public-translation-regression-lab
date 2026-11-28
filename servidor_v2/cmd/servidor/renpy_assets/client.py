@@ -108,9 +108,11 @@ class Client(object):
         self.root=root;self.side=os.path.join(root,SIDECAR);self.nonce=new_nonce()
         self.session=os.path.join(self.side,"session-"+self.nonce+".json")
         self.lock=threading.RLock();self.launch_lock=threading.Lock()
+        self.changed=threading.Condition(self.lock)
         self.proc=None;self.connection=None;self.cooldown=0
         self.cache=collections.OrderedDict();self.outputs={}
         self.pending=collections.OrderedDict();self.urgent=collections.OrderedDict()
+        self.demand=collections.OrderedDict();self.ahead=collections.OrderedDict()
         self.queued=set();self.seen=set();self.negative=set();self.attempts={}
         self.wake=threading.Event();self.stopped=False;self.thread=None
         self.progress_thread=None
@@ -118,6 +120,8 @@ class Client(object):
         self.inventory_count=0;self.scan_complete=False;self.applied=0
         self.accepted=0;self.failed=0;self.deferred=0
         self.unsafe_results=0
+        self.first_hits=0;self.first_waits=0;self.first_timeouts=0;self.late_applied=0
+        self.first_wait_ms=0
         self.phase="ESCANEO"
         self.scan_report={}
         self.preloaded=0;self.snapshot_saved=0
@@ -212,6 +216,7 @@ class Client(object):
                 if value not in self.negative:
                     self.negative.add(value);self.rejected+=1
                     if value!=result:self.unsafe_results+=1
+                self.changed.notify_all()
                 return
             self.cache[value]=result
             self.outputs[result]=self.outputs.get(result,0)+1
@@ -221,6 +226,7 @@ class Client(object):
                 n=self.outputs.get(removed,0)-1
                 if n>0:self.outputs[removed]=n
                 else:self.outputs.pop(removed,None)
+            self.changed.notify_all()
     def enqueue(self,value,priority=False):
         if not eligible(value):return
         with self.lock:
@@ -239,6 +245,63 @@ class Client(object):
             self.queued.add(value)
             (self.urgent if priority else self.pending)[value]=None
         self.wake.set()
+    def _promote(self,value,destination):
+        # Existing in-flight work is not duplicated. O(1) removal from each
+        # queue; no full-inventory traversal at a dialogue boundary.
+        self.enqueue(value,priority=True)
+        if value not in self.queued:return
+        found=False
+        for q in (self.pending,self.urgent,self.ahead,self.demand):
+            if value in q:
+                q.pop(value,None);found=True
+        if found:destination[value]=None
+    def prioritize_current(self,values):
+        with self.lock:
+            front=collections.OrderedDict()
+            for v in values:
+                if eligible(v):self._promote(v,front)
+            for v in self.demand:
+                if v not in front:front[v]=None
+            self.demand=front
+            while len(self.demand)>64:
+                v,_=self.demand.popitem(last=True);self.urgent[v]=None
+        self.wake.set()
+    def prioritize_ahead(self,values):
+        with self.lock:
+            # Replace the prior speculative window; unvisited paths go back
+            # to ordinary inventory, not ahead of the new active scene.
+            for v in self.ahead:self.pending[v]=None
+            self.ahead.clear()
+            for v in values:
+                if eligible(v) and v not in self.demand:self._promote(v,self.ahead)
+        self.wake.set()
+    def first_deadline(self):
+        # Deliberately shorter than MV's generic 8-second cap. Only actual
+        # dialogue/choice execution may wait; render/predict/setters never do.
+        return CLOCK()+(1.5 if self.connection else .25)
+    def first_view(self,value,deadline):
+        if not eligible(value):return value
+        with self.changed:
+            if value in self.outputs or value in self.negative:return value
+            if value in self.cache:
+                self.first_hits+=1;self.applied+=1
+                return self.cache[value]
+            self.prioritize_current([value])
+            begin=CLOCK();waited=False
+            for _ in range(30):
+                if self.stopped or value not in self.queued or value in self.cache or value in self.negative:break
+                remaining=deadline-CLOCK()
+                if remaining<=0 or self.thread is None:break
+                waited=True
+                self.changed.wait(min(.05,remaining))
+            if waited:
+                self.first_waits+=1
+                self.first_wait_ms+=max(0,int((CLOCK()-begin)*1000))
+            if value in self.cache:
+                self.first_hits+=1;self.applied+=1
+                return self.cache[value]
+            if value not in self.negative:self.first_timeouts+=1
+            return value
     def waiting(self,value):
         with self.lock:return value in self.queued
     def ready(self,value):
@@ -273,7 +336,10 @@ class Client(object):
                     "transport_failed":self.failed,"deferred":self.deferred,
                     "applied":self.applied,"updated":int(time.time()),
                     "scan":dict(self.scan_report),"initial":self.initial_progress(),
-                    "preloaded":self.preloaded,"snapshot_saved":self.snapshot_saved}
+                    "preloaded":self.preloaded,"snapshot_saved":self.snapshot_saved,
+                    "first_hits":self.first_hits,"first_waits":self.first_waits,
+                    "first_timeouts":self.first_timeouts,"first_wait_ms":self.first_wait_ms,
+                    "late_applied":self.late_applied}
     def load_prepared(self):
         # Startup only, BEFORE any display hook is installed. No SQLite DLL is
         # needed in the bundled Python. Authoritative memory remains SQLite.
@@ -387,11 +453,21 @@ class Client(object):
             with self.lock:
                 self.phase="TRADUCIENDO" if self.queued else "LISTO"
                 value=None
-                # Visible strings take priority, with fairness for the scan.
-                if self.urgent and (burst<8 or not self.pending):
+                # Actual current dialogue always wins. The rolling scene
+                # window precedes generic UI and background work, but bulk
+                # inventory still progresses during a long scene.
+                if self.demand:
+                    value,_=self.demand.popitem(last=False);burst+=1
+                elif self.ahead and (burst<8 or not self.pending):
+                    value,_=self.ahead.popitem(last=False);burst+=1
+                elif self.urgent and (burst<8 or not self.pending):
                     value,_=self.urgent.popitem(last=False);burst+=1
                 elif self.pending:
                     value,_=self.pending.popitem(last=False);burst=0
+                if value is not None and (value in self.cache or value in self.negative):
+                    self.queued.discard(value);self.attempts.pop(value,None)
+                    self.changed.notify_all()
+                    continue
             if value is None:
                 self.wake.wait(.25);self.wake.clear();continue
             result=None
@@ -408,7 +484,9 @@ class Client(object):
                         self.negative.add(value);self.failed+=1
                 else:
                     self.attempts.pop(value,None);self.queued.discard(value)
-            time.sleep(.5 if result is None else .04)
+                self.changed.notify_all()
+            # Remove the fixed per-item delay when a real dialogue is waiting.
+            self.wake.wait(.5 if result is None else .015);self.wake.clear()
     def translate(self,value,foreground=True):
         # A Text constructor, say filter, or screen prediction must NEVER
         # wait on the worker. Cache lookup + enqueue only; fail open instantly.
@@ -424,7 +502,9 @@ class Client(object):
         self.enqueue(value,priority=foreground)
         return value
     def close(self):
-        self.stopped=True;self.wake.set()
+        with self.changed:
+            self.stopped=True;self.changed.notify_all()
+        self.wake.set()
     def counts(self):return (self.detected,self.accepted,self.rejected,self.fallback)
 
 def expression_texts(source,visible=False):
@@ -617,6 +697,43 @@ def first_scene_texts(engine,label="start",limit=48):
         return found
     except Exception:
         return []
+
+def upcoming_texts(engine,node,limit=32):
+    """Bounded walk of real native control-flow edges; no prediction/eval.
+    Start at the executed statement, follow its successors and literal
+    branches. Repeated visits/calls and loops are deduplicated.
+    """
+    try:
+        names=getattr(engine.game.script,"namemap",{}) or {}
+        work=collections.deque([node]);seen=set();strings=set();out=[];budget=192
+        while work and budget and len(out)<limit:
+            budget-=1;n=work.popleft()
+            if n is None or id(n) in seen:continue
+            seen.add(id(n));kind=n.__class__.__name__;values=[];edges=[]
+            if kind=="Say":values=[getattr(n,"what",None)]
+            elif kind=="Menu":
+                for item in (getattr(n,"items",[]) or []):
+                    if item:values.append(item[0])
+                    if len(item)>=3 and item[2]:edges.append(item[2][0])
+            elif kind=="If":
+                for item in (getattr(n,"entries",[]) or []):
+                    if len(item)>=2 and item[1]:edges.append(item[1][0])
+            elif kind in ("Label","Translate","TranslateBlock","While"):
+                if kind.startswith("Translate") and getattr(n,"language",None) is not None:continue
+                block=getattr(n,"block",[]) or []
+                if block:edges.append(block[0])
+            elif kind in ("Call","Jump") and not getattr(n,"expression",True):
+                target=as_text(getattr(n,"label" if kind=="Call" else "target",None))
+                if target:edges.append(names.get(target))
+            for value in values:
+                value=as_text(value)
+                if eligible(value) and value not in strings:
+                    strings.add(value);out.append(value)
+                    if len(out)>=limit:break
+            if kind!="Return" and kind!="Jump":edges.append(getattr(n,"next",None))
+            work.extend(edges)
+        return out
+    except Exception:return []
 
 class InitialGate(object):
     """MV-style optional first-scene preparation on a native Start action.
@@ -835,6 +952,11 @@ def install(engine,client=None):
         return True
     waiters=collections.OrderedDict()
     dialogue_scope=threading.local()
+    owner_thread=threading.current_thread()
+    late_views={}
+    # A projection is enabled only for the exact native renderer covered by
+    # the new acceptance probe. Other engines retain early resolution.
+    late_supported=str(getattr(engine,"version_only",""))=="7.3.2.320"
     live_client=isinstance(client,Client)
     if live_client:client.load_prepared()
     last_refresh=[0]
@@ -861,15 +983,50 @@ def install(engine,client=None):
             text=as_text(item)
             if text is not None and any(text in frame for frame in frames):return True
         return False
+    def first_enabled():
+        if not live_client or threading.current_thread() is not owner_thread or not foreground():return False
+        try:
+            if getattr(engine.config,"skipping",None):return False
+        except Exception:pass
+        return True
+    def resolve_boundary(value):
+        source=as_text(value)
+        if not eligible(source):return value
+        deadline=getattr(dialogue_scope,"deadline",None)
+        if deadline is None:return transform(value)
+        try:return client.first_view(source,deadline)
+        except Exception:return transform(value)
+    def native_statement(original,kind):
+        def execute(node,*args,**kw):
+            old=getattr(dialogue_scope,"deadline",None)
+            if first_enabled():
+                try:
+                    client.prioritize_ahead(upcoming_texts(engine,node))
+                    if kind=="Say" and getattr(node,"interact",True):
+                        client.prioritize_current([as_text(getattr(node,"what",None))])
+                        dialogue_scope.deadline=client.first_deadline()
+                    elif kind=="Menu":
+                        client.prioritize_current([as_text(item[0]) for item in (getattr(node,"items",[]) or []) if item])
+                        dialogue_scope.deadline=client.first_deadline()
+                except Exception:pass
+            try:return original(node,*args,**kw)
+            finally:dialogue_scope.deadline=old
+        return execute
     config=engine.config
+    if live_client:
+        ast_module=getattr(engine,"ast",None)
+        for kind in ("Label","Say","Menu"):
+            cls=getattr(ast_module,kind,None)
+            original=getattr(cls,"__dict__",{}).get("execute")
+            if callable(original):cls.execute=native_statement(original,kind)
     if hasattr(config,"say_menu_text_filter"):
         prior=config.say_menu_text_filter
         def say_filter(value):
             if prior is not None:value=prior(value)
-            return transform(value)
+            return resolve_boundary(value)
         config.say_menu_text_filter=say_filter
     elif hasattr(config,"say_menu_text_filters"):
-        config.say_menu_text_filters=list(config.say_menu_text_filters)+[transform]
+        config.say_menu_text_filters=list(config.say_menu_text_filters)+[resolve_boundary]
     native=getattr(getattr(engine,"text",None),"text",None);text_cls=getattr(native,"Text",None)
     if text_cls is None or not hasattr(text_cls,"set_text"):
         raise ValueError("IA_RENPY_CLASE_TEXTO_NO_VERIFICADA")
@@ -880,9 +1037,32 @@ def install(engine,client=None):
         original_call=getattr(adv,"__dict__",{}).get("__call__")
         if callable(original_call):
             def character_call(obj,what,*args,**kwargs):
-                # Direct/custom Character calls need the early boundary too.
-                return original_call(obj,transform(what),*args,**kwargs)
+                # One deadline shared by the actual Say statement and
+                # Character call; no extra delay for custom subclasses.
+                old=getattr(dialogue_scope,"deadline",None)
+                if old is None and first_enabled() and kwargs.get("interact",args[0] if args else True):
+                    dialogue_scope.deadline=client.first_deadline()
+                try:return original_call(obj,resolve_boundary(what),*args,**kwargs)
+                finally:dialogue_scope.deadline=old
             adv.__call__=character_call
+    def plain_projection(value):
+        # Only ordinary single-segment prose. No control syntax, clickable
+        # markup, interpolation, image tags, newlines, or embedded objects.
+        return eligible(value) and len(value)<=1800 and not any(x in value for x in ("{","}","[","]","\\","\n","\r","\t","%"))
+    def projection_valid(obj,record):
+        try:
+            return (record[0]() is obj and type(obj) is text_cls
+                    and engine.game.context() is record[2]
+                    and not getattr(config,"skipping",None)
+                    and not getattr(engine.game.preferences,"self_voicing",False)
+                    and not getattr(engine.game.preferences,"afm_enable",False)
+                    and not getattr(obj,"locked",False) and not getattr(obj,"tokenized",False)
+                    and not getattr(obj,"slow",False) and getattr(obj,"ctc",None) is None
+                    and isinstance(obj.text,list) and len(obj.text)==1 and obj.text[0]==record[1]
+                    and getattr(obj,"start",None)==0 and getattr(obj,"end",None)==len(record[1])
+                    and not getattr(obj.style,"vertical",False)
+                    and not getattr(config,"replace_text",None))
+        except Exception:return False
     original_display=getattr(character,"display_say",None)
     if callable(original_display):
         def display_say(who,what,show_function,*args,**kwargs):
@@ -891,10 +1071,11 @@ def install(engine,client=None):
             frames=getattr(dialogue_scope,"frames",None)
             if frames is None:
                 frames=[];dialogue_scope.frames=frames
-            frame=set()
+            frame=set();owned=[]
             raw=as_text(what)
             if raw is not None:frame.add(raw)
             frames.append(frame)
+            allow_late=late_supported and first_enabled() and kwargs.get("interact",args[0] if args else False) and kwargs.get("multiple") is None and plain_projection(raw)
             def protected_show(who,what,*a,**kw):
                 raw=as_text(what)
                 if raw is not None:frame.add(raw)
@@ -903,10 +1084,25 @@ def install(engine,client=None):
                 if isinstance(obj,tuple) and len(obj)==3:
                     try:widget=engine.display.screen.get_widget(obj[0],obj[1],obj[2])
                     except Exception:widget=None
-                if widget is not None:waiters.pop(id(widget),None)
+                if widget is not None:
+                    waiters.pop(id(widget),None)
+                    if allow_late and raw is not None and raw in frame and plain_projection(raw):
+                        try:
+                            if type(widget) is text_cls and client.translate(raw,True)==raw and client.waiting(raw):
+                                key=id(widget)
+                                late_views[key]=[weakref.ref(widget),raw,engine.game.context(),None,False]
+                                owned.append(key)
+                        except Exception:pass
                 return obj
             try:return original_display(who,what,protected_show,*args,**kwargs)
-            finally:frames.pop()
+            finally:
+                frames.pop()
+                for key in owned:
+                    record=late_views.pop(key,None)
+                    obj=record[0]() if record is not None else None
+                    if obj is not None and record[3] is not None:
+                        try:engine.display.render.redraw(obj,0)
+                        except Exception:pass
         character.display_say=display_say
     if text_cls is not None and hasattr(text_cls,"set_text"):
         previous=text_cls.set_text
@@ -959,12 +1155,49 @@ def install(engine,client=None):
                 except TypeError:pass
             return result
         text_cls.set_text=set_text
+        if late_supported and callable(getattr(text_cls,"render",None)):
+            native_render=text_cls.render
+            def render(obj,width,height,st,at):
+                # Original native renderer still runs with its original
+                # offsets, layout, typing callbacks and event state.
+                base=native_render(obj,width,height,st,at)
+                record=late_views.get(id(obj))
+                if record is None or record[3] is None or not projection_valid(obj,record):return base
+                try:
+                    clone=record[3]
+                    if clone.style is not obj.style:
+                        clone.style=obj.style;clone.kill_layout()
+                    surface=engine.display.render.render(clone,width,height,st,at)
+                    w,h=surface.get_size()
+                    if w>width or h>height:return base
+                    if not record[4]:
+                        record[4]=True
+                        with client.lock:client.late_applied+=1
+                    return surface
+                except Exception:return base
+            text_cls.render=render
         def refresh_pending():
             # Called by Ren'Py's periodic callback on the MAIN thread only.
             # Refresh the object using its real setter, not a global restart.
             now=CLOCK()
             if now-last_refresh[0]<.20 or not foreground():return
             last_refresh[0]=now
+            # Presentation-only late projection. The native source text and
+            # offsets remain untouched. Only the current active single-line
+            # displayable can draw the separate, complete translated Text.
+            for key,record in list(late_views.items()):
+                obj=record[0]()
+                if obj is None:
+                    late_views.pop(key,None);continue
+                if record[3] is None and projection_valid(obj,record):
+                    with client.lock:target=client.cache.get(record[1])
+                    if plain_projection(target) and prepared_pair(record[1],target):
+                        try:
+                            clone=text_cls(HudText(target),slow=False,substitute=False)
+                            clone.style=obj.style
+                            record[3]=clone
+                            engine.display.render.redraw(obj,0)
+                        except Exception:pass
             for _ in range(min(64,len(waiters))):
                 try:key,record=waiters.popitem(last=False)
                 except KeyError:break

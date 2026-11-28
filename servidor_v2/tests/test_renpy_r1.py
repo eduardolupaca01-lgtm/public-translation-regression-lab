@@ -189,6 +189,77 @@ class RenpyR1(unittest.TestCase):
                 c.close()
                 if c.thread is not None:c.thread.join(3)
                 if c.progress_thread is not None:c.progress_thread.join(3)
+    def test_current_dialogue_precedes_inventory_and_first_view_wait_is_bounded(self):
+        import time
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/client.SIDECAR).mkdir()
+            c=client.Client(d)
+            current="New dialogue in this scene."
+            upcoming="Next line in this scene."
+            for i in range(1000):c.enqueue("Unrelated inventory %d."%i)
+            c.prioritize_ahead([upcoming]);c.prioritize_current([current])
+            self.assertEqual(list(c.demand),[current])
+            self.assertEqual(list(c.ahead),[upcoming])
+            c.finish_inventory(True)
+            order=[];entered=threading.Event();release=threading.Event()
+            def request(value,deadline):
+                order.append(value)
+                if value==current:
+                    entered.set()
+                    if not release.wait(3):raise RuntimeError("no release")
+                    return "Nuevo dialogo en esta escena."
+                return value
+            try:
+                with patch.object(c,"get_session",return_value={"ready":True}),patch.object(c,"request",side_effect=request):
+                    c.connection={"ready":True}
+                    c.start_prefetch();self.assertTrue(entered.wait(3))
+                    timer=threading.Timer(.08,release.set);timer.start()
+                    begin=time.monotonic()
+                    self.assertEqual(c.first_view(current,c.first_deadline()),"Nuevo dialogo en esta escena.")
+                    self.assertLess(time.monotonic()-begin,1.5)
+                    timer.join(2)
+                    self.assertEqual(order[0],current)
+                    self.assertEqual(c.snapshot()["first_hits"],1)
+                    self.assertGreater(c.snapshot()["pending"],0)
+                    self.assertEqual(order.count(current),1)
+            finally:
+                release.set();c.close()
+                if c.thread is not None:c.thread.join(3)
+                if c.progress_thread is not None:c.progress_thread.join(3)
+        c=client.Client("synthetic")
+        # Fake running consumer which never delivers. Waiter must fail open
+        # without any synchronous transport, and share a fixed deadline.
+        c.thread=object()
+        begin=time.monotonic();deadline=begin+.10
+        with patch.object(c,"request",side_effect=AssertionError("foreground I/O")):
+            self.assertEqual(c.first_view("Cold line.",deadline),"Cold line.")
+            self.assertEqual(c.first_view("Next cold line.",deadline),"Next cold line.")
+        self.assertLess(time.monotonic()-begin,.4)
+        self.assertEqual(c.snapshot()["first_timeouts"],2)
+    def test_rolling_native_scene_walk_never_evaluates_code(self):
+        from types import SimpleNamespace as NS
+        def node(kind,**kw):
+            obj=type(kind,(),{})()
+            for k,v in kw.items():setattr(obj,k,v)
+            return obj
+        a=node("Say",what="First visible sentence.")
+        b=node("Say",what="Second visible sentence.")
+        jump=node("Jump",target="scene_two",expression=False)
+        c=node("Say",what="Third visible sentence.")
+        label=node("Label",block=[c])
+        dynamic=node("Jump",target="raise_exception()",expression=True)
+        a.next=b;b.next=jump;c.next=dynamic
+        e=NS(game=NS(script=NS(namemap={"scene_two":label})))
+        self.assertEqual(client.upcoming_texts(e,a),["First visible sentence.","Second visible sentence.","Third visible sentence."])
+        x=client.Client("synthetic")
+        x.prioritize_ahead(["Old scene.","Third visible sentence."])
+        x.prioritize_ahead(client.upcoming_texts(e,a))
+        self.assertEqual(list(x.ahead),["First visible sentence.","Second visible sentence.","Third visible sentence."])
+        self.assertIn("Old scene.",x.pending)
+        x.prioritize_current(["Third visible sentence."])
+        self.assertEqual(list(x.demand),["Third visible sentence."])
+        self.assertNotIn("Third visible sentence.",x.ahead)
     def test_visible_priority_and_no_duplicate_queue(self):
         c=client.Client("synthetic")
         c.enqueue("Inventory one.")

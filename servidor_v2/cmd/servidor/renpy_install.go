@@ -106,7 +106,9 @@ func renpyPriorModern(m renpyReceipt)bool{
  (m.Client=="bc376e044c13c1d8d045523945dbcbef705c9fc8cea80d1353e13caff697e203"&&m.Boot=="d2f9785d563334b55dd75b380a790b83428c2dc9451cf31dd1331d06825da6d4")||
  (m.Client=="cff98d8a48aa599564b3a631de6e139409acaea75e48a554cd4697098451e829"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")||
  (m.Client=="dc063bebb1b8a0049a60db5c48e52b5240e0abe39673d59073e82f53e4489104"&&m.Boot=="d2f9785d563334b55dd75b380a790b83428c2dc9451cf31dd1331d06825da6d4")||
- (m.Client=="b50883f53c3345f6c9e9753c7fe0fa56d60b7339bc55c0dd236199f2e2a6227b"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")
+ (m.Client=="b50883f53c3345f6c9e9753c7fe0fa56d60b7339bc55c0dd236199f2e2a6227b"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")||
+ (m.Client=="e101fbe7448e2b73b3550e0fa7b813eb9a1b15d5b7293dad98e51656424bea4c"&&m.Boot=="d2f9785d563334b55dd75b380a790b83428c2dc9451cf31dd1331d06825da6d4")||
+ (m.Client=="6adf554e00b35cd42ced6eb7de7f8f1a1fb5727df705ab375feaf66bcbd56c97"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")
 }
 func renpyReadReceiptMetadata(side string)(renpyReceipt,error){
  var m renpyReceipt

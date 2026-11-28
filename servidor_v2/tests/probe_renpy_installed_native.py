@@ -311,6 +311,83 @@ label start:
                     raise RuntimeError("Complete paused dialogue not available on replay")
             with open(os.environ["IA_RENPY_NATIVE_DIALOGUE_RESULT"],"wb") as report:
                 report.write(b"NATIVE_SLICED_DIALOGUE_AND_TAGS_PASS")
+            # Genuine Character.__call__ and display_say. No replay,
+            # backtracking, or waiting in Text.set_text. Cold strings are
+            # deliberately absent from the source inventory.
+            import threading
+            import pygame
+            if mode=="real":
+                until=time.time()+90
+                while not c.connection and time.time()<until:api.pause(.1,hard=True,with_none=False)
+                if not c.connection:raise RuntimeError("Motor unavailable for first-view test")
+            first_cases=[(u"Good morning, "+u"my friend.",u"Buenos dias, amigo.",u"buen|d.+" ),
+                         (u"Where is the "+u"train station?",u"Donde esta la estacion?",u"estaci"),
+                         (u"{color=#f00}Thank you "+u"very much.{/color}",u"{color=#f00}Muchas gracias.{/color}",u"gracias")]
+            def native_character_once(source,expected,pattern):
+                shown=[];posted=[False];started=time.time();timer=None
+                def show_first(who,what,**kw):
+                    obj=native(what,slow=False)
+                    shown.append((what,obj))
+                    api.show("ia_first_dialogue",what=obj)
+                    return obj
+                def finish_first():
+                    if posted[0]:return
+                    if (shown and shown[-1][1].get_layout() is not None) or time.time()-started>8:
+                        posted[0]=True
+                        pygame.event.post(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_RETURN,mod=0,unicode=u"",repeat=False))
+                # In a real reopen the result may already exist. In the
+                # first launch/preflight the test must start from cold memory.
+                if os.environ.get("IA_RENPY_EXPECT_PRELOADED")!="1" and c.ready(source):
+                    raise RuntimeError("First-view fixture unexpectedly warm")
+                if mode=="preflight":
+                    timer=threading.Timer(.08,lambda:c.remember(source,expected));timer.start()
+                engine.config.periodic_callbacks.append(finish_first)
+                try:
+                    speaker=engine.character.Character(None,show_function=show_first,slow=False,afm=False,ctc=None,ctc_pause=None)
+                    speaker(source,interact=True,_call_done=False,_with_none=False)
+                finally:
+                    engine.config.periodic_callbacks.remove(finish_first)
+                    api.hide("ia_first_dialogue")
+                    if timer is not None:timer.join(2)
+                    pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_RETURN,mod=0,unicode=u"",repeat=False))
+                if not shown or len(shown)!=1:
+                    raise RuntimeError("Dialogue was not presented exactly once")
+                value,obj=shown[0]
+                if value==source or not re.search(pattern,value,re.I) or module.control_signature(value)!=module.control_signature(source):
+                    raise RuntimeError("First native dialogue remained untranslated: "+repr(value))
+                if native_value(obj)!=value or obj.end!=len(value):
+                    raise RuntimeError("First-view native offsets not calculated from accepted complete text")
+            for source,expected,pattern in first_cases:native_character_once(source,expected,pattern)
+            # Force a result to arrive only after the actual native dialogue
+            # begins. It must render a separate complete translation on the
+            # SAME presentation, with the original object's offsets intact.
+            if mode=="preflight":
+                late=u"A message with "+u"a delayed answer."
+                translated=u"Un mensaje con una respuesta tardia."
+                seen=[];posted=[False];before=c.snapshot()["late_applied"];started=time.time()
+                def late_show(who,what):
+                    obj=native(what,slow=False);seen.append(obj)
+                    api.show("ia_late_dialogue",what=obj)
+                    return obj
+                timer=threading.Timer(.7,lambda:c.remember(late,translated));timer.start()
+                def finish_late():
+                    if posted[0]:return
+                    if c.snapshot()["late_applied"]>before or time.time()-started>6:
+                        posted[0]=True
+                        pygame.event.post(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_RETURN,mod=0,unicode=u"",repeat=False))
+                engine.config.periodic_callbacks.append(finish_late)
+                try:
+                    engine.character.display_say(None,late,late_show,True,False,False,None,None,"nestled",True,{},False,[],"say",checkpoint=False)
+                finally:
+                    engine.config.periodic_callbacks.remove(finish_late)
+                    timer.join(2);api.hide("ia_late_dialogue")
+                    pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_RETURN,mod=0,unicode=u"",repeat=False))
+                if len(seen)!=1 or native_value(seen[0])!=late or seen[0].end!=len(late):
+                    raise RuntimeError("Late visual translation mutated native dialogue")
+                if c.snapshot()["late_applied"]!=before+1:
+                    raise RuntimeError("Late translation never rendered in the same native dialogue")
+            with open(os.environ["IA_RENPY_NATIVE_FIRST_VIEW_RESULT"],"wb") as report:
+                report.write(b"NATIVE_FIRST_VIEW_WITHOUT_REPLAY_PASS")
             if mode=="real":
                 reopening=os.environ.get("IA_RENPY_EXPECT_PRELOADED")=="1"
                 source=u"Thank you for your help."
@@ -500,6 +577,7 @@ def main():
                        IA_RENPY_GATE_MODE=gate_mode,IA_RENPY_EXPECT_PRELOADED="1" if reopen else "0",
                        IA_RENPY_NATIVE_GATE_RESULT=str(result/"gate-result.txt"),
                        IA_RENPY_NATIVE_DIALOGUE_RESULT=str(result/"dialogue-result.txt"),
+                       IA_RENPY_NATIVE_FIRST_VIEW_RESULT=str(result/"first-view-result.txt"),
                        IA_RENPY_NATIVE_RESULT=str(result/"result.txt"),
                        IA_RENPY_NATIVE_ERROR=str(result/"error.txt"),
                        IA_RENPY_NATIVE_TITLE_RESULT=str(result/"title-result.txt"),
@@ -522,6 +600,9 @@ def main():
             if (result/"dialogue-result.txt").read_bytes()!=b"NATIVE_SLICED_DIALOGUE_AND_TAGS_PASS":
                 raise RuntimeError("Missing native sliced-dialogue regression evidence")
             print("NATIVE_SLICED_DIALOGUE_AND_TAGS_PASS",flush=True)
+            if (result/"first-view-result.txt").read_bytes()!=b"NATIVE_FIRST_VIEW_WITHOUT_REPLAY_PASS":
+                raise RuntimeError("Missing actual first-view dialogue evidence")
+            print("NATIVE_FIRST_VIEW_WITHOUT_REPLAY_PASS",flush=True)
             status=(side/"client-startup.txt").read_text("ascii")
             if "IA_RENPY_HOOKS_LISTOS" not in status or "RENPY_VERSION=7.3.2.320" not in status:
                 raise RuntimeError("Missing production boot diagnostics")

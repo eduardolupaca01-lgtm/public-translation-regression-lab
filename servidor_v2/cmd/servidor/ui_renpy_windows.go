@@ -19,7 +19,7 @@ func iaCreateRenpyControls(ui *iaUI){
  ui.renpyStatus=iaControl(h,"STATIC","Selecciona un juego Ren'Py.",0,230,664,773,39,0)
  ui.renpyRecover=iaControl(h,"BUTTON","Restaurar Ren'Py",0,501,710,274,36,iaCmdRenpyRecover)
  iaUser32.NewProc("SetTimer").Call(h,0x5245,1000,0)
- iaRenpyLog(ui,"[IA_RENPY_FIX6] Instalación verificada. Menú limpio; preparación opcional al iniciar. Diálogo protegido y OPUS en segundo plano. F10: estado.")
+ iaRenpyLog(ui,"[IA_RENPY_FIX7] Menú limpio; preparación opcional. Prioridad de escena y primera presentación; OPUS en segundo plano. F10: estado.")
 }
 func iaRenpyLog(ui *iaUI,s string){
  if ui.renpyLogText!=""{ui.renpyLogText+="\r\n"};ui.renpyLogText+=s
