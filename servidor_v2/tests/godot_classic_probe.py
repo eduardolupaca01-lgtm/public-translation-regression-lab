@@ -91,10 +91,22 @@ func _ready():
 func pressed():
     choices+=1
 
+func dispatch_key(event):
+    # Official 3.5/3.6 buffer input events by default; their server
+    # main loop has no window event pump to flush the buffer.
+    # Exercise the native input queue and normal _input path.
+    Input.parse_input_event(event)
+    if Input.has_method("flush_buffered_events"):
+        Input.call("flush_buffered_events")
+
 func exercise():
     print("GODOT_CLASSIC_FIXTURE_EXERCISE")
-    var bridge=get_node_or_null("/root/IAGodotBridge")
-    if not check(bridge!=null,"autoload missing"):return
+    # Godot 3.0 does not bind get_node_or_null. Check the real root
+    # child using the original public Node APIs, not a fallback object.
+    var root=get_tree().get_root()
+    if not check(root.has_node("IAGodotBridge"),"autoload missing"):return
+    var bridge=root.get_node("IAGodotBridge")
+    if not check(bridge!=null and bridge.get_parent()==root,"invalid autoload"):return
     var version=Engine.get_version_info()
     if not check(str(version.major)+"."+str(version.minor)==OS.get_environment("IA_CLASSIC_FAMILY"),"wrong engine"):return
     if not check(TranslationServer.get_locale()=="en","wrong fixture locale"):return
@@ -128,7 +140,7 @@ func exercise():
     var key=InputEventKey.new()
     key.pressed=true
     key.scancode=KEY_F10
-    Input.parse_input_event(key)
+    dispatch_key(key)
     yield(get_tree(),"idle_frame")
     yield(get_tree(),"idle_frame")
     if not check(bridge.expanded and bridge.rows.size()==5,"F10 expansion"):return
@@ -137,11 +149,11 @@ func exercise():
     key=InputEventKey.new()
     key.pressed=false
     key.scancode=KEY_F10
-    Input.parse_input_event(key)
+    dispatch_key(key)
     key=InputEventKey.new()
     key.pressed=true
     key.scancode=KEY_F10
-    Input.parse_input_event(key)
+    dispatch_key(key)
     yield(get_tree(),"idle_frame")
     if not check(not bridge.expanded and not bridge.rows[1].visible,"F10 collapse"):return
     print("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")
