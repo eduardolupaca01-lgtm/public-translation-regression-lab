@@ -82,7 +82,9 @@ func run_probe():
     await get_tree().process_frame
     await get_tree().process_frame
     if not check(en.text=="Thank you for your help." and ja.text=="おはようございます。" and action.text=="Continue please","original surface mutated"): return
-    if not check(en.get_total_character_count()=="Gracias por tu ayuda.".replace(" ","").length(),"native Label layout did not translate"): return
+    # Godot 4.3-stable label.cpp returns xl_text.length(), including spaces.
+    print("NATIVE_LAYOUT_COUNT=",en.get_total_character_count()," EXPECTED=","Gracias por tu ayuda.".length())
+    if not check(en.get_total_character_count()=="Gracias por tu ayuda.".length(),"native Label layout did not translate"): return
     if not check(protected_text.text=="Hello %s" and String(TranslationServer.translate(protected_text.text))=="Hello %s","placeholder changed"): return
     if not check(entry.text=="Player name" and String(TranslationServer.translate(entry.text))=="Player name","editable input changed"): return
     en.text="Next scene"
@@ -90,7 +92,7 @@ func run_probe():
         if String(TranslationServer.translate(en.text))=="Siguiente escena": break
         await get_tree().create_timer(0.1).timeout
     await get_tree().process_frame
-    if not check(en.text=="Next scene" and en.get_total_character_count()=="Siguiente escena".replace(" ","").length(),"dynamic native label"): return
+    if not check(en.text=="Next scene" and en.get_total_character_count()=="Siguiente escena".length(),"dynamic native label"): return
     var key=InputEventKey.new()
     key.pressed=true
     key.keycode=KEY_F10
