@@ -200,6 +200,62 @@ class RenpyR1(unittest.TestCase):
         self.assertEqual(list(c.pending),["Inventory one."])
         self.assertEqual(c.snapshot()["inventory"],2)
         self.assertEqual(c.snapshot()["discovered"],2)
+    def test_mv_style_initial_gate_deadline_skip_ready_cancel_and_unbounded_background(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import patch
+        def node(kind,**kw):
+            obj=type(kind,(),{})()
+            for k,v in kw.items():setattr(obj,k,v)
+            return obj
+        first=node("Say",what="First scene dialogue.")
+        second=node("Say",what="Second scene dialogue.")
+        choice=node("Menu",items=[("Open the door",None,[])])
+        label=node("Label",block=[node("Translate",block=[first],language=None),
+                    node("If",entries=[("unsafe_call()",[second,choice])]),
+                    node("Jump",target="other",expression=False)])
+        class Start:
+            label="start"
+        c=client.Client("synthetic")
+        background="Later scene dialogue."
+        c.enqueue(background)
+        c.finish_inventory(True)
+        ctx=NS(current="title",scene_lists=NS(layers={"screens":[]}))
+        screen=object();active=[screen]
+        eng=NS(store=NS(main_menu=True),game=NS(script=NS(namemap={"start":label}),context=lambda:ctx),
+               display=NS(screen=NS(get_screen=lambda name:active[0])))
+        now=[100.0];calls=[]
+        def original(action,*a,**kw):calls.append((action,a,kw));return "native"
+        gate=client.InitialGate(eng,c,original,clock=lambda:now[0])
+        action=Start()
+        self.assertEqual(client.first_scene_texts(eng),["First scene dialogue.","Second scene dialogue.","Open the door"])
+        with patch.object(c,"request",side_effect=AssertionError("Start gate attempted network")):
+            self.assertIsNone(gate.request(action))
+            self.assertEqual(gate.info()["remaining"],25)
+            self.assertEqual(c.initial_progress()["total"],3)
+            self.assertEqual(list(c.urgent),["First scene dialogue.","Second scene dialogue.","Open the door"])
+            self.assertEqual(list(c.pending),[background])
+            now[0]=124.9;gate.poll();self.assertEqual(calls,[])
+            now[0]=125;self.assertEqual(gate.poll(),"native")
+            self.assertEqual(gate.last_reason,"TIMEOUT")
+            self.assertEqual(len(calls),1);gate.poll();self.assertEqual(len(calls),1)
+            self.assertTrue(c.waiting(background))
+            self.assertIsNone(gate.request(action))
+            self.assertEqual(gate.request(action),"native")
+            self.assertEqual(gate.last_reason,"SKIP");self.assertEqual(len(calls),2)
+            self.assertIsNone(gate.request(action))
+            active[0]=object();gate.poll()
+            self.assertEqual(gate.last_reason,"CANCELLED");self.assertEqual(len(calls),2)
+            active[0]=screen
+            self.assertIsNone(gate.request(action))
+            for key in c.initial_keys:c.remember(key,"Texto listo "+key)
+            self.assertEqual(gate.poll(),"native")
+            self.assertEqual(gate.last_reason,"READY");self.assertEqual(len(calls),3)
+            self.assertTrue(c.waiting(background))
+            self.assertEqual(gate.request(action),"native")
+            self.assertEqual(gate.last_reason,"READY");self.assertEqual(len(calls),4)
+            active[0]=None
+            self.assertEqual(gate.request(action),"native")
+            self.assertEqual(gate.last_reason,"BYPASS")
     def test_native_hud_counts_and_f10_no_translation_request(self):
         from types import SimpleNamespace as NS
         from unittest.mock import patch

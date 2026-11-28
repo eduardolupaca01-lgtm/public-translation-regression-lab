@@ -120,7 +120,7 @@ class Client(object):
         self.phase="ESCANEO"
         self.scan_report={}
         self.preloaded=0;self.snapshot_saved=0
-        self.hud=None
+        self.hud=None;self.initial_keys=()
         self.progress_lock=threading.Lock()
         self.worker_diag=os.path.join(self.side,"worker-startup.json")
         self.diagnostics=set()
@@ -240,6 +240,23 @@ class Client(object):
         with self.lock:return value in self.queued
     def ready(self,value):
         with self.lock:return value in self.cache
+    def set_initial(self,values):
+        # Bound the first-scene set; ordinary inventory is never a start gate.
+        keys=[];seen=set()
+        for value in values:
+            if eligible(value) and value not in seen:
+                seen.add(value);keys.append(value)
+                if len(keys)>=48:break
+        with self.lock:
+            self.initial_keys=tuple(keys)
+            for value in keys:self.enqueue(value,priority=True)
+    def initial_progress(self):
+        with self.lock:
+            keys=self.initial_keys
+            ready=sum(1 for key in keys if key in self.cache)
+            # Unchanged, exhausted, or unqueued entries cannot hold startup.
+            finished=sum(1 for key in keys if key in self.cache or key in self.negative or key not in self.queued)
+            return {"ready":ready,"finished":finished,"total":len(keys)}
     def snapshot(self):
         with self.lock:
             return {"schema":SCHEMA,"phase":self.phase,
@@ -248,7 +265,7 @@ class Client(object):
                     "accepted":self.accepted,"unchanged":self.rejected,
                     "transport_failed":self.failed,"deferred":self.deferred,
                     "applied":self.applied,"updated":int(time.time()),
-                    "scan":dict(self.scan_report),
+                    "scan":dict(self.scan_report),"initial":self.initial_progress(),
                     "preloaded":self.preloaded,"snapshot_saved":self.snapshot_saved}
     def load_prepared(self):
         # Startup only, BEFORE any display hook is installed. No SQLite DLL is
@@ -331,7 +348,7 @@ class Client(object):
         while not self.stopped:
             self.publish_progress()
             p=self.snapshot()
-            if p["accepted"]!=last_saved and p["accepted"] and CLOCK()>=next_save:
+            if p["accepted"]!=last_saved and p["accepted"] and (CLOCK()>=next_save or not p["pending"]):
                 self.snapshot_saved=self.save_prepared()
                 if self.snapshot_saved:last_saved=p["accepted"]
                 next_save=CLOCK()+15
@@ -552,11 +569,133 @@ def inventory(engine,report=None):
                     value=as_text(item[1])
                     if eligible(value):yield value
 
+def first_scene_texts(engine,label="start",limit=48):
+    """Read a bounded initial group from the native label tree.
+    No evaluation of conditions, jumps, Python code, or dialogue execution.
+    All remaining strings keep their ordinary background queue.
+    """
+    try:
+        script=engine.game.script
+        node=script.namemap.get(label)
+        if node is None or node.__class__.__name__!="Label":return []
+        work=list(reversed(getattr(node,"block",[]) or []))
+        found=[];seen=set();visited=set();budget=512
+        while work and len(found)<limit and budget:
+            budget-=1;node=work.pop()
+            if id(node) in visited:continue
+            visited.add(id(node))
+            kind=node.__class__.__name__;values=[]
+            if kind=="Say":values=[getattr(node,"what",None)]
+            elif kind=="Menu":values=[item[0] for item in (getattr(node,"items",[]) or []) if item]
+            elif kind in ("Translate","TranslateBlock","TranslateEarlyBlock","Label","While"):
+                if kind.startswith("Translate") and getattr(node,"language",None) is not None:continue
+                work.extend(reversed(getattr(node,"block",[]) or []))
+            elif kind=="If":
+                branches=[]
+                for entry in getattr(node,"entries",[]) or []:
+                    if len(entry)>=2:branches.extend(entry[1] or [])
+                work.extend(reversed(branches))
+            # Deliberately do not follow dynamic calls or jump targets.
+            for value in values:
+                value=as_text(value)
+                if eligible(value) and value not in seen:
+                    seen.add(value);found.append(value)
+                    if len(found)>=limit:break
+        return found
+    except Exception:
+        return []
+
+class InitialGate(object):
+    """MV-style optional first-scene preparation on a native Start action.
+    The UI, the game, and the complete inventory never wait on a worker call.
+    """
+    WAIT_SECONDS=25.0
+    def __init__(self,engine,client,original,clock=CLOCK):
+        self.engine=engine;self.client=client;self.original=original;self.clock=clock
+        self.pending=None;self.started=0;self.deadline=0
+        self.last_reason="NONE";self.last_elapsed=0
+    def scope(self):
+        try:
+            if not self.engine.store.main_menu:return None
+            ctx=self.engine.game.context()
+            if getattr(ctx,"init_phase",False):return None
+            screen=self.engine.display.screen.get_screen("main_menu")
+            if screen is None:return None
+            # A different native menu or popup cancels any delayed Start.
+            entries=ctx.scene_lists.layers.get("screens",[])
+            visible=tuple((getattr(e,"tag",None),id(getattr(e,"displayable",e))) for e in entries)
+            return (ctx,getattr(ctx,"current",None),screen,visible)
+        except Exception:return None
+    def same(self,scope):
+        if self.pending is None or scope is None:return False
+        old=self.pending[3]
+        return scope[0] is old[0] and scope[1]==old[1] and scope[2] is old[2] and scope[3]==old[3]
+    def cancel(self):
+        self.pending=None;self.last_reason="CANCELLED"
+    def info(self):
+        if self.pending is None:return None
+        return {"remaining":max(0,int(self.deadline-self.clock()+.999))}
+    def finish(self,reason):
+        action,args,kw,_scope=self.pending
+        self.pending=None;self.last_reason=reason
+        self.last_elapsed=max(0,self.clock()-self.started)
+        # Native Start normally raises JumpOutException. Never catch or
+        # reinterpret that control-flow exception, and invoke exactly once.
+        return self.original(action,*args,**kw)
+    def request(self,action,*args,**kw):
+        scope=self.scope()
+        label=getattr(action,"label",None)
+        if self.pending is not None:
+            if self.same(scope) and label==getattr(self.pending[0],"label",None):
+                return self.finish("SKIP")
+            self.cancel()
+        if scope is None or not isinstance(label,text_type):
+            self.last_reason="BYPASS";self.last_elapsed=0
+            return self.original(action,*args,**kw)
+        self.client.set_initial(first_scene_texts(self.engine,label))
+        p=self.client.initial_progress()
+        if not p["total"] or p["finished"]>=p["total"]:
+            self.last_reason="READY";self.last_elapsed=0
+            return self.original(action,*args,**kw)
+        self.started=self.clock();self.deadline=self.started+self.WAIT_SECONDS
+        self.pending=(action,args,kw,scope)
+        self.last_reason="WAITING";self.last_elapsed=0
+        return None
+    def poll(self):
+        if self.pending is None:return
+        if not self.same(self.scope()):
+            self.cancel();return
+        p=self.client.initial_progress()
+        if p["finished"]>=p["total"]:return self.finish("READY")
+        if self.clock()>=self.deadline:return self.finish("TIMEOUT")
+
+def install_start_gate(engine,client):
+    # Only the standard native Start action on the actual main_menu screen.
+    # Custom launch handlers/labels without that screen are never blocked.
+    cls=getattr(getattr(engine,"store",None),"Start",None)
+    callbacks=getattr(engine.config,"periodic_callbacks",None)
+    if cls is None or callbacks is None:return None
+    original=getattr(cls,"__dict__",{}).get("__call__")
+    if not callable(original):return None
+    gate=InitialGate(engine,client,original)
+    def start(action,*args,**kw):
+        if type(action) is not cls:return original(action,*args,**kw)
+        return gate.request(action,*args,**kw)
+    try:
+        cls.__call__=start
+        callbacks.append(gate.poll)
+        return gate
+    except Exception:
+        try:cls.__call__=original
+        except Exception:pass
+        client.note("IA_RENPY_ESPERA_INICIAL_NO_DISPONIBLE")
+        return None
+
 class HudText(text_type):
     """Own status labels must never be discovered or sent to OPUS."""
     pass
 
-def hud_lines(progress,title,expanded):
+def hud_lines(progress,title,expanded,gate=None):
     phase={"ESCANEO":"Escaneando", "CONECTANDO":"Iniciando OPUS",
            "ESPERANDO_MOTOR":"Esperando OPUS", "TRADUCIENDO":"Traduciendo",
            "LISTO":"Cola al dia"}.get(progress.get("phase"),"Iniciando")
@@ -567,6 +706,12 @@ def hud_lines(progress,title,expanded):
     failed=progress.get("transport_failed",0)
     skipped=progress.get("unchanged",0)
     pending=progress.get("pending",0)
+    initial=progress.get("initial",{})
+    if title and gate is not None:
+        countdown=(u"Inicio: %d/%d | Total: %d/%d | %d s"%(initial.get("ready",0),initial.get("total",0),ready,total,gate["remaining"]),
+                   u"Nueva partida otra vez: continuar sin esperar")
+        if not expanded:return countdown
+        return countdown+(u"Archivos: %d | Pendientes: %d | Fallos: %d"%(files,pending,failed),u"F10: cerrar diagnostico")
     if expanded:
         return (u"IA Traductora - Ren'Py | F10",
                 u"%s | Archivos: %d | Listos: %d/%d"%(phase,files,ready,total),
@@ -585,7 +730,7 @@ class NativeHUD(object):
     def __init__(self,engine,client):
         self.engine=engine;self.client=client
         self.expanded=False;self.signature=None;self.panel=None
-        self.lines=();self.label=None;self.title=False
+        self.lines=();self.label=None;self.title=False;self.gate=None
         self.layer="ia_servidor_renpy_hud"
         self.dynamic=engine.display.layout.DynamicDisplayable(self.build)
         self.keymap=engine.display.behavior.Keymap(**{str("K_F10"):self.toggle})
@@ -599,7 +744,7 @@ class NativeHUD(object):
         # No return value: F10 must not end an interaction or advance dialogue.
     def build(self,st,at):
         title=self.in_title()
-        lines=hud_lines(self.client.snapshot(),title,self.expanded)
+        lines=hud_lines(self.client.snapshot(),title,self.expanded,self.gate.info() if self.gate is not None else None)
         signature=(title,self.expanded,lines)
         if signature!=self.signature:
             width=int(getattr(self.engine.config,"screen_width",800) or 800)
@@ -649,6 +794,7 @@ def install_hud(engine,client):
         # interactions; no client/thread/lock objects enter saved scenes.
         cfg.transient_layers.append(hud.layer);added_transient=True
         cfg.interact_callbacks.append(hud.attach);added_callback=True
+        hud.gate=install_start_gate(engine,client)
         return hud
     except Exception:
         if added_callback:cfg.interact_callbacks.remove(hud.attach)
@@ -772,6 +918,7 @@ def install(engine,client=None):
     if live_client:
         client.scan_report=report
         client.finish_inventory(complete)
+        client.set_initial(first_scene_texts(engine))
         client.hud=install_hud(engine,client)
         client.publish_progress()
     client.start_prefetch()

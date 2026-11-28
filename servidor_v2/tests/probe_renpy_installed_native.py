@@ -22,6 +22,10 @@ define config.name = "Servidor R45 Native 7.3.2 Probe"
 define config.save_directory = "ServidorR45Native732Lab"
 define config.sound = False
 
+screen main_menu():
+    tag menu
+    textbutton "New Game" id "ia_native_start" action Start() xalign .5 yalign .7
+
 label main_menu:
     python:
         import os
@@ -37,6 +41,7 @@ label main_menu:
             c=mod.active_client
             hud=c.hud
             api=engine.exports
+            api.show_screen("main_menu")
             # A real title uses _enter_menu(), which suppresses ordinary
             # overlays. Do not change that native game state in this test.
             if not engine.store.suppress_overlay:
@@ -60,9 +65,9 @@ label main_menu:
             if os.environ.get("IA_RENPY_EXPECT_PRELOADED")!="1" and pending<=0:
                 raise RuntimeError("Title did not open while queue was active")
             def f10():
-                pygame.event.post(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_F10,mod=0,unicode=u""))
+                pygame.event.post(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
                 api.pause(.35,hard=True,with_none=False)
-                pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0))
+                pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
             f10()
             if not hud.expanded or not any("Pendientes:" in line for line in hud.lines):
                 raise RuntimeError("F10 did not open native diagnostic")
@@ -71,6 +76,30 @@ label main_menu:
                 raise RuntimeError("F10 did not close native diagnostic")
             with open(os.environ["IA_RENPY_NATIVE_TITLE_RESULT"],"wb") as report:
                 report.write(("NATIVE_TITLE_F10_PASS "+str(pending)).encode("ascii"))
+            gate=hud.gate
+            if gate is None:raise RuntimeError("Native Start gate not installed")
+            mode=os.environ["IA_RENPY_GATE_MODE"]
+            # Call the genuine Start action while the native main_menu
+            # screen is actually displayed. Its original control exception
+            # transfers to gameplay after a second press or the deadline.
+            action=engine.store.Start()
+            action()
+            if gate.pending is None:raise RuntimeError("Native Start returned without a gate or jump")
+            if not 0<gate.info()["remaining"]<=25:
+                raise RuntimeError("Initial wait not bounded")
+            api.pause(.4,hard=True,with_none=False)
+            if gate.pending is None:raise RuntimeError("Initial wait disappeared without native Start")
+            if not any("Inicio:" in line for line in hud.lines) or not any("Nueva partida otra vez" in line for line in hud.lines):
+                raise RuntimeError("MV-style countdown missing in native title")
+            if mode=="timeout":
+                until=time.time()+30
+                while time.time()<until:api.pause(.2,hard=True,with_none=False)
+                raise RuntimeError("Initial wait did not automatically continue")
+            else:
+                action()
+                raise RuntimeError("Second native Start did not continue")
+        except engine.game.JumpOutException:
+            raise
         except Exception:
             with open(os.environ["IA_RENPY_NATIVE_ERROR"],"wb") as report:
                 report.write(traceback.format_exc().encode("utf-8","backslashreplace"))
@@ -91,6 +120,23 @@ label ia_inventory_only:
     return
 
 label start:
+    if not renpy.os.environ.get("IA_RENPY_NATIVE_MODE"):
+        "Welcome to the village."
+        "The sun rises above the mountains."
+        "The journey begins at the old gate."
+        "A familiar voice calls from the garden."
+        "The morning breeze feels refreshing."
+        "Your companion waits by the fountain."
+        "The path leads to a quiet forest."
+        "The lantern lights the entrance."
+        "The bridge stretches across the river."
+        "A letter lies on the wooden table."
+        "A friendly traveler offers directions."
+        "The shopkeeper opens the store."
+        "The old tower stands in the distance."
+        "The birds sing among the trees."
+        "The first chapter begins here."
+        "The door opens slowly."
     python:
         import os
         import sys
@@ -160,6 +206,24 @@ label start:
                 raise RuntimeError("Say/menu hook missing")
             mode=os.environ["IA_RENPY_NATIVE_MODE"]
             c=module.active_client
+            gate=c.hud.gate
+            gate_mode=os.environ["IA_RENPY_GATE_MODE"]
+            if gate is None or gate.pending is not None:
+                raise RuntimeError("Native Start gate remained active in gameplay")
+            if mode=="preflight":
+                wanted="TIMEOUT" if gate_mode=="timeout" else "SKIP"
+                if gate.last_reason!=wanted:
+                    raise RuntimeError("Wrong native Start continuation: "+gate.last_reason)
+                if wanted=="TIMEOUT" and not 24.5<=gate.last_elapsed<=27.5:
+                    raise RuntimeError("Wrong native Start timeout duration: "+repr(gate.last_elapsed))
+                if wanted=="SKIP" and gate.last_elapsed>=25:
+                    raise RuntimeError("Second selection did not bypass wait")
+                if c.snapshot()["pending"]<=0:
+                    raise RuntimeError("Gameplay waited for whole inventory")
+            elif gate.last_reason not in ("READY","SKIP","TIMEOUT"):
+                raise RuntimeError("Unexpected native Start continuation: "+gate.last_reason)
+            with open(os.environ["IA_RENPY_NATIVE_GATE_RESULT"],"wb") as report:
+                report.write(("NATIVE_START_GATE_"+gate.last_reason+"_PASS "+str(c.snapshot()["pending"])).encode("ascii"))
             expected_inventory=(u"This archived dialogue is never played.",u"Open the archived door",u"A second archived dialogue.",u"Inventory is empty.",u"Open settings",u"Quest completed.")
             if not c.snapshot()["scan_complete"] or not all(s in c.seen for s in expected_inventory):
                 raise RuntimeError("Native inventory did not discover archived dialogue, screen and notification: "+repr([s for s in expected_inventory if s not in c.seen]))
@@ -370,10 +434,11 @@ def main():
             if (side/name).exists():raise RuntimeError("Installer started game or worker: "+name)
         if list(side.glob("session-*.json")):raise RuntimeError("Installer started a session")
         print("NATIVE_INSTALL_ONLY_PASS",flush=True)
-        def launch_and_verify(reopen=False):
-            result=base/("reopen-results" if reopen else "results");result.mkdir()
+        def launch_and_verify(reopen=False,gate_mode="skip"):
+            result=base/("reopen-results" if reopen else "timeout-results" if gate_mode=="timeout" else "results");result.mkdir()
             run_env=dict(env,IA_RENPY_NATIVE_MODE=mode,
-                       IA_RENPY_EXPECT_PRELOADED="1" if reopen else "0",
+                       IA_RENPY_GATE_MODE=gate_mode,IA_RENPY_EXPECT_PRELOADED="1" if reopen else "0",
+                       IA_RENPY_NATIVE_GATE_RESULT=str(result/"gate-result.txt"),
                        IA_RENPY_NATIVE_RESULT=str(result/"result.txt"),
                        IA_RENPY_NATIVE_ERROR=str(result/"error.txt"),
                        IA_RENPY_NATIVE_TITLE_RESULT=str(result/"title-result.txt"),
@@ -385,6 +450,14 @@ def main():
             if not title.startswith("NATIVE_TITLE_F10_PASS "):
                 raise RuntimeError("Missing actual native title/F10 evidence")
             print(title,flush=True)
+            gate_result=(result/"gate-result.txt").read_text("ascii")
+            if not args.servidor:
+                expected="NATIVE_START_GATE_TIMEOUT_PASS " if gate_mode=="timeout" else "NATIVE_START_GATE_SKIP_PASS "
+                if not gate_result.startswith(expected) or int(gate_result.split()[-1])<=0:
+                    raise RuntimeError("Missing native bounded wait/skip evidence: "+gate_result)
+            elif not gate_result.startswith(("NATIVE_START_GATE_READY_PASS ","NATIVE_START_GATE_SKIP_PASS ","NATIVE_START_GATE_TIMEOUT_PASS ")):
+                raise RuntimeError("Missing real native Start evidence: "+gate_result)
+            print(gate_result,flush=True)
             status=(side/"client-startup.txt").read_text("ascii")
             if "IA_RENPY_HOOKS_LISTOS" not in status or "RENPY_VERSION=7.3.2.320" not in status:
                 raise RuntimeError("Missing production boot diagnostics")
@@ -404,6 +477,8 @@ def main():
                 while list(side.glob("session-*.json")) and time.monotonic()<end:time.sleep(.25)
                 if list(side.glob("session-*.json")):raise RuntimeError("Worker did not stop")
         launch_and_verify()
+        if not args.servidor:
+            launch_and_verify(gate_mode="timeout")
         if args.servidor:
             import sqlite3
             with sqlite3.connect(side/"memory-v1.sqlite3") as db:
