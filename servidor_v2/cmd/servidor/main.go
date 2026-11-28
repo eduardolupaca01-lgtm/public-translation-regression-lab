@@ -482,7 +482,27 @@ func main(){
  renpyRecoverFlag:=flag.Bool("renpy-recover",false,"Desactivar exclusivamente el traductor Ren'Py")
  renpyInspectFlag:=flag.Bool("renpy-inspect",false,"Inventario Ren'Py de solo lectura")
  renpyPlayFlag:=flag.Bool("renpy-play",false,"Iniciar el juego Ren'Py instalado mediante su ejecutable original")
+ godotInstallFlag:=flag.Bool("godot-install",false,"Instalar complemento propio Godot 4.3, proyecto fuente cerrado")
+ godotRecoverFlag:=flag.Bool("godot-recover",false,"Desactivar complemento Godot propio")
+ godotInspectFlag:=flag.Bool("godot-inspect",false,"Diagnóstico Godot de solo lectura")
+ godotStatusFlag:=flag.Bool("godot-status",false,"Estado Godot")
  flag.Parse()
+ if *godotInstallFlag||*godotRecoverFlag||*godotInspectFlag||*godotStatusFlag{
+  count:=0;for _,v:=range []bool{*godotInstallFlag,*godotRecoverFlag,*godotInspectFlag,*godotStatusFlag}{if v{count++}}
+  valid:=count==1&&*exe!=""&&flag.NArg()==0
+  flag.Visit(func(f *flag.Flag){if f.Name!="game"&&f.Name!="godot-install"&&f.Name!="godot-recover"&&f.Name!="godot-inspect"&&f.Name!="godot-status"&&!(f.Name=="package"&&*godotInstallFlag){valid=false}})
+  if !valid{fmt.Fprintln(os.Stderr,"IA_GODOT_ARGUMENTOS_INVALIDOS");os.Exit(1)}
+  var e error
+  if *godotInspectFlag{var d godotDetection;d,e=detectGodot(*exe);if e==nil{fmt.Println(d.summary())}}
+  if *godotStatusFlag{var s string;s,e=godotStatus(*exe);if e==nil{fmt.Println(s)}}
+  if *godotRecoverFlag{e=godotRecover(*exe);if e==nil{fmt.Println("IA_GODOT_RESTAURADO")}}
+  if *godotInstallFlag{
+   source:=*payload;if source==""{source,e=os.Executable()}
+   if e==nil{var p *packageReader;p,e=readPackage(source);if e==nil{defer p.Close();e=godotInstall(*exe,p)}}
+   if e==nil{fmt.Println("IA_GODOT_INSTALADO_PILOTO")}
+  }
+  if e!=nil{fmt.Fprintln(os.Stderr,e);os.Exit(1)};return
+ }
  if *renpyInstallFlag||*renpyRecoverFlag||*renpyInspectFlag||*renpyPlayFlag{
   count:=0;for _,v:=range []bool{*renpyInstallFlag,*renpyRecoverFlag,*renpyInspectFlag,*renpyPlayFlag}{if v{count++}}
   valid:=count==1&&*exe!=""&&flag.NArg()==0

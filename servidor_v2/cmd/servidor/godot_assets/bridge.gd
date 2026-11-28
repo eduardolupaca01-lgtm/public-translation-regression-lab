@@ -13,7 +13,7 @@ var locale := ""
 var catalog: Translation
 var pending: Array[String] = []
 var seen: Dictionary = {}
-var ready: Dictionary = {}
+var cache_ready: Dictionary = {}
 var current := ""
 var current_locale := ""
 var failed := 0
@@ -84,7 +84,7 @@ func _catalog():
     TranslationServer.add_translation(catalog)
     seen.clear()
     pending.clear()
-    ready.clear()
+    cache_ready.clear()
     walk.clear()
     scene_id = 0
 
@@ -164,7 +164,8 @@ func _scan():
         return
     if scene_id!=scene.get_instance_id() or cursor>=walk.size():
         scene_id=scene.get_instance_id()
-        walk=[weakref(scene)]
+        walk.clear()
+        walk.append(weakref(scene))
         cursor=0
     var count := 0
     var changed := false
@@ -180,9 +181,9 @@ func _scan():
         var s = _surface(n)
         if not _plain(s) or String(TranslationServer.translate(s))!=s:
             continue
-        if ready.has(s):
+        if cache_ready.has(s):
             if String(catalog.get_message(s)).is_empty():
-                catalog.add_message(s,ready[s])
+                catalog.add_message(s,cache_ready[s])
                 applied+=1
                 changed=true
         elif not seen.has(s) and seen.size()<4096:
@@ -206,7 +207,7 @@ func _response(result: int, code: int, _headers: PackedStringArray, body: Packed
         return
     var target: String=d.text
     if target!=s and _plain(target) and _numbers(target)==_numbers(s):
-        ready[s]=target
+        cache_ready[s]=target
         accepted+=1
     phase="Cola al dia" if pending.is_empty() else "Traduciendo"
 

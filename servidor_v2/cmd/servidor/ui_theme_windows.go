@@ -100,7 +100,7 @@ func iaThemeDestroy(){
 }
 func iaApplyControlFont(window uintptr,klass string,id int,title string){
     var font=iaThemeFontNormal
-    if id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||(id>=300&&id<=305){
+    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||(id>=300&&id<=305){
         font=iaThemeFontButton
     }
     if klass=="STATIC"&&font!=0{
@@ -170,11 +170,15 @@ func iaDrawButton(param uintptr)bool{
     case 300: text="REN'PY"
     case 301: text="RPG"
     case 302: text="WEB"
-    case 303: text="04"
+    case 303: text="GODOT"
     case 304: text="05"
     case 305: text="+"
     case iaCmdBrowse: text="EXE"
     case iaCmdWebBrowse: text="EXE"
+    case iaCmdGodotBrowse: text="EXE / GODOT"
+    case iaCmdGodotInstall: text="2. INSTALAR PILOTO"
+    case iaCmdGodotRecover: text="Restaurar Godot"
+    case iaCmdGodotStatus: text="Estado IA Traductora"
     case iaCmdRenpyBrowse: text="EXE"
     case iaCmdRenpyInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdRenpyRecover: text="Restaurar Ren'Py"
@@ -188,8 +192,8 @@ func iaDrawButton(param uintptr)bool{
     case iaCmdRecover: text="Recuperar inicio RPG"
     default: return false
     }
-    activeNav:=(id==300&&iaCurrentUI.renpyActive)||(id==301&&!iaCurrentUI.webActive&&!iaCurrentUI.renpyActive)||(id==302&&iaCurrentUI.webActive)
-    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||activeNav{
+    activeNav:=(id==300&&iaCurrentUI.renpyActive)||(id==301&&!iaCurrentUI.webActive&&!iaCurrentUI.renpyActive&&!iaCurrentUI.godotActive)||(id==302&&iaCurrentUI.webActive)||(id==303&&iaCurrentUI.godotActive)
+    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||activeNav{
         background=iaRGB(0,96,225)
     }else if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover{
         background=iaRGB(221,230,244)
@@ -200,7 +204,7 @@ func iaDrawButton(param uintptr)bool{
             foreground=iaRGB(205,219,240)
         }
     }
-    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==301||id==302){
+    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==301||id==302){
         // Win32 ODS_DISABLED: visibly unavailable, not merely unclickable.
         background=iaRGB(219,227,238);foreground=iaRGB(91,106,127)
     }else if data.ItemState&1!=0{

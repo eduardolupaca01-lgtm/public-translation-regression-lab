@@ -33,6 +33,7 @@ const(
     iaWMWebProgress=0x8002
     iaWMWebDone=0x8003
     iaWMRenpyDone=0x8004
+    iaWMGodotDone=0x8005
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -51,6 +52,10 @@ const(
     iaCmdRenpyInstall=110
     iaCmdRenpyRecover=111
     iaCmdRenpyStatus=112
+    iaCmdGodotBrowse=113
+    iaCmdGodotInstall=114
+    iaCmdGodotRecover=115
+    iaCmdGodotStatus=116
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -132,6 +137,10 @@ type iaUI struct{
     recoverBtn uintptr
     cloneBtn uintptr
     jsonBtn uintptr
+    godotBtn uintptr
+    godotActive,godotReady bool
+    godotInfo,godotInput,godotBrowse,godotInstall,godotRecover,godotCheck,godotLogs,godotStatus uintptr
+    godotFile,godotLogText,godotResult string
     renpyBtn uintptr
     renpyActive bool
     renpyInfo,renpyInput,renpyBrowse,renpyInstall,renpyRecover,renpyCheck,renpyLogs,renpyStatus uintptr
@@ -346,7 +355,7 @@ func iaChooseFile(owner uintptr,filter []uint16,caption string)(selected string,
 // Keep action availability independent from control captions. In particular,
  // a recognized offline-only layout must never dispatch the normal installer.
 func iaRPGActionAllowed(ui *iaUI,command int)bool{
-    if ui.busy||ui.webActive||ui.renpyActive||ui.gameFile==""{return false}
+    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.gameFile==""{return false}
     if ui.jsonPilot{
         switch command{
         case iaCmdInstall,iaCmdJSONCopy:return !ui.jsonRecovery
@@ -569,6 +578,16 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.renpyRecover{iaStartRenpy(ui,true)}
         case iaCmdRenpyStatus:
             if lparam==ui.renpyCheck&&ui.renpyActive&&!ui.busy{iaRenpyStatus(ui)}
+        case 303:
+            if lparam==ui.godotBtn{iaSwitchProgram(ui,3)}
+        case iaCmdGodotBrowse:
+            if lparam==ui.godotBrowse&&ui.godotActive&&!ui.busy{iaGodotSelect(ui)}
+        case iaCmdGodotInstall:
+            if lparam==ui.godotInstall{iaGodotAction(ui,false)}
+        case iaCmdGodotRecover:
+            if lparam==ui.godotRecover{iaGodotAction(ui,true)}
+        case iaCmdGodotStatus:
+            if lparam==ui.godotCheck&&ui.godotActive&&!ui.busy{iaGodotStatus(ui)}
         case 301:
             if lparam==ui.rpgBtn{iaSwitchSection(ui,false)}
         case 302:
@@ -578,7 +597,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdWebInstall:
             if lparam==ui.webInstall&&iaWebActionAllowed(ui){iaWebInstallAction()}
         case iaCmdBrowse:
-            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive{return 0}
+            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive{return 0}
             file,err:=iaSelectFile(hwnd)
             if err!=nil{
                 iaLog("[IA_SELECTOR_ERROR] "+err.Error())
@@ -646,7 +665,9 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.jsonBtn&&iaRPGActionAllowed(ui,iaCmdJSONCopy){iaJSONPilotAction(false)}
         case iaCmdCopy:
             if lparam==ui.copyBtn{
-                if ui.renpyActive{
+                if ui.godotActive{
+                    if err:=iaCopyDiagnostics(hwnd,ui.godotLogText);err!=nil{iaGodotLog(ui,"IA_GODOT_COPIAR_ERROR")}else{iaSet(ui.godotStatus,"Diagnóstico Godot copiado.")}
+                }else if ui.renpyActive{
                     if err:=iaCopyDiagnostics(hwnd,ui.renpyLogText);err!=nil{iaRenpyLog(ui,"[IA_RENPY_COPIAR_ERROR]")}else{iaSet(ui.renpyStatus,"Diagnóstico Ren'Py copiado.")}
                 }else if ui.webActive{
                     if err:=iaCopyDiagnostics(hwnd,ui.webLogText);err!=nil{
@@ -666,6 +687,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         return 0
     case 0x0113: // WM_TIMER: RenPy progress only
         if wparam==0x5245{iaRenpyTick(ui);return 0}
+    case iaWMGodotDone:
+        iaGodotFinish(ui);return 0
     case iaWMRenpyDone:
         iaRenpyFinish(ui);return 0
     case iaWMWebProgress:
@@ -745,19 +768,20 @@ func runUI(){
     reg,_,_:=iaRegClass.Call(uintptr(unsafe.Pointer(&class)))
     if reg==0{fmt.Fprintln(os.Stderr,"IA_VENTANA_NO_REGISTRADA");return}
     hwnd,_,_:=iaCreateWindow.Call(0,uintptr(unsafe.Pointer(className)),
-        uintptr(unsafe.Pointer(iaUTF16("Servidor R44 — panel WEB"))),iaWSOverlappedWindow,
+        uintptr(unsafe.Pointer(iaUTF16("Servidor R46 — cuatro motores (Godot piloto)"))),iaWSOverlappedWindow,
         100,60,1050,800,0,0,instance,0)
     if hwnd==0{fmt.Fprintln(os.Stderr,"IA_NO_SE_PUEDE_ABRIR_VENTANA");return}
     ui:=&iaCurrentUI;ui.hwnd=hwnd
-    ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R44",0,30,20,360,55,0)
+    ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R46",0,30,20,360,55,0)
     ui.sectionLabel=iaControl(hwnd,"STATIC","RPG",0,233,123,250,40,0)
-    for i,label:=range []string{"REN'PY","RPG","WEB","04","05","+"}{
+    for i,label:=range []string{"REN'PY","RPG","WEB","GODOT","05","+"}{
         style:=uint32(0)
-        if label!="RPG"&&label!="WEB"&&label!="REN'PY"{style|=iaWSDisabled}
+        if label!="RPG"&&label!="WEB"&&label!="REN'PY"&&label!="GODOT"{style|=iaWSDisabled}
         control:=iaControl(hwnd,"BUTTON",label,style,20,127+i*70,169,54,300+i)
         if label=="WEB"{ui.webBtn=control}
         if label=="RPG"{ui.rpgBtn=control}
         if label=="REN'PY"{ui.renpyBtn=control}
+        if label=="GODOT"{ui.godotBtn=control}
     }
     ui.infoLabel=iaControl(hwnd,"STATIC","1. Selecciona el archivo EXE del juego (una copia cerrada):",0,230,187,780,34,0)
     ui.input=iaControl(hwnd,"EDIT","",iaWSBorder|iaESReadOnly,230,227,597,44,0)
@@ -780,6 +804,7 @@ func runUI(){
     if ui.titleLabel!=0{iaInvalidateRect.Call(ui.titleLabel,0,1)}
     iaCreateWebControls(ui)
     iaCreateRenpyControls(ui)
+    iaCreateGodotControls(ui)
     iaSwitchSection(ui,false)
     iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". MV/MZ/VX Ace, XP experimental, SOLData. Acciones separadas: INSTALAR TRADUCTOR, CREAR COPIA VX ACE y CREAR COPIA MV/JSON. Motor local OPUS.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
@@ -789,7 +814,7 @@ func runUI(){
         if int32(success)<=0{break}
         // F10 is local to this UI message loop. No global hotkey,
         // hooks, process injection, or interception inside a game.
-        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive{
+        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive{
             if msg.LParam&(1<<30)==0{
                 iaUser32.NewProc("MessageBoxW").Call(hwnd,uintptr(unsafe.Pointer(iaUTF16(ui.jsonSummary))),uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Estado JSON"))),0x40)
             }
