@@ -176,6 +176,34 @@ def extra_pack(path,version,name,text):
     entry=struct.pack("<I",len(raw))+raw+struct.pack("<QQ",offset,len(data))+hashlib.md5(data).digest()
     path.write_bytes(header+entry+data)
 
+def fixture_source_fingerprint(project):
+    # Canonical text fingerprint: check same authored fixture on Linux and
+    # Windows without treating CRLF/LF as a different source.
+    names=("project.godot","probe.tscn","probe.gd","original.gd")
+    return {name:hashlib.sha256((project/name).read_text("utf8").encode("utf8")).hexdigest() for name in names}
+
+def install_official_30_export(project,template,root,exe):
+    # Godot 3.0 official headless editor has produced the original PCK in
+    # the Linux job of THIS run. Pair it with the unmodified 3.0.6 Windows
+    # release template, the documented separate-PCK deployment.
+    folder=Path(os.environ["GODOT_CLASSIC30_PCK_DIR"])
+    pack=folder/"Game.pck"
+    receipt=json.loads((folder/"receipt.json").read_text("utf8"))
+    if receipt.get("schema")!="ia-godot-30-official-qa-pack-v1" or receipt.get("version")!="3.0.6" or receipt.get("commit")!=os.environ["GITHUB_SHA"]:
+        raise RuntimeError("Wrong 3.0 official PCK receipt or commit")
+    if receipt.get("sources")!=fixture_source_fingerprint(project):
+        raise RuntimeError("Official export fixture source differs")
+    if not pack.is_file() or sha(pack)!=receipt.get("pck_sha256") or pack.stat().st_size!=receipt.get("pck_size"):
+        raise RuntimeError("Official 3.0 exported PCK checksum/size differs")
+    with pack.open("rb") as f:header=f.read(88)
+    if len(header)!=88 or struct.unpack_from("<4I",header)!=(0x43504447,1,3,0) or not struct.unpack_from("<I",header,84)[0]:
+        raise RuntimeError("Invalid official 3.0 PCK format")
+    shutil.copyfile(template,exe)
+    shutil.copyfile(pack,root/"Game.pck")
+    if sha(exe)!=sha(template) or sha(root/"Game.pck")!=receipt["pck_sha256"]:
+        raise RuntimeError("Original template/pack copy differs")
+    return "GODOT_30_OFFICIAL_LINUX_PCK_WINDOWS_TEMPLATE_READY"
+
 def export(editor,template,work,version,embedded):
     project=work/"export-source"
     prepare_source(project,version,exported=True)
@@ -204,7 +232,12 @@ codesign/enable=false
     (project/"export_presets.cfg").write_text(preset,encoding="utf8")
     root=work/"Game copy";root.mkdir()
     exe=root/"Game.exe"
-    out=run([editor,"--no-window","--path",project,"--export","Classic",exe],timeout=240)
+    if version=="3.0.6":
+        if embedded:raise RuntimeError("Godot 3.0 editor has no official embedded export option")
+        out=install_official_30_export(project,template,root,exe)
+        print(out,flush=True)
+    else:
+        out=run([editor,"--no-window","--path",project,"--export","Classic",exe],timeout=240)
     if not exe.is_file() or exe.stat().st_size<1000000:
         raise RuntimeError("Official classic export did not produce its original EXE\n"+out[-12000:])
     if (root/"Game.pck").is_file()==embedded:raise RuntimeError("Wrong original export format")
