@@ -204,7 +204,9 @@ func _scan():
         var node=walk[cursor].get_ref()
         cursor+=1
         budget-=1
-        if not is_instance_valid(node) or node==self:
+        # Godot 3.0 Windows has no is_instance_valid built-in.
+        # WeakRef.get_ref() returns null when its object was freed.
+        if node==null or node==self or not node.is_inside_tree():
             continue
         for child in node.get_children():
             if walk.size()<20000:
