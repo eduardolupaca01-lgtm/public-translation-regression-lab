@@ -55,11 +55,9 @@ class DurableTranslationCache:
         lock_path = self._guard_directory / f"stripe-{digest[0]:02x}.lock"
         deadline = time.monotonic() + 60.0
         with lock_path.open("a+b") as handle:
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                # A one-byte region is required by Windows msvcrt.locking.
-                handle.write(b"\x00")
-                handle.flush()
+            # Windows supports locking beyond EOF. Acquire the region
+            # before initializing an empty stripe: two concurrent openers
+            # must not write/flush while the other holds its byte lock.
             while True:
                 try:
                     if os.name == "nt":
@@ -79,6 +77,10 @@ class DurableTranslationCache:
                         raise TimeoutError("CACHE_SINGLEFLIGHT_LOCK_TIMEOUT") from exc
                     time.sleep(0.025)
             try:
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\x00")
+                    handle.flush()
                 yield
             finally:
                 if os.name == "nt":

@@ -38,11 +38,13 @@ func godotModernPack(d godotDetection)bool{
  }
  return false
 }
+func godotClassicPack(d godotDetection)bool{return d.PackFormat==1&&godotClassic3(d.Version)&&d.Version!="3.x"}
+func godotAdmittedPack(d godotDetection)bool{return godotModernPack(d)||godotClassicPack(d)}
 func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  d.Block="FORMATO_EXPORTADO_NO_VERIFICADO"
  if d.Encrypted{d.Block="DIRECTORIO_CIFRADO";return d}
- if !godotModern(d.Version){d.Block="VERSION_GODOT_NO_CERTIFICADA";return d}
- if !godotModernPack(d){d.Block="FORMATO_PCK_NO_CERTIFICADO";return d}
+ if !godotSupported(d.Version){d.Block="VERSION_GODOT_NO_CERTIFICADA";return d}
+ if !godotAdmittedPack(d){d.Block="FORMATO_PCK_NO_CERTIFICADO";return d}
  if !godotAbsent(filepath.Join(d.Root,"project.godot"))||!godotAbsent(filepath.Join(d.Root,"engine.cfg")){d.Block="FUENTE_Y_EXPORTACION_AMBIGUAS";return d}
  image,e:=pe.NewFile(exe)
  if e!=nil||image.Machine!=pe.IMAGE_FILE_MACHINE_AMD64||image.Characteristics&0x2000!=0{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
@@ -67,7 +69,7 @@ func godotAdditionalPacks(d godotDetection)([]string,error){
   if len(names)>=32||!godotFile(p){return nil,godotErr("PCK_ADICIONAL_NO_VERIFICADO")}
   f,e:=os.Open(p);if e!=nil{return nil,godotErr("PCK_ADICIONAL_NO_VERIFICADO")}
   extra,e:=godotPCKHeader(f,0);f.Close()
-  if e!=nil||!godotModernPack(extra)||extra.Encrypted||godotFamily(extra.Version)!=godotFamily(d.Version){return nil,godotErr("PCK_ADICIONAL_VERSION_O_CIFRADO")}
+  if e!=nil||!godotAdmittedPack(extra)||extra.Encrypted||godotFamily(extra.Version)!=godotFamily(d.Version){return nil,godotErr("PCK_ADICIONAL_VERSION_O_CIFRADO")}
   if e=godotPackInventory(p,0,false);e!=nil{return nil,godotErr("PCK_ADICIONAL_CONFLICTO")}
   names=append(names,p)
  }
@@ -78,13 +80,16 @@ func godotPackContract(filename string,offset int64)error{return godotPackInvent
 func godotPackInventory(filename string,offset int64,requireProject bool)error{
  if !godotFile(filename){return godotErr("PCK_NO_VERIFICADO")}
  f,e:=os.Open(filename);if e!=nil{return godotErr("PCK_NO_VERIFICADO")};defer f.Close()
- st,e:=f.Stat();if e!=nil||offset<0||offset>st.Size()-100{return godotErr("PCK_INVALIDO")}
+ st,e:=f.Stat();if e!=nil||offset<0||offset>st.Size()-88{return godotErr("PCK_INVALIDO")}
+ header,e:=godotPCKHeader(f,offset)
+ if e!=nil{return e}
+ if godotClassicPack(header){return godotClassicPackInventory(f,offset,header,requireProject)}
+ if offset>st.Size()-100{return godotErr("PCK_INVALIDO")}
  var h [104]byte
  if _,e=f.ReadAt(h[:100],offset);e!=nil{return godotErr("PCK_INVALIDO")}
  u:=binary.LittleEndian
  format,flags:=u.Uint32(h[4:]),u.Uint32(h[20:])
- header,e:=godotPCKHeader(f,offset)
- if e!=nil||!godotModernPack(header)||header.Encrypted||flags &^ uint32(2)!=0||header.Files>250000{return godotErr("PCK_NO_ADMITIDO")}
+ if !godotModernPack(header)||header.Encrypted||flags &^ uint32(2)!=0||header.Files>250000{return godotErr("PCK_NO_ADMITIDO")}
  limit:=uint64(st.Size())
  if offset>0&&st.Size()>=12{
   var tail [12]byte

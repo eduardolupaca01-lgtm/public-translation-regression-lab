@@ -482,7 +482,7 @@ func main(){
  renpyRecoverFlag:=flag.Bool("renpy-recover",false,"Desactivar exclusivamente el traductor Ren'Py")
  renpyInspectFlag:=flag.Bool("renpy-inspect",false,"Inventario Ren'Py de solo lectura")
  renpyPlayFlag:=flag.Bool("renpy-play",false,"Iniciar el juego Ren'Py instalado mediante su ejecutable original")
- godotInstallFlag:=flag.Bool("godot-install",false,"Instalar complemento propio Godot 4.3 en copia cerrada, fuente o exportacion admitida")
+ godotInstallFlag:=flag.Bool("godot-install",false,"Instalar complemento propio Godot 3.x/4.x en copia cerrada admitida")
  godotRecoverFlag:=flag.Bool("godot-recover",false,"Desactivar complemento Godot propio")
  godotInspectFlag:=flag.Bool("godot-inspect",false,"Diagnóstico Godot de solo lectura")
  godotStatusFlag:=flag.Bool("godot-status",false,"Estado Godot")

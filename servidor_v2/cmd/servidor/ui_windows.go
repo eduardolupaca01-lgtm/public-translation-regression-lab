@@ -138,7 +138,7 @@ type iaUI struct{
     cloneBtn uintptr
     jsonBtn uintptr
     godotBtn uintptr
-    godotActive,godotReady bool
+    godotActive,godotReady,godotRecoverReady bool
     godotInfo,godotInput,godotBrowse,godotInstall,godotRecover,godotCheck,godotLogs,godotStatus uintptr
     godotFile,godotLogText,godotResult string
     renpyBtn uintptr

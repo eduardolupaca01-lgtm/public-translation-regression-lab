@@ -72,7 +72,17 @@ def fixture_script():
     if not check(choices==1,"original button signal changed"): return
     if not check(protected_text.text=="Hello %s"''')
     text=replace_once(text,'    print("GODOT_R1_NATIVE_CONTRACT_OK")','    write_receipt("'+MARKER+'")')
+    if text.count("    Input.parse_input_event(key)")!=3:raise RuntimeError("unexpected F10 fixture")
+    text=text.replace("    Input.parse_input_event(key)","    dispatch_test_key(key)")
     text+='''
+func dispatch_test_key(event: InputEventKey):
+    # Early headless displays do not forward parsed events to their window.
+    # Push through the actual viewport dispatch, not the bridge handler.
+    if int(Engine.get_version_info().minor)<=2:
+        get_viewport().push_input(event)
+    else:
+        Input.parse_input_event(event)
+
 func write_receipt(value: String):
     var f=FileAccess.open(OS.get_environment("IA_GODOT_R2_RECEIPT"),FileAccess.WRITE)
     if f!=null:
