@@ -143,7 +143,7 @@ def expected_engine(worker,models):
             expected["models/"+lang+"/"+name]=sha(path)
     return expected
 
-def verify_real(servidor,worker,models,exe,work,embedded):
+def verify_real(servidor,worker,models,exe,work,embedded,version="4.3"):
     root=exe.parent
     tag="embedded" if embedded else "external"
     hashes={p.name:sha(p) for p in root.iterdir() if p.is_file()}
@@ -158,7 +158,8 @@ def verify_real(servidor,worker,models,exe,work,embedded):
     expected_pack=exe.name if embedded else "Game.pck"
     if target["kind"]!=tag+"-pck" or target["launcher"]!=exe.name or target["pack"]!=expected_pack or target["launcher_sha256"]!=hashes[exe.name] or target["pack_sha256"]!=hashes[expected_pack]:
         raise RuntimeError("Installed owner does not match original export")
-    if sha(root/"ia_godot_bridge"/"bridge.gd")!=sha(BRIDGE):
+    bridge_file=BRIDGE if version=="4.3" else BRIDGE.with_name("bridge_modern.gd")
+    if sha(root/"ia_godot_bridge"/"bridge.gd")!=sha(bridge_file):
         raise RuntimeError("Wrong embedded production bridge")
     expected=expected_engine(worker,models)
     if owner["engine_sha256"]!=expected:
@@ -197,6 +198,7 @@ def main():
     parser.add_argument("--servidor",type=Path,required=True)
     parser.add_argument("--worker",type=Path,required=True)
     parser.add_argument("--models",type=Path,required=True)
+    parser.add_argument("--family",default="4.3")
     args=parser.parse_args()
     if sys.platform!="win32":raise RuntimeError("Windows official export acceptance requires Windows")
     editor=Path(os.environ["GODOT43"]).resolve()
@@ -205,9 +207,10 @@ def main():
         work=Path(tmp)
         template=extract_template(templates,work)
         script=real_script()
+        os.environ["IA_GODOT_TEST_FAMILY"]=args.family
         for embedded in (False,True):
-            exe=export(editor,template,work,embedded,script=script)
-            verify_real(args.servidor.resolve(),args.worker.resolve(),args.models.resolve(),exe,work,embedded)
+            exe=export(editor,template,work,embedded,script=script,version=args.family)
+            verify_real(args.servidor.resolve(),args.worker.resolve(),args.models.resolve(),exe,work,embedded,version=args.family)
         print("GODOT_R3_OFFICIAL_WINDOWS_EXPORTS_REAL_OPUS_PASS",flush=True)
 if __name__=="__main__":
     main()

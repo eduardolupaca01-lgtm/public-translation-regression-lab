@@ -12,6 +12,7 @@ import (
  "os"
  "path"
  "path/filepath"
+ "sort"
  "strings"
  "unicode/utf8"
 )
@@ -25,44 +26,88 @@ type godotTarget struct{
  Pack string `json:"pack"`
  LauncherSHA string `json:"launcher_sha256"`
  PackSHA string `json:"pack_sha256"`
+ Extras map[string]string `json:"extras_sha256,omitempty"`
 }
 
+func godotModernPack(d godotDetection)bool{
+ if !godotModern(d.Version){return false}
+ switch d.PackFormat{
+ case 2:return true
+ case 3:return godotFamily(d.Version)=="4.5"||godotFamily(d.Version)=="4.6"||godotFamily(d.Version)=="4.7"
+ case 4:return godotFamily(d.Version)=="4.7"
+ }
+ return false
+}
 func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  d.Block="FORMATO_EXPORTADO_NO_VERIFICADO"
  if d.Encrypted{d.Block="DIRECTORIO_CIFRADO";return d}
- if d.PackFormat!=2{d.Block="FORMATO_PCK_NO_CERTIFICADO";return d}
- if !strings.HasPrefix(d.Version,"4.3."){d.Block="VERSION_GODOT_NO_CERTIFICADA";return d}
- if !godotAbsent(filepath.Join(d.Root,"project.godot")){d.Block="FUENTE_Y_EXPORTACION_AMBIGUAS";return d}
+ if !godotModern(d.Version){d.Block="VERSION_GODOT_NO_CERTIFICADA";return d}
+ if !godotModernPack(d){d.Block="FORMATO_PCK_NO_CERTIFICADO";return d}
+ if !godotAbsent(filepath.Join(d.Root,"project.godot"))||!godotAbsent(filepath.Join(d.Root,"engine.cfg")){d.Block="FUENTE_Y_EXPORTACION_AMBIGUAS";return d}
  image,e:=pe.NewFile(exe)
  if e!=nil||image.Machine!=pe.IMAGE_FILE_MACHINE_AMD64||image.Characteristics&0x2000!=0{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
+ defer image.Close()
  if _,ok:=image.OptionalHeader.(*pe.OptionalHeader64);!ok{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
- if d.Kind=="embedded-pck"{
-  // A separate competing pack makes installation ownership ambiguous.
-  for _,p:=range []string{strings.TrimSuffix(d.Launcher,filepath.Ext(d.Launcher))+".pck",d.Launcher+".pck"}{
-   if !godotAbsent(p){d.Block="PCK_AMBIGUO";return d}
-  }
- }
  if e=godotPackContract(d.PackPath,d.PackOffset);e!=nil{d.Block=e.Error();return d}
- d.ExportReady=true;d.Block="";return d
+ // The game's own runtime decides if and when to load supplementary
+ // packs. Never auto-load, merge, rewrite or change the priority of them.
+ // Validate the complete visible root inventory and reject collisions
+ // with the translator before permitting an installation.
+ extras,e:=godotAdditionalPacks(d)
+ if e!=nil{d.Block=e.Error();return d}
+ d.Extras=extras;d.ExportReady=true;d.Block="";return d
 }
-func godotPackContract(filename string,offset int64)error{
+func godotAdditionalPacks(d godotDetection)([]string,error){
+ entries,e:=os.ReadDir(d.Root);if e!=nil{return nil,godotErr("PCK_INVENTARIO_NO_VERIFICADO")}
+ names:=[]string{}
+ for _,entry:=range entries{
+  if !strings.EqualFold(filepath.Ext(entry.Name()),".pck"){continue}
+  p:=filepath.Join(d.Root,entry.Name())
+  if filepath.Clean(p)==filepath.Clean(d.PackPath){continue}
+  if len(names)>=32||!godotFile(p){return nil,godotErr("PCK_ADICIONAL_NO_VERIFICADO")}
+  f,e:=os.Open(p);if e!=nil{return nil,godotErr("PCK_ADICIONAL_NO_VERIFICADO")}
+  extra,e:=godotPCKHeader(f,0);f.Close()
+  if e!=nil||!godotModernPack(extra)||extra.Encrypted||godotFamily(extra.Version)!=godotFamily(d.Version){return nil,godotErr("PCK_ADICIONAL_VERSION_O_CIFRADO")}
+  if e=godotPackInventory(p,0,false);e!=nil{return nil,godotErr("PCK_ADICIONAL_CONFLICTO")}
+  names=append(names,p)
+ }
+ sort.Strings(names)
+ return names,nil
+}
+func godotPackContract(filename string,offset int64)error{return godotPackInventory(filename,offset,true)}
+func godotPackInventory(filename string,offset int64,requireProject bool)error{
  if !godotFile(filename){return godotErr("PCK_NO_VERIFICADO")}
  f,e:=os.Open(filename);if e!=nil{return godotErr("PCK_NO_VERIFICADO")};defer f.Close()
  st,e:=f.Stat();if e!=nil||offset<0||offset>st.Size()-100{return godotErr("PCK_INVALIDO")}
- var h [100]byte
- if _,e=f.ReadAt(h[:],offset);e!=nil{return godotErr("PCK_INVALIDO")}
+ var h [104]byte
+ if _,e=f.ReadAt(h[:100],offset);e!=nil{return godotErr("PCK_INVALIDO")}
  u:=binary.LittleEndian
- flags,count:=u.Uint32(h[20:]),u.Uint32(h[96:])
- if string(h[:4])!="GDPC"||u.Uint32(h[4:])!=2||u.Uint32(h[8:])!=4||u.Uint32(h[12:])!=3||flags &^ uint32(2)!=0||count==0||count>250000{return godotErr("PCK_NO_ADMITIDO")}
+ format,flags:=u.Uint32(h[4:]),u.Uint32(h[20:])
+ header,e:=godotPCKHeader(f,offset)
+ if e!=nil||!godotModernPack(header)||header.Encrypted||flags &^ uint32(2)!=0||header.Files>250000{return godotErr("PCK_NO_ADMITIDO")}
  limit:=uint64(st.Size())
  if offset>0&&st.Size()>=12{
   var tail [12]byte
-  if _,e=f.ReadAt(tail[:],st.Size()-12);e==nil&&string(tail[8:])=="GDPC"&&u.Uint64(tail[:8])==uint64(st.Size()-12-offset){limit-=12}
+  if _,e=f.ReadAt(tail[:],st.Size()-12);e==nil&&string(tail[8:])=="GDPC"&&u.Uint64(tail[:])==uint64(st.Size()-12-offset){limit-=12}
  }
- start:=uint64(offset);base:=u.Uint64(h[24:32])
- if flags&2!=0{if base>limit-start{return godotErr("PCK_BASE_INVALIDA")};base+=start}
- if base<start+100||base>limit||base-start-100>godotMaxDirectory{return godotErr("PCK_BASE_INVALIDA")}
- rd:=bufio.NewReader(io.NewSectionReader(f,offset+100,int64(base-start-100)))
+ start:=uint64(offset);base:=u.Uint64(h[24:32]);count:=header.Files
+ if start>limit{return godotErr("PCK_BASE_INVALIDA")}
+ if format>=3||flags&2!=0{if base>limit-start{return godotErr("PCK_BASE_INVALIDA")};base+=start}
+ var dirStart,dirEnd,dataEnd uint64
+ if format==2{
+  dirStart=start+100;dirEnd=base;dataEnd=limit
+  if base<dirStart||base>limit{return godotErr("PCK_BASE_INVALIDA")}
+ }else{
+  // V3/V4 move the file data before the directory and store both
+  // offsets relative to the pack start (regardless of the legacy flag).
+  dir:=u.Uint64(h[32:40])
+  if dir>limit-start||dir<104||base<start+104||base>start+dir||start+dir>limit-4{return godotErr("PCK_DIRECTORIO_OFFSET_INVALIDO")}
+  dirStart=start+dir+4;dirEnd=limit;dataEnd=start+dir
+  var c [4]byte
+  if _,e=f.ReadAt(c[:],int64(start+dir));e!=nil||u.Uint32(c[:])!=count{return godotErr("PCK_DIRECTORIO_INVALIDO")}
+ }
+ if dirEnd<dirStart||dirEnd-dirStart>godotMaxDirectory||dataEnd<base{return godotErr("PCK_BASE_INVALIDA")}
+ rd:=bufio.NewReader(io.NewSectionReader(f,int64(dirStart),int64(dirEnd-dirStart)))
  seen:=make(map[string]bool)
  var projectOffset,projectSize uint64
  var projectMD5 [16]byte
@@ -77,18 +122,21 @@ func godotPackContract(filename string,offset int64)error{
   if name==""||name=="."||name==".."||path.Clean(name)!=name||strings.HasPrefix(name,"/")||strings.HasPrefix(name,"../")||strings.ContainsAny(name,"\\:\x00"){return godotErr("PCK_RUTA_INVALIDA")}
   lower:=strings.ToLower(name)
   if seen[lower]{return godotErr("PCK_RUTAS_AMBIGUAS")};seen[lower]=true
-  if lower=="override.cfg"||lower=="project.godot"||lower=="ia_godot_bridge"||strings.HasPrefix(lower,"ia_godot_bridge/")||lower==strings.ToLower(godotSide)||strings.HasPrefix(lower,strings.ToLower(godotSide)+"/"){return godotErr("PCK_COLISION_PROPIEDAD")}
+  if lower=="override.cfg"||lower=="project.godot"||lower=="engine.cfg"||lower=="ia_godot_bridge"||strings.HasPrefix(lower,"ia_godot_bridge/")||lower==strings.ToLower(godotSide)||strings.HasPrefix(lower,strings.ToLower(godotSide)+"/"){return godotErr("PCK_COLISION_PROPIEDAD")}
   if strings.HasSuffix(lower,".cs")||strings.HasSuffix(lower,".gdextension"){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
   var entry [36]byte
   if _,e=io.ReadFull(rd,entry[:]);e!=nil{return godotErr("PCK_DIRECTORIO_INVALIDO")}
   rel,size:=u.Uint64(entry[:8]),u.Uint64(entry[8:16])
-  if u.Uint32(entry[32:])!=0||rel>limit-base||size>limit-base-rel{return godotErr("PCK_DATOS_CIFRADOS_O_INVALIDOS")}
+  if u.Uint32(entry[32:])!=0||rel>dataEnd-base||size>dataEnd-base-rel{return godotErr("PCK_DATOS_CIFRADOS_O_INVALIDOS")}
   if lower=="project.binary"{
    if name!="project.binary"||size<8||size>godotMaxProject{return godotErr("PCK_PROYECTO_INVALIDO")}
    projectOffset,projectSize=base+rel,size;copy(projectMD5[:],entry[16:32])
   }
  }
- if projectSize==0{return godotErr("PCK_PROYECTO_AUSENTE")}
+ if projectSize==0{
+  if requireProject{return godotErr("PCK_PROYECTO_AUSENTE")}
+  return nil
+ }
  raw:=make([]byte,int(projectSize))
  if _,e=f.ReadAt(raw,int64(projectOffset));e!=nil||md5.Sum(raw)!=projectMD5{return godotErr("PCK_PROYECTO_INTEGRO_NO_VERIFICADO")}
  return godotProjectBinaryContract(raw)
@@ -125,13 +173,26 @@ func godotTargetFor(d godotDetection)(*godotTarget,error){
  exeSHA,e:=digestFile(d.Launcher);if e!=nil{return nil,godotErr("EXE_SHA")}
  packSHA:=exeSHA
  if d.Launcher!=d.PackPath{packSHA,e=digestFile(d.PackPath);if e!=nil{return nil,godotErr("PCK_SHA")}}
- return &godotTarget{d.Kind,filepath.Base(d.Launcher),filepath.Base(d.PackPath),exeSHA,packSHA},nil
+ target:=&godotTarget{Kind:d.Kind,Launcher:filepath.Base(d.Launcher),Pack:filepath.Base(d.PackPath),LauncherSHA:exeSHA,PackSHA:packSHA}
+ if len(d.Extras)>0{
+  target.Extras=map[string]string{}
+  for _,p:=range d.Extras{
+   if filepath.Dir(p)!=d.Root||!godotFile(p){return nil,godotErr("PCK_ADICIONAL_NO_VERIFICADO")}
+   digest,e:=digestFile(p);if e!=nil{return nil,godotErr("PCK_ADICIONAL_SHA")}
+   target.Extras[filepath.Base(p)]=digest
+  }
+ }
+ return target,nil
 }
 func godotSameTarget(a,b *godotTarget)bool{
  if a==nil||b==nil{return a==nil&&b==nil}
- return *a==*b
+ if a.Kind!=b.Kind||a.Launcher!=b.Launcher||a.Pack!=b.Pack||a.LauncherSHA!=b.LauncherSHA||a.PackSHA!=b.PackSHA||len(a.Extras)!=len(b.Extras){return false}
+ for name,digest:=range a.Extras{if b.Extras[name]!=digest{return false}}
+ return true
 }
 func godotTargetNamesMatch(t *godotTarget,d godotDetection)bool{
  if d.Kind=="source"{return t==nil}
- return t!=nil&&d.ExportReady&&t.Kind==d.Kind&&t.Launcher==filepath.Base(d.Launcher)&&t.Pack==filepath.Base(d.PackPath)
+ if t==nil||!d.ExportReady||t.Kind!=d.Kind||t.Launcher!=filepath.Base(d.Launcher)||t.Pack!=filepath.Base(d.PackPath)||len(t.Extras)!=len(d.Extras){return false}
+ for _,p:=range d.Extras{if t.Extras[filepath.Base(p)]==""{return false}}
+ return true
 }

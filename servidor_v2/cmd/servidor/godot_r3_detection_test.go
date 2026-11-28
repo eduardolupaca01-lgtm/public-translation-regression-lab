@@ -32,12 +32,12 @@ func godotR3EmbeddedFixture(h []byte) []byte{
  return append(raw,tail...)
 }
 
-func TestGodotR3RecognizesNewPackFormatsWithoutEnablingInstallation(t *testing.T){
+func TestGodotR3RecognizesHeadersWithoutTreatingFakePEAsInstallable(t *testing.T){
  for _,tc:=range []struct{format,minor,flags uint32;version,block string}{
-  {2,4,0,"4.4.1","VERSION_GODOT_NO_CERTIFICADA"},
-  {3,5,0,"4.5.1","FORMATO_PCK_NO_CERTIFICADO"},
+  {2,4,0,"4.4.1","EXE_PE_X64_NO_VERIFICADO"},
+  {3,5,0,"4.5.1","EXE_PE_X64_NO_VERIFICADO"},
   {3,6,1,"4.6.1","DIRECTORIO_CIFRADO"},
-  {4,7,0,"4.7.1","FORMATO_PCK_NO_CERTIFICADO"},
+  {4,7,0,"4.7.1","EXE_PE_X64_NO_VERIFICADO"},
  }{
   t.Run(tc.version,func(t *testing.T){
    root:=t.TempDir();p:=filepath.Join(root,"Game.exe")
@@ -46,7 +46,7 @@ func TestGodotR3RecognizesNewPackFormatsWithoutEnablingInstallation(t *testing.T
    d,e:=detectGodot(p)
    if e!=nil||d.Kind!="embedded-pck"||d.PackFormat!=tc.format||d.PackFlags!=tc.flags||d.Version!=tc.version||d.Files!=3||d.Block!=tc.block||d.installable(){t.Fatal(d,e)}
    if !strings.Contains(d.summary(),"piloto_instalable=false"){t.Fatal(d.summary())}
-   if e:=godotInstall(p,nil);e==nil||e.Error()!="IA_GODOT_PERFIL_43_NO_HABILITADO"{t.Fatal("uncertified version installed",e)}
+   if e:=godotInstall(p,nil);e==nil||e.Error()!="IA_GODOT_PERFIL_NO_HABILITADO"{t.Fatal("uncertified version installed",e)}
    after,e:=os.ReadFile(p);if e!=nil||!bytes.Equal(after,raw){t.Fatal("original changed",e)}
    if !godotAbsent(filepath.Join(root,godotSide)){t.Fatal("unexpected installation")}
    standalone:=filepath.Join(root,"Other.pck")

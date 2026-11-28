@@ -54,6 +54,10 @@ def fixture_script():
     var original = get_node_or_null("/root/OriginalGame")
     if not check(original != null and original.marker=="unchanged","original autoload lost"): return
     if not check(OS.has_feature("template"),"not running an exported template"): return
+    var expected_version=OS.get_environment("IA_GODOT_TEST_FAMILY")
+    if not expected_version.is_empty():
+        var info=Engine.get_version_info()
+        if not check(str(info.major)+"."+str(info.minor)==expected_version,"wrong original runtime version"): return
     if OS.get_environment("IA_GODOT_R2_MODE")=="plain":
         if not check(bridge==null,"foreign bridge active before install/after restore"): return
         if not check(String(TranslationServer.translate(en.text))==en.text,"original game translated without bridge"): return
@@ -120,11 +124,11 @@ application/modify_resources=false
 codesign/enable=false
 '''
 
-def export(editor,template,work,embedded,script=None):
+def export(editor,template,work,embedded,script=None,version="4.3"):
     kind="embedded" if embedded else "external"
     project=work/("source-"+kind);project.mkdir()
     game=work/("game "+kind);game.mkdir()
-    (project/"project.godot").write_text(PROJECT+'\n[autoload]\nOriginalGame="*res://original.gd"\n',encoding="utf8")
+    (project/"project.godot").write_text(PROJECT.replace('PackedStringArray("4.3",','PackedStringArray("'+version+'",')+'\n[autoload]\nOriginalGame="*res://original.gd"\n',encoding="utf8")
     (project/"probe.tscn").write_text(SCENE,encoding="utf8")
     (project/"probe.gd").write_text(fixture_script() if script is None else script,encoding="utf8")
     (project/"original.gd").write_text('extends Node\nvar marker = "unchanged"\n',encoding="utf8")
@@ -210,7 +214,7 @@ def memory(root):
 def inference_count(root):
     return len((root/SIDE/"fixture-inference-count.txt").read_text("ascii").splitlines())
 
-def verify_fixture(bootstrap,bundle,exe,work,embedded):
+def verify_fixture(bootstrap,bundle,exe,work,embedded,version="4.3"):
     root=exe.parent;tag="embedded" if embedded else "external"
     hashes={p.name:sha(p) for p in root.iterdir() if p.is_file()}
     launch(exe,True,work,tag+"-before")
@@ -234,7 +238,10 @@ def verify_fixture(bootstrap,bundle,exe,work,embedded):
     target=receipt["target"]
     if target["launcher"]!=exe.name or target["launcher_sha256"]!=hashes[exe.name] or target["pack_sha256"]!=hashes["Game.exe" if embedded else "Game.pck"]:
         raise RuntimeError("Installed ownership is not bound to the original export")
-    if sha(root/"ia_godot_bridge"/"bridge.gd")!=sha(BRIDGE):raise RuntimeError("Incorrect bridge embedded in Servidor")
+    extra_hashes={n:h for n,h in hashes.items() if n.lower().endswith(".pck") and n!=target["pack"]}
+    if target.get("extras_sha256",{})!=extra_hashes:raise RuntimeError("Supplementary pack ownership differs")
+    bridge_file=BRIDGE if version=="4.3" else BRIDGE.with_name("bridge_modern.gd")
+    if sha(root/"ia_godot_bridge"/"bridge.gd")!=sha(bridge_file):raise RuntimeError("Incorrect bridge embedded in Servidor")
     launch(exe,False,work,tag+"-cold")
     memory(root)
     if inference_count(root)!=4:raise RuntimeError("Cold launch did not exercise exactly four fixture translations")

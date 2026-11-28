@@ -1,4 +1,4 @@
-name: Servidor R46 Godot R3 Fix2 - pack detection and full real OPUS candidate
+name: Servidor R46 Godot R4 - modern families and mixed PCK real OPUS candidate
 on:
   push:
     branches: [feature/servidor-r46-godot-r1]
@@ -7,6 +7,7 @@ on:
       - '.github/workflows/servidor-renpy-real.yml'
       - '.github/workflows/servidor-renpy-r1.yml'
       - '.github/workflows/servidor-godot-r1.yml'
+      - '.github/workflows/servidor-godot-matrix.yml'
       - '.github/workflows/servidor-renpy-classic-sdk.yml'
       - '.github/scripts/renpy_classic_sdk_probe.py'
   workflow_dispatch:
@@ -35,12 +36,17 @@ jobs:
     uses: ./.github/workflows/servidor-godot-r1.yml
     permissions:
       contents: read
+  godot-matrix-required:
+    name: Required official Godot modern families and supplementary pack tests
+    uses: ./.github/workflows/servidor-godot-matrix.yml
+    permissions:
+      contents: read
   build-real-ia:
-    needs: [classic-required, modern-required, godot-required]
-    if: ${{ success() && needs.classic-required.result == 'success' && needs.modern-required.result == 'success' && needs.godot-required.result == 'success' }}
+    needs: [classic-required, modern-required, godot-required, godot-matrix-required]
+    if: ${{ success() && needs.classic-required.result == 'success' && needs.modern-required.result == 'success' && needs.godot-required.result == 'success' && needs.godot-matrix-required.result == 'success' }}
     name: Reconstruir motor propio desde modelos verificados y probar español real
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
       IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
@@ -609,9 +615,25 @@ jobs:
         run: |
           python servidor_v2/tests/godot_real_probe.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models")
           if ($LASTEXITCODE -ne 0) { throw "IA_GODOT_R3_REAL_PACKAGED_FAIL" }
+      - name: Godot R4 - real OPUS on every additional modern family
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          foreach ($version in @("4.0.4","4.1.4","4.2.2","4.4.1","4.5.1","4.6.3","4.7.2")) {
+            $dir=Join-Path $env:RUNNER_TEMP ("godot-real-matrix-"+$version)
+            python -c "import sys; from pathlib import Path; sys.path.insert(0,'servidor_v2/tests'); from godot_matrix_sdk import download; download(sys.argv[1],Path(sys.argv[2]))" $version $dir
+            if ($LASTEXITCODE -ne 0) { throw "GODOT_MATRIX_SDK_FAIL_$version" }
+            $env:GODOT43=Join-Path $dir ("Godot_v"+$version+"-stable_win64.exe")
+            $env:GODOT43_TEMPLATES=Join-Path $dir ("Godot_v"+$version+"-stable_export_templates.tpz")
+            $family=($version.Split('.')[0..1] -join '.')
+            python servidor_v2/tests/godot_real_probe.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --family $family
+            if ($LASTEXITCODE -ne 0) { throw "GODOT_MATRIX_REAL_FAIL_$version" }
+            Remove-Item -LiteralPath $dir -Recurse -Force
+          }
       # Encrypted experimental candidate; no game resources or runtime SDK.
       # Publish only after the real-model and original preservation gates.
-      - name: Cifrar candidato R46 Godot R3 de prueba
+      - name: Cifrar candidato R46 Godot R4 de prueba
         shell: pwsh
         run: |
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
@@ -621,18 +643,18 @@ jobs:
           $stage=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          'Servidor R46 Godot R3 Fix2 - candidato experimental RENPY + RPG + WEB + GODOT. Detection-only support for newer PCK headers; installation remains limited to certified Godot 4.3. Godot 4.3 Windows x64: proyecto fuente y exportaciones sin cifrado con PCK separado o integrado y sin conflictos. Usa solo una copia cerrada, instala y abre el EXE original. F10: estado. OPUS local ingles/japones a espanol. Restaurar Godot retira el complemento propio y conserva memoria. Los gates de laboratorio no certifican juegos comerciales ni compatibilidad universal. No distribuir como estable.' | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-R46-Godot-R3-Fix2.7z"
+          'Servidor R46 Godot R4 - candidato experimental RENPY + RPG + WEB + GODOT. Versiones 4.0 a 4.7 verificadas por familia con los SDK oficiales y OPUS real; versiones 1.x a 3.x solo diagnostico. Godot 4.x Windows x64: proyecto fuente y exportaciones sin cifrado con PCK separado o integrado y sin conflictos. Usa solo una copia cerrada, instala y abre el EXE original. F10: estado. OPUS local ingles/japones a espanol. Restaurar Godot retira el complemento propio y conserva memoria. Los gates de laboratorio no certifican juegos comerciales ni compatibilidad universal. No distribuir como estable.' | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          $package=Join-Path $dir "Servidor-R46-Godot-R4.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "IA_R44_CIFRADO_FALLO" }
           & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "IA_R44_CIFRADO_NO_VERIFICA" }
           $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-R46-Godot-R3-Fix2.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
+          "$sha  Servidor-R46-Godot-R4.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
       - name: Entregar solo candidato R46 experimental cifrado
         uses: actions/upload-artifact@v6
         with:
-          name: SERVIDOR-R46-RENPY-RPG-WEB-GODOT-R3-FIX2-CIFRADO
+          name: SERVIDOR-R46-RENPY-RPG-WEB-GODOT-R4-CIFRADO
           path: ${{ runner.temp }}/IA-R46-Godot-Cifrado/
           retention-days: 7
           if-no-files-found: error
