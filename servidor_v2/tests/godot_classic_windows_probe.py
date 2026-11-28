@@ -99,7 +99,7 @@ def install_test_gl(drivers,folder):
 def script_for(embedded=False,exported=False):
     text=SCRIPT
     text=replace_once(text,'        printerr("GODOT_CLASSIC_FAILURE: "+reason)','        write_receipt("FAIL:"+reason)\n        printerr("GODOT_CLASSIC_FAILURE: "+reason)')
-    text=replace_once(text,'    deadline=OS.get_ticks_msec()+25000','    deadline=OS.get_ticks_msec()+60000')
+    text=replace_once(text,'    deadline=OS.get_ticks_msec()+25000','    deadline=OS.get_ticks_msec()+180000 if OS.get_environment("IA_CLASSIC_REAL")=="1" else OS.get_ticks_msec()+60000')
     old='    var root=get_tree().get_root()\n    if not check(root.has_node("IAGodotBridge"),"autoload missing"):return'
     text=replace_once(text,old,'''    var root=get_tree().get_root()
     var info=Engine.get_version_info()
@@ -114,7 +114,21 @@ def script_for(embedded=False,exported=False):
         return
     if not check(root.has_node("IAGodotBridge"),"autoload missing"):return''')
     text=replace_once(text,'        print("GODOT_CLASSIC_MISSING_WORKER_PASS")','        write_receipt("GODOT_CLASSIC_MISSING_WORKER_PASS")\n        print("GODOT_CLASSIC_MISSING_WORKER_PASS")')
-    text=replace_once(text,'    print("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")','    write_receipt("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")\n    print("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")')
+    # Deterministic R5 assertions remain exact. Real mode requires a native
+    # translated value plus semantic checks and exact model-keyed DB evidence.
+    for expr,target,count in (("en.text","Gracias por tu ayuda.",2),
+                              ("ja.text","Buenos días.",2),
+                              ("action.text","Continuar, por favor.",2),
+                              ("en.text","Siguiente escena",1)):
+        old='str(TranslationServer.translate('+expr+'))=="'+target+'"'
+        if text.count(old)!=count:raise RuntimeError("Classic fixture equality changed: "+old)
+        text=text.replace(old,'translation_ok('+expr+',"'+target+'")')
+    text=replace_once(text,'str(TranslationServer.translate(en.text))!="Siguiente escena"','not translation_ok(en.text,"Siguiente escena")')
+    for expr,target in (("en","Gracias por tu ayuda."),("ja","Buenos días."),("en","Siguiente escena")):
+        old='same_layout('+expr+',"'+target+'")'
+        text=replace_once(text,old,'same_layout('+expr+',expected_layout('+expr+'.text,"'+target+'"))')
+    text=replace_once(text,'    en.text="Next scene"','    var observed={en.text:str(TranslationServer.translate(en.text)),ja.text:str(TranslationServer.translate(ja.text)),action.text:str(TranslationServer.translate(action.text))}\n    en.text="Next scene"')
+    text=replace_once(text,'    print("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")','    observed[en.text]=str(TranslationServer.translate(en.text))\n    if OS.get_environment("IA_CLASSIC_REAL")=="1":\n        write_receipt(to_json(observed))\n    else:\n        write_receipt("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")\n    print("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")')
     if exported:
         text=replace_once(text,'    ja=label("おはようございます。",60)', '''    var extra=OS.get_executable_path().get_base_dir().plus_file("Dialogues.pck")
     if not check(ProjectSettings.load_resource_pack(extra),"original extra PCK not loaded"):return
@@ -126,6 +140,17 @@ def script_for(embedded=False,exported=False):
     en.text=read_text("res://next_dialogue.txt")
     if not check(en.text=="Next scene","second PCK contents changed"):return''')
     text+='''
+func translation_ok(source,fixture_value):
+    var target=str(TranslationServer.translate(source))
+    if OS.get_environment("IA_CLASSIC_REAL")=="1":
+        return target!=source and not target.strip_edges().empty()
+    return target==fixture_value
+
+func expected_layout(source,fixture_value):
+    if OS.get_environment("IA_CLASSIC_REAL")=="1":
+        return str(TranslationServer.translate(source))
+    return fixture_value
+
 func read_text(path):
     var f=File.new()
     if f.open(path,File.READ)!=OK:
@@ -246,13 +271,14 @@ codesign/enable=false
     extra_pack(root/"Scenes.pck",version,"next_dialogue.txt","Next scene")
     return root,exe
 
-def launch(editor,root,selected,family,work,tag,plain=False,missing=False):
+def launch(editor,root,selected,family,work,tag,plain=False,missing=False,real=False):
     receipt=work/(tag+".receipt")
     log=work/(tag+".log")
     receipt.unlink(missing_ok=True)
     env=dict(os.environ,GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2",
              IA_CLASSIC_FAMILY=family,IA_CLASSIC_PLAIN="1" if plain else "0",
-             IA_CLASSIC_MISSING="1" if missing else "0",IA_CLASSIC_RECEIPT=str(receipt))
+             IA_CLASSIC_MISSING="1" if missing else "0",IA_CLASSIC_RECEIPT=str(receipt),
+             IA_CLASSIC_REAL="1" if real else "0")
     if selected.suffix==".exe":
         cmd=[str(selected),"--no-window","--language","en","--verbose"]
     else:
@@ -260,16 +286,22 @@ def launch(editor,root,selected,family,work,tag,plain=False,missing=False):
     # The original process can inherit the worker's output handles.
     with log.open("wb") as f:
         p=subprocess.Popen(cmd,cwd=root,env=env,stdout=f,stderr=subprocess.STDOUT)
-        try:code=p.wait(timeout=105)
+        try:code=p.wait(timeout=240 if real else 105)
         except subprocess.TimeoutExpired:
             p.kill();p.wait(timeout=10)
             raise RuntimeError("Native classic Windows timeout\n"+log.read_text("utf8",errors="replace")[-12000:])
     output=log.read_text("utf8",errors="replace")
     expected="GODOT_CLASSIC_ORIGINAL_PASS" if plain else "GODOT_CLASSIC_MISSING_WORKER_PASS" if missing else "GODOT_CLASSIC_NATIVE_CONTRACT_PASS"
     observed=receipt.read_text("utf8") if receipt.is_file() else ""
-    if code!=0 or observed!=expected or "SCRIPT ERROR" in output:
+    real_result=real and not plain and not missing
+    if code!=0 or (not real_result and observed!=expected) or "SCRIPT ERROR" in output or "GODOT_CLASSIC_FAILURE" in output:
         raise RuntimeError(f"{tag}: exit={code}, receipt={observed}\n"+output[-12000:])
     if not plain and not missing:wait_closed(root)
+    if real_result:
+        from godot_real_probe import validate_spanish
+        result=validate_spanish(json.loads(observed))
+        print(tag,"GODOT_CLASSIC_REAL_NATIVE_PASS",json.dumps(result,ensure_ascii=False),flush=True)
+        return result
     print(tag,expected,flush=True)
 
 def exercise(editor,bootstrap,bundle,root,selected,family,work,tag):
