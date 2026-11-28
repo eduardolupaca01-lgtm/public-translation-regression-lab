@@ -230,6 +230,10 @@ func godotPayload(p *packageReader)(map[string]string,error){
 }
 func godotVerifyEngine(side string,m godotOwner,want map[string]string)error{
  if len(m.Engine)!=len(want){return godotErr("VERSION_DISTINTA")}
+ if want["IATraductora.exe"]==""{return godotErr("MOTOR_AUSENTE")}
+ for _,lang:=range []string{"en","ja"}{for _,name:=range []string{"model.bin","source.spm","target.spm","config.json"}{
+  if want["models/opus_"+lang+"_es/"+name]==""{return godotErr("MODELO_AUSENTE")}
+ }}
  for n,h:=range want{
   if !safeFile(n)||m.Engine[n]!=h{return godotErr("VERSION_DISTINTA")}
   p:=filepath.Join(side,"engine",filepath.FromSlash(n));if !godotFile(p){return godotErr("MOTOR_NO_VERIFICADO")}
