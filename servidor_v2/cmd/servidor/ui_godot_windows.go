@@ -10,15 +10,15 @@ import (
 
 func iaCreateGodotControls(ui *iaUI){
  h:=ui.hwnd
- ui.godotInfo=iaControl(h,"STATIC","1. Selecciona EXE, PCK o project.godot (piloto 4.3 fuente):",0,230,187,780,34,0)
+ ui.godotInfo=iaControl(h,"STATIC","1. Selecciona EXE, PCK o project.godot (piloto Godot 4.3):",0,230,187,780,34,0)
  ui.godotInput=iaControl(h,"EDIT","",iaWSBorder|iaESReadOnly,230,227,597,44,0)
  ui.godotBrowse=iaControl(h,"BUTTON","EXE / GODOT",0,843,226,169,46,iaCmdGodotBrowse)
  ui.godotInstall=iaControl(h,"BUTTON","2. INSTALAR PILOTO",0,230,302,326,59,iaCmdGodotInstall)
  ui.godotCheck=iaControl(h,"BUTTON","Estado IA Traductora",0,566,302,446,59,iaCmdGodotStatus)
  ui.godotLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
- ui.godotStatus=iaControl(h,"STATIC","Godot R1: EXE/PCK solo inspección; proyecto fuente 4.3 experimental.",0,230,664,773,39,0)
+ ui.godotStatus=iaControl(h,"STATIC","Godot R2: fuente y exportaciones 4.3 verificables; PCK suelto, solo inspección.",0,230,664,773,39,0)
  ui.godotRecover=iaControl(h,"BUTTON","Restaurar Godot",0,501,710,274,36,iaCmdGodotRecover)
- iaGodotLog(ui,"[IA_GODOT_R1] Puente propio local. No altera EXE/PCK. Piloto limitado a project.godot 4.3.")
+ iaGodotLog(ui,"[IA_GODOT_R2] Puente local. Piloto fuente y EXE/PCK 4.3 sin cifrado ni colisiones. Originales intactos.")
 }
 func iaGodotLog(ui *iaUI,s string){
  if ui.godotLogText!=""{ui.godotLogText+="\r\n"};ui.godotLogText+=s
@@ -38,11 +38,11 @@ func iaGodotSelect(ui *iaUI){
  ui.godotFile="";ui.godotReady=false;iaSet(ui.godotInput,"");defer iaRefreshGodot(ui)
  d,e:=detectGodot(p);if e!=nil{iaGodotLog(ui,iaSafeInstallCode(e.Error()));iaSet(ui.godotStatus,"Godot no identificado.");return}
  ui.godotFile=p;ui.godotReady=d.installable();iaSet(ui.godotInput,p);iaGodotLog(ui,d.summary())
- if ui.godotReady{iaSet(ui.godotStatus,"Proyecto 4.3 detectado. Cierra el juego antes de instalar.")}else{iaSet(ui.godotStatus,"Solo diagnóstico: instalación de este formato no habilitada.")}
+ if ui.godotReady{iaSet(ui.godotStatus,"Perfil 4.3 candidato. Cierra la copia del juego antes de instalar.")}else{iaSet(ui.godotStatus,"Solo diagnóstico: instalación de este formato no habilitada.")}
 }
 func iaGodotAction(ui *iaUI,restore bool){
  if ui.busy||!ui.godotActive||!ui.godotReady{return}
- question:="Instalar piloto propio en una COPIA cerrada del proyecto Godot 4.3. No iniciar el juego. ¿Continuar?"
+ question:="Instalar piloto propio en una COPIA cerrada del juego Godot 4.3. No modifica EXE/PCK ni inicia el juego. ¿Continuar?"
  if restore{question="Retirar el complemento Godot propio. Se conserva memoria y archivos originales. ¿Continuar?"}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · Godot"))),0x24|0x100)
  if yes!=6{return}

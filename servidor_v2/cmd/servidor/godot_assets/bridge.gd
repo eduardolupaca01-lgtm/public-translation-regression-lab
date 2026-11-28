@@ -38,8 +38,17 @@ func _ready():
         set_process(false)
         set_process_input(false)
         return
+    # Export templates can have an empty res:// filesystem root. Resolve
+    # the sidecar from the real executable, not the inherited working directory.
     root_dir = ProjectSettings.globalize_path("res://").trim_suffix("/")
+    var exported = OS.has_feature("template")
+    if exported or not root_dir.is_absolute_path():
+        root_dir = OS.get_executable_path().get_base_dir()
     side = root_dir.path_join("IA Traductora Godot")
+    if exported and not _owns_export(_json(side.path_join("owner-v1.json"),1048576)):
+        set_process(false)
+        set_process_input(false)
+        return
     letters.compile("[A-Za-z\\p{Han}\\p{Hiragana}\\p{Katakana}]")
     keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     digits.compile("\\d+(?:[.,]\\d+)*")
@@ -64,8 +73,16 @@ func _json(path: String, cap: int) -> Dictionary:
     var value = JSON.parse_string(f.get_as_text())
     return value if value is Dictionary else {}
 
+func _owns_export(owner: Dictionary) -> bool:
+    var target = owner.get("target",{})
+    if owner.get("schema","") != SCHEMA or not target is Dictionary:
+        return false
+    return target.get("kind","") in ["external-pck","embedded-pck"] and String(target.get("launcher","")).to_lower()==OS.get_executable_path().get_file().to_lower()
+
 func _verify() -> bool:
     var owner = _json(side.path_join("owner-v1.json"),1048576)
+    if OS.has_feature("template") and not _owns_export(owner):
+        return false
     if owner.get("schema","") != SCHEMA or not owner.get("engine_sha256",{}) is Dictionary:
         return false
     if FileAccess.get_sha256(root_dir.path_join("ia_godot_bridge/bridge.gd")) != owner.get("bridge_sha256",""):
@@ -254,7 +271,7 @@ func _hud():
 func _show():
     if rows.is_empty():
         return
-    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot R1"
+    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot R2"
     rows[1].text=phase
     rows[2].text="Vistos: %d | Listos: %d" % [seen.size(),accepted]
     rows[3].text="Pendientes: %d | Fallos: %d" % [pending.size()+int(not current.is_empty()),failed]
