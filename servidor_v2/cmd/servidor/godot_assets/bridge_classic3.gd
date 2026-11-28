@@ -45,13 +45,17 @@ func _ready():
     root_dir=ProjectSettings.globalize_path("res://")
     if root_dir.ends_with("/"):
         root_dir=root_dir.substr(0,root_dir.length()-1)
-    if root_dir.empty() or OS.has_feature("standalone"):
+    # A server SDK may advertise standalone even with an actual source
+    # project. Use the executable root only when no disk project exists.
+    var disk=File.new()
+    if root_dir.empty() or not disk.file_exists(root_dir.plus_file("project.godot")):
         root_dir=OS.get_executable_path().get_base_dir()
     side=root_dir.plus_file("IA Traductora Godot")
     letters.compile("[A-Za-z\\p{Han}\\p{Hiragana}\\p{Katakana}]")
     keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     numbers.compile("\\d+(?:[.,]\\d+)*")
     _build_hud()
+    set_process_input(true)
     request=HTTPRequest.new()
     request.set_use_threads(true)
     request.set_max_redirects(0)

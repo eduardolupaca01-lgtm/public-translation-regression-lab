@@ -105,6 +105,7 @@ func exercise():
     while OS.get_ticks_msec()<deadline:
         if str(TranslationServer.translate(en.text))=="Gracias por tu ayuda." and str(TranslationServer.translate(ja.text))=="Buenos días." and str(TranslationServer.translate(action.text))=="Continuar, por favor.":break
         yield(get_tree().create_timer(0.1),"timeout")
+    print("GODOT_CLASSIC_STATE phase=",bridge.phase," discovered=",bridge.discovered.size()," accepted=",bridge.accepted," applied=",bridge.applied," failed=",bridge.failed)
     if not check(str(TranslationServer.translate(en.text))=="Gracias por tu ayuda." and str(TranslationServer.translate(ja.text))=="Buenos días.","native translation missing"):return
     if not check(str(TranslationServer.translate(action.text))=="Continuar, por favor.","button translation missing"):return
     yield(get_tree(),"idle_frame")
@@ -163,8 +164,14 @@ def download(version,work):
         if len(matches)!=1:raise RuntimeError("Unexpected SDK layout")
         with z.open(matches[0]) as src,binary.open("xb") as dst:shutil.copyfileobj(src,dst)
     binary.chmod(0o700)
-    actual=subprocess.check_output([str(binary),"--version"],text=True,errors="replace").strip()
-    if not actual.startswith(version+".stable"):raise RuntimeError("Wrong engine: "+actual)
+    result=subprocess.run([str(binary),"--version"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",timeout=30)
+    actual=result.stdout.strip()
+    # Some official 3.x server builds exit -1 (255 on Linux) for --version.
+    # Only accept that specific exit with an exact matching version token.
+    tokens=actual.split()
+    if result.returncode not in (0,255) or not any(token==version+".stable" or token.startswith(version+".stable.") for token in tokens):
+        raise RuntimeError("Wrong engine/version exit "+str(result.returncode)+": "+actual)
+    print("GODOT_CLASSIC_VERSION",version,"exit",result.returncode,flush=True)
     return binary
 
 def prepare(root):
