@@ -28,16 +28,23 @@ init 999 python hide:
         # ModuleType requires a native byte-string name (CPython S format).
         # Use actual interpreter builtins, not names shadowed by game stores.
         _iasr_phase = "CREAR_MODULO"
-        try:
-            import builtins as _iasr_builtins
-        except ImportError:
+        # Python 2 games can expose a third-party builtins shim, whose
+        # str is not the native byte-string type required by ModuleType.
+        _iasr_name = b"_ia_servidor_renpy_r1"
+        _iasr_filename = b"ia_servidor_renpy_client.py"
+        _iasr_mode = b"exec"
+        if _iasr_sys.version_info[0] == 2:
             import __builtin__ as _iasr_builtins
-        _iasr_name = _iasr_builtins.str("_ia_servidor_renpy_r1")
+        else:
+            import builtins as _iasr_builtins
+            _iasr_name = _iasr_name.decode("ascii")
+            _iasr_filename = _iasr_filename.decode("ascii")
+            _iasr_mode = _iasr_mode.decode("ascii")
         _iasr_mod = _iasr_types.ModuleType(_iasr_name)
         _iasr_mod.__file__ = _iasr_source
         _iasr_sys.modules[_iasr_name] = _iasr_mod
         _iasr_phase = "COMPILAR_CLIENTE"
-        _iasr_compiled = _iasr_builtins.compile(_iasr_code, _iasr_builtins.str("ia_servidor_renpy_client.py"), _iasr_builtins.str("exec"))
+        _iasr_compiled = _iasr_builtins.compile(_iasr_code, _iasr_filename, _iasr_mode)
         _iasr_phase = "EJECUTAR_CLIENTE"
         _iasr_builtins.eval(_iasr_compiled, _iasr_mod.__dict__, _iasr_mod.__dict__)
         _iasr_phase = "CONEXION_HOOKS"

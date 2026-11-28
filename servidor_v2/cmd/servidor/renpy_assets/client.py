@@ -485,8 +485,11 @@ class Client(object):
                 else:
                     self.attempts.pop(value,None);self.queued.discard(value)
                 self.changed.notify_all()
-            # Remove the fixed per-item delay when a real dialogue is waiting.
-            self.wake.wait(.5 if result is None else .015);self.wake.clear()
+            # Avoid the pacing delay between ready calls when a real dialogue
+            # is queued. Retain backoff for failures and bulk work.
+            with self.lock:has_demand=bool(self.demand)
+            if result is None or not has_demand:
+                self.wake.wait(.5 if result is None else .015);self.wake.clear()
     def translate(self,value,foreground=True):
         # A Text constructor, say filter, or screen prediction must NEVER
         # wait on the worker. Cache lookup + enqueue only; fail open instantly.
@@ -821,9 +824,22 @@ def install_start_gate(engine,client):
         client.note("IA_RENPY_ESPERA_INICIAL_NO_DISPONIBLE")
         return None
 
-class HudText(text_type):
-    """Own status labels must never be discovered or sent to OPUS."""
-    pass
+# Keep ownership on displayables, not on string subclasses. In particular,
+# Ren'Py 7.4.4's Cython tokenizer requires exact native unicode.
+_literal_scope=threading.local()
+def native_literal_text(text_cls,value,**kwargs):
+    """Construct an internal Text with plain Unicode; never send it to OPUS."""
+    native=as_text(value)
+    if native is None:raise TypeError("Expected literal text")
+    if type(native) is not text_type:
+        native=native.encode("utf-8").decode("utf-8")
+    depth=getattr(_literal_scope,"depth",0)
+    _literal_scope.depth=depth+1
+    try:
+        obj=text_cls(native,**kwargs)
+        obj._ia_servidor_native_literal=True
+        return obj
+    finally:_literal_scope.depth=depth
 
 def hud_lines(progress,title,expanded,gate=None):
     phase={"ESCANEO":"Escaneando", "CONECTANDO":"Iniciando OPUS",
@@ -858,7 +874,7 @@ class NativeHUD(object):
     def __init__(self,engine,client):
         self.engine=engine;self.client=client
         self.expanded=False;self.signature=None;self.panel=None
-        self.lines=();self.label=None;self.title=False;self.gate=None
+        self.lines=();self.rows=();self.label=None;self.title=False;self.gate=None
         self.layer="ia_servidor_renpy_hud"
         self.dynamic=engine.display.layout.DynamicDisplayable(self.build)
         self.keymap=engine.display.behavior.Keymap(**{str("K_F10"):self.toggle})
@@ -877,20 +893,28 @@ class NativeHUD(object):
         signature=(title,self.expanded,lines)
         if signature!=self.signature and not lines:
             self.panel=self.engine.display.layout.Null()
-            self.signature=signature;self.lines=();self.label=None;self.title=title
+            self.signature=signature;self.lines=();self.rows=();self.label=None;self.title=title
         elif signature!=self.signature:
             width=int(getattr(self.engine.config,"screen_width",800) or 800)
             size=max(12,min(22,width//48))
-            large=title or self.expanded
-            text=self.engine.text.text.Text(HudText(u"\n".join(lines)),slow=False,substitute=False,
-                style="default",color="#ffffff",size=size,text_align=.5 if title else 0.0,
-                outlines=[(1,"#000000",0,0)])
+            # Independent native rows: no newline glyphs or game-specific
+            # text layout can turn the diagnostic into one horizontal strip.
+            centered=title and not self.expanded
+            panel_width=max(40,min(width-18,max(260,int(width*.48))))
+            rows=tuple(native_literal_text(self.engine.text.text.Text,line,slow=False,substitute=False,
+                style="default",color="#ffffff",size=size,text_align=0.0,
+                layout="greedy",xalign=0.0,vertical=False,
+                outlines=[(1,"#000000",0,0)]) for line in lines)
+            column=self.engine.display.layout.MultiBox(layout="vertical",style="default",
+                box_layout="vertical",box_reverse=False,box_wrap=False,spacing=2,
+                xfill=False,yfill=False,xalign=0.0)
+            for row in rows:column.add(row)
             background=self.engine.display.imagelike.Solid("#17212ee8")
-            self.panel=self.engine.display.layout.Window(text,style="default",background=background,
+            self.panel=self.engine.display.layout.Window(column,style="default",background=background,
                 xfill=False,yfill=False,left_padding=10,right_padding=10,top_padding=6,bottom_padding=6,
-                xmaximum=max(40,width-18),xalign=.5 if title else 1.0,yalign=0.0,
-                xoffset=0 if title else -8,yoffset=8)
-            self.signature=signature;self.lines=lines;self.label=text;self.title=title
+                xmaximum=panel_width,xalign=.5 if centered else 1.0,yalign=0.0,
+                xoffset=0 if centered else -8,yoffset=8)
+            self.signature=signature;self.lines=lines;self.rows=rows;self.label=rows[0];self.title=title
         return self.panel,.5
     def attach(self):
         # 7.3.2's native _enter_menu sets suppress_overlay=True. The HUD
@@ -961,7 +985,7 @@ def install(engine,client=None):
     if live_client:client.load_prepared()
     last_refresh=[0]
     def transform(value,missing=None,live=None):
-        if isinstance(value,HudText):return value
+        if getattr(_literal_scope,"depth",0):return value
         source=as_text(value)
         if not eligible(source):return value
         try:
@@ -1012,7 +1036,8 @@ def install(engine,client=None):
             dialogue_scope.deadline=None;dialogue_scope.allowed=None
             if first_enabled():
                 try:
-                    client.prioritize_ahead(upcoming_texts(engine,node))
+                    # Publish the visible request first; otherwise the worker
+                    # may take a speculative line before the actual dialogue.
                     values=[]
                     if kind=="Say" and getattr(node,"interact",True):
                         values=[as_text(getattr(node,"what",None))]
@@ -1022,6 +1047,7 @@ def install(engine,client=None):
                         client.prioritize_current(values)
                         dialogue_scope.deadline=client.first_deadline()
                         dialogue_scope.allowed=list(values)
+                    client.prioritize_ahead(upcoming_texts(engine,node))
                 except Exception:pass
             try:return original(node,*args,**kw)
             finally:
@@ -1150,14 +1176,26 @@ def install(engine,client=None):
                 replaces=kwargs.get("replaces")
                 if replaces is None and 0<=replace_index<len(args):replaces=args[replace_index]
                 depth=getattr(dialogue_scope,"constructor",0)
+                literal_depth=getattr(_literal_scope,"depth",0)
+                if literal_depth:
+                    obj._ia_servidor_native_literal=True
+                    # Mark only this object, not any unrelated nested Text.
+                    _literal_scope.depth=0
                 if replaces is not None and offset_sensitive(replaces):dialogue_scope.constructor=depth+1
                 try:return original_init(obj,text,*args,**kwargs)
-                finally:dialogue_scope.constructor=depth
+                finally:
+                    dialogue_scope.constructor=depth
+                    _literal_scope.depth=literal_depth
             text_cls.__init__=construct
         def set_text(obj,text,*args,**kwargs):
             # No network, disk access, or waiting on the game thread.
             value=text
             object_id=id(obj);waiters.pop(object_id,None)
+            # The native constructor and subsequent per_interact()/scope
+            # refreshes both bypass translation for our own literal widgets.
+            if getattr(obj,"_ia_servidor_native_literal",False) or getattr(_literal_scope,"depth",0):
+                obj._ia_servidor_native_literal=True
+                return previous(obj,value,*args,**kwargs)
             live=foreground();missing=set()
             if ((input_cls is not None and isinstance(obj,input_cls))
                 or any(c.__name__=="Input" for c in type(obj).__mro__)
@@ -1225,7 +1263,7 @@ def install(engine,client=None):
                     with client.lock:target=client.cache.get(record[1])
                     if plain_projection(target) and prepared_pair(record[1],target):
                         try:
-                            clone=text_cls(HudText(target),slow=False,substitute=False)
+                            clone=native_literal_text(text_cls,target,slow=False,substitute=False)
                             clone.style=obj.style
                             record[3]=clone
                             engine.display.render.redraw(obj,0)
@@ -1238,7 +1276,14 @@ def install(engine,client=None):
                 if (obj is None or getattr(obj,"locked",False) or getattr(obj,"text",None) is not snapshot
                         or offset_sensitive(obj) or dialogue_value(source)):continue
                 if any(client.ready(s) for s in missing):
-                    try:set_text(obj,source,*args,**kwargs)
+                    try:
+                        set_text(obj,source,*args,**kwargs)
+                        # Native set_text can skip scheduling a redraw when
+                        # its dirty flag is already set. A changed live text
+                        # still needs its own render cache invalidated.
+                        if getattr(obj,"text",None) is not snapshot:
+                            redraw=getattr(getattr(getattr(engine,"display",None),"render",None),"redraw",None)
+                            if callable(redraw):redraw(obj,0)
                     except Exception:pass
                 elif any(client.waiting(s) for s in missing):
                     waiters[key]=record

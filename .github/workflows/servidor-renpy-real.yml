@@ -1,7 +1,7 @@
-name: Servidor R45 - RenPy and existing engines real OPUS candidate
+name: Servidor R45 Fix8 - RenPy and existing engines real OPUS candidate
 on:
   push:
-    branches: [feature/servidor-renpy-r1]
+    branches: [feature/servidor-renpy-r1, fix/servidor-renpy-r45-fix8]
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-renpy-real.yml'
@@ -554,6 +554,22 @@ jobs:
         run: |
           python servidor_v2/tests/probe_renpy_installed_native.py --sdk-root "$env:IA_RENPY_732_SDK" --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe")
           if ($LASTEXITCODE -ne 0) { throw "IA_RENPY_732_NATIVE_REAL_FAIL" }
+      - name: Download exact official RenPy 7.4.4 SDK for Fix8 packaged acceptance
+        shell: pwsh
+        run: |
+          $zip=Join-Path $env:RUNNER_TEMP "renpy-744-sdk.zip"
+          $dst=Join-Path $env:RUNNER_TEMP "renpy-744-sdk"
+          curl.exe -L --fail --retry 2 --max-time 300 "https://www.renpy.org/dl/7.4.4/renpy-7.4.4-sdk.zip" -o $zip
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() -ne "b06491573cb59d2fd0c511c550ddb82b22a78a0ef34680370f280d47ff9683a6") { throw "IA_RENPY_744_SDK_NO_VERIFICADO" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dst
+          "IA_RENPY_744_SDK=$dst" >> $env:GITHUB_ENV
+      - name: Fix8 installed RenPy 7.4.4 EXE - vertical F10, genuine OPUS, reopen and restore
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python servidor_v2/tests/probe_renpy_fix8_packaged.py --sdk-root "$env:IA_RENPY_744_SDK" --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe")
+          if ($LASTEXITCODE -ne 0) { throw "IA_RENPY_FIX8_744_PACKAGED_FAIL" }
       # Encrypted experimental candidate; no game resources or runtime SDK.
       # Publish only after the real-model and original preservation gates.
       - name: Cifrar candidato R45 RenPy de prueba
@@ -566,18 +582,18 @@ jobs:
           $stage=Join-Path $env:RUNNER_TEMP "IA-R45-RenPy-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          'Servidor R45 - candidato experimental RENPY + RPG + WEB. Instala RenPy solo en una copia cerrada y abre el EXE original normalmente. Consulta Estado IA Traductora. OPUS local ingles/japones a espanol. Restaurar RenPy retira el complemento y conserva memoria y partidas. Compatibilidad universal no certificada; consultar resultados por version. No distribuir como estable.' | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-R45-RenPy-Fix7.7z"
+          'Servidor R45 Fix8 - candidato experimental RENPY + RPG + WEB. Instala RenPy solo en una copia cerrada y abre el EXE original normalmente. Consulta Estado IA Traductora. OPUS local ingles/japones a espanol. Restaurar RenPy retira el complemento y conserva memoria y partidas. Compatibilidad universal no certificada; consultar resultados por version. No distribuir como estable.' | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          $package=Join-Path $dir "Servidor-R45-RenPy-Fix8.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "IA_R44_CIFRADO_FALLO" }
           & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "IA_R44_CIFRADO_NO_VERIFICA" }
           $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-R45-RenPy-Fix7.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
+          "$sha  Servidor-R45-RenPy-Fix8.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
       - name: Entregar solo candidato R45 experimental cifrado
         uses: actions/upload-artifact@v6
         with:
-          name: SERVIDOR-R45-RENPY-RPG-WEB-FIX7-CIFRADO
+          name: SERVIDOR-R45-RENPY-RPG-WEB-FIX8-CIFRADO
           path: ${{ runner.temp }}/IA-R45-RenPy-Cifrado/
           retention-days: 7
           if-no-files-found: error

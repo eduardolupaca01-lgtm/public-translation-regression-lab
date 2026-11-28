@@ -175,28 +175,40 @@ label start:
                     os.fsync(report.fileno())
                 os.rename(temp,path)
             def present_and_refresh(obj,original,deliver=None):
-                # Both gates run the real renderer and its periodic callbacks.
-                # Only preflight supplies a deterministic cache arrival.
-                api.show("ia_probe_text",what=obj)
+                # Observe the real render call rather than get_layout after
+                # another interaction: 7.3.2 text_tick rotates layout caches.
+                # No test-triggered redraw, no synthetic render or layout.
+                paints=[]
+                old_render=native.render
+                def observe(instance,width,height,st,at):
+                    surface=old_render(instance,width,height,st,at)
+                    if instance is obj:
+                        w,h=surface.get_size()
+                        if w>0 and h>0 and instance.get_layout() is not None:
+                            paints.append(native_value(instance))
+                    return surface
+                native.render=observe
                 try:
-                    api.pause(.12,hard=True,with_none=False)
-                    if obj.get_layout() is None:
-                        raise RuntimeError("Native Text was not rendered")
+                    api.show("ia_probe_text",what=obj)
+                    until=time.time()+5
+                    while not paints and time.time()<until:
+                        api.pause(.12,hard=True,with_none=False)
+                    if not paints:raise RuntimeError("Native Text was not rendered")
                     if deliver is not None:
-                        if native_value(obj)!=original:
+                        if native_value(obj)!=original or original not in paints:
                             raise RuntimeError("Unexpected prepared value in cold fixture")
                         deliver()
                     until=time.time()+90
-                    while native_value(obj)==original and time.time()<until:
-                        api.pause(.1,hard=True,with_none=False)
+                    while time.time()<until:
+                        value=native_value(obj)
+                        if value!=original and value in paints:return value
+                        api.pause(.12,hard=True,with_none=False)
                     value=native_value(obj)
                     if value==original:
                         raise RuntimeError("Native periodic text refresh did not apply result")
-                    api.pause(.12,hard=True,with_none=False)
-                    if obj.get_layout() is None:
-                        raise RuntimeError("Translated native Text was not rendered")
-                    return value
+                    raise RuntimeError("Translated native Text was not rendered; actual paints="+repr(paints[-8:])+"; current="+repr(value))
                 finally:
+                    native.render=old_render
                     api.hide("ia_probe_text")
             if getattr(native.set_text,"__module__","")!=module.__name__:
                 raise RuntimeError("Native Text hook missing")
