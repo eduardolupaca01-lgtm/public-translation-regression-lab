@@ -264,7 +264,8 @@ label start:
                 if mode=="preflight":
                     c.remember(old,expected)
                     try:obj.tokenize([u"{color=#f00}Text{/c"])
-                    except Exception:pass
+                    except Exception as exc:
+                        if "Open text tag" not in str(exc):raise
                     else:raise RuntimeError("Native parser did not reproduce open-tag failure")
                 else:
                     until=time.time()+90
@@ -274,7 +275,13 @@ label start:
                 api.pause(.5,hard=True,with_none=False)
                 if native_value(obj)!=initial or obj.start!=0 or obj.end!=len(initial):
                     raise RuntimeError("Displayed sliced dialogue changed after cache arrival")
-                obj.update();api.pause(.12,hard=True,with_none=False)
+                # update() kills the native layout but does not invalidate
+                # an already cached display render. Request a real redraw.
+                obj.update()
+                engine.display.render.redraw(obj,0)
+                until=time.time()+3
+                while obj.get_layout() is None and time.time()<until:
+                    api.pause(.12,hard=True,with_none=False)
                 if obj.get_layout() is None:raise RuntimeError("Frozen sliced text did not render")
                 replacement=native(initial,slow=False,replaces=obj)
                 if native_value(replacement)!=initial or replacement.end!=obj.end:
