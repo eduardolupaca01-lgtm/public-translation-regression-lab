@@ -55,6 +55,12 @@ label start:
             api=engine.exports
             api.pause(.3,hard=True,with_none=False)
             assert not hud.expanded
+            assert hud.rows and hud.label.get_layout() is not None
+            import __builtin__ as native_builtins
+            assert all(type(t) is native_builtins.unicode for row in hud.rows for t in row.text)
+            initial_count=c.snapshot()["discovered"]
+            for row in hud.rows:row.set_text(row.text_parameter,substitute=False)
+            assert c.snapshot()["discovered"]==initial_count
             pygame.event.post(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
             api.pause(.4,hard=True,with_none=False)
             pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
@@ -65,6 +71,8 @@ label start:
             assert panel.child.style.box_layout=="vertical"
             assert panel.style.xmaximum<=615
             assert all(row.get_layout() is not None for row in hud.rows)
+            assert all(type(t) is native_builtins.unicode for row in hud.rows for t in row.text)
+            assert all(list(row.text)==[line] for row,line in zip(hud.rows,hud.lines))
             offsets=panel.child.offsets
             assert len(offsets)==len(hud.rows)
             assert all(offsets[i][1]<offsets[i+1][1] for i in range(len(offsets)-1))

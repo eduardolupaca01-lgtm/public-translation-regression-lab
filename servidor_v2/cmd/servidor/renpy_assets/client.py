@@ -824,9 +824,22 @@ def install_start_gate(engine,client):
         client.note("IA_RENPY_ESPERA_INICIAL_NO_DISPONIBLE")
         return None
 
-class HudText(text_type):
-    """Own status labels must never be discovered or sent to OPUS."""
-    pass
+# Keep ownership on displayables, not on string subclasses. In particular,
+# Ren'Py 7.4.4's Cython tokenizer requires exact native unicode.
+_literal_scope=threading.local()
+def native_literal_text(text_cls,value,**kwargs):
+    """Construct an internal Text with plain Unicode; never send it to OPUS."""
+    native=as_text(value)
+    if native is None:raise TypeError("Expected literal text")
+    if type(native) is not text_type:
+        native=native.encode("utf-8").decode("utf-8")
+    depth=getattr(_literal_scope,"depth",0)
+    _literal_scope.depth=depth+1
+    try:
+        obj=text_cls(native,**kwargs)
+        obj._ia_servidor_native_literal=True
+        return obj
+    finally:_literal_scope.depth=depth
 
 def hud_lines(progress,title,expanded,gate=None):
     phase={"ESCANEO":"Escaneando", "CONECTANDO":"Iniciando OPUS",
@@ -888,7 +901,7 @@ class NativeHUD(object):
             # text layout can turn the diagnostic into one horizontal strip.
             centered=title and not self.expanded
             panel_width=max(40,min(width-18,max(260,int(width*.48))))
-            rows=tuple(self.engine.text.text.Text(HudText(line),slow=False,substitute=False,
+            rows=tuple(native_literal_text(self.engine.text.text.Text,line,slow=False,substitute=False,
                 style="default",color="#ffffff",size=size,text_align=0.0,
                 layout="greedy",xalign=0.0,vertical=False,
                 outlines=[(1,"#000000",0,0)]) for line in lines)
@@ -972,7 +985,7 @@ def install(engine,client=None):
     if live_client:client.load_prepared()
     last_refresh=[0]
     def transform(value,missing=None,live=None):
-        if isinstance(value,HudText):return value
+        if getattr(_literal_scope,"depth",0):return value
         source=as_text(value)
         if not eligible(source):return value
         try:
@@ -1163,14 +1176,26 @@ def install(engine,client=None):
                 replaces=kwargs.get("replaces")
                 if replaces is None and 0<=replace_index<len(args):replaces=args[replace_index]
                 depth=getattr(dialogue_scope,"constructor",0)
+                literal_depth=getattr(_literal_scope,"depth",0)
+                if literal_depth:
+                    obj._ia_servidor_native_literal=True
+                    # Mark only this object, not any unrelated nested Text.
+                    _literal_scope.depth=0
                 if replaces is not None and offset_sensitive(replaces):dialogue_scope.constructor=depth+1
                 try:return original_init(obj,text,*args,**kwargs)
-                finally:dialogue_scope.constructor=depth
+                finally:
+                    dialogue_scope.constructor=depth
+                    _literal_scope.depth=literal_depth
             text_cls.__init__=construct
         def set_text(obj,text,*args,**kwargs):
             # No network, disk access, or waiting on the game thread.
             value=text
             object_id=id(obj);waiters.pop(object_id,None)
+            # The native constructor and subsequent per_interact()/scope
+            # refreshes both bypass translation for our own literal widgets.
+            if getattr(obj,"_ia_servidor_native_literal",False) or getattr(_literal_scope,"depth",0):
+                obj._ia_servidor_native_literal=True
+                return previous(obj,value,*args,**kwargs)
             live=foreground();missing=set()
             if ((input_cls is not None and isinstance(obj,input_cls))
                 or any(c.__name__=="Input" for c in type(obj).__mro__)
@@ -1238,7 +1263,7 @@ def install(engine,client=None):
                     with client.lock:target=client.cache.get(record[1])
                     if plain_projection(target) and prepared_pair(record[1],target):
                         try:
-                            clone=text_cls(HudText(target),slow=False,substitute=False)
+                            clone=native_literal_text(text_cls,target,slow=False,substitute=False)
                             clone.style=obj.style
                             record[3]=clone
                             engine.display.render.redraw(obj,0)

@@ -419,10 +419,10 @@ class RenpyR1(unittest.TestCase):
             self.assertEqual(len(hud.rows),len(hud.lines))
             self.assertTrue(any("Pendientes: 1" in row.args[0] for row in hud.rows))
             for row,line in zip(hud.rows,hud.lines):
-                self.assertIsInstance(row.args[0],client.HudText)
+                self.assertIs(type(row.args[0]),str)
                 self.assertEqual(row.args[0],line)
                 self.assertNotIn("\n",row.args[0])
-            self.assertIsInstance(hud.label.args[0],client.HudText)
+            self.assertIs(type(hud.label.args[0]),str)
             self.assertTrue(redraw)
             c.remember("Original dialogue.","Dialogo listo.")
             hud.build(1.5,1.5)
@@ -442,6 +442,44 @@ class RenpyR1(unittest.TestCase):
                 self.assertLess(panel.kwargs["xmaximum"],width*.5)
                 self.assertEqual(len(panel.args[0].children),len(hud.lines))
                 hud.toggle();hud.build(6,6)
+    def test_fix8_literal_widget_exact_type_and_native_refresh(self):
+        from types import SimpleNamespace as NS
+        class StrictText:
+            def __init__(self,text,**kwargs):self.set_text(text)
+            def set_text(self,text,*args,**kwargs):
+                values=text if isinstance(text,list) else [text]
+                if any(type(x) is not str for x in values):
+                    raise TypeError("native tokenizer needs exact text")
+                self.text=values
+                self.text_parameter=values
+            def per_interact(self):self.set_text(self.text_parameter)
+        class Fake:
+            def __init__(self):self.seen=[]
+            def translate(self,value,foreground=True):
+                self.seen.append(value);return "Translated"
+            def enqueue(self,value):pass
+            def start_prefetch(self):pass
+            def close(self):pass
+        class SubText(str):pass
+        cfg=NS(say_menu_text_filter=None)
+        eng=NS(config=cfg,game=NS(script=NS(all_stmts=[]),context=lambda:NS(init_phase=False)),
+               predicting=lambda:False,text=NS(text=NS(Text=StrictText)),display=NS())
+        f=Fake();client._installed=False
+        try:
+            client.install(eng,f)
+            label=client.native_literal_text(StrictText,SubText("Status F10"))
+            self.assertEqual(label.text,["Status F10"])
+            self.assertIs(type(label.text[0]),str)
+            label.per_interact()
+            self.assertEqual(label.text,["Status F10"])
+            self.assertEqual(f.seen,[])
+            self.assertEqual(StrictText("Status F10").text,["Translated"])
+            self.assertEqual(f.seen,["Status F10"])
+            def broken(text,**kw):raise RuntimeError("native failure")
+            with self.assertRaises(RuntimeError):client.native_literal_text(broken,"Status F10")
+            self.assertEqual(StrictText("Other dialogue").text,["Translated"])
+            self.assertEqual(f.seen,["Status F10","Other dialogue"])
+        finally:client._installed=False
     def test_fix8_cached_first_view_has_no_wait(self):
         import time
         c=client.Client("synthetic")
