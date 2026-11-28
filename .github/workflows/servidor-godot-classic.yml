@@ -23,7 +23,15 @@ jobs:
           python-version: "3.11"
       - name: Actual classic GDScript, native Label, F10, IPC, cache, fail-open
         run: python servidor_v2/tests/godot_classic_probe.py --version "${{ matrix.version }}"
-      - name: Godot 3.0 official headless editor exports standalone original QA pack
+      - name: Prepare software graphics fallback for Godot 3.0 editor QA
+        if: matrix.version == '3.0.6'
+        shell: bash
+        run: |
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          fi
+      - name: Godot 3.0 official editor exports standalone original QA pack
         if: matrix.version == '3.0.6'
         run: python servidor_v2/tests/godot_classic30_pack_probe.py --out "${{ runner.temp }}/godot-30-pack"
       - name: Transfer ONLY original synthetic PCK and receipt to Windows acceptance
@@ -44,6 +52,7 @@ jobs:
       contents: read
   classic-windows:
     needs: native-classic
+    if: ${{ !cancelled() }}
     name: Godot ${{ matrix.version }} original Windows source and export preflight
     runs-on: windows-latest
     timeout-minutes: 35
