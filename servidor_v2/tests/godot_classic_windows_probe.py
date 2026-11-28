@@ -69,6 +69,33 @@ def download(version,work):
         raise RuntimeError("Editor version mismatch: "+version_text)
     return editor,template
 
+def prepare_software_gl(work):
+    # Test-only, per-application Mesa DLLs; no system installation and no
+    # DLL is ever bundled into a Servidor release or a real player game.
+    name="mesa3d-25.2.8-release-msvc.7z"
+    url="https://github.com/pal1000/mesa-dist-win/releases/download/25.2.8/"+name
+    archive=work/name
+    subprocess.run(["curl.exe","--fail","-LsS","--retry","2","--max-time","180",url,"-o",str(archive)],check=True)
+    expected="e47cfe0be35f0c40c3d488c0e965d10656154ed55cfdfe4f4d79d4395672dc02"
+    if archive.stat().st_size!=66540000 or sha(archive)!=expected:
+        raise RuntimeError("Software GL archive SHA256 mismatch")
+    target=work/"software-gl";target.mkdir()
+    seven=shutil.which("7z") or str(Path(os.environ["ProgramFiles"])/"7-Zip"/"7z.exe")
+    subprocess.run([seven,"x",str(archive),"-o"+str(target),"-y"],check=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=180)
+    choices=[p.parent for p in target.rglob("opengl32.dll") if p.parent.name.lower()=="x64"]
+    if len(choices)!=1:raise RuntimeError("Expected one x64 OpenGL driver directory")
+    drivers=sorted(p for p in choices[0].glob("*.dll") if p.is_file())
+    if not drivers or not any(p.name.lower()=="opengl32.dll" for p in drivers):raise RuntimeError("Software GL driver missing")
+    print("GODOT_CLASSIC_QA_MESA_SHA256",expected,"DLLs",len(drivers),flush=True)
+    return drivers
+
+def install_test_gl(drivers,folder):
+    for source in drivers:
+        dst=folder/source.name
+        if dst.exists():raise RuntimeError("Refusing to replace original fixture file: "+dst.name)
+        shutil.copy2(source,dst)
+        if sha(dst)!=sha(source):raise RuntimeError("QA DLL copy mismatch")
+
 def script_for(embedded=False,exported=False):
     text=SCRIPT
     text=replace_once(text,'        printerr("GODOT_CLASSIC_FAILURE: "+reason)','        write_receipt("FAIL:"+reason)\n        printerr("GODOT_CLASSIC_FAILURE: "+reason)')
@@ -190,7 +217,8 @@ def launch(editor,root,selected,family,work,tag,plain=False,missing=False):
     receipt=work/(tag+".receipt")
     log=work/(tag+".log")
     receipt.unlink(missing_ok=True)
-    env=dict(os.environ,IA_CLASSIC_FAMILY=family,IA_CLASSIC_PLAIN="1" if plain else "0",
+    env=dict(os.environ,GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2",
+             IA_CLASSIC_FAMILY=family,IA_CLASSIC_PLAIN="1" if plain else "0",
              IA_CLASSIC_MISSING="1" if missing else "0",IA_CLASSIC_RECEIPT=str(receipt))
     if selected.suffix==".exe":
         cmd=[str(selected),"--no-window","--language","en","--verbose"]
@@ -288,6 +316,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="godot-classic-windows-",ignore_cleanup_errors=True) as tmp:
         work=Path(tmp)
         editor,template=download(a.version,work)
+        drivers=prepare_software_gl(work)
+        install_test_gl(drivers,editor.parent)
+        os.environ.update(GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
         bundle=package(bootstrap,worker,work)
         source_work=work/"source-contract";source_work.mkdir()
         source=source_work/"project";prepare_source(source,a.version)
@@ -298,6 +329,7 @@ def main():
             tag="embedded" if embedded else "external"
             sub=work/tag;sub.mkdir()
             root,exe=export(editor,template,sub,a.version,embedded)
+            install_test_gl(drivers,root)
             exercise(editor,bootstrap,bundle,root,exe,family,sub,tag)
         print("GODOT_CLASSIC_WINDOWS_FAMILY_PREFLIGHT_PASS",a.version,flush=True)
 if __name__=="__main__":main()
