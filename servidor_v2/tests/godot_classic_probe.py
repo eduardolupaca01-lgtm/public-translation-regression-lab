@@ -44,7 +44,8 @@ var choices=0
 func check(value,reason):
     if not value:
         printerr("GODOT_CLASSIC_FAILURE: "+reason)
-        get_tree().quit(1)
+        OS.set_exit_code(1)
+        get_tree().quit()
     return value
 
 func label(s,y):
@@ -66,6 +67,7 @@ func same_layout(n,s):
     return n.get_total_character_count()==expected
 
 func _ready():
+    print("GODOT_CLASSIC_FIXTURE_READY")
     en=label("Thank you for your help.",20)
     ja=label("おはようございます。",60)
     protected_text=label("Hello %s",100)
@@ -90,10 +92,13 @@ func pressed():
     choices+=1
 
 func exercise():
+    print("GODOT_CLASSIC_FIXTURE_EXERCISE")
     var bridge=get_node_or_null("/root/IAGodotBridge")
     if not check(bridge!=null,"autoload missing"):return
     var version=Engine.get_version_info()
     if not check(str(version.major)+"."+str(version.minor)==OS.get_environment("IA_CLASSIC_FAMILY"),"wrong engine"):return
+    if not check(TranslationServer.get_locale()=="en","wrong fixture locale"):return
+    if not check(bridge._plain("Thank you.") and bridge._plain("おはようございます。") and not bridge._plain("Hello %s"),"legacy text filter"):return
     if OS.get_environment("IA_CLASSIC_MISSING")=="1":
         while bridge.phase=="Verificando" and OS.get_ticks_msec()<deadline:
             yield(get_tree().create_timer(0.1),"timeout")
@@ -176,7 +181,7 @@ def download(version,work):
 
 def prepare(root):
     root.mkdir()
-    (root/"project.godot").write_text('config_version=3\n[application]\nconfig/name="Godot classic lab"\nrun/main_scene="res://probe.tscn"\n[display]\nwindow/size/width=1024\nwindow/size/height=576\n',encoding="utf8")
+    (root/"project.godot").write_text('config_version=3\n[application]\nconfig/name="Godot classic lab"\nrun/main_scene="res://probe.tscn"\n[display]\nwindow/size/width=1024\nwindow/size/height=576\n[locale]\ntest="en"\n',encoding="utf8")
     (root/"probe.tscn").write_text(SCENE,encoding="utf8")
     (root/"probe.gd").write_text(SCRIPT,encoding="utf8")
     (root/"override.cfg").write_text(OVERRIDE,encoding="utf8")
@@ -197,12 +202,27 @@ def prepare(root):
     return side,exe
 
 def launch(binary,root,family,missing=False):
-    p=subprocess.run([str(binary),"--path",str(root),"--language","en"],cwd=root,env=dict(os.environ,IA_CLASSIC_FAMILY=family,IA_CLASSIC_MISSING="1" if missing else "0"),
-        stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=45)
-    output=p.stdout.decode("utf8","replace")
+    # Old Linux Godot OS.execute(false) can inherit the parent's stdout.
+    # A pipe-based communicate() waits for that descriptor to close, while
+    # the worker waits for the parent to be reaped. A file plus wait()
+    # observes the actual Godot process exit, not its child's pipe lifetime.
+    log=root.parent/(root.name+"-classic.log")
+    env=dict(os.environ,IA_CLASSIC_FAMILY=family,IA_CLASSIC_MISSING="1" if missing else "0")
+    timed_out=False
+    with log.open("wb") as out:
+        p=subprocess.Popen([str(binary),"--path",str(root),"--language","en","--verbose"],cwd=root,env=env,stdout=out,stderr=subprocess.STDOUT)
+        try:
+            code=p.wait(timeout=45)
+        except subprocess.TimeoutExpired:
+            timed_out=True
+            p.kill()
+            code=p.wait(timeout=10)
+    output=log.read_text("utf8",errors="replace")
     print(output,flush=True)
     marker="GODOT_CLASSIC_MISSING_WORKER_PASS" if missing else "GODOT_CLASSIC_NATIVE_CONTRACT_PASS"
-    if p.returncode or marker not in output or "SCRIPT ERROR" in output or "GODOT_CLASSIC_FAILURE" in output:raise RuntimeError("Native classic test failed")
+    if timed_out:raise RuntimeError("Godot classic process timeout (full child log above)")
+    if code or marker not in output or "SCRIPT ERROR" in output or "GODOT_CLASSIC_FAILURE" in output:
+        raise RuntimeError("Native classic test failed, engine exit="+str(code))
 
 def wait_memory(side,cold):
     until=time.monotonic()+10
