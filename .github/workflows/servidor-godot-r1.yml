@@ -1,4 +1,4 @@
-name: Servidor R46 Godot R1 - preflight
+name: Servidor R46 Godot R2 - source and exported preflight
 on:
   workflow_dispatch:
   push:
@@ -28,7 +28,7 @@ jobs:
         run: python -m unittest discover -s servidor_v2/tests -p test_renpy_r1.py -v
       - name: Godot detection, recovery and existing integration regressions
         working-directory: servidor_v2
-        run: go test ./cmd/servidor -run 'TestGodotR1|TestRenpy|TestWeb|TestR44' -count=1
+        run: go test ./cmd/servidor -run 'TestGodotR1|TestGodotR2|TestRenpy|TestWeb|TestR44' -count=1
       - name: Compile actual Windows UI (no release package)
         if: runner.os == 'Windows'
         working-directory: servidor_v2
@@ -59,3 +59,66 @@ jobs:
           echo "GODOT43=$RUNNER_TEMP/Godot_v4.3-stable_linux.x86_64" >> "$GITHUB_ENV"
       - name: Real SDK, owned synthetic project, native Label layout and F10
         run: python servidor_v2/tests/godot_native_probe.py
+
+  native-export-windows:
+    name: Official Godot 4.3 Windows x64 - original EXE with separate and embedded PCK
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: servidor_v2/go.sum
+      - name: Obtain official editor and export templates, verify SHA512 before use
+        shell: pwsh
+        run: |
+          $base="https://github.com/godotengine/godot-builds/releases/download/4.3-stable"
+          $sdk=Join-Path $env:RUNNER_TEMP "godot43-r2"
+          New-Item -ItemType Directory -Force -Path $sdk | Out-Null
+          $sums=Join-Path $sdk "SHA512-SUMS.txt"
+          curl.exe --fail -L --retry 2 --max-time 180 "$base/SHA512-SUMS.txt" -o $sums
+          if ($LASTEXITCODE -ne 0) { throw "GODOT_SHA_MANIFEST_DOWNLOAD_FAIL" }
+          $editor="Godot_v4.3-stable_win64.exe.zip"
+          $templates="Godot_v4.3-stable_export_templates.tpz"
+          foreach ($asset in @($editor,$templates)) {
+            $dst=Join-Path $sdk $asset
+            curl.exe --fail -L --retry 2 --max-time 900 "$base/$asset" -o $dst
+            if ($LASTEXITCODE -ne 0) { throw "GODOT_OFFICIAL_DOWNLOAD_FAIL" }
+            $lines=@(Get-Content -LiteralPath $sums | Where-Object { $_ -match ("^[0-9a-fA-F]{128}\s+\*?"+[regex]::Escape($asset)+"$") })
+            if ($lines.Count -ne 1) { throw "GODOT_OFFICIAL_SHA_MISSING" }
+            $expected=($lines[0].Trim() -split '\s+')[0].ToLowerInvariant()
+            if ((Get-FileHash -Algorithm SHA512 -LiteralPath $dst).Hash.ToLowerInvariant() -ne $expected) { throw "GODOT_OFFICIAL_SHA_INVALID" }
+            Write-Host "GODOT_OFFICIAL_SHA512_VERIFIED $asset"
+          }
+          Expand-Archive -LiteralPath (Join-Path $sdk $editor) -DestinationPath (Join-Path $sdk "editor")
+          $editors=@(Get-ChildItem -LiteralPath (Join-Path $sdk "editor") -Recurse -File -Filter "Godot_v4.3-stable_win64.exe")
+          if ($editors.Count -ne 1) { throw "GODOT_EDITOR_LAYOUT_INVALID" }
+          "GODOT43=$($editors[0].FullName)" >> $env:GITHUB_ENV
+          "GODOT43_TEMPLATES=$(Join-Path $sdk $templates)" >> $env:GITHUB_ENV
+      - name: Build original Servidor CLI and deterministic Windows-only fixture worker
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0
+          if ($LASTEXITCODE -ne 0) { throw "FIXTURE_PYINSTALLER_FAIL" }
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name GodotR2Fixture --paths servidor_v2/worker servidor_v2/tests/godot_export_fixture_worker.py
+          if ($LASTEXITCODE -ne 0) { throw "FIXTURE_WORKER_BUILD_FAIL" }
+          $boot=Join-Path $env:RUNNER_TEMP "Servidor-R46-R2-preflight.exe"
+          Push-Location servidor_v2
+          try {
+            go build -o $boot ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "SERVIDOR_BUILD_FAIL" }
+          } finally { Pop-Location }
+          "GODOT43_SERVIDOR=$boot" >> $env:GITHUB_ENV
+          "GODOT43_FIXTURE_WORKER=$((Resolve-Path dist/GodotR2Fixture.exe).Path)" >> $env:GITHUB_ENV
+      - name: Export new original synthetic Windows games, install, launch, relocate, reopen and restore
+        env:
+          PYTHONUTF8: '1'
+        run: python servidor_v2/tests/godot_exported_probe.py
+      # No artifacts are uploaded: deterministic fixture weights and worker
+      # are deliberately NOT a deliverable and must never replace real OPUS.
