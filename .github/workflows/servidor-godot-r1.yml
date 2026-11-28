@@ -1,8 +1,7 @@
 name: Servidor R46 Godot R2 - source and exported preflight
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/servidor-r46-godot-r1]
+  workflow_call:
 permissions:
   contents: read
 jobs:

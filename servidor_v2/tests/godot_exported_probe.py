@@ -120,13 +120,13 @@ application/modify_resources=false
 codesign/enable=false
 '''
 
-def export(editor,template,work,embedded):
+def export(editor,template,work,embedded,script=None):
     kind="embedded" if embedded else "external"
     project=work/("source-"+kind);project.mkdir()
     game=work/("game "+kind);game.mkdir()
     (project/"project.godot").write_text(PROJECT+'\n[autoload]\nOriginalGame="*res://original.gd"\n',encoding="utf8")
     (project/"probe.tscn").write_text(SCENE,encoding="utf8")
-    (project/"probe.gd").write_text(fixture_script(),encoding="utf8")
+    (project/"probe.gd").write_text(fixture_script() if script is None else script,encoding="utf8")
     (project/"original.gd").write_text('extends Node\nvar marker = "unchanged"\n',encoding="utf8")
     name="R2 "+kind
     (project/"export_presets.cfg").write_text(export_preset(name,template,embedded),encoding="utf8")

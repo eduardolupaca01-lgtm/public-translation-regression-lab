@@ -16,9 +16,9 @@ func iaCreateGodotControls(ui *iaUI){
  ui.godotInstall=iaControl(h,"BUTTON","2. INSTALAR PILOTO",0,230,302,326,59,iaCmdGodotInstall)
  ui.godotCheck=iaControl(h,"BUTTON","Estado IA Traductora",0,566,302,446,59,iaCmdGodotStatus)
  ui.godotLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
- ui.godotStatus=iaControl(h,"STATIC","Godot R2: fuente y exportaciones 4.3 verificables; PCK suelto, solo inspección.",0,230,664,773,39,0)
+ ui.godotStatus=iaControl(h,"STATIC","Godot R3: fuente y exportaciones 4.3; PCK suelto, solo inspección.",0,230,664,773,39,0)
  ui.godotRecover=iaControl(h,"BUTTON","Restaurar Godot",0,501,710,274,36,iaCmdGodotRecover)
- iaGodotLog(ui,"[IA_GODOT_R2] Puente local. Piloto fuente y EXE/PCK 4.3 sin cifrado ni colisiones. Originales intactos.")
+ iaGodotLog(ui,"[IA_GODOT_R3] OPUS local. Piloto fuente y EXE/PCK 4.3 sin cifrado ni colisiones. Originales intactos.")
 }
 func iaGodotLog(ui *iaUI,s string){
  if ui.godotLogText!=""{ui.godotLogText+="\r\n"};ui.godotLogText+=s

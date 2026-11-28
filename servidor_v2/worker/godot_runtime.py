@@ -51,6 +51,10 @@ class GodotService:
         self.identity,self.neural,self.quality=identity,neural,quality
         self.lock=threading.RLock()
         self.token=secrets.token_hex(32)
+        self.cache_hits=0
+        self.model_calls={"en":0,"ja":0}
+        self.accepted=0
+        self.rejected=0
         for p in (side/"memory-v1.sqlite3",side/"memory-v1.sqlite3-wal",side/"memory-v1.sqlite3-shm"):
             if (p.exists() or p.is_symlink()) and not ordinary(p):raise ValueError("IA_GODOT_CACHE_INVALIDA")
         self.db=sqlite3.connect(side/"memory-v1.sqlite3",timeout=5,check_same_thread=False)
@@ -68,14 +72,26 @@ class GodotService:
         lang="ja" if JA.search(s) else "en"
         with self.lock:
             row=self.db.execute("SELECT target FROM memory WHERE model=? AND source=?",(self.identity,s)).fetchone()
-            if row and acceptable(s,row[0]) and not self.quality(lang,s,row[0]):return row[0]
+            if row and acceptable(s,row[0]) and not self.quality(lang,s,row[0]):
+                self.cache_hits+=1
+                return row[0]
+            self.model_calls[lang]+=1
             try:
                 t=self.neural.translate(lang,s)
-                if not acceptable(s,t) or self.quality(lang,s,t):return s
-            except (ValueError,RuntimeError,TypeError):return s
+                if not acceptable(s,t) or self.quality(lang,s,t):
+                    self.rejected+=1
+                    return s
+            except (ValueError,RuntimeError,TypeError):
+                self.rejected+=1
+                return s
             self.db.execute("INSERT OR REPLACE INTO memory VALUES(?,?,?)",(self.identity,s,t))
             self.db.commit()
+            self.accepted+=1
             return t
+    def stats(self):
+        with self.lock:
+            return {"schema":"ia-godot-worker-stats-v1","cache_hits":self.cache_hits,
+                    "model_calls":dict(self.model_calls),"accepted":self.accepted,"rejected":self.rejected}
     def close(self):
         # The worker has drained its HTTP requests before reaching here.
         # Successful translations were individually committed. Do not commit
@@ -98,6 +114,24 @@ class GodotService:
                 raise RuntimeError("IA_GODOT_MEMORIA_NO_CERRADA") from exc
             finally:
                 db.close()
+
+def publish_closed_stats(side,service,nonce):
+    # Local, text-free evidence for distinguishing actual inference from cache.
+    # No original strings, results, credentials or absolute paths are recorded.
+    dest=side/"worker-stats-v1.json"
+    if (dest.exists() or dest.is_symlink()) and not ordinary(dest):
+        raise RuntimeError("IA_GODOT_ESTADISTICAS_NO_VERIFICADAS")
+    temp=side/(".stats-"+secrets.token_hex(16)+".tmp")
+    try:
+        with temp.open("x",encoding="ascii") as out:
+            data=service.stats()
+            data["session"]=nonce
+            json.dump(data,out,separators=(",",":"))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp,dest)
+    finally:
+        if temp.exists():temp.unlink()
 
 def handler(service):
     class Local(BaseHTTPRequestHandler):
@@ -160,7 +194,9 @@ def run_godot(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint
                     except Exception:
                         if published:checkpoint("IA_GODOT_MEMORIA_NO_CERRADA")
                         raise
-            if published:checkpoint("IA_GODOT_MEMORIA_CERRADA")
+            if published:
+                publish_closed_stats(side,service,nonce)
+                checkpoint("IA_GODOT_MEMORIA_CERRADA")
         finally:
             try:
                 if published:session.unlink(missing_ok=True)

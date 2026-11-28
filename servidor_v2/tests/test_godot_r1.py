@@ -23,9 +23,17 @@ class Contract(unittest.TestCase):
                 for x in ("res://file.gd","SAVE_KEY","[b]Hello[/b]","Hello %s","{player}"):
                     self.assertFalse(eligible(x));self.assertEqual(s.translate(x),x)
                 self.assertFalse(acceptable("3 apples","4 manzanas"))
+                self.assertEqual(s.stats()["model_calls"],{"en":2,"ja":1})
+                self.assertEqual(s.stats()["accepted"],2)
+                self.assertEqual(s.stats()["rejected"],1)
+                self.assertEqual(s.stats()["cache_hits"],0)
             finally:s.close()
             f=Fake();s=GodotService(side,"modelA",f,lambda *a:None)
-            try:self.assertEqual(s.translate("Thank you for your help."),"Gracias por tu ayuda.");self.assertEqual(f.calls,[])
+            try:
+                self.assertEqual(s.translate("Thank you for your help."),"Gracias por tu ayuda.")
+                self.assertEqual(f.calls,[])
+                self.assertEqual(s.stats()["cache_hits"],1)
+                self.assertEqual(s.stats()["model_calls"],{"en":0,"ja":0})
             finally:s.close()
             f=Fake();s=GodotService(side,"modelB",f,lambda *a:None)
             try:s.translate("Thank you for your help.");self.assertEqual(len(f.calls),1)
