@@ -44,6 +44,22 @@ label start:
             c=mod.active_client
             hud=c.hud
             assert hud is not None
+            import time
+            import weakref
+            import __builtin__ as native_builtins
+            native_class=engine.text.text.Text
+            paints={}
+            old_render=native_class.render
+            def observe(instance,width,height,st,at):
+                surface=old_render(instance,width,height,st,at)
+                w,h=surface.get_size()
+                if w>0 and h>0 and instance.get_layout() is not None:
+                    paints[id(instance)]=(weakref.ref(instance),native_builtins.tuple(instance.text))
+                return surface
+            native_class.render=observe
+            def painted(instance):
+                item=paints.get(id(instance))
+                return item is not None and item[0]() is instance and item[1]==native_builtins.tuple(instance.text)
             c.remember(u"Hello world",u"Hola mundo")
             assert c.first_view(u"Hello world",c.first_deadline())==u"Hola mundo"
             native=engine.text.text.Text(u"Hello world")
@@ -55,8 +71,10 @@ label start:
             api=engine.exports
             api.pause(.3,hard=True,with_none=False)
             assert not hud.expanded
-            assert hud.rows and hud.label.get_layout() is not None
-            import __builtin__ as native_builtins
+            until=time.time()+5
+            while (not hud.rows or not painted(hud.label)) and time.time()<until:
+                api.pause(.12,hard=True,with_none=False)
+            assert hud.rows and painted(hud.label), "Compact HUD was not rendered"
             assert all(type(t) is native_builtins.unicode for row in hud.rows for t in row.text)
             initial_count=c.snapshot()["discovered"]
             for row in hud.rows:row.set_text(row.text_parameter,substitute=False)
@@ -65,12 +83,15 @@ label start:
             api.pause(.4,hard=True,with_none=False)
             pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
             assert hud.expanded
+            until=time.time()+5
+            while (not hud.rows or not all(painted(row) for row in hud.rows)) and time.time()<until:
+                api.pause(.12,hard=True,with_none=False)
             panel=hud.panel
             assert len(hud.rows)==len(hud.lines)>1
             assert list(panel.child.children)==list(hud.rows)
             assert panel.child.style.box_layout=="vertical"
             assert panel.style.xmaximum<=615
-            assert all(row.get_layout() is not None for row in hud.rows)
+            assert all(painted(row) for row in hud.rows), "Expanded HUD was not rendered"
             assert all(type(t) is native_builtins.unicode for row in hud.rows for t in row.text)
             assert all(list(row.text)==[line] for row,line in zip(hud.rows,hud.lines))
             offsets=panel.child.offsets
@@ -81,6 +102,7 @@ label start:
             api.pause(.4,hard=True,with_none=False)
             pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
             assert not hud.expanded and hud.lines==(u"IA Traductora | F10",)
+            native_class.render=old_render
             with open(os.path.join(config.basedir,"fix8-native-ok.txt"),"wb") as f:
                 f.write(b"FIX8_744_BOOT_VERTICAL_PASS")
         except Exception:

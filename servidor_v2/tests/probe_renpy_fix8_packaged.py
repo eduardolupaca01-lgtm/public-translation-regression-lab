@@ -49,8 +49,10 @@ REAL_BLOCK=r'''            import time
                     value=native.text[0]
                     assert len(native.text)==1 and value!=source and re.search(pattern,value,re.I), repr(value)
                     assert c.ready(source) and c.cache[source]==value
-                    api.pause(.2,hard=True,with_none=False)
-                    assert native.get_layout() is not None
+                    until=time.time()+10
+                    while not painted(native) and time.time()<until:
+                        api.pause(.12,hard=True,with_none=False)
+                    assert painted(native), "Translated native Text was not rendered"
                     accepted[source]=value
                 finally:
                     api.hide("ia_fix8_probe_text")

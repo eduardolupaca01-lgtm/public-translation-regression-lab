@@ -1276,7 +1276,14 @@ def install(engine,client=None):
                 if (obj is None or getattr(obj,"locked",False) or getattr(obj,"text",None) is not snapshot
                         or offset_sensitive(obj) or dialogue_value(source)):continue
                 if any(client.ready(s) for s in missing):
-                    try:set_text(obj,source,*args,**kwargs)
+                    try:
+                        set_text(obj,source,*args,**kwargs)
+                        # Native set_text can skip scheduling a redraw when
+                        # its dirty flag is already set. A changed live text
+                        # still needs its own render cache invalidated.
+                        if getattr(obj,"text",None) is not snapshot:
+                            redraw=getattr(getattr(getattr(engine,"display",None),"render",None),"redraw",None)
+                            if callable(redraw):redraw(obj,0)
                     except Exception:pass
                 elif any(client.waiting(s) for s in missing):
                     waiters[key]=record

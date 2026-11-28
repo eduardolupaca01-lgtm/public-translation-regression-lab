@@ -554,8 +554,9 @@ class RenpyR1(unittest.TestCase):
         class Input(Text):pass
         c=client.Client("synthetic")
         cfg=NS(say_menu_text_filter=None,periodic_callbacks=[])
+        redraws=[]
         eng=NS(config=cfg,game=NS(script=NS(all_stmts=[]),context=lambda:NS(init_phase=False)),
-            predicting=lambda:False,text=NS(text=NS(Text=Text)),display=NS(behavior=NS(Input=Input)))
+            predicting=lambda:False,text=NS(text=NS(Text=Text)),display=NS(behavior=NS(Input=Input),render=NS(redraw=lambda obj,delay:redraws.append((obj,delay)))))
         client._installed=False
         with patch.object(c,"start_prefetch"),patch.object(c,"start_progress"),patch.object(c,"request",side_effect=AssertionError("network in native setter")):
             client.install(eng,c)
@@ -567,7 +568,9 @@ class RenpyR1(unittest.TestCase):
             cfg.periodic_callbacks[0]()
             self.assertEqual(obj.text,"Dialogo listo.")
             self.assertEqual(old.text,"New dialogue.")
+            self.assertEqual(redraws,[(obj,0)])
             inp=Input();inp.set_text("Cold dialogue.");self.assertEqual(inp.text,"Cold dialogue.")
+            self.assertEqual(redraws,[(obj,0)])
         client._installed=False
     def test_dialogue_offsets_and_late_native_show_are_immutable(self):
         from types import SimpleNamespace as NS
