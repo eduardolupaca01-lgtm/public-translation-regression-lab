@@ -115,7 +115,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
       PYTHONUTF8: "1"
-      GODOT_CLASSIC30_PCK_DIR: ${{ runner.temp }}/godot-30-pack
     steps:
       - uses: actions/checkout@v5
         with:
@@ -247,6 +246,8 @@ jobs:
           } finally { Pop-Location }
       - name: Genuine local OPUS, original native layout, cache, missing worker and exact recovery
         shell: pwsh
+        env:
+          GODOT_CLASSIC30_PCK_DIR: ${{ runner.temp }}/godot-30-pack
         run: |
           python servidor_v2/tests/godot_classic_real_probe.py --version "${{ matrix.version }}" --installer (Join-Path $env:RUNNER_TEMP "godot-r6-qa-installer.exe") --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models")
           if ($LASTEXITCODE -ne 0) { throw "IA_GODOT_R6_REAL_QA_FAIL" }
