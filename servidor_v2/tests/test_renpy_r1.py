@@ -367,7 +367,8 @@ class RenpyR1(unittest.TestCase):
         from types import SimpleNamespace as NS
         from unittest.mock import patch
         class Widget:
-            def __init__(self,*args,**kwargs):self.args=args;self.kwargs=kwargs
+            def __init__(self,*args,**kwargs):self.args=args;self.kwargs=kwargs;self.children=[]
+            def add(self,widget):self.children.append(widget)
         redraw=[]
         additions=[]
         c=client.Client("synthetic")
@@ -385,7 +386,7 @@ class RenpyR1(unittest.TestCase):
         scenes=Scenes()
         engine=NS(config=cfg,store=NS(main_menu=True,suppress_overlay=True),
             game=NS(context=lambda:NS(scene_lists=scenes)),
-            display=NS(layout=NS(DynamicDisplayable=Widget,Window=Widget,Null=Widget),
+            display=NS(layout=NS(DynamicDisplayable=Widget,Window=Widget,MultiBox=Widget,Null=Widget),
                 behavior=NS(Keymap=Widget),imagelike=NS(Solid=Widget),
                 render=NS(redraw=lambda obj,delay:redraw.append((obj,delay)))),
             text=NS(text=NS(Text=Widget)))
@@ -409,7 +410,18 @@ class RenpyR1(unittest.TestCase):
             self.assertEqual(scenes.layers[hud.layer],[hud.dynamic,hud.keymap])
             self.assertIsNone(hud.keymap.kwargs["K_F10"]())
             self.assertTrue(hud.expanded)
-            self.assertIn("Pendientes: 1",hud.build(1,1)[0].args[0].args[0])
+            panel=hud.build(1,1)[0]
+            self.assertEqual(panel.kwargs["xalign"],1.0)
+            self.assertLess(panel.kwargs["xmaximum"],cfg.screen_width)
+            column=panel.args[0]
+            self.assertEqual(column.kwargs["box_layout"],"vertical")
+            self.assertEqual(column.children,list(hud.rows))
+            self.assertEqual(len(hud.rows),len(hud.lines))
+            self.assertTrue(any("Pendientes: 1" in row.args[0] for row in hud.rows))
+            for row,line in zip(hud.rows,hud.lines):
+                self.assertIsInstance(row.args[0],client.HudText)
+                self.assertEqual(row.args[0],line)
+                self.assertNotIn("\n",row.args[0])
             self.assertIsInstance(hud.label.args[0],client.HudText)
             self.assertTrue(redraw)
             c.remember("Original dialogue.","Dialogo listo.")
@@ -424,6 +436,20 @@ class RenpyR1(unittest.TestCase):
             self.assertEqual(hud.lines,())
             self.assertIsNone(hud.label)
             self.assertEqual(c.snapshot()["discovered"],1)
+            for width in (640,1280,1920,3840):
+                cfg.screen_width=width;engine.store.main_menu=False
+                hud.build(4,4);hud.toggle();panel=hud.build(5,5)[0]
+                self.assertLess(panel.kwargs["xmaximum"],width*.5)
+                self.assertEqual(len(panel.args[0].children),len(hud.lines))
+                hud.toggle();hud.build(6,6)
+    def test_fix8_cached_first_view_has_no_wait(self):
+        import time
+        c=client.Client("synthetic")
+        c.remember("A new scene.","Una nueva escena.")
+        start=time.monotonic()
+        self.assertEqual(c.first_view("A new scene.",c.first_deadline()),"Una nueva escena.")
+        self.assertEqual(c.first_waits,0)
+        self.assertLess(time.monotonic()-start,.1)
     def test_prepared_fast_start_checks_model_and_protected_controls(self):
         with tempfile.TemporaryDirectory() as d:
             side=Path(d)/client.SIDECAR;side.mkdir()

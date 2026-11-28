@@ -1,0 +1,112 @@
+"""Run the actual production boot on an original synthetic 7.4.4 game.
+No player data, network, OPUS executable or inference is needed for this gate.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+ASSETS=Path(__file__).resolve().parents[1]/"cmd"/"servidor"/"renpy_assets"
+SCRIPT=r'''
+define config.name = "IA RenPy Fix8 boot laboratory"
+define config.save_directory = "IARenPyFix8BootLab"
+define config.screen_width = 1280
+define config.screen_height = 720
+init 998 python hide:
+    import sys
+    import types
+    import renpy as engine
+    engine.config.sound=False
+    # Reproduce a Python 2 title with an importable compatibility builtins.
+    if sys.version_info[0]==2:
+        import __builtin__ as native
+        shim=types.ModuleType(b"builtins")
+        shim.__dict__.update(native.__dict__)
+        shim.__name__=b"builtins"
+        shim.str=unicode
+        sys.modules[b"builtins"]=shim
+label main_menu:
+    return
+label start:
+    python:
+        import os
+        import sys
+        import renpy as engine
+        try:
+            assert str(engine.version_only)=="7.4.4.1439"
+            mod=sys.modules.get("_ia_servidor_renpy_r1")
+            assert mod is not None and mod.active_client is not None
+            c=mod.active_client
+            hud=c.hud
+            assert hud is not None
+            c.remember(u"Hello world",u"Hola mundo")
+            assert c.first_view(u"Hello world",c.first_deadline())==u"Hola mundo"
+            native=engine.text.text.Text(u"Hello world")
+            assert list(native.text)==[u"Hola mundo"]
+            hud.title=False
+            hud.expanded=True
+            panel,_=hud.build(0,0)
+            assert len(hud.rows)==len(hud.lines)>1
+            assert list(panel.child.children)==list(hud.rows)
+            assert panel.child.style.box_layout=="vertical"
+            surface=engine.display.render.render(panel,1280,720,0,0)
+            w,h=surface.get_size()
+            assert w<=615 and h>0
+            offsets=panel.child.offsets
+            assert len(offsets)==len(hud.rows)
+            assert all(offsets[i][1]<offsets[i+1][1] for i in range(len(offsets)-1))
+            with open(os.path.join(config.basedir,"fix8-native-ok.txt"),"wb") as f:
+                f.write(b"FIX8_744_BOOT_VERTICAL_PASS")
+        except Exception:
+            import traceback
+            with open(os.path.join(config.basedir,"fix8-native-error.txt"),"wb") as f:
+                f.write(traceback.format_exc().encode("utf-8","backslashreplace"))
+    $ renpy.quit()
+    return
+'''
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--sdk-root",type=Path,required=True)
+    args=p.parse_args()
+    exes=[x for x in args.sdk_root.rglob("renpy.exe") if (x.parent/"renpy").is_dir() and (x.parent/"lib").is_dir()]
+    if len(exes)!=1:raise RuntimeError("Official SDK layout not unique")
+    with tempfile.TemporaryDirectory(prefix="ia-renpy-fix8-",ignore_cleanup_errors=True) as d:
+        root=Path(d);game=root/"game";game.mkdir()
+        side=root/"IA Traductora RenPy";side.mkdir()
+        hook=game/"ia_servidor_renpy";hook.mkdir()
+        (game/"script.rpy").write_text(SCRIPT,encoding="utf-8")
+        shutil.copyfile(ASSETS/"boot.rpy",hook/"boot.rpy")
+        shutil.copyfile(ASSETS/"client.py",side/"client.py")
+        sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
+        (side/"owner-v1.json").write_text(json.dumps({"schema":"ia-servidor-renpy-v1","client_sha256":sha(side/"client.py"),"boot_sha256":sha(hook/"boot.rpy"),"profile":"modern","game_rel":"game"}),encoding="utf-8")
+        env=os.environ.copy()
+        env.update(RENPY_DISABLE_JOYSTICK="1",RENPY_SKIP_MAIN_MENU="1",RENPY_PERFORMANCE_TEST="0")
+        env.pop("PYTHONUTF8",None);env.pop("PYTHONIOENCODING",None)
+        proc=subprocess.Popen([str(exes[0]),str(root)],cwd=str(exes[0].parent),env=env)
+        try:
+            deadline=time.monotonic()+120
+            while time.monotonic()<deadline:
+                diag=side/"client-startup.txt"
+                if diag.exists() and "IA_RENPY_BOOT_FALLO_" in diag.read_text(errors="replace"):
+                    raise RuntimeError(diag.read_text(errors="replace"))
+                for name in ("fix8-native-error.txt","traceback.txt","errors.txt"):
+                    if (root/name).exists():raise RuntimeError((root/name).read_text(errors="replace"))
+                ok=root/"fix8-native-ok.txt"
+                if ok.exists() and ok.read_bytes()==b"FIX8_744_BOOT_VERTICAL_PASS":
+                    assert "IA_RENPY_HOOKS_LISTOS" in diag.read_text(errors="replace")
+                    print("FIX8_744_BOOT_VERTICAL_PASS",flush=True);return
+                if proc.poll() is not None and proc.returncode!=0:raise RuntimeError("Native launcher failed")
+                time.sleep(.25)
+            raise RuntimeError("Native 7.4.4 boot/vertical HUD marker missing")
+        finally:
+            if proc.poll() is None:
+                subprocess.run(["taskkill","/PID",str(proc.pid),"/T","/F"],capture_output=True)
+                proc.wait(timeout=15)
+if __name__=="__main__":
+    main()
