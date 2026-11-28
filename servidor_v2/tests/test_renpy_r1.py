@@ -211,11 +211,21 @@ class RenpyR1(unittest.TestCase):
         c.enqueue("Original dialogue.")
         c.scan_report={"script_files":228}
         c.finish_inventory(True)
-        engine=NS(config=NS(screen_width=800,overlay_functions=[]),store=NS(main_menu=True),
+        cfg=NS(screen_width=800,layers=["master","overlay"],top_layers=[],transient_layers=["transient"],interact_callbacks=[])
+        class Scenes:
+            def __init__(self):self.layers={"master":["original scene"],"overlay":[]}
+            def after_setstate(self):
+                for name in cfg.top_layers:self.layers.setdefault(name,[])
+            def clear(self,name):self.layers[name]=[]
+            def add(self,name,obj,key=None,zorder=0):
+                self.layers[name].append(obj);additions.append((name,obj,key,zorder))
+        scenes=Scenes()
+        engine=NS(config=cfg,store=NS(main_menu=True,suppress_overlay=True),
+            game=NS(context=lambda:NS(scene_lists=scenes)),
             display=NS(layout=NS(DynamicDisplayable=Widget,Window=Widget),
                 behavior=NS(Keymap=Widget),imagelike=NS(Solid=Widget),
                 render=NS(redraw=lambda obj,delay:redraw.append((obj,delay)))),
-            text=NS(text=NS(Text=Widget)),ui=NS(add=additions.append))
+            text=NS(text=NS(Text=Widget)))
         with patch.object(c,"request",side_effect=AssertionError("HUD attempted I/O")):
             hud=client.install_hud(engine,c)
             self.assertIsNotNone(hud)
@@ -225,8 +235,15 @@ class RenpyR1(unittest.TestCase):
             self.assertIn("Puedes jugar",hud.lines[1])
             self.assertIsInstance(hud.label.args[0],client.HudText)
             self.assertIs(hud.build(.5,.5)[0],first)
-            engine.config.overlay_functions[0]()
-            self.assertEqual(additions,[hud.dynamic,hud.keymap])
+            self.assertIn(hud.layer,cfg.top_layers)
+            self.assertIn(hud.layer,cfg.transient_layers)
+            cfg.interact_callbacks[0]()
+            self.assertEqual(scenes.layers[hud.layer],[hud.dynamic,hud.keymap])
+            self.assertEqual([x[1] for x in additions],[hud.dynamic,hud.keymap])
+            self.assertEqual(scenes.layers["master"],["original scene"])
+            self.assertTrue(engine.store.suppress_overlay)
+            cfg.interact_callbacks[0]()
+            self.assertEqual(scenes.layers[hud.layer],[hud.dynamic,hud.keymap])
             self.assertIsNone(hud.keymap.kwargs["K_F10"]())
             self.assertTrue(hud.expanded)
             self.assertIn("Pendientes: 1",hud.build(1,1)[0].args[0].args[0])

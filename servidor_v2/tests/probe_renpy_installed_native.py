@@ -37,9 +37,23 @@ label main_menu:
             c=mod.active_client
             hud=c.hud
             api=engine.exports
+            # A real title uses _enter_menu(), which suppresses ordinary
+            # overlays. Do not change that native game state in this test.
+            if not engine.store.suppress_overlay:
+                raise RuntimeError("Native main-menu overlay suppression not exercised")
             api.pause(.3,hard=True,with_none=False)
+            scenes=engine.game.context().scene_lists
             if not hud.title or hud.label is None or hud.label.get_layout() is None:
-                raise RuntimeError("Native title header not rendered")
+                raise RuntimeError("Native title header not rendered: title=%r label=%r layer=%r suppress=%r"%(hud.title,hud.label is not None,hud.layer in scenes.layers,engine.store.suppress_overlay))
+            if hud.layer not in engine.config.top_layers or hud.layer not in engine.config.transient_layers:
+                raise RuntimeError("HUD not on isolated transient top layer")
+            # The actual rollback copy must drop the HUD and its client
+            # references, without changing any existing scene layers.
+            copied=engine.game.context().rollback_copy().scene_lists
+            if copied.layers.get(hud.layer):
+                raise RuntimeError("HUD leaked into rollback scene copy")
+            if not engine.store.suppress_overlay:
+                raise RuntimeError("HUD changed original overlay suppression")
             if not any("Listos:" in line for line in hud.lines):
                 raise RuntimeError("Native title progress missing")
             pending=c.snapshot()["pending"]

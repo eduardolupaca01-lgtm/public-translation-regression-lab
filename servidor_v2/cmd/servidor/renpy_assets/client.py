@@ -579,13 +579,14 @@ def hud_lines(progress,title,expanded):
     return (u"IA Traductora | F10",)
 
 class NativeHUD(object):
-    """Native nonmodal overlay; same lifecycle as the RPG badge.
+    """Native nonmodal top layer; same lifecycle as the RPG badge.
     No disk/HTTP/inference from any rendering or input callback.
     """
     def __init__(self,engine,client):
         self.engine=engine;self.client=client
         self.expanded=False;self.signature=None;self.panel=None
         self.lines=();self.label=None;self.title=False
+        self.layer="ia_servidor_renpy_hud"
         self.dynamic=engine.display.layout.DynamicDisplayable(self.build)
         self.keymap=engine.display.behavior.Keymap(**{str("K_F10"):self.toggle})
     def in_title(self):
@@ -614,19 +615,45 @@ class NativeHUD(object):
                 xoffset=0 if title else -8,yoffset=8)
             self.signature=signature;self.lines=lines;self.label=text;self.title=title
         return self.panel,.5
-    def overlay(self):
-        # The native overlay layer is transient, preserving game saves and
-        # menus. No topmost desktop window or game launch from Servidor.
-        self.engine.ui.add(self.dynamic)
-        self.engine.ui.add(self.keymap)
+    def attach(self):
+        # 7.3.2's native _enter_menu sets suppress_overlay=True. The HUD
+        # belongs to its own transient top layer, not the game's overlay.
+        # The native engine renders top layers in both title and gameplay.
+        try:
+            scenes=self.engine.game.context().scene_lists
+            if self.layer not in scenes.layers:
+                scenes.after_setstate()
+            scenes.clear(self.layer)
+            scenes.add(self.layer,self.dynamic,key="ia_hud_progress",zorder=0)
+            scenes.add(self.layer,self.keymap,key="ia_hud_f10",zorder=1)
+        except Exception:
+            # The optional presentation must not break a custom game.
+            self.client.note("IA_RENPY_HUD_INTERACCION_FALLO")
 
 def install_hud(engine,client):
+    cfg=engine.config
+    if not all(hasattr(cfg,k) for k in ("layers","top_layers","transient_layers","interact_callbacks")):
+        return None
+    hud=None
+    added_top=False;added_transient=False;added_callback=False
     try:
-        if not hasattr(engine.config,"overlay_functions"):return None
         hud=NativeHUD(engine,client)
-        engine.config.overlay_functions.append(hud.overlay)
+        if hud.layer in cfg.layers or hud.layer in cfg.top_layers:
+            raise ValueError("IA_RENPY_HUD_CAPA_OCUPADA")
+        cfg.top_layers.append(hud.layer);added_top=True
+        # The init context may predate this layer. Use Ren'Py's own scene
+        # list migration hook, as it does when opening an older save.
+        scenes=engine.game.context().scene_lists
+        if hud.layer not in scenes.layers:scenes.after_setstate()
+        # Ren'Py clears transient layers in rollback copies and after
+        # interactions; no client/thread/lock objects enter saved scenes.
+        cfg.transient_layers.append(hud.layer);added_transient=True
+        cfg.interact_callbacks.append(hud.attach);added_callback=True
         return hud
     except Exception:
+        if added_callback:cfg.interact_callbacks.remove(hud.attach)
+        if added_transient:cfg.transient_layers.remove(hud.layer)
+        if added_top:cfg.top_layers.remove(hud.layer)
         client.note("IA_RENPY_HUD_NO_DISPONIBLE")
         return None
 
