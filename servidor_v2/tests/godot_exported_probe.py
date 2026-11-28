@@ -4,6 +4,7 @@ The fixture is authored here; no user game or third-party resources. The
 worker uses the production Godot protocol with deterministic inference.
 No model or executable from this preflight may be distributed as real OPUS.
 """
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -155,11 +156,23 @@ def verify_original(root,hashes):
     if any(not (root/name).is_file() or sha(root/name)!=h for name,h in hashes.items()):
         raise RuntimeError("An original export resource changed")
 
+def require_quiet_memory(root):
+    side=root/SIDE
+    for suffix in ("-wal","-shm","-journal"):
+        p=side/("memory-v1.sqlite3"+suffix)
+        if p.exists() or p.is_symlink():
+            raise RuntimeError("SQLite journal still present after shutdown: "+suffix)
+
 def wait_closed(root):
     side=root/SIDE
     until=time.monotonic()+30
     while time.monotonic()<until:
-        if not (side/"active.lock").exists() and not list(side.glob("session-*.json")):return
+        if not (side/"active.lock").exists() and not list(side.glob("session-*.json")):
+            code=json.loads((side/"worker-startup.json").read_text("utf8")).get("code")
+            if code!="IA_GODOT_MEMORIA_CERRADA":
+                raise RuntimeError("Worker stopped without a clean memory receipt: "+str(code))
+            require_quiet_memory(root)
+            return
         time.sleep(.2)
     raise RuntimeError("Worker session did not close with game")
 
@@ -182,8 +195,15 @@ def launch(exe,plain,work,tag):
 def memory(root):
     db=root/SIDE/"memory-v1.sqlite3"
     if not db.is_file():raise RuntimeError("Persistent memory missing")
-    with sqlite3.connect(db) as con:
+    require_quiet_memory(root)
+    # sqlite3.Connection.__exit__ commits/rolls back but does NOT close.
+    # Read-only URI and explicit close prevent the verifier itself from
+    # leaving a live handle or recreating WAL files during folder copy.
+    with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True)) as con:
+        if con.execute("PRAGMA journal_mode").fetchone()!=("delete",):
+            raise RuntimeError("Closed memory is not in portable journal mode")
         rows=dict(con.execute("SELECT source,target FROM memory"))
+    require_quiet_memory(root)
     if rows!=PAIRS:raise RuntimeError("Unexpected exact-key fixture memory: "+repr(rows))
     return sha(db)
 
@@ -222,7 +242,14 @@ def verify_fixture(bootstrap,bundle,exe,work,embedded):
     memory(root)
     if inference_count(root)!=4:raise RuntimeError("Reopen retranslated cached text")
     moved=work/("moved copy "+tag)
+    # Copy the ENTIRE closed folder; do not ignore, filter, delete or retry
+    # disappearing journals. Require exact database bytes at the destination.
+    before_copy=memory(root)
+    require_quiet_memory(root)
     shutil.copytree(root,moved)
+    require_quiet_memory(root)
+    if memory(moved)!=before_copy or sha(root/SIDE/"memory-v1.sqlite3")!=before_copy:
+        raise RuntimeError("Closed SQLite memory changed during relocation")
     moved_exe=moved/exe.name
     launch(moved_exe,False,work,tag+"-relocated")
     verify_original(moved,hashes)

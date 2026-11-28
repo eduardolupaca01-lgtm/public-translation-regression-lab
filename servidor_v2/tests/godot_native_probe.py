@@ -1,6 +1,7 @@
 """Official Godot 4.3 native layout/IPC pilot with deterministic fixture only.
 Does not claim real OPUS inference, export compatibility or pixel screenshots.
 """
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -182,9 +183,14 @@ def main():
             until=time.monotonic()+10
             while (side/"active.lock").exists() and time.monotonic()<until: time.sleep(.1)
             if (side/"active.lock").exists() or list(side.glob("session-*.json")): raise RuntimeError("worker did not clean up")
-            with sqlite3.connect(side/"memory-v1.sqlite3") as db:
+            memory=side/"memory-v1.sqlite3"
+            journals=[side/("memory-v1.sqlite3"+x) for x in ("-wal","-shm","-journal")]
+            if any(p.exists() for p in journals):raise RuntimeError("Worker left a SQLite journal after close")
+            with closing(sqlite3.connect(memory.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                if db.execute("PRAGMA journal_mode").fetchone()!=("delete",):raise RuntimeError("Closed memory not portable")
                 n=db.execute("select count(*) from memory").fetchone()[0]
                 if n!=4: raise RuntimeError(f"Expected 4 exact translations, got {n}")
+            if any(p.exists() for p in journals):raise RuntimeError("Verifier left a SQLite journal")
             if any(digest(root/name)!=h for name,h in original.items()): raise RuntimeError("original changed")
         print("GODOT_R1_REOPEN_AND_MEMORY_OK",flush=True)
 if __name__=="__main__": main()

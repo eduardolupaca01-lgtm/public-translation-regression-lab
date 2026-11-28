@@ -54,10 +54,15 @@ class GodotService:
         for p in (side/"memory-v1.sqlite3",side/"memory-v1.sqlite3-wal",side/"memory-v1.sqlite3-shm"):
             if (p.exists() or p.is_symlink()) and not ordinary(p):raise ValueError("IA_GODOT_CACHE_INVALIDA")
         self.db=sqlite3.connect(side/"memory-v1.sqlite3",timeout=5,check_same_thread=False)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("CREATE TABLE IF NOT EXISTS memory(model TEXT, source TEXT, target TEXT, PRIMARY KEY(model,source))")
-        self.db.commit()
+        try:
+            mode=self.db.execute("PRAGMA journal_mode=WAL").fetchone()
+            if not mode or mode[0].lower()!="wal":raise RuntimeError("IA_GODOT_MEMORIA_WAL_NO_DISPONIBLE")
+            self.db.execute("PRAGMA synchronous=FULL")
+            self.db.execute("CREATE TABLE IF NOT EXISTS memory(model TEXT, source TEXT, target TEXT, PRIMARY KEY(model,source))")
+            self.db.commit()
+        except BaseException:
+            self.db.close()
+            raise
     def translate(self,s):
         if not eligible(s):return s
         lang="ja" if JA.search(s) else "en"
@@ -71,7 +76,28 @@ class GodotService:
             self.db.execute("INSERT OR REPLACE INTO memory VALUES(?,?,?)",(self.identity,s,t))
             self.db.commit()
             return t
-    def close(self):self.db.close()
+    def close(self):
+        # The worker has drained its HTTP requests before reaching here.
+        # Successful translations were individually committed. Do not commit
+        # any unfinished transaction left by a failed request at shutdown.
+        # SQLite owns its journal files; never unlink WAL/SHM manually.
+        with self.lock:
+            db=self.db
+            if db is None:return
+            self.db=None
+            try:
+                if db.in_transaction:db.rollback()
+                busy,log,done=db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if busy or log!=done:raise RuntimeError("IA_GODOT_MEMORIA_OCUPADA")
+                # Leave a single-file portable database while the game is
+                # closed. The next worker opens WAL again for live requests.
+                mode=db.execute("PRAGMA journal_mode=DELETE").fetchone()
+                if not mode or mode[0].lower()!="delete":
+                    raise RuntimeError("IA_GODOT_MEMORIA_OCUPADA")
+            except sqlite3.Error as exc:
+                raise RuntimeError("IA_GODOT_MEMORIA_NO_CERRADA") from exc
+            finally:
+                db.close()
 
 def handler(service):
     class Local(BaseHTTPRequestHandler):
@@ -122,8 +148,22 @@ def run_godot(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint
         checkpoint("IA_GODOT_MOTOR_LISTO")
         server.serve_forever(poll_interval=.25)
     finally:
-        if server is not None:server.server_close()
-        if service is not None:service.close()
-        if published:session.unlink(missing_ok=True)
-        lock.close()
-        active.unlink(missing_ok=True)
+        # Retain the active-session guard until HTTP handlers and SQLite
+        # are closed. On a busy database preserve journals and publish a
+        # failure, not a false "ready to copy" receipt.
+        try:
+            try:
+                if server is not None:server.server_close()
+            finally:
+                if service is not None:
+                    try:service.close()
+                    except Exception:
+                        if published:checkpoint("IA_GODOT_MEMORIA_NO_CERRADA")
+                        raise
+            if published:checkpoint("IA_GODOT_MEMORIA_CERRADA")
+        finally:
+            try:
+                if published:session.unlink(missing_ok=True)
+            finally:
+                try:lock.close()
+                finally:active.unlink(missing_ok=True)
