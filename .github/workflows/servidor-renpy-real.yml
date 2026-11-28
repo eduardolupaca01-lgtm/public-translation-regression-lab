@@ -547,7 +547,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() -ne "129dd7cce3a1e99982f07b4f4c5571111d52dca9c80f2167badadec045101abf") { throw "IA_RENPY_732_SDK_NO_VERIFICADO" }
           Expand-Archive -LiteralPath $zip -DestinationPath $dst
           "IA_RENPY_732_SDK=$dst" >> $env:GITHUB_ENV
-      - name: Original RenPy 7.3.2 EXE: native title HUD, F10, real background OPUS and reopen
+      - name: "Original RenPy 7.3.2 EXE: native title HUD, F10, real background OPUS and reopen"
         shell: pwsh
         env:
           PYTHONUTF8: '1'
