@@ -282,10 +282,10 @@ class Client(object):
     def first_view(self,value,deadline):
         if not eligible(value):return value
         with self.changed:
-            if value in self.outputs or value in self.negative:return value
             if value in self.cache:
                 self.first_hits+=1;self.applied+=1
                 return self.cache[value]
+            if value in self.outputs or value in self.negative:return value
             self.prioritize_current([value])
             begin=CLOCK();waited=False
             for _ in range(30):
@@ -989,28 +989,43 @@ def install(engine,client=None):
             if getattr(engine.config,"skipping",None):return False
         except Exception:pass
         return True
-    def resolve_boundary(value):
+    def resolve_boundary(value,deadline):
         source=as_text(value)
         if not eligible(source):return value
-        deadline=getattr(dialogue_scope,"deadline",None)
-        if deadline is None:return transform(value)
+        if deadline is None or not first_enabled():return transform(value)
         try:return client.first_view(source,deadline)
         except Exception:return transform(value)
+    def filtered(value,raw):
+        # The filter is also called during prediction and screen evaluation.
+        # Only the exact source(s) of a currently executing native statement
+        # can use the shared wait budget, at most once per occurrence.
+        allowed=getattr(dialogue_scope,"allowed",None)
+        deadline=None
+        if allowed and raw in allowed and first_enabled():
+            allowed.remove(raw)
+            deadline=getattr(dialogue_scope,"deadline",None)
+        return resolve_boundary(value,deadline)
     def native_statement(original,kind):
         def execute(node,*args,**kw):
             old=getattr(dialogue_scope,"deadline",None)
+            old_allowed=getattr(dialogue_scope,"allowed",None)
+            dialogue_scope.deadline=None;dialogue_scope.allowed=None
             if first_enabled():
                 try:
                     client.prioritize_ahead(upcoming_texts(engine,node))
+                    values=[]
                     if kind=="Say" and getattr(node,"interact",True):
-                        client.prioritize_current([as_text(getattr(node,"what",None))])
-                        dialogue_scope.deadline=client.first_deadline()
+                        values=[as_text(getattr(node,"what",None))]
                     elif kind=="Menu":
-                        client.prioritize_current([as_text(item[0]) for item in (getattr(node,"items",[]) or []) if item])
+                        values=[as_text(item[0]) for item in (getattr(node,"items",[]) or []) if item]
+                    if values:
+                        client.prioritize_current(values)
                         dialogue_scope.deadline=client.first_deadline()
+                        dialogue_scope.allowed=list(values)
                 except Exception:pass
             try:return original(node,*args,**kw)
-            finally:dialogue_scope.deadline=old
+            finally:
+                dialogue_scope.deadline=old;dialogue_scope.allowed=old_allowed
         return execute
     config=engine.config
     if live_client:
@@ -1022,11 +1037,13 @@ def install(engine,client=None):
     if hasattr(config,"say_menu_text_filter"):
         prior=config.say_menu_text_filter
         def say_filter(value):
+            raw=as_text(value)
             if prior is not None:value=prior(value)
-            return resolve_boundary(value)
+            return filtered(value,raw)
         config.say_menu_text_filter=say_filter
     elif hasattr(config,"say_menu_text_filters"):
-        config.say_menu_text_filters=list(config.say_menu_text_filters)+[resolve_boundary]
+        def plural_filter(value):return filtered(value,as_text(value))
+        config.say_menu_text_filters=list(config.say_menu_text_filters)+[plural_filter]
     native=getattr(getattr(engine,"text",None),"text",None);text_cls=getattr(native,"Text",None)
     if text_cls is None or not hasattr(text_cls,"set_text"):
         raise ValueError("IA_RENPY_CLASE_TEXTO_NO_VERIFICADA")
@@ -1040,10 +1057,19 @@ def install(engine,client=None):
                 # One deadline shared by the actual Say statement and
                 # Character call; no extra delay for custom subclasses.
                 old=getattr(dialogue_scope,"deadline",None)
-                if old is None and first_enabled() and kwargs.get("interact",args[0] if args else True):
-                    dialogue_scope.deadline=client.first_deadline()
-                try:return original_call(obj,resolve_boundary(what),*args,**kwargs)
-                finally:dialogue_scope.deadline=old
+                allowed=getattr(dialogue_scope,"allowed",None)
+                depth=getattr(dialogue_scope,"character_depth",0)
+                deadline=old
+                if deadline is None and not depth and first_enabled() and kwargs.get("interact",args[0] if args else True):
+                    deadline=client.first_deadline()
+                value=resolve_boundary(what,deadline if not depth else None)
+                # The native interaction itself must never wait again.
+                dialogue_scope.deadline=None;dialogue_scope.allowed=None
+                dialogue_scope.character_depth=depth+1
+                try:return original_call(obj,value,*args,**kwargs)
+                finally:
+                    dialogue_scope.deadline=old;dialogue_scope.allowed=allowed
+                    dialogue_scope.character_depth=depth
             adv.__call__=character_call
     def plain_projection(value):
         # Only ordinary single-segment prose. No control syntax, clickable
@@ -1088,10 +1114,16 @@ def install(engine,client=None):
                     waiters.pop(id(widget),None)
                     if allow_late and raw is not None and raw in frame and plain_projection(raw):
                         try:
-                            if type(widget) is text_cls and client.translate(raw,True)==raw and client.waiting(raw):
-                                key=id(widget)
-                                late_views[key]=[weakref.ref(widget),raw,engine.game.context(),None,False]
-                                owned.append(key)
+                            if type(widget) is text_cls:
+                                with client.lock:
+                                    pending=raw not in client.outputs and raw not in client.negative
+                                    if pending:
+                                        client.prioritize_current([raw])
+                                        pending=raw in client.cache or raw in client.queued
+                                if pending:
+                                    key=id(widget)
+                                    late_views[key]=[weakref.ref(widget),raw,engine.game.context(),None,False]
+                                    owned.append(key)
                         except Exception:pass
                 return obj
             try:return original_display(who,what,protected_show,*args,**kwargs)

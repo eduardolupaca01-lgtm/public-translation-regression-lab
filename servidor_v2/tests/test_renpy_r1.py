@@ -237,6 +237,40 @@ class RenpyR1(unittest.TestCase):
             self.assertEqual(c.first_view("Next cold line.",deadline),"Next cold line.")
         self.assertLess(time.monotonic()-begin,.4)
         self.assertEqual(c.snapshot()["first_timeouts"],2)
+    def test_native_statement_budget_does_not_leak_into_prediction_or_ui(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import patch
+        c=client.Client("synthetic");cfg=NS(say_menu_text_filter=None,periodic_callbacks=[])
+        prediction=[False];calls=[]
+        class Text:
+            def set_text(self,v,*a,**kw):self.text=v
+        class Say:
+            def __init__(self):
+                self.what="Actual current dialogue.";self.next=None;self.interact=True
+            def execute(self):
+                prediction[0]=True
+                try:self.predicted=cfg.say_menu_text_filter(self.what)
+                finally:prediction[0]=False
+                self.ui=cfg.say_menu_text_filter("Unrelated screen text.")
+                self.first=cfg.say_menu_text_filter(self.what)
+                self.second=cfg.say_menu_text_filter(self.what)
+        node=Say()
+        eng=NS(config=cfg,ast=NS(Say=Say),game=NS(script=NS(all_stmts=[node],namemap={}),context=lambda:NS(init_phase=False)),
+               predicting=lambda:prediction[0],text=NS(text=NS(Text=Text)),display=NS())
+        def resolve(value,deadline):
+            calls.append(value);return "Dialogo en la primera vista."
+        client._installed=False
+        try:
+            with patch.object(c,"start_prefetch"),patch.object(c,"start_progress"),patch.object(c,"publish_progress"),patch.object(c,"first_view",side_effect=resolve):
+                client.install(eng,c);node.execute()
+                self.assertEqual(calls,[node.what])
+                self.assertEqual(node.predicted,node.what)
+                self.assertEqual(node.ui,"Unrelated screen text.")
+                self.assertEqual(node.first,"Dialogo en la primera vista.")
+                self.assertEqual(node.second,node.what)
+                cfg.say_menu_text_filter(node.what)
+                self.assertEqual(calls,[node.what])
+        finally:client._installed=False
     def test_rolling_native_scene_walk_never_evaluates_code(self):
         from types import SimpleNamespace as NS
         def node(kind,**kw):
