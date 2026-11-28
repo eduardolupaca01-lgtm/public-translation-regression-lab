@@ -52,6 +52,7 @@ func _ready():
     keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     digits.compile("\\d+(?:[.,]\\d+)*")
     _hud()
+    set_process_input(true)
     req = HTTPRequest.new()
     req.use_threads = true
     req.timeout = 90
