@@ -18,7 +18,7 @@ func iaCreateGodotControls(ui *iaUI){
  ui.godotLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.godotStatus=iaControl(h,"STATIC","Godot R3: fuente y exportaciones 4.3; PCK suelto, solo inspección.",0,230,664,773,39,0)
  ui.godotRecover=iaControl(h,"BUTTON","Restaurar Godot",0,501,710,274,36,iaCmdGodotRecover)
- iaGodotLog(ui,"[IA_GODOT_R3] OPUS local. Piloto fuente y EXE/PCK 4.3 sin cifrado ni colisiones. Originales intactos.")
+ iaGodotLog(ui,"[IA_GODOT_R3_FIX2] OPUS local. Detección ampliada PCK; instalación certificada solo para Godot 4.3 sin cifrado ni colisiones.")
 }
 func iaGodotLog(ui *iaUI,s string){
  if ui.godotLogText!=""{ui.godotLogText+="\r\n"};ui.godotLogText+=s
@@ -36,9 +36,18 @@ func iaGodotSelect(ui *iaUI){
  p,e:=iaChooseFile(ui.hwnd,filter,"Selecciona una COPIA cerrada de Godot")
  if e!=nil{iaGodotLog(ui,"IA_GODOT_SELECTOR_ERROR");return};if p==""{return}
  ui.godotFile="";ui.godotReady=false;iaSet(ui.godotInput,"");defer iaRefreshGodot(ui)
- d,e:=detectGodot(p);if e!=nil{iaGodotLog(ui,iaSafeInstallCode(e.Error()));iaSet(ui.godotStatus,"Godot no identificado.");return}
+ d,e:=detectGodot(p);if e!=nil{
+  code:=iaSafeInstallCode(e.Error());iaGodotLog(ui,code)
+  if d.Version!=""{iaGodotLog(ui,d.summary())}
+  switch code{
+  case "IA_GODOT_PCK_AUSENTE":iaSet(ui.godotStatus,"Sin PCK reconocido. Comprueba el EXE y su motor; copia el diagnóstico.")
+  case "IA_GODOT_PCK_AMBIGUO":iaSet(ui.godotStatus,"Hay dos PCK asociados al EXE. No se instalará.")
+  default:iaSet(ui.godotStatus,"No se pudo verificar el paquete. Copia el diagnóstico.")
+  }
+  return
+ }
  ui.godotFile=p;ui.godotReady=d.installable();iaSet(ui.godotInput,p);iaGodotLog(ui,d.summary())
- if ui.godotReady{iaSet(ui.godotStatus,"Perfil 4.3 candidato. Cierra la copia del juego antes de instalar.")}else{iaSet(ui.godotStatus,"Solo diagnóstico: instalación de este formato no habilitada.")}
+ if ui.godotReady{iaSet(ui.godotStatus,"Perfil 4.3 candidato. Cierra la copia del juego antes de instalar.")}else{iaSet(ui.godotStatus,"Godot "+d.Version+": solo diagnóstico; instalación no habilitada. "+d.Block)}
 }
 func iaGodotAction(ui *iaUI,restore bool){
  if ui.busy||!ui.godotActive||!ui.godotReady{return}

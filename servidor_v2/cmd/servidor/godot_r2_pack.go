@@ -29,7 +29,9 @@ type godotTarget struct{
 
 func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  d.Block="FORMATO_EXPORTADO_NO_VERIFICADO"
- if !strings.HasPrefix(d.Version,"4.3.")||d.Encrypted{return d}
+ if d.Encrypted{d.Block="DIRECTORIO_CIFRADO";return d}
+ if d.PackFormat!=2{d.Block="FORMATO_PCK_NO_CERTIFICADO";return d}
+ if !strings.HasPrefix(d.Version,"4.3."){d.Block="VERSION_GODOT_NO_CERTIFICADA";return d}
  if !godotAbsent(filepath.Join(d.Root,"project.godot")){d.Block="FUENTE_Y_EXPORTACION_AMBIGUAS";return d}
  image,e:=pe.NewFile(exe)
  if e!=nil||image.Machine!=pe.IMAGE_FILE_MACHINE_AMD64||image.Characteristics&0x2000!=0{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}

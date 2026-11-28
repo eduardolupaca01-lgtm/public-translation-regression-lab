@@ -27,6 +27,7 @@ type godotDetection struct{
  Root,Kind,Version string
  Encrypted bool
  Files uint32
+ PackFormat,PackFlags uint32
  Launcher,PackPath string
  PackOffset int64
  ExportReady bool
@@ -34,7 +35,7 @@ type godotDetection struct{
 }
 func(d godotDetection) installable()bool{return (d.Kind=="source"&&d.Version=="4.3")||d.ExportReady}
 func(d godotDetection) summary()string{
- return fmt.Sprintf("IA_GODOT_DETECTADO | tipo=%s | version=%s | entradas_pck=%d | directorio_cifrado=%t | piloto_fuente=%t | piloto_exportado=%t | piloto_instalable=%t | bloqueo=%s",d.Kind,d.Version,d.Files,d.Encrypted,d.Kind=="source"&&d.Version=="4.3",d.ExportReady,d.installable(),d.Block)
+ return fmt.Sprintf("IA_GODOT_DETECTADO | tipo=%s | version=%s | formato_pck=%d | flags_pck=%d | entradas_pck=%d | directorio_cifrado=%t | piloto_fuente=%t | piloto_exportado=%t | piloto_instalable=%t | bloqueo=%s",d.Kind,d.Version,d.PackFormat,d.PackFlags,d.Files,d.Encrypted,d.Kind=="source"&&d.Version=="4.3",d.ExportReady,d.installable(),d.Block)
 }
 func godotErr(code string)error{return errors.New("IA_GODOT_"+code)}
 func godotDir(p string)bool{return vxaceCloneCheckAncestors(p)==nil}
@@ -46,30 +47,75 @@ func godotRead(p string,limit int64)([]byte,error){
  return os.ReadFile(p)
 }
 func godotPCKHeader(f *os.File,off int64)(godotDetection,error){
+ st,e:=f.Stat();if e!=nil{return godotDetection{},godotErr("PCK_INVALIDO")}
+ return godotPCKHeaderBounded(f,off,st.Size())
+}
+// Read only the official pack header and the directory count. Formats 3/4
+// have a relative directory offset; the v2 count at +96 is not their count.
+// This is detection, not permission to install or decrypt a newer pack.
+func godotPCKHeaderBounded(f *os.File,off,end int64)(godotDetection,error){
  var d godotDetection
- st,e:=f.Stat();if e!=nil||off<0||off>st.Size()-24{return d,godotErr("PCK_INVALIDO")}
- var h [100]byte;n,_:=f.ReadAt(h[:],off)
- if n<24||string(h[:4])!="GDPC"{return d,godotErr("PCK_INVALIDO")}
- u:=binary.LittleEndian.Uint32;format,major,minor,patch:=u(h[4:]),u(h[8:]),u(h[12:]),u(h[16:])
- if minor>100||patch>1000{return d,godotErr("PCK_VERSION")}
+ st,e:=f.Stat()
+ if e!=nil||off<0||end>st.Size()||end<off||end-off<20{return d,godotErr("PCK_INVALIDO")}
+ var h [100]byte
+ length:=end-off;if length>int64(len(h)){length=int64(len(h))}
+ if _,e=f.ReadAt(h[:int(length)],off);e!=nil||string(h[:4])!="GDPC"{return d,godotErr("PCK_INVALIDO")}
+ u:=binary.LittleEndian.Uint32
+ format,major,minor,patch:=u(h[4:]),u(h[8:]),u(h[12:]),u(h[16:])
+ if major<2||major>4||minor>100||patch>1000{return d,godotErr("PCK_VERSION")}
+ d.Version=fmt.Sprintf("%d.%d.%d",major,minor,patch)
+ d.PackFormat=format
  switch{
- case format==1&&major==3&&n>=88:d.Files=u(h[84:])
- case format==2&&major==4&&n>=100:d.Files=u(h[96:]);d.Encrypted=u(h[20:])&1!=0
+ case format==0&&major==2,format==1&&major==3:
+  if length<88{return d,godotErr("PCK_CABECERA_TRUNCADA")}
+  d.Files=u(h[84:])
+ case format==2&&major==4:
+  if length<100{return d,godotErr("PCK_CABECERA_TRUNCADA")}
+  d.PackFlags=u(h[20:]);d.Files=u(h[96:])
+ case (format==3||format==4)&&major==4:
+  if length<40{return d,godotErr("PCK_CABECERA_TRUNCADA")}
+  d.PackFlags=u(h[20:])
+  dir:=binary.LittleEndian.Uint64(h[32:40])
+  if end-off<44||dir<40||dir>uint64(end-off-4){return d,godotErr("PCK_DIRECTORIO_OFFSET_INVALIDO")}
+  var count [4]byte
+  if _,e=f.ReadAt(count[:],off+int64(dir));e!=nil{return d,godotErr("PCK_DIRECTORIO_OFFSET_INVALIDO")}
+  d.Files=u(count[:])
  default:return d,godotErr("PCK_FORMATO_NO_CERTIFICADO")
  }
+ d.Encrypted=d.PackFlags&1!=0
  if d.Files==0||d.Files>1000000{return d,godotErr("PCK_INVENTARIO_INVALIDO")}
- d.Version=fmt.Sprintf("%d.%d.%d",major,minor,patch);return d,nil
+ return d,nil
 }
-func godotEmbedded(f *os.File)(godotDetection,bool){
+// Distinguish a located but invalid header from an absent pack. The Windows
+// PE section is checked first (also works with signed executables with a
+// trailing certificate). No arbitrary byte scan or execution of the EXE.
+func godotEmbedded(f *os.File)(godotDetection,bool,error){
+ st,e:=f.Stat();if e!=nil{return godotDetection{},false,godotErr("EXE_INVALIDO")}
  if p,e:=pe.NewFile(f);e==nil{
-  for _,s:=range p.Sections{if s.Name=="pck"{for i:=int64(0);i<8;i++{if d,e:=godotPCKHeader(f,int64(s.Offset)+i);e==nil{d.PackOffset=int64(s.Offset)+i;return d,true}}}}
+  defer p.Close()
+  for _,s:=range p.Sections{
+   if s.Name!="pck"||s.Offset==0||s.Size<4{continue}
+   start:=int64(s.Offset)
+   end:=start+int64(s.Size)
+   if end>st.Size(){end=st.Size()}
+   for n:=int64(0);n<8&&start+n+4<=end;n++{
+    var magic [4]byte
+    if _,e=f.ReadAt(magic[:],start+n);e!=nil||string(magic[:])!="GDPC"{continue}
+    d,e:=godotPCKHeaderBounded(f,start+n,end)
+    d.PackOffset=start+n
+    return d,true,e
+   }
+  }
  }
- st,e:=f.Stat();if e!=nil||st.Size()<112{return godotDetection{},false}
+ if st.Size()<12{return godotDetection{},false,nil}
  var tail [12]byte
- if _,e=f.ReadAt(tail[:],st.Size()-12);e!=nil||string(tail[8:])!="GDPC"{return godotDetection{},false}
- size:=binary.LittleEndian.Uint64(tail[:]);if size>uint64(st.Size()-12){return godotDetection{},false}
+ if _,e=f.ReadAt(tail[:],st.Size()-12);e!=nil||string(tail[8:])!="GDPC"{return godotDetection{},false,nil}
+ size:=binary.LittleEndian.Uint64(tail[:])
+ if size<20||size>uint64(st.Size()-12){return godotDetection{},true,godotErr("PCK_FOOTER_INVALIDO")}
  off:=st.Size()-12-int64(size)
- d,e:=godotPCKHeader(f,off);d.PackOffset=off;return d,e==nil
+ d,e:=godotPCKHeaderBounded(f,off,st.Size()-12)
+ d.PackOffset=off
+ return d,true,e
 }
 var godotFeature=regexp.MustCompile("(?m)^config/features[ \t]*=[ \t]*PackedStringArray\\([ \t]*\"([0-9]+\\.[0-9]+)\"")
 var godotConfig=regexp.MustCompile("(?m)^config_version[ \t]*=[ \t]*5[ \t]*\\r?$")
@@ -88,12 +134,17 @@ func detectGodot(selected string)(godotDetection,error){
  f,e:=os.Open(p);if e!=nil{return d,e};defer f.Close()
  if ext==".pck"{d,e=godotPCKHeader(f,0);if e!=nil{return d,e};d.Root=root;d.Kind="external-pck";d.PackPath=p;d.Block="SELECCIONA_EXE";return d,nil}
  var mz [2]byte;if _,e=f.ReadAt(mz[:],0);e!=nil||string(mz[:])!="MZ"{return d,godotErr("EXE_INVALIDO")}
- if d,ok:=godotEmbedded(f);ok{
+ if d,found,e:=godotEmbedded(f);found||e!=nil{
+  if e!=nil{return d,e}
   d.Root=root;d.Kind="embedded-pck";d.Launcher=p;d.PackPath=p
   return godotExportCandidate(d,f),nil
  }
- packs:=[]string{};for _,q:=range []string{strings.TrimSuffix(p,filepath.Ext(p))+".pck",p+".pck"}{if godotFile(q){packs=append(packs,q)}}
- if len(packs)!=1{return d,godotErr("PCK_AUSENTE_O_AMBIGUO")}
+ packs:=[]string{}
+ for _,q:=range []string{strings.TrimSuffix(p,filepath.Ext(p))+".pck",p+".pck"}{
+  if godotFile(q){packs=append(packs,q)}else if !godotAbsent(q){return d,godotErr("PCK_ARCHIVO_NO_VERIFICADO")}
+ }
+ if len(packs)==0{return d,godotErr("PCK_AUSENTE")}
+ if len(packs)>1{return d,godotErr("PCK_AMBIGUO")}
  f2,e:=os.Open(packs[0]);if e!=nil{return d,e};defer f2.Close()
  d,e=godotPCKHeader(f2,0);if e!=nil{return d,e};d.Root=root;d.Kind="external-pck";d.Launcher=p;d.PackPath=packs[0]
  return godotExportCandidate(d,f),nil
