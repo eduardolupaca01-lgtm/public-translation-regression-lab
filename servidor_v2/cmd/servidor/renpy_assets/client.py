@@ -117,6 +117,7 @@ class Client(object):
         self.rejected=0;self.fallback=0;self.detected=0
         self.inventory_count=0;self.scan_complete=False;self.applied=0
         self.accepted=0;self.failed=0;self.deferred=0
+        self.unsafe_results=0
         self.phase="ESCANEO"
         self.scan_report={}
         self.preloaded=0;self.snapshot_saved=0
@@ -205,11 +206,13 @@ class Client(object):
     def remember(self,value,result):
         with self.lock:
             if not result:return
-            if value==result:
+            if value in self.cache:return
+            # Validate live HTTP results just like the persisted snapshot.
+            if value==result or not prepared_pair(value,result):
                 if value not in self.negative:
                     self.negative.add(value);self.rejected+=1
+                    if value!=result:self.unsafe_results+=1
                 return
-            if value in self.cache:return
             self.cache[value]=result
             self.outputs[result]=self.outputs.get(result,0)+1
             self.accepted+=1
@@ -250,6 +253,10 @@ class Client(object):
         with self.lock:
             self.initial_keys=tuple(keys)
             for value in keys:self.enqueue(value,priority=True)
+            front=collections.OrderedDict((v,None) for v in keys if v in self.urgent)
+            for v in self.urgent:
+                if v not in front:front[v]=None
+            self.urgent=front
     def initial_progress(self):
         with self.lock:
             keys=self.initial_keys
@@ -262,7 +269,7 @@ class Client(object):
             return {"schema":SCHEMA,"phase":self.phase,
                     "scan_complete":self.scan_complete,"inventory":self.inventory_count,
                     "discovered":self.detected,"pending":len(self.queued),
-                    "accepted":self.accepted,"unchanged":self.rejected,
+                    "accepted":self.accepted,"unchanged":self.rejected,"unsafe_results":self.unsafe_results,
                     "transport_failed":self.failed,"deferred":self.deferred,
                     "applied":self.applied,"updated":int(time.time()),
                     "scan":dict(self.scan_report),"initial":self.initial_progress(),
@@ -571,7 +578,7 @@ def inventory(engine,report=None):
 
 def first_scene_texts(engine,label="start",limit=48):
     """Read a bounded initial group from the native label tree.
-    No evaluation of conditions, jumps, Python code, or dialogue execution.
+    Follow only bounded literal Call/Jump labels; never evaluate expressions.
     All remaining strings keep their ordinary background queue.
     """
     try:
@@ -579,7 +586,7 @@ def first_scene_texts(engine,label="start",limit=48):
         node=script.namemap.get(label)
         if node is None or node.__class__.__name__!="Label":return []
         work=list(reversed(getattr(node,"block",[]) or []))
-        found=[];seen=set();visited=set();budget=512
+        found=[];seen=set();visited=set();budget=512;labels=set([label])
         while work and len(found)<limit and budget:
             budget-=1;node=work.pop()
             if id(node) in visited:continue
@@ -595,7 +602,13 @@ def first_scene_texts(engine,label="start",limit=48):
                 for entry in getattr(node,"entries",[]) or []:
                     if len(entry)>=2:branches.extend(entry[1] or [])
                 work.extend(reversed(branches))
-            # Deliberately do not follow dynamic calls or jump targets.
+            elif kind in ("Call","Jump") and not getattr(node,"expression",True):
+                target=as_text(getattr(node,"label" if kind=="Call" else "target",None))
+                if target and target not in labels and len(labels)<24:
+                    dest=script.namemap.get(target)
+                    if dest is not None and dest.__class__.__name__=="Label":
+                        labels.add(target);work.append(dest)
+            # Never execute code or follow expression-based jump targets.
             for value in values:
                 value=as_text(value)
                 if eligible(value) and value not in seen:
@@ -644,12 +657,12 @@ class InitialGate(object):
         return self.original(action,*args,**kw)
     def request(self,action,*args,**kw):
         scope=self.scope()
-        label=getattr(action,"label",None)
+        label=as_text(getattr(action,"label",None))
         if self.pending is not None:
-            if self.same(scope) and label==getattr(self.pending[0],"label",None):
+            if self.same(scope) and label==as_text(getattr(self.pending[0],"label",None)):
                 return self.finish("SKIP")
             self.cancel()
-        if scope is None or not isinstance(label,text_type):
+        if scope is None or label is None:
             self.last_reason="BYPASS";self.last_elapsed=0
             return self.original(action,*args,**kw)
         self.client.set_initial(first_scene_texts(self.engine,label))
@@ -718,9 +731,7 @@ def hud_lines(progress,title,expanded,gate=None):
                 u"Pendientes: %d | Sin cambio: %d | Fallos: %d"%(pending,skipped,failed),
                 u"Memoria inicial: %d | Aplicaciones: %d"%(progress.get("preloaded",0),progress.get("applied",0)),
                 u"F10: cerrar diagnostico - Puedes jugar")
-    if title:
-        return (u"Archivos: %d | Listos: %d/%d | Fallos: %d"%(files,ready,total,failed),
-                u"Puedes jugar mientras sigue traduciendo | F10" if pending else u"IA Traductora - %s | F10"%phase)
+    if title:return ()  # MV: no unsolicited title monitor.
     return (u"IA Traductora | F10",)
 
 class NativeHUD(object):
@@ -744,9 +755,13 @@ class NativeHUD(object):
         # No return value: F10 must not end an interaction or advance dialogue.
     def build(self,st,at):
         title=self.in_title()
+        if title!=self.title:self.expanded=False
         lines=hud_lines(self.client.snapshot(),title,self.expanded,self.gate.info() if self.gate is not None else None)
         signature=(title,self.expanded,lines)
-        if signature!=self.signature:
+        if signature!=self.signature and not lines:
+            self.panel=self.engine.display.layout.Null()
+            self.signature=signature;self.lines=();self.label=None;self.title=title
+        elif signature!=self.signature:
             width=int(getattr(self.engine.config,"screen_width",800) or 800)
             size=max(12,min(22,width//48))
             large=title or self.expanded
@@ -819,6 +834,7 @@ def install(engine,client=None):
         except Exception:pass
         return True
     waiters=collections.OrderedDict()
+    dialogue_scope=threading.local()
     live_client=isinstance(client,Client)
     if live_client:client.load_prepared()
     last_refresh=[0]
@@ -833,6 +849,18 @@ def install(engine,client=None):
                 missing.add(source)
             return result
         except Exception:return value
+    def offset_sensitive(obj):
+        # Native Text.update slices at start/end before tokenization.
+        return (getattr(obj,"start",None) is not None or getattr(obj,"end",None) is not None
+                or bool(getattr(obj,"slow",False)) or getattr(obj,"slow_done",None) is not None
+                or getattr(obj,"ctc",None) is not None)
+    def dialogue_value(value):
+        frames=getattr(dialogue_scope,"frames",())
+        values=value if isinstance(value,(list,tuple)) else [value]
+        for item in values:
+            text=as_text(item)
+            if text is not None and any(text in frame for frame in frames):return True
+        return False
     config=engine.config
     if hasattr(config,"say_menu_text_filter"):
         prior=config.say_menu_text_filter
@@ -846,17 +874,67 @@ def install(engine,client=None):
     if text_cls is None or not hasattr(text_cls,"set_text"):
         raise ValueError("IA_RENPY_CLASE_TEXTO_NO_VERIFICADA")
     _installed=True
+    character=getattr(engine,"character",None)
+    adv=getattr(character,"ADVCharacter",None)
+    if adv is not None:
+        original_call=getattr(adv,"__dict__",{}).get("__call__")
+        if callable(original_call):
+            def character_call(obj,what,*args,**kwargs):
+                # Direct/custom Character calls need the early boundary too.
+                return original_call(obj,transform(what),*args,**kwargs)
+            adv.__call__=character_call
+    original_display=getattr(character,"display_say",None)
+    if callable(original_display):
+        def display_say(who,what,show_function,*args,**kwargs):
+            # Native display calculates offsets against the complete input.
+            # Freeze both input and the actual string passed to show_function.
+            frames=getattr(dialogue_scope,"frames",None)
+            if frames is None:
+                frames=[];dialogue_scope.frames=frames
+            frame=set()
+            raw=as_text(what)
+            if raw is not None:frame.add(raw)
+            frames.append(frame)
+            def protected_show(who,what,*a,**kw):
+                raw=as_text(what)
+                if raw is not None:frame.add(raw)
+                obj=show_function(who,what,*a,**kw)
+                widget=obj
+                if isinstance(obj,tuple) and len(obj)==3:
+                    try:widget=engine.display.screen.get_widget(obj[0],obj[1],obj[2])
+                    except Exception:widget=None
+                if widget is not None:waiters.pop(id(widget),None)
+                return obj
+            try:return original_display(who,what,protected_show,*args,**kwargs)
+            finally:frames.pop()
+        character.display_say=display_say
     if text_cls is not None and hasattr(text_cls,"set_text"):
         previous=text_cls.set_text
         behavior=getattr(getattr(engine,"display",None),"behavior",None)
         input_cls=getattr(behavior,"Input",None)
+        # Text(replaces=...) can copy old start/end AFTER its first setter.
+        original_init=getattr(text_cls,"__dict__",{}).get("__init__")
+        if callable(original_init):
+            code=getattr(original_init,"__code__",getattr(original_init,"func_code",None))
+            names=code.co_varnames[:code.co_argcount] if code is not None else ()
+            replace_index=names.index("replaces")-2 if "replaces" in names else -1
+            def construct(obj,text,*args,**kwargs):
+                replaces=kwargs.get("replaces")
+                if replaces is None and 0<=replace_index<len(args):replaces=args[replace_index]
+                depth=getattr(dialogue_scope,"constructor",0)
+                if replaces is not None and offset_sensitive(replaces):dialogue_scope.constructor=depth+1
+                try:return original_init(obj,text,*args,**kwargs)
+                finally:dialogue_scope.constructor=depth
+            text_cls.__init__=construct
         def set_text(obj,text,*args,**kwargs):
             # No network, disk access, or waiting on the game thread.
             value=text
             object_id=id(obj);waiters.pop(object_id,None)
             live=foreground();missing=set()
             if ((input_cls is not None and isinstance(obj,input_cls))
-                or any(c.__name__=="Input" for c in type(obj).__mro__)):
+                or any(c.__name__=="Input" for c in type(obj).__mro__)
+                or offset_sensitive(obj) or getattr(dialogue_scope,"constructor",0)
+                or dialogue_value(value)):
                 return previous(obj,value,*args,**kwargs)
             if getattr(obj,"tokenized",False):
                 # Only an explicit native visible-text token is eligible.
@@ -872,7 +950,7 @@ def install(engine,client=None):
                 if as_text(value) is not None:value=transform(value,missing,live)
                 elif isinstance(value,list):value=[transform(x,missing,live) if as_text(x) is not None else x for x in value]
             result=previous(obj,value,*args,**kwargs)
-            if live_client and missing and live and kwargs.get("update",True) and not getattr(obj,"locked",False):
+            if live_client and missing and live and kwargs.get("update",args[2] if len(args)>2 else True) and not getattr(obj,"locked",False) and not offset_sensitive(obj):
                 try:
                     # Only remember the latest setter for a live native object.
                     # Weak references avoid retaining old screens and dialogue.
@@ -892,7 +970,8 @@ def install(engine,client=None):
                 except KeyError:break
                 ref,source,args,kwargs,missing,snapshot=record
                 obj=ref()
-                if obj is None or getattr(obj,"locked",False) or getattr(obj,"text",None) is not snapshot:continue
+                if (obj is None or getattr(obj,"locked",False) or getattr(obj,"text",None) is not snapshot
+                        or offset_sensitive(obj) or dialogue_value(source)):continue
                 if any(client.ready(s) for s in missing):
                     try:set_text(obj,source,*args,**kwargs)
                     except Exception:pass

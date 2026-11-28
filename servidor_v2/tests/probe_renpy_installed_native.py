@@ -48,8 +48,8 @@ label main_menu:
                 raise RuntimeError("Native main-menu overlay suppression not exercised")
             api.pause(.3,hard=True,with_none=False)
             scenes=engine.game.context().scene_lists
-            if not hud.title or hud.label is None or hud.label.get_layout() is None:
-                raise RuntimeError("Native title header not rendered: title=%r label=%r layer=%r suppress=%r"%(hud.title,hud.label is not None,hud.layer in scenes.layers,engine.store.suppress_overlay))
+            if not hud.title or hud.label is not None or hud.lines:
+                raise RuntimeError("Idle title unexpectedly displayed unsolicited progress")
             if hud.layer not in engine.config.top_layers or hud.layer not in engine.config.transient_layers:
                 raise RuntimeError("HUD not on isolated transient top layer")
             # The actual rollback copy must drop the HUD and its client
@@ -59,8 +59,6 @@ label main_menu:
                 raise RuntimeError("HUD leaked into rollback scene copy")
             if not engine.store.suppress_overlay:
                 raise RuntimeError("HUD changed original overlay suppression")
-            if not any("Listos:" in line for line in hud.lines):
-                raise RuntimeError("Native title progress missing")
             pending=c.snapshot()["pending"]
             if os.environ.get("IA_RENPY_EXPECT_PRELOADED")!="1" and pending<=0:
                 raise RuntimeError("Title did not open while queue was active")
@@ -69,11 +67,11 @@ label main_menu:
                 api.pause(.35,hard=True,with_none=False)
                 pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
             f10()
-            if not hud.expanded or not any("Pendientes:" in line for line in hud.lines):
+            if not hud.expanded or not any("Pendientes:" in line for line in hud.lines) or hud.label is None or hud.label.get_layout() is None:
                 raise RuntimeError("F10 did not open native diagnostic")
             f10()
-            if hud.expanded:
-                raise RuntimeError("F10 did not close native diagnostic")
+            if hud.expanded or hud.lines or hud.label is not None:
+                raise RuntimeError("F10 did not restore clean native title")
             with open(os.environ["IA_RENPY_NATIVE_TITLE_RESULT"],"wb") as report:
                 report.write(("NATIVE_TITLE_F10_PASS "+str(pending)).encode("ascii"))
             gate=hud.gate
@@ -89,7 +87,7 @@ label main_menu:
                 raise RuntimeError("Initial wait not bounded")
             api.pause(.4,hard=True,with_none=False)
             if gate.pending is None:raise RuntimeError("Initial wait disappeared without native Start")
-            if not any("Inicio:" in line for line in hud.lines) or not any("Nueva partida otra vez" in line for line in hud.lines):
+            if not any("Inicio:" in line for line in hud.lines) or not any("Nueva partida otra vez" in line for line in hud.lines) or hud.label is None or hud.label.get_layout() is None:
                 raise RuntimeError("MV-style countdown missing in native title")
             if mode=="timeout":
                 until=time.time()+30
@@ -251,6 +249,61 @@ label start:
             api.pause(.25,hard=True,with_none=False)
             if c.hud.title or c.hud.lines!=(u"IA Traductora | F10",):
                 raise RuntimeError("Compact gameplay HUD missing")
+            # Real native slicing reproducer: a longer translation arrives
+            # after offsets exist. Protect the original until its next line.
+            old=u"{color=#f00}Nurse?{/color}"
+            expected=u"{color=#f00}La enfermera esta aqui?{/color}"
+            if mode=="real":old=u"{color=#f00}Where is the nurse?{/color}"
+            obj=native(old,slow=False)
+            initial=native_value(obj)
+            obj.start=0;obj.end=len(initial);obj.update()
+            api.show("ia_sliced_probe",what=obj)
+            try:
+                api.pause(.12,hard=True,with_none=False)
+                if obj.get_layout() is None:raise RuntimeError("Original sliced text did not render")
+                if mode=="preflight":
+                    c.remember(old,expected)
+                    try:obj.tokenize([u"{color=#f00}Text{/c"])
+                    except Exception:pass
+                    else:raise RuntimeError("Native parser did not reproduce open-tag failure")
+                else:
+                    until=time.time()+90
+                    while not c.ready(old) and time.time()<until:api.pause(.1,hard=True,with_none=False)
+                    if not c.ready(old):raise RuntimeError("Real styled dialogue not translated")
+                    expected=c.cache[old]
+                api.pause(.5,hard=True,with_none=False)
+                if native_value(obj)!=initial or obj.start!=0 or obj.end!=len(initial):
+                    raise RuntimeError("Displayed sliced dialogue changed after cache arrival")
+                obj.update();api.pause(.12,hard=True,with_none=False)
+                if obj.get_layout() is None:raise RuntimeError("Frozen sliced text did not render")
+                replacement=native(initial,slow=False,replaces=obj)
+                if native_value(replacement)!=initial or replacement.end!=obj.end:
+                    raise RuntimeError("Replacement inherited stale offsets with changed text")
+                replacement.update()
+            finally:api.hide("ia_sliced_probe")
+            full=engine.config.say_menu_text_filter(old)
+            if full!=expected or module.control_signature(full)!=module.control_signature(old):
+                raise RuntimeError("Early full dialogue translation or controls lost")
+            shown=[]
+            def show_line(who,what):
+                text=native(what,slow=False)
+                shown.append(text);return text
+            engine.character.display_say(None,full,show_line,False,False,False,None,None,"nestled",True,{},False,[], "say")
+            if not shown or native_value(shown[-1])!=full or shown[-1].end!=len(full):
+                raise RuntimeError("Native Character offsets did not use complete accepted text")
+            if mode=="preflight":
+                race=u"{b}First line.{w}Next line.{/b}"
+                translated=u"{b}Primera frase larga.{w}Segunda frase.{/b}"
+                def deliver_during_show(who,what):
+                    c.remember(race,translated)
+                    return show_line(who,what)
+                engine.character.display_say(None,race,deliver_during_show,False,False,False,None,None,"nestled",True,{},False,[], "say")
+                if native_value(shown[-1])!=race or shown[-1].end!=len(race):
+                    raise RuntimeError("Late cache race changed native dialogue")
+                if engine.config.say_menu_text_filter(race)!=translated:
+                    raise RuntimeError("Complete paused dialogue not available on replay")
+            with open(os.environ["IA_RENPY_NATIVE_DIALOGUE_RESULT"],"wb") as report:
+                report.write(b"NATIVE_SLICED_DIALOGUE_AND_TAGS_PASS")
             if mode=="real":
                 reopening=os.environ.get("IA_RENPY_EXPECT_PRELOADED")=="1"
                 source=u"Thank you for your help."
@@ -439,6 +492,7 @@ def main():
             run_env=dict(env,IA_RENPY_NATIVE_MODE=mode,
                        IA_RENPY_GATE_MODE=gate_mode,IA_RENPY_EXPECT_PRELOADED="1" if reopen else "0",
                        IA_RENPY_NATIVE_GATE_RESULT=str(result/"gate-result.txt"),
+                       IA_RENPY_NATIVE_DIALOGUE_RESULT=str(result/"dialogue-result.txt"),
                        IA_RENPY_NATIVE_RESULT=str(result/"result.txt"),
                        IA_RENPY_NATIVE_ERROR=str(result/"error.txt"),
                        IA_RENPY_NATIVE_TITLE_RESULT=str(result/"title-result.txt"),
@@ -458,6 +512,9 @@ def main():
             elif not gate_result.startswith(("NATIVE_START_GATE_READY_PASS ","NATIVE_START_GATE_SKIP_PASS ","NATIVE_START_GATE_TIMEOUT_PASS ")):
                 raise RuntimeError("Missing real native Start evidence: "+gate_result)
             print(gate_result,flush=True)
+            if (result/"dialogue-result.txt").read_bytes()!=b"NATIVE_SLICED_DIALOGUE_AND_TAGS_PASS":
+                raise RuntimeError("Missing native sliced-dialogue regression evidence")
+            print("NATIVE_SLICED_DIALOGUE_AND_TAGS_PASS",flush=True)
             status=(side/"client-startup.txt").read_text("ascii")
             if "IA_RENPY_HOOKS_LISTOS" not in status or "RENPY_VERSION=7.3.2.320" not in status:
                 raise RuntimeError("Missing production boot diagnostics")

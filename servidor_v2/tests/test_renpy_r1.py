@@ -212,7 +212,9 @@ class RenpyR1(unittest.TestCase):
         choice=node("Menu",items=[("Open the door",None,[])])
         label=node("Label",block=[node("Translate",block=[first],language=None),
                     node("If",entries=[("unsafe_call()",[second,choice])]),
-                    node("Jump",target="other",expression=False)])
+                    node("Call",label="other",expression=False),
+                    node("Jump",target="dynamic_expression()",expression=True)])
+        other=node("Label",block=[node("Say",what="Called scene dialogue."),node("Jump",target="start",expression=False)])
         class Start:
             label="start"
         c=client.Client("synthetic")
@@ -221,18 +223,18 @@ class RenpyR1(unittest.TestCase):
         c.finish_inventory(True)
         ctx=NS(current="title",scene_lists=NS(layers={"screens":[]}))
         screen=object();active=[screen]
-        eng=NS(store=NS(main_menu=True),game=NS(script=NS(namemap={"start":label}),context=lambda:ctx),
+        eng=NS(store=NS(main_menu=True),game=NS(script=NS(namemap={"start":label,"other":other}),context=lambda:ctx),
                display=NS(screen=NS(get_screen=lambda name:active[0])))
         now=[100.0];calls=[]
         def original(action,*a,**kw):calls.append((action,a,kw));return "native"
         gate=client.InitialGate(eng,c,original,clock=lambda:now[0])
         action=Start()
-        self.assertEqual(client.first_scene_texts(eng),["First scene dialogue.","Second scene dialogue.","Open the door"])
+        self.assertEqual(client.first_scene_texts(eng),["First scene dialogue.","Second scene dialogue.","Open the door","Called scene dialogue."])
         with patch.object(c,"request",side_effect=AssertionError("Start gate attempted network")):
             self.assertIsNone(gate.request(action))
             self.assertEqual(gate.info()["remaining"],25)
-            self.assertEqual(c.initial_progress()["total"],3)
-            self.assertEqual(list(c.urgent),["First scene dialogue.","Second scene dialogue.","Open the door"])
+            self.assertEqual(c.initial_progress()["total"],4)
+            self.assertEqual(list(c.urgent),["First scene dialogue.","Second scene dialogue.","Open the door","Called scene dialogue."])
             self.assertEqual(list(c.pending),[background])
             now[0]=124.9;gate.poll();self.assertEqual(calls,[])
             now[0]=125;self.assertEqual(gate.poll(),"native")
@@ -278,7 +280,7 @@ class RenpyR1(unittest.TestCase):
         scenes=Scenes()
         engine=NS(config=cfg,store=NS(main_menu=True,suppress_overlay=True),
             game=NS(context=lambda:NS(scene_lists=scenes)),
-            display=NS(layout=NS(DynamicDisplayable=Widget,Window=Widget),
+            display=NS(layout=NS(DynamicDisplayable=Widget,Window=Widget,Null=Widget),
                 behavior=NS(Keymap=Widget),imagelike=NS(Solid=Widget),
                 render=NS(redraw=lambda obj,delay:redraw.append((obj,delay)))),
             text=NS(text=NS(Text=Widget)))
@@ -287,9 +289,9 @@ class RenpyR1(unittest.TestCase):
             self.assertIsNotNone(hud)
             first,delay=hud.build(0,0)
             self.assertEqual(delay,.5)
-            self.assertIn("Archivos: 228 | Listos: 0/1",hud.lines[0])
-            self.assertIn("Puedes jugar",hud.lines[1])
-            self.assertIsInstance(hud.label.args[0],client.HudText)
+            self.assertEqual(hud.lines,())
+            self.assertIsNone(hud.label)
+            self.assertEqual(client.hud_lines(c.snapshot(),True,False,{"remaining":20})[0],"Inicio: 0/0 | Total: 0/1 | 20 s")
             self.assertIs(hud.build(.5,.5)[0],first)
             self.assertIn(hud.layer,cfg.top_layers)
             self.assertIn(hud.layer,cfg.transient_layers)
@@ -303,12 +305,19 @@ class RenpyR1(unittest.TestCase):
             self.assertIsNone(hud.keymap.kwargs["K_F10"]())
             self.assertTrue(hud.expanded)
             self.assertIn("Pendientes: 1",hud.build(1,1)[0].args[0].args[0])
+            self.assertIsInstance(hud.label.args[0],client.HudText)
             self.assertTrue(redraw)
             c.remember("Original dialogue.","Dialogo listo.")
             hud.build(1.5,1.5)
             self.assertIn("Listos: 1/1",hud.lines[1])
-            hud.toggle();engine.store.main_menu=False;hud.build(2,2)
+            hud.toggle();hud.build(1.8,1.8)
+            self.assertEqual(hud.lines,())
+            self.assertIsNone(hud.label)
+            engine.store.main_menu=False;hud.build(2,2)
             self.assertEqual(hud.lines,("IA Traductora | F10",))
+            engine.store.main_menu=True;hud.build(3,3)
+            self.assertEqual(hud.lines,())
+            self.assertIsNone(hud.label)
             self.assertEqual(c.snapshot()["discovered"],1)
     def test_prepared_fast_start_checks_model_and_protected_controls(self):
         with tempfile.TemporaryDirectory() as d:
@@ -391,6 +400,55 @@ class RenpyR1(unittest.TestCase):
             self.assertEqual(old.text,"New dialogue.")
             inp=Input();inp.set_text("Cold dialogue.");self.assertEqual(inp.text,"Cold dialogue.")
         client._installed=False
+    def test_dialogue_offsets_and_late_native_show_are_immutable(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import patch
+        class Text:
+            def __init__(self,text,replaces=None):
+                self.set_text(text)
+                self.start=getattr(replaces,"start",None);self.end=getattr(replaces,"end",None)
+            def set_text(self,value,*a,**kw):self.text=value
+        class Input(Text):pass
+        source="{color=#f00}Nurse?{/color}"
+        target="{color=#f00}La enfermera esta aqui?{/color}"
+        race="{b}First line.{w}Next line.{/b}"
+        race_target="{b}Primera frase larga.{w}Segunda frase.{/b}"
+        c=client.Client("synthetic")
+        cfg=NS(say_menu_text_filter=None,periodic_callbacks=[])
+        def original_display(who,what,show,*a,**kw):
+            obj=show(who,what);obj.start=0;obj.end=len(what)
+            self.assertEqual(obj.text,what);return obj
+        class ADVCharacter:
+            def __call__(self,what):return character.display_say(None,what,lambda who,text:Text(text))
+        character=NS(ADVCharacter=ADVCharacter,display_say=original_display)
+        eng=NS(config=cfg,game=NS(script=NS(all_stmts=[]),context=lambda:NS(init_phase=False)),
+            predicting=lambda:False,text=NS(text=NS(Text=Text)),display=NS(behavior=NS(Input=Input)),character=character)
+        client._installed=False
+        try:
+            with patch.object(c,"start_prefetch"),patch.object(c,"start_progress"),patch.object(c,"request",side_effect=AssertionError("network in native setter")):
+                client.install(eng,c)
+                obj=Text(source);obj.start=0;obj.end=len(source)
+                c.remember(source,target)
+                cfg.periodic_callbacks[0]()
+                self.assertEqual(obj.text,source)
+                obj.set_text(source);self.assertEqual(obj.text,source)
+                replacement=Text(source,replaces=obj)
+                self.assertEqual(replacement.text,source)
+                self.assertEqual(replacement.end,len(source))
+                def show(who,value):
+                    c.remember(race,race_target)
+                    return Text(value)
+                cold=character.display_say(None,race,show)
+                self.assertEqual(cold.text,race)
+                self.assertEqual(cold.end,len(race))
+                next_line=ADVCharacter()(race)
+                self.assertEqual(next_line.text,race_target)
+                self.assertEqual(next_line.end,len(race_target))
+                self.assertEqual(cfg.say_menu_text_filter(source),target)
+                c.remember("Broken target.","{color=#f00}Texto{/c")
+                self.assertNotIn("Broken target.",c.cache)
+                self.assertEqual(c.snapshot()["unsafe_results"],1)
+        finally:client._installed=False
     def test_native_hook_keeps_input_and_existing_filter(self):
         from types import SimpleNamespace as NS
         class Text:
