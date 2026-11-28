@@ -1,0 +1,25 @@
+name: Servidor Godot classic - independent 3.x native source candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/servidor-godot-classic-r1]
+permissions:
+  contents: read
+jobs:
+  native-classic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["3.0.6","3.1.2","3.2.3","3.3.4","3.4.5","3.5.3","3.6.3"]
+    name: Godot ${{ matrix.version }} official server native classic contract
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Actual classic GDScript, native Label, F10, IPC, cache, fail-open
+        run: python servidor_v2/tests/godot_classic_probe.py --version "${{ matrix.version }}"

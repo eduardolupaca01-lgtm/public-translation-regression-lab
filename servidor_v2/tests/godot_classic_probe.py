@@ -1,0 +1,236 @@
+"""Native source contract for seven official Godot 3.x engines.
+
+Uses the new classic GDScript candidate and actual independent Godot IPC,
+with deterministic responses. No Windows export or OPUS certification.
+"""
+from contextlib import closing
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+import zipfile
+import re
+
+from godot_native_probe import FAKE, WORKER
+BASE=Path(__file__).resolve().parents[1]
+BRIDGE=BASE/"cmd/servidor/godot_assets/bridge_classic3.gd"
+OVERRIDE='[autoload]\nIAGodotBridge="*res://ia_godot_bridge/bridge.gd"\n'
+SIZES={"3.0.6":11280295,"3.1.2":11973505,"3.2.3":13097460,
+       "3.3.4":12605769,"3.4.5":13444291,"3.5.3":14571130,"3.6.3":12456715}
+PAIRS={"Thank you for your help.":"Gracias por tu ayuda.","おはようございます。":"Buenos días.",
+       "Continue please":"Continuar, por favor.","Next scene":"Siguiente escena"}
+SCENE='''[gd_scene load_steps=2 format=2]
+[ext_resource path="res://probe.gd" type="Script" id=1]
+[node name="Probe" type="Control"]
+script = ExtResource( 1 )
+'''
+SCRIPT='''extends Control
+var en
+var ja
+var action
+var entry
+var protected_text
+var existing
+var original_catalog
+var deadline=0
+var choices=0
+
+func check(value,reason):
+    if not value:
+        printerr("GODOT_CLASSIC_FAILURE: "+reason)
+        get_tree().quit(1)
+    return value
+
+func label(s,y):
+    var n=Label.new()
+    n.text=s
+    n.rect_position=Vector2(20,y)
+    n.rect_size=Vector2(650,40)
+    add_child(n)
+    return n
+
+func same_layout(n,s):
+    var reference=Label.new()
+    reference.set_message_translation(false)
+    reference.text=s
+    add_child(reference)
+    reference.hide()
+    var expected=reference.get_total_character_count()
+    reference.queue_free()
+    return n.get_total_character_count()==expected
+
+func _ready():
+    en=label("Thank you for your help.",20)
+    ja=label("おはようございます。",60)
+    protected_text=label("Hello %s",100)
+    entry=LineEdit.new()
+    entry.text="Player name"
+    entry.rect_position=Vector2(20,150)
+    add_child(entry)
+    action=Button.new()
+    action.text="Continue please"
+    action.rect_position=Vector2(20,200)
+    action.connect("pressed",self,"pressed")
+    add_child(action)
+    original_catalog=Translation.new()
+    original_catalog.set_locale(TranslationServer.get_locale())
+    original_catalog.add_message("Already localized","Texto ya traducido")
+    TranslationServer.add_translation(original_catalog)
+    existing=label("Already localized",250)
+    deadline=OS.get_ticks_msec()+25000
+    call_deferred("exercise")
+
+func pressed():
+    choices+=1
+
+func exercise():
+    var bridge=get_node_or_null("/root/IAGodotBridge")
+    if not check(bridge!=null,"autoload missing"):return
+    var version=Engine.get_version_info()
+    if not check(str(version.major)+"."+str(version.minor)==OS.get_environment("IA_CLASSIC_FAMILY"),"wrong engine"):return
+    if OS.get_environment("IA_CLASSIC_MISSING")=="1":
+        while bridge.phase=="Verificando" and OS.get_ticks_msec()<deadline:
+            yield(get_tree().create_timer(0.1),"timeout")
+        if not check(bridge.phase=="Motor no disponible","missing worker not detected"):return
+        if not check(en.text=="Thank you for your help." and str(TranslationServer.translate(en.text))==en.text,"fail-open original changed"):return
+        print("GODOT_CLASSIC_MISSING_WORKER_PASS")
+        get_tree().quit()
+        return
+    while OS.get_ticks_msec()<deadline:
+        if str(TranslationServer.translate(en.text))=="Gracias por tu ayuda." and str(TranslationServer.translate(ja.text))=="Buenos días." and str(TranslationServer.translate(action.text))=="Continuar, por favor.":break
+        yield(get_tree().create_timer(0.1),"timeout")
+    if not check(str(TranslationServer.translate(en.text))=="Gracias por tu ayuda." and str(TranslationServer.translate(ja.text))=="Buenos días.","native translation missing"):return
+    if not check(str(TranslationServer.translate(action.text))=="Continuar, por favor.","button translation missing"):return
+    yield(get_tree(),"idle_frame")
+    if not check(en.text=="Thank you for your help." and ja.text=="おはようございます。" and action.text=="Continue please","original text modified"):return
+    if not check(same_layout(en,"Gracias por tu ayuda.") and same_layout(ja,"Buenos días."),"native layout mismatch"):return
+    if not check(str(TranslationServer.translate(existing.text))=="Texto ya traducido" and existing.text=="Already localized","existing native translation changed"):return
+    if not check(protected_text.text=="Hello %s" and str(TranslationServer.translate(protected_text.text))=="Hello %s" and entry.text=="Player name","protected control changed"):return
+    action.emit_signal("pressed")
+    if not check(choices==1,"button action broken"):return
+    en.text="Next scene"
+    while OS.get_ticks_msec()<deadline and str(TranslationServer.translate(en.text))!="Siguiente escena":
+        yield(get_tree().create_timer(0.1),"timeout")
+    yield(get_tree(),"idle_frame")
+    if not check(en.text=="Next scene" and same_layout(en,"Siguiente escena") and str(TranslationServer.translate(en.text))=="Siguiente escena","dynamic layout"):return
+    var key=InputEventKey.new()
+    key.pressed=true
+    key.scancode=KEY_F10
+    Input.parse_input_event(key)
+    yield(get_tree(),"idle_frame")
+    yield(get_tree(),"idle_frame")
+    if not check(bridge.expanded and bridge.rows.size()==5,"F10 expansion"):return
+    for i in range(1,5):
+        if not check(bridge.rows[i].visible and bridge.rows[i].rect_global_position.y>bridge.rows[i-1].rect_global_position.y,"F10 vertical layout"):return
+    key=InputEventKey.new()
+    key.pressed=false
+    key.scancode=KEY_F10
+    Input.parse_input_event(key)
+    key=InputEventKey.new()
+    key.pressed=true
+    key.scancode=KEY_F10
+    Input.parse_input_event(key)
+    yield(get_tree(),"idle_frame")
+    if not check(not bridge.expanded and not bridge.rows[1].visible,"F10 collapse"):return
+    print("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")
+    get_tree().quit()
+'''
+def sha(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+def download(version,work):
+    name="Godot_v"+version+"-stable_linux_server.64.zip"
+    base="https://github.com/godotengine/godot-builds/releases/download/"+version+"-stable/"
+    archive=work/name
+    subprocess.run(["curl","--fail","-LsS","--retry","2",base+name,"-o",str(archive)],check=True)
+    if archive.stat().st_size!=SIZES[version]:raise RuntimeError("Official archive length differs")
+    digest=hashlib.sha512(archive.read_bytes()).hexdigest()
+    if version in ("3.5.3","3.6.3"):
+        sums=work/"SHA512-SUMS.txt"
+        subprocess.run(["curl","--fail","-LsS","--retry","2",base+sums.name,"-o",str(sums)],check=True)
+        wanted=[m[1].lower() for line in sums.read_text("utf8").splitlines() if (m:=re.fullmatch(r"([0-9a-fA-F]{128})\s+\*?"+re.escape(name),line.strip()))]
+        if wanted!=[digest]:raise RuntimeError("Official archive SHA512 differs")
+    print("GODOT_CLASSIC_SDK",version,digest,"upstream SHA512" if version in ("3.5.3","3.6.3") else "official asset length; no published SHA512",flush=True)
+    binary=work/"godot-classic"
+    with zipfile.ZipFile(archive) as z:
+        matches=[x for x in z.infolist() if not x.is_dir() and Path(x.filename).name.startswith("Godot_v") and "linux_server.64" in x.filename]
+        if len(matches)!=1:raise RuntimeError("Unexpected SDK layout")
+        with z.open(matches[0]) as src,binary.open("xb") as dst:shutil.copyfileobj(src,dst)
+    binary.chmod(0o700)
+    actual=subprocess.check_output([str(binary),"--version"],text=True,errors="replace").strip()
+    if not actual.startswith(version+".stable"):raise RuntimeError("Wrong engine: "+actual)
+    return binary
+
+def prepare(root):
+    root.mkdir()
+    (root/"project.godot").write_text('config_version=3\n[application]\nconfig/name="Godot classic lab"\nrun/main_scene="res://probe.tscn"\n[display]\nwindow/size/width=1024\nwindow/size/height=576\n',encoding="utf8")
+    (root/"probe.tscn").write_text(SCENE,encoding="utf8")
+    (root/"probe.gd").write_text(SCRIPT,encoding="utf8")
+    (root/"override.cfg").write_text(OVERRIDE,encoding="utf8")
+    hook=root/"ia_godot_bridge";hook.mkdir()
+    shutil.copyfile(BRIDGE,hook/"bridge.gd")
+    side=root/"IA Traductora Godot";engine=side/"engine";engine.mkdir(parents=True)
+    (side/".gdignore").touch()
+    exe=engine/"IATraductora.exe"
+    exe.write_text(FAKE.replace("WORKER_PATH",repr(str(WORKER))),encoding="utf8")
+    exe.chmod(0o700)
+    for lang in ("en","ja"):
+        folder=engine/"models"/("opus_"+lang+"_es");folder.mkdir(parents=True)
+        for name in ("model.bin","source.spm","target.spm","config.json"):
+            (folder/name).write_bytes(b"classic deterministic fixture, not OPUS")
+    files={p.relative_to(engine).as_posix():sha(p) for p in engine.rglob("*") if p.is_file()}
+    (side/"owner-v1.json").write_text(json.dumps({"schema":"ia-servidor-godot-r1",
+        "bridge_sha256":sha(hook/"bridge.gd"),"override_sha256":sha(root/"override.cfg"),"engine_sha256":files}),encoding="utf8")
+    return side,exe
+
+def launch(binary,root,family,missing=False):
+    p=subprocess.run([str(binary),"--path",str(root),"--language","en"],cwd=root,env=dict(os.environ,IA_CLASSIC_FAMILY=family,IA_CLASSIC_MISSING="1" if missing else "0"),
+        stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=45)
+    output=p.stdout.decode("utf8","replace")
+    print(output,flush=True)
+    marker="GODOT_CLASSIC_MISSING_WORKER_PASS" if missing else "GODOT_CLASSIC_NATIVE_CONTRACT_PASS"
+    if p.returncode or marker not in output or "SCRIPT ERROR" in output or "GODOT_CLASSIC_FAILURE" in output:raise RuntimeError("Native classic test failed")
+
+def wait_memory(side,cold):
+    until=time.monotonic()+10
+    while time.monotonic()<until and ((side/"active.lock").exists() or list(side.glob("session-*.json"))):time.sleep(.1)
+    if (side/"active.lock").exists() or list(side.glob("session-*.json")):raise RuntimeError("Worker not closed")
+    db=side/"memory-v1.sqlite3"
+    for suffix in ("-wal","-shm","-journal"):
+        if (side/(db.name+suffix)).exists():raise RuntimeError("Memory not portable")
+    with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True)) as con:
+        rows=dict(con.execute("SELECT source,target FROM memory"))
+        if rows!=PAIRS:raise RuntimeError("Cache mismatch: "+repr(rows))
+    stats=json.loads((side/"worker-stats-v1.json").read_text("utf8"))
+    if stats["model_calls"]!=({"en":3,"ja":1} if cold else {"en":0,"ja":0}) or stats["cache_hits"]!=(0 if cold else 4):raise RuntimeError("Cache reuse mismatch")
+    return sha(db)
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--version",choices=SIZES,required=True)
+    a=p.parse_args()
+    family=".".join(a.version.split(".")[:2])
+    with tempfile.TemporaryDirectory(prefix="godot-classic-") as tmp:
+        work=Path(tmp)
+        binary=download(a.version,work)
+        root=work/"project";side,exe=prepare(root)
+        originals={n:sha(root/n) for n in ("project.godot","probe.gd","probe.tscn")}
+        launch(binary,root,family)
+        wait_memory(side,True)
+        launch(binary,root,family)
+        before=wait_memory(side,False)
+        moved=work/"moved";shutil.copytree(root,moved)
+        if sha(moved/"IA Traductora Godot/memory-v1.sqlite3")!=before:raise RuntimeError("Memory copy differs")
+        launch(binary,moved,family)
+        wait_memory(moved/"IA Traductora Godot",False)
+        exe.rename(exe.with_suffix(".disabled"))
+        launch(binary,root,family,True)
+        if any(sha(root/n)!=h for n,h in originals.items()):raise RuntimeError("Original resources changed")
+        print("GODOT_CLASSIC_FAMILY_SOURCE_ACCEPTANCE_PASS",a.version,flush=True)
+if __name__=="__main__":main()
