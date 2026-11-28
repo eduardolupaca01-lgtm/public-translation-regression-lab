@@ -200,6 +200,43 @@ class RenpyR1(unittest.TestCase):
         self.assertEqual(list(c.pending),["Inventory one."])
         self.assertEqual(c.snapshot()["inventory"],2)
         self.assertEqual(c.snapshot()["discovered"],2)
+    def test_native_hud_counts_and_f10_no_translation_request(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import patch
+        class Widget:
+            def __init__(self,*args,**kwargs):self.args=args;self.kwargs=kwargs
+        redraw=[]
+        additions=[]
+        c=client.Client("synthetic")
+        c.enqueue("Original dialogue.")
+        c.scan_report={"script_files":228}
+        c.finish_inventory(True)
+        engine=NS(config=NS(screen_width=800,overlay_functions=[]),store=NS(main_menu=True),
+            display=NS(layout=NS(DynamicDisplayable=Widget,Window=Widget),
+                behavior=NS(Keymap=Widget),imagelike=NS(Solid=Widget),
+                render=NS(redraw=lambda obj,delay:redraw.append((obj,delay)))),
+            text=NS(text=NS(Text=Widget)),ui=NS(add=additions.append))
+        with patch.object(c,"request",side_effect=AssertionError("HUD attempted I/O")):
+            hud=client.install_hud(engine,c)
+            self.assertIsNotNone(hud)
+            first,delay=hud.build(0,0)
+            self.assertEqual(delay,.5)
+            self.assertIn("Archivos: 228 | Listos: 0/1",hud.lines[0])
+            self.assertIn("Puedes jugar",hud.lines[1])
+            self.assertIsInstance(hud.label.args[0],client.HudText)
+            self.assertIs(hud.build(.5,.5)[0],first)
+            engine.config.overlay_functions[0]()
+            self.assertEqual(additions,[hud.dynamic,hud.keymap])
+            self.assertIsNone(hud.keymap.kwargs["K_F10"]())
+            self.assertTrue(hud.expanded)
+            self.assertIn("Pendientes: 1",hud.build(1,1)[0].args[0].args[0])
+            self.assertTrue(redraw)
+            c.remember("Original dialogue.","Dialogo listo.")
+            hud.build(1.5,1.5)
+            self.assertIn("Listos: 1/1",hud.lines[1])
+            hud.toggle();engine.store.main_menu=False;hud.build(2,2)
+            self.assertEqual(hud.lines,("IA Traductora | F10",))
+            self.assertEqual(c.snapshot()["discovered"],1)
     def test_prepared_fast_start_checks_model_and_protected_controls(self):
         with tempfile.TemporaryDirectory() as d:
             side=Path(d)/client.SIDECAR;side.mkdir()

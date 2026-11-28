@@ -23,6 +23,43 @@ define config.save_directory = "ServidorR45Native732Lab"
 define config.sound = False
 
 label main_menu:
+    python:
+        import os
+        import sys
+        import time
+        import traceback
+        try:
+            import renpy as engine
+            import pygame
+            mod=sys.modules.get("_ia_servidor_renpy_r1")
+            if mod is None or mod.active_client.hud is None:
+                raise RuntimeError("Native HUD not installed in main menu")
+            c=mod.active_client
+            hud=c.hud
+            api=engine.exports
+            api.pause(.3,hard=True,with_none=False)
+            if not hud.title or hud.label is None or hud.label.get_layout() is None:
+                raise RuntimeError("Native title header not rendered")
+            if not any("Listos:" in line for line in hud.lines):
+                raise RuntimeError("Native title progress missing")
+            pending=c.snapshot()["pending"]
+            if os.environ.get("IA_RENPY_EXPECT_PRELOADED")!="1" and pending<=0:
+                raise RuntimeError("Title did not open while queue was active")
+            def f10():
+                pygame.event.post(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_F10,mod=0,unicode=u""))
+                api.pause(.35,hard=True,with_none=False)
+                pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0))
+            f10()
+            if not hud.expanded or not any("Pendientes:" in line for line in hud.lines):
+                raise RuntimeError("F10 did not open native diagnostic")
+            f10()
+            if hud.expanded:
+                raise RuntimeError("F10 did not close native diagnostic")
+            with open(os.environ["IA_RENPY_NATIVE_TITLE_RESULT"],"wb") as report:
+                report.write(("NATIVE_TITLE_F10_PASS "+str(pending)).encode("ascii"))
+        except Exception:
+            with open(os.environ["IA_RENPY_NATIVE_ERROR"],"wb") as report:
+                report.write(traceback.format_exc().encode("utf-8","backslashreplace"))
     return
 
 screen ia_unvisited_screen():
@@ -108,7 +145,6 @@ label start:
             if not engine.config.say_menu_text_filter:
                 raise RuntimeError("Say/menu hook missing")
             mode=os.environ["IA_RENPY_NATIVE_MODE"]
-            if mode=="prepare_forbidden":raise RuntimeError("Preparation entered gameplay")
             c=module.active_client
             expected_inventory=(u"This archived dialogue is never played.",u"Open the archived door",u"A second archived dialogue.",u"Inventory is empty.",u"Open settings",u"Quest completed.")
             if not c.snapshot()["scan_complete"] or not all(s in c.seen for s in expected_inventory):
@@ -133,13 +169,25 @@ label start:
                 if value!=translated:
                     raise RuntimeError("Native periodic refresh returned wrong text")
                 publish_render_evidence("NATIVE_PREBUILD_RENDER_AND_PERIODIC_REFRESH_PASS")
+            # Gameplay starts from the title even with unfinished inventory.
+            api.pause(.25,hard=True,with_none=False)
+            if c.hud.title or c.hud.lines!=(u"IA Traductora | F10",):
+                raise RuntimeError("Compact gameplay HUD missing")
             if mode=="real":
-                # The actual previous preparation must already have made
-                # this archived sentence available BEFORE any worker wait.
-                first=native(u"Thank you for your help.")
-                value=native_value(first)
-                if c.snapshot()["preloaded"]<1 or not re.search(u"gracias|agradezco|ayuda|asistencia",value,re.I):
-                    raise RuntimeError("Prepared dialogue unavailable on first native display")
+                reopening=os.environ.get("IA_RENPY_EXPECT_PRELOADED")=="1"
+                source=u"Thank you for your help."
+                if reopening:
+                    first=native(source)
+                    if c.snapshot()["preloaded"]<1 or not re.search(u"gracias|agradezco|ayuda|asistencia",native_value(first),re.I):
+                        raise RuntimeError("Persisted dialogue unavailable at reopen")
+                else:
+                    # Unvisited archived dialogue is translated by the scan,
+                    # never by calling a text constructor from this fixture.
+                    until=time.time()+150
+                    while not c.ready(source) and time.time()<until:
+                        api.pause(.2,hard=True,with_none=False)
+                    if not c.ready(source):
+                        raise RuntimeError("Archived dialogue not translated by background inventory")
                 deadline=time.time()+90
                 # Observe the production automatic startup, without calling
                 # get_session() to start or reconnect it from the test.
@@ -147,29 +195,13 @@ label start:
                     time.sleep(.25)
                 if not c.connection:
                     raise RuntimeError("Packaged worker did not connect automatically")
-                # Observe the actual independent, non-modal worker window.
+                # No separate desktop window is part of the protocol.
                 import ctypes
-                import json
                 user=ctypes.WinDLL("user32",use_last_error=True)
                 user.FindWindowW.argtypes=[ctypes.c_wchar_p,ctypes.c_wchar_p]
                 user.FindWindowW.restype=ctypes.c_void_p
-                end=time.time()+20
-                hwnd=None
-                while time.time()<end:
-                    try:
-                        with open(os.path.join(c.side,"window-status.json"),"rb") as report:
-                            window=json.loads(report.read(8192))
-                        if window.get("schema")=="ia-renpy-progress-window-v1" and window.get("state")=="visible":
-                            hwnd=user.FindWindowW(u"IA_RENPY_PROGRESS_"+str(window["pid"]),None)
-                            if hwnd:break
-                    except (IOError,ValueError,KeyError):pass
-                    time.sleep(.1)
-                if not hwnd:raise RuntimeError("Independent IA Traductora window missing")
-                # Closing the progress window MUST NOT close the worker.
-                user.PostMessageW.argtypes=[ctypes.c_void_p,ctypes.c_uint,ctypes.c_size_t,ctypes.c_ssize_t]
-                user.PostMessageW.restype=ctypes.c_int
-                if not user.PostMessageW(hwnd,0x0010,0,0):
-                    raise RuntimeError("Unable to close independent progress view")
+                if user.FindWindowW(None,u"IA Traductora - Ren'Py"):
+                    raise RuntimeError("Unexpected external IA Traductora window")
                 pairs=[(u"Thank you for your help.",u"gracias|agradezco|ayuda|asistencia"),
                        (u"\u304a\u306f\u3088\u3046\u3054\u3056\u3044\u307e\u3059\u3002",u"buenos|buen|d\u00edas|d\u00eda|hola"),
                        (u'{b}"Thank you for your help."{/b}',u"gracias|agradezco|ayuda|asistencia")]
@@ -185,7 +217,7 @@ label start:
                         raise RuntimeError("Native text was not translated: "+repr(value))
                     if "{" in original and ("{b}" not in value or "{/b}" not in value or value.count('"')!=2):
                         raise RuntimeError("Formatting/quotes lost")
-                if not cold_count:
+                if not reopening and not cold_count:
                     raise RuntimeError("No previously unprepared dynamic text exercised real periodic refresh")
                 publish_render_evidence("NATIVE_REAL_RENDER_AND_PERIODIC_REFRESH_PASS")
                 source=u"Thank you for your help."
@@ -195,6 +227,15 @@ label start:
                 from renpy.display.behavior import Input
                 if Input(default=source).content!=source:
                     raise RuntimeError("Player input modified")
+                if not reopening:
+                    until=time.time()+180
+                    while time.time()<until:
+                        p=c.snapshot()
+                        if p["pending"]==0 and p["snapshot_saved"]>=1:break
+                        api.pause(.2,hard=True,with_none=False)
+                    p=c.snapshot()
+                    if p["pending"] or not p["snapshot_saved"] or p["transport_failed"]:
+                        raise RuntimeError("Background queue/snapshot incomplete: "+repr(p))
             report=open(os.environ["IA_RENPY_NATIVE_RESULT"],"wb")
             try:report.write(("NATIVE_INSTALLED_732_"+mode.upper()+"_OK").encode("ascii"))
             finally:report.close()
@@ -271,9 +312,10 @@ def main():
         original=game/"script.rpy";original.write_text(SCRIPT,encoding="ascii")
         env=os.environ.copy()
         for k in ("PYTHONUTF8","PYTHONIOENCODING"):env.pop(k,None)
+        env.pop("RENPY_SKIP_MAIN_MENU",None)
         # Exact 7.3.2 CI renderer workaround; applies to this temporary
         # fixture only. No production environment or game config is changed.
-        env.update(RENPY_DISABLE_JOYSTICK="1",RENPY_SKIP_MAIN_MENU="1",RENPY_PERFORMANCE_TEST="0",RENPY_RENDERER="sw")
+        env.update(RENPY_DISABLE_JOYSTICK="1",RENPY_PERFORMANCE_TEST="0",RENPY_RENDERER="sw")
         # Compile using the SDK itself. No injected or reconstructed game AST.
         proc=subprocess.Popen([str(launcher),str(root),"compile"],cwd=root,env=env)
         try:
@@ -309,90 +351,54 @@ def main():
             shutil.copyfile(ASSETS/"boot.rpy",hook)
             (side/"owner-v1.json").write_text(json.dumps({"schema":"ia-servidor-renpy-v1","client_sha256":sha(side/"client.py"),"boot_sha256":sha(hook),"profile":"modern","game_rel":"game"}),encoding="utf-8")
             mode="preflight"
-        result=base/"results";result.mkdir()
-        # Explicitly verify the actual registered native command before
-        # normal gameplay. The source preflight cancels without a worker;
-        # packaged acceptance performs the whole real OPUS preparation.
-        prep_env=dict(env,IA_RENPY_NATIVE_MODE="prepare_forbidden",
-                      IA_RENPY_NATIVE_RESULT=str(result/"forbidden-result.txt"),
-                      IA_RENPY_NATIVE_ERROR=str(result/"forbidden-error.txt"),
-                      IA_RENPY_NATIVE_RENDER_RESULT=str(result/"forbidden-render-result.txt"))
+        # Installation alone must leave the game and worker unopened.
+        for name in ("prepare-request.json","client-progress.json","memory-v1.sqlite3","window-status.json"):
+            if (side/name).exists():raise RuntimeError("Installer started game or worker: "+name)
+        if list(side.glob("session-*.json")):raise RuntimeError("Installer started a session")
+        print("NATIVE_INSTALL_ONLY_PASS",flush=True)
+        def launch_and_verify(reopen=False):
+            result=base/("reopen-results" if reopen else "results");result.mkdir()
+            run_env=dict(env,IA_RENPY_NATIVE_MODE=mode,
+                       IA_RENPY_EXPECT_PRELOADED="1" if reopen else "0",
+                       IA_RENPY_NATIVE_RESULT=str(result/"result.txt"),
+                       IA_RENPY_NATIVE_ERROR=str(result/"error.txt"),
+                       IA_RENPY_NATIVE_TITLE_RESULT=str(result/"title-result.txt"),
+                       IA_RENPY_NATIVE_RENDER_RESULT=str(result/"render-result.txt"))
+            # Exactly as the user opens the game: original EXE, no arguments.
+            proc=subprocess.Popen([str(launcher)],cwd=root,env=run_env)
+            wait_marker(proc,root,result,"NATIVE_INSTALLED_732_"+mode.upper()+"_OK",420)
+            title=(result/"title-result.txt").read_text("ascii")
+            if not title.startswith("NATIVE_TITLE_F10_PASS "):
+                raise RuntimeError("Missing actual native title/F10 evidence")
+            print(title,flush=True)
+            status=(side/"client-startup.txt").read_text("ascii")
+            if "IA_RENPY_HOOKS_LISTOS" not in status or "RENPY_VERSION=7.3.2.320" not in status:
+                raise RuntimeError("Missing production boot diagnostics")
+            try:render_marker=verify_render_evidence(result,bool(args.servidor))
+            except (RuntimeError,OSError,UnicodeError):
+                diagnostics(root,result);raise
+            print(render_marker,flush=True)
+            if any(sha(p)!=v for p,v in before.items()):raise RuntimeError("Original archive/launcher/save changed")
+            if args.servidor:
+                if "IA_RENPY_MOTOR_CONECTADO" not in status:raise RuntimeError("Missing real connection diagnostic")
+                if (side/"window-status.json").exists():raise RuntimeError("External progress window was started")
+                if not (side/"memory-v1.sqlite3").is_file():raise RuntimeError("Missing real translation memory")
+                progress=json.loads((side/"client-progress.json").read_text("utf-8"))
+                if not progress["scan_complete"] or progress["inventory"]<6 or progress["discovered"]<6:
+                    raise RuntimeError("Missing real native scan/progress evidence")
+                end=time.monotonic()+90
+                while list(side.glob("session-*.json")) and time.monotonic()<end:time.sleep(.25)
+                if list(side.glob("session-*.json")):raise RuntimeError("Worker did not stop")
+        launch_and_verify()
         if args.servidor:
-            prep=subprocess.run([str(args.servidor),"--renpy-prepare","--game",str(launcher)],
-                                env=prep_env,capture_output=True,timeout=900)
-            if prep.returncode:
-                diagnostics(root,result)
-                raise RuntimeError("Packaged native preparation failed: "+prep.stderr.decode("utf-8","replace")[-2000:])
-            reports=list(side.glob("prepare-result-*.json"))
-            if len(reports)!=1:raise RuntimeError("Missing preparation completion report")
-            data=json.loads(reports[0].read_text("utf-8"))
-            if data["result"]!="IA_RENPY_PREPARACION_LISTA" or data["pending"] or not data["scan_complete"] or not data["snapshot_saved"]:
-                raise RuntimeError("Preparation did not complete: "+repr(data))
-            if not (side/"prepared-cache-v1.jsonl").is_file():raise RuntimeError("Prepared fast-start cache missing")
             import sqlite3
             with sqlite3.connect(side/"memory-v1.sqlite3") as db:
                 rows=db.execute("SELECT output FROM memory WHERE original=?",("Thank you for your help.",)).fetchall()
                 if not rows or not any(x[0]!="Thank you for your help." for x in rows):
-                    raise RuntimeError("Unvisited archived dialogue missing from real prepared memory")
-            print("NATIVE_PREPLAY_REAL_OPUS_INVENTORY_PASS",data["inventory"],data["accepted"],data["unchanged"],flush=True)
-        else:
-            import secrets
-            nonce=secrets.token_hex(16)
-            request=side/"prepare-request.json"
-            cancel=side/("prepare-cancel-"+nonce+".txt")
-            marker=side/("prepare-result-"+nonce+".json")
-            request.write_text(json.dumps({"schema":"ia-servidor-renpy-v1","id":nonce}),encoding="utf-8")
-            cancel.write_text("cancel",encoding="ascii")
-            save=side/("prepare-saves-"+nonce);save.mkdir()
-            prep_env["IA_RENPY_PREPARE_ID"]=nonce
-            proc=subprocess.Popen([str(launcher),str(root),"ia_renpy_prepare","--savedir",str(save)],cwd=root,env=prep_env)
-            try:
-                until=time.monotonic()+90
-                while not marker.is_file() and time.monotonic()<until:
-                    if (result/"forbidden-error.txt").is_file() or (root/"traceback.txt").is_file():break
-                    time.sleep(.25)
-                if not marker.is_file():
-                    diagnostics(root,result);raise RuntimeError("Native preparation command did not execute")
-                data=json.loads(marker.read_text("utf-8"))
-                if data["result"]!="IA_RENPY_PREPARACION_CANCELADA" or not data["scan_complete"] or data["inventory"]<6:
-                    raise RuntimeError("Native preparation command/cancellation failed: "+repr(data))
-                print("NATIVE_PREPLAY_COMMAND_AND_CANCEL_PASS",data["inventory"],flush=True)
-                try:proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:pass
-            finally:
-                if proc.poll() is None:
-                    subprocess.run(["taskkill","/PID",str(proc.pid),"/T","/F"],capture_output=True)
-                    proc.wait(timeout=15)
-                request.unlink(missing_ok=True);cancel.unlink(missing_ok=True)
-            time.sleep(1)
-        if any((result/name).is_file() for name in ("forbidden-result.txt","forbidden-error.txt","forbidden-render-result.txt")):
-            raise RuntimeError("Preparation unexpectedly entered the game's start label")
-        if any(sha(p)!=v for p,v in before.items()):raise RuntimeError("Preparation changed original archive/launcher/save")
-        env.update(IA_RENPY_NATIVE_MODE=mode,IA_RENPY_NATIVE_RESULT=str(result/"result.txt"),
-                   IA_RENPY_NATIVE_ERROR=str(result/"error.txt"),
-                   IA_RENPY_NATIVE_RENDER_RESULT=str(result/"render-result.txt"))
-        # Exactly how the user opens the game: original executable, no flags,
-        # no extra launch button or special injection from a host interpreter.
-        proc=subprocess.Popen([str(launcher)],cwd=root,env=env)
-        wait_marker(proc,root,result,"NATIVE_INSTALLED_732_"+mode.upper()+"_OK",240)
-        status=(side/"client-startup.txt").read_text("ascii")
-        if "IA_RENPY_HOOKS_LISTOS" not in status or "RENPY_VERSION=7.3.2.320" not in status:
-            raise RuntimeError("Missing production boot diagnostics")
-        try:render_marker=verify_render_evidence(result,bool(args.servidor))
-        except (RuntimeError,OSError,UnicodeError):
-            diagnostics(root,result)
-            raise
-        print(render_marker,flush=True)
-        if any(sha(p)!=v for p,v in before.items()):raise RuntimeError("Original archive/launcher/save changed")
-        if args.servidor:
-            if "IA_RENPY_MOTOR_CONECTADO" not in status:raise RuntimeError("Missing real connection diagnostic")
-            if not (side/"memory-v1.sqlite3").is_file():raise RuntimeError("Missing real translation memory")
-            progress=json.loads((side/"client-progress.json").read_text("utf-8"))
-            if not progress["scan_complete"] or progress["inventory"]<3 or progress["discovered"]<3:
-                raise RuntimeError("Missing real native scan/progress evidence")
-            print("NATIVE_RENPY_NONBLOCKING_VISIBLE_REFRESH_AND_INDEPENDENT_WINDOW_PASS",flush=True)
-            end=time.monotonic()+90
-            while list(side.glob("session-*.json")) and time.monotonic()<end:time.sleep(.25)
+                    raise RuntimeError("Unvisited archived dialogue missing in persistent memory")
+            if not (side/"prepared-cache-v1.jsonl").is_file():raise RuntimeError("Normal-play snapshot missing")
+            launch_and_verify(reopen=True)
+            print("NATIVE_RENPY_BACKGROUND_TITLE_F10_AND_REOPEN_PASS",flush=True)
             command(args.servidor,"--renpy-recover","--game",launcher)
             if hook.exists() or any(sha(p)!=v for p,v in before.items()):raise RuntimeError("Native recovery did not preserve original")
             print("NATIVE_INSTALLED_732_REAL_OPUS_AND_RECOVERY_PASS",flush=True)

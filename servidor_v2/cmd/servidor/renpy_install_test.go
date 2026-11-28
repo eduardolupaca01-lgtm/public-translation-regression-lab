@@ -138,19 +138,26 @@ func TestRenpyProgressAndFix1Receipt(t *testing.T){
 
 func TestRenpyPreservePriorMemory(t *testing.T){
  old:=t.TempDir();stage:=t.TempDir()
- for _,name:=range []string{"memory-v1.sqlite3","memory-v1.sqlite3-wal","unrelated.txt"}{
+ for _,name:=range []string{"memory-v1.sqlite3","memory-v1.sqlite3-wal","prepared-cache-v1.jsonl","unrelated.txt"}{
   if e:=os.WriteFile(filepath.Join(old,name),[]byte(name),0600);e!=nil{t.Fatal(e)}
  }
  if e:=renpyPreserveMemory(old,stage);e!=nil{t.Fatal(e)}
- for _,name:=range []string{"memory-v1.sqlite3","memory-v1.sqlite3-wal"}{
+ for _,name:=range []string{"memory-v1.sqlite3","memory-v1.sqlite3-wal","prepared-cache-v1.jsonl"}{
   a,e:=os.ReadFile(filepath.Join(old,name));if e!=nil{t.Fatal(e)}
   b,e:=os.ReadFile(filepath.Join(stage,name));if e!=nil||!bytes.Equal(a,b){t.Fatal(name,e)}
  }
  if _,e:=os.Stat(filepath.Join(stage,"unrelated.txt"));!os.IsNotExist(e){t.Fatal("unrelated file copied")}
 }
 
-func TestRenpyPrepareRejectsUninstalled(t *testing.T){
- exe:=renpyFixture(t)
- if e:=renpyPrepare(exe);e==nil{t.Fatal("preparation accepted without installed verified hook")}
- if _,e:=os.Stat(filepath.Join(filepath.Dir(exe),".ia-renpy-install.lock"));!os.IsNotExist(e){t.Fatal("preparation lock remains")}
+func TestRenpyInstallOnlyAndFix3Recovery(t *testing.T){
+ exe:=renpyFixture(t);p:=renpyFakePackage(t)
+ // Fixture EXE is deliberately not executable. Installation must not
+ // launch it, create a preparation ticket, or start a translation session.
+ if e:=renpyInstall(exe,p);e!=nil{t.Fatal(e)}
+ side:=filepath.Join(filepath.Dir(exe),renpySide)
+ for _,name:=range []string{"prepare-request.json","client-progress.json","memory-v1.sqlite3","window-status.json"}{
+  if _,e:=os.Stat(filepath.Join(side,name));!os.IsNotExist(e){t.Fatal("install ran engine",name)}
+ }
+ m:=renpyReceipt{Profile:renpyModernProfile,Client:"cff98d8a48aa599564b3a631de6e139409acaea75e48a554cd4697098451e829",Boot:"bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f"}
+ if !renpyPriorModern(m){t.Fatal("Fix3 ownership not recognized")}
 }

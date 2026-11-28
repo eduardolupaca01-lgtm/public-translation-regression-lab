@@ -291,7 +291,7 @@ def run_renpy(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint
     if session.exists():raise ValueError("IA_RENPY_SESION_EXISTENTE")
     service=RenpyService(side,identity,neural_factory(engine),quality,receipt["_memory_aliases"])
     service.throttle_status=True
-    server=None;window=None;status_thread=None;stop_status=threading.Event()
+    server=None;status_thread=None;stop_status=threading.Event()
     try:
         server=ThreadingHTTPServer(("127.0.0.1",0),handler(service))
         server.daemon_threads=False;server.block_on_close=True
@@ -303,15 +303,11 @@ def run_renpy(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint
             while not stop_status.wait(.75):service.publish_status()
         status_thread=threading.Thread(target=publish_status,daemon=True,name="IA-RenPy-Status")
         status_thread.start()
-        from renpy_progress_window import ProgressWindow
-        window=ProgressWindow(side,service,read_json,atomic_json)
-        window.start()
         server.serve_forever(poll_interval=.25)
     finally:
         if server is not None:server.server_close()
         stop_status.set()
         if status_thread is not None:status_thread.join(timeout=2)
-        if window is not None:window.close()
         service.close()
         try:
             if read_json(session).get("nonce")==nonce:session.unlink()

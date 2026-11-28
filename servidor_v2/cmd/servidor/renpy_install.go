@@ -102,7 +102,9 @@ func renpyPriorModern(m renpyReceipt)bool{
  return (m.Client=="dc159fe8d20894385b1c7804dff7cd1d5891e1f225b8d4c764539240c51956a8"&&m.Boot=="dd03fe41a71f5f321778b9684ee8a9f7f3d659d8a8172fc85dbe1069c19afc2d")||
  (m.Client=="41ee8c5d2ba898e863cf2e1c278a0f39c7172461414ce3e7b4e4fdc2d30433fd"&&m.Boot=="0926373c6fcd744f6995431aa2f91cc566acb02f38695f5da36e130d0de17a9c")||
  (m.Client=="3545f887a66c263d165d5c84cc6e7545473ed3e466e77e0424d43abe8e512e53"&&m.Boot=="d2f9785d563334b55dd75b380a790b83428c2dc9451cf31dd1331d06825da6d4")||
- (m.Client=="6cc0ddb46e62076329f2787886190bb58149c6fbc6b220f385cda2bde4808e59"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")
+ (m.Client=="6cc0ddb46e62076329f2787886190bb58149c6fbc6b220f385cda2bde4808e59"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")||
+ (m.Client=="bc376e044c13c1d8d045523945dbcbef705c9fc8cea80d1353e13caff697e203"&&m.Boot=="d2f9785d563334b55dd75b380a790b83428c2dc9451cf31dd1331d06825da6d4")||
+ (m.Client=="cff98d8a48aa599564b3a631de6e139409acaea75e48a554cd4697098451e829"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")
 }
 func renpyReadReceipt(side string)(renpyReceipt,error){
  var m renpyReceipt
@@ -192,10 +194,11 @@ func renpyMove(src,dst string)error{return renpyMoveRetry(src,dst,os.Rename,time
 func renpyPreserveMemory(old,stage string)error{
  // Game closed and previous session absent; retain source and copy only
  // owned SQLite database and WAL if present, not arbitrary files.
- for _,name:=range []string{"memory-v1.sqlite3","memory-v1.sqlite3-wal"}{
+ for _,name:=range []string{"memory-v1.sqlite3","memory-v1.sqlite3-wal","prepared-cache-v1.jsonl"}{
   from:=filepath.Join(old,name)
   if _,e:=os.Lstat(from);os.IsNotExist(e){continue}else if e!=nil{return e}
   if !renpyFile(from){return errors.New("IA_RENPY_CACHE_INVALIDA")}
+  if name=="prepared-cache-v1.jsonl"{st,e:=os.Stat(from);if e!=nil{return e};if st.Size()>32*1024*1024{return errors.New("IA_RENPY_CACHE_INVALIDA")}}
   in,e:=os.Open(from);if e!=nil{return e}
   out,e:=os.OpenFile(filepath.Join(stage,name),os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
   if e!=nil{in.Close();return e}
@@ -335,7 +338,6 @@ func renpyStartupText(side string)string{
 type renpyProgress struct{
  Schema string
  Phase string
- PreparationID string `json:"preparation_id"`
  ScanComplete bool `json:"scan_complete"`
  Inventory,Discovered,Pending,Accepted,Unchanged,Deferred,Applied,Preloaded uint64
  Scan struct{ScriptFiles uint64 `json:"script_files"`;ArchivedScripts uint64 `json:"archived_scripts"`;LooseScripts uint64 `json:"loose_scripts"`}
@@ -354,7 +356,6 @@ func renpyReadProgress(side string)(renpyProgress,bool){
 func renpyProgressLine(p renpyProgress)string{
  phase:=p.Phase
  if time.Now().Unix()-p.Updated>15{phase="ULTIMO REGISTRO"}
- if p.PreparationID!=""&&phase!="ULTIMO REGISTRO"{phase="PREPARACION "+phase}
  return fmt.Sprintf("IA Traductora | %s | Archivos %d | Textos %d | Listos %d | Pendientes %d",phase,p.Scan.ScriptFiles,p.Discovered,p.Accepted,p.Pending)
 }
 func renpyStatusText(exe string)(string,error){
@@ -406,63 +407,3 @@ func renpyPlay(exe string)error{
  return nil
 }
 
-// Dedicated preparation: run the installed native engine command, never
-// enter gameplay, use separate saves, and require an authenticated-by-ticket
-// result rather than trusting the launcher's exit code.
-func renpyPrepare(exe string)(err error){
- defer func(){err=renpyStageError("PREPARACION",err)}()
- d,e:=detectRenpy(exe);if e!=nil{return e}
- if d.Profile!=renpyModernProfile{return errors.New("IA_RENPY_PREPARACION_CLASICA_PENDIENTE")}
- release,e:=renpyLock(d.Root);if e!=nil{return e};defer release()
- side:=filepath.Join(d.Root,renpySide)
- m,e:=renpyReadReceipt(side);if e!=nil{return e}
- if m.Profile!=d.Profile||m.GameRel!=d.GameRel||renpyPriorModern(m){return errors.New("IA_RENPY_VERSION_ANTERIOR_RESTAURAR")}
- if e=renpyCheckSessions(side);e!=nil{return e}
- if e=renpyVerifySide(side,m,m.Engine);e!=nil{return e}
- hook:=filepath.Join(renpyHookAt(d),"boot.rpy")
- if !renpyFile(hook){return errors.New("IA_RENPY_HOOK_NO_VERIFICADO")}
- h,e:=digestFile(hook);if e!=nil||h!=m.Boot{return errors.New("IA_RENPY_HOOK_ALTERADO")}
- raw:=make([]byte,16);if _,e=rand.Read(raw);e!=nil{return e};id:=hex.EncodeToString(raw)
- request:=filepath.Join(side,"prepare-request.json")
- body,e:=json.Marshal(map[string]string{"schema":renpySchema,"id":id});if e!=nil{return e}
- if e=createNew(request,body);e!=nil{return errors.New("IA_RENPY_PREPARACION_OCUPADA")}
- defer func(){if b,e:=os.ReadFile(request);e==nil&&string(b)==string(body){_ = os.Remove(request)}}()
- saves:=filepath.Join(side,"prepare-saves-"+id)
- if e=os.Mkdir(saves,0700);e!=nil{return e}
- abs,e:=filepath.Abs(exe);if e!=nil{return e}
- cmd:=exec.Command(abs,d.Root,"ia_renpy_prepare","--savedir",saves);cmd.Dir=d.Root
- for _,v:=range os.Environ(){
-  k:=strings.ToUpper(strings.SplitN(v,"=",2)[0])
-  if k!="IA_RENPY_PREPARE_ID"&&k!="PYTHONHOME"&&k!="PYTHONPATH"{cmd.Env=append(cmd.Env,v)}
- }
- cmd.Env=append(cmd.Env,"IA_RENPY_PREPARE_ID="+id)
- if e=cmd.Start();e!=nil{return e}
- done:=make(chan error,1);go func(){done<-cmd.Wait()}()
- result:=filepath.Join(side,"prepare-result-"+id+".json")
- cancel:=filepath.Join(side,"prepare-cancel-"+id+".txt")
- initial:=time.Now().Add(120*time.Second)
- deadline:=time.Now().Add(24*time.Hour)
- for time.Now().Before(deadline){
-  if renpyFile(result){
-   var state struct{Schema,ID,Result string;Pending,Deferred uint64;ScanComplete bool `json:"scan_complete"`;TransportFailed uint64 `json:"transport_failed"`}
-   st,e:=os.Stat(result);if e!=nil||st.Size()>8192{return errors.New("IA_RENPY_PREPARACION_RESULTADO_INVALIDO")}
-   b,e:=os.ReadFile(result);if e!=nil{return e}
-   if json.Unmarshal(b,&state)!=nil||state.Schema!=renpySchema||state.ID!=id{return errors.New("IA_RENPY_PREPARACION_RESULTADO_INVALIDO")}
-   end:=time.Now().Add(45*time.Second)
-   for time.Now().Before(end)&&renpyCheckSessions(side)!=nil{time.Sleep(250*time.Millisecond)}
-   if e=renpyCheckSessions(side);e!=nil{return errors.New("IA_RENPY_PREPARACION_MOTOR_ACTIVO")}
-   _=os.Remove(cancel)
-   if state.Result=="IA_RENPY_PREPARACION_LISTA"&&state.ScanComplete&&state.Pending==0&&state.Deferred==0&&state.TransportFailed==0{return nil}
-   if state.Result=="IA_RENPY_PREPARACION_CANCELADA"{return errors.New(state.Result)}
-   return errors.New("IA_RENPY_PREPARACION_INCOMPLETA")
-  }
-  select{case e=<-done:
-   if e!=nil{return errors.New("IA_RENPY_PREPARACION_PROCESO_FALLO")}
-  default:}
-  if p,ok:=renpyReadProgress(side);ok&&p.PreparationID==id&&time.Now().Unix()-p.Updated<=30{initial=time.Now().Add(120*time.Second)}
-  if time.Now().After(initial){_ = createNew(cancel,[]byte("cancel"));return errors.New("IA_RENPY_PREPARACION_NO_CONFIRMADA")}
-  time.Sleep(250*time.Millisecond)
- }
- _ = createNew(cancel,[]byte("cancel"))
- return errors.New("IA_RENPY_PREPARACION_LIMITE")
-}

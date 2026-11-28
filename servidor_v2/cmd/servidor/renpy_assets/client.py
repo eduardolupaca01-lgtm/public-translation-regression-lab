@@ -119,7 +119,8 @@ class Client(object):
         self.accepted=0;self.failed=0;self.deferred=0
         self.phase="ESCANEO"
         self.scan_report={}
-        self.prepare_id="";self.preloaded=0;self.snapshot_saved=0
+        self.preloaded=0;self.snapshot_saved=0
+        self.hud=None
         self.progress_lock=threading.Lock()
         self.worker_diag=os.path.join(self.side,"worker-startup.json")
         self.diagnostics=set()
@@ -247,7 +248,7 @@ class Client(object):
                     "accepted":self.accepted,"unchanged":self.rejected,
                     "transport_failed":self.failed,"deferred":self.deferred,
                     "applied":self.applied,"updated":int(time.time()),
-                    "preparation_id":self.prepare_id,"scan":dict(self.scan_report),
+                    "scan":dict(self.scan_report),
                     "preloaded":self.preloaded,"snapshot_saved":self.snapshot_saved}
     def load_prepared(self):
         # Startup only, BEFORE any display hook is installed. No SQLite DLL is
@@ -290,9 +291,15 @@ class Client(object):
                 out.flush()
             if count:
                 if hasattr(os,"replace"):os.replace(temp,path)
-                else:
-                    if os.path.isfile(path):os.unlink(path)
-                    os.rename(temp,path)
+                elif os.name=="nt" and os.path.isfile(path):
+                    # Python 2 Windows has no os.replace. Keep the existing
+                    # snapshot intact if replacement cannot be completed.
+                    import ctypes
+                    move=ctypes.WinDLL("kernel32",use_last_error=True).MoveFileExW
+                    move.argtypes=[ctypes.c_wchar_p,ctypes.c_wchar_p,ctypes.c_uint]
+                    move.restype=ctypes.c_int
+                    if not move(temp,path,0x1|0x8):raise OSError("snapshot replace")
+                else:os.rename(temp,path)
             return count
         except (IOError,OSError,ValueError,TypeError,AttributeError):return 0
         finally:
@@ -317,8 +324,17 @@ class Client(object):
                     if os.path.isfile(temp):os.unlink(temp)
                 except (IOError,OSError):pass
     def progress_loop(self):
+        # Persist accepted translations during normal play, not in a separate
+        # preparation session. SQLite remains authoritative if the game closes
+        # before the next snapshot. No file writes on the display thread.
+        last_saved=-1;next_save=CLOCK()+2
         while not self.stopped:
             self.publish_progress()
+            p=self.snapshot()
+            if p["accepted"]!=last_saved and p["accepted"] and CLOCK()>=next_save:
+                self.snapshot_saved=self.save_prepared()
+                if self.snapshot_saved:last_saved=p["accepted"]
+                next_save=CLOCK()+15
             time.sleep(.75)
     def finish_inventory(self,complete):
         with self.lock:
@@ -536,52 +552,83 @@ def inventory(engine,report=None):
                     value=as_text(item[1])
                     if eligible(value):yield value
 
-def prepare_ticket(engine,client):
-    """The original native command is opt-in and never enters a game label."""
-    args=getattr(engine.game,"args",None)
-    requested=getattr(args,"command",None)=="ia_renpy_prepare"
-    ticket=os.path.join(client.side,"prepare-request.json")
-    if not requested:
-        if os.path.isfile(ticket):raise ValueError("IA_RENPY_PREPARACION_EN_CURSO")
-        return
-    nonce=os.environ.get("IA_RENPY_PREPARE_ID","")
-    if not re.match(r"^[0-9a-f]{32}$",nonce):raise ValueError("IA_RENPY_PREPARACION_INVALIDA")
-    with io.open(ticket,"r",encoding="utf-8") as inp:request=json.loads(inp.read(4096))
-    if request.get("schema")!=SCHEMA or request.get("id")!=nonce:raise ValueError("IA_RENPY_PREPARACION_INVALIDA")
-    api=getattr(engine,"arguments",None)
-    if api is None or not hasattr(api,"register_command"):raise ValueError("IA_RENPY_PREPARACION_NO_COMPATIBLE")
-    client.prepare_id=nonce
-    def prepare():
-        api.takes_no_arguments("IA Traductora: preparar textos antes de jugar")
-        cancel=os.path.join(client.side,"prepare-cancel-"+nonce+".txt")
-        result=os.path.join(client.side,"prepare-result-"+nonce+".json")
-        state="IA_RENPY_PREPARACION_INCOMPLETA"
-        last=None;changed=CLOCK();started=CLOCK()
-        try:
-            while not client.stopped:
-                p=client.snapshot()
-                if os.path.isfile(cancel):
-                    state="IA_RENPY_PREPARACION_CANCELADA";break
-                if p["scan_complete"] and p["pending"]==0 and client.connection:
-                    if not p["transport_failed"] and not p["deferred"]:state="IA_RENPY_PREPARACION_LISTA"
-                    break
-                if not p["scan_complete"] and p["pending"]==0:break
-                progress=(p["accepted"],p["unchanged"],p["transport_failed"],p["pending"])
-                if progress!=last:last=progress;changed=CLOCK()
-                if (not client.connection and CLOCK()-started>60) or CLOCK()-changed>180:break
-                time.sleep(.25)
-            client.snapshot_saved=client.save_prepared()
-            client.publish_progress()
-            data=client.snapshot();data["result"]=state;data["id"]=nonce
-            # Ticket-specific result written atomically; zero launcher exit
-            # alone is never a completion signal.
-            temp=result+".tmp"
-            with open(temp,"wb") as out:out.write(json.dumps(data,ensure_ascii=True).encode("ascii"))
-            os.rename(temp,result)
-        finally:
-            client.close()
-        return False
-    api.register_command("ia_renpy_prepare",prepare)
+class HudText(text_type):
+    """Own status labels must never be discovered or sent to OPUS."""
+    pass
+
+def hud_lines(progress,title,expanded):
+    phase={"ESCANEO":"Escaneando", "CONECTANDO":"Iniciando OPUS",
+           "ESPERANDO_MOTOR":"Esperando OPUS", "TRADUCIENDO":"Traduciendo",
+           "LISTO":"Cola al dia"}.get(progress.get("phase"),"Iniciando")
+    scan=progress.get("scan",{})
+    files=scan.get("script_files",0)
+    total=progress.get("discovered",0)
+    ready=progress.get("accepted",0)
+    failed=progress.get("transport_failed",0)
+    skipped=progress.get("unchanged",0)
+    pending=progress.get("pending",0)
+    if expanded:
+        return (u"IA Traductora - Ren'Py | F10",
+                u"%s | Archivos: %d | Listos: %d/%d"%(phase,files,ready,total),
+                u"Pendientes: %d | Sin cambio: %d | Fallos: %d"%(pending,skipped,failed),
+                u"Memoria inicial: %d | Aplicaciones: %d"%(progress.get("preloaded",0),progress.get("applied",0)),
+                u"F10: cerrar diagnostico - Puedes jugar")
+    if title:
+        return (u"Archivos: %d | Listos: %d/%d | Fallos: %d"%(files,ready,total,failed),
+                u"Puedes jugar mientras sigue traduciendo | F10" if pending else u"IA Traductora - %s | F10"%phase)
+    return (u"IA Traductora | F10",)
+
+class NativeHUD(object):
+    """Native nonmodal overlay; same lifecycle as the RPG badge.
+    No disk/HTTP/inference from any rendering or input callback.
+    """
+    def __init__(self,engine,client):
+        self.engine=engine;self.client=client
+        self.expanded=False;self.signature=None;self.panel=None
+        self.lines=();self.label=None;self.title=False
+        self.dynamic=engine.display.layout.DynamicDisplayable(self.build)
+        self.keymap=engine.display.behavior.Keymap(**{str("K_F10"):self.toggle})
+    def in_title(self):
+        try:return bool(getattr(self.engine.store,"main_menu",False))
+        except Exception:return False
+    def toggle(self):
+        self.expanded=not self.expanded
+        self.signature=None
+        self.engine.display.render.redraw(self.dynamic,0)
+        # No return value: F10 must not end an interaction or advance dialogue.
+    def build(self,st,at):
+        title=self.in_title()
+        lines=hud_lines(self.client.snapshot(),title,self.expanded)
+        signature=(title,self.expanded,lines)
+        if signature!=self.signature:
+            width=int(getattr(self.engine.config,"screen_width",800) or 800)
+            size=max(12,min(22,width//48))
+            large=title or self.expanded
+            text=self.engine.text.text.Text(HudText(u"\n".join(lines)),slow=False,substitute=False,
+                style="default",color="#ffffff",size=size,text_align=.5 if title else 0.0,
+                outlines=[(1,"#000000",0,0)])
+            background=self.engine.display.imagelike.Solid("#17212ee8")
+            self.panel=self.engine.display.layout.Window(text,style="default",background=background,
+                xfill=False,yfill=False,left_padding=10,right_padding=10,top_padding=6,bottom_padding=6,
+                xmaximum=max(40,width-18),xalign=.5 if title else 1.0,yalign=0.0,
+                xoffset=0 if title else -8,yoffset=8)
+            self.signature=signature;self.lines=lines;self.label=text;self.title=title
+        return self.panel,.5
+    def overlay(self):
+        # The native overlay layer is transient, preserving game saves and
+        # menus. No topmost desktop window or game launch from Servidor.
+        self.engine.ui.add(self.dynamic)
+        self.engine.ui.add(self.keymap)
+
+def install_hud(engine,client):
+    try:
+        if not hasattr(engine.config,"overlay_functions"):return None
+        hud=NativeHUD(engine,client)
+        engine.config.overlay_functions.append(hud.overlay)
+        return hud
+    except Exception:
+        client.note("IA_RENPY_HUD_NO_DISPONIBLE")
+        return None
 
 _installed=False
 def install(engine,client=None):
@@ -600,11 +647,10 @@ def install(engine,client=None):
         return True
     waiters=collections.OrderedDict()
     live_client=isinstance(client,Client)
-    if live_client:
-        prepare_ticket(engine,client)
-        client.load_prepared()
+    if live_client:client.load_prepared()
     last_refresh=[0]
     def transform(value,missing=None,live=None):
+        if isinstance(value,HudText):return value
         source=as_text(value)
         if not eligible(source):return value
         try:
@@ -699,6 +745,7 @@ def install(engine,client=None):
     if live_client:
         client.scan_report=report
         client.finish_inventory(complete)
+        client.hud=install_hud(engine,client)
         client.publish_progress()
     client.start_prefetch()
     if atexit is not None:atexit.register(client.close)

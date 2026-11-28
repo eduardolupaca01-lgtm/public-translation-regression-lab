@@ -103,7 +103,7 @@ def probe(exe,root,classic):
     except Exception:
         # Fixture-only diagnostics: no session token, raw dialogue, or
         # process command line. Distinguish launch, handshake and queue faults.
-        for name in ("client-startup.txt","worker-startup.json","client-progress.json","status.json","window-status.json"):
+        for name in ("client-startup.txt","worker-startup.json","client-progress.json","status.json"):
             path=side/name
             try:
                 if path.is_file() and path.stat().st_size<=16384:
