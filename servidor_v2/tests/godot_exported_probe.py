@@ -135,9 +135,16 @@ def export(editor,template,work,embedded,script=None,version="4.3"):
     name="R2 "+kind
     (project/"export_presets.cfg").write_text(export_preset(name,template,embedded),encoding="utf8")
     launcher=game/"Game.exe"
-    out=run([editor,"--headless","--path",project,"--editor","--import"],timeout=180)
-    if "Parse Error" in out or "SCRIPT ERROR" in out:raise RuntimeError(out[-10000:])
+    # These fixtures contain only textual .gd/.tscn resources, no assets
+    # requiring an importer. Godot 4.0-4.2 older headless editor startup
+    # has inconsistent exit semantics for the standalone --import command.
+    # Use their documented direct export path; still require successful
+    # export, exact engine version and every native installation assertion.
+    if version not in ("4.0","4.1","4.2"):
+        out=run([editor,"--headless","--path",project,"--editor","--import"],timeout=180)
+        if "Parse Error" in out or "SCRIPT ERROR" in out:raise RuntimeError(out[-10000:])
     out=run([editor,"--headless","--path",project,"--export-release",name,launcher],timeout=240)
+    if "Parse Error" in out or "SCRIPT ERROR" in out:raise RuntimeError(out[-10000:])
     if not launcher.is_file() or launcher.stat().st_size<10000000:raise RuntimeError("Export did not create original exe: "+out[-8000:])
     if (game/"Game.pck").exists()==embedded:raise RuntimeError("Wrong export format")
     if (game/"project.godot").exists() or (game/"probe.gd").exists() or (game/"override.cfg").exists():raise RuntimeError("Not an original export-only fixture")
