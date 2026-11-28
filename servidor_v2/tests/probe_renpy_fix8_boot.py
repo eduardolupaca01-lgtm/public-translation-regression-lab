@@ -48,18 +48,31 @@ label start:
             assert c.first_view(u"Hello world",c.first_deadline())==u"Hola mundo"
             native=engine.text.text.Text(u"Hello world")
             assert list(native.text)==[u"Hola mundo"]
-            hud.title=False
-            hud.expanded=True
-            panel,_=hud.build(0,0)
+            # Native render is only legal inside an interaction. Exercise
+            # the actual keyboard and top layer rather than calling render
+            # directly from a script statement.
+            import pygame
+            api=engine.exports
+            api.pause(.3,hard=True,with_none=False)
+            assert not hud.expanded
+            pygame.event.post(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
+            api.pause(.4,hard=True,with_none=False)
+            pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
+            assert hud.expanded
+            panel=hud.panel
             assert len(hud.rows)==len(hud.lines)>1
             assert list(panel.child.children)==list(hud.rows)
             assert panel.child.style.box_layout=="vertical"
-            surface=engine.display.render.render(panel,1280,720,0,0)
-            w,h=surface.get_size()
-            assert w<=615 and h>0
+            assert panel.style.xmaximum<=615
+            assert all(row.get_layout() is not None for row in hud.rows)
             offsets=panel.child.offsets
             assert len(offsets)==len(hud.rows)
             assert all(offsets[i][1]<offsets[i+1][1] for i in range(len(offsets)-1))
+            api.pause(.1,hard=True,with_none=False)
+            pygame.event.post(pygame.event.Event(pygame.KEYDOWN,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
+            api.pause(.4,hard=True,with_none=False)
+            pygame.event.post(pygame.event.Event(pygame.KEYUP,key=pygame.K_F10,mod=0,unicode=u"",repeat=False))
+            assert not hud.expanded and hud.lines==(u"IA Traductora | F10",)
             with open(os.path.join(config.basedir,"fix8-native-ok.txt"),"wb") as f:
                 f.write(b"FIX8_744_BOOT_VERTICAL_PASS")
         except Exception:
