@@ -1,0 +1,196 @@
+"""Official Godot 4.3 native layout/IPC pilot with deterministic fixture only.
+Does not claim real OPUS inference, export compatibility or pixel screenshots.
+"""
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+BASE = Path(__file__).resolve().parents[1]
+BRIDGE = BASE / "cmd/servidor/godot_assets/bridge.gd"
+WORKER = BASE / "worker"
+OVERRIDE = '[autoload]\nIAGodotBridge="*res://ia_godot_bridge/bridge.gd"\n'
+SCENE = '''[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" path="res://probe.gd" id="1"]
+[node name="Probe" type="Control"]
+script = ExtResource("1")
+'''
+PROJECT = '''config_version=5
+[application]
+config/name="Independent Godot R1 probe"
+run/main_scene="res://probe.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+[display]
+window/size/viewport_width=1024
+window/size/viewport_height=576
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+'''
+SCRIPT = '''extends Control
+var en: Label
+var ja: Label
+var action: Button
+var protected_text: Label
+var entry: LineEdit
+var deadline: int
+func make_label(s: String, y: int) -> Label:
+    var label = Label.new()
+    label.text = s
+    label.position = Vector2(20,y)
+    label.size = Vector2(650,40)
+    add_child(label)
+    return label
+
+func check(ok: bool, reason: String) -> bool:
+    if not ok:
+        printerr("GODOT_PROBE_FAILURE: " + reason)
+        get_tree().quit(1)
+    return ok
+
+func _ready():
+    en = make_label("Thank you for your help.",20)
+    ja = make_label("おはようございます。",65)
+    protected_text = make_label("Hello %s",110)
+    entry = LineEdit.new()
+    entry.text = "Player name"
+    entry.position = Vector2(20,155)
+    add_child(entry)
+    action = Button.new()
+    action.text = "Continue please"
+    action.position = Vector2(20,210)
+    add_child(action)
+    deadline = Time.get_ticks_msec()+20000
+    call_deferred("run_probe")
+
+func run_probe():
+    var bridge = get_node_or_null("/root/IAGodotBridge")
+    if not check(bridge != null,"autoload missing"): return
+    while Time.get_ticks_msec()<deadline:
+        if String(TranslationServer.translate(en.text))=="Gracias por tu ayuda." and String(TranslationServer.translate(ja.text))=="Buenos días." and String(TranslationServer.translate(action.text))=="Continuar, por favor.":
+            break
+        await get_tree().create_timer(0.1).timeout
+    if not check(String(TranslationServer.translate(en.text))=="Gracias por tu ayuda.","English catalog"): return
+    if not check(String(TranslationServer.translate(ja.text))=="Buenos días.","Japanese catalog"): return
+    if not check(String(TranslationServer.translate(action.text))=="Continuar, por favor.","button catalog"): return
+    await get_tree().process_frame
+    await get_tree().process_frame
+    if not check(en.text=="Thank you for your help." and ja.text=="おはようございます。" and action.text=="Continue please","original surface mutated"): return
+    # Godot 4.3-stable label.cpp returns xl_text.length(), including spaces.
+    print("NATIVE_LAYOUT_COUNT=",en.get_total_character_count()," EXPECTED=","Gracias por tu ayuda.".length())
+    if not check(en.get_total_character_count()=="Gracias por tu ayuda.".length(),"native Label layout did not translate"): return
+    if not check(protected_text.text=="Hello %s" and String(TranslationServer.translate(protected_text.text))=="Hello %s","placeholder changed"): return
+    if not check(entry.text=="Player name" and String(TranslationServer.translate(entry.text))=="Player name","editable input changed"): return
+    en.text="Next scene"
+    while Time.get_ticks_msec()<deadline:
+        if String(TranslationServer.translate(en.text))=="Siguiente escena": break
+        await get_tree().create_timer(0.1).timeout
+    await get_tree().process_frame
+    if not check(en.text=="Next scene" and en.get_total_character_count()=="Siguiente escena".length(),"dynamic native label"): return
+    var key=InputEventKey.new()
+    key.pressed=true
+    key.keycode=KEY_F10
+    Input.parse_input_event(key)
+    await get_tree().process_frame
+    await get_tree().process_frame
+    if not check(bridge.expanded and bridge.rows.size()==5,"F10 expansion"): return
+    for i in range(1,bridge.rows.size()):
+        if not check(bridge.rows[i].visible and bridge.rows[i].global_position.y>bridge.rows[i-1].global_position.y,"vertical HUD layout"): return
+    key=InputEventKey.new()
+    key.pressed=false
+    key.keycode=KEY_F10
+    Input.parse_input_event(key)
+    key=InputEventKey.new()
+    key.pressed=true
+    key.keycode=KEY_F10
+    Input.parse_input_event(key)
+    await get_tree().process_frame
+    if not check(not bridge.expanded and not bridge.rows[1].visible,"F10 collapse"): return
+    print("GODOT_R1_NATIVE_CONTRACT_OK")
+    get_tree().quit()
+'''
+FAKE = '''#!/usr/bin/env python3
+import argparse, os, sys, threading, time
+from pathlib import Path
+sys.path.insert(0, WORKER_PATH)
+from godot_runtime import run_godot
+p=argparse.ArgumentParser()
+p.add_argument("--godot-root",type=Path,required=True)
+p.add_argument("--godot-session",required=True)
+p.add_argument("--parent-pid",type=int,required=True)
+p.add_argument("--diagnostic-file",type=Path)
+a=p.parse_args()
+class Deterministic:
+    def translate(self,lang,s):
+        return {"Thank you for your help.":"Gracias por tu ayuda.","おはようございます。":"Buenos días.","Continue please":"Continuar, por favor.","Next scene":"Siguiente escena"}.get(s,s)
+def monitor(server,pid):
+    def watch():
+        while True:
+            try: os.kill(pid,0)
+            except ProcessLookupError: break
+            time.sleep(.1)
+        server.shutdown()
+    threading.Thread(target=watch,daemon=True).start()
+run_godot(a.godot_root,Path(__file__).resolve().parent,a.godot_session,a.parent_pid,lambda _:Deterministic(),lambda *args:None,monitor)
+'''
+def digest(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+def main():
+    godot=os.environ["GODOT43"]
+    version=subprocess.check_output([godot,"--version"],text=True).strip()
+    if not version.startswith("4.3.stable"): raise RuntimeError(version)
+    with tempfile.TemporaryDirectory(prefix="godot r1 ") as tmp:
+        root=Path(tmp)
+        (root/"project.godot").write_text(PROJECT,encoding="utf8")
+        (root/"probe.tscn").write_text(SCENE,encoding="utf8")
+        (root/"probe.gd").write_text(SCRIPT,encoding="utf8")
+        original={p.name:digest(p) for p in (root/"project.godot",root/"probe.tscn",root/"probe.gd")}
+        (root/"override.cfg").write_text(OVERRIDE,encoding="utf8")
+        hook=root/"ia_godot_bridge"
+        hook.mkdir()
+        shutil.copyfile(BRIDGE,hook/"bridge.gd")
+        side=root/"IA Traductora Godot"
+        engine=side/"engine"
+        engine.mkdir(parents=True)
+        (side/".gdignore").touch()
+        exe=engine/"IATraductora.exe"
+        exe.write_text(FAKE.replace("WORKER_PATH",repr(str(WORKER))),encoding="utf8")
+        exe.chmod(0o700)
+        for lang in ("en","ja"):
+            folder=engine/"models"/("opus_"+lang+"_es")
+            folder.mkdir(parents=True)
+            for name in ("model.bin","source.spm","target.spm","config.json"):
+                (folder/name).write_bytes(b"deterministic test fixture, not OPUS")
+        files={str(p.relative_to(engine).as_posix()):digest(p) for p in engine.rglob("*") if p.is_file()}
+        manifest={"schema":"ia-servidor-godot-r1","bridge_sha256":digest(hook/"bridge.gd"),"override_sha256":digest(root/"override.cfg"),"engine_sha256":files}
+        (side/"owner-v1.json").write_text(json.dumps(manifest),encoding="utf8")
+        for i in range(2):
+            log=root/f"probe-{i}.log"
+            with log.open("w",encoding="utf8") as f:
+                proc=subprocess.run([godot,"--headless","--path",str(root),"--language","en"],stdout=f,stderr=subprocess.STDOUT,timeout=45)
+            output=log.read_text(encoding="utf8",errors="replace")
+            print(output,flush=True)
+            if proc.returncode or "GODOT_R1_NATIVE_CONTRACT_OK" not in output or "SCRIPT ERROR" in output:
+                raise RuntimeError("Native contract failed")
+            until=time.monotonic()+10
+            while (side/"active.lock").exists() and time.monotonic()<until: time.sleep(.1)
+            if (side/"active.lock").exists() or list(side.glob("session-*.json")): raise RuntimeError("worker did not clean up")
+            memory=side/"memory-v1.sqlite3"
+            journals=[side/("memory-v1.sqlite3"+x) for x in ("-wal","-shm","-journal")]
+            if any(p.exists() for p in journals):raise RuntimeError("Worker left a SQLite journal after close")
+            with closing(sqlite3.connect(memory.resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                if db.execute("PRAGMA journal_mode").fetchone()!=("delete",):raise RuntimeError("Closed memory not portable")
+                n=db.execute("select count(*) from memory").fetchone()[0]
+                if n!=4: raise RuntimeError(f"Expected 4 exact translations, got {n}")
+            if any(p.exists() for p in journals):raise RuntimeError("Verifier left a SQLite journal")
+            if any(digest(root/name)!=h for name,h in original.items()): raise RuntimeError("original changed")
+        print("GODOT_R1_REOPEN_AND_MEMORY_OK",flush=True)
+if __name__=="__main__": main()

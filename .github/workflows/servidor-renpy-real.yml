@@ -1,11 +1,13 @@
-name: Servidor R45 Fix8 - RenPy and existing engines real OPUS candidate
+name: Servidor R46 Godot R4 - modern families and mixed PCK real OPUS candidate
 on:
   push:
-    branches: [feature/servidor-renpy-r1, fix/servidor-renpy-r45-fix8]
+    branches: [feature/servidor-r46-godot-r1]
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-renpy-real.yml'
       - '.github/workflows/servidor-renpy-r1.yml'
+      - '.github/workflows/servidor-godot-r1.yml'
+      - '.github/workflows/servidor-godot-matrix.yml'
       - '.github/workflows/servidor-renpy-classic-sdk.yml'
       - '.github/scripts/renpy_classic_sdk_probe.py'
   workflow_dispatch:
@@ -29,12 +31,22 @@ jobs:
     uses: ./.github/workflows/servidor-renpy-r1.yml
     permissions:
       contents: read
+  godot-required:
+    name: Required Godot source and official Windows export regressions
+    uses: ./.github/workflows/servidor-godot-r1.yml
+    permissions:
+      contents: read
+  godot-matrix-required:
+    name: Required official Godot modern families and supplementary pack tests
+    uses: ./.github/workflows/servidor-godot-matrix.yml
+    permissions:
+      contents: read
   build-real-ia:
-    needs: [classic-required, modern-required]
-    if: ${{ success() && needs.classic-required.result == 'success' && needs.modern-required.result == 'success' }}
+    needs: [classic-required, modern-required, godot-required, godot-matrix-required]
+    if: ${{ success() && needs.classic-required.result == 'success' && needs.modern-required.result == 'success' && needs.godot-required.result == 'success' && needs.godot-matrix-required.result == 'success' }}
     name: Reconstruir motor propio desde modelos verificados y probar español real
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
       IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
@@ -570,30 +582,79 @@ jobs:
         run: |
           python servidor_v2/tests/probe_renpy_fix8_packaged.py --sdk-root "$env:IA_RENPY_744_SDK" --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe")
           if ($LASTEXITCODE -ne 0) { throw "IA_RENPY_FIX8_744_PACKAGED_FAIL" }
+      - name: Obtain official editor and export templates, verify SHA512 before use
+        shell: pwsh
+        run: |
+          $base="https://github.com/godotengine/godot-builds/releases/download/4.3-stable"
+          $sdk=Join-Path $env:RUNNER_TEMP "godot43-r2"
+          New-Item -ItemType Directory -Force -Path $sdk | Out-Null
+          $sums=Join-Path $sdk "SHA512-SUMS.txt"
+          curl.exe --fail -L --retry 2 --max-time 180 "$base/SHA512-SUMS.txt" -o $sums
+          if ($LASTEXITCODE -ne 0) { throw "GODOT_SHA_MANIFEST_DOWNLOAD_FAIL" }
+          $editor="Godot_v4.3-stable_win64.exe.zip"
+          $templates="Godot_v4.3-stable_export_templates.tpz"
+          foreach ($asset in @($editor,$templates)) {
+            $dst=Join-Path $sdk $asset
+            curl.exe --fail -L --retry 2 --max-time 900 "$base/$asset" -o $dst
+            if ($LASTEXITCODE -ne 0) { throw "GODOT_OFFICIAL_DOWNLOAD_FAIL" }
+            $lines=@(Get-Content -LiteralPath $sums | Where-Object { $_ -match ("^[0-9a-fA-F]{128}\s+\*?"+[regex]::Escape($asset)+"$") })
+            if ($lines.Count -ne 1) { throw "GODOT_OFFICIAL_SHA_MISSING" }
+            $expected=($lines[0].Trim() -split '\s+')[0].ToLowerInvariant()
+            if ((Get-FileHash -Algorithm SHA512 -LiteralPath $dst).Hash.ToLowerInvariant() -ne $expected) { throw "GODOT_OFFICIAL_SHA_INVALID" }
+            Write-Host "GODOT_OFFICIAL_SHA512_VERIFIED $asset"
+          }
+          Expand-Archive -LiteralPath (Join-Path $sdk $editor) -DestinationPath (Join-Path $sdk "editor")
+          $editors=@(Get-ChildItem -LiteralPath (Join-Path $sdk "editor") -Recurse -File -Filter "Godot_v4.3-stable_win64.exe")
+          if ($editors.Count -ne 1) { throw "GODOT_EDITOR_LAYOUT_INVALID" }
+          "GODOT43=$($editors[0].FullName)" >> $env:GITHUB_ENV
+          "GODOT43_TEMPLATES=$(Join-Path $sdk $templates)" >> $env:GITHUB_ENV
+      - name: Godot R3 - actual packaged Servidor, real OPUS, original exported EXE, native layout and portable memory
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python servidor_v2/tests/godot_real_probe.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models")
+          if ($LASTEXITCODE -ne 0) { throw "IA_GODOT_R3_REAL_PACKAGED_FAIL" }
+      - name: Godot R4 - real OPUS on every additional modern family
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          foreach ($version in @("4.0.4","4.1.4","4.2.2","4.4.1","4.5.1","4.6.3","4.7.2")) {
+            $dir=Join-Path $env:RUNNER_TEMP ("godot-real-matrix-"+$version)
+            python -c "import sys; from pathlib import Path; sys.path.insert(0,'servidor_v2/tests'); from godot_matrix_sdk import download; download(sys.argv[1],Path(sys.argv[2]))" $version $dir
+            if ($LASTEXITCODE -ne 0) { throw "GODOT_MATRIX_SDK_FAIL_$version" }
+            $env:GODOT43=Join-Path $dir ("Godot_v"+$version+"-stable_win64.exe")
+            $env:GODOT43_TEMPLATES=Join-Path $dir ("Godot_v"+$version+"-stable_export_templates.tpz")
+            $family=($version.Split('.')[0..1] -join '.')
+            python servidor_v2/tests/godot_real_probe.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --family $family
+            if ($LASTEXITCODE -ne 0) { throw "GODOT_MATRIX_REAL_FAIL_$version" }
+            Remove-Item -LiteralPath $dir -Recurse -Force
+          }
       # Encrypted experimental candidate; no game resources or runtime SDK.
       # Publish only after the real-model and original preservation gates.
-      - name: Cifrar candidato R45 RenPy de prueba
+      - name: Cifrar candidato R46 Godot R4 de prueba
         shell: pwsh
         run: |
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-R45-RenPy-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-R45-RenPy-Staging"
+          $dir=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Cifrado"
+          $stage=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          'Servidor R45 Fix8 - candidato experimental RENPY + RPG + WEB. Instala RenPy solo en una copia cerrada y abre el EXE original normalmente. Consulta Estado IA Traductora. OPUS local ingles/japones a espanol. Restaurar RenPy retira el complemento y conserva memoria y partidas. Compatibilidad universal no certificada; consultar resultados por version. No distribuir como estable.' | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-R45-RenPy-Fix8.7z"
+          'Servidor R46 Godot R4 - candidato experimental RENPY + RPG + WEB + GODOT. Versiones 4.0 a 4.7 verificadas por familia con los SDK oficiales y OPUS real; versiones 1.x a 3.x solo diagnostico. Godot 4.x Windows x64: proyecto fuente y exportaciones sin cifrado con PCK separado o integrado y sin conflictos. Usa solo una copia cerrada, instala y abre el EXE original. F10: estado. OPUS local ingles/japones a espanol. Restaurar Godot retira el complemento propio y conserva memoria. Los gates de laboratorio no certifican juegos comerciales ni compatibilidad universal. No distribuir como estable.' | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          $package=Join-Path $dir "Servidor-R46-Godot-R4.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "IA_R44_CIFRADO_FALLO" }
           & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "IA_R44_CIFRADO_NO_VERIFICA" }
           $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-R45-RenPy-Fix8.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar solo candidato R45 experimental cifrado
+          "$sha  Servidor-R46-Godot-R4.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
+      - name: Entregar solo candidato R46 experimental cifrado
         uses: actions/upload-artifact@v6
         with:
-          name: SERVIDOR-R45-RENPY-RPG-WEB-FIX8-CIFRADO
-          path: ${{ runner.temp }}/IA-R45-RenPy-Cifrado/
+          name: SERVIDOR-R46-RENPY-RPG-WEB-GODOT-R4-CIFRADO
+          path: ${{ runner.temp }}/IA-R46-Godot-Cifrado/
           retention-days: 7
           if-no-files-found: error
