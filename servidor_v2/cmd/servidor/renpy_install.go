@@ -106,7 +106,7 @@ func renpyPriorModern(m renpyReceipt)bool{
  (m.Client=="bc376e044c13c1d8d045523945dbcbef705c9fc8cea80d1353e13caff697e203"&&m.Boot=="d2f9785d563334b55dd75b380a790b83428c2dc9451cf31dd1331d06825da6d4")||
  (m.Client=="cff98d8a48aa599564b3a631de6e139409acaea75e48a554cd4697098451e829"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")
 }
-func renpyReadReceipt(side string)(renpyReceipt,error){
+func renpyReadReceiptMetadata(side string)(renpyReceipt,error){
  var m renpyReceipt
  p:=filepath.Join(side,"owner-v1.json");if !renpyDir(side)||!renpyFile(p){return m,errors.New("IA_RENPY_PROPIEDAD_NO_VERIFICADA")}
  s,e:=os.Stat(p);if e!=nil||s.Size()>65536{return m,errors.New("IA_RENPY_PROPIEDAD_NO_VERIFICADA")}
@@ -115,6 +115,10 @@ func renpyReadReceipt(side string)(renpyReceipt,error){
  if (m.Profile!=renpyModernProfile&&m.Profile!=renpyClassicProfile)||!renpyGameRelValid(m.GameRel){return m,errors.New("IA_RENPY_PROPIEDAD_NO_VERIFICADA")}
  client,boot:=renpyAssets(m.Profile)
  if (m.Client!=hash(client)||m.Boot!=hash(boot))&&!renpyPriorModern(m){return m,errors.New("IA_RENPY_PROPIEDAD_NO_VERIFICADA")}
+ return m,nil
+}
+func renpyReadReceipt(side string)(renpyReceipt,error){
+ m,e:=renpyReadReceiptMetadata(side);if e!=nil{return m,e}
  if m.Profile==renpyClassicProfile{
   p:=filepath.Join(side,"classic-key.txt");if !renpyFile(p){return m,errors.New("IA_RENPY_CLAVE_INVALIDA")}
   st,e:=os.Stat(p);if e!=nil||st.Size()!=32{return m,errors.New("IA_RENPY_CLAVE_INVALIDA")}
@@ -207,7 +211,10 @@ func renpyPreserveMemory(old,stage string)error{
  }
  return nil
 }
-func renpyInstall(exe string,p *packageReader)(err error){
+func renpyInstall(exe string,p *packageReader)error{
+ return renpyInstallWithPublisher(exe,p,renpyMove)
+}
+func renpyInstallWithPublisher(exe string,p *packageReader,move func(string,string)error)(err error){
  phase:="DETECTAR"
  defer func(){err=renpyStageError(phase,err)}()
  d,e:=detectRenpy(exe);if e!=nil{return e}
@@ -221,7 +228,7 @@ func renpyInstall(exe string,p *packageReader)(err error){
   // Do not overwrite, and do not mistake a foreign hook for ours.
   m,e:=renpyReadReceipt(side);if e!=nil{return errors.New("IA_RENPY_HOOK_EXISTENTE_RESTAURAR")}
   if m.Profile!=d.Profile||m.GameRel!=d.GameRel{return errors.New("IA_RENPY_PERFIL_DISTINTO")}
-  if renpyPriorModern(m){return errors.New("IA_RENPY_VERSION_ANTERIOR_RESTAURAR")}
+  if !renpyCurrentPayload(m,d,want){return errors.New("IA_RENPY_VERSION_ANTERIOR_RESTAURAR")}
   if e=renpyCheckSessions(side);e!=nil{return e}
   if e=renpyVerifySide(side,m,want);e!=nil{return e}
   b:=hook;if d.Profile==renpyModernProfile{b=filepath.Join(hook,"boot.rpy")}
@@ -231,38 +238,59 @@ func renpyInstall(exe string,p *packageReader)(err error){
  }
  phase="PREPARAR_MOTOR"
  if _,e:=os.Lstat(side);os.IsNotExist(e){
-  phase="PREPARAR_CARPETA_MOTOR"
-  stage,e:=os.MkdirTemp(d.Root,".ia-renpy-stage-");if e!=nil{return e};defer os.RemoveAll(stage)
-  phase="EXTRAER_MOTOR"
-  if e=renpyExtract(stage,p,want,d);e!=nil{return e}
+  stage,m,e:=renpyPreparePublication(d,p,want,nil);if e!=nil{return e}
   phase="PUBLICAR_MOTOR"
-  if e=renpyMove(stage,side);e!=nil{return e}
+  // Retain a verified stage if publication fails, so a second attempt
+  // resumes rather than extracting the large models again.
+  if e=renpyPublishVerifiedStage(stage,side,m,move);e!=nil{return e}
  }else if e!=nil{return e}
  phase="VERIFICAR_MOTOR"
- m,e:=renpyReadReceipt(side);if e!=nil{return e}
+ m,e:=renpyReadReceiptMetadata(side);if e!=nil{return e}
  if m.Profile!=d.Profile||m.GameRel!=d.GameRel{return errors.New("IA_RENPY_PERFIL_DISTINTO")}
  if e=renpyCheckSessions(side);e!=nil{return e}
- if renpyPriorModern(m){
-  // The user already restored the previous hook. Keep the complete old
-  // sidecar (including memory and any diagnostics) under a unique backup.
-  // Prepare and verify the replacement before publishing anything.
+ if !renpyCurrentPayload(m,d,want){
+  // This includes a rebuilt engine with unchanged client and boot hashes.
+  // The old hook is absent. Never replace a sidecar which fails validation.
+  m,e=renpyReadReceipt(side);if e!=nil{return e}
   if e=renpyVerifySide(side,m,m.Engine);e!=nil{return e}
-  stage,e:=os.MkdirTemp(d.Root,".ia-renpy-stage-");if e!=nil{return e};defer os.RemoveAll(stage)
+  stage,e:=os.MkdirTemp(d.Root,".ia-renpy-stage-");if e!=nil{return e}
+  keepStage:=false
+  defer func(){if !keepStage{_ =os.RemoveAll(stage)}}()
   if e=renpyExtract(stage,p,want,d);e!=nil{return e}
   phase="CONSERVAR_MEMORIA"
   if e=renpyPreserveMemory(side,stage);e!=nil{return e}
   previous,e:=json.Marshal(m);if e!=nil{return e}
   if e=createNew(filepath.Join(stage,"previous-owner-v1.json"),previous);e!=nil{return e}
-  phase="ACTUALIZAR_MOTOR"
+  next,e:=renpyReadReceipt(stage);if e!=nil{return e}
+  if _,e=renpyStageEntries(stage,next);e!=nil{return e}
+  phase="ARCHIVAR_VERSION"
   backup,e:=os.MkdirTemp(d.Root,"IA Traductora RenPy - respaldo-");if e!=nil{return e}
   old:=filepath.Join(backup,renpySide)
   if e=renpyMove(side,old);e!=nil{return e}
-  if e=renpyMove(stage,side);e!=nil{
-   if undo:=renpyMove(old,side);undo!=nil{return errors.New("IA_RENPY_ACTUALIZACION_RESPALDO_CONSERVADO")}
+  keepStage=true
+  phase="PUBLICAR_ACTUALIZACION"
+  if e=renpyPublishVerifiedStage(stage,side,next,move);e!=nil{
+   // If no destination was created, put the verified old sidecar back.
+   // A partial owned destination can resume from its retained stage;
+   // its entire predecessor stays in backup without destructive rollback.
+   if _,statErr:=os.Lstat(side);os.IsNotExist(statErr){
+    if undo:=renpyMove(old,side);undo!=nil{return errors.New("IA_RENPY_ACTUALIZACION_RESPALDO_CONSERVADO")}
+    keepStage=false
+   }
    return e
   }
-  m,e=renpyReadReceipt(side);if e!=nil{return e}
+ }else{
+  // Resume a known, partially copied stage (only missing files are copied).
+  // Altered existing files are never overwritten.
+  actual,readErr:=renpyReadReceipt(side)
+  if readErr!=nil||renpyVerifySide(side,actual,want)!=nil{
+   phase="REANUDAR_MOTOR"
+   stage,next,e:=renpyPreparePublication(d,p,want,&m);if e!=nil{return e}
+   if e=renpyPublishVerifiedStage(stage,side,next,move);e!=nil{return e}
+  }
  }
+ m,e=renpyReadReceipt(side);if e!=nil{return e}
+ if !renpyCurrentPayload(m,d,want){return errors.New("IA_RENPY_VERSION_DISTINTA")}
  if e=renpyVerifySide(side,m,want);e!=nil{return e}
  phase="PUBLICAR_HOOK"
  _,boot:=renpyAssets(d.Profile)
@@ -278,7 +306,16 @@ func renpyInstall(exe string,p *packageReader)(err error){
  stage,e:=os.MkdirTemp(d.Root,".ia-renpy-hook-");if e!=nil{return e};defer os.RemoveAll(stage)
  if e=createNew(filepath.Join(stage,"boot.rpy"),boot);e!=nil{return e}
  if _,e=os.Lstat(hook);!os.IsNotExist(e){return errors.New("IA_RENPY_DESTINO_OCUPADO")}
- return renpyMove(stage,hook)
+ if e=move(stage,hook);e==nil{return nil}
+ if !renpyPublicationBlocked(e){return e}
+ // A tiny verified boot file also has a create-only fallback. No hook is
+ // written until the entire final engine has been SHA-verified.
+ if e=os.Mkdir(hook,0700);e!=nil{return e}
+ if e=renpyCopyPublicationFile(filepath.Join(stage,"boot.rpy"),filepath.Join(hook,"boot.rpy"),m.Boot);e!=nil{
+  if renpyDir(hook){_ =os.Remove(hook)}
+  return e
+ }
+ return nil
 }
 func renpyRecover(exe string)(err error){
  defer func(){err=renpyStageError("RESTAURAR",err)}()

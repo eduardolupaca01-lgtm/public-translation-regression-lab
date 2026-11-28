@@ -7,6 +7,7 @@ import (
  "archive/zip"
  "bytes"
  "encoding/json"
+ "errors"
  "strings"
  "syscall"
  "time"
@@ -160,4 +161,87 @@ func TestRenpyInstallOnlyAndFix3Recovery(t *testing.T){
  }
  m:=renpyReceipt{Profile:renpyModernProfile,Client:"cff98d8a48aa599564b3a631de6e139409acaea75e48a554cd4697098451e829",Boot:"bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f"}
  if !renpyPriorModern(m){t.Fatal("Fix3 ownership not recognized")}
+}
+
+
+func TestRenpyPersistentDirectoryDenialUsesVerifiedCopy(t *testing.T){
+ for _,code:=range []syscall.Errno{5,32,33}{t.Run(code.Error(),func(t *testing.T){
+  exe:=renpyFixture(t);root:=filepath.Dir(exe);p:=renpyFakePackage(t)
+  original:=filepath.Join(root,"game","script.rpy");before,_:=os.ReadFile(original)
+  denied:=0
+  move:=func(src,dst string)error{denied++;return &os.LinkError{Op:"rename",Old:src,New:dst,Err:code}}
+  if e:=renpyInstallWithPublisher(exe,p,move);e!=nil{t.Fatal(e)}
+  if denied!=2{t.Fatalf("expected motor and hook rename denial, got %d",denied)}
+  side:=filepath.Join(root,renpySide);m,e:=renpyReadReceipt(side);if e!=nil{t.Fatal(e)}
+  want,e:=renpyPayload(p);if e!=nil{t.Fatal(e)}
+  if e=renpyVerifySide(side,m,want);e!=nil{t.Fatal(e)}
+  boot:=filepath.Join(root,"game",renpyHook,"boot.rpy")
+  if h,e:=digestFile(boot);e!=nil||h!=m.Boot{t.Fatal("boot",e)}
+  if after,_:=os.ReadFile(original);!bytes.Equal(before,after){t.Fatal("original changed")}
+  if e=renpyRecover(exe);e!=nil{t.Fatal(e)}
+  if _,e=os.Stat(filepath.Dir(boot));!os.IsNotExist(e){t.Fatal("hook remains")}
+ })}
+}
+
+func TestRenpyResumePartialCopyWithoutOverwriting(t *testing.T){
+ exe:=renpyFixture(t);d,e:=detectRenpy(exe);if e!=nil{t.Fatal(e)}
+ p:=renpyFakePackage(t);want,e:=renpyPayload(p);if e!=nil{t.Fatal(e)}
+ stage,m,e:=renpyPreparePublication(d,p,want,nil);if e!=nil{t.Fatal(e)}
+ side:=filepath.Join(d.Root,renpySide);if e=os.Mkdir(side,0700);e!=nil{t.Fatal(e)}
+ owner,e:=os.ReadFile(filepath.Join(stage,"owner-v1.json"));if e!=nil{t.Fatal(e)}
+ if e=createNew(filepath.Join(side,"owner-v1.json"),owner);e!=nil{t.Fatal(e)}
+ if e=renpyMakePublicationDirs(side,"engine");e!=nil{t.Fatal(e)}
+ exeFile:=filepath.Join(side,"engine","IATraductora.exe")
+ if e=createNew(exeFile,[]byte("foreign-or-damaged"));e!=nil{t.Fatal(e)}
+ if e=renpyInstall(exe,p);e==nil||!strings.Contains(e.Error(),"ARCHIVO_DISTINTO"){t.Fatal("altered file accepted",e)}
+ if data,_:=os.ReadFile(exeFile);string(data)!="foreign-or-damaged"{t.Fatal("altered file overwritten")}
+ if renpyHookExists(d){t.Fatal("incomplete install activated")}
+ if !renpyDir(stage){t.Fatal("verified stage lost")}
+ // Simulate a missing file, not a foreign file. A retry must reuse the
+ // existing stage and exact ownership intent, and complete normally.
+ if e=os.Remove(exeFile);e!=nil{t.Fatal(e)}
+ if e=renpyInstall(exe,p);e!=nil{t.Fatal(e)}
+ if e=renpyVerifySide(side,m,want);e!=nil{t.Fatal(e)}
+ if !renpyHookExists(d){t.Fatal("verified retry did not publish hook")}
+ if _,e=os.Stat(stage);!os.IsNotExist(e){t.Fatal("completed stage not cleaned",e)}
+}
+
+func TestRenpyPublicationRefusesForeignDestinationAndNonSharingError(t *testing.T){
+ exe:=renpyFixture(t);d,e:=detectRenpy(exe);if e!=nil{t.Fatal(e)}
+ p:=renpyFakePackage(t);want,e:=renpyPayload(p);if e!=nil{t.Fatal(e)}
+ stage,m,e:=renpyPreparePublication(d,p,want,nil);if e!=nil{t.Fatal(e)}
+ side:=filepath.Join(d.Root,renpySide)
+ denied:=errors.New("not a Windows sharing failure")
+ if e=renpyPublishVerifiedStage(stage,side,m,func(string,string)error{return denied});!errors.Is(e,denied){t.Fatal(e)}
+ if _,e=os.Stat(side);!os.IsNotExist(e){t.Fatal("unexpected destination")}
+ if e=os.Mkdir(side,0700);e!=nil{t.Fatal(e)}
+ marker:=filepath.Join(side,"unrelated.txt")
+ if e=createNew(marker,[]byte("preserve"));e!=nil{t.Fatal(e)}
+ if e=renpyPublishVerifiedStage(stage,side,m,os.Rename);e==nil{t.Fatal("foreign folder adopted")}
+ if data,_:=os.ReadFile(marker);string(data)!="preserve"{t.Fatal("foreign file changed")}
+ if !renpyDir(stage){t.Fatal("stage lost")}
+}
+
+func TestRenpyUpgradeAfterSameClientEngineRebuild(t *testing.T){
+ exe:=renpyFixture(t);d,e:=detectRenpy(exe);if e!=nil{t.Fatal(e)}
+ p:=renpyFakePackage(t);if e=renpyInstall(exe,p);e!=nil{t.Fatal(e)}
+ side:=filepath.Join(d.Root,renpySide)
+ // Rebuild the engine bytes without changing the client or hook. The old
+ // verified sidecar must be preserved and the new package installed.
+ if e=renpyRecover(exe);e!=nil{t.Fatal(e)}
+ m,e:=renpyReadReceipt(side);if e!=nil{t.Fatal(e)}
+ oldEngine:=[]byte("old verified worker")
+ if e=os.WriteFile(filepath.Join(side,"engine","IATraductora.exe"),oldEngine,0600);e!=nil{t.Fatal(e)}
+ m.Engine["IATraductora.exe"]=hash(oldEngine);raw,_:=json.Marshal(m)
+ if e=os.WriteFile(filepath.Join(side,"owner-v1.json"),raw,0600);e!=nil{t.Fatal(e)}
+ memory:=[]byte("existing translation memory")
+ if e=createNew(filepath.Join(side,"memory-v1.sqlite3"),memory);e!=nil{t.Fatal(e)}
+ move:=func(src,dst string)error{return &os.LinkError{Op:"rename",Old:src,New:dst,Err:syscall.Errno(5)}}
+ if e=renpyInstallWithPublisher(exe,p,move);e!=nil{t.Fatal(e)}
+ now,e:=renpyReadReceipt(side);if e!=nil{t.Fatal(e)}
+ want,e:=renpyPayload(p);if e!=nil||!renpyCurrentPayload(now,d,want){t.Fatal(e)}
+ if got,_:=os.ReadFile(filepath.Join(side,"memory-v1.sqlite3"));!bytes.Equal(got,memory){t.Fatal("memory lost")}
+ backups,e:=filepath.Glob(filepath.Join(d.Root,"IA Traductora RenPy - respaldo-*",renpySide,"engine","IATraductora.exe"))
+ if e!=nil||len(backups)!=1{t.Fatal(backups,e)}
+ if got,_:=os.ReadFile(backups[0]);!bytes.Equal(got,oldEngine){t.Fatal("previous engine not preserved")}
 }

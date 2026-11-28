@@ -19,7 +19,7 @@ func iaCreateRenpyControls(ui *iaUI){
  ui.renpyStatus=iaControl(h,"STATIC","Selecciona un juego Ren'Py.",0,230,664,773,39,0)
  ui.renpyRecover=iaControl(h,"BUTTON","Restaurar Ren'Py",0,501,710,274,36,iaCmdRenpyRecover)
  iaUser32.NewProc("SetTimer").Call(h,0x5245,1000,0)
- iaRenpyLog(ui,"[IA_RENPY_FIX4] Instala y abre el EXE original. Escaneo y OPUS dentro del juego. F10: estado (perfil moderno).")
+ iaRenpyLog(ui,"[IA_RENPY_FIX5] Instalación verificada con copia alternativa ante bloqueo de Windows. Escaneo y OPUS dentro del juego. F10: estado (perfil moderno).")
 }
 func iaRenpyLog(ui *iaUI,s string){
  if ui.renpyLogText!=""{ui.renpyLogText+="\r\n"};ui.renpyLogText+=s
@@ -78,6 +78,7 @@ func iaRenpyFinish(ui *iaUI){
  case "IA_RENPY_INSTALADO":iaSet(ui.renpyStatus,"Instalación completa. Abre el EXE original del juego.")
  case "IA_RENPY_RESTAURADO":iaSet(ui.renpyStatus,"Complemento desactivado. Partidas y memoria conservadas.")
  case "IA_RENPY_VERSION_ANTERIOR_RESTAURAR":iaSet(ui.renpyStatus,"Cierra el juego, pulsa Restaurar Ren'Py y vuelve a instalar.")
+ case "IA_RENPY_COPIAR_MOTOR_OS_5","IA_RENPY_CREAR_DESTINO_MOTOR_OS_5","IA_RENPY_CREAR_CARPETA_MOTOR_OS_5","IA_RENPY_COPIAR_MOTOR_OS_32","IA_RENPY_COPIAR_MOTOR_OS_33":iaSet(ui.renpyStatus,"Windows bloquea la escritura. Etapa verificada conservada; no se activó el complemento.")
  default:iaSet(ui.renpyStatus,"Operación detenida. Revisa el diagnóstico; no fuerces cambios.")
  }
 }
