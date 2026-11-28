@@ -1,0 +1,61 @@
+name: Servidor R46 Godot R1 - preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/servidor-r46-godot-r1]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: servidor_v2/go.sum
+      - name: Independent Godot cache and protected text contracts
+        run: python -m unittest discover -s servidor_v2/tests -p test_godot_r1.py -v
+      - name: Existing RenPy client and worker contracts
+        run: python -m unittest discover -s servidor_v2/tests -p test_renpy_r1.py -v
+      - name: Godot detection, recovery and existing integration regressions
+        working-directory: servidor_v2
+        run: go test ./cmd/servidor -run 'TestGodotR1|TestRenpy|TestWeb|TestR44' -count=1
+      - name: Compile actual Windows UI (no release package)
+        if: runner.os == 'Windows'
+        working-directory: servidor_v2
+        run: go build -o "${{ runner.temp }}/Servidor-Godot-R1-preflight.exe" ./cmd/servidor
+  native-godot:
+    name: Official Godot 4.3 - native layout and IPC fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download exact official Godot 4.3 and verify upstream SHA512
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base=https://github.com/godotengine/godot-builds/releases/download/4.3-stable
+          asset=Godot_v4.3-stable_linux.x86_64.zip
+          curl --fail -LsS --retry 2 "$base/$asset" -o "$asset"
+          curl --fail -LsS --retry 2 "$base/SHA512-SUMS.txt" -o SHA512-SUMS.txt
+          grep -E "[[:space:]][*]?$asset$" SHA512-SUMS.txt > godot.check
+          test "$(wc -l < godot.check)" -eq 1
+          sha512sum -c godot.check
+          unzip -q "$asset"
+          chmod +x Godot_v4.3-stable_linux.x86_64
+          echo "GODOT43=$RUNNER_TEMP/Godot_v4.3-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Real SDK, owned synthetic project, native Label layout and F10
+        run: python servidor_v2/tests/godot_native_probe.py
