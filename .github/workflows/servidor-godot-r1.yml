@@ -23,6 +23,8 @@ jobs:
           cache-dependency-path: servidor_v2/go.sum
       - name: Independent Godot cache and protected text contracts
         run: python -m unittest discover -s servidor_v2/tests -p test_godot_r1.py -v
+      - name: Godot R3 Spanish semantic smoke regression (no model required)
+        run: python -m unittest discover -s servidor_v2/tests -p test_godot_r3_semantics.py -v
       - name: Existing RenPy client and worker contracts
         run: python -m unittest discover -s servidor_v2/tests -p test_renpy_r1.py -v
       - name: Godot detection, recovery and existing integration regressions

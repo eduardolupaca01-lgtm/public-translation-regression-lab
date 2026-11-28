@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 from godot_exported_probe import (
     BASE, BRIDGE, SIDE, MARKER, export, extract_template, fixture_script,
@@ -26,7 +27,9 @@ REAL_MARKER="GODOT_R3_REAL_NATIVE_CONTRACT_OK"
 PATTERNS={
     "Thank you for your help.":r"\b(gracias|agradezco|agradecemos|ayuda|asistencia)\b",
     "おはようございます。":r"\b(buenos|buen|días|día|hola)\b",
-    "Continue please":r"(continu|sigu|proced|prosigu|adelante)",
+    # Whole Spanish action words, including accented imperatives. Do not
+    # accept the English "continue" simply because it shares a stem.
+    "Continue please":r"\b(?:continuar|continúe[n]?|continúa[n]?|continuad|continuemos|seguir|sigue[n]?|siga[n]?|sigamos|proced(?:a|an|e|en|er|amos)|prosig(?:a|an|amos|ue|uen)|proseguir|adelante)\b",
     "Next scene":r"\b(escena|escenario|secuencia)\b",
 }
 
@@ -70,8 +73,13 @@ def validate_spanish(observed):
         raise RuntimeError("Native scene did not report all four exact source keys")
     for source,pattern in PATTERNS.items():
         target=observed[source]
-        if not isinstance(target,str) or target.strip()==source.strip() or not re.search(pattern,target,re.I):
+        # Normalize only the comparison, never the actual native output
+        # or the exact strings used for SQLite and relocation checks.
+        normalized=unicodedata.normalize("NFC",target) if isinstance(target,str) else ""
+        if not isinstance(target,str) or normalized.strip().casefold()==unicodedata.normalize("NFC",source).strip().casefold() or not re.search(pattern,normalized,re.I):
             raise RuntimeError("Spanish semantic smoke check failed: "+repr((source,target)))
+        if source=="Continue please" and re.search(r"\b(?:no|nunca|jamás|please)\b",normalized,re.I):
+            raise RuntimeError("Spanish action/polarity smoke check failed: "+repr((source,target)))
         if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9d]",target) or "\ufffd" in target:
             raise RuntimeError("Untranslated or corrupt native result: "+repr(target))
     return observed
