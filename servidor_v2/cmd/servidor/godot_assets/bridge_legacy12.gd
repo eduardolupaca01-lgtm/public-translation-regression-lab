@@ -27,18 +27,25 @@ var rows=[]
 var expanded=false
 
 func _ready():
-    set_pause_mode(Node.PAUSE_MODE_PROCESS)
+    print("IA_GODOT_LEGACY_READY_BEGIN")
+    set_pause_mode(PAUSE_MODE_PROCESS)
     set_message_translation(false)
+    print("IA_GODOT_LEGACY_HUD_BEGIN")
     _make_hud()
+    print("IA_GODOT_LEGACY_HUD_READY")
     set_process_input(true)
     set_process(true)
     mailbox=OS.get_environment("IA_GODOT_LEGACY_MAILBOX")
     token=OS.get_environment("IA_GODOT_LEGACY_TOKEN")
     if mailbox.length()==0 or token.length()!=64:
         return
-    var d=_read_json(mailbox.plus_file("session.json"))
-    if _value(d,"schema","")!=SCHEMA or _value(d,"token","")!=token:
+    var session_path=mailbox.plus_file("session.json")
+    var d=_read_json(session_path)
+    if _value(d,"schema","")!=SCHEMA:
         return
+    if _value(d,"token","")!=token:
+        return
+    print("IA_GODOT_LEGACY_SESSION_VERIFIED")
     locale=TranslationServer.get_locale()
     catalog=Translation.new()
     catalog.set_locale(locale)
@@ -123,7 +130,7 @@ func _scan():
             var current_translation=str(TranslationServer.translate(s))
             if current_translation==s:
                 catalog.add_message(s,target)
-            elif current_translation!=target:
+            if current_translation!=s and current_translation!=target:
                 # An existing native catalogue owns this source.
                 continue
             if str(catalog.get_message(s))==target and n.get_text()==s:
@@ -190,7 +197,12 @@ func _process(delta):
                     queue.remove(0)
                     sequence+=1
                     started=OS.get_ticks_msec()
-                    if not _publish({"schema":SCHEMA,"token":token,"seq":sequence,"source":current}):
+                    var message={}
+                    message["schema"]=SCHEMA
+                    message["token"]=token
+                    message["seq"]=sequence
+                    message["source"]=current
+                    if not _publish(message):
                         _disconnect("Solicitud bloqueada")
     _refresh_hud()
 
@@ -209,7 +221,10 @@ func _make_hud():
 func _refresh_hud():
     if rows.size()!=5:
         return
-    var x=max(8,get_tree().get_root().get_visible_rect().size.x-300)
+    var viewport=get_tree().get_root()
+    var bounds=viewport.get_visible_rect()
+    var dimensions=bounds.size
+    var x=max(8,dimensions.x-300)
     if expanded:
         rows[0].set_text("IA Traductora - Godot antiguo")
     else:

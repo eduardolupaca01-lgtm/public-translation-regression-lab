@@ -24,7 +24,7 @@ jobs:
       - name: Prepare isolated X11 software graphics and physical keyboard injection
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0
+          sudo apt-get install -y xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libpulse0 gdb
       - name: Original official graphical engine, legacy local IPC, physical F10 and exact SQLite memory
         run: xvfb-run -a -s "-screen 0 1280x720x24" python servidor_v2/tests/godot_legacy12_probe.py --version "${{ matrix.version }}"
       # No installer activation, no EXE distribution, no artifacts.

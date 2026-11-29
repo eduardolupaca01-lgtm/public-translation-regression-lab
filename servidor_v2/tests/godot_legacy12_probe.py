@@ -122,7 +122,20 @@ func _start_fixture():
     button.connect("pressed",self,"button_pressed")
     get_root().add_child(button)
     print("GODOT_LEGACY_ORIGINAL_CONTROLS_READY")
-    bridge=load("res://bridge.gd").new()
+    print("GODOT_LEGACY_BRIDGE_LOAD_BEGIN")
+    var adapter=load("res://bridge.gd")
+    if adapter==null:
+        fail("bridge resource missing")
+        return
+    print("GODOT_LEGACY_BRIDGE_LOAD_RETURNED")
+    if not adapter.can_instance():
+        fail("bridge script cannot instance")
+        return
+    bridge=adapter.new()
+    if bridge==null:
+        fail("bridge instance missing")
+        return
+    print("GODOT_LEGACY_BRIDGE_INSTANCE_READY")
     get_root().add_child(bridge)
     deadline=OS.get_ticks_msec()+20000
     print("GODOT_LEGACY_FIXTURE_READY")
@@ -234,6 +247,10 @@ def download(version,work):
         if len(choices)!=1:raise RuntimeError("Original X11 archive layout differs: "+repr([x.filename for x in choices]))
         with z.open(choices[0]) as src,binary.open("xb") as dst:shutil.copyfileobj(src,dst)
     binary.chmod(0o700)
+    deps=subprocess.run(["ldd",str(binary)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=15)
+    missing=[line.strip() for line in deps.stdout.splitlines() if "=> not found" in line]
+    if deps.returncode or missing:
+        raise RuntimeError("Official legacy runtime missing shared libraries: "+repr(missing))
     # 1.x --version is not universal. Official asset identity is verified
     # by exact URL/size (and checksum if published); log engine help.
     import re
@@ -281,9 +298,10 @@ def run_case(binary,root,work,tag,cold=False,missing=False):
     env=dict(os.environ,IA_GODOT_LEGACY_MAILBOX=str(mailbox) if not missing else "",IA_GODOT_LEGACY_TOKEN=token if not missing else "",
              IA_GODOT_LEGACY_RECEIPT=str(receipt),IA_GODOT_LEGACY_MISSING="1" if missing else "0",
              IA_GODOT_LEGACY_KEYS=str(keys),LIBGL_ALWAYS_SOFTWARE="1",GALLIUM_DRIVER="llvmpipe",LP_NUM_THREADS="2")
+    command=[str(binary),"-path",str(root),"-lang","en","-v","-w","-r","1024x576","-script","res://probe.gd"]
     try:
         with log.open("wb") as out:
-            proc=subprocess.Popen(["stdbuf","-oL","-eL",str(binary),"-path",str(root),"-lang","en","-v","-w","-r","1024x576","-script","res://probe.gd"],cwd=root,env=env,stdout=out,stderr=subprocess.STDOUT)
+            proc=subprocess.Popen(["stdbuf","-oL","-eL"]+command,cwd=root,env=env,stdout=out,stderr=subprocess.STDOUT)
             try:
                 end=time.monotonic()+40
                 while proc.poll() is None and time.monotonic()<end:
@@ -323,6 +341,17 @@ def run_case(binary,root,work,tag,cold=False,missing=False):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=10)
+        if code==-11 and seq==0 and not receipt.exists():
+            # Reproduce only a pre-request native crash. This diagnostic
+            # never replaces the failed original run or marks it green.
+            print("GODOT_LEGACY_NATIVE_CRASH_BACKTRACE_BEGIN",flush=True)
+            try:
+                debug=subprocess.run(["gdb","--batch","--return-child-result","-ex","set pagination off","-ex","set disable-randomization off","-ex","run","-ex","thread apply all bt 18","--args"]+command,cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=25)
+                print(debug.stdout.decode("utf8","replace")[-18000:],flush=True)
+            except subprocess.TimeoutExpired as error:
+                print((error.stdout or b"").decode("utf8","replace")[-18000:],flush=True)
+                print("GODOT_LEGACY_BACKTRACE_TIMEOUT",flush=True)
+            print("GODOT_LEGACY_NATIVE_CRASH_BACKTRACE_END",flush=True)
     finally:
         if service is not None:
             stats=service.stats()
