@@ -1,0 +1,415 @@
+"""Godot R9: original official legacy Windows export and genuine OPUS QA.
+
+The Linux editor exports a self-authored scene to data.pck. Only the pack
+and its receipt cross jobs. The Windows runtime is extracted again from
+the same official template archive, checked against that receipt. No
+Servidor distribution or model bytes are uploaded.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import zipfile
+
+from godot_legacy12_probe import ASSETS, BRIDGE, PAIRS, SIDE, download, sha
+from godot_exported_probe import BASE, build, run, verify_original
+from godot_real_probe import PATTERNS, expected_engine, read_memory
+from godot_classic_windows_probe import prepare_software_gl, install_test_gl
+
+TEMPLATES={
+    "1.0":("Godot_v1.0_stable_export_templates.tpz",78340694,"683f8b5b67916ef04a4158359a6099355c2cd7acca3157322d16f9aa6c360775"),
+    "1.1":("Godot_v1.1_stable_export_templates_portable.tpz",145923922,"716f15254938e55907acd2983072329f507dd2eea0c163e78e0b6b303461c74a"),
+    "2.0":("Godot_v2.0_stable_export_templates.tpz",161199259,None),
+    "2.1.6":("Godot_v2.1.6-stable_export_templates.tpz",245334792,None),
+}
+SCHEMA="ia-godot-legacy-r9-official-export-v1"
+GENERATOR='''extends SceneTree
+var done=false
+func init():
+    make_scene()
+func _initialize():
+    make_scene()
+func make_scene():
+    if done:
+        return
+    done=true
+    var script=load("res://game.gd")
+    if script==null or not script.can_instance():
+        print("R9_GENERATE_SCRIPT_FAIL")
+        quit()
+        return
+    var n=Node.new()
+    n.set_name("LegacyFixture")
+    n.set_script(script)
+    var packed=PackedScene.new()
+    if packed.pack(n)!=OK:
+        print("R9_GENERATE_PACK_FAIL")
+        quit()
+        return
+    if ResourceSaver.save("res://probe.scn",packed)!=OK:
+        print("R9_GENERATE_SAVE_FAIL")
+        quit()
+        return
+    print("R9_GENERATE_SCENE_OK")
+    n.free()
+    quit()
+'''
+GAME='''extends Node
+
+var bridge=null
+var en=null
+var ja=null
+var guarded=null
+var untouched=null
+var existing=null
+var input=null
+var button=null
+var original_catalog=null
+var stage=0
+var deadline=0
+var clicks=0
+var observed={}
+
+func label(s,y,marked):
+    var n=Label.new()
+    n.set_text(s)
+    n.set_pos(Vector2(12,y))
+    n.set_size(Vector2(550,36))
+    if marked:
+        n.set_meta("ia_legacy_display_only",true)
+    add_child(n)
+    return n
+
+func receipt(value):
+    var f=File.new()
+    if f.open(OS.get_environment("IA_GODOT_R9_RECEIPT"),File.WRITE)==OK:
+        f.store_string(value)
+        f.close()
+
+func fail(reason):
+    receipt("FAIL:"+reason)
+    print("GODOT_R9_FAILURE "+reason)
+    stage=99
+    get_tree().quit()
+
+func _ready():
+    var root=get_tree().get_root()
+    if not root.has_node("OriginalGame"):
+        fail("original autoload missing")
+        return
+    if root.get_node("OriginalGame").marker!="unchanged":
+        fail("original autoload changed")
+        return
+    original_catalog=Translation.new()
+    original_catalog.set_locale(TranslationServer.get_locale())
+    original_catalog.add_message("Already localized","Texto ya traducido")
+    TranslationServer.add_translation(original_catalog)
+    en=label("Thank you for your help.",20,true)
+    ja=label("おはようございます。",60,true)
+    guarded=label("Hello %s",100,true)
+    untouched=label("Unmarked display",140,false)
+    existing=label("Already localized",180,false)
+    input=LineEdit.new()
+    input.set_text("Player name")
+    add_child(input)
+    button=Button.new()
+    button.set_text("Continue please")
+    button.connect("pressed",self,"button_pressed")
+    add_child(button)
+    if OS.get_environment("IA_GODOT_R9_MODE")=="plain":
+        if root.has_node("IAGodotBridge") or en.get_text()!="Thank you for your help." or ja.get_text()!="おはようございます。":
+            fail("original changed")
+            return
+        receipt("GODOT_R9_ORIGINAL_OK")
+        get_tree().quit()
+        return
+    if not root.has_node("IAGodotBridge"):
+        fail("owned autoload missing")
+        return
+    bridge=root.get_node("IAGodotBridge")
+    deadline=OS.get_ticks_msec()+180000
+    set_process(true)
+
+func button_pressed():
+    clicks+=1
+
+func layout_ok(n):
+    var ref=Label.new()
+    ref.set_message_translation(false)
+    ref.set_text(n.get_text())
+    add_child(ref)
+    ref.hide()
+    var count=ref.get_total_character_count()
+    ref.queue_free()
+    return n.get_total_character_count()==count
+
+func _process(delta):
+    if stage==99 or bridge==null:
+        return
+    if OS.get_ticks_msec()>deadline:
+        fail("deadline "+bridge.phase)
+        return
+    if existing.get_text()!="Texto ya traducido" or guarded.get_text()!="Hello %s" or untouched.get_text()!="Unmarked display" or input.get_text()!="Player name" or button.get_text()!="Continue please":
+        fail("protected original controls")
+        return
+    if OS.get_environment("IA_GODOT_R9_MODE")=="missing":
+        if bridge.connected or en.get_text()!="Thank you for your help." or ja.get_text()!="おはようございます。":
+            fail("missing worker changed original")
+            return
+        receipt("GODOT_R9_MISSING_OK")
+        stage=99
+        get_tree().quit()
+        return
+    if stage==0:
+        if en.get_text()=="Thank you for your help." or ja.get_text()=="おはようございます。":
+            return
+        if not layout_ok(en) or not layout_ok(ja):
+            fail("native layout")
+            return
+        button.emit_signal("pressed")
+        if clicks!=1:
+            fail("original button signal")
+            return
+        observed["Thank you for your help."]=en.get_text()
+        observed["おはようございます。"]=ja.get_text()
+        en.set_text("Next scene")
+        stage=1
+        return
+    if stage==1:
+        if en.get_text()=="Next scene":
+            return
+        if not layout_ok(en):
+            fail("dynamic native layout")
+            return
+        if bridge.accepted!=3 or bridge.applied<3:
+            fail("missing real bridge evidence")
+            return
+        observed["Next scene"]=en.get_text()
+        receipt(observed.to_json())
+        stage=99
+        get_tree().quit()
+'''
+ORIGINAL='extends Node\nvar marker="unchanged"\n'
+def digest_text(value):
+    return hashlib.sha256(value.encode("utf8")).hexdigest()
+
+def download_templates(version,work,all_windows=False):
+    name,size,pin=TEMPLATES[version]
+    archive=work/name
+    url="https://github.com/godotengine/godot-builds/releases/download/"+version+"-stable/"+name
+    subprocess.run(["curl.exe" if sys.platform=="win32" else "curl","--fail","-LsS","--retry","2","--max-time","240",url,"-o",str(archive)],check=True,timeout=260)
+    actual=sha(archive)
+    if archive.stat().st_size!=size or (pin and actual!=pin):
+        raise RuntimeError("Official legacy template archive size/SHA mismatch")
+    folder=work/"templates";folder.mkdir()
+    names=("windows_32_release.exe","windows_32_debug.exe","windows_64_release.exe","windows_64_debug.exe") if all_windows else ("windows_64_release.exe",)
+    with zipfile.ZipFile(archive) as z:
+        for target in names:
+            choices=[i for i in z.infolist() if not i.is_dir() and Path(i.filename).name.lower()==target]
+            if len(choices)!=1 or not 1000000<choices[0].file_size<100000000:
+                raise RuntimeError("Official template entry differs: "+target)
+            with z.open(choices[0]) as src,(folder/target).open("xb") as dst:
+                shutil.copyfileobj(src,dst)
+    template=folder/"windows_64_release.exe"
+    with template.open("rb") as f:
+        if f.read(2)!=b"MZ":raise RuntimeError("Original Windows template is not PE")
+    print("GODOT_R9_OFFICIAL_TEMPLATES",version,actual,sha(template),flush=True)
+    return template,actual
+
+def export_fixture(version,out):
+    if sys.platform!="linux":raise RuntimeError("Official isolated Linux exporter required")
+    out=out.resolve()
+    out.mkdir(parents=True,exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="godot-legacy-r9-export-") as name:
+        work=Path(name)
+        editor=download(version,work)
+        template,archive_hash=download_templates(version,work,all_windows=True)
+        home=work/"home";home.mkdir()
+        # The original 1.0 editor also checks the default template folder
+        # even with a custom binary. Use only the isolated runner HOME.
+        installed=home/".godot/templates"
+        installed.mkdir(parents=True)
+        for item in template.parent.iterdir():shutil.copyfile(item,installed/item.name)
+        env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(home/".config"),LIBGL_ALWAYS_SOFTWARE="1",GALLIUM_DRIVER="llvmpipe",LP_NUM_THREADS="2")
+        env.pop("APPDATA",None)
+        project=work/"source";project.mkdir()
+        files={
+            "engine.cfg":'[application]\nname="Legacy exported QA"\nmain_scene="res://probe.scn"\n[autoload]\nOriginalGame="res://original.gd"\n[display]\nwidth=1024\nheight=576\n[locale]\ntest="en"\n',
+            "game.gd":GAME,"original.gd":ORIGINAL,
+        }
+        for path,value in files.items():(project/path).write_text(value,encoding="utf8")
+        (project/"generate.gd").write_text(GENERATOR,encoding="utf8")
+        def command(*args,timeout=180):
+            p=subprocess.run(["stdbuf","-oL","-eL",str(editor),"-path",str(project),"-v",*map(str,args)],cwd=project,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout)
+            output=p.stdout.decode("utf8","replace")
+            print(output[-14000:],flush=True)
+            if p.returncode or "Parse Error" in output or "SCRIPT ERROR" in output:
+                raise RuntimeError("Official native editor failed")
+            return output
+        result=command("-script","res://generate.gd")
+        if "R9_GENERATE_SCENE_OK" not in result or not (project/"probe.scn").is_file():
+            raise RuntimeError("Official editor did not produce the native scene")
+        (project/"generate.gd").unlink()
+        preset='[export_filter]\nfilter=""\ntype="all"\n[platform:Windows Desktop]\ncustom_binary/release='+json.dumps(template.as_posix())+'\ncustom_binary/debug='+json.dumps((template.parent/"windows_64_debug.exe").as_posix())+'\nresources/pack_mode=1\nbinary/64_bits=true\n[script]\naction="none"\n'
+        (project/"export.cfg").write_text(preset,encoding="utf8")
+        original=work/"export";original.mkdir()
+        exe=original/"Game.exe"
+        command("-export","Windows Desktop",exe,timeout=240)
+        pack=original/"data.pck"
+        if not exe.is_file() or sha(exe)!=sha(template) or not pack.is_file():
+            raise RuntimeError("Official separate Windows export did not match its release template")
+        with pack.open("rb") as f:header=f.read(88)
+        family=tuple(map(int,version.split(".")[:2]))
+        if len(header)!=88 or struct.unpack_from("<4I",header)!=(0x43504447,0,*family) or struct.unpack_from("<I",header,84)[0]==0:
+            raise RuntimeError("Wrong original version-0 PCK header")
+        shutil.copyfile(pack,out/"data.pck")
+        receipt={"schema":SCHEMA,"version":version,"commit":os.environ["GITHUB_SHA"],
+                 "template_archive_sha256":archive_hash,"template_sha256":sha(template),
+                 "pack_sha256":sha(pack),"pack_size":pack.stat().st_size,
+                 "source":{p:digest_text(v) for p,v in files.items()},"scene_sha256":sha(project/"probe.scn")}
+        (out/"receipt.json").write_text(json.dumps(receipt,sort_keys=True),encoding="utf8")
+        print("GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,flush=True)
+
+def launch(installer,bundle,root,work,tag,mode):
+    receipt=work/(tag+".receipt")
+    log=work/(tag+".log")
+    env=dict(os.environ,IA_GODOT_R9_RECEIPT=str(receipt),IA_GODOT_R9_MODE=mode)
+    for key in ("IA_GODOT_LEGACY_MAILBOX","IA_GODOT_LEGACY_TOKEN"):env.pop(key,None)
+    exe=root/"Game.exe"
+    command=[exe,"-main_pack",root/"data.pck"] if mode in ("plain","missing") else [installer,"--godot-legacy-play","--game",exe,"--package",bundle]
+    with log.open("wb") as output:
+        p=subprocess.Popen([str(x) for x in command],cwd=root,env=env,stdout=output,stderr=subprocess.STDOUT)
+        try:code=p.wait(timeout=240)
+        except subprocess.TimeoutExpired:
+            if p.poll() is None:
+                subprocess.run(["taskkill","/PID",str(p.pid),"/T","/F"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+                p.wait(timeout=20)
+            raise RuntimeError("Original legacy Windows process timed out: "+tag)
+    result=receipt.read_text("utf8") if receipt.is_file() else ""
+    output=log.read_text("utf8",errors="replace")
+    if code or not result or result.startswith("FAIL:") or "SCRIPT ERROR" in output or "Parse Error" in output:
+        raise RuntimeError(tag+" exit="+str(code)+" receipt="+result+"\n"+output[-12000:])
+    if mode in ("plain","missing"):
+        wanted="GODOT_R9_ORIGINAL_OK" if mode=="plain" else "GODOT_R9_MISSING_OK"
+        if result!=wanted:raise RuntimeError("Original native receipt differs: "+result)
+        print(tag,wanted,flush=True)
+        return None
+    observed=json.loads(result)
+    if set(observed)!=set(PAIRS):raise RuntimeError("Incomplete native source coverage")
+    for source,target in observed.items():
+        if not isinstance(target,str) or target.strip()==source or not re.search(PATTERNS[source],unicodedata.normalize("NFC",target),re.I) or re.search(r"[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9d\ufffd]",target):
+            raise RuntimeError("Actual Spanish semantic check failed: "+repr((source,target)))
+    side=root/SIDE
+    if (side/"active.lock").exists() or list(side.glob("legacy-session-*")):
+        raise RuntimeError("Legacy session did not close")
+    if json.loads((side/"worker-startup.json").read_text("utf8")).get("code")!="IA_GODOT_MEMORIA_CERRADA":
+        raise RuntimeError("No clean worker shutdown receipt")
+    print(tag,"GODOT_R9_REAL_NATIVE_PASS",json.dumps(observed,ensure_ascii=False),flush=True)
+    return observed
+
+def stats(root,cold,previous=None):
+    data=json.loads((root/SIDE/"worker-stats-v1.json").read_text("utf8"))
+    session=data.get("session","")
+    calls={"en":2,"ja":1} if cold else {"en":0,"ja":0}
+    if data.get("schema")!="ia-godot-worker-stats-v1" or not re.fullmatch(r"[a-f0-9]{32}",session) or session==previous or data.get("model_calls")!=calls or data.get("cache_hits")!=(0 if cold else 3) or data.get("accepted")!=(3 if cold else 0) or data.get("rejected")!=0:
+        raise RuntimeError("Legacy real inference/cache contract: "+repr(data))
+    return session
+
+def accept(artifact_root,installer,worker,models):
+    if sys.platform!="win32":raise RuntimeError("Actual Windows runtime required")
+    expected=expected_engine(worker,models)
+    identity=hashlib.sha256(json.dumps({k:v for k,v in expected.items() if k.startswith("models/")},sort_keys=True).encode()).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="godot-legacy-r9-windows-",ignore_cleanup_errors=True) as tmp:
+        work=Path(tmp)
+        drivers=prepare_software_gl(work)
+        os.environ.update(GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
+        bundle=work/"QA-ONLY.exe"
+        build(installer,worker,BASE/"plugin/IATraductora.js",models,bundle)
+        for version in ASSETS:
+            with tempfile.TemporaryDirectory(prefix="family-"+version+"-",dir=work,ignore_cleanup_errors=True) as case:
+                sub=Path(case)
+                fixture=artifact_root/("godot-legacy-r9-"+version)
+                r=json.loads((fixture/"receipt.json").read_text("utf8"))
+                pack=fixture/"data.pck"
+                if r.get("schema")!=SCHEMA or r.get("version")!=version or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("source",{}).get("game.gd")!=digest_text(GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
+                    raise RuntimeError("Wrong same-run original export receipt")
+                template,archive_hash=download_templates(version,sub)
+                if archive_hash!=r["template_archive_sha256"] or sha(template)!=r["template_sha256"]:
+                    raise RuntimeError("Actual original template differs between jobs")
+                root=sub/"Game copy";root.mkdir()
+                exe=root/"Game.exe"
+                shutil.copyfile(template,exe);shutil.copyfile(pack,root/"data.pck")
+                install_test_gl(drivers,root)
+                originals={p.name:sha(p) for p in root.iterdir() if p.is_file()}
+                launch(installer,bundle,root,sub,"plain","plain")
+                report=run([installer,"--godot-inspect","--game",exe])
+                if "piloto_antiguo_cli=true" not in report or "formato_pck=0" not in report:
+                    raise RuntimeError("Original legacy export rejected: "+report)
+                install=[installer,"--godot-legacy-install","--game",exe,"--package",bundle]
+                recover=[installer,"--godot-recover","--game",exe]
+                cfg=root/"override.cfg"
+                cfg.write_bytes(b"foreign configuration")
+                run(install,expected=1)
+                if cfg.read_bytes()!=b"foreign configuration" or (root/SIDE).exists():
+                    raise RuntimeError("Foreign original activation changed")
+                cfg.unlink()
+                run(install,timeout=240)
+                verify_original(root,originals)
+                side=root/SIDE
+                owner=json.loads((side/"owner-v1.json").read_text("utf8"))
+                if owner.get("engine_sha256")!=expected or owner.get("bridge_sha256")!=sha(BRIDGE) or owner.get("target",{}).get("launcher_sha256")!=originals["Game.exe"] or owner.get("target",{}).get("pack_sha256")!=originals["data.pck"]:
+                    raise RuntimeError("Original export/model ownership differs")
+                if (side/"memory-v1.sqlite3").exists():raise RuntimeError("Installer seeded translation memory")
+                observed=launch(installer,bundle,root,sub,"cold","installed")
+                session=stats(root,True)
+                read_memory(root,identity,observed)
+                if launch(installer,bundle,root,sub,"warm","installed")!=observed:
+                    raise RuntimeError("Warm cache changed native translation")
+                session=stats(root,False,session)
+                prior=read_memory(root,identity,observed)
+                moved=sub/"Relocated copy"
+                shutil.copytree(root,moved)
+                if read_memory(moved,identity,observed)!=prior:raise RuntimeError("Portable memory changed")
+                if launch(installer,bundle,moved,sub,"relocated","installed")!=observed:
+                    raise RuntimeError("Relocated native result differs")
+                stats(moved,False,session)
+                prior_moved=read_memory(moved,identity,observed)
+                run([installer,"--godot-recover","--game",moved/"Game.exe"])
+                verify_original(moved,originals)
+                if read_memory(moved,identity,observed)!=prior_moved:raise RuntimeError("Relocated restore changed memory")
+                launch(installer,bundle,moved,sub,"relocated-restored","plain")
+                launch(installer,bundle,root,sub,"missing","missing")
+                if read_memory(root,identity,observed)!=prior:raise RuntimeError("Missing mailbox changed memory")
+                run(recover)
+                verify_original(root,originals)
+                if cfg.exists() or (root/"ia_godot_bridge").exists() or read_memory(root,identity,observed)!=prior:
+                    raise RuntimeError("Restore left activation or changed memory")
+                launch(installer,bundle,root,sub,"restored","plain")
+                print("GODOT_R9_REAL_WINDOWS_FAMILY_PASS",version,flush=True)
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--export",choices=ASSETS)
+    p.add_argument("--out",type=Path)
+    p.add_argument("--accept",type=Path)
+    p.add_argument("--installer",type=Path)
+    p.add_argument("--worker",type=Path)
+    p.add_argument("--models",type=Path)
+    a=p.parse_args()
+    if a.export and a.out and not a.accept:
+        export_fixture(a.export,a.out)
+    elif a.accept and a.installer and a.worker and a.models and not a.export:
+        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)))
+    else:
+        p.error("Specify --export VERSION --out DIR or --accept DIR --installer EXE --worker EXE --models DIR")
+
+if __name__=="__main__":
+    main()
