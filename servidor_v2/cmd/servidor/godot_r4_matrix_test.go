@@ -60,7 +60,7 @@ func TestGodotR4AdditionalPackIdentity(t *testing.T){
  exe:=filepath.Join(root,"Game.exe");if e:=os.WriteFile(exe,[]byte("test"),0600);e!=nil{t.Fatal(e)}
  main:=filepath.Join(root,"Game.pck");raw,e:=os.ReadFile(godotR4Pack(t,6,3,true,"project.binary",0));if e!=nil{t.Fatal(e)};if e=os.WriteFile(main,raw,0600);e!=nil{t.Fatal(e)}
  extra:=filepath.Join(root,"Dialogues.pck");raw,e=os.ReadFile(godotR4Pack(t,6,3,false,"extra_dialogue.txt",0));if e!=nil{t.Fatal(e)};if e=os.WriteFile(extra,raw,0600);e!=nil{t.Fatal(e)}
- d:=godotDetection{Root:root,Kind:"external-pck",Version:"4.6.0",PackPath:main,Launcher:exe,ExportReady:true}
+ d:=godotDetection{Root:root,Kind:"external-pck",Version:"4.6.0",PackFormat:3,PackPath:main,Launcher:exe,ExportReady:true}
  d.Extras,e=godotAdditionalPacks(d);if e!=nil||len(d.Extras)!=1{t.Fatal(d.Extras,e)}
  before,e:=godotTargetFor(d);if e!=nil{t.Fatal(e)}
  raw[len(raw)-1]^=1;if e=os.WriteFile(extra,raw,0600);e!=nil{t.Fatal(e)}

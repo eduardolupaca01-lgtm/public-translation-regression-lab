@@ -13,6 +13,7 @@ import (
  "path"
  "path/filepath"
  "sort"
+ "strconv"
  "strings"
  "unicode/utf8"
 )
@@ -72,6 +73,17 @@ func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  if godotAncientPack(d){d.Block="PILOTO_ANTIGUO_CLI_NO_CERTIFICADO"}
  return d
 }
+// Keep engine generation and supported pack format, accepting older minors.
+// The actual game alone decides which additional packs it loads.
+func godotAdditionalCompatible(main,extra godotDetection)bool{
+ if !godotAdmittedPack(main)||!godotAdmittedPack(extra)||extra.Encrypted{return false}
+ a,b:=strings.Split(godotFamily(main.Version),"."),strings.Split(godotFamily(extra.Version),".")
+ if len(a)!=2||len(b)!=2||a[0]!=b[0]{return false}
+ am,e:=strconv.Atoi(a[1]);if e!=nil{return false}
+ bm,e:=strconv.Atoi(b[1]);if e!=nil||bm>am{return false}
+ if godotModernPack(main){return godotModernPack(godotDetection{Version:main.Version,PackFormat:extra.PackFormat})}
+ return main.PackFormat==extra.PackFormat
+}
 func godotAdditionalPacks(d godotDetection)([]string,error){
  entries,e:=os.ReadDir(d.Root);if e!=nil{return nil,godotErr("PCK_INVENTARIO_NO_VERIFICADO")}
  names:=[]string{}
@@ -82,8 +94,10 @@ func godotAdditionalPacks(d godotDetection)([]string,error){
   if len(names)>=32||!godotFile(p){return nil,godotErr("PCK_ADICIONAL_NO_VERIFICADO")}
   f,e:=os.Open(p);if e!=nil{return nil,godotErr("PCK_ADICIONAL_NO_VERIFICADO")}
   extra,e:=godotPCKHeader(f,0);f.Close()
-  if e!=nil||!godotAdmittedPack(extra)||extra.Encrypted||godotFamily(extra.Version)!=godotFamily(d.Version){return nil,godotErr("PCK_ADICIONAL_VERSION_O_CIFRADO")}
-  if e=godotPackInventory(p,0,false);e!=nil{return nil,godotErr("PCK_ADICIONAL_CONFLICTO")}
+  if e!=nil||!godotAdditionalCompatible(d,extra){return nil,godotErr("PCK_ADICIONAL_VERSION_O_CIFRADO")}
+  if e=godotPackInventory(p,0,false);e!=nil{
+   return nil,godotErr("PCK_ADICIONAL_"+strings.TrimPrefix(e.Error(),"IA_GODOT_"))
+  }
   names=append(names,p)
  }
  sort.Strings(names)
@@ -144,9 +158,11 @@ func godotPackInventoryVisit(filename string,offset int64,requireProject bool,vi
   name:=strings.TrimPrefix(string(raw),"res://")
   if name==""||name=="."||name==".."||path.Clean(name)!=name||strings.HasPrefix(name,"/")||strings.HasPrefix(name,"../")||strings.ContainsAny(name,"\\:\x00"){return godotErr("PCK_RUTA_INVALIDA")}
   lower:=strings.ToLower(name)
-  if seen[lower]{return godotErr("PCK_RUTAS_AMBIGUAS")};seen[lower]=true
+  // Virtual resource names in PCKs preserve case, even on Windows.
+  // Reserved installation paths below remain case-insensitive.
+  if seen[name]{return godotErr("PCK_RUTA_DUPLICADA_EXACTA")};seen[name]=true
   if lower=="override.cfg"||lower=="project.godot"||lower=="engine.cfg"||lower=="ia_godot_bridge"||strings.HasPrefix(lower,"ia_godot_bridge/")||lower==strings.ToLower(godotSide)||strings.HasPrefix(lower,strings.ToLower(godotSide)+"/"){return godotErr("PCK_COLISION_PROPIEDAD")}
-  if strings.HasSuffix(lower,".cs")||strings.HasSuffix(lower,".gdextension"){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
+  if godotManagedResource(lower)||strings.HasSuffix(lower,".gdextension"){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
   var entry [36]byte
   if _,e=io.ReadFull(rd,entry[:]);e!=nil{return godotErr("PCK_DIRECTORIO_INVALIDO")}
   rel,size:=u.Uint64(entry[:8]),u.Uint64(entry[8:16])
@@ -169,6 +185,40 @@ func godotPackInventoryVisit(filename string,offset int64,requireProject bool,vi
  return godotProjectBinaryContract(raw)
 }
 
+// Managed payloads are distinct from passive editor metadata.
+func godotManagedResource(lower string)bool{
+ leaf:=path.Base(lower)
+ return strings.HasSuffix(lower,".cs")||strings.HasSuffix(lower,".cs.remap")||
+  strings.HasSuffix(lower,".csproj")||strings.HasPrefix(lower,".godot/mono/")||
+  strings.HasPrefix(lower,".mono/")||leaf=="godotsharp.dll"||leaf=="godotsharpeditor.dll"
+}
+// Only read documented primitive Variant layouts, never instantiate objects.
+func godotConfigString(value []byte)(string,bool){
+ if len(value)<8||binary.LittleEndian.Uint32(value[:4])!=4{return "",false}
+ n:=uint64(binary.LittleEndian.Uint32(value[4:8]))
+ if n>4096||8+((n+3)&^uint64(3))!=uint64(len(value)){return "",false}
+ raw:=value[8:8+int(n)]
+ if !utf8.Valid(raw)||bytes.IndexByte(raw,0)>=0{return "",false}
+ for _,c:=range raw{if c<32||c==127{return "",false}}
+ return string(raw),true
+}
+func godotPassiveDotnet(key string,value []byte)bool{
+ switch key{
+ case "dotnet/project/assembly_name":
+  name,ok:=godotConfigString(value)
+  return ok&&!strings.ContainsAny(name,"/\\:")&&name!="."&&name!=".."
+ case "dotnet/project/solution_directory":
+  _,ok:=godotConfigString(value);return ok // never follow this path
+ case "dotnet/project/assembly_reload_attempts":
+  if len(value)==8&&binary.LittleEndian.Uint32(value[:4])==2{
+   n:=int32(binary.LittleEndian.Uint32(value[4:]));return n>=1&&n<=3600
+  }
+  if len(value)==12&&binary.LittleEndian.Uint32(value[:4])==0x10002{
+   n:=int64(binary.LittleEndian.Uint64(value[4:]));return n>=1&&n<=3600
+  }
+ }
+ return false
+}
 func godotProjectBinaryContract(raw []byte)error{return godotBinaryConfigContract(raw,"application/run/main_scene")}
 func godotBinaryConfigContract(raw []byte,mainKey string)error{
  // ECFG format: property name length, name, Variant byte length, bytes.
@@ -186,10 +236,15 @@ func godotBinaryConfigContract(raw []byte,mainKey string)error{
   if keys[key]{return godotErr("PCK_PROYECTO_AMBIGUO")};keys[key]=true
   if key==mainKey{mainScene=true}
   if mainKey=="application/main_scene"&&key=="application/main_loop_type"{return godotErr("PCK_MAIN_LOOP_NO_ADMITIDO")}
-  if strings.HasPrefix(key,"autoload/iagodotbridge")||strings.Contains(key,"ia_godot_bridge")||strings.HasPrefix(key,"dotnet/"){return godotErr("PCK_CONFIG_NO_ADMITIDA")}
+  if strings.HasPrefix(key,"autoload/iagodotbridge")||strings.HasPrefix(key,"autoload_prepend/iagodotbridge")||strings.Contains(key,"ia_godot_bridge"){return godotErr("PCK_AUTOLOAD_COLISION")}
   if binary.Read(rd,binary.LittleEndian,&n)!=nil||n<4||uint64(n)>uint64(rd.Len()){return godotErr("PCK_PROYECTO_INVALIDO")}
   value:=make([]byte,int(n));_,_=io.ReadFull(rd,value)
   low:=bytes.ToLower(value)
+  // Metadata by itself does not establish use of the .NET runtime.
+  if strings.HasPrefix(key,"dotnet/")&&!godotPassiveDotnet(key,value){return godotErr("PCK_DOTNET_CONFIG_NO_ADMITIDA")}
+  if key=="application/config/disable_project_settings_override"{
+   if len(value)!=8||binary.LittleEndian.Uint32(value[:4])!=1||binary.LittleEndian.Uint32(value[4:])!=0{return godotErr("PCK_OVERRIDE_DESHABILITADO")}
+  }
   if bytes.Contains(low,[]byte("ia_godot_bridge"))||bytes.Contains(low,[]byte("iagodotbridge")){return godotErr("PCK_COLISION_PROPIEDAD")}
   if (key=="application/config/features"||key=="_custom_features")&&(bytes.Contains(low,[]byte("c#"))||bytes.Contains(low,[]byte("dotnet"))||bytes.Contains(low,[]byte("mono"))){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
  }

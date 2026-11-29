@@ -42,9 +42,11 @@ func godotClassicPackInventoryVisit(f *os.File,offset int64,d godotDetection,req
   name:=strings.TrimPrefix(string(raw),"res://")
   if name==""||name=="."||name==".."||path.Clean(name)!=name||strings.HasPrefix(name,"/")||strings.HasPrefix(name,"../")||strings.ContainsAny(name,"\\:\x00"){return godotErr("PCK_RUTA_INVALIDA")}
   lower:=strings.ToLower(name)
-  if seen[lower]{return godotErr("PCK_RUTAS_AMBIGUAS")};seen[lower]=true
+  // Virtual resource names in PCKs preserve case, even on Windows.
+  // Reserved installation paths below remain case-insensitive.
+  if seen[name]{return godotErr("PCK_RUTA_DUPLICADA_EXACTA")};seen[name]=true
   if lower=="override.cfg"||lower=="project.godot"||lower=="engine.cfg"||lower=="engine.cfb"||lower=="ia_godot_bridge"||strings.HasPrefix(lower,"ia_godot_bridge/")||lower==strings.ToLower(godotSide)||strings.HasPrefix(lower,strings.ToLower(godotSide)+"/"){return godotErr("PCK_COLISION_PROPIEDAD")}
-  if strings.HasSuffix(lower,".cs")||strings.HasSuffix(lower,".gdnlib")||strings.HasSuffix(lower,".gdns")||strings.HasSuffix(lower,".gdextension"){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
+  if godotManagedResource(lower)||strings.HasSuffix(lower,".gdnlib")||strings.HasSuffix(lower,".gdns")||strings.HasSuffix(lower,".gdextension"){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
   var entry [32]byte;if _,e=io.ReadFull(rd,entry[:]);e!=nil{return godotErr("PCK_V1_DIRECTORIO_INVALIDO")}
   ofs,size:=u.Uint64(entry[:8]),u.Uint64(entry[8:16])
   if ofs<start||ofs>end||size>end-ofs{return godotErr("PCK_V1_DATOS_INVALIDOS")}

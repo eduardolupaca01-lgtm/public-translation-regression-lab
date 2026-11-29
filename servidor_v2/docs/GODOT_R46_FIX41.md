@@ -1,0 +1,5 @@
+# Fix4.1 — PCK path identity and compatible additional packs
+Preserves Fix4's local preparation and dialogue changes and all 19-family release gates.
+The parser distinguishes virtual resource names by exact case for v0, v1 and v2–v4. Exact duplicates, traversal, reserved activation paths (any case), unsupported runtimes, malformed data and encryption still fail closed. No resources are extracted to Windows paths. Same-generation older compatible supplemental formats are accepted subject to inventory and ownership checks; the game's native loader still controls mounting and order.
+The shared ECFG reader accepts only three documented primitive .NET editor metadata properties. Actual managed code, C#/mono/dotnet feature declarations, unknown managed settings, reserved autoload collisions and explicitly disabled project overrides remain blocked. Diagnostic codes distinguish these conditions.
+Authored regressions cover all 19 families, both layouts, nineteen supplemental packs and an embedded v4 with passive metadata. They do not verify a user's original game.
