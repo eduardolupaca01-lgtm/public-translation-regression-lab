@@ -158,7 +158,7 @@ def verify_real(servidor,worker,models,exe,work,embedded,version="4.3"):
     expected_pack=exe.name if embedded else "Game.pck"
     if target["kind"]!=tag+"-pck" or target["launcher"]!=exe.name or target["pack"]!=expected_pack or target["launcher_sha256"]!=hashes[exe.name] or target["pack_sha256"]!=hashes[expected_pack]:
         raise RuntimeError("Installed owner does not match original export")
-    bridge_file=BRIDGE if version=="4.3" else BRIDGE.with_name("bridge_modern.gd")
+    bridge_file=BRIDGE if version=="4.3" else BRIDGE.with_name("bridge_modern47.gd" if version=="4.7" else "bridge_modern.gd")
     if sha(root/"ia_godot_bridge"/"bridge.gd")!=sha(bridge_file):
         raise RuntimeError("Wrong embedded production bridge")
     expected=expected_engine(worker,models)

@@ -300,7 +300,7 @@ def verify_fixture(bootstrap,bundle,exe,work,embedded,version="4.3"):
         raise RuntimeError("Installed ownership is not bound to the original export")
     extra_hashes={n:h for n,h in hashes.items() if n.lower().endswith(".pck") and n!=target["pack"]}
     if target.get("extras_sha256",{})!=extra_hashes:raise RuntimeError("Supplementary pack ownership differs")
-    bridge_file=BRIDGE if version=="4.3" else BRIDGE.with_name("bridge_modern.gd")
+    bridge_file=BRIDGE if version=="4.3" else BRIDGE.with_name("bridge_modern47.gd" if version=="4.7" else "bridge_modern.gd")
     if sha(root/"ia_godot_bridge"/"bridge.gd")!=sha(bridge_file):raise RuntimeError("Incorrect bridge embedded in Servidor")
     launch(exe,False,work,tag+"-cold")
     memory(root)
