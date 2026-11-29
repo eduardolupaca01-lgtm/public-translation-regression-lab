@@ -283,19 +283,22 @@ func godotVerifyEngine(side string,m godotOwner,want map[string]string)error{
  return nil
 }
 func godotStage(side string,p *packageReader,want map[string]string,target *godotTarget,bridge []byte)error{
- if e:=os.Mkdir(side,0700);e!=nil{return e}
- if e:=createNew(filepath.Join(side,".gdignore"),nil);e!=nil{return e}
+ if e:=os.Mkdir(side,0700);e!=nil{return godotIOPhase("PREPARAR_CARPETA",e)}
+ if e:=createNew(filepath.Join(side,".gdignore"),nil);e!=nil{return godotIOPhase("PREPARAR_GDIGNORE",e)}
  for n,h:=range want{
   dst:=filepath.Join(side,"engine",filepath.FromSlash(n))
-  if e:=os.MkdirAll(filepath.Dir(dst),0700);e!=nil{return e}
-  rd,e:=p.files[n].Open();if e!=nil{return e}
-  out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{rd.Close();return e}
+  if e:=os.MkdirAll(filepath.Dir(dst),0700);e!=nil{return godotIOPhase("MOTOR_CARPETA",e)}
+  rd,e:=p.files[n].Open();if e!=nil{return godotIOPhase("MOTOR_LEER_PAQUETE",e)}
+  out,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{rd.Close();return godotIOPhase("MOTOR_CREAR_ARCHIVO",e)}
   sum:=sha256.New();_,e=io.Copy(io.MultiWriter(out,sum),rd);rd.Close()
   se,ce:=out.Sync(),out.Close()
-  if e!=nil||se!=nil||ce!=nil||hex.EncodeToString(sum.Sum(nil))!=h{return godotErr("MOTOR_SHA")}
+  if e!=nil{return godotIOPhase("MOTOR_COPIAR",e)}
+  if se!=nil{return godotIOPhase("MOTOR_SYNC",se)}
+  if ce!=nil{return godotIOPhase("MOTOR_CERRAR",ce)}
+  if hex.EncodeToString(sum.Sum(nil))!=h{return godotErr("MOTOR_SHA")}
  }
  b,e:=json.Marshal(godotOwner{Schema:godotSchema,Bridge:hash(bridge),Override:hash([]byte(godotOverrideFor(bridge))),Engine:want,Target:target});if e!=nil{return e}
- return createNew(filepath.Join(side,"owner-v1.json"),b)
+ return godotIOPhase("MOTOR_MANIFIESTO",createNew(filepath.Join(side,"owner-v1.json"),b))
 }
 func godotInstall(selected string,p *packageReader)error{return godotInstallProfile(selected,p,false)}
 func godotInstallLegacy(selected string,p *packageReader)error{return godotInstallProfile(selected,p,true)}
@@ -314,7 +317,7 @@ func godotInstallProfile(selected string,p *packageReader,legacy bool)error{
  bridge:=godotBridgeFor(d);if len(bridge)==0{return godotErr("ADAPTADOR_NO_VERIFICADO")}
  target,e:=godotTargetFor(d);if e!=nil{return e}
  want,e:=godotPayload(p);if e!=nil{return e}
- stage,e:=os.MkdirTemp(d.Root,".ia-godot-stage-");if e!=nil{return e};defer os.RemoveAll(stage)
+ stage,e:=os.MkdirTemp(d.Root,".ia-godot-stage-");if e!=nil{return godotIOPhase("INSTALAR_TEMPORAL",e)};defer os.RemoveAll(stage)
  fresh:=godotAbsent(side)
  if fresh{if e=godotStage(filepath.Join(stage,godotSide),p,want,target,bridge);e!=nil{return e}}else{
   m,e:=godotOwnerAt(side);if e!=nil{return e};if e=godotIdle(side);e!=nil{return e};if !godotSameTarget(m.Target,target){return godotErr("JUEGO_ORIGINAL_DISTINTO")}
@@ -330,11 +333,11 @@ func godotInstallProfile(selected string,p *packageReader,legacy bool)error{
   }
  }
  sh:=filepath.Join(stage,godotHook)
- if e=os.Mkdir(sh,0700);e!=nil{return e};if e=createNew(filepath.Join(sh,"bridge.gd"),bridge);e!=nil{return e}
+ if e=os.Mkdir(sh,0700);e!=nil{return godotIOPhase("INSTALAR_PUENTE_CARPETA",e)};if e=createNew(filepath.Join(sh,"bridge.gd"),bridge);e!=nil{return godotIOPhase("INSTALAR_PUENTE_ARCHIVO",e)}
  // Stage a complete activation file; publish using hard link, which fails if cfg exists.
- sc:=filepath.Join(stage,"override.cfg");if e=createNew(sc,[]byte(godotOverrideFor(bridge)));e!=nil{return e}
- if fresh{if e=os.Rename(filepath.Join(stage,godotSide),side);e!=nil{return e}}
- if e=os.Rename(sh,hook);e!=nil{if fresh{_ =os.Rename(side,filepath.Join(stage,godotSide))};return e}
+ sc:=filepath.Join(stage,"override.cfg");if e=createNew(sc,[]byte(godotOverrideFor(bridge)));e!=nil{return godotIOPhase("INSTALAR_CONFIG",e)}
+ if fresh{if e=os.Rename(filepath.Join(stage,godotSide),side);e!=nil{return godotIOPhase("PUBLICAR_MOTOR",e)}}
+ if e=os.Rename(sh,hook);e!=nil{if fresh{_ =os.Rename(side,filepath.Join(stage,godotSide))};return godotIOPhase("PUBLICAR_PUENTE",e)}
  if e=os.Link(sc,cfg);e!=nil{_ =os.Rename(hook,sh);if fresh{_ =os.Rename(side,filepath.Join(stage,godotSide))};return godotErr("ACTIVACION_NO_PUBLICADA")}
  return nil
 }

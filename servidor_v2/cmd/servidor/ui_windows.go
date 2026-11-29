@@ -34,6 +34,7 @@ const(
     iaWMWebDone=0x8003
     iaWMRenpyDone=0x8004
     iaWMGodotDone=0x8005
+    iaWMGodotProgress=0x8006
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -140,9 +141,10 @@ type iaUI struct{
     jsonBtn uintptr
     godotBtn uintptr
     godotActive,godotReady,godotRecoverReady,godotLegacy,godotPlayReady bool
+    godotPrepareProfile,godotPrepareReady bool
     godotInfo,godotInput,godotBrowse,godotInstall,godotRecover,godotCheck,godotLogs,godotStatus uintptr
     godotPlay uintptr
-    godotFile,godotLogText,godotResult string
+    godotFile,godotLogText,godotResult,godotProgress string
     renpyBtn uintptr
     renpyActive bool
     renpyInfo,renpyInput,renpyBrowse,renpyInstall,renpyRecover,renpyCheck,renpyLogs,renpyStatus uintptr
@@ -591,7 +593,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdGodotStatus:
             if lparam==ui.godotCheck&&ui.godotActive&&!ui.busy{iaGodotStatus(ui)}
         case iaCmdGodotPlay:
-            if lparam==ui.godotPlay{iaGodotPlay(ui)}
+            if lparam==ui.godotPlay{if ui.godotPrepareProfile{iaGodotPrepare(ui)}else{iaGodotPlay(ui)}}
         case 301:
             if lparam==ui.rpgBtn{iaSwitchSection(ui,false)}
         case 302:
@@ -691,6 +693,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         return 0
     case 0x0113: // WM_TIMER: RenPy progress only
         if wparam==0x5245{iaRenpyTick(ui);return 0}
+    case iaWMGodotProgress:
+        ui.mu.Lock();s:=ui.godotProgress;ui.mu.Unlock();if ui.busy&&ui.godotActive&&s!=""{iaSet(ui.godotStatus,s)};return 0
     case iaWMGodotDone:
         iaGodotFinish(ui);return 0
     case iaWMRenpyDone:

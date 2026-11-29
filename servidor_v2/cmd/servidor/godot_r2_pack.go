@@ -90,7 +90,11 @@ func godotAdditionalPacks(d godotDetection)([]string,error){
  return names,nil
 }
 func godotPackContract(filename string,offset int64)error{return godotPackInventory(filename,offset,true)}
+type godotPackTextVisitor func(*os.File,string,uint64,uint64,[16]byte)error
 func godotPackInventory(filename string,offset int64,requireProject bool)error{
+ return godotPackInventoryVisit(filename,offset,requireProject,nil)
+}
+func godotPackInventoryVisit(filename string,offset int64,requireProject bool,visit godotPackTextVisitor)error{
  if !godotFile(filename){return godotErr("PCK_NO_VERIFICADO")}
  f,e:=os.Open(filename);if e!=nil{return godotErr("PCK_NO_VERIFICADO")};defer f.Close()
  st,e:=f.Stat();if e!=nil||offset<0||offset>st.Size()-88{return godotErr("PCK_INVALIDO")}
@@ -147,6 +151,10 @@ func godotPackInventory(filename string,offset int64,requireProject bool)error{
   if _,e=io.ReadFull(rd,entry[:]);e!=nil{return godotErr("PCK_DIRECTORIO_INVALIDO")}
   rel,size:=u.Uint64(entry[:8]),u.Uint64(entry[8:16])
   if u.Uint32(entry[32:])!=0||rel>dataEnd-base||size>dataEnd-base-rel{return godotErr("PCK_DATOS_CIFRADOS_O_INVALIDOS")}
+  if visit!=nil{
+   var checksum [16]byte;copy(checksum[:],entry[16:32])
+   if e=visit(f,name,base+rel,size,checksum);e!=nil{return e}
+  }
   if lower=="project.binary"{
    if name!="project.binary"||size<8||size>godotMaxProject{return godotErr("PCK_PROYECTO_INVALIDO")}
    projectOffset,projectSize=base+rel,size;copy(projectMD5[:],entry[16:32])

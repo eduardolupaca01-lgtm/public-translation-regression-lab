@@ -382,10 +382,10 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
     if complete and target!=s and _numbers(target)==_numbers(s):
         proposed[s]=target
 
-func _is_full(n: Control) -> bool:
+func _is_full(n) -> bool:
     return n.visible_characters<0 or n.visible_ratio>=0.999999
 
-func _items(n: Node, budget: int) -> int:
+func _items(n, budget: int) -> int:
     if not _auto(n):
         omitted["auto"]+=1
         return budget

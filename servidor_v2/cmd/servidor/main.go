@@ -488,7 +488,19 @@ func main(){
  godotRecoverFlag:=flag.Bool("godot-recover",false,"Desactivar complemento Godot propio")
  godotInspectFlag:=flag.Bool("godot-inspect",false,"Diagnóstico Godot de solo lectura")
  godotStatusFlag:=flag.Bool("godot-status",false,"Estado Godot")
+ godotPrepareFlag:=flag.Bool("godot-prepare",false,"Preparar memoria de recursos de texto Godot 4.7 sin abrir el juego")
  flag.Parse()
+ if *godotPrepareFlag{
+  valid:=*exe!=""&&flag.NArg()==0
+  flag.Visit(func(f *flag.Flag){if f.Name!="game"&&f.Name!="package"&&f.Name!="godot-prepare"{valid=false}})
+  if !valid{fmt.Fprintln(os.Stderr,"IA_GODOT_ARGUMENTOS_INVALIDOS");os.Exit(1)}
+  source:=*payload;var e error
+  if source==""{source,e=os.Executable()}
+  var result string
+  if e==nil{var p *packageReader;p,e=readPackage(source);if e==nil{defer p.Close();result,e=godotPrepare(*exe,p,func(s string){fmt.Println(s)})}}
+  if e!=nil{fmt.Fprintln(os.Stderr,godotIOPhase("PREPARACION",e));os.Exit(1)}
+  fmt.Println(result);return
+ }
  if *godotLegacyInstallFlag||*godotLegacyPlayFlag{
   valid:=*godotLegacyInstallFlag!=*godotLegacyPlayFlag&&*exe!=""&&flag.NArg()==0
   flag.Visit(func(f *flag.Flag){if f.Name!="game"&&f.Name!="package"&&f.Name!="godot-legacy-install"&&f.Name!="godot-legacy-play"{valid=false}})

@@ -179,7 +179,7 @@ func iaDrawButton(param uintptr)bool{
     case iaCmdGodotInstall: text="2. INSTALAR PILOTO"
     case iaCmdGodotRecover: text="Restaurar Godot"
     case iaCmdGodotStatus: text="Estado IA Traductora"
-    case iaCmdGodotPlay: text="3. JUGAR GODOT ANTIGUO (QA)"
+    case iaCmdGodotPlay: if iaCurrentUI.godotPrepareProfile{text="3. PREPARAR TRADUCCIONES"}else{text="3. JUGAR GODOT ANTIGUO (QA)"}
     case iaCmdRenpyBrowse: text="EXE"
     case iaCmdRenpyInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdRenpyRecover: text="Restaurar Ren'Py"

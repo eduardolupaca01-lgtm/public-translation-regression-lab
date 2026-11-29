@@ -49,6 +49,7 @@ def verify(root,engine):
 class GodotService:
     def __init__(self,side,identity,neural,quality):
         self.identity,self.neural,self.quality=identity,neural,quality
+        self.side=side
         self.lock=threading.RLock()
         self.token=secrets.token_hex(32)
         self.cache_hits=0
@@ -88,6 +89,30 @@ class GodotService:
             self.db.commit()
             self.accepted+=1
             return t
+    def prepared_snapshot(self):
+        # No new inference, no arbitrary file input. Only a bounded,
+        # model-keyed, validated SQLite snapshot from an owned preparation.
+        empty={"schema":"ia-godot-prepared-cache-v1","pairs":{}}
+        marker=self.side/"prepared-v1.json"
+        try:
+            if not ordinary(marker) or marker.stat().st_size>4096:return empty
+            meta=json.loads(marker.read_text("utf8"))
+            if meta.get("schema")!="ia-godot-prepared-v1" or meta.get("model")!=self.identity:return empty
+        except (OSError,ValueError,AttributeError):return empty
+        pairs={}
+        total=128
+        with self.lock:
+            rows=self.db.execute("SELECT source,target FROM memory WHERE model=? ORDER BY rowid DESC LIMIT 4096",(self.identity,))
+            for source,target in rows:
+                lang="ja" if isinstance(source,str) and JA.search(source) else "en"
+                if not acceptable(source,target) or self.quality(lang,source,target):continue
+                size=len(json.dumps({source:target},ensure_ascii=True).encode("ascii"))+4
+                if total+size>1800000:break
+                total+=size
+                pairs[source]=target
+            self.cache_hits+=len(pairs)
+        return {"schema":"ia-godot-prepared-cache-v1","pairs":pairs}
+
     def stats(self):
         with self.lock:
             return {"schema":"ia-godot-worker-stats-v1","cache_hits":self.cache_hits,
@@ -145,13 +170,18 @@ def handler(service):
             try:self.wfile.write(raw)
             except OSError:pass
         def do_POST(self):
-            if self.path!="/translate" or not secrets.compare_digest(self.headers.get("Authorization",""),"Bearer "+service.token):
+            if self.path not in ("/translate","/prepared") or not secrets.compare_digest(self.headers.get("Authorization",""),"Bearer "+service.token):
                 self.reply(403,{});return
             try:
                 size=int(self.headers.get("Content-Length","0"))
                 if not 0<size<=32768:raise ValueError()
                 self.connection.settimeout(10)
-                s=json.loads(self.rfile.read(size)).get("source")
+                payload=json.loads(self.rfile.read(size))
+                if self.path=="/prepared":
+                    if payload!={}:raise ValueError()
+                    self.reply(200,service.prepared_snapshot())
+                    return
+                s=payload.get("source")
                 if not isinstance(s,str) or len(s)>4096:raise ValueError()
             except (OSError,ValueError,TypeError,AttributeError):
                 self.reply(400,{});return
