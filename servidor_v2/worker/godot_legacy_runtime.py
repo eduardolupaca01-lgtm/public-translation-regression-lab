@@ -132,7 +132,7 @@ def run_legacy(root,engine,launcher,neural_factory,quality,checkpoint=lambda cod
     guard=root/".ia-godot-install.lock"
     if not ordinary(side,True) or guard.exists() or guard.is_symlink():raise ValueError("IA_GODOT_OPERACION_BLOQUEADA")
     active=side/"active.lock"
-    service=mailbox=process=None
+    service=mailbox=process=auto=None
     fault=None
     lock=active.open("x")
     try:
@@ -145,6 +145,8 @@ def run_legacy(root,engine,launcher,neural_factory,quality,checkpoint=lambda cod
         env=os.environ.copy()
         env.update(mailbox.env())
         process=subprocess.Popen(command,cwd=root,env=env)
+        from godot_auto_prepare import start_auto_preparation
+        auto=start_auto_preparation(service,mailbox.nonce)
         checkpoint("IA_GODOT_MOTOR_LISTO")
         while process.poll() is None:
             if fault is None:
@@ -160,6 +162,7 @@ def run_legacy(root,engine,launcher,neural_factory,quality,checkpoint=lambda cod
     finally:
         try:
             if process is not None and process.poll() is None:process.wait()
+            if auto is not None:auto.close()
             if service is not None:
                 service.close()
                 if mailbox is not None:publish_closed_stats(side,service,mailbox.nonce)

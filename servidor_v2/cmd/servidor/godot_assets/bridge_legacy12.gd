@@ -8,6 +8,10 @@ const SCHEMA="ia-godot-legacy-mailbox-v1"
 const MAX_QUEUE=1024
 const MAX_INDEXED_SURFACES=100000
 var mailbox=""
+var warmup_until=0
+var next_progress_read=0
+var auto_progress={}
+
 var token=""
 var phase="Motor no disponible"
 var locale=""
@@ -60,6 +64,7 @@ func _ready():
     print("IA_GODOT_LEGACY_SESSION_VERIFIED")
     locale=TranslationServer.get_locale()
     connected=true
+    warmup_until=OS.get_ticks_msec()+25000
     phase="Traduciendo"
     get_tree().connect("tree_changed",self,"_tree_dirty")
     get_tree().connect("node_removed",self,"_untrack_surface")
@@ -161,7 +166,12 @@ func _apply_text(n,priority=false):
     var s=n.get_text()
     var target=_target(s,priority)
     if not target.empty() and n.get_text()==s:
+        # Only authorized display labels arrive here; the scan excluded
+        # partially revealed labels. Preserve their completed native state.
+        var complete_label=n.is_type("Label")
         n.set_text(target)
+        if complete_label and n.get_text()==target:
+            n.set_percent_visible(1.0)
         if n.get_text()==target:
             own_targets[target]=true
             applied+=1
@@ -363,6 +373,21 @@ func _make_hud():
         rows.append(row)
     _refresh_hud()
 
+func _preparation_notice():
+    if not connected or mailbox.empty():
+        return ""
+    var now=OS.get_ticks_msec()
+    if now>=next_progress_read:
+        next_progress_read=now+250
+        var p=_read_json(mailbox.get_base_dir().plus_file("auto-progress-v1.json"))
+        if _value(p,"schema","")=="ia-godot-auto-progress-v1" and mailbox.get_file()=="legacy-session-"+str(_value(p,"nonce","")):
+            auto_progress=p
+    var done=int(_value(auto_progress,"done",0))
+    var total=int(_value(auto_progress,"total",0))
+    if total>0 and done>=0 and done<=total and _value(auto_progress,"state","")=="working":
+        return "Preparando IA: "+str(done)+"/"+str(total)+" | Puedes jugar"
+    return ""
+
 func _refresh_hud():
     if rows.size()!=5:
         return
@@ -370,11 +395,17 @@ func _refresh_hud():
     var bounds=viewport.get_visible_rect()
     var dimensions=bounds.size
     var x=max(8,dimensions.x-300)
+    var notice=_preparation_notice()
     if expanded:
         rows[0].set_text("IA Traductora - Godot antiguo")
+    elif OS.get_ticks_msec()<warmup_until and not notice.empty():
+        rows[0].set_text(notice)
     else:
         rows[0].set_text("IA Traductora | F10")
-    rows[1].set_text(phase)
+    if notice.empty():
+        rows[1].set_text(phase)
+    else:
+        rows[1].set_text(notice)
     rows[2].set_text("Vistos: "+str(requested)+" | Listos: "+str(accepted))
     rows[3].set_text("Pendientes: "+str(queue.size()+urgent.size())+" | Fallos: "+str(failed)+" | Rech.: "+str(rejected_count))
     rows[4].set_text("Aplicados: "+str(applied)+" | UI: "+str(surface_index.size())+" | Limite: "+str(index_overflow))

@@ -2,10 +2,17 @@ extends Node
 # Godot 3.0-3.6 candidate. This file is NOT installed by the released
 # Servidor until native source and actual Windows export tests pass.
 const SCHEMA = "ia-servidor-godot-r1"
+const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS"]
 const CAPACITY = 4096
 const MAX_INDEXED_SURFACES = 100000
 var root_dir = ""
 var side = ""
+var warmup_until=0
+var next_progress_read=0
+var auto_progress={}
+var original_counts={}
+var scan_completed={}
+
 var nonce = ""
 var worker_pid = -1
 var verifier = null
@@ -74,6 +81,7 @@ func _ready():
         set_process(false)
         set_process_input(false)
         return
+    warmup_until=OS.get_ticks_msec()+25000
     _build_hud()
     set_process_input(true)
     request=HTTPRequest.new()
@@ -185,10 +193,20 @@ func _has_letter(s):
     return false
 
 func _plain(s):
-    if typeof(s)!=TYPE_STRING or s.length()<2 or s.length()>4096 or not _has_letter(s) or keys.search(s.strip_edges())!=null:
+    if typeof(s)!=TYPE_STRING or s.length()<2 or s.length()>4096 or not _has_letter(s) or (keys.search(s.strip_edges())!=null and not s.strip_edges() in MENU_CAPTIONS):
         return false
     for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","/","="]:
         if s.find(c)>=0:
+            return false
+    return true
+
+func _target_plain(source, target):
+    if _plain(target):
+        return true
+    if not source.strip_edges() in MENU_CAPTIONS or target.length()<2 or target.length()>40:
+        return false
+    for i in range(target.length()):
+        if "ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÜÑ".find(target.substr(i,1))<0:
             return false
     return true
 
@@ -327,6 +345,7 @@ func _scan():
         cursor=0
         scan_proposed.clear()
         scan_revealing.clear()
+        scan_completed.clear()
     var budget=96
     var item_budget=128
     while cursor<walk.size() and budget>0:
@@ -340,8 +359,23 @@ func _scan():
         if not node is Control or not node.is_visible_in_tree() or not node.can_translate_messages():
             continue
         if node is Label:
+            var source=node.get_text()
+            var own=str(catalog.get_message(source))
+            if own.empty() and str(TranslationServer.translate(source))==source:
+                if not original_counts.has(source) and original_counts.size()>=16384:
+                    original_counts.erase(original_counts.keys()[0])
+                original_counts[source]=node.get_total_character_count()
+            elif not own.empty() and str(TranslationServer.translate(source))==own and original_counts.has(source):
+                var old_count=int(original_counts[source])
+                var visible=node.get_visible_characters()
+                if old_count>0 and visible>0 and (visible==old_count or visible==source.length()) and node.get_percent_visible()<0.999999 and node.get_total_character_count()>visible:
+                    node.set_percent_visible(1.0)
             var full=node.get_visible_characters()<0 or node.get_percent_visible()>=0.999999
-            _consider(node.get_text(),full,node.get_visible_characters()>=0 or node.get_text().length()>=45,scan_proposed,scan_revealing)
+            _consider(source,full,node.get_visible_characters()>=0 or source.length()>=45,scan_proposed,scan_revealing)
+            if full and scan_proposed.has(source):
+                if not scan_completed.has(source):
+                    scan_completed[source]=[]
+                scan_completed[source].append(weakref(node))
         elif node is OptionButton or node is PopupMenu:
             var count=min(node.get_item_count(),min(64,item_budget))
             for i in range(count):
@@ -357,6 +391,10 @@ func _scan():
             if scan_revealing.has(source) or str(TranslationServer.translate(source))!=source:
                 continue
             if str(catalog.get_message(source)).empty():
+                for handle in scan_completed.get(source,[]):
+                    var label=handle.get_ref()
+                    if label!=null and label.is_inside_tree() and label.is_visible_in_tree() and label.can_translate_messages() and label.get_text()==source and label.get_visible_characters()>=0 and label.get_percent_visible()>=0.999999:
+                        label.set_percent_visible(1.0)
                 catalog.add_message(source,scan_proposed[source])
                 applied+=1
                 changed=true
@@ -367,7 +405,7 @@ func _process(delta):
     if not index_ready:
         _index_step()
     elapsed+=delta
-    if elapsed<0.08:
+    if elapsed<0.06:
         return
     elapsed=0.0
     _poll_verifier()
@@ -423,7 +461,7 @@ func _received(result,code,_headers,body):
         failed+=1
         return
     var target=d.text
-    if target!=source and _plain(target) and _digits(target)==_digits(source):
+    if target!=source and _target_plain(source,target) and _digits(target)==_digits(source):
         if resolved.size()>=16384 and not resolved.has(source):
             resolved.erase(resolved.keys()[0])
         resolved[source]=target
@@ -476,11 +514,27 @@ func _build_hud():
         rows.append(row)
     _update_hud()
 
+func _preparation_notice():
+    var now=OS.get_ticks_msec()
+    if now>=next_progress_read and not nonce.empty():
+        next_progress_read=now+250
+        var p=_read_json(side.plus_file("auto-progress-v1.json"),4096)
+        if _value(p,"schema","")=="ia-godot-auto-progress-v1" and _value(p,"nonce","")==nonce:
+            auto_progress=p
+    var done=int(_value(auto_progress,"done",0))
+    var total=int(_value(auto_progress,"total",0))
+    if total>0 and done>=0 and done<=total and _value(auto_progress,"state","")=="working":
+        return "Preparando IA: %d/%d | Puedes jugar | F10" % [done,total]
+    if checking or (worker_pid>0 and session.empty()):
+        return "Preparando IA | Puedes jugar | F10"
+    return ""
+
 func _update_hud():
     if rows.empty():
         return
-    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot clasico"
-    rows[1].text=phase
+    var notice=_preparation_notice()
+    rows[0].text="IA Traductora - Godot clasico Fix4" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
+    rows[1].text=notice if not notice.empty() else phase
     rows[2].text="Vistos: %d | Listos: %d" % [observed_count,accepted]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [queued.size()+urgent.size()+int(not current.empty()),failed,rejected_count]
     rows[4].text="Catalogo: %d | UI: %d | Limite: %d\nFiltro: %d | Calidad: %d | F10" % [applied,surface_index.size(),index_overflow,rejected_filter,rejected_model]

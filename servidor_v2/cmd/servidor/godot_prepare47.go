@@ -56,10 +56,16 @@ type godotPrepareReport struct {
 	Limited bool `json:"limited"`
 }
 
+// Only conventional standalone menu captions are exceptions to the identifier guard.
+func godotMenuCaption(s string) bool {
+ switch strings.TrimSpace(s) { case "START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS": return true }
+ return false
+}
+
 func godotPrepareEligible(s string) bool {
 	n:=utf8.RuneCountInString(s)
 	return utf8.ValidString(s)&&n>=2&&n<=4096&&godotPrepareLetters.MatchString(s)&&
-		!godotPrepareKey.MatchString(strings.TrimSpace(s))&&!strings.ContainsAny(s,"[]{}%\\\n\r\t<>/=\x00")
+		(!godotPrepareKey.MatchString(strings.TrimSpace(s))||godotMenuCaption(s))&&!strings.ContainsAny(s,"[]{}%\\\n\r\t<>/=\x00")
 }
 
 // Match the native bridge's restricted BBCode and line-break segmentation.
@@ -295,4 +301,20 @@ func godotPrepare(selected string,p *packageReader,progress func(string))(string
 		return "",godotErr("PREPARACION_RESULTADO_NO_VERIFICADO")
 	}
 	return fmt.Sprintf("IA_GODOT_PREPARACION_LISTA | candidatos=%d | nuevas=%d | memoria=%d | rechazadas=%d | recursos=%d | omitidos=%d | limite=%t",report.Candidates,report.Accepted,report.Hits,report.Rejected,report.Resources,report.Ignored,report.Limited),nil
+}
+
+const godotAutoPlanName = "auto-prepare-v1.json"
+
+// Optional local plan. No worker or game is launched during installation.
+// Reuse the read-only inventory and verify the same original again before
+// publishing the plan. Unsupported/unreadable resources remain live-only.
+func godotStageAutoPlan(d godotDetection,target *godotTarget,side string)error{
+ if !godotPrepareProfile(d)||target==nil||target.PackSHA==""{return nil}
+ destination:=filepath.Join(side,godotAutoPlanName)
+ if !godotAbsent(destination){return nil}
+ plan,e:=godotPrepareScan(d,target.PackSHA)
+ if e!=nil||len(plan.Sources)==0{return nil}
+ after,e:=godotTargetFor(d);if e!=nil||!godotSameTarget(target,after){return godotErr("JUEGO_ORIGINAL_DISTINTO")}
+ raw,e:=json.Marshal(plan);if e!=nil||len(raw)>2<<20{return nil}
+ return godotIOPhase("PREPARACION_AUTOMATICA_PLAN",createNew(destination,raw))
 }

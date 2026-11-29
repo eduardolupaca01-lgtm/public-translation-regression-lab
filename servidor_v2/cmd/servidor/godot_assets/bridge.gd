@@ -1,6 +1,7 @@
 extends Node
 # Godot 4.0–4.7 dynamic presentation and preparation profile. Original node text stays untouched.
 const SCHEMA = "ia-servidor-godot-r1"
+const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS"]
 const MAX_PENDING = 512
 const MAX_INDEXED_SURFACES = 100000
 const MAX_READY = 16384
@@ -27,6 +28,9 @@ var proposed: Dictionary = {}
 var revealing: Dictionary = {}
 var completed_labels: Dictionary = {}
 var legacy_label_ratio := false
+var warmup_until := 0
+var auto_progress: Dictionary = {}
+var next_progress_read := 0
 var omitted: Dictionary = {"auto":0,"format":0,"reveal":0,"limit":0}
 var last_omitted: Dictionary = omitted.duplicate()
 var color_tag := RegEx.new()
@@ -78,6 +82,7 @@ func _ready():
     keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     digits.compile("\\d+(?:[.,]\\d+)*")
     color_tag.compile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
+    warmup_until=Time.get_ticks_msec()+25000
     _hud()
     set_process_input(true)
     req = HTTPRequest.new()
@@ -152,7 +157,7 @@ func _process(delta):
     if not index_ready:
         _index_step()
     elapsed += delta
-    if elapsed < 0.06:
+    if elapsed < 0.04:
         return
     elapsed = 0.0
     if checking and not verifier.is_alive():
@@ -182,10 +187,11 @@ func _process(delta):
             # The worker supplies the validated SQLite snapshot only through
             # the existing authenticated loopback session. No global catalogue
             # entry is installed until a native surface is actually observed.
-            if FileAccess.file_exists(side.path_join("prepared-v1.json")):
+            var prepared = FileAccess.file_exists(side.path_join("prepared-v1.json"))
+            if prepared or FileAccess.file_exists(side.path_join("auto-prepare-v1.json")):
                 loading_prepared = true
                 current_locale = locale
-                var error = _request("/prepared",{})
+                var error = _request("/prepared" if prepared else "/warm",{})
                 if error!=OK:
                     loading_prepared = false
                     failed+=1
@@ -218,10 +224,20 @@ func _next_request():
 
 
 func _plain(s: String) -> bool:
-    if s.length()<2 or s.length()>4096 or letters.search(s)==null or keys.search(s.strip_edges())!=null:
+    if s.length()<2 or s.length()>4096 or letters.search(s)==null or (keys.search(s.strip_edges())!=null and not s.strip_edges() in MENU_CAPTIONS):
         return false
     for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","/","="]:
         if s.contains(c):
+            return false
+    return true
+
+func _target_plain(source, target):
+    if _plain(target):
+        return true
+    if not source.strip_edges() in MENU_CAPTIONS or target.length()<2 or target.length()>40:
+        return false
+    for i in range(target.length()):
+        if "ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÜÑ".find(target.substr(i,1))<0:
             return false
     return true
 
@@ -432,8 +448,39 @@ func _canonicalize_completed_label(n: Label, source: String):
 func _prepare_completed_labels(source: String):
     for handle in completed_labels.get(source,[]):
         var node = handle.get_ref()
-        if is_instance_valid(node) and node is Label:
+        if not is_instance_valid(node) or not node.is_inside_tree() or not node.is_visible_in_tree() or not _auto(node) or node.text!=source or not _is_full(node):
+            continue
+        # A positive native character count at the original full boundary
+        # must not cap a longer translated string after the notification.
+        if node.visible_characters>=0:
+            node.visible_characters=-1
+        if node is Label:
             _canonicalize_completed_label(node,source)
+
+func _track_completed(n, source: String):
+    if _is_full(n) and proposed.has(source):
+        if not completed_labels.has(source):
+            completed_labels[source]=[]
+        completed_labels[source].append(weakref(n))
+
+func _finish_owned_reveal(n, source: String, rich: bool):
+    var own = String(catalog.get_message(source))
+    if own.is_empty() or String(TranslationServer.translate(source))!=own:
+        return
+    # Some dialogue scripts keep assigning the ORIGINAL character count
+    # even when the native translated layout is longer. Repair only that
+    # exact completed boundary, not 0, partial reveals or intentional skips.
+    var original_count=source.length()
+    if rich:
+        var plan=_plan(source,n.bbcode_enabled)
+        var target_plan=_plan(own,n.bbcode_enabled)
+        if plan.is_empty() or target_plan.is_empty() or n.get_parsed_text()!=target_plan["parsed"]:
+            return
+        original_count=String(plan["parsed"]).length()
+    if original_count>0 and n.visible_characters==original_count and n.visible_ratio<0.999999 and n.get_total_character_count()>original_count:
+        n.visible_ratio=1.0
+    if n is Label:
+        _canonicalize_completed_label(n,source)
 
 func _items(n, budget: int) -> int:
     if not _auto(n):
@@ -471,20 +518,14 @@ func _visit(n: Node, item_budget: int) -> int:
         if n.threaded:
             omitted["format"]+=1
         else:
+            _finish_owned_reveal(n,n.text,true)
             _consider(n.text,n.bbcode_enabled,_is_full(n),true,n.get_parsed_text())
+            _track_completed(n,n.text)
     elif n is Label:
         var source: String = n.text
+        _finish_owned_reveal(n,source,false)
         _consider(source,false,_is_full(n),n.visible_characters>=0 or source.length()>=45)
-        if legacy_label_ratio and n.visible_characters==-1 and n.visible_ratio<0.0:
-            # Repair only native full state for already applied or about
-            # to be applied own translations; no unlocalized text writes.
-            var own = String(catalog.get_message(source))
-            if not own.is_empty() and String(TranslationServer.translate(source))==own:
-                _canonicalize_completed_label(n,source)
-            elif proposed.has(source):
-                if not completed_labels.has(source):
-                    completed_labels[source]=[]
-                completed_labels[source].append(weakref(n))
+        _track_completed(n,source)
     elif n is Button:
         _consider(n.text,false,true,true)
         if n is MenuButton:
@@ -606,7 +647,7 @@ func _response(result: int, code: int, _headers: PackedStringArray, body: Packed
             return
         for s in snapshot.pairs:
             var t = snapshot.pairs[s]
-            if s is String and t is String and _plain(s) and _plain(t) and t!=s and _numbers(t)==_numbers(s):
+            if s is String and t is String and _plain(s) and _target_plain(s,t) and t!=s and _numbers(t)==_numbers(s):
                 _remember(s,t)
                 prepared_count+=1
         return
@@ -626,7 +667,7 @@ func _response(result: int, code: int, _headers: PackedStringArray, body: Packed
         _reject(s)
         return
     var target: String=d.text
-    if target!=s and _plain(target) and _numbers(target)==_numbers(s):
+    if target!=s and _target_plain(s,target) and _numbers(target)==_numbers(s):
         _remember(s,target)
         accepted+=1
     else:
@@ -678,11 +719,28 @@ func _hud():
         rows.append(row)
     _show()
 
+func _preparation_notice() -> String:
+    var now=Time.get_ticks_msec()
+    if now>=next_progress_read and not nonce.is_empty():
+        next_progress_read=now+250
+        var p=_json(side.path_join("auto-progress-v1.json"),4096)
+        if p.get("schema","")=="ia-godot-auto-progress-v1" and p.get("nonce","")==nonce:
+            auto_progress=p
+    if not auto_progress.is_empty():
+        var done=int(auto_progress.get("done",0))
+        var total=int(auto_progress.get("total",0))
+        if total>0 and done>=0 and done<=total and auto_progress.get("state","")=="working":
+            return "Preparando IA: %d/%d | Puedes jugar | F10" % [done,total]
+    if checking or (worker_pid>0 and session.is_empty()) or loading_prepared:
+        return "Preparando IA | Puedes jugar | F10"
+    return ""
+
 func _show():
     if rows.is_empty():
         return
-    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot 4.x Fix3.1"
-    rows[1].text="Cargando memoria preparada" if loading_prepared else phase
+    var notice=_preparation_notice()
+    rows[0].text="IA Traductora - Godot 4.x Fix4" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
+    rows[1].text="Cargando memoria preparada" if loading_prepared else (notice if not notice.is_empty() else phase)
     rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [pending.size()+urgent.size()+int(not current.is_empty()),failed,rejected_count]
     rows[4].text="Catalogo: %d | UI: %d%s\nFormato: %d | Revelando: %d | Auto off: %d\nCola/menu: %d | Filtro: %d | Calidad: %d\nF10: cerrar" % [applied,surface_index.size(),"" if index_ready else " (indexando)",last_omitted["format"],last_omitted["reveal"],last_omitted["auto"],last_omitted["limit"]+index_overflow,rejected_filter,rejected_model]

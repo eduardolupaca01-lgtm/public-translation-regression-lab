@@ -20,7 +20,7 @@ func iaCreateGodotControls(ui *iaUI){
  ui.godotLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.godotStatus=iaControl(h,"STATIC","Godot: preparación local en exportaciones verificadas.",0,230,664,773,39,0)
  ui.godotRecover=iaControl(h,"BUTTON","Restaurar Godot",0,501,710,274,36,iaCmdGodotRecover)
- iaGodotLog(ui,"[IA_GODOT_FIX3] OPUS local. Preparación de recursos legibles y catálogos nativos 4.x; antiguo: presentación autorizada.")
+ iaGodotLog(ui,"[IA_GODOT_FIX4] OPUS local. Preparación automática de recursos verificados; antiguo: presentación autorizada.")
 }
 func iaGodotLog(ui *iaUI,s string){
  if ui.godotLogText!=""{ui.godotLogText+="\r\n"};ui.godotLogText+=s
@@ -65,7 +65,7 @@ func iaGodotSelect(ui *iaUI){
  if ui.godotLegacy{
   if ui.godotPlayReady{iaSet(ui.godotStatus,"Piloto antiguo instalado. Puedes PREPARAR TRADUCCIONES y luego JUGAR GODOT ANTIGUO.")}else if ui.godotReady{iaSet(ui.godotStatus,"Piloto antiguo: controles de presentación autorizados. Instala en una copia cerrada.")}else{iaSet(ui.godotStatus,"Piloto antiguo bloqueado: revisa estado o restaura archivos propios.")};return
  }
- if ui.godotPrepareReady{iaSet(ui.godotStatus,"Godot listo. PREPARAR TRADUCCIONES antes de abrir el juego.");return}
+ if ui.godotPrepareReady{iaSet(ui.godotStatus,"Godot listo. Preparacion automatica al abrir; preparacion completa manual opcional.");return}
  if ui.godotPrepareProfile&&ui.godotRecoverReady{iaSet(ui.godotStatus,"Para actualizar una instalacion previa: restaura y reinstala con el juego cerrado.");return}
  if ui.godotReady{iaSet(ui.godotStatus,"Perfil Godot candidato. Cierra la copia del juego antes de instalar.")}else{iaSet(ui.godotStatus,"Godot "+d.Version+": solo diagnóstico; instalación no habilitada. "+d.Block)}
 }

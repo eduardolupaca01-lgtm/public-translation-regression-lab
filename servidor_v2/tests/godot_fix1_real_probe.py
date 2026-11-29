@@ -190,6 +190,20 @@ func probe():
         await get_tree().create_timer(0.05).timeout
     if not check(ready(DYNAMIC) and dialogue.text==DYNAMIC and dialogue.get_total_character_count()==translated(DYNAMIC).length(),"dynamic unseen line: chars="+str(dialogue.visible_characters)+" ratio="+str(dialogue.visible_ratio)+" pending="+str(bridge.pending.size()+bridge.urgent.size())+" rejected="+str(bridge.rejected_count)+" failed="+str(bridge.failed)):return
     if not check(dialogue.visible_characters==-1 and abs(dialogue.visible_ratio-1.0)<0.000001 and zero.visible_characters==0 and zero.visible_ratio==0.0,"native reveal guards after dynamic translation"):return
+    # Exercise a real Godot control after a translation is already active:
+    # replay the original script's fixed-length reveal counter.
+    if translated(DYNAMIC).length()>DYNAMIC.length():
+        dialogue.visible_characters=0
+        await get_tree().create_timer(0.12).timeout
+        if not check(dialogue.visible_characters==0,"Fix4 zero reveal must remain hidden"):return
+        dialogue.visible_characters=DYNAMIC.length()-1
+        await get_tree().create_timer(0.12).timeout
+        if not check(dialogue.visible_characters==DYNAMIC.length()-1,"Fix4 partial reveal must remain partial"):return
+        dialogue.visible_characters=DYNAMIC.length()
+        while Time.get_ticks_msec()<deadline and dialogue.visible_ratio<0.999999:
+            await get_tree().create_timer(0.05).timeout
+        if not check(dialogue.visible_ratio>=0.999999 and dialogue.get_total_character_count()==translated(DYNAMIC).length() and dialogue.text==DYNAMIC,"Fix4 original length must not truncate translated dialogue"):return
+        print("GODOT_FIX4_ORIGINAL_LENGTH_REVEAL_PASS")
     observed[DYNAMIC]=translated(DYNAMIC)
     print("GODOT_FIX21_FULL_SENTINEL_AND_SHORTER_DIALOGUE_PASS")
     var key=InputEventKey.new()

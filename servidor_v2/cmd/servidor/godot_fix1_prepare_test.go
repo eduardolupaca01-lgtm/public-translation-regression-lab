@@ -113,3 +113,12 @@ func TestGodotFix1SafeInstallDiagnostic(t *testing.T){
 	if got!="IA_GODOT_PUBLICAR_PUENTE_OS_5"||strings.Contains(got,"private"){t.Fatal(got)}
 	if godotIOPhase("PHASE",errors.New("IA_GODOT_EXISTENTE")).Error()!="IA_GODOT_EXISTENTE"{t.Fatal("known code lost")}
 }
+
+func TestGodotFix4MenuCaptionsKeepIdentifiersProtected(t *testing.T){
+ for _,source:=range []string{"START","PLAY","CONTINUE","OPTIONS","SETTINGS","EXIT"}{
+  if got:=godotPrepareParts(source);!reflect.DeepEqual(got,[]string{source}){t.Fatal(source,got)}
+ }
+ for _,source:=range []string{"SAVE_KEY","INTERNAL","MENU_START","1234","res://file.gd","[url=https://example.invalid]PLAY[/url]"}{
+  if godotPrepareEligible(source){t.Fatal("technical source admitted",source)}
+ }
+}

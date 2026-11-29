@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import stat
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SCHEMA="ia-servidor-godot-r1"
@@ -16,10 +17,12 @@ LETTERS=re.compile(r"[A-Za-z\u3040-\u30ff\u3400-\u9fff]")
 JA=re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 KEY=re.compile(r"^[A-Z0-9_]+$|^[A-Za-z_]\w*(?:\.\w+)+$|^(?:res|user|https?):")
 NUM=re.compile(r"\d+(?:[.,]\d+)*")
+MENU_CAPTIONS=frozenset(["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS"])
+MENU_TARGET=re.compile(r"^[A-ZÁÉÍÓÚÜÑ]{2,40}$")
 def eligible(s):
-    return isinstance(s,str) and 2<=len(s)<=4096 and bool(LETTERS.search(s)) and not KEY.search(s.strip()) and not any(c in s for c in "[]{}%\\\n\r\t<>/=\0")
+    return isinstance(s,str) and 2<=len(s)<=4096 and bool(LETTERS.search(s)) and (not KEY.search(s.strip()) or s.strip() in MENU_CAPTIONS) and not any(c in s for c in "[]{}%\\\n\r\t<>/=\0")
 def acceptable(s,t):
-    return eligible(s) and eligible(t) and s!=t and NUM.findall(s)==NUM.findall(t)
+    return eligible(s) and (eligible(t) or (s.strip() in MENU_CAPTIONS and isinstance(t,str) and bool(MENU_TARGET.fullmatch(t)))) and s!=t and NUM.findall(s)==NUM.findall(t)
 def ordinary(p,folder=False):
     try:
         st=p.lstat()
@@ -51,6 +54,10 @@ class GodotService:
         self.identity,self.neural,self.quality=identity,neural,quality
         self.side=side
         self.lock=threading.RLock()
+        self.priority_lock=threading.Lock()
+        self.live_waiters=0
+        self.last_live=time.monotonic()
+        self.auto_enabled=False
         self.token=secrets.token_hex(32)
         self.cache_hits=0
         self.model_calls={"en":0,"ja":0}
@@ -68,7 +75,22 @@ class GodotService:
         except BaseException:
             self.db.close()
             raise
+    def idle_for_preparation(self):
+        with self.priority_lock:
+            return self.live_waiters==0 and time.monotonic()-self.last_live>=.20
+
     def translate(self,s):
+        with self.priority_lock:
+            self.live_waiters+=1
+            self.last_live=time.monotonic()
+        try:
+            return self._translate(s)
+        finally:
+            with self.priority_lock:
+                self.live_waiters-=1
+                self.last_live=time.monotonic()
+
+    def _translate(self,s):
         if not eligible(s):return s
         lang="ja" if JA.search(s) else "en"
         with self.lock:
@@ -89,16 +111,19 @@ class GodotService:
             self.db.commit()
             self.accepted+=1
             return t
-    def prepared_snapshot(self):
+    def prepared_snapshot(self,require_marker=True):
         # No new inference, no arbitrary file input. Only a bounded,
         # model-keyed, validated SQLite snapshot from an owned preparation.
         empty={"schema":"ia-godot-prepared-cache-v1","pairs":{}}
-        marker=self.side/"prepared-v1.json"
-        try:
-            if not ordinary(marker) or marker.stat().st_size>4096:return empty
-            meta=json.loads(marker.read_text("utf8"))
-            if meta.get("schema")!="ia-godot-prepared-v1" or meta.get("model")!=self.identity:return empty
-        except (OSError,ValueError,AttributeError):return empty
+        if require_marker:
+            marker=self.side/"prepared-v1.json"
+            try:
+                if not ordinary(marker) or marker.stat().st_size>4096:return empty
+                meta=json.loads(marker.read_text("utf8"))
+                if meta.get("schema")!="ia-godot-prepared-v1" or meta.get("model")!=self.identity:return empty
+            except (OSError,ValueError,AttributeError):return empty
+        elif not self.auto_enabled:
+            return empty
         pairs={}
         total=128
         with self.lock:
@@ -170,16 +195,16 @@ def handler(service):
             try:self.wfile.write(raw)
             except OSError:pass
         def do_POST(self):
-            if self.path not in ("/translate","/prepared") or not secrets.compare_digest(self.headers.get("Authorization",""),"Bearer "+service.token):
+            if self.path not in ("/translate","/prepared","/warm") or not secrets.compare_digest(self.headers.get("Authorization",""),"Bearer "+service.token):
                 self.reply(403,{});return
             try:
                 size=int(self.headers.get("Content-Length","0"))
                 if not 0<size<=32768:raise ValueError()
                 self.connection.settimeout(10)
                 payload=json.loads(self.rfile.read(size))
-                if self.path=="/prepared":
+                if self.path in ("/prepared","/warm"):
                     if payload!={}:raise ValueError()
-                    self.reply(200,service.prepared_snapshot())
+                    self.reply(200,service.prepared_snapshot(require_marker=self.path=="/prepared"))
                     return
                 s=payload.get("source")
                 if not isinstance(s,str) or len(s)>4096:raise ValueError()
@@ -202,7 +227,7 @@ def run_godot(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint
     active=side/"active.lock"
     lock=active.open("x")
     session=side/f"session-{nonce}.json"
-    server=service=None
+    server=service=auto=None
     published=False
     try:
         if (root/".ia-godot-install.lock").exists() or session.exists():raise ValueError("IA_GODOT_OPERACION_BLOQUEADA")
@@ -215,6 +240,8 @@ def run_godot(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint
         with session.open("x",encoding="ascii") as f:
             published=True
             json.dump({"schema":SCHEMA,"nonce":nonce,"parent":parent,"port":server.server_port,"token":service.token},f)
+        from godot_auto_prepare import start_auto_preparation
+        auto=start_auto_preparation(service,nonce)
         checkpoint("IA_GODOT_MOTOR_LISTO")
         server.serve_forever(poll_interval=.25)
     finally:
@@ -223,6 +250,7 @@ def run_godot(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint
         # failure, not a false "ready to copy" receipt.
         try:
             try:
+                if auto is not None:auto.close()
                 if server is not None:server.server_close()
             finally:
                 if service is not None:
