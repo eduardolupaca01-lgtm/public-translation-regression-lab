@@ -4,7 +4,6 @@ package main
 // and absolute file offsets (including when the PCK is embedded).
 // Based on official 3.0/3.6 loader and exporter; read-only.
 import (
- "bytes"
  "crypto/md5"
  "encoding/binary"
  "io"
