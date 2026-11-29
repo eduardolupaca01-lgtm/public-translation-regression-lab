@@ -18,9 +18,9 @@ func iaCreateGodotControls(ui *iaUI){
  ui.godotPrepBtn=iaControl(h,"BUTTON","3. PREPARAR TRADUCCIONES",0,230,367,390,38,iaCmdGodotPrepare)
  ui.godotPlay=iaControl(h,"BUTTON","4. JUGAR GODOT ANTIGUO (QA)",0,630,367,382,38,iaCmdGodotPlay)
  ui.godotLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
- ui.godotStatus=iaControl(h,"STATIC","Godot R9: 1.x/2.x experimental; 3.x/4.x sin cambios.",0,230,664,773,39,0)
+ ui.godotStatus=iaControl(h,"STATIC","Godot: preparación local en exportaciones verificadas.",0,230,664,773,39,0)
  ui.godotRecover=iaControl(h,"BUTTON","Restaurar Godot",0,501,710,274,36,iaCmdGodotRecover)
- iaGodotLog(ui,"[IA_GODOT_R9] OPUS local. Godot antiguo: solo presentación autorizada y lanzamiento verificado.")
+ iaGodotLog(ui,"[IA_GODOT_FIX2] OPUS local. Godot 1.x–4.x: preparación previa de recursos legibles; antiguo: presentación autorizada.")
 }
 func iaGodotLog(ui *iaUI,s string){
  if ui.godotLogText!=""{ui.godotLogText+="\r\n"};ui.godotLogText+=s

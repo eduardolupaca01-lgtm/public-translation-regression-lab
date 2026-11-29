@@ -334,6 +334,8 @@ def export_payload(exe,template,version,embedded):
     return None
 
 
+PREP_TEXT="Thank you for your help.\nおはようございます。\n"
+
 def export_fixture(version,out,architecture="x64",embedded=False,controls=False):
     if sys.platform!="linux":raise RuntimeError("Official isolated Linux exporter required")
     out=out.resolve()
@@ -355,6 +357,7 @@ def export_fixture(version,out,architecture="x64",embedded=False,controls=False)
             "engine.cfg":'[application]\nname="Legacy exported QA"\nmain_scene="res://probe.scn"\n[autoload]\nOriginalGame="res://original.gd"\n[display]\nwidth=1024\nheight=576\n[locale]\ntest="en"\n',
             "game.gd":controls_game(GAME) if controls else GAME,"original.gd":ORIGINAL,
         }
+        if controls:files["dialogue.txt"]=PREP_TEXT
         for path,value in files.items():(project/path).write_text(value,encoding="utf8")
         (project/"generate.gd").write_text(GENERATOR,encoding="utf8")
         def command(*args,timeout=180):
@@ -374,6 +377,7 @@ def export_fixture(version,out,architecture="x64",embedded=False,controls=False)
         if version=="2.1.6":
             # This release added these keys to its export config reader.
             preset=preset.replace('filter=""\n','filter=""\nfilter_exclude=""\nfilter_exclude_dir=""\n',1)
+        if controls:preset=preset.replace('filter=""\n','filter="*.txt"\n',1)
         (project/"export.cfg").write_text(preset,encoding="utf8")
         original=work/"export";original.mkdir()
         exe=original/"Game.exe"
@@ -528,12 +532,14 @@ def launch(installer,bundle,root,work,tag,mode,embedded=False,controls=False):
     print(tag,"GODOT_R9_REAL_NATIVE_PASS",json.dumps(observed,ensure_ascii=False),flush=True)
     return observed
 
-def stats(root,cold,previous=None,controls=False):
+def stats(root,cold,previous=None,controls=False,prepared=False):
     data=json.loads((root/SIDE/"worker-stats-v1.json").read_text("utf8"))
     session=data.get("session","")
     count=4 if controls else 3
-    calls={"en":count-1,"ja":1} if cold else {"en":0,"ja":0}
-    if data.get("schema")!="ia-godot-worker-stats-v1" or not re.fullmatch(r"[a-f0-9]{32}",session) or session==previous or data.get("model_calls")!=calls or data.get("cache_hits")!=(0 if cold else count) or data.get("accepted")!=(count if cold else 0) or data.get("rejected")!=0:
+    calls=({"en":count-2,"ja":0} if prepared else {"en":count-1,"ja":1}) if cold else {"en":0,"ja":0}
+    hits=(2 if prepared else 0) if cold else count
+    accepted=count-hits if cold else 0
+    if data.get("schema")!="ia-godot-worker-stats-v1" or not re.fullmatch(r"[a-f0-9]{32}",session) or session==previous or data.get("model_calls")!=calls or data.get("cache_hits")!=hits or data.get("accepted")!=accepted or data.get("rejected")!=0:
         raise RuntimeError("Legacy real inference/cache contract: "+repr(data))
     return session
 
@@ -610,8 +616,24 @@ def accept(artifact_root,installer,worker,models,packaged=False,architecture="x6
                     if owner.get("engine_sha256")!=expected or owner.get("bridge_sha256")!=sha(BRIDGE) or owner.get("target",{}).get("launcher_sha256")!=originals["Game.exe"] or owner.get("target",{}).get("kind")!=kind or owner.get("target",{}).get("launcher")!="Game.exe" or owner.get("target",{}).get("pack")!=("Game.exe" if embedded else "data.pck") or owner.get("target",{}).get("pack_sha256")!=originals["Game.exe" if embedded else "data.pck"]:
                         raise RuntimeError("Original export/model ownership differs")
                     if (side/"memory-v1.sqlite3").exists():raise RuntimeError("Installer seeded translation memory")
+                    prepared=controls and os.environ.get("IA_GODOT_FIX2_PREPARE_QA")=="1"
+                    if prepared:
+                        if r.get("source",{}).get("dialogue.txt")!=digest_text(PREP_TEXT):
+                            raise RuntimeError("Official preparation fixture missing")
+                        command=[installer,"--godot-prepare","--game",exe]
+                        if bundle is not None:command+=["--package",bundle]
+                        first=run(command,timeout=300)
+                        if "IA_GODOT_PREPARACION_LISTA" not in first or "candidatos=2" not in first or "nuevas=2" not in first or "rechazadas=0" not in first:
+                            raise RuntimeError("Legacy preparation failed: "+first)
+                        second=run(command,timeout=300)
+                        if "nuevas=0" not in second or "memoria=2" not in second or "rechazadas=0" not in second:
+                            raise RuntimeError("Legacy prepared memory failed: "+second)
+                        if (side/"active.lock").exists() or list(side.glob("legacy-session-*")):
+                            raise RuntimeError("Preparation launched original game")
+                        verify_original(root,originals)
+                        print("GODOT_FIX2_LEGACY_PREPARED_BEFORE_GAME_PASS",version,architecture,flush=True)
                     observed=launch(installer,bundle,root,sub,"cold","installed",embedded=embedded,controls=controls)
-                    session=stats(root,True,controls=controls)
+                    session=stats(root,True,controls=controls,prepared=prepared)
                     read_memory(root,identity,observed)
                     if launch(installer,bundle,root,sub,"warm","installed",embedded=embedded,controls=controls)!=observed:
                         raise RuntimeError("Warm cache changed native translation")

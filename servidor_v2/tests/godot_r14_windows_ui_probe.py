@@ -63,7 +63,7 @@ def smoke(exe):
         title(window,buf,len(buf))
         if "Servidor R46" not in buf.value:
             raise RuntimeError("Unexpected Servidor UI title")
-        controls={id_:item(window,id_) for id_ in (301,303,113,114,115,116,117)}
+        controls={id_:item(window,id_) for id_ in (301,303,113,114,115,116,117,118)}
         if any(not h for h in controls.values()):
             raise RuntimeError("Native Godot navigation or actions missing")
         def select(id_):
@@ -74,12 +74,12 @@ def smoke(exe):
         def godot_page():
             return bool(visible(controls[113]) and enabled(controls[113])
                         and all(visible(controls[i]) for i in (114,115,116))
-                        and all(not enabled(controls[i]) for i in (114,115,116,117))
-                        and not visible(controls[117]))
+                        and all(not enabled(controls[i]) for i in (114,115,116,117,118))
+                        and not visible(controls[117]) and not visible(controls[118]))
         select(303)
         wait("Godot unselected page",godot_page)
         select(301)
-        wait("leave Godot page",lambda:all(not visible(controls[i]) for i in (113,114,115,116,117)))
+        wait("leave Godot page",lambda:all(not visible(controls[i]) for i in (113,114,115,116,117,118)))
         select(303)
         wait("return to Godot page",godot_page)
         if not post(window,0x0010,0,0):

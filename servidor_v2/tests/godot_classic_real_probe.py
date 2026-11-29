@@ -67,8 +67,23 @@ def exercise(editor,installer,bundle,root,selected,family,work,tag,expected,iden
     for name in ("memory-v1.sqlite3","worker-stats-v1.json","worker-startup.json","active.lock"):
         if (side/name).exists():raise RuntimeError("Install started worker or seeded cache")
     if list(side.glob("session-*.json")):raise RuntimeError("Unexpected installer session")
+    prepared=selected.suffix.lower()==".exe" and os.environ.get("IA_GODOT_FIX2_PREPARE_QA")=="1"
+    if prepared:
+        command=[installer,"--godot-prepare","--game",selected]
+        if bundle is not None:command+=["--package",bundle]
+        first=run(command,timeout=300)
+        if "IA_GODOT_PREPARACION_LISTA" not in first or "candidatos=2" not in first or "nuevas=2" not in first or "rechazadas=0" not in first:
+            raise RuntimeError("Classic preparation failed: "+first)
+        second=run(command,timeout=300)
+        if "nuevas=0" not in second or "memoria=2" not in second or "rechazadas=0" not in second:
+            raise RuntimeError("Classic prepared memory failed: "+second)
+        if (side/"active.lock").exists() or list(side.glob("session-*.json")):
+            raise RuntimeError("Preparation launched game or left active worker")
+        require_quiet_memory(root)
+        verify_original(root,original)
+        print("GODOT_FIX2_CLASSIC_PREPARED_BEFORE_GAME_PASS",family,tag,flush=True)
     observed=launch(editor,root,selected,family,work,tag+"-cold",real=True)
-    session=read_stats(root,None,True)
+    session=read_stats(root,None,True,prepared=prepared)
     read_memory(root,identity,observed)
     warm=launch(editor,root,selected,family,work,tag+"-warm",real=True)
     if warm!=observed:raise RuntimeError("Reopened translation differs")

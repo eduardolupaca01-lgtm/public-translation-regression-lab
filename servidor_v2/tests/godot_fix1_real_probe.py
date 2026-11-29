@@ -77,7 +77,8 @@ func probe():
     var bridge=get_node_or_null("/root/IAGodotBridge")
     var data=JSON.parse_string(FileAccess.get_file_as_string("res://dialogue.json"))
     if not check(data is Dictionary and data.dialogues.size()==7,"original text resource"):return
-    if not check(Engine.get_version_info().major==4 and Engine.get_version_info().minor==7 and Engine.get_version_info().patch==2 and OS.has_feature("template"),"official runtime"):return
+    var version=Engine.get_version_info()
+    if not check(str(version.major)+"."+str(version.minor)+"."+str(version.patch)==OS.get_environment("IA_GODOT_FIX2_EXPECT_VERSION") and OS.has_feature("template"),"official runtime"):return
     if OS.get_environment("IA_GODOT_FIX1_MODE")=="plain":
         if not check(bridge==null and translated(DIALOGUE)==DIALOGUE,"original activation"):return
         receipt("ORIGINAL_OK")
@@ -130,7 +131,10 @@ func probe():
     list.select(0)
     var protected=make_label(host,"Hello %s",370)
     var disabled=make_label(host,"Protected original text",410)
-    disabled.auto_translate_mode=Node.AUTO_TRANSLATE_MODE_DISABLED
+    if disabled.has_method("set_auto_translate_mode"):
+        disabled.call("set_auto_translate_mode",2)
+    else:
+        disabled.call("set_auto_translate",false)
     var unsupported=RichTextLabel.new()
     unsupported.bbcode_enabled=true
     unsupported.text="[url=example]Do not change[/url]"
@@ -225,7 +229,11 @@ def main():
     p.add_argument("--installer",type=Path,required=True)
     p.add_argument("--worker",type=Path,required=True)
     p.add_argument("--models",type=Path,required=True)
+    p.add_argument("--version",choices=["4.0.4","4.1.4","4.2.2","4.3","4.4.1","4.5.1","4.6.3","4.7.2"],default="4.7.2")
+    p.add_argument("--packaged",action="store_true")
     a=p.parse_args()
+    family=".".join(a.version.split(".")[:2])
+    os.environ["IA_GODOT_FIX2_EXPECT_VERSION"]=a.version if a.version.count(".")==2 else a.version+".0"
     if sys.platform!="win32":raise RuntimeError("Actual Windows export required")
     worker=a.worker.resolve();models=a.models.resolve()
     expected=expected_engine(worker,models)
@@ -234,13 +242,15 @@ def main():
     templates=Path(os.environ["GODOT43_TEMPLATES"])
     with tempfile.TemporaryDirectory(prefix="godot-fix2-export-",ignore_cleanup_errors=True) as tmp:
         work=Path(tmp)
-        bundle=work/"QA-ONLY.exe"
-        build(a.installer.resolve(),worker,BASE/"plugin/IATraductora.js",models,bundle)
+        bundle=a.installer.resolve() if a.packaged else work/"QA-ONLY.exe"
+        if not a.packaged:
+            build(a.installer.resolve(),worker,BASE/"plugin/IATraductora.js",models,bundle)
+        package_sha=sha(bundle)
         template=extract_template(templates,work)
         for embedded in (False,True):
             tag="embedded" if embedded else "external"
             sub=work/tag;sub.mkdir()
-            exe=export(editor,template,sub,embedded,script=SCRIPT,version="4.7",resources={"dialogue.json":RESOURCE})
+            exe=export(editor,template,sub,embedded,script=SCRIPT,version=family,resources={"dialogue.json":RESOURCE})
             # Compile with an ASCII-only custom template path. Move the
             # entire original export before installation to retain Unicode QA.
             copied=sub/"copia 日本語"
@@ -277,6 +287,8 @@ def main():
                 verify_original(folder,hashes)
                 if sha(folder/SIDE/"memory-v1.sqlite3")!=dbsha or (folder/"override.cfg").exists() or (folder/"ia_godot_bridge").exists():raise RuntimeError("Restore modified original/cache")
             launch(exe,sub,"restored",True)
-            print(tag,"GODOT_FIX1_REAL_RESTORE_AND_CACHE_PASS",flush=True)
+            print(tag,"GODOT_FIX1_REAL_RESTORE_AND_CACHE_PASS",a.version,flush=True)
+        if sha(bundle)!=package_sha:raise RuntimeError("Full package changed during preparation validation")
+        print("GODOT_FIX2_MODERN_PREPARATION_FAMILY_PASS",a.version,package_sha,flush=True)
 
 if __name__=="__main__":main()

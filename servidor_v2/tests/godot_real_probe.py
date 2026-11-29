@@ -99,14 +99,16 @@ def read_memory(root,identity,observed):
         raise RuntimeError("Rendered translations do not match exact model-keyed SQLite records")
     return sha(db)
 
-def read_stats(root,previous,cold):
+def read_stats(root,previous,cold,prepared=False):
     path=root/SIDE/"worker-stats-v1.json"
     data=json.loads(path.read_text("utf8"))
     session=data.get("session","")
     if data.get("schema")!="ia-godot-worker-stats-v1" or not re.fullmatch(r"[a-f0-9]{32}",session) or session==previous:
         raise RuntimeError("Missing current worker statistics")
-    calls={"en":3,"ja":1} if cold else {"en":0,"ja":0}
-    if data.get("model_calls")!=calls or data.get("cache_hits")!=(0 if cold else 4) or data.get("accepted")!=(4 if cold else 0) or data.get("rejected")!=0:
+    calls=({"en":2,"ja":0} if prepared else {"en":3,"ja":1}) if cold else {"en":0,"ja":0}
+    hits=(2 if prepared else 0) if cold else 4
+    accepted=4-hits if cold else 0
+    if data.get("model_calls")!=calls or data.get("cache_hits")!=hits or data.get("accepted")!=accepted or data.get("rejected")!=0:
         raise RuntimeError("Model/cache contract failed: "+repr({k:v for k,v in data.items() if k!="session"}))
     print("GODOT_R3_WORKER", "cold" if cold else "cached", "calls",calls,"hits",data["cache_hits"],flush=True)
     return session

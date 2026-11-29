@@ -54,20 +54,21 @@ func TestGodotFix2AllNineteenPreparationProfiles(t *testing.T){
      pack=fix2OldTextPack(t,major,minor,format,off)
     }else{
      pack=godotFix1Pack(t,map[string][]byte{"project.binary":godotR2Config("application/run/main_scene"),"dialogue.json":[]byte("{\"text\":\"Thank you for your help.\",\"choice\":\"Continue please\"}")})
-     // The modern fixture writes format 4; use the previously tested
-     // family header with its format-specific directory layout for v2.
+     // Convert the authored v4 fixture into the original v2 directory-first
+     // layout without changing any entry names, bytes or checksums.
+     u:=binary.LittleEndian
      if format==2{
-      p:=godotR2FixturePack(t,"res://dialogue.json",0,0,"application/run/main_scene")
-      // v2 inventory is tested by existing contracts; this test requires
-      // a real text candidate for old packs and v3/v4, and validates the
-      // exact modern profile admission for v2 without reformatting bytes.
-      raw,e:=os.ReadFile(p);if e!=nil{t.Fatal(e)}
-      pack=raw
-      binary.LittleEndian.PutUint32(pack[12:],minor)
-      if embedded{binary.LittleEndian.PutUint32(pack[20:],2)}
+      directory:=int(u.Uint64(pack[32:40]))
+      table:=append([]byte(nil),pack[directory+4:]...)
+      data:=append([]byte(nil),pack[104:directory]...)
+      h:=append([]byte(nil),pack[:100]...)
+      u.PutUint32(h[4:],2);u.PutUint32(h[12:],minor)
+      u.PutUint32(h[20:],2);u.PutUint64(h[24:],uint64(100+len(table)))
+      u.PutUint32(h[96:],u.Uint32(pack[directory:directory+4]))
+      pack=append(append(h,table...),data...)
      }else{
-      binary.LittleEndian.PutUint32(pack[4:],format)
-      binary.LittleEndian.PutUint32(pack[12:],minor)
+      u.PutUint32(pack[4:],format)
+      u.PutUint32(pack[12:],minor)
      }
     }
     var raw []byte
@@ -81,7 +82,7 @@ func TestGodotFix2AllNineteenPreparationProfiles(t *testing.T){
     d.Root=root;d.Kind=kind;d.PackPath=path;d.PackOffset=off;d.ExportReady=true
     if !godotPrepareProfile(d){t.Fatal("family not admitted",d)}
     result,e:=godotPrepareScan(d,hash(raw));if e!=nil{t.Fatal(major,minor,kind,e)}
-    if format!=2&&!reflect.DeepEqual(result.Sources,[]string{"Continue please","Thank you for your help."}){t.Fatal(major,minor,kind,result)}
+    if !reflect.DeepEqual(result.Sources,[]string{"Continue please","Thank you for your help."}){t.Fatal(major,minor,kind,result)}
     if after,e:=os.ReadFile(path);e!=nil||!bytes.Equal(after,raw){t.Fatal("original modified",e)}
     d.Encrypted=true;d.ExportReady=false
     if godotPrepareProfile(d){t.Fatal("blocked package admitted")}

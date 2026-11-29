@@ -488,7 +488,7 @@ func main(){
  godotRecoverFlag:=flag.Bool("godot-recover",false,"Desactivar complemento Godot propio")
  godotInspectFlag:=flag.Bool("godot-inspect",false,"Diagnóstico Godot de solo lectura")
  godotStatusFlag:=flag.Bool("godot-status",false,"Estado Godot")
- godotPrepareFlag:=flag.Bool("godot-prepare",false,"Preparar memoria de recursos de texto Godot 4.7 sin abrir el juego")
+ godotPrepareFlag:=flag.Bool("godot-prepare",false,"Preparar memoria de recursos de texto Godot sin abrir el juego")
  flag.Parse()
  if *godotPrepareFlag{
   valid:=*exe!=""&&flag.NArg()==0
