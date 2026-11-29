@@ -1,7 +1,6 @@
-name: Servidor R46 Godot 4.7 Fix1 - prepared OPUS and dynamic dialogues (QA only)
+name: Servidor R46 Godot Fix2 - initial genuine OPUS gate
 on:
-  push:
-    branches: [feature/servidor-r46-godot47-fix1]
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
