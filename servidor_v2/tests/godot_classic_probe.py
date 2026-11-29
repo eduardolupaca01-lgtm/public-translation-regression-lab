@@ -191,11 +191,16 @@ def download(version,work):
     print("GODOT_CLASSIC_VERSION",version,"exit",result.returncode,flush=True)
     return binary
 
-def prepare(root):
+def prepare(root,stress=False):
     root.mkdir()
     (root/"project.godot").write_text('config_version=3\n[application]\nconfig/name="Godot classic lab"\nrun/main_scene="res://probe.tscn"\n[display]\nwindow/size/width=1024\nwindow/size/height=576\n[locale]\ntest="en"\n',encoding="utf8")
     (root/"probe.tscn").write_text(SCENE,encoding="utf8")
-    (root/"probe.gd").write_text(SCRIPT,encoding="utf8")
+    script=SCRIPT
+    if stress:
+        from godot_fix31_old_stress import classic_script
+        script=classic_script(SCRIPT)
+        (root/"qa-catalogues").mkdir()
+    (root/"probe.gd").write_text(script,encoding="utf8")
     (root/"override.cfg").write_text(OVERRIDE,encoding="utf8")
     hook=root/"ia_godot_bridge";hook.mkdir()
     shutil.copyfile(BRIDGE,hook/"bridge.gd")
@@ -213,18 +218,18 @@ def prepare(root):
         "bridge_sha256":sha(hook/"bridge.gd"),"override_sha256":sha(root/"override.cfg"),"engine_sha256":files}),encoding="utf8")
     return side,exe
 
-def launch(binary,root,family,missing=False):
+def launch(binary,root,family,missing=False,stress=False):
     # Old Linux Godot OS.execute(false) can inherit the parent's stdout.
     # A pipe-based communicate() waits for that descriptor to close, while
     # the worker waits for the parent to be reaped. A file plus wait()
     # observes the actual Godot process exit, not its child's pipe lifetime.
     log=root.parent/(root.name+"-classic.log")
-    env=dict(os.environ,IA_CLASSIC_FAMILY=family,IA_CLASSIC_MISSING="1" if missing else "0")
+    env=dict(os.environ,IA_CLASSIC_FAMILY=family,IA_CLASSIC_MISSING="1" if missing else "0",IA_GODOT_FIX31_STRESS="1" if stress else "0")
     timed_out=False
     with log.open("wb") as out:
         p=subprocess.Popen([str(binary),"--path",str(root),"--language","en","--verbose"],cwd=root,env=env,stdout=out,stderr=subprocess.STDOUT)
         try:
-            code=p.wait(timeout=45)
+            code=p.wait(timeout=180 if stress else 45)
         except subprocess.TimeoutExpired:
             timed_out=True
             p.kill()
@@ -233,6 +238,8 @@ def launch(binary,root,family,missing=False):
     print(output,flush=True)
     marker="GODOT_CLASSIC_MISSING_WORKER_PASS" if missing else "GODOT_CLASSIC_NATIVE_CONTRACT_PASS"
     if timed_out:raise RuntimeError("Godot classic process timeout (full child log above)")
+    if stress and "GODOT_FIX31_100000_CLASSIC_NATIVE_PASS" not in output:
+        raise RuntimeError("Missing actual 100000-node classic regression")
     if code or marker not in output or "SCRIPT ERROR" in output or "GODOT_CLASSIC_FAILURE" in output:
         raise RuntimeError("Native classic test failed, engine exit="+str(code))
 
@@ -253,15 +260,19 @@ def wait_memory(side,cold):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--version",choices=SIZES,required=True)
+    p.add_argument("--catalogue-dir",type=Path)
     a=p.parse_args()
     family=".".join(a.version.split(".")[:2])
     with tempfile.TemporaryDirectory(prefix="godot-classic-") as tmp:
         work=Path(tmp)
         binary=download(a.version,work)
-        root=work/"project";side,exe=prepare(root)
+        root=work/"project";side,exe=prepare(root,stress=a.catalogue_dir is not None)
         originals={n:sha(root/n) for n in ("project.godot","probe.gd","probe.tscn")}
-        launch(binary,root,family)
+        launch(binary,root,family,stress=a.catalogue_dir is not None)
         wait_memory(side,True)
+        if a.catalogue_dir is not None:
+            from godot_fix31_old_stress import copy_catalogues
+            copy_catalogues(root,a.catalogue_dir)
         launch(binary,root,family)
         before=wait_memory(side,False)
         moved=work/"moved";shutil.copytree(root,moved)

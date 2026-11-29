@@ -51,16 +51,16 @@ func _initialize():
     TranslationServer.add_translation(native)
     if not check(String(TranslationServer.translate("QA_DIALOGUE"))==DIALOGUE,"original native key resolved"):return''')
     script=replace_once(script,'''    # Deliberately outside current_scene, like an autoload dialogue manager.
-    var host=Control.new()''','''    # An inert world with 37,000 ordinary nodes, created before a
+    var host=Control.new()''','''    # An inert world with 100,000 ordinary nodes, created before a
     # deeply nested dialogue. No proprietary game or visual assets.
     var world=Node.new()
     get_tree().root.add_child(world)
-    for group in range(200):
+    for group in range(400):
         var branch=Node.new()
         world.add_child(branch)
-        for index in range(185):
+        for index in range(250):
             branch.add_child(Node.new())
-    if not check(get_tree().get_node_count()>37000,"large world did not exist"):return
+    if not check(get_tree().get_node_count()>100000,"large world did not exist"):return
     var holder=Node.new()
     get_tree().root.add_child(holder)
     for level in range(5):
@@ -77,10 +77,13 @@ func _initialize():
     if not check(bridge.surface_index.has(removed_id),"dynamic control not indexed"):return
     temporary.free()
     if not check(not bridge.surface_index.has(removed_id),"removed control still indexed"):return
-    if not check(bridge.surface_index.size()<100,"world objects incorrectly indexed as text"):return
+    if not check(bridge.surface_index.size()<100 and bridge.MAX_INDEXED_SURFACES==100000,"world objects incorrectly indexed as text"):return
+    bridge._begin_index()
     deadline=Time.get_ticks_msec()+180000''')
     script=replace_once(script,'''    observed[DYNAMIC]=translated(DYNAMIC)''','''    if not check(String(TranslationServer.translate("QA_DIALOGUE"))==DIALOGUE,"native original catalogue changed"):return
-    if not check(bridge.last_omitted["limit"]==0 and bridge.surface_index.has(dialogue.get_instance_id()),"world traversal still loses dialogue"):return
+    while not bridge.index_ready and Time.get_ticks_msec()<deadline:
+        await get_tree().create_timer(0.05).timeout
+    if not check(bridge.index_ready and bridge.indexed_world_nodes>=100000 and bridge.last_omitted["limit"]==0 and bridge.index_overflow==0 and bridge.surface_index.has(dialogue.get_instance_id()),"world traversal still loses dialogue"):return
     observed[DYNAMIC]=translated(DYNAMIC)
-    print("GODOT_FIX3_LARGE_WORLD_NATIVE_CATALOGUE_PASS")''')
+    print("GODOT_FIX31_100000_WORLD_NATIVE_CATALOGUE_PASS")''')
     return script,resources

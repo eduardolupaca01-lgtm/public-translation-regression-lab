@@ -280,7 +280,7 @@ def atomic_json(path,data):
         os.fsync(f.fileno())
     os.replace(tmp,path)
 
-def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None):
+def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None,stress=False):
     if invalid_session is not None and not missing:
         raise ValueError("Invalid-session test must expect fail-open")
     side=root/SIDE
@@ -306,13 +306,13 @@ def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None)
     has_mailbox=not missing or invalid_session is not None
     env=dict(os.environ,IA_GODOT_LEGACY_MAILBOX=str(mailbox) if has_mailbox else "",IA_GODOT_LEGACY_TOKEN=token if has_mailbox else "",
              IA_GODOT_LEGACY_RECEIPT=str(receipt),IA_GODOT_LEGACY_MISSING="1" if missing else "0",
-             IA_GODOT_LEGACY_KEYS=str(keys),LIBGL_ALWAYS_SOFTWARE="1",GALLIUM_DRIVER="llvmpipe",LP_NUM_THREADS="2")
+             IA_GODOT_LEGACY_KEYS=str(keys),IA_GODOT_FIX31_STRESS="1" if stress else "0",LIBGL_ALWAYS_SOFTWARE="1",GALLIUM_DRIVER="llvmpipe",LP_NUM_THREADS="2")
     command=[str(binary),"-path",str(root),"-lang","en","-v","-w","-r","1024x576","-script","res://probe.gd"]
     try:
         with log.open("wb") as out:
             proc=subprocess.Popen(["stdbuf","-oL","-eL"]+command,cwd=root,env=env,stdout=out,stderr=subprocess.STDOUT)
             try:
-                end=time.monotonic()+40
+                end=time.monotonic()+(180 if stress else 40)
                 while proc.poll() is None and time.monotonic()<end:
                     if keys.is_file():
                         key=keys.read_text("utf8")
@@ -363,6 +363,8 @@ def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None)
     wanted="GODOT_LEGACY_MISSING_PASS" if missing else "GODOT_LEGACY_NATIVE_PASS"
     result=receipt.read_text("utf8") if receipt.is_file() else ""
     output=log.read_text("utf8",errors="replace")
+    if stress and "GODOT_FIX31_100000_LEGACY_NATIVE_PASS" not in output:
+        raise RuntimeError("Missing actual 100000-node legacy regression")
     if code!=0 or result!=wanted or "SCRIPT ERROR" in output or "Parse Error" in output or "GODOT_LEGACY_FAILURE" in output:
         raise RuntimeError(f"{tag} exit={code} receipt={result}")
     if not missing:
@@ -378,16 +380,25 @@ def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None)
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--version",choices=ASSETS,required=True)
+    p.add_argument("--catalogue-dir",type=Path)
     a=p.parse_args()
     with tempfile.TemporaryDirectory(prefix="godot-legacy12-native-") as temp:
         work=Path(temp)
         binary=download(a.version,work)
         root=work/"project";root.mkdir()
         (root/"engine.cfg").write_text('[application]\nname="Legacy source laboratory"\n[display]\nwidth=1024\nheight=576\n[locale]\ntest="en"\n',encoding="utf8")
-        (root/"probe.gd").write_text(SCRIPT,encoding="utf8")
+        script=SCRIPT
+        if a.catalogue_dir is not None:
+            from godot_fix31_old_stress import legacy_script
+            script=legacy_script(SCRIPT)
+            (root/"qa-catalogues").mkdir()
+        (root/"probe.gd").write_text(script,encoding="utf8")
         shutil.copyfile(BRIDGE,root/"bridge.gd")
         hashes={p.name:sha(p) for p in root.iterdir() if p.is_file()}
-        run_case(binary,root,work,"cold",cold=True)
+        run_case(binary,root,work,"cold",cold=True,stress=a.catalogue_dir is not None)
+        if a.catalogue_dir is not None:
+            from godot_fix31_old_stress import copy_catalogues
+            copy_catalogues(root,a.catalogue_dir)
         run_case(binary,root,work,"warm")
         db=root/SIDE/"memory-v1.sqlite3"
         before=sha(db)

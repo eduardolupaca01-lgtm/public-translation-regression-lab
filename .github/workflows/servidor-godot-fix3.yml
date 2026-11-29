@@ -1,7 +1,6 @@
-name: Servidor R46 Godot Fix3 - native catalogue and large-world focused acceptance
+name: Servidor R46 Godot Fix3.1 - native catalogues and 100000-node focused acceptance
 on:
-  push:
-    branches: [feature/servidor-r46-godot-fix3]
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

@@ -149,6 +149,8 @@ func _catalog():
     scene_id = 0
 
 func _process(delta):
+    if not index_ready:
+        _index_step()
     elapsed += delta
     if elapsed < 0.06:
         return
@@ -520,8 +522,9 @@ func _index_step():
     # A stack contains one frame per active ancestor, not one entry per
     # sprite. Traverse from the latest root children towards old autoloads.
     # New/reparented nodes are also covered by the scene-tree signals.
-    var budget := 384
-    while budget>0 and not bootstrap_stack.is_empty():
+    var budget := 1024
+    var until = Time.get_ticks_msec()+4
+    while budget>0 and not bootstrap_stack.is_empty() and Time.get_ticks_msec()<until:
         budget-=1
         var frame: Dictionary=bootstrap_stack.back()
         var n=frame["ref"].get_ref()
@@ -543,8 +546,6 @@ func _index_step():
     index_ready=bootstrap_stack.is_empty()
 
 func _scan():
-    if not index_ready:
-        _index_step()
     var scene = get_tree().current_scene
     var id = scene.get_instance_id() if scene!=null else 0
     if scene_id!=id:
