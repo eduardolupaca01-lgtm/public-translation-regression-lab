@@ -25,10 +25,10 @@ from godot_runtime import GodotService
 
 BRIDGE=BASE/"cmd/servidor/godot_assets/bridge_legacy12.gd"
 ASSETS={
-    "1.0":("Godot_v1.0_stable_linux_server.64.zip",9008149,"2614ae0f0e12183a8158d2927a19141daba6f2e45b69e5118921568276307864"),
-    "1.1":("Godot_v1.1_stable_linux_server_portable.64.zip",9624162,"aeef22dde37b1e35e8c59a445e4eae89d52424680027296f33b8434f3467e2dd"),
-    "2.0":("Godot_v2.0_stable_linux_server.64.zip",11055931,None),
-    "2.1.6":("Godot_v2.1.6-stable_linux_server.64.zip",16884729,None),
+    "1.0":("Godot_v1.0_stable_x11.64.zip",9340129,"f5d52f0123bf9aa6d62cd2e1fcf140abe1495f2346be83c23b3309b8bff46c0c"),
+    "1.1":("Godot_v1.1_stable_x11_portable.64.zip",9914211,"d617a52219af4df5510c4957e94a3243afc31ca0895a17f25a8f5a11061eda59"),
+    "2.0":("Godot_v2.0_stable_x11.64.zip",12427183,None),
+    "2.1.6":("Godot_v2.1.6-stable_x11.64.zip",17646255,None),
 }
 SCHEMA="ia-godot-legacy-mailbox-v1"
 SIDE="IA Traductora Godot"
@@ -103,6 +103,7 @@ func fail(reason):
 func _start_fixture():
     if bridge!=null:
         return
+    print("GODOT_LEGACY_START_FIXTURE")
     TranslationServer.set_locale("en")
     original_catalog=Translation.new()
     original_catalog.set_locale("en")
@@ -120,6 +121,7 @@ func _start_fixture():
     button.set_text("Continue please")
     button.connect("pressed",self,"button_pressed")
     get_root().add_child(button)
+    print("GODOT_LEGACY_ORIGINAL_CONTROLS_READY")
     bridge=load("res://bridge.gd").new()
     get_root().add_child(bridge)
     deadline=OS.get_ticks_msec()+20000
@@ -138,12 +140,16 @@ func native_layout(n,s):
     ref.queue_free()
     return n.get_total_character_count()==count
 
-func f10():
-    var key=InputEvent()
-    key.type=InputEvent.KEY
-    key.scancode=KEY_F10
-    key.pressed=true
-    get_root().input(key)
+func request_f10(value):
+    # A real window-system key press/release is injected by the isolated
+    # Xvfb harness. Viewport.input() alone does not reset the old tree's
+    # input_handled flag and cannot prove that a second physical F10 works.
+    var f=File.new()
+    if f.open(OS.get_environment("IA_GODOT_LEGACY_KEYS"),File.WRITE)!=OK:
+        fail("key request could not be written")
+        return
+    f.store_string(value)
+    f.close()
 
 func _advance():
     if bridge==null or stage==99:
@@ -182,22 +188,26 @@ func _advance():
         if not native_layout(en,"Siguiente escena"):
             fail("dynamic native layout")
             return false
-        f10()
+        request_f10("open")
         stage=2
         return false
     if stage==2:
-        if not bridge.expanded or bridge.rows.size()!=5:
+        if not bridge.expanded:
+            return false
+        if bridge.rows.size()!=5:
             fail("F10 expansion")
             return false
         for i in range(1,5):
             if not bridge.rows[i].is_visible() or bridge.rows[i].get_pos().y<=bridge.rows[i-1].get_pos().y:
                 fail("F10 vertical layout")
                 return false
-        f10()
+        request_f10("close")
         stage=3
         return false
     if stage==3:
-        if bridge.expanded or bridge.rows[1].is_visible():
+        if bridge.expanded:
+            return false
+        if bridge.rows[1].is_visible():
             fail("F10 collapse")
             return false
         receipt("GODOT_LEGACY_NATIVE_PASS")
@@ -220,14 +230,17 @@ def download(version,work):
     print("GODOT_LEGACY_SDK",version,sha(archive),"upstream SHA256" if pin else "official HTTPS asset, no upstream digest",flush=True)
     binary=work/"godot-legacy"
     with zipfile.ZipFile(archive) as z:
-        choices=[x for x in z.infolist() if not x.is_dir() and ("linux_server" in Path(x.filename).name or "server" in Path(x.filename).name.lower()) and Path(x.filename).suffix!=".txt"]
-        if len(choices)!=1:raise RuntimeError("Original server archive layout differs: "+repr([x.filename for x in choices]))
+        choices=[x for x in z.infolist() if not x.is_dir() and "x11" in Path(x.filename).name.lower() and "64" in Path(x.filename).name and Path(x.filename).suffix!=".txt"]
+        if len(choices)!=1:raise RuntimeError("Original X11 archive layout differs: "+repr([x.filename for x in choices]))
         with z.open(choices[0]) as src,binary.open("xb") as dst:shutil.copyfileobj(src,dst)
     binary.chmod(0o700)
     # 1.x --version is not universal. Official asset identity is verified
     # by exact URL/size (and checksum if published); log engine help.
     p=subprocess.run([str(binary),"-h"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=15)
-    print("GODOT_LEGACY_ENGINE_HELP",p.stdout.decode("utf8","replace")[:1200],flush=True)
+    help_text=p.stdout.decode("utf8","replace")
+    if "Godot Engine v"+version+".stable" not in help_text or "-script" not in help_text:
+        raise RuntimeError("Original legacy engine identity differs")
+    print("GODOT_LEGACY_ENGINE_HELP",help_text[:1200],flush=True)
     return binary
 
 class FixtureModel:
@@ -251,6 +264,8 @@ def run_case(binary,root,work,tag,cold=False,missing=False):
     token=secrets.token_hex(32)
     receipt=work/(tag+".receipt")
     log=work/(tag+".log")
+    keys=work/(tag+".keys")
+    key_count=0
     fmodel=FixtureModel()
     service=None
     seq=0
@@ -259,13 +274,31 @@ def run_case(binary,root,work,tag,cold=False,missing=False):
         atomic_json(mailbox/"session.json",{"schema":SCHEMA,"token":token})
         service=GodotService(side,"legacy-qa-model",fmodel,lambda *args:None)
     env=dict(os.environ,IA_GODOT_LEGACY_MAILBOX=str(mailbox) if not missing else "",IA_GODOT_LEGACY_TOKEN=token if not missing else "",
-             IA_GODOT_LEGACY_RECEIPT=str(receipt),IA_GODOT_LEGACY_MISSING="1" if missing else "0")
+             IA_GODOT_LEGACY_RECEIPT=str(receipt),IA_GODOT_LEGACY_MISSING="1" if missing else "0",
+             IA_GODOT_LEGACY_KEYS=str(keys),LIBGL_ALWAYS_SOFTWARE="1",GALLIUM_DRIVER="llvmpipe",LP_NUM_THREADS="2")
     try:
         with log.open("wb") as out:
-            proc=subprocess.Popen([str(binary),"-path",str(root),"-lang","en","-script","res://probe.gd"],cwd=root,env=env,stdout=out,stderr=subprocess.STDOUT)
+            proc=subprocess.Popen(["stdbuf","-oL","-eL",str(binary),"-path",str(root),"-lang","en","-v","-w","-r","1024x576","-script","res://probe.gd"],cwd=root,env=env,stdout=out,stderr=subprocess.STDOUT)
             try:
                 end=time.monotonic()+40
                 while proc.poll() is None and time.monotonic()<end:
+                    if keys.is_file():
+                        key=keys.read_text("utf8")
+                        if key in ("open","close"):
+                            expected="open" if key_count==0 else "close" if key_count==1 else ""
+                            if missing or key!=expected:
+                                raise RuntimeError("Unexpected physical F10 request")
+                            window=subprocess.run(["xdotool","search","--onlyvisible","--pid",str(proc.pid)],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=5)
+                            if window.returncode!=0:
+                                window=subprocess.run(["xdotool","search","--onlyvisible","--name","Legacy source laboratory"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=5)
+                            ids=window.stdout.split()
+                            if len(ids)!=1 or not ids[0].isdigit():
+                                raise RuntimeError("Cannot uniquely identify original legacy game window")
+                            subprocess.run(["xdotool","windowfocus","--sync",ids[0]],check=True,timeout=5)
+                            keys.unlink()
+                            subprocess.run(["xdotool","key","--clearmodifiers","F10"],check=True,timeout=5)
+                            key_count+=1
+                            print("GODOT_LEGACY_PHYSICAL_F10",key,flush=True)
                     if service is not None and (mailbox/"request.json").exists():
                         path=mailbox/"request.json"
                         if path.stat().st_size>65536:raise RuntimeError("oversized request")
@@ -298,7 +331,7 @@ def run_case(binary,root,work,tag,cold=False,missing=False):
         raise RuntimeError(f"{tag} exit={code} receipt={result}")
     if not missing:
         calls={"en":2,"ja":1} if cold else {"en":0,"ja":0}
-        if stats["model_calls"]!=calls or stats["cache_hits"]!=(0 if cold else 3) or seq!=3:
+        if stats["model_calls"]!=calls or stats["cache_hits"]!=(0 if cold else 3) or seq!=3 or key_count!=2:
             raise RuntimeError("legacy model/cache counts differ: "+repr(stats))
         db=side/"memory-v1.sqlite3"
         if any((side/(db.name+s)).exists() for s in ("-wal","-shm","-journal")):raise RuntimeError("legacy memory not portable")
