@@ -193,6 +193,15 @@ func _advance():
         if clicks!=1:
             fail("original button signal")
             return false
+        # Exercise a stale ID in the real production scan, not a mock
+        # dictionary. A removed entry must not interrupt the next item.
+        bridge.ui_walk=[-1,en.get_instance_ID()]
+        bridge.ui_cursor=0
+        bridge._scan()
+        if bridge.ui_cursor!=2 or en.get_text()!="Gracias por tu ayuda.":
+            fail("stale surface index interrupted scanning")
+            return false
+        print("GODOT_FIX33_STALE_INDEX_PASS")
         en.set_text("Next scene")
         stage=1
         return false
@@ -363,11 +372,14 @@ def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None,
     wanted="GODOT_LEGACY_MISSING_PASS" if missing else "GODOT_LEGACY_NATIVE_PASS"
     result=receipt.read_text("utf8") if receipt.is_file() else ""
     output=log.read_text("utf8",errors="replace")
-    if code!=0 or result!=wanted or "SCRIPT ERROR" in output or "Parse Error" in output or "GODOT_LEGACY_FAILURE" in output:
+    # Early Godot 1.x prints invalid calls as ERROR rather than SCRIPT ERROR.
+    if code!=0 or result!=wanted or "SCRIPT ERROR" in output or "Parse Error" in output or "GODOT_LEGACY_FAILURE" in output or "Invalid call." in output:
         raise RuntimeError(f"{tag} exit={code} receipt={result}")
     if stress and "GODOT_FIX31_100000_LEGACY_NATIVE_PASS" not in output:
         raise RuntimeError("Missing actual 100000-node legacy regression")
     if not missing:
+        if "GODOT_FIX33_STALE_INDEX_PASS" not in output:
+            raise RuntimeError("Missing legacy stale-index regression")
         calls={"en":2,"ja":1} if cold else {"en":0,"ja":0}
         if stats["model_calls"]!=calls or stats["cache_hits"]!=(0 if cold else 3) or seq!=3 or key_count!=2:
             raise RuntimeError("legacy model/cache counts differ: "+repr(stats))

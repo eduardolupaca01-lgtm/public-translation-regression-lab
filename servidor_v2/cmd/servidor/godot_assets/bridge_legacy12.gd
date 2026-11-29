@@ -238,14 +238,22 @@ func _scan():
     # Index only controls, then scan them in independent small batches.
     # Marked native controls retain their old explicit presentation contract.
     if ui_walk.size()==0 or ui_cursor>=ui_walk.size():
-        ui_walk=surface_index.values()
+        # Dictionary.values() is absent in Godot 1.0, 1.1 and 2.0.
+        # All four legacy engines implement keys(). Snapshot IDs once
+        # per pass, then resolve only the bounded batch of live controls.
+        ui_walk=surface_index.keys()
         ui_cursor=0
     var budget=96
     var menu_budget=128
     while ui_cursor<ui_walk.size() and budget>0:
-        var n=ui_walk[ui_cursor].get_ref()
+        var id=ui_walk[ui_cursor]
         ui_cursor+=1
         budget-=1
+        # A control can disappear between batches. Never dereference an
+        # erased index entry or a freed native object.
+        if not surface_index.has(id):
+            continue
+        var n=surface_index[id].get_ref()
         if n==null or n==self or not n.is_inside_tree() or is_a_parent_of(n):
             continue
         if n.is_type("Label"):

@@ -46,6 +46,8 @@ var godotBridgeModernFix3 []byte
 var godotBridgeClassic3Fix21 []byte
 //go:embed godot_assets/bridge_legacy12_fix21.recovery
 var godotBridgeLegacy12Fix21 []byte
+//go:embed godot_assets/bridge_legacy12_fix32.recovery
+var godotBridgeLegacy12Fix32 []byte
 //go:embed godot_assets/bridge_classic3_r15.recovery
 var godotBridgeClassic3R15 []byte
 //go:embed godot_assets/bridge_legacy12_r15.recovery
@@ -56,7 +58,7 @@ var godotBridgeLegacy12R15 []byte
 var godotBridgeLegacy12R8 []byte
 //go:embed godot_assets/bridge_legacy12_r12.recovery
 var godotBridgeLegacy12R12 []byte
-func godotLegacyHistoricalBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12R8)||value==hash(godotBridgeLegacy12R12)||value==hash(godotBridgeLegacy12R15)||value==hash(godotBridgeLegacy12Fix21)}
+func godotLegacyHistoricalBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12R8)||value==hash(godotBridgeLegacy12R12)||value==hash(godotBridgeLegacy12R15)||value==hash(godotBridgeLegacy12Fix21)||value==hash(godotBridgeLegacy12Fix32)}
 func godotLegacyBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12)||godotLegacyHistoricalBridgeSHA(value)}
 const godotSide="IA Traductora Godot"
 const godotHook="ia_godot_bridge"

@@ -47,3 +47,18 @@ func TestGodotR8LegacyProfileAndActivation(t *testing.T){
  d.Version="2.2.0"
  if godotLegacyCandidate(d){t.Fatal("unknown future family")}
 }
+
+func TestGodotFix33PreviousLegacyBridgeRecovery(t *testing.T){
+ old:=hash(godotBridgeLegacy12Fix32)
+ current:=hash(godotBridgeLegacy12)
+ if old==current||!godotKnownBridgeSHA(old)||!godotLegacyHistoricalBridgeSHA(old)||!godotLegacyBridgeSHA(old){
+  t.Fatal("exact previous legacy bridge not recognized")
+ }
+ if godotOverrideFor(godotBridgeLegacy12Fix32)!=godotLegacyOverride{t.Fatal("historical bridge has wrong override")}
+ for _,v:=range []string{"1.0.0","1.1.0","2.0.0","2.1.6"}{
+  d:=godotDetection{Kind:"external-pck",Version:v,PackFormat:0,ExportReady:true}
+  if !godotCanUpgradeBridge(d,old,godotBridgeLegacy12){t.Fatal("previous legacy bridge upgrade blocked",v)}
+  if godotCanUpgradeBridge(d,current,godotBridgeLegacy12)||godotCanUpgradeBridge(d,hash([]byte("foreign")),godotBridgeLegacy12){t.Fatal("invalid bridge upgrade allowed",v)}
+ }
+ if godotCanUpgradeBridge(godotDetection{Kind:"external-pck",Version:"3.6.3",PackFormat:1,ExportReady:true},old,godotBridgeClassic3){t.Fatal("cross-family upgrade allowed")}
+}
