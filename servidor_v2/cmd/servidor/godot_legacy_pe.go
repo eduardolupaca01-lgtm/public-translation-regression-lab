@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"debug/pe"
+	"encoding/hex"
+	"io"
 	"encoding/binary"
 	"os"
 )
@@ -12,23 +15,28 @@ import (
 // for format-0 external PCKs, not a full PE loader or an authenticity check.
 // The original pack contract, ownership and exact file hashes remain mandatory.
 func godotLegacyPE32Image(f *os.File) bool {
+	return godotLegacyPE32Reason(f) == ""
+}
+
+// Fixed diagnostic codes for the QA preflight.
+func godotLegacyPE32Reason(f *os.File) string {
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() || st.Size() < 64 {
-		return false
+		return "FILE_BOUNDS"
 	}
 	u := binary.LittleEndian
 	size := uint64(st.Size())
 	var dos [64]byte
 	if _, err = f.ReadAt(dos[:], 0); err != nil || string(dos[:2]) != "MZ" {
-		return false
+		return "DOS_HEADER"
 	}
 	off := uint64(u.Uint32(dos[60:]))
 	if off < 64 || off > 1<<20 || off+24 > size {
-		return false
+		return "PE_OFFSET"
 	}
 	var coff [24]byte
 	if _, err = f.ReadAt(coff[:], int64(off)); err != nil || string(coff[:4]) != "PE\x00\x00" {
-		return false
+		return "COFF_HEADER"
 	}
 	machine := u.Uint16(coff[4:])
 	sections := uint64(u.Uint16(coff[6:]))
@@ -36,16 +44,16 @@ func godotLegacyPE32Image(f *os.File) bool {
 	flags := u.Uint16(coff[22:])
 	if machine != pe.IMAGE_FILE_MACHINE_I386 || flags&pe.IMAGE_FILE_EXECUTABLE_IMAGE == 0 || flags&pe.IMAGE_FILE_DLL != 0 ||
 		sections == 0 || sections > 96 || optSize < 96 || optSize > 4096 {
-		return false
+		return "COFF_FLAGS_OR_SIZE"
 	}
 	sectionStart := off + 24 + optSize
 	sectionEnd := sectionStart + sections*40
 	if sectionEnd > size {
-		return false
+		return "SECTION_TABLE_BOUNDS"
 	}
 	opt := make([]byte, int(optSize))
 	if _, err = f.ReadAt(opt, int64(off+24)); err != nil || u.Uint16(opt[:2]) != 0x10b {
-		return false
+		return "OPTIONAL_HEADER"
 	}
 	entry := uint64(u.Uint32(opt[16:]))
 	imageSize := uint64(u.Uint32(opt[56:]))
@@ -58,13 +66,13 @@ func godotLegacyPE32Image(f *os.File) bool {
 		u.Uint32(opt[32:]) == 0 || u.Uint32(opt[36:]) == 0 ||
 		headerSize < sectionEnd || headerSize > size || headerSize > imageSize ||
 		entry < headerSize || entry >= imageSize {
-		return false
+		return "IMAGE_BOUNDS_OR_SUBSYSTEM"
 	}
 	entryBacked := false
 	for i := uint64(0); i < sections; i++ {
 		var s [40]byte
 		if _, err = f.ReadAt(s[:], int64(sectionStart+i*40)); err != nil {
-			return false
+			return "SECTION_READ"
 		}
 		virtualSize := uint64(u.Uint32(s[8:]))
 		virtualAddr := uint64(u.Uint32(s[12:]))
@@ -73,14 +81,14 @@ func godotLegacyPE32Image(f *os.File) bool {
 		characteristics := u.Uint32(s[36:])
 		// A zero-file-data section (e.g. BSS) need not have a raw offset.
 		if rawSize != 0 && (rawOff < headerSize || rawOff > size || rawSize > size-rawOff) {
-			return false
+			return "SECTION_RAW_BOUNDS"
 		}
 		span := virtualSize
 		if rawSize > span {
 			span = rawSize
 		}
 		if span != 0 && (virtualAddr < headerSize || virtualAddr >= imageSize || span > imageSize-virtualAddr) {
-			return false
+			return "SECTION_VIRTUAL_BOUNDS"
 		}
 		// Require a real file-backed entry point in an executable section.
 		// An image made only of a DOS/COFF header is not enough.
@@ -88,5 +96,40 @@ func godotLegacyPE32Image(f *os.File) bool {
 			entryBacked = true
 		}
 	}
-	return entryBacked
+	if !entryBacked { return "ENTRY_NOT_FILE_BACKED" }
+	return ""
+}
+
+
+// Exact repeatability pins for the official release templates observed in
+// R11/R11.1. No unknown or modified binary can use this exception.
+func godotLegacyPE32Pin(version string) string {
+	switch version {
+	case "1.1.0":
+		return "e0c3ce251183bd3606cdfece5431e04f34e828cc53fc81490f25fa6a02837ee6"
+	case "2.0.0":
+		return "e695b6d8969747a8b7cfb460eb9bf43550705dacfc2a707ef1b3fe75a0809736"
+	default:
+		return ""
+	}
+}
+
+func godotLegacyPinnedPE32(d godotDetection, f *os.File) bool {
+	if !godotAncientPack(d) || d.Kind != "external-pck" || d.PackOffset != 0 { return false }
+	expected := godotLegacyPE32Pin(d.Version)
+	if expected == "" { return false }
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 1000000 || st.Size() >= 100000000 { return false }
+	var dos [64]byte
+	u := binary.LittleEndian
+	if _, err = f.ReadAt(dos[:],0); err != nil || string(dos[:2]) != "MZ" { return false }
+	off := int64(u.Uint32(dos[60:]))
+	var h [26]byte
+	if off < 64 || off > 1<<20 || off > st.Size()-int64(len(h)) { return false }
+	if _, err = f.ReadAt(h[:],off); err != nil || string(h[:4]) != "PE\x00\x00" ||
+		u.Uint16(h[4:]) != pe.IMAGE_FILE_MACHINE_I386 || u.Uint16(h[20:]) < 2 ||
+		u.Uint16(h[22:])&pe.IMAGE_FILE_DLL != 0 || u.Uint16(h[24:]) != 0x10b { return false }
+	sum := sha256.New()
+	n, err := io.Copy(sum,io.NewSectionReader(f,0,st.Size()))
+	return err == nil && n == st.Size() && hex.EncodeToString(sum.Sum(nil)) == expected
 }

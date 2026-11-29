@@ -27,7 +27,7 @@ from godot_classic_windows_probe import prepare_software_gl, install_test_gl
 TEMPLATES={
     "1.0":("Godot_v1.0_stable_export_templates.tpz",78340694,"683f8b5b67916ef04a4158359a6099355c2cd7acca3157322d16f9aa6c360775"),
     "1.1":("Godot_v1.1_stable_export_templates_portable.tpz",145923922,"716f15254938e55907acd2983072329f507dd2eea0c163e78e0b6b303461c74a"),
-    "2.0":("Godot_v2.0_stable_export_templates.tpz",161199259,None),
+    "2.0":("Godot_v2.0_stable_export_templates.tpz",161199259,"a3473fcdd838c248e2054c70376e075983cf3c0cae0fec7eb1cd760a76b797ba"),
     "2.1.6":("Godot_v2.1.6-stable_export_templates.tpz",245334792,None),
 }
 SCHEMA="ia-godot-legacy-r9-official-export-v1"
