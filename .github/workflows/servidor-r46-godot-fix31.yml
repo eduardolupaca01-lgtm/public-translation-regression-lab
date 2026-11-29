@@ -1,4 +1,4 @@
-name: Servidor R46 Godot Fix3.1 - all 19 families, native catalogues, 100000 nodes and gated delivery
+name: Servidor R46 Godot Fix3.2 - all 19 families, native catalogues, 100000 nodes and gated delivery
 on:
   push:
     branches: [feature/servidor-r46-godot-fix3]
@@ -271,7 +271,7 @@ jobs:
   build-real-ia:
     needs: [fix31-required, classic-required, modern-required, godot-required, godot-matrix-required, native-classic, legacy-native, legacy-contracts, legacy-exports]
     if: ${{ success() }}
-    name: Fix3.1 - same complete Servidor.exe, 19 Godot families, native and prepared OPUS, final archive
+    name: Fix3.2 - same complete Servidor.exe, 19 Godot families, native and prepared OPUS, final archive
     runs-on: windows-latest
     timeout-minutes: 180
     env:
@@ -927,22 +927,22 @@ jobs:
         run: |
           $exe=Join-Path $env:RUNNER_TEMP "Servidor.exe"
           $sha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($sha -ne $env:IA_R10_PACKAGE_SHA256) { throw "IA_FIX31_PACKAGE_CHANGED" }
-          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw "IA_FIX31_DELIVERY_KEY_UNAVAILABLE" }
+          if ($sha -ne $env:IA_R10_PACKAGE_SHA256) { throw "IA_FIX32_PACKAGE_CHANGED" }
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw "IA_FIX32_DELIVERY_KEY_UNAVAILABLE" }
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dest=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Fix31-Delivery"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Fix31-Staging"
-          $decoded=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Fix31-Verification"
-          if ((Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath $stage) -or (Test-Path -LiteralPath $decoded)) { throw "IA_FIX31_DELIVERY_EXISTS" }
+          $dest=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Fix32-Delivery"
+          $stage=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Fix32-Staging"
+          $decoded=Join-Path $env:RUNNER_TEMP "IA-R46-Godot-Fix32-Verification"
+          if ((Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath $stage) -or (Test-Path -LiteralPath $decoded)) { throw "IA_FIX32_DELIVERY_EXISTS" }
           New-Item -ItemType Directory -Path $dest,$stage,$decoded | Out-Null
-          $archive=Join-Path $dest "Servidor-R46-Godot-Fix31.7z"
+          $archive=Join-Path $dest "Servidor-R46-Godot-Fix32.7z"
           try {
             Copy-Item -LiteralPath $exe -Destination (Join-Path $stage "Servidor.exe")
             "$sha  Servidor.exe" | Set-Content -LiteralPath (Join-Path $stage "SHA256-EXE.txt") -Encoding ascii
             Copy-Item -LiteralPath "servidor_v2/docs/LICENSE-SMAZ.txt" -Destination (Join-Path $stage "LICENCIA-SMAZ.txt")
             @(
-              "Servidor IA Traductora R46 - Godot Fix3.1",
+              "Servidor IA Traductora R46 - Godot Fix3.2",
               "Ren'Py, RPG Maker, WEB y las 19 familias representativas de Godot. OPUS local EN/JA a ES.",
               "Cierra el juego y el Servidor anterior. En una copia del juego, utiliza Restaurar Godot y vuelve a instalar con este Servidor. Se conserva la memoria local.",
               "Para exportaciones Godot admitidas de 1.x a 4.x: pulsa PREPARAR TRADUCCIONES y espera a que concluya. Después abre el juego original. Godot 1.x/2.x: usa JUGAR GODOT ANTIGUO.",
@@ -957,7 +957,7 @@ jobs:
             ) | Set-Content -LiteralPath (Join-Path $stage "LEEME.txt") -Encoding utf8
             $os=Get-CimInstance Win32_OperatingSystem
             $record=[ordered]@{
-              schema="ia-servidor-r46-godot-fix31-validated-v1"
+              schema="ia-servidor-r46-godot-fix32-validated-v1"
               source_commit=$env:GITHUB_SHA
               delivery_run=$env:GITHUB_RUN_ID
               exe_sha256=$sha
@@ -974,37 +974,37 @@ jobs:
             Push-Location $stage
             try {
               & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $archive "Servidor.exe" "SHA256-EXE.txt" "LEEME.txt" "validacion.json" "LICENCIA-SMAZ.txt" | Out-Null
-              if ($LASTEXITCODE -ne 0) { throw "IA_FIX31_ENCRYPT_FAILED" }
+              if ($LASTEXITCODE -ne 0) { throw "IA_FIX32_ENCRYPT_FAILED" }
             } finally { Pop-Location }
             & $seven t "-p$env:IA_PASSWORD" $archive | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "IA_FIX31_ARCHIVE_TEST_FAILED" }
+            if ($LASTEXITCODE -ne 0) { throw "IA_FIX32_ARCHIVE_TEST_FAILED" }
             & $seven x "-p$env:IA_PASSWORD" "-o$decoded" -y $archive | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "IA_FIX31_ARCHIVE_EXTRACT_FAILED" }
+            if ($LASTEXITCODE -ne 0) { throw "IA_FIX32_ARCHIVE_EXTRACT_FAILED" }
             $files=@("Servidor.exe","SHA256-EXE.txt","LEEME.txt","validacion.json","LICENCIA-SMAZ.txt")
             $actual=@(Get-ChildItem -LiteralPath $decoded -File -Recurse | ForEach-Object { [IO.Path]::GetRelativePath($decoded,$_.FullName) })
-            if (@(Compare-Object ($files | Sort-Object) ($actual | Sort-Object)).Count -ne 0) { throw "IA_FIX31_ARCHIVE_INVENTORY" }
+            if (@(Compare-Object ($files | Sort-Object) ($actual | Sort-Object)).Count -ne 0) { throw "IA_FIX32_ARCHIVE_INVENTORY" }
             foreach ($file in $files) {
-              if ((Get-FileHash -LiteralPath (Join-Path $decoded $file) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage $file) -Algorithm SHA256).Hash) { throw "IA_FIX31_ARCHIVE_BYTES_CHANGED" }
+              if ((Get-FileHash -LiteralPath (Join-Path $decoded $file) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage $file) -Algorithm SHA256).Hash) { throw "IA_FIX32_ARCHIVE_BYTES_CHANGED" }
             }
-            if ((Get-FileHash -LiteralPath (Join-Path $decoded "Servidor.exe") -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) { throw "IA_FIX31_DECRYPTED_EXE_CHANGED" }
+            if ((Get-FileHash -LiteralPath (Join-Path $decoded "Servidor.exe") -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) { throw "IA_FIX32_DECRYPTED_EXE_CHANGED" }
             $archiveSHA=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$archiveSHA  Servidor-R46-Godot-Fix31.7z" | Set-Content -LiteralPath (Join-Path $dest "SHA256.txt") -Encoding ascii
+            "$archiveSHA  Servidor-R46-Godot-Fix32.7z" | Set-Content -LiteralPath (Join-Path $dest "SHA256.txt") -Encoding ascii
             $record["archive_sha256"]=$archiveSHA
             $record["archive_verified"]=$true
             $record | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $dest "validacion-publica.json") -Encoding utf8
-            Write-Host "IA_FIX31_ALL_19_GODOT_FAMILIES_AND_FOUR_ENGINES_DELIVERY_PASS exe_sha256=$sha archive_sha256=$archiveSHA"
-            "## Fix3.1 — all required gates and encrypted round-trip passed" >> $env:GITHUB_STEP_SUMMARY
+            Write-Host "IA_FIX32_ALL_19_GODOT_FAMILIES_AND_FOUR_ENGINES_DELIVERY_PASS exe_sha256=$sha archive_sha256=$archiveSHA"
+            "## Fix3.2 — all required gates and encrypted round-trip passed" >> $env:GITHUB_STEP_SUMMARY
             "EXE SHA256: $sha" >> $env:GITHUB_STEP_SUMMARY
           } finally {
             Remove-Item -LiteralPath $stage,$decoded -Recurse -Force -ErrorAction SilentlyContinue
           }
-      - name: Upload only the verified encrypted Servidor R46 Godot Fix3.1
+      - name: Upload only the verified encrypted Servidor R46 Godot Fix3.2
         uses: actions/upload-artifact@v6
         with:
-          name: SERVIDOR-R46-GODOT-FIX31-CIFRADO
+          name: SERVIDOR-R46-GODOT-FIX32-CIFRADO
           path: |
-            ${{ runner.temp }}/IA-R46-Godot-Fix31-Delivery/Servidor-R46-Godot-Fix31.7z
-            ${{ runner.temp }}/IA-R46-Godot-Fix31-Delivery/SHA256.txt
-            ${{ runner.temp }}/IA-R46-Godot-Fix31-Delivery/validacion-publica.json
+            ${{ runner.temp }}/IA-R46-Godot-Fix32-Delivery/Servidor-R46-Godot-Fix32.7z
+            ${{ runner.temp }}/IA-R46-Godot-Fix32-Delivery/SHA256.txt
+            ${{ runner.temp }}/IA-R46-Godot-Fix32-Delivery/validacion-publica.json
           retention-days: 7
           if-no-files-found: error

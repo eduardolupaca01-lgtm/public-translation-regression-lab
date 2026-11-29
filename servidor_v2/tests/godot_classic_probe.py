@@ -23,6 +23,8 @@ BRIDGE=BASE/"cmd/servidor/godot_assets/bridge_classic3.gd"
 OVERRIDE='[autoload]\nIAGodotBridge="*res://ia_godot_bridge/bridge.gd"\n'
 SIZES={"3.0.6":11280295,"3.1.2":11973505,"3.2.3":13097460,
        "3.3.4":12605769,"3.4.5":13444291,"3.5.3":14571130,"3.6.3":12456715}
+EDITOR_SIZES={"3.0.6":22472237,"3.1.2":25055920,"3.2.3":28415882,
+              "3.3.4":34378343,"3.4.5":36992516,"3.5.3":37119400,"3.6.3":32276678}
 PAIRS={"Thank you for your help.":"Gracias por tu ayuda.","おはようございます。":"Buenos días.",
        "Continue please":"Continuar, por favor.","Next scene":"Siguiente escena"}
 SCENE='''[gd_scene load_steps=2 format=2]
@@ -162,12 +164,13 @@ func exercise():
 def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
-def download(version,work):
-    name="Godot_v"+version+"-stable_linux_server.64.zip"
+def download(version,work,editor=False):
+    variant="linux_headless.64" if editor else "linux_server.64"
+    name="Godot_v"+version+"-stable_"+variant+".zip"
     base="https://github.com/godotengine/godot-builds/releases/download/"+version+"-stable/"
     archive=work/name
-    subprocess.run(["curl","--fail","-LsS","--retry","2",base+name,"-o",str(archive)],check=True)
-    if archive.stat().st_size!=SIZES[version]:raise RuntimeError("Official archive length differs")
+    subprocess.run(["curl","--fail","-LsS","--retry","2","--max-time","180",base+name,"-o",str(archive)],check=True)
+    if archive.stat().st_size!=(EDITOR_SIZES if editor else SIZES)[version]:raise RuntimeError("Official archive length differs")
     digest=hashlib.sha512(archive.read_bytes()).hexdigest()
     if version in ("3.5.3","3.6.3"):
         sums=work/"SHA512-SUMS.txt"
@@ -175,9 +178,11 @@ def download(version,work):
         wanted=[m[1].lower() for line in sums.read_text("utf8").splitlines() if (m:=re.fullmatch(r"([0-9a-fA-F]{128})\s+\*?"+re.escape(name),line.strip()))]
         if wanted!=[digest]:raise RuntimeError("Official archive SHA512 differs")
     print("GODOT_CLASSIC_SDK",version,digest,"upstream SHA512" if version in ("3.5.3","3.6.3") else "official asset length; no published SHA512",flush=True)
-    binary=work/"godot-classic"
+    if editor and version=="3.0.6" and digest!="a5a09d1dc8d44b47e6188356e0f510a297a302ebd3400654cbf927cc0a4af0d16d671ae5f6e9473d4905d475670988416666316d1f00d8943b5d45ecfae5e632":
+        raise RuntimeError("Official 3.0.6 editor differs from previously observed SHA512")
+    binary=work/("godot-classic-editor" if editor else "godot-classic")
     with zipfile.ZipFile(archive) as z:
-        matches=[x for x in z.infolist() if not x.is_dir() and Path(x.filename).name.startswith("Godot_v") and "linux_server.64" in x.filename]
+        matches=[x for x in z.infolist() if not x.is_dir() and Path(x.filename).name.startswith("Godot_v") and variant in x.filename]
         if len(matches)!=1:raise RuntimeError("Unexpected SDK layout")
         with z.open(matches[0]) as src,binary.open("xb") as dst:shutil.copyfileobj(src,dst)
     binary.chmod(0o700)
@@ -188,7 +193,10 @@ def download(version,work):
     tokens=actual.split()
     if result.returncode not in (0,255) or not any(token==version+".stable" or token.startswith(version+".stable.") for token in tokens):
         raise RuntimeError("Wrong engine/version exit "+str(result.returncode)+": "+actual)
-    print("GODOT_CLASSIC_VERSION",version,"exit",result.returncode,flush=True)
+    print("GODOT_CLASSIC_VERSION",version,variant,"exit",result.returncode,flush=True)
+    if editor:
+        help_result=subprocess.run([str(binary),"--help"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",timeout=30)
+        if "--export" not in help_result.stdout:raise RuntimeError("Official headless binary lacks tools support")
     return binary
 
 def prepare(root,stress=False):
@@ -238,10 +246,10 @@ def launch(binary,root,family,missing=False,stress=False):
     print(output,flush=True)
     marker="GODOT_CLASSIC_MISSING_WORKER_PASS" if missing else "GODOT_CLASSIC_NATIVE_CONTRACT_PASS"
     if timed_out:raise RuntimeError("Godot classic process timeout (full child log above)")
+    if code or marker not in output or "SCRIPT ERROR" in output or "GODOT_CLASSIC_FAILURE" in output:
+        raise RuntimeError("Native classic test failed before completion, engine exit="+str(code))
     if stress and "GODOT_FIX31_100000_CLASSIC_NATIVE_PASS" not in output:
         raise RuntimeError("Missing actual 100000-node classic regression")
-    if code or marker not in output or "SCRIPT ERROR" in output or "GODOT_CLASSIC_FAILURE" in output:
-        raise RuntimeError("Native classic test failed, engine exit="+str(code))
 
 def wait_memory(side,cold):
     until=time.monotonic()+10
@@ -267,6 +275,10 @@ def main():
         work=Path(tmp)
         binary=download(a.version,work)
         root=work/"project";side,exe=prepare(root,stress=a.catalogue_dir is not None)
+        if a.catalogue_dir is not None:
+            from godot_fix31_old_stress import generate_classic_catalogues
+            editor=download(a.version,work,editor=True)
+            generate_classic_catalogues(editor,work,root)
         originals={n:sha(root/n) for n in ("project.godot","probe.gd","probe.tscn")}
         launch(binary,root,family,stress=a.catalogue_dir is not None)
         wait_memory(side,True)

@@ -363,10 +363,10 @@ def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None,
     wanted="GODOT_LEGACY_MISSING_PASS" if missing else "GODOT_LEGACY_NATIVE_PASS"
     result=receipt.read_text("utf8") if receipt.is_file() else ""
     output=log.read_text("utf8",errors="replace")
-    if stress and "GODOT_FIX31_100000_LEGACY_NATIVE_PASS" not in output:
-        raise RuntimeError("Missing actual 100000-node legacy regression")
     if code!=0 or result!=wanted or "SCRIPT ERROR" in output or "Parse Error" in output or "GODOT_LEGACY_FAILURE" in output:
         raise RuntimeError(f"{tag} exit={code} receipt={result}")
+    if stress and "GODOT_FIX31_100000_LEGACY_NATIVE_PASS" not in output:
+        raise RuntimeError("Missing actual 100000-node legacy regression")
     if not missing:
         calls={"en":2,"ja":1} if cold else {"en":0,"ja":0}
         if stats["model_calls"]!=calls or stats["cache_hits"]!=(0 if cold else 3) or seq!=3 or key_count!=2:
@@ -398,7 +398,7 @@ def main():
         run_case(binary,root,work,"cold",cold=True,stress=a.catalogue_dir is not None)
         if a.catalogue_dir is not None:
             from godot_fix31_old_stress import copy_catalogues
-            copy_catalogues(root,a.catalogue_dir)
+            copy_catalogues(root,a.catalogue_dir,extension=".xl")
         run_case(binary,root,work,"warm")
         db=root/SIDE/"memory-v1.sqlite3"
         before=sha(db)

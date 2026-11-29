@@ -109,12 +109,48 @@ func TestGodotFix32OptimizedCataloguesAllFamilies(t *testing.T){
 func TestGodotFix32OfficialCatalogues(t *testing.T){
  root:=os.Getenv("GODOT_FIX32_CATALOGUE_DIR")
  if root==""{t.Skip("actual SDK catalogue supplied by native CI job")}
- for _,tc:=range []struct{name,expected string}{{"qa.en.translation","Thank you for your help."},{"qa.ja.translation","おはようございます。"}}{
-  raw,e:=os.ReadFile(filepath.Join(root,tc.name));if e!=nil{t.Fatal(e)}
+ entries,e:=os.ReadDir(root);if e!=nil||len(entries)!=3{t.Fatal("official catalogue inventory",entries,e)}
+ ext:=filepath.Ext(entries[0].Name())
+ if ext!=".xl"&&ext!=".translation"{t.Fatal("unsupported native extension",ext)}
+ for _,tc:=range []struct{locale,expected string}{{"en","Thank you for your help."},{"ja","おはようございます。"},{"ru",""}}{
+  name:="qa."+tc.locale+ext
+  raw,e:=os.ReadFile(filepath.Join(root,name));if e!=nil{t.Fatal(e)}
+  if len(raw)<24||string(raw[:4])!="RSRC"{t.Fatal("not an original RSRC",name)}
+  major:=binary.LittleEndian.Uint32(raw[12:16])
+  minor:=binary.LittleEndian.Uint32(raw[16:20])
+  if major<1||major>3||(major<3)!=(ext==".xl"){t.Fatal("catalogue version/extension mismatch",major,minor,ext)}
   messages,ok:=godotReadOptimizedTranslation(raw)
-  if !ok||!reflect.DeepEqual(messages,[]string{tc.expected}){t.Fatal(tc.name,messages,ok)}
+  if tc.expected==""{
+   if ok{t.Fatal("foreign official locale accepted",name)}
+  }else if !ok||!reflect.DeepEqual(messages,[]string{tc.expected}){t.Fatal(name,messages,ok)}
+  format:=uint32(0);if major==3{format=1}
+  pack:=fix32OldResourcePack(t,major,minor,format,0,name,raw)
+  p:=filepath.Join(t.TempDir(),"Game.pck")
+  if e=os.WriteFile(p,pack,0600);e!=nil{t.Fatal(e)}
+  d:=godotDetection{PackPath:p,PackFormat:format,ExportReady:true}
+  plan,e:=godotPrepareScan(d,hash(pack));if e!=nil{t.Fatal(name,e)}
+  if tc.expected==""{
+   if plan.Resources!=0||len(plan.Sources)!=0{t.Fatal("foreign catalogue prepared",plan)}
+  }else if plan.Resources!=1||!reflect.DeepEqual(plan.Sources,[]string{tc.expected}){t.Fatal("production scanner",name,plan)}
+  if after,e:=os.ReadFile(p);e!=nil||!bytes.Equal(after,pack){t.Fatal("original pack changed",e)}
  }
- raw,e:=os.ReadFile(filepath.Join(root,"qa.ru.translation"));if e!=nil{t.Fatal(e)}
- if _,ok:=godotReadOptimizedTranslation(raw);ok{t.Fatal("foreign official locale accepted")}
  t.Log("GODOT_FIX32_ACTUAL_SDK_CATALOGUES_PASS")
+}
+
+func TestGodotFix32XLPreparation(t *testing.T){
+ for _,v:=range [][3]uint32{{1,0,0},{1,1,0},{2,0,1},{2,1,1}}{
+  for _,locale:=range []string{"en","ja","ru"}{
+   name:="qa."+locale+".xl"
+   raw:=fix32Catalogue(t,v[0],v[1],v[2],locale,false)
+   pack:=fix32OldResourcePack(t,v[0],v[1],0,0,name,raw)
+   p:=filepath.Join(t.TempDir(),"data.pck")
+   if e:=os.WriteFile(p,pack,0600);e!=nil{t.Fatal(e)}
+   plan,e:=godotPrepareScan(godotDetection{PackPath:p,PackFormat:0,ExportReady:true},hash(pack));if e!=nil{t.Fatal(e)}
+   want:=[]string{"Continue please.","The the."}
+   if locale=="ru"{want=[]string{}}
+   sort.Strings(want);sort.Strings(plan.Sources)
+   if !reflect.DeepEqual(plan.Sources,want){t.Fatal(v,locale,plan)}
+   if after,e:=os.ReadFile(p);e!=nil||!bytes.Equal(after,pack){t.Fatal("original pack changed",e)}
+  }
+ }
 }

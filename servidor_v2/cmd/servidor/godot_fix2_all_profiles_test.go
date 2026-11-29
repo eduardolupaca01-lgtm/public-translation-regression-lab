@@ -13,11 +13,14 @@ import (
 // Exercise the original bounded directory readers with a second text entry,
 // with the official layout for v0/v1 including absolute embedded offsets.
 func fix2OldTextPack(t *testing.T, major,minor,format uint32, off int64) []byte {
+ return fix32OldResourcePack(t,major,minor,format,off,"dialogue.json",[]byte("{\"text\":\"Thank you for your help.\",\"choice\":\"Continue please\",\"id\":\"Internal identifier\"}"))
+}
+func fix32OldResourcePack(t *testing.T, major,minor,format uint32, off int64, name string, raw []byte) []byte {
  t.Helper()
  u:=binary.LittleEndian
  entries:=[]struct{name string;data []byte}{
   {"project.binary",godotR2Config("application/run/main_scene")},
-  {"dialogue.json",[]byte("{\"text\":\"Thank you for your help.\",\"choice\":\"Continue please\",\"id\":\"Internal identifier\"}")},
+  {name,raw},
  }
  if format==0{entries[0].name="engine.cfg";entries[0].data=[]byte("[application]\nmain_scene=\"res://scene.scn\"\n")}
  paths:=make([][]byte,len(entries))
