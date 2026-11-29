@@ -83,7 +83,7 @@ func _ready():
     print("IA_GODOT_CLASSIC_BOOT ",version.major,".",version.minor)
     var key_code=keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     var num_code=numbers.compile("[0-9]+(?:[.,][0-9]+)*")
-    var color_code=color_tag.compile("^color=#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
+    var color_code=color_tag.compile("^color=(#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?|black|white|red|green|blue|yellow|orange|purple|pink|cyan|magenta|gray|grey|brown|lime|navy|teal|aqua|gold|silver|violet|coral)$")
     if key_code!=OK or num_code!=OK or color_code!=OK:
         phase="Filtro no disponible"
         print("IA_GODOT_CLASSIC_FILTER_ERROR")
@@ -204,23 +204,60 @@ func _has_letter(s):
             return true
     return false
 
+# Only literal key legends and numeric percentages are presentation text.
+# Format placeholders, URLs, code, file paths and unknown tags stay protected.
+func _display_key(s):
+    if s.length()==1 and "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".find(s)>=0:
+        return true
+    return s in ["Space","Enter","Return","Esc","Escape","Tab","Backspace","Delete","Shift","Ctrl","Control","Alt","Up","Down","Left","Right","Left Mouse Button","Right Mouse Button","Middle Mouse Button","LMB","RMB","MMB","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12"]
+
+func _percent_ok(s):
+    for i in range(s.length()):
+        if s.substr(i,1)!="%":
+            continue
+        var before=i-1
+        while before>=0 and (s.substr(before,1)==" " or s.substr(before,1)==" "):
+            before-=1
+        if before<0 or "0123456789".find(s.substr(before,1))<0:
+            return false
+        if i+1<s.length() and "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_".find(s.substr(i+1,1))>=0:
+            return false
+    return true
+
+func _fraction_token(word):
+    var core=word
+    while core.length()>0 and ".,;:!?)]".find(core.substr(core.length()-1,1))>=0:
+        core=core.substr(0,core.length()-1)
+    if core.begins_with("("):
+        core=core.substr(1,core.length()-1)
+    var halves=core.split("/")
+    if halves.size()!=2:
+        return false
+    for half in halves:
+        if half.length()==0:
+            return false
+        for i in range(half.length()):
+            if "0123456789".find(half.substr(i,1))<0:
+                return false
+    return true
+
 func _prose_slash(s):
     if s.find("/")<0:
         return true
-    if s.find(" ")<0 or s.find(":")>=0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
+    if s.find(" ")<0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
         return false
     for word in s.split(" ",false):
-        if word.find("/")>=0 and (word.find(".")>=0 or word.begins_with("/") or word.ends_with("/")):
+        if word.find("/")>=0 and not _fraction_token(word) and (word.find(".")>=0 or word.find(":")>=0 or word.begins_with("/") or word.ends_with("/")):
             return false
     return true
 
 func _plain(s):
     if typeof(s)!=TYPE_STRING or s.length()<2 or s.length()>4096 or not _has_letter(s) or (keys.search(s.strip_edges())!=null and not s.strip_edges() in MENU_CAPTIONS):
         return false
-    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","="]:
+    for c in ["[","]","{","}","\\","\n","\r","\t","<",">","="]:
         if s.find(c)>=0:
             return false
-    return _prose_slash(s)
+    return _percent_ok(s) and _prose_slash(s)
 
 func _target_plain(source, target):
     if _plain(target):
@@ -317,12 +354,22 @@ func _plan(s, rich):
             parts.append({"literal":"\n"})
             parsed+="\n"
             pos+=1
-        elif c=="[" and rich:
+        elif c=="[":
             var end = s.find("]",pos+1)
             if end<0 or end-pos>64:
                 return {}
             var raw = s.substr(pos,end-pos+1)
             var tag = s.substr(pos+1,end-pos-1)
+            if _display_key(tag):
+                parts.append({"literal":raw})
+                parsed+=raw
+                pos=end+1
+                segment_start=pos
+                if parts.size()>768:
+                    return {}
+                continue
+            if not rich:
+                return {}
             if tag.begins_with("/"):
                 if stack.empty() or stack[stack.size()-1]!=tag.substr(1,tag.length()-1):
                     return {}
@@ -435,30 +482,24 @@ func _visit_rich(n):
 func _consider(s,full,priority,proposed,revealing):
     if s.empty() or str(TranslationServer.translate(s))!=s:
         return
-    if s.length()>65536:
+    var plan=_plan(s,false)
+    if plan.empty():
+        rejected_format+=1
         return
-    var lines=s.split("\n",true)
-    if lines.size()>256:
-        return
-    for line in lines:
-        if not line.strip_edges().empty() and not _plain(line.strip_edges()):
-            return
     var target=""
     var complete=true
-    for i in range(lines.size()):
-        if i>0:
-            target+="\n"
-        var source=lines[i].strip_edges()
-        if source.empty():
-            target+=lines[i]
-        elif rejected.has(source):
-            target+=lines[i]
-        elif resolved.has(source):
-            var pos=lines[i].find(source)
-            target+=lines[i].substr(0,pos)+resolved[source]+lines[i].substr(pos+source.length(),lines[i].length()-pos-source.length())
+    for part in plan["parts"]:
+        if part.has("literal"):
+            target+=str(part["literal"])
         else:
-            complete=false
-            _enqueue(source,priority)
+            var source=part["source"]
+            if resolved.has(source):
+                target+=str(resolved[source])
+            elif rejected.has(source):
+                target+=source
+            else:
+                complete=false
+                _enqueue(source,priority)
     if not full:
         revealing[s]=true
     if complete and target!=s and _digits(target)==_digits(s):
@@ -630,7 +671,7 @@ func _process(delta):
         warm_requested=true
         var f=File.new()
         var prepared=f.file_exists(side.plus_file("prepared-v1.json"))
-        if prepared or f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("auto-prepare-v1.json")):
+        if prepared or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("auto-prepare-v1.json")):
             loading_warm=true
             current_locale=locale
             request_started=OS.get_ticks_msec()
@@ -755,7 +796,7 @@ func _build_hud():
 
 func _start_gate():
     var f=File.new()
-    if not f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("prepared-v1.json")) or get_tree().is_paused():
+    if not (f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")) or get_tree().is_paused():
         return
     gate_active=true
     get_tree().set_pause(true)
@@ -808,7 +849,7 @@ func _update_hud():
     _tick_gate()
     if gate_button!=null:
         gate_button.visible=gate_active
-    rows[0].text="IA Traductora - Godot clasico Fix4.3" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
+    rows[0].text="IA Traductora - Godot clasico Fix4.4" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
     if gate_active:
         rows[0].text=_gate_caption()+" | F10"
     rows[1].text=notice if not notice.empty() else phase

@@ -34,7 +34,7 @@ const godotPrepareSchema = "ia-godot-prepare-v1"
 
 var godotPrepareLetters = regexp.MustCompile("[A-Za-z\\x{3040}-\\x{30ff}\\x{3400}-\\x{9fff}]")
 var godotPrepareKey = regexp.MustCompile("^[A-Z0-9_]+$|^[A-Za-z_][\\pL\\pN_]*(?:\\.[\\pL\\pN_]+)+$|^(?:res|user|https?):")
-var godotPrepareColor = regexp.MustCompile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
+var godotPrepareColor = regexp.MustCompile("^color=(#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?|black|white|red|green|blue|yellow|orange|purple|pink|cyan|magenta|gray|grey|brown|lime|navy|teal|aqua|gold|silver|violet|coral)$")
 var godotPrepareProperty = regexp.MustCompile("(?m)^\\s*(?:text|dialogue|caption|message|tooltip_text|bbcode_text|bbcode|title|description|prompt)\\s*=\\s*(\"(?:[^\"\\\\\\r\\n]|\\\\.)*\")\\s*$")
 var godotPrepareCode = regexp.MustCompile("^IA_[A-Z0-9_]{3,106}$")
 
@@ -65,18 +65,32 @@ func godotMenuCaption(s string) bool {
 
 // A slash between words in a sentence is prose; resource paths, URLs,
 // slash commands and standalone path-like tokens remain excluded.
+var godotFractionToken=regexp.MustCompile("^\\(?[0-9]+/[0-9]+[.,;:!?)]*$")
+var godotPercentNumber=regexp.MustCompile("[0-9]+([.,][0-9]+)*[  ]*%")
+
+func godotPercentOK(s string)bool{
+ if strings.Count(s,"%")!=len(godotPercentNumber.FindAllStringIndex(s,-1)){return false}
+ for i:=0;i+1<len(s);i++{if s[i]=='%'&&strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_",rune(s[i+1])){return false}}
+ return true
+}
+func godotDisplayKey(s string)bool{
+ if len(s)==1&&strings.Contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",s){return true}
+ switch s{case "Space","Enter","Return","Esc","Escape","Tab","Backspace","Delete","Shift","Ctrl","Control","Alt","Up","Down","Left","Right","Left Mouse Button","Right Mouse Button","Middle Mouse Button","LMB","RMB","MMB","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12":return true}
+ return false
+}
+
 func godotProseSlash(s string)bool{
  if !strings.Contains(s,"/"){return true}
- if !strings.Contains(s," ")||strings.Contains(s,":")||strings.Contains(s,"//")||strings.HasPrefix(strings.TrimSpace(s),"/"){return false}
+ if !strings.Contains(s," ")||strings.Contains(s,"//")||strings.HasPrefix(strings.TrimSpace(s),"/"){return false}
  for _,word:=range strings.Fields(s){
-  if strings.Contains(word,"/")&&(strings.Contains(word,".")||strings.HasPrefix(word,"/")||strings.HasSuffix(word,"/")){return false}
+  if strings.Contains(word,"/")&&!godotFractionToken.MatchString(word)&&(strings.Contains(word,".")||strings.Contains(word,":")||strings.HasPrefix(word,"/")||strings.HasSuffix(word,"/")){return false}
  }
  return true
 }
 func godotPrepareEligible(s string) bool {
 	n:=utf8.RuneCountInString(s)
 	return utf8.ValidString(s)&&n>=2&&n<=4096&&godotPrepareLetters.MatchString(s)&&
-		(!godotPrepareKey.MatchString(strings.TrimSpace(s))||godotMenuCaption(s))&&!strings.ContainsAny(s,"[]{}%\\\n\r\t<>=\x00")&&godotProseSlash(s)
+		(!godotPrepareKey.MatchString(strings.TrimSpace(s))||godotMenuCaption(s))&&!strings.ContainsAny(s,"[]{}\\\n\r\t<>=\x00")&&godotProseSlash(s)&&godotPercentOK(s)
 }
 
 // Match the native bridge's restricted BBCode and line-break segmentation.
@@ -101,6 +115,7 @@ func godotPrepareParts(s string) []string {
 			k:=strings.IndexByte(s[i+1:],']')
 			if k<0||k>63{return nil}
 			tag:=s[i+1:i+1+k]
+			if godotDisplayKey(tag){i+=k+2;start=i;continue}
 			if strings.HasPrefix(tag,"/"){
 				if len(stack)==0||stack[len(stack)-1]!=tag[1:]{return nil}
 				stack=stack[:len(stack)-1]
@@ -123,7 +138,7 @@ func godotPrepareParts(s string) []string {
 
 func godotPrepareField(key string)bool{
 	switch strings.ToLower(strings.TrimSpace(key)){
-	case "text","texts","dialogue","dialogues","dialog","dialogs","line","lines","message","messages","caption","captions","choice","choices","option","options","description","title","label","prompt","content","body","narration","subtitle","subtitles","tutorial","tooltip","hint","en","en_us","en-us","english","ja","ja_jp","ja-jp","japanese","source":
+	case "text","texts","dialogue","dialogues","dialog","dialogs","line","lines","message","messages","caption","captions","choice","choices","option","options","description","title","label","prompt","content","body","narration","subtitle","subtitles","tutorial","tooltip","hint","en","en_us","en-us","english","ja","ja_jp","ja-jp","japanese","source","english_text","text_en","english_description","description_en","japanese_text","text_ja","japanese_description","description_ja","bbcode","bbcode_text","tooltip_text":
 		return true
 	}
 	return false
@@ -147,7 +162,19 @@ func godotPrepareJSON(value any,selected bool,depth int,add func(string)){
 		for _,k:=range keys{godotPrepareJSON(v[k],godotPrepareField(k),depth+1,add)}
 	}
 }
+// Imported DialogueResource is a data file, not GDScript. Admit only its
+// declared text fields, including escaped and multiline string literals.
+var godotDialogueText=regexp.MustCompile("(?m)^[ \\t]*&?\"(?:text|dialogue|caption|description|message)\"[ \\t]*:[ \\t]*(\"(?:[^\"\\\\]|\\\\.)*\")[ \\t]*,?[ \\t]*\\r?$")
+func godotDialogueResource(text string)bool{
+ first:=strings.SplitN(text,"\n",2)[0]
+ return strings.HasPrefix(first,"[gd_resource ")&&strings.Contains(first,"script_class=\"DialogueResource\"")&&strings.Contains(text,"path=\"res://addons/dialogue_manager/dialogue_resource.gd\"")
+}
 func godotPrepareExtract(name string,raw []byte,add func(string))bool{
+ if len(raw)>=4&&string(raw[:4])=="RSRC"&&(strings.EqualFold(path.Ext(name),".scn")||strings.EqualFold(path.Ext(name),".res")||strings.EqualFold(path.Ext(name),".tres")){
+  messages,ok:=godotReadBinaryDisplay(raw);if !ok{return false}
+  for _,message:=range messages{add(message)}
+  return len(messages)>0
+ }
 	// Native optimized localisation catalogues contain actual translated
 	// message values, not readable source text or executable scripts.
 	if strings.EqualFold(path.Ext(name),".translation")||strings.EqualFold(path.Ext(name),".xl"){
@@ -176,6 +203,11 @@ func godotPrepareExtract(name string,raw []byte,add func(string))bool{
 		if !godotPrepareTextName(name){return false}
 		for _,line:=range strings.Split(strings.ReplaceAll(text,"\r\n","\n"),"\n"){add(line)}
 	case ".tscn",".tres":
+		if godotDialogueResource(text){
+		 for _,m:=range godotDialogueText.FindAllStringSubmatch(text,-1){
+		  var value string;literal:=strings.ReplaceAll(strings.ReplaceAll(m[1],"\r\n","\n"),"\n","\\n");if json.Unmarshal([]byte(literal),&value)==nil{add(value)}
+		 }
+		}
 		for _,m:=range godotPrepareProperty.FindAllStringSubmatch(text,-1){
 			var s string;if json.Unmarshal([]byte(m[1]),&s)==nil{add(s)}
 		}
@@ -190,7 +222,7 @@ func godotPrepareScan(d godotDetection,target string)(godotPreparePlan,error){
 	textBytes:=0
 	visit:=func(f *os.File,name string,off,size uint64,checksum [16]byte)error{
 		ext:=strings.ToLower(path.Ext(name))
-		if ext!=".json"&&ext!=".csv"&&ext!=".tscn"&&ext!=".tres"&&ext!=".translation"&&ext!=".xl"&&!(ext==".txt"&&godotPrepareTextName(name)){
+		if ext!=".json"&&ext!=".csv"&&ext!=".tscn"&&ext!=".tres"&&ext!=".scn"&&ext!=".res"&&ext!=".translation"&&ext!=".xl"&&!(ext==".txt"&&godotPrepareTextName(name)){
 			result.Ignored++;return nil
 		}
 		if size==0||size>godotPrepareFileLimit||readBytes+size>godotPrepareBytesLimit||len(result.Sources)>=godotPrepareLimit||textBytes>=godotPrepareTextLimit{
@@ -314,7 +346,7 @@ func godotPrepare(selected string,p *packageReader,progress func(string))(string
 	return fmt.Sprintf("IA_GODOT_PREPARACION_LISTA | candidatos=%d | nuevas=%d | memoria=%d | rechazadas=%d | recursos=%d | omitidos=%d | limite=%t",report.Candidates,report.Accepted,report.Hits,report.Rejected,report.Resources,report.Ignored,report.Limited),nil
 }
 
-const godotAutoPlanName = "auto-prepare-v2.json"
+const godotAutoPlanName = "auto-prepare-v3.json"
 
 // Optional local plan. No worker or game is launched during installation.
 // Reuse the read-only inventory and verify the same original again before

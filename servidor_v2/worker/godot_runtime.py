@@ -17,17 +17,19 @@ LETTERS=re.compile(r"[A-Za-z\u3040-\u30ff\u3400-\u9fff]")
 JA=re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 KEY=re.compile(r"^[A-Z0-9_]+$|^[A-Za-z_]\w*(?:\.\w+)+$|^(?:res|user|https?):")
 NUM=re.compile(r"\d+(?:[.,]\d+)*")
+PERCENT_NUM=re.compile(r"([0-9]+(?:[.,][0-9]+)*)[ \u00a0]*%(?![A-Za-z_])")
+FRACTION=re.compile(r"^\(?[0-9]+/[0-9]+[.,;:!?)]*$")
 MENU_CAPTIONS=frozenset(["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS"])
 MENU_TARGET=re.compile(r"^[A-ZÁÉÍÓÚÜÑ]{2,40}$")
 def prose_slash(s):
     if "/" not in s:return True
-    if " " not in s or ":" in s or "//" in s or s.strip().startswith("/"):return False
-    return all(not ("/" in word and ("." in word or word.startswith("/") or word.endswith("/"))) for word in s.split())
+    if " " not in s or "//" in s or s.strip().startswith("/"):return False
+    return all(not ("/" in word and not FRACTION.fullmatch(word) and ("." in word or ":" in word or word.startswith("/") or word.endswith("/"))) for word in s.split())
 
 def eligible(s):
-    return isinstance(s,str) and 2<=len(s)<=4096 and bool(LETTERS.search(s)) and (not KEY.search(s.strip()) or s.strip() in MENU_CAPTIONS) and not any(c in s for c in "[]{}%\\\n\r\t<>=\0") and prose_slash(s)
+    return isinstance(s,str) and 2<=len(s)<=4096 and bool(LETTERS.search(s)) and (not KEY.search(s.strip()) or s.strip() in MENU_CAPTIONS) and not any(c in s for c in "[]{}\\\n\r\t<>=\0") and prose_slash(s) and len(PERCENT_NUM.findall(s))==s.count("%")
 def acceptable(s,t):
-    return eligible(s) and (eligible(t) or (s.strip() in MENU_CAPTIONS and isinstance(t,str) and bool(MENU_TARGET.fullmatch(t)))) and s!=t and NUM.findall(s)==NUM.findall(t)
+    return eligible(s) and (eligible(t) or (s.strip() in MENU_CAPTIONS and isinstance(t,str) and bool(MENU_TARGET.fullmatch(t)))) and s!=t and NUM.findall(s)==NUM.findall(t) and PERCENT_NUM.findall(s)==PERCENT_NUM.findall(t)
 def ordinary(p,folder=False):
     try:
         st=p.lstat()

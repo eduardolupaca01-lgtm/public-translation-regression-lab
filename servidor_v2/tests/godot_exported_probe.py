@@ -18,7 +18,7 @@ import tempfile
 import time
 import zipfile
 
-from godot_native_probe import PROJECT, SCENE, SCRIPT, BRIDGE, BASE
+from godot_native_probe import PROJECT, SCENE, SCRIPT, BRIDGE, BASE, write_rtext_fixture
 sys.path.insert(0,str(BASE/"tools"))
 from pack import build, SUFFIX
 
@@ -191,6 +191,7 @@ def _export_once(editor,template,work,embedded,script=None,version="4.3",resourc
     (project/"project.godot").write_text(PROJECT.replace('PackedStringArray("4.3",','PackedStringArray("'+version+'",')+'\n[autoload]\nOriginalGame="*res://original.gd"\n',encoding="utf8")
     (project/"probe.tscn").write_text(SCENE,encoding="utf8")
     (project/"probe.gd").write_text(fixture_script() if script is None else script,encoding="utf8")
+    write_rtext_fixture(project)
     (project/"original.gd").write_text('extends Node\nvar marker = "unchanged"\n',encoding="utf8")
     name="R2 "+kind
     preset=export_preset(name,template,embedded)

@@ -122,13 +122,50 @@ func _publish(d):
         return false
     return dir.rename(tmp,final_path)==OK
 
+# Only literal key legends and numeric percentages are presentation text.
+# Format placeholders, URLs, code, file paths and unknown tags stay protected.
+func _display_key(s):
+    if s.length()==1 and "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".find(s)>=0:
+        return true
+    return s in ["Space","Enter","Return","Esc","Escape","Tab","Backspace","Delete","Shift","Ctrl","Control","Alt","Up","Down","Left","Right","Left Mouse Button","Right Mouse Button","Middle Mouse Button","LMB","RMB","MMB","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12"]
+
+func _percent_ok(s):
+    for i in range(s.length()):
+        if s.substr(i,1)!="%":
+            continue
+        var before=i-1
+        while before>=0 and (s.substr(before,1)==" " or s.substr(before,1)==" "):
+            before-=1
+        if before<0 or "0123456789".find(s.substr(before,1))<0:
+            return false
+        if i+1<s.length() and "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_".find(s.substr(i+1,1))>=0:
+            return false
+    return true
+
+func _fraction_token(word):
+    var core=word
+    while core.length()>0 and ".,;:!?)]".find(core.substr(core.length()-1,1))>=0:
+        core=core.substr(0,core.length()-1)
+    if core.begins_with("("):
+        core=core.substr(1,core.length()-1)
+    var halves=core.split("/")
+    if halves.size()!=2:
+        return false
+    for half in halves:
+        if half.length()==0:
+            return false
+        for i in range(half.length()):
+            if "0123456789".find(half.substr(i,1))<0:
+                return false
+    return true
+
 func _prose_slash(s):
     if s.find("/")<0:
         return true
-    if s.find(" ")<0 or s.find(":")>=0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
+    if s.find(" ")<0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
         return false
     for word in s.split(" ",false):
-        if word.find("/")>=0 and (word.find(".")>=0 or word.begins_with("/") or word.ends_with("/")):
+        if word.find("/")>=0 and not _fraction_token(word) and (word.find(".")>=0 or word.find(":")>=0 or word.begins_with("/") or word.ends_with("/")):
             return false
     return true
 
@@ -137,10 +174,10 @@ func _plain(s):
         return false
     if s.strip_edges().empty():
         return false
-    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","="]:
+    for c in ["[","]","{","}","\\","\n","\r","\t","<",">","="]:
         if s.find(c)>=0:
             return false
-    return _prose_slash(s)
+    return _percent_ok(s) and _prose_slash(s)
 
 func _marked(n):
     # Old setters store their argument in the public text property.
@@ -174,11 +211,43 @@ func _target_piece(s,priority=false):
             queue.append(s)
     return ""
 
+func _legend_plan(s):
+    var parts=[]
+    var pos=0
+    while pos<s.length():
+        var left=s.find("[",pos)
+        if left<0:
+            left=s.length()
+        var segment=s.substr(pos,left-pos)
+        var core=segment.strip_edges()
+        if not core.empty():
+            if not _plain(core):
+                return []
+            var at=segment.find(core)
+            if at>0:
+                parts.append({"literal":segment.substr(0,at)})
+            parts.append({"source":core})
+            var end=at+core.length()
+            if end<segment.length():
+                parts.append({"literal":segment.substr(end,segment.length()-end)})
+        elif not segment.empty():
+            parts.append({"literal":segment})
+        if left==s.length():
+            break
+        var right=s.find("]",left+1)
+        if right<0 or right-left>64 or not _display_key(s.substr(left+1,right-left-1)):
+            return []
+        parts.append({"literal":s.substr(left,right-left+1)})
+        pos=right+1
+        if parts.size()>256:
+            return []
+    return parts
+
 func _target(s,priority=false):
-    if s.find("\n")<0:
-        return _target_piece(s,priority)
-    if s.length()>65536:
+    if s.length()>65536 or own_targets.has(s):
         return ""
+    if s.find("\n")<0 and s.find("[")<0:
+        return _target_piece(s,priority)
     var lines=s.split("\n",true)
     if lines.size()>256:
         return ""
@@ -188,15 +257,24 @@ func _target(s,priority=false):
         if i>0:
             result+="\n"
         var line=lines[i]
-        if not _plain(line) or rejected.has(line):
+        var parts=_legend_plan(line)
+        if parts.empty():
             result+=line
-        else:
-            var t=_target_piece(line,priority)
-            if t.empty():
-                complete=false
-                result+=line
+            continue
+        for part in parts:
+            if part.has("literal"):
+                result+=part["literal"]
             else:
-                result+=t
+                var source=part["source"]
+                if rejected.has(source):
+                    result+=source
+                else:
+                    var t=_target_piece(source,priority)
+                    if t.empty():
+                        complete=false
+                        result+=source
+                    else:
+                        result+=t
     if complete and result!=s:
         return result
     return ""
@@ -444,7 +522,7 @@ func _make_hud():
 func _start_gate():
     var f=File.new()
     var side=mailbox.get_base_dir()
-    if not f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("prepared-v1.json")):
+    if not (f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")):
         return
     if not get_tree().has_method("set_pause") or not get_tree().has_method("is_paused") or get_tree().call("is_paused"):
         return

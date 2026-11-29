@@ -27,6 +27,7 @@ var prepared_requested := false
 var proposed: Dictionary = {}
 var revealing: Dictionary = {}
 var completed_labels: Dictionary = {}
+var rtext_owned: Dictionary = {}
 var legacy_label_ratio := false
 var warmup_until := 0
 var gate_active := false
@@ -83,7 +84,7 @@ func _ready():
     letters.compile("[A-Za-z\\p{Han}\\p{Hiragana}\\p{Katakana}]")
     keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     digits.compile("\\d+(?:[.,]\\d+)*")
-    color_tag.compile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
+    color_tag.compile("^color=(#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?|black|white|red|green|blue|yellow|orange|purple|pink|cyan|magenta|gray|grey|brown|lime|navy|teal|aqua|gold|silver|violet|coral)$")
     warmup_until=Time.get_ticks_msec()+25000
     _hud()
     _start_gate()
@@ -191,7 +192,7 @@ func _process(delta):
             # the existing authenticated loopback session. No global catalogue
             # entry is installed until a native surface is actually observed.
             var prepared = FileAccess.file_exists(side.path_join("prepared-v1.json"))
-            if prepared or (FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v1.json"))):
+            if prepared or (FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v1.json"))):
                 loading_prepared = true
                 current_locale = locale
                 var error = _request("/prepared" if prepared else "/warm",{})
@@ -226,23 +227,60 @@ func _next_request():
         current = ""
 
 
+# Only literal key legends and numeric percentages are presentation text.
+# Format placeholders, URLs, code, file paths and unknown tags stay protected.
+func _display_key(s):
+    if s.length()==1 and "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".find(s)>=0:
+        return true
+    return s in ["Space","Enter","Return","Esc","Escape","Tab","Backspace","Delete","Shift","Ctrl","Control","Alt","Up","Down","Left","Right","Left Mouse Button","Right Mouse Button","Middle Mouse Button","LMB","RMB","MMB","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12"]
+
+func _percent_ok(s):
+    for i in range(s.length()):
+        if s.substr(i,1)!="%":
+            continue
+        var before=i-1
+        while before>=0 and (s.substr(before,1)==" " or s.substr(before,1)==" "):
+            before-=1
+        if before<0 or "0123456789".find(s.substr(before,1))<0:
+            return false
+        if i+1<s.length() and "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_".find(s.substr(i+1,1))>=0:
+            return false
+    return true
+
+func _fraction_token(word):
+    var core=word
+    while core.length()>0 and ".,;:!?)]".find(core.substr(core.length()-1,1))>=0:
+        core=core.substr(0,core.length()-1)
+    if core.begins_with("("):
+        core=core.substr(1,core.length()-1)
+    var halves=core.split("/")
+    if halves.size()!=2:
+        return false
+    for half in halves:
+        if half.length()==0:
+            return false
+        for i in range(half.length()):
+            if "0123456789".find(half.substr(i,1))<0:
+                return false
+    return true
+
 func _prose_slash(s):
     if s.find("/")<0:
         return true
-    if s.find(" ")<0 or s.find(":")>=0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
+    if s.find(" ")<0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
         return false
     for word in s.split(" ",false):
-        if word.find("/")>=0 and (word.find(".")>=0 or word.begins_with("/") or word.ends_with("/")):
+        if word.find("/")>=0 and not _fraction_token(word) and (word.find(".")>=0 or word.find(":")>=0 or word.begins_with("/") or word.ends_with("/")):
             return false
     return true
 
 func _plain(s: String) -> bool:
     if s.length()<2 or s.length()>4096 or letters.search(s)==null or (keys.search(s.strip_edges())!=null and not s.strip_edges() in MENU_CAPTIONS):
         return false
-    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","="]:
+    for c in ["[","]","{","}","\\","\n","\r","\t","<",">","="]:
         if s.contains(c):
             return false
-    return _prose_slash(s)
+    return _percent_ok(s) and _prose_slash(s)
 
 func _target_plain(source, target):
     if _plain(target):
@@ -342,12 +380,22 @@ func _plan(s: String, rich: bool) -> Dictionary:
             parts.append({"literal":"\n"})
             parsed+="\n"
             pos+=1
-        elif c=="[" and rich:
+        elif c=="[":
             var end = s.find("]",pos+1)
             if end<0 or end-pos>64:
                 return {}
             var raw = s.substr(pos,end-pos+1)
             var tag = s.substr(pos+1,end-pos-1)
+            if _display_key(tag):
+                parts.append({"literal":raw})
+                parsed+=raw
+                pos=end+1
+                from=pos
+                if parts.size()>768:
+                    return {}
+                continue
+            if not rich:
+                return {}
             if tag.begins_with("/"):
                 if stack.is_empty() or stack.back()!=tag.substr(1):
                     return {}
@@ -513,12 +561,83 @@ func _items(n, budget: int) -> int:
         _consider(String(n.get_item_text(i)),false,true,true)
     return budget-count
 
+# Narrow, verified presentation contract for the custom RText control.
+# Do not write arbitrary scripted properties or editable controls.
+func _is_rtext(n: Node) -> bool:
+    if not n is Control:
+        return false
+    var script = n.get_script()
+    if script==null or not script.resource_path in ["res://scripts/ui/rtext.gd","res://scripts/ui/rtext.gdc"]:
+        return false
+    if script.has_method("get_global_name"):
+        var class_id=String(script.call("get_global_name"))
+        if not class_id.is_empty() and class_id!="RText":
+            return false
+    return n.has_method("set_text") and n.has_method("set_visible_chars") and n.has_method("char_total")
+
+func _visit_rtext(n: Control):
+    if not n.is_visible_in_tree() or not _auto(n) or n.mouse_filter!=Control.MOUSE_FILTER_IGNORE:
+        return
+    var source=n.get("text")
+    var visible=n.get("visible_chars")
+    if not source is String or not visible is int or source.is_empty():
+        return
+    var count=n.call("char_total")
+    if not count is int or count<=0:
+        return
+    var id=n.get_instance_id()
+    if rtext_owned.has(id):
+        var own=rtext_owned[id]
+        if source==own["target"]:
+            # Restore a completed original-length counter, never a partial one.
+            if visible>0 and visible==own["count"] and count>visible:
+                n.call("set_visible_chars",-1)
+            return
+        rtext_owned.erase(id)
+    var native=String(TranslationServer.translate(source))
+    if native!=source and String(catalog.get_message(source))!=native:
+        return
+    # The custom renderer's bracket language can differ from native BBCode.
+    # Only literal key legends, line breaks and otherwise plain text here.
+    var plan=_plan(source,false)
+    if plan.is_empty():
+        omitted["format"]+=1
+        return
+    var target: String=""
+    var ready=true
+    for part in plan["parts"]:
+        if part.has("literal"):
+            target+=String(part["literal"])
+        else:
+            var key: String=part["source"]
+            if cache_ready.has(key):
+                target+=String(cache_ready[key])
+            elif rejected_sources.has(key):
+                target+=key
+            else:
+                _enqueue(key,true)
+                ready=false
+    if not ready or target==source or _numbers(target)!=_numbers(source):
+        return
+    if visible>=0 and (visible==0 or visible<count):
+        return
+    if not n.is_inside_tree() or not n.is_visible_in_tree() or n.get("text")!=source:
+        return
+    n.call("set_text",target)
+    if n.get("text")==target:
+        n.call("set_visible_chars",-1)
+        rtext_owned[id]={"target":target,"count":count}
+        applied+=1
+
 func _visit(n: Node, item_budget: int) -> int:
     if n is PopupMenu:
         if n.visible:
             return _items(n,item_budget)
         return item_budget
     if not n is Control or not n.is_visible_in_tree():
+        return item_budget
+    if _is_rtext(n):
+        _visit_rtext(n)
         return item_budget
     if not (n is Label or n is Button or n is RichTextLabel or n is ItemList):
         return item_budget
@@ -553,7 +672,7 @@ func _visit(n: Node, item_budget: int) -> int:
 # for the ordinary world nodes, and the initial walk is depth-first with
 # bounded work per tick, not a global 20,000-object admission ceiling.
 func _track_surface(n: Node):
-    if not (n is Label or n is Button or n is RichTextLabel or n is ItemList or n is PopupMenu):
+    if not (n is Label or n is Button or n is RichTextLabel or n is ItemList or n is PopupMenu or _is_rtext(n)):
         return
     if n==self or is_ancestor_of(n):
         return
@@ -564,6 +683,7 @@ func _track_surface(n: Node):
     surface_index[id]=weakref(n)
 
 func _untrack_surface(n: Node):
+    rtext_owned.erase(n.get_instance_id())
     if surface_index.erase(n.get_instance_id()) and index_overflow>0 and index_ready:
         _begin_index()
 
@@ -745,7 +865,7 @@ func _hud():
     _show()
 
 func _start_gate():
-    if not FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("prepared-v1.json")):
+    if not (FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json"))) or FileAccess.file_exists(side.path_join("prepared-v1.json")):
         return
     if get_tree().paused:
         return
@@ -801,7 +921,7 @@ func _show():
     _tick_gate()
     if is_instance_valid(gate_button):
         gate_button.visible=gate_active
-    rows[0].text="IA Traductora - Godot 4.x Fix4.3" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
+    rows[0].text="IA Traductora - Godot 4.x Fix4.4" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
     if gate_active:
         rows[0].text=_gate_caption()+" | F10"
     rows[1].text="Cargando memoria preparada" if loading_prepared else (notice if not notice.is_empty() else phase)

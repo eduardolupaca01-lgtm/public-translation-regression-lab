@@ -94,6 +94,27 @@ func run_probe():
         await get_tree().create_timer(0.1).timeout
     await get_tree().process_frame
     if not check(en.text=="Next scene" and en.get_total_character_count()=="Siguiente escena".length(),"dynamic native label"): return
+    var custom_script=load("res://scripts/ui/rtext.gd")
+    if not check(custom_script!=null,"Fix4.4 custom display resource"):return
+    var custom=custom_script.new()
+    custom.set_text("Next scene")
+    custom.set_visible_chars(2)
+    add_child(custom)
+    await get_tree().create_timer(0.15).timeout
+    if not check(bridge.surface_index.has(custom.get_instance_id()) and custom.text=="Next scene" and custom.visible_chars==2,"Fix4.4 custom partial reveal"):return
+    var expected_custom=String(TranslationServer.translate("Next scene"))
+    custom.set_visible_chars(custom.char_total())
+    while Time.get_ticks_msec()<deadline and custom.text!=expected_custom:
+        await get_tree().create_timer(0.05).timeout
+    if not check(custom.text==expected_custom and custom.visible_chars==-1,"Fix4.4 custom native display translation"):return
+    var legend=make_label("[Space] Next scene",440)
+    var expected_legend="[Space] "+expected_custom
+    while Time.get_ticks_msec()<deadline and String(TranslationServer.translate(legend.text))!=expected_legend:
+        await get_tree().create_timer(0.05).timeout
+    if not check(String(TranslationServer.translate(legend.text))==expected_legend and legend.text=="[Space] Next scene","Fix4.4 literal key legend"):return
+    if not check(bridge._plain("Gain 25% more points.") and bridge._plain("Finish 3/3.") and not bridge._plain("Hello %s"),"Fix4.4 numeric guards"):return
+    if not check(not bridge._plan("[color=purple]Next scene[/color]",true).is_empty() and bridge._plan("[url=unsafe]Next scene[/url]",true).is_empty(),"Fix4.4 color guards"):return
+    print("GODOT_FIX44_CUSTOM_DISPLAY_AND_FORMAT_PASS")
     var key=InputEventKey.new()
     key.pressed=true
     key.keycode=KEY_F10
@@ -207,6 +228,29 @@ run_godot(a.godot_root,Path(__file__).resolve().parent,a.godot_session,a.parent_
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
+
+def write_rtext_fixture(root):
+    folder=root/"scripts"/"ui"
+    folder.mkdir(parents=True,exist_ok=True)
+    (folder/"rtext.gd").write_text('''class_name RText
+extends Control
+var text := ""
+var visible_chars := -1
+func _init():
+    mouse_filter=Control.MOUSE_FILTER_IGNORE
+func set_text(value: String):
+    text=value
+    queue_redraw()
+func set_visible_chars(value: int):
+    visible_chars=value
+    queue_redraw()
+func char_total() -> int:
+    return text.length()
+func _draw():
+    var shown=text if visible_chars<0 else text.substr(0,visible_chars)
+    draw_string(get_theme_default_font(),Vector2(0,24),shown)
+''',encoding="utf8")
+
 def main():
     godot=os.environ["GODOT43"]
     version=subprocess.check_output([godot,"--version"],text=True).strip()
@@ -216,6 +260,7 @@ def main():
         (root/"project.godot").write_text(PROJECT,encoding="utf8")
         (root/"probe.tscn").write_text(SCENE,encoding="utf8")
         (root/"probe.gd").write_text(SCRIPT,encoding="utf8")
+        write_rtext_fixture(root)
         original={p.name:digest(p) for p in (root/"project.godot",root/"probe.tscn",root/"probe.gd")}
         (root/"override.cfg").write_text(OVERRIDE,encoding="utf8")
         hook=root/"ia_godot_bridge"

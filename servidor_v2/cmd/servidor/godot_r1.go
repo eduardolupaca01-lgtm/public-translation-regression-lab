@@ -66,6 +66,12 @@ var godotBridgeModernFix42 []byte
 var godotBridgeClassic3Fix42 []byte
 //go:embed godot_assets/bridge_legacy12_fix41.recovery
 var godotBridgeLegacy12Fix41 []byte
+//go:embed godot_assets/bridge_modern_fix43.recovery
+var godotBridgeModernFix43 []byte
+//go:embed godot_assets/bridge_classic3_fix43.recovery
+var godotBridgeClassic3Fix43 []byte
+//go:embed godot_assets/bridge_legacy12_fix43.recovery
+var godotBridgeLegacy12Fix43 []byte
 //go:embed godot_assets/bridge_classic3_r15.recovery
 var godotBridgeClassic3R15 []byte
 //go:embed godot_assets/bridge_legacy12_r15.recovery
@@ -76,7 +82,7 @@ var godotBridgeLegacy12R15 []byte
 var godotBridgeLegacy12R8 []byte
 //go:embed godot_assets/bridge_legacy12_r12.recovery
 var godotBridgeLegacy12R12 []byte
-func godotLegacyHistoricalBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12R8)||value==hash(godotBridgeLegacy12R12)||value==hash(godotBridgeLegacy12R15)||value==hash(godotBridgeLegacy12Fix21)||value==hash(godotBridgeLegacy12Fix32)||value==hash(godotBridgeLegacy12Fix33)||value==hash(godotBridgeLegacy12Fix41)}
+func godotLegacyHistoricalBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12R8)||value==hash(godotBridgeLegacy12R12)||value==hash(godotBridgeLegacy12R15)||value==hash(godotBridgeLegacy12Fix21)||value==hash(godotBridgeLegacy12Fix32)||value==hash(godotBridgeLegacy12Fix33)||value==hash(godotBridgeLegacy12Fix41)||value==hash(godotBridgeLegacy12Fix43)}
 func godotLegacyBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12)||godotLegacyHistoricalBridgeSHA(value)}
 const godotSide="IA Traductora Godot"
 const godotHook="ia_godot_bridge"
@@ -127,12 +133,12 @@ func godotBridgeFor(d godotDetection)[]byte{
  if godotLegacyCandidate(d){return godotBridgeLegacy12}
  return nil
 }
-func godotModernHistory(value string)bool{return value==hash(godotBridgeR15)||value==hash(godotBridgeModernR15)||value==hash(godotBridgeModern47Fix1)||value==hash(godotBridgeModernFix21)||value==hash(godotBridgeModernFix3)||value==hash(godotBridgeModernFix33)||value==hash(godotBridgeModernFix41)||value==hash(godotBridgeModernFix42)}
-func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeModern47)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeClassic3R15)||value==hash(godotBridgeClassic3Fix21)||value==hash(godotBridgeClassic3Fix33)||value==hash(godotBridgeClassic3Fix41)||value==hash(godotBridgeClassic3Fix42)||godotModernHistory(value)||godotLegacyBridgeSHA(value)}
+func godotModernHistory(value string)bool{return value==hash(godotBridgeR15)||value==hash(godotBridgeModernR15)||value==hash(godotBridgeModern47Fix1)||value==hash(godotBridgeModernFix21)||value==hash(godotBridgeModernFix3)||value==hash(godotBridgeModernFix33)||value==hash(godotBridgeModernFix41)||value==hash(godotBridgeModernFix42)||value==hash(godotBridgeModernFix43)}
+func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeModern47)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeClassic3R15)||value==hash(godotBridgeClassic3Fix21)||value==hash(godotBridgeClassic3Fix33)||value==hash(godotBridgeClassic3Fix41)||value==hash(godotBridgeClassic3Fix42)||value==hash(godotBridgeClassic3Fix43)||godotModernHistory(value)||godotLegacyBridgeSHA(value)}
 func godotCanUpgradeBridge(d godotDetection,old string,bridge []byte)bool{
  if old==hash(bridge)||hash(bridge)!=hash(godotBridgeFor(d)){return false}
  if godotLegacyCandidate(d){return godotLegacyHistoricalBridgeSHA(old)}
- if godotClassic3(d.Version){return old==hash(godotBridgeClassic3R15)||old==hash(godotBridgeClassic3Fix21)||old==hash(godotBridgeClassic3Fix33)||old==hash(godotBridgeClassic3Fix41)||old==hash(godotBridgeClassic3Fix42)}
+ if godotClassic3(d.Version){return old==hash(godotBridgeClassic3R15)||old==hash(godotBridgeClassic3Fix21)||old==hash(godotBridgeClassic3Fix33)||old==hash(godotBridgeClassic3Fix41)||old==hash(godotBridgeClassic3Fix42)||old==hash(godotBridgeClassic3Fix43)}
  if godotModern(d.Version){return godotModernHistory(old)}
  return false
 }

@@ -1,0 +1,7 @@
+# Fix4.4 — additional Godot display and resource coverage
+
+The previous reader only recognized text properties in textual resources and native optimized catalogues. Add bounded, read-only RSRC primitive and collection parsing, including PackedScene property-to-variant associations and explicit display properties. Unknown types, malformed data, compressed RSRC variants and encrypted PCKs are not guessed. Add imported DialogueResource dictionary text fields without executing GDScript or reading scripts as dialogue. Version the preparation plan so older installations regenerate their inventory while retaining exact SQLite memory.
+
+Preserve numeric percentages, fractions, conventional input legends and named color markup; reject executable placeholders, unknown tags, paths and links. Shared preparation and model-side validation apply across all 19 families. Classic uses its native presentation contract; legacy remains marked-only. Add the narrowly scoped RText display interface (Control, exact script path, set_text, char_total, set_visible_chars), preserving partial reveal and fixing the complete original boundary. This is not a universal arbitrary custom renderer hook.
+
+Authored fixtures only. Test all 19 RSRC header families, actual prepared resource extraction and modern custom native display/legend behavior. Keep existing model/ownership/restore/F9/F10/100000-node and four-engine delivery gates. Do not weaken the encrypted directory guard. No original game assets are included in the repository.
