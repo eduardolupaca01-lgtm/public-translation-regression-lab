@@ -15,6 +15,9 @@ import (
 )
 
 func godotClassicPackInventory(f *os.File,offset int64,d godotDetection,requireProject bool)error{
+ return godotClassicPackInventoryVisit(f,offset,d,requireProject,nil)
+}
+func godotClassicPackInventoryVisit(f *os.File,offset int64,d godotDetection,requireProject bool,visit godotPackTextVisitor)error{
  st,e:=f.Stat();if e!=nil||offset<0||st.Size()-offset<88||d.Files==0||d.Files>250000{return godotErr("PCK_V1_INVALIDO")}
  end:=uint64(st.Size())
  u:=binary.LittleEndian
@@ -46,6 +49,10 @@ func godotClassicPackInventory(f *os.File,offset int64,d godotDetection,requireP
   ofs,size:=u.Uint64(entry[:8]),u.Uint64(entry[8:16])
   if ofs<start||ofs>end||size>end-ofs{return godotErr("PCK_V1_DATOS_INVALIDOS")}
   if ofs<earliest{earliest=ofs}
+  if visit!=nil{
+   var checksum [16]byte;copy(checksum[:],entry[16:])
+   if e=visit(f,name,ofs,size,checksum);e!=nil{return e}
+  }
   if lower=="project.binary"{
    if name!="project.binary"||size<8||size>godotMaxProject{return godotErr("PCK_PROYECTO_INVALIDO")}
    projectOffset,projectSize=ofs,size;copy(expected[:],entry[16:])

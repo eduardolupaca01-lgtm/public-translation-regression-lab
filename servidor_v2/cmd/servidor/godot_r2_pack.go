@@ -100,8 +100,8 @@ func godotPackInventoryVisit(filename string,offset int64,requireProject bool,vi
  st,e:=f.Stat();if e!=nil||offset<0||offset>st.Size()-88{return godotErr("PCK_INVALIDO")}
  header,e:=godotPCKHeader(f,offset)
  if e!=nil{return e}
- if godotAncientPack(header){return godotLegacyPackInventory(f,offset,header,requireProject)}
- if godotClassicPack(header){return godotClassicPackInventory(f,offset,header,requireProject)}
+ if godotAncientPack(header){return godotLegacyPackInventoryVisit(f,offset,header,requireProject,visit)}
+ if godotClassicPack(header){return godotClassicPackInventoryVisit(f,offset,header,requireProject,visit)}
  if offset>st.Size()-100{return godotErr("PCK_INVALIDO")}
  var h [104]byte
  if _,e=f.ReadAt(h[:100],offset);e!=nil{return godotErr("PCK_INVALIDO")}

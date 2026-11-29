@@ -58,6 +58,7 @@ const(
     iaCmdGodotRecover=115
     iaCmdGodotStatus=116
     iaCmdGodotPlay=117
+    iaCmdGodotPrepare=118
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -143,7 +144,7 @@ type iaUI struct{
     godotActive,godotReady,godotRecoverReady,godotLegacy,godotPlayReady bool
     godotPrepareProfile,godotPrepareReady bool
     godotInfo,godotInput,godotBrowse,godotInstall,godotRecover,godotCheck,godotLogs,godotStatus uintptr
-    godotPlay uintptr
+    godotPlay,godotPrepBtn uintptr
     godotFile,godotLogText,godotResult,godotProgress string
     renpyBtn uintptr
     renpyActive bool
@@ -593,7 +594,9 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdGodotStatus:
             if lparam==ui.godotCheck&&ui.godotActive&&!ui.busy{iaGodotStatus(ui)}
         case iaCmdGodotPlay:
-            if lparam==ui.godotPlay{if ui.godotPrepareProfile{iaGodotPrepare(ui)}else{iaGodotPlay(ui)}}
+            if lparam==ui.godotPlay{iaGodotPlay(ui)}
+        case iaCmdGodotPrepare:
+            if lparam==ui.godotPrepBtn{iaGodotPrepare(ui)}
         case 301:
             if lparam==ui.rpgBtn{iaSwitchSection(ui,false)}
         case 302:

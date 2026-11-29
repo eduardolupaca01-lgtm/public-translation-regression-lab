@@ -1,6 +1,6 @@
 package main
 
-// Read-only preparation of verified 4.7 export text resources. Never
+// Read-only preparation of verified Godot 1.x–4.x export text resources. Never
 // deserialize Godot objects, decompile scripts, extract files, launch the
 // game, or touch save data. Use the installed, package-verified local worker.
 import (
@@ -196,17 +196,19 @@ func godotPrepareScan(d godotDetection,target string)(godotPreparePlan,error){
 }
 
 func godotPrepareProfile(d godotDetection)bool{
-	return d.ExportReady&&godotFamily(d.Version)=="4.7"&&(d.Kind=="external-pck"||d.Kind=="embedded-pck")
+	return d.ExportReady&&godotAdmittedPack(d)&&(d.Kind=="external-pck"||d.Kind=="embedded-pck")
 }
 func godotPrepareAvailable(d godotDetection)bool{
 	if !godotPrepareProfile(d)||!godotAbsent(filepath.Join(d.Root,".ia-godot-install.lock")){return false}
 	side:=filepath.Join(d.Root,godotSide)
 	m,e:=godotOwnerAt(side)
-	if e!=nil||m.Bridge!=hash(godotBridgeModern47)||!godotTargetNamesMatch(m.Target,d)||godotIdle(side)!=nil{return false}
-	return godotPrepareActivation(d.Root,m)==nil
+	if e!=nil||m.Bridge!=hash(godotBridgeFor(d))||!godotTargetNamesMatch(m.Target,d)||godotIdle(side)!=nil{return false}
+	return godotPrepareActivation(d,m)==nil
 }
-func godotPrepareActivation(root string,m godotOwner)error{
-	if m.Bridge!=hash(godotBridgeModern47)||m.Override!=hash([]byte(godotOverride)){return godotErr("PREPARACION_ADAPTADOR_NO_VERIFICADO")}
+func godotPrepareActivation(d godotDetection,m godotOwner)error{
+	root:=d.Root
+	bridge:=godotBridgeFor(d)
+	if len(bridge)==0||m.Bridge!=hash(bridge)||m.Override!=hash([]byte(godotOverrideFor(bridge))){return godotErr("PREPARACION_ADAPTADOR_NO_VERIFICADO")}
 	for name,want:=range map[string]string{"override.cfg":m.Override,filepath.Join(godotHook,"bridge.gd"):m.Bridge}{
 		raw,e:=godotRead(filepath.Join(root,name),256<<10)
 		if e!=nil||hash(raw)!=want{return godotErr("PREPARACION_ACTIVACION_NO_VERIFICADA")}
@@ -231,7 +233,7 @@ func godotPrepare(selected string,p *packageReader,progress func(string))(string
 	side:=filepath.Join(d.Root,godotSide)
 	m,e:=godotOwnerAt(side);if e!=nil{return "",e}
 	if e=godotIdle(side);e!=nil{return "",e}
-	if e=godotPrepareActivation(d.Root,m);e!=nil{return "",e}
+	if e=godotPrepareActivation(d,m);e!=nil{return "",e}
 	target,e:=godotTargetFor(d);if e!=nil||target==nil||!godotSameTarget(m.Target,target){return "",godotErr("JUEGO_ORIGINAL_DISTINTO")}
 	want,e:=godotPayload(p);if e!=nil{return "",e}
 	if e=godotVerifyEngine(side,m,want);e!=nil{return "",e}

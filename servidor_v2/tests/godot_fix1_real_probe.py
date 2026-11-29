@@ -232,7 +232,7 @@ def main():
     identity=hashlib.sha256(json.dumps({k:v for k,v in expected.items() if k.startswith("models/")},sort_keys=True).encode()).hexdigest()
     editor=Path(os.environ["GODOT43"])
     templates=Path(os.environ["GODOT43_TEMPLATES"])
-    with tempfile.TemporaryDirectory(prefix="godot 47 copia 日本語 ",ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(prefix="godot-fix2-export-",ignore_cleanup_errors=True) as tmp:
         work=Path(tmp)
         bundle=work/"QA-ONLY.exe"
         build(a.installer.resolve(),worker,BASE/"plugin/IATraductora.js",models,bundle)
@@ -241,6 +241,12 @@ def main():
             tag="embedded" if embedded else "external"
             sub=work/tag;sub.mkdir()
             exe=export(editor,template,sub,embedded,script=SCRIPT,version="4.7",resources={"dialogue.json":RESOURCE})
+            # Compile with an ASCII-only custom template path. Move the
+            # entire original export before installation to retain Unicode QA.
+            copied=sub/"copia 日本語"
+            original_name=exe.name
+            shutil.move(str(exe.parent),str(copied))
+            exe=copied/original_name
             root=exe.parent;side=root/SIDE
             hashes={f.name:sha(f) for f in root.iterdir() if f.is_file()}
             launch(exe,sub,"plain",True)

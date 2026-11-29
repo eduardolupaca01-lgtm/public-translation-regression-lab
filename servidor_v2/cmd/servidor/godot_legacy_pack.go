@@ -24,6 +24,9 @@ func godotLegacyExactFooter(f *os.File,off,size int64)bool{
 }
 
 func godotLegacyPackInventory(f *os.File,off int64,d godotDetection,required bool)error{
+ return godotLegacyPackInventoryVisit(f,off,d,required,nil)
+}
+func godotLegacyPackInventoryVisit(f *os.File,off int64,d godotDetection,required bool,visit godotPackTextVisitor)error{
  st,e:=f.Stat();if e!=nil||off<0||st.Size()-off<88||!godotAncientPack(d)||d.Files==0||d.Files>250000{return godotErr("PCK_V0_INVALIDO")}
  end:=uint64(st.Size());u:=binary.LittleEndian
  if off>0{
@@ -55,6 +58,10 @@ func godotLegacyPackInventory(f *os.File,off int64,d godotDetection,required boo
   ofs,size:=u.Uint64(entry[:8]),u.Uint64(entry[8:16])
   if ofs<start||ofs>end||size>end-ofs{return godotErr("PCK_V0_DATOS_INVALIDOS")}
   if ofs<earliest{earliest=ofs}
+  if visit!=nil{
+   var checksum [16]byte;copy(checksum[:],entry[16:])
+   if e=visit(f,name,ofs,size,checksum);e!=nil{return e}
+  }
   if lower=="engine.cfb"||lower=="engine.cfg"{
    if !required||cfgName!=""||name!=lower||size==0||size>godotMaxProject{return godotErr("PCK_V0_CONFIG_AMBIGUA")}
    cfgName,cfgOfs,cfgSize=lower,ofs,size;copy(cfgMD5[:],entry[16:])

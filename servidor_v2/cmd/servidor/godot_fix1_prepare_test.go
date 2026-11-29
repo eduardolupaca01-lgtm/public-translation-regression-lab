@@ -103,7 +103,7 @@ func TestGodotFix1PreparationAvailabilityAndRecovery(t *testing.T){
 	if !godotAbsent(filepath.Join(root,"override.cfg"))||!godotAbsent(hook){t.Fatal("old activation not restored")}
 	for _,v:=range []string{"4.0","4.2","4.3","4.4","4.5","4.6","3.6","2.1.6"}{
 		other:=d;other.Version=v
-		if godotPrepareProfile(other){t.Fatal("non-target profile admitted",v)}
+		if godotPrepareProfile(other){t.Fatal("mismatched format admitted",v)}
 	}
 }
 

@@ -15,7 +15,8 @@ func iaCreateGodotControls(ui *iaUI){
  ui.godotBrowse=iaControl(h,"BUTTON","EXE / GODOT",0,843,226,169,46,iaCmdGodotBrowse)
  ui.godotInstall=iaControl(h,"BUTTON","2. INSTALAR PILOTO",0,230,302,326,59,iaCmdGodotInstall)
  ui.godotCheck=iaControl(h,"BUTTON","Estado IA Traductora",0,566,302,446,59,iaCmdGodotStatus)
- ui.godotPlay=iaControl(h,"BUTTON","3. JUGAR GODOT ANTIGUO (QA)",0,230,367,782,38,iaCmdGodotPlay)
+ ui.godotPrepBtn=iaControl(h,"BUTTON","3. PREPARAR TRADUCCIONES",0,230,367,390,38,iaCmdGodotPrepare)
+ ui.godotPlay=iaControl(h,"BUTTON","4. JUGAR GODOT ANTIGUO (QA)",0,630,367,382,38,iaCmdGodotPlay)
  ui.godotLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.godotStatus=iaControl(h,"STATIC","Godot R9: 1.x/2.x experimental; 3.x/4.x sin cambios.",0,230,664,773,39,0)
  ui.godotRecover=iaControl(h,"BUTTON","Restaurar Godot",0,501,710,274,36,iaCmdGodotRecover)
@@ -26,7 +27,15 @@ func iaGodotLog(ui *iaUI,s string){
  if ui.godotLogs!=0{iaSet(ui.godotLogs,ui.godotLogText);iaSendMessage.Call(ui.godotLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.godotLogs,0x00B7,0,0)}
 }
 func iaRefreshGodot(ui *iaUI){
- if ui.godotPlay!=0{show,enable:=uintptr(0),uintptr(0);if ui.godotActive&&(ui.godotLegacy||ui.godotPrepareProfile){show=5;if !ui.busy&&(ui.godotPlayReady||ui.godotPrepareReady){enable=1}};if ui.godotPrepareProfile{iaSet(ui.godotPlay,"3. PREPARAR TRADUCCIONES")}else{iaSet(ui.godotPlay,"3. JUGAR GODOT ANTIGUO (QA)")};iaShowWindow.Call(ui.godotPlay,show);iaEnableWindow.Call(ui.godotPlay,enable);iaInvalidateRect.Call(ui.godotPlay,0,1)}
+ for _,action:=range []struct{h uintptr;visible,ready bool}{
+  {ui.godotPrepBtn,ui.godotPrepareProfile,ui.godotPrepareReady},
+  {ui.godotPlay,ui.godotLegacy,ui.godotPlayReady},
+ }{
+  if action.h==0{continue}
+  show,enable:=uintptr(0),uintptr(0)
+  if ui.godotActive&&action.visible{show=5;if !ui.busy&&action.ready{enable=1}}
+  iaShowWindow.Call(action.h,show);iaEnableWindow.Call(action.h,enable);iaInvalidateRect.Call(action.h,0,1)
+ }
  for _,h:=range []uintptr{ui.godotBrowse,ui.godotInstall,ui.godotRecover,ui.godotCheck}{
   if h==0{continue};v:=uintptr(0)
   if ui.godotActive&&!ui.busy&&(h==ui.godotBrowse||(h==ui.godotCheck&&ui.godotFile!="")||(h==ui.godotInstall&&ui.godotReady)||(h==ui.godotRecover&&ui.godotRecoverReady)){v=1}
@@ -54,9 +63,9 @@ func iaGodotSelect(ui *iaUI){
  }
  ui.godotFile=p;iaGodotSetActions(ui,d);iaSet(ui.godotInput,p);iaGodotLog(ui,d.summary())
  if ui.godotLegacy{
-  if ui.godotPlayReady{iaSet(ui.godotStatus,"Piloto antiguo instalado. Pulsa JUGAR GODOT ANTIGUO.")}else if ui.godotReady{iaSet(ui.godotStatus,"Piloto antiguo: controles de presentación autorizados. Instala en una copia cerrada.")}else{iaSet(ui.godotStatus,"Piloto antiguo bloqueado: revisa estado o restaura archivos propios.")};return
+  if ui.godotPlayReady{iaSet(ui.godotStatus,"Piloto antiguo instalado. Puedes PREPARAR TRADUCCIONES y luego JUGAR GODOT ANTIGUO.")}else if ui.godotReady{iaSet(ui.godotStatus,"Piloto antiguo: controles de presentación autorizados. Instala en una copia cerrada.")}else{iaSet(ui.godotStatus,"Piloto antiguo bloqueado: revisa estado o restaura archivos propios.")};return
  }
- if ui.godotPrepareReady{iaSet(ui.godotStatus,"Godot 4.7 listo. PREPARAR TRADUCCIONES antes de abrir el juego.");return}
+ if ui.godotPrepareReady{iaSet(ui.godotStatus,"Godot listo. PREPARAR TRADUCCIONES antes de abrir el juego.");return}
  if ui.godotPrepareProfile&&ui.godotRecoverReady{iaSet(ui.godotStatus,"Para actualizar una instalacion previa: restaura y reinstala con el juego cerrado.");return}
  if ui.godotReady{iaSet(ui.godotStatus,"Perfil Godot candidato. Cierra la copia del juego antes de instalar.")}else{iaSet(ui.godotStatus,"Godot "+d.Version+": solo diagnóstico; instalación no habilitada. "+d.Block)}
 }
@@ -125,7 +134,7 @@ func iaGodotPlay(ui *iaUI){
 func iaGodotPrepare(ui *iaUI){
  if ui.busy||!ui.godotActive||!ui.godotPrepareReady{return}
  question:="Escanear los recursos de texto legibles y preparar la memoria con OPUS local. Puede tardar segun la cantidad de textos. No modifica EXE/PCK, ni abre el juego. Mantén el juego cerrado hasta terminar. ¿Continuar?"
- yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · Preparacion Godot 4.7"))),0x24|0x100)
+ yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · Preparacion Godot"))),0x24|0x100)
  if yes!=6{return}
  selected:=ui.godotFile
  ui.busy=true;iaRefreshGodot(ui);iaSet(ui.godotStatus,"Preparando memoria local. No abras el juego.")
