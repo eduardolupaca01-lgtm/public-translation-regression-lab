@@ -224,6 +224,48 @@ def download_templates(version,work,all_windows=False):
     print("GODOT_R9_OFFICIAL_TEMPLATES",version,actual,sha(template),flush=True)
     return template,actual
 
+def download_216_server_exporter(work):
+    """Official server editor, only for isolated 2.1.6 export QA."""
+    name="Godot_v2.1.6-stable_linux_server.64.zip"
+    archive=work/name
+    url="https://github.com/godotengine/godot-builds/releases/download/2.1.6-stable/"+name
+    subprocess.run(["curl","--fail","-LsS","--retry","2","--max-time","120",url,"-o",str(archive)],check=True,timeout=140)
+    if archive.stat().st_size!=16884729:
+        raise RuntimeError("Official 2.1.6 server archive size differs")
+    binary=work/"godot-216-server-exporter"
+    with zipfile.ZipFile(archive) as z:
+        candidates=[i for i in z.infolist() if not i.is_dir() and "server" in Path(i.filename).name.lower() and not Path(i.filename).suffix.lower() in (".txt",".md",".zip")]
+        if len(candidates)!=1 or not 1000000<candidates[0].file_size<100000000:
+            raise RuntimeError("Official server archive layout differs")
+        with z.open(candidates[0]) as src,binary.open("xb") as dst:
+            shutil.copyfileobj(src,dst)
+    binary.chmod(0o700)
+    help_result=subprocess.run([str(binary),"-h"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=20)
+    help_text=help_result.stdout.decode("utf8","replace")
+    if "2.1.6.stable" not in help_text or "-export " not in help_text:
+        raise RuntimeError("Official server binary is not the required 2.1.6 tools exporter: "+help_text[-3000:])
+    print("GODOT_R9_216_SERVER_EXPORTER",sha(archive),sha(binary),flush=True)
+    return binary
+
+
+def native_editor_command(editor,project,env,args,timeout):
+    # Always preserve diagnostics, including when the editor never exits.
+    command=["stdbuf","-oL","-eL",str(editor),"-path",str(project),"-v",*map(str,args)]
+    try:
+        p=subprocess.run(command,cwd=project,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        partial=exc.stdout or b""
+        if isinstance(partial,bytes):
+            partial=partial.decode("utf8","replace")
+        print("GODOT_R9_EDITOR_TIMEOUT",Path(editor).name,timeout,partial[-18000:],flush=True)
+        raise
+    output=p.stdout.decode("utf8","replace")
+    print(output[-18000:],flush=True)
+    if p.returncode or "Parse Error" in output or "SCRIPT ERROR" in output:
+        raise RuntimeError("Official native editor failed: "+Path(editor).name+" exit="+str(p.returncode))
+    return output
+
+
 def export_fixture(version,out):
     if sys.platform!="linux":raise RuntimeError("Official isolated Linux exporter required")
     out=out.resolve()
@@ -248,21 +290,42 @@ def export_fixture(version,out):
         for path,value in files.items():(project/path).write_text(value,encoding="utf8")
         (project/"generate.gd").write_text(GENERATOR,encoding="utf8")
         def command(*args,timeout=180):
-            p=subprocess.run(["stdbuf","-oL","-eL",str(editor),"-path",str(project),"-v",*map(str,args)],cwd=project,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout)
-            output=p.stdout.decode("utf8","replace")
-            print(output[-14000:],flush=True)
-            if p.returncode or "Parse Error" in output or "SCRIPT ERROR" in output:
-                raise RuntimeError("Official native editor failed")
-            return output
+            return native_editor_command(editor,project,env,args,timeout)
         result=command("-script","res://generate.gd")
         if "R9_GENERATE_SCENE_OK" not in result or not (project/"probe.scn").is_file():
             raise RuntimeError("Official editor did not produce the native scene")
         (project/"generate.gd").unlink()
         preset='[export_filter]\nfilter=""\ntype="all"\n[platform:Windows Desktop]\ncustom_binary/release='+json.dumps(template.as_posix())+'\ncustom_binary/debug='+json.dumps((template.parent/"windows_64_debug.exe").as_posix())+'\nresources/pack_mode=1\nbinary/64_bits=true\n[script]\naction="none"\n'
+        if version=="2.1.6":
+            # This release added these keys to its export config reader.
+            preset=preset.replace('filter=""\n','filter=""\nfilter_exclude=""\nfilter_exclude_dir=""\n',1)
         (project/"export.cfg").write_text(preset,encoding="utf8")
         original=work/"export";original.mkdir()
         exe=original/"Game.exe"
-        command("-export","Windows Desktop",exe,timeout=240)
+        exporter_kind="official-x11"
+        if version=="2.1.6":
+            # Run the matching official tools/server build, eliminating
+            # dependence on X11 editor rendering during export. If unavailable
+            # or unsuccessful, retry the original graphical editor in a fresh
+            # QA export directory with a deterministic rendering/audio setup.
+            try:
+                exporter=download_216_server_exporter(work)
+                native_editor_command(exporter,project,env,("-export","Windows Desktop",exe),120)
+                if not exe.is_file() or sha(exe)!=sha(template) or not (original/"data.pck").is_file():
+                    raise RuntimeError("Official server exporter did not produce both expected files")
+                exporter_kind="official-server"
+            except (OSError,RuntimeError,subprocess.SubprocessError,zipfile.BadZipFile) as error:
+                print("GODOT_R9_216_SERVER_EXPORT_FAILED",repr(error),flush=True)
+                # Never accept files from a failed attempt.
+                original=work/"export-x11-retry";original.mkdir()
+                exe=original/"Game.exe"
+                alsa=work/"alsa-null.conf"
+                alsa.write_text("pcm.!default { type null }\n",encoding="ascii")
+                fallback_env=dict(env,ALSA_CONFIG_PATH=str(alsa))
+                native_editor_command(editor,project,fallback_env,("-rthread","unsafe","-ad","ALSA","-w","-r","1024x576","-export","Windows Desktop",exe),180)
+                exporter_kind="official-x11-retry"
+        else:
+            command("-export","Windows Desktop",exe,timeout=240)
         pack=original/"data.pck"
         if not exe.is_file() or sha(exe)!=sha(template) or not pack.is_file():
             raise RuntimeError("Official separate Windows export did not match its release template")
@@ -272,11 +335,11 @@ def export_fixture(version,out):
             raise RuntimeError("Wrong original version-0 PCK header")
         shutil.copyfile(pack,out/"data.pck")
         receipt={"schema":SCHEMA,"version":version,"commit":os.environ["GITHUB_SHA"],
-                 "template_archive_sha256":archive_hash,"template_sha256":sha(template),
+                 "template_archive_sha256":archive_hash,"template_sha256":sha(template),"exporter":exporter_kind,
                  "pack_sha256":sha(pack),"pack_size":pack.stat().st_size,
                  "source":{p:digest_text(v) for p,v in files.items()},"scene_sha256":sha(project/"probe.scn")}
         (out/"receipt.json").write_text(json.dumps(receipt,sort_keys=True),encoding="utf8")
-        print("GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,flush=True)
+        print("GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,exporter_kind,flush=True)
 
 def launch(installer,bundle,root,work,tag,mode):
     receipt=work/(tag+".receipt")
