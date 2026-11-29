@@ -52,7 +52,8 @@ def exercise(editor,installer,bundle,root,selected,family,work,tag,expected,iden
         raise RuntimeError(inspect)
     if selected.suffix==".exe" and "pck_adicionales=2" not in inspect:
         raise RuntimeError("Original extra PCKs not detected: "+inspect)
-    install=[installer,"--godot-install","--game",selected,"--package",bundle]
+    install=[installer,"--godot-install","--game",selected]
+    if bundle is not None:install+=["--package",bundle]
     recover=[installer,"--godot-recover","--game",selected]
     cfg=root/"override.cfg"
     foreign=b'[application]\nconfig/name="foreign original"\n'
@@ -125,6 +126,7 @@ def main():
     p.add_argument("--installer",type=Path,required=True)
     p.add_argument("--worker",type=Path,required=True)
     p.add_argument("--models",type=Path,required=True)
+    p.add_argument("--packaged",action="store_true",help="Use the installed full Servidor package itself, without a QA-only payload")
     a=p.parse_args()
     if sys.platform!="win32":raise RuntimeError("Actual classic Windows acceptance required")
     family=".".join(a.version.split(".")[:2])
@@ -139,8 +141,13 @@ def main():
         os.environ.update(GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
         # Test-only package with genuine weights and the production installer.
         # It lives in runner scratch, is never uploaded or encrypted for release.
-        bundle=work/"PRIVATE-QA-ONLY.exe"
-        build(installer,worker,BASE/"plugin/IATraductora.js",models,bundle)
+        package_sha=sha(installer) if a.packaged else None
+        bundle=None
+        if not a.packaged:
+            bundle=work/"PRIVATE-QA-ONLY.exe"
+            build(installer,worker,BASE/"plugin/IATraductora.js",models,bundle)
+        else:
+            print("GODOT_R10_CLASSIC_SELF_PACKAGE_SHA256",package_sha,flush=True)
         cases=["source","external"]+(["embedded"] if int(a.version.split(".")[1])>=2 else [])
         for tag in cases:
             with tempfile.TemporaryDirectory(prefix=tag+"-",dir=work,ignore_cleanup_errors=True) as case:
@@ -153,7 +160,10 @@ def main():
                     root,selected=export(editor,template,sub,a.version,tag=="embedded")
                     install_test_gl(drivers,root)
                 exercise(editor,installer,bundle,root,selected,family,sub,tag,expected,identity)
+        if a.packaged and sha(installer)!=package_sha:
+            raise RuntimeError("Full Servidor package changed during classic acceptance")
         print("GODOT_CLASSIC_R6_ALL_REAL_WINDOWS_CASES_PASS",a.version,flush=True)
+        if a.packaged:print("GODOT_R10_CLASSIC_PACKAGED_PASS",a.version,package_sha,flush=True)
 
 if __name__=="__main__":
     main()

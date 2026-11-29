@@ -350,7 +350,8 @@ def launch(installer,bundle,root,work,tag,mode):
     env=dict(os.environ,IA_GODOT_R9_RECEIPT=str(receipt),IA_GODOT_R9_MODE=mode)
     for key in ("IA_GODOT_LEGACY_MAILBOX","IA_GODOT_LEGACY_TOKEN"):env.pop(key,None)
     exe=root/"Game.exe"
-    command=[exe,"-main_pack",root/"data.pck"] if mode in ("plain","missing") else [installer,"--godot-legacy-play","--game",exe,"--package",bundle]
+    command=[exe,"-main_pack",root/"data.pck"] if mode in ("plain","missing") else [installer,"--godot-legacy-play","--game",exe]
+    if mode not in ("plain","missing") and bundle is not None:command+=["--package",bundle]
     with log.open("wb") as output:
         p=subprocess.Popen([str(x) for x in command],cwd=root,env=env,stdout=output,stderr=subprocess.STDOUT)
         try:code=p.wait(timeout=240)
@@ -395,7 +396,7 @@ def stats(root,cold,previous=None):
         raise RuntimeError("Legacy real inference/cache contract: "+repr(data))
     return session
 
-def accept(artifact_root,installer,worker,models):
+def accept(artifact_root,installer,worker,models,packaged=False):
     if sys.platform!="win32":raise RuntimeError("Actual Windows runtime required")
     expected=expected_engine(worker,models)
     identity=hashlib.sha256(json.dumps({k:v for k,v in expected.items() if k.startswith("models/")},sort_keys=True).encode()).hexdigest()
@@ -403,8 +404,13 @@ def accept(artifact_root,installer,worker,models):
         work=Path(tmp)
         drivers=prepare_software_gl(work)
         os.environ.update(GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
-        bundle=work/"QA-ONLY.exe"
-        build(installer,worker,BASE/"plugin/IATraductora.js",models,bundle)
+        package_sha=sha(installer) if packaged else None
+        bundle=None
+        if not packaged:
+            bundle=work/"QA-ONLY.exe"
+            build(installer,worker,BASE/"plugin/IATraductora.js",models,bundle)
+        else:
+            print("GODOT_R10_LEGACY_SELF_PACKAGE_SHA256",package_sha,flush=True)
         failures=[]
         for version in ASSETS:
             try:
@@ -427,7 +433,8 @@ def accept(artifact_root,installer,worker,models):
                     report=run([installer,"--godot-inspect","--game",exe])
                     if "piloto_antiguo_cli=true" not in report or "formato_pck=0" not in report:
                         raise RuntimeError("Original legacy export rejected: "+report)
-                    install=[installer,"--godot-legacy-install","--game",exe,"--package",bundle]
+                    install=[installer,"--godot-legacy-install","--game",exe]
+                    if bundle is not None:install+=["--package",bundle]
                     recover=[installer,"--godot-recover","--game",exe]
                     cfg=root/"override.cfg"
                     cfg.write_bytes(b"foreign configuration")
@@ -473,6 +480,9 @@ def accept(artifact_root,installer,worker,models):
                 failures.append(version)
         if failures:
             raise RuntimeError("Legacy Windows acceptance failed: "+", ".join(failures))
+        if packaged:
+            if sha(installer)!=package_sha:raise RuntimeError("Full Servidor package changed during legacy acceptance")
+            print("GODOT_R10_LEGACY_PACKAGED_PASS",package_sha,flush=True)
 
 
 def main():
@@ -483,11 +493,12 @@ def main():
     p.add_argument("--installer",type=Path)
     p.add_argument("--worker",type=Path)
     p.add_argument("--models",type=Path)
+    p.add_argument("--packaged",action="store_true",help="Use the full Servidor.exe itself, without a QA-only payload")
     a=p.parse_args()
-    if a.export and a.out and not a.accept:
+    if a.export and a.out and not a.accept and not a.packaged:
         export_fixture(a.export,a.out)
     elif a.accept and a.installer and a.worker and a.models and not a.export:
-        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)))
+        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)),packaged=a.packaged)
     else:
         p.error("Specify --export VERSION --out DIR or --accept DIR --installer EXE --worker EXE --models DIR")
 
