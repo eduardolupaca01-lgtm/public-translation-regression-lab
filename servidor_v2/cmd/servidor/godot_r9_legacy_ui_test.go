@@ -32,6 +32,14 @@ func TestGodotR9LegacyUIActions(t *testing.T){
   d.PackPath=filepath.Join(root,"foreign.pck");check(false,false)
   d.PackPath=filepath.Join(root,"data.pck")
   remove(cfg);remove(filepath.Join(hook,"bridge.gd"));remove(hook);check(true,false)
+  // Exact R8 ownership permits restoration and subsequent upgrade, not play.
+  owner.Bridge=hash(godotBridgeLegacy12R8)
+  raw,e=json.Marshal(owner);if e!=nil{t.Fatal(e)};write(filepath.Join(side,"owner-v1.json"),raw)
+  check(true,false)
+  mkdir(hook);write(filepath.Join(hook,"bridge.gd"),godotBridgeLegacy12R8);write(cfg,[]byte(godotLegacyOverride));check(false,false)
+  write(d.Launcher,[]byte("fixture"));write(d.PackPath,[]byte("fixture"))
+  if e=godotRecover(d.Launcher);e!=nil{t.Fatal(e)}
+  check(true,false)
   d.ExportReady=false;check(false,false)
  })}
 }

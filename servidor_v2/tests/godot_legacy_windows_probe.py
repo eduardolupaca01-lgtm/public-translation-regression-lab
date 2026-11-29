@@ -168,6 +168,9 @@ func _process(delta):
         stage=99
         get_tree().quit()
         return
+    if not bridge.connected:
+        fail("mailbox "+bridge.phase+" accepted="+str(bridge.accepted)+" applied="+str(bridge.applied))
+        return
     if stage==0:
         if en.get_text()=="Thank you for your help." or ja.get_text()=="おはようございます。":
             return
@@ -359,6 +362,12 @@ def launch(installer,bundle,root,work,tag,mode):
     result=receipt.read_text("utf8") if receipt.is_file() else ""
     output=log.read_text("utf8",errors="replace")
     if code or not result or result.startswith("FAIL:") or "SCRIPT ERROR" in output or "Parse Error" in output:
+        side=root/SIDE
+        for name in ("worker-startup.json","worker-stats-v1.json"):
+            path=side/name
+            if path.is_file():
+                data=json.loads(path.read_text("utf8"))
+                print("GODOT_R9_FAILURE_DIAGNOSTIC",name,{k:data[k] for k in ("code","schema","model_calls","cache_hits","accepted","rejected") if k in data},flush=True)
         raise RuntimeError(tag+" exit="+str(code)+" receipt="+result+"\n"+output[-12000:])
     if mode in ("plain","missing"):
         wanted="GODOT_R9_ORIGINAL_OK" if mode=="plain" else "GODOT_R9_MISSING_OK"
@@ -396,67 +405,75 @@ def accept(artifact_root,installer,worker,models):
         os.environ.update(GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
         bundle=work/"QA-ONLY.exe"
         build(installer,worker,BASE/"plugin/IATraductora.js",models,bundle)
+        failures=[]
         for version in ASSETS:
-            with tempfile.TemporaryDirectory(prefix="family-"+version+"-",dir=work,ignore_cleanup_errors=True) as case:
-                sub=Path(case)
-                fixture=artifact_root/("godot-legacy-r9-"+version)
-                r=json.loads((fixture/"receipt.json").read_text("utf8"))
-                pack=fixture/"data.pck"
-                if r.get("schema")!=SCHEMA or r.get("version")!=version or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("source",{}).get("game.gd")!=digest_text(GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
-                    raise RuntimeError("Wrong same-run original export receipt")
-                template,archive_hash=download_templates(version,sub)
-                if archive_hash!=r["template_archive_sha256"] or sha(template)!=r["template_sha256"]:
-                    raise RuntimeError("Actual original template differs between jobs")
-                root=sub/"Game copy";root.mkdir()
-                exe=root/"Game.exe"
-                shutil.copyfile(template,exe);shutil.copyfile(pack,root/"data.pck")
-                install_test_gl(drivers,root)
-                originals={p.name:sha(p) for p in root.iterdir() if p.is_file()}
-                launch(installer,bundle,root,sub,"plain","plain")
-                report=run([installer,"--godot-inspect","--game",exe])
-                if "piloto_antiguo_cli=true" not in report or "formato_pck=0" not in report:
-                    raise RuntimeError("Original legacy export rejected: "+report)
-                install=[installer,"--godot-legacy-install","--game",exe,"--package",bundle]
-                recover=[installer,"--godot-recover","--game",exe]
-                cfg=root/"override.cfg"
-                cfg.write_bytes(b"foreign configuration")
-                run(install,expected=1)
-                if cfg.read_bytes()!=b"foreign configuration" or (root/SIDE).exists():
-                    raise RuntimeError("Foreign original activation changed")
-                cfg.unlink()
-                run(install,timeout=240)
-                verify_original(root,originals)
-                side=root/SIDE
-                owner=json.loads((side/"owner-v1.json").read_text("utf8"))
-                if owner.get("engine_sha256")!=expected or owner.get("bridge_sha256")!=sha(BRIDGE) or owner.get("target",{}).get("launcher_sha256")!=originals["Game.exe"] or owner.get("target",{}).get("pack_sha256")!=originals["data.pck"]:
-                    raise RuntimeError("Original export/model ownership differs")
-                if (side/"memory-v1.sqlite3").exists():raise RuntimeError("Installer seeded translation memory")
-                observed=launch(installer,bundle,root,sub,"cold","installed")
-                session=stats(root,True)
-                read_memory(root,identity,observed)
-                if launch(installer,bundle,root,sub,"warm","installed")!=observed:
-                    raise RuntimeError("Warm cache changed native translation")
-                session=stats(root,False,session)
-                prior=read_memory(root,identity,observed)
-                moved=sub/"Relocated copy"
-                shutil.copytree(root,moved)
-                if read_memory(moved,identity,observed)!=prior:raise RuntimeError("Portable memory changed")
-                if launch(installer,bundle,moved,sub,"relocated","installed")!=observed:
-                    raise RuntimeError("Relocated native result differs")
-                stats(moved,False,session)
-                prior_moved=read_memory(moved,identity,observed)
-                run([installer,"--godot-recover","--game",moved/"Game.exe"])
-                verify_original(moved,originals)
-                if read_memory(moved,identity,observed)!=prior_moved:raise RuntimeError("Relocated restore changed memory")
-                launch(installer,bundle,moved,sub,"relocated-restored","plain")
-                launch(installer,bundle,root,sub,"missing","missing")
-                if read_memory(root,identity,observed)!=prior:raise RuntimeError("Missing mailbox changed memory")
-                run(recover)
-                verify_original(root,originals)
-                if cfg.exists() or (root/"ia_godot_bridge").exists() or read_memory(root,identity,observed)!=prior:
-                    raise RuntimeError("Restore left activation or changed memory")
-                launch(installer,bundle,root,sub,"restored","plain")
-                print("GODOT_R9_REAL_WINDOWS_FAMILY_PASS",version,flush=True)
+            try:
+                with tempfile.TemporaryDirectory(prefix="family-"+version+"-",dir=work,ignore_cleanup_errors=True) as case:
+                    sub=Path(case)
+                    fixture=artifact_root/("godot-legacy-r9-"+version)
+                    r=json.loads((fixture/"receipt.json").read_text("utf8"))
+                    pack=fixture/"data.pck"
+                    if r.get("schema")!=SCHEMA or r.get("version")!=version or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("source",{}).get("game.gd")!=digest_text(GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
+                        raise RuntimeError("Wrong same-run original export receipt")
+                    template,archive_hash=download_templates(version,sub)
+                    if archive_hash!=r["template_archive_sha256"] or sha(template)!=r["template_sha256"]:
+                        raise RuntimeError("Actual original template differs between jobs")
+                    root=sub/"Game copy";root.mkdir()
+                    exe=root/"Game.exe"
+                    shutil.copyfile(template,exe);shutil.copyfile(pack,root/"data.pck")
+                    install_test_gl(drivers,root)
+                    originals={p.name:sha(p) for p in root.iterdir() if p.is_file()}
+                    launch(installer,bundle,root,sub,"plain","plain")
+                    report=run([installer,"--godot-inspect","--game",exe])
+                    if "piloto_antiguo_cli=true" not in report or "formato_pck=0" not in report:
+                        raise RuntimeError("Original legacy export rejected: "+report)
+                    install=[installer,"--godot-legacy-install","--game",exe,"--package",bundle]
+                    recover=[installer,"--godot-recover","--game",exe]
+                    cfg=root/"override.cfg"
+                    cfg.write_bytes(b"foreign configuration")
+                    run(install,expected=1)
+                    if cfg.read_bytes()!=b"foreign configuration" or (root/SIDE).exists():
+                        raise RuntimeError("Foreign original activation changed")
+                    cfg.unlink()
+                    run(install,timeout=240)
+                    verify_original(root,originals)
+                    side=root/SIDE
+                    owner=json.loads((side/"owner-v1.json").read_text("utf8"))
+                    if owner.get("engine_sha256")!=expected or owner.get("bridge_sha256")!=sha(BRIDGE) or owner.get("target",{}).get("launcher_sha256")!=originals["Game.exe"] or owner.get("target",{}).get("pack_sha256")!=originals["data.pck"]:
+                        raise RuntimeError("Original export/model ownership differs")
+                    if (side/"memory-v1.sqlite3").exists():raise RuntimeError("Installer seeded translation memory")
+                    observed=launch(installer,bundle,root,sub,"cold","installed")
+                    session=stats(root,True)
+                    read_memory(root,identity,observed)
+                    if launch(installer,bundle,root,sub,"warm","installed")!=observed:
+                        raise RuntimeError("Warm cache changed native translation")
+                    session=stats(root,False,session)
+                    prior=read_memory(root,identity,observed)
+                    moved=sub/"Relocated copy"
+                    shutil.copytree(root,moved)
+                    if read_memory(moved,identity,observed)!=prior:raise RuntimeError("Portable memory changed")
+                    if launch(installer,bundle,moved,sub,"relocated","installed")!=observed:
+                        raise RuntimeError("Relocated native result differs")
+                    stats(moved,False,session)
+                    prior_moved=read_memory(moved,identity,observed)
+                    run([installer,"--godot-recover","--game",moved/"Game.exe"])
+                    verify_original(moved,originals)
+                    if read_memory(moved,identity,observed)!=prior_moved:raise RuntimeError("Relocated restore changed memory")
+                    launch(installer,bundle,moved,sub,"relocated-restored","plain")
+                    launch(installer,bundle,root,sub,"missing","missing")
+                    if read_memory(root,identity,observed)!=prior:raise RuntimeError("Missing mailbox changed memory")
+                    run(recover)
+                    verify_original(root,originals)
+                    if cfg.exists() or (root/"ia_godot_bridge").exists() or read_memory(root,identity,observed)!=prior:
+                        raise RuntimeError("Restore left activation or changed memory")
+                    launch(installer,bundle,root,sub,"restored","plain")
+                    print("GODOT_R9_REAL_WINDOWS_FAMILY_PASS",version,flush=True)
+            except Exception as error:
+                print("GODOT_R9_REAL_WINDOWS_FAMILY_FAIL",version,repr(error),flush=True)
+                failures.append(version)
+        if failures:
+            raise RuntimeError("Legacy Windows acceptance failed: "+", ".join(failures))
+
 
 def main():
     p=argparse.ArgumentParser()

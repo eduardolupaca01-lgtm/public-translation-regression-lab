@@ -15,8 +15,10 @@ func godotLegacyUIActions(d godotDetection) (install, play bool) {
  absent:=godotAbsent(cfg)&&godotAbsent(hook)
  if godotAbsent(side){return absent,false}
  m,e:=godotOwnerAt(side)
- if e!=nil||m.Bridge!=hash(godotBridgeLegacy12)||!godotTargetNamesMatch(m.Target,d)||godotIdle(side)!=nil{return false,false}
+ if e!=nil||!godotLegacyBridgeSHA(m.Bridge)||!godotTargetNamesMatch(m.Target,d)||godotIdle(side)!=nil{return false,false}
  if absent{return true,false}
+ // The historical activation must be restored before upgrading; never launch it.
+ if m.Bridge!=hash(godotBridgeLegacy12){return false,false}
  a,e:=godotRead(cfg,4096);if e!=nil||hash(a)!=m.Override{return false,false}
  b,e:=godotRead(filepath.Join(hook,"bridge.gd"),256<<10);if e!=nil||hash(b)!=m.Bridge{return false,false}
  return false,true

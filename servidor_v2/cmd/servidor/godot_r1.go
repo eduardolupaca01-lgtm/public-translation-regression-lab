@@ -27,6 +27,11 @@ var godotBridgeClassic3 []byte
 
 //go:embed godot_assets/bridge_legacy12.gd
 var godotBridgeLegacy12 []byte
+
+// The exact prior bridge is embedded for ownership/recovery only, never installed.
+//go:embed godot_assets/bridge_legacy12_r8.recovery
+var godotBridgeLegacy12R8 []byte
+func godotLegacyBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12)||value==hash(godotBridgeLegacy12R8)}
 const godotSide="IA Traductora Godot"
 const godotHook="ia_godot_bridge"
 const godotSchema="ia-servidor-godot-r1"
@@ -65,7 +70,7 @@ func godotAncient(version string)bool{
 }
 func godotLegacyCandidate(d godotDetection)bool{return d.ExportReady&&d.PackFormat==0&&godotAncient(d.Version)}
 func godotOverrideFor(bridge []byte)string{
- if hash(bridge)==hash(godotBridgeLegacy12){return godotLegacyOverride}
+ if godotLegacyBridgeSHA(hash(bridge)){return godotLegacyOverride}
  return godotOverride
 }
 func godotBridgeFor(d godotDetection)[]byte{
@@ -75,7 +80,7 @@ func godotBridgeFor(d godotDetection)[]byte{
  if godotLegacyCandidate(d){return godotBridgeLegacy12}
  return nil
 }
-func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeLegacy12)}
+func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeClassic3)||godotLegacyBridgeSHA(value)}
 func(d godotDetection) installable()bool{return (d.Kind=="source"&&godotSupported(d.Version))||(d.ExportReady&&!godotLegacyCandidate(d))}
 func(d godotDetection) summary()string{
  return fmt.Sprintf("IA_GODOT_DETECTADO | tipo=%s | version=%s | formato_pck=%d | flags_pck=%d | entradas_pck=%d | pck_adicionales=%d | directorio_cifrado=%t | piloto_fuente=%t | piloto_exportado=%t | piloto_instalable=%t | piloto_antiguo_cli=%t | bloqueo=%s",d.Kind,d.Version,d.PackFormat,d.PackFlags,d.Files,len(d.Extras),d.Encrypted,d.Kind=="source"&&godotSupported(d.Version),d.ExportReady,d.installable(),godotLegacyCandidate(d),d.Block)
@@ -234,7 +239,7 @@ func godotOwnerAt(side string)(godotOwner,error){
  b,e:=godotRead(filepath.Join(side,"owner-v1.json"),1<<20)
  if e!=nil||json.Unmarshal(b,&m)!=nil||m.Schema!=godotSchema||!godotKnownBridgeSHA(m.Bridge){return m,godotErr("PROPIEDAD_NO_VERIFICADA")}
  expectedOverride:=godotOverride
- if m.Bridge==hash(godotBridgeLegacy12){expectedOverride=godotLegacyOverride}
+ if godotLegacyBridgeSHA(m.Bridge){expectedOverride=godotLegacyOverride}
  if m.Override!=hash([]byte(expectedOverride)){return m,godotErr("PROPIEDAD_NO_VERIFICADA")}
  return m,nil
 }
@@ -305,8 +310,10 @@ func godotInstallProfile(selected string,p *packageReader,legacy bool)error{
  stage,e:=os.MkdirTemp(d.Root,".ia-godot-stage-");if e!=nil{return e};defer os.RemoveAll(stage)
  fresh:=godotAbsent(side)
  if fresh{if e=godotStage(filepath.Join(stage,godotSide),p,want,target,bridge);e!=nil{return e}}else{
-  m,e:=godotOwnerAt(side);if e!=nil{return e};if e=godotIdle(side);e!=nil{return e};if !godotSameTarget(m.Target,target){return godotErr("JUEGO_ORIGINAL_DISTINTO")};if m.Bridge!=hash(bridge){return godotErr("ADAPTADOR_VERSION_DISTINTA")}
-  if e=godotVerifyEngine(side,m,want);e!=nil{
+  m,e:=godotOwnerAt(side);if e!=nil{return e};if e=godotIdle(side);e!=nil{return e};if !godotSameTarget(m.Target,target){return godotErr("JUEGO_ORIGINAL_DISTINTO")}
+  upgradeLegacy:=legacy&&m.Bridge==hash(godotBridgeLegacy12R8)&&hash(bridge)==hash(godotBridgeLegacy12)
+  if m.Bridge!=hash(bridge)&&!upgradeLegacy{return godotErr("ADAPTADOR_VERSION_DISTINTA")}
+  if e=godotVerifyEngine(side,m,want);e!=nil||upgradeLegacy{
    // Only repair a previously restored owned installation. The cache
    // and the original game remain untouched. Keep old engine bytes.
    replacement:=filepath.Join(stage,"repair-side")

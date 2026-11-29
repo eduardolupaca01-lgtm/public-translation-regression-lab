@@ -35,7 +35,7 @@ func _ready():
     print("IA_GODOT_LEGACY_HUD_READY")
     set_process_input(true)
     set_process(true)
-    mailbox=OS.get_environment("IA_GODOT_LEGACY_MAILBOX")
+    mailbox=OS.get_environment("IA_GODOT_LEGACY_MAILBOX").replace("\\","/")
     token=OS.get_environment("IA_GODOT_LEGACY_TOKEN")
     if mailbox.length()==0 or token.length()!=64:
         return
@@ -95,7 +95,12 @@ func _publish(d):
         return false
     f.store_string(d.to_json())
     f.close()
+    # Directory.new() defaults to ACCESS_RESOURCES. In exported legacy
+    # projects the resource backend is read-only DirAccessPack even when
+    # rename receives an absolute path. Open the actual OS directory first.
     var dir=Directory.new()
+    if dir.open(mailbox)!=OK:
+        return false
     return dir.rename(tmp,final_path)==OK
 
 func _plain(s):
@@ -180,6 +185,9 @@ func _receive():
         _disconnect("Respuesta no verificada")
         return
     var dir=Directory.new()
+    if dir.open(mailbox)!=OK:
+        _disconnect("Directorio de respuesta bloqueado")
+        return
     if dir.remove(path)!=OK:
         _disconnect("Respuesta bloqueada")
         return
