@@ -734,12 +734,13 @@ func _hud():
         rows.append(row)
     gate_button=Button.new()
     gate_button.text="Jugar ahora (F9)"
+    gate_button.focus_mode=Control.FOCUS_NONE
     if gate_button.has_method("set_auto_translate"):
         gate_button.call("set_auto_translate",false)
     elif gate_button.has_method("set_auto_translate_mode"):
         gate_button.call("set_auto_translate_mode",2)
     column.add_child(gate_button)
-    gate_button.pressed.connect(_release_gate)
+    gate_button.pressed.connect(_skip_gate)
     gate_button.hide()
     _show()
 
@@ -759,13 +760,19 @@ func _release_gate():
     if is_instance_valid(gate_button):
         gate_button.hide()
 
+# Manual skip refreshes immediately; automatic release is called inside
+# the normal HUD update and must not recursively enter that update.
+func _skip_gate():
+    _release_gate()
+    _show()
+
 func _tick_gate():
     if not gate_active:
         return
     var total=int(auto_progress.get("initial_total",0))
     var done=int(auto_progress.get("initial_done",0))
     var state=String(auto_progress.get("state",""))
-    if Time.get_ticks_msec()>=warmup_until or state in ["done","error","stopped"] or (total>0 and done>=total) or phase=="Motor no disponible":
+    if Time.get_ticks_msec()>=warmup_until or state in ["done","error","stopped"] or (total>0 and done>=total) or phase in ["Motor no disponible","Motor no verificado"]:
         _release_gate()
 
 func _gate_caption() -> String:
@@ -794,14 +801,12 @@ func _show():
     _tick_gate()
     if is_instance_valid(gate_button):
         gate_button.visible=gate_active
+    rows[0].text="IA Traductora - Godot 4.x Fix4.3" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
     if gate_active:
-        rows[0].text=_gate_caption()
-        rows[1].text="Preparando textos iniciales"
-        for i in range(1,rows.size()):
-            rows[i].visible=(i==1 or expanded)
-        return
-    rows[0].text="IA Traductora - Godot 4.x Fix4" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
+        rows[0].text=_gate_caption()+" | F10"
     rows[1].text="Cargando memoria preparada" if loading_prepared else (notice if not notice.is_empty() else phase)
+    if gate_active:
+        rows[1].text="Preparando textos iniciales"
     rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [pending.size()+urgent.size()+int(not current.is_empty()),failed,rejected_count]
     rows[4].text="Catalogo: %d | UI: %d%s\nFormato: %d | Revelando: %d | Auto off: %d\nCola/menu: %d | Filtro: %d | Calidad: %d\nF10: cerrar" % [applied,surface_index.size(),"" if index_ready else " (indexando)",last_omitted["format"],last_omitted["reveal"],last_omitted["auto"],last_omitted["limit"]+index_overflow,rejected_filter,rejected_model]
@@ -810,7 +815,7 @@ func _show():
 
 func _input(event):
     if gate_active and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F9:
-        _release_gate()
+        _skip_gate()
         get_viewport().set_input_as_handled()
         return
     if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F10:

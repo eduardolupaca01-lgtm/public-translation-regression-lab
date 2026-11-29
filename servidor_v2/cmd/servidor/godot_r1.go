@@ -59,6 +59,11 @@ var godotBridgeLegacy12Fix33 []byte
 var godotBridgeModernFix41 []byte
 //go:embed godot_assets/bridge_classic3_fix41.recovery
 var godotBridgeClassic3Fix41 []byte
+// Exact Fix4.2 activation bytes, retained for safe restore/upgrade.
+//go:embed godot_assets/bridge_modern_fix42.recovery
+var godotBridgeModernFix42 []byte
+//go:embed godot_assets/bridge_classic3_fix42.recovery
+var godotBridgeClassic3Fix42 []byte
 //go:embed godot_assets/bridge_legacy12_fix41.recovery
 var godotBridgeLegacy12Fix41 []byte
 //go:embed godot_assets/bridge_classic3_r15.recovery
@@ -122,12 +127,12 @@ func godotBridgeFor(d godotDetection)[]byte{
  if godotLegacyCandidate(d){return godotBridgeLegacy12}
  return nil
 }
-func godotModernHistory(value string)bool{return value==hash(godotBridgeR15)||value==hash(godotBridgeModernR15)||value==hash(godotBridgeModern47Fix1)||value==hash(godotBridgeModernFix21)||value==hash(godotBridgeModernFix3)||value==hash(godotBridgeModernFix33)||value==hash(godotBridgeModernFix41)}
-func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeModern47)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeClassic3R15)||value==hash(godotBridgeClassic3Fix21)||value==hash(godotBridgeClassic3Fix33)||value==hash(godotBridgeClassic3Fix41)||godotModernHistory(value)||godotLegacyBridgeSHA(value)}
+func godotModernHistory(value string)bool{return value==hash(godotBridgeR15)||value==hash(godotBridgeModernR15)||value==hash(godotBridgeModern47Fix1)||value==hash(godotBridgeModernFix21)||value==hash(godotBridgeModernFix3)||value==hash(godotBridgeModernFix33)||value==hash(godotBridgeModernFix41)||value==hash(godotBridgeModernFix42)}
+func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeModern47)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeClassic3R15)||value==hash(godotBridgeClassic3Fix21)||value==hash(godotBridgeClassic3Fix33)||value==hash(godotBridgeClassic3Fix41)||value==hash(godotBridgeClassic3Fix42)||godotModernHistory(value)||godotLegacyBridgeSHA(value)}
 func godotCanUpgradeBridge(d godotDetection,old string,bridge []byte)bool{
  if old==hash(bridge)||hash(bridge)!=hash(godotBridgeFor(d)){return false}
  if godotLegacyCandidate(d){return godotLegacyHistoricalBridgeSHA(old)}
- if godotClassic3(d.Version){return old==hash(godotBridgeClassic3R15)||old==hash(godotBridgeClassic3Fix21)||old==hash(godotBridgeClassic3Fix33)||old==hash(godotBridgeClassic3Fix41)}
+ if godotClassic3(d.Version){return old==hash(godotBridgeClassic3R15)||old==hash(godotBridgeClassic3Fix21)||old==hash(godotBridgeClassic3Fix33)||old==hash(godotBridgeClassic3Fix41)||old==hash(godotBridgeClassic3Fix42)}
  if godotModern(d.Version){return godotModernHistory(old)}
  return false
 }

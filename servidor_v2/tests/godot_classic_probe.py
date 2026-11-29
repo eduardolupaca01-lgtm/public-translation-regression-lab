@@ -179,6 +179,70 @@ func exercise():
     dispatch_key(key)
     yield(get_tree(),"idle_frame")
     if not check(not bridge.expanded and not bridge.rows[1].visible,"F10 collapse"):return
+    # Force an incomplete preparation state in the same native adapter
+    # to exercise the overlap even if the real inventory was already ready.
+    # Do not alter the worker, SQLite or the earlier real F10 input checks.
+    bridge._release_gate()
+    var saved_progress=bridge.auto_progress.duplicate()
+    var saved_deadline=bridge.warmup_until
+    var saved_read=bridge.next_progress_read
+    var saved_phase=bridge.phase
+    bridge.next_progress_read=OS.get_ticks_msec()+60000
+    bridge.warmup_until=OS.get_ticks_msec()+25000
+    bridge.auto_progress={"state":"working","initial_total":48,"initial_done":2,"total":200,"done":2}
+    bridge.phase="Traduciendo"
+    bridge.gate_active=true
+    get_tree().set_pause(true)
+    bridge._update_hud()
+    if not check(bridge.gate_button.visible and bridge.rows[0].visible and get_tree().is_paused(),"Fix4.3 active gate"):return
+    var gate_key=InputEventKey.new()
+    gate_key.pressed=true
+    gate_key.scancode=KEY_F10
+    bridge._input(gate_key)
+    if not check(bridge.expanded and bridge.gate_active,"Fix4.3 F10 expand during preparation"):return
+    for row_index in range(1,bridge.rows.size()):
+        if not check(bridge.rows[row_index].visible,"Fix4.3 expanded diagnostic row"):return
+    bridge._input(gate_key)
+    if not check(not bridge.expanded and bridge.gate_active and bridge.gate_button.visible and get_tree().is_paused(),"Fix4.3 F10 collapse must not cancel preparation"):return
+    for row_index in range(1,bridge.rows.size()):
+        if not check(not bridge.rows[row_index].visible,"Fix4.3 collapsed diagnostic row"):return
+    gate_key.scancode=KEY_F9
+    bridge._input(gate_key)
+    if not check(not bridge.gate_active and not bridge.gate_button.visible and not get_tree().is_paused(),"Fix4.3 F9 skip"):return
+    # Exercise the owned button's real signal and release on readiness.
+    bridge.gate_active=true
+    get_tree().set_pause(true)
+    bridge._update_hud()
+    bridge.gate_button.emit_signal("pressed")
+    if not check(not bridge.gate_active and not bridge.gate_button.visible and not get_tree().is_paused(),"Fix4.3 button skip"):return
+    bridge.gate_active=true
+    get_tree().set_pause(true)
+    bridge.auto_progress["initial_done"]=48
+    bridge._update_hud()
+    if not check(not bridge.gate_active and not get_tree().is_paused(),"Fix4.3 initial ready before full inventory"):return
+    bridge.gate_active=true
+    get_tree().set_pause(true)
+    bridge.auto_progress["initial_done"]=2
+    bridge.warmup_until=OS.get_ticks_msec()-1
+    bridge._update_hud()
+    if not check(not bridge.gate_active and not get_tree().is_paused(),"Fix4.3 bounded timeout"):return
+    bridge.gate_active=true
+    get_tree().set_pause(true)
+    bridge.warmup_until=OS.get_ticks_msec()+25000
+    bridge.auto_progress["state"]="error"
+    bridge._update_hud()
+    if not check(not bridge.gate_active and not get_tree().is_paused(),"Fix4.3 fail open"):return
+    # Releasing a gate we did not acquire must not unpause the game.
+    get_tree().set_pause(true)
+    bridge._release_gate()
+    if not check(get_tree().is_paused(),"Fix4.3 original pause preserved"):return
+    get_tree().set_pause(false)
+    bridge.auto_progress=saved_progress
+    bridge.warmup_until=saved_deadline
+    bridge.next_progress_read=saved_read
+    bridge.phase=saved_phase
+    bridge._update_hud()
+    print("GODOT_FIX43_F10_AND_START_GATE_INDEPENDENT_PASS")
     print("GODOT_CLASSIC_NATIVE_CONTRACT_PASS")
     get_tree().quit()
 '''

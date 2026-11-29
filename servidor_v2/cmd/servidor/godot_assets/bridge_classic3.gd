@@ -746,9 +746,10 @@ func _build_hud():
         rows.append(row)
     gate_button=Button.new()
     gate_button.text="Jugar ahora (F9)"
+    gate_button.focus_mode=Control.FOCUS_NONE
     gate_button.set_message_translation(false)
     column.add_child(gate_button)
-    gate_button.connect("pressed",self,"_release_gate")
+    gate_button.connect("pressed",self,"_skip_gate")
     gate_button.hide()
     _update_hud()
 
@@ -766,6 +767,12 @@ func _release_gate():
             get_tree().set_pause(false)
     if gate_button!=null:
         gate_button.hide()
+
+# Manual skip refreshes immediately; automatic release is called inside
+# the normal HUD update and must not recursively enter that update.
+func _skip_gate():
+    _release_gate()
+    _update_hud()
 
 func _tick_gate():
     if not gate_active:
@@ -801,14 +808,12 @@ func _update_hud():
     _tick_gate()
     if gate_button!=null:
         gate_button.visible=gate_active
+    rows[0].text="IA Traductora - Godot clasico Fix4.3" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
     if gate_active:
-        rows[0].text=_gate_caption()
-        rows[1].text="Preparando textos iniciales"
-        for i in range(1,rows.size()):
-            rows[i].visible=(i==1 or expanded)
-        return
-    rows[0].text="IA Traductora - Godot clasico Fix4" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
+        rows[0].text=_gate_caption()+" | F10"
     rows[1].text=notice if not notice.empty() else phase
+    if gate_active:
+        rows[1].text="Preparando textos iniciales"
     rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [queued.size()+urgent.size()+int(not current.empty()),failed,rejected_count]
     rows[4].text="Catalogo: %d | UI: %d | Limite: %d\nFiltro: %d | Calidad: %d | Formato: %d | F10" % [applied,surface_index.size(),index_overflow,rejected_filter,rejected_model,rejected_format]
@@ -817,7 +822,7 @@ func _update_hud():
 
 func _input(event):
     if gate_active and event is InputEventKey and event.pressed and not event.echo and event.scancode==KEY_F9:
-        _release_gate()
+        _skip_gate()
         get_tree().set_input_as_handled()
         return
     if event is InputEventKey and event.pressed and not event.echo and event.scancode==KEY_F10:
