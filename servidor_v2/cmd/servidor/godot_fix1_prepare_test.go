@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -121,4 +122,16 @@ func TestGodotFix4MenuCaptionsKeepIdentifiersProtected(t *testing.T){
  for _,source:=range []string{"SAVE_KEY","INTERNAL","MENU_START","1234","res://file.gd","[url=https://example.invalid]PLAY[/url]"}{
   if godotPrepareEligible(source){t.Fatal("technical source admitted",source)}
  }
+}
+
+func TestGodotFix42ExpandedInventoryAndProse(t *testing.T){
+ if !godotPrepareEligible("Buy courses/upgrades to improve skills."){t.Fatal("ordinary prose rejected")}
+ for _,v:=range []string{"Open res://script.gd","folder/file.txt","https://example.invalid/path"}{if godotPrepareEligible(v){t.Fatal("path admitted",v)}}
+ var values []string
+ for i:=0;i<5200;i++{values=append(values,fmt.Sprintf("Authored dialogue line number %d.",i))}
+ data,err:=json.Marshal(map[string][]string{"dialogues":values});if err!=nil{t.Fatal(err)}
+ raw:=godotFix1Pack(t,map[string][]byte{"project.binary":godotR2Config("application/run/main_scene"),"dialogue.json":data})
+ p:=filepath.Join(t.TempDir(),"Game.pck");if err=os.WriteFile(p,raw,0600);err!=nil{t.Fatal(err)}
+ plan,err:=godotPrepareScan(godotDetection{PackPath:p,PackFormat:4,Version:"4.7.2"},hash(raw));if err!=nil||len(plan.Sources)!=len(values)||plan.Limited{t.Fatal(len(plan.Sources),plan.Limited,err)}
+ if after,err:=os.ReadFile(p);err!=nil||!bytes.Equal(after,raw){t.Fatal("original modified",err)}
 }

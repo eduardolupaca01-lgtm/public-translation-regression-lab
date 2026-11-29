@@ -134,6 +134,27 @@ func exercise():
     if not check(protected_text.text=="Hello %s" and str(TranslationServer.translate(protected_text.text))=="Hello %s" and entry.text=="Player name","protected control changed"):return
     action.emit_signal("pressed")
     if not check(choices==1,"button action broken"):return
+    var rich=RichTextLabel.new()
+    rich.rect_position=Vector2(20,290)
+    rich.rect_size=Vector2(650,100)
+    rich.set_use_bbcode(true)
+    add_child(rich)
+    var raw="[b]Thank you for your help.[/b]"
+    rich.set_bbcode(raw)
+    rich.set_visible_characters(3)
+    yield(get_tree().create_timer(0.15),"timeout")
+    if not check(rich.get_bbcode()==raw and rich.get_visible_characters()==3,"Fix4.2 partial rich reveal"):return
+    rich.set_percent_visible(1.0)
+    var expected="[b]"+str(TranslationServer.translate("Thank you for your help."))+"[/b]"
+    while OS.get_ticks_msec()<deadline and rich.get_bbcode()!=expected:
+        yield(get_tree().create_timer(0.05),"timeout")
+    if not check(rich.get_bbcode()==expected and rich.get_text()==str(TranslationServer.translate("Thank you for your help.")),"Fix4.2 native RichTextLabel"):return
+    rich.set_bbcode("[i]おはようございます。[/i]")
+    var second="[i]"+str(TranslationServer.translate("おはようございます。"))+"[/i]"
+    while OS.get_ticks_msec()<deadline and rich.get_bbcode()!=second:
+        yield(get_tree().create_timer(0.05),"timeout")
+    if not check(rich.get_bbcode()==second,"Fix4.2 dynamic rich text first view"):return
+    print("GODOT_FIX42_NATIVE_RICH_AND_DYNAMIC_PASS")
     en.text="Next scene"
     while OS.get_ticks_msec()<deadline and str(TranslationServer.translate(en.text))!="Siguiente escena":
         yield(get_tree().create_timer(0.1),"timeout")

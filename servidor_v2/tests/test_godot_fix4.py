@@ -24,6 +24,9 @@ class Fix4Tests(unittest.TestCase):
         self.assertFalse(acceptable("PLAY","SAVE_KEY"))
         self.assertFalse(acceptable("Next scene","JUGAR"))
         self.assertFalse(acceptable("PLAY","PLAY"))
+        self.assertTrue(eligible("Buy courses/upgrades to improve skills."))
+        self.assertFalse(eligible("Open res://script.gd"))
+        self.assertFalse(eligible("folder/file.txt"))
 
     def test_background_preserves_priority_and_reuses_committed_memory(self):
         with tempfile.TemporaryDirectory() as d:
@@ -62,6 +65,7 @@ class Fix4Tests(unittest.TestCase):
             try:
                 auto=load_auto_preparation(service,"b"*32)
                 self.assertIsNotNone(auto)
+                self.assertEqual((auto.done,auto.initial_done,auto.ready),(3,3,3))
                 with service.priority_lock:service.last_live=0
                 while auto.step():pass
                 self.assertEqual(auto.done,3)

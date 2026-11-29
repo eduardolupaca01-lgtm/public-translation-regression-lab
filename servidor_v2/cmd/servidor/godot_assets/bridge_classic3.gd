@@ -2,12 +2,20 @@ extends Node
 # Godot 3.0-3.6 candidate. This file is NOT installed by the released
 # Servidor until native source and actual Windows export tests pass.
 const SCHEMA = "ia-servidor-godot-r1"
-const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS"]
+const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS"]
 const CAPACITY = 4096
 const MAX_INDEXED_SURFACES = 100000
 var root_dir = ""
 var side = ""
 var warmup_until=0
+var gate_active=false
+var gate_button=null
+var warm_requested=false
+var loading_warm=false
+var prepared_count=0
+var rejected_format=0
+var rich_owned={}
+var color_tag=RegEx.new()
 var next_progress_read=0
 var auto_progress={}
 var original_counts={}
@@ -75,7 +83,8 @@ func _ready():
     print("IA_GODOT_CLASSIC_BOOT ",version.major,".",version.minor)
     var key_code=keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     var num_code=numbers.compile("[0-9]+(?:[.,][0-9]+)*")
-    if key_code!=OK or num_code!=OK:
+    var color_code=color_tag.compile("^color=#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
+    if key_code!=OK or num_code!=OK or color_code!=OK:
         phase="Filtro no disponible"
         print("IA_GODOT_CLASSIC_FILTER_ERROR")
         set_process(false)
@@ -83,11 +92,12 @@ func _ready():
         return
     warmup_until=OS.get_ticks_msec()+25000
     _build_hud()
+    _start_gate()
     set_process_input(true)
     request=HTTPRequest.new()
     request.set_use_threads(true)
     request.set_max_redirects(0)
-    request.set_body_size_limit(65536)
+    request.set_body_size_limit(2097152)
     add_child(request)
     request.connect("request_completed",self,"_received")
     _reset_catalog()
@@ -177,6 +187,8 @@ func _reset_catalog():
     TranslationServer.add_translation(catalog)
     discovered.clear()
     resolved.clear()
+    warm_requested=false
+    prepared_count=0
     queued.clear()
     urgent.clear()
     rejected.clear()
@@ -192,13 +204,23 @@ func _has_letter(s):
             return true
     return false
 
+func _prose_slash(s):
+    if s.find("/")<0:
+        return true
+    if s.find(" ")<0 or s.find(":")>=0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
+        return false
+    for word in s.split(" ",false):
+        if word.find("/")>=0 and (word.find(".")>=0 or word.begins_with("/") or word.ends_with("/")):
+            return false
+    return true
+
 func _plain(s):
     if typeof(s)!=TYPE_STRING or s.length()<2 or s.length()>4096 or not _has_letter(s) or (keys.search(s.strip_edges())!=null and not s.strip_edges() in MENU_CAPTIONS):
         return false
-    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","/","="]:
+    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","="]:
         if s.find(c)>=0:
             return false
-    return true
+    return _prose_slash(s)
 
 func _target_plain(source, target):
     if _plain(target):
@@ -246,13 +268,177 @@ func _reject(s):
     rejected[s]=true
     rejected_count+=1
 
+func _piece(parts, segment):
+    if segment.empty():
+        return true
+    if segment.find("\r")>=0 or segment.find("\t")>=0:
+        return false
+    var core = segment.strip_edges()
+    if core.empty():
+        parts.append({"literal":segment})
+        return true
+    if not _plain(core):
+        if not _has_letter(core):
+            for c in ["[","]","{","}","%","\\","<",">","/","="]:
+                if core.find(c)>=0:
+                    return false
+            parts.append({"literal":segment})
+            return true
+        return false
+    var start = segment.find(core)
+    if start>0:
+        parts.append({"literal":segment.substr(0,start)})
+    parts.append({"source":core})
+    var end = start+core.length()
+    if end<segment.length():
+        parts.append({"literal":segment.substr(end,segment.length()-end)})
+    return true
+
+func _plan(s, rich):
+    if s.length()<2 or s.length()>65536:
+        return {}
+    if _plain(s):
+        return {"parts":[{"source":s}],"parsed":s}
+    var parts = []
+    var stack = []
+    var parsed = ""
+    var pos = 0
+    var segment_start = 0
+    while pos<s.length():
+        var c = s.substr(pos,1)
+        if c!="[" and c!="]" and c!="\n":
+            pos+=1
+            continue
+        var segment = s.substr(segment_start,pos-segment_start)
+        if not _piece(parts,segment):
+            return {}
+        parsed+=segment
+        if c=="\n":
+            parts.append({"literal":"\n"})
+            parsed+="\n"
+            pos+=1
+        elif c=="[" and rich:
+            var end = s.find("]",pos+1)
+            if end<0 or end-pos>64:
+                return {}
+            var raw = s.substr(pos,end-pos+1)
+            var tag = s.substr(pos+1,end-pos-1)
+            if tag.begins_with("/"):
+                if stack.empty() or stack[stack.size()-1]!=tag.substr(1,tag.length()-1):
+                    return {}
+                stack.remove(stack.size()-1)
+            else:
+                var name = tag
+                if color_tag.search(tag)!=null:
+                    name="color"
+                elif not tag in ["b","i","u","s","center","left","right","fill"]:
+                    return {}
+                stack.append(name)
+                if stack.size()>8:
+                    return {}
+            parts.append({"literal":raw})
+            pos=end+1
+        else:
+            return {}
+        segment_start=pos
+        if parts.size()>768:
+            return {}
+    if not stack.empty():
+        return {}
+    var tail = s.substr(segment_start,s.length()-segment_start)
+    if not _piece(parts,tail):
+        return {}
+    parsed+=tail
+    var sources = 0
+    for part in parts:
+        if part.has("source"):
+            sources+=1
+    return {"parts":parts,"parsed":parsed} if sources>0 and sources<=256 else {}
+
+func _classic_rich_plan(n):
+    var parsed=n.get_text()
+    var raw=n.get_bbcode()
+    var use_bbcode=n.is_using_bbcode()
+    if not use_bbcode:
+        raw=parsed
+    elif raw.empty():
+        rejected_format+=1
+        return {}
+    var plan=_plan(raw,use_bbcode)
+    if plan.empty() or plan["parsed"]!=parsed:
+        rejected_format+=1
+        return {}
+    return {"source":raw,"parsed":parsed,"rich":use_bbcode,"parts":plan["parts"]}
+
+func _visit_rich(n):
+    var id=n.get_instance_id()
+    var current_text=n.get_text()
+    if rich_owned.has(id):
+        var own=rich_owned[id]
+        if current_text==own["parsed"] and (not own["rich"] or n.get_bbcode()==own["target"]):
+            # Scripts sometimes retain the original character count.
+            if own["count"]>0 and n.get_visible_characters()==own["count"] and n.get_total_character_count()>own["count"]:
+                n.set_percent_visible(1.0)
+            return
+        rich_owned.erase(id)
+    if n.is_selection_enabled():
+        rejected_format+=1
+        return
+    var plan=_classic_rich_plan(n)
+    if plan.empty():
+        return
+    var target=""
+    var parsed_target=""
+    var complete=true
+    for part in plan["parts"]:
+        if part.has("literal"):
+            target+=str(part["literal"])
+        else:
+            var source=part["source"]
+            if resolved.has(source):
+                target+=str(resolved[source])
+            elif rejected.has(source):
+                target+=source
+            else:
+                _enqueue(source,true)
+                complete=false
+    if not complete or target==plan["source"] or _digits(target)!=_digits(plan["source"]):
+        return
+    # Earlier 3.x RichTextLabel setters do not update percent_visible when
+    # given a positive character count. Check the actual native count.
+    var count=n.get_total_character_count()
+    var visible=n.get_visible_characters()
+    if visible>=0 and (visible==0 or count<=0 or visible<count):
+        return
+    if not n.is_visible_in_tree() or not n.can_translate_messages() or n.get_text()!=plan["parsed"]:
+        return
+    if plan["rich"] and n.get_bbcode()!=plan["source"]:
+        return
+    var translated_plan=_plan(target,plan["rich"])
+    if translated_plan.empty():
+        return
+    var scroll=n.get_v_scroll()
+    var old_scroll=scroll.value if scroll!=null else 0
+    if plan["rich"]:
+        n.set_bbcode(target)
+    else:
+        n.set_text(target)
+    n.set_percent_visible(1.0)
+    if scroll!=null:
+        scroll.value=old_scroll
+    if n.get_text()==translated_plan["parsed"]:
+        if not rich_owned.has(id) and rich_owned.size()>=MAX_INDEXED_SURFACES:
+            rich_owned.erase(rich_owned.keys()[0])
+        rich_owned[id]={"parsed":n.get_text(),"target":target,"rich":plan["rich"],"count":count}
+        applied+=1
+
 func _consider(s,full,priority,proposed,revealing):
     if s.empty() or str(TranslationServer.translate(s))!=s:
         return
-    if s.length()>4096:
+    if s.length()>65536:
         return
     var lines=s.split("\n",true)
-    if lines.size()>32:
+    if lines.size()>256:
         return
     for line in lines:
         if not line.strip_edges().empty() and not _plain(line.strip_edges()):
@@ -264,6 +450,8 @@ func _consider(s,full,priority,proposed,revealing):
             target+="\n"
         var source=lines[i].strip_edges()
         if source.empty():
+            target+=lines[i]
+        elif rejected.has(source):
             target+=lines[i]
         elif resolved.has(source):
             var pos=lines[i].find(source)
@@ -280,7 +468,7 @@ var scan_proposed={}
 var scan_revealing={}
 
 func _track_surface(n):
-    if not (n is Label or n is Button or n is PopupMenu):
+    if not (n is Label or n is Button or n is PopupMenu or n is RichTextLabel or n is ItemList):
         return
     if n==self or is_a_parent_of(n):
         return
@@ -292,6 +480,7 @@ func _track_surface(n):
 
 func _untrack_surface(n):
     var id=n.get_instance_id()
+    rich_owned.erase(id)
     if surface_index.has(id):
         surface_index.erase(id)
         if index_overflow>0 and index_ready:
@@ -358,7 +547,9 @@ func _scan():
             continue
         if not node is Control or not node.is_visible_in_tree() or not node.can_translate_messages():
             continue
-        if node is Label:
+        if node is RichTextLabel:
+            _visit_rich(node)
+        elif node is Label:
             var source=node.get_text()
             var own=str(catalog.get_message(source))
             if own.empty() and str(TranslationServer.translate(source))==source:
@@ -376,7 +567,7 @@ func _scan():
                 if not scan_completed.has(source):
                     scan_completed[source]=[]
                 scan_completed[source].append(weakref(node))
-        elif node is OptionButton or node is PopupMenu:
+        elif node is OptionButton or node is PopupMenu or node is ItemList:
             var count=min(node.get_item_count(),min(64,item_budget))
             for i in range(count):
                 if node.has_method("is_item_separator") and node.call("is_item_separator",i):
@@ -431,8 +622,31 @@ func _process(delta):
         failed+=1
         phase="Motor sin respuesta"
     _scan()
-    if not session.empty() and current.empty() and (not urgent.empty() or not queued.empty()):
+    if loading_warm and OS.get_ticks_msec()-request_started>90000:
+        request.cancel_request()
+        loading_warm=false
+        failed+=1
+    if not session.empty() and current.empty() and not loading_warm and not warm_requested:
+        warm_requested=true
+        var f=File.new()
+        var prepared=f.file_exists(side.plus_file("prepared-v1.json"))
+        if prepared or f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("auto-prepare-v1.json")):
+            loading_warm=true
+            current_locale=locale
+            request_started=OS.get_ticks_msec()
+            var route="/prepared" if prepared else "/warm"
+            var warm_code=request.request("http://127.0.0.1:"+str(int(session.port))+route,
+                PoolStringArray(["Authorization: Bearer "+str(session.token),"Content-Type: application/json"]),true,HTTPClient.METHOD_POST,"{}")
+            if warm_code!=OK:
+                loading_warm=false
+                failed+=1
+    if not session.empty() and current.empty() and not loading_warm and (not urgent.empty() or not queued.empty()):
         current=urgent.pop_front() if not urgent.empty() else queued.pop_front()
+        if resolved.has(current) or rejected.has(current):
+            discovered.erase(current)
+            current=""
+            _update_hud()
+            return
         current_locale=locale
         request_started=OS.get_ticks_msec()
         var code=request.request("http://127.0.0.1:"+str(int(session.port))+"/translate",
@@ -445,6 +659,24 @@ func _process(delta):
     _update_hud()
 
 func _received(result,code,_headers,body):
+    if loading_warm:
+        loading_warm=false
+        if current_locale!=locale:
+            return
+        if result!=HTTPRequest.RESULT_SUCCESS or code!=200:
+            failed+=1
+            return
+        var snapshot=parse_json(body.get_string_from_utf8())
+        var pairs=_value(snapshot,"pairs",{})
+        if _value(snapshot,"schema","")!="ia-godot-prepared-cache-v1" or typeof(pairs)!=TYPE_DICTIONARY or pairs.size()>4096:
+            failed+=1
+            return
+        for source in pairs:
+            var t=pairs[source]
+            if typeof(source)==TYPE_STRING and typeof(t)==TYPE_STRING and _plain(source) and _target_plain(source,t) and source!=t and _digits(source)==_digits(t):
+                resolved[source]=t
+                prepared_count+=1
+        return
     var source=current
     current=""
     discovered.erase(source)
@@ -512,7 +744,40 @@ func _build_hud():
         row.set_message_translation(false)
         column.add_child(row)
         rows.append(row)
+    gate_button=Button.new()
+    gate_button.text="Jugar ahora (F9)"
+    gate_button.set_message_translation(false)
+    column.add_child(gate_button)
+    gate_button.connect("pressed",self,"_release_gate")
+    gate_button.hide()
     _update_hud()
+
+func _start_gate():
+    var f=File.new()
+    if not f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("prepared-v1.json")) or get_tree().is_paused():
+        return
+    gate_active=true
+    get_tree().set_pause(true)
+
+func _release_gate():
+    if gate_active:
+        gate_active=false
+        if get_tree()!=null and get_tree().is_paused():
+            get_tree().set_pause(false)
+    if gate_button!=null:
+        gate_button.hide()
+
+func _tick_gate():
+    if not gate_active:
+        return
+    var total=int(_value(auto_progress,"initial_total",0))
+    var done=int(_value(auto_progress,"initial_done",0))
+    var state=str(_value(auto_progress,"state",""))
+    if OS.get_ticks_msec()>=warmup_until or state in ["done","error","stopped"] or (total>0 and done>=total) or phase=="Motor no disponible":
+        _release_gate()
+
+func _gate_caption():
+    return "Inicio %d/%d | Total %d/%d | %d s" % [int(_value(auto_progress,"initial_done",0)),int(_value(auto_progress,"initial_total",0)),int(_value(auto_progress,"done",0)),int(_value(auto_progress,"total",0)),max(0,int(ceil(float(warmup_until-OS.get_ticks_msec())/1000.0)))]
 
 func _preparation_notice():
     var now=OS.get_ticks_msec()
@@ -533,21 +798,35 @@ func _update_hud():
     if rows.empty():
         return
     var notice=_preparation_notice()
+    _tick_gate()
+    if gate_button!=null:
+        gate_button.visible=gate_active
+    if gate_active:
+        rows[0].text=_gate_caption()
+        rows[1].text="Preparando textos iniciales"
+        for i in range(1,rows.size()):
+            rows[i].visible=(i==1 or expanded)
+        return
     rows[0].text="IA Traductora - Godot clasico Fix4" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
     rows[1].text=notice if not notice.empty() else phase
-    rows[2].text="Vistos: %d | Listos: %d" % [observed_count,accepted]
+    rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [queued.size()+urgent.size()+int(not current.empty()),failed,rejected_count]
-    rows[4].text="Catalogo: %d | UI: %d | Limite: %d\nFiltro: %d | Calidad: %d | F10" % [applied,surface_index.size(),index_overflow,rejected_filter,rejected_model]
+    rows[4].text="Catalogo: %d | UI: %d | Limite: %d\nFiltro: %d | Calidad: %d | Formato: %d | F10" % [applied,surface_index.size(),index_overflow,rejected_filter,rejected_model,rejected_format]
     for i in range(1,rows.size()):
         rows[i].visible=expanded
 
 func _input(event):
+    if gate_active and event is InputEventKey and event.pressed and not event.echo and event.scancode==KEY_F9:
+        _release_gate()
+        get_tree().set_input_as_handled()
+        return
     if event is InputEventKey and event.pressed and not event.echo and event.scancode==KEY_F10:
         expanded=not expanded
         _update_hud()
         get_tree().set_input_as_handled()
 
 func _exit_tree():
+    _release_gate()
     if get_tree()!=null:
         if get_tree().is_connected("node_added",self,"_track_surface"):
             get_tree().disconnect("node_added",self,"_track_surface")

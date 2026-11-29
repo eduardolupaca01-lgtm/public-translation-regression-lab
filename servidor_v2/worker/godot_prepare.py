@@ -38,9 +38,9 @@ def checked_plan(plan,target):
     if set(plan)!={"schema","target_sha256","sources","resources","ignored","limited"} or plan["schema"]!=SCHEMA or plan["target_sha256"]!=target or not re.fullmatch(r"[a-f0-9]{64}",target):
         raise ValueError("IA_GODOT_PREPARACION_PLAN_INVALIDO")
     sources=plan["sources"]
-    if not isinstance(sources,list) or not 1<=len(sources)<=4096 or not all(eligible(s) for s in sources) or len(set(sources))!=len(sources):
+    if not isinstance(sources,list) or not 1<=len(sources)<=100000 or not all(eligible(s) for s in sources) or len(set(sources))!=len(sources):
         raise ValueError("IA_GODOT_PREPARACION_TEXTOS_INVALIDOS")
-    if sum(len(s.encode("utf8"))+16 for s in sources)>1048576:
+    if sum(len(s.encode("utf8"))+16 for s in sources)>16<<20:
         raise ValueError("IA_GODOT_PREPARACION_LIMITE")
     if any(type(plan[k]) is not int or not 0<=plan[k]<=8250000 for k in ("resources","ignored")) or type(plan["limited"]) is not bool:
         raise ValueError("IA_GODOT_PREPARACION_PLAN_INVALIDO")
@@ -102,7 +102,7 @@ def run_prepare(root,engine,nonce,neural_factory,quality):
         target=owner.get("target")
         if not isinstance(target,dict) or target.get("kind") not in ("external-pck","embedded-pck") or not isinstance(target.get("pack_sha256"),str):
             raise ValueError("IA_GODOT_PREPARACION_OBJETIVO_INVALIDO")
-        plan=read_object(side/("prepare-"+nonce+".json"),2<<20)
+        plan=read_object(side/("prepare-"+nonce+".json"),32<<20)
         sources=checked_plan(plan,target["pack_sha256"])
         marker=side/"prepared-v1.json"
         if marker.exists() or marker.is_symlink():

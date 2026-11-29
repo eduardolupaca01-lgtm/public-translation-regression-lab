@@ -9,6 +9,7 @@ const MAX_QUEUE=1024
 const MAX_INDEXED_SURFACES=100000
 var mailbox=""
 var warmup_until=0
+var gate_active=false
 var next_progress_read=0
 var auto_progress={}
 
@@ -69,6 +70,7 @@ func _ready():
     get_tree().connect("tree_changed",self,"_tree_dirty")
     get_tree().connect("node_removed",self,"_untrack_surface")
     _begin_index()
+    _start_gate()
 
 func _value(d,k,fallback):
     if typeof(d)==TYPE_DICTIONARY and d.has(k):
@@ -120,15 +122,25 @@ func _publish(d):
         return false
     return dir.rename(tmp,final_path)==OK
 
+func _prose_slash(s):
+    if s.find("/")<0:
+        return true
+    if s.find(" ")<0 or s.find(":")>=0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
+        return false
+    for word in s.split(" ",false):
+        if word.find("/")>=0 and (word.find(".")>=0 or word.begins_with("/") or word.ends_with("/")):
+            return false
+    return true
+
 func _plain(s):
     if typeof(s)!=TYPE_STRING or s.length()<2 or s.length()>4096:
         return false
     if s.strip_edges().empty():
         return false
-    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","/","="]:
+    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","="]:
         if s.find(c)>=0:
             return false
-    return true
+    return _prose_slash(s)
 
 func _marked(n):
     # Old setters store their argument in the public text property.
@@ -140,7 +152,7 @@ func _marked(n):
         return false
     return n.get_meta("ia_legacy_display_only")==true
 
-func _target(s,priority=false):
+func _target_piece(s,priority=false):
     if not _plain(s) or own_targets.has(s) or rejected.has(s):
         return ""
     # Never replace an existing native catalogue entry. In particular,
@@ -161,6 +173,59 @@ func _target(s,priority=false):
         else:
             queue.append(s)
     return ""
+
+func _target(s,priority=false):
+    if s.find("\n")<0:
+        return _target_piece(s,priority)
+    if s.length()>65536:
+        return ""
+    var lines=s.split("\n",true)
+    if lines.size()>256:
+        return ""
+    var result=""
+    var complete=true
+    for i in range(lines.size()):
+        if i>0:
+            result+="\n"
+        var line=lines[i]
+        if not _plain(line) or rejected.has(line):
+            result+=line
+        else:
+            var t=_target_piece(line,priority)
+            if t.empty():
+                complete=false
+                result+=line
+            else:
+                result+=t
+    if complete and result!=s:
+        return result
+    return ""
+
+func _apply_rich(n):
+    if not n.has_method("get_bbcode") or not n.has_method("set_bbcode") or not n.has_method("is_using_bbcode"):
+        return
+    var raw=n.call("get_bbcode")
+    if typeof(raw)!=TYPE_STRING or raw.empty() or own_targets.has(raw):
+        return
+    # Legacy engines cannot inspect an externally pushed rich stack.
+    # Only plain marked BBCode captions are admitted; tags remain untouched.
+    if raw.find("[")>=0 or raw.find("]")>=0:
+        return
+    var target=_target(raw,true)
+    if target.empty() or n.call("get_bbcode")!=raw:
+        return
+    if n.has_method("get_visible_characters") and n.has_method("get_total_character_count"):
+        var count=n.call("get_visible_characters")
+        if count>=0 and (count==0 or count<n.call("get_total_character_count")):
+            return
+    n.call("set_bbcode",target)
+    if n.has_method("set_percent_visible"):
+        n.call("set_percent_visible",1.0)
+    elif n.has_method("set_visible_characters"):
+        n.call("set_visible_characters",-1)
+    if n.call("get_bbcode")==target:
+        own_targets[target]=true
+        applied+=1
 
 func _apply_text(n,priority=false):
     var s=n.get_text()
@@ -200,7 +265,7 @@ func _untrack_surface(n):
         index_dirty=true
 
 func _track_surface(n):
-    if not n.is_type("Label") and not n.is_type("Button") and not n.is_type("PopupMenu"):
+    if not n.is_type("Label") and not n.is_type("Button") and not n.is_type("PopupMenu") and not n.is_type("RichTextLabel"):
         return
     if n==self or is_a_parent_of(n):
         return
@@ -266,7 +331,10 @@ func _scan():
         var n=surface_index[id].get_ref()
         if n==null or n==self or not n.is_inside_tree() or is_a_parent_of(n):
             continue
-        if n.is_type("Label"):
+        if n.is_type("RichTextLabel"):
+            if _marked(n):
+                _apply_rich(n)
+        elif n.is_type("Label"):
             if not _marked(n):
                 continue
             var p=n.get_percent_visible()
@@ -373,6 +441,32 @@ func _make_hud():
         rows.append(row)
     _refresh_hud()
 
+func _start_gate():
+    var f=File.new()
+    var side=mailbox.get_base_dir()
+    if not f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("prepared-v1.json")):
+        return
+    if not get_tree().has_method("set_pause") or not get_tree().has_method("is_paused") or get_tree().call("is_paused"):
+        return
+    gate_active=true
+    get_tree().call("set_pause",true)
+
+func _release_gate():
+    if not gate_active:
+        return
+    gate_active=false
+    if get_tree()!=null and get_tree().has_method("is_paused") and get_tree().call("is_paused"):
+        get_tree().call("set_pause",false)
+
+func _tick_gate():
+    if not gate_active:
+        return
+    var total=int(_value(auto_progress,"initial_total",0))
+    var done=int(_value(auto_progress,"initial_done",0))
+    var state=str(_value(auto_progress,"state",""))
+    if OS.get_ticks_msec()>=warmup_until or state=="done" or state=="error" or state=="stopped" or (total>0 and done>=total) or not connected:
+        _release_gate()
+
 func _preparation_notice():
     if not connected or mailbox.empty():
         return ""
@@ -396,12 +490,15 @@ func _refresh_hud():
     var dimensions=bounds.size
     var x=max(8,dimensions.x-300)
     var notice=_preparation_notice()
+    _tick_gate()
     if expanded:
         rows[0].set_text("IA Traductora - Godot antiguo")
     elif OS.get_ticks_msec()<warmup_until and not notice.empty():
         rows[0].set_text(notice)
     else:
         rows[0].set_text("IA Traductora | F10")
+    if gate_active:
+        rows[0].set_text("Inicio "+str(_value(auto_progress,"initial_done",0))+"/"+str(_value(auto_progress,"initial_total",0))+" | F9 jugar")
     if notice.empty():
         rows[1].set_text(phase)
     else:
@@ -417,8 +514,15 @@ func _refresh_hud():
             rows[i].hide()
 
 func _input(event):
+    if gate_active and event.type==InputEvent.KEY and event.is_pressed() and not event.is_echo() and event.scancode==KEY_F9:
+        _release_gate()
+        get_tree().set_input_as_handled()
+        return
     if event.type==InputEvent.KEY and event.is_pressed() and not event.is_echo() and event.scancode==KEY_F10:
         expanded=not expanded
         _refresh_hud()
         get_tree().set_input_as_handled()
 
+
+func _exit_tree():
+    _release_gate()

@@ -1,7 +1,7 @@
 extends Node
 # Godot 4.0–4.7 dynamic presentation and preparation profile. Original node text stays untouched.
 const SCHEMA = "ia-servidor-godot-r1"
-const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS"]
+const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS"]
 const MAX_PENDING = 512
 const MAX_INDEXED_SURFACES = 100000
 const MAX_READY = 16384
@@ -29,6 +29,8 @@ var revealing: Dictionary = {}
 var completed_labels: Dictionary = {}
 var legacy_label_ratio := false
 var warmup_until := 0
+var gate_active := false
+var gate_button: Button
 var auto_progress: Dictionary = {}
 var next_progress_read := 0
 var omitted: Dictionary = {"auto":0,"format":0,"reveal":0,"limit":0}
@@ -84,6 +86,7 @@ func _ready():
     color_tag.compile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
     warmup_until=Time.get_ticks_msec()+25000
     _hud()
+    _start_gate()
     set_process_input(true)
     req = HTTPRequest.new()
     req.use_threads = true
@@ -188,7 +191,7 @@ func _process(delta):
             # the existing authenticated loopback session. No global catalogue
             # entry is installed until a native surface is actually observed.
             var prepared = FileAccess.file_exists(side.path_join("prepared-v1.json"))
-            if prepared or FileAccess.file_exists(side.path_join("auto-prepare-v1.json")):
+            if prepared or (FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v1.json"))):
                 loading_prepared = true
                 current_locale = locale
                 var error = _request("/prepared" if prepared else "/warm",{})
@@ -223,13 +226,23 @@ func _next_request():
         current = ""
 
 
+func _prose_slash(s):
+    if s.find("/")<0:
+        return true
+    if s.find(" ")<0 or s.find(":")>=0 or s.find("//")>=0 or s.strip_edges().begins_with("/"):
+        return false
+    for word in s.split(" ",false):
+        if word.find("/")>=0 and (word.find(".")>=0 or word.begins_with("/") or word.ends_with("/")):
+            return false
+    return true
+
 func _plain(s: String) -> bool:
     if s.length()<2 or s.length()>4096 or letters.search(s)==null or (keys.search(s.strip_edges())!=null and not s.strip_edges() in MENU_CAPTIONS):
         return false
-    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","/","="]:
+    for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","="]:
         if s.contains(c):
             return false
-    return true
+    return _prose_slash(s)
 
 func _target_plain(source, target):
     if _plain(target):
@@ -307,7 +320,7 @@ func _piece(parts: Array, segment: String) -> bool:
     return true
 
 func _plan(s: String, rich: bool) -> Dictionary:
-    if s.length()<2 or s.length()>4096:
+    if s.length()<2 or s.length()>65536:
         return {}
     if _plain(s):
         return {"parts":[{"source":s}],"parsed":s}
@@ -353,7 +366,7 @@ func _plan(s: String, rich: bool) -> Dictionary:
         else:
             return {}
         from=pos
-        if parts.size()>96:
+        if parts.size()>768:
             return {}
     if not stack.is_empty():
         return {}
@@ -365,7 +378,7 @@ func _plan(s: String, rich: bool) -> Dictionary:
     for part in parts:
         if part.has("source"):
             sources+=1
-    return {"parts":parts,"parsed":parsed} if sources>0 and sources<=32 else {}
+    return {"parts":parts,"parsed":parsed} if sources>0 and sources<=256 else {}
 
 func _reject(s: String):
     if rejected_sources.size()>=MAX_REJECTED:
@@ -417,6 +430,8 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
             var source: String = part["source"]
             if cache_ready.has(source):
                 target+=String(cache_ready[source])
+            elif rejected_sources.has(source):
+                target+=source # retain rejected fragments, never lose words
             else:
                 complete=false
                 _enqueue(source,priority)
@@ -717,7 +732,44 @@ func _hud():
         _own_label(row)
         column.add_child(row)
         rows.append(row)
+    gate_button=Button.new()
+    gate_button.text="Jugar ahora (F9)"
+    if gate_button.has_method("set_auto_translate"):
+        gate_button.call("set_auto_translate",false)
+    elif gate_button.has_method("set_auto_translate_mode"):
+        gate_button.call("set_auto_translate_mode",2)
+    column.add_child(gate_button)
+    gate_button.pressed.connect(_release_gate)
+    gate_button.hide()
     _show()
+
+func _start_gate():
+    if not FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("prepared-v1.json")):
+        return
+    if get_tree().paused:
+        return
+    gate_active=true
+    get_tree().paused=true
+
+func _release_gate():
+    if gate_active:
+        gate_active=false
+        if get_tree()!=null and get_tree().paused:
+            get_tree().paused=false
+    if is_instance_valid(gate_button):
+        gate_button.hide()
+
+func _tick_gate():
+    if not gate_active:
+        return
+    var total=int(auto_progress.get("initial_total",0))
+    var done=int(auto_progress.get("initial_done",0))
+    var state=String(auto_progress.get("state",""))
+    if Time.get_ticks_msec()>=warmup_until or state in ["done","error","stopped"] or (total>0 and done>=total) or phase=="Motor no disponible":
+        _release_gate()
+
+func _gate_caption() -> String:
+    return "Inicio %d/%d | Total %d/%d | %d s" % [int(auto_progress.get("initial_done",0)),int(auto_progress.get("initial_total",0)),int(auto_progress.get("done",0)),int(auto_progress.get("total",0)),maxi(0,int(ceil(float(warmup_until-Time.get_ticks_msec())/1000.0)))]
 
 func _preparation_notice() -> String:
     var now=Time.get_ticks_msec()
@@ -739,6 +791,15 @@ func _show():
     if rows.is_empty():
         return
     var notice=_preparation_notice()
+    _tick_gate()
+    if is_instance_valid(gate_button):
+        gate_button.visible=gate_active
+    if gate_active:
+        rows[0].text=_gate_caption()
+        rows[1].text="Preparando textos iniciales"
+        for i in range(1,rows.size()):
+            rows[i].visible=(i==1 or expanded)
+        return
     rows[0].text="IA Traductora - Godot 4.x Fix4" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
     rows[1].text="Cargando memoria preparada" if loading_prepared else (notice if not notice.is_empty() else phase)
     rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
@@ -748,12 +809,17 @@ func _show():
         rows[i].visible=expanded
 
 func _input(event):
+    if gate_active and event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F9:
+        _release_gate()
+        get_viewport().set_input_as_handled()
+        return
     if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_F10:
         expanded=not expanded
         _show()
         get_viewport().set_input_as_handled()
 
 func _exit_tree():
+    _release_gate()
     if get_tree()!=null:
         if get_tree().node_added.is_connected(_track_surface):
             get_tree().node_added.disconnect(_track_surface)

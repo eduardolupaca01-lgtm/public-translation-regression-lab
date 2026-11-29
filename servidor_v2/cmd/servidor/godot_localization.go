@@ -54,8 +54,8 @@ var godotSmazReverse = [...]string{
     "men", ".com",
 }
 
-const godotLocaleMax = 4 << 20
-const godotLocaleMessagesMax = 16384
+const godotLocaleMax = 16 << 20
+const godotLocaleMessagesMax = 100000
 
 type godotLocaleReader struct {
 	raw []byte

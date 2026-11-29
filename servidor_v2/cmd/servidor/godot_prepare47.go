@@ -25,16 +25,17 @@ import (
 	"unicode/utf8"
 )
 
-const godotPrepareLimit = 4096
-const godotPrepareFileLimit = 2 << 20
-const godotPrepareBytesLimit = 32 << 20
-const godotPrepareTextLimit = 1 << 20
+const godotPrepareLimit = 100000
+const godotPrepareFileLimit = 8 << 20
+const godotPrepareBytesLimit = 256 << 20
+const godotPrepareTextLimit = 16 << 20
+const godotPreparePlanLimit = 32 << 20
 const godotPrepareSchema = "ia-godot-prepare-v1"
 
 var godotPrepareLetters = regexp.MustCompile("[A-Za-z\\x{3040}-\\x{30ff}\\x{3400}-\\x{9fff}]")
 var godotPrepareKey = regexp.MustCompile("^[A-Z0-9_]+$|^[A-Za-z_][\\pL\\pN_]*(?:\\.[\\pL\\pN_]+)+$|^(?:res|user|https?):")
 var godotPrepareColor = regexp.MustCompile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
-var godotPrepareProperty = regexp.MustCompile("(?m)^\\s*(?:text|dialogue|caption|message|tooltip_text|title|description|prompt)\\s*=\\s*(\"(?:[^\"\\\\\\r\\n]|\\\\.)*\")\\s*$")
+var godotPrepareProperty = regexp.MustCompile("(?m)^\\s*(?:text|dialogue|caption|message|tooltip_text|bbcode_text|bbcode|title|description|prompt)\\s*=\\s*(\"(?:[^\"\\\\\\r\\n]|\\\\.)*\")\\s*$")
 var godotPrepareCode = regexp.MustCompile("^IA_[A-Z0-9_]{3,106}$")
 
 type godotPreparePlan struct {
@@ -58,26 +59,36 @@ type godotPrepareReport struct {
 
 // Only conventional standalone menu captions are exceptions to the identifier guard.
 func godotMenuCaption(s string) bool {
- switch strings.TrimSpace(s) { case "START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS": return true }
+ switch strings.TrimSpace(s) { case "START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS": return true }
  return false
 }
 
+// A slash between words in a sentence is prose; resource paths, URLs,
+// slash commands and standalone path-like tokens remain excluded.
+func godotProseSlash(s string)bool{
+ if !strings.Contains(s,"/"){return true}
+ if !strings.Contains(s," ")||strings.Contains(s,":")||strings.Contains(s,"//")||strings.HasPrefix(strings.TrimSpace(s),"/"){return false}
+ for _,word:=range strings.Fields(s){
+  if strings.Contains(word,"/")&&(strings.Contains(word,".")||strings.HasPrefix(word,"/")||strings.HasSuffix(word,"/")){return false}
+ }
+ return true
+}
 func godotPrepareEligible(s string) bool {
 	n:=utf8.RuneCountInString(s)
 	return utf8.ValidString(s)&&n>=2&&n<=4096&&godotPrepareLetters.MatchString(s)&&
-		(!godotPrepareKey.MatchString(strings.TrimSpace(s))||godotMenuCaption(s))&&!strings.ContainsAny(s,"[]{}%\\\n\r\t<>/=\x00")
+		(!godotPrepareKey.MatchString(strings.TrimSpace(s))||godotMenuCaption(s))&&!strings.ContainsAny(s,"[]{}%\\\n\r\t<>=\x00")&&godotProseSlash(s)
 }
 
 // Match the native bridge's restricted BBCode and line-break segmentation.
 // A whole unsupported expression is not admitted piecemeal.
 func godotPrepareParts(s string) []string {
 	if godotPrepareEligible(s){return []string{s}}
-	if !utf8.ValidString(s)||utf8.RuneCountInString(s)>4096||strings.ContainsAny(s,"\r\t\x00"){return nil}
+	if !utf8.ValidString(s)||utf8.RuneCountInString(s)>65536||strings.ContainsAny(s,"\r\t\x00"){return nil}
 	var out,stack []string
 	piece:=func(part string)bool{
 		core:=strings.TrimSpace(part)
 		if core==""{return true}
-		if godotPrepareEligible(core){out=append(out,core);return len(out)<=32}
+		if godotPrepareEligible(core){out=append(out,core);return len(out)<=256}
 		return !godotPrepareLetters.MatchString(core)&&!strings.ContainsAny(core,"[]{}%\\<>/=")
 	}
 	start:=0
@@ -112,7 +123,7 @@ func godotPrepareParts(s string) []string {
 
 func godotPrepareField(key string)bool{
 	switch strings.ToLower(strings.TrimSpace(key)){
-	case "text","texts","dialogue","dialogues","dialog","dialogs","line","lines","message","messages","caption","captions","choice","choices","option","options","description","title","label","prompt","en","en_us","en-us","english","ja","ja_jp","ja-jp","japanese","source":
+	case "text","texts","dialogue","dialogues","dialog","dialogs","line","lines","message","messages","caption","captions","choice","choices","option","options","description","title","label","prompt","content","body","narration","subtitle","subtitles","tutorial","tooltip","hint","en","en_us","en-us","english","ja","ja_jp","ja-jp","japanese","source":
 		return true
 	}
 	return false
@@ -265,7 +276,7 @@ func godotPrepare(selected string,p *packageReader,progress func(string))(string
 	progressPath:=filepath.Join(side,"prepare-progress-"+nonce+".json")
 	diagnostic:=filepath.Join(side,"prepare-diagnostic-"+nonce+".json")
 	for _,f:=range []string{planPath,resultPath,progressPath,diagnostic}{if !godotAbsent(f){return "",godotErr("PREPARACION_ARCHIVO_EXISTENTE")}}
-	raw,e:=json.Marshal(plan);if e!=nil||len(raw)>2<<20{return "",godotErr("PREPARACION_PLAN_INVALIDO")}
+	raw,e:=json.Marshal(plan);if e!=nil||len(raw)>godotPreparePlanLimit{return "",godotErr("PREPARACION_PLAN_INVALIDO")}
 	if e=createNew(planPath,raw);e!=nil{return "",godotIOPhase("PREPARACION_PLAN",e)}
 	defer func(){for _,f:=range []string{planPath,resultPath,progressPath,diagnostic}{if godotFile(f){_ =os.Remove(f)}}}()
 	exe:=filepath.Join(side,"engine","IATraductora.exe")
@@ -303,7 +314,7 @@ func godotPrepare(selected string,p *packageReader,progress func(string))(string
 	return fmt.Sprintf("IA_GODOT_PREPARACION_LISTA | candidatos=%d | nuevas=%d | memoria=%d | rechazadas=%d | recursos=%d | omitidos=%d | limite=%t",report.Candidates,report.Accepted,report.Hits,report.Rejected,report.Resources,report.Ignored,report.Limited),nil
 }
 
-const godotAutoPlanName = "auto-prepare-v1.json"
+const godotAutoPlanName = "auto-prepare-v2.json"
 
 // Optional local plan. No worker or game is launched during installation.
 // Reuse the read-only inventory and verify the same original again before
@@ -315,6 +326,6 @@ func godotStageAutoPlan(d godotDetection,target *godotTarget,side string)error{
  plan,e:=godotPrepareScan(d,target.PackSHA)
  if e!=nil||len(plan.Sources)==0{return nil}
  after,e:=godotTargetFor(d);if e!=nil||!godotSameTarget(target,after){return godotErr("JUEGO_ORIGINAL_DISTINTO")}
- raw,e:=json.Marshal(plan);if e!=nil||len(raw)>2<<20{return nil}
+ raw,e:=json.Marshal(plan);if e!=nil||len(raw)>godotPreparePlanLimit{return nil}
  return godotIOPhase("PREPARACION_AUTOMATICA_PLAN",createNew(destination,raw))
 }

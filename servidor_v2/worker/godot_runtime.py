@@ -17,10 +17,15 @@ LETTERS=re.compile(r"[A-Za-z\u3040-\u30ff\u3400-\u9fff]")
 JA=re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 KEY=re.compile(r"^[A-Z0-9_]+$|^[A-Za-z_]\w*(?:\.\w+)+$|^(?:res|user|https?):")
 NUM=re.compile(r"\d+(?:[.,]\d+)*")
-MENU_CAPTIONS=frozenset(["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS"])
+MENU_CAPTIONS=frozenset(["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS"])
 MENU_TARGET=re.compile(r"^[A-ZÁÉÍÓÚÜÑ]{2,40}$")
+def prose_slash(s):
+    if "/" not in s:return True
+    if " " not in s or ":" in s or "//" in s or s.strip().startswith("/"):return False
+    return all(not ("/" in word and ("." in word or word.startswith("/") or word.endswith("/"))) for word in s.split())
+
 def eligible(s):
-    return isinstance(s,str) and 2<=len(s)<=4096 and bool(LETTERS.search(s)) and (not KEY.search(s.strip()) or s.strip() in MENU_CAPTIONS) and not any(c in s for c in "[]{}%\\\n\r\t<>/=\0")
+    return isinstance(s,str) and 2<=len(s)<=4096 and bool(LETTERS.search(s)) and (not KEY.search(s.strip()) or s.strip() in MENU_CAPTIONS) and not any(c in s for c in "[]{}%\\\n\r\t<>=\0") and prose_slash(s)
 def acceptable(s,t):
     return eligible(s) and (eligible(t) or (s.strip() in MENU_CAPTIONS and isinstance(t,str) and bool(MENU_TARGET.fullmatch(t)))) and s!=t and NUM.findall(s)==NUM.findall(t)
 def ordinary(p,folder=False):
@@ -237,11 +242,11 @@ def run_godot(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint
         server.daemon_threads=False
         server.block_on_close=True
         monitor(server,parent)
+        from godot_auto_prepare import start_auto_preparation
+        auto=start_auto_preparation(service,nonce)
         with session.open("x",encoding="ascii") as f:
             published=True
             json.dump({"schema":SCHEMA,"nonce":nonce,"parent":parent,"port":server.server_port,"token":service.token},f)
-        from godot_auto_prepare import start_auto_preparation
-        auto=start_auto_preparation(service,nonce)
         checkpoint("IA_GODOT_MOTOR_LISTO")
         server.serve_forever(poll_interval=.25)
     finally:
