@@ -99,6 +99,11 @@ func probe():
     get_tree().root.add_child(host)
     var dialogue=make_label(host,DIALOGUE,10)
     dialogue.visible_characters=5
+    var initial_ratio=dialogue.visible_ratio
+    # Zero is a legitimate hidden/reveal-start state; never promote it
+    # to full visibility even when the same source is in prepared memory.
+    var zero=make_label(host,EN,495)
+    zero.visible_characters=0
     var rich=RichTextLabel.new()
     rich.bbcode_enabled=true
     rich.text="[b]"+EN+"[/b]\\n[i]"+JA+"[/i]"
@@ -150,13 +155,21 @@ func probe():
             break
         await get_tree().create_timer(0.05).timeout
     if not check(bridge.prepared_count>=6 and ready(A) and ready(B) and ready(ACTION) and ready(rich.text),"prepared native choices and rich text"):return
-    if not check(dialogue.visible_characters==5 and dialogue.text==DIALOGUE and translated(DIALOGUE)==DIALOGUE,"partial reveal must stay original"):return
+    if not check(dialogue.visible_characters==5 and abs(dialogue.visible_ratio-initial_ratio)<0.000001 and dialogue.text==DIALOGUE and translated(DIALOGUE)==DIALOGUE,"partial reveal must stay original"):return
+    if not check(zero.visible_characters==0 and zero.visible_ratio==0.0 and zero.text==EN and translated(EN)==EN,"zero reveal must remain hidden"):return
     if not check(rich.get_parsed_text()==translated(EN)+"\\n"+translated(JA) or rich.get_parsed_text()==String(TranslationServer.translate(rich.text)).replace("[b]","").replace("[/b]","").replace("[i]","").replace("[/i]",""),"native rich layout"):return
     if not check(String(TranslationServer.translate(rich.text)).begins_with("[b]") and String(TranslationServer.translate(rich.text)).contains("[/b]\\n[i]") and String(TranslationServer.translate(rich.text)).ends_with("[/i]"),"format preserved"):return
     dialogue.visible_characters=-1
+    # Retain the exact failing native transition. In 4.3 this sets a
+    # negative ratio; do NOT fix it in the authored game or fake the result.
+    var native_ratio=dialogue.visible_ratio
+    if not check(dialogue.visible_characters==-1,"native full sentinel"):return
+    if version.minor==3 and not check(native_ratio<0.0,"4.3 negative ratio reproduced"):return
     while Time.get_ticks_msec()<deadline and not ready(DIALOGUE):
         await get_tree().create_timer(0.05).timeout
     if not check(ready(DIALOGUE) and dialogue.text==DIALOGUE and dialogue.get_total_character_count()==translated(DIALOGUE).length(),"native completed dialogue"):return
+    if not check(dialogue.visible_characters==-1 and abs(dialogue.visible_ratio-1.0)<0.000001,"native full sentinel after catalogue: chars="+str(dialogue.visible_characters)+" ratio="+str(dialogue.visible_ratio)):return
+    if not check(zero.visible_characters==0 and zero.visible_ratio==0.0,"zero reveal after catalogue"):return
     if not check(a.text==A and b.text==B and rich.text=="[b]"+EN+"[/b]\\n[i]"+JA+"[/i]" and options.get_item_text(0)==ACTION and options.get_item_id(0)==42 and options.get_item_metadata(0)=="choice-id" and options.selected==0 and list.get_item_text(0)==ACTION and list.is_selected(0) and list.get_item_metadata(0)=="list-id","original control state"):return
     if not check(clicks==0 and selections==0,"unexpected original signal"):return
     a.emit_signal("pressed")
@@ -170,10 +183,15 @@ func probe():
     var second=combined.substr(jp_start,combined.find("[/i]")-jp_start)
     var observed={EN:first,JA:second,DIALOGUE:translated(DIALOGUE),A:translated(A),B:translated(B),ACTION:translated(ACTION)}
     dialogue.text=DYNAMIC
+    # Same label, shorter unseen source. Previous Fix2 could recalculate
+    # visible_characters as zero here despite the original full sentinel.
+    if not check(dialogue.visible_characters==-1 and abs(dialogue.visible_ratio-1.0)<0.000001,"native next-line reveal: chars="+str(dialogue.visible_characters)+" ratio="+str(dialogue.visible_ratio)):return
     while Time.get_ticks_msec()<deadline and not ready(DYNAMIC):
         await get_tree().create_timer(0.05).timeout
-    if not check(ready(DYNAMIC) and dialogue.text==DYNAMIC and dialogue.get_total_character_count()==translated(DYNAMIC).length(),"dynamic unseen line"):return
+    if not check(ready(DYNAMIC) and dialogue.text==DYNAMIC and dialogue.get_total_character_count()==translated(DYNAMIC).length(),"dynamic unseen line: chars="+str(dialogue.visible_characters)+" ratio="+str(dialogue.visible_ratio)+" pending="+str(bridge.pending.size()+bridge.urgent.size())+" rejected="+str(bridge.rejected_count)+" failed="+str(bridge.failed)):return
+    if not check(dialogue.visible_characters==-1 and abs(dialogue.visible_ratio-1.0)<0.000001 and zero.visible_characters==0 and zero.visible_ratio==0.0,"native reveal guards after dynamic translation"):return
     observed[DYNAMIC]=translated(DYNAMIC)
+    print("GODOT_FIX21_FULL_SENTINEL_AND_SHORTER_DIALOGUE_PASS")
     var key=InputEventKey.new()
     key.pressed=true
     key.keycode=KEY_F10

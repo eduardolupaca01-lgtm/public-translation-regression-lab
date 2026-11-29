@@ -1,4 +1,4 @@
-name: Servidor R46 Godot Fix2 - all 19 families, integrated verification and gated delivery
+name: Servidor R46 Godot Fix2.1 - all 19 families, integrated verification and gated delivery
 on:
   push:
     branches: [feature/servidor-r46-godot47-fix1]
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   fix2-required:
-    name: Initial 4.7.2 genuine preparation, native dialogue and all-profile contracts
+    name: Initial 4.3 and 4.7.2 genuine preparation, native dialogue and all-profile contracts
     uses: ./.github/workflows/servidor-godot47-fix1.yml
     secrets: inherit
     permissions:

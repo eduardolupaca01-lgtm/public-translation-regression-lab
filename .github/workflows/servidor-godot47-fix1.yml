@@ -1,4 +1,4 @@
-name: Servidor R46 Godot Fix2 - initial genuine OPUS gate
+name: Servidor R46 Godot Fix2.1 - initial genuine OPUS gate
 on:
   workflow_call:
   workflow_dispatch:
@@ -165,6 +165,13 @@ jobs:
             go build -trimpath -o (Join-Path $env:RUNNER_TEMP "godot-r9-qa-installer.exe") ./cmd/servidor
             if ($LASTEXITCODE -ne 0) { throw "IA_GODOT_R9_QA_BUILD_FAIL" }
           } finally { Pop-Location }
+      - name: Official Godot 4.3 SDK and templates - reproduce the exact failed family first
+        run: python servidor_v2/tests/godot_matrix_sdk.py --version 4.3 --folder "${{ runner.temp }}/godot43-fix21-sdk"
+      - name: Godot 4.3 actual OPUS and completed-to-shorter dialogue regression
+        shell: pwsh
+        run: |
+          python servidor_v2/tests/godot_fix1_real_probe.py --installer (Join-Path $env:RUNNER_TEMP "godot-r9-qa-installer.exe") --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --version 4.3
+          if ($LASTEXITCODE -ne 0) { throw "IA_GODOT_FIX21_REAL_OPUS_4_3_FAIL" }
       - name: Official Godot 4.7.2 SDK and templates
         run: python servidor_v2/tests/godot_matrix_sdk.py --version 4.7.2 --folder "${{ runner.temp }}/godot47-sdk"
       - name: Actual pre-game preparation, root dialogs, choices, safe formatting and persistent memory

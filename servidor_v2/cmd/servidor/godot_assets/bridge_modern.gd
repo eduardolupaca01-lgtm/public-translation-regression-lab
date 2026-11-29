@@ -24,6 +24,8 @@ var loading_prepared := false
 var prepared_requested := false
 var proposed: Dictionary = {}
 var revealing: Dictionary = {}
+var completed_labels: Dictionary = {}
+var legacy_label_ratio := false
 var omitted: Dictionary = {"auto":0,"format":0,"reveal":0,"limit":0}
 var last_omitted: Dictionary = omitted.duplicate()
 var color_tag := RegEx.new()
@@ -52,6 +54,7 @@ func _ready():
         set_process(false)
         set_process_input(false)
         return
+    legacy_label_ratio = version.minor < 5
     # Export templates can have an empty res:// filesystem root. Resolve
     # the sidecar from the real executable, not the inherited working directory.
     root_dir = ProjectSettings.globalize_path("res://").trim_suffix("/")
@@ -122,6 +125,7 @@ func _catalog():
     cache_ready.clear()
     proposed.clear()
     revealing.clear()
+    completed_labels.clear()
     observed_count = 0
     prepared_count = 0
     rejected_count = 0
@@ -386,7 +390,7 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
     if not full:
         # Prepare the complete source while the game reveals it, but do
         # not publish a catalogue entry until the native reveal completes.
-        # No writes to visible_ratio/visible_characters or animation scripts.
+        # Never advance a partial reveal or write animation scripts.
         revealing[s]=true
         omitted["reveal"]+=1
     if complete and target!=s and _numbers(target)==_numbers(s):
@@ -394,6 +398,25 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
 
 func _is_full(n) -> bool:
     return n.visible_characters<0 or n.visible_ratio>=0.999999
+
+func _canonicalize_completed_label(n: Label, source: String):
+    # Official Godot 4.0-4.4 Label.set_visible_characters(-1) stores
+    # a negative visible_ratio. Its own set_text / translation notification
+    # subsequently multiplies the new length by this negative ratio and
+    # can truncate to zero, hiding the next fully-revealed line. 4.5 fixed
+    # the native sentinel calculation. Canonicalize ONLY a still-current,
+    # explicitly fully revealed (-1) eligible Label that is receiving our
+    # own catalogue translation. 1.0 and -1 are the same native full state.
+    # Never infer a completed reveal from a zero count or change a partial
+    # positive count, hidden/disabled control, RichTextLabel or game script.
+    if legacy_label_ratio and is_instance_valid(n) and n.is_inside_tree() and n.is_visible_in_tree() and _auto(n) and n.text==source and n.visible_characters==-1 and n.visible_ratio<0.0:
+        n.visible_ratio=1.0
+
+func _prepare_completed_labels(source: String):
+    for handle in completed_labels.get(source,[]):
+        var node = handle.get_ref()
+        if is_instance_valid(node) and node is Label:
+            _canonicalize_completed_label(node,source)
 
 func _items(n, budget: int) -> int:
     if not _auto(n):
@@ -433,7 +456,18 @@ func _visit(n: Node, item_budget: int) -> int:
         else:
             _consider(n.text,n.bbcode_enabled,_is_full(n),true,n.get_parsed_text())
     elif n is Label:
-        _consider(n.text,false,_is_full(n),n.visible_characters>=0 or n.text.length()>=45)
+        var source: String = n.text
+        _consider(source,false,_is_full(n),n.visible_characters>=0 or source.length()>=45)
+        if legacy_label_ratio and n.visible_characters==-1 and n.visible_ratio<0.0:
+            # Repair only native full state for already applied or about
+            # to be applied own translations; no unlocalized text writes.
+            var own = String(catalog.get_message(source))
+            if not own.is_empty() and String(TranslationServer.translate(source))==own:
+                _canonicalize_completed_label(n,source)
+            elif proposed.has(source):
+                if not completed_labels.has(source):
+                    completed_labels[source]=[]
+                completed_labels[source].append(weakref(n))
     elif n is Button:
         _consider(n.text,false,true,true)
         if n is MenuButton:
@@ -463,6 +497,7 @@ func _scan():
         cursor=0
         proposed.clear()
         revealing.clear()
+        completed_labels.clear()
         omitted={"auto":0,"format":0,"reveal":0,"limit":0}
     var count := 0
     var item_budget := 128
@@ -486,6 +521,7 @@ func _scan():
             if revealing.has(source) or String(TranslationServer.translate(source))!=source:
                 continue
             if String(catalog.get_message(source)).is_empty():
+                _prepare_completed_labels(source)
                 catalog.add_message(source,proposed[source])
                 applied+=1
                 changed=true
