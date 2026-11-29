@@ -24,10 +24,14 @@ var godotBridgeModern []byte
 
 //go:embed godot_assets/bridge_classic3.gd
 var godotBridgeClassic3 []byte
+
+//go:embed godot_assets/bridge_legacy12.gd
+var godotBridgeLegacy12 []byte
 const godotSide="IA Traductora Godot"
 const godotHook="ia_godot_bridge"
 const godotSchema="ia-servidor-godot-r1"
 const godotOverride="[autoload]\nIAGodotBridge=\"*res://ia_godot_bridge/bridge.gd\"\n"
+const godotLegacyOverride="[autoload]\nIAGodotBridge=\"res://ia_godot_bridge/bridge.gd\"\n"
 
 type godotDetection struct{
  Root,Kind,Version string
@@ -55,16 +59,26 @@ func godotClassic3(version string)bool{
  return false
 }
 func godotSupported(version string)bool{return godotModern(version)||godotClassic3(version)}
+func godotAncient(version string)bool{
+ switch godotFamily(version){case "1.0","1.1","2.0","2.1":return true}
+ return false
+}
+func godotLegacyCandidate(d godotDetection)bool{return d.ExportReady&&d.PackFormat==0&&godotAncient(d.Version)}
+func godotOverrideFor(bridge []byte)string{
+ if hash(bridge)==hash(godotBridgeLegacy12){return godotLegacyOverride}
+ return godotOverride
+}
 func godotBridgeFor(d godotDetection)[]byte{
  if godotFamily(d.Version)=="4.3"{return godotBridge}
  if godotModern(d.Version){return godotBridgeModern}
  if godotClassic3(d.Version){return godotBridgeClassic3}
+ if godotLegacyCandidate(d){return godotBridgeLegacy12}
  return nil
 }
-func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeClassic3)}
-func(d godotDetection) installable()bool{return (d.Kind=="source"&&godotSupported(d.Version))||d.ExportReady}
+func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeLegacy12)}
+func(d godotDetection) installable()bool{return (d.Kind=="source"&&godotSupported(d.Version))||(d.ExportReady&&!godotLegacyCandidate(d))}
 func(d godotDetection) summary()string{
- return fmt.Sprintf("IA_GODOT_DETECTADO | tipo=%s | version=%s | formato_pck=%d | flags_pck=%d | entradas_pck=%d | pck_adicionales=%d | directorio_cifrado=%t | piloto_fuente=%t | piloto_exportado=%t | piloto_instalable=%t | bloqueo=%s",d.Kind,d.Version,d.PackFormat,d.PackFlags,d.Files,len(d.Extras),d.Encrypted,d.Kind=="source"&&godotSupported(d.Version),d.ExportReady,d.installable(),d.Block)
+ return fmt.Sprintf("IA_GODOT_DETECTADO | tipo=%s | version=%s | formato_pck=%d | flags_pck=%d | entradas_pck=%d | pck_adicionales=%d | directorio_cifrado=%t | piloto_fuente=%t | piloto_exportado=%t | piloto_instalable=%t | piloto_antiguo_cli=%t | bloqueo=%s",d.Kind,d.Version,d.PackFormat,d.PackFlags,d.Files,len(d.Extras),d.Encrypted,d.Kind=="source"&&godotSupported(d.Version),d.ExportReady,d.installable(),godotLegacyCandidate(d),d.Block)
 }
 func godotErr(code string)error{return errors.New("IA_GODOT_"+code)}
 func godotDir(p string)bool{return vxaceCloneCheckAncestors(p)==nil}
@@ -185,6 +199,18 @@ func detectGodot(selected string)(godotDetection,error){
  for _,q:=range []string{strings.TrimSuffix(p,filepath.Ext(p))+".pck",p+".pck"}{
   if godotFile(q){packs=append(packs,q)}else if !godotAbsent(q){return d,godotErr("PCK_ARCHIVO_NO_VERIFICADO")}
  }
+ // The original 1.x/2.x runtimes also support data.pck. Only accept
+ // that fallback when its actual header proves a legacy PCK.
+ oldPath:=filepath.Join(root,"data.pck")
+ already:=false
+ for _,q:=range packs{if strings.EqualFold(q,oldPath){already=true}}
+ if !already&&!godotAbsent(oldPath){
+  if !godotFile(oldPath){if len(packs)==0{return d,godotErr("PCK_ARCHIVO_NO_VERIFICADO")}}else{
+   old,e:=os.Open(oldPath);if e!=nil{return d,e}
+   header,e:=godotPCKHeader(old,0);old.Close()
+   if e==nil&&header.PackFormat==0&&godotAncient(header.Version){packs=append(packs,oldPath)}
+  }
+ }
  if len(packs)==0{return d,godotErr("PCK_AUSENTE")}
  if len(packs)>1{return d,godotErr("PCK_AMBIGUO")}
  f2,e:=os.Open(packs[0]);if e!=nil{return d,e};defer f2.Close()
@@ -206,13 +232,16 @@ func godotLock(root string)(func(),error){
 func godotOwnerAt(side string)(godotOwner,error){
  var m godotOwner
  b,e:=godotRead(filepath.Join(side,"owner-v1.json"),1<<20)
- if e!=nil||json.Unmarshal(b,&m)!=nil||m.Schema!=godotSchema||!godotKnownBridgeSHA(m.Bridge)||m.Override!=hash([]byte(godotOverride)){return m,godotErr("PROPIEDAD_NO_VERIFICADA")}
+ if e!=nil||json.Unmarshal(b,&m)!=nil||m.Schema!=godotSchema||!godotKnownBridgeSHA(m.Bridge){return m,godotErr("PROPIEDAD_NO_VERIFICADA")}
+ expectedOverride:=godotOverride
+ if m.Bridge==hash(godotBridgeLegacy12){expectedOverride=godotLegacyOverride}
+ if m.Override!=hash([]byte(expectedOverride)){return m,godotErr("PROPIEDAD_NO_VERIFICADA")}
  return m,nil
 }
 func godotIdle(side string)error{
  if !godotAbsent(filepath.Join(side,"active.lock")){return godotErr("CERRAR_JUEGO")}
  entries,e:=os.ReadDir(side);if e!=nil{return e}
- for _,n:=range entries{if strings.HasPrefix(n.Name(),"session-")&&strings.HasSuffix(n.Name(),".json"){return godotErr("SESION_PRESENTE")}}
+ for _,n:=range entries{if (strings.HasPrefix(n.Name(),"session-")&&strings.HasSuffix(n.Name(),".json"))||strings.HasPrefix(n.Name(),"legacy-session-"){return godotErr("SESION_PRESENTE")}}
  return nil
 }
 func godotPayload(p *packageReader)(map[string]string,error){
@@ -253,16 +282,19 @@ func godotStage(side string,p *packageReader,want map[string]string,target *godo
   se,ce:=out.Sync(),out.Close()
   if e!=nil||se!=nil||ce!=nil||hex.EncodeToString(sum.Sum(nil))!=h{return godotErr("MOTOR_SHA")}
  }
- b,e:=json.Marshal(godotOwner{Schema:godotSchema,Bridge:hash(bridge),Override:hash([]byte(godotOverride)),Engine:want,Target:target});if e!=nil{return e}
+ b,e:=json.Marshal(godotOwner{Schema:godotSchema,Bridge:hash(bridge),Override:hash([]byte(godotOverrideFor(bridge))),Engine:want,Target:target});if e!=nil{return e}
  return createNew(filepath.Join(side,"owner-v1.json"),b)
 }
-func godotInstall(selected string,p *packageReader)error{
- d,e:=detectGodot(selected);if e!=nil{return e};if !d.installable(){return godotErr("PERFIL_NO_HABILITADO")}
+func godotInstall(selected string,p *packageReader)error{return godotInstallProfile(selected,p,false)}
+func godotInstallLegacy(selected string,p *packageReader)error{return godotInstallProfile(selected,p,true)}
+func godotInstallProfile(selected string,p *packageReader,legacy bool)error{
+ admitted:=func(d godotDetection)bool{if legacy{return godotLegacyCandidate(d)};return d.installable()}
+ d,e:=detectGodot(selected);if e!=nil{return e};if !admitted(d){return godotErr("PERFIL_NO_HABILITADO")}
  release,e:=godotLock(d.Root);if e!=nil{return e};defer release()
  side,hook,cfg:=filepath.Join(d.Root,godotSide),filepath.Join(d.Root,godotHook),filepath.Join(d.Root,"override.cfg")
  if !godotAbsent(cfg)||!godotAbsent(hook){return godotErr("ARCHIVO_EXISTENTE_NO_SOBRESCRIBIR")}
  // Revalidate under the installer lock. Never extract or rewrite the original pack.
- d,e=detectGodot(selected);if e!=nil{return e};if !d.installable(){return godotErr("PERFIL_NO_HABILITADO")}
+ d,e=detectGodot(selected);if e!=nil{return e};if !admitted(d){return godotErr("PERFIL_NO_HABILITADO")}
  if d.Kind=="source"{
   project,e:=godotRead(filepath.Join(d.Root,"project.godot"),2<<20);if e!=nil{return e}
   if strings.Contains(strings.ToLower(string(project)),"iagodotbridge")||strings.Contains(strings.ToLower(string(project)),godotHook){return godotErr("AUTOLOAD_OCUPADO")}
@@ -285,7 +317,7 @@ func godotInstall(selected string,p *packageReader)error{
  sh:=filepath.Join(stage,godotHook)
  if e=os.Mkdir(sh,0700);e!=nil{return e};if e=createNew(filepath.Join(sh,"bridge.gd"),bridge);e!=nil{return e}
  // Stage a complete activation file; publish using hard link, which fails if cfg exists.
- sc:=filepath.Join(stage,"override.cfg");if e=createNew(sc,[]byte(godotOverride));e!=nil{return e}
+ sc:=filepath.Join(stage,"override.cfg");if e=createNew(sc,[]byte(godotOverrideFor(bridge)));e!=nil{return e}
  if fresh{if e=os.Rename(filepath.Join(stage,godotSide),side);e!=nil{return e}}
  if e=os.Rename(sh,hook);e!=nil{if fresh{_ =os.Rename(side,filepath.Join(stage,godotSide))};return e}
  if e=os.Link(sc,cfg);e!=nil{_ =os.Rename(hook,sh);if fresh{_ =os.Rename(side,filepath.Join(stage,godotSide))};return godotErr("ACTIVACION_NO_PUBLICADA")}
@@ -324,7 +356,7 @@ func godotStatus(selected string)(string,error){
   if _,_,owned:=godotRecoverySelection(selected);owned==nil{return "IA_GODOT_ORIGINAL_NO_VERIFICADO | RESTAURACION PROPIA DISPONIBLE",nil}
   return "",e
  }
- if !d.installable(){return d.summary()+" | SOLO INSPECCION",nil}
+ if !d.installable()&&!godotLegacyCandidate(d){return d.summary()+" | SOLO INSPECCION",nil}
  m,e:=godotOwnerAt(filepath.Join(d.Root,godotSide));if e!=nil{return d.summary()+" | SIN INSTALACION PROPIA",nil}
  if !godotTargetNamesMatch(m.Target,d){return d.summary()+" | PROPIEDAD DE OTRO JUEGO",nil}
  b,e:=godotRead(filepath.Join(d.Root,"override.cfg"),4096)
@@ -332,5 +364,6 @@ func godotStatus(selected string)(string,error){
  b,e=godotRead(filepath.Join(d.Root,godotHook,"bridge.gd"),256<<10)
  if e!=nil||hash(b)!=m.Bridge{return d.summary()+" | PUENTE ALTERADO",nil}
  if e=godotVerifyEngine(filepath.Join(d.Root,godotSide),m,m.Engine);e!=nil{return d.summary()+" | MOTOR INCOMPLETO: restaurar y reinstalar; conservar memoria",nil}
+ if godotLegacyCandidate(d){return d.summary()+" | PILOTO ANTIGUO INSTALADO; requiere lanzamiento verificado; solo Label de presentacion autorizados",nil}
  return d.summary()+" | ARCHIVOS INSTALADOS; confirmar activacion con F10",nil
 }

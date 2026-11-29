@@ -28,3 +28,29 @@ jobs:
       - name: Original official graphical engine, legacy local IPC, physical F10 and exact SQLite memory
         run: xvfb-run -a -s "-screen 0 1280x720x24" python servidor_v2/tests/godot_legacy12_probe.py --version "${{ matrix.version }}"
       # No installer activation, no EXE distribution, no artifacts.
+
+  legacy-contracts:
+    name: Legacy production mailbox and read-only PCK v0 installer contracts (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.23.2"
+          cache-dependency-path: servidor_v2/go.sum
+      - name: Production mailbox authentication, replay rejection and persistent memory
+        run: python -m unittest discover -s servidor_v2/tests -p test_godot_legacy_runtime.py -v
+      - name: Godot all detector, profile and restoration contracts
+        working-directory: servidor_v2
+        run: go test ./cmd/servidor -run 'TestGodot' -count=1
+      # Compile/test only. No new distributable executable or artifact.

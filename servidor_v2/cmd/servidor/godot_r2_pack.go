@@ -39,17 +39,21 @@ func godotModernPack(d godotDetection)bool{
  return false
 }
 func godotClassicPack(d godotDetection)bool{return d.PackFormat==1&&godotClassic3(d.Version)&&d.Version!="3.x"}
-func godotAdmittedPack(d godotDetection)bool{return godotModernPack(d)||godotClassicPack(d)}
+func godotAncientPack(d godotDetection)bool{return d.PackFormat==0&&godotAncient(d.Version)}
+func godotAdmittedPack(d godotDetection)bool{return godotModernPack(d)||godotClassicPack(d)||godotAncientPack(d)}
 func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  d.Block="FORMATO_EXPORTADO_NO_VERIFICADO"
  if d.Encrypted{d.Block="DIRECTORIO_CIFRADO";return d}
- if !godotSupported(d.Version){d.Block="VERSION_GODOT_NO_CERTIFICADA";return d}
+ if !godotSupported(d.Version)&&!godotAncientPack(d){d.Block="VERSION_GODOT_NO_CERTIFICADA";return d}
  if !godotAdmittedPack(d){d.Block="FORMATO_PCK_NO_CERTIFICADO";return d}
  if !godotAbsent(filepath.Join(d.Root,"project.godot"))||!godotAbsent(filepath.Join(d.Root,"engine.cfg")){d.Block="FUENTE_Y_EXPORTACION_AMBIGUAS";return d}
  image,e:=pe.NewFile(exe)
- if e!=nil||image.Machine!=pe.IMAGE_FILE_MACHINE_AMD64||image.Characteristics&0x2000!=0{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
+ if e!=nil{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
  defer image.Close()
- if _,ok:=image.OptionalHeader.(*pe.OptionalHeader64);!ok{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
+ if image.Characteristics&0x2000!=0{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
+ _,is64:=image.OptionalHeader.(*pe.OptionalHeader64)
+ _,is32:=image.OptionalHeader.(*pe.OptionalHeader32)
+ if !(image.Machine==pe.IMAGE_FILE_MACHINE_AMD64&&is64)&&!(godotAncientPack(d)&&image.Machine==pe.IMAGE_FILE_MACHINE_I386&&is32){d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
  if e=godotPackContract(d.PackPath,d.PackOffset);e!=nil{d.Block=e.Error();return d}
  // The game's own runtime decides if and when to load supplementary
  // packs. Never auto-load, merge, rewrite or change the priority of them.
@@ -57,7 +61,9 @@ func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  // with the translator before permitting an installation.
  extras,e:=godotAdditionalPacks(d)
  if e!=nil{d.Block=e.Error();return d}
- d.Extras=extras;d.ExportReady=true;d.Block="";return d
+ d.Extras=extras;d.ExportReady=true;d.Block=""
+ if godotAncientPack(d){d.Block="PILOTO_ANTIGUO_CLI_NO_CERTIFICADO"}
+ return d
 }
 func godotAdditionalPacks(d godotDetection)([]string,error){
  entries,e:=os.ReadDir(d.Root);if e!=nil{return nil,godotErr("PCK_INVENTARIO_NO_VERIFICADO")}
@@ -83,6 +89,7 @@ func godotPackInventory(filename string,offset int64,requireProject bool)error{
  st,e:=f.Stat();if e!=nil||offset<0||offset>st.Size()-88{return godotErr("PCK_INVALIDO")}
  header,e:=godotPCKHeader(f,offset)
  if e!=nil{return e}
+ if godotAncientPack(header){return godotLegacyPackInventory(f,offset,header,requireProject)}
  if godotClassicPack(header){return godotClassicPackInventory(f,offset,header,requireProject)}
  if offset>st.Size()-100{return godotErr("PCK_INVALIDO")}
  var h [104]byte
@@ -147,7 +154,8 @@ func godotPackInventory(filename string,offset int64,requireProject bool)error{
  return godotProjectBinaryContract(raw)
 }
 
-func godotProjectBinaryContract(raw []byte)error{
+func godotProjectBinaryContract(raw []byte)error{return godotBinaryConfigContract(raw,"application/run/main_scene")}
+func godotBinaryConfigContract(raw []byte,mainKey string)error{
  // ECFG format: property name length, name, Variant byte length, bytes.
  // Treat each value as opaque. Do not execute or deserialize object Variants.
  if len(raw)<8||len(raw)>godotMaxProject||string(raw[:4])!="ECFG"{return godotErr("PCK_PROYECTO_INVALIDO")}
@@ -161,7 +169,8 @@ func godotProjectBinaryContract(raw []byte)error{
   if !utf8.Valid(keyBytes)||bytes.IndexByte(keyBytes,0)>=0{return godotErr("PCK_PROYECTO_INVALIDO")}
   key:=strings.ToLower(string(keyBytes))
   if keys[key]{return godotErr("PCK_PROYECTO_AMBIGUO")};keys[key]=true
-  if key=="application/run/main_scene"{mainScene=true}
+  if key==mainKey{mainScene=true}
+  if mainKey=="application/main_scene"&&key=="application/main_loop_type"{return godotErr("PCK_MAIN_LOOP_NO_ADMITIDO")}
   if strings.HasPrefix(key,"autoload/iagodotbridge")||strings.Contains(key,"ia_godot_bridge")||strings.HasPrefix(key,"dotnet/"){return godotErr("PCK_CONFIG_NO_ADMITIDA")}
   if binary.Read(rd,binary.LittleEndian,&n)!=nil||n<4||uint64(n)>uint64(rd.Len()){return godotErr("PCK_PROYECTO_INVALIDO")}
   value:=make([]byte,int(n));_,_=io.ReadFull(rd,value)

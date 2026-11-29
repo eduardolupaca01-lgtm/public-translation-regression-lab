@@ -22,6 +22,7 @@ import zipfile
 BASE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(BASE/"worker"))
 from godot_runtime import GodotService
+from godot_legacy_runtime import LegacyMailbox
 
 BRIDGE=BASE/"cmd/servidor/godot_assets/bridge_legacy12.gd"
 ASSETS={
@@ -291,14 +292,14 @@ def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None)
     keys=work/(tag+".keys")
     key_count=0
     fmodel=FixtureModel()
-    service=None
+    service=protocol=None
     seq=0
     if not missing:
-        mailbox.mkdir()
-        atomic_json(mailbox/"session.json",{"schema":SCHEMA,"token":token})
+        service=GodotService(side,"legacy-qa-model",fmodel,lambda *args:None)
+        protocol=LegacyMailbox(side,service)
+        mailbox,token=protocol.folder,protocol.token
         if (mailbox/"session.json").read_bytes().endswith(b"\n"):
             raise RuntimeError("Legacy EOF regression needs an unterminated JSON line")
-        service=GodotService(side,"legacy-qa-model",fmodel,lambda *args:None)
     elif invalid_session is not None:
         mailbox.mkdir()
         (mailbox/"session.json").write_bytes(invalid_session)
@@ -330,17 +331,9 @@ def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None)
                             subprocess.run(["xdotool","key","--clearmodifiers","F10"],check=True,timeout=5)
                             key_count+=1
                             print("GODOT_LEGACY_PHYSICAL_F10",key,flush=True)
-                    if service is not None and (mailbox/"request.json").exists():
-                        path=mailbox/"request.json"
-                        if path.stat().st_size>65536:raise RuntimeError("oversized request")
-                        req=json.loads(path.read_text("utf8"))
-                        if req.get("schema")!=SCHEMA or not secrets.compare_digest(req.get("token",""),token) or req.get("seq")!=seq+1 or req.get("source") not in PAIRS:
-                            raise RuntimeError("Invalid, stale or unexpected native request")
-                        seq+=1
-                        source=req["source"]
-                        target=service.translate(source)
-                        path.unlink()
-                        atomic_json(mailbox/"reply.json",{"schema":SCHEMA,"token":token,"seq":seq,"source":source,"text":target})
+                    if protocol is not None:
+                        protocol.serve_one(allowed=PAIRS)
+                        seq=protocol.seq
                     time.sleep(.025)
                 if proc.poll() is None:
                     raise RuntimeError("legacy native deadline")
@@ -365,7 +358,8 @@ def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None)
             stats=service.stats()
             service.close()
         print(log.read_text("utf8",errors="replace")[-10000:],flush=True)
-        if mailbox.exists():shutil.rmtree(mailbox)
+        if protocol is not None:protocol.close()
+        elif mailbox.exists():shutil.rmtree(mailbox)
     wanted="GODOT_LEGACY_MISSING_PASS" if missing else "GODOT_LEGACY_NATIVE_PASS"
     result=receipt.read_text("utf8") if receipt.is_file() else ""
     output=log.read_text("utf8",errors="replace")
