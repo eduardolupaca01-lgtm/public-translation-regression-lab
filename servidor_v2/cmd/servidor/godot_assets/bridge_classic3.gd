@@ -391,7 +391,7 @@ func _scan():
             if scan_revealing.has(source) or str(TranslationServer.translate(source))!=source:
                 continue
             if str(catalog.get_message(source)).empty():
-                for handle in scan_completed.get(source,[]):
+                for handle in _value(scan_completed,source,[]):
                     var label=handle.get_ref()
                     if label!=null and label.is_inside_tree() and label.is_visible_in_tree() and label.can_translate_messages() and label.get_text()==source and label.get_visible_characters()>=0 and label.get_percent_visible()>=0.999999:
                         label.set_percent_visible(1.0)
