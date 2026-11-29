@@ -77,7 +77,8 @@ class AutoPreparation:
 
 def load_auto_preparation(service,nonce):
     side=service.side
-    plan_path=side/"auto-prepare-v3.json"
+    plan_path=side/"auto-prepare-v4.json"
+    if not ordinary(plan_path):plan_path=side/"auto-prepare-v3.json"
     if not ordinary(plan_path):plan_path=side/"auto-prepare-v2.json"
     if not ordinary(plan_path):plan_path=side/"auto-prepare-v1.json"
     if not ordinary(plan_path):return None

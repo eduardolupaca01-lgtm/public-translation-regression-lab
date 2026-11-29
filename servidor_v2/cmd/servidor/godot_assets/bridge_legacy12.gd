@@ -287,10 +287,27 @@ func _apply_rich(n):
         return
     # Legacy engines cannot inspect an externally pushed rich stack.
     # Only plain marked BBCode captions are admitted; tags remain untouched.
-    if raw.find("[")>=0 or raw.find("]")>=0:
+    # The old marked-only native contract may retain simple opening
+    # styles, but does not reconstruct any external or custom stack.
+    var body=raw
+    var prefix=""
+    for i in range(8):
+        var matched=false
+        for tag in ["[b]","[i]","[u]","[s]"]:
+            if body.begins_with(tag):
+                prefix+=tag
+                body=body.substr(tag.length(),body.length()-tag.length())
+                matched=true
+                break
+        if not matched:
+            break
+    if body.find("[")>=0 or body.find("]")>=0:
         return
-    var target=_target(raw,true)
-    if target.empty() or n.call("get_bbcode")!=raw:
+    var translated=_target(body,true)
+    if translated.empty():
+        return
+    var target=prefix+translated
+    if n.call("get_bbcode")!=raw:
         return
     if n.has_method("get_visible_characters") and n.has_method("get_total_character_count"):
         var count=n.call("get_visible_characters")
@@ -522,7 +539,7 @@ func _make_hud():
 func _start_gate():
     var f=File.new()
     var side=mailbox.get_base_dir()
-    if not (f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")):
+    if not (f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")):
         return
     if not get_tree().has_method("set_pause") or not get_tree().has_method("is_paused") or get_tree().call("is_paused"):
         return

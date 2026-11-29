@@ -72,7 +72,7 @@ func TestGodotFix1ReadOnlyPreparation(t *testing.T){
 }
 
 func TestGodotFix1SafeSegments(t *testing.T){
-	for _,s:=range []string{"Hello %s","[url=https://example.invalid]Link[/url]","[b]Unclosed text","[b]Wrong close[/i]","res://script.gd","SAVE_KEY","{name} hello","[img]image.png[/img]","a.ñ"}{
+	for _,s:=range []string{"Hello %s","[url=https://example.invalid]Link[/url]","[center]Unclosed layout","[b]Wrong close[/i]","res://script.gd","SAVE_KEY","{name} hello","[img]image.png[/img]","a.ñ"}{
 		if got:=godotPrepareParts(s);len(got)!=0{t.Fatal(s,got)}
 	}
 	got:=godotPrepareParts("[b]Thank you for your help.[/b]\n[color=#AABBCC]Continue please[/color]")

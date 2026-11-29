@@ -114,6 +114,27 @@ func run_probe():
     if not check(String(TranslationServer.translate(legend.text))==expected_legend and legend.text=="[Space] Next scene","Fix4.4 literal key legend"):return
     if not check(bridge._plain("Gain 25% more points.") and bridge._plain("Finish 3/3.") and not bridge._plain("Hello %s"),"Fix4.4 numeric guards"):return
     if not check(not bridge._plan("[color=purple]Next scene[/color]",true).is_empty() and bridge._plan("[url=unsafe]Next scene[/url]",true).is_empty(),"Fix4.4 color guards"):return
+    var styled=RichTextLabel.new()
+    styled.bbcode_enabled=true
+    styled.text="[b][i]Next scene"
+    styled.size=Vector2(650,40)
+    add_child(styled)
+    while Time.get_ticks_msec()<deadline and styled.get_parsed_text()!=expected_custom:
+        await get_tree().create_timer(0.05).timeout
+    if not check(styled.text=="[b][i]Next scene" and styled.get_parsed_text()==expected_custom,"Fix4.5 implicit native styles"):return
+    if styled.has_method("update_image"):
+        var dialogue_owner=load("res://2_CutsceneSystem/DialogueCanvas.gd").new()
+        add_child(dialogue_owner)
+        dialogue_owner.build("Next scene")
+        var dialogue_label=dialogue_owner.dialogue_label
+        await get_tree().create_timer(0.15).timeout
+        if not check(dialogue_label.text=="Next scene" and dialogue_label.visible_characters==2,"Fix4.5 arrow preserves partial reveal"):return
+        dialogue_label.visible_characters=-1
+        while Time.get_ticks_msec()<deadline and dialogue_label.text!=expected_custom:
+            await get_tree().create_timer(0.05).timeout
+        if not check(dialogue_label.text==expected_custom and dialogue_label.get_parsed_text()==expected_custom+"\u00a0\u00a0 " and dialogue_label.visible_characters==-1,"Fix4.5 arrow display and original image"):return
+        dialogue_label.call("update_image","next_arrow",RichTextLabel.UPDATE_COLOR,null,0,0,Color.WHITE)
+        print("GODOT_FIX45_NATIVE_ARROW_DISPLAY_PASS")
     print("GODOT_FIX44_CUSTOM_DISPLAY_AND_FORMAT_PASS")
     var key=InputEventKey.new()
     key.pressed=true
@@ -230,6 +251,29 @@ def digest(p):
 
 
 def write_rtext_fixture(root):
+    folder=root/"2_CutsceneSystem"
+    folder.mkdir(parents=True,exist_ok=True)
+    (folder/"next_arrow.tres").write_text('''[gd_resource type="GradientTexture2D" load_steps=2 format=3]
+[sub_resource type="Gradient" id="Gradient_qa"]
+[resource]
+gradient = SubResource("Gradient_qa")
+width = 12
+height = 12
+''',encoding="utf8")
+    (folder/"DialogueCanvas.gd").write_text('''extends Node
+const NEXT_ARROW=preload("res://2_CutsceneSystem/next_arrow.tres")
+const MAX_WIDTH=700.0
+var dialogue_label
+func build(value):
+    dialogue_label=RichTextLabel.new()
+    dialogue_label.bbcode_enabled=true
+    dialogue_label.size=Vector2(650,100)
+    add_child(dialogue_label)
+    dialogue_label.text=value
+    dialogue_label.append_text("  ")
+    dialogue_label.call("add_image",NEXT_ARROW,0,0,Color.WHITE,INLINE_ALIGNMENT_CENTER,Rect2(),"next_arrow")
+    dialogue_label.visible_characters=2
+''',encoding="utf8")
     folder=root/"scripts"/"ui"
     folder.mkdir(parents=True,exist_ok=True)
     (folder/"rtext.gd").write_text('''class_name RText

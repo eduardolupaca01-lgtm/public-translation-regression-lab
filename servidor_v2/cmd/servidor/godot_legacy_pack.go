@@ -8,7 +8,6 @@ import(
  "encoding/binary"
  "io"
  "os"
- "path"
  "strings"
  "unicode/utf8"
 )
@@ -47,10 +46,8 @@ func godotLegacyPackInventoryVisit(f *os.File,off int64,d godotDetection,require
   // Old loader reads exactly sl bytes, not necessarily a padded length.
   if binary.Read(rd,u,&n)!=nil||n==0||n>8192{return godotErr("PCK_V0_DIRECTORIO_INVALIDO")}
   raw:=make([]byte,int(n));if _,e=io.ReadFull(rd,raw);e!=nil{return godotErr("PCK_V0_DIRECTORIO_INVALIDO")}
-  raw=bytes.TrimRight(raw,"\x00")
-  if !utf8.Valid(raw)||bytes.IndexByte(raw,0)>=0{return godotErr("PCK_RUTA_INVALIDA")}
-  name:=strings.TrimPrefix(string(raw),"res://");lower:=strings.ToLower(name)
-  if name==""||name=="."||name==".."||path.Clean(name)!=name||strings.HasPrefix(name,"/")||strings.HasPrefix(name,"../")||strings.ContainsAny(name,"\\:\x00"){return godotErr("PCK_RUTA_INVALIDA")}
+  name,pathErr:=godotVirtualPath(raw);if pathErr!=nil{return pathErr}
+  lower:=strings.ToLower(name)
   // Virtual resource names in PCKs preserve case, even on Windows.
   // Reserved installation paths below remain case-insensitive.
   if seen[name]{return godotErr("PCK_RUTA_DUPLICADA_EXACTA")};seen[name]=true

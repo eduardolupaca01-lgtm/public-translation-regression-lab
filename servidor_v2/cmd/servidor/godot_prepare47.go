@@ -132,7 +132,10 @@ func godotPrepareParts(s string) []string {
 		}
 		start=i
 	}
-	if len(stack)!=0||!piece(s[start:]){return nil}
+	// Native RichTextLabel permits simple styles to remain open until the
+	// end of the message. Preserve these literal tags, not arbitrary layout.
+	for _,tag:=range stack{if tag!="b"&&tag!="i"&&tag!="u"&&tag!="s"&&tag!="color"{return nil}}
+	if !piece(s[start:]){return nil}
 	return out
 }
 
@@ -169,6 +172,17 @@ func godotDialogueResource(text string)bool{
  first:=strings.SplitN(text,"\n",2)[0]
  return strings.HasPrefix(first,"[gd_resource ")&&strings.Contains(first,"script_class=\"DialogueResource\"")&&strings.Contains(text,"path=\"res://addons/dialogue_manager/dialogue_resource.gd\"")
 }
+// Only named English/Japanese narrative files, not player settings,
+// saved games, arbitrary configuration keys or other language files.
+var godotStoryINIField=regexp.MustCompile("(?mi)^[ \\t]*(?:text|dialogue|narration|caption|choice[0-9]*)[ \\t]*=[ \\t]*(\"(?:[^\"\\\\]|\\\\.)*\")[ \\t]*\\r?$")
+func godotStoryININame(name string)bool{
+ if !strings.EqualFold(path.Ext(name),".ini")||!godotPrepareTextName(name){return false}
+ stem:=strings.TrimSuffix(path.Base(name),path.Ext(name))
+ if strings.HasSuffix(stem,"EN")||strings.HasSuffix(stem,"JA"){return true}
+ stem=strings.ToLower(stem)
+ for _,suffix:=range []string{".en","_en","-en",".ja","_ja","-ja"}{if strings.HasSuffix(stem,suffix){return true}}
+ return false
+}
 func godotPrepareExtract(name string,raw []byte,add func(string))bool{
  if len(raw)>=4&&string(raw[:4])=="RSRC"&&(strings.EqualFold(path.Ext(name),".scn")||strings.EqualFold(path.Ext(name),".res")||strings.EqualFold(path.Ext(name),".tres")){
   messages,ok:=godotReadBinaryDisplay(raw);if !ok{return false}
@@ -199,6 +213,13 @@ func godotPrepareExtract(name string,raw []byte,add func(string))bool{
 			row,e:=r.Read();if e==io.EOF{break};if e!=nil{return false}
 			for _,i:=range cols{if i<len(row){add(row[i])}}
 		}
+	case ".ini":
+		if !godotStoryININame(name){return false}
+		for _,m:=range godotStoryINIField.FindAllStringSubmatch(text,-1){
+			var value string
+			literal:=strings.ReplaceAll(strings.ReplaceAll(m[1],"\r\n","\n"),"\n","\\n")
+			if json.Unmarshal([]byte(literal),&value)==nil{add(value)}
+		}
 	case ".txt":
 		if !godotPrepareTextName(name){return false}
 		for _,line:=range strings.Split(strings.ReplaceAll(text,"\r\n","\n"),"\n"){add(line)}
@@ -222,7 +243,7 @@ func godotPrepareScan(d godotDetection,target string)(godotPreparePlan,error){
 	textBytes:=0
 	visit:=func(f *os.File,name string,off,size uint64,checksum [16]byte)error{
 		ext:=strings.ToLower(path.Ext(name))
-		if ext!=".json"&&ext!=".csv"&&ext!=".tscn"&&ext!=".tres"&&ext!=".scn"&&ext!=".res"&&ext!=".translation"&&ext!=".xl"&&!(ext==".txt"&&godotPrepareTextName(name)){
+		if ext!=".json"&&ext!=".csv"&&ext!=".tscn"&&ext!=".tres"&&ext!=".scn"&&ext!=".res"&&ext!=".translation"&&ext!=".xl"&&!(ext==".txt"&&godotPrepareTextName(name))&&!godotStoryININame(name){
 			result.Ignored++;return nil
 		}
 		if size==0||size>godotPrepareFileLimit||readBytes+size>godotPrepareBytesLimit||len(result.Sources)>=godotPrepareLimit||textBytes>=godotPrepareTextLimit{
@@ -346,7 +367,7 @@ func godotPrepare(selected string,p *packageReader,progress func(string))(string
 	return fmt.Sprintf("IA_GODOT_PREPARACION_LISTA | candidatos=%d | nuevas=%d | memoria=%d | rechazadas=%d | recursos=%d | omitidos=%d | limite=%t",report.Candidates,report.Accepted,report.Hits,report.Rejected,report.Resources,report.Ignored,report.Limited),nil
 }
 
-const godotAutoPlanName = "auto-prepare-v3.json"
+const godotAutoPlanName = "auto-prepare-v4.json"
 
 // Optional local plan. No worker or game is launched during installation.
 // Reuse the read-only inventory and verify the same original again before

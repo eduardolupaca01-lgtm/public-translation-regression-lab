@@ -390,8 +390,9 @@ func _plan(s, rich):
         segment_start=pos
         if parts.size()>768:
             return {}
-    if not stack.empty():
-        return {}
+    for style in stack:
+        if not style in ["b","i","u","s","color"]:
+            return {}
     var tail = s.substr(segment_start,s.length()-segment_start)
     if not _piece(parts,tail):
         return {}
@@ -671,7 +672,7 @@ func _process(delta):
         warm_requested=true
         var f=File.new()
         var prepared=f.file_exists(side.plus_file("prepared-v1.json"))
-        if prepared or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("auto-prepare-v1.json")):
+        if prepared or f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("auto-prepare-v1.json")):
             loading_warm=true
             current_locale=locale
             request_started=OS.get_ticks_msec()
@@ -796,7 +797,7 @@ func _build_hud():
 
 func _start_gate():
     var f=File.new()
-    if not (f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")) or get_tree().is_paused():
+    if not (f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")) or get_tree().is_paused():
         return
     gate_active=true
     get_tree().set_pause(true)
@@ -849,7 +850,7 @@ func _update_hud():
     _tick_gate()
     if gate_button!=null:
         gate_button.visible=gate_active
-    rows[0].text="IA Traductora - Godot clasico Fix4.4" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
+    rows[0].text="IA Traductora - Godot clasico Fix4.5" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
     if gate_active:
         rows[0].text=_gate_caption()+" | F10"
     rows[1].text=notice if not notice.empty() else phase

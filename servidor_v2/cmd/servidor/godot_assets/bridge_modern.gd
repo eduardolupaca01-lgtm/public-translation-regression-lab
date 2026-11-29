@@ -28,6 +28,7 @@ var proposed: Dictionary = {}
 var revealing: Dictionary = {}
 var completed_labels: Dictionary = {}
 var rtext_owned: Dictionary = {}
+var arrow_owned: Dictionary = {}
 var legacy_label_ratio := false
 var warmup_until := 0
 var gate_active := false
@@ -192,7 +193,7 @@ func _process(delta):
             # the existing authenticated loopback session. No global catalogue
             # entry is installed until a native surface is actually observed.
             var prepared = FileAccess.file_exists(side.path_join("prepared-v1.json"))
-            if prepared or (FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v1.json"))):
+            if prepared or (FileAccess.file_exists(side.path_join("auto-prepare-v4.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v1.json"))):
                 loading_prepared = true
                 current_locale = locale
                 var error = _request("/prepared" if prepared else "/warm",{})
@@ -416,8 +417,11 @@ func _plan(s: String, rich: bool) -> Dictionary:
         from=pos
         if parts.size()>768:
             return {}
-    if not stack.is_empty():
-        return {}
+    # Simple native styles may remain open until the end of the message.
+    # The caller still requires exact native parsed-text agreement.
+    for style in stack:
+        if not style in ["b","i","u","s","color"]:
+            return {}
     var tail = s.substr(from)
     if not _piece(parts,tail):
         return {}
@@ -629,6 +633,90 @@ func _visit_rtext(n: Control):
         rtext_owned[id]={"target":target,"count":count}
         applied+=1
 
+# A documented presentation-only contract: a conversation canvas assigns
+# a RichTextLabel source, appends two NBSPs and an animated next-arrow image.
+# Do not reconstruct arbitrary manually pushed stacks, images or scripts.
+func _conversation_arrow_contract(n: RichTextLabel) -> Dictionary:
+    if not n.has_method("update_image") or n.threaded or n.is_selection_enabled():
+        return {}
+    var parent=n.get_parent()
+    for depth in range(8):
+        if parent==null:
+            break
+        var script=parent.get_script()
+        if script!=null and script.resource_path in ["res://2_CutsceneSystem/DialogueCanvas.gd","res://2_CutsceneSystem/DialogueCanvas.gdc"]:
+            var label_exists=false
+            for prop in parent.get_property_list():
+                if prop["name"]=="dialogue_label":
+                    label_exists=true
+                    break
+            if not label_exists or parent.get("dialogue_label")!=n or not script.has_method("get_script_constant_map"):
+                return {}
+            var constants=script.call("get_script_constant_map")
+            if not constants is Dictionary:
+                return {}
+            var arrow=constants.get("NEXT_ARROW")
+            var width=constants.get("MAX_WIDTH",0)
+            if not arrow is Texture2D or not (width is float or width is int) or width<100 or width>2000:
+                return {}
+            return {"arrow":arrow,"width":float(width)}
+        parent=parent.get_parent()
+    return {}
+
+func _visit_conversation_arrow(n: RichTextLabel) -> bool:
+    var contract=_conversation_arrow_contract(n)
+    if contract.is_empty():
+        return false
+    var id=n.get_instance_id()
+    var source=n.text
+    var suffix="\u00a0\u00a0 "
+    var parsed=n.get_parsed_text()
+    if arrow_owned.has(id):
+        var own=arrow_owned[id]
+        if source==own["target"] and parsed==own["parsed"]:
+            return true
+        arrow_owned.erase(id)
+    var plan=_plan(source,n.bbcode_enabled)
+    if plan.is_empty() or parsed!=String(plan["parsed"])+suffix:
+        # An unrecognized stack is never overwritten.
+        return false
+    var target=""
+    var complete=true
+    for part in plan["parts"]:
+        if part.has("literal"):
+            target+=String(part["literal"])
+        else:
+            var key=String(part["source"])
+            if cache_ready.has(key):
+                target+=String(cache_ready[key])
+            elif rejected_sources.has(key):
+                target+=key
+            else:
+                _enqueue(key,true)
+                complete=false
+    # Preload during animation; retain the exact source and its original
+    # tween until the game itself sets the full-reveal sentinel.
+    if not complete or target==source or _numbers(source)!=_numbers(target) or n.visible_characters>=0:
+        return true
+    var target_plan=_plan(target,n.bbcode_enabled)
+    if target_plan.is_empty() or String(TranslationServer.translate(target))!=target or n.text!=source or n.get_parsed_text()!=parsed:
+        return true
+    n.text=""
+    n.text=target
+    n.append_text("\u00a0\u00a0")
+    # The original game updates this same image key every frame.
+    # The call is dynamic because earlier Godot 4.0/4.1 have no keyed API.
+    n.call("add_image",contract["arrow"],0,0,Color.WHITE,INLINE_ALIGNMENT_CENTER,Rect2(),"next_arrow")
+    n.autowrap_mode=TextServer.AUTOWRAP_OFF
+    n.custom_minimum_size.x=0
+    if n.get_content_width()>contract["width"]:
+        n.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+        n.custom_minimum_size.x=contract["width"]
+    n.visible_characters=-1
+    arrow_owned[id]={"target":target,"parsed":String(target_plan["parsed"])+suffix}
+    applied+=1
+    return true
+
 func _visit(n: Node, item_budget: int) -> int:
     if n is PopupMenu:
         if n.visible:
@@ -647,6 +735,8 @@ func _visit(n: Node, item_budget: int) -> int:
     if n is OptionButton or n is ItemList:
         return _items(n,item_budget)
     if n is RichTextLabel:
+        if _visit_conversation_arrow(n):
+            return item_budget
         # The native translation notification cannot safely reconstruct
         # externally pushed BBCode stacks or concurrently threaded content.
         if n.threaded:
@@ -684,6 +774,7 @@ func _track_surface(n: Node):
 
 func _untrack_surface(n: Node):
     rtext_owned.erase(n.get_instance_id())
+    arrow_owned.erase(n.get_instance_id())
     if surface_index.erase(n.get_instance_id()) and index_overflow>0 and index_ready:
         _begin_index()
 
@@ -865,7 +956,7 @@ func _hud():
     _show()
 
 func _start_gate():
-    if not (FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json"))) or FileAccess.file_exists(side.path_join("prepared-v1.json")):
+    if not (FileAccess.file_exists(side.path_join("auto-prepare-v4.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json"))) or FileAccess.file_exists(side.path_join("prepared-v1.json")):
         return
     if get_tree().paused:
         return
@@ -921,7 +1012,7 @@ func _show():
     _tick_gate()
     if is_instance_valid(gate_button):
         gate_button.visible=gate_active
-    rows[0].text="IA Traductora - Godot 4.x Fix4.4" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
+    rows[0].text="IA Traductora - Godot 4.x Fix4.5" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
     if gate_active:
         rows[0].text=_gate_caption()+" | F10"
     rows[1].text="Cargando memoria preparada" if loading_prepared else (notice if not notice.is_empty() else phase)

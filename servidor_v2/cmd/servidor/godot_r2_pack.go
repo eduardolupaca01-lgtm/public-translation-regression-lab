@@ -28,6 +28,7 @@ type godotTarget struct{
  LauncherSHA string `json:"launcher_sha256"`
  PackSHA string `json:"pack_sha256"`
  Extras map[string]string `json:"extras_sha256,omitempty"`
+ Native map[string]string `json:"native_sha256,omitempty"`
 }
 
 func godotModernPack(d godotDetection)bool{
@@ -62,7 +63,11 @@ func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  // that ran successfully without the bridge in R11 and R11.1.
  // Unknown images still have to pass the unchanged structural checks.
  if !verifiedPE&&!godotLegacyPinnedPE32(d,exe)&&!godotLegacyPinnedEmbeddedPE32(d,exe){d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
- if e=godotPackContract(d.PackPath,d.PackOffset);e!=nil{d.Block=e.Error();return d}
+ var gozen bool
+ if e=godotPackInventoryVisit(d.PackPath,d.PackOffset,true,func(_ *os.File,name string,_,_ uint64,_ [16]byte)error{
+  if name==godotGoZenPath{gozen=true};return nil
+ });e!=nil{d.Block=e.Error();return d}
+ if gozen{d.Native=[]string{filepath.Join(d.Root,godotGoZenDLL)}}
  // The game's own runtime decides if and when to load supplementary
  // packs. Never auto-load, merge, rewrite or change the priority of them.
  // Validate the complete visible root inventory and reject collisions
@@ -148,25 +153,30 @@ func godotPackInventoryVisit(filename string,offset int64,requireProject bool,vi
  seen:=make(map[string]bool)
  var projectOffset,projectSize uint64
  var projectMD5 [16]byte
+ var gozenDescriptor,extensionList []byte
  for i:=uint32(0);i<count;i++{
   var length uint32
   if binary.Read(rd,u,&length)!=nil||length<4||length>8192||length%4!=0{return godotErr("PCK_DIRECTORIO_INVALIDO")}
   raw:=make([]byte,int(length))
   if _,e=io.ReadFull(rd,raw);e!=nil{return godotErr("PCK_DIRECTORIO_INVALIDO")}
-  raw=bytes.TrimRight(raw,"\x00")
-  if !utf8.Valid(raw)||bytes.IndexByte(raw,0)>=0{return godotErr("PCK_RUTA_INVALIDA")}
-  name:=strings.TrimPrefix(string(raw),"res://")
-  if name==""||name=="."||name==".."||path.Clean(name)!=name||strings.HasPrefix(name,"/")||strings.HasPrefix(name,"../")||strings.ContainsAny(name,"\\:\x00"){return godotErr("PCK_RUTA_INVALIDA")}
+  name,pathErr:=godotVirtualPath(raw);if pathErr!=nil{return pathErr}
   lower:=strings.ToLower(name)
   // Virtual resource names in PCKs preserve case, even on Windows.
   // Reserved installation paths below remain case-insensitive.
   if seen[name]{return godotErr("PCK_RUTA_DUPLICADA_EXACTA")};seen[name]=true
   if lower=="override.cfg"||lower=="project.godot"||lower=="engine.cfg"||lower=="ia_godot_bridge"||strings.HasPrefix(lower,"ia_godot_bridge/")||lower==strings.ToLower(godotSide)||strings.HasPrefix(lower,strings.ToLower(godotSide)+"/"){return godotErr("PCK_COLISION_PROPIEDAD")}
-  if godotManagedResource(lower)||strings.HasSuffix(lower,".gdextension"){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
+  if godotManagedResource(lower){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
+  if strings.HasSuffix(lower,".gdextension")&&(name!=godotGoZenPath||!requireProject||godotFamily(header.Version)=="4.0"||godotFamily(header.Version)=="4.1"||godotFamily(header.Version)=="4.2"){return godotErr("PCK_RUNTIME_NO_ADMITIDO")}
   var entry [36]byte
   if _,e=io.ReadFull(rd,entry[:]);e!=nil{return godotErr("PCK_DIRECTORIO_INVALIDO")}
   rel,size:=u.Uint64(entry[:8]),u.Uint64(entry[8:16])
   if u.Uint32(entry[32:])!=0||rel>dataEnd-base||size>dataEnd-base-rel{return godotErr("PCK_DATOS_CIFRADOS_O_INVALIDOS")}
+  if name==godotGoZenPath||lower==".godot/extension_list.cfg"{
+   if size>32768{return godotErr("PCK_EXTENSION_METADATA_INVALIDA")}
+   raw:=make([]byte,int(size));var checksum [16]byte;copy(checksum[:],entry[16:32])
+   if _,e=f.ReadAt(raw,int64(base+rel));e!=nil||md5.Sum(raw)!=checksum{return godotErr("PCK_EXTENSION_METADATA_INVALIDA")}
+   if name==godotGoZenPath{gozenDescriptor=raw}else{extensionList=raw}
+  }
   if visit!=nil{
    var checksum [16]byte;copy(checksum[:],entry[16:32])
    if e=visit(f,name,base+rel,size,checksum);e!=nil{return e}
@@ -176,6 +186,7 @@ func godotPackInventoryVisit(filename string,offset int64,requireProject bool,vi
    projectOffset,projectSize=base+rel,size;copy(projectMD5[:],entry[16:32])
   }
  }
+ if gozenDescriptor!=nil&&(!godotGoZenDescriptor(gozenDescriptor)||strings.TrimSpace(string(extensionList))!="res://"+godotGoZenPath||!godotGoZenLibrary(filepath.Join(filepath.Dir(filename),godotGoZenDLL))){return godotErr("PCK_GOZEN_NO_VERIFICADO")}
  if projectSize==0{
   if requireProject{return godotErr("PCK_PROYECTO_AUSENTE")}
   return nil
@@ -266,17 +277,27 @@ func godotTargetFor(d godotDetection)(*godotTarget,error){
    target.Extras[filepath.Base(p)]=digest
   }
  }
+ if len(d.Native)>0{
+  target.Native=map[string]string{}
+  for _,p:=range d.Native{
+   if filepath.Dir(p)!=d.Root||filepath.Base(p)!=godotGoZenDLL||!godotGoZenLibrary(p){return nil,godotErr("GOZEN_NO_VERIFICADO")}
+   digest,e:=digestFile(p);if e!=nil{return nil,godotErr("GOZEN_SHA")}
+   target.Native[filepath.Base(p)]=digest
+  }
+ }
  return target,nil
 }
 func godotSameTarget(a,b *godotTarget)bool{
  if a==nil||b==nil{return a==nil&&b==nil}
- if a.Kind!=b.Kind||a.Launcher!=b.Launcher||a.Pack!=b.Pack||a.LauncherSHA!=b.LauncherSHA||a.PackSHA!=b.PackSHA||len(a.Extras)!=len(b.Extras){return false}
+ if a.Kind!=b.Kind||a.Launcher!=b.Launcher||a.Pack!=b.Pack||a.LauncherSHA!=b.LauncherSHA||a.PackSHA!=b.PackSHA||len(a.Extras)!=len(b.Extras)||len(a.Native)!=len(b.Native){return false}
  for name,digest:=range a.Extras{if b.Extras[name]!=digest{return false}}
+ for name,digest:=range a.Native{if b.Native[name]!=digest{return false}}
  return true
 }
 func godotTargetNamesMatch(t *godotTarget,d godotDetection)bool{
  if d.Kind=="source"{return t==nil}
- if t==nil||!d.ExportReady||t.Kind!=d.Kind||t.Launcher!=filepath.Base(d.Launcher)||t.Pack!=filepath.Base(d.PackPath)||len(t.Extras)!=len(d.Extras){return false}
+ if t==nil||!d.ExportReady||t.Kind!=d.Kind||t.Launcher!=filepath.Base(d.Launcher)||t.Pack!=filepath.Base(d.PackPath)||len(t.Extras)!=len(d.Extras)||len(t.Native)!=len(d.Native){return false}
  for _,p:=range d.Extras{if t.Extras[filepath.Base(p)]==""{return false}}
+ for _,p:=range d.Native{if t.Native[filepath.Base(p)]==""{return false}}
  return true
 }

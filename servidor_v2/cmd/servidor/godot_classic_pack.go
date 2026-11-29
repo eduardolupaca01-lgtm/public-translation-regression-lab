@@ -9,9 +9,7 @@ import (
  "encoding/binary"
  "io"
  "os"
- "path"
  "strings"
- "unicode/utf8"
 )
 
 func godotClassicPackInventory(f *os.File,offset int64,d godotDetection,requireProject bool)error{
@@ -37,10 +35,7 @@ func godotClassicPackInventoryVisit(f *os.File,offset int64,d godotDetection,req
   var n uint32
   if binary.Read(rd,u,&n)!=nil||n<4||n>8192||n%4!=0{return godotErr("PCK_V1_DIRECTORIO_INVALIDO")}
   raw:=make([]byte,int(n));if _,e=io.ReadFull(rd,raw);e!=nil{return godotErr("PCK_V1_DIRECTORIO_INVALIDO")}
-  raw=bytes.TrimRight(raw,"\x00")
-  if !utf8.Valid(raw)||bytes.IndexByte(raw,0)>=0{return godotErr("PCK_RUTA_INVALIDA")}
-  name:=strings.TrimPrefix(string(raw),"res://")
-  if name==""||name=="."||name==".."||path.Clean(name)!=name||strings.HasPrefix(name,"/")||strings.HasPrefix(name,"../")||strings.ContainsAny(name,"\\:\x00"){return godotErr("PCK_RUTA_INVALIDA")}
+  name,pathErr:=godotVirtualPath(raw);if pathErr!=nil{return pathErr}
   lower:=strings.ToLower(name)
   // Virtual resource names in PCKs preserve case, even on Windows.
   // Reserved installation paths below remain case-insensitive.
