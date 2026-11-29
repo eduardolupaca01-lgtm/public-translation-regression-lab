@@ -34,7 +34,7 @@ PATTERNS={
 }
 
 def real_script():
-    text=fixture_script()
+    text=fixture_script(deadline_ms=180000)
     for expr,target,count in (
         ("en.text","Gracias por tu ayuda.",2),
         ("ja.text","Buenos días.",2),
@@ -52,7 +52,6 @@ def real_script():
         old='"'+target+'".length()'
         if text.count(old)!=count:raise RuntimeError("R2 native layout assertion changed: "+expr)
         text=text.replace(old,"translated("+expr+").length()")
-    text=replace_once(text,"Time.get_ticks_msec()+60000","Time.get_ticks_msec()+180000")
     text=replace_once(text,'    en.text="Next scene"', '''    var observed = {en.text:translated(en.text),ja.text:translated(ja.text),action.text:translated(action.text)}
     en.text="Next scene"''')
     text=replace_once(text,'    write_receipt("'+MARKER+'")', '''    observed[en.text]=translated(en.text)

@@ -46,10 +46,14 @@ def run(command,cwd=None,timeout=180,expected=0):
         raise RuntimeError("command result mismatch: "+repr(command[:2])+"\n"+output[-12000:])
     return output
 
-def fixture_script():
+def fixture_script(deadline_ms=60000):
+    # Parameterize the dialogue deadline here. Do not search the generated
+    # script for a clock expression shared by independent UI tests.
+    if type(deadline_ms) is not int or deadline_ms not in (60000,180000):
+        raise ValueError("Unsupported fixture dialogue deadline")
     text=replace_once(SCRIPT,"var deadline: int","var deadline: int\nvar choices := 0")
     text=replace_once(text,'    action.text = "Continue please"','    action.text = "Continue please"\n    action.pressed.connect(func(): choices += 1)')
-    text=replace_once(text,'    deadline = Time.get_ticks_msec()+20000','    deadline = Time.get_ticks_msec()+60000')
+    text=replace_once(text,'    deadline = Time.get_ticks_msec()+20000',f'    deadline = Time.get_ticks_msec()+{deadline_ms}')
     text=replace_once(text,'    var bridge = get_node_or_null("/root/IAGodotBridge")\n    if not check(bridge != null,"autoload missing"): return',
         '''    var bridge = get_node_or_null("/root/IAGodotBridge")
     var original = get_node_or_null("/root/OriginalGame")
