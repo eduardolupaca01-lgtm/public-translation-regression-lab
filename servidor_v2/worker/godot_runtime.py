@@ -185,7 +185,13 @@ def handler(service):
                 if not isinstance(s,str) or len(s)>4096:raise ValueError()
             except (OSError,ValueError,TypeError,AttributeError):
                 self.reply(400,{});return
-            self.reply(200,{"source":s,"text":service.translate(s)})
+            target=service.translate(s)
+            reply={"source":s,"text":target}
+            # Opt-in diagnostics for the modern Godot adapter. Existing
+            # older clients retain their exact two-field response.
+            if payload.get("diagnostic") is True:
+                reply["reason"]="ok" if target!=s else ("filter_input" if not eligible(s) else "no_accepted_target")
+            self.reply(200,reply)
     return Local
 
 def run_godot(root,engine,nonce,parent,neural_factory,quality,monitor,checkpoint=lambda code:None):

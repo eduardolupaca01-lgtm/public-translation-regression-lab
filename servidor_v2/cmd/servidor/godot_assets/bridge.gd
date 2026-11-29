@@ -41,6 +41,11 @@ var elapsed := 0.0
 var expanded := false
 var rows: Array[Label] = []
 var walk: Array[WeakRef] = []
+var surface_index: Dictionary = {}
+var bootstrap_stack: Array = []
+var index_ready := false
+var rejected_filter := 0
+var rejected_model := 0
 var cursor := 0
 var scene_id := 0
 var letters := RegEx.new()
@@ -66,7 +71,7 @@ func _ready():
         set_process(false)
         set_process_input(false)
         return
-    letters.compile("[A-Za-z\\p{Han}\\p{Hiragana}\\p{Katakana}]")
+    letters.compile("[A-Za-z\\x{3040}-\\x{30ff}\\x{3400}-\\x{9fff}]")
     keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     digits.compile("\\d+(?:[.,]\\d+)*")
     color_tag.compile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
@@ -80,6 +85,11 @@ func _ready():
     add_child(req)
     req.request_completed.connect(_response)
     _catalog()
+    # Register controls as the game creates them, not every map object.
+    # The bounded initial traversal handles pre-existing autoloads.
+    get_tree().node_added.connect(_track_surface)
+    get_tree().node_removed.connect(_untrack_surface)
+    _begin_index()
     verifier = Thread.new()
     checking = verifier.start(_verify) == OK
     if not checking:
@@ -129,6 +139,8 @@ func _catalog():
     observed_count = 0
     prepared_count = 0
     rejected_count = 0
+    rejected_filter = 0
+    rejected_model = 0
     prepared_requested = false
     walk.clear()
     scene_id = 0
@@ -193,7 +205,7 @@ func _next_request():
     current = s
     current_locale = locale
     phase = "Traduciendo"
-    if _request("/translate",{"source":current})!=OK:
+    if _request("/translate",{"source":current,"diagnostic":true})!=OK:
         failed+=1
         seen.erase(current)
         _reject(current)
@@ -201,7 +213,7 @@ func _next_request():
 
 
 func _plain(s: String) -> bool:
-    if s.length()<2 or s.length()>4096 or letters.search(s)==null or keys.search(s.strip_edges())!=null:
+    if s.length()<2 or s.length()>4096 or letters.search(s)==null or keys.search(s.strip_edges())!=null or s.contains(String.chr(0)):
         return false
     for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","/","="]:
         if s.contains(c):
@@ -476,14 +488,57 @@ func _visit(n: Node, item_budget: int) -> int:
                 item_budget=_items(popup,item_budget)
     return item_budget
 
+# Index only native text surfaces. node_added/node_removed are O(1)
+# for the ordinary world nodes, and the initial walk is depth-first with
+# bounded work per tick, not a global 20,000-object admission ceiling.
+func _track_surface(n: Node):
+    if not (n is Label or n is Button or n is RichTextLabel or n is ItemList or n is PopupMenu):
+        return
+    if n==self or is_ancestor_of(n):
+        return
+    surface_index[n.get_instance_id()]=weakref(n)
+
+func _untrack_surface(n: Node):
+    surface_index.erase(n.get_instance_id())
+
+func _begin_index():
+    bootstrap_stack.clear()
+    bootstrap_stack.append({"ref":weakref(get_tree().root),"next":-2})
+    index_ready=false
+
+func _index_step():
+    # A stack contains one frame per active ancestor, not one entry per
+    # sprite. Traverse from the latest root children towards old autoloads.
+    # New/reparented nodes are also covered by the scene-tree signals.
+    var budget := 384
+    while budget>0 and not bootstrap_stack.is_empty():
+        budget-=1
+        var frame: Dictionary=bootstrap_stack.back()
+        var n=frame["ref"].get_ref()
+        if not is_instance_valid(n) or not n.is_inside_tree() or n==self or is_ancestor_of(n):
+            bootstrap_stack.pop_back()
+            continue
+        if int(frame["next"])==-2:
+            _track_surface(n)
+            frame["next"]=n.get_child_count(true)-1
+        var next=mini(int(frame["next"]),n.get_child_count(true)-1)
+        if next<0:
+            bootstrap_stack.pop_back()
+            continue
+        frame["next"]=next-1
+        var child=n.get_child(next,true)
+        if is_instance_valid(child):
+            bootstrap_stack.append({"ref":weakref(child),"next":-2})
+    index_ready=bootstrap_stack.is_empty()
+
 func _scan():
+    if not index_ready:
+        _index_step()
     var scene = get_tree().current_scene
     var id = scene.get_instance_id() if scene!=null else 0
     if scene_id!=id:
         scene_id=id
         walk.clear()
-        # Old-scene waiting work must not delay new dialogue. In-flight
-        # responses may still be reused; the persistent cache is untouched.
         for s in pending:
             seen.erase(s)
         for s in urgent:
@@ -492,8 +547,11 @@ func _scan():
         urgent.clear()
         cursor=0
     if walk.is_empty() or cursor>=walk.size():
+        # A stable per-pass snapshot of ONLY text controls. Removed nodes
+        # are weak refs and ignored. No permanent cap or dropped branch.
         walk.clear()
-        walk.append(weakref(get_tree().root))
+        for handle in surface_index.values():
+            walk.append(handle)
         cursor=0
         proposed.clear()
         revealing.clear()
@@ -505,15 +563,8 @@ func _scan():
         var n = walk[cursor].get_ref()
         cursor+=1
         count+=1
-        if not is_instance_valid(n) or n==self:
+        if not is_instance_valid(n) or not n.is_inside_tree() or n==self or is_ancestor_of(n):
             continue
-        # Include separate root windows and autoload dialogue managers.
-        # Never descend into the translator's own F10 HUD.
-        for child in n.get_children():
-            if walk.size()<20000:
-                walk.append(weakref(child))
-            else:
-                omitted["limit"]+=1
         item_budget=_visit(n,item_budget)
     if cursor>=walk.size():
         var changed := false
@@ -568,6 +619,10 @@ func _response(result: int, code: int, _headers: PackedStringArray, body: Packed
         accepted+=1
     else:
         rejected_count+=1
+        if d.get("reason","")=="filter_input":
+            rejected_filter+=1
+        else:
+            rejected_model+=1
         _reject(s)
     phase="Cola al dia" if pending.is_empty() and urgent.is_empty() else "Traduciendo"
 
@@ -614,11 +669,11 @@ func _hud():
 func _show():
     if rows.is_empty():
         return
-    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot 4.x"
+    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot 4.x Fix3"
     rows[1].text="Cargando memoria preparada" if loading_prepared else phase
     rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [pending.size()+urgent.size()+int(not current.is_empty()),failed,rejected_count]
-    rows[4].text="Catalogo: %d | Auto off: %d\nFormato: %d | Revelando: %d | Limite: %d\nF10: cerrar" % [applied,last_omitted["auto"],last_omitted["format"],last_omitted["reveal"],last_omitted["limit"]]
+    rows[4].text="Catalogo: %d | UI: %d%s\nFormato: %d | Revelando: %d | Auto off: %d\nCola/menu: %d | Filtro: %d | Calidad: %d\nF10: cerrar" % [applied,surface_index.size(),"" if index_ready else " (indexando)",last_omitted["format"],last_omitted["reveal"],last_omitted["auto"],last_omitted["limit"],rejected_filter,rejected_model]
     for i in range(1,rows.size()):
         rows[i].visible=expanded
 
@@ -629,6 +684,11 @@ func _input(event):
         get_viewport().set_input_as_handled()
 
 func _exit_tree():
+    if get_tree()!=null:
+        if get_tree().node_added.is_connected(_track_surface):
+            get_tree().node_added.disconnect(_track_surface)
+        if get_tree().node_removed.is_connected(_untrack_surface):
+            get_tree().node_removed.disconnect(_untrack_surface)
     if checking:
         verifier.wait_to_finish()
     if catalog!=null:

@@ -29,10 +29,10 @@ func fix3Catalogue(t *testing.T,locale string,script bool)[]byte{
  first:=[]byte("Continue please.\x00")
  // SMAZ: "The", " ", "the", verbatim period, verbatim NUL.
  // Use a known compressed string and verify exact length.
- second:=[]byte{71,0,1,254,46,254,0}
+ second:=[]byte{72,0,1,254,46,254,0}
  expected:=[]byte("The the.\x00")
- // Index 71 = "The" in the upstream reverse table.
- if godotSmazReverse[71]!="The"{t.Fatal("SMAZ table")}
+ // Index 72 = "The" in the upstream reverse table.
+ if godotSmazReverse[72]!="The"{t.Fatal("SMAZ table")}
  n(2);n(32);n(10)
  for _,v:=range []uint32{2,1,123,0,uint32(len(first)),uint32(len(first)),456,uint32(len(first)),uint32(len(second)),uint32(len(expected))}{n(v)}
  n(3);n(31);n(uint32(len(first)+len(second)));b.Write(first);b.Write(second)
