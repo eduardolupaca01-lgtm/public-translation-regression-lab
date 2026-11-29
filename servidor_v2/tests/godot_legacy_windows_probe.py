@@ -204,7 +204,31 @@ ORIGINAL='extends Node\nvar marker="unchanged"\n'
 def digest_text(value):
     return hashlib.sha256(value.encode("utf8")).hexdigest()
 
-def download_templates(version,work,all_windows=False):
+ARCH_PE={"x86":(0x014c,0x010b),"x64":(0x8664,0x020b)}
+
+def require_pe_arch(path,architecture):
+    # Bounded read of the PE/COFF machine and optional header magic. The
+    # original templates are still authenticated separately by SHA-256.
+    if architecture not in ARCH_PE:
+        raise ValueError("Unknown Windows architecture")
+    with path.open("rb") as stream:
+        dos=stream.read(64)
+        if len(dos)!=64 or dos[:2]!=b"MZ":
+            raise RuntimeError("Original Windows template is not PE: "+path.name)
+        offset=struct.unpack_from("<I",dos,60)[0]
+        if not 64<=offset<=min(1048576,path.stat().st_size-26):
+            raise RuntimeError("Invalid PE offset: "+path.name)
+        stream.seek(offset)
+        header=stream.read(26)
+    if len(header)!=26 or header[:4]!=b"PE\0\0" or struct.unpack_from("<H",header,20)[0]<2:
+        raise RuntimeError("Invalid PE header: "+path.name)
+    actual=(struct.unpack_from("<H",header,4)[0],struct.unpack_from("<H",header,24)[0])
+    if actual!=ARCH_PE[architecture]:
+        raise RuntimeError("PE architecture differs: "+path.name+" expected "+architecture)
+    return actual[0]
+
+
+def download_templates(version,work,all_windows=False,architecture="x64"):
     name,size,pin=TEMPLATES[version]
     archive=work/name
     url="https://github.com/godotengine/godot-builds/releases/download/"+version+"-stable/"+name
@@ -213,7 +237,9 @@ def download_templates(version,work,all_windows=False):
     if archive.stat().st_size!=size or (pin and actual!=pin):
         raise RuntimeError("Official legacy template archive size/SHA mismatch")
     folder=work/"templates";folder.mkdir()
-    names=("windows_32_release.exe","windows_32_debug.exe","windows_64_release.exe","windows_64_debug.exe") if all_windows else ("windows_64_release.exe",)
+    if architecture not in ARCH_PE:raise ValueError("Unknown Windows architecture")
+    selected="windows_"+("32" if architecture=="x86" else "64")+"_release.exe"
+    names=("windows_32_release.exe","windows_32_debug.exe","windows_64_release.exe","windows_64_debug.exe") if all_windows else (selected,)
     with zipfile.ZipFile(archive) as z:
         for target in names:
             choices=[i for i in z.infolist() if not i.is_dir() and Path(i.filename).name.lower()==target]
@@ -221,10 +247,9 @@ def download_templates(version,work,all_windows=False):
                 raise RuntimeError("Official template entry differs: "+target)
             with z.open(choices[0]) as src,(folder/target).open("xb") as dst:
                 shutil.copyfileobj(src,dst)
-    template=folder/"windows_64_release.exe"
-    with template.open("rb") as f:
-        if f.read(2)!=b"MZ":raise RuntimeError("Original Windows template is not PE")
-    print("GODOT_R9_OFFICIAL_TEMPLATES",version,actual,sha(template),flush=True)
+    template=folder/selected
+    require_pe_arch(template,architecture)
+    print("GODOT_R9_OFFICIAL_TEMPLATES",version,actual,sha(template),architecture,flush=True)
     return template,actual
 
 def download_216_server_exporter(work):
@@ -269,14 +294,14 @@ def native_editor_command(editor,project,env,args,timeout):
     return output
 
 
-def export_fixture(version,out):
+def export_fixture(version,out,architecture="x64"):
     if sys.platform!="linux":raise RuntimeError("Official isolated Linux exporter required")
     out=out.resolve()
     out.mkdir(parents=True,exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="godot-legacy-r9-export-") as name:
         work=Path(name)
         editor=download(version,work)
-        template,archive_hash=download_templates(version,work,all_windows=True)
+        template,archive_hash=download_templates(version,work,all_windows=True,architecture=architecture)
         home=work/"home";home.mkdir()
         # The original 1.0 editor also checks the default template folder
         # even with a custom binary. Use only the isolated runner HOME.
@@ -298,7 +323,10 @@ def export_fixture(version,out):
         if "R9_GENERATE_SCENE_OK" not in result or not (project/"probe.scn").is_file():
             raise RuntimeError("Official editor did not produce the native scene")
         (project/"generate.gd").unlink()
-        preset='[export_filter]\nfilter=""\ntype="all"\n[platform:Windows Desktop]\ncustom_binary/release='+json.dumps(template.as_posix())+'\ncustom_binary/debug='+json.dumps((template.parent/"windows_64_debug.exe").as_posix())+'\nresources/pack_mode=1\nbinary/64_bits=true\n[script]\naction="none"\n'
+        debug=template.with_name(template.name.replace("_release.exe","_debug.exe"))
+        require_pe_arch(debug,architecture)
+        bits="true" if architecture=="x64" else "false"
+        preset='[export_filter]\nfilter=""\ntype="all"\n[platform:Windows Desktop]\ncustom_binary/release='+json.dumps(template.as_posix())+'\ncustom_binary/debug='+json.dumps(debug.as_posix())+'\nresources/pack_mode=1\nbinary/64_bits='+bits+'\n[script]\naction="none"\n'
         if version=="2.1.6":
             # This release added these keys to its export config reader.
             preset=preset.replace('filter=""\n','filter=""\nfilter_exclude=""\nfilter_exclude_dir=""\n',1)
@@ -332,17 +360,18 @@ def export_fixture(version,out):
         pack=original/"data.pck"
         if not exe.is_file() or sha(exe)!=sha(template) or not pack.is_file():
             raise RuntimeError("Official separate Windows export did not match its release template")
+        require_pe_arch(exe,architecture)
         with pack.open("rb") as f:header=f.read(88)
         family=tuple(map(int,version.split(".")[:2]))
         if len(header)!=88 or struct.unpack_from("<4I",header)!=(0x43504447,0,*family) or struct.unpack_from("<I",header,84)[0]==0:
             raise RuntimeError("Wrong original version-0 PCK header")
         shutil.copyfile(pack,out/"data.pck")
-        receipt={"schema":SCHEMA,"version":version,"commit":os.environ["GITHUB_SHA"],
+        receipt={"schema":SCHEMA,"version":version,"architecture":architecture,"commit":os.environ["GITHUB_SHA"],
                  "template_archive_sha256":archive_hash,"template_sha256":sha(template),"exporter":exporter_kind,
                  "pack_sha256":sha(pack),"pack_size":pack.stat().st_size,
                  "source":{p:digest_text(v) for p,v in files.items()},"scene_sha256":sha(project/"probe.scn")}
         (out/"receipt.json").write_text(json.dumps(receipt,sort_keys=True),encoding="utf8")
-        print("GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,exporter_kind,flush=True)
+        print("GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,exporter_kind,architecture,flush=True)
 
 def launch(installer,bundle,root,work,tag,mode):
     receipt=work/(tag+".receipt")
@@ -396,13 +425,14 @@ def stats(root,cold,previous=None):
         raise RuntimeError("Legacy real inference/cache contract: "+repr(data))
     return session
 
-def accept(artifact_root,installer,worker,models,packaged=False):
+def accept(artifact_root,installer,worker,models,packaged=False,architecture="x64"):
     if sys.platform!="win32":raise RuntimeError("Actual Windows runtime required")
     expected=expected_engine(worker,models)
     identity=hashlib.sha256(json.dumps({k:v for k,v in expected.items() if k.startswith("models/")},sort_keys=True).encode()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="godot-legacy-r9-windows-",ignore_cleanup_errors=True) as tmp:
         work=Path(tmp)
-        drivers=prepare_software_gl(work)
+        drivers=prepare_software_gl(work,architecture=architecture)
+        for dll in drivers:require_pe_arch(dll,architecture)
         os.environ.update(GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",LP_NUM_THREADS="2")
         package_sha=sha(installer) if packaged else None
         bundle=None
@@ -416,18 +446,24 @@ def accept(artifact_root,installer,worker,models,packaged=False):
             try:
                 with tempfile.TemporaryDirectory(prefix="family-"+version+"-",dir=work,ignore_cleanup_errors=True) as case:
                     sub=Path(case)
-                    fixture=artifact_root/("godot-legacy-r9-"+version)
+                    fixture=artifact_root/("godot-legacy-r9-"+version+("-x86" if architecture=="x86" else ""))
                     r=json.loads((fixture/"receipt.json").read_text("utf8"))
                     pack=fixture/"data.pck"
-                    if r.get("schema")!=SCHEMA or r.get("version")!=version or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("source",{}).get("game.gd")!=digest_text(GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
+                    if r.get("schema")!=SCHEMA or r.get("version")!=version or r.get("architecture")!=architecture or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("source",{}).get("game.gd")!=digest_text(GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
                         raise RuntimeError("Wrong same-run original export receipt")
-                    template,archive_hash=download_templates(version,sub)
+                    template,archive_hash=download_templates(version,sub,architecture=architecture)
                     if archive_hash!=r["template_archive_sha256"] or sha(template)!=r["template_sha256"]:
                         raise RuntimeError("Actual original template differs between jobs")
                     root=sub/"Game copy";root.mkdir()
                     exe=root/"Game.exe"
                     shutil.copyfile(template,exe);shutil.copyfile(pack,root/"data.pck")
+                    require_pe_arch(exe,architecture)
+                    if sha(exe)!=r["template_sha256"] or sha(root/"data.pck")!=r["pack_sha256"]:
+                        raise RuntimeError("Original architecture fixture copy differs")
                     install_test_gl(drivers,root)
+                    # Mesa is laboratory-only and must match the game process,
+                    # not the architecture of the separate OPUS worker.
+                    require_pe_arch(root/"opengl32.dll",architecture)
                     originals={p.name:sha(p) for p in root.iterdir() if p.is_file()}
                     launch(installer,bundle,root,sub,"plain","plain")
                     report=run([installer,"--godot-inspect","--game",exe])
@@ -475,6 +511,7 @@ def accept(artifact_root,installer,worker,models,packaged=False):
                         raise RuntimeError("Restore left activation or changed memory")
                     launch(installer,bundle,root,sub,"restored","plain")
                     print("GODOT_R9_REAL_WINDOWS_FAMILY_PASS",version,flush=True)
+                    print("GODOT_R11_LEGACY_ARCH_PASS",version,architecture,flush=True)
             except Exception as error:
                 print("GODOT_R9_REAL_WINDOWS_FAMILY_FAIL",version,repr(error),flush=True)
                 failures.append(version)
@@ -483,6 +520,7 @@ def accept(artifact_root,installer,worker,models,packaged=False):
         if packaged:
             if sha(installer)!=package_sha:raise RuntimeError("Full Servidor package changed during legacy acceptance")
             print("GODOT_R10_LEGACY_PACKAGED_PASS",package_sha,flush=True)
+            print("GODOT_R11_LEGACY_ARCH_PACKAGED_PASS",architecture,package_sha,flush=True)
 
 
 def main():
@@ -494,11 +532,12 @@ def main():
     p.add_argument("--worker",type=Path)
     p.add_argument("--models",type=Path)
     p.add_argument("--packaged",action="store_true",help="Use the full Servidor.exe itself, without a QA-only payload")
+    p.add_argument("--architecture",choices=sorted(ARCH_PE),default="x64")
     a=p.parse_args()
     if a.export and a.out and not a.accept and not a.packaged:
-        export_fixture(a.export,a.out)
+        export_fixture(a.export,a.out,architecture=a.architecture)
     elif a.accept and a.installer and a.worker and a.models and not a.export:
-        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)),packaged=a.packaged)
+        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)),packaged=a.packaged,architecture=a.architecture)
     else:
         p.error("Specify --export VERSION --out DIR or --accept DIR --installer EXE --worker EXE --models DIR")
 

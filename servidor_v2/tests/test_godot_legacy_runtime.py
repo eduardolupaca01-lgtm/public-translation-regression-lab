@@ -69,4 +69,35 @@ class LegacyProtocol(unittest.TestCase):
             extra.write_bytes(b"changed extra")
             with self.assertRaises(ValueError):verify_original(root,side,exe.name)
 
+class LegacyWindowsArchitecture(unittest.TestCase):
+    def test_pe_machine_and_optional_header_are_both_required(self):
+        import struct
+        from godot_legacy_windows_probe import require_pe_arch
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"original.exe"
+            def fixture(machine,magic,offset=64,signature=b"PE\0\0"):
+                raw=bytearray(90)
+                raw[:2]=b"MZ"
+                struct.pack_into("<I",raw,60,offset)
+                raw[64:68]=signature
+                struct.pack_into("<H",raw,68,machine)
+                struct.pack_into("<H",raw,84,2)
+                struct.pack_into("<H",raw,88,magic)
+                path.write_bytes(raw)
+            for arch,machine,magic in (("x86",0x014c,0x010b),("x64",0x8664,0x020b)):
+                fixture(machine,magic)
+                self.assertEqual(require_pe_arch(path,arch),machine)
+                with self.assertRaisesRegex(RuntimeError,"architecture differs"):
+                    require_pe_arch(path,"x64" if arch=="x86" else "x86")
+                fixture(machine,0x020b if arch=="x86" else 0x010b)
+                with self.assertRaisesRegex(RuntimeError,"architecture differs"):
+                    require_pe_arch(path,arch)
+            fixture(0x014c,0x010b,offset=0xffffffff)
+            with self.assertRaisesRegex(RuntimeError,"Invalid PE offset"):require_pe_arch(path,"x86")
+            fixture(0x014c,0x010b,signature=b"BAD!")
+            with self.assertRaisesRegex(RuntimeError,"Invalid PE header"):require_pe_arch(path,"x86")
+            path.write_bytes(b"MZ")
+            with self.assertRaisesRegex(RuntimeError,"not PE"):require_pe_arch(path,"x86")
+            with self.assertRaises(ValueError):require_pe_arch(path,"arm64")
+
 if __name__=="__main__":unittest.main()

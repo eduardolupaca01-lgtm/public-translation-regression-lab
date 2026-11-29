@@ -1,14 +1,14 @@
-name: Servidor R46 R10 - integrated four-engine acceptance (QA only)
+name: Servidor R46 R11 - integrated four-engine acceptance plus original legacy x86 (QA only)
 on:
   push:
-    branches: [feature/servidor-r46-r10-integrated]
+    branches: [feature/servidor-r46-r11-x86]
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-r46-r10.yml'
   workflow_dispatch:
 
 concurrency:
-  group: servidor-r46-r10-${{ github.ref }}
+  group: servidor-r46-r11-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -154,10 +154,40 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  legacy-x86-exports:
+    name: Godot ${{ matrix.version }} official Windows x86 export pack (QA fixture only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["1.0","1.1","2.0","2.1.6"]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Prepare original graphical exporter
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libpulse0
+      - name: Generate native scene and export using the official Windows template
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python servidor_v2/tests/godot_legacy_windows_probe.py --export "${{ matrix.version }}" --architecture x86 --out "${{ runner.temp }}/legacy-pack"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-legacy-r9-${{ matrix.version }}-x86
+          path: |
+            ${{ runner.temp }}/legacy-pack/data.pck
+            ${{ runner.temp }}/legacy-pack/receipt.json
+          if-no-files-found: error
+          retention-days: 1
+
   build-real-ia:
-    needs: [classic-required, modern-required, godot-required, godot-matrix-required, native-classic, legacy-native, legacy-contracts, legacy-exports]
+    needs: [classic-required, modern-required, godot-required, godot-matrix-required, native-classic, legacy-native, legacy-contracts, legacy-exports, legacy-x86-exports]
     if: ${{ success() }}
-    name: R10 - same full Servidor.exe, RenPy, RPG, WEB and all 19 Godot families
+    name: R11 - same full Servidor.exe, four engines, 19 Godot families and legacy x86
     runs-on: windows-latest
     timeout-minutes: 180
     env:
@@ -782,17 +812,27 @@ jobs:
           python servidor_v2/tests/godot_legacy_windows_probe.py --accept (Join-Path $env:RUNNER_TEMP "godot-legacy-packs") --installer $exe --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --packaged
           if ($LASTEXITCODE -ne 0) { throw "IA_R10_LEGACY_REAL_FAIL" }
           Write-Host "IA_R10_LEGACY_4_PACKAGED_FAMILIES_PASS"
+      - name: Godot R11 - four original 32-bit legacy exports with the same x64 Servidor.exe and genuine OPUS
+        shell: pwsh
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          $exe=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:IA_R10_PACKAGE_SHA256) { throw "IA_R11_PACKAGE_CHANGED" }
+          python servidor_v2/tests/godot_legacy_windows_probe.py --accept (Join-Path $env:RUNNER_TEMP "godot-legacy-packs") --installer $exe --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --packaged --architecture x86
+          if ($LASTEXITCODE -ne 0) { throw "IA_R11_LEGACY_X86_REAL_FAIL" }
+          Write-Host "IA_R11_LEGACY_4_X86_PACKAGED_FAMILIES_PASS"
       - name: Record full same-package acceptance, keep release blocked
         shell: pwsh
         run: |
           $exe=Join-Path $env:RUNNER_TEMP "Servidor.exe"
           $sha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($sha -ne $env:IA_R10_PACKAGE_SHA256) { throw "IA_R10_PACKAGE_CHANGED" }
-          "## R46 R10 - QA PASS (not a release)" >> $env:GITHUB_STEP_SUMMARY
+          "## R46 R11 - QA PASS (not a release)" >> $env:GITHUB_STEP_SUMMARY
           "Commit: $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
           "Same Servidor.exe SHA-256: $sha" >> $env:GITHUB_STEP_SUMMARY
           "RenPy, RPG, WEB and 19 representative Godot families passed the preserved laboratory contracts." >> $env:GITHUB_STEP_SUMMARY
-          "Godot 1.x/2.x: explicitly marked presentation-only Labels, x64 external PCK only. No commercial-game certification." >> $env:GITHUB_STEP_SUMMARY
-          "IA_R10_ALL_FOUR_ENGINES_SAME_PACKAGE_PASS sha256=$sha"
+          "Godot 1.x/2.x: explicitly marked presentation-only Labels, official x64 and x86 external PCK. No embedded legacy or commercial-game certification." >> $env:GITHUB_STEP_SUMMARY
+          "IA_R11_ALL_FOUR_ENGINES_AND_LEGACY_X86_SAME_PACKAGE_PASS sha256=$sha"
       # No encrypted or plaintext distributable package, release, or model upload.
       # The only cross-job artifacts are generated synthetic PCKs and receipts.

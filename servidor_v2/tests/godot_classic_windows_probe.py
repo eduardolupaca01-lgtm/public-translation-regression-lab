@@ -69,7 +69,8 @@ def download(version,work):
         raise RuntimeError("Editor version mismatch: "+version_text)
     return editor,template
 
-def prepare_software_gl(work):
+def prepare_software_gl(work,architecture="x64"):
+    if architecture not in ("x86","x64"):raise ValueError("Unknown QA GL architecture")
     # Test-only, per-application Mesa DLLs; no system installation and no
     # DLL is ever bundled into a Servidor release or a real player game.
     name="mesa3d-25.2.8-release-msvc.7z"
@@ -82,11 +83,11 @@ def prepare_software_gl(work):
     target=work/"software-gl";target.mkdir()
     seven=shutil.which("7z") or str(Path(os.environ["ProgramFiles"])/"7-Zip"/"7z.exe")
     subprocess.run([seven,"x",str(archive),"-o"+str(target),"-y"],check=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=180)
-    choices=[p.parent for p in target.rglob("opengl32.dll") if p.parent.name.lower()=="x64"]
-    if len(choices)!=1:raise RuntimeError("Expected one x64 OpenGL driver directory")
+    choices=[p.parent for p in target.rglob("opengl32.dll") if p.parent.name.lower()==architecture]
+    if len(choices)!=1:raise RuntimeError("Expected one "+architecture+" OpenGL driver directory")
     drivers=sorted(p for p in choices[0].glob("*.dll") if p.is_file())
     if not drivers or not any(p.name.lower()=="opengl32.dll" for p in drivers):raise RuntimeError("Software GL driver missing")
-    print("GODOT_CLASSIC_QA_MESA_SHA256",expected,"DLLs",len(drivers),flush=True)
+    print("GODOT_CLASSIC_QA_MESA_SHA256",expected,architecture,"DLLs",len(drivers),flush=True)
     return drivers
 
 def install_test_gl(drivers,folder):
