@@ -10,21 +10,23 @@ import (
 
 func iaCreateGodotControls(ui *iaUI){
  h:=ui.hwnd
- ui.godotInfo=iaControl(h,"STATIC","1. Selecciona EXE, PCK o project.godot (piloto Godot 3.x/4.x):",0,230,187,780,34,0)
+ ui.godotInfo=iaControl(h,"STATIC","1. Selecciona EXE, PCK o project.godot (Godot 1.x–4.x; antiguos: piloto explícito):",0,230,187,780,34,0)
  ui.godotInput=iaControl(h,"EDIT","",iaWSBorder|iaESReadOnly,230,227,597,44,0)
  ui.godotBrowse=iaControl(h,"BUTTON","EXE / GODOT",0,843,226,169,46,iaCmdGodotBrowse)
  ui.godotInstall=iaControl(h,"BUTTON","2. INSTALAR PILOTO",0,230,302,326,59,iaCmdGodotInstall)
  ui.godotCheck=iaControl(h,"BUTTON","Estado IA Traductora",0,566,302,446,59,iaCmdGodotStatus)
+ ui.godotPlay=iaControl(h,"BUTTON","3. JUGAR GODOT ANTIGUO (QA)",0,230,367,782,38,iaCmdGodotPlay)
  ui.godotLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
- ui.godotStatus=iaControl(h,"STATIC","Godot R5: perfiles 3.x/4.x; otros formatos en diagnóstico.",0,230,664,773,39,0)
+ ui.godotStatus=iaControl(h,"STATIC","Godot R9: 1.x/2.x experimental; 3.x/4.x sin cambios.",0,230,664,773,39,0)
  ui.godotRecover=iaControl(h,"BUTTON","Restaurar Godot",0,501,710,274,36,iaCmdGodotRecover)
- iaGodotLog(ui,"[IA_GODOT_R5] OPUS local. Perfiles 3.x y 4.x en validación. Originales intactos.")
+ iaGodotLog(ui,"[IA_GODOT_R9] OPUS local. Godot antiguo: solo presentación autorizada y lanzamiento verificado.")
 }
 func iaGodotLog(ui *iaUI,s string){
  if ui.godotLogText!=""{ui.godotLogText+="\r\n"};ui.godotLogText+=s
  if ui.godotLogs!=0{iaSet(ui.godotLogs,ui.godotLogText);iaSendMessage.Call(ui.godotLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.godotLogs,0x00B7,0,0)}
 }
 func iaRefreshGodot(ui *iaUI){
+ if ui.godotPlay!=0{show,enable:=uintptr(0),uintptr(0);if ui.godotActive&&ui.godotLegacy{show=5;if !ui.busy&&ui.godotPlayReady{enable=1}};iaShowWindow.Call(ui.godotPlay,show);iaEnableWindow.Call(ui.godotPlay,enable);iaInvalidateRect.Call(ui.godotPlay,0,1)}
  for _,h:=range []uintptr{ui.godotBrowse,ui.godotInstall,ui.godotRecover,ui.godotCheck}{
   if h==0{continue};v:=uintptr(0)
   if ui.godotActive&&!ui.busy&&(h==ui.godotBrowse||(h==ui.godotCheck&&ui.godotFile!="")||(h==ui.godotInstall&&ui.godotReady)||(h==ui.godotRecover&&ui.godotRecoverReady)){v=1}
@@ -35,7 +37,7 @@ func iaGodotSelect(ui *iaUI){
  filter:=utf16.Encode([]rune("Godot EXE, PCK, proyecto\x00*.exe;*.pck;project.godot\x00\x00"))
  p,e:=iaChooseFile(ui.hwnd,filter,"Selecciona una COPIA cerrada de Godot")
  if e!=nil{iaGodotLog(ui,"IA_GODOT_SELECTOR_ERROR");return};if p==""{return}
- ui.godotFile="";ui.godotReady=false;ui.godotRecoverReady=false;iaSet(ui.godotInput,"");defer iaRefreshGodot(ui)
+ ui.godotFile="";ui.godotReady=false;ui.godotRecoverReady=false;ui.godotLegacy=false;ui.godotPlayReady=false;iaSet(ui.godotInput,"");defer iaRefreshGodot(ui)
  if _,_,owned:=godotRecoverySelection(p);owned==nil{
   ui.godotFile=p;ui.godotRecoverReady=true;iaSet(ui.godotInput,p)
  }
@@ -50,24 +52,28 @@ func iaGodotSelect(ui *iaUI){
   if ui.godotRecoverReady{iaGodotLog(ui,"IA_GODOT_RESTAURACION_PROPIA_DISPONIBLE");iaSet(ui.godotStatus,"Original no verificado. Puedes restaurar solo el complemento propio.")}
   return
  }
- ui.godotFile=p;ui.godotReady=d.installable();iaSet(ui.godotInput,p);iaGodotLog(ui,d.summary())
+ ui.godotFile=p;iaGodotSetActions(ui,d);iaSet(ui.godotInput,p);iaGodotLog(ui,d.summary())
+ if ui.godotLegacy{
+  if ui.godotPlayReady{iaSet(ui.godotStatus,"Piloto antiguo instalado. Pulsa JUGAR GODOT ANTIGUO.")}else if ui.godotReady{iaSet(ui.godotStatus,"Piloto antiguo: solo Label autorizados. Instala en una copia cerrada.")}else{iaSet(ui.godotStatus,"Piloto antiguo bloqueado: revisa estado o restaura archivos propios.")};return
+ }
  if ui.godotReady{iaSet(ui.godotStatus,"Perfil Godot candidato. Cierra la copia del juego antes de instalar.")}else{iaSet(ui.godotStatus,"Godot "+d.Version+": solo diagnóstico; instalación no habilitada. "+d.Block)}
 }
 func iaGodotAction(ui *iaUI,restore bool){
  if ui.busy||!ui.godotActive||(restore&&!ui.godotRecoverReady)||(!restore&&!ui.godotReady){return}
  question:="Instalar piloto propio en una COPIA cerrada del juego Godot compatible. No modifica EXE/PCK ni inicia el juego. ¿Continuar?"
+ if ui.godotLegacy&&!restore{question="Instalar el piloto EXPERIMENTAL 1.x/2.x en una copia cerrada. Solo Label de presentación autorizados. Después usa JUGAR GODOT ANTIGUO. ¿Continuar?"}
  if restore{question="Retirar el complemento Godot propio. Se conserva memoria y archivos originales. ¿Continuar?"}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · Godot"))),0x24|0x100)
  if yes!=6{return}
  ui.busy=true;iaRefreshGodot(ui);iaSet(ui.godotStatus,"Verificando archivos...")
- selected:=ui.godotFile
+ selected:=ui.godotFile;legacy:=ui.godotLegacy
  go func(){
   result:="IA_GODOT_FALLO"
   defer func(){if recover()!=nil{result="IA_GODOT_FALLO"};ui.mu.Lock();ui.godotResult=result;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMGodotDone,0,0)}()
   var e error
   if restore{e=godotRecover(selected);if e==nil{result="IA_GODOT_RESTAURADO"}}else{
    var source string;source,e=os.Executable()
-   if e==nil{var p *packageReader;p,e=readPackage(source);if e==nil{defer p.Close();e=godotInstall(selected,p)}}
+   if e==nil{var p *packageReader;p,e=readPackage(source);if e==nil{defer p.Close();if legacy{e=godotInstallLegacy(selected,p)}else{e=godotInstall(selected,p)}}}
    if e==nil{result="IA_GODOT_INSTALADO_PILOTO"}
   }
   if e!=nil{result=iaSafeInstallCode(e.Error())}
@@ -76,6 +82,7 @@ func iaGodotAction(ui *iaUI,restore bool){
 func iaGodotFinish(ui *iaUI){
  ui.mu.Lock();s:=ui.godotResult;ui.godotResult="";ui.mu.Unlock();ui.busy=false
  _,_,e:=godotRecoverySelection(ui.godotFile);ui.godotRecoverReady=e==nil
+ if d,err:=detectGodot(ui.godotFile);err==nil{iaGodotSetActions(ui,d)}else{ui.godotReady=false;ui.godotPlayReady=false}
  iaRefreshGodot(ui)
  iaGodotLog(ui,"["+s+"]");iaSet(ui.godotStatus,s)
 }
@@ -83,4 +90,29 @@ func iaGodotStatus(ui *iaUI){
  if ui.godotFile==""{return}
  s,e:=godotStatus(ui.godotFile);if e!=nil{iaGodotLog(ui,iaSafeInstallCode(e.Error()));return}
  iaGodotLog(ui,s);iaSet(ui.godotStatus,s)
+}
+
+func iaGodotSetActions(ui *iaUI,d godotDetection){
+ ui.godotLegacy=godotLegacyCandidate(d)
+ ui.godotReady=d.installable()
+ ui.godotPlayReady=false
+ if ui.godotLegacy{ui.godotReady,ui.godotPlayReady=godotLegacyUIActions(d)}
+}
+func iaGodotPlay(ui *iaUI){
+ if ui.busy||!ui.godotActive||!ui.godotLegacy||!ui.godotPlayReady{return}
+ selected:=ui.godotFile
+ d,e:=detectGodot(selected);if e!=nil{ui.godotPlayReady=false;iaRefreshGodot(ui);iaGodotLog(ui,iaSafeInstallCode(e.Error()));return}
+ _,ready:=godotLegacyUIActions(d)
+ if !ready{iaGodotSetActions(ui,d);iaRefreshGodot(ui);iaGodotLog(ui,"IA_GODOT_LEGACY_NO_LISTO");return}
+ question:="Abrir el EXE original de esta copia mediante la IA local verificada. El Servidor espera hasta que cierres el juego. No es una versión certificada. ¿Continuar?"
+ yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · Godot antiguo (QA)"))),0x24|0x100)
+ if yes!=6{return}
+ ui.busy=true;iaRefreshGodot(ui);iaSet(ui.godotStatus,"Verificando motor y juego. Cierra el juego para terminar la sesión.")
+ go func(){
+  result:="IA_GODOT_LEGACY_FALLO"
+  defer func(){if recover()!=nil{result="IA_GODOT_LEGACY_FALLO"};ui.mu.Lock();ui.godotResult=result;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMGodotDone,0,0)}()
+  source,e:=os.Executable()
+  if e==nil{var p *packageReader;p,e=readPackage(source);if e==nil{defer p.Close();e=godotPlayLegacy(selected,p)}}
+  if e==nil{result="IA_GODOT_LEGACY_SESION_CERRADA"}else{result=iaSafeInstallCode(e.Error())}
+ }()
 }
