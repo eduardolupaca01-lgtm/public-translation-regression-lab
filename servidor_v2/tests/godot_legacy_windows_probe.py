@@ -23,6 +23,7 @@ from godot_legacy12_probe import ASSETS, BRIDGE, PAIRS, SIDE, download, sha
 from godot_exported_probe import BASE, build, run, verify_original
 from godot_real_probe import PATTERNS, expected_engine, read_memory
 from godot_classic_windows_probe import prepare_software_gl, install_test_gl
+from godot_legacy_controls_fixture import controls_game
 
 TEMPLATES={
     "1.0":("Godot_v1.0_stable_export_templates.tpz",78340694,"683f8b5b67916ef04a4158359a6099355c2cd7acca3157322d16f9aa6c360775"),
@@ -332,7 +333,7 @@ def export_payload(exe,template,version,embedded):
     return None
 
 
-def export_fixture(version,out,architecture="x64",embedded=False):
+def export_fixture(version,out,architecture="x64",embedded=False,controls=False):
     if sys.platform!="linux":raise RuntimeError("Official isolated Linux exporter required")
     out=out.resolve()
     out.mkdir(parents=True,exist_ok=False)
@@ -351,7 +352,7 @@ def export_fixture(version,out,architecture="x64",embedded=False):
         project=work/"source";project.mkdir()
         files={
             "engine.cfg":'[application]\nname="Legacy exported QA"\nmain_scene="res://probe.scn"\n[autoload]\nOriginalGame="res://original.gd"\n[display]\nwidth=1024\nheight=576\n[locale]\ntest="en"\n',
-            "game.gd":GAME,"original.gd":ORIGINAL,
+            "game.gd":controls_game(GAME) if controls else GAME,"original.gd":ORIGINAL,
         }
         for path,value in files.items():(project/path).write_text(value,encoding="utf8")
         (project/"generate.gd").write_text(GENERATOR,encoding="utf8")
@@ -411,7 +412,7 @@ def export_fixture(version,out,architecture="x64",embedded=False):
                 raise RuntimeError("Wrong original version-0 PCK header")
             pack=out/"data.pck"
             shutil.copyfile(original_pack,pack)
-        receipt={"schema":EMBEDDED_SCHEMA if embedded else SCHEMA,"layout":"embedded-pck" if embedded else "external-pck",
+        receipt={"schema":EMBEDDED_SCHEMA if embedded else SCHEMA,"layout":"embedded-pck" if embedded else "external-pck","controls":controls,
                  "version":version,"architecture":architecture,"commit":os.environ["GITHUB_SHA"],
                  "template_archive_sha256":archive_hash,"template_sha256":sha(template),"exporter":exporter_kind,
                  "template_size":template.stat().st_size,"exported_exe_sha256":sha(exe),"exported_exe_size":exe.stat().st_size,
@@ -420,7 +421,7 @@ def export_fixture(version,out,architecture="x64",embedded=False):
         (out/"receipt.json").write_text(json.dumps(receipt,sort_keys=True),encoding="utf8")
         print("GODOT_R12_OFFICIAL_EMBEDDED_EXPORT_PASS" if embedded else "GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,exporter_kind,architecture,flush=True)
 
-def launch(installer,bundle,root,work,tag,mode,embedded=False):
+def launch(installer,bundle,root,work,tag,mode,embedded=False,controls=False):
     receipt=work/(tag+".receipt")
     log=work/(tag+".log")
     env=dict(os.environ,IA_GODOT_R9_RECEIPT=str(receipt),IA_GODOT_R9_MODE=mode)
@@ -452,7 +453,8 @@ def launch(installer,bundle,root,work,tag,mode,embedded=False):
         print(tag,wanted,flush=True)
         return None
     observed=json.loads(result)
-    if set(observed)!=set(PAIRS):raise RuntimeError("Incomplete native source coverage")
+    if set(observed)!=(set(PAIRS)|({"Continue please"} if controls else set())):raise RuntimeError("Incomplete native source coverage")
+    if controls and "GODOT_R13_NATIVE_CONTROLS_PASS" not in output:raise RuntimeError("Missing native controls proof")
     for source,target in observed.items():
         if not isinstance(target,str) or target.strip()==source or not re.search(PATTERNS[source],unicodedata.normalize("NFC",target),re.I) or re.search(r"[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9d\ufffd]",target):
             raise RuntimeError("Actual Spanish semantic check failed: "+repr((source,target)))
@@ -464,15 +466,16 @@ def launch(installer,bundle,root,work,tag,mode,embedded=False):
     print(tag,"GODOT_R9_REAL_NATIVE_PASS",json.dumps(observed,ensure_ascii=False),flush=True)
     return observed
 
-def stats(root,cold,previous=None):
+def stats(root,cold,previous=None,controls=False):
     data=json.loads((root/SIDE/"worker-stats-v1.json").read_text("utf8"))
     session=data.get("session","")
-    calls={"en":2,"ja":1} if cold else {"en":0,"ja":0}
-    if data.get("schema")!="ia-godot-worker-stats-v1" or not re.fullmatch(r"[a-f0-9]{32}",session) or session==previous or data.get("model_calls")!=calls or data.get("cache_hits")!=(0 if cold else 3) or data.get("accepted")!=(3 if cold else 0) or data.get("rejected")!=0:
+    count=4 if controls else 3
+    calls={"en":count-1,"ja":1} if cold else {"en":0,"ja":0}
+    if data.get("schema")!="ia-godot-worker-stats-v1" or not re.fullmatch(r"[a-f0-9]{32}",session) or session==previous or data.get("model_calls")!=calls or data.get("cache_hits")!=(0 if cold else count) or data.get("accepted")!=(count if cold else 0) or data.get("rejected")!=0:
         raise RuntimeError("Legacy real inference/cache contract: "+repr(data))
     return session
 
-def accept(artifact_root,installer,worker,models,packaged=False,architecture="x64",embedded=False):
+def accept(artifact_root,installer,worker,models,packaged=False,architecture="x64",embedded=False,controls=False,versions=None):
     if sys.platform!="win32":raise RuntimeError("Actual Windows runtime required")
     expected=expected_engine(worker,models)
     identity=hashlib.sha256(json.dumps({k:v for k,v in expected.items() if k.startswith("models/")},sort_keys=True).encode()).hexdigest()
@@ -489,14 +492,15 @@ def accept(artifact_root,installer,worker,models,packaged=False,architecture="x6
         else:
             print("GODOT_R10_LEGACY_SELF_PACKAGE_SHA256",package_sha,flush=True)
         failures=[]
-        for version in ASSETS:
+        for version in (versions if versions is not None else ASSETS):
             try:
                 with tempfile.TemporaryDirectory(prefix="family-"+version+"-",dir=work,ignore_cleanup_errors=True) as case:
                     sub=Path(case)
-                    fixture=artifact_root/(("godot-legacy-r12-"+version+"-"+architecture) if embedded else ("godot-legacy-r9-"+version+("-x86" if architecture=="x86" else "")))
+                    kind="embedded" if embedded else "external"
+                    fixture=artifact_root/(("godot-legacy-r13-"+version+"-"+architecture+"-"+kind) if controls else (("godot-legacy-r12-"+version+"-"+architecture) if embedded else ("godot-legacy-r9-"+version+("-x86" if architecture=="x86" else ""))))
                     r=json.loads((fixture/"receipt.json").read_text("utf8"))
                     pack=fixture/("embedded-tail.bin" if embedded else "data.pck")
-                    if r.get("schema")!=(EMBEDDED_SCHEMA if embedded else SCHEMA) or r.get("layout","external-pck")!=("embedded-pck" if embedded else "external-pck") or r.get("version")!=version or r.get("architecture")!=architecture or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("source",{}).get("game.gd")!=digest_text(GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
+                    if r.get("schema")!=(EMBEDDED_SCHEMA if embedded else SCHEMA) or r.get("layout","external-pck")!=("embedded-pck" if embedded else "external-pck") or r.get("version")!=version or r.get("architecture")!=architecture or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("controls",False)!=controls or r.get("source",{}).get("game.gd")!=digest_text(controls_game(GAME) if controls else GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
                         raise RuntimeError("Wrong same-run original export receipt")
                     template,archive_hash=download_templates(version,sub,architecture=architecture)
                     if archive_hash!=r["template_archive_sha256"] or sha(template)!=r["template_sha256"]:
@@ -523,7 +527,7 @@ def accept(artifact_root,installer,worker,models,packaged=False,architecture="x6
                     # not the architecture of the separate OPUS worker.
                     require_pe_arch(root/"opengl32.dll",architecture)
                     originals={p.name:sha(p) for p in root.iterdir() if p.is_file()}
-                    launch(installer,bundle,root,sub,"plain","plain",embedded=embedded)
+                    launch(installer,bundle,root,sub,"plain","plain",embedded=embedded,controls=controls)
                     report=run([installer,"--godot-inspect","--game",exe])
                     kind="embedded-pck" if embedded else "external-pck"
                     if "piloto_antiguo_cli=true" not in report or "formato_pck=0" not in report or "tipo="+kind not in report:
@@ -544,31 +548,32 @@ def accept(artifact_root,installer,worker,models,packaged=False,architecture="x6
                     if owner.get("engine_sha256")!=expected or owner.get("bridge_sha256")!=sha(BRIDGE) or owner.get("target",{}).get("launcher_sha256")!=originals["Game.exe"] or owner.get("target",{}).get("kind")!=kind or owner.get("target",{}).get("launcher")!="Game.exe" or owner.get("target",{}).get("pack")!=("Game.exe" if embedded else "data.pck") or owner.get("target",{}).get("pack_sha256")!=originals["Game.exe" if embedded else "data.pck"]:
                         raise RuntimeError("Original export/model ownership differs")
                     if (side/"memory-v1.sqlite3").exists():raise RuntimeError("Installer seeded translation memory")
-                    observed=launch(installer,bundle,root,sub,"cold","installed",embedded=embedded)
-                    session=stats(root,True)
+                    observed=launch(installer,bundle,root,sub,"cold","installed",embedded=embedded,controls=controls)
+                    session=stats(root,True,controls=controls)
                     read_memory(root,identity,observed)
-                    if launch(installer,bundle,root,sub,"warm","installed",embedded=embedded)!=observed:
+                    if launch(installer,bundle,root,sub,"warm","installed",embedded=embedded,controls=controls)!=observed:
                         raise RuntimeError("Warm cache changed native translation")
-                    session=stats(root,False,session)
+                    session=stats(root,False,session,controls=controls)
                     prior=read_memory(root,identity,observed)
                     moved=sub/"Relocated copy"
                     shutil.copytree(root,moved)
                     if read_memory(moved,identity,observed)!=prior:raise RuntimeError("Portable memory changed")
-                    if launch(installer,bundle,moved,sub,"relocated","installed",embedded=embedded)!=observed:
+                    if launch(installer,bundle,moved,sub,"relocated","installed",embedded=embedded,controls=controls)!=observed:
                         raise RuntimeError("Relocated native result differs")
-                    stats(moved,False,session)
+                    stats(moved,False,session,controls=controls)
                     prior_moved=read_memory(moved,identity,observed)
                     run([installer,"--godot-recover","--game",moved/"Game.exe"])
                     verify_original(moved,originals)
                     if read_memory(moved,identity,observed)!=prior_moved:raise RuntimeError("Relocated restore changed memory")
-                    launch(installer,bundle,moved,sub,"relocated-restored","plain",embedded=embedded)
-                    launch(installer,bundle,root,sub,"missing","missing",embedded=embedded)
+                    launch(installer,bundle,moved,sub,"relocated-restored","plain",embedded=embedded,controls=controls)
+                    launch(installer,bundle,root,sub,"missing","missing",embedded=embedded,controls=controls)
                     if read_memory(root,identity,observed)!=prior:raise RuntimeError("Missing mailbox changed memory")
                     run(recover)
                     verify_original(root,originals)
                     if cfg.exists() or (root/"ia_godot_bridge").exists() or read_memory(root,identity,observed)!=prior:
                         raise RuntimeError("Restore left activation or changed memory")
-                    launch(installer,bundle,root,sub,"restored","plain",embedded=embedded)
+                    launch(installer,bundle,root,sub,"restored","plain",embedded=embedded,controls=controls)
+                    if controls:print("GODOT_R13_REAL_CONTROLS_FAMILY_PASS",version,architecture,"embedded" if embedded else "external",flush=True)
                     print("GODOT_R9_REAL_WINDOWS_FAMILY_PASS",version,flush=True)
                     if embedded:
                         if any(x.suffix.lower()==".pck" for x in root.iterdir()) or any(x.suffix.lower()==".pck" for x in moved.iterdir()):
@@ -598,11 +603,15 @@ def main():
     p.add_argument("--packaged",action="store_true",help="Use the full Servidor.exe itself, without a QA-only payload")
     p.add_argument("--architecture",choices=sorted(ARCH_PE),default="x64")
     p.add_argument("--embedded",action="store_true",help="Use official single-EXE export with appended PCK v0")
+    p.add_argument("--controls",action="store_true",help="R13 native controls fixture")
+    p.add_argument("--versions",nargs="+",choices=ASSETS,help="Limit acceptance to explicit versions")
     a=p.parse_args()
+    if a.versions and (not a.accept or len(set(a.versions))!=len(a.versions)):
+        p.error("--versions requires acceptance and distinct versions")
     if a.export and a.out and not a.accept and not a.packaged:
-        export_fixture(a.export,a.out,architecture=a.architecture,embedded=a.embedded)
+        export_fixture(a.export,a.out,architecture=a.architecture,embedded=a.embedded,controls=a.controls)
     elif a.accept and a.installer and a.worker and a.models and not a.export:
-        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)),packaged=a.packaged,architecture=a.architecture,embedded=a.embedded)
+        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)),packaged=a.packaged,architecture=a.architecture,embedded=a.embedded,controls=a.controls,versions=a.versions)
     else:
         p.error("Specify --export VERSION --out DIR or --accept DIR --installer EXE --worker EXE --models DIR")
 

@@ -1,6 +1,6 @@
 extends Node
-# Experimental legacy 1.x/2.x presentation-only adapter.
-# Do NOT embed in Servidor or activate for commercial games until certified.
+# Legacy 1.x/2.x presentation-only adapter (R13 controlled profile).
+# Only explicitly authorized native display surfaces may be changed.
 # A trusted outside launcher supplies an owned per-session mailbox.
 # This bridge never launches an executable, installs resources or connects
 # to a remote service. Legacy 1.x lacks the modern worker SHA256 binding.
@@ -10,7 +10,6 @@ var mailbox=""
 var token=""
 var phase="Motor no disponible"
 var locale=""
-var catalog=null
 var queue=[]
 var seen={}
 var resolved={}
@@ -47,9 +46,6 @@ func _ready():
         return
     print("IA_GODOT_LEGACY_SESSION_VERIFIED")
     locale=TranslationServer.get_locale()
-    catalog=Translation.new()
-    catalog.set_locale(locale)
-    TranslationServer.add_translation(catalog)
     connected=true
     phase="Traduciendo"
 
@@ -113,25 +109,63 @@ func _plain(s):
             return false
     return true
 
-func _candidate(n):
-    # The old native Label setter stores translated text in the property.
-    # Only the explicitly marked presentation-only surface is safe in
-    # this first prototype; no assumption about game logic reading text.
-    if not n.is_type("Label") or not n.is_visible() or not n.can_translate_messages():
-        return ""
+func _marked(n):
+    # Old setters store their argument in the public text property.
+    # Explicit authorization is indispensable; do not infer it from
+    # a node's name, visibility, class alone or absence of a script.
+    if not n.is_visible() or not n.can_translate_messages():
+        return false
     if n.get_script()!=null or not n.has_meta("ia_legacy_display_only"):
+        return false
+    return n.get_meta("ia_legacy_display_only")==true
+
+func _target(s):
+    if not _plain(s) or own_targets.has(s):
         return ""
-    if n.get_meta("ia_legacy_display_only")!=true:
+    # Never replace an existing native catalogue entry. In particular,
+    # do not install a global Translation resource: it would also change
+    # unmarked controls sharing the same source.
+    if str(TranslationServer.translate(s))!=s:
         return ""
-    var p=n.get_percent_visible()
-    if p>=0 and p<1:
+    if resolved.has(s):
+        var t=resolved[s]
+        if str(TranslationServer.translate(t))==t:
+            return t
         return ""
-    return n.get_text()
+    if not seen.has(s) and seen.size()<MAX_QUEUE:
+        seen[s]=true
+        queue.append(s)
+    return ""
+
+func _apply_text(n):
+    var s=n.get_text()
+    var target=_target(s)
+    if not target.empty() and n.get_text()==s:
+        n.set_text(target)
+        if n.get_text()==target:
+            own_targets[target]=true
+            applied+=1
+
+func _apply_item(n,index):
+    # A popup must be independently authorized. Only its caption is
+    # writable; the item ID, metadata, flags and signals are untouched.
+    if n.is_item_separator(index) or not n.get_item_submenu(index).empty():
+        return
+    var s=n.get_item_text(index)
+    var target=_target(s)
+    if not target.empty() and n.get_item_text(index)==s:
+        n.set_item_text(index,target)
+        if n.get_item_text(index)==target:
+            own_targets[target]=true
+            applied+=1
 
 func _scan():
-    # Bounded work, no stored live node references across frames.
+    # Bounded traversal and menu work; no live node references retained
+    # across frames. Never translate inputs, rich markup, scripted or
+    # unmarked nodes, partial typewriter labels or selection state.
     var nodes=[get_tree().get_root()]
     var i=0
+    var menu_budget=128
     while i<nodes.size() and i<256:
         var n=nodes[i]
         i+=1
@@ -140,29 +174,23 @@ func _scan():
         for child in n.get_children():
             if nodes.size()<256:
                 nodes.append(child)
-        var s=_candidate(n)
-        if not _plain(s) or own_targets.has(s):
-            continue
-        if resolved.has(s):
-            var target=resolved[s]
-            var current_translation=str(TranslationServer.translate(s))
-            if current_translation==s:
-                catalog.add_message(s,target)
-            if current_translation!=s and current_translation!=target:
-                # An existing native catalogue owns this source.
+        if n.is_type("Label"):
+            if not _marked(n):
                 continue
-            if str(catalog.get_message(s))==target and n.get_text()==s:
-                # Native legacy XL_MESSAGE setter, not overlay/OCR.
-                n.set_text(s)
-                if n.get_text()==target:
-                    own_targets[target]=true
-                    applied+=1
-            continue
-        if str(TranslationServer.translate(s))!=s:
-            continue
-        if not seen.has(s) and seen.size()<MAX_QUEUE:
-            seen[s]=true
-            queue.append(s)
+            var p=n.get_percent_visible()
+            if p>=0 and p<1:
+                continue
+            _apply_text(n)
+        elif n.is_type("Button") and not n.is_type("OptionButton"):
+            if _marked(n):
+                _apply_text(n)
+        elif n.is_type("PopupMenu"):
+            if not _marked(n):
+                continue
+            var count=min(n.get_item_count(),min(64,menu_budget))
+            for index in range(count):
+                _apply_item(n,index)
+                menu_budget-=1
 
 func _disconnect(message):
     connected=false
@@ -267,6 +295,3 @@ func _input(event):
         _refresh_hud()
         get_tree().set_input_as_handled()
 
-func _exit_tree():
-    if catalog!=null:
-        TranslationServer.remove_translation(catalog)

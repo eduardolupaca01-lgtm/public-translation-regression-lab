@@ -31,7 +31,10 @@ var godotBridgeLegacy12 []byte
 // The exact prior bridge is embedded for ownership/recovery only, never installed.
 //go:embed godot_assets/bridge_legacy12_r8.recovery
 var godotBridgeLegacy12R8 []byte
-func godotLegacyBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12)||value==hash(godotBridgeLegacy12R8)}
+//go:embed godot_assets/bridge_legacy12_r12.recovery
+var godotBridgeLegacy12R12 []byte
+func godotLegacyHistoricalBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12R8)||value==hash(godotBridgeLegacy12R12)}
+func godotLegacyBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12)||godotLegacyHistoricalBridgeSHA(value)}
 const godotSide="IA Traductora Godot"
 const godotHook="ia_godot_bridge"
 const godotSchema="ia-servidor-godot-r1"
@@ -311,7 +314,7 @@ func godotInstallProfile(selected string,p *packageReader,legacy bool)error{
  fresh:=godotAbsent(side)
  if fresh{if e=godotStage(filepath.Join(stage,godotSide),p,want,target,bridge);e!=nil{return e}}else{
   m,e:=godotOwnerAt(side);if e!=nil{return e};if e=godotIdle(side);e!=nil{return e};if !godotSameTarget(m.Target,target){return godotErr("JUEGO_ORIGINAL_DISTINTO")}
-  upgradeLegacy:=legacy&&m.Bridge==hash(godotBridgeLegacy12R8)&&hash(bridge)==hash(godotBridgeLegacy12)
+  upgradeLegacy:=legacy&&godotLegacyHistoricalBridgeSHA(m.Bridge)&&hash(bridge)==hash(godotBridgeLegacy12)
   if m.Bridge!=hash(bridge)&&!upgradeLegacy{return godotErr("ADAPTADOR_VERSION_DISTINTA")}
   if e=godotVerifyEngine(side,m,want);e!=nil||upgradeLegacy{
    // Only repair a previously restored owned installation. The cache
@@ -371,6 +374,6 @@ func godotStatus(selected string)(string,error){
  b,e=godotRead(filepath.Join(d.Root,godotHook,"bridge.gd"),256<<10)
  if e!=nil||hash(b)!=m.Bridge{return d.summary()+" | PUENTE ALTERADO",nil}
  if e=godotVerifyEngine(filepath.Join(d.Root,godotSide),m,m.Engine);e!=nil{return d.summary()+" | MOTOR INCOMPLETO: restaurar y reinstalar; conservar memoria",nil}
- if godotLegacyCandidate(d){return d.summary()+" | PILOTO ANTIGUO INSTALADO; requiere lanzamiento verificado; solo Label de presentacion autorizados",nil}
+ if godotLegacyCandidate(d){return d.summary()+" | PILOTO ANTIGUO INSTALADO; requiere lanzamiento verificado; solo controles de presentacion autorizados",nil}
  return d.summary()+" | ARCHIVOS INSTALADOS; confirmar activacion con F10",nil
 }

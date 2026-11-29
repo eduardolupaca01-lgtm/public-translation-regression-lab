@@ -54,14 +54,14 @@ func iaGodotSelect(ui *iaUI){
  }
  ui.godotFile=p;iaGodotSetActions(ui,d);iaSet(ui.godotInput,p);iaGodotLog(ui,d.summary())
  if ui.godotLegacy{
-  if ui.godotPlayReady{iaSet(ui.godotStatus,"Piloto antiguo instalado. Pulsa JUGAR GODOT ANTIGUO.")}else if ui.godotReady{iaSet(ui.godotStatus,"Piloto antiguo: solo Label autorizados. Instala en una copia cerrada.")}else{iaSet(ui.godotStatus,"Piloto antiguo bloqueado: revisa estado o restaura archivos propios.")};return
+  if ui.godotPlayReady{iaSet(ui.godotStatus,"Piloto antiguo instalado. Pulsa JUGAR GODOT ANTIGUO.")}else if ui.godotReady{iaSet(ui.godotStatus,"Piloto antiguo: controles de presentación autorizados. Instala en una copia cerrada.")}else{iaSet(ui.godotStatus,"Piloto antiguo bloqueado: revisa estado o restaura archivos propios.")};return
  }
  if ui.godotReady{iaSet(ui.godotStatus,"Perfil Godot candidato. Cierra la copia del juego antes de instalar.")}else{iaSet(ui.godotStatus,"Godot "+d.Version+": solo diagnóstico; instalación no habilitada. "+d.Block)}
 }
 func iaGodotAction(ui *iaUI,restore bool){
  if ui.busy||!ui.godotActive||(restore&&!ui.godotRecoverReady)||(!restore&&!ui.godotReady){return}
  question:="Instalar piloto propio en una COPIA cerrada del juego Godot compatible. No modifica EXE/PCK ni inicia el juego. ¿Continuar?"
- if ui.godotLegacy&&!restore{question="Instalar el piloto EXPERIMENTAL 1.x/2.x en una copia cerrada. Solo Label de presentación autorizados. Después usa JUGAR GODOT ANTIGUO. ¿Continuar?"}
+ if ui.godotLegacy&&!restore{question="Instalar el piloto EXPERIMENTAL 1.x/2.x en una copia cerrada. Solo controles de presentación autorizados. Después usa JUGAR GODOT ANTIGUO. ¿Continuar?"}
  if restore{question="Retirar el complemento Godot propio. Se conserva memoria y archivos originales. ¿Continuar?"}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · Godot"))),0x24|0x100)
  if yes!=6{return}
