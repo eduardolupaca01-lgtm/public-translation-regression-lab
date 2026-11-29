@@ -3,6 +3,7 @@ extends Node
 # Servidor until native source and actual Windows export tests pass.
 const SCHEMA = "ia-servidor-godot-r1"
 const CAPACITY = 4096
+const MAX_INDEXED_SURFACES = 100000
 var root_dir = ""
 var side = ""
 var nonce = ""
@@ -35,6 +36,13 @@ var elapsed = 0.0
 var expanded = false
 var rows = []
 var walk = []
+var surface_index = {}
+var bootstrap_stack = []
+var index_ready = false
+var index_overflow = 0
+var indexed_world_nodes = 0
+var rejected_filter = 0
+var rejected_model = 0
 var cursor = 0
 var scene_id = 0
 var keys = RegEx.new()
@@ -75,6 +83,9 @@ func _ready():
     add_child(request)
     request.connect("request_completed",self,"_received")
     _reset_catalog()
+    get_tree().connect("node_added",self,"_track_surface")
+    get_tree().connect("node_removed",self,"_untrack_surface")
+    _begin_index()
     verifier=Thread.new()
     checking=verifier.start(self,"_verify_thread",null)==OK
     if not checking:
@@ -250,6 +261,54 @@ func _consider(s,full,priority,proposed,revealing):
 var scan_proposed={}
 var scan_revealing={}
 
+func _track_surface(n):
+    if not (n is Label or n is Button or n is PopupMenu):
+        return
+    if n==self or is_a_parent_of(n):
+        return
+    var id=n.get_instance_id()
+    if not surface_index.has(id) and surface_index.size()>=MAX_INDEXED_SURFACES:
+        index_overflow+=1
+        return
+    surface_index[id]=weakref(n)
+
+func _untrack_surface(n):
+    var id=n.get_instance_id()
+    if surface_index.has(id):
+        surface_index.erase(id)
+        if index_overflow>0 and index_ready:
+            _begin_index()
+
+func _begin_index():
+    bootstrap_stack=[{"ref":weakref(get_tree().get_root()),"next":-2}]
+    index_ready=false
+    indexed_world_nodes=0
+    index_overflow=0
+
+func _index_step():
+    var budget=1024
+    var until=OS.get_ticks_msec()+4
+    while budget>0 and not bootstrap_stack.empty() and OS.get_ticks_msec()<until:
+        budget-=1
+        var i=bootstrap_stack.size()-1
+        var frame=bootstrap_stack[i]
+        var node=frame["ref"].get_ref()
+        if node==null or not node.is_inside_tree() or node==self or is_a_parent_of(node):
+            bootstrap_stack.remove(i)
+            continue
+        if int(frame["next"])==-2:
+            indexed_world_nodes+=1
+            _track_surface(node)
+            frame["next"]=node.get_child_count()-1
+        var next=min(int(frame["next"]),node.get_child_count()-1)
+        if next<0:
+            bootstrap_stack.remove(i)
+            continue
+        frame["next"]=next-1
+        bootstrap_stack[i]=frame
+        bootstrap_stack.append({"ref":weakref(node.get_child(next)),"next":-2})
+    index_ready=bootstrap_stack.empty()
+
 func _scan():
     var scene=get_tree().get_current_scene()
     var id=scene.get_instance_id() if scene!=null else 0
@@ -264,7 +323,7 @@ func _scan():
         queued.clear()
         urgent.clear()
     if walk.empty() or cursor>=walk.size():
-        walk=[weakref(get_tree().get_root())]
+        walk=surface_index.values()
         cursor=0
         scan_proposed.clear()
         scan_revealing.clear()
@@ -276,9 +335,8 @@ func _scan():
         budget-=1
         if node==null or node==self or not node.is_inside_tree():
             continue
-        for child in node.get_children():
-            if walk.size()<20000:
-                walk.append(weakref(child))
+        if is_a_parent_of(node):
+            continue
         if not node is Control or not node.is_visible_in_tree() or not node.can_translate_messages():
             continue
         if node is Label:
@@ -306,6 +364,8 @@ func _scan():
             get_tree().get_root().propagate_notification(Node.NOTIFICATION_TRANSLATION_CHANGED)
 
 func _process(delta):
+    if not index_ready:
+        _index_step()
     elapsed+=delta
     if elapsed<0.08:
         return
@@ -338,7 +398,7 @@ func _process(delta):
         current_locale=locale
         request_started=OS.get_ticks_msec()
         var code=request.request("http://127.0.0.1:"+str(int(session.port))+"/translate",
-            PoolStringArray(["Authorization: Bearer "+str(session.token),"Content-Type: application/json"]),true,HTTPClient.METHOD_POST,to_json({"source":current}))
+            PoolStringArray(["Authorization: Bearer "+str(session.token),"Content-Type: application/json"]),true,HTTPClient.METHOD_POST,to_json({"source":current,"diagnostic":true}))
         if code!=OK:
             failed+=1
             discovered.erase(current)
@@ -369,6 +429,10 @@ func _received(result,code,_headers,body):
         resolved[source]=target
         accepted+=1
     else:
+        if _value(d,"reason","")=="filter_input":
+            rejected_filter+=1
+        else:
+            rejected_model+=1
         _reject(source)
     phase="Cola al dia" if queued.empty() and urgent.empty() else "Traduciendo"
 
@@ -419,7 +483,7 @@ func _update_hud():
     rows[1].text=phase
     rows[2].text="Vistos: %d | Listos: %d" % [observed_count,accepted]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [queued.size()+urgent.size()+int(not current.empty()),failed,rejected_count]
-    rows[4].text="Catalogo: %d | F10: cerrar" % applied
+    rows[4].text="Catalogo: %d | UI: %d | Limite: %d\nFiltro: %d | Calidad: %d | F10" % [applied,surface_index.size(),index_overflow,rejected_filter,rejected_model]
     for i in range(1,rows.size()):
         rows[i].visible=expanded
 
@@ -430,6 +494,11 @@ func _input(event):
         get_tree().set_input_as_handled()
 
 func _exit_tree():
+    if get_tree()!=null:
+        if get_tree().is_connected("node_added",self,"_track_surface"):
+            get_tree().disconnect("node_added",self,"_track_surface")
+        if get_tree().is_connected("node_removed",self,"_untrack_surface"):
+            get_tree().disconnect("node_removed",self,"_untrack_surface")
     if checking:
         verifier.wait_to_finish()
     if catalog!=null:

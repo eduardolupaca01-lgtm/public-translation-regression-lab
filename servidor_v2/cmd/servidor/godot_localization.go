@@ -1,7 +1,7 @@
 package main
 
-// Read-only, deliberately narrow reader of Godot 4.x RSRC
-// OptimizedTranslation resources. The native format is documented by
+// Read-only, deliberately narrow reader of Godot 1.x–4.x RSRC
+// PHashTranslation / OptimizedTranslation resources. The native format is documented by
 // Godot's core/io/resource_format_binary.cpp and
 // core/string/optimized_translation.cpp (MIT, Godot contributors).
 // It reads only plain arrays and strings. No Godot object construction,
@@ -130,14 +130,31 @@ func godotSmazMessage(raw []byte, expected int) (string,bool) {
 func godotReadOptimizedTranslation(raw []byte)([]string,bool){
 	if len(raw)<100||len(raw)>godotPrepareFileLimit{return nil,false}
 	r:=godotLocaleReader{raw:raw}
-	if string(r.take(4))!="RSRC"||r.u32()!=0||r.u32()!=0||r.u32()!=4{return nil,false}
-	minor,format:=r.u32(),r.u32()
-	if minor>7||format<4||format>6||r.str()!="OptimizedTranslation"||r.u64()!=0{return nil,false}
-	flags:=r.u32()
-	// Named scene IDs and UIDs only. Reject script-class and unknown flags.
-	if flags&^uint32(3)!=0{return nil,false}
-	r.u64()
-	r.take(44) // reserved fields
+
+	if string(r.take(4))!="RSRC"||r.u32()!=0||r.u32()!=0{return nil,false}
+	major,minor,format:=r.u32(),r.u32(),r.u32()
+	versionOK:=false
+	switch major{
+	case 1:versionOK=minor<=1&&format==0
+	case 2:versionOK=minor<=1&&format==1
+	case 3:versionOK=minor<=6&&format>=1&&format<=3
+	case 4:versionOK=minor<=7&&format>=4&&format<=6
+	}
+	class:=r.str()
+	if !versionOK||r.bad||r.u64()!=0{return nil,false}
+	if major==4{
+		if class!="OptimizedTranslation"{return nil,false}
+		flags:=r.u32()
+		// Named scene IDs and UIDs only. No script-class, object or unknown flags.
+		if flags&^uint32(3)!=0{return nil,false}
+		r.u64()
+		r.take(44)
+	}else{
+		if class!="PHashTranslation"{return nil,false}
+		// Original ResourceInteractiveLoaderBinary::open (1.x–3.x)
+		// reserves fourteen uint32 fields after the metadata offset.
+		r.take(56)
+	}
 	n:=r.u32()
 	if r.bad||n==0||n>128{return nil,false}
 	names:=make([]string,int(n))
@@ -150,7 +167,7 @@ func godotReadOptimizedTranslation(raw []byte)([]string,bool){
 	// Exactly one local native resource, no ext/subresources.
 	if r.u32()!=0||r.u32()!=1||!strings.HasPrefix(r.str(),"local://"){return nil,false}
 	off:=r.u64()
-	if r.bad||off!=uint64(r.pos)||off>=uint64(len(raw))||r.str()!="OptimizedTranslation"{return nil,false}
+	if r.bad||off!=uint64(r.pos)||off>=uint64(len(raw))||r.str()!=class{return nil,false}
 	props:=r.u32()
 	if r.bad||props==0||props>uint32(len(names)){return nil,false}
 	locale:="en"
@@ -178,7 +195,11 @@ func godotReadOptimizedTranslation(raw []byte)([]string,bool){
 		case "resource_name","plural_rules_override":
 			if kind!=5{return nil,false};r.str()
 		case "messages":
-			if kind!=26||r.u32()!=0{return nil,false}
+			// Native optimized resources inherit an empty base map. Older
+			// Translation stores that base map as a string array.
+			want:=uint32(26)
+			if major<4{want=34}
+			if kind!=want||r.u32()!=0{return nil,false}
 		default:return nil,false
 		}
 		if r.bad{return nil,false}

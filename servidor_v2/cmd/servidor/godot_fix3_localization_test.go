@@ -12,18 +12,24 @@ import (
 
 // Authored miniature RSRC native layout. No bytes from a user's game.
 func fix3Catalogue(t *testing.T,locale string,script bool)[]byte{
+ return fix32Catalogue(t,4,7,6,locale,script)
+}
+func fix32Catalogue(t *testing.T,major,minor,format uint32,locale string,script bool)[]byte{
  t.Helper()
  var b bytes.Buffer
  u:=binary.LittleEndian
  n:=func(v uint32){binary.Write(&b,u,v)}
  s:=func(v string){n(uint32(len(v)+1));b.WriteString(v);b.WriteByte(0)}
  b.WriteString("RSRC")
- for _,v:=range []uint32{0,0,4,7,6}{n(v)}
- s("OptimizedTranslation");binary.Write(&b,u,uint64(0));n(3);binary.Write(&b,u,uint64(1));b.Write(make([]byte,44))
+ for _,v:=range []uint32{0,0,major,minor,format}{n(v)}
+ class:="OptimizedTranslation"
+ if major<4{class="PHashTranslation"}
+ s(class);binary.Write(&b,u,uint64(0))
+ if major==4{n(3);binary.Write(&b,u,uint64(1));b.Write(make([]byte,44))}else{b.Write(make([]byte,56))}
  fields:=[]string{"locale","hash_table","bucket_table","strings","script"}
  n(uint32(len(fields)));for _,v:=range fields{s(v)}
  n(0);n(1);s("local://native");binary.Write(&b,u,uint64(b.Len()+8))
- s("OptimizedTranslation")
+ s(class)
  if locale!=""{n(5);n(0);n(5);s(locale)}else{n(4)}
  n(1);n(32);n(2);n(0);n(0xffffffff)
  first:=[]byte("Continue please.\x00")
@@ -75,4 +81,40 @@ func TestGodotFix3NativeCatalogueInOriginalPCK(t *testing.T){
  if !reflect.DeepEqual(plan.Sources,[]string{"Continue please.","The the."})||plan.Resources!=1||plan.Ignored!=2{t.Fatal(plan)}
  after,e:=os.ReadFile(path)
  if e!=nil||!bytes.Equal(after,pack){t.Fatal("original pack changed",e)}
+}
+
+
+func TestGodotFix32OptimizedCataloguesAllFamilies(t *testing.T){
+ families:=0
+ for major:=uint32(1);major<=4;major++{
+  max,format:=uint32(1),uint32(0)
+  if major==2{format=1};if major==3{max=6;format=3};if major==4{max=7;format=5}
+  for minor:=uint32(0);minor<=max;minor++{
+   families++
+   for _,locale:=range []string{"en","ja"}{
+    raw:=fix32Catalogue(t,major,minor,format,locale,false)
+    got,ok:=godotReadOptimizedTranslation(raw)
+    if !ok||!reflect.DeepEqual(got,[]string{"Continue please.","The the."}){t.Fatal(major,minor,locale,got,ok)}
+    for _,bad:=range [][]byte{raw[:len(raw)-1],fix32Catalogue(t,major,minor,format,locale,true),fix32Catalogue(t,major,minor,format,"ru",false)}{
+     if _,ok:=godotReadOptimizedTranslation(bad);ok{t.Fatal("invalid or foreign catalogue accepted",major,minor)}
+    }
+   }
+  }
+ }
+ if families!=19{t.Fatal(families)}
+}
+
+// Actual native SDK-generated files are supplied by the per-version native
+// CI jobs. No generated synthetic catalogue can substitute for that test.
+func TestGodotFix32OfficialCatalogues(t *testing.T){
+ root:=os.Getenv("GODOT_FIX32_CATALOGUE_DIR")
+ if root==""{t.Skip("actual SDK catalogue supplied by native CI job")}
+ for _,tc:=range []struct{name,expected string}{{"qa.en.translation","Thank you for your help."},{"qa.ja.translation","おはようございます。"}}{
+  raw,e:=os.ReadFile(filepath.Join(root,tc.name));if e!=nil{t.Fatal(e)}
+  messages,ok:=godotReadOptimizedTranslation(raw)
+  if !ok||!reflect.DeepEqual(messages,[]string{tc.expected}){t.Fatal(tc.name,messages,ok)}
+ }
+ raw,e:=os.ReadFile(filepath.Join(root,"qa.ru.translation"));if e!=nil{t.Fatal(e)}
+ if _,ok:=godotReadOptimizedTranslation(raw);ok{t.Fatal("foreign official locale accepted")}
+ t.Log("GODOT_FIX32_ACTUAL_SDK_CATALOGUES_PASS")
 }

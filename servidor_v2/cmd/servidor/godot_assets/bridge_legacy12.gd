@@ -6,6 +6,7 @@ extends Node
 # to a remote service. Legacy 1.x lacks the modern worker SHA256 binding.
 const SCHEMA="ia-godot-legacy-mailbox-v1"
 const MAX_QUEUE=1024
+const MAX_INDEXED_SURFACES=100000
 var mailbox=""
 var token=""
 var phase="Motor no disponible"
@@ -27,6 +28,15 @@ var applied=0
 var failed=0
 var rows=[]
 var expanded=false
+var surface_index={}
+var bootstrap_stack=[]
+var index_ready=false
+var index_dirty=true
+var index_overflow=0
+var indexed_world_nodes=0
+var ui_walk=[]
+var ui_cursor=0
+var rejected_count=0
 
 func _ready():
     print("IA_GODOT_LEGACY_READY_BEGIN")
@@ -51,6 +61,9 @@ func _ready():
     locale=TranslationServer.get_locale()
     connected=true
     phase="Traduciendo"
+    get_tree().connect("tree_changed",self,"_tree_dirty")
+    get_tree().connect("node_removed",self,"_untrack_surface")
+    _begin_index()
 
 func _value(d,k,fallback):
     if typeof(d)==TYPE_DICTIONARY and d.has(k):
@@ -166,21 +179,75 @@ func _apply_item(n,index):
             own_targets[target]=true
             applied+=1
 
-func _scan():
-    # Bounded traversal and menu work; no live node references retained
-    # across frames. Never translate inputs, rich markup, scripted or
-    # unmarked nodes, partial typewriter labels or selection state.
-    var nodes=[get_tree().get_root()]
-    var i=0
-    var menu_budget=128
-    while i<nodes.size() and i<512:
-        var n=nodes[i]
-        i+=1
-        if n==null or n==self or not n.is_inside_tree():
+func _tree_dirty():
+    # Coalesce changes. Never abandon a large unfinished traversal.
+    index_dirty=true
+
+func _untrack_surface(n):
+    var id=n.get_instance_ID()
+    if surface_index.has(id):
+        surface_index.erase(id)
+        index_dirty=true
+
+func _track_surface(n):
+    if not n.is_type("Label") and not n.is_type("Button") and not n.is_type("PopupMenu"):
+        return
+    if n==self or is_a_parent_of(n):
+        return
+    var id=n.get_instance_ID()
+    if not surface_index.has(id) and surface_index.size()>=MAX_INDEXED_SURFACES:
+        index_overflow+=1
+        return
+    surface_index[id]=weakref(n)
+
+func _begin_index():
+    bootstrap_stack=[]
+    bootstrap_stack.append({"ref":weakref(get_tree().get_root()),"next":-2})
+    index_ready=false
+    index_dirty=false
+    index_overflow=0
+    indexed_world_nodes=0
+
+func _index_step():
+    if index_ready and index_dirty:
+        _begin_index()
+    var budget=1024
+    var until=OS.get_ticks_msec()+4
+    while budget>0 and bootstrap_stack.size()>0 and OS.get_ticks_msec()<until:
+        budget-=1
+        var i=bootstrap_stack.size()-1
+        var frame=bootstrap_stack[i]
+        var n=frame["ref"].get_ref()
+        if n==null or n==self or not n.is_inside_tree() or is_a_parent_of(n):
+            bootstrap_stack.remove(i)
             continue
-        for child in n.get_children():
-            if nodes.size()<512:
-                nodes.append(child)
+        if int(frame["next"])==-2:
+            indexed_world_nodes+=1
+            _track_surface(n)
+            frame["next"]=n.get_child_count()-1
+        var next=min(int(frame["next"]),n.get_child_count()-1)
+        if next<0:
+            bootstrap_stack.remove(i)
+            continue
+        frame["next"]=next-1
+        bootstrap_stack[i]=frame
+        bootstrap_stack.append({"ref":weakref(n.get_child(next)),"next":-2})
+    index_ready=bootstrap_stack.size()==0
+
+func _scan():
+    # Index only controls, then scan them in independent small batches.
+    # Marked native controls retain their old explicit presentation contract.
+    if ui_walk.size()==0 or ui_cursor>=ui_walk.size():
+        ui_walk=surface_index.values()
+        ui_cursor=0
+    var budget=96
+    var menu_budget=128
+    while ui_cursor<ui_walk.size() and budget>0:
+        var n=ui_walk[ui_cursor].get_ref()
+        ui_cursor+=1
+        budget-=1
+        if n==null or n==self or not n.is_inside_tree() or is_a_parent_of(n):
+            continue
         if n.is_type("Label"):
             if not _marked(n):
                 continue
@@ -236,6 +303,7 @@ func _receive():
         if rejected.size()>=4096:
             rejected.erase(rejected.keys()[0])
         rejected[current]=true
+        rejected_count+=1
     seen.erase(current)
     current=""
     if queue.size()==0 and urgent.size()==0:
@@ -244,6 +312,8 @@ func _receive():
         phase="Traduciendo"
 
 func _process(delta):
+    if connected:
+        _index_step()
     elapsed+=delta
     if elapsed<0.15:
         return
@@ -298,8 +368,8 @@ func _refresh_hud():
         rows[0].set_text("IA Traductora | F10")
     rows[1].set_text(phase)
     rows[2].set_text("Vistos: "+str(requested)+" | Listos: "+str(accepted))
-    rows[3].set_text("Pendientes: "+str(queue.size()+urgent.size())+" | Fallos: "+str(failed))
-    rows[4].set_text("Aplicados: "+str(applied)+" | F10: cerrar")
+    rows[3].set_text("Pendientes: "+str(queue.size()+urgent.size())+" | Fallos: "+str(failed)+" | Rech.: "+str(rejected_count))
+    rows[4].set_text("Aplicados: "+str(applied)+" | UI: "+str(surface_index.size())+" | Limite: "+str(index_overflow))
     for i in range(5):
         rows[i].set_pos(Vector2(x,8+i*22))
         if i==0 or expanded:

@@ -2,6 +2,7 @@ extends Node
 # Godot 4.0–4.7 dynamic presentation and preparation profile. Original node text stays untouched.
 const SCHEMA = "ia-servidor-godot-r1"
 const MAX_PENDING = 512
+const MAX_INDEXED_SURFACES = 100000
 const MAX_READY = 16384
 const MAX_REJECTED = 8192
 var side := ""
@@ -42,6 +43,8 @@ var expanded := false
 var rows: Array[Label] = []
 var walk: Array[WeakRef] = []
 var surface_index: Dictionary = {}
+var index_overflow := 0
+var indexed_world_nodes := 0
 var bootstrap_stack: Array = []
 var index_ready := false
 var rejected_filter := 0
@@ -496,15 +499,22 @@ func _track_surface(n: Node):
         return
     if n==self or is_ancestor_of(n):
         return
-    surface_index[n.get_instance_id()]=weakref(n)
+    var id = n.get_instance_id()
+    if not surface_index.has(id) and surface_index.size()>=MAX_INDEXED_SURFACES:
+        index_overflow+=1
+        return
+    surface_index[id]=weakref(n)
 
 func _untrack_surface(n: Node):
-    surface_index.erase(n.get_instance_id())
+    if surface_index.erase(n.get_instance_id()) and index_overflow>0 and index_ready:
+        _begin_index()
 
 func _begin_index():
     bootstrap_stack.clear()
     bootstrap_stack.append({"ref":weakref(get_tree().root),"next":-2})
     index_ready=false
+    indexed_world_nodes=0
+    index_overflow=0
 
 func _index_step():
     # A stack contains one frame per active ancestor, not one entry per
@@ -519,6 +529,7 @@ func _index_step():
             bootstrap_stack.pop_back()
             continue
         if int(frame["next"])==-2:
+            indexed_world_nodes+=1
             _track_surface(n)
             frame["next"]=n.get_child_count(true)-1
         var next=mini(int(frame["next"]),n.get_child_count(true)-1)
@@ -669,11 +680,11 @@ func _hud():
 func _show():
     if rows.is_empty():
         return
-    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot 4.x Fix3"
+    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot 4.x Fix3.1"
     rows[1].text="Cargando memoria preparada" if loading_prepared else phase
     rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [pending.size()+urgent.size()+int(not current.is_empty()),failed,rejected_count]
-    rows[4].text="Catalogo: %d | UI: %d%s\nFormato: %d | Revelando: %d | Auto off: %d\nCola/menu: %d | Filtro: %d | Calidad: %d\nF10: cerrar" % [applied,surface_index.size(),"" if index_ready else " (indexando)",last_omitted["format"],last_omitted["reveal"],last_omitted["auto"],last_omitted["limit"],rejected_filter,rejected_model]
+    rows[4].text="Catalogo: %d | UI: %d%s\nFormato: %d | Revelando: %d | Auto off: %d\nCola/menu: %d | Filtro: %d | Calidad: %d\nF10: cerrar" % [applied,surface_index.size(),"" if index_ready else " (indexando)",last_omitted["format"],last_omitted["reveal"],last_omitted["auto"],last_omitted["limit"]+index_overflow,rejected_filter,rejected_model]
     for i in range(1,rows.size()):
         rows[i].visible=expanded
 
