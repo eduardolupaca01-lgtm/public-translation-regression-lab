@@ -89,4 +89,68 @@ class Contract(unittest.TestCase):
             finally:s.close()
             self.assertEqual(sorted(p.name for p in side.iterdir()),[db.name])
 
+class GodotExportRetry(unittest.TestCase):
+    def test_safe_save_retry_recreates_source_and_discards_failed_output(self):
+        from unittest.mock import patch
+        import godot_exported_probe as probe
+        for embedded in (False,True):
+            with self.subTest(embedded=embedded),tempfile.TemporaryDirectory() as folder:
+                work=Path(folder)
+                template=work/"official-template.exe"
+                template.write_bytes(b"official synthetic test placeholder")
+                attempts=[]
+                source="extends Node\n"
+                def editor_run(command,timeout):
+                    project=Path(command[command.index("--path")+1])
+                    launcher=Path(command[-1])
+                    attempts.append((project,launcher))
+                    self.assertEqual((project/"probe.gd").read_text("utf8"),source)
+                    self.assertFalse((project/".godot").exists())
+                    self.assertFalse(launcher.exists())
+                    # Even apparently complete output from a failed save
+                    # must not be accepted or reused by the next attempt.
+                    (project/".godot").mkdir()
+                    with launcher.open("wb") as out:
+                        out.write(b"MZ"+bytes([len(attempts)]))
+                        out.truncate(10000000)
+                    if not embedded:(launcher.parent/"Game.pck").write_bytes(b"GDPC")
+                    if len(attempts)==1:
+                        return "savepack: end\nERROR: Safe save failed.\n"
+                    return "savepack: end\n"
+                with patch.object(probe,"run",side_effect=editor_run),patch.object(probe.time,"sleep") as backoff:
+                    result=probe.export(work/"editor.exe",template,work,embedded,script=source,version="4.2")
+                self.assertEqual(len(attempts),2)
+                self.assertNotEqual(attempts[0][0],attempts[1][0])
+                self.assertNotEqual(attempts[0][1],attempts[1][1])
+                self.assertEqual(result,attempts[1][1])
+                with result.open("rb") as inp:self.assertEqual(inp.read(3),b"MZ\x02")
+                self.assertTrue(attempts[0][1].exists())
+                backoff.assert_called_once_with(2)
+                self.assertEqual((result.parent/"Game.pck").exists(),not embedded)
+    def test_safe_save_nonzero_and_exhausted_attempts_fail_closed(self):
+        from unittest.mock import patch
+        import godot_exported_probe as probe
+        with tempfile.TemporaryDirectory() as folder:
+            work=Path(folder)
+            with patch.object(probe,"run",side_effect=RuntimeError("command result mismatch: ERROR: Safe save failed.")) as run,patch.object(probe.time,"sleep") as backoff:
+                with self.assertRaisesRegex(RuntimeError,"three isolated attempts"):
+                    probe.export(work/"editor.exe",work/"template.exe",work,False,script="extends Node\n",version="4.2")
+            self.assertEqual(run.call_count,3)
+            self.assertEqual(backoff.call_count,2)
+            paths=[Path(c.args[0][-1]) for c in run.call_args_list]
+            self.assertEqual(len(set(paths)),3)
+    def test_ordinary_errors_and_missing_output_are_not_retried(self):
+        from unittest.mock import patch
+        import godot_exported_probe as probe
+        for output,reason in (("Parse Error\nSafe save failed.","Parse Error"),
+                              ("SCRIPT ERROR","SCRIPT ERROR"),
+                              ("savepack: end","Export did not create original exe")):
+            with self.subTest(output=output),tempfile.TemporaryDirectory() as folder:
+                work=Path(folder)
+                with patch.object(probe,"run",return_value=output) as run,patch.object(probe.time,"sleep") as backoff:
+                    with self.assertRaisesRegex(RuntimeError,reason):
+                        probe.export(work/"editor.exe",work/"template.exe",work,False,script="extends Node\n",version="4.2")
+                run.assert_called_once()
+                backoff.assert_not_called()
+
 if __name__=="__main__":unittest.main()

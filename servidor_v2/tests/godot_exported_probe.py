@@ -134,7 +134,52 @@ application/modify_resources=false
 codesign/enable=false
 '''
 
+class ExportSafeSaveError(RuntimeError):
+    """Explicit official Windows editor safe-save publication failure."""
+
+
+def run_export_editor(command,timeout):
+    # Godot 4.2.2's FileAccessWindows::_close can emit the safe-save
+    # error even when the export process returns zero. Never accept that
+    # attempt, including if some of its output files happen to exist.
+    try:
+        out=run(command,timeout=timeout)
+    except RuntimeError as exc:
+        detail=str(exc)
+        if "Safe save failed." in detail and "Parse Error" not in detail and "SCRIPT ERROR" not in detail:
+            raise ExportSafeSaveError(detail) from exc
+        raise
+    if "Parse Error" in out or "SCRIPT ERROR" in out:
+        raise RuntimeError(out[-12000:])
+    if "Safe save failed." in out:
+        raise ExportSafeSaveError(out[-12000:])
+    return out
+
+
 def export(editor,template,work,embedded,script=None,version="4.3"):
+    kind="embedded" if embedded else "external"
+    # Retry only the specifically identified editor filesystem failure.
+    # Each retry recreates the original authored project and export in
+    # a NEW directory; never reuse a PCK, executable or .godot cache
+    # from the failed attempt. No antivirus or safe-save setting changed.
+    for attempt in range(1,4):
+        attempt_work=work
+        if attempt>1:
+            attempt_work=work/("export-retry-"+kind+"-"+str(attempt))
+            attempt_work.mkdir()
+        try:
+            launcher=_export_once(editor,template,attempt_work,embedded,script,version)
+        except ExportSafeSaveError as exc:
+            print("GODOT_R10_EXPORT_SAFE_SAVE_FAILURE",version,kind,"attempt",attempt,str(exc)[-12000:],flush=True)
+            if attempt==3:
+                raise RuntimeError("Official Godot export safe save failed after three isolated attempts: "+version+" "+kind) from exc
+            time.sleep(2*attempt)
+            continue
+        print("GODOT_R10_OFFICIAL_EXPORT_READY",version,kind,"attempt",attempt,flush=True)
+        return launcher
+
+
+def _export_once(editor,template,work,embedded,script=None,version="4.3"):
     kind="embedded" if embedded else "external"
     project=work/("source-"+kind);project.mkdir()
     game=work/("game "+kind);game.mkdir()
@@ -151,10 +196,8 @@ def export(editor,template,work,embedded,script=None,version="4.3"):
     # Use their documented direct export path; still require successful
     # export, exact engine version and every native installation assertion.
     if version not in ("4.0","4.1","4.2"):
-        out=run([editor,"--headless","--path",project,"--editor","--import"],timeout=180)
-        if "Parse Error" in out or "SCRIPT ERROR" in out:raise RuntimeError(out[-10000:])
-    out=run([editor,"--headless","--path",project,"--export-release",name,launcher],timeout=240)
-    if "Parse Error" in out or "SCRIPT ERROR" in out:raise RuntimeError(out[-10000:])
+        run_export_editor([editor,"--headless","--path",project,"--editor","--import"],timeout=180)
+    out=run_export_editor([editor,"--headless","--path",project,"--export-release",name,launcher],timeout=240)
     if not launcher.is_file() or launcher.stat().st_size<10000000:raise RuntimeError("Export did not create original exe: "+out[-8000:])
     if (game/"Game.pck").exists()==embedded:raise RuntimeError("Wrong export format")
     if (game/"project.godot").exists() or (game/"probe.gd").exists() or (game/"override.cfg").exists():raise RuntimeError("Not an original export-only fixture")
