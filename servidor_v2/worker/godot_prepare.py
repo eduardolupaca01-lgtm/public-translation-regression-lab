@@ -2,7 +2,7 @@
 import json
 import os
 import re
-from pathlib import Path
+import secrets
 from godot_runtime import GodotService, JA, acceptable, eligible, ordinary, verify
 
 SCHEMA="ia-godot-prepare-v1"
@@ -24,13 +24,15 @@ def write_record(path,data,replace=False):
         return
     if path.exists() or path.is_symlink():
         if not ordinary(path):raise ValueError("IA_GODOT_PREPARACION_ARCHIVO_AJENO")
-    tmp=path.with_name("."+path.name+".tmp")
+    tmp=path.with_name("."+path.name+"-"+secrets.token_hex(8)+".tmp")
+    created=False
     try:
         with tmp.open("xb") as out:
+            created=True
             out.write(raw);out.flush();os.fsync(out.fileno())
         os.replace(tmp,path)
     finally:
-        if ordinary(tmp):tmp.unlink()
+        if created and ordinary(tmp):tmp.unlink()
 
 def checked_plan(plan,target):
     if set(plan)!={"schema","target_sha256","sources","resources","ignored","limited"} or plan["schema"]!=SCHEMA or plan["target_sha256"]!=target or not re.fullmatch(r"[a-f0-9]{64}",target):

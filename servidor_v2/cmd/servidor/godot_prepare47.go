@@ -32,7 +32,7 @@ const godotPrepareTextLimit = 1 << 20
 const godotPrepareSchema = "ia-godot-prepare-v1"
 
 var godotPrepareLetters = regexp.MustCompile("[A-Za-z\\x{3040}-\\x{30ff}\\x{3400}-\\x{9fff}]")
-var godotPrepareKey = regexp.MustCompile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+$|^(?:res|user|https?):")
+var godotPrepareKey = regexp.MustCompile("^[A-Z0-9_]+$|^[A-Za-z_][\\pL\\pN_]*(?:\\.[\\pL\\pN_]+)+$|^(?:res|user|https?):")
 var godotPrepareColor = regexp.MustCompile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
 var godotPrepareProperty = regexp.MustCompile("(?m)^\\s*(?:text|dialogue|caption|message|tooltip_text|title|description|prompt)\\s*=\\s*(\"(?:[^\"\\\\\\r\\n]|\\\\.)*\")\\s*$")
 var godotPrepareCode = regexp.MustCompile("^IA_[A-Z0-9_]{3,106}$")

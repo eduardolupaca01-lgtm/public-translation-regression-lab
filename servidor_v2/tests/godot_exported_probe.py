@@ -8,6 +8,7 @@ from contextlib import closing
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import sqlite3
@@ -156,7 +157,7 @@ def run_export_editor(command,timeout):
     return out
 
 
-def export(editor,template,work,embedded,script=None,version="4.3"):
+def export(editor,template,work,embedded,script=None,version="4.3",resources=None):
     kind="embedded" if embedded else "external"
     # Retry only the specifically identified editor filesystem failure.
     # Each retry recreates the original authored project and export in
@@ -168,7 +169,7 @@ def export(editor,template,work,embedded,script=None,version="4.3"):
             attempt_work=work/("export-retry-"+kind+"-"+str(attempt))
             attempt_work.mkdir()
         try:
-            launcher=_export_once(editor,template,attempt_work,embedded,script,version)
+            launcher=_export_once(editor,template,attempt_work,embedded,script,version,resources)
         except ExportSafeSaveError as exc:
             print("GODOT_R10_EXPORT_SAFE_SAVE_FAILURE",version,kind,"attempt",attempt,str(exc)[-12000:],flush=True)
             if attempt==3:
@@ -179,7 +180,7 @@ def export(editor,template,work,embedded,script=None,version="4.3"):
         return launcher
 
 
-def _export_once(editor,template,work,embedded,script=None,version="4.3"):
+def _export_once(editor,template,work,embedded,script=None,version="4.3",resources=None):
     kind="embedded" if embedded else "external"
     project=work/("source-"+kind);project.mkdir()
     game=work/("game "+kind);game.mkdir()
@@ -188,7 +189,14 @@ def _export_once(editor,template,work,embedded,script=None,version="4.3"):
     (project/"probe.gd").write_text(fixture_script() if script is None else script,encoding="utf8")
     (project/"original.gd").write_text('extends Node\nvar marker = "unchanged"\n',encoding="utf8")
     name="R2 "+kind
-    (project/"export_presets.cfg").write_text(export_preset(name,template,embedded),encoding="utf8")
+    preset=export_preset(name,template,embedded)
+    if resources:
+        for resource,data in resources.items():
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+\.json",resource):
+                raise ValueError("QA resource name invalid")
+            (project/resource).write_text(data,encoding="utf8")
+        preset=preset.replace('include_filter=""','include_filter="*.json"',1)
+    (project/"export_presets.cfg").write_text(preset,encoding="utf8")
     launcher=game/"Game.exe"
     # These fixtures contain only textual .gd/.tscn resources, no assets
     # requiring an importer. Godot 4.0-4.2 older headless editor startup
