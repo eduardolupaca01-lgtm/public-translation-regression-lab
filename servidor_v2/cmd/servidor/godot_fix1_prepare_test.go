@@ -95,8 +95,8 @@ func TestGodotFix1PreparationAvailabilityAndRecovery(t *testing.T){
 	if e:=os.WriteFile(active,nil,0600);e!=nil{t.Fatal(e)}
 	if godotPrepareAvailable(d){t.Fatal("active game admitted")}
 	if e:=os.Remove(active);e!=nil{t.Fatal(e)}
-	m.Bridge=hash(godotBridgeModern);writeOwner()
-	if e:=os.WriteFile(filepath.Join(hook,"bridge.gd"),godotBridgeModern,0600);e!=nil{t.Fatal(e)}
+	m.Bridge=hash(godotBridgeModernR15);writeOwner()
+	if e:=os.WriteFile(filepath.Join(hook,"bridge.gd"),godotBridgeModernR15,0600);e!=nil{t.Fatal(e)}
 	if godotPrepareAvailable(d){t.Fatal("old bridge admitted")}
 	if !godotKnownBridgeSHA(m.Bridge){t.Fatal("lost R15 recovery")}
 	if e:=godotRecover(exe);e!=nil{t.Fatal(e)}

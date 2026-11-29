@@ -1,5 +1,5 @@
 extends Node
-# Godot 4.7 dynamic presentation and preparation profile. Original node text stays untouched.
+# Godot 4.0–4.7 dynamic presentation and preparation profile. Original node text stays untouched.
 const SCHEMA = "ia-servidor-godot-r1"
 const MAX_PENDING = 512
 const MAX_READY = 16384
@@ -48,7 +48,7 @@ var digits := RegEx.new()
 func _ready():
     process_mode = Node.PROCESS_MODE_ALWAYS
     var version = Engine.get_version_info()
-    if version.major != 4 or version.minor != 7:
+    if version.major != 4 or version.minor < 0 or version.minor > 7:
         set_process(false)
         set_process_input(false)
         return
@@ -215,6 +215,16 @@ func _auto(n: Node) -> bool:
     # inherited Node.auto_translate_mode. Use the engine's own predicate.
     if n.has_method("can_auto_translate"):
         return bool(n.call("can_auto_translate"))
+    if n.has_method("get_auto_translate_mode"):
+        var parent = n
+        while parent!=null:
+            var mode = int(parent.call("get_auto_translate_mode"))
+            if mode==2:
+                return false
+            if mode==1:
+                return true
+            parent=parent.get_parent()
+        return true
     if n.has_method("is_auto_translating"):
         return bool(n.call("is_auto_translating"))
     if n.has_method("can_translate_messages"):
@@ -568,7 +578,7 @@ func _hud():
 func _show():
     if rows.is_empty():
         return
-    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot 4.7 Fix1"
+    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot 4.x"
     rows[1].text="Cargando memoria preparada" if loading_prepared else phase
     rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
     rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [pending.size()+urgent.size()+int(not current.is_empty()),failed,rejected_count]

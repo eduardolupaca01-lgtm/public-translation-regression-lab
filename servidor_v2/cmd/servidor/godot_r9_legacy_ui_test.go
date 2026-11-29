@@ -33,7 +33,7 @@ func TestGodotR9LegacyUIActions(t *testing.T){
   d.PackPath=filepath.Join(root,"data.pck")
   remove(cfg);remove(filepath.Join(hook,"bridge.gd"));remove(hook);check(true,false)
   // Exact historical ownership permits restoration and subsequent upgrade, not play.
-  for _,prior:=range [][]byte{godotBridgeLegacy12R8,godotBridgeLegacy12R12}{
+  for _,prior:=range [][]byte{godotBridgeLegacy12R8,godotBridgeLegacy12R12,godotBridgeLegacy12R15}{
    owner.Bridge=hash(prior)
    if !godotLegacyHistoricalBridgeSHA(owner.Bridge)||owner.Bridge==hash(godotBridgeLegacy12){t.Fatal("historical bridge identity")}
    raw,e=json.Marshal(owner);if e!=nil{t.Fatal(e)};write(filepath.Join(side,"owner-v1.json"),raw)

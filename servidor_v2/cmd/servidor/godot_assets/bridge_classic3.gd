@@ -20,6 +20,10 @@ var phase = "Verificando"
 var locale = ""
 var catalog = null
 var queued = []
+var urgent = []
+var rejected = {}
+var observed_count = 0
+var rejected_count = 0
 var discovered = {}
 var resolved = {}
 var current = ""
@@ -155,6 +159,8 @@ func _reset_catalog():
     discovered.clear()
     resolved.clear()
     queued.clear()
+    urgent.clear()
+    rejected.clear()
     walk.clear()
     scene_id=0
 
@@ -181,53 +187,127 @@ func _digits(s):
         result.append(item.get_string())
     return result
 
-func _surface(node):
-    if not node is Control or not node.is_visible_in_tree() or not node.can_translate_messages():
-        return ""
-    if node is Label and node.get_visible_characters()==-1:
-        return node.get_text()
-    if node is Button and not node is OptionButton:
-        return node.get_text()
-    return ""
+func _enqueue(s,priority):
+    if rejected.has(s) or resolved.has(s) or s==current:
+        return
+    if discovered.has(s):
+        if priority and not discovered[s]:
+            var pos=queued.find(s)
+            if pos>=0:
+                queued.remove(pos)
+                urgent.append(s)
+                discovered[s]=true
+        return
+    if queued.size()+urgent.size()>=CAPACITY:
+        if priority and not queued.empty():
+            discovered.erase(queued[queued.size()-1])
+            queued.remove(queued.size()-1)
+        else:
+            return
+    discovered[s]=priority
+    observed_count+=1
+    if priority:
+        urgent.append(s)
+    else:
+        queued.append(s)
+
+func _reject(s):
+    if rejected.size()>=CAPACITY:
+        rejected.erase(rejected.keys()[0])
+    rejected[s]=true
+    rejected_count+=1
+
+func _consider(s,full,priority,proposed,revealing):
+    if s.empty() or str(TranslationServer.translate(s))!=s:
+        return
+    if s.length()>4096:
+        return
+    var lines=s.split("\n",true)
+    if lines.size()>32:
+        return
+    for line in lines:
+        if not line.strip_edges().empty() and not _plain(line.strip_edges()):
+            return
+    var target=""
+    var complete=true
+    for i in range(lines.size()):
+        if i>0:
+            target+="\n"
+        var source=lines[i].strip_edges()
+        if source.empty():
+            target+=lines[i]
+        elif resolved.has(source):
+            var pos=lines[i].find(source)
+            target+=lines[i].substr(0,pos)+resolved[source]+lines[i].substr(pos+source.length(),lines[i].length()-pos-source.length())
+        else:
+            complete=false
+            _enqueue(source,priority)
+    if not full:
+        revealing[s]=true
+    if complete and target!=s and _digits(target)==_digits(s):
+        proposed[s]=target
+
+var scan_proposed={}
+var scan_revealing={}
 
 func _scan():
     var scene=get_tree().get_current_scene()
-    if scene==null:
-        return
-    if scene_id!=scene.get_instance_id() or cursor>=walk.size():
-        scene_id=scene.get_instance_id()
-        walk=[weakref(scene)]
+    var id=scene.get_instance_id() if scene!=null else 0
+    if scene_id!=id:
+        scene_id=id
+        walk.clear()
         cursor=0
+        for s in queued:
+            discovered.erase(s)
+        for s in urgent:
+            discovered.erase(s)
+        queued.clear()
+        urgent.clear()
+    if walk.empty() or cursor>=walk.size():
+        walk=[weakref(get_tree().get_root())]
+        cursor=0
+        scan_proposed.clear()
+        scan_revealing.clear()
     var budget=96
-    var changed=false
+    var item_budget=128
     while cursor<walk.size() and budget>0:
         var node=walk[cursor].get_ref()
         cursor+=1
         budget-=1
-        # Godot 3.0 Windows has no is_instance_valid built-in.
-        # WeakRef.get_ref() returns null when its object was freed.
         if node==null or node==self or not node.is_inside_tree():
             continue
         for child in node.get_children():
             if walk.size()<20000:
                 walk.append(weakref(child))
-        var s=_surface(node)
-        if not _plain(s) or str(TranslationServer.translate(s))!=s:
+        if not node is Control or not node.is_visible_in_tree() or not node.can_translate_messages():
             continue
-        if resolved.has(s):
-            if str(catalog.get_message(s)).empty():
-                catalog.add_message(s,resolved[s])
+        if node is Label:
+            var full=node.get_visible_characters()<0 or node.get_percent_visible()>=0.999999
+            _consider(node.get_text(),full,node.get_visible_characters()>=0 or node.get_text().length()>=45,scan_proposed,scan_revealing)
+        elif node is OptionButton or node is PopupMenu:
+            var count=min(node.get_item_count(),min(64,item_budget))
+            for i in range(count):
+                if node.has_method("is_item_separator") and node.call("is_item_separator",i):
+                    continue
+                _consider(node.get_item_text(i),true,true,scan_proposed,scan_revealing)
+            item_budget-=count
+        elif node is Button:
+            _consider(node.get_text(),true,true,scan_proposed,scan_revealing)
+    if cursor>=walk.size():
+        var changed=false
+        for source in scan_proposed:
+            if scan_revealing.has(source) or str(TranslationServer.translate(source))!=source:
+                continue
+            if str(catalog.get_message(source)).empty():
+                catalog.add_message(source,scan_proposed[source])
                 applied+=1
                 changed=true
-        elif not discovered.has(s) and queued.size()<CAPACITY:
-            discovered[s]=true
-            queued.append(s)
-    if changed:
-        get_tree().get_root().propagate_notification(Node.NOTIFICATION_TRANSLATION_CHANGED)
+        if changed:
+            get_tree().get_root().propagate_notification(Node.NOTIFICATION_TRANSLATION_CHANGED)
 
 func _process(delta):
     elapsed+=delta
-    if elapsed<0.15:
+    if elapsed<0.08:
         return
     elapsed=0.0
     _poll_verifier()
@@ -247,29 +327,35 @@ func _process(delta):
         _reset_catalog()
     if not current.empty() and OS.get_ticks_msec()-request_started>90000:
         request.cancel_request()
+        discovered.erase(current)
+        _reject(current)
         current=""
         failed+=1
         phase="Motor sin respuesta"
     _scan()
-    if not session.empty() and current.empty() and not queued.empty():
-        current=queued.pop_front()
+    if not session.empty() and current.empty() and (not urgent.empty() or not queued.empty()):
+        current=urgent.pop_front() if not urgent.empty() else queued.pop_front()
         current_locale=locale
         request_started=OS.get_ticks_msec()
         var code=request.request("http://127.0.0.1:"+str(int(session.port))+"/translate",
             PoolStringArray(["Authorization: Bearer "+str(session.token),"Content-Type: application/json"]),true,HTTPClient.METHOD_POST,to_json({"source":current}))
         if code!=OK:
             failed+=1
+            discovered.erase(current)
+            _reject(current)
             current=""
     _update_hud()
 
 func _received(result,code,_headers,body):
     var source=current
     current=""
+    discovered.erase(source)
     if source.empty() or current_locale!=locale:
         return
     if result!=HTTPRequest.RESULT_SUCCESS or code!=200:
         failed+=1
         phase="Motor sin respuesta"
+        _reject(source)
         print("IA_GODOT_CLASSIC_HTTP_FAILURE ",result," ",code)
         return
     var d=parse_json(body.get_string_from_utf8())
@@ -278,9 +364,13 @@ func _received(result,code,_headers,body):
         return
     var target=d.text
     if target!=source and _plain(target) and _digits(target)==_digits(source):
+        if resolved.size()>=16384 and not resolved.has(source):
+            resolved.erase(resolved.keys()[0])
         resolved[source]=target
         accepted+=1
-    phase="Cola al dia" if queued.empty() else "Traduciendo"
+    else:
+        _reject(source)
+    phase="Cola al dia" if queued.empty() and urgent.empty() else "Traduciendo"
 
 func _build_hud():
     var layer=CanvasLayer.new()
@@ -327,8 +417,8 @@ func _update_hud():
         return
     rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot clasico"
     rows[1].text=phase
-    rows[2].text="Vistos: %d | Listos: %d" % [discovered.size(),accepted]
-    rows[3].text="Pendientes: %d | Fallos: %d" % [queued.size()+int(not current.empty()),failed]
+    rows[2].text="Vistos: %d | Listos: %d" % [observed_count,accepted]
+    rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [queued.size()+urgent.size()+int(not current.empty()),failed,rejected_count]
     rows[4].text="Catalogo: %d | F10: cerrar" % applied
     for i in range(1,rows.size()):
         rows[i].visible=expanded

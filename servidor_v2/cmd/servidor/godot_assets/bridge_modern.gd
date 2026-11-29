@@ -1,6 +1,9 @@
 extends Node
-# Independent Godot 4.3 native presentation bridge; original node text stays untouched.
+# Godot 4.0–4.7 dynamic presentation and preparation profile. Original node text stays untouched.
 const SCHEMA = "ia-servidor-godot-r1"
+const MAX_PENDING = 512
+const MAX_READY = 16384
+const MAX_REJECTED = 8192
 var side := ""
 var root_dir := ""
 var nonce := ""
@@ -12,6 +15,18 @@ var req: HTTPRequest
 var locale := ""
 var catalog: Translation
 var pending: Array[String] = []
+var urgent: Array[String] = []
+var rejected_sources: Dictionary = {}
+var observed_count := 0
+var rejected_count := 0
+var prepared_count := 0
+var loading_prepared := false
+var prepared_requested := false
+var proposed: Dictionary = {}
+var revealing: Dictionary = {}
+var omitted: Dictionary = {"auto":0,"format":0,"reveal":0,"limit":0}
+var last_omitted: Dictionary = omitted.duplicate()
+var color_tag := RegEx.new()
 var seen: Dictionary = {}
 var cache_ready: Dictionary = {}
 var current := ""
@@ -33,7 +48,7 @@ var digits := RegEx.new()
 func _ready():
     process_mode = Node.PROCESS_MODE_ALWAYS
     var version = Engine.get_version_info()
-    if version.major != 4 or version.minor < 0 or version.minor > 7 or version.minor == 3:
+    if version.major != 4 or version.minor < 0 or version.minor > 7:
         set_process(false)
         set_process_input(false)
         return
@@ -51,13 +66,14 @@ func _ready():
     letters.compile("[A-Za-z\\p{Han}\\p{Hiragana}\\p{Katakana}]")
     keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     digits.compile("\\d+(?:[.,]\\d+)*")
+    color_tag.compile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
     _hud()
     set_process_input(true)
     req = HTTPRequest.new()
     req.use_threads = true
     req.timeout = 90
     req.max_redirects = 0
-    req.body_size_limit = 65536
+    req.body_size_limit = 2097152
     add_child(req)
     req.request_completed.connect(_response)
     _catalog()
@@ -101,13 +117,21 @@ func _catalog():
     TranslationServer.add_translation(catalog)
     seen.clear()
     pending.clear()
+    urgent.clear()
+    rejected_sources.clear()
     cache_ready.clear()
+    proposed.clear()
+    revealing.clear()
+    observed_count = 0
+    prepared_count = 0
+    rejected_count = 0
+    prepared_requested = false
     walk.clear()
     scene_id = 0
 
 func _process(delta):
     elapsed += delta
-    if elapsed < 0.15:
+    if elapsed < 0.06:
         return
     elapsed = 0.0
     if checking and not verifier.is_alive():
@@ -131,14 +155,46 @@ func _process(delta):
     if locale!=TranslationServer.get_locale():
         _catalog()
     _scan()
-    if not session.is_empty() and current.is_empty() and not pending.is_empty():
-        current = pending.pop_front()
-        current_locale = locale
-        var error = req.request("http://127.0.0.1:"+str(int(session.port))+"/translate",PackedStringArray(["Authorization: Bearer "+str(session.token),"Content-Type: application/json"]),HTTPClient.METHOD_POST,JSON.stringify({"source":current}))
-        if error!=OK:
-            failed += 1
-            current = ""
+    if not session.is_empty() and current.is_empty() and not loading_prepared:
+        if not prepared_requested:
+            prepared_requested = true
+            # The worker supplies the validated SQLite snapshot only through
+            # the existing authenticated loopback session. No global catalogue
+            # entry is installed until a native surface is actually observed.
+            if FileAccess.file_exists(side.path_join("prepared-v1.json")):
+                loading_prepared = true
+                current_locale = locale
+                var error = _request("/prepared",{})
+                if error!=OK:
+                    loading_prepared = false
+                    failed+=1
+        if not loading_prepared:
+            _next_request()
     _show()
+
+func _request(route: String, payload: Dictionary) -> int:
+    return req.request("http://127.0.0.1:"+str(int(session.port))+route,PackedStringArray(["Authorization: Bearer "+str(session.token),"Content-Type: application/json"]),HTTPClient.METHOD_POST,JSON.stringify(payload))
+
+func _next_request():
+    var s := ""
+    while not urgent.is_empty() or not pending.is_empty():
+        s = urgent.pop_front() if not urgent.is_empty() else pending.pop_front()
+        if not cache_ready.has(s) and not rejected_sources.has(s):
+            break
+        seen.erase(s)
+        s = ""
+    if s.is_empty():
+        phase = "Cola al dia"
+        return
+    current = s
+    current_locale = locale
+    phase = "Traduciendo"
+    if _request("/translate",{"source":current})!=OK:
+        failed+=1
+        seen.erase(current)
+        _reject(current)
+        current = ""
+
 
 func _plain(s: String) -> bool:
     if s.length()<2 or s.length()>4096 or letters.search(s)==null or keys.search(s.strip_edges())!=null:
@@ -159,6 +215,16 @@ func _auto(n: Node) -> bool:
     # inherited Node.auto_translate_mode. Use the engine's own predicate.
     if n.has_method("can_auto_translate"):
         return bool(n.call("can_auto_translate"))
+    if n.has_method("get_auto_translate_mode"):
+        var parent = n
+        while parent!=null:
+            var mode = int(parent.call("get_auto_translate_mode"))
+            if mode==2:
+                return false
+            if mode==1:
+                return true
+            parent=parent.get_parent()
+        return true
     if n.has_method("is_auto_translating"):
         return bool(n.call("is_auto_translating"))
     if n.has_method("can_translate_messages"):
@@ -173,69 +239,301 @@ func _own_label(n: Label):
     elif n.has_method("set_message_translation"):
         n.call("set_message_translation",false)
 
-func _surface(n: Node) -> String:
-    if not n is Control or not n.is_visible_in_tree() or not _auto(n):
-        return ""
-    if n is Label and n.visible_characters==-1:
-        return n.text
-    if n is Button and not n is OptionButton:
-        return n.text
-    if n is RichTextLabel and not n.bbcode_enabled and not n.threaded and n.visible_characters==-1 and n.get_parsed_text()==n.text:
-        return n.text
-    return ""
+# Split only explicit line breaks and a small, balanced, presentation-only
+# BBCode subset. Unknown tags, placeholders, paths, links, images and custom
+# effects stay untouched. Every translated span is independently validated
+# by the same OPUS service and the original numeric/placeholder guards.
+func _piece(parts: Array, segment: String) -> bool:
+    if segment.is_empty():
+        return true
+    if segment.contains("\r") or segment.contains("\t"):
+        return false
+    var core = segment.strip_edges()
+    if core.is_empty():
+        parts.append({"literal":segment})
+        return true
+    if not _plain(core):
+        if letters.search(core)==null:
+            for c in ["[","]","{","}","%","\\","<",">","/","="]:
+                if core.contains(c):
+                    return false
+            parts.append({"literal":segment})
+            return true
+        return false
+    var start = segment.find(core)
+    if start>0:
+        parts.append({"literal":segment.substr(0,start)})
+    parts.append({"source":core})
+    var end = start+core.length()
+    if end<segment.length():
+        parts.append({"literal":segment.substr(end)})
+    return true
+
+func _plan(s: String, rich: bool) -> Dictionary:
+    if s.length()<2 or s.length()>4096:
+        return {}
+    if _plain(s):
+        return {"parts":[{"source":s}],"parsed":s}
+    var parts: Array = []
+    var stack: Array[String] = []
+    var parsed := ""
+    var pos := 0
+    var from := 0
+    while pos<s.length():
+        var c = s.substr(pos,1)
+        if c!="[" and c!="]" and c!="\n":
+            pos+=1
+            continue
+        var segment = s.substr(from,pos-from)
+        if not _piece(parts,segment):
+            return {}
+        parsed+=segment
+        if c=="\n":
+            parts.append({"literal":"\n"})
+            parsed+="\n"
+            pos+=1
+        elif c=="[" and rich:
+            var end = s.find("]",pos+1)
+            if end<0 or end-pos>64:
+                return {}
+            var raw = s.substr(pos,end-pos+1)
+            var tag = s.substr(pos+1,end-pos-1)
+            if tag.begins_with("/"):
+                if stack.is_empty() or stack.back()!=tag.substr(1):
+                    return {}
+                stack.pop_back()
+            else:
+                var name = tag
+                if color_tag.search(tag)!=null:
+                    name="color"
+                elif not tag in ["b","i","u","s","center","left","right","fill"]:
+                    return {}
+                stack.append(name)
+                if stack.size()>8:
+                    return {}
+            parts.append({"literal":raw})
+            pos=end+1
+        else:
+            return {}
+        from=pos
+        if parts.size()>96:
+            return {}
+    if not stack.is_empty():
+        return {}
+    var tail = s.substr(from)
+    if not _piece(parts,tail):
+        return {}
+    parsed+=tail
+    var sources := 0
+    for part in parts:
+        if part.has("source"):
+            sources+=1
+    return {"parts":parts,"parsed":parsed} if sources>0 and sources<=32 else {}
+
+func _reject(s: String):
+    if rejected_sources.size()>=MAX_REJECTED:
+        rejected_sources.erase(rejected_sources.keys()[0])
+    rejected_sources[s]=true
+
+func _remember(s: String, t: String):
+    if not cache_ready.has(s) and cache_ready.size()>=MAX_READY:
+        cache_ready.erase(cache_ready.keys()[0])
+    cache_ready[s]=t
+
+func _enqueue(s: String, priority: bool):
+    if cache_ready.has(s) or rejected_sources.has(s) or s==current:
+        return
+    if seen.has(s):
+        if priority and seen[s]==false:
+            var at = pending.find(s)
+            if at>=0:
+                pending.remove_at(at)
+                urgent.append(s)
+                seen[s]=true
+        return
+    if pending.size()+urgent.size()>=MAX_PENDING:
+        if priority and not pending.is_empty():
+            seen.erase(pending.pop_back())
+        else:
+            omitted["limit"]+=1
+            return
+    seen[s]=priority
+    observed_count+=1
+    if priority:
+        urgent.append(s)
+    else:
+        pending.append(s)
+
+func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null):
+    if s.is_empty() or String(TranslationServer.translate(s))!=s:
+        return
+    var plan = _plan(s,rich)
+    if plan.is_empty() or (parsed!=null and parsed!=plan["parsed"]):
+        omitted["format"]+=1
+        return
+    var complete := true
+    var target := ""
+    for part in plan["parts"]:
+        if part.has("literal"):
+            target+=String(part["literal"])
+        else:
+            var source: String = part["source"]
+            if cache_ready.has(source):
+                target+=String(cache_ready[source])
+            else:
+                complete=false
+                _enqueue(source,priority)
+    if not full:
+        # Prepare the complete source while the game reveals it, but do
+        # not publish a catalogue entry until the native reveal completes.
+        # No writes to visible_ratio/visible_characters or animation scripts.
+        revealing[s]=true
+        omitted["reveal"]+=1
+    if complete and target!=s and _numbers(target)==_numbers(s):
+        proposed[s]=target
+
+func _is_full(n) -> bool:
+    return n.visible_characters<0 or n.visible_ratio>=0.999999
+
+func _items(n, budget: int) -> int:
+    if not _auto(n):
+        omitted["auto"]+=1
+        return budget
+    var count = mini(n.get_item_count(),mini(64,budget))
+    if n.get_item_count()>count:
+        omitted["limit"]+=n.get_item_count()-count
+    for i in range(count):
+        if n.has_method("is_item_separator") and n.call("is_item_separator",i):
+            continue
+        if n.has_method("get_item_auto_translate_mode") and int(n.call("get_item_auto_translate_mode",i))==2:
+            omitted["auto"]+=1
+            continue
+        _consider(String(n.get_item_text(i)),false,true,true)
+    return budget-count
+
+func _visit(n: Node, item_budget: int) -> int:
+    if n is PopupMenu:
+        if n.visible:
+            return _items(n,item_budget)
+        return item_budget
+    if not n is Control or not n.is_visible_in_tree():
+        return item_budget
+    if not (n is Label or n is Button or n is RichTextLabel or n is ItemList):
+        return item_budget
+    if not _auto(n):
+        omitted["auto"]+=1
+        return item_budget
+    if n is OptionButton or n is ItemList:
+        return _items(n,item_budget)
+    if n is RichTextLabel:
+        # The native translation notification cannot safely reconstruct
+        # externally pushed BBCode stacks or concurrently threaded content.
+        if n.threaded:
+            omitted["format"]+=1
+        else:
+            _consider(n.text,n.bbcode_enabled,_is_full(n),true,n.get_parsed_text())
+    elif n is Label:
+        _consider(n.text,false,_is_full(n),n.visible_characters>=0 or n.text.length()>=45)
+    elif n is Button:
+        _consider(n.text,false,true,true)
+        if n is MenuButton:
+            var popup = n.get_popup()
+            if popup!=null and popup.visible:
+                item_budget=_items(popup,item_budget)
+    return item_budget
 
 func _scan():
     var scene = get_tree().current_scene
-    if scene==null:
-        return
-    if scene_id!=scene.get_instance_id() or cursor>=walk.size():
-        scene_id=scene.get_instance_id()
+    var id = scene.get_instance_id() if scene!=null else 0
+    if scene_id!=id:
+        scene_id=id
         walk.clear()
-        walk.append(weakref(scene))
+        # Old-scene waiting work must not delay new dialogue. In-flight
+        # responses may still be reused; the persistent cache is untouched.
+        for s in pending:
+            seen.erase(s)
+        for s in urgent:
+            seen.erase(s)
+        pending.clear()
+        urgent.clear()
         cursor=0
+    if walk.is_empty() or cursor>=walk.size():
+        walk.clear()
+        walk.append(weakref(get_tree().root))
+        cursor=0
+        proposed.clear()
+        revealing.clear()
+        omitted={"auto":0,"format":0,"reveal":0,"limit":0}
     var count := 0
-    var changed := false
+    var item_budget := 128
     while cursor<walk.size() and count<96:
         var n = walk[cursor].get_ref()
         cursor+=1
         count+=1
         if not is_instance_valid(n) or n==self:
             continue
+        # Include separate root windows and autoload dialogue managers.
+        # Never descend into the translator's own F10 HUD.
         for child in n.get_children():
             if walk.size()<20000:
                 walk.append(weakref(child))
-        var s = _surface(n)
-        if not _plain(s) or String(TranslationServer.translate(s))!=s:
-            continue
-        if cache_ready.has(s):
-            if String(catalog.get_message(s)).is_empty():
-                catalog.add_message(s,cache_ready[s])
+            else:
+                omitted["limit"]+=1
+        item_budget=_visit(n,item_budget)
+    if cursor>=walk.size():
+        var changed := false
+        for source in proposed:
+            if revealing.has(source) or String(TranslationServer.translate(source))!=source:
+                continue
+            if String(catalog.get_message(source)).is_empty():
+                catalog.add_message(source,proposed[source])
                 applied+=1
                 changed=true
-        elif not seen.has(s) and seen.size()<4096:
-            seen[s]=true
-            pending.append(s)
-    if changed:
-        get_tree().root.propagate_notification(Node.NOTIFICATION_TRANSLATION_CHANGED)
+        last_omitted=omitted.duplicate()
+        if changed:
+            get_tree().root.propagate_notification(Node.NOTIFICATION_TRANSLATION_CHANGED)
 
 func _response(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray):
+    if loading_prepared:
+        loading_prepared=false
+        if current_locale!=locale:
+            return
+        if result!=HTTPRequest.RESULT_SUCCESS or code!=200:
+            failed+=1
+            return
+        var snapshot = JSON.parse_string(body.get_string_from_utf8())
+        if not snapshot is Dictionary or snapshot.get("schema","")!="ia-godot-prepared-cache-v1" or not snapshot.get("pairs",{}) is Dictionary or snapshot.pairs.size()>4096:
+            failed+=1
+            return
+        for s in snapshot.pairs:
+            var t = snapshot.pairs[s]
+            if s is String and t is String and _plain(s) and _plain(t) and t!=s and _numbers(t)==_numbers(s):
+                _remember(s,t)
+                prepared_count+=1
+        return
     var s = current
     current=""
+    seen.erase(s)
     if current_locale!=locale:
         return
     if result!=HTTPRequest.RESULT_SUCCESS or code!=200:
         failed+=1
         phase="Motor sin respuesta"
+        _reject(s)
         return
     var d=JSON.parse_string(body.get_string_from_utf8())
     if not d is Dictionary or d.get("source","")!=s or not d.get("text","") is String:
         failed+=1
+        _reject(s)
         return
     var target: String=d.text
     if target!=s and _plain(target) and _numbers(target)==_numbers(s):
-        cache_ready[s]=target
+        _remember(s,target)
         accepted+=1
-    phase="Cola al dia" if pending.is_empty() else "Traduciendo"
+    else:
+        rejected_count+=1
+        _reject(s)
+    phase="Cola al dia" if pending.is_empty() and urgent.is_empty() else "Traduciendo"
 
 func _hud():
     var layer=CanvasLayer.new()
@@ -280,11 +578,11 @@ func _hud():
 func _show():
     if rows.is_empty():
         return
-    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot R4"
-    rows[1].text=phase
-    rows[2].text="Vistos: %d | Listos: %d" % [seen.size(),accepted]
-    rows[3].text="Pendientes: %d | Fallos: %d" % [pending.size()+int(not current.is_empty()),failed]
-    rows[4].text="Catalogo: %d | F10: cerrar" % applied
+    rows[0].text="IA Traductora | F10" if not expanded else "IA Traductora - Godot 4.x"
+    rows[1].text="Cargando memoria preparada" if loading_prepared else phase
+    rows[2].text="Vistos: %d | Listos: %d | Previos: %d" % [observed_count,accepted,prepared_count]
+    rows[3].text="Pendientes: %d | Fallos: %d | Rech.: %d" % [pending.size()+urgent.size()+int(not current.is_empty()),failed,rejected_count]
+    rows[4].text="Catalogo: %d | Auto off: %d\nFormato: %d | Revelando: %d | Limite: %d\nF10: cerrar" % [applied,last_omitted["auto"],last_omitted["format"],last_omitted["reveal"],last_omitted["limit"]]
     for i in range(1,rows.size()):
         rows[i].visible=expanded
 

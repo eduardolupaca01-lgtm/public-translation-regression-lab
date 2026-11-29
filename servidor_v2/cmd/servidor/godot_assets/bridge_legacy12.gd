@@ -11,6 +11,9 @@ var token=""
 var phase="Motor no disponible"
 var locale=""
 var queue=[]
+var urgent=[]
+var rejected={}
+var requested=0
 var seen={}
 var resolved={}
 var own_targets={}
@@ -119,8 +122,8 @@ func _marked(n):
         return false
     return n.get_meta("ia_legacy_display_only")==true
 
-func _target(s):
-    if not _plain(s) or own_targets.has(s):
+func _target(s,priority=false):
+    if not _plain(s) or own_targets.has(s) or rejected.has(s):
         return ""
     # Never replace an existing native catalogue entry. In particular,
     # do not install a global Translation resource: it would also change
@@ -132,14 +135,18 @@ func _target(s):
         if str(TranslationServer.translate(t))==t:
             return t
         return ""
-    if not seen.has(s) and seen.size()<MAX_QUEUE:
+    if not seen.has(s) and queue.size()+urgent.size()<MAX_QUEUE:
         seen[s]=true
-        queue.append(s)
+        requested+=1
+        if priority:
+            urgent.append(s)
+        else:
+            queue.append(s)
     return ""
 
-func _apply_text(n):
+func _apply_text(n,priority=false):
     var s=n.get_text()
-    var target=_target(s)
+    var target=_target(s,priority)
     if not target.empty() and n.get_text()==s:
         n.set_text(target)
         if n.get_text()==target:
@@ -152,7 +159,7 @@ func _apply_item(n,index):
     if n.is_item_separator(index) or not n.get_item_submenu(index).empty():
         return
     var s=n.get_item_text(index)
-    var target=_target(s)
+    var target=_target(s,true)
     if not target.empty() and n.get_item_text(index)==s:
         n.set_item_text(index,target)
         if n.get_item_text(index)==target:
@@ -166,24 +173,25 @@ func _scan():
     var nodes=[get_tree().get_root()]
     var i=0
     var menu_budget=128
-    while i<nodes.size() and i<256:
+    while i<nodes.size() and i<512:
         var n=nodes[i]
         i+=1
         if n==null or n==self or not n.is_inside_tree():
             continue
         for child in n.get_children():
-            if nodes.size()<256:
+            if nodes.size()<512:
                 nodes.append(child)
         if n.is_type("Label"):
             if not _marked(n):
                 continue
             var p=n.get_percent_visible()
             if p>=0 and p<1:
+                _target(n.get_text(),true)
                 continue
-            _apply_text(n)
+            _apply_text(n,n.get_text().length()>=45)
         elif n.is_type("Button") and not n.is_type("OptionButton"):
             if _marked(n):
-                _apply_text(n)
+                _apply_text(n,true)
         elif n.is_type("PopupMenu"):
             if not _marked(n):
                 continue
@@ -198,6 +206,7 @@ func _disconnect(message):
     phase=message
     current=""
     queue.clear()
+    urgent.clear()
 
 func _receive():
     if current.empty():
@@ -223,8 +232,13 @@ func _receive():
     if typeof(t)==TYPE_STRING and t!=current and _plain(t):
         resolved[current]=t
         accepted+=1
+    else:
+        if rejected.size()>=4096:
+            rejected.erase(rejected.keys()[0])
+        rejected[current]=true
+    seen.erase(current)
     current=""
-    if queue.size()==0:
+    if queue.size()==0 and urgent.size()==0:
         phase="Cola al dia"
     else:
         phase="Traduciendo"
@@ -241,9 +255,13 @@ func _process(delta):
             _receive()
             if connected:
                 _scan()
-                if current.empty() and queue.size()>0:
-                    current=queue[0]
-                    queue.remove(0)
+                if current.empty() and (queue.size()>0 or urgent.size()>0):
+                    if urgent.size()>0:
+                        current=urgent[0]
+                        urgent.remove(0)
+                    else:
+                        current=queue[0]
+                        queue.remove(0)
                     sequence+=1
                     started=OS.get_ticks_msec()
                     var message={}
@@ -279,8 +297,8 @@ func _refresh_hud():
     else:
         rows[0].set_text("IA Traductora | F10")
     rows[1].set_text(phase)
-    rows[2].set_text("Vistos: "+str(seen.size())+" | Listos: "+str(accepted))
-    rows[3].set_text("Pendientes: "+str(queue.size())+" | Fallos: "+str(failed))
+    rows[2].set_text("Vistos: "+str(requested)+" | Listos: "+str(accepted))
+    rows[3].set_text("Pendientes: "+str(queue.size()+urgent.size())+" | Fallos: "+str(failed))
     rows[4].set_text("Aplicados: "+str(applied)+" | F10: cerrar")
     for i in range(5):
         rows[i].set_pos(Vector2(x,8+i*22))
