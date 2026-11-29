@@ -60,7 +60,7 @@ func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  // A narrow exception only for the two exact original release templates
  // that ran successfully without the bridge in R11 and R11.1.
  // Unknown images still have to pass the unchanged structural checks.
- if !verifiedPE&&!godotLegacyPinnedPE32(d,exe){d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
+ if !verifiedPE&&!godotLegacyPinnedPE32(d,exe)&&!godotLegacyPinnedEmbeddedPE32(d,exe){d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
  if e=godotPackContract(d.PackPath,d.PackOffset);e!=nil{d.Block=e.Error();return d}
  // The game's own runtime decides if and when to load supplementary
  // packs. Never auto-load, merge, rewrite or change the priority of them.

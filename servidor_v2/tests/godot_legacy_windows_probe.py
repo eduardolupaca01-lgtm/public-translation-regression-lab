@@ -31,6 +31,7 @@ TEMPLATES={
     "2.1.6":("Godot_v2.1.6-stable_export_templates.tpz",245334792,None),
 }
 SCHEMA="ia-godot-legacy-r9-official-export-v1"
+EMBEDDED_SCHEMA="ia-godot-legacy-r12-official-embedded-v1"
 GENERATOR='''extends SceneTree
 var done=false
 func init():
@@ -294,7 +295,44 @@ def native_editor_command(editor,project,env,args,timeout):
     return output
 
 
-def export_fixture(version,out,architecture="x64"):
+def embedded_tail(exe,template,version):
+    """Verify the unmodified official template and exact appended v0 pack.
+    Only authored appended bytes, never the template EXE, cross CI jobs.
+    """
+    prefix=template.stat().st_size
+    size=exe.stat().st_size
+    if not 100<=size-prefix<=64*1024*1024:
+        raise RuntimeError("Embedded original size differs")
+    with exe.open("rb") as stream,template.open("rb") as source:
+        remaining=prefix
+        while remaining:
+            take=min(remaining,1024*1024)
+            if stream.read(take)!=source.read(take):
+                raise RuntimeError("Embedded export changed the original template")
+            remaining-=take
+        tail=stream.read(64*1024*1024+1)
+    if len(tail)!=size-prefix or tail[-4:]!=b"GDPC" or struct.unpack_from("<Q",tail,len(tail)-12)[0]!=len(tail)-12:
+        raise RuntimeError("Embedded export footer differs")
+    family=tuple(map(int,version.split(".")[:2]))
+    if struct.unpack_from("<4I",tail)!=(0x43504447,0,*family) or struct.unpack_from("<I",tail,84)[0]==0:
+        raise RuntimeError("Wrong original embedded v0 PCK header")
+    return tail
+
+
+def export_payload(exe,template,version,embedded):
+    if not exe.is_file():
+        raise RuntimeError("Official Windows executable missing")
+    pack=exe.parent/"data.pck"
+    if embedded:
+        if any(x.suffix.lower()==".pck" for x in exe.parent.iterdir()):
+            raise RuntimeError("Unexpected external PCK alongside embedded export")
+        return embedded_tail(exe,template,version)
+    if sha(exe)!=sha(template) or not pack.is_file():
+        raise RuntimeError("Official separate Windows export did not match its release template")
+    return None
+
+
+def export_fixture(version,out,architecture="x64",embedded=False):
     if sys.platform!="linux":raise RuntimeError("Official isolated Linux exporter required")
     out=out.resolve()
     out.mkdir(parents=True,exist_ok=False)
@@ -327,6 +365,10 @@ def export_fixture(version,out,architecture="x64"):
         require_pe_arch(debug,architecture)
         bits="true" if architecture=="x64" else "false"
         preset='[export_filter]\nfilter=""\ntype="all"\n[platform:Windows Desktop]\ncustom_binary/release='+json.dumps(template.as_posix())+'\ncustom_binary/debug='+json.dumps(debug.as_posix())+'\nresources/pack_mode=1\nbinary/64_bits='+bits+'\n[script]\naction="none"\n'
+        if embedded:
+            # Official 1.0/1.1/2.0/2.1.6 EditorExportPlatformPC enum:
+            # 0 is single EXE, 1 is separate data.pck.
+            preset=preset.replace("resources/pack_mode=1","resources/pack_mode=0",1)
         if version=="2.1.6":
             # This release added these keys to its export config reader.
             preset=preset.replace('filter=""\n','filter=""\nfilter_exclude=""\nfilter_exclude_dir=""\n',1)
@@ -342,8 +384,7 @@ def export_fixture(version,out,architecture="x64"):
             try:
                 exporter=download_216_server_exporter(work)
                 native_editor_command(exporter,project,env,("-export","Windows Desktop",exe),120)
-                if not exe.is_file() or sha(exe)!=sha(template) or not (original/"data.pck").is_file():
-                    raise RuntimeError("Official server exporter did not produce both expected files")
+                export_payload(exe,template,version,embedded)
                 exporter_kind="official-server"
             except (OSError,RuntimeError,subprocess.SubprocessError,zipfile.BadZipFile) as error:
                 print("GODOT_R9_216_SERVER_EXPORT_FAILED",repr(error),flush=True)
@@ -357,29 +398,35 @@ def export_fixture(version,out,architecture="x64"):
                 exporter_kind="official-x11-retry"
         else:
             command("-export","Windows Desktop",exe,timeout=240)
-        pack=original/"data.pck"
-        if not exe.is_file() or sha(exe)!=sha(template) or not pack.is_file():
-            raise RuntimeError("Official separate Windows export did not match its release template")
+        tail=export_payload(exe,template,version,embedded)
         require_pe_arch(exe,architecture)
-        with pack.open("rb") as f:header=f.read(88)
-        family=tuple(map(int,version.split(".")[:2]))
-        if len(header)!=88 or struct.unpack_from("<4I",header)!=(0x43504447,0,*family) or struct.unpack_from("<I",header,84)[0]==0:
-            raise RuntimeError("Wrong original version-0 PCK header")
-        shutil.copyfile(pack,out/"data.pck")
-        receipt={"schema":SCHEMA,"version":version,"architecture":architecture,"commit":os.environ["GITHUB_SHA"],
+        if embedded:
+            pack=out/"embedded-tail.bin"
+            pack.write_bytes(tail)
+        else:
+            original_pack=original/"data.pck"
+            with original_pack.open("rb") as f:header=f.read(88)
+            family=tuple(map(int,version.split(".")[:2]))
+            if len(header)!=88 or struct.unpack_from("<4I",header)!=(0x43504447,0,*family) or struct.unpack_from("<I",header,84)[0]==0:
+                raise RuntimeError("Wrong original version-0 PCK header")
+            pack=out/"data.pck"
+            shutil.copyfile(original_pack,pack)
+        receipt={"schema":EMBEDDED_SCHEMA if embedded else SCHEMA,"layout":"embedded-pck" if embedded else "external-pck",
+                 "version":version,"architecture":architecture,"commit":os.environ["GITHUB_SHA"],
                  "template_archive_sha256":archive_hash,"template_sha256":sha(template),"exporter":exporter_kind,
+                 "template_size":template.stat().st_size,"exported_exe_sha256":sha(exe),"exported_exe_size":exe.stat().st_size,
                  "pack_sha256":sha(pack),"pack_size":pack.stat().st_size,
                  "source":{p:digest_text(v) for p,v in files.items()},"scene_sha256":sha(project/"probe.scn")}
         (out/"receipt.json").write_text(json.dumps(receipt,sort_keys=True),encoding="utf8")
-        print("GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,exporter_kind,architecture,flush=True)
+        print("GODOT_R12_OFFICIAL_EMBEDDED_EXPORT_PASS" if embedded else "GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,exporter_kind,architecture,flush=True)
 
-def launch(installer,bundle,root,work,tag,mode):
+def launch(installer,bundle,root,work,tag,mode,embedded=False):
     receipt=work/(tag+".receipt")
     log=work/(tag+".log")
     env=dict(os.environ,IA_GODOT_R9_RECEIPT=str(receipt),IA_GODOT_R9_MODE=mode)
     for key in ("IA_GODOT_LEGACY_MAILBOX","IA_GODOT_LEGACY_TOKEN"):env.pop(key,None)
     exe=root/"Game.exe"
-    command=[exe,"-main_pack",root/"data.pck"] if mode in ("plain","missing") else [installer,"--godot-legacy-play","--game",exe]
+    command=([exe] if embedded else [exe,"-main_pack",root/"data.pck"]) if mode in ("plain","missing") else [installer,"--godot-legacy-play","--game",exe]
     if mode not in ("plain","missing") and bundle is not None:command+=["--package",bundle]
     with log.open("wb") as output:
         p=subprocess.Popen([str(x) for x in command],cwd=root,env=env,stdout=output,stderr=subprocess.STDOUT)
@@ -425,7 +472,7 @@ def stats(root,cold,previous=None):
         raise RuntimeError("Legacy real inference/cache contract: "+repr(data))
     return session
 
-def accept(artifact_root,installer,worker,models,packaged=False,architecture="x64"):
+def accept(artifact_root,installer,worker,models,packaged=False,architecture="x64",embedded=False):
     if sys.platform!="win32":raise RuntimeError("Actual Windows runtime required")
     expected=expected_engine(worker,models)
     identity=hashlib.sha256(json.dumps({k:v for k,v in expected.items() if k.startswith("models/")},sort_keys=True).encode()).hexdigest()
@@ -446,28 +493,40 @@ def accept(artifact_root,installer,worker,models,packaged=False,architecture="x6
             try:
                 with tempfile.TemporaryDirectory(prefix="family-"+version+"-",dir=work,ignore_cleanup_errors=True) as case:
                     sub=Path(case)
-                    fixture=artifact_root/("godot-legacy-r9-"+version+("-x86" if architecture=="x86" else ""))
+                    fixture=artifact_root/(("godot-legacy-r12-"+version+"-"+architecture) if embedded else ("godot-legacy-r9-"+version+("-x86" if architecture=="x86" else "")))
                     r=json.loads((fixture/"receipt.json").read_text("utf8"))
-                    pack=fixture/"data.pck"
-                    if r.get("schema")!=SCHEMA or r.get("version")!=version or r.get("architecture")!=architecture or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("source",{}).get("game.gd")!=digest_text(GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
+                    pack=fixture/("embedded-tail.bin" if embedded else "data.pck")
+                    if r.get("schema")!=(EMBEDDED_SCHEMA if embedded else SCHEMA) or r.get("layout","external-pck")!=("embedded-pck" if embedded else "external-pck") or r.get("version")!=version or r.get("architecture")!=architecture or r.get("commit")!=os.environ["GITHUB_SHA"] or r.get("source",{}).get("game.gd")!=digest_text(GAME) or r.get("source",{}).get("original.gd")!=digest_text(ORIGINAL) or r.get("pack_size")!=pack.stat().st_size or r.get("pack_sha256")!=sha(pack):
                         raise RuntimeError("Wrong same-run original export receipt")
                     template,archive_hash=download_templates(version,sub,architecture=architecture)
                     if archive_hash!=r["template_archive_sha256"] or sha(template)!=r["template_sha256"]:
                         raise RuntimeError("Actual original template differs between jobs")
                     root=sub/"Game copy";root.mkdir()
                     exe=root/"Game.exe"
-                    shutil.copyfile(template,exe);shutil.copyfile(pack,root/"data.pck")
+                    shutil.copyfile(template,exe)
+                    if embedded:
+                        if r.get("template_size")!=template.stat().st_size or not 100<=pack.stat().st_size<=64*1024*1024:
+                            raise RuntimeError("Embedded receipt bounds differ")
+                        with exe.open("ab") as dst,pack.open("rb") as src:
+                            shutil.copyfileobj(src,dst)
+                        if exe.stat().st_size!=r["exported_exe_size"] or sha(exe)!=r["exported_exe_sha256"] or hashlib.sha256(embedded_tail(exe,template,version)).hexdigest()!=r["pack_sha256"]:
+                            raise RuntimeError("Original embedded export reconstruction differs")
+                        if any(x.suffix.lower()==".pck" for x in root.iterdir()):
+                            raise RuntimeError("Unexpected PCK in embedded fixture")
+                    else:
+                        shutil.copyfile(pack,root/"data.pck")
+                        if sha(exe)!=r["template_sha256"] or sha(root/"data.pck")!=r["pack_sha256"]:
+                            raise RuntimeError("Original architecture fixture copy differs")
                     require_pe_arch(exe,architecture)
-                    if sha(exe)!=r["template_sha256"] or sha(root/"data.pck")!=r["pack_sha256"]:
-                        raise RuntimeError("Original architecture fixture copy differs")
                     install_test_gl(drivers,root)
                     # Mesa is laboratory-only and must match the game process,
                     # not the architecture of the separate OPUS worker.
                     require_pe_arch(root/"opengl32.dll",architecture)
                     originals={p.name:sha(p) for p in root.iterdir() if p.is_file()}
-                    launch(installer,bundle,root,sub,"plain","plain")
+                    launch(installer,bundle,root,sub,"plain","plain",embedded=embedded)
                     report=run([installer,"--godot-inspect","--game",exe])
-                    if "piloto_antiguo_cli=true" not in report or "formato_pck=0" not in report:
+                    kind="embedded-pck" if embedded else "external-pck"
+                    if "piloto_antiguo_cli=true" not in report or "formato_pck=0" not in report or "tipo="+kind not in report:
                         raise RuntimeError("Original legacy export rejected: "+report)
                     install=[installer,"--godot-legacy-install","--game",exe]
                     if bundle is not None:install+=["--package",bundle]
@@ -482,36 +541,41 @@ def accept(artifact_root,installer,worker,models,packaged=False,architecture="x6
                     verify_original(root,originals)
                     side=root/SIDE
                     owner=json.loads((side/"owner-v1.json").read_text("utf8"))
-                    if owner.get("engine_sha256")!=expected or owner.get("bridge_sha256")!=sha(BRIDGE) or owner.get("target",{}).get("launcher_sha256")!=originals["Game.exe"] or owner.get("target",{}).get("pack_sha256")!=originals["data.pck"]:
+                    if owner.get("engine_sha256")!=expected or owner.get("bridge_sha256")!=sha(BRIDGE) or owner.get("target",{}).get("launcher_sha256")!=originals["Game.exe"] or owner.get("target",{}).get("kind")!=kind or owner.get("target",{}).get("launcher")!="Game.exe" or owner.get("target",{}).get("pack")!=("Game.exe" if embedded else "data.pck") or owner.get("target",{}).get("pack_sha256")!=originals["Game.exe" if embedded else "data.pck"]:
                         raise RuntimeError("Original export/model ownership differs")
                     if (side/"memory-v1.sqlite3").exists():raise RuntimeError("Installer seeded translation memory")
-                    observed=launch(installer,bundle,root,sub,"cold","installed")
+                    observed=launch(installer,bundle,root,sub,"cold","installed",embedded=embedded)
                     session=stats(root,True)
                     read_memory(root,identity,observed)
-                    if launch(installer,bundle,root,sub,"warm","installed")!=observed:
+                    if launch(installer,bundle,root,sub,"warm","installed",embedded=embedded)!=observed:
                         raise RuntimeError("Warm cache changed native translation")
                     session=stats(root,False,session)
                     prior=read_memory(root,identity,observed)
                     moved=sub/"Relocated copy"
                     shutil.copytree(root,moved)
                     if read_memory(moved,identity,observed)!=prior:raise RuntimeError("Portable memory changed")
-                    if launch(installer,bundle,moved,sub,"relocated","installed")!=observed:
+                    if launch(installer,bundle,moved,sub,"relocated","installed",embedded=embedded)!=observed:
                         raise RuntimeError("Relocated native result differs")
                     stats(moved,False,session)
                     prior_moved=read_memory(moved,identity,observed)
                     run([installer,"--godot-recover","--game",moved/"Game.exe"])
                     verify_original(moved,originals)
                     if read_memory(moved,identity,observed)!=prior_moved:raise RuntimeError("Relocated restore changed memory")
-                    launch(installer,bundle,moved,sub,"relocated-restored","plain")
-                    launch(installer,bundle,root,sub,"missing","missing")
+                    launch(installer,bundle,moved,sub,"relocated-restored","plain",embedded=embedded)
+                    launch(installer,bundle,root,sub,"missing","missing",embedded=embedded)
                     if read_memory(root,identity,observed)!=prior:raise RuntimeError("Missing mailbox changed memory")
                     run(recover)
                     verify_original(root,originals)
                     if cfg.exists() or (root/"ia_godot_bridge").exists() or read_memory(root,identity,observed)!=prior:
                         raise RuntimeError("Restore left activation or changed memory")
-                    launch(installer,bundle,root,sub,"restored","plain")
+                    launch(installer,bundle,root,sub,"restored","plain",embedded=embedded)
                     print("GODOT_R9_REAL_WINDOWS_FAMILY_PASS",version,flush=True)
-                    print("GODOT_R11_LEGACY_ARCH_PASS",version,architecture,flush=True)
+                    if embedded:
+                        if any(x.suffix.lower()==".pck" for x in root.iterdir()) or any(x.suffix.lower()==".pck" for x in moved.iterdir()):
+                            raise RuntimeError("Embedded activation created a separate pack")
+                        print("GODOT_R12_EMBEDDED_REAL_PASS",version,architecture,r["exported_exe_sha256"],flush=True)
+                    else:
+                        print("GODOT_R11_LEGACY_ARCH_PASS",version,architecture,flush=True)
             except Exception as error:
                 print("GODOT_R9_REAL_WINDOWS_FAMILY_FAIL",version,repr(error),flush=True)
                 failures.append(version)
@@ -533,11 +597,12 @@ def main():
     p.add_argument("--models",type=Path)
     p.add_argument("--packaged",action="store_true",help="Use the full Servidor.exe itself, without a QA-only payload")
     p.add_argument("--architecture",choices=sorted(ARCH_PE),default="x64")
+    p.add_argument("--embedded",action="store_true",help="Use official single-EXE export with appended PCK v0")
     a=p.parse_args()
     if a.export and a.out and not a.accept and not a.packaged:
-        export_fixture(a.export,a.out,architecture=a.architecture)
+        export_fixture(a.export,a.out,architecture=a.architecture,embedded=a.embedded)
     elif a.accept and a.installer and a.worker and a.models and not a.export:
-        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)),packaged=a.packaged,architecture=a.architecture)
+        accept(*(x.resolve() for x in (a.accept,a.installer,a.worker,a.models)),packaged=a.packaged,architecture=a.architecture,embedded=a.embedded)
     else:
         p.error("Specify --export VERSION --out DIR or --accept DIR --installer EXE --worker EXE --models DIR")
 

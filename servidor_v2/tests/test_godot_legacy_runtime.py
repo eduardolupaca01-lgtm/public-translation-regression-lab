@@ -69,6 +69,26 @@ class LegacyProtocol(unittest.TestCase):
             extra.write_bytes(b"changed extra")
             with self.assertRaises(ValueError):verify_original(root,side,exe.name)
 
+    def test_embedded_original_manifest_and_no_external_pack(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);side=root/"IA Traductora Godot";side.mkdir()
+            exe=root/"Game.exe";exe.write_bytes(b"synthetic combined original; do not execute")
+            (root/"override.cfg").write_bytes(OVERRIDE)
+            target=dict(kind="embedded-pck",launcher=exe.name,pack=exe.name,launcher_sha256=sha(exe),pack_sha256=sha(exe))
+            def owner():
+                (side/"owner-v1.json").write_text(json.dumps(dict(target=target)),encoding="utf8")
+            owner()
+            self.assertEqual(verify_original(root,side,exe.name),[str(exe)])
+            extra=root/"data.pck";extra.write_bytes(b"foreign")
+            with self.assertRaises(ValueError):verify_original(root,side,exe.name)
+            extra.unlink()
+            target["pack_sha256"]="0"*64;owner()
+            with self.assertRaises(ValueError):verify_original(root,side,exe.name)
+            target["pack_sha256"]=sha(exe);owner()
+            exe.write_bytes(b"changed")
+            with self.assertRaises(ValueError):verify_original(root,side,exe.name)
+
+
 class LegacyWindowsArchitecture(unittest.TestCase):
     def test_pe_machine_and_optional_header_are_both_required(self):
         import struct

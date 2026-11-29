@@ -13,12 +13,22 @@ import(
  "unicode/utf8"
 )
 
+// The original v0 exporter writes a uint64 pack length and GDPC magic
+// at the end of the executable. Require an exact, bounded footer for
+// embedded legacy packs. External packs keep their original contract.
+func godotLegacyExactFooter(f *os.File,off,size int64)bool{
+ if off<=0||size<100||off>size-100{return false}
+ var tail [12]byte
+ _,e:=f.ReadAt(tail[:],size-12)
+ return e==nil&&string(tail[8:])=="GDPC"&&binary.LittleEndian.Uint64(tail[:])==uint64(size-12-off)
+}
+
 func godotLegacyPackInventory(f *os.File,off int64,d godotDetection,required bool)error{
  st,e:=f.Stat();if e!=nil||off<0||st.Size()-off<88||!godotAncientPack(d)||d.Files==0||d.Files>250000{return godotErr("PCK_V0_INVALIDO")}
  end:=uint64(st.Size());u:=binary.LittleEndian
- if off>0&&st.Size()>=12{
-  var tail [12]byte
-  if _,e=f.ReadAt(tail[:],st.Size()-12);e==nil&&string(tail[8:])=="GDPC"&&u.Uint64(tail[:])==uint64(st.Size()-12-off){end-=12}
+ if off>0{
+  if !godotLegacyExactFooter(f,off,st.Size()){return godotErr("PCK_V0_FOOTER_INVALIDO")}
+  end-=12
  }
  start:=uint64(off)+88
  if start>end{return godotErr("PCK_V0_INVALIDO")}

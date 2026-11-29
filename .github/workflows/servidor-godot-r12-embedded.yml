@@ -1,0 +1,225 @@
+name: Servidor R46 R12 - official embedded Godot 1.x/2.x x86 and x64 real OPUS (QA only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/servidor-r46-r12-embedded]
+permissions:
+  contents: read
+jobs:
+  legacy-contracts:
+    name: Legacy production mailbox and read-only PCK v0 installer contracts (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.23.2"
+          cache-dependency-path: servidor_v2/go.sum
+      - name: Production mailbox authentication, replay rejection and persistent memory
+        run: python -m unittest discover -s servidor_v2/tests -p test_godot_legacy_runtime.py -v
+      - name: Godot all detector, profile and restoration contracts
+        working-directory: servidor_v2
+        run: go test ./cmd/servidor -run 'TestGodot' -count=1
+      - name: Download and diagnose exact official 1.1 and 2.0 PE32 binaries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:GODOT_R112_OFFICIAL_PE32_DIR=Join-Path $env:RUNNER_TEMP "godot-r112-official-pe32"
+          python servidor_v2/tests/godot_legacy_pe_preflight.py --out $env:GODOT_R112_OFFICIAL_PE32_DIR
+          if ($LASTEXITCODE -ne 0) { throw "GODOT_R112_ORIGINAL_TEMPLATE_PREPARE_FAIL" }
+          Push-Location servidor_v2
+          try {
+            go test ./cmd/servidor -run '^TestGodot(R112OfficialPE32|R12OfficialPinnedEmbeddedPE32)$' -count=1 -v
+            if ($LASTEXITCODE -ne 0) { throw "GODOT_R112_ORIGINAL_DETECTOR_FAIL" }
+          } finally { Pop-Location }
+      # Compile/test only. No new distributable executable or artifact.
+
+  legacy-exports:
+    name: Godot ${{ matrix.version }} ${{ matrix.arch }} official embedded Windows export (QA fixture only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["1.0","1.1","2.0","2.1.6"]
+        arch: [x86, x64]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Prepare original graphical exporter
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 libpulse0
+      - name: Generate native scene and export using the official Windows template
+        run: xvfb-run -a -s "-screen 0 1280x720x24" python servidor_v2/tests/godot_legacy_windows_probe.py --export "${{ matrix.version }}" --architecture "${{ matrix.arch }}" --embedded --out "${{ runner.temp }}/legacy-pack"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-legacy-r12-${{ matrix.version }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/legacy-pack/embedded-tail.bin
+            ${{ runner.temp }}/legacy-pack/receipt.json
+          if-no-files-found: error
+          retention-days: 1
+
+  legacy-real-windows:
+    name: Eight original Windows embedded legacy exports with genuine OPUS and exact recovery (QA only)
+    needs: [legacy-contracts, legacy-exports]
+    runs-on: windows-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.23.2"
+          cache-dependency-path: servidor_v2/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: godot-legacy-r12-*
+          path: ${{ runner.temp }}/godot-legacy-packs
+      - name: Bloqueo si no se dispone de origen privado cifrado
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrEmpty($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) {
+            throw "IA_MODELOS_FIRMADOS_CIFRADOS_NO_AUTORIZADOS_HOLD"
+          }
+          if ([string]::IsNullOrEmpty($env:GH_TOKEN)) {
+            throw "IA_CREDENCIAL_ARTIFACT_ORIGINAL_FALTANTE_HOLD"
+          }
+      - name: Descargar origen de modelos OPUS ya verificado - NUNCA instalar antiguo programa en la entrega
+        shell: pwsh
+        run: |
+          $location=Join-Path $env:RUNNER_TEMP "ia-v2-old-verified-source"
+          New-Item -ItemType Directory -Force -Path $location | Out-Null
+          gh run download 45117163135 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-RPG-MV-WIN10-V95-CIFRADO --dir $location | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "IA_CI_ORIGINAL_VERIFIED_MODELS_UNAVAILABLE" }
+          $archives=@(Get-ChildItem -LiteralPath $location -Filter '*.7z' -File)
+          if ($archives.Count -ne 1) { throw "IA_CI_ORIGINAL_ARCHIVE_AMBIGUOUS" }
+          $sha=(Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -ne "74848905ad3313c08f8af7781c73234338de293e3a08fc2b06fb89b7b3971c57") {
+            throw "IA_CI_ORIGINAL_ARCHIVE_PIN_INVALID"
+          }
+          $env:IA_CIPHER=$archives[0].FullName
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          & $seven x "-p$env:IA_PASSWORD" "-o$destination" -y $archives[0].FullName | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "IA_MODELOS_ORIGINALES_NO_DESCIFRADOS" }
+          $old=Join-Path $destination "Servidor.exe"
+          if (!(Test-Path -LiteralPath $old -PathType Leaf)) { throw "IA_FUENTE_ORIGINAL_AUSENTE" }
+          Write-Host "IA_MODELOS_ORIGINALES_VERIFICADOS_SOLO_COMO_FUENTE_DE_BUILD"
+      - name: Extraer los pesos verificados mediante un juego MV SINTÉTICO, sin datos del jugador
+        shell: pwsh
+        run: |
+          $old=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source\Servidor.exe"
+          $game=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-source-日本語"
+          $js=Join-Path $game "www\js"
+          $data=Join-Path $game "www\data"
+          New-Item -ItemType Directory -Force -Path (Join-Path $js "plugins"),$data | Out-Null
+          [IO.File]::WriteAllBytes((Join-Path $game 'Game.exe'),[byte[]]@(77,90,0,0))
+          'var $plugins = [];' | Set-Content -LiteralPath (Join-Path $js 'plugins.js') -Encoding UTF8
+          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_core.js') -Encoding UTF8
+          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_managers.js') -Encoding UTF8
+          '{}' | Set-Content -LiteralPath (Join-Path $data 'System.json') -Encoding UTF8
+          $env:TX771_PORTABLE_GAME_EXE=Join-Path $game "Game.exe"
+          $env:TX541_RPG_DIAGNOSTIC_FILE=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-diagnostic.txt"
+          $output=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-output.txt"
+          $errors=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-errors.txt"
+          $p=Start-Process -FilePath $old -ArgumentList "--rpg-onefile-portable-smoke" -Wait -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors -ErrorAction Stop
+          if ($null -eq $p -or $p.ExitCode -ne 0) {
+            throw "IA_FUENTE_VERIFICADA_NO_EXTRAE_MODELOS_HOLD"
+          }
+          $engine=Join-Path $game "Tenshixgame-IA\.local\TENSHIXGAME-RPG\engine\engine"
+          $owner=Join-Path $game "Tenshixgame-IA\portable-owner-v1.json"
+          $worker=Join-Path $engine "TenshixgameAI.exe"
+          if (!(Test-Path -LiteralPath $worker -PathType Leaf) -or !(Test-Path -LiteralPath $owner -PathType Leaf)) {
+            throw "IA_MODELO_ORIGINAL_Y_PROPIEDAD_NO_VERIFICABLE"
+          }
+          $ownerData=Get-Content -LiteralPath $owner -Raw | ConvertFrom-Json
+          $sha=(Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($ownerData.worker_sha256 -ne $sha -or $ownerData.schema -ne "tenshixgame-rpg-portable-owner-v1") {
+            throw "IA_FIRMA_DEL_MODELO_ORIGINAL_INVALIDA"
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $engine "bundle_manifest.json"))) {
+            throw "IA_MODELOS_ORIGINALES_SIN_MANIFIESTO"
+          }
+          $dest=Join-Path $env:RUNNER_TEMP "ia-v2-models"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          foreach($name in @("opus_ja_es","opus_en_es")) {
+            Copy-Item -LiteralPath (Join-Path $engine "models\$name") -Destination (Join-Path $dest $name) -Recurse -ErrorAction Stop
+            $model=Join-Path $dest "$name\model.bin"
+            if (!(Test-Path $model) -or (Get-Item -LiteralPath $model).Length -lt 50000000) {
+              throw "IA_MODELO_OPUS_PESO_INVALIDO"
+            }
+            if (!(Test-Path -LiteralPath (Join-Path $dest "$name\OPUS_LICENSE.txt"))) {
+              throw "IA_LICENCIA_OPUS_FALTANTE"
+            }
+          }
+          Write-Host "IA_DOS_MODELOS_OPUS_FIRMADOS_LISTOS_PARA_NUEVO_RUNTIME"
+      - name: Congelar el NUEVO motor Python CT2 con nombre propio y sin ventanas secundarias
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "IA_DEPENDENCIAS_INFERENCIA_NUEVA_NO_DISPONIBLES" }
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "dist/IATraductora.exe")) {
+            throw "IA_MOTOR_PROPIO_NO_COMPILA"
+          }
+          Write-Host "IA_WORKER_BINARIO_NUEVO_NO_EJECUTA_GUI_ANTIGUA"
+      - name: Verificar que el NUEVO EXE congelado carga los dos modelos OPUS reales
+        shell: pwsh
+        run: |
+          $src=Join-Path $env:RUNNER_TEMP "ia-v2-models"
+          New-Item -ItemType Directory -Force -Path "dist/models" | Out-Null
+          foreach($name in @("opus_ja_es","opus_en_es")){
+            Copy-Item -LiteralPath (Join-Path $src $name) -Destination (Join-Path "dist/models" $name) -Recurse -ErrorAction Stop
+          }
+          $diagnostic=Join-Path $env:RUNNER_TEMP "ia-v2-frozen-model-preflight.json"
+          python servidor_v2/tools/run_verified_worker.py --worker dist/IATraductora.exe --check-models --diagnostic-file $diagnostic --timeout-seconds 150
+          if ($LASTEXITCODE -ne 0) { throw "IA_MOTOR_CONGELADO_NO_CARGA_PESOS_REALES" }
+          Remove-Item "dist/models" -Recurse -Force -ErrorAction Stop
+          Write-Host "IA_NUEVO_BINARIO_CT2_CON_MODELOS_REALES_PASO"
+
+      - name: Compile temporary QA installer only
+        shell: pwsh
+        run: |
+          Push-Location servidor_v2
+          try {
+            go build -trimpath -o (Join-Path $env:RUNNER_TEMP "godot-r9-qa-installer.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "IA_GODOT_R9_QA_BUILD_FAIL" }
+          } finally { Pop-Location }
+      - name: Run eight original embedded legacy Windows exports with genuine OPUS
+        shell: pwsh
+        run: |
+          foreach($arch in @("x86","x64")){
+            python servidor_v2/tests/godot_legacy_windows_probe.py --accept (Join-Path $env:RUNNER_TEMP "godot-legacy-packs") --installer (Join-Path $env:RUNNER_TEMP "godot-r9-qa-installer.exe") --worker dist/IATraductora.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --architecture $arch --embedded
+            if ($LASTEXITCODE -ne 0) { throw "IA_GODOT_R12_EMBEDDED_REAL_WINDOWS_QA_FAIL_$arch" }
+          }
+          Write-Host "GODOT_R12_EIGHT_EMBEDDED_REAL_QA_PASS"
+      # No model, worker, Servidor EXE or release artifact is uploaded.
