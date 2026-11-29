@@ -279,7 +279,9 @@ def atomic_json(path,data):
         os.fsync(f.fileno())
     os.replace(tmp,path)
 
-def run_case(binary,root,work,tag,cold=False,missing=False):
+def run_case(binary,root,work,tag,cold=False,missing=False,invalid_session=None):
+    if invalid_session is not None and not missing:
+        raise ValueError("Invalid-session test must expect fail-open")
     side=root/SIDE
     side.mkdir(exist_ok=True)
     mailbox=side/("session-"+secrets.token_hex(16))
@@ -294,8 +296,14 @@ def run_case(binary,root,work,tag,cold=False,missing=False):
     if not missing:
         mailbox.mkdir()
         atomic_json(mailbox/"session.json",{"schema":SCHEMA,"token":token})
+        if (mailbox/"session.json").read_bytes().endswith(b"\n"):
+            raise RuntimeError("Legacy EOF regression needs an unterminated JSON line")
         service=GodotService(side,"legacy-qa-model",fmodel,lambda *args:None)
-    env=dict(os.environ,IA_GODOT_LEGACY_MAILBOX=str(mailbox) if not missing else "",IA_GODOT_LEGACY_TOKEN=token if not missing else "",
+    elif invalid_session is not None:
+        mailbox.mkdir()
+        (mailbox/"session.json").write_bytes(invalid_session)
+    has_mailbox=not missing or invalid_session is not None
+    env=dict(os.environ,IA_GODOT_LEGACY_MAILBOX=str(mailbox) if has_mailbox else "",IA_GODOT_LEGACY_TOKEN=token if has_mailbox else "",
              IA_GODOT_LEGACY_RECEIPT=str(receipt),IA_GODOT_LEGACY_MISSING="1" if missing else "0",
              IA_GODOT_LEGACY_KEYS=str(keys),LIBGL_ALWAYS_SOFTWARE="1",GALLIUM_DRIVER="llvmpipe",LP_NUM_THREADS="2")
     command=[str(binary),"-path",str(root),"-lang","en","-v","-w","-r","1024x576","-script","res://probe.gd"]
@@ -393,7 +401,11 @@ def main():
         if sha(moved/SIDE/db.name)!=before:raise RuntimeError("legacy memory relocation mismatch")
         run_case(binary,moved,work,"relocated")
         run_case(binary,root,work,"missing",missing=True)
-        if sha(db)!=before:raise RuntimeError("missing session changed memory")
+        # Exercise the original 1.0 empty-JSON crash and reject damaged
+        # session data without attempting inference or modifying memory.
+        run_case(binary,root,work,"empty-session",missing=True,invalid_session=b"")
+        run_case(binary,root,work,"truncated-session",missing=True,invalid_session=b'{"schema":')
+        if sha(db)!=before:raise RuntimeError("missing or invalid session changed memory")
         for folder in (root,moved):
             if any(sha(folder/n)!=h for n,h in hashes.items()):raise RuntimeError("original legacy source changed")
         print("GODOT_LEGACY12_NATIVE_PILOT_PASS",a.version,flush=True)

@@ -62,11 +62,24 @@ func _read_json(path):
     var f=File.new()
     if not f.file_exists(path) or f.open(path,File.READ)!=OK:
         return {}
-    if f.get_len()>65536:
+    var length=f.get_len()
+    if length<=0 or length>65536:
         f.close()
         return {}
-    var raw=f.get_as_text()
+    # Godot 1.0 File.get_as_text() drops the final line when get_line()
+    # has already reached EOF. Our mailbox is a single UTF-8 JSON line.
+    # In that version Dictionary.parse_json("") may dereference null.
+    # Read the actual line directly and never parse an empty/truncated file.
+    var raw=f.get_line()
+    var position=f.get_pos()
     f.close()
+    if position!=length or raw.empty():
+        return {}
+    raw=raw.strip_edges()
+    if raw.length()<2:
+        return {}
+    if not raw.begins_with("{") or raw.substr(raw.length()-1,1)!="}":
+        return {}
     var d={}
     if d.parse_json(raw)!=OK:
         return {}
