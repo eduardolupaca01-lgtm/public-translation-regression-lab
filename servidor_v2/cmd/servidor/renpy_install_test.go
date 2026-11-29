@@ -245,3 +245,13 @@ func TestRenpyUpgradeAfterSameClientEngineRebuild(t *testing.T){
  if e!=nil||len(backups)!=1{t.Fatal(backups,e)}
  if got,_:=os.ReadFile(backups[0]);!bytes.Equal(got,oldEngine){t.Fatal("previous engine not preserved")}
 }
+
+func TestRenpyR10PriorClientRecovery(t *testing.T){
+ for _,m:=range []renpyReceipt{
+  {Profile:renpyModernProfile,Client:"00d029914b20eabd3a259adc270bf659a906a13a7863b19b07b88376d153208d",Boot:"b814228b20476e9082ca29aba36cf0cb33369df507082667181ec2b76faa5cbd"},
+  {Profile:renpyModernProfile,Client:"b811bc52ba41bf162bcc6c829904735fca4fefff45ce3071486cbf5dac20317d",Boot:"5b5b9c0223f7159c8122362b27683c3c583326bd20d4a7b6883667a2bc16842d"},
+ }{
+  if !renpyPriorModern(m){t.Fatal("Exact prior R10 ownership rejected")}
+  m.Client="foreign";if renpyPriorModern(m){t.Fatal("Foreign client accepted")}
+ }
+}

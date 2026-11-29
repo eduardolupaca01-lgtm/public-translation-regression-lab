@@ -125,6 +125,10 @@ class Client(object):
         self.phase="ESCANEO"
         self.scan_report={}
         self.preloaded=0;self.snapshot_saved=0
+        # A completed write must identify the exact cache revision it captured.
+        # The accepted counter also includes discovery of already cached text.
+        self.cache_revision=0;self.snapshot_revision=-1
+        self.snapshot_lock=threading.Lock()
         self.hud=None;self.initial_keys=()
         self.progress_lock=threading.Lock()
         self.worker_diag=os.path.join(self.side,"worker-startup.json")
@@ -209,7 +213,7 @@ class Client(object):
         finally:connection.close()
     def remember(self,value,result):
         with self.lock:
-            if not result:return
+            if self.stopped or not result:return
             if value in self.cache:return
             # Validate live HTTP results just like the persisted snapshot.
             if value==result or not prepared_pair(value,result):
@@ -219,6 +223,7 @@ class Client(object):
                 self.changed.notify_all()
                 return
             self.cache[value]=result
+            self.cache_revision+=1
             self.outputs[result]=self.outputs.get(result,0)+1
             self.accepted+=1
             if len(self.cache)>65536:
@@ -337,6 +342,9 @@ class Client(object):
                     "applied":self.applied,"updated":int(time.time()),
                     "scan":dict(self.scan_report),"initial":self.initial_progress(),
                     "preloaded":self.preloaded,"snapshot_saved":self.snapshot_saved,
+                    "cache_revision":self.cache_revision,"snapshot_revision":self.snapshot_revision,
+                    "cache_entries":len(self.cache),
+                    "snapshot_current":bool(self.snapshot_saved and self.snapshot_revision==self.cache_revision and self.snapshot_saved==len(self.cache)),
                     "first_hits":self.first_hits,"first_waits":self.first_waits,
                     "first_timeouts":self.first_timeouts,"first_wait_ms":self.first_wait_ms,
                     "late_applied":self.late_applied}
@@ -359,17 +367,25 @@ class Client(object):
                         if len(self.cache)>=65536:break
                     except (ValueError,TypeError,UnicodeError):continue
             self.preloaded=len(self.cache)
+            if self.preloaded:
+                self.snapshot_saved=self.preloaded;self.snapshot_revision=self.cache_revision
             # Inventory accounting counts a cached text once it is discovered.
             self.accepted=0
         except (IOError,OSError,ValueError,TypeError,AttributeError):pass
     def save_prepared(self):
-        if not self.cache:return 0
+        # The normal shutdown and background publisher may overlap. Serialize
+        # writers so an older captured revision can never replace a newer one.
+        with self.snapshot_lock:
+            return self._save_prepared()
+    def _save_prepared(self):
         path=os.path.join(self.side,"prepared-cache-v1.jsonl")
         temp=path+".tmp-"+new_nonce()
         count=0
         try:
             identity=prepared_identity(self.side)
-            with self.lock:entries=list(self.cache.items())
+            with self.lock:
+                entries=list(self.cache.items());revision=self.cache_revision
+            if not entries:return 0
             with open(temp,"wb") as out:
                 line=json.dumps({"schema":PREPARED_SCHEMA,"model":identity},ensure_ascii=True).encode("ascii")+b"\n"
                 out.write(line);total=len(line)
@@ -378,7 +394,7 @@ class Client(object):
                     line=json.dumps([source,target],ensure_ascii=True).encode("ascii")+b"\n"
                     if total+len(line)>PREPARED_LIMIT:break
                     out.write(line);total+=len(line);count+=1
-                out.flush()
+                out.flush();os.fsync(out.fileno())
             if count:
                 if hasattr(os,"replace"):os.replace(temp,path)
                 elif os.name=="nt" and os.path.isfile(path):
@@ -390,6 +406,10 @@ class Client(object):
                     move.restype=ctypes.c_int
                     if not move(temp,path,0x1|0x8):raise OSError("snapshot replace")
                 else:os.rename(temp,path)
+                # Publish only after the atomic replacement succeeded. A result
+                # arriving during the write leaves this snapshot explicitly stale.
+                with self.lock:
+                    self.snapshot_saved=count;self.snapshot_revision=revision
             return count
         except (IOError,OSError,ValueError,TypeError,AttributeError):return 0
         finally:
@@ -417,14 +437,14 @@ class Client(object):
         # Persist accepted translations during normal play, not in a separate
         # preparation session. SQLite remains authoritative if the game closes
         # before the next snapshot. No file writes on the display thread.
-        last_saved=-1;next_save=CLOCK()+2
+        next_save=CLOCK()+2
         while not self.stopped:
-            self.publish_progress()
             p=self.snapshot()
-            if p["accepted"]!=last_saved and p["accepted"] and (CLOCK()>=next_save or not p["pending"]):
-                self.snapshot_saved=self.save_prepared()
-                if self.snapshot_saved:last_saved=p["accepted"]
+            if (p["cache_revision"]!=p["snapshot_revision"] and p["cache_entries"]
+                    and (CLOCK()>=next_save or not p["pending"])):
+                self.save_prepared()
                 next_save=CLOCK()+15
+            self.publish_progress()
             time.sleep(.75)
     def finish_inventory(self,complete):
         with self.lock:
@@ -506,8 +526,15 @@ class Client(object):
         return value
     def close(self):
         with self.changed:
-            self.stopped=True;self.changed.notify_all()
+            if self.stopped:return
+            self.stopped=True
+            dirty=bool(self.cache and self.cache_revision!=self.snapshot_revision)
+            self.changed.notify_all()
         self.wake.set()
+        # Normal interpreter exit: persist already accepted results without
+        # waiting for in-flight inference, which remains durable in SQLite.
+        # No additional I/O is introduced into Text setters or display hooks.
+        if dirty:self.save_prepared()
     def counts(self):return (self.detected,self.accepted,self.rejected,self.fallback)
 
 def expression_texts(source,visible=False):

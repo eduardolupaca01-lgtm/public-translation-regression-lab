@@ -405,7 +405,8 @@ label start:
                 source=u"Thank you for your help."
                 if reopening:
                     first=native(source)
-                    if c.snapshot()["preloaded"]<1 or not re.search(u"gracias|agradezco|ayuda|asistencia",native_value(first),re.I):
+                    cached=c.cache.get(source)
+                    if c.snapshot()["preloaded"]<1 or not cached or native_value(first)!=cached or not re.search(u"gracias|agradezco|ayuda|asistencia",native_value(first),re.I):
                         raise RuntimeError("Persisted dialogue unavailable at reopen")
                 else:
                     # Unvisited archived dialogue is translated by the scan,
@@ -458,11 +459,11 @@ label start:
                     until=time.time()+180
                     while time.time()<until:
                         p=c.snapshot()
-                        if p["pending"]==0 and p["snapshot_saved"]>=1:break
+                        if p["pending"]==0 and p["snapshot_current"]:break
                         api.pause(.2,hard=True,with_none=False)
                     p=c.snapshot()
-                    if p["pending"] or not p["snapshot_saved"] or p["transport_failed"]:
-                        raise RuntimeError("Background queue/snapshot incomplete: "+repr(p))
+                    if p["pending"] or not p["snapshot_current"] or p["transport_failed"]:
+                        raise RuntimeError("Background queue/snapshot incomplete or stale: "+repr(p))
             report=open(os.environ["IA_RENPY_NATIVE_RESULT"],"wb")
             try:report.write(("NATIVE_INSTALLED_732_"+mode.upper()+"_OK").encode("ascii"))
             finally:report.close()
@@ -638,11 +639,26 @@ def main():
             launch_and_verify(gate_mode="timeout")
         if args.servidor:
             import sqlite3
+            source="Thank you for your help."
+            owner=json.loads((side/"owner-v1.json").read_text("utf-8"))
+            model={n:h for n,h in owner["engine_sha256"].items() if n.startswith(("models/opus_en_es/","models/opus_ja_es/"))}
+            identity=hashlib.sha256(("surface-v2-models:"+json.dumps(model,sort_keys=True)).encode("utf-8")).hexdigest()
             with sqlite3.connect(side/"memory-v1.sqlite3") as db:
-                rows=db.execute("SELECT output FROM memory WHERE original=?",("Thank you for your help.",)).fetchall()
-                if not rows or not any(x[0]!="Thank you for your help." for x in rows):
+                rows=db.execute("SELECT output FROM memory WHERE model=? AND original=?",(identity,source)).fetchall()
+                if len(rows)!=1 or rows[0][0]==source:
                     raise RuntimeError("Unvisited archived dialogue missing in persistent memory")
-            if not (side/"prepared-cache-v1.jsonl").is_file():raise RuntimeError("Normal-play snapshot missing")
+                expected=rows[0][0]
+            snapshot=side/"prepared-cache-v1.jsonl"
+            if not snapshot.is_file() or snapshot.stat().st_size>32*1024*1024:
+                raise RuntimeError("Normal-play snapshot missing or oversized")
+            with snapshot.open("r",encoding="utf-8") as inp:
+                header=json.loads(inp.readline())
+                if header.get("schema")!="ia-renpy-prepared-v1" or header.get("model")!=identity:
+                    raise RuntimeError("Prepared snapshot model identity differs from SQLite")
+                targets=[pair[1] for pair in map(json.loads,inp) if isinstance(pair,list) and len(pair)==2 and pair[0]==source]
+            if targets!=[expected]:
+                raise RuntimeError("Prepared snapshot omitted or changed the actual committed dialogue")
+            print("NATIVE_RENPY_R10_EXACT_PREPARED_SNAPSHOT_PASS",flush=True)
             launch_and_verify(reopen=True)
             print("NATIVE_RENPY_BACKGROUND_TITLE_F10_AND_REOPEN_PASS",flush=True)
             command(args.servidor,"--renpy-recover","--game",launcher)

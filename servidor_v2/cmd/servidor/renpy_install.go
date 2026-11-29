@@ -99,7 +99,10 @@ func renpyLock(root string)(func(),error){
 // files which merely claim ownership. Known LF and CRLF release hashes.
 func renpyPriorModern(m renpyReceipt)bool{
  if m.Profile!=renpyModernProfile{return false}
- return (m.Client=="dc159fe8d20894385b1c7804dff7cd1d5891e1f225b8d4c764539240c51956a8"&&m.Boot=="dd03fe41a71f5f321778b9684ee8a9f7f3d659d8a8172fc85dbe1069c19afc2d")||
+ // R10 exact prior client and unchanged boot: restoration/upgrade only.
+ return (m.Client=="00d029914b20eabd3a259adc270bf659a906a13a7863b19b07b88376d153208d"&&m.Boot=="b814228b20476e9082ca29aba36cf0cb33369df507082667181ec2b76faa5cbd")||
+ (m.Client=="b811bc52ba41bf162bcc6c829904735fca4fefff45ce3071486cbf5dac20317d"&&m.Boot=="5b5b9c0223f7159c8122362b27683c3c583326bd20d4a7b6883667a2bc16842d")||
+ (m.Client=="dc159fe8d20894385b1c7804dff7cd1d5891e1f225b8d4c764539240c51956a8"&&m.Boot=="dd03fe41a71f5f321778b9684ee8a9f7f3d659d8a8172fc85dbe1069c19afc2d")||
  (m.Client=="41ee8c5d2ba898e863cf2e1c278a0f39c7172461414ce3e7b4e4fdc2d30433fd"&&m.Boot=="0926373c6fcd744f6995431aa2f91cc566acb02f38695f5da36e130d0de17a9c")||
  (m.Client=="3545f887a66c263d165d5c84cc6e7545473ed3e466e77e0424d43abe8e512e53"&&m.Boot=="d2f9785d563334b55dd75b380a790b83428c2dc9451cf31dd1331d06825da6d4")||
  (m.Client=="6cc0ddb46e62076329f2787886190bb58149c6fbc6b220f385cda2bde4808e59"&&m.Boot=="bbd6d7f60a19b2324ac9bb1010b7806dcc3bc3b84b73f8f7e1a848ad61b1988f")||

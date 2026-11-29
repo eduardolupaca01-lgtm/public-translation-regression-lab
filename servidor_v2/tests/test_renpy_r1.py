@@ -509,6 +509,69 @@ class RenpyR1(unittest.TestCase):
             (side/"owner-v1.json").write_text(json.dumps(receipt),encoding="utf-8")
             incompatible=client.Client(d);incompatible.load_prepared()
             self.assertEqual(incompatible.preloaded,0)
+    def test_r10_snapshot_revision_and_normal_shutdown(self):
+        with tempfile.TemporaryDirectory() as d:
+            side=Path(d)/client.SIDECAR;side.mkdir()
+            (side/"owner-v1.json").write_text(json.dumps({"schema":client.SCHEMA,"engine_sha256":{"models/opus_en_es/model.bin":"a"*64}}),encoding="utf-8")
+            c=client.Client(d)
+            c.remember("First dialogue.","Primer dialogo.")
+            self.assertEqual(c.save_prepared(),1)
+            self.assertTrue(c.snapshot()["snapshot_current"])
+            c.remember("Thank you for your help.","Gracias por tu ayuda.")
+            state=c.snapshot()
+            self.assertEqual(state["pending"],0)
+            self.assertEqual(state["snapshot_saved"],1)
+            self.assertFalse(state["snapshot_current"])
+            self.assertGreater(state["cache_revision"],state["snapshot_revision"])
+            c.close()
+            self.assertTrue(c.snapshot()["snapshot_current"])
+            reopened=client.Client(d);reopened.load_prepared()
+            self.assertEqual(reopened.preloaded,2)
+            self.assertEqual(reopened.translate("Thank you for your help."),"Gracias por tu ayuda.")
+            self.assertTrue(reopened.snapshot()["snapshot_current"])
+            c.remember("Late worker result.","Resultado tardio.")
+            self.assertNotIn("Late worker result.",c.cache)
+    def test_r10_snapshot_write_race_and_drained_background_queue(self):
+        import os
+        import time
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            side=Path(d)/client.SIDECAR;side.mkdir()
+            (side/"owner-v1.json").write_text(json.dumps({"schema":client.SCHEMA,"engine_sha256":{"models/opus_en_es/model.bin":"a"*64}}),encoding="utf-8")
+            c=client.Client(d)
+            c.remember("First dialogue.","Primer dialogo.")
+            entered=threading.Event();release=threading.Event();saved=[]
+            replace=os.replace
+            def delayed_replace(src,dst):
+                entered.set()
+                if not release.wait(5):raise OSError("test write was not released")
+                return replace(src,dst)
+            writer=threading.Thread(target=lambda:saved.append(c.save_prepared()))
+            try:
+                with patch.object(client.os,"replace",side_effect=delayed_replace):
+                    writer.start()
+                    self.assertTrue(entered.wait(5))
+                    c.remember("Later dialogue.","Dialogo posterior.")
+                    release.set();writer.join(5)
+                    self.assertFalse(writer.is_alive())
+                self.assertEqual(saved,[1])
+                self.assertFalse(c.snapshot()["snapshot_current"])
+                with patch.object(client.os,"replace",side_effect=OSError("sharing violation")):
+                    self.assertEqual(c.save_prepared(),0)
+                self.assertEqual(c.snapshot()["snapshot_saved"],1)
+                self.assertFalse(c.snapshot()["snapshot_current"])
+                c.start_progress()
+                until=time.monotonic()+5
+                while not c.snapshot()["snapshot_current"] and time.monotonic()<until:time.sleep(.02)
+                self.assertTrue(c.snapshot()["snapshot_current"])
+                reopened=client.Client(d);reopened.load_prepared()
+                self.assertEqual(reopened.preloaded,2)
+                self.assertEqual(reopened.translate("Later dialogue."),"Dialogo posterior.")
+            finally:
+                release.set()
+                if writer.is_alive():writer.join(5)
+                c.close()
+                if c.progress_thread is not None:c.progress_thread.join(3)
     def test_preplay_inventory_compiled_screen_and_python_literals(self):
         from types import SimpleNamespace as NS
         def make(kind,**attrs):
