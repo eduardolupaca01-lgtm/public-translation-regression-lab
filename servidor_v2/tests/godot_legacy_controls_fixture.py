@@ -153,4 +153,64 @@ func layout_ok(n):''')
         evidence["proof"]=proof
         receipt(evidence.to_json())
         print("GODOT_R13_NATIVE_CONTROLS_PASS")''')
+    # R14 runs a game-owned binary save through the actual original File
+    # API. All paths and progress values belong to this authored QA game.
+    # The bridge and installer never receive the save path as an argument.
+    base=replace_one(base,'func _ready():','''func r14_save_path():
+    return OS.get_environment("IA_GODOT_R14_SAVE_PATH")
+
+func r14_check_save(progress):
+    var file=File.new()
+    if file.open(r14_save_path(),File.READ)!=OK:
+        return false
+    if file.get_len()!=12:
+        file.close()
+        return false
+    var signature=file.get_32()
+    var saved_progress=file.get_32()
+    var saved_choice=file.get_32()
+    file.close()
+    return signature==305419896 and saved_progress==progress and saved_choice==42
+
+func r14_write_save(progress):
+    var file=File.new()
+    if file.open(r14_save_path(),File.WRITE)!=OK:
+        return false
+    file.store_32(305419896)
+    file.store_32(progress)
+    file.store_32(42)
+    file.close()
+    return r14_check_save(progress)
+
+func r14_start_save():
+    if r14_save_path().empty():
+        return true
+    var expected=int(OS.get_environment("IA_GODOT_R14_EXPECT_SAVE"))
+    if expected==0:
+        var file=File.new()
+        if file.file_exists(r14_save_path()):
+            return false
+        return r14_write_save(7)
+    return r14_check_save(expected)
+
+func r14_finish_save():
+    if r14_save_path().empty():
+        return true
+    var expected=int(OS.get_environment("IA_GODOT_R14_EXPECT_SAVE"))
+    if not r14_check_save(expected):
+        return false
+    if OS.get_environment("IA_GODOT_R14_ADVANCE_SAVE")=="1":
+        if expected!=7:
+            return false
+        return r14_write_save(8)
+    return true
+
+func _ready():
+    if not r14_start_save():
+        fail("R14 original game save load")
+        return''')
+    base=replace_one(base,'        receipt(evidence.to_json())','''        if not r14_finish_save():
+            fail("R14 original game save write")
+            return
+        receipt(evidence.to_json())''')
     return base

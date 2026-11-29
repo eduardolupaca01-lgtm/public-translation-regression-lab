@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import zipfile
 
@@ -466,10 +467,28 @@ def launch(installer,bundle,root,work,tag,mode,embedded=False,controls=False):
     receipt=work/(tag+".receipt")
     log=work/(tag+".log")
     env=dict(os.environ,IA_GODOT_R9_RECEIPT=str(receipt),IA_GODOT_R9_MODE=mode)
-    for key in ("IA_GODOT_LEGACY_MAILBOX","IA_GODOT_LEGACY_TOKEN"):env.pop(key,None)
+    for key in ("IA_GODOT_LEGACY_MAILBOX","IA_GODOT_LEGACY_TOKEN","IA_GODOT_R14_SAVE_PATH","IA_GODOT_R14_EXPECT_SAVE","IA_GODOT_R14_ADVANCE_SAVE"):
+        env.pop(key,None)
+    save=None
+    save_after=None
+    if controls and os.environ.get("IA_GODOT_R14_SAVE_QA")=="1":
+        save=root/"qa-saves"/"progress.bin"
+        if tag=="plain":
+            save.parent.mkdir(exist_ok=False)
+            expected=0
+            save_after=7
+        else:
+            expected=7 if tag=="cold" else 8
+            save_after=8
+            if save.read_bytes()!=struct.pack("<3I",305419896,expected,42):
+                raise RuntimeError("Original game save differed before "+tag)
+        env.update(IA_GODOT_R14_SAVE_PATH=save.as_posix(),
+                   IA_GODOT_R14_EXPECT_SAVE=str(expected),
+                   IA_GODOT_R14_ADVANCE_SAVE="1" if tag=="cold" else "0")
     exe=root/"Game.exe"
     command=([exe] if embedded else [exe,"-main_pack",root/"data.pck"]) if mode in ("plain","missing") else [installer,"--godot-legacy-play","--game",exe]
     if mode not in ("plain","missing") and bundle is not None:command+=["--package",bundle]
+    started=time.monotonic()
     with log.open("wb") as output:
         p=subprocess.Popen([str(x) for x in command],cwd=root,env=env,stdout=output,stderr=subprocess.STDOUT)
         try:code=p.wait(timeout=240)
@@ -488,6 +507,12 @@ def launch(installer,bundle,root,work,tag,mode,embedded=False,controls=False):
                 data=json.loads(path.read_text("utf8"))
                 print("GODOT_R9_FAILURE_DIAGNOSTIC",name,{k:data[k] for k in ("code","schema","model_calls","cache_hits","accepted","rejected") if k in data},flush=True)
         raise RuntimeError(tag+" exit="+str(code)+" receipt="+result+"\n"+output[-12000:])
+    if save is not None:
+        if not save.is_file() or save.read_bytes()!=struct.pack("<3I",305419896,save_after,42):
+            raise RuntimeError("Original game save differed after "+tag)
+        print("GODOT_R14_GAME_SAVE_PASS",tag,save_after,sha(save),flush=True)
+    if controls and os.environ.get("IA_GODOT_R14_SAVE_QA")=="1":
+        print("GODOT_R14_SESSION_SECONDS",tag,round(time.monotonic()-started,3),flush=True)
     if mode in ("plain","missing"):
         wanted="GODOT_R9_ORIGINAL_OK" if mode=="plain" else "GODOT_R9_MISSING_OK"
         if result!=wanted:raise RuntimeError("Original native receipt differs: "+result)
