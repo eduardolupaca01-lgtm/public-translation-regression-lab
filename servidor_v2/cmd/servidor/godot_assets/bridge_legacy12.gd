@@ -168,7 +168,10 @@ func _receive():
         resolved[current]=t
         accepted+=1
     current=""
-    phase="Cola al dia" if queue.size()==0 else "Traduciendo"
+    if queue.size()==0:
+        phase="Cola al dia"
+    else:
+        phase="Traduciendo"
 
 func _process(delta):
     elapsed+=delta
@@ -207,7 +210,10 @@ func _refresh_hud():
     if rows.size()!=5:
         return
     var x=max(8,get_tree().get_root().get_visible_rect().size.x-300)
-    rows[0].set_text("IA Traductora | F10" if not expanded else "IA Traductora - Godot antiguo")
+    if expanded:
+        rows[0].set_text("IA Traductora - Godot antiguo")
+    else:
+        rows[0].set_text("IA Traductora | F10")
     rows[1].set_text(phase)
     rows[2].set_text("Vistos: "+str(seen.size())+" | Listos: "+str(accepted))
     rows[3].set_text("Pendientes: "+str(queue.size())+" | Fallos: "+str(failed))

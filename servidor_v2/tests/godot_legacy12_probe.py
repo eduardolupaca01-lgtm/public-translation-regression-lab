@@ -236,12 +236,17 @@ def download(version,work):
     binary.chmod(0o700)
     # 1.x --version is not universal. Official asset identity is verified
     # by exact URL/size (and checksum if published); log engine help.
-    p=subprocess.run([str(binary),"-h"],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=15)
-    help_text=p.stdout.decode("utf8","replace")
-    if "Godot Engine v"+version+".stable" not in help_text or "-script" not in help_text:
-        raise RuntimeError("Original legacy engine identity differs")
-    print("GODOT_LEGACY_ENGINE_HELP",help_text[:1200],flush=True)
-    return binary
+    import re
+    identity=re.compile(r"\bGodot(?: Engine)?\s+v?"+re.escape(version)+r"\.stable(?:\b|\.)",re.I)
+    for option in ("-h","-help"):
+        probe=subprocess.run([str(binary),option],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=15)
+        help_text=probe.stdout.decode("utf8","replace")
+        print("GODOT_LEGACY_ENGINE_HELP",option,"exit",probe.returncode,help_text[:4000],flush=True)
+        if identity.search(help_text) and "-script" in help_text:
+            return binary
+    deps=subprocess.run(["ldd",str(binary)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=15)
+    print("GODOT_LEGACY_SHARED_LIBRARIES",deps.stdout[:4000],flush=True)
+    raise RuntimeError("Original legacy engine identity differs or required libraries are unavailable")
 
 class FixtureModel:
     def __init__(self):self.calls=[]
