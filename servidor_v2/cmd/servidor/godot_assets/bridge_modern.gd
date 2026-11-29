@@ -71,7 +71,7 @@ func _ready():
         set_process(false)
         set_process_input(false)
         return
-    letters.compile("[A-Za-z\\x{3040}-\\x{30ff}\\x{3400}-\\x{9fff}]")
+    letters.compile("[A-Za-z\\p{Han}\\p{Hiragana}\\p{Katakana}]")
     keys.compile("^[A-Z0-9_]+$|^[A-Za-z_][A-Za-z0-9_]*[.][A-Za-z_][A-Za-z0-9_.]*$|^(res|user|https?):")
     digits.compile("\\d+(?:[.,]\\d+)*")
     color_tag.compile("^color=#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})?$")
@@ -213,7 +213,7 @@ func _next_request():
 
 
 func _plain(s: String) -> bool:
-    if s.length()<2 or s.length()>4096 or letters.search(s)==null or keys.search(s.strip_edges())!=null or s.contains(String.chr(0)):
+    if s.length()<2 or s.length()>4096 or letters.search(s)==null or keys.search(s.strip_edges())!=null:
         return false
     for c in ["[","]","{","}","%","\\","\n","\r","\t","<",">","/","="]:
         if s.contains(c):

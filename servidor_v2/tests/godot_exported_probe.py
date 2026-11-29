@@ -192,10 +192,13 @@ def _export_once(editor,template,work,embedded,script=None,version="4.3",resourc
     preset=export_preset(name,template,embedded)
     if resources:
         for resource,data in resources.items():
-            if not re.fullmatch(r"[a-zA-Z0-9_-]+\.json",resource):
+            if re.fullmatch(r"[a-zA-Z0-9_-]+\.json",resource) and isinstance(data,str):
+                (project/resource).write_text(data,encoding="utf8")
+            elif re.fullmatch(r"[a-zA-Z0-9_-]+\.(en|ja|ru)\.translation",resource) and isinstance(data,bytes) and data.startswith(b"RSRC"):
+                (project/resource).write_bytes(data)
+            else:
                 raise ValueError("QA resource name invalid")
-            (project/resource).write_text(data,encoding="utf8")
-        preset=preset.replace('include_filter=""','include_filter="*.json"',1)
+        preset=preset.replace('include_filter=""','include_filter="*.json,*.translation"',1)
     (project/"export_presets.cfg").write_text(preset,encoding="utf8")
     launcher=game/"Game.exe"
     # These fixtures contain only textual .gd/.tscn resources, no assets

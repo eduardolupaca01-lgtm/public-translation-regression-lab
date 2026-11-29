@@ -249,6 +249,7 @@ def main():
     p.add_argument("--models",type=Path,required=True)
     p.add_argument("--version",choices=["4.0.4","4.1.4","4.2.2","4.3","4.4.1","4.5.1","4.6.3","4.7.2"],default="4.7.2")
     p.add_argument("--packaged",action="store_true")
+    p.add_argument("--native-catalogue",action="store_true",help="Official native optimized catalogue and 37000-node field regression")
     a=p.parse_args()
     family=".".join(a.version.split(".")[:2])
     os.environ["IA_GODOT_FIX2_EXPECT_VERSION"]=a.version if a.version.count(".")==2 else a.version+".0"
@@ -265,10 +266,16 @@ def main():
             build(a.installer.resolve(),worker,BASE/"plugin/IATraductora.js",models,bundle)
         package_sha=sha(bundle)
         template=extract_template(templates,work)
+        fixture,resources=SCRIPT,{"dialogue.json":RESOURCE}
+        if a.native_catalogue:
+            from godot_fix3_catalogue_fixture import catalogue_fixture
+            fixture,resources=catalogue_fixture(editor,work,SCRIPT,
+                {"QA_DIALOGUE":DIALOGUE,"QA_EN":EN,"QA_CHOICE_A":A,"QA_CHOICE_B":B,"QA_ACTION":ACTION},
+                {"QA_JA":JA})
         for embedded in (False,True):
             tag="embedded" if embedded else "external"
             sub=work/tag;sub.mkdir()
-            exe=export(editor,template,sub,embedded,script=SCRIPT,version=family,resources={"dialogue.json":RESOURCE})
+            exe=export(editor,template,sub,embedded,script=fixture,version=family,resources=resources)
             # Compile with an ASCII-only custom template path. Move the
             # entire original export before installation to retain Unicode QA.
             copied=sub/"copia 日本語"
@@ -308,5 +315,7 @@ def main():
             print(tag,"GODOT_FIX1_REAL_RESTORE_AND_CACHE_PASS",a.version,flush=True)
         if sha(bundle)!=package_sha:raise RuntimeError("Full package changed during preparation validation")
         print("GODOT_FIX2_MODERN_PREPARATION_FAMILY_PASS",a.version,package_sha,flush=True)
+        if a.native_catalogue:
+            print("GODOT_FIX3_OFFICIAL_CATALOGUE_LARGE_WORLD_REAL_OPUS_PASS",a.version,package_sha,flush=True)
 
 if __name__=="__main__":main()
