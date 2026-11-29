@@ -1,0 +1,26 @@
+name: Servidor Godot legacy 1.x and 2.x - isolated native pilot
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/servidor-godot-legacy12-r1]
+permissions:
+  contents: read
+jobs:
+  legacy-native:
+    name: Godot ${{ matrix.version }} official native legacy display and local memory pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["1.0","1.1","2.0","2.1.6"]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Original official engine, legacy local IPC, native F10 and exact SQLite memory
+        run: python servidor_v2/tests/godot_legacy12_probe.py --version "${{ matrix.version }}"
+      # No installer activation, no EXE distribution, no artifacts.
