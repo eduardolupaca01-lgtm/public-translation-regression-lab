@@ -48,12 +48,21 @@ func godotExportCandidate(d godotDetection,exe *os.File)godotDetection{
  if !godotAdmittedPack(d){d.Block="FORMATO_PCK_NO_CERTIFICADO";return d}
  if !godotAbsent(filepath.Join(d.Root,"project.godot"))||!godotAbsent(filepath.Join(d.Root,"engine.cfg")){d.Block="FUENTE_Y_EXPORTACION_AMBIGUAS";return d}
  image,e:=pe.NewFile(exe)
- if e!=nil{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
- defer image.Close()
- if image.Characteristics&0x2000!=0{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
- _,is64:=image.OptionalHeader.(*pe.OptionalHeader64)
- _,is32:=image.OptionalHeader.(*pe.OptionalHeader32)
- if !(image.Machine==pe.IMAGE_FILE_MACHINE_AMD64&&is64)&&!(godotAncientPack(d)&&image.Machine==pe.IMAGE_FILE_MACHINE_I386&&is32){d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
+ if e!=nil{
+  // The general debug/pe parser can reject a legacy image because of
+  // optional COFF/debug metadata which the Windows loader does not need.
+  // Permit a strictly bounded PE32 image check ONLY for the existing
+  // Godot 1.x/2.x separate-pack pilot. All other profiles stay unchanged.
+  if !godotAncientPack(d)||d.Kind!="external-pck"||!godotLegacyPE32Image(exe){
+   d.Block="EXE_PE_X64_NO_VERIFICADO";return d
+  }
+ }else{
+  defer image.Close()
+  if image.Characteristics&0x2000!=0{d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
+  _,is64:=image.OptionalHeader.(*pe.OptionalHeader64)
+  _,is32:=image.OptionalHeader.(*pe.OptionalHeader32)
+  if !(image.Machine==pe.IMAGE_FILE_MACHINE_AMD64&&is64)&&!(godotAncientPack(d)&&image.Machine==pe.IMAGE_FILE_MACHINE_I386&&is32){d.Block="EXE_PE_X64_NO_VERIFICADO";return d}
+ }
  if e=godotPackContract(d.PackPath,d.PackOffset);e!=nil{d.Block=e.Error();return d}
  // The game's own runtime decides if and when to load supplementary
  // packs. Never auto-load, merge, rewrite or change the priority of them.
