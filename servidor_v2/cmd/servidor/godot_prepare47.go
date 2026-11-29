@@ -131,6 +131,14 @@ func godotPrepareJSON(value any,selected bool,depth int,add func(string)){
 	}
 }
 func godotPrepareExtract(name string,raw []byte,add func(string))bool{
+	// Native optimized localisation catalogues contain actual translated
+	// message values, not readable source text or executable scripts.
+	if strings.EqualFold(path.Ext(name),".translation"){
+		messages,ok:=godotReadOptimizedTranslation(raw)
+		if !ok{return false}
+		for _,message:=range messages{add(message)}
+		return true
+	}
 	if !utf8.Valid(raw)||strings.ContainsRune(string(raw),0){return false}
 	text:=strings.TrimPrefix(string(raw),"\ufeff")
 	switch strings.ToLower(path.Ext(name)){
@@ -165,7 +173,7 @@ func godotPrepareScan(d godotDetection,target string)(godotPreparePlan,error){
 	textBytes:=0
 	visit:=func(f *os.File,name string,off,size uint64,checksum [16]byte)error{
 		ext:=strings.ToLower(path.Ext(name))
-		if ext!=".json"&&ext!=".csv"&&ext!=".tscn"&&ext!=".tres"&&!(ext==".txt"&&godotPrepareTextName(name)){
+		if ext!=".json"&&ext!=".csv"&&ext!=".tscn"&&ext!=".tres"&&ext!=".translation"&&!(ext==".txt"&&godotPrepareTextName(name)){
 			result.Ignored++;return nil
 		}
 		if size==0||size>godotPrepareFileLimit||readBytes+size>godotPrepareBytesLimit||len(result.Sources)>=godotPrepareLimit||textBytes>=godotPrepareTextLimit{
