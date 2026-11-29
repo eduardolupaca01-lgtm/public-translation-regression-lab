@@ -120,4 +120,48 @@ class LegacyWindowsArchitecture(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"not PE"):require_pe_arch(path,"x86")
             with self.assertRaises(ValueError):require_pe_arch(path,"arm64")
 
+class LegacyNativeControlsReceipt(unittest.TestCase):
+    def test_requires_native_receipt_not_console(self):
+        from godot_legacy_windows_probe import native_receipt
+        observed={
+            "Thank you for your help.":"Gracias por tu ayuda.",
+            "おはようございます。":"Buenos días.",
+            "Next scene":"Siguiente escena",
+            "Continue please":"Continúa, por favor.",
+        }
+        proof={
+            "accepted":4,"applied":9,"button_clicks":1,"action_clicks":1,"menu_id":42,
+            "action_text":observed["Continue please"],
+            "toggle_text":observed["おはようございます。"],
+            "menu_text":observed["Thank you for your help."],
+            "popup_action":observed["Continue please"],
+            "popup_greeting":observed["おはようございます。"],
+            "popup_next":observed["Next scene"],
+            "unmarked_duplicate":"Continue please","typewriter_text":"Next scene",
+            "protected_state":"unchanged",
+        }
+        record=dict(schema="ia-godot-r13-native-controls-v1",translations=observed,proof=proof)
+        self.assertEqual(native_receipt(json.dumps(record),controls=True),observed)
+        with self.assertRaises(RuntimeError):native_receipt(json.dumps(observed),controls=True)
+        for key in proof:
+            bad=dict(proof);bad.pop(key)
+            with self.subTest(missing=key),self.assertRaises(RuntimeError):
+                native_receipt(json.dumps(dict(record,proof=bad)),controls=True)
+        for key,value in (
+            ("accepted",3),("applied",8),("applied",9.5),("action_clicks",True),("action_clicks",2),
+            ("menu_id",17),("popup_next","Next scene"),("popup_action","Continue please"),
+            ("protected_state","changed"),("unmarked_duplicate","Continúa"),("typewriter_text","Siguiente escena"),
+        ):
+            bad=dict(proof);bad[key]=value
+            with self.subTest(invalid=key),self.assertRaises(RuntimeError):
+                native_receipt(json.dumps(dict(record,proof=bad)),controls=True)
+        invalid=dict(observed);invalid["Next scene"]="Next scene"
+        bad=dict(proof);bad["popup_next"]="Next scene"
+        with self.assertRaisesRegex(RuntimeError,"Actual Spanish semantic check failed"):
+            native_receipt(json.dumps(dict(record,translations=invalid,proof=bad)),controls=True)
+        previous=dict(observed);previous.pop("Continue please")
+        self.assertEqual(native_receipt(json.dumps(previous)),previous)
+        with self.assertRaises(RuntimeError):native_receipt(json.dumps(record))
+
+
 if __name__=="__main__":unittest.main()

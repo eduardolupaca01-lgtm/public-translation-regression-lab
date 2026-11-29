@@ -13,6 +13,7 @@ var popup=null
 var typewriter=null
 var hidden_label=null
 var scripted_label=null
+var duplicate=null
 var action_clicks=0
 var menu_id=-1
 """)
@@ -107,7 +108,7 @@ func layout_ok(n):''')
         if action_clicks!=1 or menu_id!=42:
             fail("R13 original control signal")
             return
-        var duplicate=label("Continue please",470,false)
+        duplicate=label("Continue please",470,false)
         if duplicate.get_text()!="Continue please":
             fail("R13 duplicate unmarked source changed")
             return
@@ -116,5 +117,40 @@ func layout_ok(n):''')
     base=replace_one(base,'        en.set_text("Next scene")\n        stage=1','        en.set_text("Next scene")\n        popup.set_item_text(2,"Next scene")\n        stage=1')
     base=replace_one(base,'        if en.get_text()=="Next scene":','        if en.get_text()=="Next scene" or popup.get_item_text(2)!=en.get_text():')
     base=replace_one(base,'        if bridge.accepted!=3 or bridge.applied<3:','        if bridge.accepted!=4 or bridge.applied<9:')
-    base=replace_one(base,'        observed["Next scene"]=en.get_text()','        print("GODOT_R13_NATIVE_CONTROLS_PASS")\n        observed["Next scene"]=en.get_text()')
+    # The frozen GUI worker launches the original game without a reliable
+    # inherited console. Bind the QA evidence to the game's own receipt,
+    # written only after all of the actual native assertions have passed.
+    base=replace_one(base,'        receipt(observed.to_json())','''        if not r13_state_ok() or duplicate==null or duplicate.get_text()!="Continue please":
+            fail("R13 final protected state")
+            return
+        if action_clicks!=1 or menu_id!=42 or clicks!=1:
+            fail("R13 final original signals")
+            return
+        if action.get_text()!=observed["Continue please"] or popup.get_item_text(0)!=action.get_text():
+            fail("R13 final button captions")
+            return
+        if menu.get_text()!=observed["Thank you for your help."] or toggle.get_text()!=ja.get_text() or popup.get_item_text(1)!=ja.get_text():
+            fail("R13 final menu captions")
+            return
+        var proof={}
+        proof["accepted"]=bridge.accepted
+        proof["applied"]=bridge.applied
+        proof["button_clicks"]=clicks
+        proof["action_clicks"]=action_clicks
+        proof["menu_id"]=menu_id
+        proof["action_text"]=action.get_text()
+        proof["toggle_text"]=toggle.get_text()
+        proof["menu_text"]=menu.get_text()
+        proof["popup_action"]=popup.get_item_text(0)
+        proof["popup_greeting"]=popup.get_item_text(1)
+        proof["popup_next"]=popup.get_item_text(2)
+        proof["unmarked_duplicate"]=duplicate.get_text()
+        proof["typewriter_text"]=typewriter.get_text()
+        proof["protected_state"]="unchanged"
+        var evidence={}
+        evidence["schema"]="ia-godot-r13-native-controls-v1"
+        evidence["translations"]=observed
+        evidence["proof"]=proof
+        receipt(evidence.to_json())
+        print("GODOT_R13_NATIVE_CONTROLS_PASS")''')
     return base

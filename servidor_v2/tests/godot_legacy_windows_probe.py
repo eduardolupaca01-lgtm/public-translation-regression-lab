@@ -421,6 +421,47 @@ def export_fixture(version,out,architecture="x64",embedded=False,controls=False)
         (out/"receipt.json").write_text(json.dumps(receipt,sort_keys=True),encoding="utf8")
         print("GODOT_R12_OFFICIAL_EMBEDDED_EXPORT_PASS" if embedded else "GODOT_R9_OFFICIAL_WINDOWS_EXPORT_PASS",version,exporter_kind,architecture,flush=True)
 
+def native_receipt(result,controls=False):
+    """Validate actual game-side evidence independently of GUI stdout."""
+    payload=json.loads(result)
+    expected_sources=set(PAIRS)|({"Continue please"} if controls else set())
+    if controls:
+        if not isinstance(payload,dict) or set(payload)!={"schema","translations","proof"} or payload["schema"]!="ia-godot-r13-native-controls-v1":
+            raise RuntimeError("Missing native controls receipt schema")
+        observed=payload["translations"]
+        proof=payload["proof"]
+        if not isinstance(observed,dict) or set(observed)!=expected_sources or not isinstance(proof,dict):
+            raise RuntimeError("Incomplete native controls receipt")
+        expected={
+            "accepted":4,"button_clicks":1,"action_clicks":1,"menu_id":42,
+            "action_text":observed["Continue please"],
+            "toggle_text":observed["おはようございます。"],
+            "menu_text":observed["Thank you for your help."],
+            "popup_action":observed["Continue please"],
+            "popup_greeting":observed["おはようございます。"],
+            "popup_next":observed["Next scene"],
+            "unmarked_duplicate":"Continue please",
+            "typewriter_text":"Next scene",
+            "protected_state":"unchanged",
+        }
+        if set(proof)!=set(expected)|{"applied"}:
+            raise RuntimeError("Incomplete native controls proof")
+        for key,value in expected.items():
+            if proof[key]!=value or isinstance(proof[key],bool):
+                raise RuntimeError("Native controls proof differs: "+key)
+        applied=proof["applied"]
+        if type(applied) not in (int,float) or not 9<=applied<=4096 or int(applied)!=applied:
+            raise RuntimeError("Native controls application count differs")
+    else:
+        observed=payload
+    if not isinstance(observed,dict) or set(observed)!=expected_sources:
+        raise RuntimeError("Incomplete native source coverage")
+    for source,target in observed.items():
+        if not isinstance(target,str) or target.strip()==source or not re.search(PATTERNS[source],unicodedata.normalize("NFC",target),re.I) or re.search(r"[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9d\ufffd]",target):
+            raise RuntimeError("Actual Spanish semantic check failed: "+repr((source,target)))
+    return observed
+
+
 def launch(installer,bundle,root,work,tag,mode,embedded=False,controls=False):
     receipt=work/(tag+".receipt")
     log=work/(tag+".log")
@@ -452,12 +493,8 @@ def launch(installer,bundle,root,work,tag,mode,embedded=False,controls=False):
         if result!=wanted:raise RuntimeError("Original native receipt differs: "+result)
         print(tag,wanted,flush=True)
         return None
-    observed=json.loads(result)
-    if set(observed)!=(set(PAIRS)|({"Continue please"} if controls else set())):raise RuntimeError("Incomplete native source coverage")
-    if controls and "GODOT_R13_NATIVE_CONTROLS_PASS" not in output:raise RuntimeError("Missing native controls proof")
-    for source,target in observed.items():
-        if not isinstance(target,str) or target.strip()==source or not re.search(PATTERNS[source],unicodedata.normalize("NFC",target),re.I) or re.search(r"[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9d\ufffd]",target):
-            raise RuntimeError("Actual Spanish semantic check failed: "+repr((source,target)))
+    observed=native_receipt(result,controls=controls)
+    if controls:print(tag,"GODOT_R13_NATIVE_CONTROLS_RECEIPT_PASS",flush=True)
     side=root/SIDE
     if (side/"active.lock").exists() or list(side.glob("legacy-session-*")):
         raise RuntimeError("Legacy session did not close")
