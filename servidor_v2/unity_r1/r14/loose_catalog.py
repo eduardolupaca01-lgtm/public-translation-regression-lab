@@ -114,33 +114,39 @@ def _write_new(path,data):
         os.link(tmp,path)
     finally:Path(tmp).unlink(missing_ok=True)
 
-def publish(exe,plan):
+def expected_receipt(plan):
+    return canonical({"schema":"ia-unity-r14-receipt-v1","target":DEST,"source":plan["pins"]["catalog"],"output":plan["payload_sha256"]})
+
+def publish_locked(exe,plan,side):
+    # Caller holds the same game-owned operation lock for the entire operation.
     root,target,raw=_verify_plan(exe,plan)
-    side=sidecar(root,True);receipt=side/"r14-loose-csv.json"
-    with operation_lock(side):
-        # Recheck under the cooperative lock. A game must be closed.
-        root,target,raw=_verify_plan(exe,plan)
-        expected=canonical({"schema":"ia-unity-r14-receipt-v1","target":DEST,"source":plan["pins"]["catalog"],"output":plan["payload_sha256"]})
-        if receipt.exists() or receipt.is_symlink():
-            if not ordinary(receipt) or receipt.read_bytes()!=expected:raise ValueError("existing-receipt")
-        elif target.exists() or target.is_symlink():raise ValueError("foreign-translation")
-        else:_write_new(receipt,expected)
-        if target.exists() or target.is_symlink():
-            if not ordinary(target) or digest(target)!=plan["payload_sha256"]:raise ValueError("foreign-translation")
-            return "already-installed"
-        _write_new(target,raw)
-        if read_table(target)!=plan["rows"]:raise RuntimeError("published-csv")
-        return "installed"
+    if side!=sidecar(root):raise ValueError("lock-scope")
+    receipt=side/"r14-loose-csv.json";expected=expected_receipt(plan)
+    if receipt.exists() or receipt.is_symlink():
+        if not ordinary(receipt) or receipt.read_bytes()!=expected:raise ValueError("existing-receipt")
+    elif target.exists() or target.is_symlink():raise ValueError("foreign-translation")
+    else:_write_new(receipt,expected)
+    if target.exists() or target.is_symlink():
+        if not ordinary(target) or digest(target)!=plan["payload_sha256"]:raise ValueError("foreign-translation")
+        return "already-installed"
+    _write_new(target,raw)
+    if read_table(target)!=plan["rows"]:raise RuntimeError("published-csv")
+    return "installed"
+
+def publish(exe,plan):
+    root,_,_=_verify_plan(exe,plan);side=sidecar(root,True)
+    with operation_lock(side):return publish_locked(exe,plan,side)
+
+def restore_locked(exe,plan,side):
+    root,target,raw=_verify_plan(exe,plan)
+    if side!=sidecar(root):raise ValueError("lock-scope")
+    receipt=side/"r14-loose-csv.json";expected=expected_receipt(plan)
+    if not ordinary(receipt) or receipt.read_bytes()!=expected:raise ValueError("receipt")
+    if not target.exists() and not target.is_symlink():return "not-installed"
+    if not ordinary(target) or digest(target)!=plan["payload_sha256"]:raise ValueError("changed-translation-preserved")
+    target.unlink()
+    return "restored"
 
 def restore(exe,plan):
-    root,target,raw=_verify_plan(exe,plan)
-    side=sidecar(root);receipt=side/"r14-loose-csv.json"
-    with operation_lock(side):
-        root,target,raw=_verify_plan(exe,plan)
-        expected=canonical({"schema":"ia-unity-r14-receipt-v1","target":DEST,"source":plan["pins"]["catalog"],"output":plan["payload_sha256"]})
-        if not ordinary(receipt) or receipt.read_bytes()!=expected:raise ValueError("receipt")
-        if not target.exists() and not target.is_symlink():return "not-installed"
-        if not ordinary(target) or digest(target)!=plan["payload_sha256"]:raise ValueError("changed-translation-preserved")
-        # Delete only our exact new file; retain cache and receipt for recovery.
-        target.unlink()
-        return "restored"
+    root,_,_=_verify_plan(exe,plan);side=sidecar(root)
+    with operation_lock(side):return restore_locked(exe,plan,side)

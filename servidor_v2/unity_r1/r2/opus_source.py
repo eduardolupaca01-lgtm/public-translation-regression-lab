@@ -16,10 +16,13 @@ def unique(pairs):
         if key in result:raise ValueError("duplicate-manifest-key")
         result[key]=value
     return result
-def extract_models(exe,dest,expected):
+def extract_models(exe,dest,expected,payload_pin=None):
     exe=Path(exe);dest=Path(dest)
-    if not re.fullmatch("[0-9a-f]{64}",expected) or exe.is_symlink() or not exe.is_file() or digest(exe)!=expected:
-        raise ValueError("source-sha")
+    if exe.is_symlink() or not exe.is_file():raise ValueError("source-sha")
+    if expected is not None:
+        if not re.fullmatch("[0-9a-f]{64}",expected) or digest(exe)!=expected:raise ValueError("source-sha")
+    elif not isinstance(payload_pin,str) or not re.fullmatch("[0-9a-f]{64}",payload_pin):
+        raise ValueError("source-pin-required")
     if dest.exists() or dest.is_symlink() or not dest.parent.is_dir():raise ValueError("destination")
     size=exe.stat().st_size
     if not 64<size<=1024*1024*1024:raise ValueError("source-size")
@@ -28,6 +31,7 @@ def extract_models(exe,dest,expected):
         length,=struct.unpack("<Q",stream.read(8))
         expected_payload=stream.read(32)
         if stream.read(16)!=MAGIC or not 0<length<size-56:raise ValueError("footer")
+        if payload_pin is not None and expected_payload.hex()!=payload_pin:raise ValueError("source-payload-pin")
         stream.seek(size-56-length);remaining=length;h=hashlib.sha256()
         while remaining:
             block=stream.read(min(1024*1024,remaining))
