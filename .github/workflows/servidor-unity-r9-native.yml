@@ -1,0 +1,63 @@
+name: Servidor Unity R9 - actual licensed native editor tests (not delivery)
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r9/NativeR9Tests.cs', 'servidor_v2/unity_r1/r9/prepare_r9.py', '.github/workflows/servidor-unity-r9-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  authorization:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require an authorized configured Unity activation
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        shell: bash
+        run: |
+          if [[ -z "$UNITY_LICENSE" && -z "$UNITY_SERIAL" ]]; then
+            echo "::error::UNITY_R9_HOLD_AUTHORIZED_EDITOR_LICENSE_REQUIRED"
+            echo "HOLD: no authorized Unity activation configured; no native certification" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+  native:
+    needs: authorization
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        unity: ['2021.3.45f1','2022.3.62f1','2023.2.20f1','6000.0.62f1']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Assemble the owned native fixture
+        run: python servidor_v2/unity_r1/r9/prepare_r9.py --project .unity-r9-native --version "${{ matrix.unity }}"
+      - name: Execute actual Unity PlayMode tests
+        uses: game-ci/unity-test-runner@32e57712352b500e17974b245a6dce9e11a73213
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          projectPath: .unity-r9-native
+          unityVersion: auto
+          cliVersion: v0.1.77
+          testMode: playmode
+          coverageEnabled: false
+          githubToken: ''
+          artifactsPath: native-r9-results
+      - name: Require complete native NUnit evidence, no skips
+        run: python servidor_v2/unity_r1/r9/native_evidence.py --results native-r9-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity-r9-native-${{ matrix.unity }}
+          path: native-r9-results/**/*.xml
+          if-no-files-found: error
+          retention-days: 7

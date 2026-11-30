@@ -24,7 +24,7 @@ class R9Probe {
     static void Main(){
         double clock=0;bool owner=true,visible=true;int shows=0;
         Store store=new Store();DeferredStore deferred=new DeferredStore(128);
-        var frame=new SceneFrame(deferred,delegate(string a,string b){return a!=b;},delegate{return clock;},
+        var frame=new SceneFrame(deferred,delegate(string source,string translated){return source!=translated;},delegate{return clock;},
             delegate{return owner;},delegate(bool value){visible=value;if(value)shows++;});
         Slot dialog=new Slot("dialog","Open");Slot choice=new Slot("choice","Yes");
         frame.Begin(new Line[]{L("dialog","Open"),L("choice","Yes")},new IRenderSlot[]{dialog,choice},1.5,true);

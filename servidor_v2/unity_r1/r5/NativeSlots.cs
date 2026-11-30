@@ -14,6 +14,23 @@ namespace Servidor.UnityR5 {
             string text=rich?Regex.Replace(value,@"<[^<>\r\n]+>",""):value;
             return text.Replace("\r","").Replace("\n","").Replace("\t","");
         }
+        // A rectangular clip is a second constraint, independent of font fit.
+        // Unknown stencil shapes are held instead of asserting a full render.
+        public static bool InsideClips(RectTransform r) {
+            foreach(Mask m in r.GetComponentsInParent<Mask>(false))if(m.isActiveAndEnabled)return false;
+            Vector3[] world=new Vector3[4];r.GetWorldCorners(world);
+            foreach(RectMask2D m in r.GetComponentsInParent<RectMask2D>(false)){
+                if(!m.isActiveAndEnabled)continue;
+                RectTransform clip=m.GetComponent<RectTransform>();
+                Rect rect=clip.rect;
+                Vector4 pad=m.padding;
+                for(int i=0;i<world.Length;i++){
+                    Vector3 v=clip.InverseTransformPoint(world[i]);
+                    if(v.x<rect.xMin+pad.x-.01f||v.x>rect.xMax-pad.z+.01f||v.y<rect.yMin+pad.y-.01f||v.y>rect.yMax-pad.w+.01f)return false;
+                }
+            }
+            return true;
+        }
         public static bool CanGrow(RectTransform r) {
             // Never enlarge a masked or layout-managed child behind the owner's back.
             return r.anchorMin==r.anchorMax&&r.GetComponentInParent<Mask>()==null&&
@@ -98,7 +115,7 @@ namespace Servidor.UnityR5 {
                         if(Fits(full,floor))n=floor;
                     }
                 }
-                if(n==0)return false;
+                if(n==0||!NativeGlyphs.InsideClips(target.rectTransform))return false;
                 target.fontSize=n;target.text=full;target.verticalOverflow=authored.V;
                 target.SetAllDirty();Canvas.ForceUpdateCanvases();
                 if(target.text!=full)return false;
@@ -153,6 +170,10 @@ namespace Servidor.UnityR5 {
             try{
                 target.ForceMeshUpdate();
                 int priorCount=target.textInfo.characterCount;
+                // Word/line/page animations are different contracts. Preserve
+                // authored content until the owner supplies an explicit route.
+                if(before.First!=0||before.Words<target.textInfo.wordCount||before.Lines<target.textInfo.lineCount||
+                    before.Overflow==TextOverflowModes.Page||before.Overflow==TextOverflowModes.Linked)return false;
                 double fraction=priorCount>0&&before.Visible<priorCount?Math.Max(0,(double)before.Visible/priorCount):1;
                 target.rectTransform.sizeDelta=authored.Delta;
                 TMP_FontAsset chosen=Covered(authored.Font,full)?authored.Font:Covered(fallback,full)?fallback:null;
@@ -172,7 +193,7 @@ namespace Servidor.UnityR5 {
                         if(Fits(full,floor))n=floor;
                     }
                 }
-                if(n==0)return false;
+                if(n==0||!NativeGlyphs.InsideClips(target.rectTransform))return false;
                 target.fontSize=n;target.text=full;target.overflowMode=authored.Overflow;
                 target.ForceMeshUpdate();
                 if(target.text!=full||target.isTextOverflowing||target.isTextTruncated||target.textInfo.characterCount==0)return false;
