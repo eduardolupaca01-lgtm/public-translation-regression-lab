@@ -36,3 +36,6 @@ jobs:
       - name: Prior native-independent CSharp presentation core
         working-directory: servidor_v2/unity_r1/r2
         run: dotnet run --project ProjectionProbe.csproj --configuration Release
+      - name: Atomic presentation, exact layout rollback and protected input (controlled slots)
+        working-directory: servidor_v2/unity_r1/r5
+        run: dotnet run --project AtomicProbe.csproj --configuration Release
