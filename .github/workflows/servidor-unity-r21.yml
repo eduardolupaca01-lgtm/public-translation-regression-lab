@@ -1,0 +1,71 @@
+name: Servidor Unity R21 - native quest dialogue localization contracts and real OPUS
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r21/**', '.github/workflows/servidor-unity-r21.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Native quest message, controls and exact restoration contracts
+        working-directory: servidor_v2/unity_r1/r21
+        run: python -m unittest -v
+  translate:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Translate complete native quest message blocks with genuine OPUS
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP "unity-r21-quest-models"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            if ([string]::IsNullOrEmpty($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw "UNITY_R21_ARCHIVE_AUTHORIZATION" }
+            $download=Join-Path $root "download"; $decoded=Join-Path $root "decoded"
+            gh run download 46362976831 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-R46-GODOT-FIX47-CIFRADO --dir $download
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_ARCHIVE_UNAVAILABLE" }
+            $archive=Join-Path $download "Servidor-R46-Godot-Fix47.7z"
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne "2ae09bdde2481162ff59906231a9def44f8fbc1098e4b548ede17391dff88e7f") { throw "UNITY_R21_ARCHIVE_PIN" }
+            $seven="C:\Program Files\7-Zip\7z.exe"
+            if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+            & $seven x "-p$env:IA_PASSWORD" "-o$decoded" -y $archive "Servidor.exe" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_ARCHIVE_DECRYPT" }
+            Remove-Item Env:IA_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+            $engine=Join-Path $root "engine"
+            python servidor_v2/unity_r1/r2/opus_source.py --exe (Join-Path $decoded "Servidor.exe") --dest $engine --sha dad7c3eee4e8a9ce74732d365973c29c4514719045f8259250bef7098955f98f
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_MODEL_PIN" }
+            Remove-Item -LiteralPath $decoded,$download -Recurse -Force
+            python -m pip install --disable-pip-version-check --no-input ctranslate2==4.6.0 sentencepiece==0.2.1
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_OPUS_DEPS" }
+            python servidor_v2/unity_r1/r21/probe.py --engine $engine
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_TRANSLATION_HOLD" }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+          }
