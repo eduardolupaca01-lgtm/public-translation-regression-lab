@@ -61,14 +61,26 @@ def pe(path):
         return arch
 
 def serialized_version(path):
-    """Unity serialized header >=9, including extended version 22.
-    Only a bounded version field; not a resource parser.
+    """Bounded engine revision metadata: formats 7–8, 9–21 and 22+.
+    Earlier formats lack a reliable revision field; do not guess.
     """
     size=path.stat().st_size
     with path.open("rb") as f:raw=f.read(256)
-    if len(raw)<21:return None
+    if len(raw)<16:return None
     metadata,reported,fmt,offset=struct.unpack_from(">IIII",raw)
-    if not 9<=fmt<=40 or raw[16] not in (0,1):return None
+    if fmt in (7,8):
+        # Old serialized files place the metadata after object data. The
+        # version is a NUL-terminated ASCII field after the endian marker.
+        if reported!=size or not 2<=metadata<=size-16 or not 16<=offset<=size-metadata:return None
+        with path.open("rb") as f:
+            f.seek(size-metadata);tail=f.read(min(metadata,129))
+        if len(tail)<3 or tail[0] not in (0,1):return None
+        end=tail.find(b"\0",1)
+        if end<2:return None
+        try:v=tail[1:end].decode("ascii")
+        except UnicodeError:return None
+        return v if VERSION.fullmatch(v) else None
+    if len(raw)<21 or not 9<=fmt<=40 or raw[16] not in (0,1):return None
     start=20
     if fmt>=22:
         if len(raw)<49:return None

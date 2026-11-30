@@ -16,13 +16,14 @@ def version_profile(version):
     major,minor,patch=map(int,match.groups()[:3])
     if 1<=major<=3 or major==4 and minor<6:
         group="legacy"
-        surfaces=("GUIText","TextMesh","IMGUI")
+        surfaces=("GUIText","TextMesh") if major==1 else ("GUIText","TextMesh","IMGUI")
     elif major in (4,5):
         group="classic"
         surfaces=("GUIText","TextMesh","IMGUI","uGUI")
     elif 2017<=major<=2020:
         group="transitional"
         surfaces=("TextMesh","IMGUI","uGUI","TMP-if-present")
+        if major<2019 or (major==2019 and minor<3):surfaces=("GUIText",)+surfaces
     elif 2021<=major<=2023 or major==6000:
         group="modern"
         surfaces=("TextMesh","IMGUI","uGUI","TMP-if-present","UI-Toolkit-if-present")

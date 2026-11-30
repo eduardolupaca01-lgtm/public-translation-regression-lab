@@ -2,7 +2,7 @@ name: Servidor Unity R4-R12 - genuine OPUS corpora and frozen sidecar (no delive
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', 'servidor_v2/unity_r1/r8/**', 'servidor_v2/unity_r1/r11/corpus.py', 'servidor_v2/unity_r1/r11/probe_corpus.py', 'servidor_v2/unity_r1/r12/template_cases.py', 'servidor_v2/unity_r1/r12/probe_templates.py', 'servidor_v2/unity_r1/r2/segmented_queue.py', '.github/workflows/servidor-unity-real-opus.yml']
+    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', 'servidor_v2/unity_r1/r8/**', 'servidor_v2/unity_r1/r11/corpus.py', 'servidor_v2/unity_r1/r11/probe_corpus.py', 'servidor_v2/unity_r1/r12/template_cases.py', 'servidor_v2/unity_r1/r12/probe_templates.py', 'servidor_v2/unity_r1/r14/probe_real_catalog.py', 'servidor_v2/unity_r1/r14/loose_catalog.py', 'servidor_v2/unity_r1/r14/release_probe.py', 'servidor_v2/unity_r1/r2/segmented_queue.py', '.github/workflows/servidor-unity-real-opus.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -61,6 +61,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R5_REAL_MAILBOX_FAILED" }
             python servidor_v2/unity_r1/r12/probe_templates.py --engine $engine
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R12_TEMPLATE_HOLD" }
+            python servidor_v2/unity_r1/r14/probe_real_catalog.py --engine $engine
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R14_REAL_CATALOG_HOLD" }
             python -m pip install --disable-pip-version-check --no-input pyinstaller==6.16.0
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_FREEZER_DEPS_FAILED" }
             $dist=Join-Path $root "dist"

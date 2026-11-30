@@ -1,0 +1,56 @@
+name: Servidor Unity R14 - published player references and documented language files
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r14/**', 'servidor_v2/unity_r1/r8/player.py', '.github/workflows/servidor-unity-r14.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Documented catalog, restoration and old header tests
+        working-directory: servidor_v2/unity_r1/r14
+        run: python -m unittest -v
+  published-player:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86, x64]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify public publisher archive and inspect real player; never execute it
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "unity-r14-published-${{ matrix.arch }}"
+          python servidor_v2/unity_r1/r14/release_probe.py --arch "${{ matrix.arch }}" --out $root
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R14_PLAYER_PROFILE_HOLD" }
+          python servidor_v2/unity_r1/r14/reference_compile.py --player (Join-Path $root "player")
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R14_ACTUAL_API_COMPILE_HOLD" }
+      - name: Remove public player and reference bytes
+        if: always()
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "unity-r14-published-${{ matrix.arch }}"
+          if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
