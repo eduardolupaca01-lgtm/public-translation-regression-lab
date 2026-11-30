@@ -1,4 +1,4 @@
-"""R23 Fix2: actual publisher player + public ARENA2, isolated startup QA.
+"""R23 Fix4: actual publisher player + public ARENA2, isolated startup QA.
 
 Use the publisher's documented StreamingAssets/GameFiles fallback and its
 normal/portable settings locations. Observe the native window independently
@@ -14,7 +14,60 @@ from classic_data import extract,REQUIRED,DRIVE_ID,MAX_ARCHIVE
 
 # Measured in both prior public acquisitions; not a publisher signature.
 DATA_PIN="8be67a4ebb76ed684968f49d29cbbe57b0c10dc4554d111d64356a2355be5083"
-MODES={"linux-copy":("linux",True),"windows-warp":("windows",False)}
+MODES={"linux-copy":("linux",True),"windows-warp":("windows",False),
+       "windows-profile":("windows",False),"windows-x86":("windows",False),
+       "windows-2022":("windows",False)}
+SYSTEM_ENV_NAMES=frozenset(("SYSTEMROOT","WINDIR","COMSPEC","PATH","PATHEXT","TEMP","TMP",
+    "USERPROFILE","APPDATA","LOCALAPPDATA","PROGRAMDATA","ALLUSERSPROFILE","PUBLIC",
+    "USERNAME","USERDOMAIN","USERDOMAIN_ROAMINGPROFILE","COMPUTERNAME",
+    "HOMEDRIVE","HOMEPATH","OS","PROCESSOR_ARCHITECTURE","PROCESSOR_ARCHITEW6432",
+    "PROCESSOR_IDENTIFIER","PROCESSOR_LEVEL","PROCESSOR_REVISION","NUMBER_OF_PROCESSORS",
+    "PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMW6432","COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)","COMMONPROGRAMW6432","SYSTEMDRIVE"))
+WIN32_SAMPLE=("dfu_windows_32bit-v1.1.1.zip",47364196,
+    "757b648b754e1a28c889c0ee473bd05da18e690a7f9fd6e8d2b4ab1ca36dd23a","DaggerfallUnity.exe")
+
+def system_environment(source):
+    # Only standard OS variables. Do not inherit CI tokens, package keys,
+    # arbitrary variables, or spoof an OS profile for native system APIs.
+    return {k:v for k,v in source.items() if k.upper() in SYSTEM_ENV_NAMES}
+
+def acquire_mode(mode,root):
+    from visual_probe import acquire,SAMPLES
+    platform,_=MODES[mode]
+    if mode=="windows-x86":
+        # This exact official archive was already pinned by R14. Select the
+        # existing bounded unpack path without altering the certified R16 code.
+        if "windows-x86" in SAMPLES:raise ValueError("duplicate-player-sample")
+        SAMPLES["windows-x86"]=WIN32_SAMPLE
+        try:return acquire("windows-x86",root)
+        finally:del SAMPLES["windows-x86"]
+    return acquire(platform,root)
+
+def safe_native_frames(lines):
+    """Native stack symbols only: no memory addresses, paths or machine IDs."""
+    result=[]
+    for line in lines:
+        match=re.search(r"\((Mono JIT Code|[A-Za-z0-9_.-]{1,80})\)\s+(.+)$",line)
+        if not match:continue
+        module,method=match.groups()
+        method=method.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.$:+<>\[\](), \x60&*?~=-]{1,200}",method):continue
+        item=module+": "+method
+        if item not in result:result.append(item)
+        if len(result)>=48:break
+    return result
+
+def settings_property_names(lines):
+    names=[]
+    for line in lines:
+        match=re.search(r"DFTFU\s+\S+:\s+([A-Za-z_][A-Za-z0-9_]*)\s+\|",line)
+        if match:names.append(match.group(1))
+    return names[-16:]
+
+def exit_code_hex(code):
+    return None if code is None else f"0x{code & 0xffffffff:08X}"
+
 
 class BoundedWriter:
     def __init__(self,stream,limit):
@@ -106,6 +159,7 @@ def log_paths(player,root,profiles):
 
 def signals(paths,root):
     chunks=[];sizes={};hints=[];stacks=[];seen=set();exception_count=0
+    native_frames=[];property_tail=[];portable_settings_used=False
     for label,p in paths.items():
         if not ordinary(p):continue
         # Never follow a linked parent or read outside the disposable run.
@@ -124,6 +178,10 @@ def signals(paths,root):
         chunks.append(raw.lower())
         # Selected bounded diagnostic lines, no raw logs or user data.
         lines=raw.decode("utf8","replace").splitlines()
+        if label=="engine":native_frames=safe_native_frames(lines)
+        if label=="profile0":
+            property_tail=settings_property_names(lines)
+            portable_settings_used=any("using" in x.lower() and "settings.ini" in x.lower() and "portableappdata" in x.lower() for x in lines)
         for i,line in enumerate(lines):
             # DFU LogHandler may write UnityEngine.UnityException without
             # the [Exception] prefix. Count real exception headers either way.
@@ -147,6 +205,8 @@ def signals(paths,root):
             "fatal":any(x in raw for x in fatal_markers),
             "texture_read_error":b"not configured correctly to allow getpixels" in raw,
             "exceptions":exception_count,"exception_stacks":stacks,
+            "native_stack_symbols":native_frames,"last_diagnostic_properties":property_tail,
+            "portable_settings_used":portable_settings_used,
             "log_bytes":sizes,"log_hints":hints[-16:]}
 
 def ready(report):
@@ -162,7 +222,9 @@ def launch(player,root,profiles,mode):
           "-popupwindow","-logFile",str(log)]
     args+=["-force-d3d11","-force-driver-type-warp"] if platform=="windows" else ["-force-glcore"]
     env=clean_environment(platform,root)
-    if platform=="windows":
+    if platform=="windows" and mode!="windows-warp":
+        env=system_environment(os.environ)
+    elif platform=="windows":
         home=root/"home";home.mkdir(exist_ok=True)
         for key,sub in (("APPDATA","AppData/Roaming"),("LOCALAPPDATA","AppData/Local")):
             target=home/sub;target.mkdir(parents=True,exist_ok=True);env[key]=str(target)
@@ -198,7 +260,7 @@ def launch(player,root,profiles,mode):
                            "graphic_frames":frames,"owned_graphical_window":image is not None,
                            "ready_graphical_window":ready_frames>=2,"ready_frames":ready_frames,
                            "process_alive":proc.poll() is None,
-                           "process_exit":proc.poll(),
+                           "process_exit":proc.poll(),"process_exit_hex":exit_code_hex(proc.poll()),
                            "frame_sha256":hashlib.sha256(image.tobytes()).hexdigest() if image is not None else None,
                            "frame_size":list(image.size) if image is not None else None})
             return report
@@ -209,7 +271,6 @@ def launch(player,root,profiles,mode):
                 except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=10)
 
 def main():
-    from visual_probe import acquire as acquire_player
     a=argparse.ArgumentParser();a.add_argument("--out",required=True,type=Path);a.add_argument("--mode",required=True,choices=MODES);v=a.parse_args()
     platform,accelerate=MODES[v.mode]
     if (os.name=="nt")!=(platform=="windows"):raise RuntimeError("platform mismatch")
@@ -217,7 +278,11 @@ def main():
         root=Path(d);archive=root/"classic.zip";assets=root/"classic"
         acquire_data(archive);data=extract(archive,assets)
         print("UNITY_R23_CLASSIC_DATA "+json.dumps(data,sort_keys=True),flush=True)
-        player,menu=acquire_player(platform,root)
+        player,menu=acquire_mode(v.mode,root)
+        if platform=="windows":
+            from player import pe
+            expected="x86" if v.mode=="windows-x86" else "x64"
+            if pe(player)!=expected:raise ValueError("publisher-player-architecture")
         assembly=inside(player.parent,"DaggerfallUnity_Data/Managed/Assembly-CSharp.dll")
         gamefiles,inventory=stage_data(player,assets)
         print("UNITY_R23_NATIVE_DATA "+json.dumps(inventory,sort_keys=True),flush=True)
@@ -227,7 +292,8 @@ def main():
         result=launch(player,root,profiles,v.mode)
         unchanged=all(ordinary(p) and digest(p)==h for p,h in before.items())
         passed=unchanged and not result["fatal"] and result["exceptions"]==0 and result["process_alive"] and result["ready_graphical_window"] and ready(result)
-        report={"schema":"unity-r23-native-start-fix3-v1","mode":v.mode,"accelerated_ui_copy":accelerate,**result,**inventory,"data_archive_sha256":data["archive_sha256"],
+        if platform=="windows" and not result["portable_settings_used"]:passed=False
+        report={"schema":"unity-r23-native-start-fix4-v1","mode":v.mode,"accelerated_ui_copy":accelerate,**result,**inventory,"data_archive_sha256":data["archive_sha256"],
                 "publisher_files_unchanged":unchanged,"pass":passed,"gameplay_certified":False,
                 "tutorial_rendered":False,"native_translation_certified":False}
         v.out.write_text(json.dumps(report,indent=2),encoding="utf8")

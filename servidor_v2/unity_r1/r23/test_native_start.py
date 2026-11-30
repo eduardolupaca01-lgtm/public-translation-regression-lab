@@ -78,5 +78,32 @@ class NativeStartTests(unittest.TestCase):
                 for p in profiles:
                     self.assertIn("AccelerateUICopyTexture="+expected,(p/"settings.ini").read_text())
 
+    def test_windows_environment_only_standard_os_values(self):
+        env=s.system_environment({"SystemRoot":"C:\\Windows","USERPROFILE":"C:\\Users\\qa",
+            "HOMEDRIVE":"C:","HOMEPATH":"\\Users\\qa","PROCESSOR_ARCHITECTURE":"AMD64",
+            "GITHUB_TOKEN":"secret","IA_PASSWORD":"secret","SECRET_KEY":"secret"})
+        self.assertEqual(set(env),{"SystemRoot","USERPROFILE","HOMEDRIVE","HOMEPATH","PROCESSOR_ARCHITECTURE"})
+    def test_native_crash_diagnostics_keep_symbols_not_addresses_or_values(self):
+        lines=["0x00000ABC (Mono JIT Code) DaggerfallWorkshop.GenerateDiagLog:PrintInfo (string)",
+               "0x00000DEF (Mono JIT Code) DaggerfallWorkshop.DaggerfallUnity:SetupArena2Path ()",
+               "0x00000001 (UnityPlayer) C:\\Users\\private\\file.dll"]
+        result=s.safe_native_frames(lines)
+        self.assertEqual(len(result),2)
+        self.assertIn("GenerateDiagLog",result[0])
+        self.assertNotIn("0x",str(result))
+        self.assertNotIn("private",str(result))
+        self.assertEqual(s.settings_property_names(["DFTFU 1.9.2: TerrainHeightmapPixelError | 5",
+            "DFTFU 1.9.2: deviceUniqueIdentifier | confidential"]),["TerrainHeightmapPixelError","deviceUniqueIdentifier"])
+        self.assertEqual(s.exit_code_hex(-1073741819),"0xC0000005")
+        self.assertEqual(s.exit_code_hex(3221225477),"0xC0000005")
+        self.assertIsNone(s.exit_code_hex(None))
+    def test_portable_profile_evidence(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);p=root/"Player.log"
+            p.write_text("Using 'settings.ini' at path 'C:/QA/PortableAppdata/settings.ini'\n")
+            self.assertTrue(s.signals({"profile0":p},root)["portable_settings_used"])
+            p.write_text("Using 'settings.ini' at path 'C:/Users/other/settings.ini'\n")
+            self.assertFalse(s.signals({"profile0":p},root)["portable_settings_used"])
+
 if __name__=="__main__":unittest.main()
 
