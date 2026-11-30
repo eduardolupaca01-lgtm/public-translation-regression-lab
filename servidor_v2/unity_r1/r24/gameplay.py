@@ -97,6 +97,46 @@ def template_score(screen,reference):
             if den:best=max(best,float(np.sum(av*zv)/den))
     return best
 
+# CreateCharReflexSelect adds the parchment panel at y=15 and a
+# ReflexPicker at (127,148) with five 66x9 rows. The default Average row
+# (index 2) is replaced by CHAR05I1.IMG. Only the unaffected rows and
+# stock OK button are stable on the actual game screen.
+REFLEX_ROWS=(0,1,3,4)
+REFLEX_OK=(263,172,302,194)
+
+def region_score(screen,reference,box):
+    """Match a specific static control, allowing one native pixel rounding."""
+    import numpy as np
+    from PIL import Image
+    if reference.size!=(320,200):raise ValueError("region-reference-size")
+    x0,y0,x1,y1=box
+    if not (0<=x0<x1<=320 and 0<=y0<y1<=200):raise ValueError("region-bounds")
+    src=np.asarray(reference.crop(box).convert("L"),dtype=np.float64)
+    canvas=screen.resize((320,200),Image.Resampling.NEAREST).convert("L")
+    scores=[]
+    for dx in (-1,0,1):
+        for dy in (-1,0,1):
+            q=(x0+dx,y0+dy,x1+dx,y1+dy)
+            if q[0]<0 or q[1]<0 or q[2]>320 or q[3]>200:continue
+            scores.append(correlation(src,np.asarray(canvas.crop(q),dtype=np.float64)))
+    return max(scores,default=-1.0)
+
+def reflex_evidence(screen,reference):
+    # Four separate row labels remain outside the central overlay. Ignore the
+    # dynamically selected row; require at least three matching unselected
+    # rows, and the button at the exact coordinates in the publisher source.
+    rows={str(i):region_score(screen,reference,(127,148+9*i,193,157+9*i)) for i in REFLEX_ROWS}
+    ok=region_score(screen,reference,REFLEX_OK)
+    score=min(sorted(rows.values(),reverse=True)[2],ok)
+    return score,{"row_scores":{k:round(v,4) for k,v in rows.items()},"ok_score":round(ok,4),
+                  "matching_rows":sum(x>=.84 for x in rows.values())}
+
+def stage_evidence(name,screen,reference):
+    if name=="reflex":
+        score,details=reflex_evidence(screen,reference)
+        return score,.84,details
+    return template_score(screen,reference),.66,{}
+
 def button_templates(arena):
     """The stock CifRciFile reader defines BUTTONS.RCI as 32x16 records.
     MessageBoxButtons uses record indices 3/4 (Yes/No) and 6/7 (Male/Female).
@@ -239,21 +279,22 @@ class Driver:
             time.sleep(.5)
         raise RuntimeError("native-ready-before-input-timeout")
     def wait(self,name,timeout=30,skip_video=False):
-        ref=self.templates[name];deadline=time.monotonic()+timeout;best=-1;last_skip=time.monotonic()
+        ref=self.templates[name];deadline=time.monotonic()+timeout;best=-1;best_details={};last_skip=time.monotonic()
         while time.monotonic()<deadline:
             try:image=self.capture()
             except RuntimeError as e:
                 if str(e)!="owned-window-unavailable":raise
                 time.sleep(.5);continue
-            score=template_score(image,ref);best=max(best,score)
-            if score>=.66:
-                self.report["wizard"].append({"stage":name,"score":round(score,4)})
+            score,threshold,details=stage_evidence(name,image,ref)
+            if score>best:best=score;best_details=details
+            if score>=threshold:
+                self.report["wizard"].append({"stage":name,"score":round(score,4),**details})
                 print("UNITY_R24_WIZARD "+json.dumps(self.report["wizard"][-1]),flush=True)
                 return image
             if skip_video and self.report.get("startup_ready_before_input") and time.monotonic()-last_skip>5:
                 self.key("space");last_skip=time.monotonic()
             time.sleep(.5)
-        self.report["last_template"]={"name":name,"best":round(best,4)}
+        self.report["last_template"]={"name":name,"best":round(best,4),**best_details}
         raise RuntimeError("wizard-template:"+name)
     def choose_pair(self,left,right,label,timeout=25):
         deadline=time.monotonic()+timeout;best=-1
@@ -319,14 +360,16 @@ class Driver:
         self.click(282,183)
         self.wait("reflex");self.click(282,183)
         self.wait("summary");self.click(282,183)
+        self.report["character_summary_confirmed"]=True
     def dialogue(self,label,expected,other,anchors,timeout=60,skip_video=False):
-        deadline=time.monotonic()+timeout;best=0.0;skips=0
+        deadline=time.monotonic()+timeout;best=0.0;best_text="";skips=0
         while time.monotonic()<deadline:
             image=self.capture()
             # Native dialogs are centered; crop within the actual client.
             w,h=image.size;crop=image.crop((round(w*.06),round(h*.12),round(w*.94),round(h*.88)))
             for text in ocr(crop,"eng+spa"):
-                best=max(best,coverage(text,expected))
+                score=coverage(text,expected)
+                if score>best:best=score;best_text=text[:1200]
                 if evidence_text(text,expected,other,anchors):
                     entry={"message":label,"ordered_token_recall":round(coverage(text,expected),4),
                            "expected_tokens":len(normalized(expected)),"ocr_text":text.strip(),
@@ -339,7 +382,7 @@ class Driver:
                 # yes/no prompt does not permit Escape cancellation.
                 self.key("Escape");skips+=1
             time.sleep(1)
-        self.report["last_dialogue"]={"message":label,"best_ordered_token_recall":round(best,4)}
+        self.report["last_dialogue"]={"message":label,"best_ordered_token_recall":round(best,4),"best_native_reading":best_text}
         raise RuntimeError("dialogue-not-verified:"+str(label))
 
 def run_player(player,root,profiles,arena,plan,raw,mode,report):
@@ -392,7 +435,7 @@ def main():
     p.add_argument("--out",type=Path,required=True);a=p.parse_args()
     if sys.platform!="linux":raise RuntimeError("linux-visual-runner-only")
     record=json.loads((HERE/"approved_answers.json").read_text(encoding="utf8"))
-    report={"schema":"unity-r24-native-gameplay-fix1-v1","mode":a.mode,"pass":False,
+    report={"schema":"unity-r24-native-gameplay-fix2-v1","mode":a.mode,"pass":False,
         "wizard":[],"dialogues":[],"first_native_translation":False,
         "native_choice_advanced":False,"original_native_dialogue":False,
         "full_game_certified":False,"all_unity_versions_certified":False}

@@ -43,6 +43,39 @@ class GameplayContracts(unittest.TestCase):
         screen=Image.new("RGB",(320,200))
         screen.paste(r,(112,140));screen.paste(l,(176,140))
         self.assertLess(g.find_button_pair(screen,l,r)[0],.84)
+    def test_reflex_overlays_do_not_hide_native_controls(self):
+        rng=np.random.default_rng(1234)
+        ref=Image.fromarray(rng.integers(0,256,(200,320,3),dtype=np.uint8))
+        screen=Image.new("RGB",(320,200),(32,32,32))
+        # Simulate arbitrary parchment/background and a selected Average
+        # overlay. Four actual source rows and OK remain visible.
+        for i in g.REFLEX_ROWS:
+            box=(127,148+9*i,193,157+9*i)
+            screen.paste(ref.crop(box),box[:2])
+        screen.paste(ref.crop(g.REFLEX_OK),g.REFLEX_OK[:2])
+        self.assertLess(g.template_score(screen,ref),.66)
+        score,threshold,details=g.stage_evidence("reflex",screen,ref)
+        self.assertGreaterEqual(score,threshold)
+        self.assertEqual(details["matching_rows"],4)
+    def test_reflex_requires_distinct_rows_and_ok_not_just_a_screen_change(self):
+        rng=np.random.default_rng(46)
+        ref=Image.fromarray(rng.integers(0,256,(200,320,3),dtype=np.uint8))
+        screen=Image.new("RGB",(320,200),(32,32,32))
+        screen.paste(ref.crop(g.REFLEX_OK),g.REFLEX_OK[:2])
+        self.assertLess(g.reflex_evidence(screen,ref)[0],.84)
+        for i in (0,1,3):
+            box=(127,148+9*i,193,157+9*i)
+            screen.paste(ref.crop(box),box[:2])
+        self.assertGreaterEqual(g.reflex_evidence(screen,ref)[0],.84)
+        screen.paste(Image.new("RGB",(39,22)),g.REFLEX_OK[:2])
+        self.assertLess(g.reflex_evidence(screen,ref)[0],.84)
+    def test_reflex_special_rule_does_not_lower_other_template_thresholds(self):
+        rng=np.random.default_rng(72)
+        ref=Image.fromarray(rng.integers(0,256,(200,320,3),dtype=np.uint8))
+        other=Image.new("RGB",(320,200))
+        score,threshold,details=g.stage_evidence("summary",other,ref)
+        self.assertEqual(threshold,.66);self.assertLess(score,threshold)
+        self.assertEqual(details,{})
     def test_language_evidence_not_single_shared_word(self):
         es="Daggerfall Unity tiene un tutorial actualizado. Te enseñará lo básico de la jugabilidad. ¿Quieres usar este tutorial?"
         en="Daggerfall Unity has an updated tutorial. It teaches the basics of gameplay. Do you want to use the tutorial?"
