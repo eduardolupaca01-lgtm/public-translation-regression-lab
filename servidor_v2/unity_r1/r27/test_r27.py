@@ -1,0 +1,77 @@
+import base64,json,struct,tempfile,unittest,zlib
+from pathlib import Path
+from catalog_graph import Catalog,local_bundle,object_at,updated_local_catalog
+from bundle_crc import crc,align
+import labels
+
+def pack(*v):return struct.pack("<"+"i"*len(v),*v)
+def b64(v):return base64.b64encode(v).decode()
+def text(s):
+    raw=s.encode("ascii");return b"\0"+pack(len(raw))+raw
+def options(crc=123,size=100):
+    a=b"Unity.ResourceManager";c=b"UnityEngine.ResourceManagement.ResourceProviders.AssetBundleRequestOptions"
+    j=json.dumps({"m_Crc":crc,"m_BundleSize":size,"m_Hash":"same","m_UseUWRForLocalBundles":False}).encode("utf-16-le")
+    return bytes((7,len(a)))+a+bytes((len(c),))+c+pack(len(j))+j
+def fixture():
+    names=["Buttons_en","dep","bundle","other"]
+    key=bytearray(pack(len(names)));bucket=bytearray(pack(len(names)))
+    for n,idx in zip(names,((0,),(1,),(1,),(2,))):
+        bucket.extend(pack(len(key),len(idx),*idx));key.extend(text(n))
+    extra=options()+options(456,200)
+    # Table -> dependency bucket -> actual local bundle. Separate unrelated bundle.
+    entries=pack(3,0,0,1,0,-1,0,0,1,1,-1,0,0,2,1,2,1,-1,0,len(options()),3,1)
+    doc={"m_InternalIds":["assets/buttons.asset","{UnityEngine.AddressableAssets.Addressables.RuntimePath}/StandaloneWindows64/localization-string-tables-english(en)_assets_all.bundle","local-other"],
+        "m_ProviderIds":["BundledAssetProvider","AssetBundleProvider"],
+        "m_resourceTypes":[{"m_ClassName":"UnityEngine.Localization.Tables.StringTable"},{"m_ClassName":"IAssetBundleResource"}],
+        "m_KeyDataString":b64(key),"m_BucketDataString":b64(bucket),"m_EntryDataString":b64(entries),"m_ExtraDataString":b64(extra)}
+    return json.dumps(doc).encode()
+
+class R27Contracts(unittest.TestCase):
+    def test_exact_table_dependency_and_crc_options(self):
+        c=Catalog(fixture());m=c.table("Buttons_en")
+        self.assertEqual(m["bundle_entry"],1);self.assertEqual(m["options"]["crc"],123)
+        self.assertEqual(m["internal_id"],"assets/buttons.asset")
+        with self.assertRaises(ValueError):c.table("Buttons")
+    def test_catalog_rebuild_preserves_other_options_and_graph(self):
+        raw=fixture();c=Catalog(raw)
+        revised=Catalog(updated_local_catalog(raw,{1:(123456,987654321)}))
+        self.assertEqual(revised.table("Buttons_en")["options"]["crc"],987654321)
+        self.assertEqual(revised.options(2)["crc"],456)
+        self.assertEqual(revised.options(2)["size"],200)
+        self.assertEqual(c.keys,revised.keys);self.assertEqual(c.buckets,revised.buckets)
+        with self.assertRaises(ValueError):updated_local_catalog(raw,{1:(100,0)})
+    def test_remote_and_bad_entry_fail(self):
+        with self.assertRaises(ValueError):local_bundle("https://example.org/test.bundle")
+        d=json.loads(fixture());d["m_EntryDataString"]=b64(pack(1,999,0,-1,0,-1,0,0))
+        with self.assertRaises(ValueError):Catalog(json.dumps(d).encode())
+    def test_typed_key_bounds(self):
+        with self.assertRaises(ValueError):object_at(b"\0"+pack(999)+b"x",0)
+        self.assertEqual(object_at(text("Buttons_en"),0)[1],"Buttons_en")
+    def test_actual_uncompressed_unityfs_crc(self):
+        data=b"serialized-data-only"
+        meta=b"\0"*16+struct.pack(">IIIH",1,len(data),len(data),0)+struct.pack(">I",0)
+        header=b"UnityFS\0"+struct.pack(">I",7)+b"5.x.x\0"+b"2020.3.12f1\0"
+        size=align(len(header)+20)+len(meta)+len(data)
+        header+=struct.pack(">QIII",size,len(meta),len(meta),0x40)
+        raw=header.ljust(align(len(header)),b"\0")+meta+data
+        self.assertEqual(crc(raw),zlib.crc32(data)&0xffffffff)
+        with self.assertRaises(ValueError):crc(raw[:-1])
+    def test_label_eligibility_and_semantics(self):
+        row={"table":"Buttons_en","bundle":"known","asset":"a","path_id":1,"id":42,"key":"NewGame","source":"New Game"}
+        self.assertEqual(labels.validate_label(row),row)
+        self.assertEqual(labels.answer(row,"Nueva partida"),"Nueva partida")
+        for s in ("New Game","Nueva {partida}","Salir","Nueva partida 2"):
+            with self.assertRaises(ValueError):labels.answer(row,s)
+        with self.assertRaises(ValueError):labels.validate_label({**row,"table":"Actors_en"})
+    def test_plan_provenance_and_exact_ids(self):
+        row={"table":"Buttons_en","bundle":"known","asset":"a","path_id":1,"id":42,"key":"NewGame","source":"New Game"}
+        rows=[row,{**row,"id":43,"key":"Exit","source":"Exit"}]
+        doc={"schema":labels.SCHEMA,"run":"123","commit":"abc","archive_sha256":labels.ARCHIVE_PIN,
+            "catalog_sha256":labels.CATALOG_PIN,"labels":rows}
+        labels.validate_discovery(doc,"123","abc")
+        plan={"schema":labels.PLAN_SCHEMA,"discovery_sha256":labels.sha(labels.encode(doc)),"model_sha256":"a"*64,
+            "rows":[{**rows[0],"answer":"Nueva partida"},{**rows[1],"answer":"Salir"}],"neural_calls":2,"cache_reopen_calls":0}
+        labels.validate_plan(plan,doc)
+        with self.assertRaises(ValueError):labels.validate_plan({**plan,"cache_reopen_calls":1},doc)
+        with self.assertRaises(ValueError):labels.validate_discovery(doc,"124","abc")
+if __name__=="__main__":unittest.main()

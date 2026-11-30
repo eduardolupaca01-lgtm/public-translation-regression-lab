@@ -1,0 +1,137 @@
+name: Servidor Unity R27 - actual IL2CPP StringTables and reversible OPUS bundle staging
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r27/**', '.github/workflows/servidor-unity-r27.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - working-directory: servidor_v2/unity_r1/r27
+        run: python -m unittest -v
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: CI-only version-pinned Unity asset reader
+        run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - name: Follow actual catalog dependencies and shared IDs
+        run: python servidor_v2/unity_r1/r27/tables.py --mode discover --discovery discovery.json --out discovery-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-r27-public-discovery
+          path: |
+            discovery.json
+            discovery-report.json
+          if-no-files-found: warn
+          retention-days: 7
+  translate:
+    needs: discover
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unity-r27-public-discovery
+          path: .r27-discovery
+      - name: Translate only validated public IL2CPP UI labels with genuine OPUS
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP "unity-r27-label-models"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            if ([string]::IsNullOrEmpty($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw "UNITY_R27_ARCHIVE_AUTHORIZATION" }
+            $download=Join-Path $root "download"; $decoded=Join-Path $root "decoded"
+            gh run download 46362976831 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-R46-GODOT-FIX47-CIFRADO --dir $download
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_ARCHIVE_UNAVAILABLE" }
+            $archive=Join-Path $download "Servidor-R46-Godot-Fix47.7z"
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne "2ae09bdde2481162ff59906231a9def44f8fbc1098e4b548ede17391dff88e7f") { throw "UNITY_R21_ARCHIVE_PIN" }
+            $seven="C:\Program Files\7-Zip\7z.exe"
+            if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+            & $seven x "-p$env:IA_PASSWORD" "-o$decoded" -y $archive "Servidor.exe" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_ARCHIVE_DECRYPT" }
+            Remove-Item Env:IA_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+            $engine=Join-Path $root "engine"
+            python servidor_v2/unity_r1/r2/opus_source.py --exe (Join-Path $decoded "Servidor.exe") --dest $engine --sha dad7c3eee4e8a9ce74732d365973c29c4514719045f8259250bef7098955f98f
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_MODEL_PIN" }
+            Remove-Item -LiteralPath $decoded,$download -Recurse -Force
+            python -m pip install --disable-pip-version-check --no-input ctranslate2==4.6.0 sentencepiece==0.2.1
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_OPUS_DEPS" }
+            python servidor_v2/unity_r1/r27/translate_labels.py --engine $engine --discovery .r27-discovery/discovery.json --out r27-opus.json
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R21_TRANSLATION_HOLD" }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: unity-r27-opus-labels
+          path: r27-opus.json
+          if-no-files-found: error
+          retention-days: 7
+
+  roundtrip:
+    needs: [discover, translate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unity-r27-public-discovery
+          path: .r27-discovery
+      - uses: actions/download-artifact@v4
+        with:
+          name: unity-r27-opus-labels
+          path: .r27-opus
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - name: Actual translated table roundtrip, original CRC proof and exact restore
+        run: python servidor_v2/unity_r1/r27/tables.py --mode roundtrip --discovery .r27-discovery/discovery.json --plan .r27-opus/r27-opus.json --out r27-roundtrip.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-r27-staged-roundtrip
+          path: r27-roundtrip.json
+          if-no-files-found: warn
+          retention-days: 7
