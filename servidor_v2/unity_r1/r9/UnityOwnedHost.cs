@@ -17,6 +17,7 @@ namespace Servidor.UnityR9 {
         Thread startup;
         volatile bool failed,closing;
         SessionPreparation preparation;
+        double started;
         public bool WorkerReady {get{return store!=null&&!failed&&!closing;}}
         public bool WorkerFailed {get{return failed;}}
         public SessionPreparation Preparation {get{return preparation;}}
@@ -24,7 +25,7 @@ namespace Servidor.UnityR9 {
         public void Configure(string gameExe,string approvalSha,string manifestSha){
             if(runtime!=null||closing)throw new InvalidOperationException("session");
             if(Application.platform!=RuntimePlatform.WindowsPlayer)throw new InvalidOperationException("Windows player only");
-            runtime=new OwnedRuntime();
+            runtime=new OwnedRuntime();started=Now();
             preparation=new SessionPreparation(deferred,Now,TextContract.Valid);
             startup=new Thread(delegate(){
                 try{runtime.Start(gameExe,approvalSha,manifestSha);}
@@ -47,8 +48,9 @@ namespace Servidor.UnityR9 {
                 int port;string token;
                 if(runtime.TrySession(out port,out token)){
                     if(store==null){store=new LocalStore(port,token);deferred.Attach(store);}
-                }else if(runtime.Failed||store!=null){
+                }else if(runtime.Failed||store!=null||Now()-started>180){
                     failed=true;deferred.Detach();if(store!=null){store.Dispose();store=null;}
+                    try{runtime.Close(0);}catch(Exception){}
                 }
             }
             if(store!=null)store.Pump(Now());

@@ -20,7 +20,7 @@ def assemble(dest,version):
     shutil.copyfile(HERE.parent/"r8/OwnedRuntime.cs",runtime/"OwnedRuntime.cs")
     shutil.copyfile(HERE/"NativeR9Tests.cs",tests/"NativeR9Tests.cs")
     p=tests/"Servidor.UnityR5.Tests.asmdef";data=json.loads(p.read_text());data["references"].append("Unity.TextMeshPro");p.write_text(json.dumps(data),encoding="utf8")
-    p=dest/"Packages/manifest.json";data=json.loads(p.read_text());data["dependencies"].update({"com.unity.modules.uielements":"1.0.0","com.unity.modules.imgui":"1.0.0","com.unity.modules.textcore":"1.0.0"} if version.startswith("6000.") else {"com.unity.modules.uielements":"1.0.0","com.unity.modules.imgui":"1.0.0"})
+    p=dest/"Packages/manifest.json";data=json.loads(p.read_text());data["dependencies"].update({"com.unity.modules.uielements":"1.0.0","com.unity.modules.imgui":"1.0.0","com.unity.modules.ui":"1.0.0","com.unity.modules.jsonserialize":"1.0.0"})
     p.write_text(json.dumps(data,indent=2),encoding="utf8")
     # Import official TMP essential resources only in the disposable fixture.
     editor=dest/"Assets/Editor";editor.mkdir()
