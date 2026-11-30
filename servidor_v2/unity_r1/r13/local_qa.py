@@ -40,6 +40,36 @@ def build_fixture(dest,version):
     source=(HERE/"EditorVersionTests.cs").read_text(encoding="utf8")
     (dest/"Assets/Tests/EditorVersionTests.cs").write_text(source.replace("__EXACT_VERSION__",version),encoding="utf8")
     return dest
+def prepare_activation_probe(project,version):
+    profile(version)
+    if project.exists() or project.is_symlink():raise ValueError("probe-project-exists")
+    scripts=project/"Assets/Editor";packages=project/"Packages";settings=project/"ProjectSettings"
+    for directory in (scripts,packages,settings):directory.mkdir(parents=True)
+    shutil.copyfile(HERE/"ActivationProbe.cs",scripts/"ActivationProbe.cs")
+    (packages/"manifest.json").write_text('{"dependencies":{}}\n',encoding="utf8")
+    (settings/"ProjectVersion.txt").write_text("m_EditorVersion: "+version+"\n",encoding="utf8")
+    return project
+def activation_args(editor,project,receipt,log):
+    # Graphics are intentionally disabled ONLY for this license/Editor smoke.
+    # The separate native PlayMode and standalone gates require graphics.
+    return [str(editor),"-batchmode","-nographics","-quit","-projectPath",str(project),
+            "-executeMethod","R13ActivationProbe.Run","--ia-activation-result",str(receipt),"-logFile",str(log)]
+def activation_receipt(path,version):
+    if not path.is_file() or path.stat().st_size>256:return False
+    try:content=path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError,UnicodeError):return False
+    return content==["IA_UNITY_EDITOR_ACTIVE_V1",version]
+def run_activation(editor,version,out):
+    project=prepare_activation_probe(out/"activation-fixture",version)
+    receipt=out/"activation.txt";log=out/"activation-editor.log"
+    try:rc=subprocess.run(activation_args(editor,project,receipt,log),timeout=900,check=False).returncode
+    except subprocess.TimeoutExpired:return {"state":"HOLD_ACTIVATION_TIMEOUT","version":version,"activated_editor_executed":False,"native":False}
+    except OSError:return {"state":"HOLD_EDITOR_LAUNCH","version":version,"activated_editor_executed":False,"native":False}
+    if rc!=0 or not activation_receipt(receipt,version):
+        state="HOLD_EDITOR_VERSION_OR_RECEIPT" if rc==0 and receipt.is_file() else diagnose(log,False)
+        return {"state":state,"version":version,"activated_editor_executed":False,"native":False,"exit_code":rc}
+    return {"state":"PASS_ACTIVATED_EDITOR","version":version,"activated_editor_executed":True,"native":False,
+            "exit_code":rc,"activation_receipt_sha256":sha(receipt)}
 def test_args(editor,project,xml,log):
     return [str(editor),"-batchmode","-projectPath",str(project),"-runTests","-testPlatform","PlayMode",
             "-testResults",str(xml),"-logFile",str(log)]
@@ -97,6 +127,7 @@ def main(argv=None):
     p.add_argument("--list",action="store_true");p.add_argument("--version",choices=VERSIONS)
     p.add_argument("--editor",type=Path);p.add_argument("--out",type=Path)
     p.add_argument("--prepare-only",action="store_true")
+    p.add_argument("--activation-only",action="store_true",help="Execute a minimal real Editor smoke, without graphical or player certification")
     p.add_argument("--standalone",action="store_true",help="Also build real Windows Mono and IL2CPP fixtures after PlayMode passes")
     p.add_argument("--servidor-r46",type=Path,help="Your exact verified R46 Servidor.exe; required for real OPUS standalone tests")
     a=p.parse_args(argv)
@@ -104,7 +135,7 @@ def main(argv=None):
         found=available_editors() if os.name=="nt" else {}
         print(json.dumps({"os_supported":os.name=="nt","profiles":[{"version":v,"installed":v in found} for v in VERSIONS]},indent=2))
         return 0
-    if not a.version or not a.out or (a.prepare_only and a.standalone) or (a.standalone and not a.servidor_r46):
+    if not a.version or not a.out or (a.prepare_only and (a.standalone or a.activation_only)) or (a.activation_only and a.standalone) or (a.standalone and not a.servidor_r46):
         p.error("version and out required; standalone requires exact R46 source")
     out=a.out.absolute()
     if out.exists() or out.is_symlink():p.error("output must be a new directory")
@@ -118,7 +149,15 @@ def main(argv=None):
     if a.standalone and profile(a.version)!="modern":
         print("UNITY_R13_HOLD_STANDALONE_PROFILE_NOT_PREPARED");return 2
     out.mkdir(parents=True)
+    activation=run_activation(editor,a.version,out)
+    write_report(out/"activation-report.json",activation)
+    if a.activation_only or not activation["activated_editor_executed"]:
+        write_report(out/"report.json",activation)
+        print("UNITY_R13_"+activation["state"])
+        return 0 if activation["activated_editor_executed"] else 2
     report=run_editor(editor,a.version,out)
+    report["activated_editor_executed"]=True
+    report["activation_receipt_sha256"]=activation["activation_receipt_sha256"]
     report["standalone"]={"mono":"not-requested","il2cpp":"not-requested"}
     if a.standalone:
         report["standalone"]={"mono":"blocked","il2cpp":"blocked"}

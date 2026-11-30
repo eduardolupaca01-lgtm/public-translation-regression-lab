@@ -10,9 +10,13 @@ El bloqueo de R9 no es un fallo de OPUS: no hay configuración de activación en
    
    py -3.11 servidor_v2/unity_r1/r13/local_qa.py --list
    
+   py -3.11 servidor_v2/unity_r1/r13/local_qa.py --version 2022.3.62f1 --out .\Unity-R13-Activacion --activation-only
+
+Si el informe muestra PASS_ACTIVATED_EDITOR, el editor oficial ha ejecutado nuestro método mínimo en un proyecto limpio sin paquetes adicionales. No equivale a una prueba de renderizado. Para ejecutar después el laboratorio completo:
+
    py -3.11 servidor_v2/unity_r1/r13/local_qa.py --version 2022.3.62f1 --out .\Unity-R13-Resultados
 
-El script genera una copia limpia, ejecuta el editor oficial con PlayMode, conserva el XML y los logs en tu equipo, verifica la versión exacta y todos los casos, y crea report.json. Si falta el editor, la licencia, paquetes, compilación o gráficos, devuelve HOLD y un diagnóstico fijo; no declara aprobado. Un resultado local es evidencia del equipo, no certificación automática de una distribución comercial. Comparte únicamente report.json si quieres revisar los resultados; revisa el XML y elimina datos privados antes de compartirlo. Nunca compartas credenciales, archivos de licencia ni logs sin revisar.
+El script comprueba primero la activación ejecutando un método real del editor y verificando su versión. Si pasa, genera otra copia limpia, ejecuta el editor oficial con PlayMode, conserva el XML y los logs en tu equipo, verifica la versión exacta y todos los casos, y crea report.json. Si falta el editor, la licencia, paquetes, compilación o gráficos, devuelve HOLD y un diagnóstico fijo; no declara aprobado. Un resultado local es evidencia del equipo, no certificación automática de una distribución comercial. Comparte únicamente report.json si quieres revisar los resultados; revisa el XML y elimina datos privados antes de compartirlo. Nunca compartas credenciales, archivos de licencia ni logs sin revisar.
 
 ## Mono e IL2CPP con OPUS auténtico
 

@@ -1,7 +1,7 @@
 import json,tempfile,unittest,xml.etree.ElementTree as ET
 from pathlib import Path
 from activation import classify
-from local_qa import VERSIONS,available_editors,select_editor,build_fixture,profile,test_args,diagnose,validate_result
+from local_qa import VERSIONS,available_editors,select_editor,build_fixture,profile,test_args,diagnose,validate_result,prepare_activation_probe,activation_args,activation_receipt,run_activation
 from native_evidence import REQUIRED_NATIVE,TRANSITIONAL_NATIVE
 class ActivationTests(unittest.TestCase):
     def test_methods_and_incomplete(self):
@@ -32,6 +32,25 @@ class LocalTests(unittest.TestCase):
                 test=(p/"Assets/Tests/EditorVersionTests.cs").read_text()
                 self.assertIn(v,test);self.assertNotIn("__EXACT_VERSION__",test)
                 self.assertIn(v,(p/"ProjectSettings/ProjectVersion.txt").read_text())
+    def test_activation_probe_is_minimal_and_never_certifies_rendering(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);project=prepare_activation_probe(root/"probe","2022.3.62f1")
+            self.assertEqual(json.loads((project/"Packages/manifest.json").read_text()),{"dependencies":{}})
+            self.assertTrue((project/"Assets/Editor/ActivationProbe.cs").is_file())
+            receipt=root/"activation.txt";log=root/"editor.log"
+            args=activation_args(Path("Unity.exe"),project,receipt,log)
+            self.assertIn("R13ActivationProbe.Run",args);self.assertIn("-nographics",args)
+            self.assertFalse(activation_receipt(receipt,"2022.3.62f1"))
+            receipt.write_text("IA_UNITY_EDITOR_ACTIVE_V1\n2022.3.62f1\n")
+            self.assertTrue(activation_receipt(receipt,"2022.3.62f1"))
+            self.assertFalse(activation_receipt(receipt,"2021.3.45f1"))
+            receipt.write_text("IA_UNITY_EDITOR_ACTIVE_V1\n2022.3.62f1\nextra")
+            self.assertFalse(activation_receipt(receipt,"2022.3.62f1"))
+    def test_activation_missing_process_is_hold(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);report=run_activation(root/"nonexistent-editor.exe","2022.3.62f1",root)
+            self.assertEqual(report["state"],"HOLD_EDITOR_LAUNCH")
+            self.assertFalse(report["activated_editor_executed"]);self.assertFalse(report["native"])
     def test_real_test_arguments(self):
         args=test_args(Path("Unity.exe"),Path("project"),Path("results.xml"),Path("editor.log"))
         self.assertIn("-runTests",args);self.assertIn("PlayMode",args)
