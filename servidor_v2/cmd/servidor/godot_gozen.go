@@ -49,7 +49,10 @@ func godotGoZenDescriptor(raw []byte)bool{
  }
  return seen["[configuration]entry_symbol"]&&seen["[configuration]compatibility_minimum"]&&release
 }
-func godotGoZenLibrary(filename string)bool{
+func godotGoZenLibrary(filename string)bool{return godotNativeLibrary(filename,"gozen_library_init")}
+
+func godotNativeLibrary(filename,entrySymbol string)bool{
+ if !godotNativeSymbolValid(entrySymbol){return false}
  if !godotFile(filename){return false}
  st,e:=os.Stat(filename);if e!=nil||st.Size()<512||st.Size()>128<<20{return false}
  f,e:=pe.Open(filename);if e!=nil{return false};defer f.Close()
@@ -73,8 +76,8 @@ func godotGoZenLibrary(filename string)bool{
  names:=read(table,int(n)*4);if len(names)!=int(n)*4{return false}
  for i:=uint32(0);i<n;i++{
   rva:=u.Uint32(names[i*4:])
-  name:=read(rva,len("gozen_library_init")+1)
-  if bytes.Equal(name,[]byte("gozen_library_init\x00")){return true}
+  name:=read(rva,len(entrySymbol)+1)
+  if bytes.Equal(name,[]byte(entrySymbol+"\x00")){return true}
  }
  return false
 }

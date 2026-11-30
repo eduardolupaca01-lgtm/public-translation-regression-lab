@@ -110,6 +110,7 @@ type godotDetection struct{
  ExportReady bool
  Extras []string
  Native []string
+ NativeSymbols map[string]string
  Block string
 }
 func godotFamily(version string)string{

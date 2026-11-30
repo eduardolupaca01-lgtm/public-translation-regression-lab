@@ -242,6 +242,8 @@ func godotPrepareScan(d godotDetection,target string)(godotPreparePlan,error){
 	var readBytes uint64
 	textBytes:=0
 	visit:=func(f *os.File,name string,off,size uint64,checksum [16]byte)error{
+		// Keep historical local:// resources distinct from project paths.
+		if strings.HasPrefix(name,"local://"){result.Ignored++;return nil}
 		ext:=strings.ToLower(path.Ext(name))
 		if ext!=".json"&&ext!=".csv"&&ext!=".tscn"&&ext!=".tres"&&ext!=".scn"&&ext!=".res"&&ext!=".translation"&&ext!=".xl"&&!(ext==".txt"&&godotPrepareTextName(name))&&!godotStoryININame(name){
 			result.Ignored++;return nil
