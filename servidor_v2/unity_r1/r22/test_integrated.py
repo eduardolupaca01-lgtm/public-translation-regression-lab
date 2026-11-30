@@ -64,7 +64,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             exe=self.make(d);before=self.original(exe);original_write=r._write_new
             def interrupt(path,data):
-                if path==exe.parent/DEST:raise RuntimeError("interrupt")
+                if Path(path).name==Path(DEST).name and Path(path).parent.name=="Quests":raise RuntimeError("interrupt")
                 return original_write(path,data)
             with patch.object(r,"_write_new",side_effect=interrupt):
                 self.assertRaises(RuntimeError,r.install,exe,None,self.factory,self.closed)
