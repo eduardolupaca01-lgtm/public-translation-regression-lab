@@ -52,7 +52,7 @@ def stage_data(player,assets):
     arena=assets/"ARENA2"
     if not ordinary(arena,True):raise ValueError("missing-arena2")
     names={p.name for p in arena.iterdir() if ordinary(p)}
-    if not REQUIRED.issubset(names):raise ValueError("required-data")
+    if not REQUIRED.issubset(names):raise ValueError("required-data:"+",".join(sorted(REQUIRED-names)))
     textures=sum(bool(re.fullmatch(r"TEXTURE\.\d{3}",n)) for n in names)
     videos=sum(n.endswith(".VID") for n in names)
     # Publisher DFValidator requires >=472 textures; 17 videos for full data.
@@ -227,7 +227,7 @@ def main():
         result=launch(player,root,profiles,v.mode)
         unchanged=all(ordinary(p) and digest(p)==h for p,h in before.items())
         passed=unchanged and not result["fatal"] and result["exceptions"]==0 and result["process_alive"] and result["ready_graphical_window"] and ready(result)
-        report={"schema":"unity-r23-native-start-fix2-v1","mode":v.mode,"accelerated_ui_copy":accelerate,**result,**inventory,"data_archive_sha256":data["archive_sha256"],
+        report={"schema":"unity-r23-native-start-fix3-v1","mode":v.mode,"accelerated_ui_copy":accelerate,**result,**inventory,"data_archive_sha256":data["archive_sha256"],
                 "publisher_files_unchanged":unchanged,"pass":passed,"gameplay_certified":False,
                 "tutorial_rendered":False,"native_translation_certified":False}
         v.out.write_text(json.dumps(report,indent=2),encoding="utf8")

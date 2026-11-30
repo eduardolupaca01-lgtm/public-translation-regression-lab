@@ -11,8 +11,12 @@ from player import relative_parts,digest,ordinary
 DRIVE_ID="0B0i8ZocaUWLGWHc1WlF3dHNUNTQ"
 MAX_ARCHIVE=500*1024*1024
 MAX_DATA=850*1024*1024
-REQUIRED={"ARCH3D.BSA","BLOCKS.BSA","MAPS.BSA","WOODS.WLD","TEXTURE.000","DAGGER.SND"}
-DATA_EXT=re.compile(r"\.(?:bsa|wld|snd|vid|cif|img|fli|flc|pal|col|dat|txt|bin|rsc|set|fnt|raw|mus|mid|inf|cfg|lst|map|\d{3})\Z",re.I)
+BASE_REQUIRED={"ARCH3D.BSA","BLOCKS.BSA","MAPS.BSA","WOODS.WLD","TEXTURE.000","DAGGER.SND"}
+# Native DFU 1.1.1 reads SPELLS.STD in EntityEffectBroker.Start and these
+# exact HUD assets in HUDLarge.LoadAssets (publisher source, v1.1.1-cve-2025).
+STARTUP_REQUIRED={"SPELLS.STD","MAIN00I0.IMG","MAIN01I0.IMG","MCOL00I0.CIF","CMPA00I0.BSS"}
+REQUIRED=BASE_REQUIRED|STARTUP_REQUIRED
+DATA_EXT=re.compile(r"\.(?:bsa|wld|snd|vid|cif|img|bss|rci|cfa|gfx|std|fli|flc|pal|col|dat|txt|bin|rsc|set|fnt|raw|mus|mid|inf|cfg|lst|map|\d{3})\Z",re.I)
 def acquire(path):
     if path.exists() or path.is_symlink():raise ValueError("existing-download")
     # Hosted Linux runner only; apply a hard cap to downloaded file bytes.
@@ -47,7 +51,9 @@ def extract(path,dest):
             key=leaf.upper()
             if key in selected:raise ValueError("duplicate-data-file")
             selected[key]=i
-        if len(prefixes)!=1 or not REQUIRED.issubset(selected):raise ValueError("required-game-data-missing")
+        if len(prefixes)!=1:raise ValueError("arena2-root-count")
+        missing=REQUIRED-set(selected)
+        if missing:raise ValueError("required-game-data-missing:"+",".join(sorted(missing)))
         if sum(i.file_size for i in selected.values())>MAX_DATA:raise ValueError("data-size")
         if sum(bool(re.fullmatch(r"TEXTURE\.\d{3}",name)) for name in selected)<100:
             raise ValueError("texture-inventory")
@@ -62,6 +68,7 @@ def extract(path,dest):
         except BaseException:
             shutil.rmtree(dest);raise
     return {"data_files":len(selected),"bytes":sum(i.file_size for i in selected.values()),
+        "startup_assets_verified":sorted(STARTUP_REQUIRED),
         "archive_sha256":digest(path),"publisher_sha256_available":False,"archive_source":"publisher-recommended-public-link",
         "executables_extracted":False,"native_gameplay_certified":False}
 def main():
