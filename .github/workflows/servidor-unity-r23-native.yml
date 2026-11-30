@@ -1,4 +1,4 @@
-name: Servidor Unity R23 Fix1 - full-data native startup
+name: Servidor Unity R23 Fix2 - texture-safe native startup on Windows and Linux
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -24,7 +24,15 @@ jobs:
         working-directory: servidor_v2/unity_r1/r23
         run: python -m unittest -v test_native_start
   native-start:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            mode: windows-warp
+          - os: ubuntu-latest
+            mode: linux-copy
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -33,17 +41,23 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install isolated CI-only display and data tools
+      - name: Linux isolated display
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y xvfb xdotool libgl1-mesa-dri libglu1-mesa
-          python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
-      - name: Native player with classic data and independent portable profile
-        run: xvfb-run -a -s "-screen 0 1280x960x24" python servidor_v2/unity_r1/r23/native_start.py --out r23-native-start.json
+      - name: CI-only data and display libraries
+        run: python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
+      - name: Real native start with alternate UI copy route
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x960x24" python servidor_v2/unity_r1/r23/native_start.py --mode linux-copy --out r23-native-start.json
+      - name: Real Windows player with Direct3D WARP
+        if: runner.os == 'Windows'
+        run: python servidor_v2/unity_r1/r23/native_start.py --mode windows-warp --out r23-native-start.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: unity-r23-native-start-report
+          name: unity-r23-native-start-${{ matrix.mode }}
           path: r23-native-start.json
           if-no-files-found: warn
           retention-days: 7

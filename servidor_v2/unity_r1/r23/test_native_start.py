@@ -1,4 +1,4 @@
-import tempfile,unittest
+import io,tempfile,unittest
 from pathlib import Path
 import native_start as s
 from classic_data import REQUIRED
@@ -52,4 +52,31 @@ class NativeStartTests(unittest.TestCase):
             r=s.signals({"profile":profile},root)
             self.assertTrue(r["fatal"]);self.assertEqual(r["exceptions"],1)
 
+    def test_unprefixed_texture_exception_and_stack_are_not_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);log=root/"Player.log"
+            log.write_text("Found valid arena2 path at x\nSetting up content readers with arena2 path\nHUD pushed to stack.\n"
+                           "UnityEngine.UnityException: Texture '' is not configured correctly to allow GetPixels\n"
+                           "  at UnityEngine.Texture2D.GetPixels32 ()\n  at DaggerfallWorkshop.Game.UserInterface.HUDLarge..ctor ()\n")
+            r=s.signals({"profile":log,"duplicate":log},root)
+            self.assertTrue(s.ready(r))
+            self.assertTrue(r["texture_read_error"]);self.assertTrue(r["fatal"])
+            self.assertEqual(r["exceptions"],1)
+            self.assertIn("HUDLarge",str(r["exception_stacks"]))
+    def test_bounded_download_writer(self):
+        stream=io.BytesIO();w=s.BoundedWriter(stream,4)
+        self.assertEqual(w.write(b"abc"),3)
+        self.assertRaises(ValueError,w.write,b"de")
+        self.assertEqual(stream.getvalue(),b"abc")
+        self.assertEqual(w.write(b"d"),1)
+    def test_platform_specific_profiles(self):
+        for mode,expected in (("linux-copy","True"),("windows-warp","False")):
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d);player,assets=self.fixture(root)
+                dest,_=s.stage_data(player,assets)
+                profiles=s.settings(player,dest,root,mode)
+                for p in profiles:
+                    self.assertIn("AccelerateUICopyTexture="+expected,(p/"settings.ini").read_text())
+
 if __name__=="__main__":unittest.main()
+
