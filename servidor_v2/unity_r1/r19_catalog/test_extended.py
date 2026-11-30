@@ -24,6 +24,15 @@ class Tests(unittest.TestCase):
             self.assertRaises(ValueError,e.restore_markers,source,bad)
         self.assertRaises(ValueError,e.normalize,"Other %unknown")
         self.assertRaises(ValueError,e.normalize,"Already {ia_dfu_0}")
+    def test_context_rephrase_keeps_macros_and_original_validation(self):
+        original="Guild is closed. Open from %d1:00 to %d2:00."
+        hinted=e.source_hint("guildClosed",original)
+        self.assertIn("Opening hours",hinted)
+        self.assertEqual(e.normalize(hinted)[1],e.normalize(original)[1])
+        self.assertRaises(ValueError,e.source_hint,"guildClosed","Other guild text")
+        self.assertRaises(ValueError,e.validate,"guildClosed",original,"La tienda está cerrada. Abre de %d1:00 a %d2:00.")
+        self.assertRaises(ValueError,e.validate,"thisHouseHasNothingOfValue","This house has nothing of value.","Esta casa no tiene valor.")
+        self.assertEqual(e.validate("thisHouseHasNothingOfValue","This house has nothing of value.","No hay objetos de valor en esta casa."),"No hay objetos de valor en esta casa.")
     def test_custom_potion_and_injection(self):
         self.assertEqual(e.restore_markers("Weight: %kg kilograms","Peso: {ia_dfu_0} kilogramos"),"Peso: %kg kilogramos")
         self.assertEqual(e.restore_markers("Recipe for Potion of %po","Receta de poción de {ia_dfu_0}"),"Receta de poción de %po")

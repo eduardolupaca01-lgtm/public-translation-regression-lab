@@ -6,7 +6,7 @@ import hashlib,json,re,sys
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 for part in ("r2","r5","r8","r14"):sys.path.insert(0,str(HERE.parent/part))
-from unity_pipeline import Queue,valid
+from unity_pipeline import Queue,valid,controls
 from segmented_queue import run_slice
 from loose_catalog import profile,encode_table,read_table,DEST,_write_new,PUBLISHED_PINS,SELECTED
 from installer import sidecar,operation_lock,canonical
@@ -22,7 +22,7 @@ RULES={
  "gameLoaded":("notification",("carg",)),
  "youHaveNoArrows":("notification",("flecha",)),
  "thingJustDied":("notification",("muri|morir|fallec",)),
- "thisHouseHasNothingOfValue":("notification",("casa","valor")),
+ "thisHouseHasNothingOfValue":("notification",("casa","valor","objet|art[ií]cul|cosa|pertenenc|bien","(?:no|ning[uú]n|sin)")),
  "rightHandEquipped":("notification",("mano","derecha")),
  "leftHandEquipped":("notification",("mano","izquierda")),
  "usingRightHand":("notification",("arma","derecha")),
@@ -35,7 +35,7 @@ RULES={
  "youCollectArrows":("notification",("flecha",)),
  "multipleAssignments":("dialogue",("m[uú]ltipl|varias|varios","asign|tarea|encargo|misi")),
  "mustDistributeBonusPoints":("dialogue",("puntos",)),
- "serviceQuests":("option",("misi[oó]n|b[uú]squeda|tarea|aventura",)),
+ "serviceQuests":("option",("misi[oó]n|tarea|encargo|aventura",)),
  "serviceSell":("option",("vend|venta",)),
  "serviceBanking":("option",("banc",)),
  "serviceIdentify":("option",("identific",)),
@@ -48,8 +48,8 @@ RULES={
  "potionRecipeFor":("dynamic",("receta","poci[oó]n")),
  "potionRecipeWeight":("dynamic",("peso","kilo")),
  "itemHasBroken":("dynamic",("rot|romp|quebr",)),
- "storeClosed":("dynamic",("cerrad","abiert|abre|abrir")),
- "guildClosed":("dynamic",("cerrad","abiert|abre|abrir")),
+ "storeClosed":("dynamic",("tienda|comercio","cerrad|clausurad","abiert|abre|abrir|apertura")),
+ "guildClosed":("dynamic",("gremio|hermandad|cofrad[ií]a","cerrad|clausurad","abiert|abre|abrir|apertura")),
 }
 MACRO=re.compile(r"%(?:d[12]:00|kg|po|s|d)(?![A-Za-z0-9_])")
 TOKEN=re.compile(r"\{ia_dfu_([0-9]+)\}")
@@ -66,6 +66,23 @@ def normalize(source):
     masked=MACRO.sub(sub,source)
     if "%" in masked:raise ValueError("unknown-dfu-macro")
     return masked,tuple(markers)
+# Source-only disambiguation for exact, pinned authored sentences. These are
+# English context hints, never prewritten Spanish answers. The original
+# game macros, source bytes and control contract remain authoritative.
+SOURCE_HINTS={
+ "thisHouseHasNothingOfValue":("This house has nothing of value.","There are no valuable objects in this house."),
+ "serviceQuests":("Get Quest","Request a mission"),
+ "storeClosed":("Store is closed. Open from %d1:00 to %d2:00.","The shop is closed. Opening hours are from %d1:00 to %d2:00."),
+ "guildClosed":("Guild is closed. Open from %d1:00 to %d2:00.","The guild is closed. Opening hours are from %d1:00 to %d2:00."),
+}
+def source_hint(key,source):
+    if key not in SOURCE_HINTS:return source
+    original,hint=SOURCE_HINTS[key]
+    if source!=original:raise ValueError("source-context-mismatch:"+key)
+    a,am=normalize(source);b,bm=normalize(hint)
+    if am!=bm or controls(a)!=controls(b):raise ValueError("context-control-drift")
+    return hint
+
 def restore_markers(source,answer):
     masked,markers=normalize(source)
     if not isinstance(answer,str) or "%" in answer or not valid(masked,answer):raise ValueError("structure")
@@ -83,12 +100,12 @@ def validate(key,source,answer):
     if not all(re.search(pattern,answer,re.I) for pattern in RULES[key][1]):raise ValueError("semantic-anchor")
     return answer
 
-def prepare(exe,pins,client,model):
+def prepare(exe,pins,client,model,on_candidate=None):
     root,source=profile(exe,pins);q=Queue(root);jobs={}
     try:
         for key in RULES:
             if key not in source:raise ValueError("missing-display-key:"+key)
-            text=source[key];masked,_=normalize(text)
+            text=source[key];masked,_=normalize(source_hint(key,text))
             context=json.dumps(["dfu-r19-display",key,sha(text.encode("utf8"))],separators=(",",":"))
             jobs[key]=q.enqueue(context,"en",masked,model=model,priority=0)
         for _ in range(3000):
@@ -98,7 +115,9 @@ def prepare(exe,pins,client,model):
             try:
                 answer=q.get(job)
                 if answer is None:raise ValueError("translation-incomplete")
-                answers[key]=validate(key,source[key],restore_markers(source[key],answer))
+                candidate=restore_markers(source[key],answer)
+                if on_candidate is not None:on_candidate(key,candidate)
+                answers[key]=validate(key,source[key],candidate)
             except (ValueError,TypeError,KeyError) as error:
                 failures[key]=str(error)
         return answers,failures

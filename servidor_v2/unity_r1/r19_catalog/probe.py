@@ -21,9 +21,10 @@ def main():
         root=Path(d);archive=download("x64",root/"release.zip")
         exe=extract(archive,"x64",root/"player");pins=dict(PUBLISHED_PINS["x64"]);before=inventory(exe.parent)
         client=Counted(a.engine);model="r19-dfu-catalog-v1-"+digest(a.engine/"models/opus_en_es/model.bin")
-        rows,fail=prepare(exe,pins,client,model)
+        candidates={}
+        rows,fail=prepare(exe,pins,client,model,lambda key,answer:candidates.__setitem__(key,answer))
         for key in RULES:
-            print("UNITY_R19_CATALOG_CASE "+json.dumps({"key":key,"surface":RULES[key][0],"answer":rows.get(key),"failure":fail.get(key)},ensure_ascii=True),flush=True)
+            print("UNITY_R19_CATALOG_CASE "+json.dumps({"key":key,"surface":RULES[key][0],"answer":rows.get(key),"rejected_candidate":candidates.get(key) if key in fail else None,"failure":fail.get(key)},ensure_ascii=True),flush=True)
         print("UNITY_R19_CATALOG_SUMMARY "+json.dumps({"accepted":len(rows),"total":len(RULES),"failed":fail,"neural_calls":client.calls}),flush=True)
         if fail:raise RuntimeError("UNITY_R19_EXPANDED_CATALOG_HOLD")
         calls=client.calls
