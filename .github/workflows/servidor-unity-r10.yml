@@ -1,0 +1,103 @@
+name: Servidor Unity R10 - five-section Windows preview (no delivery)
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r10/**', '.github/workflows/servidor-unity-r10.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: R10 read-only and source overlay contracts
+        working-directory: servidor_v2/unity_r1/r10
+        run: python -m unittest -v
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.23.x'
+      - name: Build actual new Unity worker and five-section bootstrap
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP "unity-r10-preview"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          python -m pip install --disable-pip-version-check --no-input pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_DEPS" }
+          $dist=Join-Path $root "dist"; $work=Join-Path $root "work"
+          python -m PyInstaller --noconfirm --clean --onefile --console --name UnityRuntime --paths servidor_v2/unity_r1/r10 --paths servidor_v2/unity_r1/r8 --paths servidor_v2/unity_r1/r5 --paths servidor_v2/unity_r1/r2 --paths servidor_v2/worker --collect-all ctranslate2 --collect-all sentencepiece --distpath $dist --workpath $work --specpath $root servidor_v2/unity_r1/r10/entry.py
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_FREEZE" }
+          $stage=Join-Path $root "staged"
+          python servidor_v2/unity_r1/r10/stage_preview.py --source servidor_v2 --dest $stage --worker (Join-Path $dist "UnityRuntime.exe")
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_STAGE" }
+          $env:PYTHONPATH=(Resolve-Path servidor_v2/unity_r1/r8).Path
+          $env:UNITY_R10_FIXTURE_ROOT=Join-Path $root "steamapps\common\Owned game 日本語"
+          python -c "import os;from pathlib import Path;from fixtures import make_game;make_game(Path(os.environ['UNITY_R10_FIXTURE_ROOT']),backend='il2cpp',version='6000.0.62f1',steam=True,fmt=22)"
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_FIXTURE" }
+          $env:UNITY_R10_FIXTURE_EXE=Join-Path $env:UNITY_R10_FIXTURE_ROOT "Game.exe"
+          Push-Location $stage
+          try {
+            go test ./cmd/servidor -run 'TestUnityR10|TestR44Web|TestEXE|TestWinProcSelector|TestCopyDiagnostic|TestInstallError' -count=1 -v -timeout=8m
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_UI_TEST" }
+            go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $root "bootstrap.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_GO_BUILD" }
+          } finally { Pop-Location }
+          python servidor_v2/unity_r1/r10/gui_preview.py --exe (Join-Path $root "bootstrap.exe")
+          if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_NATIVE_GUI" }
+      - name: Full preview with exact original payload (authorized archive; no publication)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP "unity-r10-preview"
+          if ([string]::IsNullOrEmpty($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw "UNITY_R10_ARCHIVE_AUTHORIZATION_HOLD" }
+          $download=Join-Path $root "download";$decoded=Join-Path $root "decoded"
+          try {
+            gh run download 46362976831 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-R46-GODOT-FIX47-CIFRADO --dir $download
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_R46_ARCHIVE_UNAVAILABLE" }
+            $archive=Join-Path $download "Servidor-R46-Godot-Fix47.7z"
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne "2ae09bdde2481162ff59906231a9def44f8fbc1098e4b548ede17391dff88e7f") { throw "UNITY_R10_ARCHIVE_PIN" }
+            $seven="C:\Program Files\7-Zip\7z.exe"
+            if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+            & $seven x "-p$env:IA_PASSWORD" "-o$decoded" -y $archive "Servidor.exe" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_ARCHIVE_DECRYPT" }
+            Remove-Item Env:IA_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+            $full=Join-Path $root "Servidor-R47-QA.exe"
+            python servidor_v2/unity_r1/r10/combine_preview.py --bootstrap (Join-Path $root "bootstrap.exe") --source (Join-Path $decoded "Servidor.exe") --output $full --source-sha dad7c3eee4e8a9ce74732d365973c29c4514719045f8259250bef7098955f98f
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_FULL_PACKAGE" }
+            python servidor_v2/unity_r1/r10/gui_preview.py --exe $full
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R10_FULL_GUI" }
+            Write-Host "UNITY_R10_FULL_PREVIEW_PASS_INSTALL_HELD"
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+          }
+      - name: Cleanup failed build
+        if: always()
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP "unity-r10-preview"
+          if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
