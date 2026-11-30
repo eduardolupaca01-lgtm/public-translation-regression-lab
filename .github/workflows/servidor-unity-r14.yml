@@ -54,3 +54,20 @@ jobs:
         run: |
           $root=Join-Path $env:RUNNER_TEMP "unity-r14-published-${{ matrix.arch }}"
           if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+
+  additional-published:
+    strategy:
+      fail-fast: false
+      matrix:
+        family: ['2022', '6000']
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify publisher-pinned modern player inventory only
+        run: python servidor_v2/unity_r1/r14/additional_players.py --family "${{ matrix.family }}"

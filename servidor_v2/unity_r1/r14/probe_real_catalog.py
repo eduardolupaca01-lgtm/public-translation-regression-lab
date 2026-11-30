@@ -5,7 +5,7 @@ HERE=Path(__file__).resolve().parent
 for folder in ("r8","r5","r2"):sys.path.insert(0,str(HERE.parent/folder))
 from unity_runtime import NeuralClient
 from release_probe import download,extract,CATALOG,GAME_ASSEMBLY
-from loose_catalog import prepare,publish,restore,read_table,DEST,SELECTED
+from loose_catalog import prepare,publish,restore,read_table,DEST,SELECTED,PUBLISHED_PINS
 from player import digest
 from opus_source import REQUIRED
 
@@ -16,7 +16,7 @@ class Counted:
     def infer(self,lang,text):self.calls+=1;return self.inner.infer(lang,text)
 def run(engine,player):
     # player is produced only by the pinned release downloader in this QA.
-    pins={"exe":digest(player),"assembly":digest(player.parent/GAME_ASSEMBLY),"catalog":digest(player.parent/CATALOG)}
+    pins=dict(PUBLISHED_PINS["x64"])
     before={p.relative_to(player.parent).as_posix():digest(p) for p in player.parent.rglob("*") if p.is_file()}
     client=Counted(engine)
     model="r14-dfu-"+digest(engine/"models/opus_en_es/model.bin")

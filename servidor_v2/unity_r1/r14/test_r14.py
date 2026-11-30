@@ -5,6 +5,8 @@ sys.path.insert(0,str(HERE.parent/"r8"))
 from fixtures import make_game
 from player import digest,serialized_version
 from loose_catalog import *
+from unittest.mock import patch
+import loose_catalog as registry
 from release_probe import CATALOG,GAME_ASSEMBLY,EXE,DATA,VERSION
 class Client:
     def __init__(self):self.calls=0
@@ -16,8 +18,18 @@ def fixture(root):
     new=root/EXE;exe.rename(new);(root/"Game_Data").rename(root/DATA)
     p=root/CATALOG;p.parent.mkdir(parents=True)
     p.write_bytes(encode_table({"saveGame":"Save Game","loadGame":"Load Game","gameSaved":"Game saved.","gameLoaded":"Game loaded.","youHaveNoArrows":"You have no arrows.","thingJustDied":"%s just died.","other":"Untouched"}))
-    return new,{"exe":digest(new),"assembly":digest(root/GAME_ASSEMBLY),"catalog":digest(p)}
+    pins={"exe":digest(new),"assembly":digest(root/GAME_ASSEMBLY),"catalog":digest(p)}
+    registry.PUBLISHED_PINS[registry.inspect(new)["arch"]]=dict(pins)
+    return new,pins
 class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.patch=patch.object(registry,"PUBLISHED_PINS",{});self.patch.start();self.addCleanup(self.patch.stop)
+    def test_unknown_release_cannot_self_authorize(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe,pins=fixture(Path(d)/"g");registry.PUBLISHED_PINS.clear()
+            with self.assertRaisesRegex(ValueError,"unregistered-release"):
+                prepare(exe,pins,Client(),"r14-test")
+            self.assertFalse((exe.parent/DEST).exists())
     def test_exact_new_file_and_reopen(self):
         with tempfile.TemporaryDirectory() as d:
             exe,pins=fixture(Path(d)/"g");c=Client()

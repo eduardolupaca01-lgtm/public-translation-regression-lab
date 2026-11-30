@@ -21,3 +21,10 @@ Coverage target: 1.x–3.x (historical, platform and API caveats), 4.0–4.5, 4.
 ## Findings from the first real player run
 
 Both publisher archives were verified and detected as Unity 2019.4.40f1 Mono with 63 actual UnityEngine assemblies each (run 46422770587). The actual compiler caught a previously uncompiled C# font-fit local-variable shadowing error, corrected in 6c02e809. The real master catalogue has an apostrophe in a valid key (Ma'am), which the first strict scanner rejected; the parser is updated to recognize that key without making arbitrary keys eligible for translation. The selected six keys remain unchanged. R14 verifies the whole catalogue's shape before producing any patch. No third-party source code incorporated.
+
+## Additional published-player matrix
+- Unity 2022 LTS candidate: https://github.com/MathisZUCCHERO/ThirdPersonSurvivalGame/releases/tag/v1.0.0 (MIT source; publisher SHA-256, exact engine header to be measured).
+- Unity 6.4: https://github.com/KingMordas/mor-breaker/releases/tag/v1.2.0 (MIT source, ProjectVersion 6000.4.11f1; publisher SHA-256).
+- Historical source research: https://github.com/TeamPorcupine/ProjectPorcupine (Unity 5.4.2, discontinued in this repository; no validated Windows archive in this step). https://github.com/OrderOfThePorcupine/ProjectPorcupine (later community project).
+
+All external releases are CI-only, never executed or redistributed. Modern inventory is not an installation route. The Daggerfall file profile now uses independently pinned EXE, assembly and catalog hashes, rather than accepting self-issued plan fingerprints. QA fixtures replace registry only inside unit tests.

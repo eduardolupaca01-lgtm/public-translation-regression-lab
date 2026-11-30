@@ -19,6 +19,15 @@ CONTEXT="dfu:Internal_Strings"
 SELECTED=("saveGame","loadGame","gameSaved","gameLoaded","youHaveNoArrows","thingJustDied")
 KEY=re.compile(r"[A-Za-z0-9_.:\'-]{1,200}\Z")
 MAX_CSV=8*1024*1024
+# Independently verified publisher release identities, CI 46423126316.
+PUBLISHED_PINS={
+    "x86":{"exe":"7e4947cdd612a19b520ff0a7c1e6dcfe7cb27369ef87fb34fdc057dcf16392bb",
+           "assembly":"16ea5bc1daf3a690e3afee3e4262c672e2fb0df09c4e69a7ded55049eee82576",
+           "catalog":"e66aa81fb63d9b7e3aadd24884aca67928306ba977640e114136c42075b905b7"},
+    "x64":{"exe":"53727fbd8e54eb7a70015d9f90154c121ef6a90883db71f97d67a8d637187a39",
+           "assembly":"8e6931d70a3130310124f5c0be6933251a4f6b83831b1181f2b76e33d4aa1742",
+           "catalog":"e66aa81fb63d9b7e3aadd24884aca67928306ba977640e114136c42075b905b7"}}
+
 
 def read_table(path):
     if not ordinary(path) or not 0<path.stat().st_size<=MAX_CSV:raise ValueError("catalog-file")
@@ -52,6 +61,7 @@ def profile(exe,pins):
     if exe.name!=EXE:raise ValueError("profile-name")
     info=inspect(exe)
     if info["version"]!=VERSION or info["backend"]!="mono" or info["route"]=="hold":raise ValueError("profile-player")
+    if pins!=PUBLISHED_PINS.get(info["arch"]):raise ValueError("unregistered-release")
     for key,rel in (("exe",EXE),("assembly",GAME_ASSEMBLY),("catalog",CATALOG)):
         if digest(inside(root,rel))!=pins[key]:raise ValueError("profile-file-sha")
     return root,read_table(inside(root,CATALOG))
