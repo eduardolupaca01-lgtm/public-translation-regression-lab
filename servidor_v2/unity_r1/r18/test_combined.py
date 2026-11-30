@@ -17,7 +17,8 @@ class MenuClient(Client):
         return super().infer(lang,text)
 class Tests(unittest.TestCase):
     def setUp(self):
-        for obj,attr,value in ((registry,"PUBLISHED_PINS",{}),(r15,"PUBLISHED_PINS",registry.PUBLISHED_PINS),(r18,"MENU_PIN",r18.sha(RAW))):
+        pins={}
+        for obj,attr,value in ((registry,"PUBLISHED_PINS",pins),(r15,"PUBLISHED_PINS",pins),(r18,"MENU_PIN",r18.sha(RAW))):
             p=patch.object(obj,attr,value);p.start();self.addCleanup(p.stop)
         self.loads=0
     @contextlib.contextmanager
