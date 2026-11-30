@@ -42,6 +42,33 @@ class PlayerTests(unittest.TestCase):
             meta.write_bytes(b"\xaf\x1b\xb1\xfa"+(29).to_bytes(4,"little"))
             (exe.parent/"EasyAntiCheat").mkdir()
             self.assertEqual(inspect(exe)["route"],"hold")
+    def test_unity_66_real_metadata_header_profile(self):
+        with tempfile.TemporaryDirectory() as d:
+            for arch in ("x86","x64"):
+                exe,_=make_game(Path(d)/arch,backend="il2cpp",arch=arch,version="6000.6.0f1",fmt=22)
+                meta=exe.parent/"Game_Data/il2cpp_data/Metadata/global-metadata.dat"
+                def metadata(v):
+                    meta.write_bytes(b"\xaf\x1b\xb1\xfa"+v.to_bytes(4,"little")+b"\0"*128)
+                metadata(108)
+                info=inspect(exe)
+                self.assertEqual((info["version"],info["arch"],info["backend"]),("6000.6.0f1",arch,"il2cpp"))
+                self.assertFalse(info["native_certified"])
+                metadata(109)
+                self.assertEqual(inspect(exe)["route"],"hold")
+                metadata(108)
+                write_serialized(exe.parent/"Game_Data/globalgamemanagers","2022.3.62f1",22)
+                self.assertEqual(inspect(exe)["route"],"hold")
+                write_serialized(exe.parent/"Game_Data/globalgamemanagers","6000.6.0f1",22)
+                meta.write_bytes(b"encrypted-or-unknown")
+                self.assertEqual(inspect(exe)["route"],"hold")
+    def test_missing_version_is_held_even_when_mono_is_detected(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe,_=make_game(Path(d)/"g")
+            (exe.parent/"Game_Data/globalgamemanagers").write_bytes(b"unrecognized-version")
+            info=inspect(exe)
+            self.assertEqual(info["backend"],"mono")
+            self.assertIsNone(info["version"])
+            self.assertEqual(info["route"],"hold")
     def test_mixed_and_version_conflict_hold(self):
         with tempfile.TemporaryDirectory() as d:
             exe,approval=make_game(Path(d)/"g")

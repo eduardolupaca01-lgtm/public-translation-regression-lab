@@ -104,10 +104,26 @@ def inspect(executable):
     mono_paths=("MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll","Mono/mono.dll",data+"/Mono/mono.dll",data+"/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
     mono=any(exists(root,name) for name in mono_paths)
     reasons=[]
+    versions=set()
+    for name in markers:
+        f=inside(root,data+"/"+name)
+        if name=="data.unity3d":
+            try:v=bundle_header(f)["version"]
+            except (ValueError,UnicodeError,OSError):v=None
+        else:v=serialized_version(f)
+        if v:versions.add(v)
+    version=next(iter(versions)) if len(versions)==1 else None
     metadata_ok=False
+    metadata_version=None
     if meta:
         with meta.open("rb") as f:head=f.read(8)
-        metadata_ok=len(head)==8 and head[:4]==b"\xaf\x1b\xb1\xfa" and 16<=int.from_bytes(head[4:],"little")<=100
+        if len(head)==8 and head[:4]==b"\xaf\x1b\xb1\xfa":
+            metadata_version=int.from_bytes(head[4:],"little")
+            # Header recognition only, NOT a metadata table parser. Unity
+            # 6000.6.0f1 x86/x64 real published fixtures use version 108.
+            # Do not accept arbitrary values >100 or reinterpret old builds.
+            metadata_ok=16<=metadata_version<=100 or (
+                metadata_version==108 and version is not None and version.startswith("6000.6."))
     backend="unknown"
     if native or meta:
         if native and meta and metadata_ok and not mono:
@@ -121,22 +137,13 @@ def inspect(executable):
     names=[x.casefold() for x in root.parts]
     steam=steam or any(names[i:i+2]==["steamapps","common"] for i in range(len(names)-1))
     protected=any(exists(root,n,True) for n in ("EasyAntiCheat","EasyAntiCheat_EOS","BattlEye")) or any(exists(root,n) for n in ("EasyAntiCheat_EOS.exe","BEService.exe","start_protected_game.exe"))
-    versions=set()
-    for name in markers:
-        f=inside(root,data+"/"+name)
-        if name=="data.unity3d":
-            try:v=bundle_header(f)["version"]
-            except (ValueError,UnicodeError,OSError):v=None
-        else:v=serialized_version(f)
-        if v:versions.add(v)
-    version=next(iter(versions)) if len(versions)==1 else None
     if len(versions)>1:reasons.append("version-conflict")
     if version is None:reasons.append("version-unverified")
     if protected:reasons.append("protected-launch-indicator")
     if arch not in ("x86","x64"):reasons.append("architecture-not-targeted")
     route="owner-adapter-required"
     if steam:route="store-native-owner-adapter-required"
-    if protected or backend not in ("mono","il2cpp") or not markers or len(versions)>1 or arch not in ("x86","x64"):route="hold"
+    if protected or backend not in ("mono","il2cpp") or not markers or version is None or arch not in ("x86","x64"):route="hold"
     return {"slot":5,"arch":arch,"backend":backend,"version":version,"profile":version_profile(version) if version else None,
             "steam":steam,"route":route,"reasons":reasons,"native_certified":False}
 
