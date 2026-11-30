@@ -32,3 +32,6 @@ jobs:
       - name: Transitional fixture contracts
         working-directory: servidor_v2/unity_r1/r11
         run: python -m unittest -v test_transitional
+      - name: Fixed authored-template bilingual test definitions
+        working-directory: servidor_v2/unity_r1/r12
+        run: python -m unittest -v test_template_cases
