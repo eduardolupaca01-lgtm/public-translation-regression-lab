@@ -1,0 +1,123 @@
+name: Servidor Unity R25 - Windows native gameplay and multi-version API gates
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r25/**', '.github/workflows/servidor-unity-r25.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6
+      - name: R25 input scope, source and genuine reference contracts
+        working-directory: servidor_v2/unity_r1/r25
+        run: python -m unittest -v
+  native-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [windows-profile, windows-x86]
+    runs-on: windows-latest
+    timeout-minutes: 36
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@v2.31.1
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-tesseract-ocr
+            mingw-w64-ucrt-x86_64-tesseract-data-eng
+            mingw-w64-ucrt-x86_64-tesseract-data-spa
+      - name: CI-only OCR language preflight
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:MSYS2_LOCATION 'ucrt64\bin'
+          $data = Join-Path $env:MSYS2_LOCATION 'ucrt64\share\tessdata'
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "TESSDATA_PREFIX=$data" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $env:TESSDATA_PREFIX = $data
+          $languages = & (Join-Path $bin 'tesseract.exe') --list-langs
+          if ($LASTEXITCODE -ne 0 -or $languages -notcontains 'eng' -or $languages -notcontains 'spa') { throw 'OCR language preflight' }
+          & (Join-Path $bin 'tesseract.exe') --version
+          python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
+      - name: Actual original, translated and restored Windows gameplay
+        run: python servidor_v2/unity_r1/r25/native_gameplay.py --platform-mode ${{ matrix.mode }} --out r25-gameplay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-r25-${{ matrix.mode }}
+          path: r25-gameplay.json
+          if-no-files-found: warn
+          retention-days: 7
+  native-extended:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: CI-only graphics, audio and text evidence
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xdotool libgl1-mesa-dri libglu1-mesa pulseaudio pulseaudio-utils alsa-utils libasound2-plugins tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa
+          python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
+      - name: Actual five translated prompts plus original intervening page
+        run: xvfb-run -a -s "-screen 0 1280x960x24" python servidor_v2/unity_r1/r25/native_gameplay.py --platform-mode linux-extended --out r25-gameplay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-r25-linux-extended
+          path: r25-gameplay.json
+          if-no-files-found: warn
+          retention-days: 7
+  actual-api:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['5.0.0f4','5.6.2f1','2017.1.0f1','2017.4.6f1','2018.1.7f1','2021.1.0f1','2022.3.5f1','2023.1.4f1','6000.2.0f1','6000.5.10f1']
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile native adapters using the actual pinned Mono player libraries
+        run: python servidor_v2/unity_r1/r25/api_matrix.py --version ${{ matrix.version }} --out r25-api.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-r25-api-${{ matrix.version }}
+          path: r25-api.json
+          if-no-files-found: warn
+          retention-days: 7
