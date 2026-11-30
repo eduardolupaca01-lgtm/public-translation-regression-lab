@@ -1,11 +1,11 @@
 """Release evidence is intentionally separate from CI success on controlled fixtures."""
 import argparse,json,xml.etree.ElementTree as ET
 from pathlib import Path
-REQUIRED_NATIVE={"R11NativePagingTests.NativePageGeometryAndRestore","R9NativeTests.FirstViewNativeChoiceAndNotification","R9NativeTests.MaskPreventsFalseFullRender",
+REQUIRED_NATIVE={"R12NativeDynamicTests.DynamicValueNativeGeometry","R11NativePagingTests.NativePageGeometryAndRestore","R9NativeTests.FirstViewNativeChoiceAndNotification","R9NativeTests.MaskPreventsFalseFullRender",
 "R9NativeTests.TmpFullTextAndAnimatedReveal","R9NativeTests.ToolkitNativeLabelAndInput",
 "R5NativeTests.CompleteNativeTextAndRestore","R5NativeTests.FailedNativeChoiceRollsBackGroup","R5NativeTests.NativeInputRemainsUntouched"}
 FAMILIES=("1.x","2.x","3.x","4.0-4.5","4.6-5.x","2017","2018","2019","2020","2021","2022","2023","6000.x","7000.x-preview")
-TRANSITIONAL_NATIVE={"R5NativeTests.CompleteNativeTextAndRestore","R5NativeTests.FailedNativeChoiceRollsBackGroup","R5NativeTests.NativeInputRemainsUntouched","R11NativePagingTests.NativePageGeometryAndRestore","TransitionalNativeTests.TextMeshOriginalWorldControl","TransitionalNativeTests.ImguiOriginalContentAndIconPreserved"}
+TRANSITIONAL_NATIVE={"R12NativeDynamicTests.DynamicValueNativeGeometry","R5NativeTests.CompleteNativeTextAndRestore","R5NativeTests.FailedNativeChoiceRollsBackGroup","R5NativeTests.NativeInputRemainsUntouched","R11NativePagingTests.NativePageGeometryAndRestore","TransitionalNativeTests.TextMeshOriginalWorldControl","TransitionalNativeTests.ImguiOriginalContentAndIconPreserved"}
 def verify_xml(paths,required=REQUIRED_NATIVE):
     seen={}
     for path in paths:

@@ -26,6 +26,8 @@ def assemble(dest,version):
     source(runtime,"r2","Projection.cs")
     source(runtime,"r2","NativeSurfaces.cs",("IA_UNITY_TEXTMESH","IA_UNITY_IMGUI"))
     source(runtime,"r11","DialoguePager.cs")
+    source(runtime,"r12","DynamicText.cs")
+    shutil.copyfile(ROOT/"r12/NativeDynamicTests.cs",tests/"NativeDynamicTests.cs")
     for folder,name in (("r5","NativeTests.cs"),("r11","NativeR11PagingTests.cs"),("r11","TransitionalNativeTests.cs")):
         shutil.copyfile(ROOT/folder/name,tests/name)
     write(runtime/"Servidor.UnityLegacy.asmdef",{"name":"Servidor.UnityLegacy","references":["UnityEngine.UI"],"autoReferenced":True})

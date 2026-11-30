@@ -2,7 +2,7 @@ name: Servidor Unity R9 - actual licensed native editor tests (not delivery)
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r9/NativeR9Tests.cs', 'servidor_v2/unity_r1/r9/prepare_r9.py', 'servidor_v2/unity_r1/r11/DialoguePager.cs', 'servidor_v2/unity_r1/r11/NativeR11PagingTests.cs', 'servidor_v2/unity_r1/r11/prepare_transitional.py', 'servidor_v2/unity_r1/r11/TransitionalNativeTests.cs', '.github/workflows/servidor-unity-r9-native.yml']
+    paths: ['servidor_v2/unity_r1/r9/NativeR9Tests.cs', 'servidor_v2/unity_r1/r9/prepare_r9.py', 'servidor_v2/unity_r1/r11/DialoguePager.cs', 'servidor_v2/unity_r1/r11/NativeR11PagingTests.cs', 'servidor_v2/unity_r1/r11/prepare_transitional.py', 'servidor_v2/unity_r1/r11/TransitionalNativeTests.cs', 'servidor_v2/unity_r1/r12/DynamicText.cs', 'servidor_v2/unity_r1/r12/NativeDynamicTests.cs', '.github/workflows/servidor-unity-r9-native.yml']
   workflow_dispatch:
 permissions:
   contents: read

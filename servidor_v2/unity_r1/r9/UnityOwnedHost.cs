@@ -8,10 +8,12 @@ using System.Threading;
 using UnityEngine;
 using Servidor.UnityR5;
 using Servidor.UnityR8;
+using Servidor.UnityR12;
 namespace Servidor.UnityR9 {
     public sealed class UnityOwnedHost : MonoBehaviour {
         readonly DeferredStore deferred=new DeferredStore(512);
         readonly List<SceneFrame> frames=new List<SceneFrame>();
+        readonly List<DynamicBinding> dynamicBindings=new List<DynamicBinding>();
         OwnedRuntime runtime;
         LocalStore store;
         Thread startup;
@@ -42,6 +44,15 @@ namespace Servidor.UnityR9 {
             if(frame==null)return;
             try{frame.Close(restore);}finally{frames.Remove(frame);}
         }
+        public DynamicBinding CreateDynamic(IRenderSlot slot,Func<bool> owner){
+            if(closing)throw new InvalidOperationException("session closed");
+            var binding=new DynamicBinding(deferred,slot,owner);dynamicBindings.Add(binding);return binding;
+        }
+        public void RemoveDynamic(DynamicBinding binding,bool restore){
+            if(binding==null)return;
+            try{if(restore)binding.Restore();else binding.Invalidate();}
+            finally{dynamicBindings.Remove(binding);}
+        }
         void Update(){
             if(closing)return;
             if(runtime!=null&&!failed){
@@ -54,6 +65,10 @@ namespace Servidor.UnityR9 {
                 }
             }
             if(store!=null)store.Pump(Now());
+            foreach(DynamicBinding binding in dynamicBindings.ToArray()){
+                if(!dynamicBindings.Contains(binding))continue;
+                try{binding.Tick();}catch(Exception){binding.Invalidate();dynamicBindings.Remove(binding);}
+            }
             // Snapshot allows owner callbacks to remove frames during Tick.
             foreach(SceneFrame frame in frames.ToArray()){
                 if(!frames.Contains(frame))continue;
@@ -66,7 +81,9 @@ namespace Servidor.UnityR9 {
         void Shutdown(){
             if(closing)return;closing=true;
             foreach(SceneFrame frame in frames.ToArray()){try{frame.Close(true);}catch(Exception){}}
-            frames.Clear();deferred.Detach();if(store!=null){store.Dispose();store=null;}
+            frames.Clear();
+            foreach(DynamicBinding binding in dynamicBindings.ToArray()){try{binding.Restore();}catch(Exception){}}
+            dynamicBindings.Clear();deferred.Detach();if(store!=null){store.Dispose();store=null;}
             // Closing the owned pipe signals EOF without waiting on the render thread.
             if(runtime!=null){try{runtime.Close(0);}catch(Exception){failed=true;}}
         }
