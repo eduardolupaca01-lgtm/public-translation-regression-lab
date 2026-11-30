@@ -8,7 +8,7 @@ import r30_assets as a
 # native imports its own QA helpers and the old WinDesktop.
 import native as prior
 import qa_profile,popup_evidence
-from r30_visual import read_frame,popup_regions,pause_details
+from r30_visual import read_frame,popup_regions,pause_details,PAUSE_SOURCE
 from visual_ocr import VisualReader,preflight
 from evidence import words
 m=a.m
@@ -17,6 +17,7 @@ class Driver(prior.Driver):
     def observe_full(self,stage,regions,expected,opposite,timeout=150):
         end=time.monotonic()+timeout;started=time.monotonic();count=0
         recent=self.session.setdefault("extended_diagnostics",[])
+        best=self.session.setdefault("extended_best_by_stage",{})
         while time.monotonic()<end:
             try:img=self.capture()
             except RuntimeError as e:
@@ -27,6 +28,13 @@ class Driver(prior.Driver):
             boxes=regions(img.width,img.height)
             value=read_frame(self.reader,img,boxes,expected,opposite,end)
             recent.extend(dict(v,stage=stage) for v in value["diagnostics"]);del recent[:-24]
+            found=sorted(value["hits"])
+            old_best=best.get(stage,{})
+            if len(found)>=len(old_best.get("recognized",[])):
+                best[stage]={"recognized":found,"missing":sorted(set(expected)-set(found)),
+                    "frame_sha256":hashlib.sha256(img.tobytes()).hexdigest(),
+                    "regions":{k:list(b) for k,b in boxes.items()},
+                    "conflict":value["conflict"]}
             if value["conflict"]:
                 # A readable opposite-language frame is a real negative result,
                 # not an excuse to wait for a later Spanish repaint.
@@ -39,10 +47,12 @@ class Driver(prior.Driver):
                     "stage":stage,"word_counts":{k:len(words(v)) for k,v in expected.items()},
                     "frame_sha256":hashlib.sha256(img.tobytes()).hexdigest(),"captured_frames_examined":count,
                     "seconds_to_verified_frame":round(time.monotonic()-started,3),
-                    "whole_words_on_same_frame":True,"exact_punctuation_not_certified":True})
+                    "whole_words_on_same_frame":True,"exact_punctuation_not_certified":True,
+                    "regions":{k:list(b) for k,b in boxes.items()}})
                 return hits
             time.sleep(.5)
-        raise RuntimeError("r30-native-text-timeout:"+stage)
+        missing=best.get(stage,{}).get("missing",sorted(expected))
+        raise RuntimeError("r30-native-text-timeout:"+stage+":missing="+",".join(missing))
 
 def session(player,root,baseline,plan,label,report,width,height):
     translated=label=="translated"
@@ -126,7 +136,8 @@ def main():
     if (v.width,v.height) not in ((960,720),(1024,768)):raise ValueError("r30-resolution")
     report={"schema":"unity-r30-native-v1","pass":False,"r29_run":a.R29_RUN,"resolution":[v.width,v.height],
             "all_versions_certified":False,"full_game_certified":False,"runtime_neural_inference":False,
-            "actual_first_painted_frame_certified":False,"inventory_native_certified":False,"sessions":[]}
+            "actual_first_painted_frame_certified":False,"inventory_native_certified":False,
+            "pause_geometry_source":PAUSE_SOURCE,"sessions":[]}
     try:
         if not qa_profile.hosted_windows() or prior.save_state():raise RuntimeError("r30-hosted-profile-only")
         _,baseline=m.load_evidence(v.prior_discovery,v.prior_plan,v.prior_report)

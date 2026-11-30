@@ -56,4 +56,57 @@ class Scope(unittest.TestCase):
             for box in vis.pause_details(w,h).values():
                 x0,y0,x1,y1=box;self.assertTrue(0<=x0<x1<=w and 0<=y0<y1<=h)
 
+    def test_rotated_title_region_covers_every_authored_corner(self):
+        # Old crop started at panel top y=160/170, clipping the title
+        # extending above it. Both measured client sizes must include it.
+        for w,h in ((960,720),(1024,768)):
+            boxes=vis.pause_details(w,h)
+            title=boxes["pause-title"];message=boxes["pause-message"]
+            old_top=h/2-300*h/1080
+            self.assertLess(title[1],old_top)
+            for x,y in vis.title_corners(w,h):
+                self.assertTrue(title[0]<=x<=title[2] and title[1]<=y<=title[3])
+            self.assertLessEqual(title[3],message[1])
+            self.assertLessEqual(message[3],boxes["resume"][1])
+            self.assertTrue(message[1]<h/2-138.63992*h/1080<message[3])
+
+    def test_title_cannot_be_certified_by_description_reading(self):
+        img=Image.new("RGB",(960,720),"white")
+        regions=vis.pause_details(*img.size)
+        regions={k:regions[k] for k in ("pause-title","pause-message")}
+        t=HEADER+row("Take",10,10,1,1)+row("your",40,10,1,2)+row("time.",70,10,1,3)
+        reader=SimpleNamespace(read=lambda *args:t)
+        result=vis.read_frame(reader,img,regions,
+            {"pause-title":"Hold on !","pause-message":"Take your time."},
+            {"pause-title":"Espera","pause-message":"Tómate tu tiempo."},10**12)
+        self.assertEqual(set(result["hits"]),{"pause-message"})
+        self.assertFalse(result["conflict"])
+        self.assertTrue(result["complete"])
+
+    def test_deskew_bounds_are_back_in_real_client(self):
+        region=vis.pause_details(960,720)["pause-title"]
+        size=(region[2]-region[0],region[3]-region[1])
+        matrix=vis.title_affine(size)
+        cx,cy=size[0]/2,size[1]/2
+        a,b,c,d,e,f=matrix
+        self.assertAlmostEqual(a*cx+b*cy+c,cx)
+        self.assertAlmostEqual(d*cx+e*cy+f,cy)
+        # A reading near the center can be mapped without using a
+        # transformed screenshot as a substitute for native coordinates.
+        t=HEADER+row("Hold",int(cx)-35,int(cy)-8,1,1)+row("on",int(cx)-5,int(cy)-8,1,2)
+        hits=vis.locate_sequence(t,"Hold on !",region,1,matrix)
+        self.assertEqual(len(hits),1)
+        x0,y0,x1,y1=hits[0]["bounds"]
+        self.assertTrue(region[0]<=x0<x1<=region[2] and region[1]<=y0<y1<=region[3])
+        self.assertIsNone(vis.mapped_bounds(0,0,1,1,region,1,matrix))
+
+    def test_deskew_is_only_a_title_variant_and_no_click_transform(self):
+        img=Image.new("RGB",(960,720),"white")
+        regions=vis.pause_details(*img.size)
+        title=list(vis.variants_for("pause-title",img,regions["pause-title"]))
+        self.assertTrue(any(name.startswith("deskew") and psm==7 and matrix is not None
+                            for name,_,psm,matrix in title))
+        for key in ("resume","settings","back","pause-message"):
+            self.assertTrue(all(matrix is None for _,_,_,matrix in vis.variants_for(key,img,regions[key])))
+
 if __name__=="__main__":unittest.main()

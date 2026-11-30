@@ -45,3 +45,35 @@ An actual owner integration, true first-paint timing, animated dialogue,
 fonts/masks and 2x/3x real rendering, inventory items, other dialogue engines,
 and wider versions still require distinct native evidence. No executable or
 universal compatibility is certified by R30.
+
+
+## R30 Fix1 — correct the rotated pause title search geometry
+
+Run 46537481217 passed both contracts, discovery of nine exact authored
+rows, genuine OPUS (ten calls), zero cache reopen calls, and both independent
+resource roundtrips. Both Windows native jobs entered the unmodified English
+game, rendered the complete 25-word New Game warning, generated a native save
+and opened pause. All 85 original files stayed intact. They stopped at
+r30-native-text-timeout:extended-pause: repeated OCR recognized Resume,
+Settings, Back to Menu and Take your time., but not Hold on !. The translated
+session was never reached. This is not evidence of an OPUS or bundle failure.
+
+The actual Pause_Screen prefab (bd05b8849263c884154464e2fc46c77614e6a70a)
+has a centered 1000x600 panel. BGTitle is top-anchored y=-65, with
+bottom-center pivot, 2.79 degrees rotation and 100-unit height; its child
+PopupTitle is 1000x100. The old region started at the panel top, cutting the
+title that extends above it, and used the same crop as the separate
+description. Fix1 computes the four rotated native corners, projects them
+using the documented height-matched 1080 reference canvas, adds bounded
+padding, and assigns the description its independent 930x82.7203 rectangle.
+Single-line, local-contrast and optional title-only deskew OCR use actual
+captured pixels. The deskew bounds are transformed back to the client; no
+click is based on the deskew crop or a guessed coordinate. All five pause
+labels must still be recognized in one frame, with the same opposite-language
+and ambiguity gates. Both resolutions, real New Game, pause/resume/reopen,
+negative confirmation choice, hashes and save-preservation remain mandatory.
+The new per-stage best receipt explicitly names missing roles and geometry.
+Four added contracts cover the rotated source geometry, description-only
+rejection, inverse mapping and role-specific variants. No model, translated
+resource, game code or earlier stage is altered. The actual Spanish native
+gate is still pending until both matrix jobs succeed.

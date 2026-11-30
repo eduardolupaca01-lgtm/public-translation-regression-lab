@@ -1,4 +1,4 @@
-name: Servidor Unity R30 - contextual native surfaces and first-appearance contracts
+name: Servidor Unity R30 Fix1 - rotated native pause title geometry and full text
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
