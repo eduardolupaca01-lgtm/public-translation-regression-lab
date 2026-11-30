@@ -2,7 +2,7 @@ name: Servidor Unity R4 - verified genuine OPUS from R46 (no delivery)
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', '.github/workflows/servidor-unity-real-opus.yml']
+    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', '.github/workflows/servidor-unity-real-opus.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,6 +54,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "UNITY_OPUS_DEPS_FAILED" }
             python servidor_v2/unity_r1/r2/probe_real_opus.py --engine $engine
             if ($LASTEXITCODE -ne 0) { throw "UNITY_REAL_OPUS_FAILED" }
+            python servidor_v2/unity_r1/r5/probe_mailbox_opus.py --engine $engine
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R5_REAL_MAILBOX_FAILED" }
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
           }

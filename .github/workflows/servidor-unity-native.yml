@@ -2,7 +2,7 @@ name: Servidor Unity R5 native SDK gate - licensed editor only
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r5/Native*.cs', 'servidor_v2/unity_r1/r5/prepare_native.py', 'servidor_v2/unity_r1/r5/AtomicFrame.cs', '.github/workflows/servidor-unity-native.yml']
+    paths: ['servidor_v2/unity_r1/r5/Native*.cs', 'servidor_v2/unity_r1/r5/prepare_native.py', 'servidor_v2/unity_r1/r5/AtomicFrame.cs', 'servidor_v2/unity_r1/r5/LocalStore.cs', '.github/workflows/servidor-unity-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -67,9 +67,9 @@ jobs:
           artifactsPath: native-results
       - name: Retain public fixture evidence only
         uses: actions/upload-artifact@v4
-        if: always()
+        if: success()
         with:
           name: unity-native-${{ matrix.unity }}
-          path: native-results
+          path: native-results/**/*.xml
           retention-days: 7
           if-no-files-found: warn

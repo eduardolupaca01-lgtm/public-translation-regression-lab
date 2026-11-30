@@ -15,10 +15,12 @@ def assemble(dest,version):
         shutil.copyfile(ROOT/name,runtime/name)
     source=(ROOT/"NativeSlots.cs").read_text(encoding="utf8")
     (runtime/"NativeSlots.cs").write_text("#define IA_UNITY_R5_NATIVE\n#define IA_UNITY_R5_TMP\n"+source,encoding="utf8")
+    source=(ROOT/"LocalStore.cs").read_text(encoding="utf8")
+    (runtime/"LocalStore.cs").write_text("#define IA_UNITY_R5_NATIVE\n"+source,encoding="utf8")
     write_json(runtime/"Servidor.UnityR5.asmdef",{"name":"Servidor.UnityR5","references":["UnityEngine.UI","Unity.TextMeshPro"],"autoReferenced":True})
     shutil.copyfile(ROOT/"NativeTests.cs",tests/"NativeTests.cs")
     write_json(tests/"Servidor.UnityR5.Tests.asmdef",{"name":"Servidor.UnityR5.Tests","references":["Servidor.UnityR5","UnityEngine.UI"],"optionalUnityReferences":["TestAssemblies"],"autoReferenced":False})
-    write_json(packages/"manifest.json",{"dependencies":VERSIONS[version]})
+    write_json(packages/"manifest.json",{"dependencies":dict(VERSIONS[version], **{"com.unity.modules.unitywebrequest":"1.0.0"})})
     (settings/"ProjectVersion.txt").write_text("m_EditorVersion: "+version+"\n",encoding="utf8")
     return dest
 if __name__=="__main__":
