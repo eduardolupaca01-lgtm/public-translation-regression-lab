@@ -1,8 +1,8 @@
-name: Servidor Unity R4 - verified genuine OPUS from R46 (no delivery)
+name: Servidor Unity R4-R8 - verified genuine OPUS and frozen sidecar (no delivery)
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', '.github/workflows/servidor-unity-real-opus.yml']
+    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', 'servidor_v2/unity_r1/r8/**', '.github/workflows/servidor-unity-real-opus.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ permissions:
 jobs:
   genuine:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
         with:
@@ -18,6 +18,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
       - name: Test exact model intake before touching the source archive
         working-directory: servidor_v2/unity_r1/r2
         run: python -m unittest -v test_opus_source
@@ -56,6 +59,17 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "UNITY_REAL_OPUS_FAILED" }
             python servidor_v2/unity_r1/r5/probe_mailbox_opus.py --engine $engine
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R5_REAL_MAILBOX_FAILED" }
+            python -m pip install --disable-pip-version-check --no-input pyinstaller==6.16.0
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_FREEZER_DEPS_FAILED" }
+            $dist=Join-Path $root "dist"
+            $work=Join-Path $root "work"
+            python -m PyInstaller --noconfirm --clean --onefile --console --name UnityRuntime --paths servidor_v2/unity_r1/r2 --paths servidor_v2/unity_r1/r5 --paths servidor_v2/unity_r1/r8 --paths servidor_v2/worker --collect-all ctranslate2 --collect-all sentencepiece --distpath $dist --workpath $work --specpath $root servidor_v2/unity_r1/r8/unity_runtime.py
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_FREEZE_FAILED" }
+            $hostOut=Join-Path $root "host"
+            dotnet build servidor_v2/unity_r1/r8/OwnerLiveProbe.csproj --configuration Release --output $hostOut
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_HOST_BUILD_FAILED" }
+            python servidor_v2/unity_r1/r8/probe_frozen.py --worker (Join-Path $dist "UnityRuntime.exe") --engine $engine --host (Join-Path $hostOut "OwnerLiveProbe.dll")
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_FROZEN_ACCEPTANCE_FAILED" }
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
           }
