@@ -1,4 +1,4 @@
-name: Servidor Unity R28 Fix5 - hosted save precondition and native visual labels
+name: Servidor Unity R28 Fix6 - native confirmation and gameplay-start evidence
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]

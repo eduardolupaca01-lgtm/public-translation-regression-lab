@@ -16,6 +16,7 @@ for part in ("r24","r25","r16"):
 import materialize as m
 import scene_route
 import qa_profile
+import popup_evidence
 from visual_ocr import VisualReader, preflight, search_variants, assess_region, recognized_words, read_menu_bands
 from windows_input import WinDesktop
 from visual_probe import win_window,frame
@@ -87,7 +88,7 @@ class Driver:
                 self.pause_hint if stage in ("gameplay-pause","pause-reopened") else None)
             # One immutable captured frame, independent native line regions.
             # Do not synthesize words or combine different screenshots.
-            if stage=="main-menu" and hint:
+            if stage in ("main-menu","gameplay-pause","pause-reopened") and hint:
                 band_hits,band_conflict,band_diags=read_menu_bands(
                     self.reader,img,hint,expected,opposite,end)
                 recent.extend(dict(item,stage=stage) for item in band_diags)
@@ -123,6 +124,61 @@ class Driver:
         self.session["best_observation"]=best
         raise RuntimeError("visual-label-timeout:"+stage)
 
+    def observe_confirmation(self,confirm,continue_text,timeout=120):
+        end=time.monotonic()+timeout
+        recent=self.session.setdefault("visual_diagnostics",[])
+        while time.monotonic()<end:
+            try:
+                img=self.capture()
+            except RuntimeError as exc:
+                if str(exc) not in ("UNITY_R16_NO_REAL_GRAPHICS","wrong-input-window"):
+                    raise
+                img=None
+            if img is None:
+                time.sleep(1)
+                continue
+            result=popup_evidence.read_popup(self.reader,img,confirm,continue_text,end)
+            recent.extend(dict(item,stage="new-game-confirmation") for item in result["diagnostics"])
+            del recent[:-12]
+            if not result["conflict"] and set(result["hits"])=={"warning","confirm","continue"}:
+                self.confirm_frame=img.copy()
+                self.session["confirmation_source"]=popup_evidence.SOURCE_PROOF
+                return self.record_observation(img,"new-game-confirmation",result["hits"],
+                    (0,0,img.width,img.height),"native-disjoint-dialog-controls")
+            time.sleep(.6)
+        raise RuntimeError("native-confirmation-button-unproven")
+
+    def wait_confirmation_gone(self,confirm,continue_text,timeout=150):
+        end=time.monotonic()+timeout
+        misses=0
+        recent=self.session.setdefault("visual_diagnostics",[])
+        while time.monotonic()<end:
+            try:
+                img=self.capture()
+            except RuntimeError as exc:
+                if str(exc) not in ("UNITY_R16_NO_REAL_GRAPHICS","wrong-input-window"):
+                    raise
+                img=None
+            if img is None:
+                misses=0
+                time.sleep(1)
+                continue
+            changed=popup_evidence.frame_change(self.confirm_frame,img)
+            result=popup_evidence.read_popup(self.reader,img,confirm,continue_text,end)
+            recent.extend(dict(item,stage="confirmation-departure") for item in result["diagnostics"])
+            del recent[:-12]
+            if changed>=10 and result["complete"] and not result["conflict"] and not result["hits"]:
+                misses+=1
+                if misses>=2:
+                    self.session["confirmation_closed"]={"pass":True,"consecutive_frames":misses,
+                        "mean_pixel_change":round(changed,3),
+                        "frame_sha256":hashlib.sha256(img.tobytes()).hexdigest()}
+                    return
+            else:
+                misses=0
+            time.sleep(1)
+        raise RuntimeError("native-confirmation-did-not-close")
+
     def click(self,hit):
         x1,y1,x2,y2=hit["bounds"]
         point=(self.bounds[0]+(x1+x2)//2,self.bounds[1]+(y1+y2)//2)
@@ -131,7 +187,7 @@ class Driver:
         self.desktop.click(self.hwnd,point,1)
 
     def press(self,key):
-        if key not in (0x1b,0x09,0x0d):
+        if key not in (0x1b,0x09):
             raise ValueError("unapproved-key")
         self.desktop.press(self.hwnd,key)
 
@@ -179,7 +235,7 @@ def ui_specs(plan,spanish):
         if key in answers and answers[key]!=row["answer"]:
             raise ValueError("conflicting-ui-answer")
         answers[key]=row["answer"]
-    original={"new game":"New Game","settings":"Settings","resume":"Resume"}
+    original={"new game":"New Game","settings":"Settings","resume":"Resume","continue":"Continue"}
     if not set(original)<=set(answers):
         raise ValueError("required-r27-labels")
     current={k:answers[k] if spanish else v for k,v in original.items()}
@@ -209,7 +265,7 @@ def runtime_diagnostics(log):
         lines=f.read().decode("utf8",errors="replace").splitlines()
     relevant=[line[:300] for line in lines if re.search(
         r"Initialize engine version|addressables|assetbundle|catalog|localization|locale|"
-        r"exception|error|failed|crash",line,re.I)]
+        r"exception|error|failed|crash|Save successful|scene loaded",line,re.I)]
     return {"log_present":True,"relevant_tail":relevant[-24:]}
 
 def run_session(player,root,plan,label,report):
@@ -231,26 +287,43 @@ def run_session(player,root,plan,label,report):
         hit=d.observe(menu,[other[k] for k in menu],"main-menu",timeout=180)
         if translated:
             d.click(hit["new game"]);session["actions"].append("native-new-game")
-            # The valid fixture save intentionally enables the publisher's
-            # confirmation dialog. Its unselected description stays English.
-            # Only send Enter after actually observing the unique warning.
-            d.observe({"confirmation":"erased"},[],"new-game-confirmation",timeout=90)
-            d.press(0x0d);session["actions"].append("native-new-game-confirmed")
-            d.wait_menu_gone(menu)
+            # Fix5 pressed Enter without closing the modal. The title
+            # and confirm button share their translated text. Require the
+            # warning and both actual button labels on one native frame.
+            dialog=d.observe_confirmation(current["new game"],current["continue"])
+            seed=save_state()
+            if seed!=report["fixture_seed"]["initial_save_hashes"]:
+                raise RuntimeError("fixture-seed-changed-before-confirmation")
+            offset=log.stat().st_size
+            d.click(dialog["confirm"])
+            session["actions"].append("native-new-game-confirm-button-clicked")
+            state=popup_evidence.wait_native_start(proc,log,offset,seed,qa_profile.actual_save)
+            session["native_start_save_hashes"]=state
+            session["native_save_written"]=True
+            d.wait_confirmation_gone(current["new game"],current["continue"])
+            session["actions"].append("native-new-game-confirmed")
+            verify_log(log)
             pause={k:current[k] for k in ("resume","settings")}
-            time.sleep(12)
+            # Save proof establishes a load request, not scene readiness.
+            # Keep actual pause/resume observations mandatory.
+            time.sleep(18)
+            press_needed=True
             for attempt in range(3):
                 img=d.capture()
                 if img is None:
                     time.sleep(5)
                     continue
-                d.press(0x1b)
+                if press_needed:
+                    d.press(0x1b)
                 try:
-                    hit=d.observe(pause,[other[k] for k in pause],"gameplay-pause",timeout=45)
+                    hit=d.observe(pause,[other[k] for k in pause],"gameplay-pause",timeout=65)
                     break
                 except RuntimeError as e:
                     if not str(e).startswith("visual-label-timeout:"):
                         raise
+                    # Do not toggle an already partially recognized pause off.
+                    best=session.get("best_observation",{})
+                    press_needed=not bool(best.get("recognized") or best.get("opposite"))
             else:
                 raise RuntimeError("native-pause-unproven")
             session["actions"].append("native-pause")
@@ -261,13 +334,8 @@ def run_session(player,root,plan,label,report):
             session["actions"].append("native-pause-reopen")
         verify_log(log)
         if translated:
-            # Stock SaveSystem.SaveDataToDisk logs this after a successful
-            # native save. Reject an empty file or only synthetic seed proof.
-            with log.open("rb") as f:
-                f.seek(max(0,log.stat().st_size-4*1024**2))
-                if b"Save successful" not in f.read():
-                    raise RuntimeError("native-save-write-unproven")
-            session["native_save_written"]=True
+            if not session.get("native_save_written") or not session.get("confirmation_closed",{}).get("pass"):
+                raise RuntimeError("native-game-start-unproven")
             qa_profile.actual_save()
         session["pass"]=True
     except BaseException as e:
@@ -350,6 +418,7 @@ def main():
                 and report.get("save_preserved_through_restore") is True
                 and report.get("save_files_observed",0)>=1
                 and report["sessions"][1].get("native_save_written") is True
+                and report["sessions"][1].get("confirmation_closed",{}).get("pass") is True
                 and [s["label"] for s in report["sessions"]]==["original","translated","restored"]
                 and all(s["pass"] and s["player_stopped"] for s in report["sessions"]))
             report["native_translation_certified"]=report["pass"]
