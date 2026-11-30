@@ -59,7 +59,7 @@ class CatalogTests(unittest.TestCase):
             self.assertRaises(ValueError,prepare,exe,pins,Client(),"x")
     def test_csv_roundtrip_and_duplicate(self):
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/"table.csv";rows={"key":"Texto, con \"comillas\"\r\nOtra línea"}
+            p=Path(d)/"table.csv";rows={"key":"Texto, con \"comillas\"\r\nOtra línea","Ma'am":"Señora"}
             p.write_bytes(encode_table(rows));self.assertEqual(read_table(p),rows)
             p.write_text("Key,Value\nx,one\nx,two\n")
             self.assertRaises(ValueError,read_table,p)

@@ -17,7 +17,7 @@ CONTEXT="dfu:Internal_Strings"
 # Only these documented display keys are exercised by this initial profile.
 # Other rows and formats remain untouched, including names and game logic.
 SELECTED=("saveGame","loadGame","gameSaved","gameLoaded","youHaveNoArrows","thingJustDied")
-KEY=re.compile(r"[A-Za-z0-9_.:-]{1,200}\Z")
+KEY=re.compile(r"[A-Za-z0-9_.:\'-]{1,200}\Z")
 MAX_CSV=8*1024*1024
 
 def read_table(path):
