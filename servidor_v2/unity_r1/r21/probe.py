@@ -11,7 +11,7 @@ import quest_locale as q
 class Counted:
     def __init__(self,engine):self.inner=NeuralClient(engine);self.calls=0
     def infer(self,lang,text):
-        if "{ia_quest_" in text:raise RuntimeError("control-reached-model")
+        if "{ia_quest_" in text:raise RuntimeError("synthetic-marker-reached-model")
         self.calls+=1;return self.inner.infer(lang,text)
 def main():
     p=argparse.ArgumentParser();p.add_argument("--engine",required=True,type=Path);a=p.parse_args()

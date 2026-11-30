@@ -7,7 +7,7 @@ class Fake:
     def __init__(self):self.calls=[]
     def infer(self,lang,text):
         self.calls.append(text)
-        return {"Learn to play.":"Aprende a jugar.","Press":"Pulsa","in 10 seconds.":"en 10 segundos."}[text]
+        return {"Learn to play.":"Aprende a jugar.","Press F6 in 10 seconds.":"Pulsa F6 en 10 segundos."}[text]
 class Tests(unittest.TestCase):
     def setUp(self):
         p=patch.object(q,"RULES",{1010:("jugar","segundo")});p.start();self.addCleanup(p.stop)
@@ -40,6 +40,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(q.wrap(["Controles -> Avanzado."]),["<ce> Controles -> Avanzado."])
         for bad in ("Controles > Avanzado.","<b>text</b>","A < B"):
             self.assertRaises(ValueError,q.mask,bad)
+    def test_complete_static_key_sentence_and_spanish_negation(self):
+        self.assertEqual(q.mask("No necesitas descansar ahora.")[1],())
+        self.assertEqual(q.mask('Presiona el botón "No".')[1],("No",))
+        parts,outer=q.sentences("(Next message in 10 seconds. Press No to end tutorial.)")
+        self.assertTrue(outer);self.assertEqual(len(parts),2)
+        self.assertIn('"No"',parts[1])
+        self.assertEqual(q.validate_paragraph("Press R to rest. You don't need to rest now.","Pulsa R para descansar. No necesitas descansar ahora."),"Pulsa R para descansar. No necesitas descansar ahora.")
+        with patch.object(q,"RULES",{1015:("arma",)}):
+            self.assertRaises(ValueError,q.semantic,1015,["When it's ready, press Z to bring it out."],["Z usa el arma."])
     def test_wrap_preserves_words_and_limits(self):
         text=" ".join(["palabra"]*25)
         rows=q.wrap([text])
