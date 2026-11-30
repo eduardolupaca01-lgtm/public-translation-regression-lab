@@ -11,7 +11,7 @@ def assemble(dest,version):
     if version not in VERSIONS or dest.exists() or dest.is_symlink():raise ValueError("fixture destination or SDK")
     runtime=dest/"Assets"/"Runtime";tests=dest/"Assets"/"Tests";packages=dest/"Packages";settings=dest/"ProjectSettings"
     for folder in (runtime,tests,packages,settings):folder.mkdir(parents=True)
-    for name in ("Flow.cs","FullTextLayout.cs","AtomicFrame.cs"):
+    for name in ("Flow.cs","FullTextLayout.cs","AtomicFrame.cs","ResidentWindow.cs"):
         shutil.copyfile(ROOT/name,runtime/name)
     source=(ROOT/"NativeSlots.cs").read_text(encoding="utf8")
     (runtime/"NativeSlots.cs").write_text("#define IA_UNITY_R5_NATIVE\n#define IA_UNITY_R5_TMP\n"+source,encoding="utf8")

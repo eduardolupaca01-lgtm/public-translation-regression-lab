@@ -82,8 +82,8 @@ namespace Servidor.UnityR5 {
             try{
                 // Start from the authored dimensions on every translation.
                 target.rectTransform.sizeDelta=authored.Delta;target.fontSize=authored.Size;
-                target.font=Covered(authored.Font,full)?authored.Font:Covered(fallback,full)?fallback:null;
-                if(target.font==null)return false;
+                Font chosen=Covered(authored.Font,full)?authored.Font:Covered(fallback,full)?fallback:null;
+                if(chosen==null)return false;target.font=chosen;
                 target.resizeTextForBestFit=false;target.horizontalOverflow=HorizontalWrapMode.Wrap;
                 target.verticalOverflow=VerticalWrapMode.Overflow;
                 int start=authored.Size,floor=Math.Min(start,min);
@@ -155,8 +155,8 @@ namespace Servidor.UnityR5 {
                 int priorCount=target.textInfo.characterCount;
                 double fraction=priorCount>0&&before.Visible<priorCount?Math.Max(0,(double)before.Visible/priorCount):1;
                 target.rectTransform.sizeDelta=authored.Delta;
-                target.font=Covered(authored.Font,full)?authored.Font:Covered(fallback,full)?fallback:null;
-                if(target.font==null)return false;
+                TMP_FontAsset chosen=Covered(authored.Font,full)?authored.Font:Covered(fallback,full)?fallback:null;
+                if(chosen==null)return false;target.font=chosen;
                 target.enableAutoSizing=false;target.overflowMode=TextOverflowModes.Overflow;
                 target.maxVisibleCharacters=int.MaxValue;target.maxVisibleWords=int.MaxValue;target.maxVisibleLines=int.MaxValue;target.firstVisibleCharacter=0;
                 int start=(int)Math.Floor(authored.Size),floor=Math.Min(start,min);

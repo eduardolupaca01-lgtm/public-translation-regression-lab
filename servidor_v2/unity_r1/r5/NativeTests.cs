@@ -58,7 +58,7 @@ public class R5NativeTests {
     [UnityTest] public IEnumerator NativeInputRemainsUntouched(){
         var t=Make("input","Player",200,40);
         var input=t.gameObject.AddComponent<InputField>();
-        input.textComponent=t;
+        input.textComponent=t;input.text="Player";
         var slot=new UguiSlot("input",t,14,null,0);
         Assert.IsTrue(slot.Editable);
         Assert.IsFalse(slot.TrySet("Jugador"));

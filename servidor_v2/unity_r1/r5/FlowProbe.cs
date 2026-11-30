@@ -26,13 +26,13 @@ class FlowProbe {
         Flow f=new Flow(v,s,quality,delegate{return now;});
         Line dialogue=new Line("dialogue","scene1","en","Open");
         Line choice1=new Line("left","scene1-choice","en","Yes");
-        Line choice2=new Line("right","scene1-choice","en","No");
+        Line choice2=new Line("right","scene1-choice","en","Decline");
         Line[] frame=new Line[]{dialogue,choice1,choice2};
         v.Revision=f.Begin(frame,1.5,true);
         Check(f.Tick()==DisplayState.Waiting&&v.Writes.Count==0,"first-paint-held");
         s.Put(dialogue,"Abre la puerta");s.Put(choice1,"Sí");
         Check(f.Tick()==DisplayState.Waiting&&v.Writes.Count==0,"no-partial-choice-commit");
-        s.Put(choice2,"No.");
+        s.Put(choice2,"Rechazar");
         Check(f.Tick()==DisplayState.Translated&&v.Writes.Count==1,"first-paint-spanish");
         Check(v.Writes[0][1].Id=="left"&&v.Writes[0][2].Id=="right"&&v.Writes[0][1].Text=="Sí","choice-identities");
         Check(f.Tick()==DisplayState.Translated&&v.Writes.Count==1,"no-double-render");
@@ -71,6 +71,26 @@ class FlowProbe {
         fit=FullTextLayout.Choose(full,24,14,delegate(string t,int n){return false;},null);
         Check(fit.Mode==FitMode.Unsupported&&fit.FontSize==0,"never-truncate");
         Check(FullTextLayout.Reveal(73,.5)==36&&FullTextLayout.Reveal(73,1)==73,"full-animation");
+        Line no=new Line("no","choice","en","No");
+        Line yes=new Line("yes","choice","en","Yes");
+        s.Put(yes,"Sí");
+        int requests=s.Requests.Count;
+        v.Revision=f.Begin(new Line[]{yes,no},1.5,true);
+        Check(f.Tick()==DisplayState.Translated&&v.Writes[v.Writes.Count-1][1].Text=="No"&&s.Requests.Count==requests+1,"invariant-spanish-choice-does-not-block");
+        Line unchanged=new Line("bad","choice","en","Open door");
+        s.Put(unchanged,"Open door");v.Revision=f.Begin(new Line[]{unchanged},1.5,true);
+        Check(f.Tick()==DisplayState.Waiting,"unchanged-arbitrary-text-still-rejected");
+        var residents=new ResidentWindow<int>(4096);
+        for(int i=0;i<100001;i++){
+            int evicted;
+            if(!residents.Admit(i,delegate(int key){return true;},out evicted))throw new Exception("resident cap stopped inventory");
+        }
+        Check(residents.Count==4096&&residents.Contains(100000)&&!residents.Contains(0),"100001-resident-turnover");
+        var blocked=new ResidentWindow<int>(2);int drop;
+        blocked.Admit(1,delegate(int k){return false;},out drop);
+        blocked.Admit(2,delegate(int k){return false;},out drop);
+        Check(!blocked.Admit(3,delegate(int k){return false;},out drop)&&blocked.Count==2,"active-requests-not-evicted");
+        Check(blocked.Admit(3,delegate(int k){return k==1;},out drop)&&drop==1&&blocked.Contains(3),"temporary-backpressure-releases");
         Console.WriteLine("UNITY_R5_FLOW_PASS "+passed);
     }
 }

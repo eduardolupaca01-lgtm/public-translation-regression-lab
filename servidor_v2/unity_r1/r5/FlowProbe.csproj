@@ -1,4 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
 <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><LangVersion>3</LangVersion><EnableDefaultCompileItems>false</EnableDefaultCompileItems><ImplicitUsings>disable</ImplicitUsings><Nullable>disable</Nullable><GenerateAssemblyInfo>false</GenerateAssemblyInfo><GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute></PropertyGroup>
-<ItemGroup><Compile Include="Flow.cs"/><Compile Include="FullTextLayout.cs"/><Compile Include="FlowProbe.cs"/></ItemGroup>
+<ItemGroup><Compile Include="Flow.cs"/><Compile Include="FullTextLayout.cs"/><Compile Include="FlowProbe.cs"/><Compile Include="ResidentWindow.cs"/></ItemGroup>
 </Project>

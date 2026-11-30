@@ -17,6 +17,7 @@ namespace Servidor.UnityR5 {
         [Serializable] sealed class Poll {public string id;}
         [Serializable] sealed class Response {public string id,state,translated;}
         readonly Dictionary<string,Entry> entries=new Dictionary<string,Entry>(StringComparer.Ordinal);
+        readonly ResidentWindow<string> resident=new ResidentWindow<string>(4096);
         readonly string endpoint,token;bool closed;
         public LocalStore(int port,string sessionToken){
             if(port<1024||port>65535||String.IsNullOrEmpty(sessionToken)||sessionToken.Length!=64)throw new ArgumentException("session");
@@ -28,13 +29,25 @@ namespace Servidor.UnityR5 {
             if(closed||line==null)return;
             if(line.Text.Length>100000||line.Context.Length>512||line.Id.Length>512)return;
             string key=Key(line);Entry e;
+            string evicted;
+            bool admitted=resident.Admit(key,delegate(string old){
+                Entry previous=entries[old];
+                return previous.Active==null&&(previous.Answer!=null||previous.Rejected||
+                    (priority==Priority.Current&&previous.Priority!=Priority.Current));
+            },out evicted);
+            if(!admitted)return; // temporary backpressure, not an inventory ceiling
+            if(evicted!=null)entries.Remove(evicted);
             if(!entries.TryGetValue(key,out e)){
-                // Bounded native request state; durable inventory resides in SQLite.
-                if(entries.Count>=4096)return;
                 e=new Entry{Line=line,Priority=priority};entries.Add(key,e);
             } else if((int)priority<(int)e.Priority){e.Priority=priority;e.Next=0;}
         }
-        public string Lookup(Line line){Entry e;return !closed&&line!=null&&entries.TryGetValue(Key(line),out e)?e.Answer:null;}
+        public string Lookup(Line line){
+            if(closed||line==null)return null;
+            if(InvariantLabels.IsKnown(line))return line.Text;
+            // A frame can recover a previously evicted entry from durable memory.
+            Request(line,Priority.Current);
+            Entry e;return entries.TryGetValue(Key(line),out e)?e.Answer:null;
+        }
         public int Ready {get{int n=0;foreach(Entry e in entries.Values)if(e.Answer!=null)n++;return n;}}
         public int Rejected {get{int n=0;foreach(Entry e in entries.Values)if(e.Rejected)n++;return n;}}
         public void Pump(double now){
@@ -89,7 +102,7 @@ namespace Servidor.UnityR5 {
         public void Dispose(){
             if(closed)return;closed=true;
             foreach(Entry e in entries.Values)if(e.Active!=null){e.Active.Abort();e.Active.Dispose();e.Active=null;}
-            entries.Clear();
+            entries.Clear();resident.Clear();
         }
     }
 }

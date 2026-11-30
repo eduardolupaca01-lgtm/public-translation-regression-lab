@@ -25,6 +25,18 @@ namespace Servidor.UnityR5 {
         // Null means not ready, rejected or unknown.
         string Lookup(Line line);
     }
+    public static class InvariantLabels {
+        // English "No" is already exactly the Spanish negative choice.
+        // Never treat arbitrary unchanged model outputs as approved.
+        public static bool IsKnown(Line line) {
+            return line!=null&&line.Language=="en"&&(line.Text=="No"||line.Text=="no"||line.Text=="NO");
+        }
+        public static string Ready(Line line,ITranslationStore store,Func<string,string,bool> validate){
+            if(IsKnown(line))return line.Text;
+            string text=store.Lookup(line);
+            return !String.IsNullOrEmpty(text)&&validate(line.Text,text)?text:null;
+        }
+    }
     public sealed class Flow {
         readonly IFrameView view;
         readonly ITranslationStore store;
@@ -49,13 +61,13 @@ namespace Servidor.UnityR5 {
             source=(Line[])frame.Clone();
             deadline=clock()+waitSeconds;lateAllowed=allowLateReplacement;
             state=DisplayState.Waiting;
-            foreach(Line line in source)store.Request(line,Priority.Current);
+            foreach(Line line in source)if(!InvariantLabels.IsKnown(line))store.Request(line,Priority.Current);
             return revision;
         }
         public void Prefetch(IEnumerable<Line> upcoming,int limit) {
             if(upcoming==null||limit<1||limit>128)throw new ArgumentException("prefetch");
             int n=0;
-            foreach(Line line in upcoming){if(n++>=limit)break;if(line!=null)store.Request(line,Priority.Next);}
+            foreach(Line line in upcoming){if(n++>=limit)break;if(line!=null&&!InvariantLabels.IsKnown(line))store.Request(line,Priority.Next);}
         }
         public void Skip(){skip=true;}
         public void Close() {
@@ -69,8 +81,8 @@ namespace Servidor.UnityR5 {
             Line[] target=new Line[source.Length];
             bool ready=true;
             for(int i=0;i<source.Length;i++){
-                string result=store.Lookup(source[i]);
-                if(String.IsNullOrEmpty(result)||!validate(source[i].Text,result)){ready=false;break;}
+                string result=InvariantLabels.Ready(source[i],store,validate);
+                if(String.IsNullOrEmpty(result)){ready=false;break;}
                 target[i]=source[i].WithText(result);
             }
             if(ready){
@@ -107,12 +119,12 @@ namespace Servidor.UnityR5 {
             if(initial==null||initial.Length>48||Double.IsNaN(seconds)||Double.IsInfinity(seconds)||seconds<0||seconds>25)throw new ArgumentException("preparation");
             foreach(Line line in initial)if(line==null)throw new ArgumentException("line");
             first=(Line[])initial.Clone();deadline=clock()+seconds;active=first.Length!=0;
-            foreach(Line line in first)store.Request(line,Priority.Current);
+            foreach(Line line in first)if(!InvariantLabels.IsKnown(line))store.Request(line,Priority.Current);
         }
         public int Total {get{return first==null?0:first.Length;}}
         public int Ready {
             get{
-                int count=0;if(first!=null)foreach(Line line in first){string t=store.Lookup(line);if(!String.IsNullOrEmpty(t)&&validate(line.Text,t))count++;}
+                int count=0;if(first!=null)foreach(Line line in first){string t=InvariantLabels.Ready(line,store,validate);if(!String.IsNullOrEmpty(t))count++;}
                 return count;
             }
         }
