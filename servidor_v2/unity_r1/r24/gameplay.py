@@ -435,7 +435,7 @@ def main():
     p.add_argument("--out",type=Path,required=True);a=p.parse_args()
     if sys.platform!="linux":raise RuntimeError("linux-visual-runner-only")
     record=json.loads((HERE/"approved_answers.json").read_text(encoding="utf8"))
-    report={"schema":"unity-r24-native-gameplay-fix3-v1","mode":a.mode,"pass":False,
+    report={"schema":"unity-r24-native-gameplay-fix4-v1","mode":a.mode,"pass":False,
         "wizard":[],"dialogues":[],"first_native_translation":False,
         "native_choice_advanced":False,"original_native_dialogue":False,
         "full_game_certified":False,"all_unity_versions_certified":False}
@@ -454,8 +454,12 @@ def main():
             tracked={p:digest(p) for p in (player,menu,source,inside(game,"DaggerfallUnity_Data/Managed/Assembly-CSharp.dll"))}
             tracked.update({p:digest(p) for p in arena.iterdir() if ordinary(p)})
             report.update({"data_files":inventory["data_files"],"data_archive_sha256":data["archive_sha256"],
+                           "world_assets_verified":data["world_assets_verified"],
+                           "excluded_flat_extension_counts":data["excluded_flat_extension_counts"],
                            "model_provenance_run":record["run_id"],"model_provenance_job":record["job_id"],
                            "prepared_messages":len(plan["messages"]),"new_neural_inferences":0})
+            print("UNITY_R24_WORLD_DATA "+json.dumps(data["world_assets_verified"],sort_keys=True),flush=True)
+            print("UNITY_R24_EXCLUDED_EXTENSIONS "+json.dumps(data["excluded_flat_extension_counts"],sort_keys=True),flush=True)
             profiles=native.settings(player,gamefiles,root,"linux-copy")
             installed=False
             try:

@@ -1,4 +1,4 @@
-name: Servidor Unity R24 Fix3 - native cinematics and tutorial
+name: Servidor Unity R24 Fix4 - original climate and political maps
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -20,6 +20,9 @@ jobs:
       - name: Native panel, pointer bounds, language proof and source-pin tests
         working-directory: servidor_v2/unity_r1/r24
         run: python -m unittest -v
+      - name: World map and safe archive extraction regressions
+        working-directory: servidor_v2/unity_r1/r21_data
+        run: python -m unittest -v test_data
   gameplay:
     strategy:
       fail-fast: false
