@@ -136,3 +136,23 @@ def actual_save():
     if value["_locationId"]!=BEACH:
         raise ValueError("native-save-location-drift")
     return files
+
+
+def reset_baseline_seed(profile,seed,observed):
+    """Restore only our known disposable seed after the original control run.
+
+    Never overwrite a save. The pinned native New Game flow writes the same
+    empty-inventory Beach JSON and creates an empty backup. If any byte is
+    different, refuse to remove anything. Caller has stopped the player.
+    """
+    profile=Path(profile)
+    seed_hash=hashlib.sha256(seed_payload()).hexdigest()
+    empty_hash=hashlib.sha256(b"").hexdigest()
+    wanted={"save.chop":seed_hash,"save.chop.bak":empty_hash}
+    if (not m.ordinary(profile,True) or seed!={"save.chop":seed_hash}
+            or observed!=wanted or snapshot(profile)!=wanted):
+        raise ValueError("baseline-save-reset-refused")
+    (profile/"save.chop.bak").unlink()
+    if snapshot(profile)!=seed:
+        raise RuntimeError("baseline-save-reset-drift")
+    return seed

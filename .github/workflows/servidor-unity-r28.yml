@@ -1,4 +1,4 @@
-name: Servidor Unity R28 Fix6 - native confirmation and gameplay-start evidence
+name: Servidor Unity R28 Fix7 - native scan input and original gameplay baseline
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]

@@ -9,6 +9,7 @@ import re
 import time
 from PIL import Image, ImageOps, ImageChops, ImageFilter, ImageStat
 from visual_ocr import MAX_PIXELS, assess_region, recognized_words
+from evidence import words
 
 SOURCE_PROOF={
     "popup_prefab_blob":"e2ced1cdfd50ccf7ad8ee873225ccd22569795b4",
@@ -45,7 +46,7 @@ def frame_change(original,current):
     b=current.crop(box).convert("L")
     return float(ImageStat.Stat(ImageChops.difference(a,b)).mean[0])
 
-def read_popup(reader,img,confirm,continue_text,deadline):
+def read_popup(reader,img,confirm,continue_text,deadline,other_confirm='New game',other_continue='Continue'):
     """Read warning and both actual buttons on the SAME captured frame."""
     regions=popup_regions(*img.size)
     expected={"warning":"erased","confirm":confirm,"continue":continue_text}
@@ -68,8 +69,10 @@ def read_popup(reader,img,confirm,continue_text,deadline):
                 continue
             completed+=1
             opposite=[] if key=="warning" else (
-                ["New game",continue_text,"Continue"] if key=="confirm"
-                else ["Continue",confirm,"New game"])
+                [other_confirm,continue_text,other_continue] if key=="confirm"
+                else [other_continue,confirm,other_confirm])
+            # English control baseline must not reject its own expected text.
+            opposite=[p for p in opposite if words(p)!=words(expected[key])]
             found,wrong,ambiguous=assess_region(tsv,{key:expected[key]},opposite,region,factor)
             diagnostics.append({"variant":name,"region":list(region),"recognized":list(found),
                                 "opposite":sorted(wrong),"ambiguous":sorted(ambiguous),
