@@ -109,7 +109,7 @@ class InstallerTests(unittest.TestCase):
             exe,approval,package,pins=installed(Path(d));activate(exe,approval,package,pins)
             side=sidecar(exe.parent)
             # Separate process: exercise actual OS file-lock semantics on both platforms.
-            script="from pathlib import Path;from installer import operation_lock;import sys;\\nwith operation_lock(Path(sys.argv[1])):\\n print('ready',flush=True);sys.stdin.readline()"
+            script="from pathlib import Path\nfrom installer import operation_lock\nimport sys\nwith operation_lock(Path(sys.argv[1])):\n print('ready',flush=True)\n sys.stdin.readline()\n"
             env=dict(os.environ);env["PYTHONPATH"]=str(Path(__file__).parent)
             p=subprocess.Popen([sys.executable,"-c",script,str(side)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=env)
             try:

@@ -28,7 +28,7 @@ jobs:
         run: python -m unittest -v
       - name: Compile the CSharp owner lifecycle client (no Unity SDK)
         working-directory: servidor_v2/unity_r1/r8
-        run: dotnet build OwnerRuntime.csproj --configuration Release
+        run: dotnet run --project OwnerPinProbe.csproj --configuration Release
       - name: Prior R5-R6 contracts
         working-directory: servidor_v2/unity_r1/r5
         run: python -m unittest -v

@@ -132,8 +132,13 @@ def verify_owner(executable,approval_path,approval_sha):
     """Externally pinned authorization receipt, not a self-issued authenticity claim."""
     exe=Path(executable).absolute();root=root_dir(exe.parent);exe=inside(root,exe.name)
     if not isinstance(approval_sha,str) or not SHA.fullmatch(approval_sha):raise ValueError("approval-pin")
-    receipt=Path(approval_path).absolute()
-    if receipt!=root/"unity-translation-owner.json" or not ordinary(receipt) or digest(receipt)!=approval_sha:raise ValueError("approval-sha")
+    supplied=Path(approval_path).absolute()
+    # Windows TEMP may be a valid 8.3 alias. Compare the resolved ordinary
+    # file, after independently checking the supplied parent for reparse points.
+    supplied_root=root_dir(supplied.parent)
+    receipt=inside(root,"unity-translation-owner.json")
+    if supplied_root!=root or supplied.name.casefold()!="unity-translation-owner.json" or not ordinary(supplied) or supplied.resolve(strict=True)!=receipt.resolve(strict=True) or digest(receipt)!=approval_sha:
+        raise ValueError("approval-sha")
     item=read_json(receipt)
     keys={"schema","exe","exe_sha256","backend","adapter","adapter_sha256","protocol","launch","version"}
     if not isinstance(item,dict) or set(item)!=keys or item["schema"]!="ia-unity-owner-v1" or item["protocol"]!="ia-unity-mailbox-v1" or item["exe"]!=exe.name:

@@ -1,6 +1,6 @@
 """R8: immutable, verified sidecar install; original game files never written."""
 import argparse,contextlib,hashlib,json,os,shutil,stat,sys,tempfile,zipfile
-from pathlib import Path
+from pathlib import Path,PurePosixPath
 from player import ordinary,inside,root_dir,relative_parts,digest,read_json,pe,verify_owner,SHA
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r2"))
 from opus_source import REQUIRED
@@ -78,13 +78,18 @@ def build_package(worker,engine,output):
         raise
     return {"package_sha256":digest(output),"manifest_sha256":sha_bytes(raw)}
 def _inventory(folder):
-    seen=set()
+    seen=set();dirs=set()
+    allowed_dirs={str(PurePosixPath(name).parent).casefold() for name in FILES}
+    allowed_dirs.discard(".")
+    allowed_dirs|={str(parent).casefold() for name in tuple(allowed_dirs) for parent in PurePosixPath(name).parents if str(parent)!="."}
     for p in folder.rglob("*"):
-        name=p.relative_to(folder).as_posix()
-        if ordinary(p,True):continue
+        name=p.relative_to(folder).as_posix().casefold()
+        if ordinary(p,True):
+            if name not in allowed_dirs or name in dirs:raise ValueError("unexpected-directory")
+            dirs.add(name);continue
         if not ordinary(p):raise ValueError("unexpected-link-or-type")
-        if name.casefold() in seen:raise ValueError("case-alias")
-        seen.add(name.casefold())
+        if name in seen:raise ValueError("case-alias")
+        seen.add(name)
     return seen
 def _verify_tree(folder,manifest_sha,approval_sha,package_sha=None):
     if not ordinary(folder,True):raise ValueError("runtime-path")

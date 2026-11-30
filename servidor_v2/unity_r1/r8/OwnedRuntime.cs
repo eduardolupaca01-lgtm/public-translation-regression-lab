@@ -4,6 +4,8 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Servidor.UnityR8 {
@@ -27,6 +29,29 @@ namespace Servidor.UnityR8 {
             if(!File.Exists(path))return false;
             var attrs=File.GetAttributes(path);return (attrs&FileAttributes.ReparsePoint)==0&&(attrs&FileAttributes.Directory)==0;
         }
+        static string Hex(byte[] bytes) {
+            var s=new StringBuilder(bytes.Length*2);
+            foreach(byte b in bytes)s.Append(b.ToString("x2",CultureInfo.InvariantCulture));
+            return s.ToString();
+        }
+        static string ShaFile(string path) {
+            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var sha=SHA256.Create())return Hex(sha.ComputeHash(file));
+        }
+        public static void VerifyWorker(string runtime,string manifestSha) {
+            if(!Pin.IsMatch(manifestSha??"")||!SafeDirectory(runtime))throw new IOException("runtime-pin");
+            string manifest=Path.Combine(runtime,"manifest.json"),worker=Path.Combine(runtime,"UnityRuntime.exe");
+            if(!SafeFile(manifest)||!SafeFile(worker)||new FileInfo(manifest).Length>262144)throw new IOException("runtime-files");
+            // Verify the independently trusted canonical manifest BEFORE starting any executable.
+            byte[] raw=File.ReadAllBytes(manifest);
+            using(var sha=SHA256.Create())if(Hex(sha.ComputeHash(raw))!=manifestSha)throw new IOException("runtime-manifest-pin");
+            string json=Encoding.UTF8.GetString(raw);
+            var records=Regex.Matches(json,@"""UnityRuntime\.exe"":\{""sha256"":""([a-f0-9]{64})"",""size"":([0-9]+)\}");
+            long size;
+            if(records.Count!=1||!Int64.TryParse(records[0].Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out size)||
+                size<=0||new FileInfo(worker).Length!=size||ShaFile(worker)!=records[0].Groups[1].Value)
+                throw new IOException("runtime-binary-pin");
+        }
         public void Start(string gameExe,string approvalSha,string manifestSha){
             if(String.IsNullOrEmpty(gameExe)||gameExe.IndexOfAny(new char[]{'"','\r','\n','\0'})>=0||!Pin.IsMatch(approvalSha??"")||!Pin.IsMatch(manifestSha??""))throw new ArgumentException("owner session");
             string exe=Path.GetFullPath(gameExe);if(!SafeFile(exe)||!exe.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new IOException("game-exe");
@@ -37,7 +62,7 @@ namespace Servidor.UnityR8 {
             string runtime=Path.Combine(unity,"r8-runtime");
             string worker=Path.Combine(runtime,"UnityRuntime.exe");
             foreach(string path in new string[]{root,side,local,unity,runtime})if(!SafeDirectory(path))throw new IOException("owned-runtime-path");
-            if(!SafeFile(worker))throw new IOException("owned-runtime");
+            VerifyWorker(runtime,manifestSha);
             // PyInstaller transient extraction stays under the game folder.
             string temp=Path.Combine(unity,"r8-temp");
             if(!Directory.Exists(temp))Directory.CreateDirectory(temp);
