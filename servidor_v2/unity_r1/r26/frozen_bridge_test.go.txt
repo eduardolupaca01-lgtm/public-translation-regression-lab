@@ -1,0 +1,48 @@
+//go:build windows
+package main
+
+import (
+ "crypto/sha256"
+ "encoding/hex"
+ "encoding/json"
+ "os"
+ "path/filepath"
+ "testing"
+)
+
+func TestUnityR26FrozenBridge(t *testing.T) {
+ game:=os.Getenv("UNITY_R26_GAME")
+ evidence:=os.Getenv("UNITY_R26_HASHES")
+ if game==""||evidence=="" {t.Fatal("missing R26 input")}
+ root:=filepath.Dir(game)
+ dir:=filepath.Join(root,"DaggerfallUnity_Data","StreamingAssets","Text")
+ paths:=map[string]string{"catalog":filepath.Join(dir,"Internal_Strings.csv"),
+  "menu":filepath.Join(dir,"MainMenu.txt"),"quest":filepath.Join(dir,"Quests","_TUTOR__-LOC.txt")}
+ sha:=func(raw []byte)string{v:=sha256.Sum256(raw);return hex.EncodeToString(v[:])}
+ hash:=func(path string)string{t.Helper();raw,e:=os.ReadFile(path);if e!=nil||len(raw)==0||len(raw)>262144{t.Fatalf("invalid resource %v",e)};return sha(raw)}
+ state:=func(action,want,source string){t.Helper();r,e:=unityCatalogCommand(action,game,source);if e!=nil||r.State!=want{t.Fatalf("%s want %s got %v %v",action,want,r,e)}}
+ // R22's actual GUI has already installed and restored this fresh fixture.
+ // Passing the publisher GAME as the source cannot supply an OPUS payload.
+ // The embedded worker must use its complete persistent verified plans.
+ state("status","restored","")
+ beforeMenu:=hash(paths["menu"])
+ state("install","installed",game)
+ defer func(){r,e:=unityCatalogCommand("restore",game,"");if e!=nil||r.State!="restored"{t.Errorf("cleanup failed: %v %v",r,e)}}()
+ installed:=map[string]string{}
+ for k,p:=range paths{installed[k]=hash(p)}
+ if installed["menu"]==beforeMenu{t.Fatal("menu unchanged")}
+ state("restore","restored","")
+ if hash(paths["menu"])!=beforeMenu{t.Fatal("menu restore")}
+ for _,k:=range []string{"catalog","quest"}{if _,e:=os.Stat(paths[k]);!os.IsNotExist(e){t.Fatal("translation retained",k,e)}}
+ state("install","installed",game)
+ for k,p:=range paths{if hash(p)!=installed[k]{t.Fatal("cache output drift",k)}}
+ state("restore","restored","")
+ if hash(paths["menu"])!=beforeMenu{t.Fatal("menu second restore")}
+ for _,k:=range []string{"catalog","quest"}{if _,e:=os.Stat(paths[k]);!os.IsNotExist(e){t.Fatal("translation retained",k,e)}}
+ v:=map[string]any{"schema":"unity-r26-frozen-hashes-v1","installed_sha256":installed,
+  "original_menu_sha256":beforeMenu,"worker_sha256":sha(unityRuntimeBytes),"cached_reinstall_twice":true}
+ raw,e:=json.Marshal(v);if e!=nil{t.Fatal(e)}
+ f,e:=os.OpenFile(evidence,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600);if e!=nil{t.Fatal(e)}
+ if _,e=f.Write(raw);e!=nil{f.Close();t.Fatal(e)};if e=f.Close();e!=nil{t.Fatal(e)}
+ t.Log("UNITY_R26_FROZEN_WORKER_EXACT_CACHED_OUTPUT_PASS")
+}
