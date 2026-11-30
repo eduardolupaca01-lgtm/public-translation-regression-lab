@@ -33,6 +33,13 @@ class Tests(unittest.TestCase):
         for bad in ("Pulsa F5 en 10 segundos.","Pulsa F6 en 9 segundos.","Pulsa en 10 segundos."):
             self.assertRaises(ValueError,q.validate_paragraph,"Press F6 in 10 seconds.",bad)
         self.assertRaises(ValueError,q.mask,"Unknown %xx")
+    def test_arrow_is_literal_and_not_markup(self):
+        source="Controls -> Advanced."
+        self.assertEqual(q.mask(source)[1],("->",))
+        self.assertEqual(q.reconstruct(source,"Controles {ia_quest_0} Avanzado."),"Controles -> Avanzado.")
+        self.assertEqual(q.wrap(["Controles -> Avanzado."]),["<ce> Controles -> Avanzado."])
+        for bad in ("Controles > Avanzado.","<b>text</b>","A < B"):
+            self.assertRaises(ValueError,q.mask,bad)
     def test_wrap_preserves_words_and_limits(self):
         text=" ".join(["palabra"]*25)
         rows=q.wrap([text])

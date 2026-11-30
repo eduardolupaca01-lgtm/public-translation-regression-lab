@@ -26,7 +26,7 @@ RULES={
 }
 HEADER=re.compile(r"^(Message|QuestLogEntry):\s*(?:\[(\d+)\]|(\d+))\s*$")
 # Fixed physical key names and game names, not arbitrary user text.
-CONTROL=re.compile(r"\b(?:Daggerfall Unity|Daggerfall|Escape|Backspace|Mouse1|WASD|F(?:[1-9]|1[0-2])|Z|R|Q|No)\b")
+CONTROL=re.compile(r"->|\b(?:Daggerfall Unity|Daggerfall|Escape|Backspace|Mouse1|WASD|F(?:[1-9]|1[0-2])|Z|R|Q|No)\b")
 TOKEN=re.compile(r"\{ia_quest_(\d+)\}")
 SCHEMA="ia-unity-r21-quest-locale-v1"
 MAX_BYTES=256*1024
@@ -67,7 +67,7 @@ def parse(raw):
     return result
 
 def mask(text):
-    if any(c in text for c in "<>{}%\r\n\0"):raise ValueError("unsupported-message-control")
+    if any(c in text.replace("->","") for c in "<>{}%\r\n\0"):raise ValueError("unsupported-message-control")
     tokens=[]
     def replace(m):
         tokens.append(m.group());return "{ia_quest_"+str(len(tokens)-1)+"}"
@@ -95,7 +95,7 @@ def wrap(paragraphs):
     for i,p in enumerate(paragraphs):
         if i:out.append("<ce>")
         # Preserve every word; this is a character budget, NOT pixel proof.
-        if not p or p!=p.strip() or any(c in p for c in "\r\n\0<>") or len(p)>4000:
+        if not p or p!=p.strip() or any(c in p.replace("->","") for c in "\r\n\0<>") or len(p)>4000:
             raise ValueError("paragraph-shape")
         if any(len(word)>WIDTH for word in p.split()):raise ValueError("unbreakable-word")
         lines=textwrap.wrap(p,width=WIDTH,break_long_words=False,break_on_hyphens=False,replace_whitespace=False)
