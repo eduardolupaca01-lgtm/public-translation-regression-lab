@@ -49,6 +49,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(q.validate_paragraph("Press R to rest. You don't need to rest now.","Pulsa R para descansar. No necesitas descansar ahora."),"Pulsa R para descansar. No necesitas descansar ahora.")
         with patch.object(q,"RULES",{1015:("arma",)}):
             self.assertRaises(ValueError,q.semantic,1015,["When it's ready, press Z to bring it out."],["Z usa el arma."])
+    def test_weapon_context_disambiguates_draw(self):
+        parts,_=q.sentences("When it's ready, press Z to bring it out.")
+        self.assertIn("out of its sheath",parts[0])
+        with patch.object(q,"RULES",{1015:("arma",)}):
+            self.assertRaises(ValueError,q.semantic,1015,["When it's ready, press Z to bring it out."],["Presione la tecla Z para dibujar el arma."])
+            q.semantic(1015,["When it's ready, press Z to bring it out."],["Presione la tecla Z para sacar el arma de su funda."])
     def test_wrap_preserves_words_and_limits(self):
         text=" ".join(["palabra"]*25)
         rows=q.wrap([text])

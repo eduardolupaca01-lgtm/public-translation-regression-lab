@@ -96,8 +96,10 @@ def validate_paragraph(source,answer):
 HINTS=(
     ("Press No to end tutorial.", 'Press the button labeled "No" to end the tutorial.'),
     ("Now press F6 to open your inventory.", "Press the F6 key now to open your inventory."),
-    ("When it's ready, press Z to bring it out.", "When the weapon is ready, press the Z key to draw it."),
+    ("When it's ready, press Z to bring it out.", "When the weapon is ready, press the Z key to take it out of its sheath."),
     ("Swing Weapon button.", "weapon attack button."),
+    ("(ie: Elven, Dwarven).", "(for example, elven or dwarven materials)."),
+    ("at the bottom of the Controls screen, in Controls -> Advanced.", "at the bottom of the control settings screen, in Controls -> Advanced."),
     ("Press R to rest when", "Press the R key to rest when"),
     ("Press Escape and click on Save Game.", "Press the Escape key and click Save Game."),
     ("The Quicksave button, defined in Controls -> Advanced (at the bottom of the Controls screen) is something you can also use to save.",
@@ -128,7 +130,7 @@ def semantic(key,original,answers):
             raise ValueError("button-action-missing")
         if "press Z to bring it out." in source:
             if not re.search(r"(?:pulsa|presion|oprim|apriet|tecla)[^.!?]{0,36}\bZ\b",answer,re.I):raise ValueError("weapon-key-action")
-            if not re.search(r"sac|desenvain|desenfund|extra|despleg|empuñ|desenva",answer,re.I):raise ValueError("weapon-draw-action")
+            if not re.search(r"sac|desenvain|desenfund|extra|despleg|empuñ|desenva|retir",answer,re.I):raise ValueError("weapon-draw-action")
         if "Press Escape and click on Save Game." in source and not re.search(r"(?:pulsa|presion|oprim|apriet|tecla)[^.!?]{0,36}\bEscape\b",answer,re.I):
             raise ValueError("save-key-action")
         if "Press R to rest" in source and not re.search(r"(?:pulsa|presion|oprim|apriet|tecla)[^.!?]{0,36}\bR\b",answer,re.I):
