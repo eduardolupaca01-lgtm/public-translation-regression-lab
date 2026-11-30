@@ -1,0 +1,59 @@
+//go:build windows
+package main
+
+import (
+ "crypto/sha256"
+ "fmt"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+)
+
+func TestUnityR29ProfileDecode(t *testing.T) {
+ sample:=strings.Replace(pilotSample,"dfu-2019.4.40f1-cve2025","chopchop-2020.3.12f1-08alpha-x64",1)
+ sample=strings.Replace(sample,"\"rows\":42","\"rows\":11",1)
+ if r,e:=pilotDecode([]byte(sample));e!=nil||r.Rows!=11{t.Fatalf("IL2CPP wire: %v %v",r,e)}
+ for _,bad:=range []string{strings.Replace(sample,"\"rows\":11","\"rows\":42",1),
+ strings.Replace(sample,"chopchop-2020.3.12f1-08alpha-x64","foreign",1)}{
+  if _,e:=pilotDecode([]byte(bad));e==nil{t.Fatal("wrong profile admitted")}
+ }
+}
+func TestUnityR29CachedRoutes(t *testing.T) {
+ mono:=os.Getenv("UNITY_R29_MONO")
+ il:=os.Getenv("UNITY_R29_IL2CPP")
+ if mono==""||il==""{t.Fatal("missing public fixtures")}
+ aa:=filepath.Join(filepath.Dir(il),"Chop Chop_Data","StreamingAssets","aa")
+ ilPaths:=[]string{
+ filepath.Join(aa,"StandaloneWindows64","localization-string-tables-english(en)_assets_all.bundle"),
+ filepath.Join(aa,"StandaloneWindows64","menuscenes_scenes_assets","scenes","menus","mainmenu.unity_6b35390001874cc7cd930268526981e8.bundle"),
+ filepath.Join(aa,"catalog.json")}
+ old:=[]string{"10abd535843dcde02c42c114f9b1bdfacbc8acc51b18429e219f79686fdb0c8e","5276cf6b888739b8188bd847ecc30f681058b4cb96020a0fc081c70aa6cd4089","c386899a323598733e3f6ce86a9066ad76669b2ac9efaac9331dfae62952fc4f"}
+ newHashes:=[]string{"641d25ecf346c37148a112895355230489f6c558d094dd4515c291391160cba7","3edff8889fa8d8459abb7b25271bc53af5828cc1b1c9c0e3c620518ac6a0e687","f41c004e7db73891de8ad400b9950c823b44c0e9d449560647cb782d54c40ebb"}
+ hash:=func(path string)string{t.Helper();v,e:=os.ReadFile(path);if e!=nil||len(v)==0{t.Fatal(e)};return fmt.Sprintf("%x",sha256.Sum256(v))}
+ call:=func(action,game,source,want,profile string){t.Helper();r,e:=unityCatalogCommand(action,game,source);if e!=nil||r.State!=want||r.Profile!=profile{t.Fatalf("%s %s: %v %v",profile,action,r,e)}}
+ for i,p:=range ilPaths{if hash(p)!=old[i]{t.Fatal("IL2CPP initial original hash")}}
+ for _,v:=range []struct{game,profile string}{{mono,"dfu-2019.4.40f1-cve2025"},{il,"chopchop-2020.3.12f1-08alpha-x64"}}{
+  game,profile:=v.game,v.profile
+  call("status",game,"","restored",profile)
+  var prior []string
+  for n:=0;n<2;n++{
+   // The game itself cannot provide the approved model payload.
+   // Cached reinstall must therefore avoid model loading entirely.
+   call("install",game,game,"installed",profile)
+   paths:=ilPaths
+   if game==mono{
+    base:=filepath.Join(filepath.Dir(mono),"DaggerfallUnity_Data","StreamingAssets","Text")
+    paths=[]string{filepath.Join(base,"Internal_Strings.csv"),filepath.Join(base,"MainMenu.txt"),filepath.Join(base,"Quests","_TUTOR__-LOC.txt")}
+   }
+   for i,p:=range paths{
+    actual:=hash(p)
+    if game==il&&actual!=newHashes[i]{t.Fatal("IL2CPP cached output differs from native R28")}
+    if n==0{prior=append(prior,actual)}else if actual!=prior[i]{t.Fatal("cached output drift")}
+   }
+   call("restore",game,"","restored",profile)
+   if game==il{for i,p:=range ilPaths{if hash(p)!=old[i]{t.Fatal("IL2CPP cached restore drift")}}}
+  }
+ }
+ t.Log("UNITY_R29_DUAL_FROZEN_CACHE_TWICE_PASS")
+}
