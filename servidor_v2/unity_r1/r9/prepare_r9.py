@@ -19,6 +19,8 @@ def assemble(dest,version):
         (runtime/name).write_text("#define IA_UNITY_R9_NATIVE\n"+(HERE/name).read_text(encoding="utf8"),encoding="utf8")
     shutil.copyfile(HERE.parent/"r8/OwnedRuntime.cs",runtime/"OwnedRuntime.cs")
     shutil.copyfile(HERE/"NativeR9Tests.cs",tests/"NativeR9Tests.cs")
+    shutil.copyfile(HERE.parent/"r11/DialoguePager.cs",runtime/"DialoguePager.cs")
+    shutil.copyfile(HERE.parent/"r11/NativeR11PagingTests.cs",tests/"NativeR11PagingTests.cs")
     p=tests/"Servidor.UnityR5.Tests.asmdef";data=json.loads(p.read_text());data["references"].append("Unity.TextMeshPro");p.write_text(json.dumps(data),encoding="utf8")
     p=dest/"Packages/manifest.json";data=json.loads(p.read_text());data["dependencies"].update({"com.unity.modules.uielements":"1.0.0","com.unity.modules.imgui":"1.0.0","com.unity.modules.ui":"1.0.0","com.unity.modules.jsonserialize":"1.0.0"})
     p.write_text(json.dumps(data,indent=2),encoding="utf8")

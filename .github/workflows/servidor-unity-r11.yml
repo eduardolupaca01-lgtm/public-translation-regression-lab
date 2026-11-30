@@ -20,6 +20,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
       - name: R11 durable segment and priority contracts
         working-directory: servidor_v2/unity_r1/r2
         run: python -m unittest -v
@@ -32,3 +35,6 @@ jobs:
       - name: Fixed bilingual corpus quality contract (no model inference)
         working-directory: servidor_v2/unity_r1/r11
         run: python -m unittest -v test_corpus
+      - name: Dialogue pagination and exact rollback (controlled slots)
+        working-directory: servidor_v2/unity_r1/r11
+        run: dotnet run --project PagingProbe.csproj --configuration Release
