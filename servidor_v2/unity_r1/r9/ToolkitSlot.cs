@@ -28,8 +28,12 @@ namespace Servidor.UnityR9 {
         bool InsideClips(){
             Rect world=target.worldBound;
             for(VisualElement node=target.parent;node!=null;node=node.parent){
-                if(node.resolvedStyle.overflow!=Overflow.Hidden)continue;
+                // Computed overflow is not a public IResolvedStyle member in
+                // the inspected 2022/6000 player APIs. Inline overflow alone
+                // misses USS clipping. Require containment in every ancestor;
+                // overflow-visible layouts may be held, never falsely certified.
                 Rect clip=node.worldBound;
+                if(clip.width<=0||clip.height<=0||Single.IsNaN(clip.width)||Single.IsNaN(clip.height))return false;
                 if(world.xMin<clip.xMin-.1f||world.yMin<clip.yMin-.1f||world.xMax>clip.xMax+.1f||world.yMax>clip.yMax+.1f)return false;
             }
             return true;

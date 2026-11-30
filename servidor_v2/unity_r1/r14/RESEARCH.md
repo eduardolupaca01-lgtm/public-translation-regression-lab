@@ -28,3 +28,6 @@ Both publisher archives were verified and detected as Unity 2019.4.40f1 Mono wit
 - Historical source research: https://github.com/TeamPorcupine/ProjectPorcupine (Unity 5.4.2, discontinued in this repository; no validated Windows archive in this step). https://github.com/OrderOfThePorcupine/ProjectPorcupine (later community project).
 
 All external releases are CI-only, never executed or redistributed. Modern inventory is not an installation route. The Daggerfall file profile now uses independently pinned EXE, assembly and catalog hashes, rather than accepting self-issued plan fingerprints. QA fixtures replace registry only inside unit tests.
+
+### Modern reference compilation
+The publisher-pinned samples reported actual Unity 2022.3.62f1 x64 Mono (69 UnityEngine assemblies) and 6000.4.11f1 x64 Mono (83), both with a TMP reference. First modern C# build exposed CS1061 on IResolvedStyle.overflow (not public). ToolkitSlot conservatively checks containment in all ancestors instead of assuming inline overflow is the computed USS value. This can hold legitimate overflow-visible designs and is not pixel proof. Modern compilation enables TMP, Toolkit, UnityWebRequest.result and RectMask2D padding checks against the actual player metadata; no editor or game launch.
