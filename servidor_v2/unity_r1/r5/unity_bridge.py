@@ -6,7 +6,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r2"))
 from unity_pipeline import Queue
-from unity_worker_client import run_one
+from segmented_queue import run_slice
 
 KEY=re.compile(r"[0-9a-f]{64}\Z")
 class Bridge:
@@ -52,7 +52,7 @@ class Bridge:
         try:
             q=Queue(self.root)
             while not self.stop.is_set():
-                state=run_one(q,self.client,model=self.model)
+                state=run_slice(q,self.client,model=self.model)
                 if state=="idle":self.wake.wait(.1);self.wake.clear()
                 elif state=="retry":self.stop.wait(.25)
         except Exception:
