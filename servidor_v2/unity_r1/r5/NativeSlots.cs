@@ -23,11 +23,16 @@ namespace Servidor.UnityR5 {
                 if(!m.isActiveAndEnabled)continue;
                 RectTransform clip=m.GetComponent<RectTransform>();
                 Rect rect=clip.rect;
+#if UNITY_2021_1_OR_NEWER
                 Vector4 pad=m.padding;
                 for(int i=0;i<world.Length;i++){
                     Vector3 v=clip.InverseTransformPoint(world[i]);
                     if(v.x<rect.xMin+pad.x-.01f||v.x>rect.xMax-pad.z+.01f||v.y<rect.yMin+pad.y-.01f||v.y>rect.yMax-pad.w+.01f)return false;
                 }
+#else
+                // Conservative refusal until the old mask geometry is certified.
+                return false;
+#endif
             }
             return true;
         }

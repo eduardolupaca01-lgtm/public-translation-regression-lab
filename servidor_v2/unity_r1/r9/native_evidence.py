@@ -5,7 +5,8 @@ REQUIRED_NATIVE={"R11NativePagingTests.NativePageGeometryAndRestore","R9NativeTe
 "R9NativeTests.TmpFullTextAndAnimatedReveal","R9NativeTests.ToolkitNativeLabelAndInput",
 "R5NativeTests.CompleteNativeTextAndRestore","R5NativeTests.FailedNativeChoiceRollsBackGroup","R5NativeTests.NativeInputRemainsUntouched"}
 FAMILIES=("1.x","2.x","3.x","4.0-4.5","4.6-5.x","2017","2018","2019","2020","2021","2022","2023","6000.x","7000.x-preview")
-def verify_xml(paths):
+TRANSITIONAL_NATIVE={"R5NativeTests.CompleteNativeTextAndRestore","R5NativeTests.FailedNativeChoiceRollsBackGroup","R5NativeTests.NativeInputRemainsUntouched","R11NativePagingTests.NativePageGeometryAndRestore","TransitionalNativeTests.TextMeshOriginalWorldControl","TransitionalNativeTests.ImguiOriginalContentAndIconPreserved"}
+def verify_xml(paths,required=REQUIRED_NATIVE):
     seen={}
     for path in paths:
         p=Path(path)
@@ -13,13 +14,14 @@ def verify_xml(paths):
         root=ET.parse(p).getroot()
         for case in root.iter("test-case"):
             name=case.get("fullname") or case.get("full-name") or case.get("name")
-            if name in REQUIRED_NATIVE:
+            if name in required:
                 if name in seen:raise ValueError("duplicate-native-case")
                 seen[name]=case.get("result")
-    missing=REQUIRED_NATIVE-set(seen)
+    missing=required-set(seen)
     failed={k:v for k,v in seen.items() if v!="Passed"}
     if missing or failed:raise ValueError("UNITY_R9_NATIVE_EVIDENCE_INCOMPLETE")
-    return {"required":len(REQUIRED_NATIVE),"passed":len(seen)}
+    return {"required":len(required),"passed":len(seen)}
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("--results",required=True,type=Path);a=p.parse_args()
-    print("UNITY_R9_EDITOR_EVIDENCE_PASS",json.dumps(verify_xml(sorted(a.results.rglob("*.xml")))))
+    p=argparse.ArgumentParser();p.add_argument("--results",required=True,type=Path);p.add_argument("--profile",choices=("modern","transitional"),default="modern");a=p.parse_args()
+    required=TRANSITIONAL_NATIVE if a.profile=="transitional" else REQUIRED_NATIVE
+    print("UNITY_R9_EDITOR_EVIDENCE_PASS",json.dumps(verify_xml(sorted(a.results.rglob("*.xml")),required)))

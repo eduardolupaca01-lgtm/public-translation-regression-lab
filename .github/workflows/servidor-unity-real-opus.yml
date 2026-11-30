@@ -2,7 +2,7 @@ name: Servidor Unity R4-R11 - genuine OPUS corpus and frozen sidecar (no deliver
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', 'servidor_v2/unity_r1/r8/**', 'servidor_v2/unity_r1/r11/**', 'servidor_v2/unity_r1/r2/segmented_queue.py', '.github/workflows/servidor-unity-real-opus.yml']
+    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', 'servidor_v2/unity_r1/r8/**', 'servidor_v2/unity_r1/r11/corpus.py', 'servidor_v2/unity_r1/r11/probe_corpus.py', 'servidor_v2/unity_r1/r2/segmented_queue.py', '.github/workflows/servidor-unity-real-opus.yml']
   workflow_dispatch:
 permissions:
   contents: read

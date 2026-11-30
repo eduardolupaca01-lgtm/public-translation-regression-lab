@@ -1,7 +1,7 @@
 import tempfile,unittest,xml.etree.ElementTree as ET
 from pathlib import Path
 from prepare_r9 import assemble,VERSIONS
-from native_evidence import REQUIRED_NATIVE,verify_xml,FAMILIES
+from native_evidence import REQUIRED_NATIVE,TRANSITIONAL_NATIVE,verify_xml,FAMILIES
 class R9Tests(unittest.TestCase):
     def test_fixture_matrix(self):
         with tempfile.TemporaryDirectory() as d:
@@ -32,6 +32,13 @@ class R9Tests(unittest.TestCase):
             p=Path(d)/"result.xml";self.write(p)
             self.assertEqual(verify_xml([p])["passed"],len(REQUIRED_NATIVE))
             self.assertRaises(ValueError,verify_xml,[p,p])
+    def test_transitional_evidence_cannot_certify_modern_profile(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"result.xml";root=ET.Element("test-run")
+            for name in TRANSITIONAL_NATIVE:ET.SubElement(root,"test-case",fullname=name,result="Passed")
+            ET.ElementTree(root).write(p)
+            self.assertEqual(verify_xml([p],TRANSITIONAL_NATIVE)["passed"],len(TRANSITIONAL_NATIVE))
+            self.assertRaises(ValueError,verify_xml,[p])
     def test_legacy_and_preview_remain_listed(self):
         self.assertIn("1.x",FAMILIES);self.assertIn("7000.x-preview",FAMILIES)
 if __name__=="__main__":unittest.main()

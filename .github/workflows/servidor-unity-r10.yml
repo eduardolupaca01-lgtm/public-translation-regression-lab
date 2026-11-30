@@ -2,7 +2,7 @@ name: Servidor Unity R10 - five-section Windows preview (no delivery)
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r10/**', '.github/workflows/servidor-unity-r10.yml']
+    paths: ['servidor_v2/unity_r1/r10/**', 'servidor_v2/unity_r1/r2/segmented_queue.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', '.github/workflows/servidor-unity-r10.yml']
   workflow_dispatch:
 permissions:
   contents: read
