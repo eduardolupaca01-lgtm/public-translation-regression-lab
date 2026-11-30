@@ -29,9 +29,21 @@ class UnityContracts(unittest.TestCase):
             self.assertRaises(ValueError,safe_file,d,'../escape.csv')
     def test_csv_multiline_and_schema(self):
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d)/'a.csv';p.write_text('Key,ja\na,"日本語\n次の行"\n',encoding='utf8')
+            p=Path(d)/'a.csv';p.write_bytes('Key,ja\na,"日本語\n次の行"\n'.encode('utf8'))
             self.assertEqual(list(inventory_csv(d,'a.csv','ja')),[('a','日本語\n次の行')])
             p.write_text('Key,en,en\na,b,c\n');self.assertRaises(ValueError,lambda:list(inventory_csv(d,'a.csv')))
+    def test_windows_crlf_and_bom_preserved(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'a.csv'
+            p.write_bytes('Key,ja\r\na,"日本語\r\n次の行"\r\n'.encode('utf-8-sig'))
+            self.assertEqual(list(inventory_csv(d,'a.csv','ja')),[('a','日本語\r\n次の行')])
+    def test_invalid_tags_and_placeholders(self):
+        for a,b in [('Open {name}','Abre {other}'),('Open <b>now</b>','Abre <b>ahora'),('Open <b><i>now</b></i>','Abre <b><i>ahora</b></i>'),('Press [J]','Pulsa [K]'),('25% damage','50% de daño')]:
+            with self.subTest(a=a): self.assertFalse(acceptable(a,b))
+    def test_no_write_to_original(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'a.csv'; raw=b'Key,en\r\na,Start\r\n'; p.write_bytes(raw)
+            self.assertEqual(list(inventory_csv(d,'a.csv')),[('a','Start')]); self.assertEqual(p.read_bytes(),raw)
     def test_formatted_dialogue(self):
         a='<color=#f00><b>Open {player} 25%</b></color> [Enter]';b='<color=#f00><b>Abre {player} 25%</b></color> [Enter]'
         self.assertTrue(acceptable(a,b)); self.assertFalse(acceptable(a,b[:-9]));self.assertFalse(acceptable(a,b.replace('25%','20%')))
