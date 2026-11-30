@@ -110,7 +110,7 @@ namespace Servidor.UnityR5 {
                 target.verticalOverflow=VerticalWrapMode.Overflow;
                 int start=authored.Size,floor=Math.Min(start,min);
                 if(start<1)return false;
-                FitDecision fit=FullTextLayout.Choose(full,start,floor,delegate(string t,int n){return Fits(t,n);},null);
+                FitDecision fit=FullTextLayout.Choose(full,start,floor,delegate(string t,int candidateSize){return Fits(t,candidateSize);},null);
                 int n=fit.FontSize;
                 if(n==0&&maxHeight>0&&NativeGlyphs.CanGrow(target.rectTransform)){
                     var rect=target.rectTransform.rect;
@@ -187,7 +187,7 @@ namespace Servidor.UnityR5 {
                 target.maxVisibleCharacters=int.MaxValue;target.maxVisibleWords=int.MaxValue;target.maxVisibleLines=int.MaxValue;target.firstVisibleCharacter=0;
                 int start=(int)Math.Floor(authored.Size),floor=Math.Min(start,min);
                 if(start<1)return false;
-                FitDecision fit=FullTextLayout.Choose(full,start,floor,delegate(string t,int n){return Fits(t,n);},null);
+                FitDecision fit=FullTextLayout.Choose(full,start,floor,delegate(string t,int candidateSize){return Fits(t,candidateSize);},null);
                 int n=fit.FontSize;
                 if(n==0&&maxHeight>0&&NativeGlyphs.CanGrow(target.rectTransform)){
                     Vector2 bounds=Bounds();if(bounds.x<=0)return false;

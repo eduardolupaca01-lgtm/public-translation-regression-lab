@@ -2,7 +2,7 @@ name: Servidor Unity R14 - published player references and documented language f
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r14/**', 'servidor_v2/unity_r1/r8/player.py', '.github/workflows/servidor-unity-r14.yml']
+    paths: ['servidor_v2/unity_r1/r14/**', 'servidor_v2/unity_r1/r8/player.py', 'servidor_v2/unity_r1/r5/NativeSlots.cs', 'servidor_v2/unity_r1/r9/UnityOwnedHost.cs', 'servidor_v2/unity_r1/r11/prepare_transitional.py', '.github/workflows/servidor-unity-r14.yml']
   workflow_dispatch:
 permissions:
   contents: read
