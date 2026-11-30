@@ -7,6 +7,7 @@ class TestData(unittest.TestCase):
             names=set(REQUIRED)|{"TEXTURE.%03d"%i for i in range(100)}|{"ANIM0000.VID"}
             for name in sorted(names):z.writestr("DaggerfallGameFiles/arena2/"+name,b"data")
             z.writestr("DaggerfallGameFiles/arena2/old.exe",b"not executed")
+            z.writestr("DaggerfallGameFiles/arena2/auxiliary/extra.dat",b"not selected")
             if extra:z.writestr(extra,b"bad")
     def test_data_only(self):
         with tempfile.TemporaryDirectory() as d:
@@ -15,6 +16,7 @@ class TestData(unittest.TestCase):
             self.assertFalse(report["executables_extracted"]);self.assertFalse(report["native_gameplay_certified"])
             self.assertFalse((root/"out/ARENA2/OLD.EXE").exists())
             self.assertTrue((root/"out/ARENA2/ARCH3D.BSA").is_file())
+            self.assertFalse((root/"out/ARENA2/auxiliary").exists())
     def test_path_traversal_and_duplicate_rejected(self):
         for bad in ("../outside","DaggerfallGameFiles/arena2/arch3d.bsa"):
             with tempfile.TemporaryDirectory() as d:

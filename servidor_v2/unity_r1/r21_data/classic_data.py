@@ -36,11 +36,14 @@ def extract(path,dest):
             if not positions:continue
             if len(positions)!=1:raise ValueError("arena2-ambiguous")
             idx=positions[0]
-            if len(parts)!=idx+2:raise ValueError("nested-arena2")
-            prefixes.add("/".join(parts[:idx+1]).casefold())
-            leaf=parts[-1]
             if stat.S_ISLNK(i.external_attr>>16) or i.flag_bits&1:raise ValueError("unsafe-data-file")
+            # The actual public archive also contains auxiliary subfolders.
+            # The flat classic ARENA2 assets are the only allowed extraction.
+            # All paths have already passed traversal validation.
+            if len(parts)!=idx+2 or parts[0].casefold()=="__macosx":continue
+            leaf=parts[-1]
             if not DATA_EXT.search(leaf):continue
+            prefixes.add("/".join(parts[:idx+1]).casefold())
             key=leaf.upper()
             if key in selected:raise ValueError("duplicate-data-file")
             selected[key]=i
