@@ -30,6 +30,8 @@ var completed_labels: Dictionary = {}
 var rtext_owned: Dictionary = {}
 var arrow_owned: Dictionary = {}
 var legacy_label_ratio := false
+var legacy_rich_refresh := false
+var legacy_rich_owned: Dictionary = {}
 var warmup_until := 0
 var gate_active := false
 var gate_button: Button
@@ -71,6 +73,7 @@ func _ready():
         set_process_input(false)
         return
     legacy_label_ratio = version.minor < 5
+    legacy_rich_refresh = version.minor == 0
     # Export templates can have an empty res:// filesystem root. Resolve
     # the sidecar from the real executable, not the inherited working directory.
     root_dir = ProjectSettings.globalize_path("res://").trim_suffix("/")
@@ -530,6 +533,63 @@ func _track_completed(n, source: String):
             completed_labels[source]=[]
         completed_labels[source].append(weakref(n))
 
+# Godot 4.0 RichTextLabel::set_text parses the literal string and
+# NOTIFICATION_TRANSLATION_CHANGED only invalidates shaping caches.
+# From 4.1 onward the native notification applies the translation itself.
+# For 4.0, rebuild ONLY a matching, fully revealed native presentation
+# using its existing property source and our verified catalogue entry.
+# parse_bbcode/add_text change the displayed stack, not the text property.
+func _legacy_rich_render(n: RichTextLabel, value: String):
+    var scroll=n.get_v_scroll_bar()
+    var old_scroll=scroll.value if scroll!=null else 0.0
+    if n.bbcode_enabled:
+        n.parse_bbcode(value)
+    else:
+        n.clear()
+        n.add_text(value)
+    n.visible_characters=-1
+    if scroll!=null:
+        scroll.value=old_scroll
+    n.queue_redraw()
+
+func _refresh_legacy_rich(n: RichTextLabel):
+    if not legacy_rich_refresh or n.threaded or n.is_selection_enabled() or not _is_full(n):
+        return
+    var source: String=n.text
+    var rich: bool=n.bbcode_enabled
+    var original=_plan(source,rich)
+    if original.is_empty():
+        return
+    var parsed=n.get_parsed_text()
+    var id=n.get_instance_id()
+    var own=String(catalog.get_message(source))
+    var native=String(TranslationServer.translate(source))
+    if legacy_rich_owned.has(id):
+        var previous=legacy_rich_owned[id]
+        if source!=previous["source"] or rich!=previous["rich"] or parsed!=previous["parsed"]:
+            legacy_rich_owned.erase(id)
+        elif own==previous["target"] and native==own:
+            return
+        else:
+            # A locale/catalogue change invalidated an owned presentation.
+            # Restore only if the game has not changed its source or stack.
+            _legacy_rich_render(n,source)
+            legacy_rich_owned.erase(id)
+            parsed=n.get_parsed_text()
+    if own.is_empty() or own==source or native!=own or parsed!=String(original["parsed"]):
+        return
+    var translated=_plan(own,rich)
+    if translated.is_empty() or _numbers(own)!=_numbers(source):
+        return
+    if not n.is_inside_tree() or not n.is_visible_in_tree() or not _auto(n) or n.text!=source or n.get_parsed_text()!=parsed or not _is_full(n):
+        return
+    _legacy_rich_render(n,own)
+    if n.text==source and n.get_parsed_text()==String(translated["parsed"]):
+        legacy_rich_owned[id]={"source":source,"target":own,"parsed":String(translated["parsed"]),"rich":rich}
+    else:
+        # Unexpected native rendering: do not keep an unverified rewrite.
+        _legacy_rich_render(n,source)
+
 func _finish_owned_reveal(n, source: String, rich: bool):
     var own = String(catalog.get_message(source))
     if own.is_empty() or String(TranslationServer.translate(source))!=own:
@@ -755,6 +815,10 @@ func _visit(n: Node, item_budget: int) -> int:
         if n.threaded:
             omitted["format"]+=1
         else:
+            if legacy_rich_refresh and n.is_selection_enabled():
+                omitted["format"]+=1
+                return item_budget
+            _refresh_legacy_rich(n)
             _finish_owned_reveal(n,n.text,true)
             _consider(n.text,n.bbcode_enabled,_is_full(n),true,n.get_parsed_text())
             _track_completed(n,n.text)
@@ -788,6 +852,7 @@ func _track_surface(n: Node):
 func _untrack_surface(n: Node):
     rtext_owned.erase(n.get_instance_id())
     arrow_owned.erase(n.get_instance_id())
+    legacy_rich_owned.erase(n.get_instance_id())
     if surface_index.erase(n.get_instance_id()) and index_overflow>0 and index_ready:
         _begin_index()
 

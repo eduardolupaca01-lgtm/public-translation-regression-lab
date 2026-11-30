@@ -76,6 +76,8 @@ var godotBridgeLegacy12Fix43 []byte
 var godotBridgeModernFix44 []byte
 //go:embed godot_assets/bridge_modern_fix45.recovery
 var godotBridgeModernFix45 []byte
+//go:embed godot_assets/bridge_modern_fix45_qa.recovery
+var godotBridgeModernFix45QA []byte
 //go:embed godot_assets/bridge_classic3_fix44.recovery
 var godotBridgeClassic3Fix44 []byte
 //go:embed godot_assets/bridge_legacy12_fix44.recovery
@@ -142,7 +144,7 @@ func godotBridgeFor(d godotDetection)[]byte{
  if godotLegacyCandidate(d){return godotBridgeLegacy12}
  return nil
 }
-func godotModernHistory(value string)bool{return value==hash(godotBridgeR15)||value==hash(godotBridgeModernR15)||value==hash(godotBridgeModern47Fix1)||value==hash(godotBridgeModernFix21)||value==hash(godotBridgeModernFix3)||value==hash(godotBridgeModernFix33)||value==hash(godotBridgeModernFix41)||value==hash(godotBridgeModernFix42)||value==hash(godotBridgeModernFix43)||value==hash(godotBridgeModernFix44)||value==hash(godotBridgeModernFix45)}
+func godotModernHistory(value string)bool{return value==hash(godotBridgeR15)||value==hash(godotBridgeModernR15)||value==hash(godotBridgeModern47Fix1)||value==hash(godotBridgeModernFix21)||value==hash(godotBridgeModernFix3)||value==hash(godotBridgeModernFix33)||value==hash(godotBridgeModernFix41)||value==hash(godotBridgeModernFix42)||value==hash(godotBridgeModernFix43)||value==hash(godotBridgeModernFix44)||value==hash(godotBridgeModernFix45)||value==hash(godotBridgeModernFix45QA)}
 func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeModern47)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeClassic3R15)||value==hash(godotBridgeClassic3Fix21)||value==hash(godotBridgeClassic3Fix33)||value==hash(godotBridgeClassic3Fix41)||value==hash(godotBridgeClassic3Fix42)||value==hash(godotBridgeClassic3Fix43)||value==hash(godotBridgeClassic3Fix44)||godotModernHistory(value)||godotLegacyBridgeSHA(value)}
 func godotCanUpgradeBridge(d godotDetection,old string,bridge []byte)bool{
  if old==hash(bridge)||hash(bridge)!=hash(godotBridgeFor(d)){return false}

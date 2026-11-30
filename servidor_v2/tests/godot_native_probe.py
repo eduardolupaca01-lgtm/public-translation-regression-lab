@@ -131,7 +131,38 @@ func run_probe():
     add_child(styled)
     while Time.get_ticks_msec()<deadline and styled.get_parsed_text()!=expected_custom:
         await get_tree().create_timer(0.05).timeout
-    if not check(styled.text=="[b][i]Next scene" and styled.get_parsed_text()==expected_custom,"Fix4.5 implicit native styles"):return
+    if not check(styled.text=="[b][i]Next scene" and styled.get_parsed_text()==expected_custom,"Fix4.5 implicit native styles: "+JSON.stringify({"source":styled.text,"parsed":styled.get_parsed_text(),"catalogue":String(TranslationServer.translate(styled.text))})):return
+    if int(Engine.get_version_info().minor)==0:
+        if not check(bridge.legacy_rich_owned.has(styled.get_instance_id()),"Fix4.5 Godot 4.0 styled presentation was not refreshed by installed adapter"):return
+        # A warmed plain RichTextLabel must retain its original text and
+        # partial reveal even though the same key is already in the catalogue.
+        var early_rich=RichTextLabel.new()
+        early_rich.size=Vector2(650,80)
+        early_rich.text="Next scene"
+        early_rich.visible_characters=2
+        add_child(early_rich)
+        await get_tree().create_timer(0.15).timeout
+        if not check(early_rich.text=="Next scene" and early_rich.get_parsed_text()=="Next scene" and early_rich.visible_characters==2,"Fix4.5 Godot 4.0 warm partial rich text"):return
+        early_rich.visible_characters="Next scene".length()
+        while Time.get_ticks_msec()<deadline and early_rich.get_parsed_text()!=expected_custom:
+            await get_tree().create_timer(0.05).timeout
+        if not check(early_rich.text=="Next scene" and early_rich.get_parsed_text()==expected_custom and early_rich.visible_characters==-1,"Fix4.5 Godot 4.0 full original count and source"):return
+        early_rich.bbcode_enabled=true
+        early_rich.text="[color=purple]Thank you for your help.[/color]"
+        var next_expected=String(TranslationServer.translate("Thank you for your help."))
+        while Time.get_ticks_msec()<deadline and early_rich.get_parsed_text()!=next_expected:
+            await get_tree().create_timer(0.05).timeout
+        if not check(early_rich.text=="[color=purple]Thank you for your help.[/color]" and early_rich.get_parsed_text()==next_expected,"Fix4.5 Godot 4.0 new dynamic colored text"):return
+        # The same warm key with an externally appended stack must NOT be
+        # reconstructed. The non-property text is not ours to replace.
+        var foreign_stack=RichTextLabel.new()
+        foreign_stack.text="Next scene"
+        foreign_stack.add_text(" extra")
+        foreign_stack.size=Vector2(650,80)
+        add_child(foreign_stack)
+        await get_tree().create_timer(0.15).timeout
+        if not check(foreign_stack.text=="Next scene" and foreign_stack.get_parsed_text()=="Next scene extra","Fix4.5 Godot 4.0 foreign stack untouched"):return
+        print("GODOT_FIX45_LEGACY40_RICH_PRESENTATION_PASS")
     if styled.has_method("update_image"):
         var suffix="\u00a0\u00a0 "
         # Warm native state: Next scene is already in the real catalogue.
