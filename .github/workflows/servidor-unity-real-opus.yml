@@ -1,8 +1,8 @@
-name: Servidor Unity R4-R8 - verified genuine OPUS and frozen sidecar (no delivery)
+name: Servidor Unity R4-R11 - genuine OPUS corpus and frozen sidecar (no delivery)
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', 'servidor_v2/unity_r1/r8/**', '.github/workflows/servidor-unity-real-opus.yml']
+    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', 'servidor_v2/unity_r1/r5/unity_bridge.py', 'servidor_v2/unity_r1/r5/probe_mailbox_opus.py', 'servidor_v2/unity_r1/r8/**', 'servidor_v2/unity_r1/r11/**', 'servidor_v2/unity_r1/r2/segmented_queue.py', '.github/workflows/servidor-unity-real-opus.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -70,6 +70,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_HOST_BUILD_FAILED" }
             python servidor_v2/unity_r1/r8/probe_frozen.py --worker (Join-Path $dist "UnityRuntime.exe") --engine $engine --host (Join-Path $hostOut "OwnerLiveProbe.dll")
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_FROZEN_ACCEPTANCE_FAILED" }
+            python servidor_v2/unity_r1/r11/probe_corpus.py --engine $engine
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R11_CORPUS_HOLD" }
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
           }

@@ -29,3 +29,6 @@ jobs:
       - name: Existing reversible installation
         working-directory: servidor_v2/unity_r1/r8
         run: python -m unittest -v
+      - name: Fixed bilingual corpus quality contract (no model inference)
+        working-directory: servidor_v2/unity_r1/r11
+        run: python -m unittest -v test_corpus
