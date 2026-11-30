@@ -1,4 +1,6 @@
 import base64,json,struct,tempfile,unittest,zlib
+from types import SimpleNamespace
+from registry_v1 import read_registry,write_registry,MARKER,TERMINUS
 from pathlib import Path
 from catalog_graph import Catalog,local_bundle,object_at,updated_local_catalog
 from bundle_crc import crc,align
@@ -63,6 +65,53 @@ class R27Contracts(unittest.TestCase):
         raw=header.ljust(align(len(header)),b"\0")+meta+data
         self.assertEqual(crc(raw),zlib.crc32(data)&0xffffffff)
         with self.assertRaises(ValueError):crc(raw[:-1])
+    def test_registry_v1_consumes_reference_sequence_and_preserves_bytes(self):
+        def node(name,kind,children=()):
+            return SimpleNamespace(m_Name=name,m_Type=kind,m_Children=list(children),m_MetaFlag=0)
+        typ=node("type","ReferencedManagedType")
+        data=node("data","ReferencedObjectData")
+        ref=node("00000000","ReferencedObject",(typ,data))
+        version=node("version","int")
+        registry=node("references","ManagedReferencesRegistry",(version,ref))
+        payload=node("value","int")
+        def string(s):
+            raw=s.encode("utf8");return pack(len(raw))+raw+b"\0"*((-len(raw))%4)
+        def triple(t):return b"".join(string(x) for x in t)
+        original=pack(1)+triple(("Known","NS","ASM"))+pack(42)+triple(TERMINUS)
+        class Reader:
+            def __init__(self,raw):self.raw=raw;self.Position=0
+            def read_bytes(self,n):
+                if self.Position+n>len(self.raw):raise ValueError("truncated")
+                b=self.raw[self.Position:self.Position+n];self.Position+=n;return b
+            def read_int(self):return struct.unpack("<i",self.read_bytes(4))[0]
+            def align_stream(self):self.read_bytes((-self.Position)%4)
+        def read(n,r,c):
+            if n is typ:
+                out={}
+                for key in ("class","ns","asm"):
+                    out[key]=r.read_bytes(r.read_int()).decode();r.align_stream()
+                return out
+            if n is version or n is payload:return r.read_int()
+            raise AssertionError("unexpected tree")
+        resolved=[]
+        def resolve(v,asset):
+            resolved.append(v["type"]["class"])
+            if v["type"]["class"]!="Known":raise ValueError("unknown-reference")
+            return payload
+        config=SimpleNamespace(assetsfile=None,as_dict=True)
+        r=Reader(original+pack(99))
+        value=read_registry(registry,r,config,read,resolve)
+        self.assertEqual(value,{MARKER:original})
+        self.assertEqual(resolved,["Known"])
+        self.assertEqual(r.read_int(),99)
+        class Writer:
+            Position=0
+            def write_bytes(self,v):self.result=v
+        writer=Writer()
+        write_registry(value,registry,writer,config,None)
+        self.assertEqual(writer.result,original)
+        with self.assertRaises(ValueError):read_registry(registry,Reader(original[:-4]),config,read,resolve)
+        with self.assertRaises(ValueError):read_registry(registry,Reader(pack(1)+triple(("Bad","NS","ASM"))+pack(42)+triple(TERMINUS)),config,read,resolve)
     def test_label_eligibility_and_semantics(self):
         row={"table":"Buttons_en","bundle":"known","asset":"a","path_id":1,"id":42,"key":"NewGame","source":"New Game"}
         self.assertEqual(labels.validate_label(row),row)

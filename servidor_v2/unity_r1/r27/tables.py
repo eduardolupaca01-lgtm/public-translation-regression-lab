@@ -11,6 +11,7 @@ import il2cpp_catalog as previous
 from catalog_graph import Catalog,updated_local_catalog
 import labels
 from bundle_crc import crc
+from registry_v1 import legacy_typetrees
 from player import relative_parts,digest
 PINS={"localization-string-tables-english(en)_assets_all.bundle":"10abd535843dcde02c42c114f9b1bdfacbc8acc51b18429e219f79686fdb0c8e",
       "localization-string-tables-english_assets_all.bundle":"904086d355f5b111f6852f01bdc2b9f6065b3550c1a4ffb4ce80189f30b67f41"}
@@ -57,7 +58,7 @@ def metadata_empty(v):
 
 def parse_tree(obj):
     if obj.type.name!="MonoBehaviour":raise ValueError("table-object-type")
-    tree=obj.read_typetree()
+    with legacy_typetrees():tree=obj.read_typetree()
     if not isinstance(tree,dict):raise ValueError("table-object-shape")
     return tree
 
@@ -93,11 +94,15 @@ def read_tables(mapping,paths):
         obj=obj_candidates[0]
         if not any(f is obj.assets_file for f in bundles[m["bundle"]].files.values()):
             raise ValueError("table-wrong-bundle:"+name)
-        tree=parse_tree(obj)
+        try:tree=parse_tree(obj)
+        except Exception as error:
+            raise ValueError("stringtable-typetree:"+name+":"+str(error)[:180]) from error
         locale=tree.get("m_LocaleId")
         if tree.get("m_Name")!=name or not isinstance(locale,dict) or locale.get("m_Code")!="en":
             raise ValueError("table-name-or-locale:"+name)
-        shared_obj=ptr(tree.get("m_SharedData"),obj.assets_file,env);shared=parse_tree(shared_obj)
+        shared_obj=ptr(tree.get("m_SharedData"),obj.assets_file,env)
+        try:shared=parse_tree(shared_obj)
+        except Exception as error:raise ValueError("shared-typetree:"+name+":"+str(error)[:180]) from error
         if shared.get("m_TableCollectionName")!=name[:-3] or not isinstance(shared.get("m_Entries"),list):
             raise ValueError("shared-table-identity:"+name)
         keymap={}
@@ -167,7 +172,13 @@ def staged_roundtrip(catalog,raw,mapping,paths,env,bundles,records,plan,report):
         entries[0]["m_Localized"]=labels.answer(row,row["answer"])
     for name,tree in expected.items():
         obj=records[name]["object"]
-        obj.save_typetree(tree)
+        # No-op encoding must reproduce the entire original object, including
+        # its managed-reference registry and padding, before any mutation.
+        original_object=obj.get_raw_data()
+        with legacy_typetrees():
+            if obj.save_typetree(records[name]["tree"])!=original_object:
+                raise ValueError("no-op-object-serialization-drift:"+name)
+            obj.save_typetree(tree)
         rel=mapping[name]["bundle"]
         selected_objects.add((rel,next(k for k,v in bundles[rel].files.items() if v is obj.assets_file),obj.path_id))
         new_bundles[rel]=None
