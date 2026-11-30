@@ -7,7 +7,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 from prepare_r9 import assemble,VERSIONS
 sys.path.insert(0,str(HERE.parent/"r8"))
-from installer import build_package,install,restore,sidecar
+from installer import build_package,install,restore,sidecar,operation_lock
 from player import inspect,digest
 
 def make_player_project(project,version):
@@ -36,6 +36,16 @@ def verify_receipt(path,version,backend,reopen):
     return data
 def exact_originals(root):
     return {f.relative_to(root).as_posix():digest(f) for f in root.rglob("*") if f.is_file() and "IA Traductora" not in f.relative_to(root).parts}
+def wait_worker_idle(game,seconds=120):
+    # The first player's EOF may close the worker asynchronously. Never start
+    # the second player until the prior owned session releases its OS lock.
+    deadline=time.monotonic()+seconds
+    while True:
+        try:
+            with operation_lock(sidecar(game)):return
+        except RuntimeError as error:
+            if str(error)!="UNITY_SESSION_OR_OPERATION_ACTIVE" or time.monotonic()>=deadline:raise
+            time.sleep(.25)
 def run(editor,worker,engine,version,backend,evidence):
     if os.name!="nt":raise RuntimeError("UNITY_R9_WINDOWS_EDITOR_REQUIRED")
     if version not in VERSIONS or not editor.is_file() or not worker.is_file() or not engine.is_dir() or evidence.exists():
@@ -62,6 +72,7 @@ def run(editor,worker,engine,version,backend,evidence):
                 result=subprocess.run(player_args(exe,pin,pins["manifest_sha256"],path,reopened),timeout=420)
                 if result.returncode!=0:raise RuntimeError("UNITY_R9_PLAYER_FAILED")
                 reports.append(verify_receipt(path,version,backend,reopened))
+                wait_worker_idle(game)
             cache=sidecar(game)/"unity-r2.sqlite3"
             # Wait for the owned worker lock to be released, not for an arbitrary PID.
             deadline=time.monotonic()+120

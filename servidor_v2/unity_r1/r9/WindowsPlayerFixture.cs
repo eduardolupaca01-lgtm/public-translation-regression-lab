@@ -55,6 +55,7 @@ namespace Servidor.UnityFixture {
             }finally{Destroy(image);}
         }
         IEnumerator Start(){
+            Application.runInBackground=true;
             bool ok=false;
             yield return Execute(delegate(bool passed){ok=passed;});
             Application.Quit(ok?0:2);

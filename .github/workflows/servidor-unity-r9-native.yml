@@ -2,7 +2,7 @@ name: Servidor Unity R9 - actual licensed native editor tests (not delivery)
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r9/NativeR9Tests.cs', 'servidor_v2/unity_r1/r9/prepare_r9.py', 'servidor_v2/unity_r1/r11/DialoguePager.cs', 'servidor_v2/unity_r1/r11/NativeR11PagingTests.cs', 'servidor_v2/unity_r1/r11/prepare_transitional.py', 'servidor_v2/unity_r1/r11/TransitionalNativeTests.cs', 'servidor_v2/unity_r1/r12/DynamicText.cs', 'servidor_v2/unity_r1/r12/NativeDynamicTests.cs', '.github/workflows/servidor-unity-r9-native.yml']
+    paths: ['servidor_v2/unity_r1/r9/NativeR9Tests.cs', 'servidor_v2/unity_r1/r9/prepare_r9.py', 'servidor_v2/unity_r1/r11/DialoguePager.cs', 'servidor_v2/unity_r1/r11/NativeR11PagingTests.cs', 'servidor_v2/unity_r1/r11/prepare_transitional.py', 'servidor_v2/unity_r1/r11/TransitionalNativeTests.cs', 'servidor_v2/unity_r1/r12/DynamicText.cs', 'servidor_v2/unity_r1/r12/NativeDynamicTests.cs', 'servidor_v2/unity_r1/r13/activation.py', '.github/workflows/servidor-unity-r9-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,17 +10,20 @@ jobs:
   authorization:
     runs-on: ubuntu-latest
     steps:
-      - name: Require an authorized configured Unity activation
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Require a complete authorized Unity activation configuration
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-        shell: bash
-        run: |
-          if [[ -z "$UNITY_LICENSE" && -z "$UNITY_SERIAL" ]]; then
-            echo "::error::UNITY_R9_HOLD_AUTHORIZED_EDITOR_LICENSE_REQUIRED"
-            echo "HOLD: no authorized Unity activation configured; no native certification" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+          UNITY_LICENSING_SERVER: ${{ secrets.UNITY_LICENSING_SERVER }}
+        run: python servidor_v2/unity_r1/r13/activation.py
   native:
     needs: authorization
     runs-on: ubuntu-latest
@@ -48,6 +51,7 @@ jobs:
         with:
           projectPath: .unity-r9-native
           unityVersion: auto
+          unityLicensingServer: ${{ secrets.UNITY_LICENSING_SERVER }}
           cliVersion: v0.1.77
           testMode: playmode
           coverageEnabled: false
@@ -88,6 +92,7 @@ jobs:
         with:
           projectPath: .unity-r11-transitional
           unityVersion: auto
+          unityLicensingServer: ${{ secrets.UNITY_LICENSING_SERVER }}
           cliVersion: v0.1.77
           testMode: playmode
           coverageEnabled: false
