@@ -1,6 +1,7 @@
 import struct,tempfile,unittest
 from pathlib import Path
 from qa_audio import configs,audio_environment,config_paths
+from native_dialogue import centered_message,tile_references,find_parchment,text_crop,yellow_ink
 import gameplay as g
 from PIL import Image
 import numpy as np
@@ -105,6 +106,38 @@ class GameplayContracts(unittest.TestCase):
             for name in ('bad\nload-module','bad"quote','bad space','x'*110):
                 with self.subTest(name=name):
                     with self.assertRaises(ValueError):config_paths(Path(d)/name)
+    def test_known_say_message_read_from_exact_quest(self):
+        raw=b"Quest: _BRISIEN\nQRC:\nMessage:  1025\n<ce> You wake and look.\n<ce> The cave.\n\nQBN:\n say 1025 \n"
+        self.assertEqual(centered_message(raw,"_BRISIEN",1025),"You wake and look. The cave.")
+        for bad in (raw.replace(b"say 1025",b"prompt 1025"),raw.replace(b"Message:  1025",b"Message:  1010"),
+                    raw.replace(b"<ce> The cave.",b"<lt> The cave.")):
+            with self.assertRaises(ValueError):centered_message(bad,"_BRISIEN",1025)
+        with self.assertRaises(ValueError):centered_message(raw,"_TUTOR__",1025)
+    def test_original_parchment_corners_ignore_game_world(self):
+        rng=np.random.default_rng(343)
+        pal=rng.integers(10,240,(256,3),dtype=np.uint8)
+        raw=rng.integers(1,255,(9,22,22),dtype=np.uint8)
+        refs=tile_references(raw.tobytes(),pal.tobytes())
+        image=np.zeros((200,320,3),dtype=np.uint8)
+        # Same 154x132 native centered panel as the failure evidence.
+        x,y=83,34
+        for i,cx,cy in ((0,x,y),(2,x+132,y),(6,x,y+110),(8,x+132,y+110)):
+            image[cy:cy+22,cx:cx+22]=pal[raw[i]]
+        score,box,_=find_parchment(Image.fromarray(image),refs)
+        self.assertGreaterEqual(score,.99);self.assertEqual(box,(83,34,237,166))
+        image[y:y+22,x:x+22]=0
+        self.assertLess(find_parchment(Image.fromarray(image),refs)[0],.80)
+    def test_text_crop_excludes_native_choices(self):
+        image=Image.new("RGB",(960,600))
+        self.assertEqual(text_crop(image,(83,34,237,166)).size,(408,342))
+        self.assertEqual(text_crop(image,(83,34,237,166),(128,145)).size,(408,279))
+    def test_yellow_glyphs_not_brown_background(self):
+        image=np.zeros((80,200,3),dtype=np.uint8);image[:]=(154,113,61)
+        image[18:40,35:90]=(243,239,44)
+        ink=yellow_ink(Image.fromarray(image))
+        self.assertIsNotNone(ink)
+        self.assertEqual(ink.size,(158,92))
+        self.assertIsNone(yellow_ink(Image.new("RGB",(200,80),(154,113,61))))
     def test_wrong_publisher_source_rejected(self):
         import json
         record=json.loads((g.HERE/"approved_answers.json").read_text())

@@ -13,6 +13,7 @@ for part in ("r2","r5","r8","r14","r16","r21","r21_data","r23"):
 import native_start as native
 import quest_locale as quest
 from qa_audio import isolated_audio
+from native_dialogue import BRISIEN_REL,centered_message,tile_references,find_parchment,text_crop,readings
 from player import ordinary,digest,inside
 
 TEMPLATES={
@@ -211,12 +212,9 @@ def evidence_text(text,expected,other,anchors,threshold=.76):
             and all(re.search(r"\b"+re.escape(" ".join(normalized(anchor)))+r"\b",words) for anchor in anchors))
 
 def ocr(image,language):
-    # This is limited to the actual native message area. OCR is a QA proxy
-    # for visible text, not a replacement for a visual font/line-fit review.
-    from PIL import ImageOps
-    grey=ImageOps.autocontrast(image.convert("L"))
+    # CI-only reading of an independently identified native parchment.
     results=[]
-    for variant in (grey,ImageOps.invert(grey)):
+    for variant in readings(image):
         buf=io.BytesIO();variant.save(buf,format="PNG")
         r=subprocess.run(["tesseract","stdin","stdout","-l",language,"--psm","6"],input=buf.getvalue(),
             stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=False)
@@ -229,6 +227,7 @@ class Driver:
         self.templates={k:template(arena,v) for k,v in TEMPLATES.items()}
         self.race=race_point(inside(arena,"TAMRIEL2.IMG").read_bytes())
         self.buttons=button_templates(arena)
+        self.parchment=tile_references(inside(arena,"SPOP.RCI").read_bytes(),inside(arena,"ART_PAL.COL").read_bytes())
         self.window=None;self.bounds=None;self.last_frame=None
     def check(self):
         if self.proc.poll() is not None:raise RuntimeError("player-exited:"+str(self.proc.poll()))
@@ -363,31 +362,65 @@ class Driver:
         self.wait("reflex");self.click(282,183)
         self.wait("summary");self.click(282,183)
         self.report["character_summary_confirmed"]=True
-    def dialogue(self,label,expected,other,anchors,timeout=60,skip_video=False):
-        deadline=time.monotonic()+timeout;best=0.0;best_text="";skips=0
+    def dialogue(self,label,expected,other,anchors,timeout=60,before=()):
+        deadline=time.monotonic()+timeout;best=0.0;best_text="";best_panel=-1.0;seen=set()
+        dismissed=self.report.setdefault("dismissed_native_messages",[])
         while time.monotonic()<deadline:
             image=self.capture()
-            # Native dialogs are centered; crop within the actual client.
-            w,h=image.size;crop=image.crop((round(w*.06),round(h*.12),round(w*.94),round(h*.88)))
-            for text in ocr(crop,"eng+spa"):
+            panel_score,box,corners=find_parchment(image,self.parchment)
+            best_panel=max(best_panel,panel_score)
+            if box is None or panel_score<.80:
+                time.sleep(.65);continue
+            pair_score,point=find_button_pair(image,self.buttons["yes"],self.buttons["no"])
+            has_choices=point is not None and pair_score>=.84
+            if has_choices and not (box[0]<=point[0]<box[2] and box[1]<=point[1]<box[3]):
+                time.sleep(.65);continue
+            crop=text_crop(image,box,point if has_choices else None)
+            key=hashlib.sha256(crop.tobytes()).hexdigest()
+            if key in seen or len(seen)>=128:
+                time.sleep(.7);continue
+            seen.add(key)
+            candidates=ocr(crop,"eng+spa")
+            for text in candidates:
                 score=coverage(text,expected)
                 if score>best:best=score;best_text=text[:1200]
-                if evidence_text(text,expected,other,anchors):
-                    entry={"message":label,"ordered_token_recall":round(coverage(text,expected),4),
+                # A prompt is never accepted from an unbuttoned story window.
+                if has_choices and evidence_text(text,expected,other,anchors):
+                    entry={"message":label,"ordered_token_recall":round(score,4),
                            "expected_tokens":len(normalized(expected)),"ocr_text":text.strip(),
-                           "frame_sha256":hashlib.sha256(crop.tobytes()).hexdigest(),"visible_text":True}
+                           "frame_sha256":key,"visible_text":True,
+                           "native_parchment_score":round(panel_score,4),
+                           "native_choice_pair_score":round(pair_score,4)}
                     self.report["dialogues"].append(entry)
                     print("UNITY_R24_NATIVE_DIALOGUE "+json.dumps(entry,ensure_ascii=True),flush=True)
                     return image
-            if skip_video and skips<3:
-                # Native cinematic windows respond to Escape; the actual
-                # yes/no prompt does not permit Escape cancellation.
-                self.key("Escape");skips+=1
-            time.sleep(1)
-        self.report["last_dialogue"]={"message":label,"best_ordered_token_recall":round(best,4),"best_native_reading":best_text}
+            # The narrative and page 1 use the real Say action without buttons.
+            # Dismiss only a known source message, after independent UI and
+            # content proof. Never send Return to an unknown/default-No prompt.
+            if not has_choices:
+                accepted=None
+                for previous,authored,keys in before:
+                    if any(v["message"]==previous for v in dismissed):continue
+                    for text in candidates:
+                        if evidence_text(text,authored,expected,keys,threshold=.62):
+                            accepted=(previous,text,coverage(text,authored));break
+                    if accepted is not None:break
+                if accepted is not None:
+                    previous,text,score=accepted
+                    entry={"message":previous,"ordered_token_recall":round(score,4),
+                           "ocr_text":text.strip(),"native_parchment_score":round(panel_score,4),
+                           "frame_sha256":key,"choice_pair_absent":True}
+                    # Source Quest.ShowMessagePopup sets ClickAnywhereToClose.
+                    self.click((box[0]+box[2])/2,(box[1]+box[3])/2)
+                    dismissed.append(entry)
+                    print("UNITY_R24_DISMISSED_NATIVE_MESSAGE "+json.dumps(entry,ensure_ascii=True),flush=True)
+            time.sleep(.65)
+        self.report["last_dialogue"]={"message":label,"best_ordered_token_recall":round(best,4),
+            "best_native_reading":best_text,"best_native_parchment_score":round(best_panel,4),
+            "unique_native_text_frames":len(seen)}
         raise RuntimeError("dialogue-not-verified:"+str(label))
 
-def run_player(player,root,profiles,arena,plan,raw,mode,report,env):
+def run_player(player,root,profiles,arena,plan,raw,intro_raw,mode,report,env):
     log=root/"unity-engine.log";paths=native.log_paths(player,root,profiles)
     args=[str(player),"-screen-width","960","-screen-height","720","-screen-fullscreen","0",
           "-popupwindow","-force-glcore","-logFile",str(log)]
@@ -398,22 +431,22 @@ def run_player(player,root,profiles,arena,plan,raw,mode,report,env):
             driver.create_character()
             source=quest.parse(raw)
             english=" ".join(source[1010][1]);spanish=" ".join(plan["messages"]["1010"])
+            intro=centered_message(intro_raw,"_BRISIEN",1025)
+            page1=centered_message(raw,"_TUTOR__",1012)
+            known_intro=("_BRISIEN.1025",intro,("daggerfall","storm","cave"))
+            known_page1=("_TUTOR__.1012",page1,("keybinds","controls","weapon"))
             if mode=="translated":
-                driver.dialogue(1010,spanish,english,("tutorial actualizado","jugabilidad","quieres usar"),360,False)
+                driver.dialogue(1010,spanish,english,("tutorial actualizado","jugabilidad","quieres usar"),
+                    timeout=360,before=(known_intro,))
                 report["first_native_translation"]=True
-                # A visually located actual Yes button triggers message 1012,
-                # then the native clock triggers 1013; neither is simulated.
                 driver.choose_pair("yes","no","tutorial-accepted")
-                first=" ".join(source[1013][1])
-                second=" ".join(plan["messages"]["1013"])
-                # 1012 is outside the existing six-message translation plan.
-                # It has no Yes/No buttons, so dismiss it with Return after
-                # allowing the native message to become visible.
-                time.sleep(2);driver.key("Return")
-                driver.dialogue(1013,second,first,("inventario","armadura","F6"),80)
+                first=" ".join(source[1013][1]);second=" ".join(plan["messages"]["1013"])
+                driver.dialogue(1013,second,first,("inventario","armadura","F6"),
+                    timeout=100,before=(known_intro,known_page1))
                 report["native_choice_advanced"]=True
             else:
-                driver.dialogue(1010,english,spanish,("updated tutorial","basics of gameplay","want to use"),360,False)
+                driver.dialogue(1010,english,spanish,("updated tutorial","basics of gameplay","want to use"),
+                    timeout=360,before=(known_intro,))
                 report["original_native_dialogue"]=True
             report["native_ready"]=native.ready(driver.check())
             if not report["native_ready"]:raise RuntimeError("native-readiness-lost")
@@ -435,7 +468,7 @@ def main():
     p.add_argument("--out",type=Path,required=True);a=p.parse_args()
     if sys.platform!="linux":raise RuntimeError("linux-visual-runner-only")
     record=json.loads((HERE/"approved_answers.json").read_text(encoding="utf8"))
-    report={"schema":"unity-r24-native-gameplay-fix4-v1","mode":a.mode,"pass":False,
+    report={"schema":"unity-r24-native-gameplay-fix5-v1","mode":a.mode,"pass":False,
         "wizard":[],"dialogues":[],"first_native_translation":False,
         "native_choice_advanced":False,"original_native_dialogue":False,
         "full_game_certified":False,"all_unity_versions_certified":False}
@@ -447,11 +480,13 @@ def main():
             game=player.parent;gamefiles,inventory=native.stage_data(player,assets)
             arena=gamefiles/"ARENA2"
             source=inside(game,quest.SUFFIX);raw=source.read_bytes()
+            intro_source=inside(game,BRISIEN_REL);intro_raw=intro_source.read_bytes()
+            centered_message(intro_raw,"_BRISIEN",1025);centered_message(raw,"_TUTOR__",1012)
             plan=approved_plan(raw,record)
             target=game/quest.DEST
             if target.exists() or target.is_symlink():raise RuntimeError("preexisting-localization")
             target.parent.mkdir(parents=True,exist_ok=True)
-            tracked={p:digest(p) for p in (player,menu,source,inside(game,"DaggerfallUnity_Data/Managed/Assembly-CSharp.dll"))}
+            tracked={p:digest(p) for p in (player,menu,source,intro_source,inside(game,"DaggerfallUnity_Data/Managed/Assembly-CSharp.dll"))}
             tracked.update({p:digest(p) for p in arena.iterdir() if ordinary(p)})
             report.update({"data_files":inventory["data_files"],"data_archive_sha256":data["archive_sha256"],
                            "world_assets_verified":data["world_assets_verified"],
@@ -469,7 +504,7 @@ def main():
                     if target.read_bytes()!=quest.render(raw,plan):raise RuntimeError("native-sidecar-bytes")
                 from visual_probe import clean_environment
                 with isolated_audio(root,clean_environment("linux",root),report) as env:
-                    run_player(player,root,profiles,arena,plan,raw,a.mode,report,env)
+                    run_player(player,root,profiles,arena,plan,raw,intro_raw,a.mode,report,env)
             finally:
                 if installed:
                     report["restored"]=quest.restore(game,raw,plan)=="restored" and not target.exists()
