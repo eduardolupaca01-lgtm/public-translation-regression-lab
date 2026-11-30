@@ -98,17 +98,7 @@ jobs:
             $env:UNITY_R15_SERVIDOR=$full
             Push-Location (Join-Path $root "staged")
             try {
-              go test ./cmd/servidor -run '^TestUnityR15ActualFrozenPilot
-          } finally {
-            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
-          }
-      - name: Cleanup failed build
-        if: always()
-        shell: pwsh
-        run: |
-          $root=Join-Path $env:RUNNER_TEMP "unity-r15-preview"
-          if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
- -count=1 -v -timeout=15m
+              go test ./cmd/servidor -run '^TestUnityR15ActualFrozenPilot$' -count=1 -v -timeout=15m
               if ($LASTEXITCODE -ne 0) { throw "UNITY_R15_FROZEN_PILOT_HOLD" }
             } finally { Pop-Location }
             python servidor_v2/unity_r1/r15/real_fixture.py --out $published --verify
