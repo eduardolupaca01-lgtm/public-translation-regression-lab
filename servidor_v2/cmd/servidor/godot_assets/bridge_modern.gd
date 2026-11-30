@@ -798,6 +798,18 @@ func _visit_conversation_arrow(n: RichTextLabel) -> bool:
 func _domain_available() -> bool:
     return TranslationServer.has_method("get_or_add_domain") and TranslationServer.has_method("remove_domain") and TranslationServer.has_method("has_domain")
 
+# Godot 4.4 introduced translation domains, but the enabled flag
+# arrived in 4.5. In 4.4 domains are intrinsically enabled.
+# Do not call a missing method, and keep opt-outs in later versions.
+func _domain_usable(domain) -> bool:
+    if domain==null:
+        return false
+    if domain.has_method("is_enabled") and not bool(domain.call("is_enabled")):
+        return false
+    if domain.has_method("is_pseudolocalization_enabled") and bool(domain.call("is_pseudolocalization_enabled")):
+        return false
+    return true
+
 func _domain_language(domain) -> String:
     var language=locale
     if domain.has_method("get_locale_override"):
@@ -842,7 +854,7 @@ func _visit_native_domain(n: Control) -> bool:
         var own=display_domains[id]
         if eligible_surface and String(n.call("get_translation_domain"))==own["name"] and n.get("text")==own["source"] and TranslationServer.call("has_domain",own["original"]):
             var original=TranslationServer.call("get_or_add_domain",own["original"])
-            if _domain_language(original)==own["language"] and String(original.call("translate",own["source"]))==own["visible"]:
+            if _domain_usable(original) and _domain_language(original)==own["language"] and String(original.call("translate",own["source"]))==own["visible"]:
                 return true
         _release_display_domain(n)
     if not eligible_surface:
@@ -852,7 +864,7 @@ func _visit_native_domain(n: Control) -> bool:
         return false
     var original_name=String(n.call("get_translation_domain"))
     var original=TranslationServer.call("get_or_add_domain",original_name)
-    if not original.call("is_enabled") or original.call("is_pseudolocalization_enabled"):
+    if not _domain_usable(original):
         return false
     var language=_domain_language(original)
     if not language in ["en","ja"]:

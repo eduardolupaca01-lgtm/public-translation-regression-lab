@@ -222,6 +222,10 @@ func run_probe():
     if TranslationServer.has_method("get_or_add_domain") and TranslationServer.get_locale().begins_with("en"):
         var native_name="qa.native.localized"
         var original_domain=TranslationServer.call("get_or_add_domain",native_name)
+        if not check(bridge._domain_usable(original_domain),"Fix4.7 native domain capability check"):return
+        if int(Engine.get_version_info().minor)==4:
+            if not check(not original_domain.has_method("is_enabled"),"Fix4.7 official 4.4 domain API"):return
+            print("GODOT_FIX47_44_DOMAIN_WITHOUT_ENABLED_PASS")
         var native_catalog=Translation.new()
         native_catalog.locale=TranslationServer.get_locale()
         native_catalog.add_message("QA_ROLE_KEY","Next scene")
@@ -236,7 +240,7 @@ func run_probe():
         parent.add_child(localized)
         while Time.get_ticks_msec()<deadline and String(localized.tr(localized.text))!=expected_custom:
             await get_tree().create_timer(0.05).timeout
-        if not check(localized.text=="QA_ROLE_KEY" and String(localized.tr(localized.text))==expected_custom and String(original_domain.call("translate","QA_ROLE_KEY"))=="Next scene","Fix4.7 native localized option and original catalogue"):return
+        if not check(localized.text=="QA_ROLE_KEY" and String(localized.tr(localized.text))==expected_custom and String(original_domain.call("translate","QA_ROLE_KEY"))=="Next scene","Fix4.7 native localized option and original catalogue: "+JSON.stringify({"domain":String(localized.call("get_translation_domain")),"source":localized.text,"rendered":String(localized.tr(localized.text)),"original":String(original_domain.call("translate","QA_ROLE_KEY")),"enabled_api":original_domain.has_method("is_enabled")})):return
         localized.text="QA_NEXT_KEY"
         var expected_next=String(TranslationServer.translate("Thank you for your help."))
         while Time.get_ticks_msec()<deadline and String(localized.tr(localized.text))!=expected_next:
@@ -249,6 +253,16 @@ func run_probe():
         parent.add_child(blocked)
         await get_tree().create_timer(0.15).timeout
         if not check(not bridge.display_domains.has(blocked.get_instance_id()) and blocked.text=="QA_ROLE_KEY","Fix4.7 explicit auto-disable protected"):return
+        if original_domain.has_method("set_enabled"):
+            original_domain.call("set_enabled",false)
+            while Time.get_ticks_msec()<deadline and bridge.display_domains.has(localized.get_instance_id()):
+                await get_tree().create_timer(0.05).timeout
+            if not check(not bridge.display_domains.has(localized.get_instance_id()) and String(localized.call("get_translation_domain"))==native_name and localized.text=="QA_NEXT_KEY" and String(localized.tr(localized.text))=="QA_NEXT_KEY","Fix4.7 disabled original domain respected"):return
+            original_domain.call("set_enabled",true)
+            while Time.get_ticks_msec()<deadline and String(localized.tr(localized.text))!=expected_next:
+                await get_tree().create_timer(0.05).timeout
+            if not check(bridge.display_domains.has(localized.get_instance_id()) and String(localized.tr(localized.text))==expected_next,"Fix4.7 reenabled domain resumes translation"):return
+            print("GODOT_FIX47_DOMAIN_ENABLE_TRANSITIONS_PASS")
         var owned_name=String(localized.call("get_translation_domain"))
         localized.queue_free()
         await get_tree().process_frame

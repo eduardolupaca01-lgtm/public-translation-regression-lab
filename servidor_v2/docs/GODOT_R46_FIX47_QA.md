@@ -1,0 +1,5 @@
+# Fix4.7 QA — native domain capability compatibility
+
+Run 46360824425: 54 successful jobs, Godot 4.4.1 Windows native export failed at "Fix4.7 native localized option and original catalogue", and final delivery skipped. The public safe regression workflow passed. The official Godot 4.4.1 TranslationDomain implementation has no is_enabled/set_enabled API (its translate method always resolves the locale); 4.5+ exposes those methods. The previous adapter called is_enabled unconditionally, preventing the new fallback on 4.4.1.
+
+Check capability before invoking optional enabled/pseudolocalization methods. Preserve explicit domain disable in later versions, also when a previously owned presentation is active. Keep original source keys, locale and native catalogues. Preserve exact previous adapter bytes for recovery. Extend native tests for the 4.4 API, original-catalogue assertion diagnostics and enable/disable transitions where supported; keep all previous assertions and 56 delivery jobs. No changes to PCK/extension support, preparation limits, SQLite or other engines. Requires fresh runtime validation.
