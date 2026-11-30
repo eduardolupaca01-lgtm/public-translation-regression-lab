@@ -14,6 +14,7 @@ HERE=Path(__file__).resolve().parent
 for part in ("r24","r25","r16"):
     sys.path.insert(0,str(HERE.parent/part))
 import materialize as m
+import scene_route
 from visual_ocr import VisualReader, preflight, search_variants, assess_region, recognized_words
 from windows_input import WinDesktop
 from visual_probe import win_window,frame
@@ -289,6 +290,11 @@ def main():
             original=m.snapshot(player.parent)
             report["original_files"]=len(original)
             report["exact_r27_bytes"]=True
+            changes,scene_proof=scene_route.extend_isolated(root,changes,v.discovery,v.plan,v.evidence)
+            report["main_menu_scene_roundtrip"]=scene_proof
+            # Preparation must not have mutated the extracted player.
+            if m.snapshot(player.parent)!=original:
+                raise RuntimeError("scene-preparation-mutated-player")
             try:
                 report["game_executed"]=True
                 run_session(player,root,plan,"original",report)
@@ -313,6 +319,7 @@ def main():
             finally:
                 report["originals_unchanged"]=m.snapshot(player.parent)==original
             report["pass"]=(report["originals_unchanged"] and report.get("exact_restore") is True
+                and report.get("main_menu_scene_roundtrip",{}).get("changed_objects")==3
                 and report.get("only_approved_resources_changed") is True
                 and report.get("save_preserved_through_restore") is True
                 and [s["label"] for s in report["sessions"]]==["original","translated","restored"]

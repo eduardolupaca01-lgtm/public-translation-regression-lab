@@ -1,4 +1,4 @@
-name: Servidor Unity R28 Fix2 - native menu regions, isolated preparation and restore
+name: Servidor Unity R28 Fix3 - native TMP scene labels and StringTables
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -79,7 +79,7 @@ jobs:
           "R25_TESSDATA_DIR=$data" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0 pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
-      - name: Exact R27 candidate in the stock IL2CPP game, real controls and restore
+      - name: Exact R27 tables and native scene labels in stock IL2CPP, real controls and restore
         run: python servidor_v2/unity_r1/r28/native.py --discovery .r28-discovery/discovery.json --plan .r28-opus/r27-opus.json --evidence .r28-roundtrip/r27-roundtrip.json --out r28-native.json
       - uses: actions/upload-artifact@v4
         if: always()
