@@ -1,0 +1,7 @@
+# Fix4.5 — keyed image and native translated stack correction
+
+Run 46317568932: 45/56 successful, ten modern runtime tests failed, final package omitted. Godot 4.0 and 4.1 reject a static reference to RichTextLabel.UPDATE_COLOR at parse time because keyed images were added in 4.2. The remaining logs failed "Fix4.5 arrow display and original image".
+
+Official RichTextLabel::_apply_translation calls atr(text), while get_text returns the original text property. The fixture constructed its arrow dialogue after publishing the same source to the native catalogue. Accept the verified already-localized rendered stack without mutating that source or arrow; continue to reconstruct only the exact original authored stack when a real late translation is available. Respect foreign native catalogues. Separate the native warm path from the late rebuild path with an untranslated complete BBCode key and existing model segment, retaining the four exact SQLite keys and inference counts. Check original partial reveal, translated rendering, adapter-owned rebuild and image size changes through the original keyed update API. Early versions must pass all supported paths without referencing missing constants. No proprietary game content. All existing delivery gates remain mandatory. Preserve exact previous modern bridge bytes for recovery.
+
+The cause of the remaining assertion failure is supported by the native setter semantics and test order; the new run must verify it. No changes to GoZen, paths, story INI, worker, other engines or model weights.

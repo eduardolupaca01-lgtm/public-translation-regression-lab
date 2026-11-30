@@ -25,6 +25,11 @@ class FixtureCompositionTests(unittest.TestCase):
                 self.assertIn("Fix4.3 F10 collapse must not cancel preparation", script)
                 self.assertIn("Fix4.3 initial ready before full inventory", script)
                 self.assertIn("Fix4.3 bounded timeout", script)
+                self.assertIn("GODOT_FIX45_NATIVE_WARM_ARROW_PASS", script)
+                self.assertIn("GODOT_FIX45_NATIVE_LATE_ARROW_PASS", script)
+                self.assertIn('ClassDB.class_get_integer_constant("RichTextLabel","UPDATE_SIZE")', script)
+                self.assertNotIn("RichTextLabel.UPDATE_COLOR", script)
+                self.assertNotIn("RichTextLabel.UPDATE_SIZE", script)
         self.assertIn(REAL_MARKER, real_script())
         self.assertIn("write_receipt(JSON.stringify(observed))", real_script())
 

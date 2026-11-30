@@ -55,6 +55,16 @@ func check(ok: bool, reason: String) -> bool:
         get_tree().quit(1)
     return ok
 
+func check_arrow_key(n: RichTextLabel) -> bool:
+    # Discover the native bitfield at runtime. The class member does not
+    # exist on 4.0/4.1 and a static reference breaks parsing even in a guard.
+    if not check(ClassDB.class_has_integer_constant("RichTextLabel","UPDATE_SIZE"),"Fix4.5 keyed image size capability"):return false
+    var mask=ClassDB.class_get_integer_constant("RichTextLabel","UPDATE_SIZE")
+    var old_width=n.get_content_width()
+    n.call("update_image","next_arrow",mask,null,80,80)
+    var new_width=n.get_content_width()
+    return check(new_width>old_width+10,"Fix4.5 original keyed image must remain updateable: "+str(old_width)+" -> "+str(new_width))
+
 func _ready():
     en = make_label("Thank you for your help.",20)
     ja = make_label("おはようございます。",65)
@@ -123,18 +133,50 @@ func run_probe():
         await get_tree().create_timer(0.05).timeout
     if not check(styled.text=="[b][i]Next scene" and styled.get_parsed_text()==expected_custom,"Fix4.5 implicit native styles"):return
     if styled.has_method("update_image"):
+        var suffix="\u00a0\u00a0 "
+        # Warm native state: Next scene is already in the real catalogue.
+        # Assert the rendered Spanish, not an unnecessary property rewrite.
         var dialogue_owner=load("res://2_CutsceneSystem/DialogueCanvas.gd").new()
         add_child(dialogue_owner)
         dialogue_owner.build("Next scene")
         var dialogue_label=dialogue_owner.dialogue_label
+        if not check(not bridge._conversation_arrow_contract(dialogue_label).is_empty(),"Fix4.5 verified arrow contract"):return
+        if not check(dialogue_label.get_parsed_text()==expected_custom+suffix,"Fix4.5 native warm initial parsed="+JSON.stringify(dialogue_label.get_parsed_text())):return
         await get_tree().create_timer(0.15).timeout
-        if not check(dialogue_label.text=="Next scene" and dialogue_label.visible_characters==2,"Fix4.5 arrow preserves partial reveal"):return
+        if not check(dialogue_label.text=="Next scene" and dialogue_label.visible_characters==2,"Fix4.5 warm arrow preserves partial reveal"):return
         dialogue_label.visible_characters=-1
-        while Time.get_ticks_msec()<deadline and dialogue_label.text!=expected_custom:
+        await get_tree().create_timer(0.15).timeout
+        if not check(dialogue_label.text=="Next scene" and dialogue_label.get_parsed_text()==expected_custom+suffix and dialogue_label.visible_characters==-1,"Fix4.5 warm native arrow display"):return
+        if not check_arrow_key(dialogue_label):return
+        print("GODOT_FIX45_NATIVE_WARM_ARROW_PASS")
+
+        # Late presentation state: use a new full BBCode source whose
+        # segment is already in memory, but whose complete key is absent
+        # from the native catalogue. This exercises the actual rebuild,
+        # not only a previously translated native control.
+        var late_owner=load("res://2_CutsceneSystem/DialogueCanvas.gd").new()
+        add_child(late_owner)
+        var late_source="[b]Next scene[/b]"
+        var late_target="[b]"+expected_custom+"[/b]"
+        if not check(String(TranslationServer.translate(late_source))==late_source,"Fix4.5 late fixture requires untranslated full key"):return
+        late_owner.build(late_source)
+        var late_label=late_owner.dialogue_label
+        if not check(late_label.get_parsed_text()=="Next scene"+suffix,"Fix4.5 late initial parsed="+JSON.stringify(late_label.get_parsed_text())):return
+        await get_tree().create_timer(0.15).timeout
+        if not check(late_label.text==late_source and late_label.visible_characters==2 and late_label.get_parsed_text()=="Next scene"+suffix,"Fix4.5 late arrow preserves partial reveal"):return
+        late_label.visible_characters=-1
+        while Time.get_ticks_msec()<deadline and late_label.text!=late_target:
             await get_tree().create_timer(0.05).timeout
-        if not check(dialogue_label.text==expected_custom and dialogue_label.get_parsed_text()==expected_custom+"\u00a0\u00a0 " and dialogue_label.visible_characters==-1,"Fix4.5 arrow display and original image"):return
-        dialogue_label.call("update_image","next_arrow",RichTextLabel.UPDATE_COLOR,null,0,0,Color.WHITE)
+        if not check(late_label.text==late_target and late_label.get_parsed_text()==expected_custom+suffix and late_label.visible_characters==-1,"Fix4.5 late arrow display: "+JSON.stringify({"source":late_label.text,"parsed":late_label.get_parsed_text(),"visible":late_label.visible_characters})):return
+        if not check(bridge.arrow_owned.has(late_label.get_instance_id()),"Fix4.5 rebuild was not performed by the installed adapter"):return
+        if not check_arrow_key(late_label):return
+        print("GODOT_FIX45_NATIVE_LATE_ARROW_PASS")
         print("GODOT_FIX45_NATIVE_ARROW_DISPLAY_PASS")
+    else:
+        # The keyed native image API is absent on early 4.x. The normal
+        # rich text and custom controls above still have to pass.
+        if not check(int(Engine.get_version_info().minor)<2,"Fix4.5 missing required native keyed image API"):return
+        print("GODOT_FIX45_NATIVE_KEYED_IMAGE_UNAVAILABLE_EARLY4")
     print("GODOT_FIX44_CUSTOM_DISPLAY_AND_FORMAT_PASS")
     var key=InputEventKey.new()
     key.pressed=true

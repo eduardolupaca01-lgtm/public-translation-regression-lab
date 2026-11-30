@@ -676,6 +676,19 @@ func _visit_conversation_arrow(n: RichTextLabel) -> bool:
         if source==own["target"] and parsed==own["parsed"]:
             return true
         arrow_owned.erase(id)
+    # A native Label may already have published this exact source.
+    # RichTextLabel.set_text translates the rendered stack but preserves
+    # its original text property. Do not rebuild a correct native stack
+    # merely because the source property still contains English.
+    var native=String(TranslationServer.translate(source))
+    if native!=source:
+        var native_plan=_plan(native,n.bbcode_enabled)
+        if not native_plan.is_empty() and parsed==String(native_plan["parsed"])+suffix:
+            return true
+        # Respect the game's own translations, even if the current
+        # externally appended stack cannot be reconciled with them.
+        if String(catalog.get_message(source))!=native:
+            return true
     var plan=_plan(source,n.bbcode_enabled)
     if plan.is_empty() or parsed!=String(plan["parsed"])+suffix:
         # An unrecognized stack is never overwritten.
