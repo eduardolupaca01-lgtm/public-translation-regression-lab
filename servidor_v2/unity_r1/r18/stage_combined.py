@@ -17,6 +17,7 @@ def stage(source,dest,worker):
     path.write_text(s,encoding="utf8")
     # The previous UI regression contract is rerun with the new wire schema.
     path=target/"pilot_ui_windows_test.go";s=path.read_text(encoding="utf8").replace("TestUnityR15","TestUnityR18").replace("ia-unity-r15-pilot-v1","ia-unity-r18-pilot-v1").replace('"rows":6','"rows":8')
+    s=once(s, r'\"rows\":6', r'\"rows\":8')
     s=once(s,'!pilotAllowed("installed","restore")','!pilotAllowed("installed","restore")||!pilotAllowed("pending","restore")')
     s=once(s,'game,source:=os.Getenv("UNITY_R15_GAME"),os.Getenv("UNITY_R15_SERVIDOR")','game,source:=os.Getenv("UNITY_R18_GAME"),os.Getenv("UNITY_R18_SERVIDOR")')
     s=once(s,' assert("status","available","")', ''' menu:=filepath.Join(filepath.Dir(target),"MainMenu.txt")
