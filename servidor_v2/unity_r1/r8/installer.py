@@ -61,6 +61,10 @@ def manifest_data(data):
         checked_hash(entry["sha256"]);total+=entry["size"]
     if total>MAX_TOTAL:raise ValueError("runtime-size")
     return data["files"]
+def model_identity(engine):
+    """Persistent cache identity excludes changes to the frozen launcher bytes."""
+    files=manifest_data(read_json(inside(engine,MANIFEST)))
+    return sha_bytes(canonical({"policy":"unity-r8-structured-v1","models":{name:files[name] for name in sorted(REQUIRED)}}))
 def build_package(worker,engine,output):
     worker=Path(worker);engine=root_dir(engine);output=Path(output)
     if not ordinary(worker) or pe(worker)!="x64":raise ValueError("runtime-x64-required")

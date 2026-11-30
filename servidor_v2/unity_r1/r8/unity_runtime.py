@@ -3,7 +3,7 @@ No external process discovery, game launching, game code patching or global file
 """
 import argparse,json,os,sys
 from pathlib import Path
-from installer import verify_installed,sidecar,operation_lock
+from installer import verify_installed,sidecar,operation_lock,model_identity
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r5"))
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r2"))
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"worker"))
@@ -33,7 +33,7 @@ def run_session(exe,approval_sha,manifest_sha,input_stream,output_stream,client_
         # Parent must send a first line and keep its pipe open.
         if input_stream.readline(128)!="IA_UNITY_START_V1\n":raise ValueError("session-start")
         client=client_factory(engine)
-        bridge=Bridge(exe.parent,client,manifest_sha)
+        bridge=Bridge(exe.parent,client,model_identity(engine))
         try:
             port=bridge.start()
             output_stream.write(json.dumps({"schema":"ia-unity-mailbox-v1","port":port,"token":bridge.token},separators=(",",":"))+"\n");output_stream.flush()

@@ -63,4 +63,20 @@ class BridgeTests(unittest.TestCase):
                 r=await_result(port,b,a["id"])
                 self.assertEqual(r["state"],"rejected");self.assertNotIn("translated",r)
             finally:b.close()
+    def test_old_model_jobs_are_not_translated_by_new_model(self):
+        from unity_pipeline import Queue
+        with tempfile.TemporaryDirectory() as d:
+            q=Queue(d)
+            old=q.enqueue("context","en","Open",model="old",priority=0);q.close()
+            fake=Fake();b=Bridge(d,fake,"new");port=b.start()
+            try:
+                self.assertEqual(post(port,b.token,"/v1/result",{"id":old})["state"],"unknown")
+                self.assertEqual(b.status()["counts"],{})
+                result=request(port,b,"menu","one","Save")
+                self.assertEqual(await_result(port,b,result["id"])["translated"],"Guardar")
+                self.assertEqual(fake.calls,[("en","Save")])
+            finally:b.close()
+            q=Queue(d)
+            try:self.assertEqual(q.db.execute("SELECT state FROM queue WHERE id=?",(old,)).fetchone(),("pending",))
+            finally:q.close()
 if __name__=="__main__":unittest.main()

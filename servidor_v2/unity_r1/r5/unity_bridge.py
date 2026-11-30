@@ -20,7 +20,7 @@ class Bridge:
     def _read(self,key):
         q=Queue(self.root)
         try:
-            row=q.db.execute("SELECT state FROM queue WHERE id=?",(key,)).fetchone()
+            row=q.db.execute("SELECT state FROM queue WHERE id=? AND model=?",(key,self.model)).fetchone()
             if row is None:return {"id":key,"state":"unknown"}
             state=row[0];result={"id":key,"state":state}
             if state=="done":
@@ -45,14 +45,14 @@ class Bridge:
         return self._read(body["id"])
     def status(self):
         q=Queue(self.root)
-        try:return {"schema":"ia-unity-mailbox-v1","active":not self.stop.is_set() and not self.failed.is_set(),"counts":q.counts()}
+        try:return {"schema":"ia-unity-mailbox-v1","active":not self.stop.is_set() and not self.failed.is_set(),"counts":dict(q.db.execute("SELECT state,count(*) FROM queue WHERE model=? GROUP BY state",(self.model,)))}
         finally:q.close()
     def _work(self):
         q=None
         try:
             q=Queue(self.root)
             while not self.stop.is_set():
-                state=run_one(q,self.client)
+                state=run_one(q,self.client,model=self.model)
                 if state=="idle":self.wake.wait(.1);self.wake.clear()
                 elif state=="retry":self.stop.wait(.25)
         except Exception:

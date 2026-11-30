@@ -2,7 +2,7 @@ import contextlib,io,json,os,subprocess,sys,tempfile,threading,time,unittest,zip
 from pathlib import Path
 from fixtures import make_game,tiny_package,write_pe,write_serialized
 from player import inspect,verify_owner,digest,pe,relative_parts
-from installer import install,restore,reactivate,verify_installed,operation_lock,sidecar,FILES,MANIFEST,RECEIPT
+from installer import install,restore,reactivate,verify_installed,operation_lock,sidecar,FILES,MANIFEST,RECEIPT,model_identity,build_package
 from unity_runtime import run_session
 
 def installed(root,backend="mono",steam=False,arch="x64"):
@@ -104,6 +104,19 @@ class InstallerTests(unittest.TestCase):
             p=runtime/"user-note.txt";p.write_bytes(b"keep")
             self.assertRaises(ValueError,restore,exe.parent,pins["manifest_sha256"],approval)
             self.assertEqual(p.read_bytes(),b"keep")
+    def test_model_cache_identity_survives_worker_rebuild(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);exe,approval,package,pins=installed(root);activate(exe,approval,package,pins)
+            runtime,_=verify_installed(exe,approval,pins["manifest_sha256"])
+            original=model_identity(runtime)
+            self.assertEqual(restore(exe.parent,pins["manifest_sha256"],approval),"restored")
+            worker=root/"build"/"UnityRuntime.exe";worker.write_bytes(worker.read_bytes()+b"new worker")
+            package2=root/"build"/"runtime2.zip"
+            pins2=build_package(worker,root/"build"/"engine",package2)
+            self.assertNotEqual(pins2["manifest_sha256"],pins["manifest_sha256"])
+            activate(exe,approval,package2,pins2)
+            runtime2,_=verify_installed(exe,approval,pins2["manifest_sha256"])
+            self.assertEqual(model_identity(runtime2),original)
     def test_lock_rejects_concurrent_and_releases(self):
         with tempfile.TemporaryDirectory() as d:
             exe,approval,package,pins=installed(Path(d));activate(exe,approval,package,pins)

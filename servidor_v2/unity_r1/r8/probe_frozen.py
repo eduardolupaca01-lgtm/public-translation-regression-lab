@@ -1,6 +1,7 @@
 """Acceptance of the actual frozen Unity sidecar on Windows. Synthetic game
 layout; real OPUS, actual C# process host, no native Unity claim or public payload."""
 import argparse,json,sqlite3,subprocess,tempfile
+from contextlib import closing
 from pathlib import Path
 from fixtures import make_game
 from installer import build_package,install,verify_installed,restore,reactivate,sidecar
@@ -27,18 +28,27 @@ def run(worker,engine,host):
             raise RuntimeError("UNITY_R8_FROZEN_HOST_FAILED")
         for x in required:print(x)
         cache=sidecar(exe.parent)/"unity-r2.sqlite3"
-        with sqlite3.connect(cache) as db:
+        # The sqlite3 context manager commits/rolls back but does not close.
+        # Explicitly release the test's own handle before moving/deleting the game.
+        with closing(sqlite3.connect(cache)) as db:
             assert db.execute("PRAGMA integrity_check").fetchone()==("ok",)
             assert db.execute("SELECT state,count(*) FROM queue GROUP BY state").fetchall()==[("done",2)]
             assert db.execute("SELECT min(attempts),max(attempts) FROM queue").fetchone()==(1,1)
-        # sqlite3 context managers do not close connections; open once explicitly.
-        del db
         assert restore(exe.parent,pins["manifest_sha256"],approval)=="restored"
         assert not runtime.exists() and cache.is_file()
         assert reactivate(exe,pins["manifest_sha256"],approval,pins["package_sha256"])=="reactivated"
         assert original_hashes(exe.parent)==before
-        assert restore(exe.parent,pins["manifest_sha256"],approval)=="restored"
+        moved=exe.parent.with_name("Trasladado 日本語")
+        exe.parent.rename(moved)
+        relocated=moved/exe.name
+        verify_installed(relocated,approval,pins["manifest_sha256"])
+        assert original_hashes(moved)==before
+        with closing(sqlite3.connect(sidecar(moved)/"unity-r2.sqlite3")) as db:
+            assert db.execute("SELECT count(*) FROM queue WHERE state='done'").fetchone()==(2,)
+        assert restore(moved,pins["manifest_sha256"],approval)=="restored"
         print("UNITY_R8_FROZEN_INSTALL_REAL_OPUS_REOPEN_RESTORE_PASS")
+        print("UNITY_R8_GAME_FOLDER_RELOCATED_NO_OPEN_HANDLES")
+    print("UNITY_R8_TEMP_TREE_REMOVED")
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     for name in ("worker","engine","host"):p.add_argument("--"+name,required=True,type=Path)

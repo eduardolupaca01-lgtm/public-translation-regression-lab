@@ -36,9 +36,9 @@ class WorkerClient:
             raise PermanentError("invalid-response")
         return result["translated"]
 
-def run_one(queue,client):
+def run_one(queue,client,model=None):
     """One claimed source at a time, allowing foreground priority between sources."""
-    claimed=queue.claim(1,lease_seconds=300)
+    claimed=queue.claim(1,lease_seconds=300,model=model)
     if not claimed:return "idle"
     key,lease,lang,source,_=claimed[0]
     try:

@@ -191,16 +191,17 @@ class Queue:
               VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET priority=min(priority,excluded.priority)""",
               (key,context,lang,source,model,priority))
         return key
-    def claim(self,limit=6,lease_seconds=120):
+    def claim(self,limit=6,lease_seconds=120,model=None):
         if type(limit) is not int or not 1<=limit<=6 or lease_seconds<=0:raise ValueError("lease-limit")
+        if model is not None and (not isinstance(model,str) or not model):raise ValueError("model-filter")
         now=time.time()
         self.db.execute("BEGIN IMMEDIATE")
         try:
             self.db.execute("""UPDATE queue SET state=CASE WHEN attempts>=3 THEN 'rejected' ELSE 'pending' END,
                error=CASE WHEN attempts>=3 THEN 'lease-expired' ELSE NULL END,lease=NULL,expires=NULL
-               WHERE state='running' AND expires<=?""",(now,))
-            rows=self.db.execute("""SELECT id,lang,source,priority FROM queue WHERE state='pending'
-               ORDER BY priority,attempts,id LIMIT ?""",(limit,)).fetchall()
+               WHERE state='running' AND expires<=? AND (? IS NULL OR model=?)""",(now,model,model))
+            rows=self.db.execute("""SELECT id,lang,source,priority FROM queue WHERE state='pending' AND (? IS NULL OR model=?)
+               ORDER BY priority,attempts,id LIMIT ?""",(model,model,limit)).fetchall()
             result=[]
             for key,lang,source,priority in rows:
                 token=uuid.uuid4().hex
