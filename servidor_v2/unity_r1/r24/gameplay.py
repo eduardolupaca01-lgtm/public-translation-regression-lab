@@ -12,6 +12,7 @@ for part in ("r2","r5","r8","r14","r16","r21","r21_data","r23"):
     sys.path.insert(0,str(HERE.parent/part))
 import native_start as native
 import quest_locale as quest
+from qa_audio import isolated_audio
 from player import ordinary,digest,inside
 
 TEMPLATES={
@@ -316,7 +317,8 @@ class Driver:
         # profile, model, source file, or any account information.
         from PIL import Image
         self.report["native_failure_signals"]={k:v for k,v in native.signals(self.paths,self.root).items()
-            if k in ("arena2_validated","content_reader","hud_initialized","exceptions","fatal")}
+            if k in ("arena2_validated","content_reader","hud_initialized","exceptions","fatal",
+                     "exception_stacks","log_hints","native_stack_symbols","texture_read_error")}
         if self.last_frame is None:return
         self.report["last_screen_matches"]={k:round(template_score(self.last_frame,v),4) for k,v in self.templates.items()}
         self.report["last_screen_sha256"]=hashlib.sha256(self.last_frame.tobytes()).hexdigest()
@@ -385,12 +387,10 @@ class Driver:
         self.report["last_dialogue"]={"message":label,"best_ordered_token_recall":round(best,4),"best_native_reading":best_text}
         raise RuntimeError("dialogue-not-verified:"+str(label))
 
-def run_player(player,root,profiles,arena,plan,raw,mode,report):
-    from visual_probe import clean_environment
+def run_player(player,root,profiles,arena,plan,raw,mode,report,env):
     log=root/"unity-engine.log";paths=native.log_paths(player,root,profiles)
     args=[str(player),"-screen-width","960","-screen-height","720","-screen-fullscreen","0",
           "-popupwindow","-force-glcore","-logFile",str(log)]
-    env=clean_environment("linux",root)
     with (root/"stdout.log").open("wb") as stdout:
         proc=subprocess.Popen(args,cwd=player.parent,env=env,stdout=stdout,stderr=subprocess.STDOUT)
         try:
@@ -399,7 +399,7 @@ def run_player(player,root,profiles,arena,plan,raw,mode,report):
             source=quest.parse(raw)
             english=" ".join(source[1010][1]);spanish=" ".join(plan["messages"]["1010"])
             if mode=="translated":
-                driver.dialogue(1010,spanish,english,("tutorial actualizado","jugabilidad","quieres usar"),120,True)
+                driver.dialogue(1010,spanish,english,("tutorial actualizado","jugabilidad","quieres usar"),360,False)
                 report["first_native_translation"]=True
                 # A visually located actual Yes button triggers message 1012,
                 # then the native clock triggers 1013; neither is simulated.
@@ -413,7 +413,7 @@ def run_player(player,root,profiles,arena,plan,raw,mode,report):
                 driver.dialogue(1013,second,first,("inventario","armadura","F6"),80)
                 report["native_choice_advanced"]=True
             else:
-                driver.dialogue(1010,english,spanish,("updated tutorial","basics of gameplay","want to use"),120,True)
+                driver.dialogue(1010,english,spanish,("updated tutorial","basics of gameplay","want to use"),360,False)
                 report["original_native_dialogue"]=True
             report["native_ready"]=native.ready(driver.check())
             if not report["native_ready"]:raise RuntimeError("native-readiness-lost")
@@ -435,7 +435,7 @@ def main():
     p.add_argument("--out",type=Path,required=True);a=p.parse_args()
     if sys.platform!="linux":raise RuntimeError("linux-visual-runner-only")
     record=json.loads((HERE/"approved_answers.json").read_text(encoding="utf8"))
-    report={"schema":"unity-r24-native-gameplay-fix2-v1","mode":a.mode,"pass":False,
+    report={"schema":"unity-r24-native-gameplay-fix3-v1","mode":a.mode,"pass":False,
         "wizard":[],"dialogues":[],"first_native_translation":False,
         "native_choice_advanced":False,"original_native_dialogue":False,
         "full_game_certified":False,"all_unity_versions_certified":False}
@@ -463,7 +463,9 @@ def main():
                     if quest.publish(game,raw,plan)!="installed":raise RuntimeError("native-quest-publish")
                     installed=True
                     if target.read_bytes()!=quest.render(raw,plan):raise RuntimeError("native-sidecar-bytes")
-                run_player(player,root,profiles,arena,plan,raw,a.mode,report)
+                from visual_probe import clean_environment
+                with isolated_audio(root,clean_environment("linux",root),report) as env:
+                    run_player(player,root,profiles,arena,plan,raw,a.mode,report,env)
             finally:
                 if installed:
                     report["restored"]=quest.restore(game,raw,plan)=="restored" and not target.exists()

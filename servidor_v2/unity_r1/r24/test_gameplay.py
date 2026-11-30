@@ -1,4 +1,6 @@
-import struct,unittest
+import struct,tempfile,unittest
+from pathlib import Path
+from qa_audio import configs,audio_environment,config_paths
 import gameplay as g
 from PIL import Image
 import numpy as np
@@ -84,6 +86,25 @@ class GameplayContracts(unittest.TestCase):
         self.assertFalse(g.evidence_text(en,es,en,anchors))
         self.assertFalse(g.evidence_text("Daggerfall Unity tutorial",es,en,anchors))
         self.assertFalse(g.evidence_text("tutorial actualizado jugabilidad quieres usar",es,en,anchors))
+    def test_audio_config_uses_private_socket_and_sink(self):
+        with tempfile.TemporaryDirectory(prefix="r24qa-") as d:
+            root=Path(d)
+            pulse,alsa=configs(root)
+            self.assertIn("module-null-sink sink_name=r24qa",pulse)
+            self.assertIn("auth-cookie-enabled=yes",pulse)
+            self.assertNotIn("auth-anonymous",pulse)
+            self.assertIn("unix:"+str(root/"native"),alsa)
+            self.assertIn("type pulse",alsa)
+            env=audio_environment({"HOME":d,"PULSE_SERVER":"old","ALSA_CONFIG_PATH":"old"},root)
+            self.assertEqual(env["PULSE_SERVER"],"unix:"+str(root/"native"))
+            self.assertEqual(env["PULSE_COOKIE"],str(root/"cookie"))
+            self.assertEqual(env["ALSA_CONFIG_PATH"],str(root/"alsa.conf"))
+            self.assertEqual(env["HOME"],d)
+    def test_audio_path_rejects_config_injection(self):
+        with tempfile.TemporaryDirectory(prefix="r24qa-") as d:
+            for name in ('bad\nload-module','bad"quote','bad space','x'*110):
+                with self.subTest(name=name):
+                    with self.assertRaises(ValueError):config_paths(Path(d)/name)
     def test_wrong_publisher_source_rejected(self):
         import json
         record=json.loads((g.HERE/"approved_answers.json").read_text())

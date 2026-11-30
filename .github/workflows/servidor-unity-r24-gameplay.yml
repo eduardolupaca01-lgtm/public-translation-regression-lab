@@ -1,4 +1,4 @@
-name: Servidor Unity R24 Fix2 - reflex controls and native tutorial
+name: Servidor Unity R24 Fix3 - native cinematics and tutorial
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -37,7 +37,7 @@ jobs:
       - name: CI-only graphics and bounded native text evidence
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb xdotool libgl1-mesa-dri libglu1-mesa tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa
+          sudo apt-get install -y xvfb xdotool libgl1-mesa-dri libglu1-mesa pulseaudio pulseaudio-utils alsa-utils libasound2-plugins tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa
           python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
       - name: Actual publisher player and native tutorial choices
         run: xvfb-run -a -s "-screen 0 1280x960x24" python servidor_v2/unity_r1/r24/gameplay.py --mode ${{ matrix.mode }} --out r24-gameplay.json
