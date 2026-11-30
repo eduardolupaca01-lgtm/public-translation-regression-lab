@@ -49,7 +49,9 @@ def translate(raw,infer):
     return {"schema":SCHEMA,"source_sha256":sha(raw),"source":{k:rows[k] for k in KEYS},
             "translated":translations,"actual_model":True,"native_certified":False}
 
-def apply(raw,plan):
+def apply(raw,plan,keys=KEYS):
+    keys=tuple(keys)
+    if not keys or len(keys)!=len(set(keys)) or not set(keys).issubset(KEYS):raise ValueError("selected-keys")
     if set(plan)!={"schema","source_sha256","source","translated","actual_model","native_certified"} or plan["schema"]!=SCHEMA or plan["source_sha256"]!=sha(raw) or plan["actual_model"] is not True or plan["native_certified"] is not False:
         raise ValueError("plan-shape")
     rows=read_menu(raw)
@@ -61,13 +63,13 @@ def apply(raw,plan):
     out=[]
     for line in text.splitlines(keepends=True):
         key=line.partition(",")[0].strip()
-        if key not in KEYS:out.append(line);continue
+        if key not in keys:out.append(line);continue
         m=re.fullmatch(r"([ \t]*[A-Za-z][A-Za-z0-9_]*,[ \t]*)([^\r\n]*)(\r\n|\r|\n)?",line)
         if not m or m.group(2).strip()!=rows[key]:raise ValueError("selected-row-shape")
         trailing=m.group(2)[len(m.group(2).rstrip(" \t")):]
         out.append(m.group(1)+plan["translated"][key]+trailing+(m.group(3) or ""))
     result=bom+"".join(out).encode("utf8")
-    wanted=dict(rows);wanted.update(plan["translated"])
+    wanted=dict(rows);wanted.update({k:plan["translated"][k] for k in keys})
     if read_menu(result)!=wanted:raise ValueError("changed-unselected-row")
     return result
 

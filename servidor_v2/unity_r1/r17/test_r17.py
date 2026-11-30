@@ -1,0 +1,33 @@
+import sys,unittest
+from pathlib import Path
+from PIL import Image,ImageDraw
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r16"))
+from menu_table import apply,read_menu,translate
+from compare_pixels import comparison
+
+class Tests(unittest.TestCase):
+    def test_only_one_menu_key_changes(self):
+        raw=b"schema: *key,text\r\nexit, Exit\r\nhiddenFolders, Show Hidden Folders\r\nother, Original\r\n"
+        p=translate(raw,lambda _,s:{"Exit":"Salir","Show Hidden Folders":"Mostrar carpetas ocultas"}[s])
+        self.assertEqual(apply(raw,p,("exit",)),raw.replace(b"exit, Exit",b"exit, Salir"))
+        self.assertEqual(apply(raw,p,("hiddenFolders",)),raw.replace(b"Show Hidden Folders",b"Mostrar carpetas ocultas"))
+        for bad in ((),("exit","exit"),("other",)):self.assertRaises(ValueError,apply,raw,p,bad)
+    def images(self,y=640):
+        a=Image.new("RGB",(960,720),(5,20,35));b=a.copy()
+        ImageDraw.Draw(a).rectangle((440,y,470,y+10),fill=(180,180,150))
+        ImageDraw.Draw(b).rectangle((440,y,485,y+10),fill=(180,180,150))
+        return a,b
+    def test_causal_region_and_restore(self):
+        a,b=self.images();panel,r=comparison([a,a],[b,b],[a,a],"exit")
+        self.assertGreater(r["stable_changed_pixels"],35);self.assertTrue(r["restored"]);self.assertGreater(panel.height,10)
+    def test_unchanged_or_wrong_region_or_no_restore_fails(self):
+        a,b=self.images()
+        self.assertRaises(RuntimeError,comparison,[a,a],[a,a],[a,a],"exit")
+        self.assertRaises(RuntimeError,comparison,[a,a],[b,b],[b,b],"exit")
+        a,b=self.images(100)
+        self.assertRaises(RuntimeError,comparison,[a,a],[b,b],[a,a],"exit")
+    def test_broad_screen_change_fails(self):
+        a,b=self.images()
+        ImageDraw.Draw(b).rectangle((0,0,900,500),fill=(200,100,50))
+        self.assertRaises(RuntimeError,comparison,[a,a],[b,b],[a,a],"exit")
+if __name__=="__main__":unittest.main()
