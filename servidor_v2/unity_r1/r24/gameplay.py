@@ -206,10 +206,66 @@ def coverage(text,expected):
     if not a or not b:return 0.0
     return sum(m.size for m in difflib.SequenceMatcher(None,b,a,autojunk=False).get_matching_blocks())/len(b)
 
+def repair_word_spacing(observed,reference):
+    """Repair only exact, unambiguous whitespace errors in the OCR.
+    The concatenated normalized letters/digits must stay identical.
+    No fuzzy spelling, arbitrary substring, or target word substitution.
+    """
+    vocab=set(reference)
+    candidates={}
+    for i in range(len(reference)):
+        for n in (2,3):
+            group=tuple(reference[i:i+n])
+            if len(group)==n:
+                candidates.setdefault("".join(group),set()).add(group)
+    split=[];edits=[]
+    for word in observed:
+        choices=candidates.get(word,set())
+        if word not in vocab and len(choices)==1:
+            group=next(iter(choices));split.extend(group)
+            edits.append({"kind":"split","observed":word,"words":list(group)})
+        else:split.append(word)
+    out=[];i=0
+    while i<len(split):
+        # Recover a broken word/control like F 6 only when the exact
+        # concatenation is known and the components are not all valid words.
+        joins=[]
+        for n in (2,3):
+            parts=split[i:i+n]
+            if len(parts)==n and not all(p in vocab for p in parts) and "".join(parts) in vocab:
+                joins.append(parts)
+        if len(joins)==1:
+            parts=joins[0];word="".join(parts)
+            out.append(word);edits.append({"kind":"join","observed":parts,"word":word});i+=len(parts)
+        else:out.append(split[i]);i+=1
+    if "".join(out)!="".join(observed):raise ValueError("ocr-character-drift")
+    return out,edits
+
+def spacing_alignment(text,expected,anchors=()):
+    observed=normalized(text);reference=normalized(expected)
+    repaired,edits=repair_word_spacing(observed,reference)
+    matches=difflib.SequenceMatcher(None,reference,repaired,autojunk=False).get_matching_blocks()
+    score=sum(m.size for m in matches)/len(reference) if reference else 0.0
+    # Required anchors must occur in exact aligned reference/reading blocks.
+    # A word merely embedded in an unrelated token or elsewhere does not pass.
+    missing=[]
+    for anchor in anchors:
+        target=normalized(anchor)
+        if not target or not any(reference[i:i+len(target)]==target
+            for m in matches for i in range(m.a,m.a+m.size-len(target)+1)):
+            missing.append(anchor)
+    return score,missing,edits
+
+def text_evidence(text,expected,other,anchors,threshold=.76):
+    adjusted,missing,edits=spacing_alignment(text,expected,anchors)
+    opposite,_,_=spacing_alignment(text,other)
+    return {"raw_ordered_token_recall":round(coverage(text,expected),4),
+        "ordered_token_recall":round(adjusted,4),"opposite_language_recall":round(opposite,4),
+        "missing_anchors":missing,"spacing_repairs":edits[:32],
+        "accepted":adjusted>=threshold and adjusted>opposite+.12 and not missing}
+
 def evidence_text(text,expected,other,anchors,threshold=.76):
-    words=" ".join(normalized(text))
-    return (coverage(text,expected)>=threshold and coverage(text,expected)>coverage(text,other)+.12
-            and all(re.search(r"\b"+re.escape(" ".join(normalized(anchor)))+r"\b",words) for anchor in anchors))
+    return text_evidence(text,expected,other,anchors,threshold)["accepted"]
 
 def ocr(image,language):
     # CI-only reading of an independently identified native parchment.
@@ -363,7 +419,7 @@ class Driver:
         self.wait("summary");self.click(282,183)
         self.report["character_summary_confirmed"]=True
     def dialogue(self,label,expected,other,anchors,timeout=60,before=()):
-        deadline=time.monotonic()+timeout;best=0.0;best_text="";best_panel=-1.0;seen=set()
+        deadline=time.monotonic()+timeout;best=0.0;best_text="";best_panel=-1.0;best_details={};seen=set()
         dismissed=self.report.setdefault("dismissed_native_messages",[])
         while time.monotonic()<deadline:
             image=self.capture()
@@ -382,11 +438,14 @@ class Driver:
             seen.add(key)
             candidates=ocr(crop,"eng+spa")
             for text in candidates:
-                score=coverage(text,expected)
-                if score>best:best=score;best_text=text[:1200]
+                details=text_evidence(text,expected,other,anchors)
+                score=details["ordered_token_recall"]
+                if score>best:
+                    best=score;best_text=text[:1200]
+                    best_details={**details,"native_choice_pair_score":round(pair_score,4),"native_choices_present":has_choices}
                 # A prompt is never accepted from an unbuttoned story window.
-                if has_choices and evidence_text(text,expected,other,anchors):
-                    entry={"message":label,"ordered_token_recall":round(score,4),
+                if has_choices and details["accepted"]:
+                    entry={"message":label,**details,
                            "expected_tokens":len(normalized(expected)),"ocr_text":text.strip(),
                            "frame_sha256":key,"visible_text":True,
                            "native_parchment_score":round(panel_score,4),
@@ -417,7 +476,7 @@ class Driver:
             time.sleep(.65)
         self.report["last_dialogue"]={"message":label,"best_ordered_token_recall":round(best,4),
             "best_native_reading":best_text,"best_native_parchment_score":round(best_panel,4),
-            "unique_native_text_frames":len(seen)}
+            "unique_native_text_frames":len(seen),"best_text_evidence":best_details}
         raise RuntimeError("dialogue-not-verified:"+str(label))
 
 def run_player(player,root,profiles,arena,plan,raw,intro_raw,mode,report,env):
@@ -468,7 +527,7 @@ def main():
     p.add_argument("--out",type=Path,required=True);a=p.parse_args()
     if sys.platform!="linux":raise RuntimeError("linux-visual-runner-only")
     record=json.loads((HERE/"approved_answers.json").read_text(encoding="utf8"))
-    report={"schema":"unity-r24-native-gameplay-fix5-v1","mode":a.mode,"pass":False,
+    report={"schema":"unity-r24-native-gameplay-fix6-v1","mode":a.mode,"pass":False,
         "wizard":[],"dialogues":[],"first_native_translation":False,
         "native_choice_advanced":False,"original_native_dialogue":False,
         "full_game_certified":False,"all_unity_versions_certified":False}

@@ -1,4 +1,4 @@
-name: Servidor Unity R24 Fix5 - native story and tutorial sequence
+name: Servidor Unity R24 Fix6 - exact native text spacing verification
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]

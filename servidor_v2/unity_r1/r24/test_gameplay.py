@@ -138,6 +138,42 @@ class GameplayContracts(unittest.TestCase):
         self.assertIsNotNone(ink)
         self.assertEqual(ink.size,(158,92))
         self.assertIsNone(yellow_ink(Image.new("RGB",(200,80),(154,113,61))))
+    def test_actual_fix5_spanish_reading_passes_only_exact_spacing_repair(self):
+        import json
+        record=json.loads((g.HERE/"approved_answers.json").read_text(encoding="utf8"))
+        expected=" ".join(record["messages"]["1010"])
+        other="Daggerfall Unity has an updated tutorial. It will teach you the basics of gameplay. Make sure to take notes on the info it presents. Do you want to use this tutorial?"
+        observed="Daggerfall Unity tiene un tutorial actualizado, Te\nenseñará lo básico de lajugabilidad. Asegúrese de\ntomar notas sobre la información que presenta ¿Quieres\nusar este tutorial?\n"
+        anchors=("tutorial actualizado","jugabilidad","quieres usar")
+        self.assertEqual(round(g.coverage(observed,expected),4),.9231)
+        result=g.text_evidence(observed,expected,other,anchors)
+        self.assertTrue(result["accepted"],result)
+        self.assertEqual(result["ordered_token_recall"],1.0)
+        self.assertEqual(result["missing_anchors"],[])
+        self.assertEqual(result["spacing_repairs"],[{"kind":"split","observed":"lajugabilidad","words":["la","jugabilidad"]}])
+        # No arbitrary substring or misspelled substitute for the required word.
+        for bad in ("lajugabilidadextra","nojugabilidad","lajugabilidat"):
+            changed=observed.replace("lajugabilidad",bad)
+            self.assertFalse(g.evidence_text(changed,expected,other,anchors))
+        self.assertFalse(g.evidence_text(other,expected,other,anchors))
+    def test_spacing_repairs_preserve_all_characters_and_reject_ambiguity(self):
+        original=["pulsa","f","6","para","abrirel","inventario"]
+        expected=["pulsa","f6","para","abrir","el","inventario"]
+        repaired,edits=g.repair_word_spacing(original,expected)
+        self.assertEqual(repaired,expected)
+        self.assertEqual("".join(repaired),"".join(original))
+        self.assertEqual({x["kind"] for x in edits},{"split","join"})
+        self.assertEqual(g.repair_word_spacing(["abc"],["a","bc","ab","c"])[0],["abc"])
+        self.assertEqual(g.repair_word_spacing(["abc"],["abc","a","bc"])[0],["abc"])
+        self.assertEqual(g.repair_word_spacing(["la","jugabilidadextra"],["la","jugabilidad"])[0],["la","jugabilidadextra"])
+    def test_aligned_anchor_and_language_gate_still_required(self):
+        expected="Ahora pulsa F6 para abrir el inventario. Equipa tu armadura y tu mejor arma."
+        other="Now press F6 to open your inventory. Equip your armor and best weapon."
+        anchors=("F6","inventario","armadura")
+        self.assertTrue(g.evidence_text("Ahora pulsa F 6 para abrirel inventario. Equipa tu armadura y tu mejor arma.",expected,other,anchors))
+        self.assertFalse(g.evidence_text("F6 inventario armadura",expected,other,anchors))
+        self.assertFalse(g.evidence_text(other,expected,other,anchors))
+        self.assertFalse(g.evidence_text(expected.replace("armadura","armadurax"),expected,other,anchors))
     def test_wrong_publisher_source_rejected(self):
         import json
         record=json.loads((g.HERE/"approved_answers.json").read_text())
