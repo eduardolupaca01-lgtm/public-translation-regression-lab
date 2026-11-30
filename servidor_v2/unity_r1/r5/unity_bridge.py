@@ -6,7 +6,7 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r2"))
 from unity_pipeline import Queue
-from segmented_queue import run_slice
+from segmented_queue import run_slice,count_context
 
 KEY=re.compile(r"[0-9a-f]{64}\Z")
 class Bridge:
@@ -20,8 +20,14 @@ class Bridge:
     def _read(self,key):
         q=Queue(self.root)
         try:
-            row=q.db.execute("SELECT state FROM queue WHERE id=? AND model=?",(key,self.model)).fetchone()
+            row=q.db.execute("SELECT state,source,lang,context FROM queue WHERE id=? AND model=?",(key,self.model)).fetchone()
             if row is None:return {"id":key,"state":"unknown"}
+            policy=count_context(row[1],row[2])
+            if policy:
+                try:context=json.loads(row[3])
+                except ValueError:context=None
+                if not isinstance(context,list) or len(context)!=3 or context[2]!=policy:
+                    return {"id":key,"state":"unknown"}
             state=row[0];result={"id":key,"state":state}
             if state=="done":
                 answer=q.get(key)
@@ -36,7 +42,11 @@ class Bridge:
             raise ValueError("line")
         if type(priority) is not int or not 0<=priority<=2:raise ValueError("priority")
         q=Queue(self.root)
-        try:key=q.enqueue(json.dumps([ctx,id],ensure_ascii=False,separators=(",",":")),lang,text,self.model,priority)
+        policy=count_context(text,lang)
+        # Namespace only affected templates; keep all other completed entries
+        # and older bytes intact, but do not expose a stale contextless result.
+        identity=[ctx,id]+([policy] if policy else [])
+        try:key=q.enqueue(json.dumps(identity,ensure_ascii=False,separators=(",",":")),lang,text,self.model,priority)
         finally:q.close()
         self.wake.set()
         return self._read(key)

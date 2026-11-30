@@ -2,7 +2,7 @@ import tempfile,unittest
 from pathlib import Path
 from unity_pipeline import Queue,valid
 from unity_worker_client import TemporaryError
-from segmented_queue import plan,assemble,run_slice
+from segmented_queue import plan,assemble,run_slice,count_context
 class Client:
     def __init__(self):self.calls=[]
     def infer(self,lang,text):
@@ -82,4 +82,22 @@ class SliceTests(unittest.TestCase):
             new=q.enqueue("x","en","Save",model="new",priority=2)
             self.assertEqual(run_slice(q,Client(),model="new"),"done")
             self.assertIsNone(q.get(old));self.assertEqual(q.get(new),"Guardar");q.close()
+    def test_contextual_count_labels_preserve_source_and_controls(self):
+        with tempfile.TemporaryDirectory() as d:
+            q=Queue(d)
+            class Contextual:
+                def __init__(self):self.calls=[]
+                def infer(self,lang,text):
+                    self.calls.append((lang,text));return "Número de objetos"
+            c=Contextual()
+            for source in ("<b>アイテム</b>：{count}","アイテム: {count}"):
+                key=q.enqueue("hud","ja",source)
+                self.assertEqual("".join(x for _,x in plan(source,"ja")),source)
+                self.assertEqual(run_slice(q,c),"done")
+                self.assertEqual(q.get(key),source.replace("アイテム","Número de objetos"))
+                self.assertTrue(valid(source,q.get(key)))
+            self.assertEqual(c.calls,[("ja","アイテムの数"),("ja","アイテムの数")])
+            for s,lang in [("アイテム","ja"),("アイテム: {player}","ja"),("アイテム: {count}\n続く","ja"),("Coins: {count}","en")]:
+                self.assertIsNone(count_context(s,lang))
+            q.close()
 if __name__=="__main__":unittest.main()

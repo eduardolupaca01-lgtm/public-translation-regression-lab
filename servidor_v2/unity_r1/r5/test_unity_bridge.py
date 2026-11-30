@@ -79,4 +79,30 @@ class BridgeTests(unittest.TestCase):
             q=Queue(d)
             try:self.assertEqual(q.db.execute("SELECT state FROM queue WHERE id=?",(old,)).fetchone(),("pending",))
             finally:q.close()
+    def test_context_policy_bypasses_only_stale_count_cache(self):
+        from unity_pipeline import Queue
+        with tempfile.TemporaryDirectory() as d:
+            q=Queue(d)
+            source="<b>アイテム</b>：{count}"
+            old=q.enqueue(json.dumps(["inventory","one"],separators=(",",":")),"ja",source,model="model",priority=0)
+            other=q.enqueue(json.dumps(["menu","two"],separators=(",",":")),"en","Save",model="model",priority=0)
+            for key,lease,lang,text,_ in q.claim(6):
+                q.complete(key,lease,"<b>Texto anterior</b>：{count}" if key==old else "Guardar")
+            q.close()
+            class Count:
+                def __init__(self):self.calls=[]
+                def infer(self,lang,text):
+                    self.calls.append(text);return "Número de objetos"
+            c=Count();b=Bridge(d,c,"model");port=b.start()
+            try:
+                self.assertEqual(b.result({"id":old})["state"],"unknown")
+                self.assertEqual(request(port,b,"menu","two","Save")["id"],other)
+                current=request(port,b,"inventory","one",source,"ja")
+                self.assertNotEqual(current["id"],old)
+                self.assertEqual(await_result(port,b,current["id"])["translated"],"<b>Número de objetos</b>：{count}")
+                self.assertEqual(c.calls,["アイテムの数"])
+            finally:b.close()
+            q=Queue(d)
+            try:self.assertEqual(q.get(old),"<b>Texto anterior</b>：{count}")
+            finally:q.close()
 if __name__=="__main__":unittest.main()

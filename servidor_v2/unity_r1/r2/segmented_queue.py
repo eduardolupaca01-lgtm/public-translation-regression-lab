@@ -9,11 +9,30 @@ VERSION="r11-segments-v1"
 EDGES={"[":"]","(":")","「":"」","『":"』","【":"】","（":"）","［":"］","“":"”","\"":"\""}
 INVARIANTS={"No","no","NO"}
 MAX_PROGRESS=2*1024*1024
+COUNT_POLICY="ja-count-context-v1"
+# Short katakana labels in an explicitly authored count template lack
+# disambiguating context when the neural worker sees only the isolated word.
+COUNT_LABEL=re.compile(r"(?P<prefix>[ \t]*(?:<[^<>\r\n]+>[ \t]*)*)(?P<label>[\u30a1-\u30fa\u30fc]{2,16})(?P<tail>(?:[ \t]*<[^<>\r\n]+>)*[ \t]*[:：][ \t]*\{count\}[ \t]*)\Z")
+def count_label(source,lang):
+    if lang!="ja" or not isinstance(source,str):return None
+    match=COUNT_LABEL.fullmatch(source)
+    if match is None:return None
+    return match.group("label")
+
+def count_context(source,lang):
+    return COUNT_POLICY if count_label(source,lang) is not None else None
 
 def plan(source,lang):
     """Literal pieces concatenate byte-for-byte to the source. Only display prose is sent."""
     if lang not in ("en","ja"):raise ValueError("language")
     controls(source)
+    if count_label(source,lang) is not None:
+        match=COUNT_LABEL.fullmatch(source)
+        # Keep the colon, markup and placeholder in their original positions,
+        # including when the author has not wrapped the label in rich text.
+        return [(role,text) for role,text in (
+            ("literal",match.group("prefix")),("translate",match.group("label")),
+            ("literal",match.group("tail"))) if text]
     pieces=[]
     def literal(s):
         if s:
@@ -128,7 +147,8 @@ def run_slice(q,client,model=None):
         pieces=plan(source,lang)
         tasks=[t for role,t in pieces if role=="translate"]
         if not tasks:raise ValueError("no-translatable-text")
-        plan_id=hashlib.sha256(json.dumps([VERSION,lang,pieces],ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+        policy=count_context(source,lang)
+        plan_id=hashlib.sha256(json.dumps([VERSION,lang,pieces]+([policy] if policy else []),ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
         saved=q.db.execute("SELECT plan,answers FROM unity_segment_progress WHERE id=?",(key,)).fetchone()
         answers=[]
         if saved and saved[0]==plan_id:
@@ -140,7 +160,11 @@ def run_slice(q,client,model=None):
         # Revalidate persisted results before final assembly. Repeated exact
         # segments reuse their accepted answer within this same source only.
         earlier=next((i for i in range(index) if tasks[i]==task),None)
-        answer=answers[earlier] if earlier is not None else client.infer(lang,task)
+        # The explicit count placeholder supplies the missing grammatical context:
+        # ask the same neural model for "number of [label]". No Spanish answer
+        # or fixed bilingual dictionary is embedded in this rule.
+        neural_input=task+"の数" if policy else task
+        answer=answers[earlier] if earlier is not None else client.infer(lang,neural_input)
         answers.append(check_fragment(task,answer))
         if len(answers)<len(tasks):
             return "partial" if _persist(q,key,lease,plan_id,answers) else "not-committed"

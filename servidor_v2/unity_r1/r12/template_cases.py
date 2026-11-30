@@ -12,5 +12,7 @@ CASES=(
     Case("en-hud-level","hud","en","Level: {level}",("nivel",),("{level}",)),
     Case("ja-hud-volume","settings","ja","音楽の音量：{volume}%",("volumen|sonido","m[uú]sica|musical"),("{volume}%",)),
     Case("ja-inventory","inventory","ja","<b>コイン</b>：{count}",("moneda|ficha",),("<b>","</b>","{count}")),
+    Case("ja-items","inventory","ja","アイテム: {count}",("art[ií]cul|element|objeto|[ií]tem",),("{count}",)),
+    Case("ja-tickets","inventory","ja","<color=red>チケット</color>：{count}",("entrada|boleto|billete|ticket",),("<color=red>","</color>","{count}")),
     Case("ja-dialogue","dialogue","ja","「ありがとう。」\r\n{player}",("gracias|agrade",),("「","」","\r\n","{player}")),
 )

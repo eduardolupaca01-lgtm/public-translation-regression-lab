@@ -59,6 +59,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "UNITY_REAL_OPUS_FAILED" }
             python servidor_v2/unity_r1/r5/probe_mailbox_opus.py --engine $engine
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R5_REAL_MAILBOX_FAILED" }
+            python servidor_v2/unity_r1/r12/probe_templates.py --engine $engine
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R12_TEMPLATE_HOLD" }
             python -m pip install --disable-pip-version-check --no-input pyinstaller==6.16.0
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_FREEZER_DEPS_FAILED" }
             $dist=Join-Path $root "dist"
@@ -72,8 +74,6 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R8_FROZEN_ACCEPTANCE_FAILED" }
             python servidor_v2/unity_r1/r11/probe_corpus.py --engine $engine
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R11_CORPUS_HOLD" }
-            python servidor_v2/unity_r1/r12/probe_templates.py --engine $engine
-            if ($LASTEXITCODE -ne 0) { throw "UNITY_R12_TEMPLATE_HOLD" }
           } finally {
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
           }
