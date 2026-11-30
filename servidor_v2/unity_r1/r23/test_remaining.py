@@ -7,7 +7,7 @@ class Tests(unittest.TestCase):
         keys=lambda rs:{(x["version"],x["variant"]) for x in rs}
         self.assertFalse(keys(rows)&keys(prior))
         self.assertEqual(len(keys(rows)|keys(prior)),64)
-        self.assertEqual(len({x["version"] for x in rows+prior}),27)
+        self.assertEqual(len({x["version"] for x in rows+prior}),28)
     def test_both_architectures_and_backends(self):
         rows=load()
         self.assertEqual({x["arch"] for x in rows},{"x86","x64"})
