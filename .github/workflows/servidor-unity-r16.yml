@@ -1,0 +1,121 @@
+name: Servidor Unity R16 - actual native startup visual acceptance
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r16/**', '.github/workflows/servidor-unity-r16.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Menu byte preservation and fail closed contracts
+        working-directory: servidor_v2/unity_r1/r16
+        run: python -m unittest -v test_menu
+  translate:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Translate native startup keys with genuine OPUS in separate job
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP "unity-r16-models"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            if ([string]::IsNullOrEmpty($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw "UNITY_R16_ARCHIVE_AUTHORIZATION" }
+            $download=Join-Path $root "download"; $decoded=Join-Path $root "decoded"
+            gh run download 46362976831 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-R46-GODOT-FIX47-CIFRADO --dir $download
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R16_ARCHIVE_UNAVAILABLE" }
+            $archive=Join-Path $download "Servidor-R46-Godot-Fix47.7z"
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne "2ae09bdde2481162ff59906231a9def44f8fbc1098e4b548ede17391dff88e7f") { throw "UNITY_R16_ARCHIVE_PIN" }
+            $seven="C:\Program Files\7-Zip\7z.exe"
+            if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+            & $seven x "-p$env:IA_PASSWORD" "-o$decoded" -y $archive "Servidor.exe" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R16_ARCHIVE_DECRYPT" }
+            Remove-Item Env:IA_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+            $engine=Join-Path $root "engine"
+            python servidor_v2/unity_r1/r2/opus_source.py --exe (Join-Path $decoded "Servidor.exe") --dest $engine --sha dad7c3eee4e8a9ce74732d365973c29c4514719045f8259250bef7098955f98f
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R16_MODEL_PIN" }
+            Remove-Item -LiteralPath $decoded,$download -Recurse -Force
+            python -m pip install --disable-pip-version-check --no-input ctranslate2==4.6.0 sentencepiece==0.2.1
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R16_OPUS_DEPS" }
+            python servidor_v2/unity_r1/r16/prepare_menu.py --engine $engine --output r16-menu-plan.json
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R16_TRANSLATION_HOLD" }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity-r16-neutral-menu-plan
+          path: r16-menu-plan.json
+          retention-days: 7
+          if-no-files-found: error
+  visual:
+    needs: translate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unity-r16-neutral-menu-plan
+          path: .r16-plan
+      - name: Visual measurement dependencies (CI only)
+        run: python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6
+      - name: Real Unity Windows player (no editor or account secrets)
+        if: matrix.platform == 'windows'
+        run: python servidor_v2/unity_r1/r16/visual_probe.py --platform windows --plan .r16-plan/r16-menu-plan.json --output r16-native-evidence
+      - name: Real Unity Linux player on isolated X display (no editor or account secrets)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xdotool libgl1-mesa-dri libglu1-mesa
+          xvfb-run -a -s "-screen 0 1280x960x24" python servidor_v2/unity_r1/r16/visual_probe.py --platform linux --plan .r16-plan/r16-menu-plan.json --output r16-native-evidence
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: unity-r16-native-labels-${{ matrix.platform }}
+          path: r16-native-evidence/
+          retention-days: 7
+          if-no-files-found: error
