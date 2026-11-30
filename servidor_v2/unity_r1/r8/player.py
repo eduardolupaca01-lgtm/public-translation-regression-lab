@@ -101,8 +101,15 @@ def inspect(executable):
     native=exists(root,"GameAssembly.dll")
     meta=exists(root,data+"/il2cpp_data/Metadata/global-metadata.dat")
     managed=exists(root,data+"/Managed/Assembly-CSharp.dll")
-    mono_paths=("MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll","Mono/mono.dll",data+"/Mono/mono.dll",data+"/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
-    mono=any(exists(root,name) for name in mono_paths)
+    mono_paths=("MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll","Mono/mono.dll",data+"/Mono/mono.dll",data+"/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll",
+        "Mono/EmbedRuntime/mono.dll",data+"/Mono/EmbedRuntime/mono.dll")
+    mono_files=[f for name in mono_paths if (f:=exists(root,name)) is not None]
+    mono_present=bool(mono_files)
+    # Confirm the native runtime architecture; do not load any DLL.
+    def matching_runtime(f):
+        try:return pe(f)==arch
+        except (OSError,ValueError):return False
+    mono=mono_present and all(matching_runtime(f) for f in mono_files)
     reasons=[]
     versions=set()
     for name in markers:
@@ -119,14 +126,16 @@ def inspect(executable):
         with meta.open("rb") as f:head=f.read(8)
         if len(head)==8 and head[:4]==b"\xaf\x1b\xb1\xfa":
             metadata_version=int.from_bytes(head[4:],"little")
-            # Header recognition only, NOT a metadata table parser. Unity
-            # 6000.6.0f1 x86/x64 real published fixtures use version 108.
-            # Do not accept arbitrary values >100 or reinterpret old builds.
-            metadata_ok=16<=metadata_version<=100 or (
-                metadata_version==108 and version is not None and version.startswith("6000.6."))
+            # Header recognition only, NOT a metadata table parser. Four real
+            # 6000.5.0f1 Windows fixtures (release/master, x86/x64) use 106;
+            # the previously verified 6000.6 fixtures use 108. Restrict these
+            # exceptions to their matching Unity version families.
+            metadata_ok=16<=metadata_version<=100 or (version is not None and (
+                (metadata_version==106 and version.startswith("6000.5.")) or
+                (metadata_version==108 and version.startswith("6000.6."))))
     backend="unknown"
     if native or meta:
-        if native and meta and metadata_ok and not mono:
+        if native and meta and metadata_ok and not mono_present:
             try:backend="il2cpp" if pe(native)==arch else "ambiguous"
             except ValueError:backend="ambiguous"
         else:backend="ambiguous";reasons.append("unrecognized-or-mixed-il2cpp-metadata")

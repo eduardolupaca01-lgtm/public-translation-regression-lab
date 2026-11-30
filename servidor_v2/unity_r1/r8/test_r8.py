@@ -61,6 +61,45 @@ class PlayerTests(unittest.TestCase):
                 write_serialized(exe.parent/"Game_Data/globalgamemanagers","6000.6.0f1",22)
                 meta.write_bytes(b"encrypted-or-unknown")
                 self.assertEqual(inspect(exe)["route"],"hold")
+    def test_r23_legacy_embedded_mono_requires_matching_runtime(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i,(version,arch,location) in enumerate((
+                ("2017.4.6f1","x86","Game_Data/Mono/EmbedRuntime/mono.dll"),
+                ("2017.4.6f1","x64","Game_Data/Mono/EmbedRuntime/mono.dll"),
+                ("2018.1.7f1","x86","Mono/EmbedRuntime/mono.dll"),
+                ("2018.1.0f1","x64","Mono/EmbedRuntime/mono.dll"))):
+                exe,_=make_game(Path(d)/str(i),backend="mono",arch=arch,version=version)
+                original=exe.parent/"MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll"
+                original.unlink()
+                target=write_pe(exe.parent/location,arch)
+                info=inspect(exe)
+                self.assertEqual((info["version"],info["arch"],info["backend"]),(version,arch,"mono"))
+                self.assertFalse(info["native_certified"])
+                write_pe(target,"x86" if arch=="x64" else "x64")
+                self.assertEqual(inspect(exe)["route"],"hold")
+                target.write_bytes(b"not-a-native-runtime")
+                self.assertEqual(inspect(exe)["route"],"hold")
+    def test_r23_il2cpp_65_metadata_106_version_guard(self):
+        with tempfile.TemporaryDirectory() as d:
+            for arch in ("x86","x64"):
+                exe,_=make_game(Path(d)/arch,backend="il2cpp",arch=arch,version="6000.5.0f1",fmt=22)
+                meta=exe.parent/"Game_Data/il2cpp_data/Metadata/global-metadata.dat"
+                def metadata(v):meta.write_bytes(b"\xaf\x1b\xb1\xfa"+v.to_bytes(4,"little")+b"\0"*128)
+                metadata(106)
+                self.assertEqual(inspect(exe)["backend"],"il2cpp")
+                self.assertFalse(inspect(exe)["native_certified"])
+                metadata(107)
+                self.assertEqual(inspect(exe)["route"],"hold")
+                metadata(108)
+                self.assertEqual(inspect(exe)["route"],"hold")
+                metadata(106)
+                write_serialized(exe.parent/"Game_Data/globalgamemanagers","6000.6.0f1",22)
+                self.assertEqual(inspect(exe)["route"],"hold")
+                write_serialized(exe.parent/"Game_Data/globalgamemanagers","2022.3.62f1",22)
+                self.assertEqual(inspect(exe)["route"],"hold")
+                write_serialized(exe.parent/"Game_Data/globalgamemanagers","6000.5.0f1",22)
+                write_pe(exe.parent/"Mono/EmbedRuntime/mono.dll",arch)
+                self.assertEqual(inspect(exe)["route"],"hold")
     def test_missing_version_is_held_even_when_mono_is_detected(self):
         with tempfile.TemporaryDirectory() as d:
             exe,_=make_game(Path(d)/"g")
