@@ -3,7 +3,7 @@ from pathlib import Path
 from PIL import Image,ImageDraw
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r16"))
 from menu_table import apply,read_menu,translate
-from compare_pixels import comparison
+from compare_pixels import comparison,validate_pair
 
 class Tests(unittest.TestCase):
     def test_only_one_menu_key_changes(self):
@@ -30,4 +30,15 @@ class Tests(unittest.TestCase):
         a,b=self.images()
         ImageDraw.Draw(b).rectangle((0,0,900,500),fill=(200,100,50))
         self.assertRaises(RuntimeError,comparison,[a,a],[b,b],[a,a],"exit")
+    def test_relative_layout_supports_shifted_native_view(self):
+        # Localized screen origins may differ across desktop backends.
+        a,b=self.images(530)
+        _,exit=comparison([a,a],[b,b],[a,a],"exit")
+        f=a.copy()
+        ImageDraw.Draw(f).rectangle((130,440,310,452),fill=(180,180,150))
+        _,folders=comparison([a,a],[f,f],[a,a],"hiddenFolders")
+        validate_pair({"exit":exit,"hiddenFolders":folders})
+        self.assertRaises(RuntimeError,validate_pair,{"exit":folders,"hiddenFolders":exit})
+        folders=dict(folders);folders["native_region"]=[130,526,310,543]
+        self.assertRaises(RuntimeError,validate_pair,{"exit":exit,"hiddenFolders":folders})
 if __name__=="__main__":unittest.main()

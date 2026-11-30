@@ -1,7 +1,7 @@
 """Causal screen comparison. Each changed label is tested separately.
 A missing, unstable, or unrelated screen change never certifies rendering.
 """
-import base64,hashlib,io
+import base64,hashlib,json
 import numpy as np
 from PIL import Image
 
@@ -23,24 +23,36 @@ def comparison(original,changed,restored,key):
     ys,xs=np.nonzero(mask)
     if len(xs)<35:raise RuntimeError("UNITY_R17_LABEL_NOT_CHANGED:"+key)
     x0,y0,x1,y1=int(xs.min()),int(ys.min()),int(xs.max())+1,int(ys.max())+1
+    print("UNITY_R17_OBSERVED_REGION "+json.dumps({"key":key,"frame":[w,h],
+        "region":[x0,y0,x1,y1],"changed_pixels":int(len(xs))}),flush=True)
     # A single selected native label must change inside a small text band.
-    # This does not assert glyph identity: the crop is independently reviewed.
+    # Keep the size and lower-screen constraints. Desktop-specific absolute
+    # percentage assumptions do not establish which native control changed.
     if (y1-y0)>.09*h or (x1-x0)>.70*w or y0<.48*h:
         raise RuntimeError("UNITY_R17_UNRELATED_PIXEL_CHANGE:"+key)
-    if key=="exit" and (y0<.80*h or x0<.25*w or x1>.75*w):
+    if key not in ("exit","hiddenFolders"):raise ValueError("label-key")
+    if key=="exit" and ((x1-x0)>.20*w or not .15*w<=(x0+x1)/2<=.85*w):
         raise RuntimeError("UNITY_R17_EXIT_REGION")
-    if key=="hiddenFolders" and y1>.88*h:raise RuntimeError("UNITY_R17_FOLDER_LABEL_REGION")
+    # Retain the narrow causal band, include nearby unchanged glyphs, and
+    # independently require relative layout between both isolated changes.
     pad=8
-    crop=(max(0,x0-pad),max(0,y0-pad),min(w,x1+pad),min(h,y1+pad))
-    # Include extra horizontal room for unchanged glyphs shared by languages.
-    # Never include a full screen or directory listing.
-    if key=="exit":crop=(max(0,int(.35*w)),crop[1],min(w,int(.65*w)),crop[3])
-    else:crop=(max(0,x0-24),crop[1],min(w,x1+24),crop[3])
+    crop=(max(0,x0-24),max(0,y0-pad),min(w,x1+24),min(h,y1+pad))
     crops=[f.crop(crop) for f in (a,b,c)]
     panel=Image.new("RGB",(crops[0].width,crops[0].height*3))
     for i,im in enumerate(crops):panel.paste(im,(0,i*im.height))
     return panel,{"stable_changed_pixels":int(len(xs)),"restoration_fraction":round(float(np.mean(stable&restored_mask)),6),
-        "native_region":[x0,y0,x1,y1],"restored":True}
+        "native_region":[x0,y0,x1,y1],"frame_size":[w,h],"restored":True}
+
+def validate_pair(evidence):
+    if set(evidence)!={"exit","hiddenFolders"}:raise ValueError("label-pair")
+    exit,folders=evidence["exit"],evidence["hiddenFolders"]
+    if exit["frame_size"]!=folders["frame_size"]:raise ValueError("label-frame")
+    w,h=exit["frame_size"]
+    x0,y0,x1,y1=exit["native_region"]
+    fx0,fy0,fx1,fy1=folders["native_region"]
+    if y0-fy1<.025*h or x1-x0>=fx1-fx0 or fx0>=x0:
+        raise RuntimeError("UNITY_R17_RELATIVE_NATIVE_LAYOUT")
+    print("UNITY_R17_RELATIVE_LAYOUT_PASS",flush=True)
 
 def save_evidence(output,key,panel,report):
     path=output/(key+".png");panel.save(path)

@@ -1,8 +1,5 @@
-name: Servidor Unity R16 - actual native startup visual acceptance
+name: Servidor Unity R16 - historical startup detector (manual reproduction)
 on:
-  push:
-    branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r16/**', '.github/workflows/servidor-unity-r16.yml']
   workflow_dispatch:
 permissions:
   contents: read

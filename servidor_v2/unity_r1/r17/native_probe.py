@@ -9,7 +9,7 @@ sys.path.insert(0,str(HERE.parent/"r16"))
 from visual_probe import acquire,clean_environment,win_window,linux_window,frame
 from menu_table import apply,KEYS
 from player import digest,ordinary
-from compare_pixels import comparison,save_evidence,diff
+from compare_pixels import comparison,save_evidence,diff,validate_pair
 import numpy as np
 
 def log_signals(path):
@@ -111,10 +111,12 @@ def main():
         finally:menu.write_bytes(original)
         restored=launch_capture(a.platform,player,root,"restored")
         if menu.read_bytes()!=original or digest(player)!=before_hash or digest(assembly)!=assembly_hash:raise RuntimeError("UNITY_R17_ORIGINAL_CHANGED")
-        evidence={}
+        evidence={};panels={}
         for key in KEYS:
             panel,report=comparison(baseline,translated[key],restored,key)
-            evidence[key]=save_evidence(a.output,key,panel,report)
+            panels[key]=panel;evidence[key]=report
+        validate_pair(evidence)
+        for key in KEYS:evidence[key]=save_evidence(a.output,key,panels[key],evidence[key])
         result={"schema":"ia-unity-r17-native-causal-diff-v1","platform":a.platform,"unity":"2019.4.40f1","backend":"mono",
             "labels":evidence,"actual_player_executed":True,"pixel_change_confirmed":True,"originals_restored":True,
             "glyph_identity_review_required":True,"full_game_certified":False}
