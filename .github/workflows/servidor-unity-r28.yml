@@ -1,4 +1,4 @@
-name: Servidor Unity R28 Fix3 - native TMP scene labels and StringTables
+name: Servidor Unity R28 Fix4 - exact nested scene dependency and native TMP
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]

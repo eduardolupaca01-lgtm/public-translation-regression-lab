@@ -57,10 +57,13 @@ class SceneContracts(unittest.TestCase):
     def test_catalog_location_requires_real_scene_and_group_dependency(self):
         graph=SimpleNamespace(string_keys={r.SCENE:0},buckets=[[7]],
             location=lambda i:{"entry":i,"internal_id":r.SCENE,"type":"UnityEngine.ResourceManagement.ResourceProviders.SceneInstance"},
-            dependencies=lambda i:[{"entry":9,"internal_id":"{UnityEngine.AddressableAssets.Addressables.RuntimePath}/StandaloneWindows64/menuscenes_scenes_all.bundle"}],
+            dependencies=lambda i:[{"entry":9,"internal_id":"{UnityEngine.AddressableAssets.Addressables.RuntimePath}/StandaloneWindows64/menuscenes_scenes_assets/scenes/menus/mainmenu.unity_6b35390001874cc7cd930268526981e8.bundle"}],
             options=lambda i:{"size":100,"crc":123,"use_web_for_local":False})
-        self.assertEqual(r.scene_bundle(graph)[:2],(9,"StandaloneWindows64/menuscenes_scenes_all.bundle"))
-        graph.dependencies=lambda i:[{"entry":9,"internal_id":"{UnityEngine.AddressableAssets.Addressables.RuntimePath}/StandaloneWindows64/unrelated.bundle"}]
+        self.assertEqual(r.scene_bundle(graph)[:2],(9,"StandaloneWindows64/menuscenes_scenes_assets/scenes/menus/mainmenu.unity_6b35390001874cc7cd930268526981e8.bundle"))
+        graph.dependencies=lambda i:[{"entry":9,"internal_id":"{UnityEngine.AddressableAssets.Addressables.RuntimePath}/StandaloneWindows64/foreign/scenes/menus/mainmenu.unity_6b35390001874cc7cd930268526981e8.bundle"}]
+        with self.assertRaisesRegex(ValueError,"bundle-dependency"):
+            r.scene_bundle(graph)
+        graph.dependencies=lambda i:[{"entry":n,"internal_id":"{UnityEngine.AddressableAssets.Addressables.RuntimePath}/"+r.SCENE_BUNDLE} for n in (9,10)]
         with self.assertRaisesRegex(ValueError,"bundle-dependency"):
             r.scene_bundle(graph)
 

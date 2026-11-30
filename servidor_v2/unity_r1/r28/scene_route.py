@@ -16,6 +16,8 @@ import materialize as m
 from catalog_graph import local_bundle
 
 SCENE="Assets/Scenes/Menus/MainMenu.unity"
+# Exact dependency observed in the pinned catalog during Fix3 (run 46523222091).
+SCENE_BUNDLE="StandaloneWindows64/menuscenes_scenes_assets/scenes/menus/mainmenu.unity_6b35390001874cc7cd930268526981e8.bundle"
 SOURCES=("NEW GAME","SETTINGS","CONTINUE")
 KEYS=("new game","settings","continue")
 MAX=64*1024**2
@@ -67,8 +69,9 @@ def scene_bundle(graph):
             dependencies.append((dep["entry"],rel))
     # The tagged publisher's dedicated MenuScenes addressable group has one
     # scene. Require the graph to point to its single scene bundle.
-    grouped=[(i,rel) for i,rel in dependencies if
-        re.sub(r"[^a-z0-9]","",Path(rel).name.casefold()).startswith("menuscenes")]
+    # The group prefix is in a directory component, not the basename.
+    # Bind the complete published path; same basenames elsewhere are foreign.
+    grouped=[(i,rel) for i,rel in dependencies if rel==SCENE_BUNDLE]
     if len(grouped)!=1:
         raise ValueError("native-menu-bundle-dependency:"+repr(dependencies)[:500])
     index,rel=grouped[0]
