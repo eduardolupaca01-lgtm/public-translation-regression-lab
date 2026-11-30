@@ -4,7 +4,7 @@ R21 OPUS output is replayed verbatim with the same quest contracts. The
 publisher's native character creation, quest prompt and choices are used.
 Only a temporary player and profile are modified; never ship test assets.
 """
-import argparse,contextlib,difflib,hashlib,io,json,os,re,struct,subprocess,sys,tempfile,time,unicodedata
+import argparse,base64,contextlib,difflib,hashlib,io,json,os,re,struct,subprocess,sys,tempfile,time,unicodedata
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
@@ -97,6 +97,49 @@ def template_score(screen,reference):
             if den:best=max(best,float(np.sum(av*zv)/den))
     return best
 
+def button_templates(arena):
+    """The stock CifRciFile reader defines BUTTONS.RCI as 32x16 records.
+    MessageBoxButtons uses record indices 3/4 (Yes/No) and 6/7 (Male/Female).
+    """
+    from PIL import Image
+    raw=inside(arena,"BUTTONS.RCI").read_bytes()
+    if len(raw)%512 or not 8<=len(raw)//512<=128:raise ValueError("native-buttons-layout")
+    palette=inside(arena,"ART_PAL.COL").read_bytes()
+    if len(palette) not in (768,776):raise ValueError("native-buttons-palette")
+    result={}
+    for name,index in (("yes",3),("no",4),("male",6),("female",7)):
+        image=Image.frombytes("P",(32,16),raw[index*512:(index+1)*512])
+        image.putpalette(palette[-768:])
+        result[name]=image.convert("RGB")
+    return result
+
+def correlation(a,b):
+    import numpy as np
+    a=a-a.mean();b=b-b.mean()
+    den=np.sqrt(np.sum(a*a)*np.sum(b*b))
+    return float(np.sum(a*b)/den) if den else -1.0
+
+def find_button_pair(screen,left,right):
+    """Require both actual button images and the source's centered geometry.
+    DaggerfallMessageBox has 32px spacing between 32px-wide buttons.
+    Search only the two centered button columns; allow raster rounding.
+    """
+    import numpy as np
+    from PIL import Image
+    if left.size!=(32,16) or right.size!=(32,16):raise ValueError("button-size")
+    a=np.asarray(screen.resize((320,200),Image.Resampling.NEAREST).convert("L"),dtype=np.float32)
+    refs=[np.asarray(r.convert("L"),dtype=np.float32) for r in (left,right)]
+    best=(-1.0,None)
+    for y in range(28,185):
+        for x in range(109,116):
+            v=correlation(refs[0],a[y:y+16,x:x+32])
+            if v<.77:continue
+            for gap in (63,64,65):
+                z=correlation(refs[1],a[y:y+16,x+gap:x+gap+32])
+                score=min(v,z)
+                if score>best[0]:best=(score,(x+16,y+8))
+    return best
+
 def race_point(raw):
     import numpy as np
     w,h,pixels,_=indexed_image(raw)
@@ -144,7 +187,8 @@ class Driver:
         self.proc=proc;self.paths=paths;self.root=root;self.report=report
         self.templates={k:template(arena,v) for k,v in TEMPLATES.items()}
         self.race=race_point(inside(arena,"TAMRIEL2.IMG").read_bytes())
-        self.window=None;self.bounds=None
+        self.buttons=button_templates(arena)
+        self.window=None;self.bounds=None;self.last_frame=None
     def check(self):
         if self.proc.poll() is not None:raise RuntimeError("player-exited:"+str(self.proc.poll()))
         sig=native.signals(self.paths,self.root)
@@ -158,7 +202,8 @@ class Driver:
         if not win:raise RuntimeError("owned-window-unavailable")
         self.window,self.bounds=win
         x,y,s=screen_geometry(self.bounds)
-        return ImageGrab.grab(bbox=(round(x),round(y),round(x+320*s),round(y+200*s))).convert("RGB")
+        self.last_frame=ImageGrab.grab(bbox=(round(x),round(y),round(x+320*s),round(y+200*s))).convert("RGB")
+        return self.last_frame
     def command(self,*args):
         subprocess.run(["xdotool",*map(str,args)],check=True,timeout=8,stdout=subprocess.DEVNULL)
     def focus(self):
@@ -175,8 +220,26 @@ class Driver:
         self.command("mousemove",round(left+x*scale),round(top+y*scale))
         self.command("click","--repeat",count,"--delay","150",1)
         time.sleep(.6)
+    def wait_native_ready(self,timeout=120):
+        """Never send cinematic-skip keys before the native setup is complete."""
+        deadline=time.monotonic()+timeout;ready_since=None
+        while time.monotonic()<deadline:
+            sig=self.check()
+            if native.ready(sig):
+                if ready_since is None:ready_since=time.monotonic()
+                try:
+                    self.capture()
+                    if time.monotonic()-ready_since>=2:
+                        self.report["startup_ready_before_input"]=True
+                        print("UNITY_R24_READY_BEFORE_INPUT",flush=True)
+                        return
+                except RuntimeError as e:
+                    if str(e)!="owned-window-unavailable":raise
+            else:ready_since=None
+            time.sleep(.5)
+        raise RuntimeError("native-ready-before-input-timeout")
     def wait(self,name,timeout=30,skip_video=False):
-        ref=self.templates[name];deadline=time.monotonic()+timeout;best=-1;last_skip=0
+        ref=self.templates[name];deadline=time.monotonic()+timeout;best=-1;last_skip=time.monotonic()
         while time.monotonic()<deadline:
             try:image=self.capture()
             except RuntimeError as e:
@@ -187,11 +250,39 @@ class Driver:
                 self.report["wizard"].append({"stage":name,"score":round(score,4)})
                 print("UNITY_R24_WIZARD "+json.dumps(self.report["wizard"][-1]),flush=True)
                 return image
-            if skip_video and time.monotonic()-last_skip>4:
+            if skip_video and self.report.get("startup_ready_before_input") and time.monotonic()-last_skip>5:
                 self.key("space");last_skip=time.monotonic()
             time.sleep(.5)
         self.report["last_template"]={"name":name,"best":round(best,4)}
         raise RuntimeError("wizard-template:"+name)
+    def choose_pair(self,left,right,label,timeout=25):
+        deadline=time.monotonic()+timeout;best=-1
+        while time.monotonic()<deadline:
+            image=self.capture()
+            score,point=find_button_pair(image,self.buttons[left],self.buttons[right])
+            best=max(score,best)
+            if point is not None and score>=.84:
+                entry={"stage":label,"score":round(score,4),"input":"mouse","button":left}
+                self.report["wizard"].append(entry)
+                print("UNITY_R24_WIZARD "+json.dumps(entry),flush=True)
+                self.click(*point)
+                return
+            time.sleep(.4)
+        self.report["last_button_pair"]={"stage":label,"best":round(best,4)}
+        raise RuntimeError("native-button-pair:"+label)
+    def failure_diagnostics(self):
+        # One bounded image of the PID-owned game client; never the desktop,
+        # profile, model, source file, or any account information.
+        from PIL import Image
+        self.report["native_failure_signals"]={k:v for k,v in native.signals(self.paths,self.root).items()
+            if k in ("arena2_validated","content_reader","hud_initialized","exceptions","fatal")}
+        if self.last_frame is None:return
+        self.report["last_screen_matches"]={k:round(template_score(self.last_frame,v),4) for k,v in self.templates.items()}
+        self.report["last_screen_sha256"]=hashlib.sha256(self.last_frame.tobytes()).hexdigest()
+        buf=io.BytesIO()
+        self.last_frame.resize((320,200),Image.Resampling.LANCZOS).save(buf,format="JPEG",quality=78)
+        if len(buf.getvalue())<=48000:
+            print("UNITY_R24_FAILURE_CLIENT_JPEG "+base64.b64encode(buf.getvalue()).decode("ascii"),flush=True)
     def panel_click(self,name,x,y,count=1):
         ox,oy=panel_geometry(self.templates[name].size)
         self.click(ox+x,oy+y,count)
@@ -207,12 +298,14 @@ class Driver:
             time.sleep(.3)
         raise RuntimeError("native-screen-did-not-change")
     def create_character(self):
-        self.wait("title",90,skip_video=True);self.click(145,106)
-        old=self.wait("race");self.click(*self.race);popup=self.changed(old)
-        self.key("y");self.changed(popup);self.key("m")
+        self.wait_native_ready()
+        self.wait("title",120,skip_video=True);self.click(145,106)
+        self.wait("race");self.click(*self.race)
+        self.choose_pair("yes","no","race-confirmed")
+        self.choose_pair("male","female","gender-confirmed")
         self.wait("class-route");self.panel_click("class-route",90,62)
-        old=self.wait("class");self.panel_click("class",75,32,2)
-        self.changed(old);self.key("y")
+        self.wait("class");self.panel_click("class",75,32,2)
+        self.choose_pair("yes","no","class-confirmed")
         old=self.wait("bio");self.panel_click("bio",90,68)
         self.changed(old);self.click(160,100)
         self.wait("name");self.click(120,9)
@@ -265,9 +358,9 @@ def run_player(player,root,profiles,arena,plan,raw,mode,report):
             if mode=="translated":
                 driver.dialogue(1010,spanish,english,("tutorial actualizado","jugabilidad","quieres usar"),120,True)
                 report["first_native_translation"]=True
-                # The publisher's actual Yes key triggers message 1012, then
-                # the game clock triggers 1013; neither is simulated.
-                driver.key("y")
+                # A visually located actual Yes button triggers message 1012,
+                # then the native clock triggers 1013; neither is simulated.
+                driver.choose_pair("yes","no","tutorial-accepted")
                 first=" ".join(source[1013][1])
                 second=" ".join(plan["messages"]["1013"])
                 # 1012 is outside the existing six-message translation plan.
@@ -281,6 +374,12 @@ def run_player(player,root,profiles,arena,plan,raw,mode,report):
                 report["original_native_dialogue"]=True
             report["native_ready"]=native.ready(driver.check())
             if not report["native_ready"]:raise RuntimeError("native-readiness-lost")
+        except Exception:
+            if "driver" in locals():
+                try:driver.failure_diagnostics()
+                except Exception as diagnostic_error:
+                    report["diagnostic_error"]=type(diagnostic_error).__name__+":"+str(diagnostic_error)[:120]
+            raise
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -293,7 +392,7 @@ def main():
     p.add_argument("--out",type=Path,required=True);a=p.parse_args()
     if sys.platform!="linux":raise RuntimeError("linux-visual-runner-only")
     record=json.loads((HERE/"approved_answers.json").read_text(encoding="utf8"))
-    report={"schema":"unity-r24-native-gameplay-v1","mode":a.mode,"pass":False,
+    report={"schema":"unity-r24-native-gameplay-fix1-v1","mode":a.mode,"pass":False,
         "wizard":[],"dialogues":[],"first_native_translation":False,
         "native_choice_advanced":False,"original_native_dialogue":False,
         "full_game_certified":False,"all_unity_versions_certified":False}

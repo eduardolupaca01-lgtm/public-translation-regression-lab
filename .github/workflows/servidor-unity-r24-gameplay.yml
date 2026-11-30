@@ -1,4 +1,4 @@
-name: Servidor Unity R24 - actual character creation and translated tutorial
+name: Servidor Unity R24 Fix1 - synchronized native mouse choices and tutorial
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]

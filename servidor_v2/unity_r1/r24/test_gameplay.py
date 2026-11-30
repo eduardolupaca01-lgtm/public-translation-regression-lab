@@ -26,6 +26,23 @@ class GameplayContracts(unittest.TestCase):
         self.assertGreater(g.template_score(screen,ref),.99)
         foreign=Image.fromarray(rng.integers(0,256,(200,320,3),dtype=np.uint8))
         self.assertLess(g.template_score(foreign,ref),.25)
+    def test_real_pair_position_and_rejection(self):
+        rng=np.random.default_rng(24)
+        l=Image.fromarray(rng.integers(0,256,(16,32,3),dtype=np.uint8))
+        r=Image.fromarray(rng.integers(0,256,(16,32,3),dtype=np.uint8))
+        screen=Image.new("RGB",(320,200),(80,80,80))
+        screen.paste(l,(112,123));screen.paste(r,(176,123))
+        score,point=g.find_button_pair(screen,l,r)
+        self.assertGreater(score,.99);self.assertEqual(point,(128,131))
+        screen.paste(Image.new("RGB",(32,16),(80,80,80)),(176,123))
+        score,_=g.find_button_pair(screen,l,r);self.assertLess(score,.84)
+    def test_reversed_pair_does_not_certify(self):
+        rng=np.random.default_rng(99)
+        l=Image.fromarray(rng.integers(0,256,(16,32,3),dtype=np.uint8))
+        r=Image.fromarray(rng.integers(0,256,(16,32,3),dtype=np.uint8))
+        screen=Image.new("RGB",(320,200))
+        screen.paste(r,(112,140));screen.paste(l,(176,140))
+        self.assertLess(g.find_button_pair(screen,l,r)[0],.84)
     def test_language_evidence_not_single_shared_word(self):
         es="Daggerfall Unity tiene un tutorial actualizado. Te enseñará lo básico de la jugabilidad. ¿Quieres usar este tutorial?"
         en="Daggerfall Unity has an updated tutorial. It teaches the basics of gameplay. Do you want to use the tutorial?"
