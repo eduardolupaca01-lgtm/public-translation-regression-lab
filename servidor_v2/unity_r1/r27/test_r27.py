@@ -44,6 +44,13 @@ class R27Contracts(unittest.TestCase):
         with self.assertRaises(ValueError):local_bundle("https://example.org/test.bundle")
         d=json.loads(fixture());d["m_EntryDataString"]=b64(pack(1,999,0,-1,0,-1,0,0))
         with self.assertRaises(ValueError):Catalog(json.dumps(d).encode())
+    def test_local_catalog_windows_and_literal_valid_names(self):
+        root="{UnityEngine.AddressableAssets.Addressables.RuntimePath}/"
+        self.assertEqual(local_bundle(root+r"StandaloneWindows64\localization+shared[en].bundle"),"StandaloneWindows64/localization+shared[en].bundle")
+        self.assertEqual(local_bundle(root+"StandaloneWindows64/recursos_á.bundle"),"StandaloneWindows64/recursos_á.bundle")
+        for bad in (r"..\foreign.bundle",r"C:\foreign.bundle",r"\foreign.bundle","//foreign.bundle","%2e%2e/foreign.bundle","CON.bundle","folder//file.bundle","folder/{OtherRoot}.bundle","folder/not-a-file.txt"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):local_bundle(root+bad)
     def test_typed_key_bounds(self):
         with self.assertRaises(ValueError):object_at(b"\0"+pack(999)+b"x",0)
         self.assertEqual(object_at(text("Buttons_en"),0)[1],"Buttons_en")

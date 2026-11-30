@@ -4,7 +4,10 @@ Follow the publisher's bucket/entry index format, including dependency sets.
 Only local published StringTable assets and their local bundle dependencies
 are admitted; arbitrary text searches are not an installation proof.
 """
-import base64,json,re,struct
+import base64,json,re,struct,sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r8"))
+from player import relative_parts
 MAX=16*1024*1024
 LIMIT=100000
 LOCAL="{UnityEngine.AddressableAssets.Addressables.RuntimePath}/"
@@ -73,11 +76,19 @@ def expand_id(value,prefixes):
 
 def local_bundle(value):
     if not value.startswith(LOCAL):raise ValueError("nonlocal-bundle")
-    tail=value[len(LOCAL):]
-    parts=tail.split("/")
-    if not parts or not all(re.fullmatch(r"[A-Za-z0-9_.() -]{1,240}",p) and p not in (".","..") for p in parts) or not tail.endswith(".bundle"):
-        raise ValueError("local-bundle-path")
-    return tail
+    # Addressables was built on Windows, where a serialized internal ID
+    # can contain backslashes; the ZIP always uses forward slashes.
+    # The same strict Windows-safe validator as R8/R26 protects extraction.
+    tail=value[len(LOCAL):].replace("\\","/")
+    try:
+        parts=relative_parts(tail)
+        if not tail.casefold().endswith(".bundle") or any("%" in p or "{" in p or "}" in p for p in parts):
+            raise ValueError("unsafe-relative-path")
+    except ValueError as error:
+        # All IDs come from the SHA-pinned public fixture. Log bounded,
+        # escaped path only; no credentials, host paths or raw catalog.
+        raise ValueError("local-bundle-path:"+repr(tail[:200])) from error
+    return "/".join(parts)
 
 class Catalog:
     def __init__(self,raw):
@@ -155,7 +166,7 @@ class Catalog:
         english=[x for x in dependencies if x["relative"].rsplit("/",1)[-1] in (
             "localization-string-tables-english(en)_assets_all.bundle",
             "localization-string-tables-english_assets_all.bundle")]
-        if len(english)!=1:raise ValueError("english-table-bundle:"+address)
+        if len(english)!=1:raise ValueError("english-table-bundle:"+address+":"+repr([x["relative"] for x in dependencies])[:250])
         return {"address":address,**loc,"bundle":english[0]["relative"],"bundle_entry":english[0]["entry"],
                 "dependencies":sorted({x["relative"] for x in dependencies}),"options":self.options(english[0]["entry"])}
 
