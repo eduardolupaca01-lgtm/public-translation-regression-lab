@@ -29,9 +29,9 @@ def player_args(exe,approval,manifest,receipt,reopened):
 def verify_receipt(path,version,backend,reopen):
     if not path.is_file() or path.stat().st_size>65536:raise RuntimeError("UNITY_R9_NATIVE_RECEIPT_ABSENT")
     data=json.loads(path.read_text(encoding="utf-8-sig"))
-    if data.get("schema")!="ia-unity-r9-player-evidence-v1" or data.get("unity")!=version or data.get("backend")!=backend or data.get("reopened") is not reopen:
+    if data.get("schema")!="ia-unity-r12-player-evidence-v1" or data.get("unity")!=version or data.get("backend")!=backend or data.get("reopened") is not reopen:
         raise RuntimeError("UNITY_R9_PLAYER_IDENTITY")
-    for key in ("first_view_spanish","original_controls","choice_action","glyph_geometry","complete_rich_text"):
+    for key in ("first_view_spanish","original_controls","choice_action","glyph_geometry","complete_rich_text","dynamic_values","dynamic_restore","framebuffer_visible"):
         if data.get(key) is not True:raise RuntimeError("UNITY_R9_NATIVE_RENDER_INCOMPLETE")
     return data
 def exact_originals(root):
@@ -73,8 +73,11 @@ def run(editor,worker,engine,version,backend,evidence):
                     if str(error)!="UNITY_SESSION_OR_OPERATION_ACTIVE" or time.monotonic()>=deadline:raise
                     time.sleep(.25)
             with contextlib.closing(sqlite3.connect(cache)) as db:
-                if db.execute("PRAGMA integrity_check").fetchone()!=("ok",) or db.execute("SELECT count(*) FROM queue WHERE state='done'").fetchone()[0]!=2 or db.execute("SELECT max(attempts) FROM queue").fetchone()!=(1,):
+                if db.execute("PRAGMA integrity_check").fetchone()!=("ok",) or db.execute("SELECT count(*) FROM queue WHERE state='done'").fetchone()[0]!=3 or db.execute("SELECT max(attempts) FROM queue").fetchone()!=(1,):
                     raise RuntimeError("UNITY_R9_NATIVE_MEMORY")
+                expected={"<color=#f00>Thank you for your help.</color>","<b>おはようございます。</b> [Enter]","<color=red>Coins:</color> {count}"}
+                if {row[0] for row in db.execute("SELECT source FROM queue")}!=expected:
+                    raise RuntimeError("UNITY_R12_NATIVE_TEMPLATE_MEMORY")
             # Ignore nothing in the original game directory.
             if exact_originals(game)!=before:raise RuntimeError("UNITY_R9_ORIGINALS_CHANGED")
             moved=root/"relocated";game.rename(moved)
@@ -82,10 +85,10 @@ def run(editor,worker,engine,version,backend,evidence):
         except BaseException:
             # Do not declare certification if any of the native gates failed.
             raise
-        result={"schema":"ia-unity-r9-windows-acceptance-v1","unity":version,"backend":backend,"reports":reports,"save_unchanged":True,"relocated":True}
+        result={"schema":"ia-unity-r12-windows-acceptance-v1","unity":version,"backend":backend,"reports":reports,"save_unchanged":True,"relocated":True}
     # Publication follows successful cleanup, never partial evidence.
     with evidence.open("x",encoding="utf8") as f:json.dump(result,f,indent=2)
-    print("UNITY_R9_NATIVE_WINDOWS_ACCEPTANCE_PASS",version,backend)
+    print("UNITY_R12_NATIVE_WINDOWS_ACCEPTANCE_PASS",version,backend)
 if __name__=="__main__":
     a=argparse.ArgumentParser()
     for name in ("editor","worker","engine","evidence"):a.add_argument("--"+name,required=True,type=Path)
