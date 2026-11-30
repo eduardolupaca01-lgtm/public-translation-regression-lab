@@ -74,6 +74,34 @@ def ptr(tree,asset,env):
     if len(candidates)!=1:raise ValueError("shared-pointer-dependency:"+name[:80])
     return candidates[0].objects[pi]
 
+def inspect_rows(name,rows,keymap,identity):
+    """Keep all decoded rows, but quarantine ambiguous authored IDs.
+
+    Unresolved/duplicate entries are never passed to OPUS or rewritten.
+    The complete source tree (not this filtered view) is used for exact
+    no-op serialization and roundtrip equality.
+    """
+    if not isinstance(rows,list) or len(rows)>50000:
+        raise ValueError("table-rows:"+name)
+    counts={}
+    for row in rows:
+        if not isinstance(row,dict) or type(row.get("m_Id"))!=int or not isinstance(row.get("m_Localized"),str):
+            raise ValueError("table-row-structure:"+name)
+        i=row["m_Id"];counts[i]=counts.get(i,0)+1
+    entries=[];held=[]
+    for row in rows:
+        i=row["m_Id"];value=row["m_Localized"]
+        reasons=[]
+        if counts[i]!=1:reasons.append("duplicate-id")
+        if i not in keymap:reasons.append("missing-shared-key")
+        if len(value)>100000:reasons.append("oversize-value")
+        if reasons:
+            held.append({"id":i,"reasons":reasons,"text_length":len(value)})
+            continue
+        entries.append({**identity,"id":i,"key":keymap[i],"source":value,
+                        "plain":metadata_empty(row.get("m_Metadata"))})
+    return entries,held
+
 def read_tables(mapping,paths):
     import UnityPy
     env=UnityPy.load(*(str(p) for p in paths.values()))
@@ -111,16 +139,10 @@ def read_tables(mapping,paths):
             if type(i)!=int or not isinstance(k,str) or not k or i in keymap:raise ValueError("shared-entry")
             keymap[i]=k
         rows=tree.get("m_TableData")
-        if not isinstance(rows,list) or len(rows)>50000:raise ValueError("table-rows")
-        ids=set();entries=[]
-        for row in rows:
-            i,s=row.get("m_Id"),row.get("m_Localized")
-            if type(i)!=int or i in ids or i not in keymap or not isinstance(s,str) or len(s)>100000:
-                raise ValueError("table-row:"+name)
-            ids.add(i)
-            entries.append({"table":name,"bundle":m["bundle"],"asset":m["internal_id"],"path_id":obj.path_id,
-                "id":i,"key":keymap[i],"source":s,"plain":metadata_empty(row.get("m_Metadata"))})
-        records[name]={"object":obj,"tree":tree,"shared":shared,"entries":entries}
+        identity={"table":name,"bundle":m["bundle"],"asset":m["internal_id"],"path_id":obj.path_id}
+        entries,held=inspect_rows(name,rows,keymap,identity)
+        records[name]={"object":obj,"tree":tree,"shared":shared,"entries":entries,"held":held,
+                       "total_rows":len(rows)}
     return env,bundles,records
 
 def discovery(records,run,commit):
@@ -236,8 +258,11 @@ def main():
                 "type":v["type"],"internal_id":v["internal_id"]} for k,v in mapping.items()}
             print("UNITY_R27_GRAPH "+json.dumps(report["catalog_graph"],ensure_ascii=True),flush=True)
             env,bundles,records=read_tables(mapping,paths)
-            report["typed_tables"]={k:{"entries":len(v["entries"]),"plain":sum(x["plain"] for x in v["entries"])} for k,v in records.items()}
+            report["typed_tables"]={k:{"entries":v["total_rows"],"resolved":len(v["entries"]),
+                "plain":sum(x["plain"] for x in v["entries"]),"held":len(v["held"]),
+                "held_examples":v["held"][:8]} for k,v in records.items()}
             report["total_table_entries"]=sum(x["entries"] for x in report["typed_tables"].values())
+            report["unresolved_entries_excluded"]=sum(x["held"] for x in report["typed_tables"].values())
             # Small public UI label inventory helps diagnose selection without
             # dumping dialogue, names, entire bundles, or arbitrary game data.
             report["ui_label_inventory"]={k:[x["source"][:100] for x in records[k]["entries"] if len(x["source"])<=80][:40] for k in labels.TABLES}

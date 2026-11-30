@@ -112,6 +112,18 @@ class R27Contracts(unittest.TestCase):
         self.assertEqual(writer.result,original)
         with self.assertRaises(ValueError):read_registry(registry,Reader(original[:-4]),config,read,resolve)
         with self.assertRaises(ValueError):read_registry(registry,Reader(pack(1)+triple(("Bad","NS","ASM"))+pack(42)+triple(TERMINUS)),config,read,resolve)
+    def test_unresolved_and_duplicate_rows_are_never_translation_candidates(self):
+        from tables import inspect_rows
+        rows=[{"m_Id":1,"m_Localized":"New Game","m_Metadata":None},
+              {"m_Id":2,"m_Localized":"Exit","m_Metadata":None},
+              {"m_Id":2,"m_Localized":"Continue","m_Metadata":None},
+              {"m_Id":3,"m_Localized":"Settings","m_Metadata":None}]
+        before=json.dumps(rows,sort_keys=True)
+        ok,held=inspect_rows("Buttons_en",rows,{1:"new",2:"exit"},{"table":"Buttons_en"})
+        self.assertEqual([r["id"] for r in ok],[1])
+        self.assertEqual([r["reasons"] for r in held],[["duplicate-id"],["duplicate-id"],["missing-shared-key"]])
+        self.assertEqual(json.dumps(rows,sort_keys=True),before)
+        with self.assertRaises(ValueError):inspect_rows("Buttons_en",[{"m_Id":1,"m_Localized":None}],{}, {})
     def test_label_eligibility_and_semantics(self):
         row={"table":"Buttons_en","bundle":"known","asset":"a","path_id":1,"id":42,"key":"NewGame","source":"New Game"}
         self.assertEqual(labels.validate_label(row),row)

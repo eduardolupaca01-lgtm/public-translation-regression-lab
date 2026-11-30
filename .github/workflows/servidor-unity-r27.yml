@@ -1,4 +1,4 @@
-name: Servidor Unity R27 Fix2 - Unity 2020 managed reference registry and reversible staging
+name: Servidor Unity R27 Fix3 - exact editable IDs and preserved unresolved rows
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
