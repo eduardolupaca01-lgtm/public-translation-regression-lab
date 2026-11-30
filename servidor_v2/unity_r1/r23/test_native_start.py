@@ -1,0 +1,55 @@
+import tempfile,unittest
+from pathlib import Path
+import native_start as s
+from classic_data import REQUIRED
+
+class NativeStartTests(unittest.TestCase):
+    def fixture(self,root,textures=472,videos=17):
+        player=root/"player"/"DaggerfallUnity.x86_64"
+        (player.parent/"DaggerfallUnity_Data/StreamingAssets").mkdir(parents=True)
+        player.write_bytes(b"fixture")
+        assets=root/"classic";arena=assets/"ARENA2";arena.mkdir(parents=True)
+        for name in set(REQUIRED)|{f"TEXTURE.{n:03d}" for n in range(textures)}|{f"ANIM{n:04d}.VID" for n in range(videos)}:
+            (arena/name).write_bytes(b"data")
+        return player,assets
+    def test_documented_native_data_and_absolute_settings(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);player,assets=self.fixture(root)
+            dest,info=s.stage_data(player,assets)
+            self.assertEqual(info["textures"],472)
+            self.assertEqual(info["videos"],17)
+            self.assertEqual(dest,player.parent/"DaggerfallUnity_Data/StreamingAssets/GameFiles")
+            self.assertFalse((assets/"ARENA2").exists())
+            profiles=s.settings(player,dest,root)
+            for p in profiles:
+                self.assertIn("MyDaggerfallPath="+str(dest.resolve()),(p/"settings.ini").read_text())
+                p.relative_to(root)
+            self.assertRaises(ValueError,s.settings,player,dest,root)
+    def test_publisher_data_minimum_and_existing_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);player,assets=self.fixture(root,textures=471)
+            self.assertRaises(ValueError,s.stage_data,player,assets)
+            (assets/"ARENA2/TEXTURE.471").write_bytes(b"data")
+            dest=player.parent/"DaggerfallUnity_Data/StreamingAssets/GameFiles/ARENA2"
+            dest.mkdir(parents=True);(dest/"original").write_bytes(b"original")
+            self.assertRaises(ValueError,s.stage_data,player,assets)
+            self.assertEqual((dest/"original").read_bytes(),b"original")
+    def test_independent_log_routes_and_strict_readiness(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);engine=root/"engine.log";profile=root/"Player.log"
+            engine.write_text("Initialize engine version: 2019.4.40f1\n")
+            r=s.signals({"engine":engine,"profile":profile},root)
+            self.assertTrue(r["engine_initialized"])
+            self.assertFalse(s.ready(r))
+            self.assertEqual(set(r["log_bytes"]),{"engine"})
+            profile.write_text("Found valid arena2 path at '"+str(root)+"'\nSetting up content readers with arena2 path\nHUD pushed to stack.\n")
+            r=s.signals({"engine":engine,"profile":profile},root)
+            self.assertTrue(s.ready(r));self.assertFalse(r["fatal"])
+            self.assertNotIn(str(root),str(r["log_hints"]))
+            profile.write_text("Found valid arena2 path at x\nSetting up content readers with arena2 path\n")
+            self.assertFalse(s.ready(s.signals({"profile":profile},root)))
+            profile.write_text("[Exception] DllNotFoundException\n")
+            r=s.signals({"profile":profile},root)
+            self.assertTrue(r["fatal"]);self.assertEqual(r["exceptions"],1)
+
+if __name__=="__main__":unittest.main()

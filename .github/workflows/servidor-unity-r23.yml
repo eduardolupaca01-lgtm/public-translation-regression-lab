@@ -1,8 +1,8 @@
-name: Servidor Unity R23 - expanded real players and native game startup
+name: Servidor Unity R23 - expanded real player detection
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
-    paths: ['servidor_v2/unity_r1/r23/**', '.github/workflows/servidor-unity-r23.yml']
+    paths: ['servidor_v2/unity_r1/r23/remaining_matrix.py', 'servidor_v2/unity_r1/r23/remaining_matrix.json', 'servidor_v2/unity_r1/r23/test_remaining.py', 'servidor_v2/unity_r1/r8/player.py', 'servidor_v2/unity_r1/r19/real_matrix.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
           python-version: '3.12'
       - name: Matrix provenance and no repeated R19 samples
         working-directory: servidor_v2/unity_r1/r23
-        run: python -m unittest -v
+        run: python -m unittest -v test_remaining
   real-versions:
     runs-on: ubuntu-latest
     strategy:
@@ -41,29 +41,5 @@ jobs:
         with:
           name: unity-r23-matrix-${{ matrix.shard }}
           path: r23-matrix.json
-          if-no-files-found: warn
-          retention-days: 7
-  native-start:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Install isolated CI-only display and data tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y xvfb xdotool libgl1-mesa-dri libglu1-mesa
-          python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
-      - name: Native player with classic data and independent portable profile
-        run: xvfb-run -a -s "-screen 0 1280x960x24" python servidor_v2/unity_r1/r23/native_start.py --out r23-native-start.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: unity-r23-native-start-report
-          path: r23-native-start.json
           if-no-files-found: warn
           retention-days: 7

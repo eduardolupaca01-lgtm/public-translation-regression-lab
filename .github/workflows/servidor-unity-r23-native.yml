@@ -1,0 +1,49 @@
+name: Servidor Unity R23 Fix1 - full-data native startup
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r23/native_start.py', 'servidor_v2/unity_r1/r23/test_native_start.py', 'servidor_v2/unity_r1/r21_data/**', '.github/workflows/servidor-unity-r23-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Native data fallback, profile and log readiness regressions
+        working-directory: servidor_v2/unity_r1/r23
+        run: python -m unittest -v test_native_start
+  native-start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install isolated CI-only display and data tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xdotool libgl1-mesa-dri libglu1-mesa
+          python -m pip install --disable-pip-version-check --no-input pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
+      - name: Native player with classic data and independent portable profile
+        run: xvfb-run -a -s "-screen 0 1280x960x24" python servidor_v2/unity_r1/r23/native_start.py --out r23-native-start.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-r23-native-start-report
+          path: r23-native-start.json
+          if-no-files-found: warn
+          retention-days: 7
