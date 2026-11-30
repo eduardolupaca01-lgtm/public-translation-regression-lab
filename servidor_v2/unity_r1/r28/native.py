@@ -14,7 +14,8 @@ HERE=Path(__file__).resolve().parent
 for part in ("r24","r25","r16"):
     sys.path.insert(0,str(HERE.parent/part))
 import materialize as m
-from evidence import locate
+from evidence import locate_all
+from visual_ocr import VisualReader, preflight, frame_variants, assess
 from windows_input import WinDesktop
 from visual_probe import win_window,frame
 
@@ -44,7 +45,7 @@ class Driver:
     def __init__(self,proc,root,session):
         self.proc,self.root,self.session=proc,root,session
         self.desktop=WinDesktop(proc.pid)
-        self.counter=0
+        self.reader=VisualReader(root,os.environ)
 
     def capture(self):
         if self.proc.poll() is not None:
@@ -57,24 +58,6 @@ class Driver:
         img=frame(self.bounds,"windows")
         self.desktop.require(self.hwnd)
         return img
-
-    def read(self,img,scale,psm):
-        self.counter+=1
-        p=self.root/("ocr-"+str(self.counter)+".png")
-        out=p.with_suffix("")
-        try:
-            (img if scale==1 else img.resize((img.width*scale,img.height*scale))).save(p)
-            args=[os.environ["R25_TESSERACT_EXE"],str(p),str(out),"-l","eng+spa",
-                  "--tessdata-dir",os.environ["R25_TESSDATA_DIR"],"--psm",str(psm),"tsv"]
-            r=subprocess.run(args,capture_output=True,timeout=35,
-                             env={**os.environ,"OMP_THREAD_LIMIT":"1"})
-            tsv=out.with_suffix(".tsv")
-            if r.returncode or not tsv.is_file():
-                raise RuntimeError("ocr-transport")
-            return tsv.read_text(encoding="utf8")
-        finally:
-            p.unlink(missing_ok=True)
-            out.with_suffix(".tsv").unlink(missing_ok=True)
 
     def observe(self,expected,opposite,stage,timeout=150):
         end=time.monotonic()+timeout
@@ -89,20 +72,23 @@ class Driver:
             if img is None:
                 time.sleep(1)
                 continue
-            hits,wrong={},set()
-            for scale,psm in ((1,11),(2,11),(2,6)):
-                text=self.read(img,scale,psm)
-                for key,phrase in expected.items():
-                    hit=locate(text,phrase,img.width,img.height,scale)
-                    if hit and key not in hits:
-                        hits[key]=hit
-                for phrase in opposite:
-                    if locate(text,phrase,img.width,img.height,scale):
-                        wrong.add(phrase)
-                if set(hits)==set(expected) and not wrong:
+            last={"recognized":[],"opposite":[],"successful_read":False}
+            # Each candidate must independently see every required label on
+            # the same native frame. A timeout is not an empty reading.
+            for name,variant,psm in frame_variants(img):
+                tsv=self.reader.read(variant,psm,end,name)
+                if tsv is None:
+                    continue
+                hits,wrong,ambiguous=assess(tsv,expected,opposite,img.width,img.height)
+                last={"recognized":list(hits),"opposite":sorted(wrong),
+                      "ambiguous":sorted(ambiguous),"successful_read":True}
+                if wrong or ambiguous:
                     break
-            last={"recognized":list(hits),"opposite":sorted(wrong)}
-            if set(hits)==set(expected) and not wrong:
+                if set(hits)==set(expected):
+                    break
+            else:
+                hits={}
+            if last["successful_read"] and not last.get("opposite") and not last.get("ambiguous") and set(last["recognized"])==set(expected):
                 self.desktop.require(self.hwnd)
                 event={"stage":stage,"labels":hits,"opposite_labels":[],
                        "frame_sha256":hashlib.sha256(img.tobytes()).hexdigest(),
@@ -139,8 +125,17 @@ class Driver:
             if img is None:
                 time.sleep(1)
                 continue
-            t=self.read(img,2,11)
-            if not any(locate(t,p,img.width,img.height,2) for p in expected.values()):
+            checked=0
+            present=False
+            for name,variant,psm in frame_variants(img)[:2]:
+                tsv=self.reader.read(variant,psm,end,name)
+                if tsv is None:
+                    break
+                checked+=1
+                if any(locate_all(tsv,p,img.width,img.height) for p in expected.values()):
+                    present=True
+                    break
+            if checked==2 and not present:
                 misses+=1
                 if misses>=2:
                     return
@@ -186,6 +181,7 @@ def run_session(player,root,plan,label,report):
           "-popupwindow","-force-d3d11","-force-driver-type-warp","-logFile",str(log)]
     proc=subprocess.Popen(args,cwd=player.parent,env=env_for_game(),
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    d=None
     try:
         d=Driver(proc,root,session)
         current,other=ui_specs(plan,translated)
@@ -229,6 +225,8 @@ def run_session(player,root,plan,label,report):
             except subprocess.TimeoutExpired:
                 proc.kill();proc.wait(timeout=10)
         session["player_stopped"]=proc.poll() is not None
+        if d is not None:
+            session["ocr"]=d.reader.metrics()
         print("UNITY_R28_SESSION "+json.dumps(session,ensure_ascii=True),flush=True)
 
 def main():
@@ -250,6 +248,7 @@ def main():
         doc,plan=m.load_evidence(v.discovery,v.plan,v.evidence)
         with tempfile.TemporaryDirectory(prefix="unity-r28-") as directory:
             root=Path(directory)
+            report["ocr_preflight"]=preflight(VisualReader(root,os.environ))
             player,changes=m.prepare(root,doc,plan)
             original=m.snapshot(player.parent)
             report["original_files"]=len(original)

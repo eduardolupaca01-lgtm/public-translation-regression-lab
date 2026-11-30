@@ -9,7 +9,7 @@ def words(value):
     normalized = "".join(c for c in normalized if not unicodedata.combining(c))
     return re.findall(r"[a-z0-9]+", normalized)
 
-def locate(tsv, phrase, width, height, scale=1):
+def locate_all(tsv, phrase, width, height, scale=1):
     target = words(phrase)
     if not target or width <= 0 or height <= 0 or scale not in (1, 2):
         raise ValueError("visual-label")
@@ -39,4 +39,8 @@ def locate(tsv, phrase, width, height, scale=1):
             box=[min(p[1] for p in part)//scale,min(p[2] for p in part)//scale,
                  (max(p[3] for p in part)+scale-1)//scale,(max(p[4] for p in part)+scale-1)//scale]
             hits.append({"text":" ".join(p[5] for p in part),"bounds":box})
+    return hits
+
+def locate(tsv, phrase, width, height, scale=1):
+    hits=locate_all(tsv,phrase,width,height,scale)
     return hits[0] if len(hits)==1 else None

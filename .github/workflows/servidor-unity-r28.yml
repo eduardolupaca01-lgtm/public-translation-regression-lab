@@ -1,4 +1,4 @@
-name: Servidor Unity R28 - actual IL2CPP native menu gameplay and exact restore
+name: Servidor Unity R28 Fix1 - bounded native IL2CPP visual QA and exact restore
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0 pillow==11.3.0
       - working-directory: servidor_v2/unity_r1/r28
         run: python -m unittest -v
   native-il2cpp:
