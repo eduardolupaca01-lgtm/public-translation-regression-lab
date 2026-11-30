@@ -69,5 +69,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Verify publisher-pinned modern player inventory only
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Inspect and compile against publisher-pinned modern player references; never execute game
         run: python servidor_v2/unity_r1/r14/additional_players.py --family "${{ matrix.family }}"

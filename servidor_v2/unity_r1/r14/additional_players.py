@@ -1,5 +1,5 @@
 """Publisher-pinned modern player inventory. No executable or DLL is run."""
-import argparse,hashlib,json,re,shutil,stat,sys,tempfile,urllib.request,zipfile
+import argparse,hashlib,json,re,shutil,stat,sys,tempfile,urllib.request,zipfile,subprocess
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent/"r8"))
@@ -83,5 +83,10 @@ def main():
     spec=SAMPLES[a.family]
     with tempfile.TemporaryDirectory(prefix="unity-r14-extra-") as d:
         root=Path(d);archive=root/"source.zip";download(spec,archive)
-        extract(archive,spec,root/"metadata")
+        managed,report=extract(archive,spec,root/"metadata")
+        if report["backend"]!="mono" or report["route"]=="hold":raise RuntimeError("modern-compile-hold")
+        from reference_compile import project
+        path,count=project(root/"compile",managed,report["version"])
+        subprocess.run(["dotnet","build",str(path),"--configuration","Release","--nologo"],check=True,timeout=300)
+        print("UNITY_R14_MODERN_API_COMPILE_PASS",report["version"],count,"engine assemblies, TMP and UI Toolkit; no render",flush=True)
 if __name__=="__main__":main()
