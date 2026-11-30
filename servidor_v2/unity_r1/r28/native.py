@@ -15,7 +15,8 @@ for part in ("r24","r25","r16"):
     sys.path.insert(0,str(HERE.parent/part))
 import materialize as m
 import scene_route
-from visual_ocr import VisualReader, preflight, search_variants, assess_region, recognized_words
+import qa_profile
+from visual_ocr import VisualReader, preflight, search_variants, assess_region, recognized_words, read_menu_bands
 from windows_input import WinDesktop
 from visual_probe import win_window,frame
 
@@ -31,15 +32,7 @@ def env_for_game():
     return env
 
 def save_state():
-    profile=Path(os.environ["LOCALAPPDATA"]).parent/"LocalLow"/"Unity Open Projects"/"Chop Chop"
-    out={}
-    for name in ("save.chop","save.chop.bak"):
-        p=profile/name
-        if p.exists():
-            if not m.ordinary(p):
-                raise ValueError("nonordinary-fixture-save")
-            out[name]=m.digest(p)
-    return out
+    return qa_profile.snapshot(qa_profile.current_profile(False))
 
 class Driver:
     def __init__(self,proc,root,session,menu_hint=None):
@@ -61,6 +54,20 @@ class Driver:
         self.desktop.require(self.hwnd)
         return img
 
+    def record_observation(self,img,stage,hits,region,name):
+        self.desktop.require(self.hwnd)
+        event={"stage":stage,"labels":hits,"opposite_labels":[],
+               "frame_sha256":hashlib.sha256(img.tobytes()).hexdigest(),
+               "client_size":[img.width,img.height],"search_region":list(region),
+               "ocr_variant":name}
+        self.session["observations"].append(event)
+        if stage=="main-menu":
+            self.menu_hint=event
+        elif stage in ("gameplay-pause","pause-reopened"):
+            self.pause_hint=event
+        print("UNITY_R28_OBSERVED "+json.dumps(event,ensure_ascii=True),flush=True)
+        return hits
+
     def observe(self,expected,opposite,stage,timeout=150):
         end=time.monotonic()+timeout
         last={}
@@ -76,7 +83,21 @@ class Driver:
             if img is None:
                 time.sleep(1)
                 continue
-            hint=self.menu_hint if stage=="main-menu" else self.pause_hint
+            hint=self.menu_hint if stage=="main-menu" else (
+                self.pause_hint if stage in ("gameplay-pause","pause-reopened") else None)
+            # One immutable captured frame, independent native line regions.
+            # Do not synthesize words or combine different screenshots.
+            if stage=="main-menu" and hint:
+                band_hits,band_conflict,band_diags=read_menu_bands(
+                    self.reader,img,hint,expected,opposite,end)
+                recent.extend(dict(item,stage=stage) for item in band_diags)
+                del recent[:-12]
+                if band_conflict:
+                    time.sleep(.6)
+                    continue
+                if set(band_hits)==set(expected):
+                    return self.record_observation(img,stage,band_hits,
+                        (0,0,img.width,img.height),"native-single-lines")
             for name,variant,psm,region,scale in search_variants(img,stage,hint):
                 # Prevent an expensive full-frame variant from starving all
                 # bounded local reads. Never treat a timeout as blank OCR.
@@ -96,18 +117,7 @@ class Driver:
                     # A conflicting reading cannot authorize a click.
                     break
                 if set(hits)==set(expected):
-                    self.desktop.require(self.hwnd)
-                    event={"stage":stage,"labels":hits,"opposite_labels":[],
-                           "frame_sha256":hashlib.sha256(img.tobytes()).hexdigest(),
-                           "client_size":[img.width,img.height],"search_region":list(region),
-                           "ocr_variant":name}
-                    self.session["observations"].append(event)
-                    if stage=="main-menu":
-                        self.menu_hint=event
-                    else:
-                        self.pause_hint=event
-                    print("UNITY_R28_OBSERVED "+json.dumps(event,ensure_ascii=True),flush=True)
-                    return hits
+                    return self.record_observation(img,stage,hits,region,name)
             time.sleep(.6)
         self.session["last_observation"]=last
         self.session["best_observation"]=best
@@ -121,7 +131,7 @@ class Driver:
         self.desktop.click(self.hwnd,point,1)
 
     def press(self,key):
-        if key not in (0x1b,0x09):
+        if key not in (0x1b,0x09,0x0d):
             raise ValueError("unapproved-key")
         self.desktop.press(self.hwnd,key)
 
@@ -187,7 +197,7 @@ def verify_log(log):
     if re.search(r"(CRC Mismatch|CRC check failed|RemoteProviderException|InvalidKeyException|"
                  r"Unable to load AssetBundle|Failed to load AssetBundle|"
                  r"AccessViolationException|NullReferenceException|Unhandled Exception|"
-                 r"Crash!!!|Could not allocate memory)",text,re.I):
+                 r"Crash!!!|Could not allocate memory|Failed to (?:read from|write to)[^\r\n]*save\.chop)",text,re.I):
         raise RuntimeError("native-runtime-error")
 
 def runtime_diagnostics(log):
@@ -221,6 +231,11 @@ def run_session(player,root,plan,label,report):
         hit=d.observe(menu,[other[k] for k in menu],"main-menu",timeout=180)
         if translated:
             d.click(hit["new game"]);session["actions"].append("native-new-game")
+            # The valid fixture save intentionally enables the publisher's
+            # confirmation dialog. Its unselected description stays English.
+            # Only send Enter after actually observing the unique warning.
+            d.observe({"confirmation":"erased"},[],"new-game-confirmation",timeout=90)
+            d.press(0x0d);session["actions"].append("native-new-game-confirmed")
             d.wait_menu_gone(menu)
             pause={k:current[k] for k in ("resume","settings")}
             time.sleep(12)
@@ -245,6 +260,15 @@ def run_session(player,root,plan,label,report):
             d.observe(pause,[other[k] for k in pause],"pause-reopened",timeout=60)
             session["actions"].append("native-pause-reopen")
         verify_log(log)
+        if translated:
+            # Stock SaveSystem.SaveDataToDisk logs this after a successful
+            # native save. Reject an empty file or only synthetic seed proof.
+            with log.open("rb") as f:
+                f.seek(max(0,log.stat().st_size-4*1024**2))
+                if b"Save successful" not in f.read():
+                    raise RuntimeError("native-save-write-unproven")
+            session["native_save_written"]=True
+            qa_profile.actual_save()
         session["pass"]=True
     except BaseException as e:
         session["failure"]=type(e).__name__+":"+str(e)[:200]
@@ -277,7 +301,7 @@ def main():
             "new_neural_inferences":0,"game_executed":False,"native_translation_certified":False,
             "all_versions_certified":False,"full_game_certified":False,"sessions":[]}
     try:
-        if os.name!="nt" or os.environ.get("GITHUB_ACTIONS")!="true":
+        if not qa_profile.hosted_windows():
             raise RuntimeError("disposable-windows-ci-only")
         if save_state():
             raise RuntimeError("preexisting-save-refused")
@@ -295,11 +319,13 @@ def main():
             # Preparation must not have mutated the extracted player.
             if m.snapshot(player.parent)!=original:
                 raise RuntimeError("scene-preparation-mutated-player")
+            report["fixture_seed"]=qa_profile.provision(changes[-1][1])
+            seed=report["fixture_seed"]["initial_save_hashes"]
             try:
                 report["game_executed"]=True
                 run_session(player,root,plan,"original",report)
-                if m.snapshot(player.parent)!=original:
-                    raise RuntimeError("original-player-drift")
+                if m.snapshot(player.parent)!=original or save_state()!=seed:
+                    raise RuntimeError("original-player-or-seed-drift")
                 with m.installed(changes):
                     run_session(player,root,plan,"translated",report)
                     changed=m.snapshot(player.parent)
@@ -309,7 +335,7 @@ def main():
                     if changed!=expected:
                         raise RuntimeError("unrelated-player-drift")
                     report["only_approved_resources_changed"]=True
-                    saves=save_state()
+                    saves=qa_profile.actual_save()
                 report["exact_restore"]=m.snapshot(player.parent)==original
                 if not report["exact_restore"] or save_state()!=saves:
                     raise RuntimeError("restoration-or-save-drift")
@@ -322,6 +348,8 @@ def main():
                 and report.get("main_menu_scene_roundtrip",{}).get("changed_objects")==3
                 and report.get("only_approved_resources_changed") is True
                 and report.get("save_preserved_through_restore") is True
+                and report.get("save_files_observed",0)>=1
+                and report["sessions"][1].get("native_save_written") is True
                 and [s["label"] for s in report["sessions"]]==["original","translated","restored"]
                 and all(s["pass"] and s["player_stopped"] for s in report["sessions"]))
             report["native_translation_certified"]=report["pass"]

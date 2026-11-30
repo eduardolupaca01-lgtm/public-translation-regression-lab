@@ -99,5 +99,21 @@ class OcrContracts(unittest.TestCase):
                                 (100,200,400,400),2)
         self.assertEqual(hits["menu"]["bounds"],[110,220,163,230])
 
+    def test_line_regions_are_disjoint_and_include_observed_labels(self):
+        from visual_ocr import menu_bands
+        bands=dict(menu_bands(BASELINE_MENU,960,720,{"new game","settings"}))
+        self.assertEqual(set(bands),{"new game","settings"})
+        self.assertLessEqual(bands["new game"][3],bands["settings"][1])
+        for key,region in bands.items():
+            box=BASELINE_MENU["labels"][key]["bounds"]
+            self.assertLessEqual(region[0],box[0])
+            self.assertLessEqual(region[1],box[1])
+            self.assertGreaterEqual(region[2],box[2])
+            self.assertGreaterEqual(region[3],box[3])
+
+    def test_incomplete_hint_cannot_authorize_line_reads(self):
+        from visual_ocr import menu_bands
+        self.assertEqual(menu_bands(BASELINE_MENU,960,720,{"new game"}),[])
+
 if __name__=="__main__":
     unittest.main()

@@ -79,7 +79,7 @@ class VisualReader:
                 "counts":dict(self.counts),"recent":list(self.recent)}
 
     def read(self,img,psm,deadline,name):
-        if not 0<img.width*img.height<=MAX_PIXELS or psm not in (6,11):
+        if not 0<img.width*img.height<=MAX_PIXELS or psm not in (6,7,11):
             raise ValueError("ocr-variant-bounds")
         remaining=deadline-time.monotonic()
         if remaining<1:
@@ -195,3 +195,63 @@ def recognized_words(tsv,limit=24):
             if len(out)>=limit:
                 break
     return out
+
+
+def menu_bands(hint,width,height,keys):
+    """Disjoint native line search regions from an earlier observed menu.
+
+    Only crop hints: no assumed text and no guessed click positions.
+    """
+    if set(keys)!=set(hint["labels"]):
+        return []
+    w,h=hint["client_size"]
+    common=label_region(hint,width,height)
+    rows=sorted((key,[b[0]*width/w,b[1]*height/h,b[2]*width/w,b[3]*height/h])
+                for key,b in ((k,v["bounds"]) for k,v in hint["labels"].items()))
+    rows.sort(key=lambda item:(item[1][1]+item[1][3])/2)
+    centers=[(v[1]+v[3])/2 for _,v in rows]
+    bands=[]
+    for i,(key,b) in enumerate(rows):
+        lo=0 if i==0 else int((centers[i-1]+centers[i])/2)
+        hi=height if i==len(rows)-1 else int((centers[i]+centers[i+1])/2)
+        pad=max(8,int(.014*height))
+        y0=max(lo,int(b[1])-pad)
+        y1=min(hi,int(b[3])+pad+1)
+        if y0>=y1 or y1-y0<12:
+            return []
+        bands.append((key,(common[0],y0,common[2],y1)))
+    return bands
+
+
+def read_menu_bands(reader,img,hint,expected,opposite,deadline):
+    """Read exact whole labels from the SAME captured client frame."""
+    hits={}
+    diagnostics=[]
+    bands=menu_bands(hint,img.width,img.height,expected)
+    if len(bands)!=len(expected):
+        return hits,False,diagnostics
+    for key,region in bands:
+        crop=ImageOps.autocontrast(img.crop(region).convert("L"))
+        masks=[("grey",crop),
+               ("bright",crop.point(lambda v:0 if v>=200 else 255)),
+               ("local",ImageChops.subtract(crop,crop.filter(ImageFilter.GaussianBlur(4)),
+                           offset=128).point(lambda v:0 if v>=150 else 255))]
+        for name,variant in masks:
+            scale=2 if 4*variant.width*variant.height<=MAX_PIXELS else 1
+            if scale==2:
+                variant=variant.resize((2*variant.width,2*variant.height),
+                                       Image.Resampling.BICUBIC)
+            variant_name="line-"+key+"-"+name
+            tsv=reader.read(variant,7,min(deadline,time.monotonic()+6),variant_name)
+            if tsv is None:
+                continue
+            found,wrong,ambiguous=assess_region(tsv,{key:expected[key]},opposite,region,scale)
+            diagnostics.append({"variant":variant_name,"region":list(region),
+                                "recognized":list(found),"opposite":sorted(wrong),
+                                "ambiguous":sorted(ambiguous),"actual_words":recognized_words(tsv)})
+            if wrong or ambiguous:
+                return {},True,diagnostics
+            if key in found:
+                hits.update(found)
+                break
+    return hits,False,diagnostics
