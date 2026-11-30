@@ -113,10 +113,18 @@ def chunks(text,max_chars=400):
     """Split only at whitespace or sentence boundaries, never through a word."""
     if not 16<=max_chars<=1800:raise ValueError("chunk-size")
     while len(text)>max_chars:
-        matches=list(re.finditer(r"[。！？!?;；]\s*|\s+",text[:max_chars+1]))
-        ends=[m.end() for m in matches if 0<m.end()<=max_chars]
-        if not ends:raise ValueError("unsplittable-long-text")
-        cut=ends[-1];yield text[:cut];text=text[cut:]
+        prefix=text[:max_chars+1]
+        # Prefer a complete sentence over a later word boundary. A period
+        # inside 3.14 or a name token is not a sentence break.
+        sentence=[m.end() for m in re.finditer(r"[。！？；]|[.!?;](?=\s)",prefix) if m.end()<=max_chars]
+        if sentence:
+            cut=sentence[-1]
+            while cut<max_chars and text[cut].isspace():cut+=1
+        else:
+            ends=[m.end() for m in re.finditer(r"\s+",prefix) if 0<m.end()<=max_chars]
+            if not ends:raise ValueError("unsplittable-long-text")
+            cut=ends[-1]
+        yield text[:cut];text=text[cut:]
     if text:yield text
 
 def translate_complete(source,lang,infer,max_chars=400):
