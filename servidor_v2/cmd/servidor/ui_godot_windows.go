@@ -20,7 +20,7 @@ func iaCreateGodotControls(ui *iaUI){
  ui.godotLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.godotStatus=iaControl(h,"STATIC","Godot: preparación local en exportaciones verificadas.",0,230,664,773,39,0)
  ui.godotRecover=iaControl(h,"BUTTON","Restaurar Godot",0,501,710,274,36,iaCmdGodotRecover)
- iaGodotLog(ui,"[IA_GODOT_FIX4.6] OPUS local. Preparación automática de recursos verificados; antiguo: presentación autorizada.")
+ iaGodotLog(ui,"[IA_GODOT_FIX4.7] OPUS local. Preparación automática de recursos verificados; antiguo: presentación autorizada.")
 }
 func iaGodotLog(ui *iaUI,s string){
  if ui.godotLogText!=""{ui.godotLogText+="\r\n"};ui.godotLogText+=s

@@ -46,7 +46,7 @@ func godotLegacyPackInventoryVisit(f *os.File,off int64,d godotDetection,require
   // Old loader reads exactly sl bytes, not necessarily a padded length.
   if binary.Read(rd,u,&n)!=nil||n==0||n>8192{return godotErr("PCK_V0_DIRECTORIO_INVALIDO")}
   raw:=make([]byte,int(n));if _,e=io.ReadFull(rd,raw);e!=nil{return godotErr("PCK_V0_DIRECTORIO_INVALIDO")}
-  name,pathErr:=godotVirtualPath(raw);if pathErr!=nil{return pathErr}
+  name,pathErr:=godotVirtualPath(raw);if pathErr!=nil{return godotPackPathDiagnostic(raw,i,pathErr)}
   lower:=strings.ToLower(name)
   // Virtual resource names in PCKs preserve case, even on Windows.
   // Reserved installation paths below remain case-insensitive.

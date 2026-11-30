@@ -78,6 +78,12 @@ var godotBridgeModernFix44 []byte
 var godotBridgeModernFix45 []byte
 //go:embed godot_assets/bridge_modern_fix45_qa.recovery
 var godotBridgeModernFix45QA []byte
+//go:embed godot_assets/bridge_modern_fix46.recovery
+var godotBridgeModernFix46 []byte
+//go:embed godot_assets/bridge_classic3_fix46.recovery
+var godotBridgeClassic3Fix46 []byte
+//go:embed godot_assets/bridge_legacy12_fix46.recovery
+var godotBridgeLegacy12Fix46 []byte
 //go:embed godot_assets/bridge_classic3_fix44.recovery
 var godotBridgeClassic3Fix44 []byte
 //go:embed godot_assets/bridge_legacy12_fix44.recovery
@@ -92,7 +98,7 @@ var godotBridgeLegacy12R15 []byte
 var godotBridgeLegacy12R8 []byte
 //go:embed godot_assets/bridge_legacy12_r12.recovery
 var godotBridgeLegacy12R12 []byte
-func godotLegacyHistoricalBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12R8)||value==hash(godotBridgeLegacy12R12)||value==hash(godotBridgeLegacy12R15)||value==hash(godotBridgeLegacy12Fix21)||value==hash(godotBridgeLegacy12Fix32)||value==hash(godotBridgeLegacy12Fix33)||value==hash(godotBridgeLegacy12Fix41)||value==hash(godotBridgeLegacy12Fix43)||value==hash(godotBridgeLegacy12Fix44)}
+func godotLegacyHistoricalBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12R8)||value==hash(godotBridgeLegacy12R12)||value==hash(godotBridgeLegacy12R15)||value==hash(godotBridgeLegacy12Fix21)||value==hash(godotBridgeLegacy12Fix32)||value==hash(godotBridgeLegacy12Fix33)||value==hash(godotBridgeLegacy12Fix41)||value==hash(godotBridgeLegacy12Fix43)||value==hash(godotBridgeLegacy12Fix44)||value==hash(godotBridgeLegacy12Fix46)}
 func godotLegacyBridgeSHA(value string)bool{return value==hash(godotBridgeLegacy12)||godotLegacyHistoricalBridgeSHA(value)}
 const godotSide="IA Traductora Godot"
 const godotHook="ia_godot_bridge"
@@ -145,12 +151,12 @@ func godotBridgeFor(d godotDetection)[]byte{
  if godotLegacyCandidate(d){return godotBridgeLegacy12}
  return nil
 }
-func godotModernHistory(value string)bool{return value==hash(godotBridgeR15)||value==hash(godotBridgeModernR15)||value==hash(godotBridgeModern47Fix1)||value==hash(godotBridgeModernFix21)||value==hash(godotBridgeModernFix3)||value==hash(godotBridgeModernFix33)||value==hash(godotBridgeModernFix41)||value==hash(godotBridgeModernFix42)||value==hash(godotBridgeModernFix43)||value==hash(godotBridgeModernFix44)||value==hash(godotBridgeModernFix45)||value==hash(godotBridgeModernFix45QA)}
-func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeModern47)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeClassic3R15)||value==hash(godotBridgeClassic3Fix21)||value==hash(godotBridgeClassic3Fix33)||value==hash(godotBridgeClassic3Fix41)||value==hash(godotBridgeClassic3Fix42)||value==hash(godotBridgeClassic3Fix43)||value==hash(godotBridgeClassic3Fix44)||godotModernHistory(value)||godotLegacyBridgeSHA(value)}
+func godotModernHistory(value string)bool{return value==hash(godotBridgeR15)||value==hash(godotBridgeModernR15)||value==hash(godotBridgeModern47Fix1)||value==hash(godotBridgeModernFix21)||value==hash(godotBridgeModernFix3)||value==hash(godotBridgeModernFix33)||value==hash(godotBridgeModernFix41)||value==hash(godotBridgeModernFix42)||value==hash(godotBridgeModernFix43)||value==hash(godotBridgeModernFix44)||value==hash(godotBridgeModernFix45)||value==hash(godotBridgeModernFix45QA)||value==hash(godotBridgeModernFix46)}
+func godotKnownBridgeSHA(value string)bool{return value==hash(godotBridge)||value==hash(godotBridgeModern)||value==hash(godotBridgeModern47)||value==hash(godotBridgeClassic3)||value==hash(godotBridgeClassic3R15)||value==hash(godotBridgeClassic3Fix21)||value==hash(godotBridgeClassic3Fix33)||value==hash(godotBridgeClassic3Fix41)||value==hash(godotBridgeClassic3Fix42)||value==hash(godotBridgeClassic3Fix43)||value==hash(godotBridgeClassic3Fix44)||value==hash(godotBridgeClassic3Fix46)||godotModernHistory(value)||godotLegacyBridgeSHA(value)}
 func godotCanUpgradeBridge(d godotDetection,old string,bridge []byte)bool{
  if old==hash(bridge)||hash(bridge)!=hash(godotBridgeFor(d)){return false}
  if godotLegacyCandidate(d){return godotLegacyHistoricalBridgeSHA(old)}
- if godotClassic3(d.Version){return old==hash(godotBridgeClassic3R15)||old==hash(godotBridgeClassic3Fix21)||old==hash(godotBridgeClassic3Fix33)||old==hash(godotBridgeClassic3Fix41)||old==hash(godotBridgeClassic3Fix42)||old==hash(godotBridgeClassic3Fix43)||old==hash(godotBridgeClassic3Fix44)}
+ if godotClassic3(d.Version){return old==hash(godotBridgeClassic3R15)||old==hash(godotBridgeClassic3Fix21)||old==hash(godotBridgeClassic3Fix33)||old==hash(godotBridgeClassic3Fix41)||old==hash(godotBridgeClassic3Fix42)||old==hash(godotBridgeClassic3Fix43)||old==hash(godotBridgeClassic3Fix44)||old==hash(godotBridgeClassic3Fix46)}
  if godotModern(d.Version){return godotModernHistory(old)}
  return false
 }

@@ -2,7 +2,7 @@ extends Node
 # Godot 3.0-3.6 candidate. This file is NOT installed by the released
 # Servidor until native source and actual Windows export tests pass.
 const SCHEMA = "ia-servidor-godot-r1"
-const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS"]
+const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS","SURVIVOR","BUILDER","LEADER","FARMER","REST","CLOSE","BUILDING","TASKS","QUESTS","SKILLS","ABILITIES","EQUIPMENT","MAP","JOURNAL","CHARACTERS","SHOP","BUY","SELL","TALK","ATTACK","DEFEND","CRAFT","TRAIN","SELECT","ACCEPT","DECLINE","DIFFICULTY","NEW","NORMAL","EASY","HARD"]
 const CAPACITY = 4096
 const MAX_INDEXED_SURFACES = 100000
 var root_dir = ""
@@ -510,7 +510,7 @@ var scan_proposed={}
 var scan_revealing={}
 
 func _track_surface(n):
-    if not (n is Label or n is Button or n is PopupMenu or n is RichTextLabel or n is ItemList):
+    if not (n is Label or n is Button or n.is_class("LinkButton") or n.is_class("Tabs") or n.is_class("TabContainer") or n is PopupMenu or n is RichTextLabel or n is ItemList):
         return
     if n==self or is_a_parent_of(n):
         return
@@ -616,7 +616,12 @@ func _scan():
                     continue
                 _consider(node.get_item_text(i),true,true,scan_proposed,scan_revealing)
             item_budget-=count
-        elif node is Button:
+        elif node.is_class("Tabs") or node.is_class("TabContainer"):
+            var tab_count=min(int(node.call("get_tab_count")),min(64,item_budget))
+            for i in range(tab_count):
+                _consider(str(node.call("get_tab_title",i)),true,true,scan_proposed,scan_revealing)
+            item_budget-=tab_count
+        elif node is Button or node.is_class("LinkButton"):
             _consider(node.get_text(),true,true,scan_proposed,scan_revealing)
     if cursor>=walk.size():
         var changed=false
@@ -672,7 +677,7 @@ func _process(delta):
         warm_requested=true
         var f=File.new()
         var prepared=f.file_exists(side.plus_file("prepared-v1.json"))
-        if prepared or f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("auto-prepare-v1.json")):
+        if prepared or f.file_exists(side.plus_file("auto-prepare-v5.json")) or f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json")) or f.file_exists(side.plus_file("auto-prepare-v1.json")):
             loading_warm=true
             current_locale=locale
             request_started=OS.get_ticks_msec()
@@ -797,7 +802,9 @@ func _build_hud():
 
 func _start_gate():
     var f=File.new()
-    if not (f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")) or get_tree().is_paused():
+    if f.file_exists(side.plus_file("startup-nopause-v1.flag")):
+        return
+    if not (f.file_exists(side.plus_file("auto-prepare-v5.json")) or f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")) or get_tree().is_paused():
         return
     gate_active=true
     get_tree().set_pause(true)
@@ -850,7 +857,7 @@ func _update_hud():
     _tick_gate()
     if gate_button!=null:
         gate_button.visible=gate_active
-    rows[0].text="IA Traductora - Godot clasico Fix4.5" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
+    rows[0].text="IA Traductora - Godot clasico Fix4.7" if expanded else (notice if OS.get_ticks_msec()<warmup_until and not notice.empty() else "IA Traductora | F10")
     if gate_active:
         rows[0].text=_gate_caption()+" | F10"
     rows[1].text=notice if not notice.empty() else phase

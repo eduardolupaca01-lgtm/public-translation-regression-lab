@@ -1,0 +1,9 @@
+# Fix4.7 — Steam dependency, localized native choices and path diagnosis
+
+Godot-only. Add read-only GodotSteam descriptor/dependency validation with exact original x64 library and SteamAPI export/hash, including combinations with Spine. Neither Steam nor its libraries are executed, patched, substituted or used to bypass licensing. Unknown extensions and unverified dependencies remain blocked. Add a bounded quoted directory entry to virtual path errors and admit explicit human-readable colon directory names without accepting drives, unknown schemes, traversal or reserved aliases.
+
+Expand display fields in JSON, CSV and scene resources, known uppercase captions, native LinkButton and tab title detection in 3.x/4.x. Refresh the automatic inventory without overwriting SQLite. Where the modern native domain API exists, isolate eligible scriptless, auto-translating leaf controls whose original English/Japanese catalogue supplies text: use a temporary presentation domain and preserve original keys, main catalogue, locale and explicit auto-disable. Restore the previous effective domain on source changes/removal; no claim of arbitrary custom renderer coverage. Older engines retain their native/marked-only presentation rules.
+
+Optional local startup-nopause-v1.flag inside the existing IA Traductora Godot folder skips only the initial pause. Preparation continues in the background. This is a diagnostic option, not a fix for a game's own expiry or closure rules. Encrypted directories require authorized readable resources or a developer localization interface.
+
+The container could not open the current attachments. Tests are authored fixtures, not proof the named private games or exact extension DLLs work. Preserve all 56 release jobs, exact prior bridge hashes, original resources, memory, and other engines/model weights.

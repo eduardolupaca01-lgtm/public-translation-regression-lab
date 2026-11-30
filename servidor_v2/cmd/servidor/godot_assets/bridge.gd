@@ -1,7 +1,7 @@
 extends Node
 # Godot 4.0–4.7 dynamic presentation and preparation profile. Original node text stays untouched.
 const SCHEMA = "ia-servidor-godot-r1"
-const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS"]
+const MENU_CAPTIONS = ["START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS","SURVIVOR","BUILDER","LEADER","FARMER","REST","CLOSE","BUILDING","TASKS","QUESTS","SKILLS","ABILITIES","EQUIPMENT","MAP","JOURNAL","CHARACTERS","SHOP","BUY","SELL","TALK","ATTACK","DEFEND","CRAFT","TRAIN","SELECT","ACCEPT","DECLINE","DIFFICULTY","NEW","NORMAL","EASY","HARD"]
 const MAX_PENDING = 512
 const MAX_INDEXED_SURFACES = 100000
 const MAX_READY = 16384
@@ -32,6 +32,7 @@ var arrow_owned: Dictionary = {}
 var legacy_label_ratio := false
 var legacy_rich_refresh := false
 var legacy_rich_owned: Dictionary = {}
+var display_domains: Dictionary = {}
 var warmup_until := 0
 var gate_active := false
 var gate_button: Button
@@ -138,6 +139,7 @@ func _verify() -> bool:
     return expected is String and expected.length()==64 and FileAccess.get_sha256(side.path_join("engine/IATraductora.exe"))==expected
 
 func _catalog():
+    _release_display_domains()
     if catalog != null:
         TranslationServer.remove_translation(catalog)
     locale = TranslationServer.get_locale()
@@ -196,7 +198,7 @@ func _process(delta):
             # the existing authenticated loopback session. No global catalogue
             # entry is installed until a native surface is actually observed.
             var prepared = FileAccess.file_exists(side.path_join("prepared-v1.json"))
-            if prepared or (FileAccess.file_exists(side.path_join("auto-prepare-v4.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v1.json"))):
+            if prepared or (FileAccess.file_exists(side.path_join("auto-prepare-v5.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v4.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v1.json"))):
                 loading_prepared = true
                 current_locale = locale
                 var error = _request("/prepared" if prepared else "/warm",{})
@@ -790,6 +792,112 @@ func _visit_conversation_arrow(n: RichTextLabel) -> bool:
     applied+=1
     return true
 
+# A native English/Japanese catalogue can resolve a key into visible prose.
+# Only an eligible, visible, scriptless native leaf receives a private
+# presentation domain. Original catalogues, locale and keys remain untouched.
+func _domain_available() -> bool:
+    return TranslationServer.has_method("get_or_add_domain") and TranslationServer.has_method("remove_domain") and TranslationServer.has_method("has_domain")
+
+func _domain_language(domain) -> String:
+    var language=locale
+    if domain.has_method("get_locale_override"):
+        var custom=String(domain.call("get_locale_override"))
+        if not custom.is_empty():
+            language=custom
+    return language.replace("-","_").split("_")[0].to_lower()
+
+func _release_display_domain(n):
+    var id=n.get_instance_id()
+    if not display_domains.has(id):
+        return
+    var own=display_domains[id]
+    display_domains.erase(id)
+    if String(n.call("get_translation_domain"))==own["name"]:
+        var parent=n.get_parent()
+        if own["inherit"] and parent!=null and String(parent.call("get_translation_domain"))==own["original"]:
+            n.call("set_translation_domain_inherited")
+        else:
+            n.call("set_translation_domain",own["original"])
+        if n.is_inside_tree():
+            n.notification(Node.NOTIFICATION_TRANSLATION_CHANGED)
+    TranslationServer.call("remove_domain",own["name"])
+
+func _release_display_domains():
+    for id in display_domains.keys():
+        var own=display_domains[id]
+        var n=own["ref"].get_ref()
+        if is_instance_valid(n):
+            _release_display_domain(n)
+        else:
+            display_domains.erase(id)
+            TranslationServer.call("remove_domain",own["name"])
+
+func _visit_native_domain(n: Control) -> bool:
+    if not _domain_available() or not n.has_method("get_translation_domain") or not n.has_method("set_translation_domain_inherited"):
+        return false
+    var id=n.get_instance_id()
+    var cls=n.get_class()
+    var eligible_surface=cls in ["Label","Button","CheckBox","CheckButton","LinkButton","RichTextLabel"] and n.get_script()==null and n.get_child_count()==0 and n.tooltip_text.is_empty() and _auto(n)
+    if display_domains.has(id):
+        var own=display_domains[id]
+        if eligible_surface and String(n.call("get_translation_domain"))==own["name"] and n.get("text")==own["source"] and TranslationServer.call("has_domain",own["original"]):
+            var original=TranslationServer.call("get_or_add_domain",own["original"])
+            if _domain_language(original)==own["language"] and String(original.call("translate",own["source"]))==own["visible"]:
+                return true
+        _release_display_domain(n)
+    if not eligible_surface:
+        return false
+    var source=n.get("text")
+    if not source is String or source.is_empty():
+        return false
+    var original_name=String(n.call("get_translation_domain"))
+    var original=TranslationServer.call("get_or_add_domain",original_name)
+    if not original.call("is_enabled") or original.call("is_pseudolocalization_enabled"):
+        return false
+    var language=_domain_language(original)
+    if not language in ["en","ja"]:
+        return false
+    var visible=String(n.tr(source))
+    if original_name.is_empty() and (visible==source or String(catalog.get_message(source))==visible):
+        return false
+    if not _plain(visible):
+        return false
+    if n is RichTextLabel:
+        if n.threaded or n.is_selection_enabled() or n.get_parsed_text()!=visible:
+            return false
+    if not cache_ready.has(visible):
+        _enqueue(visible,true)
+        return true
+    if (n is Label or n is RichTextLabel) and not _is_full(n):
+        return true
+    var target=String(cache_ready[visible])
+    if not _target_plain(visible,target) or _numbers(target)!=_numbers(visible) or target==visible:
+        return true
+    if display_domains.size()>=4096:
+        omitted["limit"]+=1
+        return true
+    var name="ia.godot.display."+str(get_instance_id())+"."+str(id)
+    if TranslationServer.call("has_domain",name):
+        return true
+    var domain=TranslationServer.call("get_or_add_domain",name)
+    var display=Translation.new()
+    display.locale=locale
+    display.add_message(source,target)
+    domain.call("add_translation",display)
+    var parent=n.get_parent()
+    display_domains[id]={"name":name,"original":original_name,"source":source,"visible":visible,"language":language,"ref":weakref(n),"inherit":parent!=null and String(parent.call("get_translation_domain"))==original_name}
+    if n is Label or n is RichTextLabel:
+        n.visible_characters=-1
+        if n is Label:
+            _canonicalize_completed_label(n,source)
+    n.call("set_translation_domain",name)
+    n.notification(Node.NOTIFICATION_TRANSLATION_CHANGED)
+    if String(n.tr(source))!=target or n.get("text")!=source:
+        _release_display_domain(n)
+        return true
+    applied+=1
+    return true
+
 func _visit(n: Node, item_budget: int) -> int:
     if n is PopupMenu:
         if n.visible:
@@ -800,13 +908,20 @@ func _visit(n: Node, item_budget: int) -> int:
     if _is_rtext(n):
         _visit_rtext(n)
         return item_budget
-    if not (n is Label or n is Button or n is RichTextLabel or n is ItemList):
+    if not (n is Label or n is Button or n is LinkButton or n is RichTextLabel or n is ItemList or n.is_class("TabBar") or n.is_class("TabContainer")):
+        return item_budget
+    if _visit_native_domain(n):
         return item_budget
     if not _auto(n):
         omitted["auto"]+=1
         return item_budget
     if n is OptionButton or n is ItemList:
         return _items(n,item_budget)
+    if n.is_class("TabBar") or n.is_class("TabContainer"):
+        var tab_count=mini(int(n.call("get_tab_count")),mini(64,item_budget))
+        for i in range(tab_count):
+            _consider(String(n.call("get_tab_title",i)),false,true,true)
+        return item_budget-tab_count
     if n is RichTextLabel:
         if _visit_conversation_arrow(n):
             return item_budget
@@ -827,7 +942,7 @@ func _visit(n: Node, item_budget: int) -> int:
         _finish_owned_reveal(n,source,false)
         _consider(source,false,_is_full(n),n.visible_characters>=0 or source.length()>=45)
         _track_completed(n,source)
-    elif n is Button:
+    elif n is Button or n is LinkButton:
         _consider(n.text,false,true,true)
         if n is MenuButton:
             var popup = n.get_popup()
@@ -839,7 +954,7 @@ func _visit(n: Node, item_budget: int) -> int:
 # for the ordinary world nodes, and the initial walk is depth-first with
 # bounded work per tick, not a global 20,000-object admission ceiling.
 func _track_surface(n: Node):
-    if not (n is Label or n is Button or n is RichTextLabel or n is ItemList or n is PopupMenu or _is_rtext(n)):
+    if not (n is Label or n is Button or n is LinkButton or n is RichTextLabel or n is ItemList or n is PopupMenu or n.is_class("TabBar") or n.is_class("TabContainer") or _is_rtext(n)):
         return
     if n==self or is_ancestor_of(n):
         return
@@ -850,6 +965,7 @@ func _track_surface(n: Node):
     surface_index[id]=weakref(n)
 
 func _untrack_surface(n: Node):
+    _release_display_domain(n)
     rtext_owned.erase(n.get_instance_id())
     arrow_owned.erase(n.get_instance_id())
     legacy_rich_owned.erase(n.get_instance_id())
@@ -1034,7 +1150,9 @@ func _hud():
     _show()
 
 func _start_gate():
-    if not (FileAccess.file_exists(side.path_join("auto-prepare-v4.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json"))) or FileAccess.file_exists(side.path_join("prepared-v1.json")):
+    if FileAccess.file_exists(side.path_join("startup-nopause-v1.flag")):
+        return
+    if not (FileAccess.file_exists(side.path_join("auto-prepare-v5.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v4.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v3.json")) or FileAccess.file_exists(side.path_join("auto-prepare-v2.json"))) or FileAccess.file_exists(side.path_join("prepared-v1.json")):
         return
     if get_tree().paused:
         return
@@ -1090,7 +1208,7 @@ func _show():
     _tick_gate()
     if is_instance_valid(gate_button):
         gate_button.visible=gate_active
-    rows[0].text="IA Traductora - Godot 4.x Fix4.5" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
+    rows[0].text="IA Traductora - Godot 4.x Fix4.7" if expanded else (notice if Time.get_ticks_msec()<warmup_until and not notice.is_empty() else "IA Traductora | F10")
     if gate_active:
         rows[0].text=_gate_caption()+" | F10"
     rows[1].text="Cargando memoria preparada" if loading_prepared else (notice if not notice.is_empty() else phase)
@@ -1114,6 +1232,7 @@ func _input(event):
 
 func _exit_tree():
     _release_gate()
+    _release_display_domains()
     if get_tree()!=null:
         if get_tree().node_added.is_connected(_track_surface):
             get_tree().node_added.disconnect(_track_surface)

@@ -539,7 +539,9 @@ func _make_hud():
 func _start_gate():
     var f=File.new()
     var side=mailbox.get_base_dir()
-    if not (f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")):
+    if f.file_exists(side.plus_file("startup-nopause-v1.flag")):
+        return
+    if not (f.file_exists(side.plus_file("auto-prepare-v5.json")) or f.file_exists(side.plus_file("auto-prepare-v4.json")) or f.file_exists(side.plus_file("auto-prepare-v3.json")) or f.file_exists(side.plus_file("auto-prepare-v2.json"))) or f.file_exists(side.plus_file("prepared-v1.json")):
         return
     if not get_tree().has_method("set_pause") or not get_tree().has_method("is_paused") or get_tree().call("is_paused"):
         return

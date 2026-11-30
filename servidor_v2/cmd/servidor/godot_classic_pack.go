@@ -34,7 +34,7 @@ func godotClassicPackInventoryVisit(f *os.File,offset int64,d godotDetection,req
   var n uint32
   if binary.Read(rd,u,&n)!=nil||n<4||n>8192||n%4!=0{return godotErr("PCK_V1_DIRECTORIO_INVALIDO")}
   raw:=make([]byte,int(n));if _,e=io.ReadFull(rd,raw);e!=nil{return godotErr("PCK_V1_DIRECTORIO_INVALIDO")}
-  name,pathErr:=godotVirtualPath(raw);if pathErr!=nil{return pathErr}
+  name,pathErr:=godotVirtualPath(raw);if pathErr!=nil{return godotPackPathDiagnostic(raw,i,pathErr)}
   lower:=strings.ToLower(name)
   // Virtual resource names in PCKs preserve case, even on Windows.
   // Reserved installation paths below remain case-insensitive.

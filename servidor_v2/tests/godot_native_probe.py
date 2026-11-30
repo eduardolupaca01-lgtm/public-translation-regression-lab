@@ -208,6 +208,56 @@ func run_probe():
         # rich text and custom controls above still have to pass.
         if not check(int(Engine.get_version_info().minor)<2,"Fix4.5 missing required native keyed image API"):return
         print("GODOT_FIX45_NATIVE_KEYED_IMAGE_UNAVAILABLE_EARLY4")
+    var link=LinkButton.new()
+    link.text="Next scene"
+    link.position=Vector2(10,470)
+    add_child(link)
+    var tabs=TabBar.new()
+    tabs.add_tab("Next scene")
+    tabs.position=Vector2(10,500)
+    add_child(tabs)
+    await get_tree().create_timer(0.15).timeout
+    if not check(bridge.surface_index.has(link.get_instance_id()) and link.text=="Next scene","Fix4.7 LinkButton indexed without changing source"):return
+    if not check(bridge.surface_index.has(tabs.get_instance_id()) and tabs.get_tab_title(0)=="Next scene","Fix4.7 TabBar indexed without changing source"):return
+    if TranslationServer.has_method("get_or_add_domain") and TranslationServer.get_locale().begins_with("en"):
+        var native_name="qa.native.localized"
+        var original_domain=TranslationServer.call("get_or_add_domain",native_name)
+        var native_catalog=Translation.new()
+        native_catalog.locale=TranslationServer.get_locale()
+        native_catalog.add_message("QA_ROLE_KEY","Next scene")
+        native_catalog.add_message("QA_NEXT_KEY","Thank you for your help.")
+        original_domain.call("add_translation",native_catalog)
+        var parent=Control.new()
+        add_child(parent)
+        parent.call("set_translation_domain",native_name)
+        var localized=Button.new()
+        localized.text="QA_ROLE_KEY"
+        localized.position=Vector2(20,540)
+        parent.add_child(localized)
+        while Time.get_ticks_msec()<deadline and String(localized.tr(localized.text))!=expected_custom:
+            await get_tree().create_timer(0.05).timeout
+        if not check(localized.text=="QA_ROLE_KEY" and String(localized.tr(localized.text))==expected_custom and String(original_domain.call("translate","QA_ROLE_KEY"))=="Next scene","Fix4.7 native localized option and original catalogue"):return
+        localized.text="QA_NEXT_KEY"
+        var expected_next=String(TranslationServer.translate("Thank you for your help."))
+        while Time.get_ticks_msec()<deadline and String(localized.tr(localized.text))!=expected_next:
+            await get_tree().create_timer(0.05).timeout
+        if not check(localized.text=="QA_NEXT_KEY" and String(localized.tr(localized.text))==expected_next and String(original_domain.call("translate","QA_NEXT_KEY"))=="Thank you for your help.","Fix4.7 dynamic localized option"):return
+        if not check(String(TranslationServer.translate("QA_ROLE_KEY"))=="QA_ROLE_KEY","Fix4.7 private native domain must not alter main domain"):return
+        var blocked=Button.new()
+        blocked.text="QA_ROLE_KEY"
+        blocked.call("set_auto_translate_mode",2)
+        parent.add_child(blocked)
+        await get_tree().create_timer(0.15).timeout
+        if not check(not bridge.display_domains.has(blocked.get_instance_id()) and blocked.text=="QA_ROLE_KEY","Fix4.7 explicit auto-disable protected"):return
+        var owned_name=String(localized.call("get_translation_domain"))
+        localized.queue_free()
+        await get_tree().process_frame
+        await get_tree().process_frame
+        if not check(not TranslationServer.call("has_domain",owned_name),"Fix4.7 removed control releases private domain"):return
+        parent.queue_free()
+        await get_tree().process_frame
+        TranslationServer.call("remove_domain",native_name)
+        print("GODOT_FIX47_LOCALIZED_NATIVE_CHOICES_PASS")
     print("GODOT_FIX44_CUSTOM_DISPLAY_AND_FORMAT_PASS")
     var key=InputEventKey.new()
     key.pressed=true

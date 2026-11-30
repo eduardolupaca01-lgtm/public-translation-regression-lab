@@ -70,9 +70,9 @@ func(r *godotBinaryTextReader) variant(depth int)any{
 }
 func godotDisplayField(name string)bool{
  switch strings.ToLower(name){
- case "text","texts","dialog","dialogs","dialogue","dialogues","line","lines","message","messages","caption","captions","choice","choices","description","title","prompt","content","body","narration","subtitle","subtitles","tutorial","tooltip","tooltip_text","hint","bbcode","bbcode_text","english_text","text_en","english_description","description_en","japanese_text","text_ja","japanese_description","description_ja":return true
+ case "text","texts","dialog","dialogs","dialogue","dialogues","line","lines","message","messages","caption","captions","choice","choices","description","title","prompt","content","body","narration","subtitle","subtitles","tutorial","tooltip","tooltip_text","hint","bbcode","bbcode_text","english_text","text_en","english_description","description_en","japanese_text","text_ja","japanese_description","description_ja","choice_text","option_text","button_text","answer_text","reply_text","display_text","menu_text","label_text","dialogue_text","quest_description","skill_description","answers","replies","buttons","choice_label","option_label":return true
  }
- return (strings.HasPrefix(name,"popup/item_")||strings.HasPrefix(name,"item_")||strings.HasPrefix(name,"tab_"))&&strings.HasSuffix(name,"/text")
+ return (strings.HasPrefix(name,"popup/item_")||strings.HasPrefix(name,"item_")||strings.HasPrefix(name,"tab_"))&&(strings.HasSuffix(name,"/text")||strings.HasPrefix(name,"tab_")&&strings.HasSuffix(name,"/title"))
 }
 func godotDisplayValues(v any,depth int,out *[]string){
  if depth>32||len(*out)>=godotPrepareLimit{return}

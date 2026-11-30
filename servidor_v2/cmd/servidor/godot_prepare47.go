@@ -35,7 +35,7 @@ const godotPrepareSchema = "ia-godot-prepare-v1"
 var godotPrepareLetters = regexp.MustCompile("[A-Za-z\\x{3040}-\\x{30ff}\\x{3400}-\\x{9fff}]")
 var godotPrepareKey = regexp.MustCompile("^[A-Z0-9_]+$|^[A-Za-z_][\\pL\\pN_]*(?:\\.[\\pL\\pN_]+)+$|^(?:res|user|https?):")
 var godotPrepareColor = regexp.MustCompile("^color=(#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?|black|white|red|green|blue|yellow|orange|purple|pink|cyan|magenta|gray|grey|brown|lime|navy|teal|aqua|gold|silver|violet|coral)$")
-var godotPrepareProperty = regexp.MustCompile("(?m)^\\s*(?:text|dialogue|caption|message|tooltip_text|bbcode_text|bbcode|title|description|prompt)\\s*=\\s*(\"(?:[^\"\\\\\\r\\n]|\\\\.)*\")\\s*$")
+var godotPrepareProperty = regexp.MustCompile("(?m)^\\s*(?:text|dialogue|caption|message|tooltip_text|bbcode_text|bbcode|title|description|prompt|choice_text|option_text|button_text|answer_text|reply_text|display_text|menu_text|label_text|dialogue_text|quest_description|skill_description|choice_label|option_label|(?:popup/)?item_[0-9]+/text|tab_[0-9]+/(?:title|text))\\s*=\\s*(\"(?:[^\"\\\\\\r\\n]|\\\\.)*\")\\s*$")
 var godotPrepareCode = regexp.MustCompile("^IA_[A-Z0-9_]{3,106}$")
 
 type godotPreparePlan struct {
@@ -59,7 +59,7 @@ type godotPrepareReport struct {
 
 // Only conventional standalone menu captions are exceptions to the identifier guard.
 func godotMenuCaption(s string) bool {
- switch strings.TrimSpace(s) { case "START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS": return true }
+ switch strings.TrimSpace(s) { case "START","PLAY","CONTINUE","LOAD","SAVE","OPTIONS","SETTINGS","EXIT","QUIT","BACK","RESUME","GALLERY","CREDITS","HELP","MENU","LANGUAGE","CONTROLS","AUDIO","VIDEO","PAUSE","RETURN","NEXT","PREVIOUS","GAMEPLAY","VIDEOS","TUTORIAL","HISTORY","INVENTORY","STATUS","ABOUT","NEWS","UPDATES","GUIDE","RETRY","CONFIRM","CANCEL","YES","NO","SOUND","MUSIC","DISPLAY","GRAPHICS","SURVIVOR","BUILDER","LEADER","FARMER","REST","CLOSE","BUILDING","TASKS","QUESTS","SKILLS","ABILITIES","EQUIPMENT","MAP","JOURNAL","CHARACTERS","SHOP","BUY","SELL","TALK","ATTACK","DEFEND","CRAFT","TRAIN","SELECT","ACCEPT","DECLINE","DIFFICULTY","NEW","NORMAL","EASY","HARD": return true }
  return false
 }
 
@@ -141,7 +141,7 @@ func godotPrepareParts(s string) []string {
 
 func godotPrepareField(key string)bool{
 	switch strings.ToLower(strings.TrimSpace(key)){
-	case "text","texts","dialogue","dialogues","dialog","dialogs","line","lines","message","messages","caption","captions","choice","choices","option","options","description","title","label","prompt","content","body","narration","subtitle","subtitles","tutorial","tooltip","hint","en","en_us","en-us","english","ja","ja_jp","ja-jp","japanese","source","english_text","text_en","english_description","description_en","japanese_text","text_ja","japanese_description","description_ja","bbcode","bbcode_text","tooltip_text":
+	case "text","texts","dialogue","dialogues","dialog","dialogs","line","lines","message","messages","caption","captions","choice","choices","option","options","description","title","label","prompt","content","body","narration","subtitle","subtitles","tutorial","tooltip","hint","en","en_us","en-us","english","ja","ja_jp","ja-jp","japanese","source","english_text","text_en","english_description","description_en","japanese_text","text_ja","japanese_description","description_ja","bbcode","bbcode_text","tooltip_text","choice_text","option_text","button_text","answer_text","reply_text","display_text","menu_text","label_text","dialogue_text","quest_description","skill_description","answers","replies","buttons","choice_label","option_label":
 		return true
 	}
 	return false
@@ -369,7 +369,7 @@ func godotPrepare(selected string,p *packageReader,progress func(string))(string
 	return fmt.Sprintf("IA_GODOT_PREPARACION_LISTA | candidatos=%d | nuevas=%d | memoria=%d | rechazadas=%d | recursos=%d | omitidos=%d | limite=%t",report.Candidates,report.Accepted,report.Hits,report.Rejected,report.Resources,report.Ignored,report.Limited),nil
 }
 
-const godotAutoPlanName = "auto-prepare-v4.json"
+const godotAutoPlanName = "auto-prepare-v5.json"
 
 // Optional local plan. No worker or game is launched during installation.
 // Reuse the read-only inventory and verify the same original again before

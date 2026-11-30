@@ -2,6 +2,8 @@ package main
 
 import (
  "bytes"
+ "fmt"
+ "strconv"
  "path"
  "strings"
  "unicode/utf8"
@@ -41,7 +43,8 @@ func godotVirtualPath(raw []byte)(string,error){
   if c:=strings.IndexByte(part,':');c>=0{
    // A virtual leaf such as "Chapter: 1.json" is not a protocol.
    // Reject drive-relative names, directory colons and trailing colons.
-   if !explicitRes||local||i!=len(parts)-1||c<2||strings.HasSuffix(part,":"){return "",godotErr("PCK_RUTA_INVALIDA_ESQUEMA")}
+   humanDirectory:=i<len(parts)-1&&c+1<len(part)&&part[c+1]==' '&&strings.TrimSpace(part[c+1:])!=""
+   if !explicitRes||local||c<2||strings.HasSuffix(part,":")||i!=len(parts)-1&&!humanDirectory{return "",godotErr("PCK_RUTA_INVALIDA_ESQUEMA")}
   }
   out=append(out,part)
  }
@@ -52,4 +55,13 @@ func godotVirtualPath(raw []byte)(string,error){
  }
  if local{return "local://"+name,nil}
  return name,nil
+}
+
+func godotPackPathDiagnostic(raw []byte,index uint32,err error)error{
+ // Quote bounded virtual names for a local diagnostic. Never access paths
+ // referred to in the pack's directory or extract them onto disk.
+ raw=bytes.TrimRight(raw,"\x00")
+ name:=[]rune(string(raw))
+ if len(name)>220{name=append(name[:220],[]rune("…")...)}
+ return fmt.Errorf("%w | entrada_pck=%d | ruta_virtual=%s",err,index+1,strconv.QuoteToASCII(string(name)))
 }
