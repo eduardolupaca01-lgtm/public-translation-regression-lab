@@ -1,0 +1,59 @@
+name: Servidor Unity R4 - verified genuine OPUS from R46 (no delivery)
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r2/opus_source.py', 'servidor_v2/unity_r1/r2/test_opus_source.py', 'servidor_v2/unity_r1/r2/probe_real_opus.py', '.github/workflows/servidor-unity-real-opus.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  genuine:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Test exact model intake before touching the source archive
+        working-directory: servidor_v2/unity_r1/r2
+        run: python -m unittest -v test_opus_source
+      - name: Acquire verified models only, run genuine EN and JA inference and erase temporary source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if ([string]::IsNullOrEmpty($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw "UNITY_VERIFIED_ARCHIVE_AUTHORIZATION_MISSING" }
+          $root=Join-Path $env:RUNNER_TEMP "unity-r4-verified-source"
+          if (Test-Path -LiteralPath $root) { throw "UNITY_TEMP_EXISTS" }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          try {
+            $download=Join-Path $root "download"
+            gh run download 46362976831 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-R46-GODOT-FIX47-CIFRADO --dir $download
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_R46_ARTIFACT_UNAVAILABLE" }
+            $archive=Join-Path $download "Servidor-R46-Godot-Fix47.7z"
+            if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "UNITY_ARCHIVE_ABSENT" }
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne "2ae09bdde2481162ff59906231a9def44f8fbc1098e4b548ede17391dff88e7f") { throw "UNITY_ARCHIVE_SHA" }
+            $decoded=Join-Path $root "decoded"
+            $seven="C:\Program Files\7-Zip\7z.exe"
+            if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+            & $seven x "-p$env:IA_PASSWORD" "-o$decoded" -y $archive "Servidor.exe" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_ARCHIVE_DECRYPT_FAILED" }
+            Remove-Item Env:IA_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+            $engine=Join-Path $root "engine"
+            python servidor_v2/unity_r1/r2/opus_source.py --exe (Join-Path $decoded "Servidor.exe") --dest $engine --sha dad7c3eee4e8a9ce74732d365973c29c4514719045f8259250bef7098955f98f
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_MODEL_INTAKE_FAILED" }
+            Remove-Item -LiteralPath $decoded,$download -Recurse -Force
+            python -m pip install --disable-pip-version-check --no-input ctranslate2==4.6.0 sentencepiece==0.2.1
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_OPUS_DEPS_FAILED" }
+            python servidor_v2/unity_r1/r2/probe_real_opus.py --engine $engine
+            if ($LASTEXITCODE -ne 0) { throw "UNITY_REAL_OPUS_FAILED" }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
