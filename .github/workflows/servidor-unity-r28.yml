@@ -1,4 +1,4 @@
-name: Servidor Unity R28 Fix1 - bounded native IL2CPP visual QA and exact restore
+name: Servidor Unity R28 Fix2 - native menu regions, isolated preparation and restore
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]

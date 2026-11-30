@@ -14,8 +14,7 @@ HERE=Path(__file__).resolve().parent
 for part in ("r24","r25","r16"):
     sys.path.insert(0,str(HERE.parent/part))
 import materialize as m
-from evidence import locate_all
-from visual_ocr import VisualReader, preflight, frame_variants, assess
+from visual_ocr import VisualReader, preflight, search_variants, assess_region, recognized_words
 from windows_input import WinDesktop
 from visual_probe import win_window,frame
 
@@ -42,8 +41,10 @@ def save_state():
     return out
 
 class Driver:
-    def __init__(self,proc,root,session):
+    def __init__(self,proc,root,session,menu_hint=None):
         self.proc,self.root,self.session=proc,root,session
+        self.menu_hint=menu_hint
+        self.pause_hint=None
         self.desktop=WinDesktop(proc.pid)
         self.reader=VisualReader(root,os.environ)
 
@@ -62,6 +63,8 @@ class Driver:
     def observe(self,expected,opposite,stage,timeout=150):
         end=time.monotonic()+timeout
         last={}
+        best={}
+        recent=self.session.setdefault("visual_diagnostics",[])
         while time.monotonic()<end:
             try:
                 img=self.capture()
@@ -72,32 +75,41 @@ class Driver:
             if img is None:
                 time.sleep(1)
                 continue
-            last={"recognized":[],"opposite":[],"successful_read":False}
-            # Each candidate must independently see every required label on
-            # the same native frame. A timeout is not an empty reading.
-            for name,variant,psm in frame_variants(img):
-                tsv=self.reader.read(variant,psm,end,name)
+            hint=self.menu_hint if stage=="main-menu" else self.pause_hint
+            for name,variant,psm,region,scale in search_variants(img,stage,hint):
+                # Prevent an expensive full-frame variant from starving all
+                # bounded local reads. Never treat a timeout as blank OCR.
+                tsv=self.reader.read(variant,psm,min(end,time.monotonic()+12),name)
                 if tsv is None:
                     continue
-                hits,wrong,ambiguous=assess(tsv,expected,opposite,img.width,img.height)
-                last={"recognized":list(hits),"opposite":sorted(wrong),
-                      "ambiguous":sorted(ambiguous),"successful_read":True}
+                hits,wrong,ambiguous=assess_region(tsv,expected,opposite,region,scale)
+                last={"stage":stage,"variant":name,"region":list(region),
+                      "recognized":list(hits),"opposite":sorted(wrong),
+                      "ambiguous":sorted(ambiguous),"actual_words":recognized_words(tsv)}
+                recent.append(last)
+                del recent[:-12]
+                score=lambda v:len(v.get("recognized",[]))+len(v.get("opposite",[]))
+                if not best or score(last)>=score(best):
+                    best=last
                 if wrong or ambiguous:
+                    # A conflicting reading cannot authorize a click.
                     break
                 if set(hits)==set(expected):
-                    break
-            else:
-                hits={}
-            if last["successful_read"] and not last.get("opposite") and not last.get("ambiguous") and set(last["recognized"])==set(expected):
-                self.desktop.require(self.hwnd)
-                event={"stage":stage,"labels":hits,"opposite_labels":[],
-                       "frame_sha256":hashlib.sha256(img.tobytes()).hexdigest(),
-                       "client_size":[img.width,img.height]}
-                self.session["observations"].append(event)
-                print("UNITY_R28_OBSERVED "+json.dumps(event,ensure_ascii=True),flush=True)
-                return hits
+                    self.desktop.require(self.hwnd)
+                    event={"stage":stage,"labels":hits,"opposite_labels":[],
+                           "frame_sha256":hashlib.sha256(img.tobytes()).hexdigest(),
+                           "client_size":[img.width,img.height],"search_region":list(region),
+                           "ocr_variant":name}
+                    self.session["observations"].append(event)
+                    if stage=="main-menu":
+                        self.menu_hint=event
+                    else:
+                        self.pause_hint=event
+                    print("UNITY_R28_OBSERVED "+json.dumps(event,ensure_ascii=True),flush=True)
+                    return hits
             time.sleep(.6)
         self.session["last_observation"]=last
+        self.session["best_observation"]=best
         raise RuntimeError("visual-label-timeout:"+stage)
 
     def click(self,hit):
@@ -127,12 +139,17 @@ class Driver:
                 continue
             checked=0
             present=False
-            for name,variant,psm in frame_variants(img)[:2]:
-                tsv=self.reader.read(variant,psm,end,name)
+            stage="main-menu" if "new game" in expected else "gameplay-pause"
+            hint=self.menu_hint if stage=="main-menu" else self.pause_hint
+            for index,(name,variant,psm,region,scale) in enumerate(search_variants(img,stage,hint)):
+                if index>=2:
+                    break
+                tsv=self.reader.read(variant,psm,min(end,time.monotonic()+12),name)
                 if tsv is None:
                     break
                 checked+=1
-                if any(locate_all(tsv,p,img.width,img.height) for p in expected.values()):
+                hits,_,ambiguous=assess_region(tsv,expected,[],region,scale)
+                if hits or ambiguous:
                     present=True
                     break
             if checked==2 and not present:
@@ -172,6 +189,18 @@ def verify_log(log):
                  r"Crash!!!|Could not allocate memory)",text,re.I):
         raise RuntimeError("native-runtime-error")
 
+def runtime_diagnostics(log):
+    """Keep relevant native log evidence even when visual acceptance fails."""
+    if not log.is_file():
+        return {"log_present":False}
+    with log.open("rb") as f:
+        f.seek(max(0,log.stat().st_size-4*1024**2))
+        lines=f.read().decode("utf8",errors="replace").splitlines()
+    relevant=[line[:300] for line in lines if re.search(
+        r"Initialize engine version|addressables|assetbundle|catalog|localization|locale|"
+        r"exception|error|failed|crash",line,re.I)]
+    return {"log_present":True,"relevant_tail":relevant[-24:]}
+
 def run_session(player,root,plan,label,report):
     translated=label=="translated"
     session={"label":label,"pass":False,"observations":[],"actions":[]}
@@ -183,7 +212,9 @@ def run_session(player,root,plan,label,report):
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     d=None
     try:
-        d=Driver(proc,root,session)
+        original=report["sessions"][0]
+        hint=next((o for o in original["observations"] if o["stage"]=="main-menu"),None)
+        d=Driver(proc,root,session,hint)
         current,other=ui_specs(plan,translated)
         menu={k:current[k] for k in ("new game","settings")}
         hit=d.observe(menu,[other[k] for k in menu],"main-menu",timeout=180)
@@ -227,6 +258,10 @@ def run_session(player,root,plan,label,report):
         session["player_stopped"]=proc.poll() is not None
         if d is not None:
             session["ocr"]=d.reader.metrics()
+        try:
+            session["runtime_diagnostics"]=runtime_diagnostics(log)
+        except OSError as e:
+            session["runtime_diagnostics"]={"read_error":type(e).__name__}
         print("UNITY_R28_SESSION "+json.dumps(session,ensure_ascii=True),flush=True)
 
 def main():
@@ -245,11 +280,12 @@ def main():
             raise RuntimeError("disposable-windows-ci-only")
         if save_state():
             raise RuntimeError("preexisting-save-refused")
-        doc,plan=m.load_evidence(v.discovery,v.plan,v.evidence)
+        _,plan=m.load_evidence(v.discovery,v.plan,v.evidence)
         with tempfile.TemporaryDirectory(prefix="unity-r28-") as directory:
             root=Path(directory)
             report["ocr_preflight"]=preflight(VisualReader(root,os.environ))
-            player,changes=m.prepare(root,doc,plan)
+            player,changes=m.prepare_isolated(root,v.discovery,v.plan,v.evidence)
+            report["parser_process_released"]=True
             original=m.snapshot(player.parent)
             report["original_files"]=len(original)
             report["exact_r27_bytes"]=True

@@ -12,7 +12,7 @@ import tempfile
 import time
 from collections import Counter,deque
 from pathlib import Path
-from PIL import Image,ImageDraw,ImageFont,ImageOps
+from PIL import Image,ImageDraw,ImageFont,ImageOps,ImageChops,ImageFilter
 from evidence import locate_all
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r25_win"))
@@ -43,16 +43,16 @@ def valid_tsv(text):
     return all(None not in row and all(row.get(k) is not None for k in HEADER)
                for row in reader)
 
-def assess(tsv,expected,opposite,width,height):
+def assess(tsv,expected,opposite,width,height,scale=1):
     hits,wrong,ambiguous={},set(),set()
     for key,phrase in expected.items():
-        matches=locate_all(tsv,phrase,width,height)
+        matches=locate_all(tsv,phrase,width,height,scale)
         if len(matches)==1:
             hits[key]=matches[0]
         elif len(matches)>1:
             ambiguous.add(key)
     for phrase in opposite:
-        if locate_all(tsv,phrase,width,height):
+        if locate_all(tsv,phrase,width,height,scale):
             wrong.add(phrase)
     return hits,wrong,ambiguous
 
@@ -132,3 +132,66 @@ def preflight(reader):
     if tsv is None or set(hits)!=set(expected) or wrong or ambiguous:
         raise RuntimeError("ocr-bilingual-preflight-failed")
     return {"pass":True,"synthetic_only":True,"metrics":reader.metrics()}
+
+
+# Fix1 native English receipt: these are search hints only, never proof or
+# click coordinates. Subsequent sessions use the current run's actual boxes.
+BASELINE_MENU={"client_size":[960,720],"labels":{
+    "new game":{"bounds":[134,332,294,353]},
+    "settings":{"bounds":[133,364,320,393]}}}
+
+def label_region(observation,width,height):
+    w,h=observation["client_size"]
+    boxes=[x["bounds"] for x in observation["labels"].values()]
+    if not boxes or not (0<w<=4000 and 0<h<=4000 and width>0 and height>0):
+        raise ValueError("ocr-region-source")
+    if any(len(b)!=4 or not (0<=b[0]<b[2]<=w and 0<=b[1]<b[3]<=h) for b in boxes):
+        raise ValueError("ocr-region-source")
+    # Give longer Spanish labels and wrapping room, on both sides.
+    x0=max(0,int((min(b[0] for b in boxes)/w-.09)*width))
+    y0=max(0,int((min(b[1] for b in boxes)/h-.12)*height))
+    x1=min(width,int((max(b[2] for b in boxes)/w+.28)*width)+1)
+    y1=min(height,int((max(b[3] for b in boxes)/h+.12)*height)+1)
+    return (x0,y0,x1,y1)
+
+def search_variants(img,stage,hint=None):
+    w,h=img.size
+    if not 0<w*h<=MAX_PIXELS:
+        raise ValueError("ocr-frame-bounds")
+    full=(0,0,w,h)
+    region=label_region(hint or BASELINE_MENU,w,h) if stage=="main-menu" else (
+        label_region(hint,w,h) if hint else (w//8,h//8,w-w//8,h-h//8))
+    cropped=img.crop(region)
+    grey=ImageOps.autocontrast(cropped.convert("L"))
+    bright=grey.point(lambda v:0 if v>=210 else 255)
+    local=ImageChops.subtract(grey,grey.filter(ImageFilter.GaussianBlur(5)),offset=128)
+    local=local.point(lambda v:0 if v>=150 else 255)
+    yield "region-bright",bright,11,region,1
+    yield "region-grey",grey,6,region,1
+    scale=2 if 4*local.width*local.height<=MAX_PIXELS else 1
+    if scale==2:
+        local=local.resize((2*local.width,2*local.height),Image.Resampling.NEAREST)
+    yield "region-local-contrast",local,11,region,scale
+    variants=frame_variants(img)
+    for i in (1,0):
+        name,image,psm=variants[i]
+        yield "fallback-"+name,image,psm,full,1
+
+def assess_region(tsv,expected,opposite,region,scale):
+    x0,y0,x1,y1=region
+    hits,wrong,ambiguous=assess(tsv,expected,opposite,x1-x0,y1-y0,scale)
+    for hit in hits.values():
+        a,b,c,d=hit["bounds"]
+        hit["bounds"]=[a+x0,b+y0,c+x0,d+y0]
+    return hits,wrong,ambiguous
+
+def recognized_words(tsv,limit=24):
+    """Bounded actual OCR output for diagnostics, not guessed game text."""
+    rows=csv.DictReader(io.StringIO(tsv),delimiter="\t")
+    out=[]
+    for row in rows:
+        if row.get("level")=="5" and row.get("text","").strip():
+            out.append(row["text"][:60])
+            if len(out)>=limit:
+                break
+    return out

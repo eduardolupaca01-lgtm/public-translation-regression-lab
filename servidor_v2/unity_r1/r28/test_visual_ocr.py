@@ -6,7 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from PIL import Image
-from visual_ocr import VisualReader,frame_variants,assess
+from visual_ocr import (VisualReader,frame_variants,assess,BASELINE_MENU,
+                        label_region,search_variants,assess_region,recognized_words)
 
 HEADER="level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
 def row(line,word,x,text):
@@ -69,6 +70,34 @@ class OcrContracts(unittest.TestCase):
         hits,wrong,ambiguous=assess(data,{"menu":"Settings"},[],960,720)
         self.assertFalse(hits)
         self.assertEqual(ambiguous,{"menu"})
+
+    def test_menu_region_uses_observed_bounds_and_falls_back_to_full_frame(self):
+        box=label_region(BASELINE_MENU,960,720)
+        self.assertLess(box[0],134)
+        self.assertGreater(box[2],320)
+        self.assertLess(box[1],332)
+        self.assertGreater(box[3],393)
+        variants=list(search_variants(self.img,"main-menu",BASELINE_MENU))
+        self.assertEqual(variants[0][3],box)
+        self.assertLess(variants[0][1].width*variants[0][1].height,960*720)
+        self.assertTrue(all(v.width*v.height<=1_000_000 for _,v,_,_,_ in variants))
+        self.assertEqual(variants[-1][3],(0,0,960,720))
+
+    def test_region_coordinates_return_to_actual_client_and_keep_conflicts(self):
+        hits,wrong,ambiguous=assess_region(READING,{"menu":"New Game"},[],
+                                           (100,200,400,400),1)
+        self.assertEqual(hits["menu"]["bounds"],[120,240,225,260])
+        self.assertFalse(wrong or ambiguous)
+        hits,wrong,ambiguous=assess_region(READING,{"menu":"Juego nuevo"},["New Game"],
+                                           (100,200,400,400),1)
+        self.assertFalse(hits)
+        self.assertEqual(wrong,{"New Game"})
+        self.assertEqual(recognized_words(READING),["New","Game"])
+
+    def test_scaled_region_preserves_original_coordinate_system(self):
+        hits,_,_=assess_region(READING,{"menu":"New Game"},[],
+                                (100,200,400,400),2)
+        self.assertEqual(hits["menu"]["bounds"],[110,220,163,230])
 
 if __name__=="__main__":
     unittest.main()

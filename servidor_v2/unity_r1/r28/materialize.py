@@ -3,6 +3,7 @@ import contextlib
 import copy
 import shutil
 import stat
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -11,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "r27"))
 import tables
 from tables import labels, Catalog, updated_local_catalog, legacy_typetrees, crc
-from player import digest, inspect, ordinary, relative_parts
+from player import digest, inspect, ordinary, relative_parts, inside
 
 RUN = "46511673646"
 COMMIT = "3a5a213552915dd296ae52b6d6c6a39f170485d4"
@@ -171,3 +172,79 @@ def installed(changes):
                 errors.append(str(e))
         if errors or any(not ordinary(p) or p.read_bytes()!=old for p,old,_ in applied):
             raise RuntimeError("r28-exact-restore:"+";".join(errors))
+
+
+# UnityPy can retain file-backed readers on Windows even after prepare()
+# returns. End the parser process before starting any native game session.
+def write_prepared(root, discovery_path, plan_path, report_path):
+    doc,plan=load_evidence(discovery_path,plan_path,report_path)
+    player,changes=prepare(root,doc,plan)
+    candidate=root/"candidate"
+    candidate.mkdir()
+    receipt={"schema":"unity-r28-prepared-v1",
+             "player":player.relative_to(root/"player").as_posix(),"files":[]}
+    for (path,old,new),name in zip(changes,("bundle.bin","catalog.json"),strict=True):
+        with (candidate/name).open("xb") as f:
+            f.write(new)
+        receipt["files"].append({"target":path.relative_to(root/"player").as_posix(),
+                                 "payload":name,"old":labels.sha(old),"new":labels.sha(new)})
+    labels.write(candidate/"receipt.json",receipt)
+
+def read_prepared(root):
+    player_root=root/"player"
+    candidate=root/"candidate"
+    if not ordinary(player_root,True) or not ordinary(candidate,True):
+        raise ValueError("prepared-root")
+    receipt=labels.read(inside(candidate,"receipt.json"))
+    if (not isinstance(receipt,dict) or set(receipt)!={"schema","player","files"}
+            or receipt["schema"]!="unity-r28-prepared-v1"
+            or not isinstance(receipt["files"],list) or len(receipt["files"])!=2):
+        raise ValueError("prepared-receipt")
+    player=inside(player_root,receipt["player"])
+    identity=inspect(player)
+    if (identity["version"],identity["arch"],identity["backend"])!=("2020.3.12f1","x64","il2cpp"):
+        raise ValueError("prepared-player-identity")
+    changes=[]
+    for entry,name,old_pin,new_pin in zip(receipt["files"],
+            ("bundle.bin","catalog.json"),(BEFORE,labels.CATALOG_PIN),
+            (AFTER,CATALOG_AFTER),strict=True):
+        if (not isinstance(entry,dict) or set(entry)!={"target","payload","old","new"}
+                or (entry["payload"],entry["old"],entry["new"])!=(name,old_pin,new_pin)):
+            raise ValueError("prepared-resource-scope")
+        target=inside(player_root,entry["target"])
+        payload=inside(candidate,name)
+        if not (0<target.stat().st_size<=64*1024**2 and 0<payload.stat().st_size<=64*1024**2):
+            raise ValueError("prepared-resource-size")
+        old,new=target.read_bytes(),payload.read_bytes()
+        if (labels.sha(old),labels.sha(new))!=(old_pin,new_pin):
+            raise ValueError("prepared-resource-hash")
+        changes.append((target,old,new))
+    bundle,catalog=(x[0] for x in changes)
+    if (catalog.name.casefold()!="catalog.json" or catalog.parent.name.casefold()!="aa"
+            or catalog.parent.parent.name.casefold()!="streamingassets"
+            or catalog.parents[2].name.casefold()!=(player.stem+"_Data").casefold()
+            or catalog.parents[2].parent!=player.parent
+            or bundle!=catalog.parent.joinpath(*relative_parts(BUNDLE))):
+        raise ValueError("prepared-resource-path")
+    return player,changes
+
+def prepare_isolated(root,discovery_path,plan_path,report_path):
+    root=Path(root).resolve(strict=True)
+    args=[sys.executable,str(Path(__file__).resolve()),"--prepare-child",str(root),
+          str(Path(discovery_path).resolve(strict=True)),
+          str(Path(plan_path).resolve(strict=True)),
+          str(Path(report_path).resolve(strict=True))]
+    subprocess.run(args,check=True,timeout=360,stdin=subprocess.DEVNULL)
+    # The child is stopped. Explicitly prove its staging readers are released.
+    assets=root/"assets"
+    if not ordinary(assets,True):
+        raise ValueError("prepared-assets-directory")
+    shutil.rmtree(assets)
+    if assets.exists():
+        raise RuntimeError("prepared-assets-not-released")
+    return read_prepared(root)
+
+if __name__=="__main__":
+    if len(sys.argv)!=6 or sys.argv[1]!="--prepare-child":
+        raise SystemExit("materialize.py --prepare-child ROOT DISCOVERY PLAN REPORT")
+    write_prepared(*(Path(p) for p in sys.argv[2:]))
