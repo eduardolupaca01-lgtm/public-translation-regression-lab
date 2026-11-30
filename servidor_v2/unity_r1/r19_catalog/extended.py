@@ -22,7 +22,7 @@ RULES={
  "gameLoaded":("notification",("carg",)),
  "youHaveNoArrows":("notification",("flecha",)),
  "thingJustDied":("notification",("muri|morir|fallec",)),
- "thisHouseHasNothingOfValue":("notification",("casa","valor","objet|art[ií]cul|cosa|pertenenc|bien","(?:no|ning[uú]n|sin)")),
+ "thisHouseHasNothingOfValue":("notification",("casa","valor|valios","objet|art[ií]cul|cosa|pertenenc|bien","(?:no|ning[uú]n|sin)")),
  "rightHandEquipped":("notification",("mano","derecha")),
  "leftHandEquipped":("notification",("mano","izquierda")),
  "usingRightHand":("notification",("arma","derecha")),
@@ -83,6 +83,21 @@ def source_hint(key,source):
     if am!=bm or controls(a)!=controls(b):raise ValueError("context-control-drift")
     return hint
 
+def source_parts(key,source):
+    hint=source_hint(key,source)
+    if key!="guildClosed":return (hint,)
+    # The first genuine rerun omitted the opening-hours clause when both
+    # sentences were submitted in a single prose fragment. Keep both complete
+    # authored sentences in separately durable jobs, then reconstruct once.
+    first,sep,last=hint.partition(". ")
+    if not sep or not last:raise ValueError("schedule-sentence-shape")
+    parts=(first+".",last)
+    whole,markers=normalize(hint)
+    joined,jmarkers=normalize(" ".join(parts))
+    if whole!=joined or markers!=jmarkers or normalize(parts[0])[1]:
+        raise ValueError("schedule-context-drift")
+    return parts
+
 def restore_markers(source,answer):
     masked,markers=normalize(source)
     if not isinstance(answer,str) or "%" in answer or not valid(masked,answer):raise ValueError("structure")
@@ -105,17 +120,22 @@ def prepare(exe,pins,client,model,on_candidate=None):
     try:
         for key in RULES:
             if key not in source:raise ValueError("missing-display-key:"+key)
-            text=source[key];masked,_=normalize(source_hint(key,text))
-            context=json.dumps(["dfu-r19-display",key,sha(text.encode("utf8"))],separators=(",",":"))
-            jobs[key]=q.enqueue(context,"en",masked,model=model,priority=0)
+            text=source[key];parts=source_parts(key,text)
+            ids=[]
+            for index,part in enumerate(parts):
+                masked,_=normalize(part)
+                context=["dfu-r19-display",key,sha(text.encode("utf8"))]
+                if len(parts)>1:context+=["sentence",index]
+                ids.append(q.enqueue(json.dumps(context,separators=(",",":")),"en",masked,model=model,priority=0))
+            jobs[key]=ids
         for _ in range(3000):
             if run_slice(q,client,model=model)=="idle":break
         answers={};failures={}
-        for key,job in jobs.items():
+        for key,ids in jobs.items():
             try:
-                answer=q.get(job)
-                if answer is None:raise ValueError("translation-incomplete")
-                candidate=restore_markers(source[key],answer)
+                answers_for_parts=[q.get(job) for job in ids]
+                if any(x is None for x in answers_for_parts):raise ValueError("translation-incomplete")
+                candidate=restore_markers(source[key]," ".join(answers_for_parts))
                 if on_candidate is not None:on_candidate(key,candidate)
                 answers[key]=validate(key,source[key],candidate)
             except (ValueError,TypeError,KeyError) as error:

@@ -33,6 +33,33 @@ class Tests(unittest.TestCase):
         self.assertRaises(ValueError,e.validate,"guildClosed",original,"La tienda está cerrada. Abre de %d1:00 a %d2:00.")
         self.assertRaises(ValueError,e.validate,"thisHouseHasNothingOfValue","This house has nothing of value.","Esta casa no tiene valor.")
         self.assertEqual(e.validate("thisHouseHasNothingOfValue","This house has nothing of value.","No hay objetos de valor en esta casa."),"No hay objetos de valor en esta casa.")
+    def test_complete_schedule_sentences_and_correct_valuable_objects(self):
+        original="Guild is closed. Open from %d1:00 to %d2:00."
+        parts=e.source_parts("guildClosed",original)
+        self.assertEqual(parts,("The guild is closed.","Opening hours are from %d1:00 to %d2:00."))
+        self.assertEqual(e.normalize(parts[1])[1],("%d1:00","%d2:00"))
+        self.assertEqual(e.validate("thisHouseHasNothingOfValue","This house has nothing of value.","No hay objetos valiosos en esta casa."),"No hay objetos valiosos en esta casa.")
+        self.assertRaises(ValueError,e.validate,"guildClosed",original,"El gremio está cerrado. %d1:00 a %d2:00.")
+        with patch.object(registry,"PUBLISHED_PINS",{}),patch.object(e,"RULES",{"guildClosed":e.RULES["guildClosed"]}):
+            with tempfile.TemporaryDirectory() as d:
+                exe,pins=fixture(Path(d)/"g")
+                root=exe.parent;table=root/registry.CATALOG
+                table.write_bytes(e.encode_table({"guildClosed":original}))
+                pins["catalog"]=digest(table)
+                registry.PUBLISHED_PINS[registry.inspect(exe)["arch"]]=dict(pins)
+                class Schedule:
+                    def __init__(self):self.calls=[]
+                    def infer(self,lang,text):
+                        self.calls.append(text)
+                        return {"The guild is closed.":"El gremio está cerrado.","Opening hours are from":"El horario de apertura es de","to":"a"}[text]
+                client=Schedule()
+                rows,fail=e.prepare(exe,pins,client,"r19-schedule-test")
+                self.assertEqual(fail,{})
+                self.assertEqual(rows["guildClosed"],"El gremio está cerrado. El horario de apertura es de %d1:00 a %d2:00.")
+                self.assertEqual(set(client.calls),{"The guild is closed.","Opening hours are from","to"})
+                calls=list(client.calls)
+                self.assertEqual(e.prepare(exe,pins,client,"r19-schedule-test"),(rows,{}))
+                self.assertEqual(client.calls,calls)
     def test_custom_potion_and_injection(self):
         self.assertEqual(e.restore_markers("Weight: %kg kilograms","Peso: {ia_dfu_0} kilogramos"),"Peso: %kg kilogramos")
         self.assertEqual(e.restore_markers("Recipe for Potion of %po","Receta de poción de {ia_dfu_0}"),"Receta de poción de %po")
