@@ -1,0 +1,32 @@
+name: Servidor Unity R2-R4 - version, translation and presentation contracts
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r2/**', '.github/workflows/servidor-unity-r2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Unity R1 regression
+        working-directory: servidor_v2/unity_r1
+        run: python -m unittest -v
+      - name: Unity R2-R4 pipeline and memory
+        working-directory: servidor_v2/unity_r1/r2
+        run: python -m unittest -v
+      - name: CSharp 3 presentation core (not a native Unity SDK)
+        working-directory: servidor_v2/unity_r1/r2
+        run: dotnet run --project ProjectionProbe.csproj --configuration Release
