@@ -28,9 +28,13 @@ def comparison(original,changed,restored,key):
     # A single selected native label must change inside a small text band.
     # Keep the size and lower-screen constraints. Desktop-specific absolute
     # percentage assumptions do not establish which native control changed.
-    if (y1-y0)>.09*h or (x1-x0)>.70*w or y0<.48*h:
-        raise RuntimeError("UNITY_R17_UNRELATED_PIXEL_CHANGE:"+key)
     if key not in ("exit","hiddenFolders"):raise ValueError("label-key")
+    # Measured Linux 960x720: the folder label starts at y=337 (.468h),
+    # whereas the Windows sample begins much farther down. The paired native
+    # control relationship, not a fixed screen fraction, is decisive.
+    minimum_y=.48 if key=="exit" else .40
+    if (y1-y0)>.09*h or (x1-x0)>.70*w or y0<minimum_y*h:
+        raise RuntimeError("UNITY_R17_UNRELATED_PIXEL_CHANGE:"+key)
     if key=="exit" and ((x1-x0)>.20*w or not .15*w<=(x0+x1)/2<=.85*w):
         raise RuntimeError("UNITY_R17_EXIT_REGION")
     # Retain the narrow causal band, include nearby unchanged glyphs, and
@@ -50,7 +54,7 @@ def validate_pair(evidence):
     w,h=exit["frame_size"]
     x0,y0,x1,y1=exit["native_region"]
     fx0,fy0,fx1,fy1=folders["native_region"]
-    if y0-fy1<.025*h or x1-x0>=fx1-fx0 or fx0>=x0:
+    if not .08*h<=y0-fy1<=.30*h or x1-x0>=fx1-fx0 or fx0>=x0:
         raise RuntimeError("UNITY_R17_RELATIVE_NATIVE_LAYOUT")
     print("UNITY_R17_RELATIVE_LAYOUT_PASS",flush=True)
 

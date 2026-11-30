@@ -41,4 +41,17 @@ class Tests(unittest.TestCase):
         self.assertRaises(RuntimeError,validate_pair,{"exit":folders,"hiddenFolders":exit})
         folders=dict(folders);folders["native_region"]=[130,526,310,543]
         self.assertRaises(RuntimeError,validate_pair,{"exit":exit,"hiddenFolders":folders})
+    def test_measured_linux_geometry_and_invalid_placement(self):
+        a=Image.new("RGB",(960,720),(10,20,30))
+        b=a.copy();f=a.copy()
+        ImageDraw.Draw(b).rectangle((458,489,504,509),fill=(200,180,90))
+        ImageDraw.Draw(f).rectangle((16,337,271,361),fill=(180,180,150))
+        _,exit=comparison([a,a],[b,b],[a,a],"exit")
+        _,folders=comparison([a,a],[f,f],[a,a],"hiddenFolders")
+        validate_pair({"exit":exit,"hiddenFolders":folders})
+        f=a.copy()
+        ImageDraw.Draw(f).rectangle((16,100,271,124),fill=(180,180,150))
+        self.assertRaises(RuntimeError,comparison,[a,a],[f,f],[a,a],"hiddenFolders")
+        folders=dict(folders);folders["native_region"]=[16,450,272,475]
+        self.assertRaises(RuntimeError,validate_pair,{"exit":exit,"hiddenFolders":folders})
 if __name__=="__main__":unittest.main()
