@@ -1,0 +1,86 @@
+"""R47 frozen worker entry: preserve existing Unity commands and add read-only inventory diagnostics."""
+import argparse
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+for part in (
+    "r2", "r5", "r8", "r10", "r14", "r15", "r16", "r18", "r19",
+    "r19_catalog", "r20", "r21", "r22", "r26", "r27", "r28", "r29",
+    "r30", "r32", "r34", "r35", "r36", "r39", "r40", "r41", "r42",
+    "r43", "r44", "r45", "r46", "r47",
+):
+    sys.path.insert(0, str(HERE.parent / part))
+sys.path.insert(0, str(HERE.parents[1] / "worker"))
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        if sys.argv[1] == "--r47-diagnose":
+            from diagnostic import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r36-pilot":
+            from r36_router import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r36-owner":
+            from r36_owner import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r36-build":
+            from r36_approval import load
+            from r36_router import prepare_local
+            parser = argparse.ArgumentParser()
+            parser.add_argument("--exe", type=Path, required=True)
+            parser.add_argument("--out", type=Path, required=True)
+            parser.add_argument("--kind", choices=("mono", "il2cpp"), required=True)
+            args = parser.parse_args(sys.argv[2:])
+            try:
+                prepare_local(args.exe, args.out, load(), args.kind)
+            except Exception:
+                print("UNITY_R36_PARSER_HELD", file=sys.stderr, flush=True)
+                raise SystemExit(2)
+            raise SystemExit(0)
+        if sys.argv[1] == "--r32-pilot":
+            from r32_router import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r32-build":
+            from r32_approval import load
+            from r32_il2cpp import prepare_local
+            parser = argparse.ArgumentParser()
+            parser.add_argument("--exe", type=Path, required=True)
+            parser.add_argument("--out", type=Path, required=True)
+            args = parser.parse_args(sys.argv[2:])
+            try:
+                prepare_local(args.exe, args.out, load())
+            except Exception:
+                print("UNITY_R32_PARSER_PREPARE", file=sys.stderr, flush=True)
+                raise SystemExit(2)
+            raise SystemExit(0)
+        if sys.argv[1] == "--r29-pilot":
+            from r29_router import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r29-build":
+            from r29_approval import load
+            from r29_il2cpp import prepare_local
+            parser = argparse.ArgumentParser()
+            parser.add_argument("--exe", type=Path, required=True)
+            parser.add_argument("--out", type=Path, required=True)
+            args = parser.parse_args(sys.argv[2:])
+            prepare_local(args.exe, args.out, load())
+            raise SystemExit(0)
+        if sys.argv[1] == "--r22-pilot":
+            from integrated import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r20-pilot":
+            from unified import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r18-pilot":
+            from combined import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r15-pilot":
+            from pilot import main
+            raise SystemExit(main(sys.argv[2:]))
+        if sys.argv[1] == "--r10-inspect":
+            from diagnostic import main
+            raise SystemExit(main(sys.argv[2:]))
+
+    from unity_runtime import main
+    raise SystemExit(main())
