@@ -1,0 +1,33 @@
+SERVIDOR R47 - UNITY R36 - ENTREGA DE PRUEBA ACOTADA
+
+Conserva el paquete original de REN'PY, RPG, WEB y GODOT y agrega UNITY.
+En UNITY selecciona el EXE original de una copia cerrada, pulsa ANALIZAR
+UNITY y consulta el diagnostico. Si el perfil es admitido, instala el
+perfil y abre el juego mediante su ejecutable original. Cierra el juego
+antes de restaurar. No instales sobre una copia alterada o protegida.
+
+Compatibilidad verificada de instalacion: Daggerfall Unity 2019.4.40f1
+(publicacion v1.1.1-cve-2025), x64 con 45 unidades de texto aprobadas
+y ruta anterior x86 de 42; Chop Chop 0.8-alpha 2020.3.12f1 IL2CPP x64
+con 30 unidades. Se reutilizan los planes genuinos OPUS aprobados en
+laboratorio; no son traductores completos de todos los juegos. El
+inventario IL2CPP adicional se ha reconstruido y probado junto a las
+pantallas anteriores, pero sus propios textos visibles no se certifican.
+
+Reconocimiento comprobado de 64 paquetes / 28 versiones; eso no
+significa que todos se puedan instalar. Los formatos no validados
+quedan en diagnostico. Copia el diagnostico si encuentras otro caso.
+No se certifica compatibilidad universal ni todas las generaciones.
+R33 requiere editor oficial activado para las pruebas graficas propias.
+
+Ruta avanzada de desarrollador con adaptador propietario/autorizado
+ya integrado (no inyecta codigo ni crea aprobaciones):
+  Servidor.exe --unity-owner diagnose --exe "C:\Juego\Game.exe"
+  Servidor.exe --unity-owner install --exe "C:\Juego\Game.exe" --approval-sha SHA256_INDEPENDIENTE
+El resultado de install contiene manifest_sha256 y package_sha256.
+El adaptador propio requiere esos pins; conserva el resultado.
+  Servidor.exe --unity-owner restore --exe "C:\Juego\Game.exe" --approval-sha SHA256 --manifest-sha SHA256
+  Servidor.exe --unity-owner reactivate --exe "C:\Juego\Game.exe" --approval-sha SHA256 --manifest-sha SHA256 --package-sha SHA256
+Esta ruta exige autorizacion independiente del desarrollador y el
+adaptador nativo ya presente; no funciona en juegos arbitrarios.
+No se cambian ejecutables, partidas ni sistemas de proteccion.
