@@ -20,6 +20,11 @@ sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r41"))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r42"))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r43"))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r44"))
+sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r45"))
+from custom_collections import (
+    SCHEMA as CUSTOM_COLLECTION_SCHEMA,
+    collect_semantic_custom_fields,
+)
 from surface_matrix import (
     SCHEMA as SURFACE_MATRIX_SCHEMA,
     build_surface_coverage,
@@ -477,13 +482,22 @@ def _walk_custom_fields(value, prefix="", depth=0, budget=None, stats=None):
 def extract_component_tree(tree, relative_path, type_name, path_id="unknown", allow_custom=False):
     entries, issues = [], []
     if allow_custom:
-        fields, stats = _walk_custom_fields(tree)
+        fields, stats, traversal_issues = collect_semantic_custom_fields(
+            tree, relative_path, is_player_facing_field
+        )
+        issues.extend(traversal_issues)
+        stats["semantic_scalar_values_extracted"] = 0
+        stats["collection_values_extracted"] = 0
+        stats["semantic_candidates_rejected"] = 0
     else:
-        fields = _walk_known_fields(tree)
+        fields = [(field_path, raw_value, "r40_known_field_allowlist")
+                  for field_path, raw_value in _walk_known_fields(tree)]
         stats = {"string_fields_seen": 0, "string_fields_ignored": 0}
-    for field_path, raw_value in fields:
+    for field_path, raw_value, field_detection in fields:
         text, reason = _decode_text(raw_value)
         if reason:
+            if allow_custom:
+                stats["semantic_candidates_rejected"] += 1
             continue
         entries.append({
             "source_kind": "unity_custom_component_candidate" if allow_custom else "unity_serialized_component",
@@ -491,9 +505,14 @@ def extract_component_tree(tree, relative_path, type_name, path_id="unknown", al
             "source_location": relative_path + "#" + str(type_name) + ":" + str(path_id) + "/" + field_path,
             "component_type": str(type_name)[:128],
             "field": field_path,
-            "field_detection": "r42_semantic_allowlist" if allow_custom else "r40_known_field_allowlist",
+            "field_detection": field_detection if allow_custom else "r40_known_field_allowlist",
             "text": text,
         })
+        if allow_custom:
+            if field_detection == "r45_semantic_string_collection":
+                stats["collection_values_extracted"] += 1
+            else:
+                stats["semantic_scalar_values_extracted"] += 1
         if len(entries) >= MAX_ENTRIES_PER_CONTAINER:
             issues.append({"code": "UNITY_R40_COMPONENT_ENTRY_LIMIT", "path": relative_path})
             break
@@ -522,6 +541,10 @@ def _worker_extract(raw):
     custom_with_text_count = 0
     custom_string_fields_seen = 0
     custom_string_fields_ignored = 0
+    custom_collection_fields_seen = 0
+    custom_collection_values_seen = 0
+    custom_collection_values_extracted = 0
+    custom_collection_values_ignored = 0
     surface_type_counts = {}
     surface_type_text_counts = {}
     surface_type_overflow_count = 0
@@ -566,6 +589,10 @@ def _worker_extract(raw):
                 custom_count += 1
                 custom_string_fields_seen += field_stats["string_fields_seen"]
                 custom_string_fields_ignored += field_stats["string_fields_ignored"]
+                custom_collection_fields_seen += field_stats["collection_fields_seen"]
+                custom_collection_values_seen += field_stats["collection_values_seen"]
+                custom_collection_values_extracted += field_stats["collection_values_extracted"]
+                custom_collection_values_ignored += field_stats["collection_values_ignored"]
                 if found:
                     custom_with_text_count += 1
             else:
@@ -610,6 +637,10 @@ def _worker_extract(raw):
         "custom_monobehaviours_with_text": custom_with_text_count,
         "custom_string_fields_seen": custom_string_fields_seen,
         "custom_string_fields_ignored": custom_string_fields_ignored,
+        "custom_collection_fields_seen": custom_collection_fields_seen,
+        "custom_collection_values_seen": custom_collection_values_seen,
+        "custom_collection_values_extracted": custom_collection_values_extracted,
+        "custom_collection_values_ignored": custom_collection_values_ignored,
         "other_objects_skipped": max(0, object_count - textasset_count - surface_count - custom_count),
         "entries": entries[:MAX_ENTRIES_PER_CONTAINER],
         "issues": issues[:1000],
@@ -919,6 +950,12 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             record["custom_monobehaviours_with_text"] = parsed.get("custom_monobehaviours_with_text", 0)
             record["custom_string_fields_seen"] = parsed.get("custom_string_fields_seen", 0)
             record["custom_string_fields_ignored"] = parsed.get("custom_string_fields_ignored", 0)
+            for field in (
+                "custom_collection_fields_seen", "custom_collection_values_seen",
+                "custom_collection_values_extracted", "custom_collection_values_ignored",
+            ):
+                value = parsed.get(field, 0)
+                record[field] = value if type(value) is int and 0 <= value <= MAX_OBJECTS else 0
             record["other_objects_skipped"] = parsed.get("other_objects_skipped", 0)
         elif raw is not None and is_binary_unity and not parse_unity_objects:
             record["parse_state"] = "inventory_only_parse_disabled"
@@ -960,6 +997,10 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "custom_monobehaviours_with_text": sum(row.get("custom_monobehaviours_with_text", 0) for row in files),
         "custom_string_fields_seen": sum(row.get("custom_string_fields_seen", 0) for row in files),
         "custom_string_fields_ignored": sum(row.get("custom_string_fields_ignored", 0) for row in files),
+        "custom_collection_fields_seen": sum(row.get("custom_collection_fields_seen", 0) for row in files),
+        "custom_collection_values_seen": sum(row.get("custom_collection_values_seen", 0) for row in files),
+        "custom_collection_values_extracted": sum(row.get("custom_collection_values_extracted", 0) for row in files),
+        "custom_collection_values_ignored": sum(row.get("custom_collection_values_ignored", 0) for row in files),
         "structured_documents": sum("structured_state" in row for row in files),
         "structured_documents_parsed": sum(row.get("structured_state") == "parsed" for row in files),
         "structured_entries": sum(row.get("structured_entries", 0) for row in files),
@@ -984,7 +1025,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "PENDING", "INVALID", "OVERSIZE", "CHANGED", "DISABLED", "BUDGET",
     )
     blocking = any(
-        item.get("code", "").startswith(("UNITY_R41_", "UNITY_R42_", "UNITY_R44_"))
+        item.get("code", "").startswith(("UNITY_R41_", "UNITY_R42_", "UNITY_R44_", "UNITY_R45_"))
         or item.get("code", "").endswith(blocking_suffixes)
         or "PARSE_FAILED" in item.get("code", "")
         or "NOT_LINGUISTIC" in item.get("code", "")
@@ -1015,12 +1056,14 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "extended_reader_schema": EXTENDED_READER_SCHEMA,
         "surface_matrix_schema": SURFACE_MATRIX_SCHEMA,
         "surface_reader_schema": SURFACE_READER_SCHEMA,
+        "custom_collection_reader_schema": CUSTOM_COLLECTION_SCHEMA,
         "coverage": {
             "streamingassets_plain_text": "bounded_documents_only",
             "streamingassets_structured_formats": "r41_json_csv_xml_plus_r42_tsv_yaml_gettext_po",
             "textasset_structured_formats": "r41_json_csv_xml_plus_r42_tsv_yaml_gettext_po",
             "contextual_deduplication": "exact_text_language_and_context_group",
-            "custom_monobehaviours": "r42_semantic_field_allowlist_only",
+            "custom_monobehaviours": "r45_semantic_scalar_and_named_collection_allowlist_only",
+            "custom_component_string_collections": "r45_semantic_field_named_string_arrays_only",
             "dynamic_template_analysis": "static_placeholder_and_markup_evidence_only",
             "runtime_generated_text": "static_templates_only_no_live_values",
             "textasset": "read_when_unitypy_type_tree_and_text_decode_succeed",
