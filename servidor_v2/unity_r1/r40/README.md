@@ -11,13 +11,14 @@
 - Recorre la carpeta sin seguir enlaces simbólicos ni junctions.
 - Identifica documentos de texto y documentos estructurados.
 - Extrae como documento completo únicamente extensiones de texto plano declaradas y dentro de límites.
-- JSON, CSV, TSV, XML y YAML quedan como candidatos estructurados; no se inventa su esquema ni se extraen valores arbitrarios.
+- R41 añade lectura de JSON/CSV/XML únicamente cuando coinciden con esquemas de localización declarados; otros esquemas quedan pendientes. TSV y YAML siguen sin lector estructurado.
 
 ### 2. Resources y TextAsset
 
 - Identifica contenedores de recursos y archivos serializados.
 - Usa UnityPy solo en un proceso separado, con bytes de entrada acotados y tiempo límite.
 - Para objetos TextAsset lee m_Name como contexto y m_Script como contenido, únicamente si la carga es texto Unicode válido.
+- R41 inspecciona el contenido de TextAsset para reconocer los mismos esquemas JSON/CSV/XML explícitos antes de tratarlo como texto plano.
 - Los bytes binarios, datos corruptos o valores no lingüísticos se informan como omitidos.
 
 ### 3. AssetBundles
@@ -40,6 +41,7 @@
 - UnityPy corre en un proceso hijo, recibe solo bytes acotados y no se ejecuta código del videojuego.
 - El resultado contiene ruta relativa, SHA-256, contexto, estado del lector y motivos de omisión.
 - Los formatos estructurados sin esquema declarado y los contenedores no parseados quedan como pendientes; no se informa cobertura completa.
+- El inventario incluye unidades de traducción deduplicadas por idioma, texto y grupo contextual; cada unidad conserva todas sus apariciones y ubicaciones.
 - El informe declara que los componentes personalizados y el texto generado en tiempo de ejecución no se inspeccionaron.
 - complete=false significa que hubo límites, errores, esquemas pendientes o entradas omitidas que requieren revisión.
 - read_only=true, game_files_modified=false, translation_performed=false e install_allowed=false se mantienen siempre.
@@ -62,4 +64,4 @@ El comando imprime JSON con files, text_entries, issues, coverage y contadores. 
 
 ## Siguiente paso
 
-R41 deberá añadir lectores estructurados por formato con esquemas explícitos (Localization tables, JSON/CSV/XML conocidos), deduplicación contextual y una cobertura verificable por tipo de texto. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
+R41 añade los primeros lectores estructurados explícitos y unidades de traducción con deduplicación contextual. R42 deberá ampliar formatos únicamente cuando exista un esquema verificable y mejorar el informe de cobertura. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
