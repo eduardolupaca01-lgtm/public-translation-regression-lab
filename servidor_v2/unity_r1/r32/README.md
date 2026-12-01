@@ -31,3 +31,29 @@ paint, live owner OPUS integration, native 2x/3x text and fonts across
 generations, Unity 1–4, 6.4, 7/future and absent backend/architecture
 combinations remain held. The two samples are not full-game translation.
 The general install button remains disabled; no public binary is released.
+
+
+## R32 Fix1 — correct the staged Go package scope
+
+Run 46549321682 (job 142308476727) passed Windows/Linux contracts and the
+stable source regressions. Both approvals were generated and PyInstaller
+built the worker. The staged overlays and stable inventory completed.
+The new Windows command go test ./... then traversed the historical
+unity_r1/r10 package, whose independent go:embed unity_r10_runtime.exe
+has no generated binary there. That is a source-template package, not
+the assembled product. The actual worker belongs only in the disposable
+staged cmd/servidor package. Repository inventory confirms every stable
+Go source resides in cmd/servidor. Fix1 verifies the staged embedded
+worker file and SHA-256 against PyInstaller's actual output, then runs
+go test ./cmd/servidor with the same deferred integration-test pattern.
+The real embedded cached-route and Mono bridge tests still run later
+with their real fixtures. No product regression is removed, and no
+placeholder executable is copied into a historical directory.
+
+The original final gate only checked report types. Fix1 strengthens it:
+current run/commit, actual preview and worker hashes, exact R30 table/
+scene/catalog hashes, old and new native receipts, both IL2CPP resolutions,
+five Mono tutorial prompts, original restoration and save proof are
+mandatory. Six standalone contracts exercise rejection of partial,
+mismatched and duplicate evidence. The build and native tests must pass
+before the final QA receipt is created. The general release remains held.

@@ -1,4 +1,4 @@
-name: Servidor Unity R32 - five-engine QA candidate and exact native replay
+name: Servidor Unity R32 Fix1 - staged product tests and strict native acceptance
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -126,7 +126,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'R32_STAGE' }
           Push-Location $stage
           try {
-            go test ./... -skip 'TestUnityR32CachedRoutes|TestUnityR26FrozenBridge' -count=1 -timeout=20m
+            # The historical unity_r1 directories contain standalone UI
+            # templates, not product packages. Only cmd/servidor has the
+            # actual embedded worker in this disposable staged build.
+            $embedded=Join-Path $stage 'cmd/servidor/unity_r10_runtime.exe'
+            $worker=Join-Path $dist 'UnityRuntime.exe'
+            if (!(Test-Path -LiteralPath $embedded -PathType Leaf)) { throw 'R32_STAGED_WORKER_MISSING' }
+            if ((Get-FileHash -LiteralPath $embedded -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash) { throw 'R32_STAGED_WORKER_HASH' }
+            Write-Host 'UNITY_R32_STAGED_WORKER_SHA256_MATCH'
+            go test ./cmd/servidor -skip 'TestUnityR32CachedRoutes|TestUnityR26FrozenBridge' -count=1 -timeout=20m
             if ($LASTEXITCODE -ne 0) { throw 'R32_STAGED_REGRESSION' }
             go build -trimpath -ldflags '-H=windowsgui' -o (Join-Path $root 'bootstrap.exe') ./cmd/servidor
             if ($LASTEXITCODE -ne 0) { throw 'R32_GO_BUILD' }
@@ -372,6 +380,12 @@ jobs:
     needs: [stable-regressions, frozen-bridge, native-mono, native-il2cpp]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           name: unity-r32-integration
@@ -388,19 +402,8 @@ jobs:
         with:
           name: unity-r32-native-1024x768
           path: .r32-1024
-      - name: Final bounded QA receipt (not a release)
-        shell: python
-        run: |
-          import json
-          from pathlib import Path
-          def read(p): return json.loads(Path(p).read_text(encoding="utf-8-sig"))
-          build = read(".r32-build/r32-integration.json")
-          bridge = read(".r32-build/r32-mono-bridge.json")
-          native = read(".r32-mono/r26-native.json")
-          links = [read(".r32-960/r32-native-link.json"), read(".r32-1024/r32-native-link.json")]
-          assert all(isinstance(v, dict) for v in [build, bridge, native, *links])
-          receipt = {"stage": "R32", "candidate_validation_completed": True, "historical_base_gates": 56, "all_versions_certified": False, "binary_published": False, "integration": build, "native_links": links, "mono_native": native}
-          Path("r32-final.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+      - name: Final bounded QA receipt with strict cross-job hashes (not a release)
+        run: python servidor_v2/unity_r1/r32/final_gate.py --build .r32-build/r32-integration.json --bridge .r32-build/r32-mono-bridge.json --mono .r32-mono/r26-native.json --native960 .r32-960/r32-native-link.json --native1024 .r32-1024/r32-native-link.json --out r32-final.json
       - uses: actions/upload-artifact@v4
         with:
           name: unity-r32-final
