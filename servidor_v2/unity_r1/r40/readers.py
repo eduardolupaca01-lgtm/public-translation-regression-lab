@@ -761,7 +761,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
 
         if raw is not None and "streaming_text_candidate" in categories:
             suffix = path.suffix.casefold()
-            if suffix in STRUCTURED_EXTENSIONS:
+            if suffix in EXTENDED_STRUCTURED_EXTENSIONS:
                 structured = parse_extended_structured_bytes(raw, suffix, relative)
                 record["structured_state"] = structured["state"]
                 record["structured_schema"] = structured.get("schema")
