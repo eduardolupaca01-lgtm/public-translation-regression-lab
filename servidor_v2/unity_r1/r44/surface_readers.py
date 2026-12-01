@@ -350,7 +350,9 @@ def extract_surface_component_tree(tree, relative_path, type_name, path_id, surf
     if not allowed or not isinstance(tree, dict):
         return [], [{"code": "UNITY_R44_SURFACE_READER_UNAVAILABLE", "path": relative_path}]
     allowed = set(allowed)
+    container_fields = set()
     if "dropdown" in str(type_name).casefold():
+        container_fields.add("m_options")
         allowed.add("m_options")
     found = []
     issues = []
@@ -375,7 +377,7 @@ def extract_surface_component_tree(tree, relative_path, type_name, path_id, surf
                 field_path = (prefix + "/" + key) if prefix else key
                 if key.casefold() in allowed and isinstance(child, (str, bytes, bytearray, memoryview)):
                     found.append((field_path, child))
-                elif isinstance(child, (dict, list, tuple)):
+                elif key.casefold() in container_fields and isinstance(child, (dict, list, tuple)):
                     stack.append((child, field_path, depth + 1))
                 if budget[0] >= 10000:
                     break
