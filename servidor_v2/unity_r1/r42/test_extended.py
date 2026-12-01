@@ -239,6 +239,9 @@ class R42ExtendedReaderTests(unittest.TestCase):
                 "textId": "quest.accepted",
                 "fontSize": "Internal sizing",
                 "m_Options": [{"m_Text": "Continue"}, {"optionLabel": "Leave"}],
+                "dialogueLines": ["Quest opened", "Find the key"],
+                "subtitleLines": ["A storm is coming"],
+                "internalNames": ["QuestPanel", "DialogueRoot"],
             }),
         ]))
         with patch.dict("sys.modules", {"UnityPy": fake}):
@@ -246,10 +249,15 @@ class R42ExtendedReaderTests(unittest.TestCase):
         self.assertEqual(result["custom_monobehaviours_seen"], 1)
         self.assertEqual(result["custom_monobehaviours_with_text"], 1)
         self.assertEqual([x["text"] for x in result["entries"]],
-                         ["Quest accepted", "Continue", "Leave", "Quest completed"])
+                         ["Quest opened", "Find the key", "Quest accepted", "Continue",
+                          "Leave", "A storm is coming", "Quest completed"])
         self.assertNotIn("InternalScriptName", json.dumps(result))
         self.assertNotIn("quest.accepted", json.dumps(result))
         self.assertNotIn("Internal sizing", json.dumps(result))
+        self.assertNotIn("QuestPanel", json.dumps(result))
+        self.assertNotIn("DialogueRoot", json.dumps(result))
+        self.assertEqual(result["custom_collection_values_extracted"], 3)
+        self.assertEqual(result["custom_collection_fields_seen"], 3)
 
     def test_scanning_stays_read_only(self):
         with tempfile.TemporaryDirectory() as temp:
