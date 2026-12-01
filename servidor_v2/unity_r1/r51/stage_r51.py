@@ -247,12 +247,17 @@ func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport,
         "\tfor _, expected := range []string{\n\t\t\"INFORME UNIFICADO DE IA TRADUCTORA\",\n\t\t\"Juego: Unity 6000.3.17f1; runtime mono; arquitectura x64\",\n\t\t\"Motivo del perfil: no-verified-installation-interface\",\n\t\t\"Decisión: candidate_profile_only; ruta: diagnostic_only\",\n\t\t\"PLAN DE LECTURA R51\",\n\t\t\"Plan de lectura: no verificado.\",\n\t\t\"INVENTARIO DETALLADO Y COBERTURA R47\",\n\t\t\"Archivos examinados: 4; textos candidatos: 5; inventario: completo.\",\n\t\t\"Traducción OPUS ejecutada durante el diagnóstico: no.\",\n\t\t\"ADAPTADOR COMPUESTO R46\",\n\t\t\"Instalación desde este diagnóstico: bloqueada.\",\n\t} {",
         "compact R51 UI report assertions",
     )
-    ui_test_text = once(
-        ui_test_text,
-        "\t\t\"Instalación desde este diagnóstico: bloqueada\",\n\t} {\n\t\tif !strings.Contains(report, expected) {\n\t\t\tt.Fatalf(\"R47 failure report missing %q:\\\\n%s\", expected, report)\n\t\t}\n\t}",
-        "\t\t\"Instalación desde este diagnóstico: bloqueada.\",\n\t\t\"Archivos examinados: 4; textos candidatos: 5; inventario: parcial.\",\n\t} {\n\t\tif !strings.Contains(report, expected) {\n\t\t\tt.Fatalf(\"R47 failure report missing %q:\\\\n%s\", expected, report)\n\t\t}\n\t}",
+    failure_test_start = ui_test_text.index(
+        "func TestUnityR47ReportPreservesAdapterWhenInventoryFails("
+    )
+    failure_test = ui_test_text[failure_test_start:]
+    failure_test = once(
+        failure_test,
+        '\\t\\t"Instalación desde este diagnóstico: bloqueada",',
+        '\\t\\t"Instalación desde este diagnóstico: bloqueada.",\\n\\t\\t"Archivos examinados: 4; textos candidatos: 5; inventario: parcial.",',
         "R51 incomplete-inventory assertion",
     )
+    ui_test_text = ui_test_text[:failure_test_start] + failure_test
     ui_tests.write_text(ui_test_text, encoding="utf8")
 
     old_test = folder / "unity_r50_resource_plan_test.go"
