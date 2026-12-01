@@ -37,6 +37,8 @@ def one(root,case,package,pins):
         wait_worker_idle(exe.parent)
         if operate("restore",exe,pin,manifest)!="restored":raise RuntimeError("R35_RESTORE")
     if exact_originals(exe.parent)!=before:raise RuntimeError("R35_ORIGINALS")
+    if read(sidecar(exe.parent)/"unity-r2.sqlite3")!=first:
+        raise RuntimeError("R35_FIRST_RESTORE_MEMORY_DRIFT")
     moved=root/"relocated";exe.parent.rename(moved);exe=moved/exe.name
     if operate("reactivate",exe,pin,manifest,package_sha=package_sha)!="reactivated":raise RuntimeError("R35_REACTIVATE")
     try:second=probe(exe,pin,manifest,"reopen")
@@ -44,9 +46,12 @@ def one(root,case,package,pins):
         wait_worker_idle(exe.parent)
         if operate("restore",exe,pin,manifest)!="restored":raise RuntimeError("R35_FINAL_RESTORE")
     if exact_originals(exe.parent)!=before:raise RuntimeError("R35_FINAL_ORIGINALS")
+    if read(sidecar(exe.parent)/"unity-r2.sqlite3")!=second:
+        raise RuntimeError("R35_FINAL_RESTORE_MEMORY_DRIFT")
     return {"version":version,"backend":backend,"arch":arch,"pass":True,"metadata_fixture_only":True,
             "real_opus_worker":True,"relocated":True,"originals_unchanged":True,"worker_stopped":True,
-            "restored":True,"memory":reopened(first,second),"native_render_certified":False}
+            "restored":True,"memory":reopened(first,second),"memory_after_restore_verified":True,
+            "native_render_certified":False}
 def main():
     a=argparse.ArgumentParser();a.add_argument("--source",type=Path,required=True)
     a.add_argument("--out",type=Path,required=True);v=a.parse_args()
@@ -57,9 +62,17 @@ def main():
             root=Path(d);work=root/"work";work.mkdir();worker,engine,_=build_worker(v.source,work)
             package=root/"owner.zip";pins=build_package(worker,engine,package)
             for i,case in enumerate(CASES):
+                report["failed_case"]={"version":case[0],"backend":case[1],"arch":case[2]}
                 sub=root/str(i);sub.mkdir();item=one(sub,case,package,pins)
                 report["cases"].append(item);print("UNITY_R35_LIVE_CASE "+json.dumps(item),flush=True)
+                del report["failed_case"]
         report["pass"]=len(report["cases"])==4 and all(x["pass"] for x in report["cases"])
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+        code=str(error)
+        report["failure"]=code if code in ("UNITY_RUNTIME_MOVE_BUSY","UNITY_RUNTIME_MOVE_POSTCONDITION",
+                "UNITY_SESSION_OR_OPERATION_ACTIVE","R35_FIRST_RESTORE_MEMORY_DRIFT",
+                "R35_FINAL_RESTORE_MEMORY_DRIFT") else type(error).__name__
+        raise
     finally:
         with v.out.open("x",encoding="utf8") as out:json.dump(report,out,indent=2)
     if not report["pass"]:raise RuntimeError("R35_LIVE_HELD")

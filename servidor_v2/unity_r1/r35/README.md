@@ -77,3 +77,42 @@ still need to run, with their original save and restore assertions.
 No model, prior plan, original game, other-engine source or
 previously approved route was changed. R36 remains the final planned
 delivery step, subject to passing R35 and an honest delivery scope.
+
+
+## R35 Fix2 — bounded verified Windows runtime retirement
+
+Run 46565412240 passed 12/14 jobs, including both native combined
+resolutions. Both recorded 10 new inventory rows in 3 objects,
+28 original objects and 25 unchanged; the same combined bundle
+SHA-256 51f30de2813afdc006838ad8f7706414bc8036e10f28c0f4482572f9683a59f3,
+catalog SHA-256 e29a1dd50d8eb4ee4a0183c1a3c3fee9926ad3a2d56dcde5f33ac16ddf127eb6,
+CRC 1866114210, 85 unchanged original files and 2 preserved saves.
+All 64 family metadata checks passed. Job 142363182731 completed
+the first three real OPUS lifecycle cases. The fourth (6000.6.0f1
+IL2CPP x64 metadata fixture) printed both first and reopened OPUS
+PASS markers, then Windows rejected the final directory rename
+r8-runtime -> r8-retired-<package hash> with WinError 5. No evidence
+identified which process held the directory; the same four cases
+passed in the earlier run. Do not diagnose a model or Unity API defect.
+
+Fix2 changes the actual Unity-owned R8 runtime restore/reactivate
+operation, not merely the QA test. Retry only Windows access denied,
+sharing violation and lock violation (5, 32, 33), with at most eight
+rename attempts and 15.75 seconds of bounded backoff. Keep the
+operation lock throughout, verify the entire package and exact
+receipt before each attempt, require an absent destination, recheck
+owner/game closure in the R35 path and verify the moved package
+after success. Never override permissions, terminate other processes,
+delete a foreign destination, copy around a lock or report success
+when the move has not completed. Persistent denial remains an
+explicit safe hold. Other errors fail immediately. The ordinary
+pre-existing restore/reactivate contract remains backward compatible.
+The new controlled tests cover successful retry, permanent denial,
+source/destination/game-state drift, reactivation and other errors;
+the Windows-only test opens an actual directory handle without
+FILE_SHARE_DELETE, releases it after a real failed rename, and
+requires the verified move. The four real OPUS cases must still
+complete, including checking the unchanged SQLite snapshot after
+both retirements. Failure receipts are retained. Both native
+resolutions and the full diagnostic matrix run again. No translation
+plan, game bytes, model weights or other engine source is changed.

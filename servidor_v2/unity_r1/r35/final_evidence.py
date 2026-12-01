@@ -27,7 +27,7 @@ def main():
     cases=live["cases"];need([(x["version"],x["backend"],x["arch"]) for x in cases]==[
       ("5.6.2f1","mono","x86"),("2018.1.0f1","il2cpp","x86"),("2022.3.62f1","mono","x64"),("6000.6.0f1","il2cpp","x64")],"LIVE_SCOPE")
     for item in cases:
-        need(all(item.get(k) is True for k in ("pass","metadata_fixture_only","real_opus_worker","relocated","originals_unchanged","worker_stopped","restored")) and item["native_render_certified"] is False and item["memory"]["entries"]==3 and item["memory"]["same_completed_queue_records"] is True,"LIVE_PROOF")
+        need(all(item.get(k) is True for k in ("pass","metadata_fixture_only","real_opus_worker","relocated","originals_unchanged","worker_stopped","restored","memory_after_restore_verified")) and item["native_render_certified"] is False and item["memory"]["entries"]==3 and item["memory"]["same_completed_queue_records"] is True,"LIVE_PROOF")
     mono=read(v.r34_mono)
     need((mono.get("schema"),mono.get("pass"),mono.get("plan_sha256"),mono.get("original_files"),mono.get("originals_restored"))==("unity-r34-native-mono-v1",True,PLAN_PIN,1569,True),"MONO_PRIOR")
     need([s["label"] for s in mono["sessions"]]==["original","translated","restored"] and mono["sessions"][1]["spanish_ids"]==[1010,1013,1015,1020,1025,1030] and [x["message"] for x in mono["new_say_evidence"]]==["_BRISIEN.1025","_TUTOR__.1012"],"MONO_TEXT")

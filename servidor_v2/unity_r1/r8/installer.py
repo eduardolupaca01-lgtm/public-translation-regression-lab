@@ -1,5 +1,5 @@
 """R8: immutable, verified sidecar install; original game files never written."""
-import argparse,contextlib,hashlib,json,os,shutil,stat,sys,tempfile,zipfile
+import argparse,contextlib,hashlib,json,os,shutil,stat,sys,tempfile,time,zipfile
 from pathlib import Path,PurePosixPath
 from player import ordinary,inside,root_dir,relative_parts,digest,read_json,pe,verify_owner,SHA
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r2"))
@@ -151,27 +151,64 @@ def install(exe,package,package_sha,manifest_sha,approval_sha):
             if dest.exists() or dest.is_symlink():raise ValueError("destination-race")
             stage.rename(dest) # final publication; no original files replaced
         return "installed"
-def restore(game,manifest_sha,approval_sha):
+# Bounded retry for transient Windows directory locks after the owned
+# worker has stopped. No permission changes, process termination, deletion,
+# copy fallback or overwrite of an existing destination.
+_RUNTIME_MOVE_DELAYS=(.25,.5,1.0,2.0,3.0,4.0,5.0)
+
+def _move_verified(source,target,manifest_sha,approval_sha,package_sha,before_move=None):
+    """Caller holds the same sidecar operation lock throughout.
+    Revalidate the complete original package and the destination before
+    every attempt. A failed move is never treated as a successful restore.
+    """
+    if source.parent!=target.parent or source==target:
+        raise ValueError("runtime-move-scope")
+    for attempt in range(len(_RUNTIME_MOVE_DELAYS)+1):
+        if os.path.lexists(target):raise ValueError("runtime-move-destination-exists")
+        _verify_tree(source,manifest_sha,approval_sha,package_sha)
+        if before_move is not None:before_move()
+        if os.path.lexists(target):raise ValueError("runtime-move-destination-exists")
+        try:source.rename(target)
+        except OSError as error:
+            # Windows may report ACCESS_DENIED rather than SHARING_VIOLATION
+            # when a scanner or another reader still holds the directory.
+            # Neither code proves the identity of the locking process.
+            code=getattr(error,"winerror",None)
+            if code not in (5,32,33):raise
+            if attempt==len(_RUNTIME_MOVE_DELAYS):
+                raise RuntimeError("UNITY_RUNTIME_MOVE_BUSY") from None
+            print("UNITY_RUNTIME_MOVE_RETRY winerror=%d attempt=%d"%(code,attempt+1),
+                  file=sys.stderr,flush=True)
+            time.sleep(_RUNTIME_MOVE_DELAYS[attempt])
+            continue
+        if os.path.lexists(source):raise RuntimeError("UNITY_RUNTIME_MOVE_POSTCONDITION")
+        _verify_tree(target,manifest_sha,approval_sha,package_sha)
+        return
+    raise RuntimeError("UNITY_RUNTIME_MOVE_BUSY")
+
+def restore(game,manifest_sha,approval_sha,*,before_move=None):
     """Deactivate atomically; retain exact verified package and independent memory.
     Retired package is retained to support recovery; no recursive deletion.
     """
     side=sidecar(game)
     with operation_lock(side):
         dest=side/"r8-runtime"
-        if not dest.exists() and not dest.is_symlink():return "not-installed"
+        if not os.path.lexists(dest):return "not-installed"
         receipt=_verify_tree(dest,manifest_sha,approval_sha)
-        retired=side/("r8-retired-"+receipt["package_sha256"])
-        if retired.exists() or retired.is_symlink():raise ValueError("retired-collision")
-        dest.rename(retired)
+        package_sha=receipt["package_sha256"]
+        retired=side/("r8-retired-"+package_sha)
+        if os.path.lexists(retired):raise ValueError("retired-collision")
+        _move_verified(dest,retired,manifest_sha,approval_sha,package_sha,before_move)
         return "restored"
-def reactivate(exe,manifest_sha,approval_sha,package_sha):
+
+def reactivate(exe,manifest_sha,approval_sha,package_sha,*,before_move=None):
     exe=Path(exe).absolute();verify_owner(exe,exe.parent/"unity-translation-owner.json",approval_sha)
     side=sidecar(exe.parent)
     with operation_lock(side):
         dest=side/"r8-runtime";retired=side/("r8-retired-"+checked_hash(package_sha))
-        if dest.exists() or dest.is_symlink():raise ValueError("runtime-exists")
-        _verify_tree(retired,manifest_sha,approval_sha,package_sha)
-        retired.rename(dest);return "reactivated"
+        if os.path.lexists(dest):raise ValueError("runtime-exists")
+        _move_verified(retired,dest,manifest_sha,approval_sha,package_sha,before_move)
+        return "reactivated"
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="action",required=True)

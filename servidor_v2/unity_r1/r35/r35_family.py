@@ -80,7 +80,10 @@ def check_owner(exe,approval):
     return player.verify_owner(exe,exe.parent/"unity-translation-owner.json",approval)
 
 def operate(action,exe,approval,manifest,package=None,package_sha=None,closed=ensure_closed):
-    exe=Path(exe).absolute();check_owner(exe,approval);closed(exe)
+    exe=Path(exe).absolute()
+    def before_move():
+        check_owner(exe,approval);closed(exe)
+    before_move()
     installer.checked_hash(manifest)
     if action=="install" and package is not None and package_sha is not None:
         result=installer.install(exe,Path(package),package_sha,manifest,approval)
@@ -88,9 +91,9 @@ def operate(action,exe,approval,manifest,package=None,package_sha=None,closed=en
         return result
     if action=="restore" and package is None and package_sha is None:
         # The underlying restore verifies the complete installed receipt.
-        return installer.restore(exe.parent,manifest,approval)
+        return installer.restore(exe.parent,manifest,approval,before_move=before_move)
     if action=="reactivate" and package is None and package_sha is not None:
-        result=installer.reactivate(exe,manifest,approval,package_sha)
+        result=installer.reactivate(exe,manifest,approval,package_sha,before_move=before_move)
         installer.verify_installed(exe,approval,manifest)
         return result
     raise ValueError("R35_OWNER_ACTION_HELD")
@@ -108,8 +111,13 @@ def main(argv=None):
             result={"schema":"ia-unity-r35-owner-operation-v1","state":operate(v.action,v.exe,
                 v.approval_sha,v.manifest_sha,v.package,v.package_sha),"native_render_certified":False}
         else:raise ValueError("R35_ARGUMENTS")
-    except (OSError,ValueError,RuntimeError,TypeError,KeyError):
-        print("UNITY_R35_PROFILE_OR_OPERATION_HELD",file=sys.stderr);return 2
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError) as error:
+        code=str(error)
+        fixed={"UNITY_RUNTIME_MOVE_BUSY","UNITY_RUNTIME_MOVE_POSTCONDITION",
+               "UNITY_SESSION_OR_OPERATION_ACTIVE","UNITY_R15_CLOSE_GAME_FIRST",
+               "UNITY_R15_PROCESS_QUERY","UNITY_R15_WINDOWS_REQUIRED"}
+        print(code if code in fixed else "UNITY_R35_PROFILE_OR_OPERATION_HELD",
+              file=sys.stderr);return 2
     print(json.dumps(result,ensure_ascii=True,separators=(",",":")));return 0
 
 if __name__=="__main__":raise SystemExit(main())

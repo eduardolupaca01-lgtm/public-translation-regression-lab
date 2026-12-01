@@ -1,5 +1,5 @@
 """Controlled contracts are never promoted to native execution."""
-import copy,tempfile,unittest
+import copy,os,tempfile,unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -8,6 +8,7 @@ import r35_catalog as c
 from r35_matrix import rows
 from fixtures import make_game,tiny_package,write_serialized
 from installer import sidecar
+import installer as lifecycle
 
 class Contracts(unittest.TestCase):
     def test_all_manifest_profiles_are_distinct(self):
@@ -105,4 +106,104 @@ class Contracts(unittest.TestCase):
         with self.assertRaises(ValueError):c.selected(rec,[edit,edit])
         rec["Custom_en"]["entries"][0]["plain"]=False
         with self.assertRaises(ValueError):c.selected(rec,[edit])
+    def runtime_fixture(self,root):
+        exe,pin=make_game(root/"game",version="6000.6.0f1",backend="il2cpp",arch="x64")
+        pkg,pins=tiny_package(root/"package")
+        manifest=pins["manifest_sha256"];package_sha=pins["package_sha256"]
+        self.assertEqual(f.operate("install",exe,pin,manifest,pkg,package_sha,closed=lambda _:None),"installed")
+        active=sidecar(exe.parent)/"r8-runtime"
+        return exe,pin,manifest,package_sha,active,active.parent/("r8-retired-"+package_sha)
+    @staticmethod
+    def winlock(code=5):
+        error=PermissionError("controlled Windows rename lock")
+        error.winerror=code
+        return error
+    def test_runtime_retry_rechecks_closed_game_and_preserves_package(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe,pin,manifest,package_sha,active,retired=self.runtime_fixture(Path(d))
+            original_rename=Path.rename
+            attempts=[];checks=[]
+            def transient(source,target):
+                attempts.append((source,target))
+                if len(attempts)<=2:raise self.winlock(5 if len(attempts)==1 else 32)
+                return original_rename(source,target)
+            with patch.object(Path,"rename",new=transient),patch.object(lifecycle.time,"sleep") as wait:
+                self.assertEqual(f.operate("restore",exe,pin,manifest,closed=lambda p:checks.append(p)),"restored")
+                self.assertEqual(wait.call_count,2)
+            self.assertEqual(len(attempts),3)
+            self.assertGreaterEqual(len(checks),4)
+            self.assertFalse(active.exists());self.assertTrue(retired.is_dir())
+            lifecycle._verify_tree(retired,manifest,pin,package_sha)
+            self.assertEqual(f.operate("reactivate",exe,pin,manifest,package_sha=package_sha,closed=lambda _:None),"reactivated")
+            self.assertFalse(retired.exists());lifecycle._verify_tree(active,manifest,pin,package_sha)
+    def test_runtime_permanent_access_denial_never_reports_restored(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe,pin,manifest,package_sha,active,retired=self.runtime_fixture(Path(d))
+            with patch.object(Path,"rename",side_effect=self.winlock()) as move,patch.object(lifecycle.time,"sleep") as wait:
+                with self.assertRaisesRegex(RuntimeError,"UNITY_RUNTIME_MOVE_BUSY"):
+                    f.operate("restore",exe,pin,manifest,closed=lambda _:None)
+                self.assertEqual(move.call_count,len(lifecycle._RUNTIME_MOVE_DELAYS)+1)
+                self.assertEqual(wait.call_count,len(lifecycle._RUNTIME_MOVE_DELAYS))
+            self.assertFalse(retired.exists());lifecycle._verify_tree(active,manifest,pin,package_sha)
+    def test_runtime_retry_refuses_changed_source_or_foreign_destination(self):
+        for drift in ("source","destination","game-open"):
+            with self.subTest(drift=drift),tempfile.TemporaryDirectory() as d:
+                exe,pin,manifest,package_sha,active,retired=self.runtime_fixture(Path(d))
+                state={"open":False}
+                def during_wait(_):
+                    if drift=="source":(active/"UnityRuntime.exe").write_bytes(b"foreign")
+                    elif drift=="destination":retired.mkdir();(retired/"foreign.txt").write_bytes(b"preserve")
+                    else:state["open"]=True
+                def closed(_):
+                    if state["open"]:raise RuntimeError("UNITY_R15_CLOSE_GAME_FIRST")
+                with patch.object(Path,"rename",side_effect=self.winlock()) as move,patch.object(lifecycle.time,"sleep",side_effect=during_wait):
+                    with self.assertRaises((ValueError,RuntimeError)):
+                        f.operate("restore",exe,pin,manifest,closed=closed)
+                    self.assertEqual(move.call_count,1)
+                self.assertTrue(active.is_dir())
+                if drift=="destination":self.assertEqual((retired/"foreign.txt").read_bytes(),b"preserve")
+                else:self.assertFalse(retired.exists())
+    def test_runtime_reactivation_retries_and_other_errors_fail_immediately(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe,pin,manifest,package_sha,active,retired=self.runtime_fixture(Path(d))
+            f.operate("restore",exe,pin,manifest,closed=lambda _:None)
+            with patch.object(Path,"rename",side_effect=OSError("non-sharing failure")) as move,patch.object(lifecycle.time,"sleep") as wait:
+                with self.assertRaises(OSError):
+                    f.operate("reactivate",exe,pin,manifest,package_sha=package_sha,closed=lambda _:None)
+                self.assertEqual(move.call_count,1);wait.assert_not_called()
+            self.assertFalse(active.exists());lifecycle._verify_tree(retired,manifest,pin,package_sha)
+            original_rename=Path.rename;attempts=[]
+            def transient(source,target):
+                attempts.append(1)
+                if len(attempts)==1:raise self.winlock(33)
+                return original_rename(source,target)
+            with patch.object(Path,"rename",new=transient),patch.object(lifecycle.time,"sleep") as wait:
+                self.assertEqual(f.operate("reactivate",exe,pin,manifest,package_sha=package_sha,closed=lambda _:None),"reactivated")
+                wait.assert_called_once()
+            self.assertFalse(retired.exists());lifecycle._verify_tree(active,manifest,pin,package_sha)
+    @unittest.skipUnless(os.name=="nt","actual Windows directory sharing semantics")
+    def test_windows_real_directory_handle_released_during_bounded_retry(self):
+        import ctypes
+        from ctypes import wintypes as w
+        with tempfile.TemporaryDirectory() as d:
+            exe,pin,manifest,package_sha,active,retired=self.runtime_fixture(Path(d))
+            k=ctypes.WinDLL("kernel32",use_last_error=True)
+            k.CreateFileW.argtypes=[w.LPCWSTR,w.DWORD,w.DWORD,ctypes.c_void_p,w.DWORD,w.DWORD,w.HANDLE]
+            k.CreateFileW.restype=w.HANDLE
+            k.CloseHandle.argtypes=[w.HANDLE];k.CloseHandle.restype=w.BOOL
+            # Real directory handle, explicitly omit FILE_SHARE_DELETE.
+            handle=k.CreateFileW(str(active),0x80000000,3,None,3,0x02000000,None)
+            self.assertNotIn(handle,(None,ctypes.c_void_p(-1).value))
+            held=[handle];releases=[]
+            def release(_):
+                if held:
+                    self.assertTrue(k.CloseHandle(held.pop()));releases.append(True)
+            try:
+                with patch.object(lifecycle.time,"sleep",side_effect=release):
+                    self.assertEqual(f.operate("restore",exe,pin,manifest,closed=lambda _:None),"restored")
+                self.assertEqual(releases,[True])
+            finally:
+                if held:k.CloseHandle(held.pop())
+            self.assertFalse(active.exists());lifecycle._verify_tree(retired,manifest,pin,package_sha)
+
 if __name__=="__main__":unittest.main()

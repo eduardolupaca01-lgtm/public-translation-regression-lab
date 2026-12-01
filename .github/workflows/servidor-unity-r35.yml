@@ -1,4 +1,4 @@
-name: Servidor Unity R35 Fix1 - complete dependency audit and combined native acceptance
+name: Servidor Unity R35 Fix2 - verified bounded Windows runtime retirement
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -99,6 +99,7 @@ jobs:
             Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
           }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: unity-r35-live
           path: r35-live.json
@@ -247,6 +248,7 @@ jobs:
           run-id: '46560956324'
           name: unity-r34-native-mono
           path: .r34-mono
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
       - name: Verify exact scoped acceptance evidence for delivery
         run: python servidor_v2/unity_r1/r35/final_evidence.py --matrix .r35-families --live .r35-live/r35-live.json --native960 .r35-native960/r35-native.json --native1024 .r35-native1024/r35-native.json --r34-mono .r34-mono/r34-native.json --out r35-coverage.json
       - uses: actions/upload-artifact@v4
