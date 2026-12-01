@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-const unityR37EngineSample = \`{"schema":"ia-unity-r10-diagnostic-v1","slot":5,"arch":"x64","backend":"mono","version":"6000.3.17f1","steam":false,"route":"owner-adapter-required","reasons":[],"owner_receipt":false,"runtime":"absent","cache_present":false,"native_certified":false,"install_enabled":false,"release_hold":"IA_UNITY_R9_NATIVE_CERTIFICATION_PENDING"}\`
+const unityR37EngineSample = `{"schema":"ia-unity-r10-diagnostic-v1","slot":5,"arch":"x64","backend":"mono","version":"6000.3.17f1","steam":false,"route":"owner-adapter-required","reasons":[],"owner_receipt":false,"runtime":"absent","cache_present":false,"native_certified":false,"install_enabled":false,"release_hold":"IA_UNITY_R9_NATIVE_CERTIFICATION_PENDING"}`
 
-const unityR37FamilySample = \`{"schema":"ia-unity-r35-family-v1","slot":5,"version":"6000.3.17f1","family":"6000.3","group":"modern","arch":"x64","backend":"mono","steam":false,"engine_reasons":[],"candidate_surfaces":["TextMesh","IMGUI","uGUI","TMP-if-present","UI-Toolkit-if-present"],"catalog":"binary-or-unrecognized","catalog_stringtable_locations":0,"owner_receipt_present":false,"owner_verified":false,"route":"diagnostic-only","reason":"no-verified-installation-interface","owner_sidecar_install_enabled":false,"automatic_game_patch_enabled":false,"native_render_certified":false}\`
+const unityR37FamilySample = `{"schema":"ia-unity-r35-family-v1","slot":5,"version":"6000.3.17f1","family":"6000.3","group":"modern","arch":"x64","backend":"mono","steam":false,"engine_reasons":[],"candidate_surfaces":["TextMesh","IMGUI","uGUI","TMP-if-present","UI-Toolkit-if-present"],"catalog":"binary-or-unrecognized","catalog_stringtable_locations":0,"owner_receipt_present":false,"owner_verified":false,"route":"diagnostic-only","reason":"no-verified-installation-interface","owner_sidecar_install_enabled":false,"automatic_game_patch_enabled":false,"native_render_certified":false}`
 
-const unityR37PilotSample = \`{"schema":"ia-unity-r36-pilot-v1","profile":"none","state":"unsupported","rows":0,"native_certified":false,"full_install":false}\`
+const unityR37PilotSample = `{"schema":"ia-unity-r36-pilot-v1","profile":"none","state":"unsupported","rows":0,"native_certified":false,"full_install":false}`
 
 func unityR37Samples(t *testing.T) (unityReport, r36FamilyReport, pilotReport) {
 	t.Helper()
