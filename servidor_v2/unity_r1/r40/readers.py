@@ -19,9 +19,17 @@ sys.path.insert(0, str(_UNITY_R40_DIR))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r41"))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r42"))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r43"))
+sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r44"))
 from surface_matrix import (
     SCHEMA as SURFACE_MATRIX_SCHEMA,
     build_surface_coverage,
+    classify_component_type,
+)
+from surface_readers import (
+    SCHEMA as SURFACE_READER_SCHEMA,
+    UXML_SCHEMA,
+    extract_surface_component_tree,
+    parse_uxml_bytes,
 )
 from structured import (
     MAX_DOCUMENT_BYTES,
@@ -530,7 +538,10 @@ def _worker_extract(raw):
         folded = type_name.casefold()
         is_textasset = folded == "textasset"
         is_custom_mono = folded == "monobehaviour"
-        is_surface = not is_textasset and any(token in folded for token in SURFACE_TYPE_HINTS)
+        surface_id = classify_component_type(type_name)
+        is_surface = not is_textasset and (
+            surface_id is not None or any(token in folded for token in SURFACE_TYPE_HINTS)
+        )
         surface_type_key = type_name[:128]
         if is_surface:
             if surface_type_key in surface_type_counts:
@@ -558,7 +569,15 @@ def _worker_extract(raw):
                 if found:
                     custom_with_text_count += 1
             else:
-                found, warnings = extract_component_tree(tree, "<container>", type_name, path_id)
+                if surface_id in {
+                    "surface.guitext", "surface.textmesh", "surface.ugui",
+                    "surface.tmp", "surface.ui_toolkit",
+                }:
+                    found, warnings = extract_surface_component_tree(
+                        tree, "<container>", type_name, path_id, surface_id, _decode_text
+                    )
+                else:
+                    found, warnings = extract_component_tree(tree, "<container>", type_name, path_id)
                 surface_count += 1
             found_chars = sum(len(item.get("text", "")) for item in found)
             if total_text_chars + found_chars > MAX_CONTAINER_TEXT_CHARS:
@@ -650,6 +669,8 @@ def _classify(relative, path, raw_head):
         categories.append("assetbundle_candidate")
     if suffix in SERIALIZED_EXTENSIONS or name in ("globalgamemanagers", "maindata") or re.fullmatch(r"level\d{1,3}", name):
         categories.append("serialized_unity_candidate")
+    if suffix == ".uxml":
+        categories.append("ui_toolkit_document_candidate")
     if suffix in TEXT_EXTENSIONS and "streamingassets" in categories:
         categories.append("streaming_text_candidate")
     return categories
@@ -764,13 +785,15 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
 
         need_full_bytes = (
             "streaming_text_candidate" in categories or
+            "ui_toolkit_document_candidate" in categories or
             "serialized_unity_candidate" in categories or
             "assetbundle_candidate" in categories
         )
         raw = None
         if need_full_bytes:
-            maximum = MAX_TEXT_BYTES if "streaming_text_candidate" in categories and not (
-                "serialized_unity_candidate" in categories or "assetbundle_candidate" in categories
+            maximum = MAX_TEXT_BYTES if (
+                ("streaming_text_candidate" in categories or "ui_toolkit_document_candidate" in categories)
+                and not ("serialized_unity_candidate" in categories or "assetbundle_candidate" in categories)
             ) else MAX_PARSE_BYTES
             if info.st_size > maximum:
                 record["parse_state"] = "size_held"
@@ -782,6 +805,20 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
                 except InventoryError as error:
                     record["parse_state"] = "read_failed"
                     issues.append({"code": str(error), "path": relative})
+
+        if raw is not None and "ui_toolkit_document_candidate" in categories:
+            uxml = parse_uxml_bytes(raw, relative)
+            record["structured_state"] = uxml["state"]
+            record["structured_schema"] = uxml.get("schema")
+            record["structured_entries"] = len(uxml["entries"])
+            record["ui_toolkit_element_count"] = uxml.get("element_count", 0)
+            record["ui_toolkit_unsupported_elements"] = uxml.get("unsupported_elements", [])
+            record["surface_type_counts"] = uxml.get("surface_type_counts", {})
+            record["surface_type_text_counts"] = uxml.get("surface_type_text_counts", {})
+            record["parse_state"] = "ui_toolkit_uxml_read" if uxml["state"] == "parsed" else uxml["state"]
+            if uxml["state"] == "parsed":
+                add_entries(uxml["entries"], relative)
+            issues.extend(uxml["issues"])
 
         if raw is not None and "streaming_text_candidate" in categories:
             suffix = path.suffix.casefold()
@@ -939,7 +976,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "PENDING", "INVALID", "OVERSIZE", "CHANGED", "DISABLED", "BUDGET",
     )
     blocking = any(
-        item.get("code", "").startswith(("UNITY_R41_", "UNITY_R42_"))
+        item.get("code", "").startswith(("UNITY_R41_", "UNITY_R42_", "UNITY_R44_"))
         or item.get("code", "").endswith(blocking_suffixes)
         or "PARSE_FAILED" in item.get("code", "")
         or "NOT_LINGUISTIC" in item.get("code", "")
@@ -969,6 +1006,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "structured_reader_schema": STRUCTURED_READER_SCHEMA,
         "extended_reader_schema": EXTENDED_READER_SCHEMA,
         "surface_matrix_schema": SURFACE_MATRIX_SCHEMA,
+        "surface_reader_schema": SURFACE_READER_SCHEMA,
         "coverage": {
             "streamingassets_plain_text": "bounded_documents_only",
             "streamingassets_structured_formats": "r41_json_csv_xml_plus_r42_tsv_yaml_gettext_po",
@@ -980,6 +1018,8 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             "textasset": "read_when_unitypy_type_tree_and_text_decode_succeed",
             "known_serialized_surface_fields": "allowlist_only",
             "surface_matrix": "r43_version_candidates_compared_with_serialized_inventory_evidence",
+            "surface_specific_serialized_readers": "r44_per_surface_field_allowlists",
+            "ui_toolkit_uxml": "r44_bounded_uxml_text_attribute_reader",
             "unitypy_parse_budget": {
                 "max_containers": MAX_UNITYPY_CONTAINERS,
                 "max_bytes": MAX_UNITYPY_TOTAL_PARSE_BYTES,
