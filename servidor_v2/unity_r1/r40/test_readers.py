@@ -211,6 +211,10 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
             self.assertFalse(first["install_allowed"])
             self.assertFalse(first["native_render_certified"])
             self.assertFalse(first["translation_performed"])
+            self.assertEqual(first["coverage"]["custom_monobehaviours"], "r42_semantic_field_allowlist_only")
+            self.assertEqual(first["coverage"]["runtime_generated_text"], "static_templates_only_no_live_values")
+            self.assertEqual(first["surface_matrix_schema"], "ia-unity-r43-surface-coverage-diagnostics-v1")
+            self.assertFalse(first["surface_coverage"]["coverage_complete"])
             json.dumps(first, ensure_ascii=False)
 
     def test_worker_extracts_textasset_and_known_surface_types_only(self):
@@ -235,6 +239,8 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
         self.assertEqual(result["objects_seen"], 4)
         self.assertEqual(result["textassets_seen"], 1)
         self.assertEqual(result["surface_objects_seen"], 1)
+        self.assertEqual(result["surface_type_counts"]["TextMeshProUGUI"], 1)
+        self.assertEqual(result["surface_type_text_counts"]["TextMeshProUGUI"], 1)
         self.assertEqual(result["custom_monobehaviours_seen"], 1)
         self.assertEqual(result["custom_monobehaviours_with_text"], 1)
         self.assertEqual(result["other_objects_skipped"], 1)
