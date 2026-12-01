@@ -87,9 +87,11 @@ class CapabilityRegistryTests(unittest.TestCase):
     def test_resource_reader_scope_does_not_claim_universal_extraction(self):
         readers = {row["id"]: row for row in RESOURCE_READERS}
         self.assertEqual(readers["reader.addressables_stringtable"]["state"], "bounded_typed_candidate")
-        self.assertEqual(readers["reader.assetbundle_header"]["state"], "metadata_only")
-        self.assertEqual(readers["reader.resources_textasset"]["state"], "not_implemented")
-        self.assertEqual(readers["reader.generic_streamingassets"]["state"], "not_implemented")
+        self.assertEqual(readers["reader.assetbundle_header"]["state"], "bounded_unitypy_inventory")
+        self.assertEqual(readers["reader.resources_textasset"]["state"], "read_only_textasset_extract")
+        self.assertEqual(readers["reader.generic_streamingassets"]["state"], "bounded_read_only_inventory")
+        self.assertEqual(readers["reader.scene_prefab_component_text"]["state"], "known_field_inventory_only")
+        self.assertEqual(readers["reader.streamingassets_structured_formats"]["state"], "candidate_inventory_only")
         self.assertEqual(readers["reader.visual_ocr"]["state"], "qa_only")
 
     def test_dialogue_choice_notification_and_tooltip_scopes_are_explicit(self):
