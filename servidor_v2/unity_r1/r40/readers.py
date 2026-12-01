@@ -754,7 +754,11 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             add_entries(copied_entries, relative)
             for issue in parsed.get("issues", [])[:1000]:
                 if isinstance(issue, dict):
-                    issues.append({"path": relative, **issue})
+                    copied_issue = dict(issue)
+                    issue_location = copied_issue.pop("path", None)
+                    if isinstance(issue_location, str):
+                        copied_issue["source_location"] = issue_location.replace("<container>", relative)
+                    issues.append({"path": relative, **copied_issue})
             if parsed.get("code"):
                 issues.append({"code": parsed["code"], "path": relative})
             record["objects_seen"] = parsed.get("objects_seen", 0)
@@ -801,7 +805,8 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "PENDING", "INVALID", "OVERSIZE", "CHANGED", "DISABLED", "BUDGET",
     )
     blocking = any(
-        item.get("code", "").endswith(blocking_suffixes)
+        item.get("code", "").startswith("UNITY_R41_")
+        or item.get("code", "").endswith(blocking_suffixes)
         or "PARSE_FAILED" in item.get("code", "")
         or "NOT_LINGUISTIC" in item.get("code", "")
         for item in issues
