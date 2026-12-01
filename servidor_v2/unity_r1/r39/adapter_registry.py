@@ -159,6 +159,18 @@ RESOURCE_READERS = (
         "source": "r43/surface_matrix.py;r40/readers.py",
     },
     {
+        "id": "reader.surface_specific_component_fields",
+        "state": "r44_per_surface_field_allowlists",
+        "scope": "R44 reads declared serialized string fields for GUIText, TextMesh, uGUI, TMP and UI Toolkit types. Unknown fields and ambiguous component names are not guessed.",
+        "source": "r44/surface_readers.py;r40/readers.py",
+    },
+    {
+        "id": "reader.ui_toolkit_uxml",
+        "state": "bounded_uxml_attribute_reader",
+        "scope": "R44 reads only allowlisted text/label/tooltip/title/placeholder/value attributes on known UI Toolkit UXML elements. Binding expressions and custom controls remain pending.",
+        "source": "r44/surface_readers.py;r40/readers.py",
+    },
+    {
         "id": "reader.visual_ocr",
         "state": "qa_only",
         "scope": "Visual reading for bounded QA; does not install or replace text in the running game.",
