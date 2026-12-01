@@ -67,11 +67,18 @@ DIAGNOSTIC_MESSAGES = {
     "UNITY_R44_UXML_PARSE_FAILED": "El documento UXML no se pudo interpretar como XML válido.",
     "UNITY_R44_UXML_ROOT_UNRECOGNIZED": "El documento tiene una raíz XML que no corresponde al formato UXML esperado.",
     "UNITY_R44_UXML_BINDING_EXPRESSION_PENDING": "El atributo de interfaz usa un binding dinámico; no se puede resolver con lectura estática.",
+    "UNITY_R44_UXML_CUSTOM_NAMESPACE_ELEMENT_PENDING": "UXML contiene un elemento de namespace personalizado que necesita un lector declarado.",
+    "UNITY_R44_UXML_CHOICES_PARSE_FAILED": "La lista de opciones UXML no se pudo interpretar con las reglas CSV seguras.",
     "UNITY_R44_UXML_ELEMENT_UNSUPPORTED": "UXML contiene un control personalizado o no soportado por el lector actual.",
     "UNITY_R44_UXML_IMGUI_CONTAINER_NOT_SCANNED": "UXML incluye un contenedor IMGUI cuyo contenido de dibujo no se inspecciona estáticamente.",
     "UNITY_R44_UXML_ELEMENT_LIMIT": "Se alcanzó el límite de elementos UXML inspeccionables.",
     "UNITY_R44_UXML_DEPTH_LIMIT": "La profundidad del árbol UXML superó el límite seguro de lectura.",
+    "UNITY_R44_UXML_SIZE_LIMIT": "El documento UXML supera el límite de tamaño.",
+    "UNITY_R44_UXML_ENCODING_UNSUPPORTED": "La codificación del documento UXML no está soportada.",
+    "UNITY_R44_UXML_CONTEXT_LIMIT": "La ruta contextual del elemento UXML superó el límite seguro.",
+    "UNITY_R44_SURFACE_DEPTH_LIMIT": "El árbol serializado de un componente superó la profundidad de lectura.",
     "UNITY_R44_SURFACE_NODE_BUDGET_LIMIT": "El lector de superficie alcanzó el presupuesto de nodos por componente.",
+    "UNITY_R44_SURFACE_ENTRY_LIMIT": "El componente superó el límite de campos de texto extraídos.",
 }
 
 def _normal_type(value):
