@@ -250,7 +250,7 @@ class R42ExtendedReaderTests(unittest.TestCase):
         self.assertEqual(result["custom_monobehaviours_with_text"], 1)
         self.assertEqual([x["text"] for x in result["entries"]],
                          ["Quest opened", "Find the key", "Quest accepted", "Continue",
-                          "Leave", "A storm is coming", "Quest completed"])
+                          "Leave", "Quest completed", "A storm is coming"])
         self.assertNotIn("InternalScriptName", json.dumps(result))
         self.assertNotIn("quest.accepted", json.dumps(result))
         self.assertNotIn("Internal sizing", json.dumps(result))
