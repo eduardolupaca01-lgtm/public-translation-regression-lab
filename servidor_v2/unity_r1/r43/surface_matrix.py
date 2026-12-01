@@ -36,12 +36,12 @@ SURFACE_ORDER = (
 ROLE_TERMS = {
     "content.dialogue": ("dialogue", "dialog"),
     "content.menus": ("menu", "mainmenu"),
-    "content.notifications": ("notification", "toast", "alert"),
-    "content.options": ("option", "dropdown", "inputfield"),
-    "content.choices": ("choice", "selection"),
+    "content.notifications": ("notification", "notifications", "toast", "alert"),
+    "content.options": ("option", "options", "dropdown", "inputfield"),
+    "content.choices": ("choice", "choices", "selection"),
     "content.hud": ("hud", "statusbar"),
-    "content.tooltips": ("tooltip", "hint", "help"),
-    "content.subtitles": ("subtitle", "caption"),
+    "content.tooltips": ("tooltip", "tooltips", "hint", "help"),
+    "content.subtitles": ("subtitle", "subtitles", "caption"),
 }
 
 DIAGNOSTIC_MESSAGES = {
@@ -335,7 +335,7 @@ def build_surface_coverage(inventory, unity_version=None, backend=None, architec
         "version_family_matrix": version_family_matrix(),
         "surfaces": surfaces,
         "ambiguous_component_types": ambiguous_rows,
-        "unclassified_surface_component_types": unclassified_rows,
+        "unclassified_candidate_component_types": unclassified_rows,
         "content_roles": _role_evidence(entries, dynamic_templates),
         "format_coverage": _format_coverage(files),
         "diagnostic_summary": _diagnostic_summary(issues),
@@ -346,7 +346,7 @@ def build_surface_coverage(inventory, unity_version=None, backend=None, architec
             "surface_text_entries": sum(row["evidence"]["text_entries"] for row in surfaces),
             "ambiguous_component_types": len(ambiguous_rows),
             "unclassified_component_types": len(unclassified_rows),
-            "diagnostic_codes": len(issues),
+            "diagnostic_codes": len({row.get("code") for row in issues if isinstance(row, dict) and row.get("code")}),
         },
         "coverage_complete": False,
         "runtime_text_discovered": False,
