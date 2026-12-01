@@ -105,7 +105,7 @@ class VersionMatrixTests(unittest.TestCase):
                     self.assertEqual(found["backend"], backend)
                     self.assertEqual(found["arch"], arch)
 
-    def test_unrecognized_modern_game_stays_diagnostic_only(self):
+    def test_modern_game_without_owner_pin_stays_non_installable(self):
         with tempfile.TemporaryDirectory() as temp:
             exe, _ = make_game(
                 Path(temp) / "bunnyhero-like",
