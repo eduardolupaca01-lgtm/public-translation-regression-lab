@@ -115,7 +115,7 @@ class VersionMatrixTests(unittest.TestCase):
             )
             report = diagnose(exe)
             self.assertEqual(report["group"], "modern")
-            self.assertEqual(report["route"], "diagnostic-only")
+            self.assertEqual(report["route"], "owner-pin-required")
             self.assertEqual(report["reason"], "no-verified-installation-interface")
             self.assertFalse(report["owner_sidecar_install_enabled"])
             self.assertFalse(report["automatic_game_patch_enabled"])
