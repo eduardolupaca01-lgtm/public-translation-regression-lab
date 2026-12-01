@@ -14,7 +14,9 @@ import sys
 import time
 from pathlib import Path, PurePosixPath
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_UNITY_R40_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_UNITY_R40_DIR))
+sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r41"))
 from structured import (
     MAX_DOCUMENT_BYTES,
     SCHEMA as STRUCTURED_READER_SCHEMA,
