@@ -114,18 +114,21 @@ def _walk(root):
         if _is_link(directory):
             yield None, _relative(directory, root), "UNITY_R40_LINKED_DIRECTORY"
             continue
+        entries = []
         try:
             with os.scandir(directory) as scan:
-                entries = sorted(list(scan), key=lambda item: item.name.casefold())
+                for entry in scan:
+                    seen += 1
+                    if seen > MAX_FILES * 2:
+                        yield None, ".", "UNITY_R40_ENTRY_LIMIT"
+                        return
+                    entries.append(entry)
+            entries.sort(key=lambda item: item.name.casefold())
         except OSError:
             yield None, _relative(directory, root) if directory != root else ".", "UNITY_R40_DIRECTORY_READ_FAILED"
             continue
         subdirs = []
         for entry in entries:
-            seen += 1
-            if seen > MAX_FILES * 2:
-                yield None, ".", "UNITY_R40_ENTRY_LIMIT"
-                return
             path = Path(entry.path)
             rel = _relative(path, root)
             try:
