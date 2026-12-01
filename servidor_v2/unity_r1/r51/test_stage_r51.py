@@ -32,6 +32,13 @@ class R51StageTests(unittest.TestCase):
             compact = overlay[start:end]
             self.assertNotIn("SUPERFICIES Y LECTORES", compact)
             self.assertNotIn("DIAGNÓSTICOS Y MOTIVOS", compact)
+            self.assertIn("Motivo del perfil: %s", compact)
+            self.assertIn("[IA_UNITY_R47_INVENTARIO_NO_VERIFICADO]", compact)
+            self.assertIn("inventoryComplete := inventory.InventoryComplete && !inventoryFailed", compact)
+            ui_tests = (folder / "unity_ui_windows_test.go").read_text(encoding="utf8")
+            self.assertIn("Motivo del perfil: no-verified-installation-interface", ui_tests)
+            self.assertIn("inventario: parcial.", ui_tests)
+            self.assertNotIn("Plantillas dinámicas: 1 (2 apariciones)", ui_tests)
             self.assertFalse((folder / "unity_r50_resource_plan_test.go").exists())
             self.assertTrue((folder / "unity_r51_resource_plan_test.go").is_file())
 

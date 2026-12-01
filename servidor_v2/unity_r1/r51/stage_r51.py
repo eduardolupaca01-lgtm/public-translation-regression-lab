@@ -149,6 +149,12 @@ func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport,
         b.WriteString("Bloqueo principal: no se recibió una respuesta verificable del adaptador." + nl)
     }
 
+    if familyErr == nil && family.Reason != "" {
+        fmt.Fprintf(&b, "Motivo del perfil: %s"+nl, family.Reason)
+    } else if familyErr != nil {
+        fmt.Fprintf(&b, "Motivo del perfil: no verificado (%s)"+nl, familyErr.Error())
+    }
+
     b.WriteString(nl + "PLAN DE LECTURA R51" + nl)
     var plan unityR51ResourcePlan
     planOK := len(inventory.ResourcePlan) > 0 &&
@@ -188,15 +194,18 @@ func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport,
     }
 
     b.WriteString(nl + "INVENTARIO DETALLADO Y COBERTURA R47" + nl)
-    if inventoryErr != nil || inventory.InventoryError != "" {
+    inventoryFailed := inventoryErr != nil || inventory.InventoryError != ""
+    if inventoryFailed {
         code := inventory.InventoryError
         if inventoryErr != nil { code = inventoryErr.Error() }
         if !unityR47SafeDiagnosticCode(code) { code = "IA_UNITY_R47_INVENTARIO_NO_VERIFICADO" }
+        b.WriteString("[IA_UNITY_R47_INVENTARIO_NO_VERIFICADO]" + nl)
         fmt.Fprintf(&b, "Motivo técnico: %s"+nl, code)
         b.WriteString("El inventario no pudo completarse de forma verificable." + nl)
     }
     completeness := "parcial"
-    if inventory.InventoryComplete { completeness = "completo" }
+    inventoryComplete := inventory.InventoryComplete && !inventoryFailed
+    if inventoryComplete { completeness = "completo" }
     fmt.Fprintf(&b, "Archivos examinados: %d; textos candidatos: %d; inventario: %s."+nl,
         inventory.Counts.FilesScanned, inventory.Counts.TextEntries, completeness)
     if failures := unityR51DiagnosticCount(inventory, "UNITY_R40_OBJECT_TYPETREE_FAILED"); failures > 0 {
@@ -216,7 +225,12 @@ func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport,
         }
     } else {
         b.WriteString("Decisión: no verificada; ruta: diagnostic_only" + nl)
+        if engineErr == nil {
+            fmt.Fprintf(&b, "Perfil detectado: Unity %s; runtime %s; arquitectura %s"+nl,
+                engine.Version, engine.Backend, engine.Arch)
+        }
     }
+    b.WriteString("Instalación desde este diagnóstico: bloqueada." + nl)
     b.WriteString("Copia este resumen para compartir los bloqueos principales." + nl)
     return b.String()
 }
@@ -224,6 +238,22 @@ func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport,
     text = text[:report_start] + compact_report + text[report_end:]
 
     overlay.write_text(text, encoding="utf8")
+
+    ui_tests = folder / "unity_ui_windows_test.go"
+    ui_test_text = ui_tests.read_text(encoding="utf8")
+    ui_test_text = once(
+        ui_test_text,
+        "\tfor _, expected := range []string{\n\t\t\"INFORME UNIFICADO DE IA TRADUCTORA\",\n\t\t\"Plantillas dinámicas: 1 (2 apariciones)\",\n\t\t\"UI Toolkit [LEIBLE]\",\n\t\t\"UNITY_R44_UXML_BINDING_EXPRESSION_PENDING\",\n\t\t\"Assets/UI/Main.uxml\",\n\t\t\"Decisión: candidate_profile_only; ruta: diagnostic_only\",\n\t\t\"Instalación desde este diagnóstico: bloqueada\",\n\t\t\"Traducción ejecutada: no. Presentación nativa certificada: no.\",\n\t} {",
+        "\tfor _, expected := range []string{\n\t\t\"INFORME UNIFICADO DE IA TRADUCTORA\",\n\t\t\"Juego: Unity 6000.3.17f1; runtime mono; arquitectura x64\",\n\t\t\"Motivo del perfil: no-verified-installation-interface\",\n\t\t\"Decisión: candidate_profile_only; ruta: diagnostic_only\",\n\t\t\"PLAN DE LECTURA R51\",\n\t\t\"Plan de lectura: no verificado.\",\n\t\t\"INVENTARIO DETALLADO Y COBERTURA R47\",\n\t\t\"Archivos examinados: 4; textos candidatos: 5; inventario: completo.\",\n\t\t\"Traducción OPUS ejecutada durante el diagnóstico: no.\",\n\t\t\"ADAPTADOR COMPUESTO R46\",\n\t\t\"Instalación desde este diagnóstico: bloqueada.\",\n\t} {",
+        "compact R51 UI report assertions",
+    )
+    ui_test_text = once(
+        ui_test_text,
+        "\t\t\"Instalación desde este diagnóstico: bloqueada\",\n\t} {\n\t\tif !strings.Contains(report, expected) {\n\t\t\tt.Fatalf(\"R47 failure report missing %q:\\\\n%s\", expected, report)\n\t\t}\n\t}",
+        "\t\t\"Instalación desde este diagnóstico: bloqueada.\",\n\t\t\"Archivos examinados: 4; textos candidatos: 5; inventario: parcial.\",\n\t} {\n\t\tif !strings.Contains(report, expected) {\n\t\t\tt.Fatalf(\"R47 failure report missing %q:\\\\n%s\", expected, report)\n\t\t}\n\t}",
+        "R51 incomplete-inventory assertion",
+    )
+    ui_tests.write_text(ui_test_text, encoding="utf8")
 
     old_test = folder / "unity_r50_resource_plan_test.go"
     if old_test.exists():
