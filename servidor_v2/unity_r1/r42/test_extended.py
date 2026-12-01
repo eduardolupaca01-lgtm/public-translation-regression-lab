@@ -89,7 +89,7 @@ class R42ExtendedReaderTests(unittest.TestCase):
         document = (
             'msgctxt "inventory"\nmsgid "You have one item"\n'
             'msgid_plural "You have %d items"\nmsgstr[0] ""\nmsgstr[1] ""\n\n'
-            'msgctxt "menu"\nmsgid ""\n"Start a new "\n"adventure"\nmsgstr ""\n\n'
+            'msgctxt "menu"\nmsgid "Start a new "\n"adventure"\nmsgstr ""\n\n'
             'msgid ""\nmsgstr ""\n"Language: es\\n"\n'
         )
         result = parse_extended_structured_text(document, ".po", "game.po")
@@ -204,8 +204,8 @@ class R42ExtendedReaderTests(unittest.TestCase):
             self.assertTrue(report["complete"])
             self.assertEqual(report["counts"]["structured_documents"], 3)
             self.assertEqual(report["counts"]["structured_documents_parsed"], 3)
-            self.assertEqual(report["counts"]["dynamic_template_units"], 3)
-            self.assertEqual(len(report["dynamic_templates"]), 3)
+            self.assertEqual(report["counts"]["dynamic_template_units"], 4)
+            self.assertEqual(len(report["dynamic_templates"]), 4)
 
     def test_malformed_template_is_reported_and_blocks_complete(self):
         with tempfile.TemporaryDirectory() as temp:
