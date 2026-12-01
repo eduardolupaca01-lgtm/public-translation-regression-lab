@@ -1,5 +1,11 @@
 import json
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "r40"))
+from readers import extract_textasset_tree, scan
 
 from structured import (
     CSV_MARKER,
@@ -196,6 +202,89 @@ class R41StructuredReaderTests(unittest.TestCase):
         rows = [{"key": str(i), "context": "menu", "en": "Play"} for i in range(20001)]
         result = parse_structured_text(json.dumps({"schema": JSON_SCHEMA, "entries": rows}), ".json", "many.json")
         self.assertEqual(result["issues"][0]["code"], "UNITY_R41_ROW_COUNT")
+
+    def test_r40_inventory_reads_declared_json_csv_xml_and_builds_context_units(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            streaming = root / "Game_Data" / "StreamingAssets"
+            streaming.mkdir(parents=True)
+            json_doc = {
+                "schema": JSON_SCHEMA,
+                "entries": [{
+                    "key": "start", "context": "MainMenu/Start", "context_group": "button",
+                    "en": "Play", "ja": "開始",
+                }],
+            }
+            (streaming / "catalog.json").write_text(json.dumps(json_doc, ensure_ascii=False), encoding="utf-8")
+            (streaming / "catalog.csv").write_text(
+                CSV_MARKER + "\nkey,context,context_group,en,ja\n"
+                "continue,Settings/Continue,button,Play,開始\n",
+                encoding="utf-8",
+            )
+            xml_doc = (
+                '<unity-ia-catalog schema="' + XML_SCHEMA + '">'
+                '<entry key="yes" context="Dialogue/Yes" context_group="dialogue">'
+                '<en>Yes</en><ja>はい</ja></entry></unity-ia-catalog>'
+            )
+            (streaming / "dialogue.xml").write_text(xml_doc, encoding="utf-8")
+            report = scan(root, parse_unity_objects=False)
+            self.assertTrue(report["complete"])
+            self.assertEqual(report["counts"]["structured_documents"], 3)
+            self.assertEqual(report["counts"]["structured_documents_parsed"], 3)
+            self.assertEqual(report["counts"]["structured_entries"], 6)
+            self.assertEqual(report["counts"]["text_entries"], 6)
+            self.assertEqual(report["counts"]["translation_units"], 4)
+            self.assertEqual(report["counts"]["deduplicated_occurrences"], 2)
+            self.assertTrue(report["read_only"])
+            self.assertFalse(report["translation_performed"])
+            self.assertFalse(report["install_allowed"])
+            self.assertFalse(report["coverage"]["all_game_text_covered"])
+            play = next(row for row in report["translation_units"] if row["text"] == "Play")
+            self.assertEqual(play["source_language"], "en")
+            self.assertEqual(play["context_group"], "button")
+            self.assertEqual(play["occurrence_count"], 2)
+            self.assertEqual(play["contexts"], ["MainMenu/Start", "Settings/Continue"])
+
+    def test_r40_inventory_keeps_unknown_json_schema_pending(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "Game_Data" / "StreamingAssets"
+            target.mkdir(parents=True)
+            (target / "unknown.json").write_text('{"strings":["Start","Continue"]}', encoding="utf-8")
+            report = scan(root, parse_unity_objects=False)
+            self.assertFalse(report["complete"])
+            self.assertEqual(report["counts"]["structured_documents"], 1)
+            self.assertEqual(report["counts"]["structured_documents_parsed"], 0)
+            self.assertEqual(report["counts"]["text_entries"], 0)
+            self.assertIn("UNITY_R41_JSON_SCHEMA_PENDING", {row["code"] for row in report["issues"]})
+
+    def test_textasset_uses_structured_reader_and_preserves_asset_provenance(self):
+        document = json.dumps({
+            "schema": JSON_SCHEMA,
+            "entries": [{"key": "new", "context": "Menu/New", "en": "New Game"}],
+        })
+        entries, issues = extract_textasset_tree(
+            {"m_Name": "localization.json", "m_Script": document},
+            "resources.assets",
+            72,
+        )
+        self.assertEqual(issues, [])
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["text"], "New Game")
+        self.assertEqual(entries[0]["context"], "Menu/New")
+        self.assertEqual(entries[0]["source_location"], "resources.assets#TextAsset:72/localization.json")
+        self.assertEqual(entries[0]["asset_path_id"], "72")
+
+    def test_textasset_plain_dialogue_remains_a_single_text_entry(self):
+        entries, issues = extract_textasset_tree(
+            {"m_Name": "dialogue", "m_Script": "A long dialogue line with <color=#ff0>markup</color>"},
+            "resources.assets",
+            73,
+        )
+        self.assertEqual(issues, [])
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["text"], "A long dialogue line with <color=#ff0>markup</color>")
+        self.assertEqual(entries[0]["source_kind"], "unity_textasset")
 
     def test_report_schema_is_stable(self):
         self.assertEqual(SCHEMA, "ia-unity-r41-structured-readers-v1")
