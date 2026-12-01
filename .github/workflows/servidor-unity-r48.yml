@@ -305,9 +305,9 @@ jobs:
           $players=@(Get-ChildItem -LiteralPath (Join-Path $root 'il2cpp/player') -Recurse -File -Filter 'Chop Chop.exe')
           if ($players.Count -ne 1) { throw 'R48_IL2CPP_FIXTURE' }
           $env:UNITY_R36_IL2CPP=$players[0].FullName
-          python servidor_v2/unity_r1/r36/gui_delivery.py --exe $full --game $env:UNITY_R36_MONO --approval $approval --kind mono
+          python servidor_v2/unity_r1/r47/gui_delivery_r47.py --exe $full --game $env:UNITY_R36_MONO --approval $approval --kind mono
           if ($LASTEXITCODE -ne 0) { throw 'R48_MONO_GUI_INSTALL_RESTORE' }
-          python servidor_v2/unity_r1/r36/gui_delivery.py --exe $full --game $env:UNITY_R36_IL2CPP --approval $approval --kind il2cpp
+          python servidor_v2/unity_r1/r47/gui_delivery_r47.py --exe $full --game $env:UNITY_R36_IL2CPP --approval $approval --kind il2cpp
           if ($LASTEXITCODE -ne 0) { throw 'R48_IL2CPP_GUI_INSTALL_RESTORE' }
           Push-Location $stage
           try {
