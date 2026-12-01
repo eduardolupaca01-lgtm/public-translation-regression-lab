@@ -39,6 +39,8 @@ class R48FinalBuildGateTests(unittest.TestCase):
             "install_allowed": False,
             "native_render_certified": False,
             "coverage_complete": False,
+            "inventory_error": None,
+            "counts": {"files_scanned": 8, "text_entries": 3},
             "adapter": {
                 "decision": "exact_profile_evidence_incomplete",
                 "route": "r36-mono",
@@ -108,6 +110,22 @@ class R48FinalBuildGateTests(unittest.TestCase):
             smoke.write_text(json.dumps(data), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "PROFILE_ROUTE"):
                 verify(exe, worker, staged, validation, smoke, "abcdef012345", "46650000000", root / "out.json")
+
+
+    def test_partial_or_empty_inventory_cannot_certify_delivery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            exe, worker, staged, validation, smoke = self.fixture(root)
+            valid = json.loads(smoke.read_text())
+            for changes, expected in (
+                ({"inventory_error": "UNITY_R40_INVALID_WORKER_TIMEOUT"}, "INVENTORY_FAILED"),
+                ({"counts": {"files_scanned": 1, "text_entries": 0}}, "INVENTORY_EMPTY"),
+            ):
+                with self.subTest(expected=expected):
+                    smoke.write_text(json.dumps(dict(valid, **changes)), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, expected):
+                        verify(exe, worker, staged, validation, smoke,
+                               "abcdef012345", "46650000000", root / "out.json")
 
 
 if __name__ == "__main__":

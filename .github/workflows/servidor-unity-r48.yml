@@ -322,12 +322,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'R48_R36_DELIVERY_VALIDATION' }
 
           $gameRoot=Split-Path -Parent $env:UNITY_R36_MONO
-          $smoke = & $worker --r47-diagnose --root $gameRoot --unity-version 2019.4.40f1 --backend mono --arch x64 --exe-name DaggerfallUnity.exe --timeout 90
+          $smoke = & $worker --r47-diagnose --root $gameRoot --unity-version 2019.4.40f1 --backend mono --arch x64 --exe-name DaggerfallUnity.exe --timeout 45
           if ($LASTEXITCODE -ne 0) { throw 'R48_R47_FROZEN_DIAGNOSTIC' }
           $smokePath=Join-Path $root 'r47-smoke.json'
           $smoke | Set-Content -LiteralPath $smokePath -Encoding utf8
           $smokeReport=Get-Content -LiteralPath $smokePath -Raw | ConvertFrom-Json
           if ($smokeReport.schema -ne 'ia-unity-r47-diagnostic-v1' -or $smokeReport.read_only -ne $true -or $smokeReport.game_executed -ne $false -or $smokeReport.game_files_modified -ne $false -or $smokeReport.translation_performed -ne $false -or $smokeReport.install_allowed -ne $false -or $smokeReport.native_render_certified -ne $false -or $smokeReport.coverage_complete -ne $false) { throw 'R48_R47_DIAGNOSTIC_SAFETY_FLAGS' }
+          if ($null -ne $smokeReport.inventory_error -or $smokeReport.counts.files_scanned -le 0 -or $smokeReport.counts.text_entries -le 0) { throw 'R48_R47_INVENTORY_FAILED_OR_EMPTY' }
           if ($smokeReport.adapter.decision -ne 'exact_profile_evidence_incomplete' -or $smokeReport.adapter.route -ne 'r36-mono' -or $smokeReport.adapter.install_allowed -ne $false) { throw 'R48_R47_EXACT_PROFILE_DECISION' }
           Write-Host 'UNITY_R48_R47_FROZEN_DIAGNOSTIC_PASS'
 

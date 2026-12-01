@@ -341,7 +341,7 @@ func unityR47InventoryDecode(raw []byte) (unityR47InventoryReport, error) {
             return out, errors.New("IA_UNITY_R47_DIAGNOSTICO_INVALIDO")
         }
         for _, path := range diagnostic.ExamplePaths {
-            if !unityR47SafeRelativePath(path) {
+            if path != "." && !unityR47SafeRelativePath(path) {
                 return out, errors.New("IA_UNITY_R47_RUTA_INVALIDA")
             }
         }
@@ -403,7 +403,7 @@ func unityR47InventoryInspect(exe string, engine unityReport) (unityR47Inventory
         return result, errors.New("IA_UNITY_RUNTIME_NO_EMBEBIDO")
     }
     args := []string{"--r47-diagnose", "--root", filepath.Dir(exe),
-        "--exe-name", filepath.Base(exe), "--timeout", "90"}
+        "--exe-name", filepath.Base(exe), "--timeout", "45"}
     if unityVersionRE.MatchString(engine.Version) && engine.Version != "unknown" &&
         unityOneOf(engine.Backend, "mono", "il2cpp") &&
         unityOneOf(engine.Arch, "x86", "x64", "arm64") {
@@ -413,7 +413,7 @@ func unityR47InventoryInspect(exe string, engine unityReport) (unityR47Inventory
     if engine.Steam {
         args = append(args, "--steam-detected")
     }
-    ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+    ctx, cancel := context.WithTimeout(context.Background(), 360*time.Second)
     defer cancel()
     cmd := exec.CommandContext(ctx, worker, args...)
     cmd.Dir = dir
@@ -684,9 +684,6 @@ func iaCreateUnityControls(ui *iaUI) {
 	ui.unityLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
 	ui.unityStatus = iaControl(h, "STATIC", "Selecciona un videojuego Unity para analizarlo.", 0, 230, 664, 773, 39, 0)
 	ui.unityRestore = iaControl(h, "BUTTON", "Restaurar Unity", iaWSDisabled, 501, 710, 274, 36, iaCmdUnityPilotRestore)
-	if ui.copyBtn != 0 {
-		iaSet(ui.copyBtn, "Copiar diagnóstico")
-	}
 	iaUnityLog(ui, "[IA_UNITY_R47] Informe detallado preparado. El inventario se ejecuta al seleccionar el EXE.")
 }
 
@@ -708,7 +705,7 @@ func iaUnityLog(ui *iaUI, s string) {
 func iaRefreshUnity(ui *iaUI) {
 	controls := []uintptr{
 		ui.unityInfo, ui.unityInput, ui.unityBrowse, ui.unityPilot,
-		ui.unityCheck, ui.unityLogs, ui.unityStatus, ui.copyBtn, ui.unityRestore,
+		ui.unityCheck, ui.unityLogs, ui.unityStatus, ui.unityRestore,
 	}
 	for _, h := range controls {
 		if h == 0 {
@@ -726,7 +723,6 @@ func iaRefreshUnity(ui *iaUI) {
 	}{
 		{ui.unityBrowse, ui.unityActive && !ui.busy},
 		{ui.unityPilot, ui.unityActive && !ui.busy && pilotAllowed(ui.unityPilotState, "install")},
-		{ui.copyBtn, ui.unityActive && !ui.busy && ui.unityLogText != ""},
 		{ui.unityRestore, ui.unityActive && !ui.busy && pilotAllowed(ui.unityPilotState, "restore")},
 	}
 	for _, action := range actions {

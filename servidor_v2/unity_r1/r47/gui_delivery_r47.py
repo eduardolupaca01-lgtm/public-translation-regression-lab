@@ -83,7 +83,7 @@ def smoke(exe,game,doc,kind):
             n=w.DWORD();pid(control,ctypes.byref(n))
             if n.value!=proc.pid or not visible(control) or get(cls,control)!="Edit":
                 return True
-            buf=ctypes.create_unicode_buffer(25000);out=ctypes.c_size_t()
+            buf=ctypes.create_unicode_buffer(100000);out=ctypes.c_size_t()
             if send(control,0x000D,len(buf),ctypes.addressof(buf),2,500,ctypes.byref(out)):
                 found.append(buf.value)
             return True
@@ -120,10 +120,10 @@ def smoke(exe,game,doc,kind):
         if "pilot-held" in markers:
             print("UNITY_R47_GUI_REPORT_CHECK "+",".join(sorted(markers)),flush=True)
             raise RuntimeError("UNITY_R47_GUI_REPORT_PILOT_UNVERIFIED")
-        if "adapter" in markers and not ({"exact-profile-mono","exact-profile-il2cpp"} & markers):
+        expected = "exact-profile-" + kind
+        if "adapter" in markers and expected not in markers:
             raise RuntimeError("UNITY_R47_GUI_REPORT_PROFILE_UNVERIFIED")
-        return ({"header","inventory","adapter"}.issubset(markers) and
-                bool({"exact-profile-mono","exact-profile-il2cpp"} & markers))
+        return {"header","inventory","adapter",expected}.issubset(markers)
     def copy_diagnostic(parent):
         report=unity_report_text(parent).strip()
         if "INFORME UNIFICADO DE IA TRADUCTORA" not in report or "ADAPTADOR COMPUESTO R46" not in report:
@@ -190,7 +190,7 @@ def smoke(exe,game,doc,kind):
         if not send(edit,0x000C,0,ctypes.addressof(pathbuf),2,5000,ctypes.byref(out)):raise RuntimeError("selector-set-text")
         click(dialog,1)
         try:
-            wait("report",lambda:report_ready(h),420)
+            wait("report",lambda:report_ready(h),660)
         except RuntimeError as error:
             if str(error)=="UNITY_R47_GUI_TIMEOUT:report":
                 markers=report_probe(h)
@@ -205,7 +205,7 @@ def smoke(exe,game,doc,kind):
         journal.verify(cache,profile_targets(kind),approval.pin(doc))
         print("UNITY_R47_GUI_EXACT_MEMORY "+kind,flush=True)
         click(h,123)
-        wait("restored",lambda:enabled(item(h,122)) and matches(0),180)
+        wait("restored",lambda:enabled(item(h,122)) and matches(0),660)
         if txn.inventory(game.parent)!=original:
             raise RuntimeError("r47-gui-originals-drift")
         if not post(h,0x10,0,0) or proc.wait(timeout=30)!=0:raise RuntimeError("gui-close")

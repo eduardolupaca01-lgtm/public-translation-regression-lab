@@ -10,10 +10,16 @@ sys.path.insert(0, str(HERE.parent / "r37"))
 from stage_r37 import stage as stage_r37
 
 
-def once(text, old, new):
-    if text.count(old) != 1:
-        raise ValueError("r47-stage-marker:" + old[:80])
-    return text.replace(old, new, 1)
+def verify_copy_route(text):
+    """R10 already wires this shared control; verify, do not inject it twice."""
+    marker = "case iaCmdCopy:"
+    if text.count(marker) != 1:
+        raise ValueError("UNITY_R47_STAGED_COPY_COMMAND")
+    handler = text.split(marker, 1)[1].split("case iaCmdClose:", 1)[0]
+    if handler.count("if ui.unityActive{") != 1 or handler.count(
+        "iaCopyDiagnostics(hwnd,ui.unityLogText)"
+    ) != 1:
+        raise ValueError("UNITY_R47_STAGED_COPY_ROUTE")
 
 
 def stage(source, dest, worker):
@@ -36,11 +42,7 @@ def stage(source, dest, worker):
     text = main.read_text(encoding="utf8")
     text = text.replace("Servidor R47 — Unity R37", "Servidor R47 — Unity R47")
     text = text.replace("Servidor R47 · Unity", "Servidor R47 · Unity R47")
-    text = once(
-        text,
-        'case iaCmdCopy:\n            if lparam==ui.copyBtn{\n                if ui.godotActive{',
-        'case iaCmdCopy:\n            if lparam==ui.copyBtn{\n                if ui.unityActive{\n                    if err:=iaCopyDiagnostics(hwnd,ui.unityLogText);err!=nil{iaUnityLog(ui,"[IA_UNITY_COPIAR_ERROR]")}else{iaSet(ui.unityStatus,"Diagnóstico Unity copiado.")}\n                }else if ui.godotActive{',
-    )
+    verify_copy_route(text)
     main.write_text(text, encoding="utf8")
 
     embedded = folder / "unity_r10_runtime.exe"

@@ -16,6 +16,8 @@ sys.path.insert(0, str(HERE.parents[1] / "worker"))
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         if sys.argv[1] == "--unitypy-worker":
+            # R40 decodes the child protocol as UTF-8, including on Windows.
+            sys.stdout.reconfigure(encoding="utf-8", errors="strict")
             sys.path.insert(0, str(HERE.parent / "r40"))
             from readers import _worker_main
             raise SystemExit(_worker_main())

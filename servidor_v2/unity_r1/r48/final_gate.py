@@ -71,6 +71,14 @@ def verify(exe, worker, staged_worker, r36_validation, r47_smoke, commit, run_id
         or smoke.get("coverage_complete") is not False
     ):
         raise ValueError("UNITY_R48_R47_SMOKE_SAFETY_FLAGS")
+    if "inventory_error" not in smoke or smoke["inventory_error"] is not None:
+        raise ValueError("UNITY_R48_R47_INVENTORY_FAILED")
+    counts = smoke.get("counts")
+    if not isinstance(counts, dict) or any(
+        type(counts.get(key)) is not int or counts[key] <= 0
+        for key in ("files_scanned", "text_entries")
+    ):
+        raise ValueError("UNITY_R48_R47_INVENTORY_EMPTY")
     adapter = smoke.get("adapter")
     if not isinstance(adapter, dict) or adapter.get("install_allowed") is not False:
         raise ValueError("UNITY_R48_R47_ADAPTER_GATE")

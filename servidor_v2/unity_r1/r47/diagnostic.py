@@ -311,7 +311,7 @@ def main(argv=None):
         code = _safe_inventory_error(error)
         print(json.dumps({"schema": SCHEMA, "state": "failed", "code": code}), file=sys.stderr)
         return 2
-    print(json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+    print(json.dumps(report, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
     return 0
 
 if __name__ == "__main__":

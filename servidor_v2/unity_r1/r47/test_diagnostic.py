@@ -159,5 +159,23 @@ class R47DiagnosticReportTests(unittest.TestCase):
         )
 
 
+    def test_supported_timeout_handles_binary_reader_without_global_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.make_root(root)
+            # Exercise the actual bounded UnityPy subprocess path.
+            (root / "StreamingAssets" / "broken.bundle").write_bytes(b"UnityFS\x00broken")
+            report = build_diagnostic(
+                root, unity_version="2019.4.40f1", backend="mono",
+                architecture="x64", executable_name="DaggerfallUnity.exe",
+                worker_timeout=45, parse_unity_objects=True,
+            )
+        self.assertIsNone(report["inventory_error"])
+        self.assertGreater(report["counts"]["files_scanned"], 0)
+        self.assertGreater(report["counts"]["text_entries"], 0)
+        self.assertEqual(report["adapter"]["route"], "r36-mono")
+        self.assertFalse(report["install_allowed"])
+
+
 if __name__ == "__main__":
     unittest.main()
