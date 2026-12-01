@@ -1,0 +1,221 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from readers import (
+    MAX_TEXT_CHARS,
+    SCHEMA,
+    InventoryError,
+    _decode_text,
+    _streaming_document,
+    extract_component_tree,
+    extract_textasset_tree,
+    extract_yaml_fields,
+    scan,
+)
+
+class R40ReadOnlyInventoryTests(unittest.TestCase):
+    def write(self, root, relative, data):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def test_yaml_scene_extracts_only_explicit_text_fields_and_preserves_markup(self):
+        raw = (
+            b"%YAML 1.1\n"
+            b"--- !u!114 &123\n"
+            b"MonoBehaviour:\n"
+            b"  m_Name: InternalObjectName\n"
+            b"  m_Text: \"<color=#ff0000>Hola</color> {count}\\nSiguiente\"\n"
+            b"  m_Tooltip: 'Pulsa ''Aceptar'' para continuar'\n"
+            b"  m_Unknown: This must not be extracted\n"
+            b"  m_Options:\n"
+            b"  - m_Text: \"Nueva partida\"\n"
+        )
+        entries, issues = extract_yaml_fields(raw, "Game_Data/level0")
+        self.assertEqual(issues, [])
+        self.assertEqual([row["field"] for row in entries], ["m_Text", "m_Tooltip", "m_Text"])
+        self.assertIn("<color=#ff0000>Hola</color> {count}\nSiguiente", entries[0]["text"])
+        self.assertEqual(entries[1]["text"], "Pulsa 'Aceptar' para continuar")
+        self.assertIn("object:123", entries[0]["context"])
+        self.assertNotIn("InternalObjectName", json.dumps(entries))
+        self.assertNotIn("This must not be extracted", json.dumps(entries))
+
+    def test_yaml_block_scalar_is_not_guessed_or_silently_extracted(self):
+        raw = b"%YAML 1.1\n--- !u!114 &7\nMonoBehaviour:\n  m_Text: |\n    Long text\n"
+        entries, issues = extract_yaml_fields(raw, "x.prefab")
+        self.assertEqual(entries, [])
+        self.assertTrue(any(row["reason"] == "empty-or-block-scalar" for row in issues))
+
+    def test_yaml_encoding_and_unbalanced_quoted_values_are_reported(self):
+        entries, issues = extract_yaml_fields(b"\xff\xfe\x00", "x.prefab")
+        self.assertEqual(entries, [])
+        self.assertEqual(issues[0]["code"], "UNITY_R40_YAML_ENCODING_UNSUPPORTED")
+        raw = b"%YAML 1.1\n--- !u!114 &1\n  m_Text: \"unterminated\n"
+        entries, issues = extract_yaml_fields(raw, "x.prefab")
+        self.assertEqual(entries, [])
+        self.assertTrue(any(row["reason"] == "unsupported-yaml-escape" for row in issues))
+
+    def test_textasset_accepts_utf8_bom_and_utf16_bom(self):
+        for raw in (b"\xef\xbb\xbfHola mundo", b"\xff\xfe" + "Hola mundo".encode("utf-16-le")):
+            entries, issues = extract_textasset_tree({"m_Name": "dialogue", "m_Script": raw}, "resources.assets", 42)
+            self.assertEqual(issues, [])
+            self.assertEqual(entries[0]["text"], "Hola mundo")
+            self.assertIn("TextAsset:42/dialogue", entries[0]["context"])
+
+    def test_textasset_binary_payload_is_not_decoded_as_text(self):
+        entries, issues = extract_textasset_tree({"m_Name": "blob", "m_Script": b"\x00\xff\x01\x02"}, "resources.assets", 8)
+        self.assertEqual(entries, [])
+        self.assertEqual(issues[0]["reason"], "unsupported-encoding")
+
+    def test_component_extractor_reads_known_fields_inside_dropdowns_only(self):
+        tree = {
+            "m_Name": "InternalName",
+            "m_Options": [
+                {"m_Text": "Nueva partida"},
+                {"m_Text": "Continuar"},
+            ],
+            "m_Tooltip": "Ayuda",
+            "unrelated": {"description": "Not a declared Unity text field"},
+        }
+        entries, issues = extract_component_tree(tree, "sharedassets0.assets", "TMP_Dropdown", 77)
+        self.assertEqual(issues, [])
+        self.assertEqual([row["text"] for row in entries], ["Nueva partida", "Continuar", "Ayuda"])
+        self.assertTrue(all("77" in row["context"] for row in entries))
+        self.assertNotIn("InternalName", json.dumps(entries))
+        self.assertNotIn("Not a declared", json.dumps(entries))
+
+    def test_text_decoder_rejects_binary_and_accepts_short_visible_words(self):
+        self.assertEqual(_decode_text("OK")[0], "OK")
+        self.assertEqual(_decode_text("Sí")[0], "Sí")
+        self.assertIsNone(_decode_text(b"\x00\xff")[0])
+        self.assertIsNone(_decode_text("")[0])
+        self.assertIsNone(_decode_text("A" * (MAX_TEXT_CHARS + 1))[0])
+
+    def test_streamingassets_plain_text_is_extracted_and_structured_file_is_only_candidate(self):
+        plain, issue = _streaming_document(b"Hola\nMundo", "StreamingAssets/dialogue.txt", ".txt")
+        self.assertIsNone(issue)
+        self.assertEqual(plain[1]["text"], "Hola\nMundo")
+        structured, issue = _streaming_document(b'{"items":["Hola"]}', "StreamingAssets/lang.json", ".json")
+        self.assertIsNone(issue)
+        self.assertIsNone(structured[1])
+        self.assertEqual(structured[0]["state"], "structured_candidate_schema_not_selected")
+
+    def test_scan_inventories_resources_streamingassets_bundle_and_yaml_without_writing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Game_Data/StreamingAssets/readme.txt", b"Hola desde el juego")
+            self.write(root, "Game_Data/StreamingAssets/localization.json", b'{"strings":["Hola"]}')
+            self.write(root, "Game_Data/Resources.assets", b"serialized-resource-fixture")
+            self.write(root, "Game_Data/sharedassets0.assets", b"serialized-fixture")
+            self.write(root, "Game_Data/level0", b"%YAML 1.1\n--- !u!114 &10\n  m_Text: Hola escena\n")
+            self.write(root, "Game_Data/aa/local.bundle", b"UnityFS" + b"\x00" * 20)
+            before = {
+                path.relative_to(root).as_posix(): (path.read_bytes(), path.stat().st_mtime_ns)
+                for path in root.rglob("*") if path.is_file()
+            }
+            report = scan(root, parse_unity_objects=False)
+            after = {
+                path.relative_to(root).as_posix(): (path.read_bytes(), path.stat().st_mtime_ns)
+                for path in root.rglob("*") if path.is_file()
+            }
+            self.assertEqual(before, after)
+            self.assertEqual(report["schema"], SCHEMA)
+            self.assertTrue(report["read_only"])
+            self.assertFalse(report["game_files_modified"])
+            self.assertFalse(report["install_allowed"])
+            self.assertGreaterEqual(report["counts"]["streamingassets_files"], 2)
+            self.assertGreaterEqual(report["counts"]["resources_files"], 1)
+            self.assertGreaterEqual(report["counts"]["assetbundle_candidates"], 1)
+            self.assertGreaterEqual(report["counts"]["text_entries"], 2)
+            self.assertTrue(any(row["source_kind"] == "unity_yaml_serialized_field" for row in report["text_entries"]))
+
+    def test_injected_unitypy_reader_is_called_only_for_binary_unity_candidates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Game_Data/resources.assets", b"serialized fixture")
+            self.write(root, "Game_Data/StreamingAssets/a.txt", b"Texto")
+            calls = []
+            def fake_parser(raw, relative):
+                calls.append(relative)
+                return {
+                    "status": "parsed",
+                    "objects_seen": 2,
+                    "textassets_seen": 1,
+                    "surface_objects_seen": 1,
+                    "entries": [
+                        {"source_kind": "unity_textasset", "context": "<container>#TextAsset:5", "text": "Texto del asset"},
+                        {"source_kind": "unity_serialized_component", "context": "<container>#Text:6/m_Text", "text": "Texto UI"},
+                    ],
+                    "issues": [],
+                }
+            report = scan(root, parse_unity_objects=True, unitypy_parser=fake_parser)
+            self.assertEqual(calls, ["Game_Data/resources.assets"])
+            self.assertEqual(report["counts"]["text_entries"], 3)
+            self.assertEqual(report["files"][0]["parse_state"], "parsed")
+
+    def test_unitypy_parser_failure_is_visible_not_reported_as_empty_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Game_Data/sharedassets0.assets", b"serialized fixture")
+            def broken(raw, relative):
+                raise RuntimeError("synthetic failure")
+            report = scan(root, unitypy_parser=broken)
+            self.assertFalse(report["complete"])
+            self.assertTrue(any(row["code"] == "UNITY_R40_INJECTED_PARSER_FAILED" for row in report["issues"]))
+
+    def test_symlink_is_skipped_and_root_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "game"
+            root.mkdir()
+            outside = Path(temp) / "outside.txt"
+            outside.write_text("No leer", encoding="utf8")
+            link = root / "StreamingAssets"
+            try:
+                link.symlink_to(outside)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlink creation is unavailable on this runner")
+            report = scan(root, parse_unity_objects=False)
+            self.assertTrue(any(row["code"] == "UNITY_R40_LINK_SKIPPED" for row in report["issues"]))
+            root_link = Path(temp) / "game-link"
+            root_link.symlink_to(root, target_is_directory=True)
+            with self.assertRaises(InventoryError):
+                scan(root_link)
+
+    def test_worker_timeout_is_reported(self):
+        import subprocess
+        from readers import _run_unitypy
+        with patch("readers.subprocess.run", side_effect=subprocess.TimeoutExpired("worker", 1)):
+            result = _run_unitypy(b"fixture", timeout=1)
+        self.assertEqual(result["code"], "UNITY_R40_UNITYPY_TIMEOUT")
+        self.assertEqual(result["entries"], [])
+
+    def test_worker_output_limit_is_reported(self):
+        from readers import _run_unitypy
+        class FakeCompleted:
+            stdout = b"x" * (8 * 1024 * 1024 + 1)
+        with patch("readers.subprocess.run", return_value=FakeCompleted()):
+            result = _run_unitypy(b"fixture", timeout=1)
+        self.assertEqual(result["code"], "UNITY_R40_WORKER_OUTPUT_LIMIT")
+
+    def test_report_is_deterministic_and_contains_no_install_claim(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Game_Data/StreamingAssets/a.txt", b"Hola")
+            first = scan(root, parse_unity_objects=False)
+            second = scan(root, parse_unity_objects=False)
+            self.assertEqual(first, second)
+            self.assertFalse(first["install_allowed"])
+            self.assertFalse(first["native_render_certified"])
+            self.assertFalse(first["translation_performed"])
+            json.dumps(first, ensure_ascii=False)
+
+    def test_unitypy_worker_is_a_separate_cli_mode(self):
+        import readers
+        self.assertTrue(callable(readers._worker_main))
+
+if __name__ == "__main__":
+    unittest.main()
