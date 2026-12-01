@@ -12,7 +12,7 @@ import r30_native as n
 import r32_approval as approved
 import plan as r34
 from player import inside,ordinary
-from r35_catalog import PLAN_PIN,TABLE_PIN,CAT_PIN
+from r35_catalog import PLAN_PIN,TABLE_PIN,CAT_PIN,known_fixture_scope
 a=n.a;m=n.m
 
 def prior_inventory(report,plan):
@@ -37,7 +37,7 @@ def extend(root,player,changes,v):
     subprocess.run([sys.executable,str(HERE/"r35_catalog.py"),"--aa",str(player.parent/aa),
         "--catalog",str(src_cat),"--table",str(src_table),"--discovery",str(v.r34_discovery.resolve()),
         "--plan",str(v.r34_plan.resolve()),"--out",str(dest)],check=True,timeout=360,stdin=subprocess.DEVNULL)
-    proof=a.labels.read(inside(dest,"proof.json"))
+    proof=known_fixture_scope(a.labels.read(inside(dest,"proof.json")))
     if (proof.get("schema"),proof.get("pass"),proof.get("rows"),proof.get("changed_objects"),
         proof.get("original_objects"),proof.get("r34_plan_sha256"),proof.get("catalog_before_sha256"))!=(
         "unity-r35-typed-candidate-v1",True,10,3,28,PLAN_PIN,CAT_PIN):
@@ -51,7 +51,11 @@ def extend(root,player,changes,v):
     new_catalog=inside(dest,"catalog.json").read_bytes()
     if (a.labels.sha(new),m.crc(new),a.labels.sha(new_catalog))!=(files[0]["new_sha256"],files[0]["crc"],proof["catalog_after_sha256"]):
         raise ValueError("r35-candidate-hash")
-    graph=m.Catalog(catalog[2]);ids={graph.table(name)["bundle_entry"] for name in ("InventoryMisc_en","Inventory Item Name_en","Inventory Item Description_en")}
+    graph=m.Catalog(catalog[2])
+    reference={name:graph.table(name) for name in proof["audited_tables"]}
+    if proof["audit_dependencies"]!=sorted({rel for item in reference.values() for rel in item["dependencies"]}):
+        raise ValueError("r35-native-audit-dependencies")
+    ids={reference[name]["bundle_entry"] for name in proof["modified_tables"]}
     if len(ids)!=1 or new_catalog!=m.updated_local_catalog(catalog[2],{next(iter(ids)):(len(new),m.crc(new))}):
         raise ValueError("r35-catalog-replay")
     return [(p,old,new if rel==aa+m.BUNDLE else new_catalog if rel==aa+"catalog.json" else prior)

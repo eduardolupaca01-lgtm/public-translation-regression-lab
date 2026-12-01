@@ -114,17 +114,59 @@ def selected(records,rows):
         entries[0]["m_Localized"]=row["answer"]
     return expected
 
-def build(aa,raw,overrides,rows,out):
+def audit_scope(graph,rows,audit_addresses=()):
+    """Separate the set that may change from the set that must be audited."""
+    if not isinstance(rows,list) or not 1<=len(rows)<=2048:
+        raise ValueError("r35-row-count")
+    if not isinstance(audit_addresses,(list,tuple)) or any(
+            not isinstance(name,str) or not 0<len(name)<=200 for name in audit_addresses):
+        raise ValueError("r35-audit-addresses")
+    if any(not isinstance(row,dict) or not isinstance(row.get("table"),str) or
+            not 0<len(row["table"])<=200 for row in rows):
+        raise ValueError("r35-edit-address")
+    edited=sorted({row["table"] for row in rows})
+    addresses=sorted(set(edited)|set(audit_addresses))
+    if not 1<=len(addresses)<=64:raise ValueError("r35-table-count")
+    deps=sorted({rel for name in addresses for rel in locate(graph,name)[1]})
+    if not 1<=len(deps)<=64 or len({Path(x).name.casefold() for x in deps})!=len(deps):
+        raise ValueError("r35-dependency-scope")
+    return edited,addresses,deps
+
+def verify_audited_trees(records,reopened,expected):
+    if set(records)!=set(reopened) or not set(expected)<=set(records):
+        raise ValueError("r35-audited-table-set")
+    for name,item in records.items():
+        if reopened[name]["tree"]!=expected.get(name,item["tree"]) or reopened[name]["shared"]!=item["shared"]:
+            raise ValueError("r35-typed-drift")
+
+def known_fixture_scope(proof):
+    # The known combined fixture has a ten-table audit, of which only
+    # three inventory tables may change. Keep the historical 28-object
+    # gate; do not accept a smaller inventory merely because it roundtrips.
+    expected=sorted(tables.previous.EXPECTED)
+    modified=sorted({spec[0] for spec in inventory.SPECS})
+    if (proof.get("rows"),proof.get("changed_objects"),proof.get("original_objects"),
+        proof.get("preserved_objects"),proof.get("audited_tables"),proof.get("modified_tables"))!=(
+        10,3,28,25,expected,modified):
+        raise ValueError("r35-known-fixture-scope")
+    deps=proof.get("audit_dependencies")
+    if (not isinstance(deps,list) or not 1<=len(deps)<=64 or
+        any(not isinstance(x,str) for x in deps) or deps!=sorted(set(deps)) or
+        baseline.m.BUNDLE not in deps):
+        raise ValueError("r35-known-fixture-dependencies")
+    for dep in deps:relative_parts(dep)
+    if any(proof.get(k) is not True for k in ("pass","typed_roundtrip",
+        "unrelated_objects_unchanged","resource_streams_unchanged","shared_keys_unchanged")):
+        raise ValueError("r35-known-fixture-integrity")
+    return proof
+
+def build(aa,raw,overrides,rows,out,audit_addresses=()):
     """Reconstruct an explicit candidate in a disposable output directory.
     The caller must supply separately approved row identities and restore
     evidence. No files under aa are modified, including unselected bundles."""
     aa=root_dir(aa);out=root_dir(out)
     if list(out.iterdir()):raise ValueError("r35-output-not-empty")
-    graph=Catalog(raw);addresses=sorted({row["table"] for row in rows})
-    if not 1<=len(addresses)<=64:raise ValueError("r35-table-count")
-    deps=sorted({rel for name in addresses for rel in locate(graph,name)[1]})
-    if not 1<=len(deps)<=64 or len({Path(x).name.casefold() for x in deps})!=len(deps):
-        raise ValueError("r35-dependency-scope")
+    graph=Catalog(raw);edited,addresses,deps=audit_scope(graph,rows,audit_addresses)
     if not set(overrides)<=set(deps):raise ValueError("r35-unused-override")
     paths={};total=0;staged=out/"input";staged.mkdir()
     for rel in deps:
@@ -170,15 +212,15 @@ def build(aa,raw,overrides,rows,out):
         raise ValueError("r35-object-drift")
     if streams!={rel:baseline.approval.scene_route.nonserialized_payloads(bundle) for rel,bundle in after_bundles.items()}:
         raise ValueError("r35-stream-drift")
-    for name,item in records.items():
-        if after_records[name]["tree"]!=expected[name] or after_records[name]["shared"]!=item["shared"]:
-            raise ValueError("r35-typed-drift")
+    verify_audited_trees(records,after_records,expected)
     for i,item in enumerate(sorted(proof,key=lambda x:x["target"])):
         item["payload"]="%02d.bundle"%i
         (out/item["payload"]).write_bytes(payloads[item["target"]])
     (out/"catalog.json").write_bytes(revised)
     report={"schema":"unity-r35-typed-candidate-v1","pass":True,"rows":len(rows),
             "changed_objects":len(objects),"original_objects":len(before),
+            "preserved_objects":len(before)-len(objects),
+            "audited_tables":addresses,"modified_tables":edited,"audit_dependencies":deps,
             "typed_roundtrip":True,"unrelated_objects_unchanged":True,
             "resource_streams_unchanged":True,"shared_keys_unchanged":True,
             "catalog_before_sha256":labels.sha(raw),"catalog_after_sha256":labels.sha(revised),
@@ -196,9 +238,19 @@ def main():
     for row in plan["il2cpp"]:
         inventory.answer(row,row["answer"])
         rows.append({k:x for k,x in row.items() if k not in ("role","priority")})
-    report=build(v.aa,raw,{baseline.m.BUNDLE:table},rows,v.out)
-    if report["rows"]!=10 or report["changed_objects"]!=3 or report["original_objects"]!=28:
-        raise ValueError("r35-known-fixture-scope")
+    # Match the complete R30/R34 inspection scope before applying only
+    # the R34 inventory delta to the verified R30 candidate.
+    audit=sorted(tables.previous.EXPECTED)
+    graph=Catalog(raw)
+    reference={name:graph.table(name) for name in audit}
+    _,addresses,deps=audit_scope(graph,rows,audit)
+    if addresses!=audit or deps!=sorted({rel for item in reference.values() for rel in item["dependencies"]}):
+        raise ValueError("r35-prior-dependency-scope")
+    report=build(v.aa,raw,{baseline.m.BUNDLE:table},rows,v.out,audit_addresses=audit)
+    print("UNITY_R35_AUDIT_SCOPE "+json.dumps({k:report[k] for k in (
+        "rows","changed_objects","original_objects","preserved_objects","audited_tables",
+        "modified_tables","audit_dependencies")},ensure_ascii=True),flush=True)
+    known_fixture_scope(report)
     report["r34_plan_sha256"]=PLAN_PIN
     labels.write(v.out/"proof.json",report)
     print("UNITY_R35_TYPED "+json.dumps(report,ensure_ascii=True),flush=True)

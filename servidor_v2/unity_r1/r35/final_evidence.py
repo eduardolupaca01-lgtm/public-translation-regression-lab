@@ -2,7 +2,7 @@
 import argparse,json,re
 from pathlib import Path
 from r35_matrix import rows
-from r35_catalog import PLAN_PIN
+from r35_catalog import PLAN_PIN,known_fixture_scope
 import plan as r34
 def read(path):
     if not path.is_file() or path.is_symlink() or not 0<path.stat().st_size<=2*1024*1024:raise ValueError("r35-receipt-file")
@@ -35,7 +35,7 @@ def main():
     for path,res in ((v.native960,[960,720]),(v.native1024,[1024,768])):
         d=read(path);need((d.get("schema"),d.get("pass"),d.get("resolution"),d.get("original_files"),d.get("save_files"),d.get("native_inventory_render_certified"))==("unity-r35-native-combined-v1",True,res,85,2,False),"NATIVE")
         need(d.get("originals_unchanged") is True and d.get("save_preserved") is True and [s["label"] for s in d["sessions"]]==["original","translated","restored"] and all(s["pass"] and s["player_stopped"] for s in d["sessions"]),"NATIVE_RESTORE")
-        proof=d["combined_proof"];need((proof.get("rows"),proof.get("changed_objects"),proof.get("original_objects"),proof.get("r34_plan_sha256"))==(10,3,28,PLAN_PIN),"COMBINED")
+        proof=known_fixture_scope(d["combined_proof"]);need((proof.get("rows"),proof.get("changed_objects"),proof.get("original_objects"),proof.get("r34_plan_sha256"))==(10,3,28,PLAN_PIN),"COMBINED")
         need(all(proof.get(k) is True for k in ("pass","typed_roundtrip","unrelated_objects_unchanged","resource_streams_unchanged","shared_keys_unchanged")),"COMBINED_PROOF")
         native.append({"resolution":res,"proof":proof})
     need(native[0]["proof"]==native[1]["proof"],"CANDIDATE_DRIFT")

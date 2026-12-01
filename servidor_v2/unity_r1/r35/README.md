@@ -46,3 +46,34 @@ formats, and arbitrary game compatibility are not falsely certified.
 R36 may package the bounded verified routes with clear diagnostics,
 but must not promise universal install or invent unsupported evidence.
 No game binaries, model, or complete Servidor executable uploaded here.
+
+
+## R35 Fix1 — separate edit scope from complete audit scope
+
+Run 46564676631 passed 11 of 14 jobs: both contracts, all eight
+actual-family shards (64 pinned builds), and the four real OPUS
+worker lifecycle cases. Both native-combined jobs stopped before
+launching the game, in r35_catalog.py main, with
+ValueError("r35-known-fixture-scope"). The original job did not
+print the actual object count. Source comparison shows the generic
+builder collected dependencies only from the three edited inventory
+tables, whereas R30/R34 acquired the dependencies of all ten English
+tables before asserting 28 serialized objects. The count mismatch
+is a scope defect, not evidence of a failed native render.
+
+Fix1 distinguishes edited tables from audited tables. The known
+combined fixture resolves all ten tables and verifies the exact same
+dependency set as the established R30/R34 catalog route. It changes
+only the ten approved inventory rows in three objects. All 28
+objects (including the 25 unchanged objects), every audited typed
+tree and shared key, nonserialized streams, and original catalog
+CRC checks remain mandatory. Previously translated non-inventory
+tables must remain identical. The child prints the measured counts
+and scope before the gate; the native parent and final acceptance
+also require this stronger receipt. Three controlled regression
+tests cover omitted dependencies, altered unedited tables/keys,
+and incomplete 28-object evidence. Both actual native resolutions
+still need to run, with their original save and restore assertions.
+No model, prior plan, original game, other-engine source or
+previously approved route was changed. R36 remains the final planned
+delivery step, subject to passing R35 and an honest delivery scope.

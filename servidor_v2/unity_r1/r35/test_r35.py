@@ -52,6 +52,45 @@ class Contracts(unittest.TestCase):
         class Remote(Graph):
             def dependencies(self,i):return [{"entry":7,"internal_id":"https://example.org/game.bundle"}]
         with self.assertRaises(ValueError):c.locate(Remote(),"Custom_en")
+    def test_full_audit_includes_unedited_dependencies(self):
+        class Graph:
+            string_keys={"Inventory_en":0,"Dialogue_en":1}
+            buckets=[[2],[3]]
+            def location(self,i):return {"entry":i,"type":"UnityEngine.Localization.Tables.StringTable","internal_id":"Assets/Table.asset"}
+            def dependencies(self,i):
+                name="inventory.bundle" if i==2 else "dialogue.bundle"
+                return [{"entry":i+10,"internal_id":"{UnityEngine.AddressableAssets.Addressables.RuntimePath}/StandaloneWindows64/"+name}]
+        graph=Graph();rows=[{"table":"Inventory_en"}]
+        edited,addresses,deps=c.audit_scope(graph,rows)
+        self.assertEqual((edited,addresses,deps),(["Inventory_en"],["Inventory_en"],["StandaloneWindows64/inventory.bundle"]))
+        edited,addresses,deps=c.audit_scope(graph,rows,["Dialogue_en","Inventory_en"])
+        self.assertEqual(edited,["Inventory_en"])
+        self.assertEqual(addresses,["Dialogue_en","Inventory_en"])
+        self.assertEqual(deps,["StandaloneWindows64/dialogue.bundle","StandaloneWindows64/inventory.bundle"])
+        with self.assertRaises(ValueError):c.audit_scope(graph,rows,["Unknown_en"])
+    def test_unedited_table_and_shared_keys_must_remain_exact(self):
+        before={"Inventory_en":{"tree":{"text":"Open"},"shared":{"id":1}},
+                "Dialogue_en":{"tree":{"text":"Already translated"},"shared":{"id":2}}}
+        expected={"Inventory_en":{"text":"Abrir"}}
+        after=copy.deepcopy(before);after["Inventory_en"]["tree"]=expected["Inventory_en"]
+        c.verify_audited_trees(before,after,expected)
+        for target in ("missing","text","shared"):
+            bad=copy.deepcopy(after)
+            if target=="missing":del bad["Dialogue_en"]
+            elif target=="text":bad["Dialogue_en"]["tree"]["text"]="Changed"
+            else:bad["Dialogue_en"]["shared"]["id"]=3
+            with self.assertRaises(ValueError):c.verify_audited_trees(before,bad,expected)
+    def test_combined_receipt_requires_full_28_object_audit(self):
+        proof={"pass":True,"rows":10,"changed_objects":3,"original_objects":28,
+            "preserved_objects":25,"audited_tables":sorted(c.tables.previous.EXPECTED),
+            "modified_tables":sorted({s[0] for s in c.inventory.SPECS}),
+            "audit_dependencies":[c.baseline.m.BUNDLE],"typed_roundtrip":True,
+            "unrelated_objects_unchanged":True,"resource_streams_unchanged":True,"shared_keys_unchanged":True}
+        self.assertEqual(c.known_fixture_scope(proof),proof)
+        for field,value in (("original_objects",27),("preserved_objects",24),("rows",9),
+                ("audited_tables",proof["modified_tables"]),("modified_tables",proof["audited_tables"]),
+                ("unrelated_objects_unchanged",False),("audit_dependencies",[])):
+            with self.assertRaises(ValueError):c.known_fixture_scope(dict(proof,**{field:value}))
     def test_select_only_exact_plain_authored_identity(self):
         row={"table":"Custom_en","bundle":"custom.bundle","asset":"Assets/Custom_en.asset","path_id":5,"id":9,"key":"open","source":"Open the door"}
         tree={"m_TableData":[{"m_Id":9,"m_Localized":"Open the door"},{"m_Id":10,"m_Localized":"Unrelated"}]}
