@@ -25,12 +25,12 @@ SURFACE_FIELDS = {
         "m_text", "text", "m_label", "label", "m_title", "title",
         "m_description", "description", "m_tooltip", "tooltip",
         "m_placeholder", "placeholder", "m_content", "content",
-        "m_caption", "caption", "m_options",
+        "m_caption", "caption",
     },
     "surface.tmp": {
         "m_text", "text", "m_label", "label", "m_title", "title",
         "m_description", "description", "m_tooltip", "tooltip",
-        "m_placeholder", "placeholder", "m_content", "content", "m_options",
+        "m_placeholder", "placeholder", "m_content", "content",
     },
     "surface.ui_toolkit": {
         "m_text", "text", "m_label", "label", "m_title", "title",
@@ -349,6 +349,9 @@ def extract_surface_component_tree(tree, relative_path, type_name, path_id, surf
     allowed = SURFACE_FIELDS.get(surface_id)
     if not allowed or not isinstance(tree, dict):
         return [], [{"code": "UNITY_R44_SURFACE_READER_UNAVAILABLE", "path": relative_path}]
+    allowed = set(allowed)
+    if "dropdown" in str(type_name).casefold():
+        allowed.add("m_options")
     found = []
     issues = []
     budget = [0]
