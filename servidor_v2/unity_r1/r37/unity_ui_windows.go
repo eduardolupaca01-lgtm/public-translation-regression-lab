@@ -197,21 +197,22 @@ func unityR37Report(engine unityReport, engineErr error, family r36FamilyReport,
 	}
 
 	b.WriteString("\r\n3. TRABAJADOR Y MEMORIA\r\n")
-	if len(unityRuntimeBytes) >= 1024 && len(unityRuntimeBytes) >= 2 && string(unityRuntimeBytes[:2]) == "MZ" {
-		b.WriteString("Trabajador integrado en Servidor.exe: disponible\r\n")
+	if len(unityRuntimeBytes) >= 1024 && string(unityRuntimeBytes[:2]) == "MZ" {
+		b.WriteString("Binario del trabajador embebido: presente (firma MZ); ejecución no comprobada\r\n")
 	} else {
-		b.WriteString("Trabajador integrado en Servidor.exe: no verificado\r\n")
+		b.WriteString("Binario del trabajador embebido: no verificado\r\n")
 	}
+	b.WriteString("Modelos OPUS y respuesta del protocolo local: no comprobados en este diagnóstico\r\n")
 	if engineErr == nil {
 		switch engine.Runtime {
 		case "absent":
-			b.WriteString("Adaptador/sidecar dentro del juego: ausente (normal antes de instalar)\r\n")
+			b.WriteString("Paquete lateral del trabajador R8: ausente (normal antes de instalar)\r\n")
 		case "present-unverified":
-			b.WriteString("Adaptador/sidecar dentro del juego: presente, todavía no verificado\r\n")
+			b.WriteString("Paquete lateral del trabajador R8: presente, todavía no verificado\r\n")
 		case "verified":
-			b.WriteString("Adaptador/sidecar dentro del juego: verificado por su recibo\r\n")
+			b.WriteString("Paquete lateral del trabajador R8: verificado por recibo y manifiesto\r\n")
 		case "verification-failed":
-			b.WriteString("Adaptador/sidecar dentro del juego: verificación fallida\r\n")
+			b.WriteString("Paquete lateral del trabajador R8: verificación fallida\r\n")
 		}
 		if engine.CachePresent {
 			b.WriteString("SQLite histórica R2: detectada; no representa por sí sola la memoria R36\r\n")
