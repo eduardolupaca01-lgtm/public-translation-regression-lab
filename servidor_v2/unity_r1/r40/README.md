@@ -46,6 +46,10 @@
 - El inventario incluye unidades de traducción deduplicadas por idioma, texto y grupo contextual; cada unidad conserva todas sus apariciones y ubicaciones.
 - R42 identifica plantillas estáticas con placeholders, tokens printf y etiquetas de marcado, y valida su conservación sin sustituir valores.
 - El informe distingue plantillas detectadas de valores dinámicos: nunca lee nombres, contadores ni otros valores runtime.
+- R43 incorpora una matriz que compara superficies candidatas según la familia de Unity con los tipos de componentes realmente observados por el lector serializado.
+- R43 separa GUIText, TextMesh, uGUI, TextMesh Pro y UI Toolkit cuando el nombre del tipo es inequívoco; nombres como Text o Button sin namespace quedan ambiguos y no se adivina su superficie.
+- IMGUI aparece como candidato no observable mediante el lector de objetos serializados. La presencia del paquete y de controles reales sigue sin inspeccionarse.
+- El diagnóstico agrupa los códigos de error, muestra ejemplos de rutas y resume los formatos estructurados encontrados.
 - complete=false significa que hubo límites, errores, esquemas pendientes o entradas omitidas que requieren revisión.
 - read_only=true, game_files_modified=false, translation_performed=false e install_allowed=false se mantienen siempre.
 
@@ -59,12 +63,16 @@ Inventario de una copia cerrada del juego:
 
     python readers.py --root "D:\Games\MyUnityGame"
 
+Inventario con perfil exacto para comparar candidatos de superficie:
+
+    python readers.py --root "D:\Games\MyUnityGame" --unity-version 6000.3.17f1 --backend mono --arch x64
+
 Para omitir el parseo de contenedores Unity y limitarse al inventario/archivos de texto:
 
     python readers.py --root "D:\Games\MyUnityGame" --no-unitypy
 
-El comando imprime JSON con files, text_entries, translation_units, dynamic_templates, template_analysis_issues, issues, coverage y contadores. No escribe un informe dentro de la carpeta inspeccionada. El informe nunca declara que todos los textos del juego estén cubiertos.
+El comando imprime JSON con files, text_entries, translation_units, dynamic_templates, template_analysis_issues, surface_coverage, diagnostic_summary, issues, coverage y contadores. Si no se suministra la versión, backend y arquitectura, las superficies quedan como profile_not_supplied. No escribe un informe dentro de la carpeta inspeccionada. El informe nunca declara que todos los textos del juego estén cubiertos.
 
 ## Siguiente paso
 
-R41 añadió los primeros lectores estructurados y la deduplicación contextual. R42 amplía formatos y añade evidencia estática de plantillas y campos semánticos de componentes personalizados. Las siguientes etapas deben ampliar formatos solo con esquemas verificables y mejorar la cobertura sin confundir plantillas estáticas con texto runtime. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
+R41 añadió lectores estructurados y deduplicación contextual; R42 amplió formatos y plantillas; R43 añade la matriz de superficies por familia y evidencia observada. La matriz es diagnóstica: no certifica paquete, control, presentación nativa ni cobertura total. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
