@@ -274,7 +274,7 @@ def parse_uxml_bytes(raw, relative_path=""):
                         entries.append(entry)
                         total_text_chars += len(raw_node_text)
                         element_has_text = True
-            if element_has_text:
+            if element_has_text and component_type in surface_type_counts:
                 surface_type_text_counts[component_type] = surface_type_text_counts.get(component_type, 0) + 1
         elif is_ui_namespace and folded not in UXML_STRUCTURAL_ELEMENTS:
             if len(unsupported_elements) < 20:
