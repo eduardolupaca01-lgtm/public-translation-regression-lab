@@ -25,7 +25,7 @@ class R44SurfaceReaderTests(unittest.TestCase):
             '<ui:Label text="&lt;color=#fff&gt;Start&lt;/color&gt;" tooltip="Main title"/>'
             '<ui:Button text="Continue" tooltip="Open next screen"/>'
             '<ui:TextField label="Player name" placeholder="Enter name" value="Guest"/>'
-            '<ui:DropdownField label="Quality"/>'
+            '<ui:DropdownField label="Quality" choices="Low,Medium,High"/>'
             '<ui:Toggle label="Enable sound"/>'
             '<ui:ProgressBar title="Loading"/>'
             '</ui:VisualElement></ui:UXML>'
@@ -41,6 +41,9 @@ class R44SurfaceReaderTests(unittest.TestCase):
         self.assertIn("Enter name", texts)
         self.assertIn("Guest", texts)
         self.assertIn("Quality", texts)
+        self.assertIn("Low", texts)
+        self.assertIn("Medium", texts)
+        self.assertIn("High", texts)
         self.assertIn("Enable sound", texts)
         self.assertIn("Loading", texts)
         self.assertEqual(result["surface_type_counts"]["UnityEngine.UIElements.Label"], 1)
@@ -105,6 +108,8 @@ class R44SurfaceReaderTests(unittest.TestCase):
         self.assertIn("UNITY_R44_UXML_IMGUI_CONTAINER_NOT_SCANNED", codes)
         self.assertNotIn("Quest", [row["text"] for row in result["entries"]])
         self.assertEqual(result["unsupported_elements"], [])
+        self.assertIn("UNITY_R44_UXML_CUSTOM_NAMESPACE_ELEMENT_PENDING", codes)
+        self.assertEqual(result["custom_namespace_elements"], ["QuestLabel"])
 
     def test_uxml_unsupported_ui_elements_namespace_is_reported(self):
         document = (
@@ -178,6 +183,23 @@ class R44SurfaceReaderTests(unittest.TestCase):
         self.assertTrue(all(row["surface_id"] == "surface.ugui" for row in entries))
         self.assertNotIn("quality.low", json.dumps(entries))
 
+    def test_tmp_dropdown_reader_extracts_nested_option_labels(self):
+        tree = {
+            "m_Options": [
+                {"m_Text": "Easy", "m_Id": "difficulty.easy"},
+                {"m_Text": "Hard", "m_Id": "difficulty.hard"},
+            ],
+            "m_Name": "Difficulty",
+        }
+        entries, issues = extract_surface_component_tree(
+            tree, "sharedassets0.assets", "TMPro.TMP_Dropdown", 21,
+            "surface.tmp", lambda value: (value, None) if isinstance(value, str) else (None, "not-text"),
+        )
+        self.assertEqual(issues, [])
+        self.assertEqual([row["text"] for row in entries], ["Easy", "Hard"])
+        self.assertTrue(all(row["surface_id"] == "surface.tmp" for row in entries))
+        self.assertNotIn("difficulty.easy", json.dumps(entries))
+
     def test_worker_uses_surface_specific_reader_for_native_types(self):
         from types import SimpleNamespace
 
@@ -208,7 +230,7 @@ class R44SurfaceReaderTests(unittest.TestCase):
             target.write_text(
                 '<UXML xmlns="UnityEngine.UIElements">'
                 '<VisualElement><Label text="Main menu"/>'
-                '<Button text="Continue"/><DropdownField label="Quality"/></VisualElement>'
+                '<Button text="Continue"/><DropdownField label="Quality" choices="Low,High"/></VisualElement>'
                 '</UXML>',
                 encoding="utf-8",
             )
@@ -225,12 +247,14 @@ class R44SurfaceReaderTests(unittest.TestCase):
             self.assertEqual(report["surface_reader_schema"], SCHEMA)
             self.assertEqual(report["counts"]["structured_documents"], 1)
             self.assertEqual(report["counts"]["structured_documents_parsed"], 1)
-            self.assertEqual(report["counts"]["structured_entries"], 3)
+            self.assertEqual(report["counts"]["structured_entries"], 5)
             self.assertEqual(report["counts"]["surface_type_counts"]["UnityEngine.UIElements.Label"], 1)
             self.assertEqual(report["counts"]["surface_type_counts"]["UnityEngine.UIElements.Button"], 1)
             self.assertEqual(report["surface_coverage"]["profile"]["group"], "modern")
             toolkit = next(row for row in report["surface_coverage"]["surfaces"] if row["id"] == "surface.ui_toolkit")
             self.assertEqual(toolkit["reader_status"], "observed_with_text_candidates")
+            roles = {row["id"]: row for row in report["surface_coverage"]["content_roles"]}
+            self.assertEqual(roles["content.options"]["static_evidence_count"], 3)
             self.assertFalse(report["surface_coverage"]["coverage_complete"])
 
 
