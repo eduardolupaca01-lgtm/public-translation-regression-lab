@@ -1,0 +1,33 @@
+# R32 — five-engine integration, bounded final QA candidate
+
+R31 Fix1 run 46546873550 / commit 109dccc5a1c9f365ea0b8a219810de85d3d810b7
+passed all 23 jobs: 64 real packages, 28 exact versions, 36 Mono compiles,
+28 IL2CPP serialized-data checks, 12 native starts. Universal translation
+and general production installation remained held.
+
+R32 integrates the exact R30 contextual plan into the frozen R29 installer:
+17 table rows and 3 real TMP components. Both R30 receipts and R31 coverage
+must verify. The eight R27 and nine R30 rows use the genuine existing OPUS
+model; expected fresh calls 8+10=18. All exact output pins must match both
+native R30 resolutions. The existing 42-unit Mono route is unchanged.
+A separate durable journal preserves all originals; legacy R29 installed
+or partial receipts must be restored first. A cached reinstall must never
+load a model. Unknown, protected, changed or foreign builds remain held.
+No model, game assets or complete binary are uploaded.
+
+All 318 tracked non-Unity Servidor blobs are identical to the stable
+R46 base aafee60a4f118b98eed10d8ca53bb4297d3049fb, run 46362976831 (56/56).
+The disposable stage preserves 315 stable blobs and applies the three
+previously pinned UI overlays. The original four-engine payload is copied
+and verified byte-identical. R32 reruns stable Go/Python/JS regressions,
+the actual dual-profile GUI and cache/restore, and separate real native
+Mono and IL2CPP replays of exact frozen resource hashes. The 56 historical
+jobs are provenance, not 56 freshly rerun native gates. Private package
+assembly never runs a third-party Unity player; only validated public
+plans and bounded hashes reach the separate native runners.
+
+Final planned stage does not equal universal certification. Actual first
+paint, live owner OPUS integration, native 2x/3x text and fonts across
+generations, Unity 1–4, 6.4, 7/future and absent backend/architecture
+combinations remain held. The two samples are not full-game translation.
+The general install button remains disabled; no public binary is released.
