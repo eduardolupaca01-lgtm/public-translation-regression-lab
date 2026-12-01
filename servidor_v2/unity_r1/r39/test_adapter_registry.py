@@ -88,22 +88,24 @@ class CapabilityRegistryTests(unittest.TestCase):
         readers = {row["id"]: row for row in RESOURCE_READERS}
         self.assertEqual(readers["reader.addressables_stringtable"]["state"], "bounded_typed_candidate")
         self.assertEqual(readers["reader.assetbundle_header"]["state"], "bounded_unitypy_inventory")
-        self.assertEqual(readers["reader.resources_textasset"]["state"], "read_only_structured_textasset")
-        self.assertEqual(readers["reader.generic_streamingassets"]["state"], "bounded_read_only_inventory_with_explicit_schema_reads")
-        self.assertEqual(readers["reader.scene_prefab_component_text"]["state"], "known_field_inventory_only")
-        self.assertEqual(readers["reader.streamingassets_structured_formats"]["state"], "explicit_json_csv_xml_schemas")
+        self.assertEqual(readers["reader.resources_textasset"]["state"], "read_only_structured_textasset_r42")
+        self.assertEqual(readers["reader.generic_streamingassets"]["state"], "bounded_read_only_inventory_with_r42_schemas")
+        self.assertEqual(readers["reader.scene_prefab_component_text"]["state"], "known_and_semantic_custom_field_allowlists")
+        self.assertEqual(readers["reader.streamingassets_structured_formats"]["state"], "explicit_json_csv_xml_tsv_yaml_gettext_po_schemas")
         self.assertEqual(readers["reader.contextual_translation_units"]["state"], "context_safe_dedup")
+        self.assertEqual(readers["reader.dynamic_template_static_analysis"]["state"], "static_template_evidence_only")
         self.assertEqual(readers["reader.visual_ocr"]["state"], "qa_only")
 
     def test_dialogue_choice_notification_and_tooltip_scopes_are_explicit(self):
         roles = {row["id"]: row for row in CONTENT_ROLES}
         self.assertEqual(roles["content.dialogue"]["state"], "owner_authored_pagination_only")
-        self.assertEqual(roles["content.dynamic_values"]["state"], "owner_authored_template_only")
+        self.assertEqual(roles["content.dynamic_values"]["state"], "static_template_candidate_analysis")
         self.assertEqual(roles["content.notifications"]["state"], "fixed_game_catalog_only")
         self.assertEqual(roles["content.options"]["state"], "fixed_game_catalog_only")
         self.assertEqual(roles["content.choices"]["state"], "qa_visual_and_fixed_rows_only")
-        self.assertEqual(roles["content.tooltips"]["state"], "not_generalized")
-        self.assertEqual(roles["content.subtitles"]["state"], "not_generalized")
+        self.assertEqual(roles["content.tooltips"]["state"], "semantic_custom_field_candidates_only")
+        self.assertEqual(roles["content.subtitles"]["state"], "semantic_custom_field_candidates_only")
+        self.assertEqual(roles["content.custom_components"]["state"], "semantic_string_field_allowlist_only")
 
     def test_compile_matrix_is_scoped_to_mono_x64_and_declared_versions(self):
         report = resolve("6000.3.17f1", "mono", "x64")
