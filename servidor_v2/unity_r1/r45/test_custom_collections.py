@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BASE / "r41"))
 sys.path.insert(0, str(BASE / "r42"))
 
 from custom_collections import (
