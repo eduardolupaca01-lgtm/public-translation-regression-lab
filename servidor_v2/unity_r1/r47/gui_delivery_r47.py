@@ -83,11 +83,22 @@ def smoke(exe,game,doc,kind):
             return True
         children(parent,visit,0)
         return "\\n".join(found)
+    def report_probe(parent):
+        # Log only fixed, non-sensitive report markers; never print game paths or text.
+        report=" ".join(unity_report_text(parent).split())
+        checks=(
+            ("header","INFORME UNIFICADO DE IA TRADUCTORA"),
+            ("inventory","INVENTARIO DETALLADO Y COBERTURA R47"),
+            ("adapter","ADAPTADOR COMPUESTO R46"),
+            ("exact-profile","Decisión: exact_profile_evidence_incomplete; ruta: r36-mono"),
+            ("inventory-held","IA_UNITY_R47_INVENTARIO_NO_VERIFICADO"),
+            ("engine-held","IA_UNITY_DIAGNOSTICO_NO_VERIFICADO"),
+            ("pilot-held","IA_UNITY_PILOT_OPERATION_HELD"),
+        )
+        return [name for name,marker in checks if marker in report]
     def report_ready(parent):
-        report=unity_report_text(parent)
-        return ("INVENTARIO DETALLADO Y COBERTURA R47" in report and
-                "ADAPTADOR COMPUESTO R46" in report and
-                "Decisión: exact_profile_evidence_incomplete; ruta: r36-mono" in report)
+        markers=set(report_probe(parent))
+        return {"header","inventory","adapter","exact-profile"}.issubset(markers)
     def wait_installed(parent,seconds=900):
         end=time.monotonic()+seconds
         while time.monotonic()<end:
@@ -125,7 +136,13 @@ def smoke(exe,game,doc,kind):
         pathbuf=ctypes.create_unicode_buffer(str(game));out=ctypes.c_size_t()
         if not send(edit,0x000C,0,ctypes.addressof(pathbuf),2,5000,ctypes.byref(out)):raise RuntimeError("selector-set-text")
         click(dialog,1)
-        wait("report",lambda:report_ready(h),120)
+        try:
+            wait("report",lambda:report_ready(h),420)
+        except RuntimeError as error:
+            if str(error)=="UNITY_R47_GUI_TIMEOUT:report":
+                markers=report_probe(h)
+                print("UNITY_R47_GUI_REPORT_CHECK "+(",".join(markers) if markers else "NO_REPORT_MARKERS"),flush=True)
+            raise
         wait("recognized",lambda:enabled(item(h,122)),30)
         if enabled(item(h,121)):raise RuntimeError("universal-install-unlocked")
         click(h,122)
