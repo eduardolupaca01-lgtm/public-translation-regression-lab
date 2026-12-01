@@ -1,0 +1,213 @@
+//go:build windows
+
+package main
+
+import (
+    "fmt"
+    "os"
+    "path/filepath"
+    "strings"
+)
+
+// Display/diagnostic evidence only. R36 still authorizes every write.
+func unityR49EffectiveEngine(engine unityReport, engineErr error, family r36FamilyReport, familyErr error) (unityReport, bool) {
+    if engineErr == nil { return engine, false }
+    if familyErr != nil || family.Version == "unknown" || !unityVersionRE.MatchString(family.Version) ||
+        !unityOneOf(family.Backend, "mono", "il2cpp") || !unityOneOf(family.Arch, "x86", "x64", "arm64") {
+        return unityReport{}, false
+    }
+    return unityReport{Version:family.Version,Backend:family.Backend,Arch:family.Arch,Steam:family.Steam,Reasons:family.Reasons},true
+}
+
+func unityR49IdentitySummary(engine unityReport, engineErr error, family r36FamilyReport, familyErr error) string {
+    effective,fallback:=unityR49EffectiveEngine(engine,engineErr,family,familyErr)
+    var b strings.Builder
+    b.WriteString("[IA_UNITY_R49_IDENTIFICACION]\r\n")
+    if engineErr!=nil&&!fallback {
+        fmt.Fprintf(&b,"Motor: pendiente de confirmar (%s)\r\n",engineErr.Error())
+    } else {
+        if effective.Backend=="not-confirmed"||effective.Backend=="unknown" {
+            b.WriteString("Motor: Unity no confirmado\r\n")
+        } else {fmt.Fprintf(&b,"Motor: Unity %s\r\n",effective.Version)}
+        fmt.Fprintf(&b,"Runtime: %s | Arquitectura: %s\r\n",effective.Backend,effective.Arch)
+        if fallback {b.WriteString("Identidad alternativa: reconocimiento de familia; no autoriza instalación.\r\n")}
+    }
+    b.WriteString("Modelo configurado: OPUS local (disponibilidad no comprobada).\r\n")
+    b.WriteString("Pulsa INSTALAR IA TRADUCTORA para comprobar el perfil e instalar si corresponde.\r\n")
+    b.WriteString("Estado de IA Traductora: informe técnico bajo demanda.")
+    return b.String()
+}
+
+func unityR49SetLog(ui *iaUI,text string) {
+    ui.unityLogText=text
+    if ui.unityLogs!=0 {
+        iaSet(ui.unityLogs,text)
+        iaSendMessage.Call(ui.unityLogs,0x00B1,^uintptr(0),^uintptr(0))
+        iaSendMessage.Call(ui.unityLogs,0x00B7,0,0)
+    }
+}
+
+func unityR49BasicLog(ui *iaUI,note string) string {
+    if ui.unityIdentityText=="" {return note}
+    return ui.unityIdentityText+"\r\n\r\n"+note
+}
+
+func iaUnitySelect(ui *iaUI) {
+    if !ui.unityActive||ui.busy{return}
+    path,err:=iaSelectUnityFile(ui.hwnd)
+    if err!=nil{iaUnityLog(ui,"[IA_UNITY_SELECTOR_ERROR]");return}
+    if path==""{return}
+    ui.unityFile,ui.unityPilotState,ui.unityIdentityText,ui.unityOperationNote="","","",""
+    unityR49SetLog(ui,"")
+    iaSet(ui.unityInput,"")
+    if !ordinary(path)||!strings.EqualFold(filepath.Ext(path),".exe"){
+        unityR49SetLog(ui,"[IA_UNITY_EXE_INVALIDO]")
+        iaSet(ui.unityStatus,"El archivo seleccionado no es un EXE válido.")
+        iaRefreshUnity(ui);return
+    }
+    ui.unityFile=path
+    iaSet(ui.unityInput,path)
+    iaUnityR49QuickStart(ui)
+}
+
+func iaUnityR49QuickStart(ui *iaUI) {
+    if !ui.unityActive||ui.busy||ui.unityFile==""{return}
+    ui.busy=true
+    ui.unityMode="identity"
+    selected:=ui.unityFile
+    unityR49SetLog(ui,"Identificando motor, versión y runtime. No se recorre el inventario de recursos.")
+    iaSet(ui.unityStatus,"Reconocimiento básico de Unity...")
+    iaRefreshUnity(ui)
+    go func(){
+        result,state:="[IA_UNITY_R49_IDENTIFICACION_NO_VERIFICADA]",""
+        defer func(){
+            if recover()!=nil{result,state="[IA_UNITY_R49_IDENTIFICACION_NO_VERIFICADA]",""}
+            ui.mu.Lock();ui.unityResult=result;ui.unityPendingPilot=state;ui.mu.Unlock()
+            iaPostMessage.Call(ui.hwnd,iaWMUnityDone,0,0)
+        }()
+        engine,engineErr:=iaUnityInspectAction(selected)
+        var family r36FamilyReport
+        var familyErr error
+        if engineErr!=nil{
+            // Bounded family/catalog fallback, not the recursive R40 reader.
+            family,familyErr=iaUnityFamilyAction(selected)
+        }
+        result=unityR49IdentitySummary(engine,engineErr,family,familyErr)
+        // Verify existing sidecar status only when there is a candidate.
+        side:=filepath.Join(filepath.Dir(selected),"IA Traductora",".local","Unity")
+        if _,err:=os.Lstat(side);err==nil{
+            pilot,err:=iaUnityPilotAction("status",selected,"")
+            if err==nil{state=pilot.State;result+="\r\nEstado de instalación anterior: "+state
+            }else{result+="\r\nEstado de instalación anterior: no verificado. Consulta Estado de IA Traductora."}
+        }
+    }()
+}
+
+// Invoked only by the explicit Estado de IA Traductora button.
+func iaUnityStart(ui *iaUI) {
+    if !ui.unityActive||ui.busy||ui.unityFile==""{return}
+    ui.busy=true;ui.unityMode="detail"
+    selected,note:=ui.unityFile,ui.unityOperationNote
+    unityR49SetLog(ui,unityR49BasicLog(ui,"Preparando informe solicitado. La lectura de recursos puede tardar varios minutos."))
+    iaSet(ui.unityStatus,"Estado de IA Traductora: lectura de recursos en modo de solo lectura...")
+    iaRefreshUnity(ui)
+    go func(){
+        report,state:="[IA_UNITY_R47_DIAGNOSTICO_NO_VERIFICADO]",""
+        defer func(){
+            if recover()!=nil{report,state="[IA_UNITY_R47_DIAGNOSTICO_NO_VERIFICADO]",""}
+            if note!=""{report+="\r\nÚLTIMA OPERACIÓN\r\n"+note+"\r\n"}
+            ui.mu.Lock();ui.unityResult=report;ui.unityPendingPilot=state;ui.mu.Unlock()
+            iaPostMessage.Call(ui.hwnd,iaWMUnityDone,0,0)
+        }()
+        engine,engineErr:=iaUnityInspectAction(selected)
+        family,familyErr:=iaUnityFamilyAction(selected)
+        pilot,pilotErr:=iaUnityPilotAction("status",selected,"")
+        if pilotErr==nil{state=pilot.State}
+        effective,fallback:=unityR49EffectiveEngine(engine,engineErr,family,familyErr)
+        inventory,inventoryErr:=iaUnityInventoryAction(selected,effective)
+        report=unityR47Report(engine,engineErr,family,familyErr,pilot,pilotErr,inventory,inventoryErr)
+        if fallback{
+            report+=fmt.Sprintf("\r\nIDENTIFICACIÓN ALTERNATIVA PARA EL INVENTARIO\r\nUnity %s; runtime %s; arquitectura %s.\r\nNo sustituye la autorización del instalador.\r\n",effective.Version,effective.Backend,effective.Arch)
+        }
+    }()
+}
+
+func iaUnityFinish(ui *iaUI) {
+    ui.mu.Lock();result,state:=ui.unityResult,ui.unityPendingPilot;ui.unityResult,ui.unityPendingPilot="","";ui.mu.Unlock()
+    if !ui.unityActive||!ui.busy||result==""{return}
+    mode:=ui.unityMode;ui.unityMode="";ui.busy=false;ui.unityPilotState=state
+    if mode=="identity" {
+        ui.unityIdentityText=result
+        iaSet(ui.unityStatus,"Juego seleccionado. Pulsa Instalar IA Traductora o consulta su estado.")
+        if pilotAllowed(state,"restore"){iaSet(ui.unityStatus,unityR37Status(state))}
+    }else{iaSet(ui.unityStatus,"Informe finalizado. "+unityR37Status(state))}
+    unityR49SetLog(ui,result);iaRefreshUnity(ui)
+}
+
+// The visible install button is not authorization. Each request revalidates
+// the exact profile, before invoking the unchanged transactional router.
+func unityR49Operate(action,game,source string)(string,string) {
+    if !unityOneOf(action,"install","restore"){return "","[IA_UNITY_R49_OPERACION_BLOQUEADA]"}
+    current,err:=iaUnityPilotAction("status",game,"")
+    if err!=nil{return "","[IA_UNITY_R49_ESTADO_NO_VERIFICADO]\r\n"+err.Error()+"\r\nNo se inició la escritura. Consulta Estado de IA Traductora."}
+    if action=="install"&&current.State=="installed"&&current.Profile!="none"{
+        return current.State,"[IA_UNITY_R49_YA_INSTALADO]\r\nYa existe una instalación verificada."
+    }
+    if current.Profile=="none"||current.Profile==""||!pilotAllowed(current.State,action){
+        return current.State,fmt.Sprintf("[IA_UNITY_R49_OPERACION_BLOQUEADA]\r\nPerfil: %s; estado: %s.\r\nNo se inició la escritura. Consulta Estado de IA Traductora.",current.Profile,current.State)
+    }
+    report,err:=iaUnityPilotAction(action,game,source)
+    if err!=nil{
+        state:=""
+        if checked,checkErr:=iaUnityPilotAction("status",game,"");checkErr==nil{state=checked.State}
+        return state,"[IA_UNITY_R49_OPERACION_DETENIDA]\r\n"+err.Error()+"\r\nConsulta Estado de IA Traductora antes de volver a intentar."
+    }
+    if action=="install"&&report.State=="installed"{
+        return report.State,"[IA_UNITY_R49_INSTALADO]\r\n"+pilotSummary(report)+"\r\nAbre el EXE original para comprobar la presentación."
+    }
+    if action=="restore"&&unityOneOf(report.State,"restored","available"){
+        return report.State,"[IA_UNITY_R49_RESTAURADO]\r\n"+pilotSummary(report)
+    }
+    return report.State,"[IA_UNITY_R49_OPERACION_DETENIDA]\r\nEstado final no esperado: "+report.State
+}
+
+func iaPilotStart(ui *iaUI,action string) {
+    if !ui.unityActive||ui.busy||ui.unityFile==""||!unityOneOf(action,"install","restore")||
+        (action=="restore"&&!pilotAllowed(ui.unityPilotState,action)){return}
+    ui.busy=true;iaRefreshUnity(ui)
+    game:=ui.unityFile
+    verb:="instalar";if action=="restore"{verb="restaurar"}
+    iaSet(ui.unityStatus,"Comprobando perfil exacto y archivos antes de "+verb+"...")
+    unityR49SetLog(ui,unityR49BasicLog(ui,"Comprobando autorización, estado y recursos necesarios para la operación."))
+    go func(){
+        state,message:="","[IA_UNITY_R49_OPERACION_DETENIDA]"
+        defer func(){
+            if recover()!=nil{state,message="","[IA_UNITY_R49_OPERACION_DETENIDA]"}
+            ui.mu.Lock();ui.unityPendingPilot=state;ui.unityPilotResult=message;ui.mu.Unlock()
+            iaPostMessage.Call(ui.hwnd,iaWMPilotDone,0,0)
+        }()
+        source:=""
+        if action=="install" {
+            var err error
+            source,err=os.Executable()
+            if err!=nil{message="[IA_UNITY_R49_ORIGEN_NO_VERIFICADO]";return}
+        }
+        state,message=unityR49Operate(action,game,source)
+    }()
+}
+
+func iaPilotFinish(ui *iaUI) {
+    ui.mu.Lock();state,message:=ui.unityPendingPilot,ui.unityPilotResult;ui.unityPendingPilot,ui.unityPilotResult="","";ui.mu.Unlock()
+    if !ui.unityActive||!ui.busy||message==""{return}
+    ui.busy=false;ui.unityPilotState=state;ui.unityOperationNote=message
+    unityR49SetLog(ui,unityR49BasicLog(ui,message))
+    switch{
+    case strings.HasPrefix(message,"[IA_UNITY_R49_INSTALADO]"),strings.HasPrefix(message,"[IA_UNITY_R49_YA_INSTALADO]"):
+        iaSet(ui.unityStatus,"Perfil instalado. Abre el EXE original del juego.")
+    case strings.HasPrefix(message,"[IA_UNITY_R49_RESTAURADO]"):
+        iaSet(ui.unityStatus,"Restauración verificada. Consulta el estado si necesitas más detalles.")
+    default:
+        iaSet(ui.unityStatus,"Operación detenida. Pulsa Estado de IA Traductora para conocer el motivo.")
+    }
+    iaRefreshUnity(ui)
+}
