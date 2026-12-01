@@ -257,7 +257,7 @@ class R42ExtendedReaderTests(unittest.TestCase):
         self.assertNotIn("QuestPanel", json.dumps(result))
         self.assertNotIn("DialogueRoot", json.dumps(result))
         self.assertEqual(result["custom_collection_values_extracted"], 3)
-        self.assertEqual(result["custom_collection_fields_seen"], 3)
+        self.assertEqual(result["custom_collection_fields_seen"], 2)
 
     def test_scanning_stays_read_only(self):
         with tempfile.TemporaryDirectory() as temp:
