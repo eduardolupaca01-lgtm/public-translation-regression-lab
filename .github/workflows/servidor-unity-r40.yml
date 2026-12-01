@@ -25,6 +25,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - name: Verify pinned UnityPy loader API
+        run: python -c "import UnityPy; assert callable(UnityPy.load)"
       - name: R40 read-only inventory contracts
         working-directory: servidor_v2/unity_r1/r40
         run: python -m unittest -v
