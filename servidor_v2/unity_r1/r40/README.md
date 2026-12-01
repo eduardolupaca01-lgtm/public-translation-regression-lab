@@ -11,14 +11,15 @@
 - Recorre la carpeta sin seguir enlaces simbólicos ni junctions.
 - Identifica documentos de texto y documentos estructurados.
 - Extrae como documento completo únicamente extensiones de texto plano declaradas y dentro de límites.
-- R41 añade lectura de JSON/CSV/XML únicamente cuando coinciden con esquemas de localización declarados; otros esquemas quedan pendientes. TSV y YAML siguen sin lector estructurado.
+- R41 añade lectura de JSON/CSV/XML únicamente cuando coinciden con esquemas de localización declarados.
+- R42 añade TSV, un subconjunto YAML con esquema explícito y gettext PO/POT; los formatos desconocidos siguen pendientes.
 
 ### 2. Resources y TextAsset
 
 - Identifica contenedores de recursos y archivos serializados.
 - Usa UnityPy solo en un proceso separado, con bytes de entrada acotados y tiempo límite.
 - Para objetos TextAsset lee m_Name como contexto y m_Script como contenido, únicamente si la carga es texto Unicode válido.
-- R41 inspecciona el contenido de TextAsset para reconocer los mismos esquemas JSON/CSV/XML explícitos antes de tratarlo como texto plano.
+- R41/R42 inspeccionan TextAsset para reconocer los esquemas declarados JSON/CSV/XML/TSV/YAML/PO antes de tratarlo como texto plano.
 - Los bytes binarios, datos corruptos o valores no lingüísticos se informan como omitidos.
 
 ### 3. AssetBundles
@@ -30,9 +31,10 @@
 ### 4. Escenas, prefabs y componentes
 
 - En escenas/prefabs YAML de texto extrae únicamente campos de interfaz declarados (m_Text, m_Tooltip, m_Title, m_Description, m_Placeholder, etc.).
-- En contenedores binarios UnityPy lee solo objetos con tipos de superficie conocidos y sus campos de texto permitidos.
-- No traduce m_Name ni cadenas arbitrarias de código.
-- Componentes personalizados, texto cifrado, datos no reconocidos y campos fuera del contrato se informan como pendientes, no como cobertura completa.
+- En contenedores binarios UnityPy lee objetos con tipos de superficie conocidos y sus campos de texto permitidos.
+- R42 añade candidatos de texto de MonoBehaviour únicamente cuando el nombre del campo coincide con una lista semántica conservadora (por ejemplo, notificationMessage o subtitleText).
+- No traduce m_Name, IDs, claves, rutas, GUID, estilos, colores, fuentes ni cadenas arbitrarias de código.
+- Componentes no reconocidos, campos no semánticos, texto cifrado y valores runtime permanecen fuera de la cobertura.
 
 ## Límites y seguridad
 
@@ -42,7 +44,8 @@
 - El resultado contiene ruta relativa, SHA-256, contexto, estado del lector y motivos de omisión.
 - Los formatos estructurados sin esquema declarado y los contenedores no parseados quedan como pendientes; no se informa cobertura completa.
 - El inventario incluye unidades de traducción deduplicadas por idioma, texto y grupo contextual; cada unidad conserva todas sus apariciones y ubicaciones.
-- El informe declara que los componentes personalizados y el texto generado en tiempo de ejecución no se inspeccionaron.
+- R42 identifica plantillas estáticas con placeholders, tokens printf y etiquetas de marcado, y valida su conservación sin sustituir valores.
+- El informe distingue plantillas detectadas de valores dinámicos: nunca lee nombres, contadores ni otros valores runtime.
 - complete=false significa que hubo límites, errores, esquemas pendientes o entradas omitidas que requieren revisión.
 - read_only=true, game_files_modified=false, translation_performed=false e install_allowed=false se mantienen siempre.
 
@@ -60,8 +63,8 @@ Para omitir el parseo de contenedores Unity y limitarse al inventario/archivos d
 
     python readers.py --root "D:\Games\MyUnityGame" --no-unitypy
 
-El comando imprime JSON con files, text_entries, issues, coverage y contadores. No escribe un informe dentro de la carpeta inspeccionada. El informe nunca declara que todos los textos del juego estén cubiertos.
+El comando imprime JSON con files, text_entries, translation_units, dynamic_templates, template_analysis_issues, issues, coverage y contadores. No escribe un informe dentro de la carpeta inspeccionada. El informe nunca declara que todos los textos del juego estén cubiertos.
 
 ## Siguiente paso
 
-R41 añade los primeros lectores estructurados explícitos y unidades de traducción con deduplicación contextual. R42 deberá ampliar formatos únicamente cuando exista un esquema verificable y mejorar el informe de cobertura. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
+R41 añadió los primeros lectores estructurados y la deduplicación contextual. R42 amplía formatos y añade evidencia estática de plantillas y campos semánticos de componentes personalizados. Las siguientes etapas deben ampliar formatos solo con esquemas verificables y mejorar la cobertura sin confundir plantillas estáticas con texto runtime. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
