@@ -140,7 +140,7 @@ def _parse_csv(text, base_location):
     try:
         reader = csv.reader(io.StringIO(body, newline=""), strict=True)
         header = next(reader, None)
-        if header not in CSV_HEADERS:
+        if tuple(header or ()) not in CSV_HEADERS:
             raise StructuredError("UNITY_R41_CSV_HEADER")
         rows = []
         for values in reader:
@@ -224,6 +224,12 @@ def parse_structured_text(text, extension="", base_location=""):
     if not isinstance(text, str):
         return {"state": "failed", "format": None, "schema": None, "entries": [],
                 "issues": [{"code": "UNITY_R41_DOCUMENT_NOT_TEXT"}]}
+    if len(text) > MAX_DOCUMENT_BYTES or "\x00" in text:
+        return {"state": "failed", "format": None, "schema": None, "entries": [],
+                "issues": [{"code": "UNITY_R41_DOCUMENT_SIZE_OR_NUL", "path": base_location}]}
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
+        return {"state": "failed", "format": None, "schema": None, "entries": [],
+                "issues": [{"code": "UNITY_R41_DOCUMENT_SURROGATE", "path": base_location}]}
     suffix = extension.casefold() if isinstance(extension, str) else ""
     stripped = text.lstrip("\ufeff \t\r\n")
     if suffix == ".json" or re.match(r'^\{\s*"schema"\s*:', stripped):
