@@ -100,3 +100,7 @@ https://docs.unity3d.com/es/2018.4/Manual/CommandLineArguments.html
 The new tests and full 64/12 regression are mandatory before closing R31.
 The two actual game profiles from R29/R30 are unchanged; there is no
 universal translation certification.
+
+### Fix1 validation environment correction
+
+Run 46546693325 stopped in the new synthetic distinct-scene contract because the contracts job had not installed UnityPy; the actual matrix already pins UnityPy 1.25.0. Install the same version for both contract runners. Keep every assertion and the native gates unchanged. The legacy scene/selector hypotheses still require actual CI results.

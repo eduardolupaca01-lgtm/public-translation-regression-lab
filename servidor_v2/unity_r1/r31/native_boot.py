@@ -2,7 +2,8 @@
 
 The publisher fixture has no translated UI or camera acceptance requirement.
 Window ownership + exact engine log + stable process proves only startup,
-not actual scene rendering, controls, or translation. No input is sent.
+not actual scene rendering, controls, or translation. Fix1 permits only a
+verified native configuration dialog Play button in the four legacy cases.
 """
 import argparse,ctypes,json,os,re,shutil,subprocess,tempfile,time,zipfile
 from ctypes import wintypes as w

@@ -24,6 +24,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
       - name: Matrix scope, exact evidence and archive contracts
         working-directory: servidor_v2/unity_r1/r31
         run: python -m unittest -v
