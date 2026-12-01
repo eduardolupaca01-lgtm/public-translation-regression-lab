@@ -17,13 +17,19 @@ from pathlib import Path, PurePosixPath
 _UNITY_R40_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_UNITY_R40_DIR))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r41"))
+sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r42"))
 from structured import (
     MAX_DOCUMENT_BYTES,
     SCHEMA as STRUCTURED_READER_SCHEMA,
-    STRUCTURED_EXTENSIONS,
     build_translation_units,
-    parse_structured_bytes,
-    parse_structured_text,
+)
+from extended import (
+    SCHEMA as EXTENDED_READER_SCHEMA,
+    EXTENDED_STRUCTURED_EXTENSIONS,
+    build_dynamic_template_inventory,
+    is_player_facing_field,
+    parse_extended_structured_bytes,
+    parse_extended_structured_text,
 )
 
 SCHEMA = "ia-unity-r40-readonly-inventory-v1"
@@ -386,7 +392,7 @@ def extract_textasset_tree(tree, relative_path, path_id="unknown"):
             "reason": reason,
         }]
     asset_location = relative_path + "#TextAsset:" + str(path_id) + "/" + name
-    structured = parse_structured_text(text, Path(name).suffix, asset_location)
+    structured = parse_extended_structured_text(text, Path(name).suffix, asset_location)
     if structured["state"] == "parsed":
         for item in structured["entries"]:
             item["asset_name"] = name
@@ -413,22 +419,72 @@ def extract_textasset_tree(tree, relative_path, path_id="unknown"):
     }], []
 
 
-def extract_component_tree(tree, relative_path, type_name, path_id="unknown"):
+def _walk_custom_fields(value, prefix="", depth=0, budget=None, stats=None):
+    if budget is None:
+        budget = [0]
+    if stats is None:
+        stats = {"string_fields_seen": 0, "string_fields_ignored": 0}
+    if depth > 12 or budget[0] >= 10000:
+        return [], stats
+    found = []
+    if isinstance(value, dict):
+        for key in sorted(value.keys(), key=lambda item: str(item).casefold()):
+            if not isinstance(key, str):
+                continue
+            child = value[key]
+            budget[0] += 1
+            location = (prefix + "/" + key) if prefix else key
+            if isinstance(child, (str, bytes, bytearray, memoryview)):
+                stats["string_fields_seen"] += 1
+                if is_player_facing_field(key):
+                    found.append((location, child))
+                else:
+                    stats["string_fields_ignored"] += 1
+            elif isinstance(child, (dict, list, tuple)):
+                nested, stats = _walk_custom_fields(child, location, depth + 1, budget, stats)
+                found.extend(nested)
+            if budget[0] >= 10000:
+                break
+    elif isinstance(value, (list, tuple)):
+        for index, child in enumerate(value):
+            budget[0] += 1
+            location = prefix + "[" + str(index) + "]"
+            if isinstance(child, (dict, list, tuple)):
+                nested, stats = _walk_custom_fields(child, location, depth + 1, budget, stats)
+                found.extend(nested)
+            elif isinstance(child, (str, bytes, bytearray, memoryview)):
+                stats["string_fields_seen"] += 1
+                stats["string_fields_ignored"] += 1
+            if budget[0] >= 10000:
+                break
+    return found, stats
+
+
+def extract_component_tree(tree, relative_path, type_name, path_id="unknown", allow_custom=False):
     entries, issues = [], []
-    for field_path, raw_value in _walk_known_fields(tree):
+    if allow_custom:
+        fields, stats = _walk_custom_fields(tree)
+    else:
+        fields = _walk_known_fields(tree)
+        stats = {"string_fields_seen": 0, "string_fields_ignored": 0}
+    for field_path, raw_value in fields:
         text, reason = _decode_text(raw_value)
         if reason:
             continue
         entries.append({
-            "source_kind": "unity_serialized_component",
+            "source_kind": "unity_custom_component_candidate" if allow_custom else "unity_serialized_component",
             "context": relative_path + "#" + str(type_name) + ":" + str(path_id) + "/" + field_path,
+            "source_location": relative_path + "#" + str(type_name) + ":" + str(path_id) + "/" + field_path,
             "component_type": str(type_name)[:128],
             "field": field_path,
+            "field_detection": "r42_semantic_allowlist" if allow_custom else "r40_known_field_allowlist",
             "text": text,
         })
         if len(entries) >= MAX_ENTRIES_PER_CONTAINER:
             issues.append({"code": "UNITY_R40_COMPONENT_ENTRY_LIMIT", "path": relative_path})
             break
+    if allow_custom:
+        return entries, issues, stats
     return entries, issues
 
 
@@ -448,6 +504,10 @@ def _worker_extract(raw):
     object_count = 0
     textasset_count = 0
     surface_count = 0
+    custom_count = 0
+    custom_with_text_count = 0
+    custom_string_fields_seen = 0
+    custom_string_fields_ignored = 0
     total_text_chars = 0
     for obj in objects:
         object_count += 1
@@ -460,8 +520,9 @@ def _worker_extract(raw):
             type_name = str(type_name)
         folded = type_name.casefold()
         is_textasset = folded == "textasset"
+        is_custom_mono = folded == "monobehaviour"
         is_surface = any(token in folded for token in SURFACE_TYPE_HINTS)
-        if not (is_textasset or is_surface):
+        if not (is_textasset or is_surface or is_custom_mono):
             continue
         try:
             tree = obj.read_typetree()
@@ -469,6 +530,15 @@ def _worker_extract(raw):
             if is_textasset:
                 found, warnings = extract_textasset_tree(tree, "<container>", path_id)
                 textasset_count += 1
+            elif is_custom_mono:
+                found, warnings, field_stats = extract_component_tree(
+                    tree, "<container>", type_name, path_id, allow_custom=True
+                )
+                custom_count += 1
+                custom_string_fields_seen += field_stats["string_fields_seen"]
+                custom_string_fields_ignored += field_stats["string_fields_ignored"]
+                if found:
+                    custom_with_text_count += 1
             else:
                 found, warnings = extract_component_tree(tree, "<container>", type_name, path_id)
                 surface_count += 1
@@ -494,7 +564,11 @@ def _worker_extract(raw):
         "objects_seen": object_count,
         "textassets_seen": textasset_count,
         "surface_objects_seen": surface_count,
-        "other_objects_skipped": max(0, object_count - textasset_count - surface_count),
+        "custom_monobehaviours_seen": custom_count,
+        "custom_monobehaviours_with_text": custom_with_text_count,
+        "custom_string_fields_seen": custom_string_fields_seen,
+        "custom_string_fields_ignored": custom_string_fields_ignored,
+        "other_objects_skipped": max(0, object_count - textasset_count - surface_count - custom_count),
         "entries": entries[:MAX_ENTRIES_PER_CONTAINER],
         "issues": issues[:1000],
     }
@@ -688,7 +762,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         if raw is not None and "streaming_text_candidate" in categories:
             suffix = path.suffix.casefold()
             if suffix in STRUCTURED_EXTENSIONS:
-                structured = parse_structured_bytes(raw, suffix, relative)
+                structured = parse_extended_structured_bytes(raw, suffix, relative)
                 record["structured_state"] = structured["state"]
                 record["structured_schema"] = structured.get("schema")
                 record["structured_entries"] = len(structured["entries"])
@@ -764,6 +838,10 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             record["objects_seen"] = parsed.get("objects_seen", 0)
             record["textassets_seen"] = parsed.get("textassets_seen", 0)
             record["surface_objects_seen"] = parsed.get("surface_objects_seen", 0)
+            record["custom_monobehaviours_seen"] = parsed.get("custom_monobehaviours_seen", 0)
+            record["custom_monobehaviours_with_text"] = parsed.get("custom_monobehaviours_with_text", 0)
+            record["custom_string_fields_seen"] = parsed.get("custom_string_fields_seen", 0)
+            record["custom_string_fields_ignored"] = parsed.get("custom_string_fields_ignored", 0)
             record["other_objects_skipped"] = parsed.get("other_objects_skipped", 0)
         elif raw is not None and is_binary_unity and not parse_unity_objects:
             record["parse_state"] = "inventory_only_parse_disabled"
@@ -778,6 +856,8 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         str(row.get("text", "")),
     ))
     translation_units = build_translation_units(entries)
+    dynamic_templates, template_issues = build_dynamic_template_inventory(entries)
+    issues.extend(template_issues)
     issues.sort(key=lambda row: (row.get("path", "").casefold(), row.get("code", "")))
     counts = {
         "files_scanned": scanned,
@@ -790,6 +870,12 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "text_entries": len(entries),
         "translation_units": len(translation_units),
         "deduplicated_occurrences": len(entries) - len(translation_units),
+        "dynamic_template_units": len(dynamic_templates),
+        "dynamic_template_occurrences": sum(row["occurrence_count"] for row in dynamic_templates),
+        "custom_monobehaviours_seen": sum(row.get("custom_monobehaviours_seen", 0) for row in files),
+        "custom_monobehaviours_with_text": sum(row.get("custom_monobehaviours_with_text", 0) for row in files),
+        "custom_string_fields_seen": sum(row.get("custom_string_fields_seen", 0) for row in files),
+        "custom_string_fields_ignored": sum(row.get("custom_string_fields_ignored", 0) for row in files),
         "structured_documents": sum("structured_state" in row for row in files),
         "structured_documents_parsed": sum(row.get("structured_state") == "parsed" for row in files),
         "structured_entries": sum(row.get("structured_entries", 0) for row in files),
@@ -805,7 +891,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "PENDING", "INVALID", "OVERSIZE", "CHANGED", "DISABLED", "BUDGET",
     )
     blocking = any(
-        item.get("code", "").startswith("UNITY_R41_")
+        item.get("code", "").startswith(("UNITY_R41_", "UNITY_R42_"))
         or item.get("code", "").endswith(blocking_suffixes)
         or "PARSE_FAILED" in item.get("code", "")
         or "NOT_LINGUISTIC" in item.get("code", "")
@@ -822,11 +908,15 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "native_render_certified": False,
         "complete": not blocking,
         "structured_reader_schema": STRUCTURED_READER_SCHEMA,
+        "extended_reader_schema": EXTENDED_READER_SCHEMA,
         "coverage": {
             "streamingassets_plain_text": "bounded_documents_only",
-            "streamingassets_structured_formats": "r41_explicit_schemas_only",
-            "textasset_structured_formats": "r41_explicit_schemas_only",
+            "streamingassets_structured_formats": "r41_json_csv_xml_plus_r42_tsv_yaml_gettext_po",
+            "textasset_structured_formats": "r41_json_csv_xml_plus_r42_tsv_yaml_gettext_po",
             "contextual_deduplication": "exact_text_language_and_context_group",
+            "custom_monobehaviours": "r42_semantic_field_allowlist_only",
+            "dynamic_template_analysis": "static_placeholder_and_markup_evidence_only",
+            "runtime_generated_text": "templates_detected_no_live_runtime_values",
             "textasset": "read_when_unitypy_type_tree_and_text_decode_succeed",
             "known_serialized_surface_fields": "allowlist_only",
             "custom_monobehaviours": "not_scanned",
@@ -843,6 +933,8 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "files": files,
         "text_entries": entries,
         "translation_units": translation_units,
+        "dynamic_templates": dynamic_templates,
+        "template_analysis_issues": template_issues,
         "issues": issues,
         "interpretation": (
             "Inventory and extracted strings are evidence candidates only. They do not prove "
