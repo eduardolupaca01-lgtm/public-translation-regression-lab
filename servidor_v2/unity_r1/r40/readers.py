@@ -427,6 +427,7 @@ def _worker_extract(raw):
         "objects_seen": object_count,
         "textassets_seen": textasset_count,
         "surface_objects_seen": surface_count,
+        "other_objects_skipped": max(0, object_count - textasset_count - surface_count),
         "entries": entries[:MAX_ENTRIES_PER_CONTAINER],
         "issues": issues[:1000],
     }
@@ -518,10 +519,16 @@ def _streaming_document(raw, relative, suffix):
             "field": "document",
             "text": text,
         }
+        issue = None
+    elif suffix in WHOLE_DOCUMENT_EXTENSIONS:
+        entry = None
+        record["state"] = "document_character_limit"
+        issue = {"code": "UNITY_R40_STREAMING_TEXT_CHARACTER_LIMIT", "path": relative}
     else:
         entry = None
         record["state"] = "structured_candidate_schema_not_selected"
-    return (record, entry), None
+        issue = {"code": "UNITY_R40_STRUCTURED_SCHEMA_PENDING", "path": relative}
+    return (record, entry), issue
 
 
 def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy_parser=None):
@@ -649,6 +656,10 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             record["objects_seen"] = parsed.get("objects_seen", 0)
             record["textassets_seen"] = parsed.get("textassets_seen", 0)
             record["surface_objects_seen"] = parsed.get("surface_objects_seen", 0)
+            record["other_objects_skipped"] = parsed.get("other_objects_skipped", 0)
+        elif raw is not None and is_binary_unity and not parse_unity_objects:
+            record["parse_state"] = "inventory_only_parse_disabled"
+            issues.append({"code": "UNITY_R40_UNITYPY_PARSE_DISABLED", "path": relative})
 
         files.append(record)
 
@@ -664,10 +675,18 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "assetbundle_candidates": sum("assetbundle_candidate" in row["categories"] for row in files),
         "serialized_unity_candidates": sum("serialized_unity_candidate" in row["categories"] for row in files),
         "text_entries": len(entries),
+        "textassets_seen": sum(row.get("textassets_seen", 0) for row in files),
+        "surface_objects_seen": sum(row.get("surface_objects_seen", 0) for row in files),
+        "other_serialized_objects_skipped": sum(row.get("other_objects_skipped", 0) for row in files),
     }
+    blocking_suffixes = (
+        "LIMIT", "FAILED", "SKIPPED", "UNSUPPORTED", "HELD", "UNAVAILABLE",
+        "PENDING", "INVALID", "OVERSIZE", "CHANGED", "DISABLED",
+    )
     blocking = any(
-        item.get("code", "").endswith(("LIMIT", "FAILED", "SKIPPED", "UNSUPPORTED", "HELD"))
+        item.get("code", "").endswith(blocking_suffixes)
         or "PARSE_FAILED" in item.get("code", "")
+        or "NOT_LINGUISTIC" in item.get("code", "")
         for item in issues
     )
     return {
@@ -680,6 +699,15 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "install_allowed": False,
         "native_render_certified": False,
         "complete": not blocking,
+        "coverage": {
+            "streamingassets_plain_text": "bounded_documents_only",
+            "streamingassets_structured_formats": "schema_pending",
+            "textasset": "read_when_unitypy_type_tree_and_text_decode_succeed",
+            "known_serialized_surface_fields": "allowlist_only",
+            "custom_monobehaviours": "not_scanned",
+            "runtime_generated_text": "not_scanned",
+            "all_game_text_covered": False,
+        },
         "counts": counts,
         "files": files,
         "text_entries": entries,
