@@ -47,8 +47,11 @@ def main():
             "same_package_gui_install_restore":True,"cached_reinstall_twice":True,
             "mono_resources":{k:v[1] for k,v in a.MONO_TARGETS.items()},
             "il2cpp_resources":{k:v[1] for k,v in a.IL_TARGETS.items()},
-            "native_inventory_render_certified":False,"all_versions_certified":False,
-            "arbitrary_game_install_certified":False,"remaining_native_sdk_gate":"activated official editor required",
+            "native_inventory_render_certified":False,"native_render_inventory_certified":False,
+            "native_render_runtime_certified":False,"native_render_certified":False,
+            "coverage_complete":False,"general_install_supported":False,
+            "all_versions_certified":False,"arbitrary_game_install_certified":False,
+            "remaining_native_sdk_gate":"activated official editor required",
             "release_scope":"bounded Unity test delivery; unknown games diagnostics only"}
     with v.out.open("x",encoding="utf8") as stream:json.dump(result,stream,indent=2)
     print("UNITY_R36_PACKAGE_ACCEPTANCE "+json.dumps(result),flush=True)
