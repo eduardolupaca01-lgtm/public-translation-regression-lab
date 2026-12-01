@@ -68,7 +68,7 @@ def _make_entries(rows, source_format, base_location, source_schema):
     if not isinstance(rows, list) or len(rows) > MAX_ROWS:
         raise StructuredError("UNITY_R41_ROW_COUNT")
     entries = []
-    seen = set()
+    seen_rows = set()
     total_chars = 0
     for index, row in enumerate(rows, 1):
         if not isinstance(row, dict):
@@ -86,16 +86,16 @@ def _make_entries(rows, source_format, base_location, source_schema):
             "context_group",
             MAX_CONTEXT_GROUP_CHARS,
         )
+        row_identity = (context, key)
+        if row_identity in seen_rows:
+            raise StructuredError("UNITY_R41_DUPLICATE_LOCALIZATION_ENTRY")
+        seen_rows.add(row_identity)
         for language in LANGUAGES:
             if language not in row:
                 continue
             source = _safe_string(row[language], language, MAX_TEXT_CHARS, allow_empty=True)
             if not source.strip():
                 continue
-            identity = (context, key, language)
-            if identity in seen:
-                raise StructuredError("UNITY_R41_DUPLICATE_LOCALIZATION_ENTRY")
-            seen.add(identity)
             total_chars += len(source)
             if total_chars > MAX_TOTAL_CHARS:
                 raise StructuredError("UNITY_R41_DOCUMENT_TEXT_BUDGET")
@@ -195,6 +195,8 @@ def _parse_xml(text, base_location):
                 raise StructuredError("UNITY_R41_XML_MIXED_CONTENT")
         if not seen_languages:
             raise StructuredError("UNITY_R41_XML_ENTRY_WITHOUT_LANGUAGE")
+        if child.tail and child.tail.strip():
+            raise StructuredError("UNITY_R41_XML_MIXED_CONTENT")
         rows.append(row)
         if len(rows) > MAX_ROWS:
             raise StructuredError("UNITY_R41_ROW_COUNT")
