@@ -357,19 +357,15 @@ def _decode_textasset_payload(value):
         if len(raw) > MAX_DOCUMENT_BYTES:
             return None, "textasset-document-size"
         try:
-            if raw.startswith(b"\\xef\\xbb\\xbf"):
-                text = raw.decode("utf-8-sig", "strict")
-            elif raw.startswith(b"\\xff\\xfe"):
-                text = raw.decode("utf-16", "strict")
-            elif raw.startswith(b"\\xfe\\xff"):
+            if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
                 text = raw.decode("utf-16", "strict")
             else:
-                text = raw.decode("utf-8", "strict")
+                text = raw.decode("utf-8-sig", "strict")
         except UnicodeError:
             return None, "unsupported-encoding"
     else:
         return None, "not-text-value"
-    if "\\x00" in text or len(text.encode("utf-8", "replace")) > MAX_DOCUMENT_BYTES:
+    if "\x00" in text or len(text.encode("utf-8", "replace")) > MAX_DOCUMENT_BYTES:
         return None, "textasset-document-size-or-nul"
     if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
         return None, "textasset-surrogate"
