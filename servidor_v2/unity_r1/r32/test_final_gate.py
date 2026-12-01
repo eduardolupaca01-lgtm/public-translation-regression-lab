@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import final_gate as g
+import r32_memory as memory
 
 class FinalGateContracts(unittest.TestCase):
     def inputs(self):
@@ -14,6 +15,8 @@ class FinalGateContracts(unittest.TestCase):
             "r30_plan_sha256":g.PLAN,"profiles":g.PROFILES[:],"il2cpp_rows":20,"fresh_neural_calls":18,
             "original_files":85,"universal_release":False,"all_versions_certified":False,
             "preview_sha256":preview,"worker_sha256":worker,"resource_sha256":dict(g.TARGETS)}
+        fake=[{"role":r,"answer":"Controlled answer "+r} for r in memory.ROLES]
+        build["context_memory"]=memory.compare(fake,copy.deepcopy(fake),lambda row,answer:answer)
         bridge={"schema":"unity-r26-bridge-v1","run":run,"commit":commit,"profile":g.PROFILES[0],
                 "gui_pass":True,"preview_sha256":preview,
                 "proof":{"schema":"unity-r26-frozen-hashes-v1","worker_sha256":worker,
@@ -62,6 +65,12 @@ class FinalGateContracts(unittest.TestCase):
         a=self.inputs();a[2]["sessions"][0]["spanish_ids"].pop()
         with self.assertRaises(ValueError):g.verify(*a)
         a=self.inputs();a[2]["frozen_output_sha256"]["quest"]="0"*64
+        with self.assertRaises(ValueError):g.verify(*a)
+
+    def test_context_memory_audit_required(self):
+        a=self.inputs();del a[0]["context_memory"]
+        with self.assertRaises(ValueError):g.verify(*a)
+        a=self.inputs();a[0]["context_memory"]["divergent_answers_installed"]=True
         with self.assertRaises(ValueError):g.verify(*a)
 
     def test_duplicate_keys_rejected(self):

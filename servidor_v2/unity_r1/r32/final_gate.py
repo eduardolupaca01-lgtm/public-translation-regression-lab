@@ -9,6 +9,7 @@ import json
 import os
 import re
 from pathlib import Path
+import r32_memory as memory
 
 SHA=re.compile(r"[0-9a-f]{64}\Z")
 COMMIT=re.compile(r"[0-9a-f]{40}\Z")
@@ -55,6 +56,8 @@ def verify(build,bridge,mono,links,run,commit):
              build.get("fresh_neural_calls"),build.get("original_files"))==
             ("46362976831",318,"46546873550","46541930993",PLAN,PROFILES,20,18,85),"BUILD_SCOPE")
     require(build.get("universal_release") is False and build.get("all_versions_certified") is False,"BUILD_SCOPE_PROMOTION")
+    require(PLAN==memory.PLAN_PIN,"MEMORY_PLAN_PIN")
+    memory.validate(build.get("context_memory"))
     require(sha(build.get("preview_sha256")) and sha(build.get("worker_sha256")) and
             build.get("resource_sha256")==TARGETS,"BUILD_HASHES")
     preview=build["preview_sha256"];worker=build["worker_sha256"]

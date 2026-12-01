@@ -1,4 +1,4 @@
-name: Servidor Unity R32 Fix2 - independent OPUS identity and early failure diagnostics
+name: Servidor Unity R32 Fix3 - verified contextual memory and live inference audit
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]

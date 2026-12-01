@@ -5,6 +5,7 @@ from pathlib import Path
 from player import ordinary,inside,digest,relative_parts,read_json
 from installer import canonical
 from loose_catalog import _write_new
+import r32_memory as memory
 MAX=64*1024**2
 CACHE="r32-il2cpp"
 RECEIPT="receipt.json"
@@ -47,15 +48,19 @@ def state_hashes(actual,original,targets,owned):
     if not owned and any(values):raise ValueError("r32-foreign-translation")
     return "installed" if all(values) else "pending" if any(values) else "restored" if owned else "available"
 
-def metadata(pin,calls):
+def metadata(pin,calls,context_memory=None):
     if type(calls)!=int or not 0<=calls<=18:raise ValueError("r32-neural-count")
-    return {"schema":"ia-unity-r32-journal-v1","approval_sha256":pin,"neural_calls":calls}
+    result={"schema":"ia-unity-r32-journal-v1","approval_sha256":pin,"neural_calls":calls}
+    if context_memory is not None:
+        result["schema"]="ia-unity-r32-journal-v2"
+        result["context_memory"]=memory.validate(context_memory)
+    return result
 def payload_paths(cache,i):return cache/("%02d-old.bin"%i),cache/("%02d-new.bin"%i)
 
 def check_cache(cache,targets,pin):
     if not ordinary(cache,True):raise ValueError("r32-cache-directory")
     receipt=read_json(file(inside(cache,RECEIPT)),4096)
-    if not isinstance(receipt,dict) or receipt!=metadata(pin,receipt.get("neural_calls")):
+    if not isinstance(receipt,dict) or receipt!=metadata(pin,receipt.get("neural_calls"),receipt.get("context_memory")):
         raise ValueError("r32-cache-identity")
     names={RECEIPT}
     for i,(_,pins) in enumerate(targets.items()):
@@ -65,7 +70,7 @@ def check_cache(cache,targets,pin):
     if {p.name for p in cache.iterdir()}!=names:raise ValueError("r32-cache-contents")
     return receipt
 
-def publish_cache(root,side,targets,candidate,pin,calls):
+def publish_cache(root,side,targets,candidate,pin,calls,context_memory=None):
     cache=side/CACHE
     if present(cache):raise ValueError("r32-cache-exists")
     staging=Path(tempfile.mkdtemp(prefix=".r32-stage-",dir=side))
@@ -76,7 +81,7 @@ def publish_cache(root,side,targets,candidate,pin,calls):
             if (sha(original),sha(output))!=(old,new):raise ValueError("r32-candidate-hash")
             a,b=payload_paths(staging,i)
             _write_new(a,original);_write_new(b,output)
-        _write_new(staging/RECEIPT,canonical(metadata(pin,calls)))
+        _write_new(staging/RECEIPT,canonical(metadata(pin,calls,context_memory)))
         check_cache(staging,targets,pin)
         if present(cache):raise ValueError("r32-cache-race")
         os.rename(staging,cache)

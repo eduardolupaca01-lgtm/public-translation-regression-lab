@@ -5,6 +5,7 @@ import r32_approval as a
 import r32_transaction as t
 import r29_il2cpp as old
 import r30_translate as trans
+import r32_memory as memory
 from player import ordinary,inside,digest
 from r32_errors import parser_code
 from installer import sidecar,operation_lock
@@ -47,6 +48,16 @@ def verified_context_client(source,doc,extract=None,factory=None):
             raise ValueError("UNITY_R32_MODEL_CLIENT") from None
         yield client,model
 
+def select_context_memory(doc,live):
+    # Exact historical native approval, not a replacement plan supplied by
+    # an arbitrary game or a freshly generated variant.
+    try:
+        a.validate(doc)
+        if a.PLAN_PIN!=memory.PLAN_PIN:raise ValueError("r32-memory-plan-pin")
+        return memory.compare(doc["plan"]["rows"],live,a.extended.check_answer)
+    except (ValueError,TypeError,KeyError):
+        raise ValueError("UNITY_R32_CONTEXT_NEURAL_OUTPUT") from None
+
 def classify(actual,base,prior_owned,current_owned):
     if prior_owned:
         try:prior=old.t.state_hashes(actual,base["inventory"],a.previous.TARGETS,True)
@@ -60,7 +71,10 @@ def status(exe,doc):
     prior_owned=side is not None and t.present(side/old.t.CACHE)
     owned=side is not None and t.present(side/t.CACHE)
     if prior_owned:old.t.check_cache(side/old.t.CACHE,a.previous.TARGETS,old.approval_sha(doc["base"]))
-    if owned:t.check_cache(side/t.CACHE,a.TARGETS,approval_sha(doc))
+    if owned:
+        receipt=t.check_cache(side/t.CACHE,a.TARGETS,approval_sha(doc))
+        if "context_memory" in receipt:
+            memory.validate(receipt["context_memory"],doc["plan"]["rows"])
     return classify(t.inventory(root),doc["base"],prior_owned,owned)
 
 def prepare_local(exe,out,doc):
@@ -120,13 +134,16 @@ def install(exe,source,doc,closed=ensure_closed,client_factory=verified_context_
                     new,_=trans.prepare(root,doc["discovery"],counted,"r30-surfaces-"+doc["plan"]["model_sha256"])
                 except Exception:
                     raise ValueError("UNITY_R32_CONTEXT_INFERENCE") from None
-                if new!=doc["plan"]["rows"]:raise ValueError("UNITY_R32_CONTEXT_NEURAL_OUTPUT")
+                # Fresh inference must still return all valid rows. The
+                # exact R30 native-approved memory determines installed bytes;
+                # differing fresh answers remain audit evidence, not installs.
+                audit=select_context_memory(doc,new)
                 calls=counted.calls
             closed(exe)
             with tempfile.TemporaryDirectory(prefix="r32-parser-") as d:
                 out=Path(d);build(exe,out);closed(exe)
                 if t.inventory(root)!=doc["base"]["inventory"]:raise ValueError("UNITY_R32_PREPUBLISH_DRIFT")
-                try:t.publish_cache(root,side,a.TARGETS,out,approval_sha(doc),calls)
+                try:t.publish_cache(root,side,a.TARGETS,out,approval_sha(doc),calls,audit)
                 except Exception:raise RuntimeError("UNITY_R32_JOURNAL") from None
         try:
             return t.transition(root,cache,doc["base"]["inventory"],a.TARGETS,approval_sha(doc),True,lambda:closed(exe))

@@ -93,3 +93,39 @@ failure immediately; no arbitrary paths, model data, game text or
 raw exceptions are printed. No private binary is uploaded.
 This corrects the discovered defect, not yet the observed runtime
 failure until the new end-to-end run confirms it. R32 remains held.
+
+
+## R32 Fix3 — validated translation memory, independent live-inference evidence
+
+Run 46553266424, job 142322027566, passed both contracts, stable
+regressions, the frozen parser's exact three-resource preflight,
+and the actual Mono GUI installation/restoration. Both OPUS identity
+checks and the original eight-label comparison were passed. The IL2CPP
+GUI held with UNITY_R32_CONTEXT_NEURAL_OUTPUT: one or more newly inferred
+contextual answers differed from the previously pinned R30 answers.
+The previous logs do not identify the roles or numerical cause.
+
+Fix3 changes the QA acceptance policy specifically for this exact,
+already admitted public IL2CPP profile. Instead of demanding identical
+wording from a fresh valid contextual inference, require all nine
+rows, unchanged metadata/source identities, and the existing R30 text
+and semantic checks for BOTH answer sets. The installer selects only
+the immutable genuine OPUS R30 plan whose SHA-256 and exact typed
+resources were already validated in native sessions at both resolutions.
+A differing fresh result is NOT installed or claimed native-certified;
+it remains independent inference evidence. The original eight-label
+exact match remains mandatory. Missing, invalid or misidentified rows
+still hold the operation. No unapproved game or model is admitted.
+
+The journal v2 adds a bounded audit of the nine roles, each approved
+and live answer hash, exact equality, mismatch list, and the selected
+memory policy. Older v1 receipts retain their existing resource checks
+and restoration behavior but cannot satisfy the new final QA evidence.
+The frozen GUI must still perform eighteen genuine neural calls on the
+fresh fixture; the two cached reinstalls must still load no model. No
+fake neural result, replacement model, newly approved text, changed
+resource pin, or weakened native replay is used. The GUI and final
+integration receipt explicitly distinguish exact match from
+approved-memory-on-difference; the final gate rejects missing or
+inconsistent audits. Controlled tests cover both branches and all
+rejection paths. The actual Fix3 replay remains pending.

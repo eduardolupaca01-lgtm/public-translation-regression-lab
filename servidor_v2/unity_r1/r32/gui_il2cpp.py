@@ -7,6 +7,7 @@ from ctypes import wintypes as w
 from pathlib import Path
 import r32_approval as approval
 import r32_transaction as txn
+import r32_memory as memory
 from r32_errors import CODES
 def smoke(exe,game,doc):
     if sys.platform!="win32":raise RuntimeError("Windows required")
@@ -114,6 +115,10 @@ def smoke(exe,game,doc):
         receipt=txn.check_cache(cache,approval.TARGETS,approval.m.labels.sha(approval.m.labels.encode(doc)))
         if receipt["neural_calls"]!=18:
             raise RuntimeError("r32-fresh-neural-count")
+        audit=memory.validate(receipt.get("context_memory"),doc["plan"]["rows"])
+        print("UNITY_R32_CONTEXT_MEMORY mode="+audit["mode"]+
+              " matching="+str(audit["matching_rows"])+
+              " different="+(",".join(audit["different_rows"]) or "none"),flush=True)
         click(h,123)
         wait("restored",lambda:enabled(item(h,122)) and matches(0),180)
         if txn.inventory(game.parent)!=doc["base"]["inventory"]:
