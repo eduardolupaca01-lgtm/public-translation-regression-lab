@@ -48,7 +48,7 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
         raw = b"%YAML 1.1\n--- !u!114 &7\nMonoBehaviour:\n  m_Text: |\n    Long text\n"
         entries, issues = extract_yaml_fields(raw, "x.prefab")
         self.assertEqual(entries, [])
-        self.assertTrue(any(row["reason"] == "empty-or-block-scalar" for row in issues))
+        self.assertTrue(any(row["reason"] == "unsupported-yaml-block-scalar" for row in issues))
 
     def test_yaml_encoding_and_unbalanced_quoted_values_are_reported(self):
         entries, issues = extract_yaml_fields(b"\xff\xfe\x00", "x.prefab")
@@ -79,7 +79,7 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
                 {"m_Text": "Continuar"},
             ],
             "m_Tooltip": "Ayuda",
-            "unrelated": {"description": "Not a declared Unity text field"},
+            "unrelated": {"internalScriptName": "Not a declared Unity text field"},
         }
         entries, issues = extract_component_tree(tree, "sharedassets0.assets", "TMP_Dropdown", 77)
         self.assertEqual(issues, [])
@@ -212,6 +212,42 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
             self.assertFalse(first["native_render_certified"])
             self.assertFalse(first["translation_performed"])
             json.dumps(first, ensure_ascii=False)
+
+    def test_worker_extracts_textasset_and_known_surface_types_only(self):
+        from types import SimpleNamespace
+        from readers import _worker_extract
+        class FakeObject:
+            def __init__(self, name, path_id, tree):
+                self.type = SimpleNamespace(name=name)
+                self.path_id = path_id
+                self.tree = tree
+            def read_typetree(self):
+                return self.tree
+        fake_unitypy = SimpleNamespace(load=lambda raw: SimpleNamespace(objects=[
+            FakeObject("TextAsset", 1, {"m_Name": "lines", "m_Script": "TextAsset dialogue"}),
+            FakeObject("TextMeshProUGUI", 2, {"m_Text": "Texto visible"}),
+            FakeObject("MonoBehaviour", 3, {"m_Text": "Custom component is not assumed"}),
+            FakeObject("Sprite", 4, {"m_Name": "Internal sprite"}),
+        ]))
+        with patch.dict("sys.modules", {"UnityPy": fake_unitypy}):
+            result = _worker_extract(b"synthetic container")
+        self.assertEqual(result["status"], "parsed")
+        self.assertEqual(result["objects_seen"], 4)
+        self.assertEqual(result["textassets_seen"], 1)
+        self.assertEqual(result["surface_objects_seen"], 1)
+        self.assertEqual([row["text"] for row in result["entries"]], ["TextAsset dialogue", "Texto visible"])
+        self.assertNotIn("Custom component", json.dumps(result))
+        self.assertNotIn("Internal sprite", json.dumps(result))
+
+    def test_large_serialized_container_header_is_read_without_size_misclassification(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Game_Data/sharedassets0.assets", b"serialized fixture" + b"\x00" * 8192)
+            def fake_parser(raw, relative):
+                return {"status": "parsed", "entries": [], "issues": [], "objects_seen": 0}
+            report = scan(root, unitypy_parser=fake_parser)
+            self.assertEqual(report["files"][0]["parse_state"], "parsed")
+            self.assertFalse(any(row["code"] == "UNITY_R40_FILE_SIZE_OR_TYPE" for row in report["issues"]))
 
     def test_unitypy_worker_is_a_separate_cli_mode(self):
         import readers
