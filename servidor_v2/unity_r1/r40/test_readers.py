@@ -211,7 +211,8 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
             self.assertFalse(first["install_allowed"])
             self.assertFalse(first["native_render_certified"])
             self.assertFalse(first["translation_performed"])
-            self.assertEqual(first["coverage"]["custom_monobehaviours"], "r42_semantic_field_allowlist_only")
+            self.assertEqual(first["coverage"]["custom_monobehaviours"], "r45_semantic_scalar_and_named_collection_allowlist_only")
+            self.assertEqual(first["custom_collection_reader_schema"], "ia-unity-r45-semantic-custom-collection-reader-v1")
             self.assertEqual(first["coverage"]["runtime_generated_text"], "static_templates_only_no_live_values")
             self.assertEqual(first["surface_matrix_schema"], "ia-unity-r43-surface-coverage-diagnostics-v1")
             self.assertFalse(first["surface_coverage"]["coverage_complete"])
@@ -248,7 +249,7 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
             [row["text"] for row in result["entries"]],
             ["TextAsset dialogue", "Texto visible", "Custom component is not assumed"],
         )
-        self.assertEqual(result["entries"][2]["field_detection"], "r42_semantic_allowlist")
+        self.assertEqual(result["entries"][2]["field_detection"], "r45_semantic_scalar_field")
         self.assertNotIn("Internal sprite", json.dumps(result))
 
     def test_large_serialized_container_header_is_read_without_size_misclassification(self):
