@@ -8,6 +8,7 @@ import argparse,ctypes,json,os,re,shutil,subprocess,tempfile,time,zipfile
 from ctypes import wintypes as w
 from pathlib import Path
 import matrix as m
+import legacy_windows as lw
 from player import inspect,ordinary,digest,relative_parts
 
 SCHEMA="unity-r31-native-start-shard-v1"
@@ -61,26 +62,17 @@ def snapshot(root):
     if not result:raise ValueError("r31-native-empty-inventory")
     return result
 
-def windows_for(pid):
-    u=ctypes.WinDLL("user32",use_last_error=True)
-    cb=ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
-    def api(name,args,result):
-        f=getattr(u,name);f.argtypes=args;f.restype=result;return f
-    enum=api("EnumWindows",[cb,w.LPARAM],w.BOOL)
-    owner=api("GetWindowThreadProcessId",[w.HWND,ctypes.POINTER(w.DWORD)],w.DWORD)
-    visible=api("IsWindowVisible",[w.HWND],w.BOOL)
-    rect=api("GetClientRect",[w.HWND,ctypes.POINTER(w.RECT)],w.BOOL)
-    found=[]
-    @cb
-    def visit(hwnd,unused):
-        n=w.DWORD();owner(hwnd,ctypes.byref(n))
-        if n.value==pid and visible(hwnd):
-            b=w.RECT()
-            if rect(hwnd,ctypes.byref(b)) and b.right-b.left>=640 and b.bottom-b.top>=400:
-                found.append((b.right-b.left,b.bottom-b.top))
-        return True
-    enum(visit,0)
-    return sorted(found)
+def launch_modes(row):
+    # First repeat the already measured WARP configuration. Only the four
+    # exact failed builds may use bounded alternate legacy launch flags.
+    modes=[("d3d11-warp",("-force-d3d11","-force-driver-type-warp"))]
+    if lw.legacy_case(row):
+        modes.append(("d3d11-native",("-force-d3d11",)))
+        if row["version"] in ("5.0.0f4","5.6.2f1"):
+            modes.append(("d3d9-native",("-force-d3d9",)))
+        else:
+            modes.append(("publisher-default",()))
+    return modes
 
 def log_evidence(log,version):
     if not log.is_file():return {"engine_version_seen":False,"fatal":False}
@@ -89,38 +81,63 @@ def log_evidence(log,version):
     matches=re.findall(r"(?im)^\s*Initialize engine version:\s*([0-9][A-Za-z0-9.]+)",text)
     fatal=bool(re.search(r"AccessViolationException|NullReferenceException|Unhandled Exception|Crash!!!|"
                          r"Could not allocate memory|Failed to initialize graphics|Failed to load Player",text,re.I))
+    graphics=bool(re.search(r"Failed to initialize graphics|Failed to create (?:D3D|Direct3D)|"
+                            r"Failed to create graphics device",text,re.I))
+    lines=[line.strip()[:240] for line in text.splitlines() if re.search(
+        r"Initialize engine version|GfxDevice|Direct3D|D3D11|D3D9|Renderer:|Graphics device|"
+        r"screen selector|resolution dialog|failed to initialize graphics|AccessViolationException|"
+        r"NullReferenceException|Unhandled Exception|Crash!!!",line,re.I)]
     return {"engine_version_seen":bool(matches) and set(matches)=={version},
-            "observed_versions":sorted(set(matches)),"fatal":fatal}
+            "observed_versions":sorted(set(matches)),"fatal":fatal,
+            "graphics_failure":graphics,"startup_diagnostics":lines[-18:]}
 
-def one(row,root):
-    archive=root/"publisher.zip";m.r19.download(row,archive)
-    player=extract(archive,row,root/"player")
-    original=snapshot(player.parent);log=root/"native.log"
-    result={"version":row["version"],"variant":row["variant"],"backend":row["backend"],
-            "arch":row["arch"],"archive_sha256":row["sha256"],"pass":False,
-            "native_translation_certified":False,"scene_render_certified":False}
+def attempt(row,player,log,mode,flags):
+    legacy=lw.legacy_case(row)
+    result={"mode":mode,"pass":False,"startup_observed":False,
+            "owned_window_history":[],"selector_activation":None}
     args=[str(player),"-screen-width","800","-screen-height","600",
-          "-screen-fullscreen","0","-force-d3d11","-force-driver-type-warp","-logFile",str(log)]
+          "-screen-fullscreen","0",*flags,"-logFile",str(log)]
     proc=subprocess.Popen(args,cwd=player.parent,env=environment(),
                           stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
-        deadline=time.monotonic()+90;stable=None
+        probe=lw.Windows(proc.pid)
+        deadline=time.monotonic()+90;stable=None;stable_hwnd=None
+        activated=False
         while time.monotonic()<deadline:
             if proc.poll() is not None:raise RuntimeError("r31-native-exit:"+hex(proc.returncode&0xffffffff))
             observed=log_evidence(log,row["version"])
-            windows=windows_for(proc.pid)
             result["engine_log"]=observed
+            records=probe.inspect();summary=lw.summarize(records)
+            history=result["owned_window_history"]
+            if not history or history[-1]!=summary:
+                if len(history)>=16:history.pop(0)
+                history.append(summary)
             if observed["fatal"]:raise RuntimeError("r31-native-fatal-log")
-            if windows and observed["engine_version_seen"]:
-                if stable is None:stable=time.monotonic()
+            if legacy and not activated:
+                candidates=[(window,lw.selector(window,proc.pid)) for window in records]
+                candidates=[(window,button) for window,button in candidates if button is not None]
+                if len(candidates)>1:raise RuntimeError("r31-selector-ambiguous")
+                if candidates:
+                    window,button=candidates[0]
+                    result["selector_activation"]=probe.activate(window,button)
+                    activated=True
+                    stable=None;stable_hwnd=None
+                    time.sleep(.6)
+                    continue
+            ready=lw.player_windows(records,proc.pid,legacy)
+            if ready and observed["engine_version_seen"]:
+                window=ready[0]
+                if stable is None or stable_hwnd!=window["hwnd"]:
+                    stable=time.monotonic();stable_hwnd=window["hwnd"]
                 if time.monotonic()-stable>=6:
-                    result["owned_client_dimensions"]=list(max(windows))
+                    result["owned_client_dimensions"]=list(window["client"])
+                    result["owned_player_class"]=window["class"]
                     result["stable_seconds"]=round(time.monotonic()-stable,2)
                     result["startup_observed"]=True
                     break
-            else:stable=None
+            else:stable=None;stable_hwnd=None
             time.sleep(.5)
-        if not result.get("startup_observed"):raise RuntimeError("r31-native-start-timeout")
+        if not result["startup_observed"]:raise RuntimeError("r31-native-start-timeout")
     except Exception as e:
         result["failure"]=type(e).__name__+":"+str(e)[:180]
     finally:
@@ -129,10 +146,46 @@ def one(row,root):
             try:proc.wait(timeout=15)
             except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=10)
         result["stopped"]=proc.poll() is not None
-        result["original_files"]=len(original)
-        result["originals_unchanged"]=snapshot(player.parent)==original
-        result["pass"]=(result.get("startup_observed") is True and result["stopped"]
-                        and result["originals_unchanged"] and "failure" not in result)
+        result["pass"]=(result["startup_observed"] and result["stopped"] and "failure" not in result)
+    return result
+
+def may_retry(result):
+    if not result.get("stopped") or result.get("pass"):return False
+    failure=result.get("failure","")
+    log=result.get("engine_log",{})
+    # Do not hide a native script fault or unrelated fatal crash by changing
+    # the renderer. A documented graphics failure or absent owned window
+    # may be tested with a different native graphics configuration.
+    if log.get("fatal") and not log.get("graphics_failure"):return False
+    return ("r31-native-start-timeout" in failure or
+            "r31-selector-focus-held" in failure or
+            "r31-selector-activation-held" in failure or
+            bool(log.get("graphics_failure")))
+
+def one(row,root):
+    archive=root/"publisher.zip";m.r19.download(row,archive)
+    player=extract(archive,row,root/"player")
+    original=snapshot(player.parent)
+    result={"version":row["version"],"variant":row["variant"],"backend":row["backend"],
+            "arch":row["arch"],"archive_sha256":row["sha256"],"pass":False,
+            "native_translation_certified":False,"scene_render_certified":False,
+            "original_files":len(original),"attempts":[]}
+    for index,(mode,flags) in enumerate(launch_modes(row)):
+        value=attempt(row,player,root/("native-%d.log"%index),mode,flags)
+        value["originals_unchanged"]=snapshot(player.parent)==original
+        result["attempts"].append(value)
+        for key in ("engine_log","stopped","startup_observed","owned_client_dimensions",
+                    "owned_player_class","stable_seconds"):
+            if key in value:result[key]=value[key]
+            elif key in result:del result[key]
+        result["originals_unchanged"]=value["originals_unchanged"]
+        if not value["originals_unchanged"]:
+            result["failure"]="RuntimeError:r31-native-inventory-drift";break
+        if value["pass"]:
+            result["pass"]=True;result["accepted_mode"]=mode;break
+        if not may_retry(value):break
+    if not result["pass"] and "failure" not in result:
+        result["failure"]=result["attempts"][-1].get("failure","RuntimeError:r31-native-start-unproven")
     return result
 
 def shard(index,out):

@@ -4,7 +4,7 @@ All 64 archives are pinned by the previous R19/R23 manifests. Nothing is
 installed in a publisher game and no executable runs in this read-only lane.
 Scene names are internal fixture structure, NOT translatable player text.
 """
-import argparse,hashlib,json,re,shutil,stat,sys,tempfile,zipfile
+import argparse,hashlib,json,re,shutil,stat,struct,sys,tempfile,zipfile
 from pathlib import Path
 from collections import Counter
 HERE=Path(__file__).resolve().parent
@@ -76,30 +76,61 @@ def zip_index(z):
             files[name]=entry
     return files
 
-def scene_entries(files,exe):
+LEGACY_SCENE_VERSION="5.0.0f4"
+
+def legacy_serialized_head(header,size,version):
+    """Recognize a genuine direct-data SerializedFile by its bounded header.
+
+    5.0 uses old (9..21) serialized layouts; reject unrelated binary, invalid
+    lengths, absent exact revision, or a later-format file. File selection is
+    not scene acceptance: both named roots must still be parsed and verified.
+    """
+    if len(header)<21:return False
+    meta,reported,fmt,offset=struct.unpack_from(">IIII",header)
+    if not (9<=fmt<=21 and reported==size and 0<meta<=size-20
+            and 20<offset<=size and header[16] in (0,1)):
+        return False
+    end=header.find(b"\0",20)
+    return end>20 and header[20:end]==version.encode("ascii")
+
+def scene_entries(files,exe,version=None,legacy_header=None):
     data=exe[:-4]+"_Data"
-    matches={}
+    matches={};direct={}
+    standard={v.casefold() for v in SCENE_FILES}
     for name,entry in files.items():
         parts=name.split("/")
         if len(parts)<2 or parts[-2].casefold()!=data.casefold():
             continue
-        if parts[-1].casefold() not in {v.casefold() for v in SCENE_FILES}:
-            continue
         leaf=parts[-1].casefold()
-        if leaf in matches:raise ValueError("r31-ambiguous-scene-data")
-        matches[leaf]=(name,entry)
-    if not matches or sum(e.file_size for _,e in matches.values())>MAX_SCENES:
+        if leaf in direct:raise ValueError("r31-ambiguous-scene-data")
+        direct[leaf]=(name,entry)
+        if leaf in standard:matches[leaf]=(name,entry)
+    normal=("data.unity3d" in matches or {"level0","level1"}.issubset(matches))
+    if not normal:
+        if version!=LEGACY_SCENE_VERSION:
+            raise ValueError("r31-two-scenes-not-found")
+        # Both SHA-pinned 5.0.0f4 releases failed the filename-only gate.
+        # Do not presume whether mainData, shifted level numbering or an
+        # alternate serialized file name owns the scenes. Admit genuine
+        # direct-data files by known names/headers, then prove both roots.
+        for leaf,(name,entry) in sorted(direct.items()):
+            known=bool(re.fullmatch(r"level[0-9]{1,3}(?:\.assets)?",leaf))
+            header_ok=(legacy_header is not None and 0<entry.file_size<=MAX_SCENES
+                       and legacy_header(entry))
+            if known or header_ok:
+                matches[leaf]=(name,entry)
+        if not matches:
+            raise ValueError("r31-legacy-scene-files-not-found:"+repr(sorted(direct))[:240])
+    if not 1<=len(matches)<=32 or sum(e.file_size for _,e in matches.values())>MAX_SCENES:
         raise ValueError("r31-scene-data-size")
-    if "data.unity3d" not in matches and not {"level0","level1"}.issubset(matches):
-        raise ValueError("r31-two-scenes-not-found")
     return matches
 
 def sha(value):
     return hashlib.sha256(value).hexdigest()
 
-def check_scene_objects(objects):
-    counts=Counter();proof={};total=0
-    for obj in objects:
+def check_scene_objects(objects,require_distinct=False):
+    counts=Counter();proof={};total=0;root_files={}
+    for leaf,obj in objects:
         total+=1
         if total>250000:raise ValueError("r31-object-limit")
         if obj.type.name!="GameObject":continue
@@ -114,13 +145,19 @@ def check_scene_objects(objects):
                 rebuilt=obj.save_typetree(tree)
                 if not raw or rebuilt!=raw:
                     raise ValueError("r31-typed-no-op:"+name)
+                root_files[name]=(leaf,id(obj.assets_file))
                 proof[name]={"path_id":int(obj.path_id),"raw_sha256":sha(raw),
+                             "container":leaf,
+                             "serialized_file":str(obj.assets_file.name)[:180],
                              "no_op_bytes_equal":True}
     if set(counts)!=EXPECTED or any(v!=1 for v in counts.values()) or set(proof)!={"Foo","SecondRoot"}:
         raise ValueError("r31-scene-identity:"+repr(dict(counts)))
+    distinct=len(set(root_files.values()))==2
+    if require_distinct and not distinct:
+        raise ValueError("r31-legacy-two-serialized-scenes-unproven")
     return {"objects_examined":total,"named_fixture_objects":dict(counts),
-            "root_roundtrips":proof,"native_text_certified":False,
-            "player_data_modified":False}
+            "root_roundtrips":proof,"distinct_root_serialized_files":distinct,
+            "native_text_certified":False,"player_data_modified":False}
 
 def scene_probe(archive,row,exe):
     # Read one container at a time from bytes, so no file handle or writer
@@ -130,15 +167,23 @@ def scene_probe(archive,row,exe):
     environments=[];sources={}
     with zipfile.ZipFile(archive) as z:
         files=zip_index(z)
-        for leaf,(name,entry) in sorted(scene_entries(files,exe).items()):
+        def header_ok(entry):
+            with z.open(entry) as stream:header=stream.read(256)
+            return legacy_serialized_head(header,entry.file_size,row["version"])
+        entries=scene_entries(files,exe,row["version"],header_ok)
+        print("UNITY_R31_SCENE_LAYOUT "+json.dumps({"version":row["version"],
+            "variant":row["variant"],"selected":{leaf:entry.file_size for leaf,(_,entry) in entries.items()}},
+            sort_keys=True),flush=True)
+        for leaf,(name,entry) in sorted(entries.items()):
             if not 0<entry.file_size<=MAX_SCENES:raise ValueError("r31-scene-file-size")
             raw=z.read(entry)
             if len(raw)!=entry.file_size:raise ValueError("r31-scene-file-drift")
             sources[leaf]=sha(raw)
             env=UnityPy.load(raw)
             if not env.objects:raise ValueError("r31-empty-serialized-file:"+leaf)
-            environments.append(env)
-    result=check_scene_objects(obj for env in environments for obj in env.objects)
+            environments.append((leaf,env))
+    result=check_scene_objects(((leaf,obj) for leaf,env in environments for obj in env.objects),
+                              require_distinct=row["version"]==LEGACY_SCENE_VERSION)
     result["source_files"]=sources
     result["source"]=SCENE_SOURCE
     pinned(archive,row)

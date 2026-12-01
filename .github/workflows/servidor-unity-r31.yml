@@ -1,4 +1,4 @@
-name: Servidor Unity R31 - real multigeneration compile, scene and startup matrix
+name: Servidor Unity R31 Fix1 - legacy scene layout and checked native startup
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -62,7 +62,7 @@ jobs:
   native-start:
     needs: contracts
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 4

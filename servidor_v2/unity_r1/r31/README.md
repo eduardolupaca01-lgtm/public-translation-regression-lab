@@ -49,3 +49,54 @@ matrix cannot certify every version or arbitrary game. A licensed owner
 SDK and real player-facing fixture must be supplied to validate these
 remaining gaps; they must not be disguised by successful controlled tests.
 R32 packaging remains separately gated by the previous acceptance policy.
+
+
+## R31 Fix1 — exact 5.0 legacy scene layout and older Windows startup
+
+Run 46544943170 passed 62/64 real matrix cases, 15/16 matrix shards,
+both contracts and 8/12 actual startup cases. Both pinned Unity 5.0.0f4
+Mono archives (x86/x64) failed the *filename* precondition before scene
+parsing/compilation: r31-two-scenes-not-found. The exact alternative file
+layout was not captured in that log. Do not assume a specific layout.
+The 5.0-only fallback now enumerates bounded direct data entries with
+numbered level names and genuine version-matched SerializedFile headers,
+retaining the known mainData/container entries. It logs the actual
+selected archive names and sizes. Both original expected named roots,
+all nine object identities, byte-identical no-op roundtrips and distinct
+serialized root files must still verify. The standard filename gate for
+all other builds is unchanged. No archive is edited; the actual older
+layout must be confirmed by the new CI result.
+
+The original 5.0.0f4 x86 Mono, 5.6.2f1 x64 Mono, 2017.1.0f1 x64 Mono and
+2018.1.0f1 x86 IL2CPP players logged their exact version, stayed alive,
+and were stopped with original file hashes unchanged, but no qualifying
+window was recorded within 90 seconds. The previous detector filtered
+out small windows without recording class/title/controls. The publisher's
+FixtureBuild.Prepare does not disable old player configuration selectors.
+A waiting legacy resolution selector is therefore a specific hypothesis,
+not a proven cause from the old logs. Fix1 enumerates actual owned
+windows (including small or hidden ones) with bounded diagnostics and
+recognizes a real configuration dialog only when its class/title and
+unique, enabled, same-PID Play control plus Quit/Cancel or resolution
+combobox are observed. Only the four failed fixtures may receive this
+native button activation; ownership/ancestor/foreground are rechecked.
+No guessed click or other input. A configuration dialog never counts as
+engine startup. A stable visible real Unity window of at least 640x400,
+exact engine version, six seconds and stopped process remain mandatory.
+
+If these exact legacy configurations still fail on WARP, try the
+documented normal D3D11 driver and, for Unity 5 only, D3D9, otherwise
+the publisher's default graphics API. All attempts are bounded, record
+actual graphics/startup logs and windows, stop the process and verify
+the complete original inventory before any retry. Unrelated fatal
+exceptions hold; no batch/headless substitute. The other eight startup
+cases retain their previous graphics configuration. No new production
+route, user save or global preferences are edited. Only disposable
+GitHub-hosted public fixtures may run.
+
+Unity documentation for the old screen selector and graphics flags:
+https://docs.unity3d.com/es/530/Manual/CommandLineArguments.html
+https://docs.unity3d.com/es/2018.4/Manual/CommandLineArguments.html
+The new tests and full 64/12 regression are mandatory before closing R31.
+The two actual game profiles from R29/R30 are unchanged; there is no
+universal translation certification.

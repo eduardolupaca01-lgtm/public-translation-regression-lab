@@ -65,12 +65,23 @@ def collect(directory,schema,groups,rows):
                     or set(c.get("scene",{}).get("root_roundtrips",{}))!={"Foo","SecondRoot"}
                     or not all(x.get("no_op_bytes_equal") is True for x in c["scene"]["root_roundtrips"].values())):
                     raise ValueError("r31-case-scene")
+                if wanted[key]["version"]==m.LEGACY_SCENE_VERSION and c["scene"].get("distinct_root_serialized_files") is not True:
+                    raise ValueError("r31-legacy-scene-distinctness")
                 if wanted[key]["backend"]=="mono" and (c.get("api",{}).get("pass") is not True or
                     c["api"].get("owner_host",{}).get("success") is not True):
                     raise ValueError("r31-case-compile")
             else:
                 if c.get("startup_observed") is not True or c.get("originals_unchanged") is not True or c.get("stopped") is not True:
                     raise ValueError("r31-case-start")
+                attempts=c.get("attempts",[])
+                if (not attempts or attempts[-1].get("pass") is not True
+                        or c.get("accepted_mode")!=attempts[-1].get("mode")
+                        or not all(a.get("stopped") is True and a.get("originals_unchanged") is True for a in attempts)
+                        or not isinstance(c.get("owned_client_dimensions"),list)
+                        or len(c["owned_client_dimensions"])!=2
+                        or c["owned_client_dimensions"][0]<640 or c["owned_client_dimensions"][1]<400
+                        or c.get("stable_seconds",0)<6):
+                    raise ValueError("r31-native-attempt-proof")
             found[key]=c
     if shards!=set(range(groups)) or set(found)!=set(wanted):raise ValueError("r31-missing-evidence")
     return [found[m.identity(row)] for row in rows]
