@@ -15,6 +15,9 @@ sys.path.insert(0, str(HERE.parents[1] / "worker"))
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
+        if sys.argv[1] == "--unitypy-worker":
+            from readers import _worker_main
+            raise SystemExit(_worker_main())
         if sys.argv[1] == "--r47-diagnose":
             from diagnostic import main
             raise SystemExit(main(sys.argv[2:]))
