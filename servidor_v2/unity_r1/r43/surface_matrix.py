@@ -241,8 +241,8 @@ def _role_evidence(entries, dynamic_templates):
         metadata = " ".join(str(entry.get(key) or "") for key in (
             "context", "source_location", "field", "component_type", "source_kind",
         ))
-        metadata = re.sub(r"([a-z0-9])([A-Z])", r"\\1 \\2", metadata)
-        metadata = re.sub(r"([A-Z])([A-Z][a-z])", r"\\1 \\2", metadata).casefold()
+        metadata = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", metadata)
+        metadata = re.sub(r"([A-Z])([A-Z][a-z])", r"\1 \2", metadata).casefold()
         explicit_role = entry.get("content_role")
         matched_roles = {explicit_role} if isinstance(explicit_role, str) and explicit_role in ROLE_TERMS else set()
         matched_roles.update(
