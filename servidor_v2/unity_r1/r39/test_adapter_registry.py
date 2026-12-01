@@ -94,6 +94,7 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertEqual(readers["reader.streamingassets_structured_formats"]["state"], "explicit_json_csv_xml_tsv_yaml_gettext_po_schemas")
         self.assertEqual(readers["reader.contextual_translation_units"]["state"], "context_safe_dedup")
         self.assertEqual(readers["reader.dynamic_template_static_analysis"]["state"], "static_template_evidence_only")
+        self.assertEqual(readers["reader.surface_coverage_matrix"]["state"], "version_candidate_vs_inventory_evidence")
         self.assertEqual(readers["reader.visual_ocr"]["state"], "qa_only")
 
     def test_dialogue_choice_notification_and_tooltip_scopes_are_explicit(self):
