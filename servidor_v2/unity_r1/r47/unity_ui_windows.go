@@ -334,15 +334,15 @@ func unityR47InventoryDecode(raw []byte) (unityR47InventoryReport, error) {
 }
 
 func unityR47SafeRelativePath(value string) bool {
-    if value == "" || len(value) > 1024 || filepath.IsAbs(value) || strings.Contains(value, "\") {
-        return false
-    }
-    for _, part := range strings.Split(value, "/") {
-        if part == ".." || part == "." {
-            return false
-        }
-    }
-    return true
+	if value == "" || len(value) > 1024 || filepath.IsAbs(value) || strings.ContainsRune(value, rune(92)) {
+		return false
+	}
+	for _, part := range strings.Split(value, "/") {
+		if part == ".." || part == "." {
+			return false
+		}
+	}
+	return true
 }
 
 type cappedUnityInventoryOutput struct { buf bytes.Buffer }
@@ -399,105 +399,77 @@ func unityR47InventoryInspect(exe string, engine unityReport) (unityR47Inventory
 var iaUnityInventoryAction = unityR47InventoryInspect
 
 func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport, familyErr error,
-    pilot pilotReport, pilotErr error, inventory unityR47InventoryReport, inventoryErr error) string {
-    var b strings.Builder
-    b.WriteString(unityR37Report(engine, engineErr, family, familyErr, pilot, pilotErr))
-    b.WriteString("
-7. INVENTARIO DETALLADO Y COBERTURA R47
-")
-    if inventoryErr != nil {
-        b.WriteString("[IA_UNITY_R47_INVENTARIO_NO_VERIFICADO]
-")
-        b.WriteString("No se pudo completar el inventario estático. El diagnóstico de perfil anterior se conserva.
-")
-        return b.String()
-    }
-    fmt.Fprintf(&b, "Archivos examinados: %d; entradas de texto: %d; unidades contextuales: %d
-",
-        inventory.Counts.FilesScanned, inventory.Counts.TextEntries, inventory.Counts.TranslationUnits)
-    fmt.Fprintf(&b, "Plantillas dinámicas: %d (%d apariciones)
-",
-        inventory.Counts.DynamicTemplateUnits, inventory.Counts.DynamicTemplateOccurrences)
-    fmt.Fprintf(&b, "Componentes personalizados: %d vistos; %d con candidatos
-",
-        inventory.Counts.CustomMonoBehavioursSeen, inventory.Counts.CustomMonoBehavioursWithText)
-    fmt.Fprintf(&b, "Colecciones personalizadas: %d campos; %d valores vistos; %d extraídos; %d ignorados
-",
-        inventory.Counts.CustomCollectionFieldsSeen, inventory.Counts.CustomCollectionValuesSeen,
-        inventory.Counts.CustomCollectionValuesExtracted, inventory.Counts.CustomCollectionValuesIgnored)
-    fmt.Fprintf(&b, "Documentos estructurados: %d; leídos: %d; inventario completo: %t
-",
-        inventory.Counts.StructuredDocuments, inventory.Counts.StructuredDocumentsParsed, inventory.InventoryComplete)
+	pilot pilotReport, pilotErr error, inventory unityR47InventoryReport, inventoryErr error) string {
+	var b strings.Builder
+	nl := string([]byte{13, 10})
+	b.WriteString(unityR37Report(engine, engineErr, family, familyErr, pilot, pilotErr))
+	b.WriteString(nl + "7. INVENTARIO DETALLADO Y COBERTURA R47" + nl)
+	if inventoryErr != nil {
+		b.WriteString("[IA_UNITY_R47_INVENTARIO_NO_VERIFICADO]" + nl)
+		b.WriteString("No se pudo completar el inventario estático. El diagnóstico de perfil anterior se conserva." + nl)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Archivos examinados: %d; entradas de texto: %d; unidades contextuales: %d"+nl,
+		inventory.Counts.FilesScanned, inventory.Counts.TextEntries, inventory.Counts.TranslationUnits)
+	fmt.Fprintf(&b, "Plantillas dinámicas: %d (%d apariciones)"+nl,
+		inventory.Counts.DynamicTemplateUnits, inventory.Counts.DynamicTemplateOccurrences)
+	fmt.Fprintf(&b, "Componentes personalizados: %d vistos; %d con candidatos"+nl,
+		inventory.Counts.CustomMonoBehavioursSeen, inventory.Counts.CustomMonoBehavioursWithText)
+	fmt.Fprintf(&b, "Colecciones personalizadas: %d campos; %d valores vistos; %d extraídos; %d ignorados"+nl,
+		inventory.Counts.CustomCollectionFieldsSeen, inventory.Counts.CustomCollectionValuesSeen,
+		inventory.Counts.CustomCollectionValuesExtracted, inventory.Counts.CustomCollectionValuesIgnored)
+	fmt.Fprintf(&b, "Documentos estructurados: %d; leídos: %d; inventario completo: %t"+nl,
+		inventory.Counts.StructuredDocuments, inventory.Counts.StructuredDocumentsParsed, inventory.InventoryComplete)
 
-    b.WriteString("
-SUPERFICIES Y LECTORES
-")
-    for _, surface := range inventory.Surfaces {
-        fmt.Fprintf(&b, "- %s [%s]: objetos %d; objetos con texto %d; entradas %d
-",
-            surface.Name, surface.State, surface.ObjectsObserved, surface.ObjectsWithText, surface.TextEntries)
-        if len(surface.ExampleLocations) > 0 {
-            fmt.Fprintf(&b, "  Ejemplo: %s
-", surface.ExampleLocations[0])
-        }
-    }
+	b.WriteString(nl + "SUPERFICIES Y LECTORES" + nl)
+	for _, surface := range inventory.Surfaces {
+		fmt.Fprintf(&b, "- %s [%s]: objetos %d; objetos con texto %d; entradas %d"+nl,
+			surface.Name, surface.State, surface.ObjectsObserved, surface.ObjectsWithText, surface.TextEntries)
+		if len(surface.ExampleLocations) > 0 {
+			fmt.Fprintf(&b, "  Ejemplo: %s"+nl, surface.ExampleLocations[0])
+		}
+	}
 
-    b.WriteString("
-FORMATOS
-")
-    for extension, format := range inventory.FormatCoverage {
-        fmt.Fprintf(&b, "- %s: %d archivos; %d leídos; %d pendientes; %d fallidos; %d entradas
-",
-            extension, format.Files, format.Parsed, format.Pending, format.Failed, format.Entries)
-    }
+	b.WriteString(nl + "FORMATOS" + nl)
+	for extension, format := range inventory.FormatCoverage {
+		fmt.Fprintf(&b, "- %s: %d archivos; %d leídos; %d pendientes; %d fallidos; %d entradas"+nl,
+			extension, format.Files, format.Parsed, format.Pending, format.Failed, format.Entries)
+	}
 
-    b.WriteString("
-DIAGNÓSTICOS Y MOTIVOS
-")
-    if len(inventory.Diagnostics) == 0 {
-        b.WriteString("- No se registraron códigos de error en los lectores ejecutados.
-")
-    }
-    for index, diagnostic := range inventory.Diagnostics {
-        if index >= 15 { break }
-        fmt.Fprintf(&b, "- %s (%d): %s
-", diagnostic.Code, diagnostic.Count, diagnostic.Message)
-        for _, path := range diagnostic.ExamplePaths {
-            fmt.Fprintf(&b, "  Ruta: %s
-", path)
-        }
-        for _, reason := range diagnostic.Reasons {
-            fmt.Fprintf(&b, "  Motivo: %s
-", reason)
-        }
-    }
+	b.WriteString(nl + "DIAGNÓSTICOS Y MOTIVOS" + nl)
+	if len(inventory.Diagnostics) == 0 {
+		b.WriteString("- No se registraron códigos de error en los lectores ejecutados." + nl)
+	}
+	for index, diagnostic := range inventory.Diagnostics {
+		if index >= 15 {
+			break
+		}
+		fmt.Fprintf(&b, "- %s (%d): %s"+nl, diagnostic.Code, diagnostic.Count, diagnostic.Message)
+		for _, path := range diagnostic.ExamplePaths {
+			fmt.Fprintf(&b, "  Ruta: %s"+nl, path)
+		}
+		for _, reason := range diagnostic.Reasons {
+			fmt.Fprintf(&b, "  Motivo: %s"+nl, reason)
+		}
+	}
 
-    b.WriteString("
-ADAPTADOR COMPUESTO R46
-")
-    var adapter unityR47AdapterSummary
-    if json.Unmarshal(inventory.Adapter, &adapter) == nil {
-        fmt.Fprintf(&b, "Decisión: %s; ruta: %s
-", adapter.Decision, adapter.Route)
-        if len(adapter.ReasonCodes) == 0 {
-            b.WriteString("Motivos: ninguno adicional en el selector R46
-")
-        } else {
-            fmt.Fprintf(&b, "Motivos: %s
-", strings.Join(adapter.ReasonCodes, ", "))
-        }
-    }
-    b.WriteString("Instalación desde este diagnóstico: bloqueada; requiere el recibo y el router transaccional aprobado.
-")
-    b.WriteString("Traducción ejecutada: no. Presentación nativa certificada: no.
-")
-    fmt.Fprintf(&b, "Trabajador: %s; modelos OPUS: %s; protocolo local: %s
-",
-        inventory.Worker.EmbeddedBinaryStatus, inventory.Worker.OpusModelsStatus,
-        inventory.Worker.LocalProtocolStatus)
-    b.WriteString("Copia este informe completo para revisar los códigos y las rutas que quedaron pendientes.
-")
-    return b.String()
+	b.WriteString(nl + "ADAPTADOR COMPUESTO R46" + nl)
+	var adapter unityR47AdapterSummary
+	if json.Unmarshal(inventory.Adapter, &adapter) == nil {
+		fmt.Fprintf(&b, "Decisión: %s; ruta: %s"+nl, adapter.Decision, adapter.Route)
+		if len(adapter.ReasonCodes) == 0 {
+			b.WriteString("Motivos: ninguno adicional en el selector R46" + nl)
+		} else {
+			fmt.Fprintf(&b, "Motivos: %s"+nl, strings.Join(adapter.ReasonCodes, ", "))
+		}
+	}
+	b.WriteString("Instalación desde este diagnóstico: bloqueada; requiere el recibo y el router transaccional aprobado." + nl)
+	b.WriteString("Traducción ejecutada: no. Presentación nativa certificada: no." + nl)
+	fmt.Fprintf(&b, "Trabajador: %s; modelos OPUS: %s; protocolo local: %s"+nl,
+		inventory.Worker.EmbeddedBinaryStatus, inventory.Worker.OpusModelsStatus,
+		inventory.Worker.LocalProtocolStatus)
+	b.WriteString("Copia este informe completo para revisar los códigos y las rutas que quedaron pendientes." + nl)
+	return b.String()
 }
 
 func unityR37Report(engine unityReport, engineErr error, family r36FamilyReport, familyErr error,
