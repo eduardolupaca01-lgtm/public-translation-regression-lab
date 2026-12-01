@@ -112,15 +112,15 @@ RESOURCE_READERS = (
     },
     {
         "id": "reader.resources_textasset",
-        "state": "read_only_textasset_extract",
-        "scope": "Bounded read-only inventory of Resources containers and TextAsset m_Script content when strict text decoding succeeds.",
-        "source": "r40/readers.py",
+        "state": "read_only_structured_textasset",
+        "scope": "R40 inventories Resources and reads TextAsset m_Script; R41 parses only declared JSON/CSV/XML localization schemas or bounded plain text.",
+        "source": "r40/readers.py;r41/structured.py",
     },
     {
         "id": "reader.generic_streamingassets",
-        "state": "bounded_read_only_inventory",
-        "scope": "Inventory of StreamingAssets paths; plain text documents can be extracted, while structured files remain candidates until their schema is selected.",
-        "source": "r40/readers.py",
+        "state": "bounded_read_only_inventory_with_explicit_schema_reads",
+        "scope": "Inventory of StreamingAssets paths; plain text documents and R41-declared JSON/CSV/XML localization schemas can be read. Unknown schemas remain pending.",
+        "source": "r40/readers.py;r41/structured.py",
     },
     {
         "id": "reader.scene_prefab_component_text",
@@ -130,9 +130,15 @@ RESOURCE_READERS = (
     },
     {
         "id": "reader.streamingassets_structured_formats",
-        "state": "candidate_inventory_only",
-        "scope": "JSON, CSV, TSV, XML and YAML documents are inventoried with hashes; generic values are not extracted without a declared schema.",
-        "source": "r40/readers.py",
+        "state": "explicit_json_csv_xml_schemas",
+        "scope": "Reads unity-ia-catalog-v1 JSON, #unity-ia-csv-v1 CSV and unity-ia-xml-v1 XML. Unknown JSON/CSV/XML, TSV and YAML schemas remain pending.",
+        "source": "r41/structured.py",
+    },
+    {
+        "id": "reader.contextual_translation_units",
+        "state": "context_safe_dedup",
+        "scope": "Deduplicates exact source language and text within an explicit context_group; otherwise context is the group. Every occurrence and source location is retained.",
+        "source": "r41/structured.py",
     },
     {
         "id": "reader.runtime_generated_text",
