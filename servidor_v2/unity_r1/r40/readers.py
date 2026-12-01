@@ -23,6 +23,8 @@ MAX_TEXT_CHARS = 100000
 MAX_WORKER_OUTPUT = 8 * 1024 * 1024
 MAX_OBJECTS = 250000
 MAX_ENTRIES_PER_CONTAINER = 20000
+MAX_TOTAL_TEXT_ENTRIES = 100000
+MAX_CONTAINER_TEXT_CHARS = 4 * 1024 * 1024
 DEFAULT_TIMEOUT = 15
 
 TEXT_EXTENSIONS = {
@@ -199,7 +201,9 @@ def _is_yaml_serialized(raw):
 
 def _yaml_scalar(raw):
     value = raw.strip()
-    if not value or value in ("|", ">", "|-", ">-", "|+", ">+"):
+    if value in ("|", ">", "|-", ">-", "|+", ">+"):
+        return None, "unsupported-yaml-block-scalar"
+    if not value:
         return None, "empty-or-block-scalar"
     if value.startswith('"'):
         try:
@@ -349,6 +353,7 @@ def _worker_extract(raw):
     object_count = 0
     textasset_count = 0
     surface_count = 0
+    total_text_chars = 0
     for obj in objects:
         object_count += 1
         if object_count > MAX_OBJECTS:
@@ -372,7 +377,12 @@ def _worker_extract(raw):
             else:
                 found, warnings = extract_component_tree(tree, "<container>", type_name, path_id)
                 surface_count += 1
+            found_chars = sum(len(item.get("text", "")) for item in found)
+            if total_text_chars + found_chars > MAX_CONTAINER_TEXT_CHARS:
+                issues.append({"code": "UNITY_R40_CONTAINER_TEXT_SIZE_LIMIT"})
+                break
             entries.extend(found)
+            total_text_chars += found_chars
             issues.extend(warnings)
         except Exception as error:
             issues.append({
@@ -563,11 +573,17 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
                 doc, entry = parsed
                 record["streaming_document"] = doc
                 if entry:
-                    entries.append(entry)
+                    if len(entries) < MAX_TOTAL_TEXT_ENTRIES:
+                        entries.append(entry)
+                    else:
+                        issues.append({"code": "UNITY_R40_TOTAL_TEXT_ENTRY_LIMIT", "path": relative})
 
         if raw is not None and "serialized_unity_candidate" in categories and _is_yaml_serialized(raw):
             found, warnings = extract_yaml_fields(raw, relative)
-            entries.extend(found)
+            remaining = max(0, MAX_TOTAL_TEXT_ENTRIES - len(entries))
+            entries.extend(found[:remaining])
+            if len(found) > remaining:
+                issues.append({"code": "UNITY_R40_TOTAL_TEXT_ENTRY_LIMIT", "path": relative})
             issues.extend(warnings)
             record["parse_state"] = "yaml_serialized_fields_read"
 
@@ -592,7 +608,11 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
                 if isinstance(item, dict) and isinstance(item.get("text"), str):
                     copied = dict(item)
                     copied["context"] = relative + "#" + str(copied.get("context", "unknown")).replace("<container>", "container")
-                    entries.append(copied)
+                    if len(entries) < MAX_TOTAL_TEXT_ENTRIES:
+                        entries.append(copied)
+                    else:
+                        issues.append({"code": "UNITY_R40_TOTAL_TEXT_ENTRY_LIMIT", "path": relative})
+                        break
             for issue in parsed.get("issues", [])[:1000]:
                 if isinstance(issue, dict):
                     issues.append({"path": relative, **issue})
