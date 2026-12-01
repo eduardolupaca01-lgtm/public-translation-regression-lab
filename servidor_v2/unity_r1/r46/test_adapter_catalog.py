@@ -127,7 +127,7 @@ class R46CompositeAdapterCatalogTests(unittest.TestCase):
 
     def test_store_conflict_and_missing_owner_gates_are_not_overridden(self):
         common = dict(
-            version="2019.4.40f1", backend="mono", architecture="x64",
+            unity_version="2019.4.40f1", backend="mono", architecture="x64",
             executable_name="DaggerfallUnity.exe",
             owner_receipt_verified=True, resource_inventory_verified=True,
             adapter_payload_verified=True,
@@ -144,7 +144,7 @@ class R46CompositeAdapterCatalogTests(unittest.TestCase):
 
     def test_report_is_deterministic_and_json_serializable(self):
         kwargs = dict(
-            version="2020.3.12f1", backend="il2cpp", architecture="x64",
+            unity_version="2020.3.12f1", backend="il2cpp", architecture="x64",
             executable_name="Chop Chop.exe",
             owner_receipt_verified=True, resource_inventory_verified=True,
             adapter_payload_verified=True,
