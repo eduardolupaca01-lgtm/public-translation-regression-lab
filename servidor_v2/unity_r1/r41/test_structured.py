@@ -286,6 +286,32 @@ class R41StructuredReaderTests(unittest.TestCase):
         self.assertEqual(entries[0]["text"], "A long dialogue line with <color=#ff0>markup</color>")
         self.assertEqual(entries[0]["source_kind"], "unity_textasset")
 
+    def test_textasset_structured_catalog_can_exceed_single_plain_text_limit(self):
+        rows = [
+            {"key": "line-" + str(index), "context": "Dialogue/" + str(index), "en": "Text " + ("x" * 900)}
+            for index in range(150)
+        ]
+        document = json.dumps({"schema": JSON_SCHEMA, "entries": rows})
+        self.assertGreater(len(document), 100000)
+        entries, issues = extract_textasset_tree(
+            {"m_Name": "large-localization.json", "m_Script": document},
+            "resources.assets",
+            74,
+        )
+        self.assertEqual(issues, [])
+        self.assertEqual(len(entries), 150)
+        self.assertEqual(entries[-1]["asset_path_id"], "74")
+
+    def test_textasset_unknown_structured_schema_is_held_not_returned_as_raw_text(self):
+        document = '{"strings":["Start","Continue"]}'
+        entries, issues = extract_textasset_tree(
+            {"m_Name": "unknown.json", "m_Script": document},
+            "resources.assets",
+            75,
+        )
+        self.assertEqual(entries, [])
+        self.assertEqual(issues[0]["code"], "UNITY_R41_JSON_SCHEMA_PENDING")
+
     def test_report_schema_is_stable(self):
         self.assertEqual(SCHEMA, "ia-unity-r41-structured-readers-v1")
 
