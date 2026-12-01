@@ -409,6 +409,14 @@ func iaUnityStart(ui *iaUI) {
 	iaRefreshUnity(ui)
 	iaSet(ui.unityStatus, "Analizando Unity en modo de solo lectura. No se modifica el juego.")
 	selected := ui.unityFile
+	operationNote := ""
+	if ui.unityLogText != "" {
+		lines := strings.Split(strings.TrimSpace(ui.unityLogText), "\r\n")
+		last := strings.TrimSpace(lines[len(lines)-1])
+		if strings.HasPrefix(last, "[IA_UNITY") || strings.HasPrefix(last, "UNITY_") || strings.Contains(last, "Cierra el juego") {
+			operationNote = last
+		}
+	}
 	go func() {
 		report := "[IA_UNITY_R37] No se pudo completar el informe."
 		state := ""
@@ -431,6 +439,9 @@ func iaUnityStart(ui *iaUI) {
 			state = pilot.State
 		}
 		report = unityR37Report(engine, engineErr, family, familyErr, pilot, pilotErr)
+		if operationNote != "" {
+			report += "\r\nÚLTIMA OPERACIÓN\r\n" + operationNote + "\r\n"
+		}
 	}()
 }
 
