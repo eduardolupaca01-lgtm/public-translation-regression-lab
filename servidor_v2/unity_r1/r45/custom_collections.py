@@ -67,6 +67,9 @@ def collect_semantic_custom_fields(tree, relative_path, is_player_facing_field):
                 if isinstance(child, TEXT_TYPES):
                     stats["string_fields_seen"] += 1
                     if semantic:
+                        if len(found) >= MAX_ENTRIES:
+                            entry_limited = True
+                            break
                         found.append((field_path, child, "r45_semantic_scalar_field"))
                         stats["semantic_scalar_candidates"] += 1
                     else:
@@ -77,9 +80,6 @@ def collect_semantic_custom_fields(tree, relative_path, is_player_facing_field):
                     if semantic:
                         stats["collection_fields_seen"] += 1
                     stack.append((child, field_path, depth + 1, semantic))
-                if len(found) >= MAX_ENTRIES:
-                    entry_limited = True
-                    break
             if budget_limited or entry_limited:
                 break
 
@@ -98,6 +98,9 @@ def collect_semantic_custom_fields(tree, relative_path, is_player_facing_field):
                     stats["string_fields_seen"] += 1
                     stats["collection_values_seen"] += 1
                     if allow_scalar_items:
+                        if len(found) >= MAX_ENTRIES:
+                            entry_limited = True
+                            break
                         found.append((field_path, child, "r45_semantic_string_collection"))
                         stats["collection_value_candidates"] += 1
                     else:
