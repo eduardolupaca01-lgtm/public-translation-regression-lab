@@ -17,26 +17,60 @@ def once(text, old, new):
 
 
 def prune_unused_go_imports(text):
-    """Remove only imports no longer referenced after a staged test is removed."""
-    pattern = re.compile(r'(?ms)^import\s*\(\s*\n(.*?)^\s*\)')
-    match = pattern.search(text)
-    if match is None:
+    """Remove imports unused after a staged test is replaced (single or grouped Go imports)."""
+    declarations = []
+    for match in re.finditer(r"(?m)^import[ \t]*", text):
+        start = match.start()
+        cursor = match.end()
+        if cursor < len(text) and text[cursor] == "(":
+            close = text.find(")", cursor + 1)
+            if close < 0:
+                raise ValueError("R49_GO_IMPORT_UNCLOSED")
+            raw = text[cursor + 1:close]
+            end = close + 1
+        else:
+            newline = text.find("\n", cursor)
+            end = len(text) if newline < 0 else newline
+            raw = text[cursor:end]
+        declarations.append((start, end, raw))
+    if not declarations:
         return text
-    outside = text[:match.start()] + text[match.end():]
-    kept = []
-    for line in match.group(1).splitlines():
-        item = re.match(r'\s*(?:(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\s+)?(?P<path>"[^"]+")', line)
-        if item is None:
-            continue
-        alias = item.group("alias")
-        path = item.group("path")[1:-1]
-        qualifier = alias or path.rsplit("/", 1)[-1]
-        if qualifier in ("_", ".") or re.search(r'\b' + re.escape(qualifier) + r'\s*\.', outside):
-            kept.append(line)
-    if not kept:
-        return text[:match.start()] + text[match.end():]
-    block = "import (\n" + "\n".join(kept) + "\n)"
-    return text[:match.start()] + block + text[match.end():]
+
+    outside_parts = []
+    last = 0
+    for start, end, _ in declarations:
+        outside_parts.append(text[last:start])
+        last = end
+    outside_parts.append(text[last:])
+    outside = "\n".join(outside_parts)
+
+    replacements = []
+    for start, end, raw in declarations:
+        specs = []
+        for piece in re.split(r"[;\n]+", raw):
+            piece = piece.strip()
+            if not piece or piece.startswith("//"):
+                continue
+            item = re.match(
+                r'(?:(?P<alias>[A-Za-z_][A-Za-z0-9_]*|\.)[ \t]+)?(?P<path>"(?:\\.|[^"\\])*")',
+                piece,
+            )
+            if item is None:
+                raise ValueError("R49_GO_IMPORT_UNPARSEABLE:" + piece[:80])
+            alias = item.group("alias")
+            path = item.group("path")[1:-1]
+            qualifier = alias or path.rsplit("/", 1)[-1]
+            if qualifier in ("_", ".", "C") or re.search(
+                r"\b" + re.escape(qualifier) + r"\s*\.", outside
+            ):
+                specs.append(piece)
+        replacement = "" if not specs else "import (\n\t" + "\n\t".join(specs) + "\n)"
+        replacements.append((start, end, replacement))
+
+    for start, end, replacement in reversed(replacements):
+        text = text[:start] + replacement + text[end:]
+    return text
+
 
 
 def remove_test(text, name):
