@@ -1,0 +1,130 @@
+name: Servidor Unity R31 - real multigeneration compile, scene and startup matrix
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r1]
+    paths: ['servidor_v2/unity_r1/r31/**', '.github/workflows/servidor-unity-r31.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Matrix scope, exact evidence and archive contracts
+        working-directory: servidor_v2/unity_r1/r31
+        run: python -m unittest -v
+      - name: Preserve R30 controlled first-appearance behavior
+        working-directory: servidor_v2/unity_r1/r30
+        run: dotnet run --project FirstAppearanceProbe.csproj --configuration Release
+  actual-matrix:
+    needs: contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - name: Actual pinned scene structures and real Mono reference compilation
+        run: python servidor_v2/unity_r1/r31/matrix.py --shard ${{ matrix.shard }} --out r31-matrix.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-r31-matrix-${{ matrix.shard }}
+          path: r31-matrix.json
+          if-no-files-found: warn
+          retention-days: 7
+  native-start:
+    needs: contracts
+    runs-on: windows-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Actual original Windows engine startup, no translation claim
+        run: python servidor_v2/unity_r1/r31/native_boot.py --shard ${{ matrix.shard }} --out r31-native.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-r31-native-${{ matrix.shard }}
+          path: r31-native.json
+          if-no-files-found: warn
+          retention-days: 7
+  coverage:
+    needs: [actual-matrix,native-start]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46541930993'
+          name: unity-r30-native-960x720
+          path: .r31-r30-960
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46541930993'
+          name: unity-r30-native-1024x768
+          path: .r31-r30-1024
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: unity-r31-matrix-*
+          path: .r31-matrix
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: unity-r31-native-*
+          path: .r31-native
+      - name: Exact prior native gate and complete bounded coverage register
+        run: python servidor_v2/unity_r1/r31/evidence.py --r30-960 .r31-r30-960/r30-native.json --r30-1024 .r31-r30-1024/r30-native.json --matrix-dir .r31-matrix --native-dir .r31-native --out r31-coverage.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity-r31-coverage
+          path: r31-coverage.json
+          if-no-files-found: error
+          retention-days: 7
