@@ -79,6 +79,11 @@ DIAGNOSTIC_MESSAGES = {
     "UNITY_R44_SURFACE_DEPTH_LIMIT": "El árbol serializado de un componente superó la profundidad de lectura.",
     "UNITY_R44_SURFACE_NODE_BUDGET_LIMIT": "El lector de superficie alcanzó el presupuesto de nodos por componente.",
     "UNITY_R44_SURFACE_ENTRY_LIMIT": "El componente superó el límite de campos de texto extraídos.",
+    "UNITY_R45_CUSTOM_TREE_NOT_MAPPING": "El árbol serializado del componente personalizado no tiene una estructura de objeto válida.",
+    "UNITY_R45_CUSTOM_FIELD_PATH_LIMIT": "La ruta de un campo personalizado superó el límite seguro.",
+    "UNITY_R45_CUSTOM_COMPONENT_DEPTH_LIMIT": "El árbol de un componente personalizado superó la profundidad de lectura.",
+    "UNITY_R45_CUSTOM_COMPONENT_NODE_BUDGET_LIMIT": "El lector de componentes personalizados alcanzó su presupuesto de nodos.",
+    "UNITY_R45_CUSTOM_COMPONENT_ENTRY_LIMIT": "El componente personalizado superó el límite de textos extraídos.",
 }
 
 def _normal_type(value):
@@ -235,7 +240,9 @@ def _role_evidence(entries, dynamic_templates):
             continue
         metadata = " ".join(str(entry.get(key) or "") for key in (
             "context", "source_location", "field", "component_type", "source_kind",
-        )).casefold()
+        ))
+        metadata = re.sub(r"([a-z0-9])([A-Z])", r"\\1 \\2", metadata)
+        metadata = re.sub(r"([A-Z])([A-Z][a-z])", r"\\1 \\2", metadata).casefold()
         explicit_role = entry.get("content_role")
         matched_roles = {explicit_role} if isinstance(explicit_role, str) and explicit_role in ROLE_TERMS else set()
         matched_roles.update(
