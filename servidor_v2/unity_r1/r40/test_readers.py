@@ -263,6 +263,32 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
             self.assertFalse(report["coverage"]["all_game_text_covered"])
             self.assertEqual(report["coverage"]["custom_monobehaviours"], "not_scanned")
 
+    def test_unitypy_container_budget_is_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Game_Data/sharedassets0.assets", b"first serialized fixture")
+            self.write(root, "Game_Data/sharedassets1.assets", b"second serialized fixture")
+            calls = []
+            def fake_parser(raw, relative):
+                calls.append(relative)
+                return {"status": "parsed", "entries": [], "issues": [], "objects_seen": 0}
+            with patch("readers.MAX_UNITYPY_CONTAINERS", 1):
+                report = scan(root, unitypy_parser=fake_parser)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(report["counts"]["unitypy_containers_attempted"], 1)
+            self.assertIn("UNITY_R40_UNITYPY_CONTAINER_BUDGET_LIMIT", {row["code"] for row in report["issues"]})
+            self.assertFalse(report["complete"])
+
+    def test_global_text_budget_is_reported_without_partial_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Game_Data/StreamingAssets/dialogue.txt", b"Hola")
+            with patch("readers.MAX_TOTAL_TEXT_CHARS", 3):
+                report = scan(root, parse_unity_objects=False)
+            self.assertEqual(report["counts"]["text_entries"], 0)
+            self.assertIn("UNITY_R40_TOTAL_TEXT_BUDGET_LIMIT", {row["code"] for row in report["issues"]})
+            self.assertFalse(report["complete"])
+
     def test_unitypy_worker_is_a_separate_cli_mode(self):
         import readers
         self.assertTrue(callable(readers._worker_main))
