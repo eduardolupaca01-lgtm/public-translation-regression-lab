@@ -815,6 +815,8 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             record["ui_toolkit_unsupported_elements"] = uxml.get("unsupported_elements", [])
             record["surface_type_counts"] = uxml.get("surface_type_counts", {})
             record["surface_type_text_counts"] = uxml.get("surface_type_text_counts", {})
+            record["surface_objects_seen"] = sum(record["surface_type_counts"].values())
+            record["surface_type_overflow_count"] = uxml.get("surface_type_overflow_count", 0)
             record["parse_state"] = "ui_toolkit_uxml_read" if uxml["state"] == "parsed" else uxml["state"]
             if uxml["state"] == "parsed":
                 add_entries(uxml["entries"], relative)
@@ -961,6 +963,12 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "structured_documents": sum("structured_state" in row for row in files),
         "structured_documents_parsed": sum(row.get("structured_state") == "parsed" for row in files),
         "structured_entries": sum(row.get("structured_entries", 0) for row in files),
+        "ui_toolkit_uxml_documents": sum("ui_toolkit_document_candidate" in row.get("categories", []) for row in files),
+        "ui_toolkit_uxml_documents_parsed": sum(
+            "ui_toolkit_document_candidate" in row.get("categories", []) and row.get("structured_state") == "parsed"
+            for row in files
+        ),
+        "ui_toolkit_elements_observed": sum(row.get("ui_toolkit_element_count", 0) for row in files),
         "text_characters": total_text_chars,
         "unitypy_containers_attempted": unitypy_containers,
         "unitypy_bytes_attempted": unitypy_bytes,
