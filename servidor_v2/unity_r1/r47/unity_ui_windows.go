@@ -334,7 +334,8 @@ func unityR47InventoryDecode(raw []byte) (unityR47InventoryReport, error) {
 }
 
 func unityR47SafeRelativePath(value string) bool {
-	if value == "" || len(value) > 1024 || filepath.IsAbs(value) || strings.HasPrefix(value, "/") || strings.Contains(value, ":") || strings.ContainsRune(value, rune(92)) {
+	driveQualified := len(value) >= 2 && ((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) && value[1] == ':'
+	if value == "" || len(value) > 1024 || filepath.IsAbs(value) || strings.HasPrefix(value, "/") || driveQualified || strings.ContainsRune(value, rune(92)) {
 		return false
 	}
 	for _, part := range strings.Split(value, "/") {
