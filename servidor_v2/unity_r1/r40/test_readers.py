@@ -235,9 +235,14 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
         self.assertEqual(result["objects_seen"], 4)
         self.assertEqual(result["textassets_seen"], 1)
         self.assertEqual(result["surface_objects_seen"], 1)
-        self.assertEqual(result["other_objects_skipped"], 2)
-        self.assertEqual([row["text"] for row in result["entries"]], ["TextAsset dialogue", "Texto visible"])
-        self.assertNotIn("Custom component", json.dumps(result))
+        self.assertEqual(result["custom_monobehaviours_seen"], 1)
+        self.assertEqual(result["custom_monobehaviours_with_text"], 1)
+        self.assertEqual(result["other_objects_skipped"], 1)
+        self.assertEqual(
+            [row["text"] for row in result["entries"]],
+            ["TextAsset dialogue", "Texto visible", "Custom component is not assumed"],
+        )
+        self.assertEqual(result["entries"][2]["field_detection"], "r42_semantic_allowlist")
         self.assertNotIn("Internal sprite", json.dumps(result))
 
     def test_large_serialized_container_header_is_read_without_size_misclassification(self):
