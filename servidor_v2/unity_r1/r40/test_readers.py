@@ -100,7 +100,7 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
         self.assertIsNone(issue)
         self.assertEqual(plain[1]["text"], "Hola\nMundo")
         structured, issue = _streaming_document(b'{"items":["Hola"]}', "StreamingAssets/lang.json", ".json")
-        self.assertIsNone(issue)
+        self.assertEqual(issue["code"], "UNITY_R40_STRUCTURED_SCHEMA_PENDING")
         self.assertIsNone(structured[1])
         self.assertEqual(structured[0]["state"], "structured_candidate_schema_not_selected")
 
@@ -235,6 +235,7 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
         self.assertEqual(result["objects_seen"], 4)
         self.assertEqual(result["textassets_seen"], 1)
         self.assertEqual(result["surface_objects_seen"], 1)
+        self.assertEqual(result["other_objects_skipped"], 2)
         self.assertEqual([row["text"] for row in result["entries"]], ["TextAsset dialogue", "Texto visible"])
         self.assertNotIn("Custom component", json.dumps(result))
         self.assertNotIn("Internal sprite", json.dumps(result))
@@ -248,6 +249,19 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
             report = scan(root, unitypy_parser=fake_parser)
             self.assertEqual(report["files"][0]["parse_state"], "parsed")
             self.assertFalse(any(row["code"] == "UNITY_R40_FILE_SIZE_OR_TYPE" for row in report["issues"]))
+
+    def test_structured_streamingassets_and_disabled_unitypy_are_not_reported_complete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.write(root, "Game_Data/StreamingAssets/lang.json", b'{"strings":["Hola"]}')
+            self.write(root, "Game_Data/resources.assets", b"serialized fixture")
+            report = scan(root, parse_unity_objects=False)
+            self.assertFalse(report["complete"])
+            codes = {row["code"] for row in report["issues"]}
+            self.assertIn("UNITY_R40_STRUCTURED_SCHEMA_PENDING", codes)
+            self.assertIn("UNITY_R40_UNITYPY_PARSE_DISABLED", codes)
+            self.assertFalse(report["coverage"]["all_game_text_covered"])
+            self.assertEqual(report["coverage"]["custom_monobehaviours"], "not_scanned")
 
     def test_unitypy_worker_is_a_separate_cli_mode(self):
         import readers
