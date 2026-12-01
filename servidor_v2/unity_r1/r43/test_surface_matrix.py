@@ -138,6 +138,26 @@ class R43SurfaceCoverageTests(unittest.TestCase):
         self.assertEqual(roles["content.dynamic_values"]["static_evidence_count"], 3)
         self.assertEqual(roles["content.menus"]["static_evidence_count"], 0)
 
+    def test_content_roles_recognize_camel_case_custom_collection_fields(self):
+        entries = [
+            {"source_kind": "unity_custom_component_candidate", "field": "dialogueLines[0]", "text": "Hello"},
+            {"source_kind": "unity_custom_component_candidate", "field": "notificationMessage", "text": "Saved"},
+            {"source_kind": "unity_custom_component_candidate", "field": "subtitleText", "text": "Wait"},
+            {"source_kind": "unity_custom_component_candidate", "field": "optionLabels[1]", "text": "Hard"},
+            {"source_kind": "unity_custom_component_candidate", "field": "tooltipText", "text": "More info"},
+            {"source_kind": "unity_custom_component_candidate", "field": "choiceLabels[0]", "text": "Confirm"},
+        ]
+        report = build_surface_coverage({
+            "files": [], "text_entries": entries, "issues": [], "dynamic_templates": [],
+        })
+        roles = {row["id"]: row for row in report["content_roles"]}
+        for role in (
+            "content.dialogue", "content.notifications", "content.subtitles",
+            "content.options", "content.tooltips", "content.choices",
+        ):
+            self.assertGreaterEqual(roles[role]["static_evidence_count"], 1)
+            self.assertFalse(roles[role]["presentation_certified"])
+
     def test_format_coverage_and_diagnostic_summary_keep_exact_paths(self):
         inventory = {
             "files": [
