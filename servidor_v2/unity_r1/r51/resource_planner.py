@@ -29,7 +29,9 @@ TEXT_EXTENSIONS = {
 }
 SERIALIZED_EXTENSIONS = {".assets", ".asset", ".unity", ".prefab"}
 BUNDLE_EXTENSIONS = {".bundle", ".unity3d"}
-PARSED_STATES = {"parsed", "timeout", "parse_failed", "worker_failed", "held", "budget_held"}
+ATTEMPTED_STATES = {"parsed", "timeout", "parse_failed", "worker_failed"}
+FAILED_STATES = {"timeout", "parse_failed", "worker_failed"}
+HELD_STATES = {"held", "budget_held", "size_held"}
 
 
 def _unique_object(pairs):
@@ -172,13 +174,13 @@ def _match_references(rows, references):
     return matched
 
 
-def _label(relative, matched, stringtable_matched):
+def _label(relative, matched, stringtable_matched, catalog_paths):
     folded = relative.casefold()
     pure = PurePosixPath(relative)
     name = pure.name.casefold()
     suffix = pure.suffix.casefold()
     parts = {part.casefold() for part in pure.parts}
-    if name == "catalog.json" and "streamingassets" in parts:
+    if folded in catalog_paths or (name.startswith("catalog") and suffix in (".json", ".bin", ".bundle", ".unity3d")):
         return "catalog"
     if folded in stringtable_matched:
         return "addressables_stringtable_dependency"
@@ -224,12 +226,14 @@ def _tier_order(family):
 
 
 def plan_walk(rows, unity_version=None, backend=None, architecture=None,
-              catalog_references=(), catalog_stats=None, catalog_stringtable_references=()):
+              catalog_references=(), catalog_stats=None, catalog_stringtable_references=(),
+              catalog_paths=()):
     """Return every walk row, deterministically ordered by relevance and family."""
     rows = list(rows)
     family = _family(unity_version)
     matched = _match_references(rows, set(catalog_references))
     stringtable_matched = _match_references(rows, set(catalog_stringtable_references))
+    catalog_path_set = {str(value).casefold() for value in catalog_paths}
     order = _tier_order(family)
     by_path = {}
     scored = []
@@ -237,7 +241,7 @@ def plan_walk(rows, unity_version=None, backend=None, architecture=None,
     examples = {label: [] for label in LABELS}
     for item in rows:
         path, relative, issue = item
-        label = "other" if path is None or issue else _label(relative, matched, stringtable_matched)
+        label = "other" if path is None or issue else _label(relative, matched, stringtable_matched, catalog_path_set)
         tier = order[label]
         counts[label] += 1
         if path is not None and not issue and len(examples[label]) < MAX_EXAMPLES:
@@ -253,8 +257,15 @@ def plan_walk(rows, unity_version=None, backend=None, architecture=None,
         "unity_version": unity_version or "",
         "backend": backend or "",
         "architecture": architecture or "",
+        "catalog_status": str(stats.get("catalog_status", "not-found")),
+        "catalog_format": str(stats.get("catalog_format", "")),
+        "catalog_paths": list(stats.get("catalog_paths", []))[:3],
         "catalogs_seen": int(stats.get("catalogs_seen", 0)),
         "catalogs_recognized": int(stats.get("catalogs_recognized", 0)),
+        "catalogs_unrecognized": int(stats.get("catalogs_unrecognized", 0)),
+        "catalog_probe_count": int(stats.get("catalog_probe_count", 0)),
+        "catalog_probe_limited": bool(stats.get("catalog_probe_limited", False)),
+        "remote_catalog_configured": bool(stats.get("remote_catalog_configured", False)),
         "catalog_bundle_references": len(set(catalog_references)),
         "matched_bundle_files": len(matched),
         "stringtable_graph_catalogs_recognized": int(stats.get("stringtable_graph_catalogs_recognized", 0)),
@@ -269,7 +280,9 @@ def plan_walk(rows, unity_version=None, backend=None, architecture=None,
 
 
 def summarize(plan, files):
+    attempted = {label: 0 for label in LABELS}
     parsed = {label: 0 for label in LABELS}
+    failed = {label: 0 for label in LABELS}
     held = {label: 0 for label in LABELS}
     for row in files:
         meta = plan["by_path"].get(row.get("path"))
@@ -277,9 +290,13 @@ def summarize(plan, files):
             continue
         label = meta["label"]
         state = row.get("parse_state")
-        if state in PARSED_STATES:
+        if state in ATTEMPTED_STATES:
+            attempted[label] += 1
+        if state == "parsed":
             parsed[label] += 1
-        if state in ("budget_held", "size_held"):
+        if state in FAILED_STATES:
+            failed[label] += 1
+        if state in HELD_STATES:
             held[label] += 1
     return {
         "schema": SCHEMA,
@@ -292,13 +309,22 @@ def summarize(plan, files):
         "catalogs_recognized": plan["catalogs_recognized"],
         "catalog_bundle_references": plan["catalog_bundle_references"],
         "matched_bundle_files": plan["matched_bundle_files"],
+        "catalog_status": plan["catalog_status"],
+        "catalog_format": plan["catalog_format"],
+        "catalog_paths": plan["catalog_paths"],
+        "catalogs_unrecognized": plan["catalogs_unrecognized"],
+        "catalog_probe_count": plan["catalog_probe_count"],
+        "catalog_probe_limited": plan["catalog_probe_limited"],
+        "remote_catalog_configured": plan["remote_catalog_configured"],
         "stringtable_graph_catalogs_recognized": plan["stringtable_graph_catalogs_recognized"],
         "stringtable_graph_catalogs_limited": plan["stringtable_graph_catalogs_limited"],
         "stringtable_addresses": plan["stringtable_addresses"],
         "stringtable_bundle_references": plan["stringtable_bundle_references"],
         "matched_stringtable_bundle_files": plan["matched_stringtable_bundle_files"],
         "priority_counts": plan["priority_counts"],
-        "unitypy_attempted_by_priority": parsed,
+        "unitypy_attempted_by_priority": attempted,
+        "unitypy_parsed_by_priority": parsed,
+        "unitypy_failed_by_priority": failed,
         "unitypy_budget_held_by_priority": held,
         "priority_examples": plan["priority_examples"],
         "meaning": "Orden versionado con dependencias StringTable tipadas cuando el catálogo admite el grafo conocido; no demuestra extracción completa ni autoriza instalación.",
@@ -306,53 +332,45 @@ def summarize(plan, files):
 
 
 def install(readers, argv):
-    """Patch the in-process R40 scan order for one frozen diagnostic invocation."""
+    """Patch the in-process R40 scan order for one read-only diagnostic invocation."""
     def option(name):
         try:
             return argv[argv.index(name) + 1]
         except (ValueError, IndexError):
             return None
 
-    state = {"plan": None, "summary": None}
+    state = {"plan": None, "summary": None, "catalog_discovery": None}
     original_walk = readers._walk
     original_scan = readers.scan
 
     def prioritized_walk(root):
         rows = list(original_walk(root))
-        references = set()
-        stringtable_references = set()
+        from catalog_discovery import discover_catalogs_from_rows
+        discovery = discover_catalogs_from_rows(rows)
+        state["catalog_discovery"] = discovery
         stats = {
-            "catalogs_seen": 0, "catalogs_recognized": 0,
-            "stringtable_graph_catalogs_recognized": 0,
-            "stringtable_graph_catalogs_limited": 0,
-            "stringtable_addresses": 0,
+            "catalog_status": discovery["catalog_status"],
+            "catalog_format": discovery["catalog_format"],
+            "catalog_paths": discovery["catalog_paths"],
+            "catalogs_seen": discovery["catalogs_seen"],
+            "catalogs_recognized": discovery["catalogs_recognized"],
+            "catalogs_unrecognized": discovery["catalogs_unrecognized"],
+            "catalog_probe_count": discovery["catalog_probe_count"],
+            "catalog_probe_limited": discovery["catalog_probe_limited"],
+            "remote_catalog_configured": discovery["remote_catalog_configured"],
+            "stringtable_graph_catalogs_recognized": discovery["stringtable_graph_catalogs_recognized"],
+            "stringtable_graph_catalogs_limited": discovery["stringtable_graph_catalogs_limited"],
+            "stringtable_addresses": discovery["stringtable_addresses"],
         }
-        for path, relative, issue in rows:
-            if path is None or issue or PurePosixPath(relative).name.casefold() != "catalog.json":
-                continue
-            if "streamingassets" not in {part.casefold() for part in PurePosixPath(relative).parts}:
-                continue
-            stats["catalogs_seen"] += 1
-            try:
-                raw = readers._read_bounded(path, MAX_CATALOG_HINT_BYTES)
-            except Exception:
-                continue
-            result = catalog_bundle_references(raw)
-            if result["recognized"]:
-                stats["catalogs_recognized"] += 1
-                references.update(result["references"])
-            graph_result = catalog_stringtable_bundle_references(raw)
-            if graph_result["recognized"]:
-                stats["stringtable_graph_catalogs_recognized"] += 1
-                stats["stringtable_addresses"] += graph_result["addresses"]
-                if graph_result["limited"]:
-                    stats["stringtable_graph_catalogs_limited"] += 1
-                stringtable_references.update(graph_result["references"])
         state["plan"] = plan_walk(
-            rows, unity_version=option("--unity-version"),
-            backend=option("--backend"), architecture=option("--arch"),
-            catalog_references=references, catalog_stats=stats,
-            catalog_stringtable_references=stringtable_references,
+            rows,
+            unity_version=option("--unity-version"),
+            backend=option("--backend"),
+            architecture=option("--arch"),
+            catalog_references=discovery["bundle_references"],
+            catalog_stats=stats,
+            catalog_stringtable_references=discovery["stringtable_bundle_references"],
+            catalog_paths=discovery["catalog_paths"],
         )
         return iter(state["plan"]["items"])
 

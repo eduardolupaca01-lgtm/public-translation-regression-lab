@@ -39,11 +39,17 @@ def check_worker_imports(order):
         return 2
     try:
         from catalog_graph import Catalog, local_bundle
+        from catalog_discovery import SCHEMA as discovery_schema, install_r35_family_patch
+        from binary_catalog import MAGIC, parse_binary_catalog
+        import UnityPy
     except Exception:
-        print("UNITY_R51_ADDRESSABLES_GRAPH_IMPORT_FAILED", file=sys.stderr, flush=True)
+        print("UNITY_R51_ADDRESSABLES_DISCOVERY_IMPORT_FAILED", file=sys.stderr, flush=True)
         return 2
-    if not callable(Catalog) or not callable(local_bundle):
-        print("UNITY_R51_ADDRESSABLES_GRAPH_IMPORT_FAILED", file=sys.stderr, flush=True)
+    if (not callable(Catalog) or not callable(local_bundle)
+            or discovery_schema != "ia-unity-addressables-discovery-v1"
+            or MAGIC != 0x0DE38942 or not callable(parse_binary_catalog)
+            or not callable(UnityPy.load) or not callable(install_r35_family_patch)):
+        print("UNITY_R51_ADDRESSABLES_DISCOVERY_IMPORT_FAILED", file=sys.stderr, flush=True)
         return 2
     print("UNITY_R51_RESOURCE_PLANNER_IMPORT_PASS:" + order, flush=True)
     return 0
@@ -92,7 +98,14 @@ if __name__ == "__main__":
             from r36_router import main
             raise SystemExit(main(sys.argv[2:]))
         if sys.argv[1] == "--r36-owner":
-            from r36_owner import main
+            try:
+                from catalog_discovery import install_r35_family_patch
+                if not install_r35_family_patch():
+                    raise RuntimeError("R51_R35_CATALOG_PATCH_FAILED")
+                from r36_owner import main
+            except Exception:
+                print("UNITY_R51_CATALOG_DISCOVERY_PATCH_FAILED", file=sys.stderr, flush=True)
+                raise SystemExit(2)
             raise SystemExit(main(sys.argv[2:]))
         if sys.argv[1] == "--r36-build":
             from r36_approval import load

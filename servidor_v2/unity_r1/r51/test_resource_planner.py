@@ -10,7 +10,7 @@ sys.path.insert(0, str(HERE.parent / "r2"))
 sys.path.insert(0, str(HERE.parent / "r40"))
 sys.path.insert(0, str(HERE.parent / "r27"))
 
-from resource_planner import (SCHEMA, catalog_bundle_references, catalog_stringtable_bundle_references, plan_walk, install)
+from resource_planner import (SCHEMA, catalog_bundle_references, catalog_stringtable_bundle_references, plan_walk, install, summarize)
 import readers
 
 
@@ -218,21 +218,53 @@ class R50ResourcePlannerTests(unittest.TestCase):
             calls = []
             old_walk, old_scan = readers._walk, readers.scan
             install(readers, ["--unity-version", "6000.3.17f1", "--backend", "il2cpp", "--arch", "x64"])
+            discovery = {
+                "schema": "ia-unity-addressables-discovery-v1",
+                "catalog_status": "recognized-no-stringtables",
+                "catalog_format": "json",
+                "catalog_paths": ["Game_Data/StreamingAssets/aa/catalog.json"],
+                "catalogs_seen": 1, "catalogs_recognized": 1, "catalogs_unrecognized": 0,
+                "catalog_probe_count": 0, "catalog_probe_limited": False,
+                "remote_catalog_configured": False,
+                "bundle_references": ["aa/StandaloneWindows64/zzzz-localized.bundle"],
+                "stringtable_bundle_references": [], "stringtable_addresses": 0,
+                "stringtable_graph_catalogs_recognized": 0, "stringtable_graph_catalogs_limited": 0,
+            }
             try:
                 def fake_parser(raw, relative):
                     calls.append(relative)
                     return {"status": "parsed", "entries": [], "issues": [], "objects_seen": 0}
-                with patch("readers.MAX_UNITYPY_CONTAINERS", 1):
-                    report = readers.scan(root, unitypy_parser=fake_parser)
+                with patch("catalog_discovery.discover_catalogs_from_rows", return_value=discovery):
+                    with patch("readers.MAX_UNITYPY_CONTAINERS", 1):
+                        report = readers.scan(root, unitypy_parser=fake_parser)
             finally:
                 readers._walk, readers.scan = old_walk, old_scan
             self.assertEqual(calls, ["Game_Data/StreamingAssets/aa/StandaloneWindows64/zzzz-localized.bundle"])
             summary = report["resource_plan"]
             self.assertEqual(summary["schema"], SCHEMA)
+            self.assertEqual(summary["catalog_status"], "recognized-no-stringtables")
             self.assertEqual(summary["catalogs_recognized"], 1)
             self.assertEqual(summary["matched_bundle_files"], 1)
             self.assertEqual(summary["unitypy_attempted_by_priority"]["addressables_dependency"], 1)
+            self.assertEqual(summary["unitypy_parsed_by_priority"]["addressables_dependency"], 1)
             self.assertEqual(summary["unitypy_budget_held_by_priority"]["generic_bundle"], 1)
+
+    def test_summarize_separates_parsed_failed_and_budget_held(self):
+        rows = [
+            (Path("Game_Data/a.bundle"), "Game_Data/a.bundle", None),
+            (Path("Game_Data/b.bundle"), "Game_Data/b.bundle", None),
+            (Path("Game_Data/c.bundle"), "Game_Data/c.bundle", None),
+        ]
+        plan = plan_walk(rows, "6000.3.17f1", "mono", "x64")
+        summary = summarize(plan, [
+            {"path": "Game_Data/a.bundle", "parse_state": "parsed"},
+            {"path": "Game_Data/b.bundle", "parse_state": "parse_failed"},
+            {"path": "Game_Data/c.bundle", "parse_state": "budget_held"},
+        ])
+        self.assertEqual(summary["unitypy_attempted_by_priority"]["generic_bundle"], 2)
+        self.assertEqual(summary["unitypy_parsed_by_priority"]["generic_bundle"], 1)
+        self.assertEqual(summary["unitypy_failed_by_priority"]["generic_bundle"], 1)
+        self.assertEqual(summary["unitypy_budget_held_by_priority"]["generic_bundle"], 1)
 
 
 if __name__ == "__main__":
