@@ -42,7 +42,7 @@ SURFACE_FIELDS = {
 
 # Only attributes known to represent player-facing UI strings are read.
 UXML_TEXT_ATTRIBUTES = {
-    "label": ("label", "tooltip"),
+    "label": ("text", "label", "tooltip"),
     "button": ("text", "tooltip"),
     "toggle": ("label", "tooltip"),
     "foldout": ("text", "tooltip"),
@@ -351,6 +351,8 @@ def extract_surface_component_tree(tree, relative_path, type_name, path_id, surf
         return [], [{"code": "UNITY_R44_SURFACE_READER_UNAVAILABLE", "path": relative_path}]
     found = []
     budget = [0]
+    depth_limited = False
+    budget_limited = False
     stack = [(tree, "", 0)]
     while stack:
         value, prefix, depth = stack.pop()
