@@ -312,6 +312,44 @@ class R41StructuredReaderTests(unittest.TestCase):
         self.assertEqual(entries, [])
         self.assertEqual(issues[0]["code"], "UNITY_R41_JSON_SCHEMA_PENDING")
 
+    def test_r40_inventory_marks_malformed_structured_xml_incomplete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            streaming = root / "Game_Data" / "StreamingAssets"
+            streaming.mkdir(parents=True)
+            dtd = '<!DOCTYPE x [<!ENTITY e "Hello">]><unity-ia-catalog schema="' + XML_SCHEMA + '"/>'
+            (streaming / "bad.xml").write_text(dtd, encoding="utf-8")
+            report = scan(root, parse_unity_objects=False)
+            self.assertFalse(report["complete"])
+            self.assertIn("UNITY_R41_XML_DTD_FORBIDDEN", {row["code"] for row in report["issues"]})
+
+    def test_r40_inventory_rewrites_structured_textasset_issue_location(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "Game_Data" / "resources.assets"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"serialized fixture")
+            def fake_parser(raw, relative):
+                return {
+                    "status": "parsed",
+                    "entries": [],
+                    "issues": [{
+                        "code": "UNITY_R41_JSON_SCHEMA_PENDING",
+                        "path": "<container>#TextAsset:1/localization.json",
+                    }],
+                    "objects_seen": 1,
+                    "textassets_seen": 1,
+                    "surface_objects_seen": 0,
+                }
+            report = scan(root, unitypy_parser=fake_parser)
+            issue = next(row for row in report["issues"] if row["code"] == "UNITY_R41_JSON_SCHEMA_PENDING")
+            self.assertEqual(issue["path"], "Game_Data/resources.assets")
+            self.assertEqual(
+                issue["source_location"],
+                "Game_Data/resources.assets#TextAsset:1/localization.json",
+            )
+            self.assertFalse(report["complete"])
+
     def test_report_schema_is_stable(self):
         self.assertEqual(SCHEMA, "ia-unity-r41-structured-readers-v1")
 
