@@ -35,11 +35,13 @@
 
 ## Límites y seguridad
 
-- Límites: 50.000 archivos, 1 GiB total inventariado, 256 MiB por archivo, 128 MiB por contenedor parseado, 2 MiB por documento de texto, 100.000 caracteres por entrada, 250.000 objetos por contenedor y 15 segundos por proceso lector.
+- Límites: 50.000 archivos, 1 GiB total inventariado, 256 MiB por archivo, 128 MiB por contenedor parseado, 2 MiB por documento de texto, 100.000 caracteres por entrada, 16 MiB de texto total, 250.000 objetos por contenedor, 64 contenedores UnityPy, 512 MiB de parseo acumulado y 300 segundos de trabajo UnityPy. Cada proceso lector tiene un máximo de 15 segundos.
 - No se siguen enlaces simbólicos ni junctions; no se aceptan rutas que salgan de la raíz.
 - UnityPy corre en un proceso hijo, recibe solo bytes acotados y no se ejecuta código del videojuego.
 - El resultado contiene ruta relativa, SHA-256, contexto, estado del lector y motivos de omisión.
-- complete=false significa que hubo límites, errores o entradas omitidas que requieren revisión.
+- Los formatos estructurados sin esquema declarado y los contenedores no parseados quedan como pendientes; no se informa cobertura completa.
+- El informe declara que los componentes personalizados y el texto generado en tiempo de ejecución no se inspeccionaron.
+- complete=false significa que hubo límites, errores, esquemas pendientes o entradas omitidas que requieren revisión.
 - read_only=true, game_files_modified=false, translation_performed=false e install_allowed=false se mantienen siempre.
 
 ## Ejecución
@@ -56,7 +58,7 @@ Para omitir el parseo de contenedores Unity y limitarse al inventario/archivos d
 
     python readers.py --root "D:\Games\MyUnityGame" --no-unitypy
 
-El comando imprime JSON con files, text_entries, issues y contadores. No escribe un informe dentro de la carpeta inspeccionada.
+El comando imprime JSON con files, text_entries, issues, coverage y contadores. No escribe un informe dentro de la carpeta inspeccionada. El informe nunca declara que todos los textos del juego estén cubiertos.
 
 ## Siguiente paso
 
