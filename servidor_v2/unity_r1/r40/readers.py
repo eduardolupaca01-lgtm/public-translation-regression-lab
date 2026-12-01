@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from structured import (
+    MAX_DOCUMENT_BYTES,
     SCHEMA as STRUCTURED_READER_SCHEMA,
     STRUCTURED_EXTENSIONS,
     build_translation_units,
@@ -346,12 +347,39 @@ def _walk_known_fields(value, prefix="", depth=0, budget=None):
     return found
 
 
+def _decode_textasset_payload(value):
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, (bytes, bytearray, memoryview)):
+        raw = bytes(value)
+        if len(raw) > MAX_DOCUMENT_BYTES:
+            return None, "textasset-document-size"
+        try:
+            if raw.startswith(b"\\xef\\xbb\\xbf"):
+                text = raw.decode("utf-8-sig", "strict")
+            elif raw.startswith(b"\\xff\\xfe"):
+                text = raw.decode("utf-16", "strict")
+            elif raw.startswith(b"\\xfe\\xff"):
+                text = raw.decode("utf-16", "strict")
+            else:
+                text = raw.decode("utf-8", "strict")
+        except UnicodeError:
+            return None, "unsupported-encoding"
+    else:
+        return None, "not-text-value"
+    if "\\x00" in text or len(text.encode("utf-8", "replace")) > MAX_DOCUMENT_BYTES:
+        return None, "textasset-document-size-or-nul"
+    if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
+        return None, "textasset-surrogate"
+    return text, None
+
+
 def extract_textasset_tree(tree, relative_path, path_id="unknown"):
     if not isinstance(tree, dict):
         return [], [{"code": "UNITY_R40_TEXTASSET_TREE_INVALID", "path": relative_path}]
     name = tree.get("m_Name")
     name = (name if isinstance(name, str) else "unnamed")[:256]
-    text, reason = _decode_text(tree.get("m_Script"))
+    text, reason = _decode_textasset_payload(tree.get("m_Script"))
     if reason:
         return [], [{
             "code": "UNITY_R40_TEXTASSET_CONTENT_SKIPPED",
@@ -368,6 +396,14 @@ def extract_textasset_tree(tree, relative_path, path_id="unknown"):
         return structured["entries"], structured["issues"]
     if structured["state"] in ("pending", "failed"):
         return [], structured["issues"]
+    plain_text, plain_reason = _decode_text(text)
+    if plain_reason:
+        return [], [{
+            "code": "UNITY_R40_TEXTASSET_CONTENT_SKIPPED",
+            "path": relative_path,
+            "path_id": str(path_id),
+            "reason": plain_reason,
+        }]
     return [{
         "source_kind": "unity_textasset",
         "context": asset_location,
@@ -375,7 +411,7 @@ def extract_textasset_tree(tree, relative_path, path_id="unknown"):
         "asset_name": name,
         "asset_path_id": str(path_id),
         "field": "m_Script",
-        "text": text,
+        "text": plain_text,
     }], []
 
 
