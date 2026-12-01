@@ -16,6 +16,29 @@ def once(text, old, new):
     return text.replace(old, new, 1)
 
 
+def prune_unused_go_imports(text):
+    """Remove only imports no longer referenced after a staged test is removed."""
+    pattern = re.compile(r'(?ms)^import\s*\(\s*\n(.*?)^\s*\)')
+    match = pattern.search(text)
+    if match is None:
+        return text
+    outside = text[:match.start()] + text[match.end():]
+    kept = []
+    for line in match.group(1).splitlines():
+        item = re.match(r'\s*(?:(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\s+)?(?P<path>"[^"]+")', line)
+        if item is None:
+            continue
+        alias = item.group("alias")
+        path = item.group("path")[1:-1]
+        qualifier = alias or path.rsplit("/", 1)[-1]
+        if qualifier in ("_", ".") or re.search(r'\b' + re.escape(qualifier) + r'\s*\.', outside):
+            kept.append(line)
+    if not kept:
+        return text[:match.start()] + text[match.end():]
+    block = "import (\n" + "\n".join(kept) + "\n)"
+    return text[:match.start()] + block + text[match.end():]
+
+
 def remove_test(text, name):
     marker = "func " + name + "("
     if text.count(marker) != 1:
@@ -24,14 +47,7 @@ def remove_test(text, name):
     end = text.find("\nfunc ", start + len(marker))
     if end == -1:
         raise ValueError("R49_TEST_END:" + name)
-    text = text[:start] + text[end + 1:]
-    # The previous asynchronous test was the only time user in the older
-    # pilot test file. Remove that import only if genuinely unused.
-    if "time." not in text:
-        text = text.replace(';"time"', '').replace('"time";', '')
-        text = re.sub(r'(?m)^\s*"time"\s*\n', '', text)
-    return text
-
+    return prune_unused_go_imports(text[:start] + text[end + 1:])
 
 def stage(source, dest, worker):
     stage_r47(source, dest, worker)
