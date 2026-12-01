@@ -28,7 +28,7 @@ class R51StageTests(unittest.TestCase):
             self.assertIn("PLAN DE LECTURA R51", overlay)
             self.assertIn("Dependencias StringTable Addressables:", overlay)
             start = overlay.index("func unityR47Report(")
-            end = overlay.index("\\nfunc unityR37Report(", start)
+            end = overlay.index("\nfunc unityR37Report(", start)
             compact = overlay[start:end]
             self.assertNotIn("SUPERFICIES Y LECTORES", compact)
             self.assertNotIn("DIAGNÓSTICOS Y MOTIVOS", compact)
