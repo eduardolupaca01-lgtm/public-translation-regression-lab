@@ -153,6 +153,12 @@ RESOURCE_READERS = (
         "source": "r42/extended.py",
     },
     {
+        "id": "reader.surface_coverage_matrix",
+        "state": "version_candidate_vs_inventory_evidence",
+        "scope": "R43 compares version-family surface candidates with observed serialized component type names, extracted fields and diagnostic codes. It does not certify package presence, runtime discovery or native presentation.",
+        "source": "r43/surface_matrix.py;r40/readers.py",
+    },
+    {
         "id": "reader.visual_ocr",
         "state": "qa_only",
         "scope": "Visual reading for bounded QA; does not install or replace text in the running game.",
