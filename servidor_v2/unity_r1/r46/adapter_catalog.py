@@ -278,7 +278,7 @@ def resolve_adapter(
         runtime = {
             "id": "runtime.mono",
             "state": "owner_native_adapter_required",
-            "route": exact["route"] if exact else "none",
+            "route": route,
             "runtime_hook_installed": False,
             "general_install_supported": False,
         }
