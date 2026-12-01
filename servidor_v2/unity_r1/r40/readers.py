@@ -1,0 +1,666 @@
+"""R40 bounded, read-only Unity resource and text inventory.
+
+The scanner never edits game files or executes game code. UnityPy parsing is
+isolated in a short-lived worker process and receives only bounded file bytes.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath
+
+SCHEMA = "ia-unity-r40-readonly-inventory-v1"
+MAX_FILES = 50000
+MAX_TOTAL_BYTES = 1024 * 1024 * 1024
+MAX_FILE_BYTES = 256 * 1024 * 1024
+MAX_PARSE_BYTES = 128 * 1024 * 1024
+MAX_TEXT_BYTES = 2 * 1024 * 1024
+MAX_TEXT_CHARS = 100000
+MAX_WORKER_OUTPUT = 8 * 1024 * 1024
+MAX_OBJECTS = 250000
+MAX_ENTRIES_PER_CONTAINER = 20000
+DEFAULT_TIMEOUT = 15
+
+TEXT_EXTENSIONS = {
+    ".txt", ".po", ".pot", ".strings", ".properties", ".ini", ".csv",
+    ".tsv", ".json", ".xml", ".yaml", ".yml", ".bytes",
+}
+WHOLE_DOCUMENT_EXTENSIONS = {
+    ".txt", ".po", ".pot", ".strings", ".properties", ".ini", ".bytes",
+}
+SERIALIZED_EXTENSIONS = {".assets", ".asset", ".unity", ".prefab"}
+BUNDLE_SIGNATURES = (b"UnityFS", b"UnityRaw", b"UnityWeb")
+BUNDLE_EXTENSIONS = {".bundle", ".unity3d"}
+
+TEXT_FIELDS = {
+    "m_text", "text", "m_placeholder", "m_placeholdertext", "placeholder",
+    "m_label", "label", "m_title", "title", "m_description", "description",
+    "m_message", "message", "m_caption", "caption", "m_notification",
+    "notification", "m_subtitle", "subtitle", "m_content", "content",
+    "m_tooltip", "tooltip", "m_hint", "hint", "m_helptext", "helptext",
+    "m_localized", "localized", "localizedtext", "m_localizedtext",
+}
+SURFACE_TYPE_HINTS = (
+    "text", "dropdown", "inputfield", "button", "localizedstring",
+    "notification", "subtitle", "tooltip", "dialogue", "dialog", "choice",
+    "option",
+)
+YAML_DOCUMENT = re.compile(r"^---\s+!u!(\d+)\s+&(-?\d+)\s*$")
+YAML_FIELD = re.compile(r"^(?P<indent>\s*)(?:-\s*)?(?P<key>[A-Za-z_][A-Za-z0-9_]*):\s*(?P<value>.*)$")
+
+
+class InventoryError(ValueError):
+    pass
+
+
+def _is_junction(path):
+    checker = getattr(path, "is_junction", None)
+    try:
+        return bool(checker()) if checker else False
+    except OSError:
+        return True
+
+
+def _is_link(path):
+    try:
+        return path.is_symlink() or _is_junction(path)
+    except OSError:
+        return True
+
+
+def _safe_root(value):
+    root = Path(value).expanduser()
+    if _is_link(root):
+        raise InventoryError("UNITY_R40_LINKED_ROOT")
+    try:
+        root = root.resolve(strict=True)
+    except OSError:
+        raise InventoryError("UNITY_R40_ROOT_UNAVAILABLE") from None
+    if not root.is_dir() or _is_link(root):
+        raise InventoryError("UNITY_R40_ROOT_NOT_DIRECTORY")
+    return root
+
+
+def _relative(path, root):
+    try:
+        rel = path.relative_to(root).as_posix()
+    except ValueError:
+        raise InventoryError("UNITY_R40_PATH_ESCAPE") from None
+    pure = PurePosixPath(rel)
+    if pure.is_absolute() or any(part in ("", ".", "..") for part in pure.parts):
+        raise InventoryError("UNITY_R40_UNSAFE_RELATIVE_PATH")
+    if "\\" in rel or "\x00" in rel:
+        raise InventoryError("UNITY_R40_UNSAFE_RELATIVE_PATH")
+    return rel
+
+
+def _walk(root):
+    """Yield ordinary files only; never follow symlinks or junctions."""
+    stack = [root]
+    seen = 0
+    while stack:
+        directory = stack.pop()
+        if _is_link(directory):
+            yield None, _relative(directory, root), "UNITY_R40_LINKED_DIRECTORY"
+            continue
+        try:
+            with os.scandir(directory) as scan:
+                entries = sorted(list(scan), key=lambda item: item.name.casefold())
+        except OSError:
+            yield None, _relative(directory, root) if directory != root else ".", "UNITY_R40_DIRECTORY_READ_FAILED"
+            continue
+        subdirs = []
+        for entry in entries:
+            seen += 1
+            if seen > MAX_FILES * 2:
+                yield None, ".", "UNITY_R40_ENTRY_LIMIT"
+                return
+            path = Path(entry.path)
+            rel = _relative(path, root)
+            try:
+                if entry.is_symlink() or _is_junction(path):
+                    yield None, rel, "UNITY_R40_LINK_SKIPPED"
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    subdirs.append(path)
+                elif entry.is_file(follow_symlinks=False):
+                    yield path, rel, None
+            except OSError:
+                yield None, rel, "UNITY_R40_ENTRY_STAT_FAILED"
+        stack.extend(reversed(subdirs))
+
+
+def _read_bounded(path, maximum):
+    if _is_link(path):
+        raise InventoryError("UNITY_R40_LINK_SKIPPED")
+    try:
+        before = path.stat(follow_symlinks=False)
+    except OSError:
+        raise InventoryError("UNITY_R40_FILE_STAT_FAILED") from None
+    if not stat.S_ISREG(before.st_mode) or before.st_size < 0 or before.st_size > maximum:
+        raise InventoryError("UNITY_R40_FILE_SIZE_OR_TYPE")
+    flags = os.O_RDONLY
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(str(path), flags)
+        with os.fdopen(fd, "rb") as stream:
+            raw = stream.read(maximum + 1)
+            after = os.fstat(stream.fileno())
+    except OSError:
+        raise InventoryError("UNITY_R40_FILE_READ_FAILED") from None
+    if len(raw) > maximum or len(raw) != before.st_size or after.st_size != before.st_size:
+        raise InventoryError("UNITY_R40_FILE_CHANGED_OR_OVERSIZE")
+    if getattr(before, "st_ino", 0) and getattr(after, "st_ino", 0) and before.st_ino != after.st_ino:
+        raise InventoryError("UNITY_R40_FILE_IDENTITY_CHANGED")
+    return raw
+
+
+def _decode_text(value):
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, (bytes, bytearray, memoryview)):
+        raw = bytes(value)
+        try:
+            if raw.startswith(b"\xef\xbb\xbf"):
+                text = raw.decode("utf-8-sig", "strict")
+            elif raw.startswith(b"\xff\xfe"):
+                text = raw.decode("utf-16", "strict")
+            elif raw.startswith(b"\xfe\xff"):
+                text = raw.decode("utf-16", "strict")
+            else:
+                text = raw.decode("utf-8", "strict")
+        except UnicodeError:
+            return None, "unsupported-encoding"
+    else:
+        return None, "not-text-value"
+    if not text or len(text) > MAX_TEXT_CHARS or "\x00" in text:
+        return None, "empty-or-oversize-text"
+    controls = sum(1 for char in text if ord(char) < 32 and char not in "\r\n\t")
+    if controls / max(1, len(text)) > 0.005 or not any(char.isalpha() for char in text):
+        return None, "binary-or-nonlinguistic-content"
+    return text, None
+
+
+def _sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _is_yaml_serialized(raw):
+    head = raw[:4096].decode("utf-8-sig", "ignore")
+    return "%YAML" in head or "--- !u!" in head
+
+
+def _yaml_scalar(raw):
+    value = raw.strip()
+    if not value or value in ("|", ">", "|-", ">-", "|+", ">+"):
+        return None, "empty-or-block-scalar"
+    if value.startswith('"'):
+        try:
+            result = json.loads(value)
+        except (ValueError, TypeError):
+            return None, "unsupported-yaml-escape"
+    elif value.startswith("'"):
+        if len(value) < 2 or not value.endswith("'"):
+            return None, "unterminated-yaml-string"
+        result = value[1:-1].replace("''", "'")
+    else:
+        if value[0] in "&*!{}[]|>":
+            return None, "unsupported-yaml-node"
+        result = re.sub(r"\s+#.*$", "", value).strip()
+    if not isinstance(result, str):
+        return None, "non-string-yaml-scalar"
+    return _decode_text(result)
+
+
+def extract_yaml_fields(raw, relative_path):
+    """Read only explicit player-facing serialized field names from Unity YAML."""
+    try:
+        text = raw.decode("utf-8-sig", "strict")
+    except UnicodeError:
+        return [], [{"code": "UNITY_R40_YAML_ENCODING_UNSUPPORTED", "path": relative_path}]
+    if not _is_yaml_serialized(raw):
+        return [], []
+    entries, issues = [], []
+    class_id, object_id = "unknown", "unknown"
+    for line_number, line in enumerate(text.splitlines(), 1):
+        doc = YAML_DOCUMENT.match(line)
+        if doc:
+            class_id, object_id = doc.group(1), doc.group(2)
+            continue
+        field = YAML_FIELD.match(line)
+        if not field or field.group("key").casefold() not in TEXT_FIELDS:
+            continue
+        value, reason = _yaml_scalar(field.group("value"))
+        if reason:
+            if reason not in ("empty-or-block-scalar", "binary-or-nonlinguistic-content"):
+                issues.append({
+                    "code": "UNITY_R40_YAML_FIELD_SKIPPED",
+                    "path": relative_path,
+                    "line": line_number,
+                    "field": field.group("key"),
+                    "reason": reason,
+                })
+            continue
+        entries.append({
+            "source_kind": "unity_yaml_serialized_field",
+            "context": relative_path + "#class:" + class_id + "/object:" + object_id +
+                       "/" + field.group("key") + "@" + str(line_number),
+            "field": field.group("key"),
+            "text": value,
+            "line": line_number,
+        })
+        if len(entries) >= MAX_ENTRIES_PER_CONTAINER:
+            issues.append({"code": "UNITY_R40_YAML_ENTRY_LIMIT", "path": relative_path})
+            break
+    return entries, issues
+
+
+def _walk_known_fields(value, prefix="", depth=0, budget=None):
+    if budget is None:
+        budget = [0]
+    if depth > 12 or budget[0] >= 10000:
+        return []
+    found = []
+    if isinstance(value, dict):
+        for key in sorted(value.keys(), key=lambda item: str(item).casefold()):
+            if not isinstance(key, str):
+                continue
+            child = value[key]
+            budget[0] += 1
+            location = (prefix + "/" + key) if prefix else key
+            if key.casefold() in TEXT_FIELDS and isinstance(child, (str, bytes, bytearray, memoryview)):
+                found.append((location, child))
+            elif isinstance(child, (dict, list, tuple)):
+                found.extend(_walk_known_fields(child, location, depth + 1, budget))
+            if budget[0] >= 10000:
+                break
+    elif isinstance(value, (list, tuple)):
+        for index, child in enumerate(value):
+            budget[0] += 1
+            location = prefix + "[" + str(index) + "]"
+            if isinstance(child, (dict, list, tuple)):
+                found.extend(_walk_known_fields(child, location, depth + 1, budget))
+            if budget[0] >= 10000:
+                break
+    return found
+
+
+def extract_textasset_tree(tree, relative_path, path_id="unknown"):
+    if not isinstance(tree, dict):
+        return [], [{"code": "UNITY_R40_TEXTASSET_TREE_INVALID", "path": relative_path}]
+    name = tree.get("m_Name")
+    name = name if isinstance(name, str) else "unnamed"
+    text, reason = _decode_text(tree.get("m_Script"))
+    if reason:
+        return [], [{
+            "code": "UNITY_R40_TEXTASSET_CONTENT_SKIPPED",
+            "path": relative_path,
+            "path_id": str(path_id),
+            "reason": reason,
+        }]
+    return [{
+        "source_kind": "unity_textasset",
+        "context": relative_path + "#TextAsset:" + str(path_id) + "/" + name,
+        "asset_name": name[:256],
+        "field": "m_Script",
+        "text": text,
+    }], []
+
+
+def extract_component_tree(tree, relative_path, type_name, path_id="unknown"):
+    entries, issues = [], []
+    for field_path, raw_value in _walk_known_fields(tree):
+        text, reason = _decode_text(raw_value)
+        if reason:
+            continue
+        entries.append({
+            "source_kind": "unity_serialized_component",
+            "context": relative_path + "#" + str(type_name) + ":" + str(path_id) + "/" + field_path,
+            "component_type": str(type_name)[:128],
+            "field": field_path,
+            "text": text,
+        })
+        if len(entries) >= MAX_ENTRIES_PER_CONTAINER:
+            issues.append({"code": "UNITY_R40_COMPONENT_ENTRY_LIMIT", "path": relative_path})
+            break
+    return entries, issues
+
+
+def _worker_extract(raw):
+    """Executed only in a disposable child process; returns bounded text evidence."""
+    try:
+        import UnityPy
+    except Exception:
+        return {"status": "unavailable", "code": "UNITY_R40_UNITYPY_UNAVAILABLE", "entries": [], "issues": []}
+    try:
+        env = UnityPy.load(raw)
+    except Exception as error:
+        return {"status": "parse_failed", "code": "UNITY_R40_UNITYPY_PARSE_FAILED",
+                "detail": type(error).__name__, "entries": [], "issues": []}
+    objects = getattr(env, "objects", ())
+    entries, issues = [], []
+    object_count = 0
+    textasset_count = 0
+    surface_count = 0
+    for obj in objects:
+        object_count += 1
+        if object_count > MAX_OBJECTS:
+            issues.append({"code": "UNITY_R40_OBJECT_LIMIT"})
+            break
+        info = getattr(obj, "type", None)
+        type_name = getattr(info, "name", "") or ""
+        if not isinstance(type_name, str):
+            type_name = str(type_name)
+        folded = type_name.casefold()
+        is_textasset = folded == "textasset"
+        is_surface = any(token in folded for token in SURFACE_TYPE_HINTS)
+        if not (is_textasset or is_surface):
+            continue
+        try:
+            tree = obj.read_typetree()
+            path_id = getattr(obj, "path_id", "unknown")
+            if is_textasset:
+                found, warnings = extract_textasset_tree(tree, "<container>", path_id)
+                textasset_count += 1
+            else:
+                found, warnings = extract_component_tree(tree, "<container>", type_name, path_id)
+                surface_count += 1
+            entries.extend(found)
+            issues.extend(warnings)
+        except Exception as error:
+            issues.append({
+                "code": "UNITY_R40_OBJECT_TYPETREE_FAILED",
+                "type": type_name[:128],
+                "path_id": str(getattr(obj, "path_id", "unknown"))[:80],
+                "reason": type(error).__name__,
+            })
+        if len(entries) >= MAX_ENTRIES_PER_CONTAINER:
+            issues.append({"code": "UNITY_R40_CONTAINER_ENTRY_LIMIT"})
+            break
+    return {
+        "status": "parsed",
+        "objects_seen": object_count,
+        "textassets_seen": textasset_count,
+        "surface_objects_seen": surface_count,
+        "entries": entries[:MAX_ENTRIES_PER_CONTAINER],
+        "issues": issues[:1000],
+    }
+
+
+def _worker_main():
+    raw = sys.stdin.buffer.read(MAX_PARSE_BYTES + 1)
+    if len(raw) > MAX_PARSE_BYTES:
+        result = {"status": "held", "code": "UNITY_R40_PARSE_INPUT_LIMIT", "entries": [], "issues": []}
+    else:
+        result = _worker_extract(raw)
+    sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+    return 0 if result.get("status") == "parsed" else 2
+
+
+def _run_unitypy(raw, timeout=DEFAULT_TIMEOUT):
+    if type(timeout) not in (int, float) or not 1 <= timeout <= 60:
+        raise InventoryError("UNITY_R40_INVALID_WORKER_TIMEOUT")
+    script = str(Path(__file__).resolve())
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-I", script, "--unitypy-worker"],
+            input=raw,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+            env={key: value for key, value in os.environ.items()
+                 if key.upper() in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG")},
+        )
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout", "code": "UNITY_R40_UNITYPY_TIMEOUT", "entries": [], "issues": []}
+    except OSError:
+        return {"status": "worker_failed", "code": "UNITY_R40_UNITYPY_WORKER_FAILED", "entries": [], "issues": []}
+    if len(completed.stdout) > MAX_WORKER_OUTPUT:
+        return {"status": "held", "code": "UNITY_R40_WORKER_OUTPUT_LIMIT", "entries": [], "issues": []}
+    try:
+        result = json.loads(completed.stdout.decode("utf-8", "strict"))
+    except (UnicodeError, ValueError):
+        return {"status": "worker_failed", "code": "UNITY_R40_WORKER_PROTOCOL_INVALID", "entries": [], "issues": []}
+    if not isinstance(result, dict) or not isinstance(result.get("entries"), list):
+        return {"status": "worker_failed", "code": "UNITY_R40_WORKER_PROTOCOL_INVALID", "entries": [], "issues": []}
+    return result
+
+
+def _classify(relative, path, raw_head):
+    parts = [part.casefold() for part in PurePosixPath(relative).parts]
+    name = path.name.casefold()
+    suffix = path.suffix.casefold()
+    categories = []
+    if "streamingassets" in parts:
+        categories.append("streamingassets")
+    if "resources" in parts or name in ("resources.assets", "resources.resource"):
+        categories.append("resources")
+    if raw_head.startswith(BUNDLE_SIGNATURES) or suffix in BUNDLE_EXTENSIONS:
+        categories.append("assetbundle_candidate")
+    if suffix in SERIALIZED_EXTENSIONS or name in ("globalgamemanagers", "maindata") or re.fullmatch(r"level\d{1,3}", name):
+        categories.append("serialized_unity_candidate")
+    if suffix in TEXT_EXTENSIONS and "streamingassets" in categories:
+        categories.append("streaming_text_candidate")
+    return categories
+
+
+def _streaming_document(raw, relative, suffix):
+    if len(raw) > MAX_TEXT_BYTES:
+        return None, {"code": "UNITY_R40_STREAMING_TEXT_SIZE_LIMIT", "path": relative}
+    try:
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            text = raw.decode("utf-16", "strict")
+        else:
+            text = raw.decode("utf-8-sig", "strict")
+    except UnicodeError:
+        return None, {"code": "UNITY_R40_STREAMING_TEXT_ENCODING_UNSUPPORTED", "path": relative}
+    if not text or "\x00" in text or not any(char.isalpha() for char in text):
+        return None, {"code": "UNITY_R40_STREAMING_TEXT_NOT_LINGUISTIC", "path": relative}
+    record = {
+        "path": relative,
+        "format": suffix.lstrip("."),
+        "encoding": "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8",
+        "size": len(raw),
+        "sha256": _sha(raw),
+        "characters": len(text),
+        "lines": text.count("\n") + 1,
+    }
+    if suffix in WHOLE_DOCUMENT_EXTENSIONS and len(text) <= MAX_TEXT_CHARS:
+        entry = {
+            "source_kind": "streamingassets_text_document",
+            "context": relative + "#document",
+            "field": "document",
+            "text": text,
+        }
+    else:
+        entry = None
+        record["state"] = "structured_candidate_schema_not_selected"
+    return (record, entry), None
+
+
+def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy_parser=None):
+    """Build a bounded inventory. The root and every candidate are read-only."""
+    root = _safe_root(root)
+    files, entries, issues = [], [], []
+    total_bytes = 0
+    scanned = 0
+    for path, relative, walk_issue in _walk(root):
+        if walk_issue:
+            issues.append({"code": walk_issue, "path": relative})
+            continue
+        if path is None:
+            continue
+        scanned += 1
+        if scanned > MAX_FILES:
+            issues.append({"code": "UNITY_R40_FILE_LIMIT", "path": "."})
+            break
+        try:
+            info = path.stat(follow_symlinks=False)
+        except OSError:
+            issues.append({"code": "UNITY_R40_FILE_STAT_FAILED", "path": relative})
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            issues.append({"code": "UNITY_R40_NON_REGULAR_FILE_SKIPPED", "path": relative})
+            continue
+        total_bytes += info.st_size
+        if total_bytes > MAX_TOTAL_BYTES:
+            issues.append({"code": "UNITY_R40_TOTAL_SIZE_LIMIT", "path": relative})
+            break
+        if info.st_size > MAX_FILE_BYTES:
+            issues.append({"code": "UNITY_R40_FILE_SIZE_LIMIT", "path": relative, "size": info.st_size})
+            continue
+        try:
+            head = _read_bounded(path, min(MAX_FILE_BYTES, max(16, min(info.st_size, 4096))))
+        except InventoryError as error:
+            issues.append({"code": str(error), "path": relative})
+            continue
+        categories = _classify(relative, path, head[:16])
+        if not categories:
+            continue
+
+        record = {
+            "path": relative,
+            "size": info.st_size,
+            "categories": categories,
+            "sha256": None,
+            "parse_state": "inventory_only",
+        }
+
+        need_full_bytes = (
+            "streaming_text_candidate" in categories or
+            "serialized_unity_candidate" in categories or
+            "assetbundle_candidate" in categories
+        )
+        raw = None
+        if need_full_bytes:
+            maximum = MAX_TEXT_BYTES if "streaming_text_candidate" in categories and not (
+                "serialized_unity_candidate" in categories or "assetbundle_candidate" in categories
+            ) else MAX_PARSE_BYTES
+            if info.st_size > maximum:
+                record["parse_state"] = "size_held"
+                issues.append({"code": "UNITY_R40_PARSE_FILE_SIZE_LIMIT", "path": relative, "size": info.st_size})
+            else:
+                try:
+                    raw = _read_bounded(path, maximum)
+                    record["sha256"] = _sha(raw)
+                except InventoryError as error:
+                    record["parse_state"] = "read_failed"
+                    issues.append({"code": str(error), "path": relative})
+
+        if raw is not None and "streaming_text_candidate" in categories:
+            parsed, issue = _streaming_document(raw, relative, path.suffix.casefold())
+            if issue:
+                issues.append(issue)
+            elif parsed:
+                doc, entry = parsed
+                record["streaming_document"] = doc
+                if entry:
+                    entries.append(entry)
+
+        if raw is not None and "serialized_unity_candidate" in categories and _is_yaml_serialized(raw):
+            found, warnings = extract_yaml_fields(raw, relative)
+            entries.extend(found)
+            issues.extend(warnings)
+            record["parse_state"] = "yaml_serialized_fields_read"
+
+        is_binary_unity = (
+            "assetbundle_candidate" in categories or
+            ("serialized_unity_candidate" in categories and not _is_yaml_serialized(raw or b""))
+        )
+        if raw is not None and parse_unity_objects and is_binary_unity:
+            if unitypy_parser is None:
+                parsed = _run_unitypy(raw, worker_timeout)
+            else:
+                try:
+                    parsed = unitypy_parser(raw, relative)
+                except Exception as error:
+                    parsed = {"status": "parse_failed", "code": "UNITY_R40_INJECTED_PARSER_FAILED",
+                              "detail": type(error).__name__, "entries": [], "issues": []}
+            if not isinstance(parsed, dict) or not isinstance(parsed.get("entries"), list):
+                parsed = {"status": "worker_failed", "code": "UNITY_R40_WORKER_PROTOCOL_INVALID",
+                          "entries": [], "issues": []}
+            record["parse_state"] = parsed.get("status", "unknown")
+            for item in parsed.get("entries", [])[:MAX_ENTRIES_PER_CONTAINER]:
+                if isinstance(item, dict) and isinstance(item.get("text"), str):
+                    copied = dict(item)
+                    copied["context"] = relative + "#" + str(copied.get("context", "unknown")).replace("<container>", "container")
+                    entries.append(copied)
+            for issue in parsed.get("issues", [])[:1000]:
+                if isinstance(issue, dict):
+                    issues.append({"path": relative, **issue})
+            if parsed.get("code"):
+                issues.append({"code": parsed["code"], "path": relative})
+            record["objects_seen"] = parsed.get("objects_seen", 0)
+            record["textassets_seen"] = parsed.get("textassets_seen", 0)
+            record["surface_objects_seen"] = parsed.get("surface_objects_seen", 0)
+
+        files.append(record)
+
+    files.sort(key=lambda row: row["path"].casefold())
+    entries.sort(key=lambda row: row.get("context", "").casefold())
+    issues.sort(key=lambda row: (row.get("path", "").casefold(), row.get("code", "")))
+    counts = {
+        "files_scanned": scanned,
+        "files_in_inventory": len(files),
+        "bytes_seen": total_bytes,
+        "streamingassets_files": sum("streamingassets" in row["categories"] for row in files),
+        "resources_files": sum("resources" in row["categories"] for row in files),
+        "assetbundle_candidates": sum("assetbundle_candidate" in row["categories"] for row in files),
+        "serialized_unity_candidates": sum("serialized_unity_candidate" in row["categories"] for row in files),
+        "text_entries": len(entries),
+    }
+    blocking = any(
+        item.get("code", "").endswith(("LIMIT", "FAILED", "SKIPPED", "UNSUPPORTED", "HELD"))
+        or "PARSE_FAILED" in item.get("code", "")
+        for item in issues
+    )
+    return {
+        "schema": SCHEMA,
+        "root": str(root),
+        "read_only": True,
+        "game_executed": False,
+        "game_files_modified": False,
+        "translation_performed": False,
+        "install_allowed": False,
+        "native_render_certified": False,
+        "complete": not blocking,
+        "counts": counts,
+        "files": files,
+        "text_entries": entries,
+        "issues": issues,
+        "interpretation": (
+            "Inventory and extracted strings are evidence candidates only. They do not prove "
+            "that all game text is covered, that OPUS translated it, or that native UI presented it."
+        ),
+    }
+
+
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] == "--unitypy-worker":
+        return _worker_main()
+    parser = argparse.ArgumentParser(description="Unity R40 bounded read-only resource inventory")
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--no-unitypy", action="store_true")
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    args = parser.parse_args(argv)
+    try:
+        report = scan(args.root, parse_unity_objects=not args.no_unitypy, worker_timeout=args.timeout)
+    except InventoryError as error:
+        print(json.dumps({"schema": SCHEMA, "error": str(error), "read_only": True}, separators=(",", ":")))
+        return 2
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+    return 0 if report["complete"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
