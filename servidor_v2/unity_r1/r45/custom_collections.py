@@ -6,7 +6,6 @@ MAX_NODES = 10000
 MAX_ENTRIES = 20000
 MAX_FIELD_PATH_CHARS = 1024
 TEXT_TYPES = (str, bytes, bytearray, memoryview)
-CONTAINER_TYPES = (dict, list, tuple)
 
 
 def _issue(code, relative_path):
@@ -110,9 +109,6 @@ def collect_semantic_custom_fields(tree, relative_path, is_player_facing_field):
                     stack.append((child, field_path, depth + 1, False))
                 elif isinstance(child, (list, tuple)):
                     stack.append((child, field_path, depth + 1, allow_scalar_items))
-                if len(found) >= MAX_ENTRIES:
-                    entry_limited = True
-                    break
             if budget_limited or entry_limited:
                 break
 
