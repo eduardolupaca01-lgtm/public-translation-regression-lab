@@ -1,0 +1,329 @@
+"""R44 surface-specific serialized readers and bounded UI Toolkit UXML reader."""
+import re
+import xml.etree.ElementTree as ET
+
+SCHEMA = "ia-unity-r44-surface-readers-v1"
+UXML_SCHEMA = "unity-ui-toolkit-uxml-v1"
+MAX_UXML_BYTES = 2 * 1024 * 1024
+MAX_UXML_ELEMENTS = 20000
+MAX_UXML_ENTRIES = 20000
+MAX_UXML_TEXT_CHARS = 4 * 1024 * 1024
+MAX_UXML_FIELD_CHARS = 100000
+
+SURFACE_FIELDS = {
+    "surface.guitext": {
+        "m_text", "text", "m_tooltip", "tooltip",
+    },
+    "surface.textmesh": {
+        "m_text", "text", "m_tooltip", "tooltip",
+    },
+    "surface.ugui": {
+        "m_text", "text", "m_label", "label", "m_title", "title",
+        "m_description", "description", "m_tooltip", "tooltip",
+        "m_placeholder", "placeholder", "m_content", "content",
+        "m_caption", "caption", "m_options",
+    },
+    "surface.tmp": {
+        "m_text", "text", "m_label", "label", "m_title", "title",
+        "m_description", "description", "m_tooltip", "tooltip",
+        "m_placeholder", "placeholder", "m_content", "content",
+    },
+    "surface.ui_toolkit": {
+        "m_text", "text", "m_label", "label", "m_title", "title",
+        "m_description", "description", "m_tooltip", "tooltip",
+        "m_placeholder", "placeholder", "m_content", "content",
+        "m_value", "value",
+    },
+}
+
+# Only attributes known to represent player-facing UI strings are read.
+UXML_TEXT_ATTRIBUTES = {
+    "label": ("label", "tooltip"),
+    "button": ("text", "tooltip"),
+    "toggle": ("label", "tooltip"),
+    "foldout": ("text", "tooltip"),
+    "helpbox": ("text", "tooltip"),
+    "textfield": ("label", "placeholder", "value", "tooltip"),
+    "dropdownfield": ("label", "tooltip"),
+    "popupfield": ("label", "tooltip"),
+    "enumfield": ("label", "tooltip"),
+    "integerfield": ("label", "tooltip"),
+    "floatfield": ("label", "tooltip"),
+    "longfield": ("label", "tooltip"),
+    "doublefield": ("label", "tooltip"),
+    "vector2field": ("label", "tooltip"),
+    "vector3field": ("label", "tooltip"),
+    "vector4field": ("label", "tooltip"),
+    "rectfield": ("label", "tooltip"),
+    "boundsfield": ("label", "tooltip"),
+    "colorfield": ("label", "tooltip"),
+    "objectfield": ("label", "tooltip"),
+    "propertyfield": ("label", "tooltip"),
+    "maskfield": ("label", "tooltip"),
+    "layermaskfield": ("label", "tooltip"),
+    "layerfield": ("label", "tooltip"),
+    "tagfield": ("label", "tooltip"),
+    "toolbarbutton": ("text", "tooltip"),
+    "toolbarmenu": ("text", "tooltip"),
+    "tab": ("label", "tooltip"),
+    "progressbar": ("title", "tooltip"),
+    "groupbox": ("text", "tooltip"),
+    "text": ("text", "tooltip"),
+    "textelement": ("text", "tooltip"),
+}
+UXML_STRUCTURAL_ELEMENTS = {
+    "uxml", "visualelement", "scrollview", "listview", "treeview",
+    "twopanesplitview", "multicolumnlistview", "multicolumntreeview",
+    "toolbar", "toolbarspacer", "toolbarseparator", "toolbarsearchfield",
+    "toolbartoggle", "tabview", "im guicontainer".replace(" ", ""),
+    "template", "instance", "attribute", "styles", "style", "styleinclude",
+    "templatecontainer", "editorwindow", "inspector",
+}
+BINDING_EXPRESSION = re.compile(r"^\s*\{\s*(?:Binding|LocalizedString|Property|Resource)\b", re.IGNORECASE)
+NONLINGUISTIC = re.compile(r"^[\s\d\W_]+$", re.UNICODE)
+
+
+def _local_name(value):
+    if not isinstance(value, str):
+        return ""
+    return value.rsplit("}", 1)[-1].split(":")[-1]
+
+
+def _namespace(value):
+    if isinstance(value, str) and value.startswith("{") and "}" in value:
+        return value[1:].split("}", 1)[0]
+    return ""
+
+
+def _text_candidate(value):
+    if not isinstance(value, str) or not value or len(value) > MAX_UXML_FIELD_CHARS or "\x00" in value:
+        return False
+    controls = sum(1 for char in value if ord(char) < 32 and char not in "\r\n\t")
+    if controls or not any(char.isalpha() for char in value):
+        return False
+    return True
+
+
+def _surface_component_name(namespace, local):
+    if namespace:
+        return namespace + "." + local
+    return "UnityEngine.UIElements." + local
+
+
+def parse_uxml_bytes(raw, relative_path=""):
+    """Extract only declared player-facing attributes from bounded UXML documents."""
+    if not isinstance(raw, (bytes, bytearray, memoryview)):
+        return {
+            "state": "failed", "schema": UXML_SCHEMA, "entries": [],
+            "surface_type_counts": {}, "surface_type_text_counts": {},
+            "issues": [{"code": "UNITY_R44_UXML_NOT_BYTES", "path": relative_path}],
+        }
+    raw = bytes(raw)
+    if not raw or len(raw) > MAX_UXML_BYTES:
+        return {
+            "state": "failed", "schema": UXML_SCHEMA, "entries": [],
+            "surface_type_counts": {}, "surface_type_text_counts": {},
+            "issues": [{"code": "UNITY_R44_UXML_SIZE_LIMIT", "path": relative_path}],
+        }
+    try:
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            text = raw.decode("utf-16", "strict")
+        else:
+            text = raw.decode("utf-8-sig", "strict")
+    except UnicodeError:
+        return {
+            "state": "failed", "schema": UXML_SCHEMA, "entries": [],
+            "surface_type_counts": {}, "surface_type_text_counts": {},
+            "issues": [{"code": "UNITY_R44_UXML_ENCODING_UNSUPPORTED", "path": relative_path}],
+        }
+    if "\x00" in text or any(0xD800 <= ord(char) <= 0xDFFF for char in text):
+        return {
+            "state": "failed", "schema": UXML_SCHEMA, "entries": [],
+            "surface_type_counts": {}, "surface_type_text_counts": {},
+            "issues": [{"code": "UNITY_R44_UXML_INVALID_TEXT", "path": relative_path}],
+        }
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
+        return {
+            "state": "failed", "schema": UXML_SCHEMA, "entries": [],
+            "surface_type_counts": {}, "surface_type_text_counts": {},
+            "issues": [{"code": "UNITY_R44_UXML_DTD_FORBIDDEN", "path": relative_path}],
+        }
+    try:
+        root = ET.fromstring(text)
+    except (ET.ParseError, ValueError, RecursionError):
+        return {
+            "state": "failed", "schema": UXML_SCHEMA, "entries": [],
+            "surface_type_counts": {}, "surface_type_text_counts": {},
+            "issues": [{"code": "UNITY_R44_UXML_PARSE_FAILED", "path": relative_path}],
+        }
+    if _local_name(root.tag).casefold() != "uxml":
+        return {
+            "state": "pending", "schema": None, "entries": [],
+            "surface_type_counts": {}, "surface_type_text_counts": {},
+            "issues": [{"code": "UNITY_R44_UXML_ROOT_UNRECOGNIZED", "path": relative_path}],
+        }
+
+    entries = []
+    issues = []
+    surface_type_counts = {}
+    surface_type_text_counts = {}
+    total_text_chars = 0
+    element_count = 0
+    unsupported_elements = []
+    stack = [(root, "UXML")]
+    while stack:
+        element, parent_context = stack.pop()
+        element_count += 1
+        if element_count > MAX_UXML_ELEMENTS:
+            issues.append({"code": "UNITY_R44_UXML_ELEMENT_LIMIT", "path": relative_path})
+            break
+        local = _local_name(element.tag)
+        folded = local.casefold()
+        namespace = _namespace(element.tag)
+        context = parent_context + "/" + local + "[" + str(element_count) + "]"
+        component_type = _surface_component_name(namespace, local)
+        is_ui_namespace = not namespace or "uielements" in namespace.casefold()
+        attributes = UXML_TEXT_ATTRIBUTES.get(folded) if is_ui_namespace else None
+        if attributes is not None:
+            surface_type_counts[component_type] = surface_type_counts.get(component_type, 0) + 1
+            element_has_text = False
+            for attribute in attributes:
+                raw_value = element.attrib.get(attribute)
+                if raw_value is None or not raw_value.strip():
+                    continue
+                if BINDING_EXPRESSION.match(raw_value):
+                    issues.append({
+                        "code": "UNITY_R44_UXML_BINDING_EXPRESSION_PENDING",
+                        "path": relative_path,
+                        "source_location": relative_path + "#" + context + "@" + attribute,
+                    })
+                    continue
+                if not _text_candidate(raw_value):
+                    continue
+                if len(entries) >= MAX_UXML_ENTRIES or total_text_chars + len(raw_value) > MAX_UXML_TEXT_CHARS:
+                    issues.append({"code": "UNITY_R44_UXML_TEXT_BUDGET_LIMIT", "path": relative_path})
+                    break
+                location = relative_path + "#" + context + "@" + attribute
+                entries.append({
+                    "source_kind": "unity_ui_toolkit_uxml",
+                    "context": location,
+                    "source_location": location,
+                    "component_type": component_type,
+                    "surface_id": "surface.ui_toolkit",
+                    "field": attribute,
+                    "field_detection": "r44_uxml_element_attribute_allowlist",
+                    "text": raw_value,
+                })
+                total_text_chars += len(raw_value)
+                element_has_text = True
+            # TextElement-like content may be authored as an XML text node.
+            if folded in {"label", "text", "textelement", "button", "helpbox"}:
+                raw_node_text = element.text or ""
+                if _text_candidate(raw_node_text):
+                    if len(entries) >= MAX_UXML_ENTRIES or total_text_chars + len(raw_node_text) > MAX_UXML_TEXT_CHARS:
+                        issues.append({"code": "UNITY_R44_UXML_TEXT_BUDGET_LIMIT", "path": relative_path})
+                    else:
+                        location = relative_path + "#" + context + "@#text"
+                        entries.append({
+                            "source_kind": "unity_ui_toolkit_uxml",
+                            "context": location,
+                            "source_location": location,
+                            "component_type": component_type,
+                            "surface_id": "surface.ui_toolkit",
+                            "field": "#text",
+                            "field_detection": "r44_uxml_element_text_node",
+                            "text": raw_node_text,
+                        })
+                        total_text_chars += len(raw_node_text)
+                        element_has_text = True
+            if element_has_text:
+                surface_type_text_counts[component_type] = surface_type_text_counts.get(component_type, 0) + 1
+        elif is_ui_namespace and folded not in UXML_STRUCTURAL_ELEMENTS:
+            if len(unsupported_elements) < 20:
+                unsupported_elements.append(local)
+            issues.append({
+                "code": "UNITY_R44_UXML_ELEMENT_UNSUPPORTED",
+                "path": relative_path,
+                "element": local[:128],
+            })
+        if folded == "imguicontainer":
+            issues.append({
+                "code": "UNITY_R44_UXML_IMGUI_CONTAINER_NOT_SCANNED",
+                "path": relative_path,
+                "source_location": relative_path + "#" + context,
+            })
+        children = list(element)
+        for child in reversed(children):
+            stack.append((child, context))
+
+    return {
+        "state": "parsed",
+        "schema": UXML_SCHEMA,
+        "entries": entries,
+        "surface_type_counts": dict(sorted(surface_type_counts.items(), key=lambda item: item[0].casefold())),
+        "surface_type_text_counts": dict(sorted(surface_type_text_counts.items(), key=lambda item: item[0].casefold())),
+        "element_count": element_count,
+        "text_entries": len(entries),
+        "text_characters": total_text_chars,
+        "unsupported_elements": sorted(set(unsupported_elements), key=str.casefold),
+        "issues": issues[:1000],
+        "read_only": True,
+        "game_executed": False,
+    }
+
+
+def extract_surface_component_tree(tree, relative_path, type_name, path_id, surface_id, decode_text):
+    """Read only surface-specific text fields from a serialized component tree."""
+    allowed = SURFACE_FIELDS.get(surface_id)
+    if not allowed or not isinstance(tree, dict):
+        return [], [{"code": "UNITY_R44_SURFACE_READER_UNAVAILABLE", "path": relative_path}]
+    found = []
+    budget = [0]
+    stack = [(tree, "", 0)]
+    while stack:
+        value, prefix, depth = stack.pop()
+        if depth > 12 or budget[0] >= 10000:
+            continue
+        if isinstance(value, dict):
+            items = sorted(value.items(), key=lambda item: str(item[0]).casefold(), reverse=True)
+            for key, child in items:
+                if not isinstance(key, str):
+                    continue
+                budget[0] += 1
+                field_path = (prefix + "/" + key) if prefix else key
+                if key.casefold() in allowed and isinstance(child, (str, bytes, bytearray, memoryview)):
+                    found.append((field_path, child))
+                elif isinstance(child, (dict, list, tuple)):
+                    stack.append((child, field_path, depth + 1))
+                if budget[0] >= 10000:
+                    break
+        elif isinstance(value, (list, tuple)):
+            for index in range(len(value) - 1, -1, -1):
+                child = value[index]
+                budget[0] += 1
+                field_path = prefix + "[" + str(index) + "]"
+                if isinstance(child, (dict, list, tuple)):
+                    stack.append((child, field_path, depth + 1))
+                if budget[0] >= 10000:
+                    break
+
+    entries, issues = [], []
+    for field_path, raw_value in found:
+        text, reason = decode_text(raw_value)
+        if reason:
+            continue
+        location = relative_path + "#" + str(type_name) + ":" + str(path_id) + "/" + field_path
+        entries.append({
+            "source_kind": "unity_surface_component_candidate",
+            "context": location,
+            "source_location": location,
+            "component_type": str(type_name)[:128],
+            "surface_id": surface_id,
+            "field": field_path,
+            "field_detection": "r44_surface_specific_allowlist",
+            "text": text,
+        })
+        if len(entries) >= 20000:
+            issues.append({"code": "UNITY_R44_SURFACE_ENTRY_LIMIT", "path": relative_path})
+            break
+    return entries, issues
