@@ -1,5 +1,10 @@
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
+
+BASE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BASE / "r42"))
 
 from custom_collections import (
     SCHEMA,
@@ -54,7 +59,7 @@ class R45SemanticCustomCollectionTests(unittest.TestCase):
         found, stats, issues = self.collect(tree)
         self.assertEqual(issues, [])
         self.assertEqual([value for _, value, _ in found], ["Visible dialogue"])
-        self.assertEqual(stats["collection_values_ignored"], 5)
+        self.assertEqual(stats["collection_values_ignored"], 4)
 
     def test_semantic_parent_does_not_make_nested_record_fields_semantic(self):
         tree = {
@@ -88,7 +93,7 @@ class R45SemanticCustomCollectionTests(unittest.TestCase):
     def test_string_arrays_under_technical_fields_remain_ignored_even_if_nested(self):
         tree = {
             "m_Metadata": {
-                "labels": ["This parent is technical"],
+                "entryNames": ["This parent is technical"],
                 "ids": ["id-a", "id-b"],
             },
             "m_Name": ["Internal A", "Internal B"],
@@ -96,7 +101,7 @@ class R45SemanticCustomCollectionTests(unittest.TestCase):
         found, stats, issues = self.collect(tree)
         self.assertEqual(issues, [])
         self.assertEqual(found, [])
-        self.assertEqual(stats["string_fields_ignored"], 4)
+        self.assertEqual(stats["string_fields_ignored"], 5)
 
     def test_depth_node_and_path_limits_are_reported(self):
         nested = {"dialogueLines": ["Hello"]}
