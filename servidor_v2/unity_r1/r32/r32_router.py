@@ -7,6 +7,7 @@ for part in ("r10","r14","r15","r16","r18","r19_catalog","r20","r21","r22"):
 from player import inspect
 import integrated as mono
 import r32_il2cpp as il2cpp
+from r32_errors import code as diagnostic_code
 SCHEMA="ia-unity-r32-pilot-v1"
 MONO="dfu-2019.4.40f1-cve2025"
 PROFILES={MONO:42,a.PROFILE:20}
@@ -60,6 +61,6 @@ def main(argv):
         fixed=str(e)
         print(fixed if fixed in ("UNITY_R15_CLOSE_GAME_FIRST","UNITY_R15_PROCESS_QUERY",
                                   "UNITY_R15_WINDOWS_REQUIRED","UNITY_SESSION_OR_OPERATION_ACTIVE")
-                    else "UNITY_R32_OPERATION_HELD",file=sys.stderr)
+                    else diagnostic_code(e),file=sys.stderr)
         return 2
     print(json.dumps(r,separators=(",",":")));return 0

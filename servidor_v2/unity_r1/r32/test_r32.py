@@ -6,6 +6,8 @@ import r32_transaction as t
 import r32_il2cpp as i
 import r32_router as r
 from source_audit import blob,manifest
+from r32_errors import code,parser_code
+from types import SimpleNamespace
 class Contracts(unittest.TestCase):
     def test_gate_never_accepts_boolean_only(self):
         for fn in (a.coverage_gate,lambda x:a.native_gate(x,(960,720)),a.validate):
@@ -66,4 +68,48 @@ class Contracts(unittest.TestCase):
     def test_journal_count_bounds(self):
         for n in (-1,19,True):
             with self.assertRaises(ValueError):t.metadata("a"*64,n)
+    def test_package_identity_and_individual_file_hash_are_distinct(self):
+        package=i.old.pilot.MODEL_PIN
+        binary=t.sha(b"fixture-model-file")
+        self.assertNotEqual(package,binary)
+        doc={"base":{"plan":{"model_sha256":binary}},"plan":{"model_sha256":binary}}
+        self.assertEqual(i.verify_model_identity(package,binary,doc),"r15-file-"+package)
+        with self.assertRaisesRegex(ValueError,"MODEL_PACKAGE_PIN"):
+            i.verify_model_identity(binary,binary,doc)
+        with self.assertRaisesRegex(ValueError,"MODEL_FILE_PIN"):
+            i.verify_model_identity(package,package,doc)
+        doc["plan"]["model_sha256"]="f"*64
+        with self.assertRaisesRegex(ValueError,"MODEL_PLAN_PIN"):
+            i.verify_model_identity(package,binary,doc)
+
+    def test_verified_context_factory_reads_exact_file_before_client(self):
+        binary=b"fixture model"
+        pin=t.sha(binary)
+        doc={"base":{"plan":{"model_sha256":pin}},"plan":{"model_sha256":pin}}
+        called=[]
+        def extract(source,dest,expected,payload_pin):
+            self.assertIsNone(expected)
+            self.assertEqual(payload_pin,i.old.pilot.PAYLOAD_PIN)
+            p=dest/"models/opus_en_es/model.bin";p.parent.mkdir(parents=True)
+            p.write_bytes(binary)
+            return i.old.pilot.MODEL_PIN
+        def client(engine):
+            called.append(engine)
+            self.assertEqual((engine/"models/opus_en_es/model.bin").read_bytes(),binary)
+            return SimpleNamespace()
+        with i.verified_context_client(Path("source.exe"),doc,extract,client) as (model,identity):
+            self.assertEqual(identity,"r15-file-"+i.old.pilot.MODEL_PIN)
+            self.assertEqual(len(called),1)
+        self.assertFalse(called[0].exists())
+        doc["plan"]["model_sha256"]="0"*64;doc["base"]["plan"]["model_sha256"]="0"*64
+        with self.assertRaisesRegex(ValueError,"MODEL_FILE_PIN"):
+            with i.verified_context_client(Path("source.exe"),doc,extract,client):pass
+        self.assertEqual(len(called),1)
+
+    def test_diagnostics_are_fixed_and_never_leak_paths(self):
+        self.assertEqual(code(ValueError("UNITY_R32_MODEL_FILE_PIN")),"UNITY_R32_MODEL_FILE_PIN")
+        self.assertEqual(code(ValueError("private path /data/model")),"UNITY_R32_OPERATION_HELD")
+        self.assertEqual(parser_code("traceback with path"),"UNITY_R32_PARSER_EXIT")
+        self.assertEqual(parser_code("UNITY_R32_PARSER_PREPARE\n"),"UNITY_R32_PARSER_PREPARE")
+
 if __name__=="__main__":unittest.main()

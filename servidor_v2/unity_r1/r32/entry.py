@@ -15,7 +15,13 @@ if __name__=="__main__":
             from r32_il2cpp import prepare_local
             p=argparse.ArgumentParser()
             p.add_argument("--exe",type=Path,required=True);p.add_argument("--out",type=Path,required=True)
-            v=p.parse_args(sys.argv[2:]);prepare_local(v.exe,v.out,load())
+            v=p.parse_args(sys.argv[2:])
+            try:prepare_local(v.exe,v.out,load())
+            except Exception:
+                # Do not leak a path, source label or traceback from an
+                # arbitrary player's installation. Fixed diagnostic only.
+                print("UNITY_R32_PARSER_PREPARE",file=sys.stderr,flush=True)
+                raise SystemExit(2)
             raise SystemExit(0)
         if sys.argv[1]=="--r29-pilot":
             from r29_router import main

@@ -7,6 +7,7 @@ from ctypes import wintypes as w
 from pathlib import Path
 import r32_approval as approval
 import r32_transaction as txn
+from r32_errors import CODES
 def smoke(exe,game,doc):
     if sys.platform!="win32":raise RuntimeError("Windows required")
     u=ctypes.WinDLL("user32",use_last_error=True)
@@ -27,7 +28,7 @@ def smoke(exe,game,doc):
     proc=subprocess.Popen([str(exe)],cwd=exe.parent)
     targets={game.parent/name:pins for name,pins in approval.TARGETS.items()}
     if txn.inventory(game.parent)!=doc["base"]["inventory"]:
-        raise RuntimeError("r29-fixture-originals")
+        raise RuntimeError("r32-fixture-originals")
     def matches(index):
         return all(approval.digest(p)==pins[index] for p,pins in targets.items())
     def get(fn,h):
@@ -39,7 +40,7 @@ def smoke(exe,game,doc):
             v=pred()
             if v:return v
             time.sleep(.12)
-        raise RuntimeError("UNITY_R22_GUI_TIMEOUT:"+name)
+        raise RuntimeError("UNITY_R32_GUI_TIMEOUT:"+name)
     def find(pred):
         found=[]
         @CB
@@ -48,6 +49,38 @@ def smoke(exe,game,doc):
             if n.value==proc.pid and visible(h) and pred(h):found.append(h)
             return True
         enum(visit,0);return found[0] if len(found)==1 else None
+    def fixed_diagnostic(parent):
+        # Win32 GetWindowText does not read other-process edit text.
+        # Read only controls owned by our launched Servidor via a bounded
+        # WM_GETTEXT; report fixed code lines, never their raw contents.
+        found=set()
+        allowed=set(CODES)|{"IA_UNITY_PILOT_OPERATION_HELD"}
+        @CB
+        def visit(control,_):
+            n=w.DWORD();pid(control,ctypes.byref(n))
+            if n.value!=proc.pid or not visible(control) or get(cls,control)!="Edit":
+                return True
+            buf=ctypes.create_unicode_buffer(25000);out=ctypes.c_size_t()
+            if send(control,0x000D,len(buf),ctypes.addressof(buf),2,500,ctypes.byref(out)):
+                found.update(line.strip() for line in buf.value.splitlines() if line.strip() in allowed)
+            return True
+        children(parent,visit,0)
+        return sorted(found)
+    def wait_installed(parent,seconds=900):
+        end=time.monotonic()+seconds
+        while time.monotonic()<end:
+            if proc.poll() is not None:raise RuntimeError("R32_GUI_EXITED")
+            if enabled(item(parent,123)) and matches(1):return
+            # Error logs arrive when the owned GUI completes its operation.
+            if enabled(item(parent,120)):
+                codes=fixed_diagnostic(parent)
+                if codes:
+                    print("UNITY_R32_GUI_DIAGNOSTIC "+",".join(codes),flush=True)
+                    raise RuntimeError("UNITY_R32_GUI_INSTALL_HELD:"+",".join(codes))
+            time.sleep(.25)
+        print("UNITY_R32_GUI_STATE restore_enabled=%s original_match=%s translated_match=%s"%
+              (bool(enabled(item(parent,123))),matches(0),matches(1)),flush=True)
+        raise RuntimeError("UNITY_R32_GUI_TIMEOUT:installed")
     def click(parent,i):
         h=item(parent,i)
         if not h or not visible(h) or not enabled(h) or not post(parent,0x111,i,h):raise RuntimeError("button:"+str(i))
@@ -76,15 +109,15 @@ def smoke(exe,game,doc):
         wait("recognized",lambda:enabled(item(h,122)),120)
         if enabled(item(h,121)):raise RuntimeError("universal-install-unlocked")
         click(h,122)
-        wait("installed",lambda:enabled(item(h,123)) and matches(1),900)
+        wait_installed(h)
         cache=game.parent/"IA Traductora"/".local"/"Unity"/txn.CACHE
         receipt=txn.check_cache(cache,approval.TARGETS,approval.m.labels.sha(approval.m.labels.encode(doc)))
         if receipt["neural_calls"]!=18:
-            raise RuntimeError("r29-fresh-neural-count")
+            raise RuntimeError("r32-fresh-neural-count")
         click(h,123)
         wait("restored",lambda:enabled(item(h,122)) and matches(0),180)
         if txn.inventory(game.parent)!=doc["base"]["inventory"]:
-            raise RuntimeError("r29-gui-originals-drift")
+            raise RuntimeError("r32-gui-originals-drift")
         if not post(h,0x10,0,0) or proc.wait(timeout=30)!=0:raise RuntimeError("gui-close")
         print("UNITY_R32_ACTUAL_GUI_IL2CPP_OPUS_17_ROWS_3_TMP_EXACT_RESTORE_PASS",flush=True)
     finally:

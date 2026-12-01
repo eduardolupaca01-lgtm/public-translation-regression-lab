@@ -57,3 +57,39 @@ five Mono tutorial prompts, original restoration and save proof are
 mandatory. Six standalone contracts exercise rejection of partial,
 mismatched and duplicate evidence. The build and native tests must pass
 before the final QA receipt is created. The general release remains held.
+
+
+## R32 Fix2 — separate aggregate OPUS identity from model.bin identity
+
+Run 46550009181, job 142310800523, passed both contracts, stable
+regressions, staged worker SHA-256, actual Go build, full package
+assembly and Mono GUI install/restore. The IL2CPP GUI did not reach
+its installed postcondition within 900 seconds. The router/GUI
+discarded the internal exception, so the log did not prove which
+operation failed. Source inspection found a concrete identity error:
+pilot.verified_client returns r15-file- plus the aggregate SHA-256 of
+all sixteen model manifest hashes; R27/R30 model_sha256 is the hash of
+the English model.bin. R32 compared these non-equivalent identities.
+
+Fix2 uses the same authorized payload extractor and aggregate model
+pin as R15, independently hashes the actual extracted English
+model.bin, and requires that it agrees with BOTH approved plans
+before constructing the existing NeuralClient. Preserve the exact
+R29 and R30 cache namespaces; no model, source translations, hash
+pins or game resource changes. A mismatch remains a hard failure.
+Three new contracts exercise separate identities, actual extracted
+file checking before client creation, and fixed diagnostic handling.
+
+The actual frozen parser is exercised once against the original
+publisher fixture before GUI installation, checking the three
+previously rendered hashes, deleting only its disposable candidate
+directory. This does not install anything or seed a journal. Fresh
+GUI installation must still make the eighteen real neural calls and
+both repeated cached installations must pass. R32 worker failures
+now expose only fixed diagnostic codes, including model, inference,
+parser and journal/transition categories. The GUI test checks the
+owned process's log via bounded WM_GETTEXT and rejects an explicit
+failure immediately; no arbitrary paths, model data, game text or
+raw exceptions are printed. No private binary is uploaded.
+This corrects the discovered defect, not yet the observed runtime
+failure until the new end-to-end run confirms it. R32 remains held.

@@ -1,15 +1,51 @@
 """Verified local contextual installer, separate durable journal, no game launch."""
-import os,subprocess,sys,tempfile
+import contextlib,os,subprocess,sys,tempfile
 from pathlib import Path
 import r32_approval as a
 import r32_transaction as t
 import r29_il2cpp as old
 import r30_translate as trans
-from player import ordinary,inside
+from player import ordinary,inside,digest
+from r32_errors import parser_code
 from installer import sidecar,operation_lock
 from closed_game import ensure_closed
 
 def approval_sha(doc):return a.labels.sha(a.labels.encode(doc))
+
+def verify_model_identity(package_hash,file_hash,doc):
+    """The R15 identity hashes the whole 16-file manifest; R27/R30 pin
+    the English model.bin. Both independent checks are mandatory."""
+    if package_hash!=old.pilot.MODEL_PIN:
+        raise ValueError("UNITY_R32_MODEL_PACKAGE_PIN")
+    baseline=doc["base"]["plan"]["model_sha256"]
+    contextual=doc["plan"]["model_sha256"]
+    if baseline!=contextual:
+        raise ValueError("UNITY_R32_MODEL_PLAN_PIN")
+    if file_hash!=baseline:
+        raise ValueError("UNITY_R32_MODEL_FILE_PIN")
+    # Preserve the old R29 persistent queue identity, not a new namespace.
+    return "r15-file-"+package_hash
+
+@contextlib.contextmanager
+def verified_context_client(source,doc,extract=None,factory=None):
+    if extract is None:extract=old.pilot.extract_models
+    if factory is None:factory=old.translate_labels.NeuralClient
+    with tempfile.TemporaryDirectory(prefix="unity-r32-opus-") as d:
+        engine=Path(d)/"engine"
+        try:
+            package_hash=extract(Path(source),engine,None,payload_pin=old.pilot.PAYLOAD_PIN)
+        except Exception:
+            raise ValueError("UNITY_R32_MODEL_EXTRACT") from None
+        try:
+            file_hash=digest(inside(engine,"models/opus_en_es/model.bin"))
+        except (OSError,ValueError):
+            raise ValueError("UNITY_R32_MODEL_FILE_PIN") from None
+        model=verify_model_identity(package_hash,file_hash,doc)
+        try:
+            client=factory(engine)
+        except Exception:
+            raise ValueError("UNITY_R32_MODEL_CLIENT") from None
+        yield client,model
 
 def classify(actual,base,prior_owned,current_owned):
     if prior_owned:
@@ -47,10 +83,21 @@ def prepare_child(exe,out):
           else [sys.executable,str(Path(__file__).with_name("entry.py"))])
     args+=["--r32-build","--exe",str(exe),"--out",str(out)]
     kw={"creationflags":getattr(subprocess,"CREATE_NO_WINDOW",0)} if os.name=="nt" else {}
-    subprocess.run(args,check=True,timeout=600,stdin=subprocess.DEVNULL,
-                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,**kw)
+    # The same frozen worker owns this parser child. Its only public error
+    # is a fixed marker. Retain no raw stderr or private file paths.
+    with tempfile.TemporaryFile() as diagnostic:
+        try:
+            result=subprocess.run(args,check=False,timeout=600,stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL,stderr=diagnostic,**kw)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("UNITY_R32_PARSER_TIMEOUT") from None
+        except OSError:
+            raise RuntimeError("UNITY_R32_PARSER_EXIT") from None
+        if result.returncode:
+            diagnostic.seek(0)
+            raise RuntimeError(parser_code(diagnostic.read(16384).decode("utf8",errors="replace")))
 
-def install(exe,source,doc,closed=ensure_closed,client_factory=old.pilot.verified_client,build=prepare_child):
+def install(exe,source,doc,closed=ensure_closed,client_factory=verified_context_client,build=prepare_child):
     exe=Path(exe).absolute();root=old.registered(exe,doc["base"]);closed(exe)
     if status(exe,doc) not in ("available","installed","pending","restored"):raise ValueError("r32-restore-legacy-first")
     side=sidecar(root,True)
@@ -58,20 +105,34 @@ def install(exe,source,doc,closed=ensure_closed,client_factory=old.pilot.verifie
         closed(exe);current=status(exe,doc);cache=side/t.CACHE
         if current not in ("available","installed","pending","restored"):raise ValueError("r32-profile-held")
         if current=="available":
-            with client_factory(source) as (client,model):
-                if model!="r15-file-"+doc["base"]["plan"]["model_sha256"]:raise ValueError("r32-model-pin")
+            with client_factory(source,doc) as (client,model):
+                # The context factory already validated the individual
+                # model.bin hash. Here the identifier is the aggregate pin.
+                if model!="r15-file-"+old.pilot.MODEL_PIN:
+                    raise ValueError("UNITY_R32_MODEL_PACKAGE_PIN")
                 counted=old.translate_labels.Counted(client)
-                rows=old.translate_labels.prepare(root,doc["base"]["discovery"],counted,"r29-il2cpp-"+model)
-                if rows!=doc["base"]["plan"]["rows"]:raise ValueError("r32-baseline-neural-output")
-                new,_=trans.prepare(root,doc["discovery"],counted,"r30-surfaces-"+doc["plan"]["model_sha256"])
-                if new!=doc["plan"]["rows"]:raise ValueError("r32-context-neural-output")
+                try:
+                    rows=old.translate_labels.prepare(root,doc["base"]["discovery"],counted,"r29-il2cpp-"+model)
+                except Exception:
+                    raise ValueError("UNITY_R32_BASELINE_INFERENCE") from None
+                if rows!=doc["base"]["plan"]["rows"]:raise ValueError("UNITY_R32_BASELINE_NEURAL_OUTPUT")
+                try:
+                    new,_=trans.prepare(root,doc["discovery"],counted,"r30-surfaces-"+doc["plan"]["model_sha256"])
+                except Exception:
+                    raise ValueError("UNITY_R32_CONTEXT_INFERENCE") from None
+                if new!=doc["plan"]["rows"]:raise ValueError("UNITY_R32_CONTEXT_NEURAL_OUTPUT")
                 calls=counted.calls
             closed(exe)
             with tempfile.TemporaryDirectory(prefix="r32-parser-") as d:
                 out=Path(d);build(exe,out);closed(exe)
-                if t.inventory(root)!=doc["base"]["inventory"]:raise ValueError("r32-prepublish-drift")
-                t.publish_cache(root,side,a.TARGETS,out,approval_sha(doc),calls)
-        return t.transition(root,cache,doc["base"]["inventory"],a.TARGETS,approval_sha(doc),True,lambda:closed(exe))
+                if t.inventory(root)!=doc["base"]["inventory"]:raise ValueError("UNITY_R32_PREPUBLISH_DRIFT")
+                try:t.publish_cache(root,side,a.TARGETS,out,approval_sha(doc),calls)
+                except Exception:raise RuntimeError("UNITY_R32_JOURNAL") from None
+        try:
+            return t.transition(root,cache,doc["base"]["inventory"],a.TARGETS,approval_sha(doc),True,lambda:closed(exe))
+        except Exception as exc:
+            if str(exc)=="UNITY_R15_CLOSE_GAME_FIRST":raise
+            raise RuntimeError("UNITY_R32_TRANSITION") from None
 
 def restore(exe,doc,closed=ensure_closed):
     exe=Path(exe).absolute();root=old.registered(exe,doc["base"]);closed(exe)

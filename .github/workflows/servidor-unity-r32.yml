@@ -1,4 +1,4 @@
-name: Servidor Unity R32 Fix1 - staged product tests and strict native acceptance
+name: Servidor Unity R32 Fix2 - independent OPUS identity and early failure diagnostics
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -178,6 +178,21 @@ jobs:
           $players=@(Get-ChildItem -LiteralPath (Join-Path $root 'il2cpp/player') -Recurse -File -Filter 'Chop Chop.exe')
           if ($players.Count -ne 1) { throw 'R32_IL2CPP_PLAYER' }
           $env:UNITY_R32_IL2CPP=$players[0].FullName
+          # Test the exact same frozen parser against the actual untouched
+          # publisher fixture BEFORE asking the GUI to install. No model is
+          # loaded, no cache seeded, no player resource is modified.
+          $candidate=Join-Path $root 'parser-preflight'
+          New-Item -ItemType Directory -Path $candidate | Out-Null
+          try {
+            & (Join-Path $root 'dist/UnityRuntime.exe') --r32-build --exe $env:UNITY_R32_IL2CPP --out $candidate
+            if ($LASTEXITCODE -ne 0) { throw 'R32_FROZEN_PARSER_PREFLIGHT' }
+            $pins=@('50c1411edefaf9ca3396b06255cdd4c1348be9a96766649372cdcf651a426b34','3edff8889fa8d8459abb7b25271bc53af5828cc1b1c9c0e3c620518ac6a0e687','249b43c3d973f10440cfc20c6cefb7bac5c497214bd59319ca5dc10fc0d233f5')
+            for ($i=0;$i -lt 3;$i++) {
+              $path=Join-Path $candidate ('{0:00}-new.bin' -f $i)
+              if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pins[$i]) { throw 'R32_FROZEN_PARSER_HASH' }
+            }
+            Write-Host 'UNITY_R32_FROZEN_PARSER_PREFLIGHT_EXACT'
+          } finally { Remove-Item -LiteralPath $candidate -Recurse -Force }
           python servidor_v2/unity_r1/r22/gui_acceptance.py --exe $full --game $env:UNITY_R32_MONO
           if ($LASTEXITCODE -ne 0) { throw 'R32_MONO_GUI' }
           python servidor_v2/unity_r1/r32/gui_il2cpp.py --exe $full --game $env:UNITY_R32_IL2CPP --approval (Join-Path $root 'r32-approval.json')
