@@ -90,7 +90,8 @@ def smoke(exe,game,doc,kind):
             ("header","INFORME UNIFICADO DE IA TRADUCTORA"),
             ("inventory","INVENTARIO DETALLADO Y COBERTURA R47"),
             ("adapter","ADAPTADOR COMPUESTO R46"),
-            ("exact-profile","Decisión: exact_profile_evidence_incomplete; ruta: r36-mono"),
+            ("exact-profile-mono","Decisión: exact_profile_evidence_incomplete; ruta: r36-mono"),
+            ("exact-profile-il2cpp","Decisión: exact_profile_evidence_incomplete; ruta: r36-il2cpp"),
             ("inventory-held","IA_UNITY_R47_INVENTARIO_NO_VERIFICADO"),
             ("engine-held","IA_UNITY_DIAGNOSTICO_NO_VERIFICADO"),
             ("pilot-held","IA_UNITY_PILOT_OPERATION_HELD"),
@@ -98,7 +99,8 @@ def smoke(exe,game,doc,kind):
         return [name for name,marker in checks if marker in report]
     def report_ready(parent):
         markers=set(report_probe(parent))
-        return {"header","inventory","adapter","exact-profile"}.issubset(markers)
+        return ({"header","inventory","adapter"}.issubset(markers) and
+                bool({"exact-profile-mono","exact-profile-il2cpp"} & markers))
     def wait_installed(parent,seconds=900):
         end=time.monotonic()+seconds
         while time.monotonic()<end:
