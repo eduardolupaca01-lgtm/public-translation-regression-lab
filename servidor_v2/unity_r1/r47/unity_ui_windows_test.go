@@ -201,7 +201,7 @@ func TestUnityR47InventoryDecodeAndFailClosedFlags(t *testing.T) {
 		t.Fatal("R47 report must never authorize installation")
 	}
 	if _, err := unityR47InventoryDecode([]byte(strings.Replace(unityR47InventorySample,
-		"Assets/UI/Main.uxml", "/private/Game/Main.uxml", 1))); err == nil {
+		"Assets/UI/Main.uxml", "C:/private/Game/Main.uxml", 1))); err == nil {
 		t.Fatal("R47 report must reject absolute game paths")
 	}
 }
