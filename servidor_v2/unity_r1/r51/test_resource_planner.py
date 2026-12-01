@@ -72,7 +72,7 @@ class R51ResourcePlannerTests(unittest.TestCase):
         self.assertTrue(result["recognized"])
         self.assertFalse(result["limited"])
         self.assertEqual(result["addresses"], 1)
-        self.assertEqual(result["references"], ["StandaloneWindows64/localization.bundle"])
+        self.assertEqual(result["references"], ["standalonewindows64/localization.bundle"])
 
     def test_unknown_or_malformed_graph_falls_back_without_typed_hints(self):
         result = catalog_stringtable_bundle_references(b'{"m_InternalIds":[]}')
