@@ -35,6 +35,7 @@
 - R42 añade candidatos de texto de MonoBehaviour únicamente cuando el nombre del campo coincide con una lista semántica conservadora (por ejemplo, notificationMessage o subtitleText).
 - R44 especializa las listas de campos para GUIText, TextMesh, uGUI, TMP y UI Toolkit; también recorre únicamente los campos de opciones m_Options/m_Text declarados para Dropdown y TMP_Dropdown.
 - R44 detecta archivos UXML en cualquier subcarpeta inspeccionada y extrae atributos de texto/label/tooltip/placeholder/title y opciones choices de controles UI Toolkit conocidos.
+- R45 añade lectura de arrays/listas de strings únicamente cuando el nombre del campo contenedor pasa la allowlist semántica (por ejemplo, dialogueLines, subtitleLines, optionLabels o notificationMessages). Las listas de registros se inspeccionan por los nombres de sus campos hijos; los arrays sin nombre semántico no se adivinan.
 - Las expresiones de binding, controles personalizados, contenedores IMGUI y elementos UXML no soportados se informan como pendientes.
 - No traduce m_Name, IDs, claves, rutas, GUID, estilos, colores, fuentes ni cadenas arbitrarias de código.
 - Componentes no reconocidos, campos no semánticos, texto cifrado y valores runtime permanecen fuera de la cobertura.
@@ -54,6 +55,7 @@
 - IMGUI aparece como candidato no observable mediante el lector de objetos serializados. La presencia del paquete y de controles reales sigue sin inspeccionarse.
 - El diagnóstico agrupa los códigos de error, muestra ejemplos de rutas y resume los formatos estructurados encontrados.
 - R44 añade contadores UXML, tipos de controles UI Toolkit observados y evidencia de opciones, tabs, toolbars y barras de progreso.
+- R45 añade contadores de campos de colección, valores de arrays examinados, valores extraídos y valores descartados; los límites de profundidad, nodos y entradas generan diagnósticos bloqueantes.
 - complete=false significa que hubo límites, errores, esquemas pendientes o entradas omitidas que requieren revisión.
 - read_only=true, game_files_modified=false, translation_performed=false e install_allowed=false se mantienen siempre.
 
@@ -79,4 +81,4 @@ El comando imprime JSON con files, text_entries, translation_units, dynamic_temp
 
 ## Siguiente paso
 
-R41 añadió lectores estructurados y deduplicación contextual; R42 amplió formatos y plantillas; R43 añadió la matriz de superficies; R44 añade lectores por superficie y UXML. Estas lecturas son evidencia estática: no certifican paquete, control activo, presentación nativa ni cobertura total. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
+R41 añadió lectores estructurados y deduplicación contextual; R42 amplió formatos y plantillas; R43 añadió la matriz de superficies; R44 añadió lectores por superficie y UXML; R45 amplía los campos personalizados a colecciones de strings con nombres semánticos. Estas lecturas son evidencia estática: no certifican paquete, control activo, presentación nativa ni cobertura total. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
