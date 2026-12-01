@@ -30,6 +30,9 @@ jobs:
       - name: R51 Addressables StringTable graph contracts
         working-directory: servidor_v2/unity_r1/r51
         run: python -m unittest test_resource_planner.py -v
+      - name: R51 cross-version Addressables catalog discovery contracts
+        working-directory: servidor_v2/unity_r1/r51
+        run: python -m unittest test_catalog_discovery.py test_r51_family_patch.py -v
       - name: R48 final executable gate contracts (reused)
         working-directory: servidor_v2/unity_r1/r48
         run: python -m unittest -v
@@ -337,6 +340,7 @@ jobs:
           if ($null -ne $smokeReport.inventory_error -or $smokeReport.counts.files_scanned -le 0 -or $smokeReport.counts.text_entries -le 0) { throw 'R51_R47_INVENTORY_FAILED_OR_EMPTY' }
           if ($null -eq $smokeReport.resource_plan -or $smokeReport.resource_plan.schema -ne 'ia-unity-r51-resource-priority-v1' -or $smokeReport.resource_plan.candidate_files -le 0) { throw 'R51_RESOURCE_PLAN_MISSING' }
           if ($null -eq $smokeReport.resource_plan.stringtable_graph_catalogs_recognized -or $smokeReport.resource_plan.stringtable_graph_catalogs_recognized -lt 0 -or $null -eq $smokeReport.resource_plan.stringtable_addresses) { throw 'R51_STRINGTABLE_GRAPH_COUNTERS_MISSING' }
+          if ($null -eq $smokeReport.resource_plan.catalog_status -or $null -eq $smokeReport.resource_plan.catalog_probe_count -or $null -eq $smokeReport.resource_plan.unitypy_parsed_by_priority -or $null -eq $smokeReport.resource_plan.unitypy_failed_by_priority) { throw 'R51_CATALOG_DISCOVERY_SUMMARY_MISSING' }
           if ($smokeReport.adapter.decision -ne 'exact_profile_evidence_incomplete' -or $smokeReport.adapter.route -ne 'r36-mono' -or $smokeReport.adapter.install_allowed -ne $false) { throw 'R51_R47_EXACT_PROFILE_DECISION' }
           Write-Host 'UNITY_R51_R47_FROZEN_DIAGNOSTIC_PASS'
 

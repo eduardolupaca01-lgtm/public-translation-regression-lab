@@ -6,7 +6,7 @@ from stage_r51 import stage
 
 
 class R51StageTests(unittest.TestCase):
-    def test_r51_overlay_preserves_frozen_worker_and_adds_typed_graph_report(self):
+    def test_r51_overlay_preserves_frozen_worker_and_adds_compact_catalog_report(self):
         from source_audit import verify
         source = Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as directory:
@@ -23,9 +23,15 @@ class R51StageTests(unittest.TestCase):
             overlay = (folder / "unity_ui_windows.go").read_text(encoding="utf8")
             self.assertIn("Servidor R47 — Unity R51", main)
             self.assertIn("unityR51ResourcePlan", overlay)
-            self.assertIn('json:"stringtable_graph_catalogs_recognized"', overlay)
+            self.assertIn('json:"catalog_status"', overlay)
+            self.assertIn('json:"unitypy_parsed_by_priority"', overlay)
             self.assertIn("PLAN DE LECTURA R51", overlay)
             self.assertIn("Dependencias StringTable Addressables:", overlay)
+            start = overlay.index("func unityR47Report(")
+            end = overlay.index("\\nfunc unityR37Report(", start)
+            compact = overlay[start:end]
+            self.assertNotIn("SUPERFICIES Y LECTORES", compact)
+            self.assertNotIn("DIAGNÓSTICOS Y MOTIVOS", compact)
             self.assertFalse((folder / "unity_r50_resource_plan_test.go").exists())
             self.assertTrue((folder / "unity_r51_resource_plan_test.go").is_file())
 
