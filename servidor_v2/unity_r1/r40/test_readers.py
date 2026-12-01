@@ -1,4 +1,5 @@
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -184,6 +185,21 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
             root_link.symlink_to(root, target_is_directory=True)
             with self.assertRaises(InventoryError):
                 scan(root_link)
+
+    def test_frozen_worker_uses_direct_executable_dispatch(self):
+        import subprocess
+        from readers import _run_unitypy
+        completed = subprocess.CompletedProcess(
+            args=["UnityRuntime.exe", "--unitypy-worker"],
+            returncode=0,
+            stdout=b'{"status":"parsed","entries":[],"issues":[]}',
+            stderr=b"",
+        )
+        with patch.object(sys, "frozen", True, create=True):
+            with patch("readers.subprocess.run", return_value=completed) as run:
+                result = _run_unitypy(b"fixture", timeout=1)
+        self.assertEqual(run.call_args.args[0], [sys.executable, "--unitypy-worker"])
+        self.assertEqual(result["status"], "parsed")
 
     def test_worker_timeout_is_reported(self):
         import subprocess
