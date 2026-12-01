@@ -11,6 +11,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path, PurePosixPath
 
 SCHEMA = "ia-unity-r40-readonly-inventory-v1"
@@ -25,6 +26,10 @@ MAX_OBJECTS = 250000
 MAX_ENTRIES_PER_CONTAINER = 20000
 MAX_TOTAL_TEXT_ENTRIES = 100000
 MAX_CONTAINER_TEXT_CHARS = 4 * 1024 * 1024
+MAX_TOTAL_TEXT_CHARS = 16 * 1024 * 1024
+MAX_UNITYPY_CONTAINERS = 64
+MAX_UNITYPY_TOTAL_PARSE_BYTES = 512 * 1024 * 1024
+MAX_UNITYPY_TOTAL_SECONDS = 300
 DEFAULT_TIMEOUT = 15
 
 TEXT_EXTENSIONS = {
@@ -260,6 +265,7 @@ def extract_yaml_fields(raw, relative_path):
     if not _is_yaml_serialized(raw):
         return [], []
     entries, issues = [], []
+    total_chars = 0
     class_id, object_id = "unknown", "unknown"
     for line_number, line in enumerate(text.splitlines(), 1):
         doc = YAML_DOCUMENT.match(line)
@@ -280,6 +286,10 @@ def extract_yaml_fields(raw, relative_path):
                     "reason": reason,
                 })
             continue
+        if total_chars + len(value) > MAX_CONTAINER_TEXT_CHARS:
+            issues.append({"code": "UNITY_R40_YAML_TEXT_SIZE_LIMIT", "path": relative_path})
+            break
+        total_chars += len(value)
         entries.append({
             "source_kind": "unity_yaml_serialized_field",
             "context": relative_path + "#class:" + class_id + "/object:" + object_id +
@@ -536,7 +546,25 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
     root = _safe_root(root)
     files, entries, issues = [], [], []
     total_bytes = 0
+    total_text_chars = 0
+    unitypy_containers = 0
+    unitypy_bytes = 0
+    unitypy_started = time.monotonic()
     scanned = 0
+
+    def add_entries(found, relative):
+        nonlocal total_text_chars
+        for item in found:
+            if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+                continue
+            text_size = len(item["text"])
+            if len(entries) >= MAX_TOTAL_TEXT_ENTRIES or total_text_chars + text_size > MAX_TOTAL_TEXT_CHARS:
+                issues.append({"code": "UNITY_R40_TOTAL_TEXT_BUDGET_LIMIT", "path": relative})
+                return False
+            entries.append(item)
+            total_text_chars += text_size
+        return True
+
     for path, relative, walk_issue in _walk(root):
         if walk_issue:
             issues.append({"code": walk_issue, "path": relative})
@@ -608,17 +636,11 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
                 doc, entry = parsed
                 record["streaming_document"] = doc
                 if entry:
-                    if len(entries) < MAX_TOTAL_TEXT_ENTRIES:
-                        entries.append(entry)
-                    else:
-                        issues.append({"code": "UNITY_R40_TOTAL_TEXT_ENTRY_LIMIT", "path": relative})
+                    add_entries([entry], relative)
 
         if raw is not None and "serialized_unity_candidate" in categories and _is_yaml_serialized(raw):
             found, warnings = extract_yaml_fields(raw, relative)
-            remaining = max(0, MAX_TOTAL_TEXT_ENTRIES - len(entries))
-            entries.extend(found[:remaining])
-            if len(found) > remaining:
-                issues.append({"code": "UNITY_R40_TOTAL_TEXT_ENTRY_LIMIT", "path": relative})
+            add_entries(found, relative)
             issues.extend(warnings)
             record["parse_state"] = "yaml_serialized_fields_read"
 
@@ -627,27 +649,36 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             ("serialized_unity_candidate" in categories and not _is_yaml_serialized(raw or b""))
         )
         if raw is not None and parse_unity_objects and is_binary_unity:
-            if unitypy_parser is None:
-                parsed = _run_unitypy(raw, worker_timeout)
+            elapsed = time.monotonic() - unitypy_started
+            if unitypy_containers >= MAX_UNITYPY_CONTAINERS:
+                parsed = {"status": "budget_held", "code": "UNITY_R40_UNITYPY_CONTAINER_BUDGET_LIMIT", "entries": [], "issues": []}
+            elif unitypy_bytes + len(raw) > MAX_UNITYPY_TOTAL_PARSE_BYTES:
+                parsed = {"status": "budget_held", "code": "UNITY_R40_UNITYPY_TOTAL_BYTES_BUDGET_LIMIT", "entries": [], "issues": []}
+            elif elapsed >= MAX_UNITYPY_TOTAL_SECONDS:
+                parsed = {"status": "budget_held", "code": "UNITY_R40_UNITYPY_TIME_BUDGET_LIMIT", "entries": [], "issues": []}
             else:
-                try:
-                    parsed = unitypy_parser(raw, relative)
-                except Exception as error:
-                    parsed = {"status": "parse_failed", "code": "UNITY_R40_INJECTED_PARSER_FAILED",
-                              "detail": type(error).__name__, "entries": [], "issues": []}
+                unitypy_containers += 1
+                unitypy_bytes += len(raw)
+                remaining_seconds = max(1, MAX_UNITYPY_TOTAL_SECONDS - elapsed)
+                if unitypy_parser is None:
+                    parsed = _run_unitypy(raw, min(worker_timeout, remaining_seconds))
+                else:
+                    try:
+                        parsed = unitypy_parser(raw, relative)
+                    except Exception as error:
+                        parsed = {"status": "parse_failed", "code": "UNITY_R40_INJECTED_PARSER_FAILED",
+                                  "detail": type(error).__name__, "entries": [], "issues": []}
             if not isinstance(parsed, dict) or not isinstance(parsed.get("entries"), list):
                 parsed = {"status": "worker_failed", "code": "UNITY_R40_WORKER_PROTOCOL_INVALID",
                           "entries": [], "issues": []}
             record["parse_state"] = parsed.get("status", "unknown")
+            copied_entries = []
             for item in parsed.get("entries", [])[:MAX_ENTRIES_PER_CONTAINER]:
                 if isinstance(item, dict) and isinstance(item.get("text"), str):
                     copied = dict(item)
                     copied["context"] = relative + "#" + str(copied.get("context", "unknown")).replace("<container>", "container")
-                    if len(entries) < MAX_TOTAL_TEXT_ENTRIES:
-                        entries.append(copied)
-                    else:
-                        issues.append({"code": "UNITY_R40_TOTAL_TEXT_ENTRY_LIMIT", "path": relative})
-                        break
+                    copied_entries.append(copied)
+            add_entries(copied_entries, relative)
             for issue in parsed.get("issues", [])[:1000]:
                 if isinstance(issue, dict):
                     issues.append({"path": relative, **issue})
@@ -675,13 +706,16 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "assetbundle_candidates": sum("assetbundle_candidate" in row["categories"] for row in files),
         "serialized_unity_candidates": sum("serialized_unity_candidate" in row["categories"] for row in files),
         "text_entries": len(entries),
+        "text_characters": total_text_chars,
+        "unitypy_containers_attempted": unitypy_containers,
+        "unitypy_bytes_attempted": unitypy_bytes,
         "textassets_seen": sum(row.get("textassets_seen", 0) for row in files),
         "surface_objects_seen": sum(row.get("surface_objects_seen", 0) for row in files),
         "other_serialized_objects_skipped": sum(row.get("other_objects_skipped", 0) for row in files),
     }
     blocking_suffixes = (
         "LIMIT", "FAILED", "SKIPPED", "UNSUPPORTED", "HELD", "UNAVAILABLE",
-        "PENDING", "INVALID", "OVERSIZE", "CHANGED", "DISABLED",
+        "PENDING", "INVALID", "OVERSIZE", "CHANGED", "DISABLED", "BUDGET",
     )
     blocking = any(
         item.get("code", "").endswith(blocking_suffixes)
@@ -706,6 +740,12 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             "known_serialized_surface_fields": "allowlist_only",
             "custom_monobehaviours": "not_scanned",
             "runtime_generated_text": "not_scanned",
+            "unitypy_parse_budget": {
+                "max_containers": MAX_UNITYPY_CONTAINERS,
+                "max_bytes": MAX_UNITYPY_TOTAL_PARSE_BYTES,
+                "max_seconds": MAX_UNITYPY_TOTAL_SECONDS,
+            },
+            "total_text_budget_characters": MAX_TOTAL_TEXT_CHARS,
             "all_game_text_covered": False,
         },
         "counts": counts,
