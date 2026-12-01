@@ -63,6 +63,15 @@ DIAGNOSTIC_MESSAGES = {
     "UNITY_R42_TSV_SCHEMA_PENDING": "El TSV no contiene el marcador de esquema declarado.",
     "UNITY_R42_YAML_SCHEMA_PENDING": "El YAML no coincide con el subconjunto de esquema declarado.",
     "UNITY_R42_TEMPLATE_STRUCTURE_REVIEW": "La estructura de marcadores dinámicos es ambigua y requiere revisión.",
+    "UNITY_R44_UXML_DTD_FORBIDDEN": "El documento UXML contiene una declaración DTD o ENTITY no permitida.",
+    "UNITY_R44_UXML_PARSE_FAILED": "El documento UXML no se pudo interpretar como XML válido.",
+    "UNITY_R44_UXML_ROOT_UNRECOGNIZED": "El documento tiene una raíz XML que no corresponde al formato UXML esperado.",
+    "UNITY_R44_UXML_BINDING_EXPRESSION_PENDING": "El atributo de interfaz usa un binding dinámico; no se puede resolver con lectura estática.",
+    "UNITY_R44_UXML_ELEMENT_UNSUPPORTED": "UXML contiene un control personalizado o no soportado por el lector actual.",
+    "UNITY_R44_UXML_IMGUI_CONTAINER_NOT_SCANNED": "UXML incluye un contenedor IMGUI cuyo contenido de dibujo no se inspecciona estáticamente.",
+    "UNITY_R44_UXML_ELEMENT_LIMIT": "Se alcanzó el límite de elementos UXML inspeccionables.",
+    "UNITY_R44_UXML_DEPTH_LIMIT": "La profundidad del árbol UXML superó el límite seguro de lectura.",
+    "UNITY_R44_SURFACE_NODE_BUDGET_LIMIT": "El lector de superficie alcanzó el presupuesto de nodos por componente.",
 }
 
 def _normal_type(value):
@@ -220,12 +229,17 @@ def _role_evidence(entries, dynamic_templates):
         metadata = " ".join(str(entry.get(key) or "") for key in (
             "context", "source_location", "field", "component_type", "source_kind",
         )).casefold()
-        for role_id, terms in ROLE_TERMS.items():
-            if any(re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", metadata) for term in terms):
-                counts[role_id] += 1
-                location = entry.get("source_location") or entry.get("context")
-                if isinstance(location, str) and location and location not in examples[role_id] and len(examples[role_id]) < 5:
-                    examples[role_id].append(location)
+        explicit_role = entry.get("content_role")
+        matched_roles = {explicit_role} if isinstance(explicit_role, str) and explicit_role in ROLE_TERMS else set()
+        matched_roles.update(
+            role_id for role_id, terms in ROLE_TERMS.items()
+            if any(re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", metadata) for term in terms)
+        )
+        for role_id in matched_roles:
+            counts[role_id] += 1
+            location = entry.get("source_location") or entry.get("context")
+            if isinstance(location, str) and location and location not in examples[role_id] and len(examples[role_id]) < 5:
+                examples[role_id].append(location)
     counts["content.custom_components"] = sum(
         1 for row in entries if isinstance(row, dict) and row.get("source_kind") == "unity_custom_component_candidate"
     )
