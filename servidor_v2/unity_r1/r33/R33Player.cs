@@ -142,6 +142,10 @@ namespace Servidor.UnityR33 {
             Need(clicks==1,"R33_NATIVE_POINTER");
             Show(group,false);owner.ReleaseFrame(frame,true);
             Need(d.text==Corpus.Dialogue&&n.text==Corpus.Notification&&c.text=="No"&&t.text==Corpus.T.FormatOriginal(Corpus.Values("1"))&&d.fontSize==26,"R33_RESTORE");
+            // Retire the three earlier controls before revealing the next
+            // independent counter view. Restored English/Japanese text must
+            // not flash when the owner reveals the translated counter.
+            d.gameObject.SetActive(false);n.gameObject.SetActive(false);c.gameObject.SetActive(false);
             // Owner changes only the runtime value; the same cached template
             // remains the sole translation key.
             foreach(string count in new[]{"25","1000000"}){
@@ -150,12 +154,13 @@ namespace Servidor.UnityR33 {
                 Need(counter.Begin(new[]{new PresentationUnit(Corpus.T,Corpus.Values(count),new UguiSlot("counter",t,14,null,90))},0)==DisplayState.Translated,"R33_DYNAMIC");
                 yield return new WaitForEndOfFrame();
                 Need(t.text==Corpus.T.FormatTranslated(host.PresentationStore.Lookup(Corpus.T.Source),Corpus.Values(count))&&Geometry(t)&&AllVisible(Pixels(t.rectTransform)),"R33_DYNAMIC_PIXELS");
+                Need(AllBlank(Pixels(d.rectTransform,n.rectTransform,c.rectTransform)),"R33_RETIRED_VIEW_FLASH");
                 Show(group,false);owner.ReleaseFrame(counter,true);
                 Need(t.text==Corpus.T.FormatOriginal(Corpus.Values(count))&&t.fontSize==26,"R33_DYNAMIC_RESTORE");
             }
             // Never present the untranslated old content during the controlled
             // layout exercise; remove it before rendering the native slots.
-            d.gameObject.SetActive(false);n.gameObject.SetActive(false);c.gameObject.SetActive(false);t.gameObject.SetActive(false);
+            t.gameObject.SetActive(false);
             const string source="Open the door now.";
             string[] targets={"¡Abre la puerta ahora, por favor, y espera aquí!",
                 "¡Abre la puerta, continúa por el pasillo y espera aquí hasta recibir la señal!"};

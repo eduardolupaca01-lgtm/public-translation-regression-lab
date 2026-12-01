@@ -1,4 +1,4 @@
-name: Servidor Unity R33 - live owner worker and native SDK fixture preparation
+name: Servidor Unity R33 Fix1 - explicit SQLite handle lifetime and native fixture preparation
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]

@@ -54,3 +54,16 @@ verification of every glyph. No unsupported or arbitrary game profile
 is admitted. Older Unity 1–5, remaining exact versions/architectures,
 other native text systems and complete product delivery remain separate
 gates. No release is published by this workflow.
+
+## R33 Fix1 — close SQLite handles explicitly on Windows
+
+Run 46559490655 approved Linux contracts and compiled the controlled host,
+but Windows job 142342981089 failed when TemporaryDirectory tried to delete
+two open SQLite files (WinError 32). A sqlite3.Connection context manager
+commits or rolls back; it does not close the handle. Explicitly close every
+reader and test writer using contextlib.closing, preserve transaction
+semantics and verify the database can be renamed and removed immediately.
+No cache or native acceptance assertion is bypassed. Also retire previous
+native controls before each counter-only view and require their framebuffer
+regions to stay blank; this addresses a source review finding, not an
+observed native failure. The real SDK player remains unexecuted.

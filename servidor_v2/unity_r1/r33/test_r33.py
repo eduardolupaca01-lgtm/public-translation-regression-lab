@@ -1,4 +1,4 @@
-import copy,json,sqlite3,tempfile,unittest
+import contextlib,copy,json,sqlite3,tempfile,unittest
 from pathlib import Path
 from prepare import assemble,VERSIONS,MODERN
 from memory_evidence import SOURCES,CONTEXT,read,reopened
@@ -30,7 +30,7 @@ class Contracts(unittest.TestCase):
             other=dict(v);other[k]=bad
             with self.assertRaises(ValueError):verify_receipt(other,"2022.3.62f1","mono",False,(960,720))
     def make_db(self,path):
-        with sqlite3.connect(path) as db:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE queue(id TEXT,context TEXT,lang TEXT,source TEXT,model TEXT,priority INT,state TEXT,attempts INT,translated TEXT,error TEXT)")
             for i,((ident,lang),source) in enumerate(SOURCES.items()):
                 db.execute("INSERT INTO queue VALUES(?,?,?,?,?,?,?,?,?,?)",(str(i),json.dumps([CONTEXT,ident]),lang,source,"model",0,"done",1,"answer "+ident,None))
@@ -38,13 +38,21 @@ class Contracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"queue.sqlite";self.make_db(path)
             first=read(path);self.assertEqual(reopened(first,read(path))["entries"],3)
-            with sqlite3.connect(path) as db:db.execute("UPDATE queue SET translated='other' WHERE id='1'")
+            with contextlib.closing(sqlite3.connect(path)) as db, db:db.execute("UPDATE queue SET translated='other' WHERE id='1'")
             with self.assertRaisesRegex(ValueError,"REOPEN_DRIFT"):reopened(first,read(path))
-            with sqlite3.connect(path) as db:db.execute("UPDATE queue SET source='Coins: 1000000' WHERE lang='en'")
+            with contextlib.closing(sqlite3.connect(path)) as db, db:db.execute("UPDATE queue SET source='Coins: 1000000' WHERE lang='en'")
             with self.assertRaisesRegex(ValueError,"RUNTIME_VALUE_LEAK"):read(path)
+    def test_evidence_reader_releases_file_before_rename(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"queue.sqlite";self.make_db(path)
+            expected=read(path)
+            moved=path.with_name("relocated.sqlite");path.rename(moved)
+            self.assertEqual(read(moved),expected)
+            moved.unlink()
+            self.assertFalse(moved.exists())
     def test_extra_queue_entry_refused(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/"queue.sqlite";self.make_db(path)
-            with sqlite3.connect(path) as db:db.execute("INSERT INTO queue SELECT * FROM queue LIMIT 1")
+            with contextlib.closing(sqlite3.connect(path)) as db, db:db.execute("INSERT INTO queue SELECT * FROM queue LIMIT 1")
             with self.assertRaisesRegex(ValueError,"CACHE_COUNT"):read(path)
 if __name__=="__main__":unittest.main()

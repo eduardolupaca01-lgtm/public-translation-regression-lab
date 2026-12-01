@@ -1,5 +1,5 @@
 """Exact public QA corpus and game-local SQLite evidence; never export raw text."""
-import hashlib,json,sqlite3
+import contextlib,hashlib,json,sqlite3
 from pathlib import Path
 SOURCES={
  ("dialogue","en"):"<color=#f00>Thank you for your help.</color>",
@@ -11,7 +11,7 @@ CONTEXT="r33-owned-intro"
 def read(path):
     path=Path(path).resolve(strict=True)
     if not path.is_file() or path.stat().st_size>16*1024*1024:raise ValueError("R33_CACHE_FILE")
-    with sqlite3.connect(path.as_uri()+"?mode=ro",uri=True) as db:
+    with contextlib.closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
         if db.execute("PRAGMA integrity_check").fetchone()!=("ok",):raise ValueError("R33_CACHE_INTEGRITY")
         rows=db.execute("SELECT id,context,lang,source,model,priority,state,attempts,translated,error FROM queue ORDER BY id").fetchall()
     if len(rows)!=3:raise ValueError("R33_CACHE_COUNT")
