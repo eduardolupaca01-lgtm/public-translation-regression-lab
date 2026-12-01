@@ -6,9 +6,11 @@ SCHEMA = "ia-unity-r44-surface-readers-v1"
 UXML_SCHEMA = "unity-ui-toolkit-uxml-v1"
 MAX_UXML_BYTES = 2 * 1024 * 1024
 MAX_UXML_ELEMENTS = 20000
+MAX_UXML_DEPTH = 64
 MAX_UXML_ENTRIES = 20000
 MAX_UXML_TEXT_CHARS = 4 * 1024 * 1024
 MAX_UXML_FIELD_CHARS = 100000
+MAX_SURFACE_TYPES = 128
 
 SURFACE_FIELDS = {
     "surface.guitext": {
@@ -70,6 +72,20 @@ UXML_TEXT_ATTRIBUTES = {
     "groupbox": ("text", "tooltip"),
     "text": ("text", "tooltip"),
     "textelement": ("text", "tooltip"),
+}
+UXML_CONTENT_ROLES = {
+    "dropdownfield": "content.options",
+    "popupfield": "content.options",
+    "textfield": "content.options",
+    "enumfield": "content.options",
+    "integerfield": "content.options",
+    "floatfield": "content.options",
+    "longfield": "content.options",
+    "doublefield": "content.options",
+    "tab": "content.menus",
+    "toolbarbutton": "content.menus",
+    "toolbarmenu": "content.menus",
+    "progressbar": "content.hud",
 }
 UXML_STRUCTURAL_ELEMENTS = {
     "uxml", "visualelement", "scrollview", "listview", "treeview",
@@ -170,22 +186,38 @@ def parse_uxml_bytes(raw, relative_path=""):
     total_text_chars = 0
     element_count = 0
     unsupported_elements = []
-    stack = [(root, "UXML")]
+    stack = [(root, "UXML", 0)]
+    surface_type_overflow = 0
     while stack:
-        element, parent_context = stack.pop()
+        element, parent_context, depth = stack.pop()
         element_count += 1
         if element_count > MAX_UXML_ELEMENTS:
             issues.append({"code": "UNITY_R44_UXML_ELEMENT_LIMIT", "path": relative_path})
             break
         local = _local_name(element.tag)
+        if len(local) > 128:
+            issues.append({"code": "UNITY_R44_UXML_ELEMENT_NAME_LIMIT", "path": relative_path})
+            local = local[:128]
         folded = local.casefold()
         namespace = _namespace(element.tag)
+        if depth > MAX_UXML_DEPTH:
+            issues.append({"code": "UNITY_R44_UXML_DEPTH_LIMIT", "path": relative_path})
+            continue
         context = parent_context + "/" + local + "[" + str(element_count) + "]"
-        component_type = _surface_component_name(namespace, local)
+        if len(context) > 1800:
+            context = context[:1800]
+            issues.append({"code": "UNITY_R44_UXML_CONTEXT_LIMIT", "path": relative_path})
+        component_type = _surface_component_name(namespace, local)[:256]
         is_ui_namespace = not namespace or "uielements" in namespace.casefold()
         attributes = UXML_TEXT_ATTRIBUTES.get(folded) if is_ui_namespace else None
         if attributes is not None:
-            surface_type_counts[component_type] = surface_type_counts.get(component_type, 0) + 1
+            if component_type in surface_type_counts:
+                surface_type_counts[component_type] += 1
+            elif len(surface_type_counts) < MAX_SURFACE_TYPES:
+                surface_type_counts[component_type] = 1
+                surface_type_text_counts[component_type] = 0
+            else:
+                surface_type_overflow += 1
             element_has_text = False
             for attribute in attributes:
                 raw_value = element.attrib.get(attribute)
@@ -204,7 +236,7 @@ def parse_uxml_bytes(raw, relative_path=""):
                     issues.append({"code": "UNITY_R44_UXML_TEXT_BUDGET_LIMIT", "path": relative_path})
                     break
                 location = relative_path + "#" + context + "@" + attribute
-                entries.append({
+                entry = {
                     "source_kind": "unity_ui_toolkit_uxml",
                     "context": location,
                     "source_location": location,
@@ -213,7 +245,10 @@ def parse_uxml_bytes(raw, relative_path=""):
                     "field": attribute,
                     "field_detection": "r44_uxml_element_attribute_allowlist",
                     "text": raw_value,
-                })
+                }
+                if folded in UXML_CONTENT_ROLES:
+                    entry["content_role"] = UXML_CONTENT_ROLES[folded]
+                entries.append(entry)
                 total_text_chars += len(raw_value)
                 element_has_text = True
             # TextElement-like content may be authored as an XML text node.
@@ -224,7 +259,7 @@ def parse_uxml_bytes(raw, relative_path=""):
                         issues.append({"code": "UNITY_R44_UXML_TEXT_BUDGET_LIMIT", "path": relative_path})
                     else:
                         location = relative_path + "#" + context + "@#text"
-                        entries.append({
+                        entry = {
                             "source_kind": "unity_ui_toolkit_uxml",
                             "context": location,
                             "source_location": location,
@@ -233,7 +268,10 @@ def parse_uxml_bytes(raw, relative_path=""):
                             "field": "#text",
                             "field_detection": "r44_uxml_element_text_node",
                             "text": raw_node_text,
-                        })
+                        }
+                        if folded in UXML_CONTENT_ROLES:
+                            entry["content_role"] = UXML_CONTENT_ROLES[folded]
+                        entries.append(entry)
                         total_text_chars += len(raw_node_text)
                         element_has_text = True
             if element_has_text:
@@ -254,7 +292,7 @@ def parse_uxml_bytes(raw, relative_path=""):
             })
         children = list(element)
         for child in reversed(children):
-            stack.append((child, context))
+            stack.append((child, context, depth + 1))
 
     return {
         "state": "parsed",
@@ -266,6 +304,7 @@ def parse_uxml_bytes(raw, relative_path=""):
         "text_entries": len(entries),
         "text_characters": total_text_chars,
         "unsupported_elements": sorted(set(unsupported_elements), key=str.casefold),
+        "surface_type_overflow_count": surface_type_overflow,
         "issues": issues[:1000],
         "read_only": True,
         "game_executed": False,
@@ -282,7 +321,11 @@ def extract_surface_component_tree(tree, relative_path, type_name, path_id, surf
     stack = [(tree, "", 0)]
     while stack:
         value, prefix, depth = stack.pop()
-        if depth > 12 or budget[0] >= 10000:
+        if depth > 12:
+            depth_limited = True
+            continue
+        if budget[0] >= 10000:
+            budget_limited = True
             continue
         if isinstance(value, dict):
             items = sorted(value.items(), key=lambda item: str(item[0]).casefold(), reverse=True)
@@ -307,7 +350,11 @@ def extract_surface_component_tree(tree, relative_path, type_name, path_id, surf
                 if budget[0] >= 10000:
                     break
 
-    entries, issues = [], []
+    if depth_limited:
+        issues.append({"code": "UNITY_R44_SURFACE_DEPTH_LIMIT", "path": relative_path})
+    if budget_limited or budget[0] >= 10000:
+        issues.append({"code": "UNITY_R44_SURFACE_NODE_BUDGET_LIMIT", "path": relative_path})
+    entries, issues = [], issues
     for field_path, raw_value in found:
         text, reason = decode_text(raw_value)
         if reason:
