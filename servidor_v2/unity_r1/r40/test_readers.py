@@ -272,7 +272,7 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
             self.assertIn("UNITY_R41_JSON_SCHEMA_PENDING", codes)
             self.assertIn("UNITY_R40_UNITYPY_PARSE_DISABLED", codes)
             self.assertFalse(report["coverage"]["all_game_text_covered"])
-            self.assertEqual(report["coverage"]["custom_monobehaviours"], "not_scanned")
+            self.assertEqual(report["coverage"]["custom_monobehaviours"], "r42_semantic_field_allowlist_only")
 
     def test_unitypy_container_budget_is_fail_closed(self):
         with tempfile.TemporaryDirectory() as temp:
