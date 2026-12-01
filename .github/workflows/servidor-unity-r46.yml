@@ -1,0 +1,124 @@
+name: Servidor R47 Unity R46 - composite adapter catalog
+
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r46-composite-adapter-catalog-20261201]
+    paths:
+      - 'servidor_v2/unity_r1/r46/**'
+      - 'servidor_v2/unity_r1/r45/**'
+      - 'servidor_v2/unity_r1/r44/**'
+      - 'servidor_v2/unity_r1/r43/**'
+      - 'servidor_v2/unity_r1/r42/**'
+      - 'servidor_v2/unity_r1/r41/**'
+      - 'servidor_v2/unity_r1/r40/**'
+      - 'servidor_v2/unity_r1/r39/**'
+      - 'servidor_v2/unity_r1/r37/**'
+      - 'servidor_v2/unity_r1/r36/**'
+      - 'servidor_v2/unity_r1/r35/**'
+      - 'servidor_v2/unity_r1/r32/**'
+      - '.github/workflows/servidor-unity-r46.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts-windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - name: R46 exact-profile composite adapter contracts
+        working-directory: servidor_v2/unity_r1/r46
+        run: python -m unittest -v
+      - name: R45 semantic custom collection regression
+        working-directory: servidor_v2/unity_r1/r45
+        run: python -m unittest -v
+      - name: R44 specialized surface reader regression
+        working-directory: servidor_v2/unity_r1/r44
+        run: python -m unittest -v
+      - name: R43 surface coverage regression
+        working-directory: servidor_v2/unity_r1/r43
+        run: python -m unittest -v
+      - name: R42 extended reader regression
+        working-directory: servidor_v2/unity_r1/r42
+        run: python -m unittest -v
+      - name: R41 structured reader regression
+        working-directory: servidor_v2/unity_r1/r41
+        run: python -m unittest -v
+      - name: R40 read-only inventory regression
+        working-directory: servidor_v2/unity_r1/r40
+        run: python -m unittest -v
+      - name: R39 capability registry regression
+        working-directory: servidor_v2/unity_r1/r39
+        run: python -m unittest -v
+      - name: R37 Unity diagnostic UI regression
+        working-directory: servidor_v2/unity_r1/r37
+        run: python -m unittest -v
+      - name: R36 transaction regression
+        working-directory: servidor_v2/unity_r1/r36
+        run: python -m unittest -v
+      - name: R35 family/resource regression
+        working-directory: servidor_v2/unity_r1/r35
+        run: python -m unittest -v
+      - name: R32 routing and transaction regression
+        working-directory: servidor_v2/unity_r1/r32
+        run: python -m unittest -v
+      - name: Verify stable source identity
+        run: python servidor_v2/unity_r1/r32/source_audit.py --source servidor_v2
+
+  contracts-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - name: R46 exact-profile composite adapter contracts
+        working-directory: servidor_v2/unity_r1/r46
+        run: python -m unittest -v
+      - name: R45 semantic custom collection regression
+        working-directory: servidor_v2/unity_r1/r45
+        run: python -m unittest -v
+      - name: R44 specialized surface reader regression
+        working-directory: servidor_v2/unity_r1/r44
+        run: python -m unittest -v
+      - name: R43 surface coverage regression
+        working-directory: servidor_v2/unity_r1/r43
+        run: python -m unittest -v
+      - name: R42 extended reader regression
+        working-directory: servidor_v2/unity_r1/r42
+        run: python -m unittest -v
+      - name: R41 structured reader regression
+        working-directory: servidor_v2/unity_r1/r41
+        run: python -m unittest -v
+      - name: R40 read-only inventory regression
+        working-directory: servidor_v2/unity_r1/r40
+        run: python -m unittest -v
+      - name: R39 capability registry regression
+        working-directory: servidor_v2/unity_r1/r39
+        run: python -m unittest -v
+      - name: R37 Unity diagnostic UI regression
+        working-directory: servidor_v2/unity_r1/r37
+        run: python -m unittest -v
+      - name: R36 transaction regression
+        working-directory: servidor_v2/unity_r1/r36
+        run: python -m unittest -v
+      - name: R35 family/resource regression
+        working-directory: servidor_v2/unity_r1/r35
+        run: python -m unittest -v
+      - name: R32 routing and transaction regression
+        working-directory: servidor_v2/unity_r1/r32
+        run: python -m unittest -v
+      - name: Verify stable source identity
+        run: python servidor_v2/unity_r1/r32/source_audit.py --source servidor_v2
