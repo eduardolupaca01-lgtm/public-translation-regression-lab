@@ -124,9 +124,9 @@ RESOURCE_READERS = (
     },
     {
         "id": "reader.scene_prefab_component_text",
-        "state": "known_and_semantic_custom_field_allowlists",
-        "scope": "Reads known UI fields and only semantically named player-facing string fields from MonoBehaviour type trees. Arbitrary strings and live runtime values remain unscanned.",
-        "source": "r40/readers.py;r42/extended.py",
+        "state": "known_fields_plus_r45_semantic_named_collections",
+        "scope": "Reads known UI fields and semantically named scalar strings plus direct string collections from MonoBehaviour type trees. Unnamed arrays, arbitrary strings and live runtime values remain unscanned.",
+        "source": "r40/readers.py;r42/extended.py;r45/custom_collections.py",
     },
     {
         "id": "reader.streamingassets_structured_formats",
@@ -169,6 +169,12 @@ RESOURCE_READERS = (
         "state": "bounded_uxml_attribute_reader",
         "scope": "R44 reads only allowlisted text/label/tooltip/title/placeholder/value attributes on known UI Toolkit UXML elements. Binding expressions and custom controls remain pending.",
         "source": "r44/surface_readers.py;r40/readers.py",
+    },
+    {
+        "id": "reader.custom_component_string_collections",
+        "state": "r45_semantic_named_string_collection_allowlist",
+        "scope": "Reads direct string/byte elements only from collections whose own field name passes the semantic player-facing allowlist. Arrays of records are inspected by each record's own field names; arbitrary arrays are not inferred.",
+        "source": "r45/custom_collections.py;r40/readers.py",
     },
     {
         "id": "reader.visual_ocr",
