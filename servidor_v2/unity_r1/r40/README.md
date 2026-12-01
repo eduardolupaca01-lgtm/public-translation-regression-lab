@@ -1,0 +1,63 @@
+# Unity R40 — inventario de recursos de solo lectura
+
+**Estado:** inventario local y extracción acotada de texto; no instalación.  
+**Base:** R39 capability registry.  
+**No hace:** modificar archivos de juego, ejecutar videojuegos, traducir con OPUS, instalar adaptadores ni generar el EXE final.
+
+## Qué incorpora
+
+### 1. StreamingAssets
+
+- Recorre la carpeta sin seguir enlaces simbólicos ni junctions.
+- Identifica documentos de texto y documentos estructurados.
+- Extrae como documento completo únicamente extensiones de texto plano declaradas y dentro de límites.
+- JSON, CSV, TSV, XML y YAML quedan como candidatos estructurados; no se inventa su esquema ni se extraen valores arbitrarios.
+
+### 2. Resources y TextAsset
+
+- Identifica contenedores de recursos y archivos serializados.
+- Usa UnityPy solo en un proceso separado, con bytes de entrada acotados y tiempo límite.
+- Para objetos TextAsset lee m_Name como contexto y m_Script como contenido, únicamente si la carga es texto Unicode válido.
+- Los bytes binarios, datos corruptos o valores no lingüísticos se informan como omitidos.
+
+### 3. AssetBundles
+
+- Reconoce cabeceras UnityFS, UnityRaw y UnityWeb y extensiones conocidas.
+- Los bundles compatibles se pasan al lector aislado.
+- No se reconstruyen ni se guardan bundles, catálogos o archivos de salida dentro del juego.
+
+### 4. Escenas, prefabs y componentes
+
+- En escenas/prefabs YAML de texto extrae únicamente campos de interfaz declarados (m_Text, m_Tooltip, m_Title, m_Description, m_Placeholder, etc.).
+- En contenedores binarios UnityPy lee solo objetos con tipos de superficie conocidos y sus campos de texto permitidos.
+- No traduce m_Name ni cadenas arbitrarias de código.
+- Componentes personalizados, texto cifrado, datos no reconocidos y campos fuera del contrato se informan como pendientes, no como cobertura completa.
+
+## Límites y seguridad
+
+- Límites: 50.000 archivos, 1 GiB total inventariado, 256 MiB por archivo, 128 MiB por contenedor parseado, 2 MiB por documento de texto, 100.000 caracteres por entrada, 250.000 objetos por contenedor y 15 segundos por proceso lector.
+- No se siguen enlaces simbólicos ni junctions; no se aceptan rutas que salgan de la raíz.
+- UnityPy corre en un proceso hijo, recibe solo bytes acotados y no se ejecuta código del videojuego.
+- El resultado contiene ruta relativa, SHA-256, contexto, estado del lector y motivos de omisión.
+- complete=false significa que hubo límites, errores o entradas omitidas que requieren revisión.
+- read_only=true, game_files_modified=false, translation_performed=false e install_allowed=false se mantienen siempre.
+
+## Ejecución
+
+Desde esta carpeta:
+
+    python -m unittest -v
+
+Inventario de una copia cerrada del juego:
+
+    python readers.py --root "D:\Games\MyUnityGame"
+
+Para omitir el parseo de contenedores Unity y limitarse al inventario/archivos de texto:
+
+    python readers.py --root "D:\Games\MyUnityGame" --no-unitypy
+
+El comando imprime JSON con files, text_entries, issues y contadores. No escribe un informe dentro de la carpeta inspeccionada.
+
+## Siguiente paso
+
+R41 deberá añadir lectores estructurados por formato con esquemas explícitos (Localization tables, JSON/CSV/XML conocidos), deduplicación contextual y una cobertura verificable por tipo de texto. No se debe traducir ni instalar hasta saber qué se leyó y qué quedó fuera.
