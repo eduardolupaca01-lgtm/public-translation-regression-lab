@@ -41,7 +41,7 @@ from structured import (
     SCHEMA as STRUCTURED_READER_SCHEMA,
     build_translation_units,
 )
-from extended import (
+from r42_extended import (
     SCHEMA as EXTENDED_READER_SCHEMA,
     EXTENDED_STRUCTURED_EXTENSIONS,
     build_dynamic_template_inventory,

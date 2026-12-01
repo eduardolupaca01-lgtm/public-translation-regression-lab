@@ -8,7 +8,7 @@ BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "r40"))
 sys.path.insert(0, str(BASE / "r42"))
 from readers import scan, _worker_extract
-from extended import (
+from r42_extended import (
     GETTEXT_SCHEMA, TSV_MARKER, TSV_SCHEMA, YAML_SCHEMA,
     analyze_dynamic_template, build_dynamic_template_inventory,
     is_player_facing_field, parse_extended_structured_bytes,

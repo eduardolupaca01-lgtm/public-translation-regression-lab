@@ -13,8 +13,34 @@ for part in (
     sys.path.insert(0, str(HERE.parent / part))
 sys.path.insert(0, str(HERE.parents[1] / "worker"))
 
+def check_worker_imports(order):
+    """Prove the legacy installer and R42 inventory coexist in the same worker."""
+    if order == "inventory-first":
+        import readers
+        import r36_router
+    elif order == "installer-first":
+        import r36_router
+        import readers
+    else:
+        return 2
+    import r42_extended
+    legacy = r36_router.mono.base.catalog
+    if (legacy.SCHEMA != "ia-unity-r19-expanded-catalog-v1"
+            or not hasattr(legacy, "PLAN") or not hasattr(legacy, "RECEIPT")
+            or not callable(getattr(legacy, "make_plan", None))
+            or readers.EXTENDED_READER_SCHEMA != "ia-unity-r42-extended-readers-and-template-analysis-v1"
+            or readers.parse_extended_structured_text is not r42_extended.parse_extended_structured_text
+            or legacy is r42_extended):
+        print("UNITY_R47_WORKER_IMPORT_CONFLICT", file=sys.stderr, flush=True)
+        return 2
+    print("UNITY_R47_WORKER_IMPORTS_PASS:" + order, flush=True)
+    return 0
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
+        if sys.argv[1] == "--r47-import-check":
+            raise SystemExit(check_worker_imports(sys.argv[2] if len(sys.argv) == 3 else ""))
         if sys.argv[1] == "--unitypy-worker":
             # R40 decodes the child protocol as UTF-8, including on Windows.
             sys.stdout.reconfigure(encoding="utf-8", errors="strict")

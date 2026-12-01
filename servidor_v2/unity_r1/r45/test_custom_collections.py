@@ -11,7 +11,7 @@ from custom_collections import (
     SCHEMA,
     collect_semantic_custom_fields,
 )
-from extended import is_player_facing_field
+from r42_extended import is_player_facing_field
 
 
 class R45SemanticCustomCollectionTests(unittest.TestCase):

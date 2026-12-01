@@ -244,6 +244,11 @@ jobs:
           $dist=Join-Path $root 'dist'; $work=Join-Path $root 'work'
           python -m PyInstaller --noconfirm --clean --onefile --console --name UnityRuntime --paths servidor_v2/unity_r1/r47 --paths servidor_v2/unity_r1/r46 --paths servidor_v2/unity_r1/r45 --paths servidor_v2/unity_r1/r44 --paths servidor_v2/unity_r1/r43 --paths servidor_v2/unity_r1/r42 --paths servidor_v2/unity_r1/r41 --paths servidor_v2/unity_r1/r40 --paths servidor_v2/unity_r1/r39 --paths servidor_v2/unity_r1/r37 --paths servidor_v2/unity_r1/r36 --paths servidor_v2/unity_r1/r35 --paths servidor_v2/unity_r1/r34 --paths servidor_v2/unity_r1/r32 --paths servidor_v2/unity_r1/r30 --paths servidor_v2/unity_r1/r29 --paths servidor_v2/unity_r1/r28 --paths servidor_v2/unity_r1/r27 --paths servidor_v2/unity_r1/r26 --paths servidor_v2/unity_r1/r19 --paths servidor_v2/unity_r1/r22 --paths servidor_v2/unity_r1/r21 --paths servidor_v2/unity_r1/r20 --paths servidor_v2/unity_r1/r19_catalog --paths servidor_v2/unity_r1/r18 --paths servidor_v2/unity_r1/r16 --paths servidor_v2/unity_r1/r15 --paths servidor_v2/unity_r1/r14 --paths servidor_v2/unity_r1/r10 --paths servidor_v2/unity_r1/r8 --paths servidor_v2/unity_r1/r5 --paths servidor_v2/unity_r1/r2 --paths servidor_v2/worker --collect-all ctranslate2 --collect-all sentencepiece --collect-all UnityPy --collect-all lz4 --add-data ((Join-Path $root 'r29-approval.json')+';.') --add-data ((Join-Path $root 'r32-approval.json')+';.') --add-data ((Join-Path $root 'r36-approval.json')+';.') --distpath $dist --workpath $work --specpath $root servidor_v2/unity_r1/r47/entry.py
           if ($LASTEXITCODE -ne 0) { throw 'R48_WORKER_FREEZE' }
+          foreach ($order in @('installer-first','inventory-first')) {
+            $importCheck = & (Join-Path $dist 'UnityRuntime.exe') --r47-import-check $order
+            if ($LASTEXITCODE -ne 0 -or ($importCheck -join "`n").Trim() -ne "UNITY_R47_WORKER_IMPORTS_PASS:$order") { throw "R48_WORKER_IMPORT_CONFLICT:$order" }
+            Write-Host $importCheck
+          }
           $stage=Join-Path $root 'staged'
           python servidor_v2/unity_r1/r47/stage_r47.py --source servidor_v2 --dest $stage --worker (Join-Path $dist 'UnityRuntime.exe')
           if ($LASTEXITCODE -ne 0) { throw 'R48_STAGE_R47' }
