@@ -238,7 +238,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'R50_WORKER_FREEZE' }
           foreach ($order in @('installer-first','inventory-first')) {
             $importCheck = & (Join-Path $dist 'UnityRuntime.exe') --r47-import-check $order
-            if ($LASTEXITCODE -ne 0 -or ($importCheck -join "`n").Trim() -ne "UNITY_R47_WORKER_IMPORTS_PASS:$order") { throw "R50_WORKER_IMPORT_CONFLICT:$order" }
+            if ($LASTEXITCODE -ne 0 -or ($importCheck -join "`n").Trim() -ne "UNITY_R50_RESOURCE_PLANNER_IMPORT_PASS:$order") { throw "R50_WORKER_IMPORT_CONFLICT:$order" }
             Write-Host $importCheck
           }
           $stage=Join-Path $root 'staged'
