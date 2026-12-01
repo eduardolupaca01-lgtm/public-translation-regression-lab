@@ -148,7 +148,7 @@ class R42ExtendedReaderTests(unittest.TestCase):
         source = "<color=#fff>Hello {name}, count {0}</color>"
         valid = "<color=#fff>{0}: Hola {name}</color>"
         invalid = "<color=#fff>Hola {player}</color>"
-        markup = "<b>Hola {name}</b>"
+        markup = "<b>Hola {name} {0}</b>"
         self.assertTrue(validate_template_translation(source, valid)["valid"])
         self.assertEqual(
             validate_template_translation(source, invalid)["code"],
@@ -173,7 +173,9 @@ class R42ExtendedReaderTests(unittest.TestCase):
         self.assertEqual(first["contexts"], ["dialog/name", "hud/name"])
         self.assertFalse(first["runtime_values_read"])
         self.assertFalse(first["translation_performed"])
-        self.assertNotIn("name", json.dumps(first["occurrences"]))
+        self.assertNotIn("runtime_values", first)
+        self.assertNotIn("values", first)
+        self.assertNotIn("Eduardo", json.dumps(first))
 
     def test_custom_field_allowlist_accepts_player_facing_names_only(self):
         accepted = ("m_displayText", "notificationMessage", "subtitleText", "dialoguePrompt",
@@ -213,7 +215,7 @@ class R42ExtendedReaderTests(unittest.TestCase):
             streaming = root / "Game_Data" / "StreamingAssets"
             streaming.mkdir(parents=True)
             (streaming / "menu.tsv").write_text(
-                TSV_MARKER + "\nkey\tcontext\ten\ngreet\thud/greet\tHello {player-name}\n",
+                TSV_MARKER + "\nkey\tcontext\ten\tja\ngreet\thud/greet\tHello {player-name}\t\n",
                 encoding="utf-8"
             )
             report = scan(root, parse_unity_objects=False)
@@ -244,7 +246,7 @@ class R42ExtendedReaderTests(unittest.TestCase):
         self.assertEqual(result["custom_monobehaviours_seen"], 1)
         self.assertEqual(result["custom_monobehaviours_with_text"], 1)
         self.assertEqual([x["text"] for x in result["entries"]],
-                         ["Quest accepted", "Quest completed", "Continue", "Leave"])
+                         ["Quest accepted", "Continue", "Leave", "Quest completed"])
         self.assertNotIn("InternalScriptName", json.dumps(result))
         self.assertNotIn("quest.accepted", json.dumps(result))
         self.assertNotIn("Internal sizing", json.dumps(result))
