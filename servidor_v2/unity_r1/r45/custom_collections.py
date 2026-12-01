@@ -35,60 +35,59 @@ def collect_semantic_custom_fields(tree, relative_path, is_player_facing_field):
         return [], stats, [_issue("UNITY_R45_CUSTOM_TREE_NOT_MAPPING", relative_path)]
 
     found = []
-    issues = []
-    stack = [(tree, "", 0, False)]
     depth_limited = False
     budget_limited = False
     entry_limited = False
     path_limited = False
 
-    while stack:
-        value, prefix, depth, allow_scalar_items = stack.pop()
+    def visit(value, prefix, depth, allow_scalar_items=False):
+        nonlocal depth_limited, budget_limited, entry_limited, path_limited
         stats["max_depth_seen"] = max(stats["max_depth_seen"], depth)
         if depth > MAX_DEPTH:
             depth_limited = True
-            continue
+            return
+        if budget_limited or entry_limited:
+            return
 
         if isinstance(value, dict):
-            items = sorted(value.items(), key=lambda item: str(item[0]).casefold(), reverse=True)
-            for key, child in items:
+            for key in sorted(value.keys(), key=lambda item: str(item).casefold()):
                 if not isinstance(key, str):
                     continue
                 if stats["nodes_visited"] >= MAX_NODES:
                     budget_limited = True
-                    break
+                    return
                 stats["nodes_visited"] += 1
                 field_path = (prefix + "/" + key) if prefix else key
                 if len(field_path) > MAX_FIELD_PATH_CHARS:
                     path_limited = True
                     continue
                 semantic = bool(is_player_facing_field(key))
+                child = value[key]
                 if isinstance(child, TEXT_TYPES):
                     stats["string_fields_seen"] += 1
                     if semantic:
                         if len(found) >= MAX_ENTRIES:
                             entry_limited = True
-                            break
+                            return
                         found.append((field_path, child, "r45_semantic_scalar_field"))
                         stats["semantic_scalar_candidates"] += 1
                     else:
                         stats["string_fields_ignored"] += 1
                 elif isinstance(child, dict):
-                    stack.append((child, field_path, depth + 1, False))
+                    visit(child, field_path, depth + 1, False)
                 elif isinstance(child, (list, tuple)):
                     if semantic:
                         stats["collection_fields_seen"] += 1
-                    stack.append((child, field_path, depth + 1, semantic))
-            if budget_limited or entry_limited:
-                break
+                    visit(child, field_path, depth + 1, semantic)
+                if budget_limited or entry_limited:
+                    return
 
         elif isinstance(value, (list, tuple)):
-            for index in range(len(value) - 1, -1, -1):
+            for index, child in enumerate(value):
                 if stats["nodes_visited"] >= MAX_NODES:
                     budget_limited = True
-                    break
+                    return
                 stats["nodes_visited"] += 1
-                child = value[index]
                 field_path = prefix + "[" + str(index) + "]"
                 if len(field_path) > MAX_FIELD_PATH_CHARS:
                     path_limited = True
@@ -99,19 +98,22 @@ def collect_semantic_custom_fields(tree, relative_path, is_player_facing_field):
                     if allow_scalar_items:
                         if len(found) >= MAX_ENTRIES:
                             entry_limited = True
-                            break
+                            return
                         found.append((field_path, child, "r45_semantic_string_collection"))
                         stats["collection_value_candidates"] += 1
                     else:
                         stats["string_fields_ignored"] += 1
                         stats["collection_values_ignored"] += 1
                 elif isinstance(child, dict):
-                    stack.append((child, field_path, depth + 1, False))
+                    visit(child, field_path, depth + 1, False)
                 elif isinstance(child, (list, tuple)):
-                    stack.append((child, field_path, depth + 1, allow_scalar_items))
-            if budget_limited or entry_limited:
-                break
+                    visit(child, field_path, depth + 1, allow_scalar_items)
+                if budget_limited or entry_limited:
+                    return
 
+    visit(tree, "", 0, False)
+
+    issues = []
     if depth_limited:
         issues.append(_issue("UNITY_R45_CUSTOM_COMPONENT_DEPTH_LIMIT", relative_path))
     if budget_limited:
