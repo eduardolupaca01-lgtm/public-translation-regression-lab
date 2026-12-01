@@ -312,7 +312,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'R49_UNSUPPORTED_GUI_NO_WRITE' }
           Push-Location $stage
           try {
-            go test ./cmd/servidor -run '^TestUnityR36(DecodeAndGate|ProfileDecode|CachedRoutes) -count=1 -v -timeout=30m
+            go test ./cmd/servidor -run "TestUnityR36(DecodeAndGate|ProfileDecode|CachedRoutes)$" -count=1 -v -timeout=30m
             if ($LASTEXITCODE -ne 0) { throw 'R49_CACHED_WORKER_TEST' }
           } finally { Pop-Location }
           python servidor_v2/unity_r1/r36/fixture_mono.py --out $published --verify
