@@ -177,6 +177,12 @@ RESOURCE_READERS = (
         "source": "r45/custom_collections.py;r40/readers.py",
     },
     {
+        "id": "reader.composite_adapter_catalog",
+        "state": "r46_exact_profile_manifest_selector",
+        "scope": "Selects only exact pinned Mono/IL2CPP resource-transaction profiles after owner receipt, resource inventory and payload verification. Surface candidates and runtime bridges remain separate; no nearby-version fallback.",
+        "source": "r46/adapter_catalog.py;r36/r36_router.py;r36/r36_approval.py",
+    },
+    {
         "id": "reader.visual_ocr",
         "state": "qa_only",
         "scope": "Visual reading for bounded QA; does not install or replace text in the running game.",
