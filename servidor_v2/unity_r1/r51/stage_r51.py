@@ -253,8 +253,8 @@ func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport,
     failure_test = ui_test_text[failure_test_start:]
     failure_test = once(
         failure_test,
-        '\\t\\t"Instalación desde este diagnóstico: bloqueada",',
-        '\\t\\t"Instalación desde este diagnóstico: bloqueada.",\\n\\t\\t"Archivos examinados: 4; textos candidatos: 5; inventario: parcial.",',
+        '\t\t"Instalación desde este diagnóstico: bloqueada",',
+        '\t\t"Instalación desde este diagnóstico: bloqueada.",\n\t\t"Archivos examinados: 4; textos candidatos: 5; inventario: parcial.",',
         "R51 incomplete-inventory assertion",
     )
     ui_test_text = ui_test_text[:failure_test_start] + failure_test
