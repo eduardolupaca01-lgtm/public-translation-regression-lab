@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,9 @@ const (
 )
 
 const unityHold = "IA_UNITY_R9_NATIVE_CERTIFICATION_PENDING"
+
+//go:embed unity_r10_runtime.exe
+var unityRuntimeBytes []byte
 
 type unityReport struct {
 	Schema          string
@@ -249,7 +253,11 @@ func unityR37Report(engine unityReport, engineErr error, family r36FamilyReport,
 		case "typed-preflight-and-native-approval-required":
 			b.WriteString("- Hay un catálogo candidato; falta validar su lectura tipada y la presentación nativa autorizada.\r\n")
 		case "independent-owner-approval-required":
-			b.WriteString("- Existe un recibo, pero falta verificar su autorización y sus hashes independientes.\r\n")
+			if family.OwnerReceipt {
+				b.WriteString("- Existe un recibo, pero falta verificar su autorización y sus hashes independientes.\r\n")
+			} else {
+				b.WriteString("- Falta un recibo de autorización independiente del propietario para este perfil.\r\n")
+			}
 		case "protected-store-or-unknown-profile":
 			b.WriteString("- El perfil está protegido, es ambiguo o no tiene una ruta de instalación admitida.\r\n")
 		}
