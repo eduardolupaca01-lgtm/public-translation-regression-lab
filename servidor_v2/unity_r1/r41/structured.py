@@ -71,6 +71,7 @@ def _make_entries(rows, source_format, base_location, source_schema):
     seen_rows = set()
     total_chars = 0
     for index, row in enumerate(rows, 1):
+        before_entries = len(entries)
         if not isinstance(row, dict):
             raise StructuredError("UNITY_R41_ROW_NOT_OBJECT")
         allowed = {"key", "context", "context_group", "en", "ja"}
@@ -111,6 +112,8 @@ def _make_entries(rows, source_format, base_location, source_schema):
                 "row": index,
                 "text": source,
             })
+        if len(entries) == before_entries:
+            raise StructuredError("UNITY_R41_ROW_WITHOUT_NONEMPTY_LANGUAGE")
     return entries
 
 
@@ -230,6 +233,13 @@ def parse_structured_text(text, extension="", base_location=""):
         return {"state": "failed", "format": None, "schema": None, "entries": [],
                 "issues": [{"code": "UNITY_R41_DOCUMENT_SIZE_OR_NUL", "path": base_location}]}
     if any(0xD800 <= ord(char) <= 0xDFFF for char in text):
+        return {"state": "failed", "format": None, "schema": None, "entries": [],
+                "issues": [{"code": "UNITY_R41_DOCUMENT_SURROGATE", "path": base_location}]}
+    try:
+        if len(text.encode("utf-8", "strict")) > MAX_DOCUMENT_BYTES:
+            return {"state": "failed", "format": None, "schema": None, "entries": [],
+                    "issues": [{"code": "UNITY_R41_DOCUMENT_SIZE", "path": base_location}]}
+    except UnicodeError:
         return {"state": "failed", "format": None, "schema": None, "entries": [],
                 "issues": [{"code": "UNITY_R41_DOCUMENT_SURROGATE", "path": base_location}]}
     suffix = extension.casefold() if isinstance(extension, str) else ""
