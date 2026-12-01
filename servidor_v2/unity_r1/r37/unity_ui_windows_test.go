@@ -40,8 +40,8 @@ func TestUnityR37ReportExplainsUnsupportedUnity6Mono(t *testing.T) {
 		"6000.3.17f1",
 		"Runtime: mono",
 		"Arquitectura: x64",
-		"Trabajador integrado en Servidor.exe: disponible",
-		"Adaptador/sidecar dentro del juego: ausente (normal antes de instalar)",
+		"Binario del trabajador embebido: presente (firma MZ); ejecución no comprobada",
+		"Paquete lateral del trabajador R8: ausente (normal antes de instalar)",
 		"binary-or-unrecognized",
 		"no-verified-installation-interface",
 		"Perfil R36: none; estado: unsupported",
@@ -53,8 +53,8 @@ func TestUnityR37ReportExplainsUnsupportedUnity6Mono(t *testing.T) {
 			t.Fatalf("report missing %q:\n%s", expected, report)
 		}
 	}
-	if strings.Contains(report, "Trabajador integrado en Servidor.exe: ausente") {
-		t.Fatal("embedded worker must not be confused with a game-side adapter")
+	if strings.Contains(report, "trabajador integrado en Servidor.exe: disponible") || !strings.Contains(report, "Modelos OPUS y respuesta del protocolo local: no comprobados") {
+		t.Fatal("report overstates worker readiness or omits the OPUS/protocol check")
 	}
 }
 
