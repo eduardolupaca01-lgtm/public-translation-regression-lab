@@ -1,0 +1,34 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from stage_r51 import stage
+
+
+class R51StageTests(unittest.TestCase):
+    def test_r51_overlay_preserves_frozen_worker_and_adds_typed_graph_report(self):
+        from source_audit import verify
+        source = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            worker = root / "worker.exe"
+            worker.write_bytes(b"MZ" + b"W" * 4096)
+            dest = root / "staged"
+            stage(source, dest, worker)
+            folder = dest / "cmd" / "servidor"
+            self.assertEqual(verify(source), 318)
+            self.assertEqual(verify(dest, staged=True), 315)
+            self.assertEqual((folder / "unity_r10_runtime.exe").read_bytes(), worker.read_bytes())
+            main = (folder / "ui_windows.go").read_text(encoding="utf8")
+            overlay = (folder / "unity_ui_windows.go").read_text(encoding="utf8")
+            self.assertIn("Servidor R47 — Unity R51", main)
+            self.assertIn("unityR51ResourcePlan", overlay)
+            self.assertIn('json:"stringtable_graph_catalogs_recognized"', overlay)
+            self.assertIn("PLAN DE LECTURA R51", overlay)
+            self.assertIn("Dependencias StringTable Addressables:", overlay)
+            self.assertFalse((folder / "unity_r50_resource_plan_test.go").exists())
+            self.assertTrue((folder / "unity_r51_resource_plan_test.go").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

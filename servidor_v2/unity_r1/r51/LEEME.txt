@@ -1,0 +1,16 @@
+SERVIDOR R47 - UNITY R51
+
+R51 adds typed Addressables StringTable dependency evidence to the R50 version-aware resource plan.
+
+- Reads the bounded local Addressables catalog using the existing strict graph decoder from the R27 reader.
+- Follows actual catalog key buckets, typed StringTable entries and their dependency buckets.
+- Prioritizes only local bundles that are structurally linked to a StringTable entry.
+- Keeps R50 m_InternalIds bundle hints as a conservative fallback when the typed graph is unsupported or malformed.
+- Reports recognized/limited graph catalogs, typed StringTable addresses, local references and matched bundle files.
+- Uses a distinct priority tier for typed StringTable dependencies, ahead of generic Addressables bundles.
+
+The graph reader is bounded to the existing known catalog layout. Unsupported layouts, remote references, unsafe paths, ambiguous file matches and malformed graph data do not become typed hints. No candidate file is removed; R50 fallback ordering and all reader budgets remain in force.
+
+This is a read-only prioritization improvement. It does not translate resources, change game files, authorize installation, certify native rendering or claim universal Addressables compatibility. R46 remains the installation and restoration authority. R50 and all prior source gates are retained.
+
+Base: approved R50 executable and receipts from run 46715529617, commit 749146b848935fc27fc48bea35fbfdaed7ec75ae.

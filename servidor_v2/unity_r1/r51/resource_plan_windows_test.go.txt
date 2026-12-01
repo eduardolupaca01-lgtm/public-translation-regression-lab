@@ -1,0 +1,42 @@
+//go:build windows
+
+package main
+
+import (
+    "encoding/json"
+    "strings"
+    "testing"
+)
+
+func TestUnityR51StringTableGraphIsValidatedAndDisplayed(t *testing.T) {
+    engine,family,pilot:=unityR37Samples(t)
+    inventory:=unityR47Samples(t)
+    inventory.ResourcePlan,_=json.Marshal(unityR51ResourcePlan{
+        Schema:"ia-unity-r51-resource-priority-v1",UnityVersion:"6000.3.17f1",
+        FamilyGroup:"modern",Backend:"il2cpp",Architecture:"x64",CandidateFiles:42,
+        CatalogsSeen:1,CatalogsRecognized:1,CatalogBundleReferences:8,MatchedBundleFiles:6,
+        StringTableGraphCatalogsRecognized:1,StringTableGraphCatalogsLimited:0,
+        StringTableAddresses:2,StringTableBundleReferences:3,MatchedStringTableBundleFiles:2,
+        PriorityCounts:map[string]int{"catalog":1,"addressables_stringtable_dependency":2,"addressables_dependency":4,"localization_named":2,"streaming_text":3,"serialized_core":10,"generic_bundle":16,"other":4},
+        UnityPyAttemptedByPriority:map[string]int{"addressables_stringtable_dependency":2,"addressables_dependency":1,"serialized_core":3},
+        UnityPyBudgetHeldByPriority:map[string]int{"generic_bundle":16},
+    })
+    raw,err:=json.Marshal(inventory);if err!=nil{t.Fatal(err)}
+    decoded,err:=unityR47InventoryDecode(raw);if err!=nil{t.Fatal(err)}
+    report:=unityR47Report(engine,nil,family,nil,pilot,nil,decoded,nil)
+    for _,expected:=range []string{
+        "PLAN DE LECTURA R51","Familia Unity: modern",
+        "Dependencias StringTable Addressables: catálogos 1; limitados 0; direcciones tipadas 2; referencias locales 3; bundles coincidentes 2",
+        "UnityPy leídos [addressables_stringtable_dependency]: 2",
+        "UnityPy pendientes por presupuesto [generic_bundle]: 16",
+    }{
+        if !strings.Contains(report,expected){t.Fatalf("missing %q:\n%s",expected,report)}
+    }
+}
+
+func TestUnityR51MalformedStringTableGraphIsRejected(t *testing.T) {
+    inventory:=unityR47Samples(t)
+    inventory.ResourcePlan=json.RawMessage(`{"schema":"wrong","family_group":"modern"}`)
+    raw,err:=json.Marshal(inventory);if err!=nil{t.Fatal(err)}
+    if _,err=unityR47InventoryDecode(raw);err==nil{t.Fatal("malformed R51 plan was accepted")}
+}

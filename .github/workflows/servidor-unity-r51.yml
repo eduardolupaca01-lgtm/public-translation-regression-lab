@@ -1,0 +1,422 @@
+name: Servidor R47 Unity R51 - quick selection and verified EXE
+on:
+  push:
+    branches: [feature/servidor-r47-unity-r51-addressables-stringtable-20261201]
+    paths:
+      - 'servidor_v2/unity_r1/r51/**'
+      - '.github/workflows/servidor-unity-r51.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - name: R51 disposable overlay contracts
+        working-directory: servidor_v2/unity_r1/r51
+        run: python -m unittest test_stage_r51.py -v
+      - name: R51 Addressables StringTable graph contracts
+        working-directory: servidor_v2/unity_r1/r51
+        run: python -m unittest test_resource_planner.py -v
+      - name: R48 final executable gate contracts (reused)
+        working-directory: servidor_v2/unity_r1/r48
+        run: python -m unittest -v
+      - name: R47 detailed diagnostic contracts
+        working-directory: servidor_v2/unity_r1/r47
+        run: python -m unittest -v
+      - name: R46 exact-profile adapter contracts
+        working-directory: servidor_v2/unity_r1/r46
+        run: python -m unittest -v
+      - name: R45 semantic collection contracts
+        working-directory: servidor_v2/unity_r1/r45
+        run: python -m unittest -v
+      - name: R44 surface reader contracts
+        working-directory: servidor_v2/unity_r1/r44
+        run: python -m unittest -v
+      - name: R43 surface coverage contracts
+        working-directory: servidor_v2/unity_r1/r43
+        run: python -m unittest -v
+      - name: R42 extended reader contracts
+        working-directory: servidor_v2/unity_r1/r42
+        run: python -m unittest -v
+      - name: R41 structured reader contracts
+        working-directory: servidor_v2/unity_r1/r41
+        run: python -m unittest -v
+      - name: R40 inventory contracts
+        working-directory: servidor_v2/unity_r1/r40
+        run: python -m unittest -v
+      - name: R39 capability registry contracts
+        working-directory: servidor_v2/unity_r1/r39
+        run: python -m unittest -v
+      - working-directory: servidor_v2/unity_r1/r36
+        run: python -m unittest -v
+      - working-directory: servidor_v2/unity_r1/r35
+        run: python -m unittest -v
+      - working-directory: servidor_v2/unity_r1/r32
+        run: python -m unittest -v
+      - name: Verify all 318 stable source blobs
+        run: python servidor_v2/unity_r1/r32/source_audit.py --source servidor_v2
+  stable-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.23.x'
+      - name: Original source identity
+        run: python servidor_v2/unity_r1/r32/source_audit.py --source servidor_v2
+      - name: Original JS and Python regressions
+        run: |
+          node --check servidor_v2/plugin/IATraductora.js
+          node servidor_v2/tests/test_mv_dialogue.js
+          python -m unittest discover -s servidor_v2/tests -p 'test_*.py' -v
+      - name: Original Go regressions
+        working-directory: servidor_v2
+        run: go test ./... -count=1 -timeout=10m
+  delivery:
+    needs: [contracts, stable-regressions]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.23.x'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46511673646'
+          name: unity-r27-public-discovery
+          path: .r29-discovery
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46511673646'
+          name: unity-r27-opus-labels
+          path: .r29-opus
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46511673646'
+          name: unity-r27-staged-roundtrip
+          path: .r29-roundtrip
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46530166287'
+          name: unity-r28-native-il2cpp
+          path: .r29-native
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46541930993'
+          name: unity-r30-public-discovery
+          path: .r32-discovery
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46541930993'
+          name: unity-r30-opus-surfaces
+          path: .r32-opus
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46541930993'
+          name: unity-r30-native-960x720
+          path: .r32-native960
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46541930993'
+          name: unity-r30-native-1024x768
+          path: .r32-native1024
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46546873550'
+          name: unity-r31-coverage
+          path: .r32-coverage
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46555510047'
+          name: unity-r32-integration
+          path: .r36-r32-bridge
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46555510047'
+          name: unity-r32-final
+          path: .r36-r32-final
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46560956324'
+          name: unity-r34-discovery
+          path: .r36-r34-discovery
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46560956324'
+          name: unity-r34-opus
+          path: .r36-r34-opus
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46560956324'
+          name: unity-r34-native-mono
+          path: .r36-r34-mono
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: eduardolupaca01-lgtm/public-translation-regression-lab
+          run-id: '46567908180'
+          name: unity-r35-coverage
+          path: .r36-r35
+      - name: Build R47 frozen worker and R51 bootstrap
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'unity-r51-delivery'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          python -m pip install --disable-pip-version-check --no-input pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1 UnityPy==1.25.0
+          if ($LASTEXITCODE -ne 0) { throw 'R51_DEPS' }
+          python servidor_v2/unity_r1/r29/r29_approval.py --discovery .r29-discovery/discovery.json --plan .r29-opus/r27-opus.json --roundtrip .r29-roundtrip/r27-roundtrip.json --native .r29-native/r28-native.json --work (Join-Path $root 'il2cpp') --out (Join-Path $root 'r29-approval.json')
+          if ($LASTEXITCODE -ne 0) { throw 'R51_R29_APPROVAL' }
+          python servidor_v2/unity_r1/r32/r32_approval.py --base (Join-Path $root 'r29-approval.json') --discovery .r32-discovery/r30-discovery.json --plan .r32-opus/r30-opus.json --coverage .r32-coverage/r31-coverage.json --native960 .r32-native960/r30-native.json --native1024 .r32-native1024/r30-native.json --out (Join-Path $root 'r32-approval.json')
+          if ($LASTEXITCODE -ne 0) { throw 'R51_R32_APPROVAL' }
+          python servidor_v2/unity_r1/r36/r36_approval.py --base (Join-Path $root 'r32-approval.json') --mono-bridge .r36-r32-bridge/r32-mono-bridge.json --discovery .r36-r34-discovery/r34-discovery.json --plan .r36-r34-opus/r34-opus.json --r32 .r36-r32-final/r32-final.json --r34-native .r36-r34-mono/r34-native.json --r35 .r36-r35/r35-coverage.json --out (Join-Path $root 'r36-approval.json')
+          if ($LASTEXITCODE -ne 0) { throw 'R51_R36_APPROVAL' }
+          $dist=Join-Path $root 'dist'; $work=Join-Path $root 'work'
+          python -m PyInstaller --noconfirm --clean --onefile --console --name UnityRuntime --paths servidor_v2/unity_r1/r51 --paths servidor_v2/unity_r1/r47 --paths servidor_v2/unity_r1/r46 --paths servidor_v2/unity_r1/r45 --paths servidor_v2/unity_r1/r44 --paths servidor_v2/unity_r1/r43 --paths servidor_v2/unity_r1/r42 --paths servidor_v2/unity_r1/r41 --paths servidor_v2/unity_r1/r40 --paths servidor_v2/unity_r1/r39 --paths servidor_v2/unity_r1/r37 --paths servidor_v2/unity_r1/r36 --paths servidor_v2/unity_r1/r35 --paths servidor_v2/unity_r1/r34 --paths servidor_v2/unity_r1/r32 --paths servidor_v2/unity_r1/r30 --paths servidor_v2/unity_r1/r29 --paths servidor_v2/unity_r1/r28 --paths servidor_v2/unity_r1/r27 --paths servidor_v2/unity_r1/r26 --paths servidor_v2/unity_r1/r19 --paths servidor_v2/unity_r1/r22 --paths servidor_v2/unity_r1/r21 --paths servidor_v2/unity_r1/r20 --paths servidor_v2/unity_r1/r19_catalog --paths servidor_v2/unity_r1/r18 --paths servidor_v2/unity_r1/r16 --paths servidor_v2/unity_r1/r15 --paths servidor_v2/unity_r1/r14 --paths servidor_v2/unity_r1/r10 --paths servidor_v2/unity_r1/r8 --paths servidor_v2/unity_r1/r5 --paths servidor_v2/unity_r1/r2 --paths servidor_v2/worker --collect-all ctranslate2 --collect-all sentencepiece --collect-all UnityPy --collect-all lz4 --add-data ((Join-Path $root 'r29-approval.json')+';.') --add-data ((Join-Path $root 'r32-approval.json')+';.') --add-data ((Join-Path $root 'r36-approval.json')+';.') --distpath $dist --workpath $work --specpath $root servidor_v2/unity_r1/r51/entry.py
+          if ($LASTEXITCODE -ne 0) { throw 'R51_WORKER_FREEZE' }
+          foreach ($order in @('installer-first','inventory-first')) {
+            $importCheck = & (Join-Path $dist 'UnityRuntime.exe') --r47-import-check $order
+            if ($LASTEXITCODE -ne 0 -or ($importCheck -join "`n").Trim() -ne "UNITY_R51_RESOURCE_PLANNER_IMPORT_PASS:$order") { throw "R51_WORKER_IMPORT_CONFLICT:$order" }
+            Write-Host $importCheck
+          }
+          $stage=Join-Path $root 'staged'
+          python servidor_v2/unity_r1/r51/stage_r51.py --source servidor_v2 --dest $stage --worker (Join-Path $dist 'UnityRuntime.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'R51_STAGE_R51' }
+          Push-Location $stage
+          try {
+            $embedded=Join-Path $stage 'cmd/servidor/unity_r10_runtime.exe'
+            $worker=Join-Path $dist 'UnityRuntime.exe'
+            if (!(Test-Path -LiteralPath $embedded -PathType Leaf)) { throw 'R51_STAGED_WORKER_MISSING' }
+            if ((Get-FileHash -LiteralPath $embedded -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash) { throw 'R51_STAGED_WORKER_HASH' }
+            Write-Host 'UNITY_R51_STAGED_WORKER_SHA256_MATCH'
+            go test ./cmd/servidor -skip 'TestUnityR36CachedRoutes' -count=1 -timeout=20m
+            if ($LASTEXITCODE -ne 0) { throw 'R51_STAGED_GO_REGRESSION' }
+            go test ./cmd/servidor -run '^TestUnityR37' -count=1 -v -timeout=10m
+            if ($LASTEXITCODE -ne 0) { throw 'R51_UNITY_R37_UI_TEST' }
+            go test ./cmd/servidor -run '^TestUnityR47' -count=1 -v -timeout=10m
+            if ($LASTEXITCODE -ne 0) { throw 'R51_UNITY_R47_UI_TEST' }
+            go test ./cmd/servidor -run '^TestUnityR49' -count=1 -v -timeout=10m
+            if ($LASTEXITCODE -ne 0) { throw 'R51_R49_FLOW_TEST' }
+            go test ./cmd/servidor -run '^TestUnityR51' -count=1 -v -timeout=10m
+            if ($LASTEXITCODE -ne 0) { throw 'R51_RESOURCE_PLAN_UI_TEST' }
+            go build -trimpath -ldflags '-H=windowsgui' -o (Join-Path $root 'bootstrap.exe') ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw 'R51_GO_BOOTSTRAP_BUILD' }
+          } finally { Pop-Location }
+      - name: Assemble final R51 executable from the approved base package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'unity-r51-delivery'
+          if ([string]::IsNullOrEmpty($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw 'R51_ARCHIVE_AUTHORIZATION_HOLD' }
+          $download=Join-Path $root 'download';$decoded=Join-Path $root 'decoded'
+          try {
+            gh run download 46362976831 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-R46-GODOT-FIX47-CIFRADO --dir $download
+            if ($LASTEXITCODE -ne 0) { throw 'R51_BASE_ARCHIVE_UNAVAILABLE' }
+            $archive=Join-Path $download 'Servidor-R46-Godot-Fix47.7z'
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '2ae09bdde2481162ff59906231a9def44f8fbc1098e4b548ede17391dff88e7f') { throw 'R51_BASE_ARCHIVE_PIN' }
+            $seven='C:\Program Files\7-Zip\7z.exe'
+            if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+            & $seven x "-p$env:IA_PASSWORD" "-o$decoded" -y $archive 'Servidor.exe' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'R51_BASE_ARCHIVE_DECRYPT' }
+            Remove-Item Env:IA_PASSWORD -ErrorAction SilentlyContinue
+            Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
+            python servidor_v2/unity_r1/r10/combine_preview.py --bootstrap (Join-Path $root 'bootstrap.exe') --source (Join-Path $decoded 'Servidor.exe') --output (Join-Path $root 'Servidor-R47-Unity-R51.exe') --source-sha dad7c3eee4e8a9ce74732d365973c29c4514719045f8259250bef7098955f98f
+            if ($LASTEXITCODE -ne 0) { throw 'R51_FINAL_EXE_ASSEMBLY' }
+          } finally {
+            foreach ($p in @($download,$decoded)) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
+          }
+      - name: Final GUI install and restore checks plus R47 frozen diagnostic
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'unity-r51-delivery'
+          $full=Join-Path $root 'Servidor-R47-Unity-R51.exe'
+          $worker=Join-Path $root 'dist/UnityRuntime.exe'
+          $stage=Join-Path $root 'staged'
+          $approval=Join-Path $root 'r36-approval.json'
+          $published=Join-Path $root 'published'
+          python servidor_v2/unity_r1/r36/fixture_mono.py --out $published
+          if ($LASTEXITCODE -ne 0) { throw 'R51_MONO_FIXTURE' }
+          $env:UNITY_R36_MONO=Join-Path $published 'player\DaggerfallUnity.exe'
+          $players=@(Get-ChildItem -LiteralPath (Join-Path $root 'il2cpp/player') -Recurse -File -Filter 'Chop Chop.exe')
+          if ($players.Count -ne 1) { throw 'R51_IL2CPP_FIXTURE' }
+          $env:UNITY_R36_IL2CPP=$players[0].FullName
+          python servidor_v2/unity_r1/r51/gui_delivery_r51.py --exe $full --game $env:UNITY_R36_MONO --approval $approval --kind mono
+          if ($LASTEXITCODE -ne 0) { throw 'R51_MONO_GUI_INSTALL_RESTORE' }
+          python servidor_v2/unity_r1/r51/gui_delivery_r51.py --exe $full --game $env:UNITY_R36_IL2CPP --approval $approval --kind il2cpp
+          if ($LASTEXITCODE -ne 0) { throw 'R51_IL2CPP_GUI_INSTALL_RESTORE' }
+          $unsupported=Join-Path $root 'unsupported'
+          New-Item -ItemType Directory -Path $unsupported | Out-Null
+          Copy-Item -LiteralPath $env:UNITY_R36_MONO -Destination (Join-Path $unsupported 'Unrecognized.exe')
+          python servidor_v2/unity_r1/r51/gui_delivery_r51.py --exe $full --game (Join-Path $unsupported 'Unrecognized.exe') --approval $approval --kind unsupported
+          if ($LASTEXITCODE -ne 0) { throw 'R51_UNSUPPORTED_GUI_NO_WRITE' }
+          Push-Location $stage
+          try {
+            go test ./cmd/servidor -run "TestUnityR36(DecodeAndGate|ProfileDecode|CachedRoutes)$" -count=1 -v -timeout=30m
+            if ($LASTEXITCODE -ne 0) { throw 'R51_CACHED_WORKER_TEST' }
+          } finally { Pop-Location }
+          python servidor_v2/unity_r1/r36/fixture_mono.py --out $published --verify
+          if ($LASTEXITCODE -ne 0) { throw 'R51_MONO_ORIGINALS_RESTORED' }
+          python servidor_v2/unity_r1/r36/live_delivery.py --exe $full --worker $worker --out (Join-Path $root 'r36-live.json')
+          if ($LASTEXITCODE -ne 0) { throw 'R51_REAL_OPUS_LIVE_TEST' }
+          python servidor_v2/unity_r1/r36/verify_delivery.py --exe $full --worker $worker --approval $approval --mono $env:UNITY_R36_MONO --mono-originals (Join-Path $published 'originals.json') --il2cpp $env:UNITY_R36_IL2CPP --live (Join-Path $root 'r36-live.json') --source servidor_v2 --out (Join-Path $root 'r36-validation.json')
+          if ($LASTEXITCODE -ne 0) { throw 'R51_R36_DELIVERY_VALIDATION' }
+
+          $gameRoot=Split-Path -Parent $env:UNITY_R36_MONO
+          $smoke = & $worker --r47-diagnose --root $gameRoot --unity-version 2019.4.40f1 --backend mono --arch x64 --exe-name DaggerfallUnity.exe --timeout 45
+          if ($LASTEXITCODE -ne 0) { throw 'R51_R47_FROZEN_DIAGNOSTIC' }
+          $smokePath=Join-Path $root 'r47-smoke.json'
+          $smoke | Set-Content -LiteralPath $smokePath -Encoding utf8
+          $smokeReport=Get-Content -LiteralPath $smokePath -Raw | ConvertFrom-Json
+          if ($smokeReport.schema -ne 'ia-unity-r47-diagnostic-v1' -or $smokeReport.read_only -ne $true -or $smokeReport.game_executed -ne $false -or $smokeReport.game_files_modified -ne $false -or $smokeReport.translation_performed -ne $false -or $smokeReport.install_allowed -ne $false -or $smokeReport.native_render_certified -ne $false -or $smokeReport.coverage_complete -ne $false) { throw 'R51_R47_DIAGNOSTIC_SAFETY_FLAGS' }
+          if ($null -ne $smokeReport.inventory_error -or $smokeReport.counts.files_scanned -le 0 -or $smokeReport.counts.text_entries -le 0) { throw 'R51_R47_INVENTORY_FAILED_OR_EMPTY' }
+          if ($null -eq $smokeReport.resource_plan -or $smokeReport.resource_plan.schema -ne 'ia-unity-r51-resource-priority-v1' -or $smokeReport.resource_plan.candidate_files -le 0) { throw 'R51_RESOURCE_PLAN_MISSING' }
+          if ($null -eq $smokeReport.resource_plan.stringtable_graph_catalogs_recognized -or $smokeReport.resource_plan.stringtable_graph_catalogs_recognized -lt 0 -or $null -eq $smokeReport.resource_plan.stringtable_addresses) { throw 'R51_STRINGTABLE_GRAPH_COUNTERS_MISSING' }
+          if ($smokeReport.adapter.decision -ne 'exact_profile_evidence_incomplete' -or $smokeReport.adapter.route -ne 'r36-mono' -or $smokeReport.adapter.install_allowed -ne $false) { throw 'R51_R47_EXACT_PROFILE_DECISION' }
+          Write-Host 'UNITY_R51_R47_FROZEN_DIAGNOSTIC_PASS'
+
+          python servidor_v2/unity_r1/r48/final_gate.py --exe $full --worker $worker --staged-worker (Join-Path $stage 'cmd/servidor/unity_r10_runtime.exe') --r36-validation (Join-Path $root 'r36-validation.json') --r47-smoke $smokePath --commit $env:GITHUB_SHA --run-id $env:GITHUB_RUN_ID --out (Join-Path $root 'r51-validation.json')
+          if ($LASTEXITCODE -ne 0) { throw 'R51_FINAL_EXECUTABLE_GATE' }
+          Write-Host 'UNITY_R51_FINAL_EXE_AND_WORKER_HASH_GATE_PASS'
+      - name: Encrypt and verify the exact tested R51 executable
+        shell: pwsh
+        env:
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'unity-r51-delivery'
+          $full=Join-Path $root 'Servidor-R47-Unity-R51.exe'
+          $report=Get-Content -LiteralPath (Join-Path $root 'r51-validation.json') -Raw | ConvertFrom-Json
+          $sha=(Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($report.status -ne 'passed' -or $report.exe_sha256 -ne $sha -or $report.commit -ne $env:GITHUB_SHA -or $report.run_id -ne $env:GITHUB_RUN_ID -or $report.all_unity_versions_certified -ne $false -or $report.native_render_certified -ne $false) { throw 'R51_FINAL_DELIVERY_EVIDENCE' }
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD) -or $env:IA_PASSWORD.Length -lt 20) { throw 'R51_DELIVERY_KEY_UNAVAILABLE' }
+          $seven='C:\Program Files\7-Zip\7z.exe'
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $stage=Join-Path $root 'archive-stage';$decoded=Join-Path $root 'archive-check'
+          $dest=Join-Path $env:RUNNER_TEMP 'IA-R47-Unity-R51-Delivery'
+          New-Item -ItemType Directory -Path $stage,$dest,$decoded | Out-Null
+          Copy-Item -LiteralPath $full -Destination (Join-Path $stage 'Servidor.exe')
+          Copy-Item -LiteralPath 'servidor_v2/unity_r1/r51/LEEME.txt' -Destination $stage
+          Copy-Item -LiteralPath (Join-Path $root 'r51-validation.json') -Destination (Join-Path $stage 'validacion-r51.json')
+          Copy-Item -LiteralPath (Join-Path $root 'r36-validation.json') -Destination (Join-Path $stage 'validacion-r36.json')
+          Copy-Item -LiteralPath (Join-Path $root 'r47-smoke.json') -Destination (Join-Path $stage 'diagnostico-r47.json')
+          Copy-Item -LiteralPath (Join-Path $root 'SHA256.txt') -Destination (Join-Path $stage 'SHA256-EXE.txt')
+          Copy-Item -LiteralPath (Join-Path $root 'r51-validation.json') -Destination (Join-Path $dest 'r51-validation.json')
+          Copy-Item -LiteralPath (Join-Path $root 'r36-validation.json') -Destination (Join-Path $dest 'r36-validation.json')
+          Copy-Item -LiteralPath (Join-Path $root 'r47-smoke.json') -Destination (Join-Path $dest 'r47-smoke.json')
+          Copy-Item -LiteralPath (Join-Path $root 'SHA256.txt') -Destination (Join-Path $dest 'SHA256-EXE.txt')
+          $archive=Join-Path $dest 'Servidor-R47-Unity-R51.7z'
+          Push-Location $stage
+          try {
+            & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $archive 'Servidor.exe' 'SHA256-EXE.txt' 'LEEME.txt' 'validacion-r51.json' 'validacion-r36.json' 'diagnostico-r47.json' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'R51_ARCHIVE_ENCRYPT' }
+          } finally { Pop-Location }
+          & $seven t "-p$env:IA_PASSWORD" $archive | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'R51_ARCHIVE_TEST' }
+          & $seven x "-p$env:IA_PASSWORD" "-o$decoded" -y $archive | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'R51_ARCHIVE_EXTRACT' }
+          $files=@('Servidor.exe','SHA256-EXE.txt','LEEME.txt','validacion-r51.json','validacion-r36.json','diagnostico-r47.json')
+          if (@(Compare-Object ($files|Sort-Object) (@(Get-ChildItem -LiteralPath $decoded -File|ForEach-Object Name)|Sort-Object)).Count -ne 0) { throw 'R51_ARCHIVE_INVENTORY' }
+          foreach ($file in $files) {
+            if ((Get-FileHash -LiteralPath (Join-Path $decoded $file) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage $file) -Algorithm SHA256).Hash) { throw 'R51_ARCHIVE_BYTES' }
+          }
+          if ((Get-FileHash -LiteralPath (Join-Path $decoded 'Servidor.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha) { throw 'R51_ARCHIVE_EXE_PIN' }
+          $archiveSha=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$archiveSha  Servidor-R47-Unity-R51.7z" | Set-Content -LiteralPath (Join-Path $dest 'SHA256.txt') -Encoding ascii
+          Write-Host "UNITY_R51_ENCRYPTED_DELIVERY_PASS exe_sha256=$sha archive_sha256=$archiveSha"
+          "## R51 Unity final EXE delivery" >> $env:GITHUB_STEP_SUMMARY
+          "Executable SHA256: $sha" >> $env:GITHUB_STEP_SUMMARY
+          "Archive SHA256: $archiveSha" >> $env:GITHUB_STEP_SUMMARY
+      - name: Cleanup private unencrypted build files
+        if: always()
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'unity-r51-delivery'
+          if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop }
+      - name: Upload verified encrypted R51 executable
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: SERVIDOR-R47-UNITY-R51-CIFRADO
+          path: |
+            ${{ runner.temp }}/IA-R47-Unity-R51-Delivery/Servidor-R47-Unity-R51.7z
+            ${{ runner.temp }}/IA-R47-Unity-R51-Delivery/SHA256.txt
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload R51 validation receipts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-r51-validation
+          path: |
+            ${{ runner.temp }}/IA-R47-Unity-R51-Delivery/r51-validation.json
+            ${{ runner.temp }}/IA-R47-Unity-R51-Delivery/r36-validation.json
+            ${{ runner.temp }}/IA-R47-Unity-R51-Delivery/r47-smoke.json
+            ${{ runner.temp }}/IA-R47-Unity-R51-Delivery/SHA256-EXE.txt
+          if-no-files-found: error
+          retention-days: 30
