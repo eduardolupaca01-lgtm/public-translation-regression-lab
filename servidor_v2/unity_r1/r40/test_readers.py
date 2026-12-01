@@ -100,7 +100,7 @@ class R40ReadOnlyInventoryTests(unittest.TestCase):
         self.assertIsNone(issue)
         self.assertEqual(plain[1]["text"], "Hola\nMundo")
         structured, issue = _streaming_document(b'{"items":["Hola"]}', "StreamingAssets/lang.json", ".json")
-        self.assertEqual(issue["code"], "UNITY_R41_JSON_SCHEMA_PENDING")
+        self.assertEqual(issue["code"], "UNITY_R40_STRUCTURED_SCHEMA_PENDING")
         self.assertIsNone(structured[1])
         self.assertEqual(structured[0]["state"], "structured_candidate_schema_not_selected")
 
