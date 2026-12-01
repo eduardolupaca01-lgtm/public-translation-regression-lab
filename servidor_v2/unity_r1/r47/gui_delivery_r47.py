@@ -2,7 +2,7 @@
 Only messages to windows belonging to the process we launch. The game is not
 executed. No external tool required by the product; this is CI instrumentation.
 """
-import argparse,csv,ctypes,subprocess,sys,time
+import argparse,csv,ctypes,re,subprocess,sys,time
 from ctypes import wintypes as w
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -29,6 +29,12 @@ def smoke(exe,game,doc,kind):
     enabled=api("IsWindowEnabled",[w.HWND],w.BOOL)
     post=api("PostMessageW",[w.HWND,w.UINT,w.WPARAM,w.LPARAM],w.BOOL)
     send=api("SendMessageTimeoutW",[w.HWND,w.UINT,w.WPARAM,w.LPARAM,w.UINT,w.UINT,ctypes.POINTER(ctypes.c_size_t)],ctypes.c_size_t)
+    open_clipboard=api("OpenClipboard",[w.HWND],w.BOOL)
+    close_clipboard=api("CloseClipboard",[],w.BOOL)
+    get_clipboard=api("GetClipboardData",[w.UINT],w.HANDLE)
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    global_lock=kernel.GlobalLock;global_lock.argtypes=[w.HANDLE];global_lock.restype=ctypes.c_void_p
+    global_unlock=kernel.GlobalUnlock;global_unlock.argtypes=[w.HANDLE];global_unlock.restype=w.BOOL
     proc=subprocess.Popen([str(exe)],cwd=exe.parent)
     targets={game.parent/name:pins for name,pins in profile_targets(kind).items()}
     original=txn.inventory(game.parent)
@@ -82,7 +88,7 @@ def smoke(exe,game,doc,kind):
                 found.append(buf.value)
             return True
         children(parent,visit,0)
-        return "\\n".join(found)
+        return "\n".join(value for value in found if "INFORME UNIFICADO DE IA TRADUCTORA" in value)
     def report_probe(parent):
         # Log only fixed, non-sensitive report markers; never print game paths or text.
         report=" ".join(unity_report_text(parent).split())
@@ -96,11 +102,56 @@ def smoke(exe,game,doc,kind):
             ("engine-held","IA_UNITY_DIAGNOSTICO_NO_VERIFICADO"),
             ("pilot-held","IA_UNITY_PILOT_OPERATION_HELD"),
         )
-        return [name for name,marker in checks if marker in report]
+        markers=[name for name,marker in checks if marker in report]
+        failure=re.search(r"Motivo técnico:\s*([A-Z0-9_]{6,128})", report)
+        if failure:
+            markers.append("inventory-error:"+failure.group(1))
+        return markers
     def report_ready(parent):
         markers=set(report_probe(parent))
+        inventory_error=next((m.split(":",1)[1] for m in markers if m.startswith("inventory-error:")),None)
+        if "engine-held" in markers:
+            print("UNITY_R47_GUI_REPORT_CHECK "+",".join(sorted(markers)),flush=True)
+            raise RuntimeError("UNITY_R47_GUI_REPORT_ENGINE_UNVERIFIED")
+        if "inventory-held" in markers:
+            code=inventory_error or "IA_UNITY_R47_INVENTARIO_NO_VERIFICADO"
+            print("UNITY_R47_GUI_REPORT_CHECK "+",".join(sorted(markers)),flush=True)
+            raise RuntimeError("UNITY_R47_GUI_REPORT_INVENTORY_FAILED:"+code)
+        if "pilot-held" in markers:
+            print("UNITY_R47_GUI_REPORT_CHECK "+",".join(sorted(markers)),flush=True)
+            raise RuntimeError("UNITY_R47_GUI_REPORT_PILOT_UNVERIFIED")
+        if "adapter" in markers and not ({"exact-profile-mono","exact-profile-il2cpp"} & markers):
+            raise RuntimeError("UNITY_R47_GUI_REPORT_PROFILE_UNVERIFIED")
         return ({"header","inventory","adapter"}.issubset(markers) and
                 bool({"exact-profile-mono","exact-profile-il2cpp"} & markers))
+    def copy_diagnostic(parent):
+        report=unity_report_text(parent).strip()
+        if "INFORME UNIFICADO DE IA TRADUCTORA" not in report or "ADAPTADOR COMPUESTO R46" not in report:
+            raise RuntimeError("UNITY_R47_COPY_SOURCE_REPORT_INCOMPLETE")
+        button=item(parent,103)
+        if not button or not visible(button) or not enabled(button):
+            raise RuntimeError("UNITY_R47_COPY_BUTTON_UNAVAILABLE")
+        if not post(parent,0x111,103,button):
+            raise RuntimeError("UNITY_R47_COPY_BUTTON_POST_FAILED")
+        deadline=time.monotonic()+5
+        copied=""
+        while time.monotonic()<deadline:
+            if open_clipboard(parent):
+                try:
+                    handle=get_clipboard(13)
+                    if handle:
+                        pointer=global_lock(handle)
+                        if pointer:
+                            copied=ctypes.wstring_at(pointer)
+                            global_unlock(handle)
+                finally:
+                    close_clipboard()
+            if copied.strip()==report:
+                break
+            time.sleep(.05)
+        if copied.strip()!=report:
+            raise RuntimeError("UNITY_R47_COPY_DIAGNOSTIC_CONTENT")
+        print("UNITY_R47_GUI_COPY_DIAGNOSTIC_PASS",flush=True)
     def wait_installed(parent,seconds=900):
         end=time.monotonic()+seconds
         while time.monotonic()<end:
@@ -146,6 +197,7 @@ def smoke(exe,game,doc,kind):
                 print("UNITY_R47_GUI_REPORT_CHECK "+(",".join(markers) if markers else "NO_REPORT_MARKERS"),flush=True)
             raise
         wait("recognized",lambda:enabled(item(h,122)),30)
+        copy_diagnostic(h)
         if enabled(item(h,121)):raise RuntimeError("universal-install-unlocked")
         click(h,122)
         wait_installed(h)

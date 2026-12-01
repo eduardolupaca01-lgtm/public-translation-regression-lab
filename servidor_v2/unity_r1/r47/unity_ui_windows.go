@@ -240,6 +240,7 @@ type unityR47InventoryReport struct {
     NativeRenderCertified bool `json:"native_render_certified"`
     CoverageComplete bool `json:"coverage_complete"`
     InventoryComplete bool `json:"inventory_complete"`
+    InventoryError string `json:"inventory_error"`
     ProfileIssue string `json:"profile_issue"`
     Profile json.RawMessage `json:"profile"`
     Adapter json.RawMessage `json:"adapter"`
@@ -261,6 +262,33 @@ type unityR47AdapterSummary struct {
     GeneralInstallSupported bool `json:"general_install_supported"`
 }
 
+func unityR47SafeDiagnosticCode(value string) bool {
+	if len(value) < 8 || len(value) > 128 {
+		return false
+	}
+	prefixes := []string{
+		"UNITY_R40_", "UNITY_R41_", "UNITY_R42_", "UNITY_R43_",
+		"UNITY_R44_", "UNITY_R45_", "UNITY_R46_", "UNITY_R47_",
+		"IA_UNITY_R47_",
+	}
+	allowed := false
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(value, prefix) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return false
+	}
+	for _, char := range value {
+		if !((char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func unityR47InventoryDecode(raw []byte) (unityR47InventoryReport, error) {
     var out unityR47InventoryReport
     if len(raw) == 0 || len(raw) > 1024*1024 {
@@ -274,6 +302,7 @@ func unityR47InventoryDecode(raw []byte) (unityR47InventoryReport, error) {
     if out.Schema != "ia-unity-r47-diagnostic-v1" || !out.ReadOnly ||
         out.GameExecuted || out.GameFilesModified || out.TranslationPerformed ||
         out.InstallAllowed || out.NativeRenderCertified || out.CoverageComplete ||
+        (out.InventoryError != "" && !unityR47SafeDiagnosticCode(out.InventoryError)) ||
         len(out.Surfaces) > 12 || len(out.Diagnostics) > 256 ||
         len(out.DiagnosticCodes) > 256 || len(out.FormatCoverage) > 64 {
         return out, errors.New("IA_UNITY_R47_RESPUESTA_PERFIL")
@@ -389,9 +418,23 @@ func unityR47InventoryInspect(exe string, engine unityReport) (unityR47Inventory
     cmd := exec.CommandContext(ctx, worker, args...)
     cmd.Dir = dir
     cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-    var stdout cappedUnityInventoryOutput
+    var stdout, stderr cappedUnityInventoryOutput
     cmd.Stdout = &stdout
+    cmd.Stderr = &stderr
     if err = cmd.Run(); err != nil {
+        var failure struct {
+            Schema string `json:"schema"`
+            State  string `json:"state"`
+            Code   string `json:"code"`
+        }
+        if json.Unmarshal(stderr.buf.Bytes(), &failure) == nil &&
+            failure.Schema == "ia-unity-r47-diagnostic-v1" &&
+            failure.State == "failed" && unityR47SafeDiagnosticCode(failure.Code) {
+            return result, errors.New(failure.Code)
+        }
+        if ctx.Err() == context.DeadlineExceeded {
+            return result, errors.New("UNITY_R47_INVENTORY_TIMEOUT")
+        }
         return result, errors.New("IA_UNITY_R47_INVENTARIO_NO_VERIFICADO")
     }
     return unityR47InventoryDecode(stdout.buf.Bytes())
@@ -405,10 +448,17 @@ func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport,
 	nl := string([]byte{13, 10})
 	b.WriteString(unityR37Report(engine, engineErr, family, familyErr, pilot, pilotErr))
 	b.WriteString(nl + "7. INVENTARIO DETALLADO Y COBERTURA R47" + nl)
-	if inventoryErr != nil {
+	if inventoryErr != nil || inventory.InventoryError != "" {
+		code := inventory.InventoryError
+		if inventoryErr != nil {
+			code = inventoryErr.Error()
+		}
+		if !unityR47SafeDiagnosticCode(code) {
+			code = "IA_UNITY_R47_INVENTARIO_NO_VERIFICADO"
+		}
 		b.WriteString("[IA_UNITY_R47_INVENTARIO_NO_VERIFICADO]" + nl)
-		b.WriteString("No se pudo completar el inventario estático. El diagnóstico de perfil anterior se conserva." + nl)
-		return b.String()
+		fmt.Fprintf(&b, "Motivo técnico: %s"+nl, code)
+		b.WriteString("No se pudo completar el inventario estático. No se afirma que el juego carezca de textos; el lector no entregó un resultado verificable." + nl)
 	}
 	fmt.Fprintf(&b, "Archivos examinados: %d; entradas de texto: %d; unidades contextuales: %d"+nl,
 		inventory.Counts.FilesScanned, inventory.Counts.TextEntries, inventory.Counts.TranslationUnits)
@@ -463,12 +513,22 @@ func unityR47Report(engine unityReport, engineErr error, family r36FamilyReport,
 		} else {
 			fmt.Fprintf(&b, "Motivos: %s"+nl, strings.Join(adapter.ReasonCodes, ", "))
 		}
+	} else {
+		b.WriteString("Decisión: no verificada; ruta: diagnostic_only" + nl)
+		if engineErr == nil {
+			fmt.Fprintf(&b, "Perfil detectado: Unity %s; runtime %s; arquitectura %s"+nl, engine.Version, engine.Backend, engine.Arch)
+		}
+		b.WriteString("Motivo: no se recibió una respuesta verificable del selector R46." + nl)
 	}
 	b.WriteString("Instalación desde este diagnóstico: bloqueada; requiere el recibo y el router transaccional aprobado." + nl)
 	b.WriteString("Traducción ejecutada: no. Presentación nativa certificada: no." + nl)
-	fmt.Fprintf(&b, "Trabajador: %s; modelos OPUS: %s; protocolo local: %s"+nl,
-		inventory.Worker.EmbeddedBinaryStatus, inventory.Worker.OpusModelsStatus,
-		inventory.Worker.LocalProtocolStatus)
+	if inventory.Worker.EmbeddedBinaryStatus == "" && inventory.Worker.OpusModelsStatus == "" && inventory.Worker.LocalProtocolStatus == "" {
+		b.WriteString("Trabajador: no verificado; modelos OPUS: no comprobados; protocolo local: no comprobado." + nl)
+	} else {
+		fmt.Fprintf(&b, "Trabajador: %s; modelos OPUS: %s; protocolo local: %s"+nl,
+			inventory.Worker.EmbeddedBinaryStatus, inventory.Worker.OpusModelsStatus,
+			inventory.Worker.LocalProtocolStatus)
+	}
 	b.WriteString("Copia este informe completo para revisar los códigos y las rutas que quedaron pendientes." + nl)
 	return b.String()
 }
@@ -624,6 +684,9 @@ func iaCreateUnityControls(ui *iaUI) {
 	ui.unityLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
 	ui.unityStatus = iaControl(h, "STATIC", "Selecciona un videojuego Unity para analizarlo.", 0, 230, 664, 773, 39, 0)
 	ui.unityRestore = iaControl(h, "BUTTON", "Restaurar Unity", iaWSDisabled, 501, 710, 274, 36, iaCmdUnityPilotRestore)
+	if ui.copyBtn != 0 {
+		iaSet(ui.copyBtn, "Copiar diagnóstico")
+	}
 	iaUnityLog(ui, "[IA_UNITY_R47] Informe detallado preparado. El inventario se ejecuta al seleccionar el EXE.")
 }
 
@@ -645,7 +708,7 @@ func iaUnityLog(ui *iaUI, s string) {
 func iaRefreshUnity(ui *iaUI) {
 	controls := []uintptr{
 		ui.unityInfo, ui.unityInput, ui.unityBrowse, ui.unityPilot,
-		ui.unityCheck, ui.unityLogs, ui.unityStatus, ui.unityRestore,
+		ui.unityCheck, ui.unityLogs, ui.unityStatus, ui.copyBtn, ui.unityRestore,
 	}
 	for _, h := range controls {
 		if h == 0 {
@@ -663,6 +726,7 @@ func iaRefreshUnity(ui *iaUI) {
 	}{
 		{ui.unityBrowse, ui.unityActive && !ui.busy},
 		{ui.unityPilot, ui.unityActive && !ui.busy && pilotAllowed(ui.unityPilotState, "install")},
+		{ui.copyBtn, ui.unityActive && !ui.busy && ui.unityLogText != ""},
 		{ui.unityRestore, ui.unityActive && !ui.busy && pilotAllowed(ui.unityPilotState, "restore")},
 	}
 	for _, action := range actions {

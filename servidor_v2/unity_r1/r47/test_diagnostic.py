@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "r40"))
@@ -124,6 +125,38 @@ class R47DiagnosticReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaises(ValueError):
                 build_diagnostic(Path(temp) / "missing")
+
+
+    def test_inventory_reader_failure_keeps_exact_profile_and_error_code(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "StreamingAssets").mkdir()
+            with patch("diagnostic.scan", side_effect=RuntimeError("UNITY_R40_ROOT_UNAVAILABLE")):
+                report = build_diagnostic(
+                    root,
+                    unity_version="2019.4.40f1",
+                    backend="mono",
+                    architecture="x64",
+                    executable_name="DaggerfallUnity.exe",
+                    parse_unity_objects=False,
+                )
+        self.assertFalse(report["inventory_complete"])
+        self.assertEqual(report["inventory_error"], "UNITY_R40_ROOT_UNAVAILABLE")
+        self.assertEqual(report["adapter"]["decision"], "exact_profile_evidence_incomplete")
+        self.assertEqual(report["adapter"]["route"], "r36-mono")
+        self.assertFalse(report["install_allowed"])
+        self.assertIn("UNITY_R40_ROOT_UNAVAILABLE", report["diagnostic_codes"])
+        self.assertEqual(report["counts"]["text_entries"], 0)
+
+    def test_r10_inspector_dispatch_uses_a_unique_module_name(self):
+        here = Path(__file__).resolve().parent
+        entry_source = (here / "entry.py").read_text(encoding="utf-8")
+        r10_dir = here.parent / "r10"
+        self.assertIn("from r10_diagnostic import main", entry_source)
+        self.assertEqual(
+            (r10_dir / "r10_diagnostic.py").read_bytes(),
+            (r10_dir / "diagnostic.py").read_bytes(),
+        )
 
 
 if __name__ == "__main__":

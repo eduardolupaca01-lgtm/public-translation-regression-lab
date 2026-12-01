@@ -16,10 +16,16 @@ sys.path.insert(0, str(HERE.parents[1] / "worker"))
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         if sys.argv[1] == "--unitypy-worker":
+            sys.path.insert(0, str(HERE.parent / "r40"))
             from readers import _worker_main
             raise SystemExit(_worker_main())
         if sys.argv[1] == "--r47-diagnose":
-            from diagnostic import main
+            sys.path.insert(0, str(HERE))
+            try:
+                from diagnostic import main
+            except Exception:
+                print('{"schema":"ia-unity-r47-diagnostic-v1","state":"failed","code":"UNITY_R47_DIAGNOSTIC_IMPORT_FAILED"}', file=sys.stderr, flush=True)
+                raise SystemExit(2)
             raise SystemExit(main(sys.argv[2:]))
         if sys.argv[1] == "--r36-pilot":
             from r36_router import main
@@ -82,7 +88,8 @@ if __name__ == "__main__":
             from pilot import main
             raise SystemExit(main(sys.argv[2:]))
         if sys.argv[1] == "--r10-inspect":
-            from diagnostic import main
+            sys.path.insert(0, str(HERE.parent / "r10"))
+            from r10_diagnostic import main
             raise SystemExit(main(sys.argv[2:]))
 
     from unity_runtime import main

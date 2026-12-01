@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,5 +246,37 @@ func TestUnityR37InvalidSelectionDisarmsPreviousGame(t *testing.T) {
 	iaUnitySelect(ui)
 	if ui.unityFile != "" {
 		t.Fatal("invalid selection left an old game armed")
+	}
+}
+
+func TestUnityR47ReportPreservesAdapterWhenInventoryFails(t *testing.T) {
+	engine, family, pilot := unityR37Samples(t)
+	inventory := unityR47Samples(t)
+	inventory.InventoryError = "UNITY_R40_ROOT_UNAVAILABLE"
+	report := unityR47Report(engine, nil, family, nil, pilot, nil, inventory, nil)
+	for _, expected := range []string{
+		"INVENTARIO DETALLADO Y COBERTURA R47",
+		"IA_UNITY_R47_INVENTARIO_NO_VERIFICADO",
+		"Motivo técnico: UNITY_R40_ROOT_UNAVAILABLE",
+		"ADAPTADOR COMPUESTO R46",
+		"Decisión: candidate_profile_only; ruta: diagnostic_only",
+		"Instalación desde este diagnóstico: bloqueada",
+	} {
+		if !strings.Contains(report, expected) {
+			t.Fatalf("R47 failure report missing %q:\n%s", expected, report)
+		}
+	}
+
+	report = unityR47Report(engine, nil, family, nil, pilot, nil,
+		unityR47InventoryReport{}, errors.New("UNITY_R47_DIAGNOSTIC_IMPORT_FAILED"))
+	for _, expected := range []string{
+		"Motivo técnico: UNITY_R47_DIAGNOSTIC_IMPORT_FAILED",
+		"ADAPTADOR COMPUESTO R46",
+		"Decisión: no verificada; ruta: diagnostic_only",
+		"Perfil detectado: Unity 6000.3.17f1; runtime mono; arquitectura x64",
+	} {
+		if !strings.Contains(report, expected) {
+			t.Fatalf("R47 fallback report missing %q:\n%s", expected, report)
+		}
 	}
 }

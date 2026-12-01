@@ -15,6 +15,17 @@ from readers import scan
 from adapter_catalog import resolve_adapter
 
 SCHEMA = "ia-unity-r47-diagnostic-v1"
+SAFE_DIAGNOSTIC_PREFIXES = (
+    "UNITY_R40_", "UNITY_R41_", "UNITY_R42_", "UNITY_R43_",
+    "UNITY_R44_", "UNITY_R45_", "UNITY_R46_", "UNITY_R47_",
+)
+
+def _safe_inventory_error(error):
+    code = str(error)
+    if (len(code) <= 128 and code.startswith(SAFE_DIAGNOSTIC_PREFIXES) and
+            all(char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for char in code)):
+        return code
+    return "UNITY_R47_DIAGNOSTIC_FAILED"
 SURFACE_STATES = {
     "observed_with_text_candidates": "LEIBLE",
     "observed_without_extracted_text": "DETECTADO_SIN_TEXTO_LEIBLE",
@@ -174,14 +185,33 @@ def build_diagnostic(
             "exact_adapter": None,
         }
 
-    inventory = scan(
-        root,
-        parse_unity_objects=parse_unity_objects,
-        worker_timeout=worker_timeout,
-        unity_version=unity_version if all(supplied) else None,
-        backend=backend if all(supplied) else None,
-        architecture=architecture if all(supplied) else None,
-    )
+    inventory_error = None
+    try:
+        inventory = scan(
+            root,
+            parse_unity_objects=parse_unity_objects,
+            worker_timeout=worker_timeout,
+            unity_version=unity_version if all(supplied) else None,
+            backend=backend if all(supplied) else None,
+            architecture=architecture if all(supplied) else None,
+        )
+    except Exception as error:
+        # Keep the exact-profile decision and a useful report even when a reader
+        # stops safely. Never turn a failed read into an empty successful inventory.
+        inventory_error = _safe_inventory_error(error)
+        message = "No se pudo completar el inventario estático; el lector se detuvo de forma segura."
+        inventory = {
+            "surface_coverage": {
+                "diagnostic_summary": [{
+                    "code": inventory_error, "count": 1, "message": message,
+                    "example_paths": [], "reasons": [],
+                }],
+                "surfaces": [], "format_coverage": {},
+                "counts": {"surface_objects_observed": 0, "surface_text_entries": 0},
+            },
+            "counts": {}, "issues": [{"code": inventory_error, "reason": message}],
+            "dynamic_templates": [], "complete": False,
+        }
     surface_coverage = inventory.get("surface_coverage") or {}
     counts = inventory.get("counts") or {}
     diagnostics = _diagnostics(inventory, root)
@@ -212,6 +242,7 @@ def build_diagnostic(
         "native_render_certified": False,
         "coverage_complete": False,
         "inventory_complete": inventory.get("complete") is True,
+        "inventory_error": inventory_error,
         "profile_issue": profile_issue,
         "profile": adapter.get("profile"),
         "adapter": adapter,
@@ -277,8 +308,7 @@ def main(argv=None):
         )
     except Exception as error:
         code = str(error)
-        if not code.startswith("UNITY_R47_"):
-            code = "UNITY_R47_DIAGNOSTIC_FAILED"
+        code = _safe_inventory_error(error)
         print(json.dumps({"schema": SCHEMA, "state": "failed", "code": code}), file=sys.stderr)
         return 2
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":")))

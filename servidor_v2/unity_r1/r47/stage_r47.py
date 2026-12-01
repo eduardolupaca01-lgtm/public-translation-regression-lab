@@ -36,6 +36,11 @@ def stage(source, dest, worker):
     text = main.read_text(encoding="utf8")
     text = text.replace("Servidor R47 — Unity R37", "Servidor R47 — Unity R47")
     text = text.replace("Servidor R47 · Unity", "Servidor R47 · Unity R47")
+    text = once(
+        text,
+        'case iaCmdCopy:\n            if lparam==ui.copyBtn{\n                if ui.godotActive{',
+        'case iaCmdCopy:\n            if lparam==ui.copyBtn{\n                if ui.unityActive{\n                    if err:=iaCopyDiagnostics(hwnd,ui.unityLogText);err!=nil{iaUnityLog(ui,"[IA_UNITY_COPIAR_ERROR]")}else{iaSet(ui.unityStatus,"Diagnóstico Unity copiado.")}\n                }else if ui.godotActive{',
+    )
     main.write_text(text, encoding="utf8")
 
     embedded = folder / "unity_r10_runtime.exe"
