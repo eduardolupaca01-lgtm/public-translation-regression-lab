@@ -1,10 +1,12 @@
-import tempfile,unittest
+import tempfile,unittest,time,subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from PIL import Image
 import r30_assets as a
 import r30_translate as tr
 import r30_visual as vis
+from choice_reader import ChoiceReader
 
 HEADER="level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
 def row(text,x,y,line,n):
@@ -108,5 +110,69 @@ class Scope(unittest.TestCase):
                             for name,_,psm,matrix in title))
         for key in ("resume","settings","back","pause-message"):
             self.assertTrue(all(matrix is None for _,_,_,matrix in vis.variants_for(key,img,regions[key])))
+
+    def test_source_short_choice_geometry_is_inside_each_button(self):
+        for w,h in ((960,720),(1024,768)):
+            regions=vis.popup_regions(w,h)
+            for role in ("confirm","continue"):
+                outer=regions[role]
+                full=vis.choice_box(w,h,role,outer)
+                center=vis.choice_box(w,h,role,outer,True)
+                self.assertTrue(outer[0]<full[0]<=center[0]<center[2]<=full[2]<outer[2])
+                self.assertTrue(outer[1]<full[1]<full[3]<outer[3])
+                self.assertLess(full[3]-full[1],outer[3]-outer[1])
+            self.assertLess(regions["confirm"][2],regions["continue"][0])
+
+    def test_short_variants_no_expected_word_in_reader_and_bounded_pixels(self):
+        img=Image.new("RGB",(960,720),(120,80,30))
+        box=vis.popup_regions(*img.size)["confirm"]
+        result=list(vis.scan_variants("confirm",img,box,"Yes","Sí"))
+        self.assertTrue(any(name.startswith("choice-") and psm==8 for name,_,psm,_,_,_ in result))
+        self.assertTrue(any(name.startswith("choice-") and psm==13 for name,_,psm,_,_,_ in result))
+        self.assertTrue(all(im.width*im.height*scale*scale<=vis.MAX_PIXELS for _,im,_,_,_,scale in result))
+        ordinary=list(vis.scan_variants("confirm",img,box,"New Game","Juego nuevo"))
+        self.assertFalse(any(name.startswith("choice-") for name,_,_,_,_,_ in ordinary))
+
+    def test_padded_word_bounds_map_to_the_real_capture_and_reject_padding(self):
+        box=(300,500,400,530)
+        scale=4;pad=8
+        affine=(1,0,-pad,0,1,-pad)
+        size=((100+2*pad)*scale,(30+2*pad)*scale)
+        t=HEADER+row("Yes",80,60,1,1)
+        hits=vis.locate_sequence(t,"Yes",box,scale,affine,size)
+        self.assertEqual(len(hits),1)
+        self.assertEqual(hits[0]["bounds"],[312,507,317,511])
+        self.assertEqual(vis.locate_sequence(HEADER+row("Yes",0,0,1,1),"Yes",box,scale,affine,size),[])
+
+    def test_blank_button_remains_missing_and_wrong_language_refuses(self):
+        img=Image.new("RGB",(960,720),"white")
+        box=vis.popup_regions(*img.size)["confirm"]
+        empty=vis.read_frame(SimpleNamespace(read=lambda *args:HEADER),img,
+            {"confirm":box},{"confirm":"Sí"},{"confirm":"Yes"},10**12)
+        self.assertFalse(empty["hits"]);self.assertFalse(empty["conflict"])
+        wrong=vis.read_frame(SimpleNamespace(read=lambda *args:HEADER+row("Yes",30,20,1,1)),img,
+            {"confirm":box},{"confirm":"Sí"},{"confirm":"Yes"},10**12)
+        self.assertTrue(wrong["conflict"]);self.assertFalse(wrong["hits"])
+
+    def test_short_reader_transport_is_bounded_and_unbiased(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);exe=root/"tesseract.exe";exe.write_bytes(b"fixture")
+            data=root/"tessdata";data.mkdir()
+            for lang in ("eng","spa"):(data/(lang+".traineddata")).write_bytes(b"fixture")
+            reader=ChoiceReader(root,{"R25_TESSERACT_EXE":str(exe),"R25_TESSDATA_DIR":str(data)})
+            img=Image.new("L",(100,60),255)
+            def fake(args,**kw):
+                self.assertEqual(kw["stdin"],subprocess.DEVNULL)
+                self.assertEqual(kw["stdout"],subprocess.DEVNULL)
+                self.assertEqual(kw["env"]["OMP_THREAD_LIMIT"],"1")
+                self.assertNotIn("tessedit_char_whitelist"," ".join(args))
+                self.assertIn(args[args.index("--psm")+1],("8","13"))
+                Path(args[2]).with_suffix(".tsv").write_text(HEADER,encoding="utf8")
+                return SimpleNamespace(returncode=0)
+            with patch("choice_reader.subprocess.run",side_effect=fake):
+                for psm in (8,13):
+                    self.assertEqual(reader.read(img,psm,time.monotonic()+30,"contract"),HEADER)
+            self.assertEqual(reader.metrics()["counts"],{"completed":2})
+            self.assertFalse(list(root.glob("ocr-*")))
 
 if __name__=="__main__":unittest.main()

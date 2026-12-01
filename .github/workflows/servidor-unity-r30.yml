@@ -1,4 +1,4 @@
-name: Servidor Unity R30 Fix1 - rotated native pause title geometry and full text
+name: Servidor Unity R30 Fix2 - short native confirmation choices and full text
 on:
   push:
     branches: [feature/servidor-r47-unity-r1]
@@ -224,11 +224,13 @@ jobs:
           $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0 pillow==11.3.0 numpy==2.2.6 gdown==5.2.0
       - name: Complete native prompts, pause and real negative choice at this resolution
-        run: python servidor_v2/unity_r1/r30/r30_native.py --prior-discovery .r30-prior-discovery/discovery.json --prior-plan .r30-prior-opus/r27-opus.json --prior-report .r30-prior-roundtrip/r27-roundtrip.json --discovery .r30-discovery/r30-discovery.json --plan .r30-opus/r30-opus.json --width ${{ matrix.width }} --height ${{ matrix.height }} --out r30-native.json
+        run: python servidor_v2/unity_r1/r30/r30_native.py --prior-discovery .r30-prior-discovery/discovery.json --prior-plan .r30-prior-opus/r27-opus.json --prior-report .r30-prior-roundtrip/r27-roundtrip.json --discovery .r30-discovery/r30-discovery.json --plan .r30-opus/r30-opus.json --width ${{ matrix.width }} --height ${{ matrix.height }} --out r30-native.json --failure-crops r30-failure-crops
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: unity-r30-native-${{ matrix.width }}x${{ matrix.height }}
-          path: r30-native.json
+          path: |
+            r30-native.json
+            r30-failure-crops/*.png
           if-no-files-found: warn
           retention-days: 7

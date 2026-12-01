@@ -4,7 +4,7 @@ PID-owned frame. Punctuation/diacritics may be misread by OCR; report that
 limitation. Rectangles are hints only, never invented click coordinates.
 """
 import csv,io,math,time
-from PIL import Image,ImageOps,ImageChops,ImageFilter
+from PIL import Image,ImageOps,ImageChops,ImageFilter,ImageStat
 from evidence import words
 from visual_ocr import MAX_PIXELS,recognized_words
 from popup_evidence import popup_regions
@@ -63,16 +63,17 @@ def mapped_bounds(x,y,w,h,region,scale,affine=None):
     return (x0+math.floor(min(p[0] for p in pts)),y0+math.floor(min(p[1] for p in pts)),
             x0+math.ceil(max(p[0] for p in pts)),y0+math.ceil(max(p[1] for p in pts)))
 
-def locate_sequence(tsv,phrase,region,scale,affine=None):
+def locate_sequence(tsv,phrase,region,scale,affine=None,input_size=None):
     tokens=[];rects=[]
     x0,y0,x1,y1=region
     wanted=words(phrase)
     if not wanted:return []
+    max_w,max_h=input_size or ((x1-x0)*scale,(y1-y0)*scale)
     for row in csv.DictReader(io.StringIO(tsv),delimiter="\t"):
         try:
             if row.get("level")!="5" or float(row["conf"])<30:continue
             x,y,w,h=(int(row[k]) for k in ("left","top","width","height"))
-            if not (w>0 and h>0 and x>=0 and y>=0 and x+w<=(x1-x0)*scale and y+h<=(y1-y0)*scale):continue
+            if not (w>0 and h>0 and x>=0 and y>=0 and x+w<=max_w and y+h<=max_h):continue
             bounds=mapped_bounds(x,y,w,h,region,scale,affine)
             if bounds is None:continue
             for word in words(row["text"]):
@@ -125,6 +126,85 @@ def variants_for(key,img,box):
     if key in ("pause-title","pause-message"):
         yield "block",grey,6,None
 
+
+# The publisher's selected generic button swaps its sprite, and its centered
+# white TMP child is smaller than the 300x80 button. Do not OCR decorations
+# as though they were glyphs. The source child has sizeDelta(-55.076233,
+# -38.966194) and anchoredPosition(2.3599854,-0.009994507).
+CHOICE_SOURCE={
+    "button_prefab_blob":"a2c6875b7a56cdba66f51d61ad74e35ee2196377",
+    "popup_prefab_blob":"e2ced1cdfd50ccf7ad8ee873225ccd22569795b4",
+    "button_setter_blob":"705f5e87cb1f0a252a1dac28ee9d41abd21ecd49",
+    "multi_input_blob":"52b126ddb431d62b51282808cb9964b797e0f539",
+    "shared_data_blob":"a5f9bade2978fa5d47debdab7a37d30c3cc70241",
+    "text_rect_id":297632142728442598,
+    "confirm_back_id":1402618692755456,
+    "cancel_back_id":1402740012998656,
+    "selection_uses_sprite_swap":True,
+}
+SHORT_CHOICES={("yes",),("si",),("no",)}
+
+def choice_box(width,height,key,outer,center_only=False):
+    if key not in ("confirm","continue") or outer!=popup_regions(width,height)[key]:
+        raise ValueError("r30-choice-region")
+    scale=height/1080
+    cx=width/2+scale*((-165 if key=="confirm" else 165)+2.3599854)
+    cy=height/2+scale*(230.41243+.009994507)
+    half_x=72 if center_only else (300-55.076233)/2
+    half_y=(80-38.966194)/2
+    box=bounded_box(width,height,
+        [(cx+scale*x,cy+scale*y) for x in (-half_x,half_x) for y in (-half_y,half_y)],
+        6*scale)
+    if not (outer[0]<=box[0]<box[2]<=outer[2] and outer[1]<=box[1]<box[3]<=outer[3]):
+        raise ValueError("r30-choice-text-outside-button")
+    return box
+
+def choice_masks(crop):
+    r,g,b=crop.convert("RGB").split()
+    lo=ImageChops.darker(ImageChops.darker(r,g),b)
+    hi=ImageChops.lighter(ImageChops.lighter(r,g),b)
+    chroma=ImageChops.subtract(hi,lo)
+    white=ImageChops.multiply(lo.point(lambda v:255 if v>=155 else 0),
+                              chroma.point(lambda v:255 if v<=45 else 0))
+    grey=ImageOps.autocontrast(crop.convert("L"))
+    # Determine polarity from captured border pixels, not from the answer.
+    border=ImageChops.add(
+        grey.crop((0,0,grey.width,1)),
+        grey.crop((0,grey.height-1,grey.width,grey.height)),scale=2)
+    dark_ink=ImageOps.invert(grey) if ImageStat.Stat(border).mean[0]<127 else grey
+    local=ImageChops.subtract(grey,grey.filter(ImageFilter.GaussianBlur(3)),offset=128)
+    return [("neutral",ImageOps.invert(white),8),
+            ("word-grey",dark_ink,8),
+            ("local-light",local.point(lambda v:0 if v>=144 else 255),7),
+            ("raw-line",dark_ink,13)]
+
+def short_variants(img,key,outer):
+    # All operations derive exclusively from one real captured frame.
+    # Padded OCR coordinates map back into the original crop and must
+    # not intersect the artificial white margin.
+    for center in (True,False):
+        box=choice_box(img.width,img.height,key,outer,center)
+        crop=img.crop(box)
+        for name,mask,psm in choice_masks(crop):
+            pad=8
+            padded=ImageOps.expand(mask,border=pad,fill=255)
+            scale=next(s for s in (4,3,2,1) if padded.width*padded.height*s*s<=MAX_PIXELS)
+            yield ("choice-"+("center-" if center else "text-")+name,
+                   padded,psm,(1,0,-pad,0,1,-pad),box,scale)
+
+def scan_variants(key,img,box,expected,opposite):
+    # Keep the successful original read first; use native text subregions
+    # only for the exact short choices in the stock confirmation popup.
+    is_short=(key in ("confirm","continue")
+        and tuple(words(expected)) in SHORT_CHOICES
+        and tuple(words(opposite)) in SHORT_CHOICES
+        and box==popup_regions(*img.size)[key])
+    for i,(name,variant,psm,affine) in enumerate(variants_for(key,img,box)):
+        scale=2 if 4*variant.width*variant.height<=MAX_PIXELS else 1
+        yield name,variant,psm,affine,box,scale
+        if i==0 and is_short:
+            yield from short_variants(img,key,box)
+
 def read_frame(reader,img,regions,expected,opposite,deadline):
     if set(regions)!=set(expected) or set(expected)!=set(opposite):raise ValueError("r30-visual-scope")
     hits={};diagnostics=[];complete=True;conflict=False
@@ -132,15 +212,15 @@ def read_frame(reader,img,regions,expected,opposite,deadline):
         if not (0<=box[0]<box[2]<=img.width and 0<=box[1]<box[3]<=img.height):
             raise ValueError("r30-region-outside-client")
         completed=0
-        for name,variant,psm,affine in variants_for(key,img,box):
-            scale=2 if 4*variant.width*variant.height<=MAX_PIXELS else 1
-            if scale==2:variant=variant.resize((2*variant.width,2*variant.height),Image.Resampling.BICUBIC)
+        for name,variant,psm,affine,search_box,scale in scan_variants(
+                key,img,box,expected[key],opposite[key]):
+            if scale>1:variant=variant.resize((scale*variant.width,scale*variant.height),Image.Resampling.BICUBIC)
             tsv=reader.read(variant,psm,min(deadline,time.monotonic()+8),"r30-"+key+"-"+name)
             if tsv is None:continue
             completed+=1
-            matches=locate_sequence(tsv,expected[key],box,scale,affine)
-            other=[] if words(expected[key])==words(opposite[key]) else locate_sequence(tsv,opposite[key],box,scale,affine)
-            diagnostics.append({"role":key,"region":list(box),"variant":name,
+            matches=locate_sequence(tsv,expected[key],search_box,scale,affine,variant.size)
+            other=[] if words(expected[key])==words(opposite[key]) else locate_sequence(tsv,opposite[key],search_box,scale,affine,variant.size)
+            diagnostics.append({"role":key,"region":list(box),"search_region":list(search_box),"variant":name,
                                 "recognized":len(matches),"opposite":len(other),"psm":psm,"scale":scale,"words":recognized_words(tsv,limit=60)})
             if other or len(matches)>1:conflict=True;break
             if len(matches)==1:

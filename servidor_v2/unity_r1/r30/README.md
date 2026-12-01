@@ -77,3 +77,42 @@ Four added contracts cover the rotated source geometry, description-only
 rejection, inverse mapping and role-specific variants. No model, translated
 resource, game code or earlier stage is altered. The actual Spanish native
 gate is still pending until both matrix jobs succeed.
+
+
+## R30 Fix2 — short selected confirmation labels
+
+Fix1 run 46539687432 proved the complete original pause twice at each
+resolution and the complete second warning plus the negative No button.
+Both native jobs stopped at back-to-menu-full-warning:missing=confirm:
+all four prior OCR variants returned no words for the positive Yes button.
+The Spanish session had not started; original inventories (85 files)
+remained exact. The same nine-row OPUS plan and typed resource hashes
+were reproduced, so this is not evidence of a neural or resource defect.
+
+The tagged GenericButton prefab has a 300x80 sprite-swap control, and a
+separate centered white TMP label with sizeDelta(-55.076233,-38.966194).
+The stock UIPopup selects the first button, whose sprite can differ from
+the unselected second button. The shared key Confirm_BackToMenu binds
+1402618692755456 (Yes) and Cancel_BackToMenu binds 1402740012998656 (No).
+Fix2 adds the actual child text rectangle and bounded central crop,
+neutral-light/color and local contrast masks, padded upscaling and
+unbiased Tesseract single-word/raw-line modes. No expected word is
+injected into OCR; the confidence threshold and exact phrase/ambiguity
+checks remain unchanged. Padding and scaling are mapped back to the
+real client, and readings in padding are rejected. If a real captured
+frame has the full warning and No but lacks Yes, the verifier may hover
+the recognized No button once without clicking it, changing the stock
+selection state. It must then read all three labels together from a
+fresh frame; no evidence is combined across frames. Only after that
+may the actual No be clicked and pause reappearance tested.
+
+For this repeated public-fixture QA failure only, if the same partial
+modal remains unverified, retain at most two bounded PNG button crops
+from a positively identified warning/No frame in the normal short-lived
+CI artifact. No full screenshot, user content, model, saves or game
+assets are exported. This diagnostic exception is not acceptance
+evidence. Five new contracts cover source geometry, variant bounds,
+coordinate mapping, missing/opposite labels and bounded OCR transport.
+The original two-resolution native gate and byte-exact restoration
+remain mandatory; actual successful rendering of the extended Spanish
+candidate is still pending. R29 and earlier stages are untouched.
