@@ -10,7 +10,7 @@ GETTEXT_SCHEMA = "gnu-gettext-po-v1"
 TSV_MARKER = "#unity-ia-tsv-v1"
 HEADERS = (("key", "context", "en", "ja"), ("key", "context", "context_group", "en", "ja"))
 EXTENDED_STRUCTURED_EXTENSIONS = {".json", ".csv", ".tsv", ".xml", ".yaml", ".yml", ".po", ".pot"}
-PO_FIELD = re.compile(r'^(msgctxt|msgid_plural|msgid|msgstr(?:\[[0-9]+\])?)[ ]+("(?:\\\\.|[^"\\\\])*")$')
+PO_FIELD = re.compile(r'^(msgctxt|msgid_plural|msgid|msgstr(?:\[[0-9]+\])?)[ ]+(".*")$')
 YAML_FIELD = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(?:[ ]+(.*))?$")
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*|[0-9]+)\}")
 MARKUP = re.compile(r"<[^<>\r\n]{1,128}>")
@@ -64,6 +64,7 @@ def _parse_table(text, fmt, path, delimiter, marker, schema):
 def _yaml_scalar(raw):
     if raw is None or raw=="": return ""
     value=raw.strip()
+    if not value: return ""
     if value.startswith('"'):
         try: result=json.loads(value)
         except ValueError: raise ExtendedError("UNITY_R42_YAML_QUOTED_SCALAR_INVALID") from None
