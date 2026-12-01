@@ -872,8 +872,9 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
                 }
             record["surface_type_counts"] = bounded_type_counts(parsed.get("surface_type_counts"))
             record["surface_type_text_counts"] = bounded_type_counts(parsed.get("surface_type_text_counts"))
-            record["surface_type_overflow_count"] = min(
-                MAX_OBJECTS, max(0, int(parsed.get("surface_type_overflow_count", 0) or 0))
+            overflow_count = parsed.get("surface_type_overflow_count", 0)
+            record["surface_type_overflow_count"] = (
+                overflow_count if type(overflow_count) is int and 0 <= overflow_count <= MAX_OBJECTS else 0
             )
             record["custom_monobehaviours_seen"] = parsed.get("custom_monobehaviours_seen", 0)
             record["custom_monobehaviours_with_text"] = parsed.get("custom_monobehaviours_with_text", 0)
@@ -967,6 +968,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "complete": not blocking,
         "structured_reader_schema": STRUCTURED_READER_SCHEMA,
         "extended_reader_schema": EXTENDED_READER_SCHEMA,
+        "surface_matrix_schema": SURFACE_MATRIX_SCHEMA,
         "coverage": {
             "streamingassets_plain_text": "bounded_documents_only",
             "streamingassets_structured_formats": "r41_json_csv_xml_plus_r42_tsv_yaml_gettext_po",
