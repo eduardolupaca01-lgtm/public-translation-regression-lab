@@ -18,6 +18,11 @@ _UNITY_R40_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_UNITY_R40_DIR))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r41"))
 sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r42"))
+sys.path.insert(0, str(_UNITY_R40_DIR.parent / "r43"))
+from surface_matrix import (
+    SCHEMA as SURFACE_MATRIX_SCHEMA,
+    build_surface_coverage,
+)
 from structured import (
     MAX_DOCUMENT_BYTES,
     SCHEMA as STRUCTURED_READER_SCHEMA,
@@ -72,7 +77,8 @@ TEXT_FIELDS = {
 SURFACE_TYPE_HINTS = (
     "text", "dropdown", "inputfield", "button", "localizedstring",
     "notification", "subtitle", "tooltip", "dialogue", "dialog", "choice",
-    "option",
+    "option", "uielements", "uitoolkit", "labelelement", "textelement",
+    "textfield", "dropdownfield", "visualelement", "label",
 )
 YAML_DOCUMENT = re.compile(r"^---\s+!u!(\d+)\s+&(-?\d+)\s*$")
 YAML_FIELD = re.compile(r"^(?P<indent>\s*)(?:-\s*)?(?P<key>[A-Za-z_][A-Za-z0-9_]*):\s*(?P<value>.*)$")
@@ -508,6 +514,9 @@ def _worker_extract(raw):
     custom_with_text_count = 0
     custom_string_fields_seen = 0
     custom_string_fields_ignored = 0
+    surface_type_counts = {}
+    surface_type_text_counts = {}
+    surface_type_overflow_count = 0
     total_text_chars = 0
     for obj in objects:
         object_count += 1
@@ -521,7 +530,16 @@ def _worker_extract(raw):
         folded = type_name.casefold()
         is_textasset = folded == "textasset"
         is_custom_mono = folded == "monobehaviour"
-        is_surface = any(token in folded for token in SURFACE_TYPE_HINTS)
+        is_surface = not is_textasset and any(token in folded for token in SURFACE_TYPE_HINTS)
+        surface_type_key = type_name[:128]
+        if is_surface:
+            if surface_type_key in surface_type_counts:
+                surface_type_counts[surface_type_key] += 1
+            elif len(surface_type_counts) < 128:
+                surface_type_counts[surface_type_key] = 1
+                surface_type_text_counts[surface_type_key] = 0
+            else:
+                surface_type_overflow_count += 1
         if not (is_textasset or is_surface or is_custom_mono):
             continue
         try:
@@ -548,6 +566,8 @@ def _worker_extract(raw):
                 break
             entries.extend(found)
             total_text_chars += found_chars
+            if is_surface and found and surface_type_key in surface_type_text_counts:
+                surface_type_text_counts[surface_type_key] += 1
             issues.extend(warnings)
         except Exception as error:
             issues.append({
@@ -564,6 +584,9 @@ def _worker_extract(raw):
         "objects_seen": object_count,
         "textassets_seen": textasset_count,
         "surface_objects_seen": surface_count,
+        "surface_type_counts": dict(sorted(surface_type_counts.items(), key=lambda item: item[0].casefold())),
+        "surface_type_text_counts": dict(sorted(surface_type_text_counts.items(), key=lambda item: item[0].casefold())),
+        "surface_type_overflow_count": surface_type_overflow_count,
         "custom_monobehaviours_seen": custom_count,
         "custom_monobehaviours_with_text": custom_with_text_count,
         "custom_string_fields_seen": custom_string_fields_seen,
@@ -672,7 +695,8 @@ def _streaming_document(raw, relative, suffix):
     return (record, entry), issue
 
 
-def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy_parser=None):
+def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy_parser=None,
+         unity_version=None, backend=None, architecture=None):
     """Build a bounded inventory. The root and every candidate are read-only."""
     root = _safe_root(root)
     files, entries, issues = [], [], []
@@ -838,6 +862,19 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             record["objects_seen"] = parsed.get("objects_seen", 0)
             record["textassets_seen"] = parsed.get("textassets_seen", 0)
             record["surface_objects_seen"] = parsed.get("surface_objects_seen", 0)
+            def bounded_type_counts(value):
+                if not isinstance(value, dict):
+                    return {}
+                return {
+                    str(key)[:128]: count
+                    for key, count in sorted(value.items(), key=lambda item: str(item[0]).casefold())[:128]
+                    if isinstance(key, str) and type(count) is int and 0 <= count <= MAX_OBJECTS
+                }
+            record["surface_type_counts"] = bounded_type_counts(parsed.get("surface_type_counts"))
+            record["surface_type_text_counts"] = bounded_type_counts(parsed.get("surface_type_text_counts"))
+            record["surface_type_overflow_count"] = min(
+                MAX_OBJECTS, max(0, int(parsed.get("surface_type_overflow_count", 0) or 0))
+            )
             record["custom_monobehaviours_seen"] = parsed.get("custom_monobehaviours_seen", 0)
             record["custom_monobehaviours_with_text"] = parsed.get("custom_monobehaviours_with_text", 0)
             record["custom_string_fields_seen"] = parsed.get("custom_string_fields_seen", 0)
@@ -859,6 +896,13 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
     dynamic_templates, template_issues = build_dynamic_template_inventory(entries)
     issues.extend(template_issues)
     issues.sort(key=lambda row: (row.get("path", "").casefold(), row.get("code", "")))
+    aggregate_surface_types = {}
+    aggregate_surface_types_with_text = {}
+    for file_row in files:
+        for type_name, count in (file_row.get("surface_type_counts") or {}).items():
+            aggregate_surface_types[type_name] = aggregate_surface_types.get(type_name, 0) + count
+        for type_name, count in (file_row.get("surface_type_text_counts") or {}).items():
+            aggregate_surface_types_with_text[type_name] = aggregate_surface_types_with_text.get(type_name, 0) + count
     counts = {
         "files_scanned": scanned,
         "files_in_inventory": len(files),
@@ -884,6 +928,9 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "unitypy_bytes_attempted": unitypy_bytes,
         "textassets_seen": sum(row.get("textassets_seen", 0) for row in files),
         "surface_objects_seen": sum(row.get("surface_objects_seen", 0) for row in files),
+        "surface_type_counts": dict(sorted(aggregate_surface_types.items(), key=lambda item: item[0].casefold())),
+        "surface_type_text_counts": dict(sorted(aggregate_surface_types_with_text.items(), key=lambda item: item[0].casefold())),
+        "surface_type_overflow_count": sum(row.get("surface_type_overflow_count", 0) for row in files),
         "other_serialized_objects_skipped": sum(row.get("other_objects_skipped", 0) for row in files),
     }
     blocking_suffixes = (
@@ -896,6 +943,17 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         or "PARSE_FAILED" in item.get("code", "")
         or "NOT_LINGUISTIC" in item.get("code", "")
         for item in issues
+    )
+    surface_coverage = build_surface_coverage(
+        {
+            "files": files,
+            "text_entries": entries,
+            "issues": issues,
+            "dynamic_templates": dynamic_templates,
+        },
+        unity_version=unity_version,
+        backend=backend,
+        architecture=architecture,
     )
     return {
         "schema": SCHEMA,
@@ -916,11 +974,10 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             "contextual_deduplication": "exact_text_language_and_context_group",
             "custom_monobehaviours": "r42_semantic_field_allowlist_only",
             "dynamic_template_analysis": "static_placeholder_and_markup_evidence_only",
-            "runtime_generated_text": "templates_detected_no_live_runtime_values",
+            "runtime_generated_text": "static_templates_only_no_live_values",
             "textasset": "read_when_unitypy_type_tree_and_text_decode_succeed",
             "known_serialized_surface_fields": "allowlist_only",
-            "custom_monobehaviours": "not_scanned",
-            "runtime_generated_text": "not_scanned",
+            "surface_matrix": "r43_version_candidates_compared_with_serialized_inventory_evidence",
             "unitypy_parse_budget": {
                 "max_containers": MAX_UNITYPY_CONTAINERS,
                 "max_bytes": MAX_UNITYPY_TOTAL_PARSE_BYTES,
@@ -935,6 +992,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "translation_units": translation_units,
         "dynamic_templates": dynamic_templates,
         "template_analysis_issues": template_issues,
+        "surface_coverage": surface_coverage,
         "issues": issues,
         "interpretation": (
             "Inventory and extracted strings are evidence candidates only. They do not prove "
@@ -952,9 +1010,19 @@ def main(argv=None):
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--no-unitypy", action="store_true")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--unity-version")
+    parser.add_argument("--backend", choices=("mono", "il2cpp"))
+    parser.add_argument("--arch", choices=("x86", "x64"))
     args = parser.parse_args(argv)
     try:
-        report = scan(args.root, parse_unity_objects=not args.no_unitypy, worker_timeout=args.timeout)
+        report = scan(
+            args.root,
+            parse_unity_objects=not args.no_unitypy,
+            worker_timeout=args.timeout,
+            unity_version=args.unity_version,
+            backend=args.backend,
+            architecture=args.arch,
+        )
     except InventoryError as error:
         print(json.dumps({"schema": SCHEMA, "error": str(error), "read_only": True}, separators=(",", ":")))
         return 2
