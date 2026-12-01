@@ -1,4 +1,6 @@
 """R44 surface-specific serialized readers and bounded UI Toolkit UXML reader."""
+import csv
+import io
 import re
 import xml.etree.ElementTree as ET
 
@@ -28,7 +30,7 @@ SURFACE_FIELDS = {
     "surface.tmp": {
         "m_text", "text", "m_label", "label", "m_title", "title",
         "m_description", "description", "m_tooltip", "tooltip",
-        "m_placeholder", "placeholder", "m_content", "content",
+        "m_placeholder", "placeholder", "m_content", "content", "m_options",
     },
     "surface.ui_toolkit": {
         "m_text", "text", "m_label", "label", "m_title", "title",
@@ -46,8 +48,8 @@ UXML_TEXT_ATTRIBUTES = {
     "foldout": ("text", "tooltip"),
     "helpbox": ("text", "tooltip"),
     "textfield": ("label", "placeholder", "value", "tooltip"),
-    "dropdownfield": ("label", "tooltip"),
-    "popupfield": ("label", "tooltip"),
+    "dropdownfield": ("label", "choices", "tooltip"),
+    "popupfield": ("label", "choices", "tooltip"),
     "enumfield": ("label", "tooltip"),
     "integerfield": ("label", "tooltip"),
     "floatfield": ("label", "tooltip"),
@@ -86,6 +88,7 @@ UXML_CONTENT_ROLES = {
     "toolbarbutton": "content.menus",
     "toolbarmenu": "content.menus",
     "progressbar": "content.hud",
+    "helpbox": "content.notifications",
 }
 UXML_STRUCTURAL_ELEMENTS = {
     "uxml", "visualelement", "scrollview", "listview", "treeview",
@@ -118,6 +121,17 @@ def _text_candidate(value):
     if controls or not any(char.isalpha() for char in value):
         return False
     return True
+
+def _choice_values(raw):
+    if not isinstance(raw, str) or len(raw) > MAX_UXML_FIELD_CHARS:
+        return None
+    try:
+        rows = list(csv.reader(io.StringIO(raw, newline=""), strict=True))
+    except csv.Error:
+        return None
+    if len(rows) != 1 or len(rows[0]) > 1000:
+        return None
+    return rows[0]
 
 
 def _surface_component_name(namespace, local):
@@ -186,6 +200,7 @@ def parse_uxml_bytes(raw, relative_path=""):
     total_text_chars = 0
     element_count = 0
     unsupported_elements = []
+    custom_namespace_elements = []
     stack = [(root, "UXML", 0)]
     surface_type_overflow = 0
     while stack:
@@ -210,6 +225,13 @@ def parse_uxml_bytes(raw, relative_path=""):
         component_type = _surface_component_name(namespace, local)[:256]
         is_ui_namespace = not namespace or "uielements" in namespace.casefold()
         attributes = UXML_TEXT_ATTRIBUTES.get(folded) if is_ui_namespace else None
+        if namespace and not is_ui_namespace and len(custom_namespace_elements) < 20:
+            custom_namespace_elements.append(local)
+            issues.append({
+                "code": "UNITY_R44_UXML_CUSTOM_NAMESPACE_ELEMENT_PENDING",
+                "path": relative_path,
+                "element": local,
+            })
         if attributes is not None:
             if component_type in surface_type_counts:
                 surface_type_counts[component_type] += 1
@@ -230,27 +252,37 @@ def parse_uxml_bytes(raw, relative_path=""):
                         "source_location": relative_path + "#" + context + "@" + attribute,
                     })
                     continue
-                if not _text_candidate(raw_value):
+                values = _choice_values(raw_value) if attribute == "choices" else [raw_value]
+                if values is None:
+                    issues.append({
+                        "code": "UNITY_R44_UXML_CHOICES_PARSE_FAILED",
+                        "path": relative_path,
+                        "source_location": relative_path + "#" + context + "@" + attribute,
+                    })
                     continue
-                if len(entries) >= MAX_UXML_ENTRIES or total_text_chars + len(raw_value) > MAX_UXML_TEXT_CHARS:
-                    issues.append({"code": "UNITY_R44_UXML_TEXT_BUDGET_LIMIT", "path": relative_path})
-                    break
-                location = relative_path + "#" + context + "@" + attribute
-                entry = {
-                    "source_kind": "unity_ui_toolkit_uxml",
-                    "context": location,
-                    "source_location": location,
-                    "component_type": component_type,
-                    "surface_id": "surface.ui_toolkit",
-                    "field": attribute,
-                    "field_detection": "r44_uxml_element_attribute_allowlist",
-                    "text": raw_value,
-                }
-                if folded in UXML_CONTENT_ROLES:
-                    entry["content_role"] = UXML_CONTENT_ROLES[folded]
-                entries.append(entry)
-                total_text_chars += len(raw_value)
-                element_has_text = True
+                for choice_index, candidate in enumerate(values):
+                    if not _text_candidate(candidate):
+                        continue
+                    if len(entries) >= MAX_UXML_ENTRIES or total_text_chars + len(candidate) > MAX_UXML_TEXT_CHARS:
+                        issues.append({"code": "UNITY_R44_UXML_TEXT_BUDGET_LIMIT", "path": relative_path})
+                        break
+                    field_name = attribute + "[" + str(choice_index) + "]" if attribute == "choices" else attribute
+                    location = relative_path + "#" + context + "@" + field_name
+                    entry = {
+                        "source_kind": "unity_ui_toolkit_uxml",
+                        "context": location,
+                        "source_location": location,
+                        "component_type": component_type,
+                        "surface_id": "surface.ui_toolkit",
+                        "field": field_name,
+                        "field_detection": "r44_uxml_element_attribute_allowlist",
+                        "text": candidate,
+                    }
+                    if folded in UXML_CONTENT_ROLES:
+                        entry["content_role"] = UXML_CONTENT_ROLES[folded]
+                    entries.append(entry)
+                    total_text_chars += len(candidate)
+                    element_has_text = True
             # TextElement-like content may be authored as an XML text node.
             if folded in {"label", "text", "textelement", "button", "helpbox"}:
                 raw_node_text = element.text or ""
@@ -304,6 +336,7 @@ def parse_uxml_bytes(raw, relative_path=""):
         "text_entries": len(entries),
         "text_characters": total_text_chars,
         "unsupported_elements": sorted(set(unsupported_elements), key=str.casefold),
+        "custom_namespace_elements": sorted(set(custom_namespace_elements), key=str.casefold),
         "surface_type_overflow_count": surface_type_overflow,
         "issues": issues[:1000],
         "read_only": True,
