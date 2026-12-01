@@ -87,7 +87,7 @@ type unityR47AdapterSummary struct {''',
     )
     text = once(
         text,
-        '    b.WriteString(nl + "SUPERFICIES Y LECTORES" + nl)',
+        'b.WriteString(nl + "SUPERFICIES Y LECTORES" + nl)',
         '''    if len(inventory.ResourcePlan) > 0 {
         var plan unityR50ResourcePlan
         if json.Unmarshal(inventory.ResourcePlan, &plan) == nil {

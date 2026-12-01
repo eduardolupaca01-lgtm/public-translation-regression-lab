@@ -56,7 +56,7 @@ def _safe_catalog_reference(value):
     parts = value.split("/")
     if any(part in ("", ".", "..") for part in parts):
         return None
-    if not value.casefold().endswith(BUNDLE_EXTENSIONS):
+    if not any(value.casefold().endswith(ext) for ext in BUNDLE_EXTENSIONS):
         return None
     return "/".join(parts).casefold()
 
