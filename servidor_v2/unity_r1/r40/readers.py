@@ -661,9 +661,14 @@ def _run_unitypy(raw, timeout=DEFAULT_TIMEOUT):
     if type(timeout) not in (int, float) or not 1 <= timeout <= 60:
         raise InventoryError("UNITY_R40_INVALID_WORKER_TIMEOUT")
     script = str(Path(__file__).resolve())
+    command = (
+        [sys.executable, "--unitypy-worker"]
+        if getattr(sys, "frozen", False)
+        else [sys.executable, "-I", script, "--unitypy-worker"]
+    )
     try:
         completed = subprocess.run(
-            [sys.executable, "-I", script, "--unitypy-worker"],
+            command,
             input=raw,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
