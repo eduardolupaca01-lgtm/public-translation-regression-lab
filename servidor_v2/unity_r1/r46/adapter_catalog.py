@@ -20,7 +20,6 @@ from adapter_registry import (
     RESOURCE_READERS,
     SCHEMA as R39_SCHEMA,
     SURFACE_DEFINITIONS,
-    resolve as resolve_capabilities,
 )
 from unity_pipeline import version_profile
 
@@ -253,21 +252,27 @@ def resolve_adapter(
         if not payload:
             reasons.append("UNITY_R46_APPROVED_PAYLOAD_NOT_VERIFIED")
 
-    capabilities = resolve_capabilities(unity_version, backend, architecture, steam)
     surfaces = _surface_rows(profile, package_presence, control_presence)
 
     install_allowed = bool(
         exact is not None and owner and inventory and payload
         and not steam and not conflict and not reasons
     )
-    if conflict:
+    hard_hold = any(code in {
+        "UNITY_R46_VERSION_FAMILY_HELD",
+        "UNITY_R46_ARCHITECTURE_NOT_SUPPORTED",
+        "UNITY_R46_STORE_ROUTE_REQUIRES_SEPARATE_REVIEW",
+        "UNITY_R46_INSTALLATION_CONFLICT",
+    } for code in reasons)
+    if hard_hold:
         decision = "profile_held"
     elif exact is None:
-        decision = "candidate_profile_only" if profile["group"] not in ("preview", "unclassified") else "profile_held"
+        decision = "candidate_profile_only"
     elif install_allowed:
         decision = "exact_resource_profile_ready"
     else:
         decision = "exact_profile_evidence_incomplete"
+    route = exact["route"] if exact and not hard_hold else "diagnostic_only"
 
     if backend == "mono":
         runtime = {
@@ -299,7 +304,7 @@ def resolve_adapter(
             "steam_detected": steam,
         },
         "decision": decision,
-        "route": exact["route"] if exact else "diagnostic_only",
+        "route": route,
         "exact_adapter": dict(exact) if exact else None,
         "reason_codes": reasons,
         "runtime_adapter": runtime,
