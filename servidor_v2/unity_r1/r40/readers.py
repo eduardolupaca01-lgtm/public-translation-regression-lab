@@ -14,6 +14,15 @@ import sys
 import time
 from pathlib import Path, PurePosixPath
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from structured import (
+    SCHEMA as STRUCTURED_READER_SCHEMA,
+    STRUCTURED_EXTENSIONS,
+    build_translation_units,
+    parse_structured_bytes,
+    parse_structured_text,
+)
+
 SCHEMA = "ia-unity-r40-readonly-inventory-v1"
 MAX_FILES = 50000
 MAX_TOTAL_BYTES = 1024 * 1024 * 1024
@@ -350,10 +359,21 @@ def extract_textasset_tree(tree, relative_path, path_id="unknown"):
             "path_id": str(path_id),
             "reason": reason,
         }]
+    asset_location = relative_path + "#TextAsset:" + str(path_id) + "/" + name
+    structured = parse_structured_text(text, Path(name).suffix, asset_location)
+    if structured["state"] == "parsed":
+        for item in structured["entries"]:
+            item["asset_name"] = name
+            item["asset_path_id"] = str(path_id)
+        return structured["entries"], structured["issues"]
+    if structured["state"] in ("pending", "failed"):
+        return [], structured["issues"]
     return [{
         "source_kind": "unity_textasset",
-        "context": relative_path + "#TextAsset:" + str(path_id) + "/" + name,
-        "asset_name": name[:256],
+        "context": asset_location,
+        "source_location": asset_location,
+        "asset_name": name,
+        "asset_path_id": str(path_id),
         "field": "m_Script",
         "text": text,
     }], []
@@ -632,14 +652,26 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
                     issues.append({"code": str(error), "path": relative})
 
         if raw is not None and "streaming_text_candidate" in categories:
-            parsed, issue = _streaming_document(raw, relative, path.suffix.casefold())
-            if issue:
-                issues.append(issue)
-            elif parsed:
-                doc, entry = parsed
-                record["streaming_document"] = doc
-                if entry:
-                    add_entries([entry], relative)
+            suffix = path.suffix.casefold()
+            if suffix in STRUCTURED_EXTENSIONS:
+                structured = parse_structured_bytes(raw, suffix, relative)
+                record["structured_state"] = structured["state"]
+                record["structured_schema"] = structured.get("schema")
+                record["structured_entries"] = len(structured["entries"])
+                if structured["state"] == "parsed":
+                    record["parse_state"] = "structured_read"
+                    add_entries(structured["entries"], relative)
+                else:
+                    issues.extend(structured["issues"])
+            else:
+                parsed, issue = _streaming_document(raw, relative, suffix)
+                if issue:
+                    issues.append(issue)
+                elif parsed:
+                    doc, entry = parsed
+                    record["streaming_document"] = doc
+                    if entry:
+                        add_entries([entry], relative)
 
         if raw is not None and "serialized_unity_candidate" in categories and _is_yaml_serialized(raw):
             found, warnings = extract_yaml_fields(raw, relative)
@@ -679,7 +711,11 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             for item in parsed.get("entries", [])[:MAX_ENTRIES_PER_CONTAINER]:
                 if isinstance(item, dict) and isinstance(item.get("text"), str):
                     copied = dict(item)
-                    copied["context"] = relative + "#" + str(copied.get("context", "unknown")).replace("<container>", "container")
+                    for location_field in ("context", "source_location"):
+                        if isinstance(copied.get(location_field), str):
+                            copied[location_field] = copied[location_field].replace("<container>", relative)
+                    if not copied.get("source_location"):
+                        copied["source_location"] = relative
                     copied_entries.append(copied)
             add_entries(copied_entries, relative)
             for issue in parsed.get("issues", [])[:1000]:
@@ -698,7 +734,12 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         files.append(record)
 
     files.sort(key=lambda row: row["path"].casefold())
-    entries.sort(key=lambda row: row.get("context", "").casefold())
+    entries.sort(key=lambda row: (
+        str(row.get("context", "")).casefold(),
+        str(row.get("source_location", "")).casefold(),
+        str(row.get("text", "")),
+    ))
+    translation_units = build_translation_units(entries)
     issues.sort(key=lambda row: (row.get("path", "").casefold(), row.get("code", "")))
     counts = {
         "files_scanned": scanned,
@@ -709,6 +750,11 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "assetbundle_candidates": sum("assetbundle_candidate" in row["categories"] for row in files),
         "serialized_unity_candidates": sum("serialized_unity_candidate" in row["categories"] for row in files),
         "text_entries": len(entries),
+        "translation_units": len(translation_units),
+        "deduplicated_occurrences": len(entries) - len(translation_units),
+        "structured_documents": sum("structured_state" in row for row in files),
+        "structured_documents_parsed": sum(row.get("structured_state") == "parsed" for row in files),
+        "structured_entries": sum(row.get("structured_entries", 0) for row in files),
         "text_characters": total_text_chars,
         "unitypy_containers_attempted": unitypy_containers,
         "unitypy_bytes_attempted": unitypy_bytes,
@@ -736,9 +782,12 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "install_allowed": False,
         "native_render_certified": False,
         "complete": not blocking,
+        "structured_reader_schema": STRUCTURED_READER_SCHEMA,
         "coverage": {
             "streamingassets_plain_text": "bounded_documents_only",
-            "streamingassets_structured_formats": "schema_pending",
+            "streamingassets_structured_formats": "r41_explicit_schemas_only",
+            "textasset_structured_formats": "r41_explicit_schemas_only",
+            "contextual_deduplication": "exact_text_language_and_context_group",
             "textasset": "read_when_unitypy_type_tree_and_text_decode_succeed",
             "known_serialized_surface_fields": "allowlist_only",
             "custom_monobehaviours": "not_scanned",
@@ -754,6 +803,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
         "counts": counts,
         "files": files,
         "text_entries": entries,
+        "translation_units": translation_units,
         "issues": issues,
         "interpretation": (
             "Inventory and extracted strings are evidence candidates only. They do not prove "
