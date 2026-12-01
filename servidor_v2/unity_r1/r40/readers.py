@@ -164,6 +164,34 @@ def _read_bounded(path, maximum):
     return raw
 
 
+def _read_head(path, maximum=4096):
+    if _is_link(path):
+        raise InventoryError("UNITY_R40_LINK_SKIPPED")
+    try:
+        before = path.stat(follow_symlinks=False)
+    except OSError:
+        raise InventoryError("UNITY_R40_FILE_STAT_FAILED") from None
+    if not stat.S_ISREG(before.st_mode):
+        raise InventoryError("UNITY_R40_FILE_SIZE_OR_TYPE")
+    flags = os.O_RDONLY
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(str(path), flags)
+        with os.fdopen(fd, "rb") as stream:
+            raw = stream.read(maximum)
+            after = os.fstat(stream.fileno())
+    except OSError:
+        raise InventoryError("UNITY_R40_FILE_READ_FAILED") from None
+    if after.st_size != before.st_size:
+        raise InventoryError("UNITY_R40_FILE_CHANGED_OR_OVERSIZE")
+    if getattr(before, "st_ino", 0) and getattr(after, "st_ino", 0) and before.st_ino != after.st_ino:
+        raise InventoryError("UNITY_R40_FILE_IDENTITY_CHANGED")
+    return raw
+
+
 def _decode_text(value):
     if isinstance(value, str):
         text = value
@@ -300,7 +328,7 @@ def extract_textasset_tree(tree, relative_path, path_id="unknown"):
     if not isinstance(tree, dict):
         return [], [{"code": "UNITY_R40_TEXTASSET_TREE_INVALID", "path": relative_path}]
     name = tree.get("m_Name")
-    name = name if isinstance(name, str) else "unnamed"
+    name = (name if isinstance(name, str) else "unnamed")[:256]
     text, reason = _decode_text(tree.get("m_Script"))
     if reason:
         return [], [{
@@ -528,7 +556,7 @@ def scan(root, parse_unity_objects=True, worker_timeout=DEFAULT_TIMEOUT, unitypy
             issues.append({"code": "UNITY_R40_FILE_SIZE_LIMIT", "path": relative, "size": info.st_size})
             continue
         try:
-            head = _read_bounded(path, min(MAX_FILE_BYTES, max(16, min(info.st_size, 4096))))
+            head = _read_head(path, 4096)
         except InventoryError as error:
             issues.append({"code": str(error), "path": relative})
             continue
