@@ -350,6 +350,7 @@ def extract_surface_component_tree(tree, relative_path, type_name, path_id, surf
     if not allowed or not isinstance(tree, dict):
         return [], [{"code": "UNITY_R44_SURFACE_READER_UNAVAILABLE", "path": relative_path}]
     found = []
+    issues = []
     budget = [0]
     depth_limited = False
     budget_limited = False
@@ -389,7 +390,7 @@ def extract_surface_component_tree(tree, relative_path, type_name, path_id, surf
         issues.append({"code": "UNITY_R44_SURFACE_DEPTH_LIMIT", "path": relative_path})
     if budget_limited or budget[0] >= 10000:
         issues.append({"code": "UNITY_R44_SURFACE_NODE_BUDGET_LIMIT", "path": relative_path})
-    entries, issues = [], issues
+    entries = []
     for field_path, raw_value in found:
         text, reason = decode_text(raw_value)
         if reason:
