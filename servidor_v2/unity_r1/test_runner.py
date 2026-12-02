@@ -3,13 +3,17 @@ import json, platform, sys, time, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-suite = unittest.TestLoader().discover(str(ROOT / "unity_e1" / "tests"), pattern="test_*.py", top_level_dir=str(ROOT))
+SERVER_ROOT = ROOT.parent
+if str(SERVER_ROOT) not in sys.path:
+    sys.path.insert(0, str(SERVER_ROOT))
+import unity_r1  # noqa: F401; registers the temporary legacy import alias for existing tests.
+suite = unittest.TestLoader().discover(str(ROOT / "tests"), pattern="test_*.py", top_level_dir=str(SERVER_ROOT))
 result = unittest.TestResult()
 started = time.time()
 suite.run(result)
 receipt = {
     "schema": "unity-r1-ci-receipt-v1",
-    "implementation_generation": "E1",
+    "implementation_generation": "R1",
     "platform": platform.platform(),
     "python": platform.python_version(),
     "started_unix": started,

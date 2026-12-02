@@ -317,9 +317,9 @@ jobs:
             .\build_runtime.ps1 -OutputDir $unityDist -WorkerDir ..\worker -UnityDir .
             if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_RUNTIME_BUILD_FAILED" }
           } finally { Pop-Location }
-          dotnet build servidor_v2/unity_r1/unity_e1/adapter/mono/UnityE1Mono.csproj --configuration Release --nologo --output (Join-Path $unityDist "mono")
+          dotnet build servidor_v2/unity_r1/adapter/mono/UnityE1Mono.csproj --configuration Release --nologo --output (Join-Path $unityDist "mono")
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $unityDist "mono/UnityE1.Mono.dll"))) { throw "UNITY_R1_MONO_ADAPTER_BUILD_FAILED" }
-          dotnet build servidor_v2/unity_r1/unity_e1/adapter/il2cpp/UnityE1Il2Cpp.csproj --configuration Release --nologo --output (Join-Path $unityDist "il2cpp")
+          dotnet build servidor_v2/unity_r1/adapter/il2cpp/UnityE1Il2Cpp.csproj --configuration Release --nologo --output (Join-Path $unityDist "il2cpp")
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $unityDist "il2cpp/UnityE1.IL2CPP.dll"))) { throw "UNITY_R1_IL2CPP_ADAPTER_BUILD_FAILED" }
           "UNITY_R1_DIST=$unityDist" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "UNITY_R1_RUNTIME_MONO_IL2CPP_BUILD_OK"
@@ -333,9 +333,9 @@ jobs:
           } finally { Pop-Location }
           python -m unittest discover -s servidor_v2/tests -p "test_pack_unity_assets.py" -v
           if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_PACKAGE_CONTRACTS_FAILED" }
-          dotnet run --project servidor_v2/unity_r1/unity_e1/adapter/tests/UnityE1.AdapterHarness.csproj --configuration Release
+          dotnet run --project servidor_v2/unity_r1/adapter/tests/UnityE1.AdapterHarness.csproj --configuration Release
           if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_ADAPTER_HARNESS_FAILED" }
-          dotnet run --project servidor_v2/unity_r1/unity_e1/adapter/tests/UnityE1.SurfaceHarness.csproj --configuration Release
+          dotnet run --project servidor_v2/unity_r1/adapter/tests/UnityE1.SurfaceHarness.csproj --configuration Release
           if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_SURFACE_HARNESS_FAILED" }
           Push-Location servidor_v2
           try {

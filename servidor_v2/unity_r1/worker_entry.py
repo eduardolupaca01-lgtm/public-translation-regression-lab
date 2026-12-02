@@ -10,18 +10,21 @@ import threading
 import time
 from pathlib import Path
 
-from unity_e1.diagnostics import diagnose_error
-from unity_e1.engine_adapter import UnityE1EngineAdapter
-from unity_e1.il2cpp_installer import restore_bepinex6_il2cpp_plugin
-from unity_e1.loader_installer import restore_bepinex5
-from unity_e1.server_adapter import SharedOpusAdapter
+from unity_r1.diagnostics import diagnose_error
+from unity_r1.engine_adapter import UnityR1EngineAdapter
+from unity_r1.il2cpp_installer import restore_bepinex6_il2cpp_plugin
+from unity_r1.loader_installer import restore_bepinex5
+from unity_r1.server_adapter import SharedOpusAdapter
 
 
 def _worker_path() -> None:
     """Make the Server-owned OPUS module importable in source and frozen builds."""
     if getattr(sys, "frozen", False):
         return
-    worker_dir = Path(__file__).resolve().parents[1] / "worker"
+    server_dir = Path(__file__).resolve().parents[1]
+    worker_dir = server_dir / "worker"
+    if str(server_dir) not in sys.path:
+        sys.path.insert(0, str(server_dir))
     if str(worker_dir) not in sys.path:
         sys.path.insert(0, str(worker_dir))
 
@@ -91,7 +94,7 @@ def _pid_alive(pid: int) -> bool:
 
 
 def inspect_game(executable: str | Path) -> int:
-    adapter = UnityE1EngineAdapter()
+    adapter = UnityR1EngineAdapter()
     try:
         report = adapter.detect(executable)
         compatibility = adapter.compatibility_report(report)
@@ -108,7 +111,7 @@ def inspect_game(executable: str | Path) -> int:
 
 
 def restore_game(executable: str | Path, *, game_closed_confirmed: bool) -> int:
-    adapter = UnityE1EngineAdapter()
+    adapter = UnityR1EngineAdapter()
     if not game_closed_confirmed:
         _emit(
             "error",
@@ -138,7 +141,7 @@ def _require_pilot_confirmation(args) -> None:
 
 def run_session(args) -> int:
     _worker_path()
-    adapter = UnityE1EngineAdapter()
+    adapter = UnityR1EngineAdapter()
     session = None
     pending = None
     running = None
@@ -329,7 +332,7 @@ def main(argv=None) -> int:
         return restore_game(args.game_exe, game_closed_confirmed=args.game_closed_confirmed)
     required = (args.original_exe, args.engine_root, args.store_path, args.plugin_dll, args.plugin_sha256)
     if any(not value for value in required) or args.parent_pid <= 0:
-        _emit("error", diagnostic=UnityE1EngineAdapter().diagnose(
+        _emit("error", diagnostic=UnityR1EngineAdapter().diagnose(
             ValueError("UNITY_E1_RUNTIME_INPUT_INVALID"), phase="preparation"
         ))
         return 2

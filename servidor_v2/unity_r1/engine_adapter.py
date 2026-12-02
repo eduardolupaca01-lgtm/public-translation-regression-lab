@@ -12,7 +12,7 @@ from .profiles import evaluate_profile
 from .diagnostics import build_compatibility_report, build_session_diagnostics, diagnose_error
 
 
-class UnityE1EngineAdapter:
+class UnityR1EngineAdapter:
     engine_id = "unity"
     engine_name = "Unity"
     adapter_generation = "E1"
@@ -89,3 +89,7 @@ class UnityE1EngineAdapter:
             "compatibility": state["compatibility"],
             "last_diagnostic": state["diagnostic"],
         }
+
+
+# Compatibility alias for existing test modules and external Python callers.
+UnityE1EngineAdapter = UnityR1EngineAdapter

@@ -45,8 +45,8 @@ jobs:
         run: python -m unittest discover -s servidor_v2/tests -p 'test_pack_unity_assets.py' -v
       - name: Unity R1 C# adapter harnesses
         run: |
-          dotnet run --project servidor_v2/unity_r1/unity_e1/adapter/tests/UnityE1.AdapterHarness.csproj --configuration Release
-          dotnet run --project servidor_v2/unity_r1/unity_e1/adapter/tests/UnityE1.SurfaceHarness.csproj --configuration Release
+          dotnet run --project servidor_v2/unity_r1/adapter/tests/UnityE1.AdapterHarness.csproj --configuration Release
+          dotnet run --project servidor_v2/unity_r1/adapter/tests/UnityE1.SurfaceHarness.csproj --configuration Release
       - name: Unity R1 Go host contracts
         working-directory: servidor_v2
         run: go test ./cmd/servidor -run 'TestValidateUnityPackage|TestUnity' -count=1 -v
