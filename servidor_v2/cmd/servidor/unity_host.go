@@ -41,8 +41,8 @@ type unityWorkerEvent struct {
 
 var unityRequiredPackageFiles = []string{
 	"unity/UnityR1Runtime.exe",
-	"unity/mono/UnityE1.Mono.dll",
-	"unity/il2cpp/UnityE1.IL2CPP.dll",
+	"unity/mono/UnityR1.Mono.dll",
+	"unity/il2cpp/UnityR1.IL2CPP.dll",
 }
 
 var unityRequiredModelFiles = []string{
@@ -112,8 +112,8 @@ func unityExtractAssetsAt(pkg *packageReader, cacheRoot string) (unityAssetPaths
 	paths := unityAssetPaths{
 		Root:         root,
 		Runtime:      filepath.Join(root, "unity", "UnityR1Runtime.exe"),
-		MonoPlugin:   filepath.Join(root, "unity", "mono", "UnityE1.Mono.dll"),
-		IL2CPPPlugin: filepath.Join(root, "unity", "il2cpp", "UnityE1.IL2CPP.dll"),
+		MonoPlugin:   filepath.Join(root, "unity", "mono", "UnityR1.Mono.dll"),
+		IL2CPPPlugin: filepath.Join(root, "unity", "il2cpp", "UnityR1.IL2CPP.dll"),
 	}
 	for _, filename := range []string{paths.Runtime, paths.MonoPlugin, paths.IL2CPPPlugin} {
 		if !ordinary(filename) {
@@ -226,12 +226,12 @@ func unityFileSHA256(filename string) (string, error) {
 
 func unityPluginPath(paths unityAssetPaths, filename string) (string, error) {
 	switch filename {
-	case "UnityE1.Mono.dll":
+	case "UnityR1.Mono.dll":
 		return paths.MonoPlugin, nil
-	case "UnityE1.IL2CPP.dll":
+	case "UnityR1.IL2CPP.dll":
 		return paths.IL2CPPPlugin, nil
 	default:
-		return "", errors.New("UNITY_E1_NATIVE_ADAPTER_NOT_AVAILABLE")
+		return "", errors.New("UNITY_R1_NATIVE_ADAPTER_NOT_AVAILABLE")
 	}
 }
 
@@ -249,7 +249,7 @@ func unityValidateGameCopy(gameExe string) error {
 func unityStorePath(root, gameExe string) (string, error) {
 	absolute, err := filepath.Abs(gameExe)
 	if err != nil {
-		return "", errors.New("UNITY_E1_PILOT_PATH_INVALID")
+		return "", errors.New("UNITY_R1_PILOT_PATH_INVALID")
 	}
 	key := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(absolute))))
 	return filepath.Join(root, "store", hex.EncodeToString(key[:])+".sqlite3"), nil
@@ -273,13 +273,13 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 		return result, unityDiagnosticError(result.Diagnostic)
 	}
 	if runErr != nil {
-		return result, errors.New("UNITY_E1_INSPECTION_PROCESS_FAILED")
+		return result, errors.New("UNITY_R1_INSPECTION_PROCESS_FAILED")
 	}
 	if result.Event != "inspection" {
-		return result, errors.New("UNITY_E1_INSPECTION_RESPONSE_INVALID")
+		return result, errors.New("UNITY_R1_INSPECTION_RESPONSE_INVALID")
 	}
 	if result.PluginFilename == "" {
-		return result, errors.New("UNITY_E1_NATIVE_ADAPTER_NOT_AVAILABLE")
+		return result, errors.New("UNITY_R1_NATIVE_ADAPTER_NOT_AVAILABLE")
 	}
 	return result, nil
 }
@@ -287,7 +287,7 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 func unityDiagnosticError(diagnostic map[string]any) error {
 	code, _ := diagnostic["code"].(string)
 	if code == "" {
-		code = "UNITY_E1_OPERATION_FAILED"
+		code = "UNITY_R1_OPERATION_FAILED"
 	}
 	return errors.New(code)
 }
@@ -299,7 +299,7 @@ func unitySessionArgs(paths unityAssetPaths, gameExe, pluginFilename string, par
 	}
 	pluginSHA, err := unityFileSHA256(pluginPath)
 	if err != nil {
-		return nil, "", errors.New("UNITY_E1_PLUGIN_HASH_UNAVAILABLE")
+		return nil, "", errors.New("UNITY_R1_PLUGIN_HASH_UNAVAILABLE")
 	}
 	storePath, err := unityStorePath(paths.Root, gameExe)
 	if err != nil {
