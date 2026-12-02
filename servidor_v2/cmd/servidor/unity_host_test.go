@@ -129,6 +129,26 @@ func TestUnityInspectionProcessErrorPreservesCauseAndRedactsPaths(t *testing.T) 
 	}
 }
 
+func TestUnityInspectionRejectsIncompleteDetection(t *testing.T) {
+	result := unityInspection{
+		Event: "inspection",
+		State: "incomplete-detection",
+		PluginFilename: "UnityR1.Mono.dll",
+		Compatibility: map[string]any{"summary": "Unity version metadata was not found"},
+	}
+	err := unityValidateInspectionResult(result)
+	if err == nil || !strings.Contains(err.Error(), "UNITY_R1_DETECTION_INCOMPLETE") {
+		t.Fatalf("incomplete detection must block installation, got %v", err)
+	}
+}
+
+func TestUnityInspectionAcceptsCompleteSupportedDetection(t *testing.T) {
+	result := unityInspection{Event: "inspection", State: "pilot-eligible", PluginFilename: "UnityR1.Mono.dll"}
+	if err := unityValidateInspectionResult(result); err != nil {
+		t.Fatalf("complete pilot detection should pass inspection: %v", err)
+	}
+}
+
 func TestUnitySessionArgsSelectExactPluginAndSharedStore(t *testing.T) {
 	root := t.TempDir()
 	mono := filepath.Join(root, "unity", "mono", "UnityR1.Mono.dll")
