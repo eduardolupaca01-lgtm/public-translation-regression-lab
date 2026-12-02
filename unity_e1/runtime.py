@@ -24,6 +24,7 @@ class UnityE1Session:
             registry = Path(__file__).resolve().with_name("compatibility_profiles.json")
             certified_profiles = load_certified_profiles(registry)
         self.certified_profiles = set(certified_profiles)
+        self.pilot_confirmed = bool(pilot_confirmed)
         self.profile = evaluate_profile(self.report, self.certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
@@ -49,8 +50,8 @@ class UnityE1Session:
     def prepare(self):
         if self.closed:
             raise ValueError("UNITY_E1_SESSION_CLOSED")
-        if not self.profile["installable"]:
-            raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
+        if not self.profile.get("installable") and not (self.pilot_confirmed and self.profile.get("pilot_available")):
+            raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
         inventory = scan_resources(self.report["game_root"], self.report["executable_sha256"])
         self.inventory_report = inventory
         self.preparation = PreparationSession(
