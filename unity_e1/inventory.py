@@ -18,7 +18,7 @@ MAX_FILES = 5000
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
 MAX_TEXT_CHARS = 100_000
-JAPANESE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
+JAPANESE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff]")
 ENGLISH_CUES = {"play", "start", "continue", "options", "save", "load", "exit", "attack", "menu", "welcome", "press", "select", "new", "game", "yes", "no", "hello", "open", "close", "settings", "back", "next", "return", "inventory", "quest", "use", "cancel", "confirm", "level", "quit", "pause", "resume", "shop", "buy", "sell", "item", "equip", "skill", "magic", "fight", "talk", "choose", "enter", "leave", "accept", "decline", "the", "and", "you", "your", "this", "that", "is", "are", "was", "were", "to", "of", "in", "on", "for", "with", "not", "have", "will", "what", "where", "when", "who", "why", "how", "please", "thank"}
 
 
