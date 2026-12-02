@@ -80,7 +80,7 @@ def load_certified_profiles(registry_path: str | Path) -> set[str]:
         registry = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return set()
-    if registry.get("schema") != "unity-e1-compatibility-registry-v1":
+    if not isinstance(registry, dict) or registry.get("schema") != "unity-e1-compatibility-registry-v1":
         return set()
     result = set()
     receipts = registry.get("acceptance_receipts", [])
