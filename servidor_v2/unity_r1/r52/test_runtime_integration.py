@@ -47,8 +47,13 @@ class RuntimePreparationIntegrationTests(unittest.TestCase):
                 def close(self, timeout=90):
                     calls["closed"] = timeout
 
+            def client_factory(_engine):
+                calls["client_loaded"] = True
+                return FakeClient()
+
             def factory(*args, **kwargs):
                 calls["preparation"] = (args, kwargs)
+                calls["prepared_after_client"] = calls.get("client_loaded", False)
                 return prepared
 
             info = {
@@ -74,12 +79,13 @@ class RuntimePreparationIntegrationTests(unittest.TestCase):
                     "c" * 64,
                     source,
                     output,
-                    client_factory=lambda _engine: FakeClient(),
+                    client_factory=client_factory,
                     prepare=True,
                     preparation_factory=factory,
                 )
 
             self.assertEqual(result, 0)
+            self.assertTrue(calls["prepared_after_client"])
             args, kwargs = calls["preparation"]
             self.assertEqual(args, (
                 exe.parent,

@@ -48,3 +48,8 @@ R8 acepta el modo explícito --r52-prepare. En ese modo valida el perfil del jue
 
 
 El archivo local initial-lines-v1.json contiene solo las primeras unidades necesarias para que el adaptador nativo construya las mismas Line (id/contexto/idioma/texto) que ya están encoladas. Se guarda dentro del sidecar del juego y no se mezcla con el progreso, que continúa sin texto fuente.
+
+
+## Native startup and prepared-only presentation
+
+The owner runtime passes --r52-prepare. The R8 worker loads OPUS before starting the 25-second initial gate, then scans and queues the static candidate inventory. The native host reads the initial line index, displays the startup panel, polls authenticated R5 progress, and posts an authenticated skip when the user selects Jugar ahora. Closing the game preserves SQLite progress; the settled marker is written only after the initial queue reaches terminal states. The R5 mailbox rejects any line whose exact identity was not present in the static scan, preventing inference from being started by a newly visible dialogue. The existing scene coordinator can still display cached results or original text when a resource was not extracted.

@@ -8,7 +8,7 @@ for part in (
     "r2", "r5", "r8", "r10", "r14", "r15", "r16", "r18", "r19",
     "r19_catalog", "r20", "r21", "r22", "r26", "r27", "r28", "r29",
     "r30", "r32", "r34", "r35", "r36", "r39", "r40", "r41", "r42",
-    "r43", "r44", "r45", "r46", "r47", "r50", "r51",
+    "r43", "r44", "r45", "r46", "r47", "r50", "r51", "r52",
 ):
     sys.path.insert(0, str(HERE.parent / part))
 sys.path.insert(0, str(HERE.parents[1] / "worker"))
@@ -56,6 +56,27 @@ def check_worker_imports(order):
 
 
 
+
+
+def check_r52_imports():
+    try:
+        from preparation import SCHEMA, PreparedSession, is_prepared_request
+        from segmented_queue import count_context
+        from unity_bridge import Bridge
+    except Exception:
+        print("UNITY_R52_PREPARATION_IMPORT_FAILED", file=sys.stderr, flush=True)
+        return 2
+    if (SCHEMA != "ia-unity-r52-preparation-plan-v1"
+            or not callable(PreparedSession)
+            or not callable(is_prepared_request)
+            or not callable(count_context)
+            or not callable(Bridge)):
+        print("UNITY_R52_PREPARATION_IMPORT_FAILED", file=sys.stderr, flush=True)
+        return 2
+    print("UNITY_R52_PREPARATION_IMPORT_PASS", flush=True)
+    return 0
+
+
 def run_r51_diagnostic(argv):
     import readers
     from resource_planner import install
@@ -77,6 +98,8 @@ def run_r51_diagnostic(argv):
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
+        if sys.argv[1] == "--r52-import-check":
+            raise SystemExit(check_r52_imports())
         if sys.argv[1] == "--r47-import-check":
             raise SystemExit(check_worker_imports(sys.argv[2] if len(sys.argv) == 3 else ""))
         if sys.argv[1] == "--unitypy-worker":

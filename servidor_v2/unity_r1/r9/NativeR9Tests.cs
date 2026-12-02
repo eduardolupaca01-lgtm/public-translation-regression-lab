@@ -8,6 +8,7 @@ using UnityEngine.TestTools;
 using TMPro;
 using Servidor.UnityR5;
 using Servidor.UnityR9;
+using Servidor.UnityR8;
 
 public class R9NativeTests {
     Canvas canvas;Font font;
@@ -104,4 +105,26 @@ public class R9NativeTests {
             slot.Restore("Open");Assert.AreEqual("Open",label.text);
         }finally{Object.DestroyImmediate(go);Object.DestroyImmediate(panel);}
     }
+
+    [Test] public void R52PreparationStatusEnvelopeAndSkipAreValidated(){
+        const string envelope="{\"schema\":\"ia-unity-mailbox-v1\",\"preparation\":{\"schema\":\"ia-unity-r52-progress-v1\",\"game_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"plan_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"model\":\"model-pin\",\"phase\":\"preparing\",\"files_scanned\":12,\"total\":55,\"done\":10,\"ready\":10,\"rejected\":0,\"pending\":45,\"initial_total\":48,\"initial_done\":10,\"initial_ready\":10,\"initial_rejected\":0,\"gate_active\":true,\"gate_reason\":\"\",\"remaining_seconds\":15,\"inventory_complete\":true}}";
+        LocalStore.PreparationStatus status=LocalStore.ParsePreparationEnvelope(envelope);
+        Assert.IsNotNull(status);
+        Assert.AreEqual("ia-unity-r52-progress-v1",status.schema);
+        Assert.AreEqual(48,status.initial_total);
+        Assert.AreEqual(15,status.remaining_seconds);
+        Assert.IsTrue(status.gate_active);
+        const string skip="{\"schema\":\"ia-unity-r52-progress-v1\",\"phase\":\"user-skip\",\"gate_active\":false,\"gate_reason\":\"user-skip\",\"remaining_seconds\":15}";
+        LocalStore.PreparationStatus skipped=LocalStore.ParsePreparationSkip(skip);
+        Assert.IsNotNull(skipped);
+        Assert.IsFalse(skipped.gate_active);
+        Assert.IsNull(LocalStore.ParsePreparationEnvelope("{\"schema\":\"wrong\"}"));
+    }
+    [Test] public void R52OwnerRuntimeAlwaysStartsPreparedOnlyMode(){
+        string args=OwnedRuntime.BuildArguments(@"C:\Game\Game.exe",new string('a',64),new string('b',64));
+        StringAssert.Contains("--r52-prepare",args);
+        StringAssert.Contains("--approval-sha",args);
+        StringAssert.Contains("--manifest-sha",args);
+    }
+
 }
