@@ -1,31 +1,45 @@
-# Unity E1 — implementación inicial de las tres secciones
+# Unity E1 — implementación independiente
 
-Unity E1 is an independent implementation. It does not import earlier Unity modules. Historical work is research material only. XUnity AutoTranslator and other translators are technical references only; no source or binary is copied or required.
+Unity E1 is a clean implementation. It does not import earlier Unity modules. Historical Unity work is research material only. XUnity AutoTranslator and other translators are technical references only; no source or binary is copied or required.
 
-## Sections
+## Secciones
 
-- **Section 1 — Probe, profiles and installation:** read-only PE/Unity version/backend/architecture/loader detection; version parsing is data-driven and does not use a recent-version whitelist. Detection does not certify a loader profile. Installation is sidecar-only and requires an exact certified profile receipt; restore preflights all hashes and refuses partial restore on conflict.
-- **Section 2 — Inventory and preparation:** bounded read-only extraction from JSON/CSV/XML/PO/key-value and Unity YAML StringTable/resource files; stable IDs; first 48 jobs priority 0, remaining jobs priority 2; 25-second gate; Jugar ahora does not mark preparation settled; a background worker continues after the gate closes; SQLite preserves work and deduplicates on reopen.
-- **Section 3 — Shared OPUS and presentation:** an injected adapter uses the Server-owned local OPUS instance; no parallel translation provider is bundled. An authenticated loopback service exposes only read-only prepared lookups. Unknown text returns a cache miss and cannot enqueue inference. A C# presentation contract and .NET 3.5-compatible loopback client define the boundary for uGUI, TMP, UI Toolkit, TextMesh, NGUI and IMGUI. Actual loader hooks and native Unity compilation are still pending.
+- **Sección 1 — Detección, perfiles e instalación:** inspección de solo lectura de ejecutable, versión Unity, runtime, arquitectura y cargadores. La detección no certifica compatibilidad. La instalación es reversible, verifica hashes y exige un perfil certificado. El registro comienza vacío.
+- **Sección 2 — Inventario y preparación:** lectores JSON/CSV/XML/PO/key-value, YAML de Unity y tablas de localización. Para AssetBundles y archivos serializados se integra UnityPy 1.25.4, fijado como dependencia opcional y usado en modo de solo lectura; se desactiva su acelerador C de typetree y se aplican límites de archivos, bytes, objetos y textos. Los primeros 48 trabajos tienen prioridad; el resto sigue en segundo plano. La ventana inicial no supera 25 segundos; Jugar ahora cierra la espera, no la cola. SQLite conserva el progreso.
+- **Sección 3 — OPUS y presentación:** contrato para usar la instancia OPUS local propiedad del Servidor, sin crear otro traductor. El servicio local autenticado solo expone búsquedas preparadas. Un fallo de caché devuelve el original y no inicia inferencia. Existe fuente de un adaptador BepInEx 5 / Mono / uGUI y un proyecto .NET 3.5 para compilarlo con referencias Unity 5.6.
 
-## Test
+## Dependencias y referencias
 
-Run:
+- UnityPy 1.25.4 (MIT) se usa únicamente como lector de recursos binarios. Su upstream declara soporte desde Unity 3.0, pero sigue en desarrollo activo y advierte de cambios entre versiones menores; por eso E1 fija la versión y conserva un diagnóstico cuando un archivo no se puede leer.
+- El adaptador Mono usa las APIs de BepInEx 5 y Unity UI como referencias de compilación. No se incorpora el código de XUnity AutoTranslator.
+- BepInEx 6 / IL2CPP requiere una implementación y una matriz de pruebas distintas; no se marca como soportado por el adaptador Mono.
+
+## Pruebas
+
+Ejecutar el núcleo Python:
 
     python -m unittest discover -s unity_e1/tests -v
 
-Local baseline: **35 tests passed** on Linux/Python 3.13.5. GitHub Actions runs the same suite on Windows and Ubuntu with Python 3.11 and uploads one JSON receipt per platform. These tests validate the Python core and contracts using synthetic fixtures and a fake OPUS object. They do **not** certify a Unity loader, compile a native Unity plugin, run real OPUS models, or prove rendering inside a shipped game.
+GitHub Actions valida Windows y Ubuntu, instala la versión fijada de UnityPy, ejecuta todas las pruebas y guarda recibos JSON. Un trabajo adicional restaura y compila el complemento BepInEx Mono y publica su DLL como artefacto de compilación.
 
-## Current acceptance state
+Las pruebas con fixtures y un OPUS falso validan contratos, persistencia y rutas de control. **No** certifican la calidad del OPUS real, el arranque de un juego distribuido, la carga de un perfil concreto ni el renderizado en un videojuego real.
 
-| Section | Automated core | Real Unity acceptance | State |
-|---|---|---|---|
-| 1 — Detection/install/restore | Fixture tests pass | Loader and real-game profiles pending | Partial |
-| 2 — Inventory/preparation | Fixture tests pass | Full binary-resource coverage and real OPUS pending | Partial |
-| 3 — OPUS/presentation | Contract and loopback tests pass | Server wiring, native hooks, real OPUS and rendering pending | Partial |
+## Estado honesto de aceptación
 
-No Unity runtime profile is certified yet. The compatibility registry intentionally starts empty. A profile can only become installable after its exact version/backend/architecture/loader combination has real-game receipts.
+| Área | Estado automatizado | Aceptación real |
+|---|---|---|
+| Probe y perfiles | Pruebas sintéticas | Corpus real de juegos y detección en Windows/Linux/macOS pendientes |
+| Instalación/restauración | Pruebas de sidecar y hashes | Instalación del loader, respaldo y restauración en juegos reales pendientes |
+| Inventario de texto | Pruebas de formatos | Cobertura de recursos reales por juego pendiente |
+| AssetBundles | Lector UnityPy fijado y tests con doble | Fixtures reales de AssetBundles antiguos/modernos pendientes |
+| Preparación | Cola, 48/25 s, recuperación | OPUS local real y pruebas de carga prolongada pendientes |
+| Mono/uGUI | Proyecto y código fuente; build CI en curso | Carga y presentación en juego real pendiente |
+| IL2CPP | Detección y clasificación | Plugin, build y aceptación real pendientes |
+| TMP, UI Toolkit, TextMesh, NGUI, IMGUI | Contratos iniciales | Adaptadores concretos y pruebas reales pendientes |
+| Servidor | Contrato de integración | Conexión con el host/worker OPUS real pendiente |
 
-## Server integration boundary
+**Ningún perfil de Unity está certificado todavía.** La compatibilidad se certifica por versión exacta, runtime, arquitectura, sistema de carga y superficie de texto. Reconocer una versión no significa que E1 ya pueda modificarla con seguridad.
 
-The main branch of this public regression repository contains the public text/cache laboratory, not the distributable Server host or its real OPUS worker source. The E1 package therefore exposes a narrow SharedOpusAdapter contract. Final Server.exe wiring must be done in the authorized Server source repository/branch when that source is available; no fake endpoint or copied historical Unity server code is substituted.
+## Integración con el Servidor
+
+El repositorio público de regresiones no contiene el código fuente del host distribuible ni la instancia real del worker OPUS. E1 mantiene un contrato explícito y no inventa endpoints. El enlace final con el ejecutable del Servidor debe realizarse en su repositorio de código fuente autorizado, cuando esté disponible.
