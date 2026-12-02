@@ -36,11 +36,11 @@ def model_identity(engine_root: str | Path) -> str:
     for model_dir in ("opus_en_es", "opus_ja_es"):
         base = root / "models" / model_dir
         if base.is_symlink() or not base.is_dir():
-            raise ValueError("UNITY_E1_UNSAFE_DIRECTORY")
+            raise ValueError("UNITY_R1_UNSAFE_DIRECTORY")
         for filename in ("model.bin", "config.json", "source.spm", "target.spm"):
             path = base / filename
             if path.is_symlink() or not path.is_file() or path.stat().st_size <= 0:
-                raise ValueError("UNITY_E1_LOADER_ASSET_MISSING")
+                raise ValueError("UNITY_R1_LOADER_ASSET_MISSING")
             relative = f"{model_dir}/{filename}".encode("utf-8")
             digest.update(len(relative).to_bytes(4, "big"))
             digest.update(relative)
@@ -57,15 +57,15 @@ class ServerOwnedOpus:
 
     def __init__(self, neural, model_id: str, quality_validator=None):
         if not isinstance(model_id, str) or not model_id.strip():
-            raise ValueError("UNITY_E1_OPUS_MODEL_ID_REQUIRED")
+            raise ValueError("UNITY_R1_OPUS_MODEL_ID_REQUIRED")
         if not callable(getattr(neural, "translate", None)):
-            raise ValueError("UNITY_E1_SHARED_OPUS_CONTRACT_INVALID")
+            raise ValueError("UNITY_R1_SHARED_OPUS_CONTRACT_INVALID")
         if quality_validator is None:
             _worker_path()
             from IATraductora import native_quality_reason
             quality_validator = native_quality_reason
         if not callable(quality_validator):
-            raise ValueError("UNITY_E1_SHARED_OPUS_CONTRACT_INVALID")
+            raise ValueError("UNITY_R1_SHARED_OPUS_CONTRACT_INVALID")
         self.neural = neural
         self.model_id = model_id
         self.quality_validator = quality_validator
@@ -116,7 +116,7 @@ def restore_game(executable: str | Path, *, game_closed_confirmed: bool) -> int:
         _emit(
             "error",
             diagnostic=adapter.diagnose(
-                ValueError("UNITY_E1_GAME_MUST_BE_CLOSED"), phase="restoration"
+                ValueError("UNITY_R1_GAME_MUST_BE_CLOSED"), phase="restoration"
             ),
         )
         return 2
@@ -135,8 +135,8 @@ def restore_game(executable: str | Path, *, game_closed_confirmed: bool) -> int:
 
 
 def _require_pilot_confirmation(args) -> None:
-    if not args.pilot_confirmed or not args.pilot_copy_confirmed or not args.original_exe:
-        raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
+    if not args.pilot_confirmed:
+        raise ValueError("UNITY_R1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
 
 
 def run_session(args) -> int:
@@ -153,7 +153,7 @@ def run_session(args) -> int:
         plugin_bytes = plugin_path.read_bytes()
         actual_hash = hashlib.sha256(plugin_bytes).hexdigest()
         if actual_hash != args.plugin_sha256:
-            raise ValueError("UNITY_E1_PLUGIN_HASH_MISMATCH")
+            raise ValueError("UNITY_R1_PLUGIN_HASH_MISMATCH")
 
         from IATraductora import NeuralOPUS, native_quality_reason
 
@@ -169,8 +169,6 @@ def run_session(args) -> int:
             opus,
             model_id,
             pilot_confirmed=True,
-            pilot_copy_confirmed=True,
-            pilot_copy_of=args.original_exe,
         )
         pending = adapter.prepare(session, plugin_bytes, actual_hash)
         _emit(
@@ -243,12 +241,12 @@ def run_session(args) -> int:
                             _emit("error", diagnostic=adapter.diagnose(exc, phase="launch"))
                     elif game_exited:
                         _emit("error", diagnostic=adapter.diagnose(
-                            ValueError("UNITY_E1_SESSION_CLOSED"), phase="launch"
+                            ValueError("UNITY_R1_SESSION_CLOSED"), phase="launch"
                         ))
                 elif name == "cancel":
                     if running is not None:
                         _emit("error", diagnostic=adapter.diagnose(
-                            RuntimeError("UNITY_E1_GAME_ALREADY_LAUNCHED"), phase="shutdown"
+                            RuntimeError("UNITY_R1_GAME_ALREADY_LAUNCHED"), phase="shutdown"
                         ))
                     else:
                         result = pending.cancel()
@@ -257,7 +255,7 @@ def run_session(args) -> int:
                 elif name == "restore":
                     if running is not None and not game_exited:
                         _emit("error", diagnostic=adapter.diagnose(
-                            RuntimeError("UNITY_E1_GAME_STILL_RUNNING"), phase="restoration"
+                            RuntimeError("UNITY_R1_GAME_STILL_RUNNING"), phase="restoration"
                         ))
                     else:
                         result = adapter.restore(session, game_closed=True)
@@ -268,7 +266,7 @@ def run_session(args) -> int:
                 elif name in {"quit", "stdin-closed"}:
                     if running is not None and not game_exited:
                         _emit("error", diagnostic=adapter.diagnose(
-                            RuntimeError("UNITY_E1_GAME_STILL_RUNNING"), phase="shutdown"
+                            RuntimeError("UNITY_R1_GAME_STILL_RUNNING"), phase="shutdown"
                         ))
                     else:
                         if not session.closed:
@@ -277,7 +275,7 @@ def run_session(args) -> int:
                         return 0
                 else:
                     _emit("error", diagnostic=adapter.diagnose(
-                        ValueError("UNITY_E1_RUNTIME_INPUT_INVALID"), phase="runtime"
+                        ValueError("UNITY_R1_RUNTIME_INPUT_INVALID"), phase="runtime"
                     ))
 
             now = time.monotonic()
@@ -312,14 +310,12 @@ def build_parser():
     mode.add_argument("--session", action="store_true")
     mode.add_argument("--restore", action="store_true")
     parser.add_argument("--game-exe", required=True)
-    parser.add_argument("--original-exe")
     parser.add_argument("--engine-root")
     parser.add_argument("--store-path")
     parser.add_argument("--plugin-dll")
     parser.add_argument("--plugin-sha256")
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--pilot-confirmed", action="store_true")
-    parser.add_argument("--pilot-copy-confirmed", action="store_true")
     parser.add_argument("--game-closed-confirmed", action="store_true")
     return parser
 
@@ -333,7 +329,7 @@ def main(argv=None) -> int:
     required = (args.original_exe, args.engine_root, args.store_path, args.plugin_dll, args.plugin_sha256)
     if any(not value for value in required) or args.parent_pid <= 0:
         _emit("error", diagnostic=UnityR1EngineAdapter().diagnose(
-            ValueError("UNITY_E1_RUNTIME_INPUT_INVALID"), phase="preparation"
+            ValueError("UNITY_R1_RUNTIME_INPUT_INVALID"), phase="preparation"
         ))
         return 2
     return run_session(args)
