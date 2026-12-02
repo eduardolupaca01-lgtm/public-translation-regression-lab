@@ -59,3 +59,5 @@ jobs:
           retention-days: 30
 
 # CI repair: validate exhaustive inventory and prepared-only cache misses on the integration PR.
+
+# Run final Unity R1 contracts after prepared-only and unlimited-inventory regression fixes.
