@@ -13,6 +13,7 @@ REQUIRED_CHECKS = (
     "loader_loaded",
     "server_session_connected",
     "real_opus_inference",
+    "semantic_validation_passed",
     "inventory_scan_complete",
     "initial_priority_batch_settled",
     "play_now_gate",
