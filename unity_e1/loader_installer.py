@@ -179,7 +179,7 @@ def _read_existing_loader_version(root: Path) -> str | None:
 
 
 def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
-                  loader_installed_by_e1: bool, archive_sha256: str | None) -> dict:
+                  certification: str, loader_installed_by_e1: bool, archive_sha256: str | None) -> dict:
     sidecar_manifest = root / INSTALL_MANIFEST_RELATIVE
     created_dirs: list[Path] = []
     _ensure_parents(root, sidecar_manifest.parent, created_dirs)
@@ -230,6 +230,7 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
             "loader_version": LOADER_VERSION,
             "loader_installed_by_e1": bool(loader_installed_by_e1),
             "profile_key": profile_key,
+            "certification": certification,
             "archive_sha256": archive_sha256,
             "plugin_sha256": records[PLUGIN_RELATIVE]["sha256"],
             "files": records,
@@ -269,9 +270,10 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
 
 def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes,
                     profile: dict, *, expected_plugin_sha256: str,
-                    archive_bytes: bytes | None = None, fetcher=None) -> dict:
+                    archive_bytes: bytes | None = None, fetcher=None,
+                    allow_pilot: bool = False) -> dict:
     certified = bool(profile.get("installable") and profile.get("state") == "certified")
-    pilot = bool(allow_pilot and profile.get("pilot_available") and profile.get("state") == "pilot-eligible")
+    pilot = bool(allow_pilot is True and profile.get("pilot_available") and profile.get("state") == "pilot-eligible")
     if not (certified or pilot):
         raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
     profile_key = str(profile.get("key", ""))
@@ -334,7 +336,7 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
     if PLUGIN_RELATIVE in files:
         raise ValueError("UNITY_E1_LOADER_ARCHIVE_CONTAINS_PLUGIN_PATH")
     files[PLUGIN_RELATIVE] = plugin_dll
-    return _commit_files(root, files, profile["key"], loader_installed_by_e1, archive_sha256)
+    return _commit_files(root, files, profile["key"], "pilot" if pilot else "certified", loader_installed_by_e1, archive_sha256)
 
 
 def _directory_exists(path: Path) -> bool:
