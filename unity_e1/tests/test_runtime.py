@@ -33,6 +33,8 @@ class FullE1FlowTests(unittest.TestCase):
             original_root=workspace/"original-game"; original_root.mkdir()
             exe=root/"Pilot.exe"; make_pe(exe)
             original_exe=original_root/"Pilot.exe"; make_pe(original_exe)
+            original_data=original_root/"Pilot_Data"/"Managed"; original_data.mkdir(parents=True)
+            (original_data/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
             wrong_root=workspace/"wrong-game"; wrong_root.mkdir()
             wrong_exe=wrong_root/"Pilot.exe"; make_pe(wrong_exe)
             with wrong_exe.open("ab") as stream: stream.write(b"different-build")
