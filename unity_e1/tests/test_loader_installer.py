@@ -109,7 +109,7 @@ class LoaderInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             with self.assertRaisesRegex(ValueError, "PROFILE_NOT_CERTIFIED"):
-                install_bepinex5(root, "x64", plugin_bytes(), {"state":"detected-not-certified","installable":False})
+                install_bepinex5(root, "x64", plugin_bytes(), {"state":"detected-not-certified","installable":False}, expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             with self.assertRaisesRegex(ValueError, "PLUGIN_PAYLOAD_INVALID"):
                 install_bepinex5(root, "x64", b"not-a-pe", certified_profile(), expected_plugin_sha256=hashlib.sha256(b"not-a-pe").hexdigest())
 
