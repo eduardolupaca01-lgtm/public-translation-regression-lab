@@ -63,7 +63,16 @@ class PendingUnityLaunch:
         self._lock = threading.RLock()
 
     def progress(self):
-        return self.session.preparation.progress()
+        progress = self.session.preparation.progress()
+        inventory = getattr(self.session, "inventory_report", None)
+        if inventory is not None:
+            progress.update({
+                "inventory_complete": bool(inventory.get("complete")),
+                "binary_status": inventory.get("binary_status", "unknown"),
+                "inventory_counts": inventory.get("counts", {}),
+                "unsupported_extensions": inventory.get("unsupported_extensions", []),
+            })
+        return progress
 
     def play_now(self):
         self.session.play_now()
