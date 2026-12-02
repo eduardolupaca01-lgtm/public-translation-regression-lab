@@ -364,25 +364,71 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
     conflicts = []
     for relative, record in manifest["files"].items():
         try:
+            if not isinstance(record, dict) or not isinstance(record.get("sha256"), str):
+                conflicts.append(relative)
+                continue
             safe = _safe_relative(relative)
             target = root.joinpath(*safe.parts)
-            if target.is_symlink() or not target.is_file() or _sha_file(target) != record.get("sha256"):
+            if not _parents_safe(root, target.parent) or target.is_symlink() or not target.is_file():
                 conflicts.append(relative)
-            else:
-                verified.append((relative, target))
+                continue
+            st = target.stat()
+            expected_size = record.get("size")
+            if not isinstance(expected_size, int) or expected_size < 0 or expected_size > MAX_SINGLE_FILE_BYTES or st.st_size != expected_size:
+                conflicts.append(relative)
+                continue
+            data = target.read_bytes()
+            if _sha(data) != record["sha256"]:
+                conflicts.append(relative)
+                continue
+            verified.append((relative, target, data, stat.S_IMODE(st.st_mode), st.st_atime_ns, st.st_mtime_ns))
         except (OSError, ValueError):
             conflicts.append(relative)
     if conflicts:
         return {"restored": False, "removed": [], "conflicts": conflicts}
 
     removed = []
-    for relative, target in sorted(verified, key=lambda item: len(PurePosixPath(item[0]).parts), reverse=True):
-        target.unlink()
-        removed.append(relative)
-    manifest_path.unlink()
+    try:
+        for relative, target, _data, _mode, _atime_ns, _mtime_ns in sorted(
+            verified, key=lambda item: len(PurePosixPath(item[0]).parts), reverse=True
+        ):
+            if not _parents_safe(root, target.parent) or target.is_symlink() or not target.is_file():
+                raise ValueError("UNITY_E1_RESTORE_PATH_CHANGED:" + relative)
+            if _sha_file(target) != next(record["sha256"] for key, record in manifest["files"].items() if key == relative):
+                raise ValueError("UNITY_E1_RESTORE_FILE_CHANGED:" + relative)
+            target.unlink()
+            removed.append(relative)
+
+        if not _parents_safe(root, manifest_path.parent) or manifest_path.is_symlink() or not manifest_path.is_file():
+            raise ValueError("UNITY_E1_RESTORE_MANIFEST_CHANGED")
+        manifest_path.unlink()
+    except (OSError, ValueError) as exc:
+        rollback_errors = []
+        removed_set = set(removed)
+        for relative, target, data, mode, atime_ns, mtime_ns in reversed(verified):
+            if relative not in removed_set:
+                continue
+            try:
+                if not _parents_safe(root, target.parent) or target.exists() or target.is_symlink():
+                    raise ValueError("restore target changed: " + relative)
+                fd, temp_name = tempfile.mkstemp(prefix=".unity-e1-restore-", dir=str(target.parent))
+                temp = Path(temp_name)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(str(temp), mode)
+                os.utime(str(temp), ns=(atime_ns, mtime_ns))
+                os.replace(temp, target)
+            except Exception as rollback_exc:
+                rollback_errors.append(relative + ":" + type(rollback_exc).__name__)
+        conflict = str(exc)
+        if rollback_errors:
+            conflict += ";ROLLBACK_INCOMPLETE:" + ",".join(rollback_errors)
+        return {"restored": False, "removed": [], "conflicts": [conflict]}
 
     candidate_dirs = set()
-    for relative, _target in verified:
+    for relative, _target, _data, _mode, _atime_ns, _mtime_ns in verified:
         parent = root.joinpath(*PurePosixPath(relative).parts).parent
         while parent != root:
             candidate_dirs.add(parent)
@@ -392,7 +438,8 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
     candidate_dirs.add(manifest_path.parent.parent.parent)
     for directory in sorted(candidate_dirs, key=lambda p: len(p.parts), reverse=True):
         try:
-            directory.rmdir()
+            if _parents_safe(root, directory.parent):
+                directory.rmdir()
         except OSError:
             pass
     return {"restored": True, "removed": removed, "conflicts": []}
