@@ -89,6 +89,28 @@ namespace Servidor.UnityE1
             }
         }
 
+        private bool HasComponentInParents(Type targetType)
+        {
+            object transform = Get("transform");
+            for (int depth = 0; depth < 128 && transform != null; depth++)
+            {
+                try
+                {
+                    PropertyInfo gameObjectProperty = transform.GetType().GetProperty("gameObject");
+                    object gameObject = gameObjectProperty == null ? null : gameObjectProperty.GetValue(transform, null);
+                    if (gameObject == null) return true;
+                    MethodInfo getComponent = gameObject.GetType().GetMethod("GetComponent", new Type[] { typeof(Type) });
+                    if (getComponent == null) return true;
+                    if (getComponent.Invoke(gameObject, new object[] { targetType }) != null)
+                        return true;
+                    PropertyInfo parentProperty = transform.GetType().GetProperty("parent");
+                    transform = parentProperty == null ? null : parentProperty.GetValue(transform, null);
+                }
+                catch { return true; }
+            }
+            return false;
+        }
+
         public bool IsEditable
         {
             get
@@ -98,8 +120,6 @@ namespace Servidor.UnityE1
                 MethodInfo getParent = null;
                 try { getParent = componentType.GetMethod("GetComponentInParent", new Type[] { typeof(Type) }); }
                 catch { }
-                // If the component API or all known input-field types are missing, fail closed.
-                if (getParent == null) return true;
                 bool inspectedAnyType = false;
                 foreach (string name in inputTypes)
                 {
@@ -108,11 +128,18 @@ namespace Servidor.UnityE1
                     inspectedAnyType = true;
                     try
                     {
-                        if (getParent.Invoke(component, new object[] { inputType }) != null)
+                        if (getParent != null)
+                        {
+                            if (getParent.Invoke(component, new object[] { inputType }) != null)
+                                return true;
+                        }
+                        else if (HasComponentInParents(inputType))
                             return true;
                     }
                     catch { return true; }
                 }
+                // If no input-field type can be resolved, fail closed rather than
+                // accidentally translating editable user input.
                 return !inspectedAnyType;
             }
         }
