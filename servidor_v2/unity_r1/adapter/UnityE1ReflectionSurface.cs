@@ -4,13 +4,13 @@ using System;
 using System.Reflection;
 using HarmonyLib;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
-    public sealed class UnityE1ReflectionSurface : IUnityTextSurface
+    public sealed class UnityR1ReflectionSurface : IUnityTextSurface
     {
         private readonly object component;
         private readonly Type componentType;
-        public UnityE1ReflectionSurface(object value)
+        public UnityR1ReflectionSurface(object value)
         {
             component = value;
             componentType = value == null ? null : value.GetType();
