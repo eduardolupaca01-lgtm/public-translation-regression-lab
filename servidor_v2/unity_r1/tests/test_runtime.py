@@ -99,7 +99,7 @@ class UnityR1FlowTests(unittest.TestCase):
             plugin_path = bepinex / "plugins" / "IA Traductora" / "UnityR1.IL2CPP.dll"
             try:
                 self.assertEqual(session.report["backend"], "il2cpp")
-                    manifest = session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
+                manifest = session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
                 self.assertEqual(manifest["loader_version"], "6.0.0-be.793")
                 self.assertFalse(manifest["loader_installed_by_r1"])
                 self.assertTrue(plugin_path.is_file())
