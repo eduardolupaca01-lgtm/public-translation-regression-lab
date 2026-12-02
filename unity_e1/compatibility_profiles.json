@@ -1,0 +1,11 @@
+{
+  "schema": "unity-e1-compatibility-registry-v1",
+  "policy": {
+    "detect_all_identifiable_versions": true,
+    "version_whitelist": null,
+    "detection_is_not_certification": true,
+    "require_real_game_receipt": true,
+    "require_runtime_and_architecture_match": true
+  },
+  "certified_profiles": []
+}
