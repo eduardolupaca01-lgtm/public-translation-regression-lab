@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import re
+import subprocess
 import urllib.error
 from pathlib import Path
 from .profiles import SUPPORTED_IL2CPP_LOADER_VERSION, SUPPORTED_MONO_LOADER_VERSION, evaluate_profile
@@ -36,6 +37,51 @@ ERRORS = {
  "UNITY_E1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER":("error","Falta el adaptador OPUS local","La sesión necesita la instancia OPUS local compartida por el Servidor.",False),
  "UNITY_E1_OPUS_MODEL_ID_MISMATCH":("error","El model_id de OPUS no coincide","El model_id de la sesión debe ser exactamente el mismo que el del worker local.",False),
  "UNITY_E1_BACKEND_UNSUPPORTED":("error","Runtime no soportado","No se instalará sobre un runtime desconocido o ambiguo.",False),
+
+ "UNITY_E1_ARCHIVE_PATH_INVALID":("error","El paquete contiene una ruta insegura","El ZIP incluye una ruta absoluta, relativa o con separadores no permitidos. La extracción fue bloqueada.",False),
+ "UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP":("warning","El worker en segundo plano no se detuvo","Espera a que termine el worker OPUS y vuelve a cerrar la sesión. No fuerces el cierre de la base de datos.",True),
+ "UNITY_E1_DIAGNOSTICS_PROVIDER_NOT_CONFIGURED":("warning","Falta conectar el proveedor de diagnóstico","El servicio se inició sin el proveedor de estado de la sesión. Comprueba la creación de la sesión y su adaptador.",False),
+ "UNITY_E1_DIAGNOSTICS_UNAVAILABLE":("warning","El diagnóstico no está disponible temporalmente","Comprueba si la sesión sigue activa y vuelve a consultar el estado.",True),
+ "UNITY_E1_DIRECTORY_MISSING":("error","Falta una carpeta necesaria","Comprueba la estructura de la instalación y vuelve a seleccionar la carpeta física de la copia de prueba.",False),
+ "UNITY_E1_EXISTING_LOADER_LINKED":("error","La carpeta BepInEx existente es un enlace","Unity E1 no escribe a través de enlaces simbólicos. Corrige la ruta en la copia de prueba.",False),
+ "UNITY_E1_GAME_ALREADY_LAUNCHED":("warning","El juego ya se inició","No se puede cancelar una sesión cuyo proceso ya está en ejecución. Cierra el juego desde su proceso activo.",False),
+ "UNITY_E1_GAME_ROOT_INVALID":("error","La carpeta raíz del juego no es válida","Comprueba que la ruta exista, sea una carpeta física y corresponda a la instalación seleccionada.",False),
+ "UNITY_E1_GAME_ROOT_LINKED":("error","La carpeta raíz del juego es un enlace","Selecciona la carpeta física de la copia de prueba. Unity E1 no modifica rutas enlazadas.",False),
+ "UNITY_E1_GAME_STILL_RUNNING":("warning","El juego todavía está en ejecución","Cierra el juego por completo antes de restaurar o retirar los archivos administrados.",True),
+ "UNITY_E1_IL2CPP_INSTALL_MANIFEST_INVALID":("error","El manifiesto de instalación IL2CPP no es válido","El registro existente no se puede verificar. No se sobrescribirá ni se limpiará automáticamente.",False),
+ "UNITY_E1_IL2CPP_INSTALL_MANIFEST_LINKED":("error","El manifiesto IL2CPP es un enlace","Unity E1 no lee ni modifica manifiestos enlazados. Revisa la copia de prueba.",False),
+ "UNITY_E1_IL2CPP_LOADER_ARCHIVE_NOT_SUPPORTED":("error","No se permite instalar un paquete BepInEx 6 desde Unity E1","Instala y verifica BepInEx 6.0.0-be.793 por separado. Unity E1 solo agrega su plugin IL2CPP.",False),
+ "UNITY_E1_IL2CPP_LOADER_DIRECTORY_UNSAFE":("error","La carpeta del loader IL2CPP no es segura","Comprueba BepInEx y BepInEx/core. Deben ser carpetas físicas y contener los archivos requeridos.",False),
+ "UNITY_E1_IL2CPP_MARKER_CONFLICT":("error","El marcador pertenece a otra instalación","El marcador existente no identifica el loader esperado. Revisa la instalación antes de continuar.",False),
+ "UNITY_E1_IL2CPP_MARKER_INVALID":("error","El marcador del loader está dañado","El marcador no es JSON válido o supera el tamaño permitido. No se sobrescribirá.",False),
+ "UNITY_E1_IL2CPP_MARKER_LINKED":("error","El marcador del loader es un enlace","Unity E1 no modifica marcadores enlazados. Revisa la copia de prueba.",False),
+ "UNITY_E1_IL2CPP_MARKER_VERSION_MISMATCH":("error","El marcador declara otra versión del loader","El marcador debe corresponder a BepInEx 6.0.0-be.793 y al runtime IL2CPP.",False),
+ "UNITY_E1_IL2CPP_PLATFORM_UNSUPPORTED":("error","Plataforma IL2CPP no soportada","La comprobación del loader IL2CPP solo contempla Windows y Linux.",False),
+ "UNITY_E1_INSTALL_MANIFEST_MISSING_OR_UNSAFE":("error","Falta el manifiesto de restauración o no es seguro","Unity E1 no puede demostrar qué archivos administra. No ejecutes una limpieza automática.",False),
+ "UNITY_E1_INSTALL_MANIFEST_TOO_LARGE":("error","El manifiesto de instalación supera el límite","El manifiesto excede el tamaño de seguridad permitido y necesita revisión.",False),
+ "UNITY_E1_LAUNCH_ARCHITECTURE_UNSUPPORTED":("error","La arquitectura no tiene un ejecutable compatible","La variante Mono solo admite Windows x86/x64; IL2CPP solo admite x64 en Windows/Linux.",False),
+ "UNITY_E1_LAUNCH_CANCELLED":("warning","El inicio del juego fue cancelado","La preparación quedó cancelada. Crea una sesión nueva si deseas volver a iniciar el juego.",False),
+ "UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED":("error","El perfil de plataforma y runtime no está soportado","No hay una variante de inicio para esta combinación. No fuerces la ejecución.",False),
+ "UNITY_E1_LOADER_ARCHITECTURE_UNSUPPORTED":("error","No hay paquete BepInEx para esta arquitectura","El instalador Mono solo dispone de paquetes oficiales fijados para Windows x86/x64.",False),
+ "UNITY_E1_LOADER_ARCHIVE_CONTAINS_PLUGIN_PATH":("error","El paquete del loader intenta reemplazar el plugin","El paquete oficial y el plugin Unity E1 deben permanecer separados. La instalación fue cancelada.",False),
+ "UNITY_E1_LOADER_ARCHIVE_SIZE_INVALID":("error","El tamaño del paquete del loader no es válido","Vuelve a descargar el release oficial. Se rechazan paquetes vacíos o que superan el límite de seguridad.",True),
+ "UNITY_E1_LOADER_ARCHIVE_SYMLINK":("error","El paquete del loader contiene un enlace simbólico","El ZIP fue rechazado por seguridad. Utiliza el release oficial verificado.",False),
+ "UNITY_E1_LOADER_ARCHIVE_TRUNCATED":("error","El paquete del loader está incompleto","El contenido extraído no coincide con el tamaño anunciado. Vuelve a descargar el paquete oficial.",True),
+ "UNITY_E1_LOADER_ASSET_HASH_INVALID":("error","El SHA-256 del paquete oficial no es válido","El manifiesto contiene un hash mal formado. Corrige el manifiesto antes de instalar.",False),
+ "UNITY_E1_LOADER_ASSET_MISSING":("error","Falta el paquete oficial para esta arquitectura","El manifiesto no contiene el release de BepInEx requerido. Actualiza el paquete de instalación.",False),
+ "UNITY_E1_LOADER_ASSET_URL_UNTRUSTED":("error","El paquete apunta a un origen no confiable","La descarga no procede del release oficial fijado de BepInEx. Fue bloqueada.",False),
+ "UNITY_E1_LOADER_DUPLICATE_ARCHIVE_PATH":("error","El paquete contiene rutas duplicadas","El ZIP no es seguro para extraer. Descarga de nuevo el release oficial.",False),
+ "UNITY_E1_LOADER_EXTRACTED_SIZE_INVALID":("error","El contenido extraído supera el límite de seguridad","El paquete fue rechazado para evitar una extracción excesiva. Comprueba que sea el release esperado.",False),
+ "UNITY_E1_LOADER_FILE_SIZE_INVALID":("error","Un archivo del loader supera el tamaño permitido","El paquete no coincide con el formato esperado. No se instalaron sus archivos.",False),
+ "UNITY_E1_LOADER_MANIFEST_INVALID":("error","El manifiesto de paquetes del loader no es válido","Revisa el esquema, la versión fijada, los enlaces oficiales y los hashes SHA-256.",False),
+ "UNITY_E1_LOOPBACK_ONLY":("error","El servicio solo puede escuchar en localhost","Configura el servicio para escuchar en 127.0.0.1. No se permite exponer el puente en la red.",False),
+ "UNITY_E1_PREPARATION_NOT_STARTED":("warning","La preparación todavía no ha comenzado","Completa la instalación y el inventario antes de consultar el progreso o iniciar el servicio.",False),
+ "UNITY_E1_RESTORE_MANIFEST_CHANGED":("error","El manifiesto cambió durante la restauración","La restauración se detuvo para evitar borrar archivos ajenos. Comprueba el registro y vuelve a diagnosticar.",False),
+ "UNITY_E1_RESTORE_PATH_CHANGED":("error","Una ruta cambió durante la restauración","La restauración se detuvo porque la ruta dejó de ser segura. Revisa la copia de prueba antes de repetirla.",False),
+ "UNITY_E1_SERVICE_ALREADY_STARTED":("warning","El servicio local ya está iniciado","Utiliza la sesión existente. No es necesario iniciar un segundo servicio.",False),
+ "UNITY_E1_SESSION_CLOSED":("warning","La sesión ya está cerrada","Crea una sesión nueva para continuar.",False),
+ "UNITY_E1_UNSAFE_DIRECTORY":("error","Se encontró una carpeta insegura","Una carpeta necesaria es un enlace o un archivo. Corrige el conflicto en la copia de prueba.",False),
+ "UNITY_E1_WORKER_DID_NOT_STOP":("warning","El worker no se detuvo","Espera a que finalice la solicitud OPUS activa y vuelve a intentar el cierre o la restauración.",True),
 }
 SURFACES=(("ugui","uGUI","uGUI"),("textmeshpro","TextMeshPro","TextMeshPro"),("textmesh","TextMesh","TextMesh"),("ngui","NGUI UILabel","NGUI"),("ui_toolkit","UI Toolkit TextElement","UI Toolkit"),("imgui","IMGUI Label","IMGUI"))
 
@@ -98,10 +144,10 @@ def build_compatibility_report(report: dict, profile: dict | None=None, inventor
     runtime_known=report.get("backend") in {"mono","il2cpp"}
     arch_known=report.get("architecture") in {"x86","x64","arm32","arm64","universal"}
     matrix=[
-      {"id":"windows-mono-x86","platform":"windows","backend":"mono","architecture":"x86","supported":True,"certified":False,"plugin":"UnityE1.Mono.dll","loader":"BepInEx 5.4.23.6","real_game_validation":"pending"},
-      {"id":"windows-mono-x64","platform":"windows","backend":"mono","architecture":"x64","supported":True,"certified":False,"plugin":"UnityE1.Mono.dll","loader":"BepInEx 5.4.23.6","real_game_validation":"pending"},
-      {"id":"windows-il2cpp-x64","platform":"windows","backend":"il2cpp","architecture":"x64","supported":True,"certified":False,"plugin":"UnityE1.IL2CPP.dll","loader":"BepInEx 6.0.0-be.793 existente","real_game_validation":"pending"},
-      {"id":"linux-il2cpp-x64","platform":"linux","backend":"il2cpp","architecture":"x64","supported":True,"certified":False,"plugin":"UnityE1.IL2CPP.dll","loader":"BepInEx 6.0.0-be.793 existente","real_game_validation":"pending"},
+      {"id":"windows-mono-x86","platform":"windows","backend":"mono","architecture":"x86","supported":True,"certified":False,"plugin":"UnityE1.Mono.dll","loader":"BepInEx 5.4.23.6","installation":"E1 installs the pinned official archive when no existing loader is present and verifies its SHA-256.","real_game_validation":"pending"},
+      {"id":"windows-mono-x64","platform":"windows","backend":"mono","architecture":"x64","supported":True,"certified":False,"plugin":"UnityE1.Mono.dll","loader":"BepInEx 5.4.23.6","installation":"E1 installs the pinned official archive when no existing loader is present and verifies its SHA-256.","real_game_validation":"pending"},
+      {"id":"windows-il2cpp-x64","platform":"windows","backend":"il2cpp","architecture":"x64","supported":True,"certified":False,"plugin":"UnityE1.IL2CPP.dll","loader":"BepInEx 6.0.0-be.793 existente","installation":"E1 adds only its plugin; BepInEx 6 and Doorstop must already be installed and verified.","real_game_validation":"pending"},
+      {"id":"linux-il2cpp-x64","platform":"linux","backend":"il2cpp","architecture":"x64","supported":True,"certified":False,"plugin":"UnityE1.IL2CPP.dll","loader":"BepInEx 6.0.0-be.793 existente","installation":"E1 adds only its plugin; BepInEx 6 and Doorstop must already be installed and verified.","real_game_validation":"pending"},
     ]
     ui_registry=registry.get("text_surfaces",{}) if isinstance(registry.get("text_surfaces"),dict) else {}
     surfaces=[]
@@ -129,6 +175,24 @@ def build_compatibility_report(report: dict, profile: dict | None=None, inventor
     return {
       "schema":"unity-e1-compatibility-report-v1","state":overall,"summary":summary,"recommendation":recommendation,
       "detected":{"platform":report.get("platform"),"unity_version":report.get("unity_version"),"version_confidence":report.get("version_confidence"),"backend":report.get("backend"),"architecture":report.get("architecture"),"loaders":report.get("loaders") or [],"executable_hash_available":bool(report.get("executable_sha256")),"executable_hash_prefix":str(report.get("executable_sha256",""))[:12] or None},
+      "unity_version_policy":{
+        "detection":"all-identifiable-versions" if registry.get("policy",{}).get("detect_all_identifiable_versions") else "registry-controlled",
+        "version_whitelist":registry.get("policy",{}).get("version_whitelist"),
+        "certification":"exact-profile-and-valid-real-game-receipt-required",
+        "note":"Reconocer una versión de Unity no demuestra compatibilidad. La instalación depende de plataforma, runtime, arquitectura y loader; la certificación exige una prueba real."
+      },
+      "unsupported_policy":{
+        "default_state":"detected-not-supported",
+        "rule":"Cualquier combinación fuera de support_matrix se detecta pero no se modifica ni se instala.",
+        "examples":[
+          {"platform":"linux","backend":"mono","architecture":"any","supported":False,"reason":"No existe instalador Linux Mono."},
+          {"platform":"macos","backend":"mono-or-il2cpp","architecture":"any","supported":False,"reason":"No existe adaptador nativo macOS."},
+          {"platform":"windows","backend":"il2cpp","architecture":"x86-or-arm","supported":False,"reason":"IL2CPP solo admite x64."},
+          {"platform":"linux","backend":"il2cpp","architecture":"x86-or-arm","supported":False,"reason":"IL2CPP solo admite x64."},
+          {"platform":"windows","backend":"mono","architecture":"arm-or-universal","supported":False,"reason":"Mono solo admite x86/x64."},
+          {"platform":"unknown","backend":"unknown-or-ambiguous","architecture":"unknown","supported":False,"reason":"No hay evidencia suficiente para elegir un instalador."}
+        ]
+      },
       "profile":{"key":profile.get("key"),"state":profile.get("state"),"installable":bool(profile.get("installable")),"pilot_available":bool(profile.get("pilot_available")),"requires_pilot_confirmation":bool(profile.get("requires_pilot_confirmation")),"certified":profile.get("state")=="certified","reasons":profile.get("reasons",[])},
       "selected_plugin":{"variant":variant,"filename":"UnityE1.Mono.dll" if variant=="mono" else "UnityE1.IL2CPP.dll" if variant=="il2cpp" else None},
       "loader_preflight":loader,"requirements":requirements,"support_matrix":matrix,"ui_surfaces":surfaces,
@@ -149,7 +213,7 @@ def diagnose_error(error: object, *, report: dict | None=None, profile: dict | N
         severity,title,message,retryable=ERRORS[code]
     elif isinstance(error,urllib.error.URLError):
         code,severity,title,message,retryable="UNITY_E1_LOADER_DOWNLOAD_FAILED","error","No se pudo descargar el paquete oficial","Comprueba la conexión y vuelve a intentarlo; la descarga debe pasar la verificación SHA-256.",True
-    elif isinstance(error,TimeoutError):
+    elif isinstance(error,(TimeoutError,subprocess.TimeoutExpired)):
         code,severity,title,message,retryable="UNITY_E1_OPERATION_TIMEOUT","warning","La operación superó el tiempo de espera","Comprueba si OPUS o el sistema de archivos siguen trabajando y vuelve a intentarlo.",True
     elif isinstance(error,PermissionError):
         code,severity,title,message,retryable="UNITY_E1_PERMISSION_DENIED","error","No hay permisos para acceder a un archivo","Cierra el juego y comprueba los permisos de la copia de prueba.",False
@@ -198,6 +262,11 @@ def build_session_diagnostics(session: object) -> dict:
     return {
       "schema":"unity-e1-session-diagnostics-v1","status":status,"summary":summary,"diagnostic":diagnostic,"compatibility":compatibility,
       "installation":{"state":"not-installed" if installation is None else "installed","receipt":receipt},
+        "restoration":{
+            "state":"not-run" if getattr(session,"last_restore_report",None) is None else "restored" if session.last_restore_report.get("restored") else "blocked",
+            "removed":[] if getattr(session,"last_restore_report",None) is None else session.last_restore_report.get("removed",[]),
+            "conflicts":[] if getattr(session,"last_restore_report",None) is None else session.last_restore_report.get("conflicts",[]),
+        },
       "inventory":{"state":"not-started" if inventory is None else "complete" if inventory.get("complete") else "partial","counts":{} if inventory is None else inventory.get("counts",{}),"binary_status":None if inventory is None else inventory.get("binary_status"),"unsupported_extensions":[] if inventory is None else inventory.get("unsupported_extensions",[])},
       "preparation":{"state":"not-started" if preparation is None else "active","progress":progress},
       "service":{"state":"running" if running else "stopped" if service is not None else "not-started","host":"127.0.0.1" if running else None,"port":None if server is None else server.server_port,"worker":"running" if worker_running else "stopped" if worker is not None else "not-started"},

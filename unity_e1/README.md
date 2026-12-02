@@ -91,3 +91,10 @@ El informe de compatibilidad separa detección, soporte del adaptador, pre-chequ
 La sesión expone diagnostics() y compatibility_report(); el adaptador ofrece diagnose(error, ...) para errores ocurridos antes de crear una sesión. Cuando el servicio local está activo, las rutas autenticadas GET /v1/diagnostics y GET /v1/compatibility están disponibles junto al progreso existente GET /v1/status.
 
 Todas las rutas requieren X-IA-Token, escuchan solo en 127.0.0.1 y rechazan Origin. La conexión del botón de estado del host queda aplazada a la integración autorizada.
+
+
+## Cobertura de diagnóstico y límites de compatibilidad
+
+El catálogo ERRORS cubre los códigos de fallo emitidos por los módulos del motor; la prueba automatizada detecta códigos nuevos sin traducción para evitar regresiones. El informe expone la política de versiones Unity (detección de todas las versiones identificables, sin lista blanca), las combinaciones detectadas pero no instalables y los requisitos exactos de cada loader.
+
+La matriz nativa es Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL2CPP x64 con BepInEx 6.0.0-be.793 preinstalado. Las demás combinaciones se detectan pero no se modifican. Ninguna fila queda certificada solo por compilar o pasar un harness; se exige un recibo de juego real para el perfil exacto.

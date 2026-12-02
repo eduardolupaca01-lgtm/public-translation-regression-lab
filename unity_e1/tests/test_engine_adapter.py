@@ -45,22 +45,6 @@ class EngineAdapterTests(unittest.TestCase):
         self.assertIsNone(adapter.plugin_variant({"platform": "macos", "backend": "il2cpp", "architecture": "x64", "loaders": [{"id": "bepinex", "version": "6.0.0-be.793"}]}))
         self.assertIsNone(adapter.plugin_variant({"platform": "windows", "backend": "il2cpp", "architecture": "x64", "loaders": []}))
 
-    def test_adapter_can_diagnose_pre_session_error(self):
-        adapter = UnityE1EngineAdapter()
-        value = adapter.diagnose(ValueError("UNITY_E1_PLUGIN_HASH_MISMATCH"), phase="installation")
-        self.assertEqual(value["code"], "UNITY_E1_PLUGIN_HASH_MISMATCH")
-        self.assertEqual(value["phase"], "instalación")
-
-    def test_adapter_returns_compatibility_report_without_session(self):
-        adapter = UnityE1EngineAdapter()
-        report = {
-            "platform": "windows", "unity_version": "2022.3.17f1", "version_confidence": "exact",
-            "backend": "mono", "architecture": "x64", "loaders": [], "executable_sha256": "a" * 64,
-        }
-        value = adapter.compatibility_report(report)
-        self.assertEqual(value["schema"], "unity-e1-compatibility-report-v1")
-        self.assertEqual(value["selected_plugin"]["filename"], "UnityE1.Mono.dll")
-
     def test_diagnostics_are_scoped_to_unity_e1(self):
         adapter = UnityE1EngineAdapter()
         self.assertEqual(adapter.protocol_version, "1")

@@ -22,12 +22,7 @@ class PreparedServiceTests(unittest.TestCase):
         inventory = {"units": [{"id":"play", "context":"menu", "language":"en", "text":"PLAY", "source_path":"strings.csv", "priority":1}]}
         self.session = PreparationSession(self.store, FakeOpus(), "game", inventory, "model")
         self.session.drain()
-        self.service = PreparedService(self.session, start_worker=False, diagnostics_provider=lambda: {
-            "schema": "unity-e1-session-diagnostics-v1",
-            "status": "pilot-confirmation-required",
-            "compatibility": {"schema": "unity-e1-compatibility-report-v1", "state": "pilot-eligible"},
-            "diagnostic": None,
-        })
+        self.service = PreparedService(self.session, start_worker=False)
         self.port = self.service.start()
 
     def tearDown(self):
@@ -43,26 +38,6 @@ class PreparedServiceTests(unittest.TestCase):
         if data is not None: headers["Content-Type"] = "application/json"
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers, method="GET" if data is None else "POST")
         return urllib.request.urlopen(req, timeout=3)
-
-    def test_authenticated_diagnostics_endpoint_returns_session_state(self):
-        with self.request("/v1/diagnostics", token=self.service.token) as response:
-            value = json.loads(response.read().decode("utf-8"))
-        self.assertEqual(value["schema"], "unity-e1-session-diagnostics-v1")
-        self.assertEqual(value["status"], "pilot-confirmation-required")
-
-    def test_authenticated_compatibility_endpoint_returns_report(self):
-        with self.request("/v1/compatibility", token=self.service.token) as response:
-            value = json.loads(response.read().decode("utf-8"))
-        self.assertEqual(value["schema"], "unity-e1-compatibility-report-v1")
-        self.assertEqual(value["state"], "pilot-eligible")
-
-    def test_diagnostics_endpoint_rejects_missing_token_and_origin(self):
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.request("/v1/diagnostics")
-        self.assertEqual(caught.exception.code, 403)
-        with self.assertRaises(urllib.error.HTTPError) as caught:
-            self.request("/v1/diagnostics", token=self.service.token, origin="https://example.com")
-        self.assertEqual(caught.exception.code, 403)
 
     def test_authenticated_prepared_lookup_returns_cached_translation(self):
         with self.request("/v1/prepared-lookup", {"language":"en", "source":"PLAY"}, self.service.token) as response:

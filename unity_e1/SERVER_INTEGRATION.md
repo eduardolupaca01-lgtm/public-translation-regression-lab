@@ -104,3 +104,12 @@ Unity E1 expone resultados estructurados sin modificar todavía el host distribu
 El botón de estado del host podrá presentar title, message, code, severity, retryable y affected_path. Si la instalación falla antes de iniciar el servicio, el host debe conservar la sesión y consultar adapter.diagnostics(session); si falla la detección/creación de sesión, debe usar adapter.diagnose(error, phase="detection").
 
 Este contrato prepara el diagnóstico dentro del motor. No cambia botones ni ventanas del host, no registra Unity E1 en el Servidor y no inicia la integración final.
+
+
+## 10. Contrato ampliado de compatibilidad y errores
+
+El informe unity-e1-compatibility-report-v1 incluye unity_version_policy, support_matrix, unsupported_policy, loader_preflight, ui_surfaces y certification. La matriz nativa está limitada a Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL2CPP x64 con BepInEx 6.0.0-be.793 ya instalado. Todas las demás combinaciones se detectan sin modificarse.
+
+El informe de sesión añade restoration para mostrar si no se ha intentado, se restauró o quedó bloqueada, junto con los archivos retirados y conflictos relativos. El catálogo de errores cubre los códigos emitidos por los módulos del motor y la suite detecta automáticamente códigos nuevos sin explicación.
+
+La detección de versión Unity no tiene lista blanca; reconocer una versión no equivale a certificarla. La certificación sigue exigiendo un recibo válido de prueba en un juego real para la combinación exacta.

@@ -175,6 +175,8 @@
     ],
     "installation_errors_actionable": true,
     "real_game_certification_required": true,
-    "host_ui_integration": "deferred-until-explicit-authorization"
+    "host_ui_integration": "deferred-until-explicit-authorization",
+    "error_catalog_complete": true,
+    "error_catalog_test": "discovers UNITY_E1_* failure codes in engine modules and asserts they are mapped"
   }
 }

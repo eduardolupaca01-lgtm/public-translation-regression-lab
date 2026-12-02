@@ -1,4 +1,5 @@
 import hashlib
+import re
 import unittest
 
 from unity_e1.game_launcher import launch_game, prepare_game
@@ -40,6 +41,13 @@ class FakeSession:
         self.gate_active = gate_active
         self.preparation = None
         self.play_now_calls = 0
+        self.last_diagnostic = None
+    def record_error(self, error, phase):
+        match = re.search(r"(UNITY_E1_[A-Z0-9_]+)", str(error))
+        self.last_diagnostic = {
+            "code": match.group(1) if match else "UNITY_E1_UNCLASSIFIED_ERROR",
+            "phase": phase,
+        }
     def install(self, plugin, plugin_sha256=None, loader_archive=None):
         self.installed = True
         self.plugin = plugin
@@ -151,7 +159,31 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(session.restore_called)
         with self.assertRaisesRegex(RuntimeError, "LAUNCH_CANCELLED"):
             pending.play_now()
+        self.assertEqual(session.last_diagnostic["code"], "UNITY_E1_LAUNCH_CANCELLED")
+        self.assertEqual(session.last_diagnostic["phase"], "launch")
         self.assertEqual(session.play_now_calls, 0)
+
+
+    def test_unsupported_launch_profile_is_recorded_before_installation(self):
+        session = FakeSession(platform="macos", backend="mono", arch="x64")
+        plugin = b"MZ" + b"\0" * 510
+        with self.assertRaisesRegex(ValueError, "LAUNCH_PROFILE_UNSUPPORTED"):
+            prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
+                         popen_factory=lambda *_a, **_k: None)
+        self.assertFalse(session.installed)
+        self.assertEqual(session.last_diagnostic["code"], "UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+        self.assertEqual(session.last_diagnostic["phase"], "launch")
+
+    def test_running_game_close_reports_that_process_is_still_active(self):
+        session = FakeSession(gate_active=False)
+        plugin = b"MZ" + b"\0" * 510
+        pending = prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
+                               popen_factory=lambda command, cwd, env: FakeProcess(command, cwd, env))
+        running = pending.launch_if_ready()
+        with self.assertRaisesRegex(RuntimeError, "GAME_STILL_RUNNING"):
+            running.close()
+        self.assertEqual(session.last_diagnostic["code"], "UNITY_E1_GAME_STILL_RUNNING")
+        self.assertEqual(session.last_diagnostic["phase"], "shutdown")
 
     def test_process_creation_failure_closes_session(self):
         session = FakeSession(gate_active=True)

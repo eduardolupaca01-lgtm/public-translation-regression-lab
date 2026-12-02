@@ -7,7 +7,9 @@ import threading
 import time
 
 
-def _record_session_error(session, error, phase):
+def _record_session_error(session, error, phase, *, preserve_existing=False):
+    if preserve_existing and getattr(session, "last_diagnostic", None) is not None:
+        return
     recorder = getattr(session, "record_error", None)
     if callable(recorder):
         try:
@@ -31,32 +33,44 @@ class RunningUnityGame:
         return self.process.poll()
 
     def wait(self, timeout=None):
-        code = self.process.wait(timeout=timeout)
-        if not self.session.close():
-            raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
-        self._closed = True
-        return code
+        try:
+            code = self.process.wait(timeout=timeout)
+            if not self.session.close():
+                raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
+            self._closed = True
+            return code
+        except Exception as exc:
+            _record_session_error(self.session, exc, "shutdown")
+            raise
 
     def terminate(self, timeout=10.0):
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait(timeout=timeout)
-        if not self.session.close(timeout):
-            raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
-        self._closed = True
-        return self.process.returncode
+        try:
+            if self.process.poll() is None:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait(timeout=timeout)
+            if not self.session.close(timeout):
+                raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
+            self._closed = True
+            return self.process.returncode
+        except Exception as exc:
+            _record_session_error(self.session, exc, "shutdown")
+            raise
 
     def close(self):
-        if self.process.poll() is None:
-            raise RuntimeError("UNITY_E1_GAME_STILL_RUNNING")
-        if not self._closed and not self.session.close():
-            raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
-        self._closed = True
-        return True
+        try:
+            if self.process.poll() is None:
+                raise RuntimeError("UNITY_E1_GAME_STILL_RUNNING")
+            if not self._closed and not self.session.close():
+                raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
+            self._closed = True
+            return True
+        except Exception as exc:
+            _record_session_error(self.session, exc, "shutdown")
+            raise
 
 
 class PendingUnityLaunch:
@@ -73,28 +87,40 @@ class PendingUnityLaunch:
         self._lock = threading.RLock()
 
     def progress(self):
-        progress = self.session.preparation.progress()
-        inventory = getattr(self.session, "inventory_report", None)
-        if inventory is not None:
-            progress.update({
-                "inventory_complete": bool(inventory.get("complete")),
-                "binary_status": inventory.get("binary_status", "unknown"),
-                "inventory_counts": inventory.get("counts", {}),
-                "unsupported_extensions": inventory.get("unsupported_extensions", []),
-            })
-        return progress
+        try:
+            progress = self.session.preparation.progress()
+            inventory = getattr(self.session, "inventory_report", None)
+            if inventory is not None:
+                progress.update({
+                    "inventory_complete": bool(inventory.get("complete")),
+                    "binary_status": inventory.get("binary_status", "unknown"),
+                    "inventory_counts": inventory.get("counts", {}),
+                    "unsupported_extensions": inventory.get("unsupported_extensions", []),
+                })
+            return progress
+        except Exception as exc:
+            _record_session_error(self.session, exc, "preparation", preserve_existing=True)
+            raise
 
     def play_now(self):
         with self._lock:
             if self._cancelled:
-                raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
-            self.session.play_now()
+                error = RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                _record_session_error(self.session, error, "launch")
+                raise error
+            try:
+                self.session.play_now()
+            except Exception as exc:
+                _record_session_error(self.session, exc, "runtime", preserve_existing=True)
+                raise
             return self._launch()
 
     def launch_if_ready(self):
         with self._lock:
             if self._cancelled:
-                raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                error = RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                _record_session_error(self.session, error, "launch")
+                raise error
             if self.progress().get("gate_active"):
                 return None
             return self._launch()
@@ -103,7 +129,9 @@ class PendingUnityLaunch:
         while True:
             with self._lock:
                 if self._cancelled:
-                    raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                    error = RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                    _record_session_error(self.session, error, "launch")
+                    raise error
                 if not self.progress().get("gate_active"):
                     return self._launch()
             time.sleep(max(0.02, min(float(poll_interval), 1.0)))
@@ -111,7 +139,9 @@ class PendingUnityLaunch:
     def _launch(self):
         with self._lock:
             if self._cancelled:
-                raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                error = RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                _record_session_error(self.session, error, "launch")
+                raise error
             if self.running is not None:
                 return self.running
             try:
@@ -130,11 +160,19 @@ class PendingUnityLaunch:
     def cancel(self):
         with self._lock:
             if self.running is not None:
-                raise RuntimeError("UNITY_E1_GAME_ALREADY_LAUNCHED")
+                error = RuntimeError("UNITY_E1_GAME_ALREADY_LAUNCHED")
+                _record_session_error(self.session, error, "shutdown")
+                raise error
             self._cancelled = True
         if not self.session.close():
+            error = RuntimeError("UNITY_E1_WORKER_DID_NOT_STOP")
+            _record_session_error(self.session, error, "shutdown")
             return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_WORKER_DID_NOT_STOP"]}
-        return self.session.restore(game_closed=True)
+        try:
+            return self.session.restore(game_closed=True)
+        except Exception as exc:
+            _record_session_error(self.session, exc, "restoration", preserve_existing=True)
+            raise
 
 
 def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
@@ -155,14 +193,22 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
     architecture = session.report.get("architecture")
     if backend == "mono":
         if platform != "windows":
-            raise ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+            error = ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+            _record_session_error(session, error, "launch")
+            raise error
         if architecture not in {"x86", "x64"}:
-            raise ValueError("UNITY_E1_LAUNCH_ARCHITECTURE_UNSUPPORTED")
+            error = ValueError("UNITY_E1_LAUNCH_ARCHITECTURE_UNSUPPORTED")
+            _record_session_error(session, error, "launch")
+            raise error
     elif backend == "il2cpp":
         if platform not in {"windows", "linux"} or architecture != "x64":
-            raise ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+            error = ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+            _record_session_error(session, error, "launch")
+            raise error
     else:
-        raise ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+        error = ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+        _record_session_error(session, error, "launch")
+        raise error
 
     try:
         # Idempotent only when E1's install receipt and every owned file still match.
@@ -182,7 +228,7 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
             process_env, popen_factory,
         )
     except Exception as exc:
-        _record_session_error(session, exc, "preparation")
+        _record_session_error(session, exc, "preparation", preserve_existing=True)
         try:
             session.close()
             session.restore(game_closed=True)

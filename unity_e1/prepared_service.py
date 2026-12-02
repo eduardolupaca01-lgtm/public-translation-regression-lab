@@ -34,7 +34,7 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
 
 class PreparedService:
-    def __init__(self, session, *, host="127.0.0.1", port=0, start_worker=True, diagnostics_provider=None):
+    def __init__(self, session, *, host="127.0.0.1", port=0, start_worker=True):
         if host != "127.0.0.1":
             raise ValueError("UNITY_E1_LOOPBACK_ONLY")
         self.session = session
@@ -44,7 +44,6 @@ class PreparedService:
         self.server = None
         self.http_thread = None
         self.worker = BackgroundWorker(session) if start_worker else None
-        self.diagnostics_provider = diagnostics_provider
 
     def _authorized(self, handler):
         if handler.headers.get("Origin") is not None:
@@ -75,27 +74,9 @@ class PreparedService:
             def do_GET(self):
                 if not service._authorized(self):
                     return self._send(403, {"error": "forbidden"})
-                if self.path == "/v1/status":
-                    return self._send(200, service.session.progress())
-                if self.path in {"/v1/diagnostics", "/v1/compatibility"}:
-                    if service.diagnostics_provider is None:
-                        return self._send(501, {
-                            "schema": "unity-e1-session-diagnostics-v1",
-                            "status": "diagnostics-unavailable",
-                            "code": "UNITY_E1_DIAGNOSTICS_PROVIDER_NOT_CONFIGURED",
-                        })
-                    try:
-                        value = service.diagnostics_provider()
-                        if self.path == "/v1/compatibility":
-                            value = value.get("compatibility", {})
-                        return self._send(200, value)
-                    except Exception:
-                        return self._send(503, {
-                            "schema": "unity-e1-session-diagnostics-v1",
-                            "status": "diagnostics-unavailable",
-                            "code": "UNITY_E1_DIAGNOSTICS_UNAVAILABLE",
-                        })
-                return self._send(404, {"error": "route"})
+                if self.path != "/v1/status":
+                    return self._send(404, {"error": "route"})
+                return self._send(200, service.session.progress())
             def do_POST(self):
                 if not service._authorized(self):
                     return self._send(403, {"error": "forbidden"})

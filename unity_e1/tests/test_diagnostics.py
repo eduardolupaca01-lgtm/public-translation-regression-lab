@@ -2,7 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unity_e1.diagnostics import build_compatibility_report, build_session_diagnostics, diagnose_error
+from unity_e1.diagnostics import ERRORS, build_compatibility_report, build_session_diagnostics, diagnose_error
+import subprocess
+import re
 from unity_e1.profiles import evaluate_profile
 
 
@@ -66,6 +68,36 @@ class DiagnosticsTests(unittest.TestCase):
         value=build_compatibility_report(detected,evaluate_profile(detected,set()))
         self.assertEqual(value["state"],"detected-not-supported")
         self.assertIsNone(value["selected_plugin"]["filename"])
+
+
+    def test_error_catalog_covers_all_failure_codes_emitted_by_engine_modules(self):
+        root=Path(__file__).resolve().parents[1]
+        emitted=set()
+        for source in root.glob("*.py"):
+            if source.name == "diagnostics.py":
+                continue
+            emitted.update(re.findall(r"(UNITY_E1_[A-Z0-9_]+)",source.read_text(encoding="utf-8")))
+        # These are environment-variable names, not diagnostic error codes.
+        emitted.discard("UNITY_E1_PORT")
+        emitted.discard("UNITY_E1_TOKEN")
+        self.assertGreaterEqual(len(emitted),70)
+        self.assertEqual(emitted-set(ERRORS),set())
+
+    def test_subprocess_timeout_is_retryable_and_does_not_leak_command(self):
+        value=diagnose_error(subprocess.TimeoutExpired("secret-command",1),phase="launch")
+        self.assertEqual(value["code"],"UNITY_E1_OPERATION_TIMEOUT")
+        self.assertTrue(value["retryable"])
+        self.assertNotIn("secret-command",str(value))
+
+    def test_compatibility_report_explains_unlisted_combinations_and_version_policy(self):
+        detected=report(platform="macos",backend="il2cpp",architecture="arm64")
+        value=build_compatibility_report(detected,evaluate_profile(detected,set()))
+        self.assertEqual(value["state"],"detected-not-supported")
+        self.assertEqual(value["unity_version_policy"]["detection"],"all-identifiable-versions")
+        self.assertIsNone(value["unity_version_policy"]["version_whitelist"])
+        self.assertTrue(value["unsupported_policy"]["rule"].startswith("Cualquier combinación"))
+        self.assertTrue(any(x["id"]=="windows-mono-x64" for x in value["support_matrix"]))
+        self.assertTrue(all(x["certified"] is False for x in value["support_matrix"]))
 
     def test_session_report_combines_error_and_compatibility(self):
         detected=report(); profile=evaluate_profile(detected,set())
