@@ -3,6 +3,8 @@ from unity_e1.server_adapter import SharedOpusAdapter
 
 
 class ServerOwnedOpus:
+    engine_id = "opus-local"
+    is_local = True
     def __init__(self): self.calls=[]
     def translate(self, language, text):
         self.calls.append((language,text))
@@ -19,6 +21,14 @@ class SharedServerAdapterTests(unittest.TestCase):
     def test_rejects_missing_shared_core(self):
         with self.assertRaisesRegex(ValueError,"SHARED_OPUS_CONTRACT_INVALID"):
             SharedOpusAdapter(object())
+
+    def test_rejects_remote_or_unverified_translation_provider(self):
+        class RemoteProvider:
+            engine_id = "remote-api"
+            is_local = False
+            def translate(self, language, text): return text
+        with self.assertRaisesRegex(ValueError, "REMOTE_OR_UNVERIFIED"):
+            SharedOpusAdapter(RemoteProvider())
 
     def test_rejects_unknown_language(self):
         adapter=SharedOpusAdapter(ServerOwnedOpus())
