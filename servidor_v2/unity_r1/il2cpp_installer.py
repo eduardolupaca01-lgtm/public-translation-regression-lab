@@ -73,11 +73,11 @@ def _marker_exists(root: Path) -> bool:
 
 def install_bepinex6_il2cpp_plugin(
     game_root: str | Path, platform: str, architecture: str, plugin_dll: bytes, profile: dict,
-    *, expected_plugin_sha256: str, allow_pilot: bool = False, pilot_copy_verified: bool = False,
+    *, expected_plugin_sha256: str, allow_pilot: bool = False, selected_copy_confirmed: bool = False,
 ) -> dict:
     """Install only UnityR1.IL2CPP.dll; never download, replace or update BepInEx 6."""
     certified = bool(profile.get("installable") and profile.get("state") == "certified")
-    pilot = bool(allow_pilot is True and pilot_copy_verified is True and profile.get("pilot_available") and profile.get("state") == "pilot-eligible")
+    pilot = bool(allow_pilot is True and selected_copy_confirmed is True and profile.get("pilot_available") and profile.get("state") == "pilot-eligible")
     if not (certified or pilot):
         raise ValueError("UNITY_R1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
     if platform not in {"windows", "linux"} or architecture != "x64":
