@@ -2,7 +2,7 @@ import hashlib
 import re
 import unittest
 
-from unity_e1.game_launcher import launch_game, prepare_game
+from unity_r1.game_launcher import launch_game, prepare_game
 
 
 class FakeProcess:
@@ -43,9 +43,9 @@ class FakeSession:
         self.play_now_calls = 0
         self.last_diagnostic = None
     def record_error(self, error, phase):
-        match = re.search(r"(UNITY_E1_[A-Z0-9_]+)", str(error))
+        match = re.search(r"(UNITY_R1_[A-Z0-9_]+)", str(error))
         self.last_diagnostic = {
-            "code": match.group(1) if match else "UNITY_E1_UNCLASSIFIED_ERROR",
+            "code": match.group(1) if match else "UNITY_R1_UNCLASSIFIED_ERROR",
             "phase": phase,
         }
     def install(self, plugin, plugin_sha256=None, loader_archive=None):
@@ -66,9 +66,9 @@ class FakeSession:
         return True
     def restore(self, game_closed=False):
         if not game_closed:
-            return {"restored":False,"removed":[],"conflicts":["UNITY_E1_GAME_STILL_RUNNING"]}
+            return {"restored":False,"removed":[],"conflicts":["UNITY_R1_GAME_STILL_RUNNING"]}
         self.restore_called = True
-        return {"restored":True,"removed":["UnityE1.Mono.dll"],"conflicts":[]}
+        return {"restored":True,"removed":["UnityR1.Mono.dll"],"conflicts":[]}
 
 
 class LauncherTests(unittest.TestCase):
@@ -88,8 +88,8 @@ class LauncherTests(unittest.TestCase):
         running = pending.play_now()
         process = process_box["process"]
         self.assertEqual(process.command, ["C:/Games/Demo/Demo.exe", "-windowed"])
-        self.assertEqual(process.env["IA_UNITY_E1_PORT"], "32123")
-        self.assertEqual(process.env["IA_UNITY_E1_TOKEN"], "a"*64)
+        self.assertEqual(process.env["IA_UNITY_R1_PORT"], "32123")
+        self.assertEqual(process.env["IA_UNITY_R1_TOKEN"], "a"*64)
         self.assertEqual(running.wait(), 0)
         self.assertTrue(session.closed)
 
@@ -159,7 +159,7 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(session.restore_called)
         with self.assertRaisesRegex(RuntimeError, "LAUNCH_CANCELLED"):
             pending.play_now()
-        self.assertEqual(session.last_diagnostic["code"], "UNITY_E1_LAUNCH_CANCELLED")
+        self.assertEqual(session.last_diagnostic["code"], "UNITY_R1_LAUNCH_CANCELLED")
         self.assertEqual(session.last_diagnostic["phase"], "launch")
         self.assertEqual(session.play_now_calls, 0)
 
@@ -171,7 +171,7 @@ class LauncherTests(unittest.TestCase):
             prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
                          popen_factory=lambda *_a, **_k: None)
         self.assertFalse(session.installed)
-        self.assertEqual(session.last_diagnostic["code"], "UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+        self.assertEqual(session.last_diagnostic["code"], "UNITY_R1_LAUNCH_PROFILE_UNSUPPORTED")
         self.assertEqual(session.last_diagnostic["phase"], "launch")
 
     def test_running_game_close_reports_that_process_is_still_active(self):
@@ -182,7 +182,7 @@ class LauncherTests(unittest.TestCase):
         running = pending.launch_if_ready()
         with self.assertRaisesRegex(RuntimeError, "GAME_STILL_RUNNING"):
             running.close()
-        self.assertEqual(session.last_diagnostic["code"], "UNITY_E1_GAME_STILL_RUNNING")
+        self.assertEqual(session.last_diagnostic["code"], "UNITY_R1_GAME_STILL_RUNNING")
         self.assertEqual(session.last_diagnostic["phase"], "shutdown")
 
     def test_process_creation_failure_closes_session(self):
