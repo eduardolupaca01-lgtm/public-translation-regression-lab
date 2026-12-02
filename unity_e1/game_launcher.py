@@ -60,6 +60,7 @@ class PendingUnityLaunch:
         self.process_env = process_env
         self.popen_factory = popen_factory
         self.running = None
+        self._cancelled = False
         self._lock = threading.RLock()
 
     def progress(self):
@@ -90,6 +91,8 @@ class PendingUnityLaunch:
 
     def _launch(self):
         with self._lock:
+            if self._cancelled:
+                raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
             if self.running is not None:
                 return self.running
             try:
@@ -101,8 +104,10 @@ class PendingUnityLaunch:
             return self.running
 
     def cancel(self):
-        if self.running is not None:
-            raise RuntimeError("UNITY_E1_GAME_ALREADY_LAUNCHED")
+        with self._lock:
+            if self.running is not None:
+                raise RuntimeError("UNITY_E1_GAME_ALREADY_LAUNCHED")
+            self._cancelled = True
         if not self.session.close():
             return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_WORKER_DID_NOT_STOP"]}
         return self.session.restore(game_closed=True)
