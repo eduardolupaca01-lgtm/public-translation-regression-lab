@@ -10,12 +10,6 @@ namespace Servidor.UnityE1
     {
         private readonly object component;
         private readonly Type componentType;
-        private sealed class Snapshot
-        {
-            public string Text;
-            public object FontSize;
-        }
-
         public UnityE1ReflectionSurface(object value)
         {
             component = value;
@@ -144,14 +138,6 @@ namespace Servidor.UnityE1
             }
         }
 
-        public object CaptureLayout()
-        {
-            Snapshot snapshot = new Snapshot();
-            snapshot.Text = CurrentText;
-            snapshot.FontSize = Get("fontSize");
-            return snapshot;
-        }
-
         private static float Number(object value)
         {
             if (value == null) return Single.NaN;
@@ -206,12 +192,6 @@ namespace Servidor.UnityE1
             return false;
         }
 
-        public void Restore(object value)
-        {
-            Snapshot snapshot = value as Snapshot;
-            if (snapshot == null || !IsAlive || IsEditable) return;
-            Set("text", snapshot.Text);
-            if (snapshot.FontSize != null) Set("fontSize", snapshot.FontSize);
-        }
+
     }
 }
