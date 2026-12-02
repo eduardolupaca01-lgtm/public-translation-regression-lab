@@ -35,6 +35,7 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertIn("public void Pump()", source)
         self.assertIn("retryAfterFrame", source)
         self.assertIn("frame + 120", source)
+        self.assertIn("MaxPerPump = 32", source)
         self.assertNotIn("Translate(", source)
 
 
