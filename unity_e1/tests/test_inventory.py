@@ -76,7 +76,7 @@ class InventoryTests(unittest.TestCase):
             def parse_as_dict(self):
                 if self.broken:
                     raise ValueError("malformed typetree")
-                return {"m_Name":"Menu", "text":"PLAY"}
+                return {"text":"PLAY"}
 
         class FakeUnityPy:
             @staticmethod
