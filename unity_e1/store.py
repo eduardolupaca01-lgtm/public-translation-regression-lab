@@ -117,6 +117,15 @@ class TranslationStore:
         return row["translation"] if row else None
 
     @_synchronized
+    def lookup_prepared_text(self, game_id: str, plan_id: str, model_id: str, language: str, source: str) -> str | None:
+        rows = self.db.execute(
+            "SELECT DISTINCT translation FROM jobs WHERE game_id=? AND plan_id=? AND model_id=? AND language=? AND source=? AND state='done'",
+            (game_id, plan_id, model_id, language, source)
+        ).fetchall()
+        # If the same source has context-dependent translations, fail closed.
+        return rows[0]["translation"] if len(rows) == 1 else None
+
+    @_synchronized
     def progress(self, game_id: str, plan_id: str, model_id: str) -> dict:
         counts = {r["state"]: r["n"] for r in self.db.execute("SELECT state,count(*) n FROM jobs WHERE game_id=? AND plan_id=? AND model_id=? GROUP BY state", (game_id, plan_id, model_id))}
         initial = {r["state"]: r["n"] for r in self.db.execute("SELECT state,count(*) n FROM jobs WHERE game_id=? AND plan_id=? AND model_id=? AND priority=0 GROUP BY state", (game_id, plan_id, model_id))}
