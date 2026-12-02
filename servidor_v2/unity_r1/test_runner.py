@@ -7,7 +7,15 @@ SERVER_ROOT = ROOT.parent
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 import unity_r1  # noqa: F401; registers the temporary legacy import alias for existing tests.
-suite = unittest.TestLoader().discover(str(ROOT / "tests"), pattern="test_*.py", top_level_dir=str(SERVER_ROOT))
+loader = unittest.TestLoader()
+if len(sys.argv) > 1:
+    # Focused CI mode: run only the regressions affected by the current change.
+    # The full suite remains available locally with no arguments.
+    suite = unittest.TestSuite()
+    for test_name in sys.argv[1:]:
+        suite.addTests(loader.loadTestsFromName(test_name))
+else:
+    suite = loader.discover(str(ROOT / "tests"), pattern="test_*.py", top_level_dir=str(SERVER_ROOT))
 result = unittest.TestResult()
 started = time.time()
 suite.run(result)
