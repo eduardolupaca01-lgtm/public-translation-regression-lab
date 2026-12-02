@@ -7,7 +7,7 @@ using HarmonyLib;
 
 namespace Servidor.UnityR1.Mono
 {
-    [BepInPlugin("servidor.ia.unity.e1", "IA Traductora Unity R1", "0.1.2")]
+    [BepInPlugin("servidor.ia.unity.r1", "IA Traductora Unity R1", "0.1.2")]
     public sealed class UnityR1MonoBootstrap : BaseUnityPlugin
     {
         private Harmony harmony;
@@ -36,7 +36,7 @@ namespace Servidor.UnityR1.Mono
             presenter = new PreparedTextPresenter(store, UnityR1TextContract.Valid);
             valueResolver = new UnityR1ValueResolver(store, UnityR1TextContract.Valid);
             UnityR1ImGuiHooks.Configure(valueResolver, SourceLanguage);
-            harmony = new Harmony("servidor.ia.unity.e1.mono");
+            harmony = new Harmony("servidor.ia.unity.r1.mono");
             PatchAvailableTextTypes();
             PatchImGuiMethods();
         }
