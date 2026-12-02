@@ -177,9 +177,14 @@ class UnityR1FlowTests(unittest.TestCase):
                 self.assertEqual(session.present(line),"JUGAR")
                 unknown={"id":"scene.unknown","context":"scene-new","language":"en","text":"PLAY NOW"}
                 self.assertEqual(session.present(unknown),"PLAY NOW")
-                self.assertEqual(session.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0],3)
+                # Only the two inventoried strings are prepared. A cache miss
+                # during gameplay must never enqueue an on-demand OPUS translation.
+                self.assertEqual(session.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0],2)
                 session.preparation.drain()
-                self.assertEqual(session.present(unknown),"JUGAR NOW")
+                self.assertEqual(session.present(unknown),"PLAY NOW")
+                self.assertEqual(session.store.db.execute(
+                    "SELECT count(*) FROM jobs WHERE source='PLAY NOW'"
+                ).fetchone()[0],0)
                 restored=session.restore(game_closed=True)
                 self.assertTrue(restored["restored"])
                 self.assertFalse(plugin_path.exists())
