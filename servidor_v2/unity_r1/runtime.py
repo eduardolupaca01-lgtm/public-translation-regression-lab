@@ -18,7 +18,7 @@ from .diagnostics import build_session_diagnostics, build_compatibility_report, 
 
 class UnityR1Session:
     def __init__(self, executable, store_path, translator, model_id, certified_profiles=None, *,
-                 pilot_confirmed: bool = False):
+                 selected_copy_confirmed: bool = False):
         if not isinstance(translator, SharedOpusAdapter):
             raise ValueError("UNITY_R1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
         if model_id != translator.model_id:
@@ -28,8 +28,8 @@ class UnityR1Session:
             registry = Path(__file__).resolve().with_name("compatibility_profiles.json")
             certified_profiles = load_certified_profiles(registry)
         self.certified_profiles = set(certified_profiles)
-        self.pilot_confirmed = pilot_confirmed is True
-        self.pilot_copy_confirmed = self.pilot_confirmed
+        self.selected_copy_confirmed = selected_copy_confirmed is True
+        self.selected_copy_confirmed = self.selected_copy_confirmed
         self.profile = evaluate_profile(self.report, self.certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
@@ -63,8 +63,8 @@ class UnityR1Session:
                 result = install_bepinex5(
                     self.report["game_root"], self.report["architecture"], plugin_dll, self.profile,
                     expected_plugin_sha256=plugin_sha256, archive_bytes=loader_archive,
-                    allow_pilot=self.pilot_confirmed and self.pilot_copy_confirmed,
-                    pilot_copy_verified=self.pilot_copy_confirmed,
+                    allow_pilot=self.selected_copy_confirmed and self.selected_copy_confirmed,
+                    selected_copy_confirmed=self.selected_copy_confirmed,
                 )
             elif self.report.get("backend") == "il2cpp":
                 if loader_archive is not None:
@@ -72,8 +72,8 @@ class UnityR1Session:
                 result = install_bepinex6_il2cpp_plugin(
                     self.report["game_root"], self.report["platform"], self.report["architecture"],
                     plugin_dll, self.profile, expected_plugin_sha256=plugin_sha256,
-                    allow_pilot=self.pilot_confirmed and self.pilot_copy_confirmed,
-                    pilot_copy_verified=self.pilot_copy_confirmed,
+                    allow_pilot=self.selected_copy_confirmed and self.selected_copy_confirmed,
+                    selected_copy_confirmed=self.selected_copy_confirmed,
                 )
             else:
                 raise ValueError("UNITY_R1_BACKEND_UNSUPPORTED")
@@ -91,7 +91,7 @@ class UnityR1Session:
             raise error
         try:
             if not self.profile.get("installable") and not (
-                self.pilot_confirmed and self.pilot_copy_confirmed and self.profile.get("pilot_available")
+                self.selected_copy_confirmed and self.selected_copy_confirmed and self.profile.get("pilot_available")
             ):
                 raise ValueError("UNITY_R1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
             inventory = scan_resources(self.report["game_root"], self.report["executable_sha256"])
