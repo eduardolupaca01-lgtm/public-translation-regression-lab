@@ -15,7 +15,6 @@ from typing import Any
 BINARY_SUFFIXES = {".assets", ".bundle", ".assetbundle", ".ab", ".unity3d", ".resource", ".ress"}
 SKIP_DIRS = {"ia traductora", ".git", "temp", "obj", "library", "logs", "crash reports"}
 # Complete per-file traversal; no arbitrary file/object/text-count/string-length ceiling.
-TEXT_FIELD = re.compile(r"text|localized|dialog|message|description|title|label|content|string|subtitle|caption", re.I)
 
 
 def _decode_text(value: Any) -> str | None:
@@ -37,7 +36,9 @@ def _walk_localized(value: Any, prefix: str = "", depth: int = 0):
         for key, item in value.items():
             key_text = str(key)
             path = f"{prefix}/{key_text}" if prefix else key_text
-            if isinstance(item, str) and TEXT_FIELD.search(key_text):
+            if isinstance(item, str):
+                # Unity games often store visible copy in custom field names.
+                # Do not require English labels such as "text" or "localized".
                 yield path, item
             elif isinstance(item, (dict, list, tuple)):
                 yield from _walk_localized(item, path, depth + 1)
