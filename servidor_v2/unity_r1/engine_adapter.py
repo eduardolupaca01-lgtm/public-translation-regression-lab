@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .game_launcher import prepare_game
 from .probe import inspect_game
-from .runtime import UnityE1Session
+from .runtime import UnityR1Session
 from .server_adapter import SharedOpusAdapter
 from .acceptance import load_certified_profiles
 from .profiles import evaluate_profile
@@ -56,23 +56,23 @@ class UnityR1EngineAdapter:
                        opus_adapter: SharedOpusAdapter, model_id: str, *,
                        pilot_confirmed: bool = False,
                        pilot_copy_confirmed: bool = False,
-                       pilot_copy_of: str | Path | None = None) -> UnityE1Session:
+                       pilot_copy_of: str | Path | None = None) -> UnityR1Session:
         if not isinstance(opus_adapter, SharedOpusAdapter):
             raise ValueError("UNITY_E1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
-        return UnityE1Session(executable, sqlite_path, opus_adapter, model_id,
+        return UnityR1Session(executable, sqlite_path, opus_adapter, model_id,
                               pilot_confirmed=pilot_confirmed,
                               pilot_copy_confirmed=pilot_copy_confirmed,
                               pilot_copy_of=pilot_copy_of)
 
-    def prepare(self, session: UnityE1Session, plugin_dll: bytes, plugin_sha256: str,
+    def prepare(self, session: UnityR1Session, plugin_dll: bytes, plugin_sha256: str,
                 args=None, *, cwd=None, env=None, loader_archive: bytes | None = None):
         return prepare_game(session, plugin_dll, plugin_sha256, args, cwd=cwd, env=env,
                             loader_archive=loader_archive)
 
-    def restore(self, session: UnityE1Session, *, game_closed: bool = False) -> dict:
+    def restore(self, session: UnityR1Session, *, game_closed: bool = False) -> dict:
         return session.restore(game_closed=game_closed)
 
-    def diagnostics(self, session: UnityE1Session) -> dict:
+    def diagnostics(self, session: UnityR1Session) -> dict:
         state = build_session_diagnostics(session)
         return {
             "engine_id": self.engine_id,
