@@ -8,8 +8,7 @@ namespace Servidor.UnityE1
 {
     public interface IPreparedTranslationStore
     {
-        bool TryGetPrepared(string lineId, string context, string sourceLanguage,
-            string sourceText, out string translatedText);
+        bool TryGetPrepared(string sourceLanguage, string sourceText, out string translatedText);
     }
 
     public interface IUnityTextSurface
