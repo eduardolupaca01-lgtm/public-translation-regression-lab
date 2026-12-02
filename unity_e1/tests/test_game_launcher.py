@@ -114,6 +114,7 @@ class LauncherTests(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "cannot-start"):
             pending.play_now()
         self.assertTrue(session.closed)
+        self.assertTrue(session.restore_called)
 
 
 if __name__ == "__main__":
