@@ -9,9 +9,6 @@ import threading
 from functools import wraps
 from pathlib import Path
 
-MAX_RUNTIME_PENDING = 2048
-MAX_RUNTIME_TEXT_CHARS = 100000
-
 
 def _synchronized(method):
     @wraps(method)
@@ -61,7 +58,14 @@ class TranslationStore:
             "ON jobs(game_id,plan_id,model_id,state,runtime,priority,retry_after,created)"
         )
         # A process exit leaves no valid worker lease; pending rows are safe to retry.
-        self.db.execute("UPDATE jobs SET state='pending', lease=NULL, retry_after=0, updated=? WHERE state='running'", (time.time(),))
+        self.db.execute("UPDATE jobs SET state='pending', lease=NULL, retry_after=0, updated=? WHERE state='running' AND runtime=0", (time.time(),))
+        # Disable legacy observed-text jobs when opening an older cache. Previously
+        # completed translations remain readable; pending runtime jobs never run.
+        self.db.execute(
+            "UPDATE jobs SET state='rejected',error='RUNTIME_TRANSLATION_DISABLED',lease=NULL,retry_after=0,updated=? "
+            "WHERE runtime=1 AND state IN ('pending','running')",
+            (time.time(),)
+        )
 
     @staticmethod
     def job_id(game_id: str, plan_id: str, model_id: str, line: dict) -> str:
@@ -91,97 +95,14 @@ class TranslationStore:
         return {"game_id": game_id, "plan_id": plan_id, "model_id": model_id, "total": len(ordered), "initial_total": len(initial_ids), "initial_ids": initial_ids}
 
     @_synchronized
-    def enqueue_runtime(self, game_id: str, plan_id: str, model_id: str, language: str, source: str) -> dict:
-        """Queue an unseen UI string for the same local OPUS worker, idempotently."""
-        if not game_id or not plan_id or not model_id or language not in {"en", "ja"}:
-            raise ValueError("UNITY_E1_RUNTIME_INPUT_INVALID")
-        if not isinstance(source, str) or not source.strip() or len(source) > MAX_RUNTIME_TEXT_CHARS or "\0" in source:
-            raise ValueError("UNITY_E1_RUNTIME_TEXT_INVALID")
-        if not any(char.isalpha() for char in source):
-            return {"accepted": False, "queued": False, "state": "ignored"}
-        context = "runtime"
-        line_id = hashlib.sha256((language + "\0" + source).encode("utf-8")).hexdigest()
-        line = {"id": line_id, "context": context, "language": language, "text": source}
-        jid = self.job_id(game_id, plan_id, model_id, line)
-        now = time.time()
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            plan = self.db.execute(
-                "SELECT total FROM plans WHERE game_id=? AND plan_id=? AND model_id=?",
-                (game_id, plan_id, model_id)
-            ).fetchone()
-            if plan is None:
-                raise ValueError("UNITY_E1_RUNTIME_PLAN_NOT_FOUND")
-
-            existing = self.db.execute("SELECT state,error FROM jobs WHERE id=?", (jid,)).fetchone()
-            if existing is not None:
-                if existing["state"] == "rejected" and str(existing["error"] or "").startswith("OPUS_LOCAL_TEMPORARY_FAILURE"):
-                    self.db.execute(
-                        "UPDATE jobs SET state='pending',attempts=0,error=NULL,lease=NULL,retry_after=0,updated=? WHERE id=?",
-                        (now, jid)
-                    )
-                    self.db.execute("COMMIT")
-                    return {"accepted": True, "queued": True, "state": "pending", "job_id": jid}
-                accepted = existing["state"] in {"pending", "running", "done"}
-                self.db.execute("COMMIT")
-                return {"accepted": accepted, "queued": False, "state": existing["state"], "job_id": jid}
-
-            # If the inventory already has this source pending, let that job finish
-            # before creating a duplicate runtime request.
-            prepared_pending = self.db.execute(
-                """SELECT 1 FROM jobs WHERE game_id=? AND plan_id=? AND model_id=?
-                   AND language=? AND source=? AND runtime=0 AND state IN ('pending','running') LIMIT 1""",
-                (game_id, plan_id, model_id, language, source)
-            ).fetchone()
-            if prepared_pending:
-                self.db.execute("COMMIT")
-                return {"accepted": True, "queued": False, "state": "pending", "job_id": jid}
-
-            prepared_done = self.db.execute(
-                """SELECT DISTINCT translation FROM jobs WHERE game_id=? AND plan_id=? AND model_id=?
-                   AND language=? AND source=? AND runtime=0 AND state='done'""",
-                (game_id, plan_id, model_id, language, source)
-            ).fetchall()
-            if len(prepared_done) == 1:
-                self.db.execute("COMMIT")
-                return {"accepted": True, "queued": False, "state": "done", "job_id": jid}
-
-            pending_count = self.db.execute(
-                """SELECT count(*) FROM jobs WHERE game_id=? AND plan_id=? AND model_id=?
-                   AND runtime=1 AND state IN ('pending','running')""",
-                (game_id, plan_id, model_id)
-            ).fetchone()[0]
-            if pending_count >= MAX_RUNTIME_PENDING:
-                self.db.execute("COMMIT")
-                return {"accepted": False, "queued": False, "state": "queue-full"}
-
-            cursor = self.db.execute(
-                """INSERT OR IGNORE INTO jobs
-                (id,game_id,plan_id,model_id,line_id,context,language,source,state,priority,runtime,retry_after,created,updated)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (jid, game_id, plan_id, model_id, line_id, context, language, source,
-                 "pending", 2, 1, 0, now, now)
-            )
-            if cursor.rowcount == 1:
-                self.db.execute(
-                    "UPDATE plans SET total=total+1 WHERE game_id=? AND plan_id=? AND model_id=?",
-                    (game_id, plan_id, model_id)
-                )
-            self.db.execute("COMMIT")
-            return {"accepted": True, "queued": cursor.rowcount == 1, "state": "pending", "job_id": jid}
-        except Exception:
-            self.db.execute("ROLLBACK")
-            raise
-
-    @_synchronized
     def claim(self, game_id: str, plan_id: str, model_id: str) -> dict | None:
         now = time.time()
         self.db.execute("BEGIN IMMEDIATE")
         try:
             row = self.db.execute(
                 """SELECT * FROM jobs WHERE game_id=? AND plan_id=? AND model_id=?
-                   AND state='pending' AND retry_after<=?
-                   ORDER BY runtime DESC,priority,created,id LIMIT 1""",
+                   AND state='pending' AND runtime=0 AND retry_after<=?
+                   ORDER BY priority,created,id LIMIT 1""",
                 (game_id, plan_id, model_id, now)
             ).fetchone()
             if row is None:
