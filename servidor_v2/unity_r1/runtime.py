@@ -185,7 +185,3 @@ class UnityR1Session:
         if not result.get("restored") and result.get("conflicts") and self.last_diagnostic is None:
             self.record_error(ValueError(str(result["conflicts"][0])), "restoration")
         return result
-
-
-# Compatibility alias for existing Server integrations and saved test imports.
-UnityE1Session = UnityR1Session
