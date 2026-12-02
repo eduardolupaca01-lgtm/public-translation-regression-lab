@@ -37,7 +37,7 @@ Ejecutar:
 
     python -m unittest discover -s unity_e1/tests -v
 
-GitHub Actions valida Windows y Ubuntu, instala UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
+GitHub Actions valida Windows, Ubuntu y macOS, instala UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
 
 Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, servicio local, el gate de 25 segundos y ciclo de lanzamiento. No prueban la carga dentro de un videojuego distribuido ni sustituyen OPUS real. Los recibos de aceptación son la única vía para certificar perfiles.
 
