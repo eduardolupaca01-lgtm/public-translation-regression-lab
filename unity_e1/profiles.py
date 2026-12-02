@@ -35,6 +35,9 @@ def evaluate_profile(report: dict, certified_profiles: set[str] | None = None) -
         and report.get("platform") in SUPPORTED_PLATFORMS
         and report.get("backend") == SUPPORTED_BACKEND
         and report.get("architecture") in SUPPORTED_ARCHITECTURES
+        and isinstance(report.get("executable_sha256"), str)
+        and len(report["executable_sha256"]) == 64
+        and all(char in "0123456789abcdef" for char in report["executable_sha256"])
     )
     loaders = report.get("loaders") or []
     loader_ids = {item.get("id") for item in loaders}
