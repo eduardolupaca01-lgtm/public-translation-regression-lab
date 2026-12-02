@@ -283,18 +283,25 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 	if runErr != nil {
 		return result, unityInspectionProcessError(runErr, stderr.String(), runtimePath, gameExe)
 	}
+	if err := unityValidateInspectionResult(result); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func unityValidateInspectionResult(result unityInspection) error {
 	if result.Event != "inspection" {
-		return result, errors.New("UNITY_R1_INSPECTION_RESPONSE_INVALID")
+		return errors.New("UNITY_R1_INSPECTION_RESPONSE_INVALID")
 	}
 	if result.State == "incomplete-detection" {
 		summary, _ := result.Compatibility["summary"].(string)
 		if summary == "" { summary = "faltan datos verificables de versión, backend o arquitectura" }
-		return result, fmt.Errorf("UNITY_R1_DETECTION_INCOMPLETE: %s", summary)
+		return fmt.Errorf("UNITY_R1_DETECTION_INCOMPLETE: %s", summary)
 	}
 	if result.PluginFilename == "" {
-		return result, errors.New("UNITY_R1_NATIVE_ADAPTER_NOT_AVAILABLE")
+		return errors.New("UNITY_R1_NATIVE_ADAPTER_NOT_AVAILABLE")
 	}
-	return result, nil
+	return nil
 }
 
 func unityInspectionProcessError(runErr error, stderr, runtimePath, gameExe string) error {
