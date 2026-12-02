@@ -1,0 +1,45 @@
+name: Unity E1 — clean adapter checks
+
+on:
+  push:
+    branches:
+      - feature/unity-e1-clean-base-20261202
+    paths:
+      - "unity_e1/**"
+      - "tools/unity_e1_test_runner.py"
+      - ".github/workflows/unity-e1.yml"
+  pull_request:
+    paths:
+      - "unity_e1/**"
+      - "tools/unity_e1_test_runner.py"
+      - ".github/workflows/unity-e1.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unity-e1-core:
+    name: Unity E1 core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile E1 Python modules
+        run: python -m compileall -q unity_e1 tools/unity_e1_test_runner.py
+      - name: Run all three E1 sections together
+        run: python tools/unity_e1_test_runner.py
+      - name: Upload E1 test receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-e1-receipt-${{ matrix.os }}
+          path: unity-e1-test-receipt.json
+          if-no-files-found: warn
