@@ -44,16 +44,28 @@ class PreparedServiceTests(unittest.TestCase):
             value = json.loads(response.read().decode("utf-8"))
         self.assertEqual(value, {"found": True, "translated": "JUGAR"})
 
-    def test_cache_miss_returns_original_policy_without_enqueuing(self):
+    def test_cache_miss_enqueues_runtime_text_then_returns_translation(self):
         before = self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
         with self.request("/v1/prepared-lookup", {"language":"en", "source":"PLAY NOW"}, self.service.token) as response:
             value = json.loads(response.read().decode("utf-8"))
-        after = self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
         self.assertEqual(value, {"found": False, "translated": None})
-        self.assertEqual(before, after)
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0], before + 1)
+        self.assertEqual(self.store.db.execute("SELECT runtime FROM jobs WHERE source='PLAY NOW'").fetchone()[0], 1)
 
-    def test_no_live_translate_or_request_endpoint_exists(self):
-        for path in ("/translate", "/v1/request"):
+        self.session.drain()
+        with self.request("/v1/prepared-lookup", {"language":"en", "source":"PLAY NOW"}, self.service.token) as response:
+            ready = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(ready, {"found": True, "translated": "JUGAR NOW"})
+
+    def test_repeated_cache_misses_are_deduplicated(self):
+        body = {"language":"en", "source":"PLAY AGAIN"}
+        for _ in range(3):
+            with self.request("/v1/prepared-lookup", body, self.service.token) as response:
+                self.assertFalse(json.loads(response.read().decode("utf-8"))["found"])
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs WHERE source='PLAY AGAIN' AND runtime=1").fetchone()[0], 1)
+
+    def test_no_direct_translate_or_request_endpoint_exists(self):
+        for path in ("/translate", "/v1/request", "/v1/translate"):
             with self.assertRaises(urllib.error.HTTPError) as caught:
                 self.request(path, {"language":"en", "source":"UNSCANNED"}, self.service.token)
             self.assertEqual(caught.exception.code, 404)

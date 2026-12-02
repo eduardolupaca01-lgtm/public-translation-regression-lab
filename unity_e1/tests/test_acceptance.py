@@ -14,7 +14,7 @@ def valid_receipt():
         "executable_sha256":"a"*64,
     }
     return {
-        "schema":"unity-e1-real-game-acceptance-v1",
+        "schema":"unity-e1-real-game-acceptance-v2",
         "profile_key":profile_key(report),
         "game_profile":report,
         "game_build_sha256":"a"*64,
@@ -39,6 +39,13 @@ class AcceptanceReceiptTests(unittest.TestCase):
         result = validate_acceptance_receipt(receipt)
         self.assertFalse(result["valid"])
         self.assertIn("restore_verified", result["missing"])
+
+    def test_missing_runtime_same_surface_check_keeps_profile_uncertified(self):
+        receipt = valid_receipt()
+        receipt["checks"]["runtime_same_surface_replaced"] = False
+        result = validate_acceptance_receipt(receipt)
+        self.assertFalse(result["valid"])
+        self.assertIn("runtime_same_surface_replaced", result["missing"])
 
     def test_synthetic_or_wrong_game_hash_cannot_certify(self):
         receipt = valid_receipt()

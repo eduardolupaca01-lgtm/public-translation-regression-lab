@@ -1,4 +1,6 @@
 """Strict bridge to the Server-owned local OPUS core; no remote provider fallback."""
+from .preparation import TransientOpusError
+
 
 class SharedOpusAdapter:
     """Accept only the Server's explicitly identified local OPUS worker.
@@ -23,12 +25,26 @@ class SharedOpusAdapter:
         self.model_id = model_id
         self._opus = opus
 
+    @staticmethod
+    def _raise_if_transient(exc):
+        if isinstance(exc, (TimeoutError, ConnectionError, OSError)) or getattr(exc, "retryable", False) is True:
+            raise TransientOpusError("OPUS_LOCAL_TEMPORARY_FAILURE") from exc
+
     def translate(self, source_language: str, source_text: str) -> str:
         if source_language not in {"en", "ja"} or not isinstance(source_text, str) or not source_text:
             raise ValueError("UNITY_E1_TRANSLATION_INPUT_INVALID")
-        result = self._opus.translate(source_language, source_text)
+        try:
+            result = self._opus.translate(source_language, source_text)
+        except Exception as exc:
+            self._raise_if_transient(exc)
+            raise
         if not isinstance(result, str) or not result.strip():
             raise ValueError("UNITY_E1_OPUS_EMPTY_RESULT")
-        if self._opus.validate_translation(source_language, source_text, result) is not True:
+        try:
+            approved = self._opus.validate_translation(source_language, source_text, result)
+        except Exception as exc:
+            self._raise_if_transient(exc)
+            raise
+        if approved is not True:
             raise ValueError("UNITY_E1_OPUS_VALIDATION_REJECTED")
         return result

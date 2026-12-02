@@ -1,5 +1,6 @@
 import unittest
 from unity_e1.server_adapter import SharedOpusAdapter
+from unity_e1.preparation import TransientOpusError
 
 
 class ServerOwnedOpus:
@@ -55,6 +56,24 @@ class SharedServerAdapterTests(unittest.TestCase):
         adapter=SharedOpusAdapter(ServerOwnedOpus())
         with self.assertRaisesRegex(ValueError,"TRANSLATION_INPUT_INVALID"):
             adapter.translate("fr","bonjour")
+
+    def test_transient_local_opus_failure_is_retryable(self):
+        class BusyLocalOpus(ServerOwnedOpus):
+            def translate(self, language, text):
+                raise TimeoutError("worker busy")
+        adapter=SharedOpusAdapter(BusyLocalOpus())
+        with self.assertRaisesRegex(TransientOpusError,"OPUS_LOCAL_TEMPORARY_FAILURE"):
+            adapter.translate("en","PLAY")
+
+    def test_retryable_worker_exception_is_classified_without_remote_fallback(self):
+        class RetryableError(RuntimeError):
+            retryable = True
+        class BusyLocalOpus(ServerOwnedOpus):
+            def translate(self, language, text):
+                raise RetryableError("local queue busy")
+        adapter=SharedOpusAdapter(BusyLocalOpus())
+        with self.assertRaises(TransientOpusError):
+            adapter.translate("en","PLAY")
 
 
 if __name__ == "__main__": unittest.main()

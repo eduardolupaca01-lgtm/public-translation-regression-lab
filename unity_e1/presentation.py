@@ -1,4 +1,4 @@
-"""Prepared-only presentation policy; this module never creates translation work."""
+"""Cache-first presentation with asynchronous local runtime queueing."""
 import re
 
 MARKS = re.compile(r"<[^<>\r\n]+>|\{[A-Za-z_][A-Za-z0-9_]*\}|%(?:\d+\$)?[sdif]|\[[A-Za-z0-9 _+.-]{1,32}\]")
@@ -22,13 +22,24 @@ def valid_translation(source: str, translated: str) -> bool:
 
 
 class PreparedPresenter:
-    """Read-only lookup: a miss returns the original and cannot enqueue work."""
+    """Return cached text; on a miss, queue local OPUS work and keep the original."""
     def __init__(self, store, game_id: str, plan_id: str, model_id: str):
         self.store = store
         self.game_id, self.plan_id, self.model_id = game_id, plan_id, model_id
 
     def present(self, line: dict) -> str:
-        translated = self.store.lookup_prepared(self.game_id, self.plan_id, self.model_id, line["id"], line["context"], line["language"], line["text"])
-        if translated is None or not valid_translation(line["text"], translated):
-            return line["text"]
-        return translated
+        source = line["text"]
+        language = line["language"]
+        translated = self.store.lookup_prepared_text(
+            self.game_id, self.plan_id, self.model_id, language, source
+        )
+        if translated is not None and valid_translation(source, translated):
+            return translated
+        try:
+            self.store.enqueue_runtime(
+                self.game_id, self.plan_id, self.model_id, language, source
+            )
+        except Exception:
+            # A queue failure must never damage or blank the game's original text.
+            pass
+        return source

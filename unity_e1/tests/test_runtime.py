@@ -46,7 +46,6 @@ class FullE1FlowTests(unittest.TestCase):
             (root/"winhttp.dll").write_bytes(b"doorstop-fixture")
             (loader/"UnityE1.loader.json").write_text('{"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
             plugin=b"MZ" + (b"\0" * 510)
-            import hashlib
             blocked=UnityE1Session(exe,root/"cache-blocked.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set())
             try:
                 self.assertEqual(blocked.profile["state"],"pilot-eligible")
@@ -109,14 +108,15 @@ class FullE1FlowTests(unittest.TestCase):
                 blocked=session.restore(game_closed=False)
                 self.assertFalse(blocked["restored"])
                 self.assertIn("UNITY_E1_GAME_MUST_BE_CLOSED", blocked["conflicts"])
-                # A refused restore must not close the cache or prepared service.
                 session.store.progress(session.preparation.game_id, session.preparation.plan_id, session.model_id)
                 session.preparation.drain()
                 line={"id":"menu.play","context":"menu","language":"en","text":"PLAY"}
                 self.assertEqual(session.present(line),"JUGAR")
                 unknown={"id":"scene.unknown","context":"scene-new","language":"en","text":"PLAY NOW"}
                 self.assertEqual(session.present(unknown),"PLAY NOW")
-                self.assertEqual(session.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0],2)
+                self.assertEqual(session.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0],3)
+                session.preparation.drain()
+                self.assertEqual(session.present(unknown),"JUGAR NOW")
                 restored=session.restore(game_closed=True)
                 self.assertTrue(restored["restored"])
                 self.assertFalse(plugin_path.exists())
@@ -126,5 +126,4 @@ class FullE1FlowTests(unittest.TestCase):
                 session.close()
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ == "__main__": unittest.main()

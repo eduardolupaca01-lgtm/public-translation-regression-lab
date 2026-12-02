@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import time
 from pathlib import Path
 
 from unity_e1.preparation import BackgroundWorker, PreparationSession, TransientOpusError
@@ -30,7 +31,7 @@ class PreparationTests(unittest.TestCase):
         p=session.progress()
         self.assertEqual((p["initial_total"],p["total"],p["gate_active"]),(48,55,True))
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs WHERE priority=0").fetchone()[0],48)
-        self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs WHERE priority=2").fetchone()[0],7)
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs WHERE priority=2 AND runtime=0").fetchone()[0],7)
         self.assertEqual(session.drain(),55)
         p=session.progress()
         self.assertEqual((p["initial_done"],p["done"],p["pending"],p["gate_active"]),(48,55,0,False))
@@ -66,23 +67,43 @@ class PreparationTests(unittest.TestCase):
         resumed.drain()
         self.assertEqual(len(self.opus.calls),5)
 
-    def test_unprepared_text_is_never_queued_by_presentation(self):
+    def test_unseen_runtime_text_is_queued_and_replaced_without_revisiting_scene(self):
         session=PreparationSession(self.store,self.opus,"game",{"units":units(1)},"model-a")
         session.drain()
         presenter=PreparedPresenter(self.store,"game",session.plan_id,"model-a")
         prepared={"id":"line-0","context":"menu-0","language":"en","text":"PLAY"}
         self.assertEqual(presenter.present(prepared),"JUGAR")
-        unprepared={"id":"not-scanned","context":"scene-new","language":"en","text":"PLAY NOW"}
+        unseen={"id":"not-scanned","context":"scene-new","language":"en","text":"PLAY NOW"}
         before=self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
-        self.assertEqual(presenter.present(unprepared),"PLAY NOW")
-        self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0],before)
+        self.assertEqual(presenter.present(unseen),"PLAY NOW")
+        after=self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
+        self.assertEqual(after,before+1)
+        self.assertEqual(self.store.db.execute("SELECT runtime FROM jobs WHERE source='PLAY NOW'").fetchone()[0],1)
+        session.drain()
+        self.assertEqual(presenter.present(unseen),"JUGAR NOW")
+
+    def test_runtime_jobs_are_prioritized_over_background_inventory(self):
+        session=PreparationSession(self.store,self.opus,"game",{"units":units(55)},"model-a")
+        queued=session.enqueue_runtime_text("en","VISIBLE DIALOG")
+        self.assertTrue(queued["accepted"])
+        job=self.store.claim("game",session.plan_id,"model-a")
+        self.assertEqual(job["source"],"VISIBLE DIALOG")
+        self.assertEqual(job["runtime"],1)
+        self.store.finish(job["id"],job["lease"],"DIÁLOGO VISIBLE")
+
+    def test_runtime_enqueue_is_idempotent(self):
+        session=PreparationSession(self.store,self.opus,"game",{"units":units(1)},"model-a")
+        first=session.enqueue_runtime_text("en","NEW OPTION")
+        second=session.enqueue_runtime_text("en","NEW OPTION")
+        self.assertTrue(first["queued"])
+        self.assertFalse(second["queued"])
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs WHERE runtime=1").fetchone()[0],1)
 
     def test_background_worker_keeps_running_after_play_now(self):
         session=PreparationSession(self.store,self.opus,"game",{"units":units(8)},"model-a")
         session.play_now()
         worker=BackgroundWorker(session,idle_sleep=0.01)
         worker.start()
-        import time
         deadline=time.monotonic()+3
         while time.monotonic()<deadline and session.progress()["done"]<8:
             time.sleep(0.01)
@@ -90,17 +111,20 @@ class PreparationTests(unittest.TestCase):
         self.assertTrue(worker.stop())
         self.assertFalse(worker.alive)
 
-    def test_transient_opus_error_retries_then_completes(self):
+    def test_transient_opus_error_retries_with_backoff_then_completes(self):
         class Flaky:
             def __init__(self): self.calls=0
             def translate(self,language,text):
                 self.calls+=1
-                if self.calls==1: raise TransientOpusError("busy")
+                if self.calls==1: raise TransientOpusError("OPUS_LOCAL_TEMPORARY_FAILURE")
                 return text.replace("PLAY","JUGAR")
         flaky=Flaky()
         session=PreparationSession(self.store,flaky,"game",{"units":units(1)},"model-a")
         self.assertTrue(session.process_one())
         self.assertEqual(session.progress()["pending"],1)
+        retry_after=self.store.db.execute("SELECT retry_after FROM jobs WHERE state='pending'").fetchone()[0]
+        self.assertGreater(retry_after,time.time())
+        self.store.db.execute("UPDATE jobs SET retry_after=0 WHERE state='pending'")
         self.assertTrue(session.process_one())
         self.assertEqual(session.progress()["done"],1)
         self.assertEqual(flaky.calls,2)

@@ -18,16 +18,17 @@ Unity E1 es una implementación limpia. No importa módulos de versiones Unity a
 - UnityPy 1.25.4 como lector de solo lectura para AssetBundles y archivos serializados; versión fijada, acelerador C de typetree desactivado y límites de archivos, bytes, objetos y textos.
 - IDs estables, deduplicación y progreso persistente SQLite.
 - Primeros 48 textos elegibles con prioridad alta; el resto continúa en segundo plano.
-- Ventana inicial máxima de 25 segundos; **Jugar ahora** cierra la espera, no cancela la cola.
-- Un texto no preparado conserva el original y programa reintentos acotados con espera creciente; si la preparación termina después, se actualiza desde la caché sin inferencia en vivo. No hay endpoint ni ruta de inferencia en vivo.
+- Ventana inicial máxima de 25 segundos; Jugar ahora cierra la espera, no cancela la cola.
+- Los textos no encontrados en el inventario no se descartan: el primer intento consulta SQLite y, si hay un fallo de caché, se encola de forma idempotente en la misma cola del OPUS local. El texto original permanece visible hasta que llega una traducción válida.
 
 ## Sección 3 — OPUS local, presentación y lanzamiento
 
-- Adaptador de registro `UnityE1EngineAdapter` (id `unity`, generación `E1`) para el protocolo del Servidor.
+- Adaptador de registro UnityE1EngineAdapter (id unity, generación E1) para el protocolo del Servidor.
 - Contrato de inyección para utilizar la instancia OPUS local del Servidor; exige identidad local, model_id estable y validador semántico del propio motor; no se incorpora un segundo traductor.
-- Servicio local autenticado en 127.0.0.1, con límite de concurrencia y una sola ruta de consulta preparada.
+- Servicio local autenticado en 127.0.0.1, con límite de concurrencia y consulta cache-first. Un cache miss encola trabajo para el mismo OPUS local; no existe una llamada de inferencia desde el hilo principal de Unity ni fallback remoto.
 - Cliente C# compatible con .NET 3.5; las consultas se hacen fuera del hilo de Unity y la presentación vuelve al hilo principal.
 - Fuente de adaptador BepInEx 5 / Unity Mono con hooks de uGUI y TextMeshPro por reflexión, exclusión de campos editables y comprobación de ajuste del texto.
+- Reintentos acotados con espera creciente: cuando OPUS termina, la misma superficie se actualiza sin repetir la escena; si el objeto desaparece o el juego cambia el texto, el resultado obsoleto se descarta.
 - Launcher Windows Mono que pasa el puerto y token de sesión al juego y cierra el servicio al terminar el proceso.
 - Workflow que compila el plugin y empaqueta el loader oficial para Windows x86/x64, con sus avisos y licencias.
 
@@ -39,7 +40,7 @@ Ejecutar:
 
 GitHub Actions valida Windows, Ubuntu y macOS, instala UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
 
-Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, servicio local, el gate de 25 segundos y ciclo de lanzamiento. No prueban la carga dentro de un videojuego distribuido ni sustituyen OPUS real. Los recibos de aceptación son la única vía para certificar perfiles.
+Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, servicio local, el gate de 25 segundos, deduplicación de textos nuevos y presentación asíncrona. No prueban la carga dentro de un videojuego distribuido ni sustituyen OPUS real. Los recibos de aceptación son la única vía para certificar perfiles.
 
 ## Matriz de compatibilidad honesta
 
@@ -56,8 +57,8 @@ La batería de versiones de detección incluye Unity 1.6, 2.6, 3.5, 4.7, 5.6, 20
 
 ## Integración real con el Servidor
 
-El flujo de dos etapas, OPUS local, hashes y restauración está documentado en [SERVER_INTEGRATION.md](SERVER_INTEGRATION.md).
+El flujo de dos etapas, OPUS local, hashes y restauración está documentado en SERVER_INTEGRATION.md.
 
 Este repositorio público de regresiones no contiene el host distribuible del Servidor ni el worker OPUS privado. E1 define el contrato de integración, pero la conexión final con el host/worker real y la compilación del ejecutable del Servidor requieren ese código fuente autorizado. No se inventan endpoints ni se sustituyen los modelos reales por pruebas simuladas.
 
-**No se marca ningún perfil como 100% compatible hasta que exista recibo de instalación, carga del plugin, preparación con OPUS real, presentación dentro de un juego y restauración para ese perfil exacto.**
+Ningún perfil se marca como compatible hasta que exista recibo de instalación, carga del plugin, preparación con OPUS real, traducción de un texto no inventariado durante la partida, presentación dentro del mismo control y restauración para ese perfil exacto.

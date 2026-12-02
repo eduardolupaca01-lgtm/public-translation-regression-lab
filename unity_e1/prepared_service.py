@@ -1,4 +1,4 @@
-"""Authenticated loopback service exposing prepared lookups only (no live translate route)."""
+"""Authenticated loopback bridge for cache-first lookup and local runtime queueing."""
 from __future__ import annotations
 
 import hmac
@@ -103,13 +103,19 @@ class PreparedService:
                         service.session.game_id, service.session.plan_id,
                         service.session.model_id, language, source
                     )
-                    if translated is None or not valid_translation(source, translated):
-                        return self._send(200, {"found": False, "translated": None})
-                    return self._send(200, {"found": True, "translated": translated})
+                    if translated is not None and valid_translation(source, translated):
+                        return self._send(200, {"found": True, "translated": translated})
+                    # A cache miss is not discarded: enqueue it idempotently for the
+                    # same local OPUS worker. Unity's presenter polls this endpoint
+                    # with bounded backoff and updates the same UI object when ready.
+                    queued = service.session.enqueue_runtime_text(language, source)
+                    if queued.get("state") == "queue-full":
+                        return self._send(429, {"found": False, "translated": None})
+                    return self._send(200, {"found": False, "translated": None})
                 except (ValueError, TypeError, UnicodeError):
                     return self._send(400, {"error": "invalid-request"})
                 except Exception:
-                    return self._send(503, {"error": "prepared-store-unavailable"})
+                    return self._send(503, {"error": "runtime-queue-unavailable"})
 
         self.server = BoundedThreadingHTTPServer((self.host, self.requested_port), Handler, max_workers=16)
         self.server.daemon_threads = True

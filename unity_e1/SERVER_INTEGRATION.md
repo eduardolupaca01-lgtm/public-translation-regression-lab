@@ -6,9 +6,9 @@ Este documento define el límite entre el host del Servidor y el motor Unity E1.
 
 El host registra UnityE1EngineAdapter con:
 
-- engine_id = "unity"
-- adapter_generation = "E1"
-- protocol_version = "1"
+- engine_id = unity
+- adapter_generation = E1
+- protocol_version = 1
 
 La detección llama a detect(executable) y devuelve la versión exacta encontrada, plataforma, backend Mono/IL2CPP, arquitectura, cargadores y huella SHA-256 del ejecutable. Detectar no equivale a certificar.
 
@@ -16,13 +16,13 @@ La detección llama a detect(executable) y devuelve la versión exacta encontrad
 
 El host inyecta la instancia OPUS local ya creada por el Servidor. La instancia debe exponer:
 
-- engine_id == "opus-local"
+- engine_id == opus-local
 - is_local is True
 - model_id estable y no vacío
 - translate(source_language, source_text) -> str
 - validate_translation(source_language, source_text, result) -> True
 
-Si falta una de estas garantías, E1 rechaza la sesión. No se crea otro traductor y no existe fallback remoto. El validador semántico sigue siendo propiedad del OPUS del Servidor.
+Si falta una de estas garantías, E1 rechaza la sesión. No se crea otro traductor y no existe fallback remoto. El validador semántico sigue siendo propiedad del OPUS del Servidor. Los fallos temporales de comunicación del worker se clasifican como reintentables; una traducción inválida o rechazada no se presenta.
 
 ## 3. Preparar antes de abrir el juego
 
@@ -48,7 +48,7 @@ El host consulta pending.progress() para mostrar el estado. El plan prepara prim
 - Cancelar antes de lanzar llama a pending.cancel(), detiene el worker y restaura solo los archivos E1 que sigan coincidiendo con su hash.
 - wait_and_launch() existe como ruta de conveniencia para automatización, no para ocultar el estado de preparación a la UI.
 
-La cola de fondo continúa después de abrir el juego. Un fallo de caché no crea trabajos nuevos.
+La cola de preparación continúa después de abrir el juego. El primer texto que no esté en SQLite se encola de forma idempotente en esa misma cola, con prioridad sobre el inventario restante. OPUS lo procesa fuera del hilo de Unity. El plugin conserva el original y reintenta la consulta con backoff; al completarse la traducción, sustituye el texto en el mismo componente. Si el texto cambia o el componente desaparece, no aplica un resultado obsoleto.
 
 ## 5. Sesión del plugin nativo
 
@@ -57,9 +57,9 @@ El host pasa al proceso del juego dos variables de entorno:
 - IA_UNITY_E1_PORT: puerto efímero del servicio local.
 - IA_UNITY_E1_TOKEN: token aleatorio de sesión de 256 bits.
 
-El servicio escucha únicamente en 127.0.0.1, rechaza Origin, exige X-IA-Token, limita concurrencia y publica solamente /v1/prepared-lookup y /v1/status. No publica /translate ni /v1/request.
+El servicio escucha únicamente en 127.0.0.1, rechaza Origin, exige X-IA-Token, limita concurrencia y publica /v1/prepared-lookup y /v1/status. La ruta prepared-lookup es cache-first: devuelve la traducción si existe y, en caso contrario, encola el texto observado para el worker OPUS local. No publica /translate ni /v1/request. La llamada al modelo ocurre solo en el worker del Servidor, nunca en el hilo principal de Unity.
 
-El plugin consulta únicamente traducciones ya preparadas. El acceso a red se ejecuta fuera del hilo de Unity; la lectura y modificación de componentes Unity ocurre en Update, en el hilo principal. Si no hay traducción válida, se conserva el texto original.
+El plugin hace las consultas de red fuera del hilo de Unity. La lectura y modificación de componentes Unity ocurre en Update, en el hilo principal. Si OPUS no responde o rechaza el texto, el original permanece visible; no se crean ventanas superpuestas.
 
 ## 6. Cierre y restauración
 

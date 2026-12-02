@@ -18,15 +18,19 @@ REQUIRED_CHECKS = (
     "initial_priority_batch_settled",
     "play_now_gate",
     "prepared_text_rendered",
-    "cache_miss_kept_original",
-    "no_live_inference",
+    "runtime_cache_miss_enqueued",
+    "runtime_translation_completed",
+    "runtime_same_surface_replaced",
+    "runtime_request_deduplicated",
+    "original_preserved_on_failure",
+    "no_model_call_on_unity_thread",
     "game_closed_cleanly",
     "restore_verified",
 )
 
 
 def validate_acceptance_receipt(receipt: dict) -> dict:
-    if not isinstance(receipt, dict) or receipt.get("schema") != "unity-e1-real-game-acceptance-v1":
+    if not isinstance(receipt, dict) or receipt.get("schema") != "unity-e1-real-game-acceptance-v2":
         return {"valid": False, "reason": "RECEIPT_SCHEMA_INVALID"}
     report = receipt.get("game_profile")
     if not isinstance(report, dict) or not isinstance(report.get("loaders"), list):

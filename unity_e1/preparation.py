@@ -1,4 +1,4 @@
-"""48-first, 25-second preparation scheduler with resumable SQLite state."""
+"""48-first preparation plus asynchronous on-demand runtime translation."""
 from __future__ import annotations
 
 import hashlib
@@ -63,6 +63,10 @@ class PreparationSession:
         self.clock = clock
         self.gate = PreparationGate(store, game_id, self.plan_id, model_id, clock(), max_wait)
 
+    def enqueue_runtime_text(self, language: str, source: str) -> dict:
+        """Add an unseen string to the same durable queue used by the local OPUS worker."""
+        return self.store.enqueue_runtime(self.game_id, self.plan_id, self.model_id, language, source)
+
     def process_one(self) -> bool:
         job = self.store.claim(self.game_id, self.plan_id, self.model_id)
         if job is None:
@@ -96,7 +100,7 @@ class PreparationSession:
 
 
 class BackgroundWorker:
-    """Run the prepared queue independently of the 25-second startup gate."""
+    """Run preparation and observed-text jobs independently of the startup gate."""
     def __init__(self, session: PreparationSession, idle_sleep: float = 0.1):
         self.session = session
         self.idle_sleep = idle_sleep
