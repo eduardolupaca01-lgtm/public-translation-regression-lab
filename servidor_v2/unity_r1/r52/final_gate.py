@@ -23,15 +23,25 @@ def validate_report(r48_report: dict, import_check: str) -> dict:
         raise ValueError("UNITY_R52_WORKER_IMPORT_NOT_PASSED")
     exe_sha = r48_report.get("exe_sha256") or r48_report.get("executable_sha256")
     worker_sha = r48_report.get("worker_sha256") or r48_report.get("runtime_sha256")
+    commit = r48_report.get("commit")
+    run_id = r48_report.get("run_id", r48_report.get("run"))
     if not isinstance(exe_sha, str) or not SHA256.fullmatch(exe_sha):
         raise ValueError("UNITY_R52_EXE_SHA_MISSING")
     if not isinstance(worker_sha, str) or not SHA256.fullmatch(worker_sha):
         raise ValueError("UNITY_R52_WORKER_SHA_MISSING")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("UNITY_R52_COMMIT_MISSING")
+    if not isinstance(run_id, (str, int)) or not str(run_id).isdigit():
+        raise ValueError("UNITY_R52_RUN_ID_MISSING")
     return {
         "schema": "ia-unity-r52-final-delivery-v1",
         "status": "passed",
         "exe_sha256": exe_sha,
         "worker_sha256": worker_sha,
+        # Preserve provenance from R48: the encryption gate must bind this
+        # exact executable and report to the commit and workflow run that built it.
+        "commit": commit,
+        "run_id": str(run_id),
         "r48_validation_status": status,
         "r52_preparation_import": "passed",
         "native_render_certified": bool(r48_report.get("native_render_certified", False)),
