@@ -162,6 +162,17 @@ class LoaderInstallerTests(unittest.TestCase):
             self.assertTrue(marker.is_file())
             self.assertTrue((root / INSTALL_MANIFEST_RELATIVE).is_file())
 
+    def test_low_level_installer_rejects_pilot_without_verified_copy_proof(self):
+        pilot_profile = {
+            "state":"pilot-eligible", "installable":False, "pilot_available":True,
+            "key":"platform=windows;unity=2022.3.17f1;backend=mono;arch=x64;loader=bepinex@5.4.23.6",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(ValueError, "PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED"):
+                install_bepinex5(Path(td), "x64", plugin_bytes(), pilot_profile,
+                                 expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest(),
+                                 allow_pilot=True)
+
     def test_plugin_hash_mismatch_is_rejected_before_install(self):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaisesRegex(ValueError, "PLUGIN_HASH_MISMATCH"):
