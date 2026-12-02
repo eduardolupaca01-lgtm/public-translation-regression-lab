@@ -1,4 +1,4 @@
-"""Authenticated loopback bridge for cache-first lookup and local runtime queueing."""
+"""Authenticated loopback bridge for prepared-only cache-first lookup."""
 from __future__ import annotations
 
 import hmac
