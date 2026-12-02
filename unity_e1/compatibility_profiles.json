@@ -30,35 +30,139 @@
       "6000.3.28f1",
       "6000.6.11f1"
     ],
-    "executable_formats": ["PE", "ELF", "Mach-O", "Mach-O universal"],
-    "runtimes": ["Mono", "IL2CPP", "ambiguous", "unknown"],
-    "architectures": ["x86", "x64", "arm32", "arm64", "universal"]
+    "executable_formats": [
+      "PE",
+      "ELF",
+      "Mach-O",
+      "Mach-O universal"
+    ],
+    "runtimes": [
+      "Mono",
+      "IL2CPP",
+      "ambiguous",
+      "unknown"
+    ],
+    "architectures": [
+      "x86",
+      "x64",
+      "arm32",
+      "arm64",
+      "universal"
+    ]
   },
   "implementation_profiles": {
     "windows-mono-x86-bepinex-5.4.23.6": {
       "state": "source-and-build-validation",
       "certified": false,
-      "ui_surfaces": ["uGUI", "TextMeshPro", "TextMesh", "NGUI", "UI Toolkit", "IMGUI"]
+      "ui_surfaces": [
+        "uGUI",
+        "TextMeshPro",
+        "TextMesh",
+        "NGUI",
+        "UI Toolkit",
+        "IMGUI"
+      ]
     },
     "windows-mono-x64-bepinex-5.4.23.6": {
       "state": "source-and-build-validation",
       "certified": false,
-      "ui_surfaces": ["uGUI", "TextMeshPro", "TextMesh", "NGUI", "UI Toolkit", "IMGUI"]
+      "ui_surfaces": [
+        "uGUI",
+        "TextMeshPro",
+        "TextMesh",
+        "NGUI",
+        "UI Toolkit",
+        "IMGUI"
+      ]
     },
-    "linux-mono": {"state": "detected-only", "certified": false},
-    "macos-mono": {"state": "detected-only", "certified": false},
-    "windows-il2cpp": {"state": "detected-only", "certified": false},
-    "linux-il2cpp": {"state": "detected-only", "certified": false},
-    "macos-il2cpp": {"state": "detected-only", "certified": false}
+    "linux-mono": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "macos-mono": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "windows-il2cpp": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "linux-il2cpp": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "macos-il2cpp": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "windows-il2cpp-x64-bepinex-6.0.0-be.793": {
+      "state": "plugin-build-validated; existing-loader-pilot; not-certified",
+      "certified": false,
+      "loader_installation": "existing-loader-required",
+      "ui_surfaces": [
+        "uGUI",
+        "TextMeshPro",
+        "TextMesh",
+        "NGUI",
+        "UI Toolkit",
+        "IMGUI"
+      ]
+    },
+    "linux-il2cpp-x64-bepinex-6.0.0-be.793": {
+      "state": "plugin-build-validated; existing-loader-pilot; not-certified",
+      "certified": false,
+      "loader_installation": "existing-loader-required",
+      "ui_surfaces": [
+        "uGUI",
+        "TextMeshPro",
+        "TextMesh",
+        "NGUI",
+        "UI Toolkit",
+        "IMGUI"
+      ]
+    },
+    "windows-il2cpp-x86": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "linux-il2cpp-arm": {
+      "state": "detected-only",
+      "certified": false
+    }
   },
   "text_surfaces": {
-    "uGUI": {"state": "initial-native-adapter"},
-    "TextMeshPro": {"state": "setter-and-SetText-hook-source"},
-    "TextMesh": {"state": "reflection-adapter-and-harness"},
-    "NGUI": {"state": "UILabel-reflection-adapter-and-harness"},
-    "UI Toolkit": {"state": "TextElement-reflection-adapter-and-harness"},
-    "IMGUI": {"state": "GUI.Label-and-GUILayout.Label-async-resolver"}
+    "uGUI": {
+      "state": "initial-native-adapter"
+    },
+    "TextMeshPro": {
+      "state": "setter-and-SetText-hook-source"
+    },
+    "TextMesh": {
+      "state": "reflection-adapter-and-harness"
+    },
+    "NGUI": {
+      "state": "UILabel-reflection-adapter-and-harness"
+    },
+    "UI Toolkit": {
+      "state": "TextElement-reflection-adapter-and-harness"
+    },
+    "IMGUI": {
+      "state": "GUI.Label-and-GUILayout.Label-async-resolver"
+    }
   },
   "certified_profiles": [],
-  "acceptance_receipts": []
+  "acceptance_receipts": [],
+  "il2cpp_loader": {
+    "version": "6.0.0-be.793",
+    "installation": "existing-loader-required",
+    "plugin_installation": "plugin-only",
+    "automatic_download": false,
+    "supported_platforms": [
+      "windows",
+      "linux"
+    ],
+    "supported_architectures": [
+      "x64"
+    ]
+  }
 }

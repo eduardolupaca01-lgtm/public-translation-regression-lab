@@ -1,6 +1,6 @@
 # Unity E1 — plan de prueba piloto reversible
 
-Este procedimiento valida el primer perfil implementado: Windows x86/x64 + Unity Mono + BepInEx 5.4.23.6. No se aplica a IL2CPP, Linux, macOS ni a versiones que no coincidan con el perfil detectado.
+Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL2CPP x64 con BepInEx 6.0.0-be.793 existente. No certifica otros runtimes, arquitecturas, loaders ni plataformas.
 
 ## Antes de iniciar
 
@@ -27,6 +27,20 @@ Este procedimiento valida el primer perfil implementado: Windows x86/x64 + Unity
 12. Jugar durante al menos 15 minutos, cambiar escenas y abrir/cerrar menús para comprobar estabilidad, memoria y ausencia de errores repetidos.
 13. Cerrar el juego normalmente. Esperar a que el worker OPUS y el servicio local terminen.
 14. Ejecutar restauración. Debe eliminar solo los archivos instalados por E1 cuyos hashes sigan coincidiendo; ante cualquier conflicto debe detenerse sin borrar datos ajenos.
+
+
+## Piloto IL2CPP — Windows/Linux x64
+
+1. Seleccionar una copia completa del juego, separada de la instalación original, y confirmar que su ejecutable y al menos un marcador de datos Unity coinciden por SHA-256 con el original.
+2. Confirmar expresamente el modo piloto. La confirmación permite una prueba reversible, no certifica compatibilidad.
+3. Verificar backend IL2CPP y arquitectura x64.
+4. Confirmar que el juego ya contiene BepInEx 6.0.0-be.793: BepInEx/core/BepInEx.Unity.IL2CPP.dll, BepInEx/core/BepInEx.Core.dll, BepInEx/LogOutput.log con la versión exacta y Doorstop nativo (winhttp.dll o libdoorstop.so).
+5. Si el loader falta, está en otra versión o falta un componente, abortar sin escribir archivos. Unity E1 no instala ni actualiza BepInEx 6.
+6. Instalar solo UnityE1.IL2CPP.dll y el marcador/recibo E1. Verificar que el hash del plugin coincide con el paquete.
+7. Iniciar el juego y comprobar que BepInEx carga el plugin, Il2CppInterop se inicializa y el runner ejecuta el Pump en el hilo principal.
+8. Probar las superficies UI presentes, los controles editables, las dimensiones y un texto no inventariado que pase por la cola OPUS local y sustituya el texto en el mismo control.
+9. Confirmar que no se ejecuta inferencia en el hilo de Unity y que los fallos conservan el texto original.
+10. Cerrar el juego, detener el worker y el servicio, y restaurar. Solo se deben retirar el plugin y el marcador creados por E1; BepInEx 6 y Doorstop deben permanecer intactos.
 
 ## Evidencia que debe guardarse
 

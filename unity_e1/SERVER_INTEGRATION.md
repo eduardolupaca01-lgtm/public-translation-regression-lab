@@ -32,7 +32,7 @@ El host entrega al adaptador:
 2. Ruta SQLite propia de E1.
 3. SharedOpusAdapter construido con la instancia local.
 4. model_id idéntico al del worker OPUS.
-5. DLL E1 de un paquete verificado y su SHA-256 esperado.
+5. DLL E1 seleccionada por UnityE1EngineAdapter.plugin_variant(report) y su SHA-256 esperado: Mono o IL2CPP, nunca intercambiables.
 6. Confirmación explícita del usuario para el modo piloto y la ruta del juego original; E1 comprueba que el piloto está en otra carpeta no solapada y que el ejecutable original tiene el mismo SHA-256. Sin ambas confirmaciones y esa verificación, el instalador rechaza la operación.
 
 create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, el perfil no se certifica. El host solo puede crear la sesión con pilot_confirmed=True, pilot_copy_confirmed=True y pilot_copy_of=original_game_root después de que el usuario confirme que seleccionó una copia. E1 verifica que la copia y el original no comparten carpeta y que sus ejecutables coinciden por SHA-256. Ese permiso abre un piloto reversible en la copia, no cambia el perfil a certificado.
@@ -77,3 +77,16 @@ La integración final no puede declararse terminada hasta que el código fuente 
 - recoja recibos de aceptación de juegos reales.
 
 El CI de este repositorio prueba contratos con dobles controlados. No certifica por sí solo la integración con el ejecutable distribuible del Servidor ni la carga en un juego real. Un piloto requiere confirmación visible del usuario, una copia separada con el mismo hash de ejecutable y una ruta de restauración; no se presenta como compatibilidad certificada.
+
+
+## 8. Selección de adaptador nativo (preparado; host aún no integrado)
+
+UnityE1EngineAdapter.plugin_variant(report) y plugin_filename(report) exponen la selección de artefacto:
+
+- Windows Mono x86/x64: UnityE1.Mono.dll. Acepta ausencia de loader previo porque el instalador Mono puede instalar BepInEx 5.4.23.6, o una instalación existente con esa versión exacta.
+- Windows/Linux IL2CPP x64: UnityE1.IL2CPP.dll. Exige BepInEx 6.0.0-be.793 existente y detectado. El instalador agrega solamente el plugin y no toca el loader.
+- Otras combinaciones: devuelve None y deben bloquearse antes de escribir archivos o iniciar el juego.
+
+El plugin IL2CPP deriva de BepInEx.Unity.IL2CPP.BasePlugin y registra un runner mediante AddComponent. El runner ejecuta el Pump de presentación en el hilo principal. Los lookups de red continúan en workers. La instalación IL2CPP requiere el runtime assembly, BepInEx.Core, la versión exacta en LogOutput.log y Doorstop nativo.
+
+Este cambio deja lista la variante y su contrato dentro del laboratorio de Unity E1. No registra aún Unity E1 en el host distribuible, no modifica el ejecutable del Servidor y no constituye la integración final.
