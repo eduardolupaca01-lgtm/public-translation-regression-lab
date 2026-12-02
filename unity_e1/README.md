@@ -19,7 +19,7 @@ Unity E1 es una implementación limpia. No importa módulos de versiones Unity a
 - IDs estables, deduplicación y progreso persistente SQLite.
 - Primeros 48 textos elegibles con prioridad alta; el resto continúa en segundo plano.
 - Ventana inicial máxima de 25 segundos; **Jugar ahora** cierra la espera, no cancela la cola.
-- Un texto no preparado conserva el original. No hay endpoint ni ruta de inferencia en vivo.
+- Un texto no preparado conserva el original y programa reintentos acotados con espera creciente; si la preparación termina después, se actualiza desde la caché sin inferencia en vivo. No hay endpoint ni ruta de inferencia en vivo.
 
 ## Sección 3 — OPUS local, presentación y lanzamiento
 
