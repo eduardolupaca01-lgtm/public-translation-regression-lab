@@ -1,9 +1,13 @@
-# Unity E1 Mono loader profile (initial source)
+# Unity E1 — first native loader profile
 
-This is the first loader-specific adapter source, targeting BepInEx 5 on Unity Mono and uGUI. It is intentionally a narrow profile, not a claim that every Unity version is supported.
+**Runtime loader:** official BepInEx 5.4.23.6, Windows x86/x64.  
+**Compile-time API package:** BepInEx.Core 5.4.21 from the official BepInEx NuGet feed. The feed does not publish a stable BepInEx.Core 5.4.23.6 package; the CI restore verified this and the project pins the available 5.4.21 reference API while the packaged runtime loader remains the official 5.4.23.6 release.  
+**Target framework:** .NET Framework 3.5.
 
-The Server launcher must start the authenticated prepared-only loopback service and supply IA_UNITY_E1_PORT and IA_UNITY_E1_TOKEN to the game process. The plugin only reads /v1/prepared-lookup; it has no /translate or enqueue path. Editable InputField text is excluded. Cache misses and layout failures preserve the original text.
+The plugin resolves uGUI Text and TextMeshProUGUI/TextMeshPro at runtime, without hard-linking a specific UI package assembly. Editable uGUI InputField and TMP_InputField surfaces are excluded. Cache misses, invalid translations, destroyed components and layout failures preserve the original text.
 
-The hook schedules cache reads on a worker thread and applies completed results from Unity's Update loop, so network waits do not block the render thread.
+The Server launcher starts the authenticated prepared-only loopback service and supplies IA_UNITY_E1_PORT and IA_UNITY_E1_TOKEN to the game process. The plugin only reads /v1/prepared-lookup; it has no live translate or enqueue route. Cache reads run on bounded worker threads and Unity text access is restricted to the main thread.
 
-Build validation is pending because this repository's public main branch does not contain the distributable Server host or the licensed Unity/BepInEx reference assemblies. Do not mark this profile certified until the exact BepInEx/Unity reference matrix compiles and at least one real Mono game passes load, render, close and restore acceptance.
+The CI workflow compiles the native plugin, verifies the pinned official BepInEx 5.4.23.6 Windows x86 and x64 archives by SHA-256, tests transactional install/restore, packages both architectures and uploads the build artifacts.
+
+**Acceptance boundary:** build and package validation are green, but the profile remains uncertified until the plugin is loaded in a real Unity Mono game, the real Server-owned OPUS worker returns prepared text, both uGUI and TMP rendering are verified, and the game closes/restores cleanly. Detection or compilation alone never certifies a profile.
