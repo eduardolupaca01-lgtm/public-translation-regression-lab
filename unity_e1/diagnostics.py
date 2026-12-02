@@ -82,6 +82,23 @@ ERRORS = {
  "UNITY_E1_SESSION_CLOSED":("warning","La sesión ya está cerrada","Crea una sesión nueva para continuar.",False),
  "UNITY_E1_UNSAFE_DIRECTORY":("error","Se encontró una carpeta insegura","Una carpeta necesaria es un enlace o un archivo. Corrige el conflicto en la copia de prueba.",False),
  "UNITY_E1_WORKER_DID_NOT_STOP":("warning","El worker no se detuvo","Espera a que finalice la solicitud OPUS activa y vuelve a intentar el cierre o la restauración.",True),
+
+ "UNITY_E1_RUNTIME_INPUT_INVALID":("error","Los datos de la solicitud en tiempo de ejecución no son válidos","Comprueba el identificador del juego, el plan de preparación, el modelo OPUS y el idioma antes de enviar el texto.",False),
+ "UNITY_E1_PACKAGE_TARGET_EXISTS":("error","El destino del paquete ya existe","El instalador no sobrescribe archivos. Revisa el archivo de destino en la copia de prueba y resuelve el conflicto sin borrar datos ajenos.",False),
+ "UNITY_E1_ALREADY_INSTALLED":("warning","El paquete ya está instalado","Ya existe un manifiesto de instalación. No repitas la instalación; verifica el estado actual o utiliza la restauración registrada.",False),
+ "UNITY_E1_REMOTE_OR_UNVERIFIED_TRANSLATOR_REJECTED":("error","Se rechazó un traductor remoto o no verificado","La sesión solo acepta el adaptador OPUS local compartido y verificado. No se usará un servicio remoto ni un traductor alternativo.",False),
+ "UNITY_E1_OPUS_MODEL_ID_REQUIRED":("error","Falta el identificador del modelo OPUS","Configura el model_id real del worker OPUS local y utiliza el mismo identificador en la sesión.",False),
+ "UNITY_E1_PLAN_ARGUMENTS_INVALID":("error","Los argumentos del plan de preparación no son válidos","Comprueba los identificadores de juego, plan y modelo, y que el límite inicial de unidades sea mayor que cero.",False),
+ "UNITY_E1_TRANSLATION_INPUT_INVALID":("error","El texto o idioma de traducción no es válido","Envía texto de origen no vacío y selecciona uno de los idiomas admitidos por el adaptador.",False),
+ "UNITY_E1_RUNTIME_PLAN_NOT_FOUND":("error","No se encontró el plan de preparación activo","Vuelve a preparar el juego y comprueba que el identificador del plan y del modelo coincida con la sesión.",False),
+ "UNITY_E1_OPUS_VALIDATION_REJECTED":("error","OPUS rechazó la validación de la traducción","La validación local no aprobó el resultado. Conserva el texto original y revisa el worker OPUS y sus reglas de validación.",False),
+ "UNITY_E1_SHARED_OPUS_CONTRACT_INVALID":("error","El adaptador OPUS local no cumple el contrato requerido","El adaptador debe implementar translate y validate_translation, además de identificarse como OPUS local.",False),
+ "UNITY_E1_PACKAGE_PATH_INVALID":("error","El paquete contiene una ruta de archivo no permitida","El instalador rechazó rutas absolutas, rutas que salen del directorio del paquete o el nombre reservado del manifiesto.",False),
+ "UNITY_E1_RUNTIME_TEXT_INVALID":("error","El texto recibido en tiempo de ejecución no es válido","Comprueba que el texto no esté vacío, no contenga caracteres NUL y no supere el límite de longitud.",False),
+ "UNITY_E1_OPUS_EMPTY_RESULT":("error","OPUS devolvió una traducción vacía","El worker no produjo texto traducido utilizable. Revisa su estado y vuelve a intentar la unidad después de corregirlo.",True),
+ "UNITY_E1_PROFILE_NOT_CERTIFIED":("warning","El perfil no está certificado para esta instalación","Esta ruta de instalación requiere un recibo de aceptación de juego real para el perfil exacto. No instales con un perfil solo detectado o de piloto.",False),
+ "UNITY_E1_MANIFEST_MISSING":("error","Falta el manifiesto de instalación","No se encontró el registro que permite verificar los archivos administrados. No realices una limpieza manual automática.",False),
+ "UNITY_E1_MANIFEST_INVALID":("error","El manifiesto de instalación no es válido","El esquema o la lista de archivos no se puede verificar. Conserva los archivos y revisa el registro antes de restaurar.",False),
 }
 SURFACES=(("ugui","uGUI","uGUI"),("textmeshpro","TextMeshPro","TextMeshPro"),("textmesh","TextMesh","TextMesh"),("ngui","NGUI UILabel","NGUI"),("ui_toolkit","UI Toolkit TextElement","UI Toolkit"),("imgui","IMGUI Label","IMGUI"))
 

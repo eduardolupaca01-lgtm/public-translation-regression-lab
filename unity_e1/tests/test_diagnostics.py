@@ -80,8 +80,12 @@ class DiagnosticsTests(unittest.TestCase):
         # These are environment-variable names, not diagnostic error codes.
         emitted.discard("UNITY_E1_PORT")
         emitted.discard("UNITY_E1_TOKEN")
-        self.assertGreaterEqual(len(emitted),70)
+        self.assertGreaterEqual(len(emitted),85)
         self.assertEqual(emitted-set(ERRORS),set())
+        for code in sorted(emitted):
+            value=diagnose_error(ValueError(code))
+            self.assertEqual(value["code"],code)
+            self.assertNotEqual(value["title"],"Se produjo un error que necesita revisión")
 
     def test_subprocess_timeout_is_retryable_and_does_not_leak_command(self):
         value=diagnose_error(subprocess.TimeoutExpired("secret-command",1),phase="launch")
