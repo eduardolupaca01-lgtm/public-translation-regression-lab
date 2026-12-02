@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <LangVersion>7.3</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);IA_UNITY_R5_NATIVE;IA_UNITY_R9_NATIVE;UNITY_2020_2_OR_NEWER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="UnityStubs.cs" />
+    <Compile Include="../../r5/Flow.cs" />
+    <Compile Include="../../r5/AtomicFrame.cs" />
+    <Compile Include="../../r5/ResidentWindow.cs" />
+    <Compile Include="../../r5/LocalStore.cs" />
+    <Compile Include="../../r8/OwnedRuntime.cs" />
+    <Compile Include="../../r9/SceneFrame.cs" />
+    <Compile Include="../../r9/TextContract.cs" />
+    <Compile Include="../../r9/UnityOwnedHost.cs" />
+    <Compile Include="../../r12/DynamicText.cs" />
+  </ItemGroup>
+</Project>

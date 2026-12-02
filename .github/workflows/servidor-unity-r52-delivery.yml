@@ -26,6 +26,11 @@ jobs:
           python-version: "3.12"
       - name: Run Unity R52 preparation and prepared-only contracts
         run: python -m unittest discover -s servidor_v2/unity_r1/r52 -p "test_*.py" -v
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile R52 native Unity owner integration against API stubs
+        run: dotnet build servidor_v2/unity_r1/r52/native-probe/NativeProbe.csproj --configuration Release --nologo
 
   contracts:
     strategy:
