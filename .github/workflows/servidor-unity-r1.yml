@@ -57,3 +57,5 @@ jobs:
           path: servidor_v2/unity_r1/unity-r1-test-receipt.json
           if-no-files-found: error
           retention-days: 30
+
+# CI repair: validate exhaustive inventory and prepared-only cache misses on the integration PR.
