@@ -10,12 +10,13 @@ from segmented_queue import run_slice,count_context
 
 KEY=re.compile(r"[0-9a-f]{64}\Z")
 class Bridge:
-    def __init__(self,game_root,client,model_identity):
+    def __init__(self,game_root,client,model_identity,preparation=None):
         if not isinstance(model_identity,str) or not model_identity or len(model_identity)>128:raise ValueError("model")
         self.root=Path(game_root);self.client=client;self.model=model_identity
         self.token=secrets.token_hex(32);self.stop=threading.Event()
         self.wake=threading.Event();self.failed=threading.Event()
         self.server=None;self.http=None;self.worker=None
+        self.preparation=preparation
         q=Queue(self.root);q.close()
     def _read(self,key):
         q=Queue(self.root)
@@ -55,18 +56,28 @@ class Bridge:
         return self._read(body["id"])
     def status(self):
         q=Queue(self.root)
-        try:return {"schema":"ia-unity-mailbox-v1","active":not self.stop.is_set() and not self.failed.is_set(),"counts":dict(q.db.execute("SELECT state,count(*) FROM queue WHERE model=? GROUP BY state",(self.model,)))}
+        try:
+            result={"schema":"ia-unity-mailbox-v1","active":not self.stop.is_set() and not self.failed.is_set(),"counts":dict(q.db.execute("SELECT state,count(*) FROM queue WHERE model=? GROUP BY state",(self.model,)))}
+            if self.preparation is not None:result["preparation"]=self.preparation.snapshot()
+            return result
         finally:q.close()
+    def skip_preparation(self):
+        if self.preparation is None:raise ValueError("preparation-unavailable")
+        return self.preparation.skip()
     def _work(self):
         q=None
         try:
             q=Queue(self.root)
             while not self.stop.is_set():
                 state=run_slice(q,self.client,model=self.model)
+                if self.preparation is not None:self.preparation.refresh(q)
                 if state=="idle":self.wake.wait(.1);self.wake.clear()
                 elif state=="retry":self.stop.wait(.25)
         except Exception:
             self.failed.set() # no user paths, source text or secrets in diagnostics
+            if self.preparation is not None:
+                try:self.preparation.fail()
+                except Exception:pass
         finally:
             if q is not None:q.close()
     def start(self):
@@ -88,7 +99,8 @@ class Bridge:
                 return self.send(200,bridge.status())
             def do_POST(self):
                 if not self.allowed():return self.send(403,{"error":"forbidden"})
-                if self.path not in ("/v1/request","/v1/result"):return self.send(404,{"error":"route"})
+                if self.path not in ("/v1/request","/v1/result","/v1/preparation/skip"):return self.send(404,{"error":"route"})
+                if self.path=="/v1/preparation/skip" and bridge.preparation is None:return self.send(404,{"error":"route"})
                 if self.headers.get("Transfer-Encoding") is not None:return self.send(400,{"error":"request"})
                 try:
                     length=int(self.headers.get("Content-Length","0"))
@@ -97,7 +109,11 @@ class Bridge:
                     if len(raw)!=length:raise ValueError("size")
                     body=json.loads(raw)
                     if bridge.failed.is_set() or bridge.stop.is_set():return self.send(503,{"error":"worker-unavailable"})
-                    response=bridge.request(body) if self.path=="/v1/request" else bridge.result(body)
+                    if self.path=="/v1/request":response=bridge.request(body)
+                    elif self.path=="/v1/result":response=bridge.result(body)
+                    else:
+                        if body!={}:raise ValueError("shape")
+                        response=bridge.skip_preparation()
                     self.send(200,response)
                 except (ValueError,TypeError,UnicodeError):self.send(400,{"error":"invalid-request"})
                 except Exception:self.send(503,{"error":"mailbox-unavailable"})

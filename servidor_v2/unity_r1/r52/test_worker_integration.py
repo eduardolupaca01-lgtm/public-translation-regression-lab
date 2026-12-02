@@ -1,4 +1,6 @@
+import json
 import sys
+import urllib.request
 import tempfile
 import unittest
 from pathlib import Path
@@ -102,6 +104,65 @@ class PreparedWorkerIntegrationTests(unittest.TestCase):
                 self.assertEqual(len(client.calls), 48)
             finally:
                 queue.close()
+
+
+    def test_preparation_status_and_skip_endpoint(self):
+        class FakePreparation:
+            def __init__(self):
+                self.skipped = False
+
+            def snapshot(self):
+                return {
+                    "phase": "preparing",
+                    "gate_active": not self.skipped,
+                    "remaining_seconds": 25,
+                }
+
+            def refresh(self, _queue):
+                return self.snapshot()
+
+            def skip(self):
+                self.skipped = True
+                return {
+                    "phase": "user-skip",
+                    "gate_active": False,
+                    "remaining_seconds": 25,
+                }
+
+            def fail(self):
+                self.skipped = True
+
+        with tempfile.TemporaryDirectory() as directory:
+            preparation = FakePreparation()
+            bridge = Bridge(Path(directory), FakeLocalOPUS(), MODEL, preparation=preparation)
+            port = bridge.start()
+            try:
+                status_request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/status",
+                    headers={"X-IA-Token": bridge.token},
+                )
+                with urllib.request.urlopen(status_request, timeout=5) as response:
+                    status = json.loads(response.read().decode("utf-8"))
+                self.assertEqual(status["preparation"]["phase"], "preparing")
+                self.assertTrue(status["preparation"]["gate_active"])
+
+                skip_request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/preparation/skip",
+                    data=b"{}",
+                    headers={
+                        "X-IA-Token": bridge.token,
+                        "Content-Type": "application/json",
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(skip_request, timeout=5) as response:
+                    skipped = json.loads(response.read().decode("utf-8"))
+                self.assertEqual(skipped["phase"], "user-skip")
+                self.assertFalse(skipped["gate_active"])
+                self.assertTrue(preparation.skipped)
+            finally:
+                bridge.close(timeout=5)
+
 
 
 if __name__ == "__main__":
