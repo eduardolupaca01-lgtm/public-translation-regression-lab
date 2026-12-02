@@ -2,9 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from unity_e1.engine_adapter import UnityE1EngineAdapter
-from unity_e1.tests.test_probe import make_pe
-from unity_e1.server_adapter import SharedOpusAdapter
+from unity_r1.engine_adapter import UnityR1EngineAdapter
+from unity_r1.tests.test_probe import make_pe
+from unity_r1.server_adapter import SharedOpusAdapter
 
 
 class LocalOpus:
@@ -17,7 +17,7 @@ class LocalOpus:
 
 class EngineAdapterTests(unittest.TestCase):
     def test_adapter_identifies_as_unity_r1_and_detects_game(self):
-        adapter = UnityE1EngineAdapter()
+        adapter = UnityR1EngineAdapter()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             exe = root / "Demo.exe"
@@ -31,38 +31,38 @@ class EngineAdapterTests(unittest.TestCase):
         self.assertEqual(report["unity_version"], "2022.3.17f1")
 
     def test_adapter_requires_server_local_opus_contract(self):
-        adapter = UnityE1EngineAdapter()
+        adapter = UnityR1EngineAdapter()
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaisesRegex(ValueError, "SERVER_LOCAL_OPUS"):
                 adapter.create_session(Path(td)/"missing.exe", Path(td)/"cache.sqlite3", object(), "m")
 
     def test_adapter_selects_native_plugin_by_runtime_and_architecture(self):
-        adapter = UnityE1EngineAdapter()
+        adapter = UnityR1EngineAdapter()
         self.assertEqual(adapter.plugin_variant({"platform": "windows", "backend": "mono", "architecture": "x86", "loaders": []}), "mono")
-        self.assertEqual(adapter.plugin_filename({"platform": "windows", "backend": "mono", "architecture": "x64", "loaders": []}), "UnityE1.Mono.dll")
+        self.assertEqual(adapter.plugin_filename({"platform": "windows", "backend": "mono", "architecture": "x64", "loaders": []}), "UnityR1.Mono.dll")
         self.assertEqual(adapter.plugin_variant({"platform": "linux", "backend": "il2cpp", "architecture": "x64", "loaders": [{"id": "bepinex", "version": "6.0.0-be.793"}]}), "il2cpp")
-        self.assertEqual(adapter.plugin_filename({"platform": "windows", "backend": "il2cpp", "architecture": "x64", "loaders": [{"id": "bepinex", "version": "6.0.0-be.793"}]}), "UnityE1.IL2CPP.dll")
+        self.assertEqual(adapter.plugin_filename({"platform": "windows", "backend": "il2cpp", "architecture": "x64", "loaders": [{"id": "bepinex", "version": "6.0.0-be.793"}]}), "UnityR1.IL2CPP.dll")
         self.assertIsNone(adapter.plugin_variant({"platform": "macos", "backend": "il2cpp", "architecture": "x64", "loaders": [{"id": "bepinex", "version": "6.0.0-be.793"}]}))
         self.assertIsNone(adapter.plugin_variant({"platform": "windows", "backend": "il2cpp", "architecture": "x64", "loaders": []}))
 
     def test_adapter_can_diagnose_pre_session_error(self):
-        adapter = UnityE1EngineAdapter()
-        value = adapter.diagnose(ValueError("UNITY_E1_PLUGIN_HASH_MISMATCH"), phase="installation")
-        self.assertEqual(value["code"], "UNITY_E1_PLUGIN_HASH_MISMATCH")
+        adapter = UnityR1EngineAdapter()
+        value = adapter.diagnose(ValueError("UNITY_R1_PLUGIN_HASH_MISMATCH"), phase="installation")
+        self.assertEqual(value["code"], "UNITY_R1_PLUGIN_HASH_MISMATCH")
         self.assertEqual(value["phase"], "instalación")
 
     def test_adapter_returns_compatibility_report_without_session(self):
-        adapter = UnityE1EngineAdapter()
+        adapter = UnityR1EngineAdapter()
         report = {
             "platform": "windows", "unity_version": "2022.3.17f1", "version_confidence": "exact",
             "backend": "mono", "architecture": "x64", "loaders": [], "executable_sha256": "a" * 64,
         }
         value = adapter.compatibility_report(report)
-        self.assertEqual(value["schema"], "unity-e1-compatibility-report-v1")
-        self.assertEqual(value["selected_plugin"]["filename"], "UnityE1.Mono.dll")
+        self.assertEqual(value["schema"], "unity-r1-compatibility-report-v1")
+        self.assertEqual(value["selected_plugin"]["filename"], "UnityR1.Mono.dll")
 
-    def test_diagnostics_are_scoped_to_unity_e1(self):
-        adapter = UnityE1EngineAdapter()
+    def test_diagnostics_are_scoped_to_unity_r1(self):
+        adapter = UnityR1EngineAdapter()
         self.assertEqual(adapter.protocol_version, "1")
 
 
