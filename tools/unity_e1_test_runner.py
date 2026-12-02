@@ -1,0 +1,24 @@
+from __future__ import annotations
+import json, platform, sys, time, unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+suite = unittest.TestLoader().discover(str(ROOT / "unity_e1" / "tests"), pattern="test_*.py", top_level_dir=str(ROOT))
+result = unittest.TestResult()
+started = time.time()
+suite.run(result)
+receipt = {
+    "schema": "unity-e1-ci-receipt-v1",
+    "platform": platform.platform(),
+    "python": platform.python_version(),
+    "started_unix": started,
+    "duration_seconds": round(time.time() - started, 3),
+    "tests_run": result.testsRun,
+    "failures": len(result.failures),
+    "errors": len(result.errors),
+    "skipped": len(result.skipped),
+    "status": "passed" if result.wasSuccessful() else "failed",
+}
+(ROOT / "unity-e1-test-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+print(json.dumps(receipt, indent=2))
+sys.exit(0 if result.wasSuccessful() else 1)
