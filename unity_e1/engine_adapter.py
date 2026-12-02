@@ -7,6 +7,9 @@ from .game_launcher import prepare_game
 from .probe import inspect_game
 from .runtime import UnityE1Session
 from .server_adapter import SharedOpusAdapter
+from .acceptance import load_certified_profiles
+from .profiles import evaluate_profile
+from .diagnostics import build_compatibility_report, build_session_diagnostics, diagnose_error
 
 
 class UnityE1EngineAdapter:
@@ -17,6 +20,17 @@ class UnityE1EngineAdapter:
 
     def detect(self, executable: str | Path) -> dict:
         return inspect_game(executable)
+
+    def compatibility_report(self, executable_or_report) -> dict:
+        """Return detected support, loader prerequisites and UI evidence."""
+        report = executable_or_report if isinstance(executable_or_report, dict) else self.detect(executable_or_report)
+        registry = Path(__file__).resolve().with_name("compatibility_profiles.json")
+        profile = evaluate_profile(report, load_certified_profiles(registry))
+        return build_compatibility_report(report, profile)
+
+    def diagnose(self, error: object, *, report: dict | None = None, profile: dict | None = None, phase: str | None = None) -> dict:
+        """Explain a failure even when session creation or installation did not finish."""
+        return diagnose_error(error, report=report, profile=profile, phase=phase)
 
     def plugin_variant(self, report: dict) -> str | None:
         """Select a native artifact only for a supported runtime/loader combination."""
@@ -59,6 +73,7 @@ class UnityE1EngineAdapter:
         return session.restore(game_closed=game_closed)
 
     def diagnostics(self, session: UnityE1Session) -> dict:
+        state = build_session_diagnostics(session)
         return {
             "engine_id": self.engine_id,
             "adapter_generation": self.adapter_generation,
@@ -70,4 +85,7 @@ class UnityE1EngineAdapter:
                 "counts": session.inventory_report.get("counts"),
                 "unsupported_extensions": session.inventory_report.get("unsupported_extensions", []),
             },
+            "diagnostics": state,
+            "compatibility": state["compatibility"],
+            "last_diagnostic": state["diagnostic"],
         }
