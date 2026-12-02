@@ -130,7 +130,7 @@ class PendingUnityLaunch:
 
 def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
                  cwd=None, env=None, popen_factory=subprocess.Popen,
-                 start_worker=True) -> PendingUnityLaunch:
+                 start_worker=True, loader_archive: bytes | None = None) -> PendingUnityLaunch:
     """Install/verify, scan, start OPUS preparation and return without launching."""
     if session.profile.get("state") != "certified" or not session.profile.get("installable"):
         raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
@@ -141,7 +141,7 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
 
     try:
         # Idempotent only when E1's install receipt and every owned file still match.
-        session.install(plugin_dll, plugin_sha256=plugin_sha256)
+        session.install(plugin_dll, plugin_sha256=plugin_sha256, loader_archive=loader_archive)
         session.prepare()
         endpoint = session.start_prepared_service(start_worker=start_worker)
         process_env = os.environ.copy()
@@ -167,13 +167,13 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
 
 def launch_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
                 cwd=None, env=None, popen_factory=subprocess.Popen,
-                start_worker=True) -> RunningUnityGame:
+                start_worker=True, loader_archive: bytes | None = None) -> RunningUnityGame:
     """Convenience path: wait for initial preparation or 25s timeout, then launch.
 
     Server UI should call prepare_game() instead and expose pending.play_now().
     """
     pending = prepare_game(
         session, plugin_dll, plugin_sha256, args, cwd=cwd, env=env,
-        popen_factory=popen_factory, start_worker=start_worker
+        popen_factory=popen_factory, start_worker=start_worker, loader_archive=loader_archive
     )
     return pending.wait_and_launch()
