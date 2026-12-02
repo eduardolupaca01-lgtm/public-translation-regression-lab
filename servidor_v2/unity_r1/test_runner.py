@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parent
 SERVER_ROOT = ROOT.parent
 if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
-import unity_r1  # noqa: F401; registers the temporary legacy import alias for existing tests.
+import unity_r1  # noqa: F401; ensure the R1 package is importable for test discovery.
 loader = unittest.TestLoader()
 discovered = loader.discover(str(ROOT / "tests"), pattern="test_*.py", top_level_dir=str(SERVER_ROOT))
 if len(sys.argv) > 1:
