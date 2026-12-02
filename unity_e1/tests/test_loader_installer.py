@@ -3,6 +3,7 @@ import hashlib
 import json
 import tempfile
 import shutil
+import os
 import unittest
 import zipfile
 from pathlib import Path
@@ -151,14 +152,14 @@ class LoaderInstallerTests(unittest.TestCase):
                              expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             plugin = root / PLUGIN_RELATIVE
             manifest_path = root / INSTALL_MANIFEST_RELATIVE
-            original_unlink = Path.unlink
+            original_unlink = os.unlink
             def fail_on_manifest(path, *args, **kwargs):
-                if path == manifest_path:
+                if os.path.normcase(os.fspath(path)) == os.path.normcase(str(manifest_path)):
                     raise PermissionError("simulated manifest delete failure")
                 return original_unlink(path, *args, **kwargs)
-            # Patch the concrete platform path class; Path is a factory class on
-            # Windows/macOS and patching it does not intercept concrete unlink calls.
-            with patch.object(type(manifest_path), "unlink", new=fail_on_manifest):
+            # Patch the filesystem primitive so the failure is deterministic on
+            # PosixPath and WindowsPath implementations alike.
+            with patch("os.unlink", new=fail_on_manifest):
                 result = restore_bepinex5(root, game_closed=True)
             self.assertFalse(result["restored"])
             self.assertEqual(plugin.read_bytes(), plugin_bytes())
