@@ -4,7 +4,7 @@ Este documento define el límite entre el host del Servidor y el motor Unity R1.
 
 ## 1. Identidad del motor
 
-El host registra UnityE1EngineAdapter con:
+El host registra UnityR1EngineAdapter con:
 
 - engine_id = unity
 - adapter_generation = R1
@@ -34,7 +34,7 @@ El host entrega al adaptador:
 2. Ruta SQLite propia de Unity R1.
 3. UnityR1Runtime construye la instancia OPUS local de esa sesión a partir de los modelos empaquetados y la entrega al SharedOpusAdapter.
 4. model_id idéntico al del worker OPUS.
-5. DLL interna seleccionada por UnityE1EngineAdapter.plugin_variant(report) y su SHA-256 esperado: Mono o IL2CPP, nunca intercambiables.
+5. DLL interna seleccionada por UnityR1EngineAdapter.plugin_variant(report) y su SHA-256 esperado: Mono o IL2CPP, nunca intercambiables.
 6. Confirmación explícita del usuario para el modo piloto y la ruta del juego original; Unity R1 comprueba que el piloto está en otra carpeta no solapada y que el ejecutable original tiene el mismo SHA-256. Sin ambas confirmaciones y esa verificación, el instalador rechaza la operación.
 
 create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, el perfil no se certifica. El host solo puede crear la sesión con pilot_confirmed=True, pilot_copy_confirmed=True y pilot_copy_of=original_game_root después de que el usuario confirme que seleccionó una copia. Unity R1 verifica que la copia y el original no comparten carpeta y que sus ejecutables coinciden por SHA-256. Ese permiso abre un piloto reversible en la copia, no cambia el perfil a certificado.
@@ -65,7 +65,7 @@ El plugin hace las consultas de red fuera del hilo de Unity. La lectura y modifi
 
 ## 6. Cierre y restauración
 
-Al terminar el proceso, el host debe esperar a que el juego esté cerrado, cerrar el servicio y el worker, y llamar a restore(session, game_closed=True). Si el worker no se detuvo o el juego sigue abierto, la restauración no se fuerza. Si cualquier archivo administrado fue modificado desde la instalación, E1 conserva todo y devuelve un conflicto en vez de borrar datos ajenos.
+Al terminar el proceso, el host debe esperar a que el juego esté cerrado, cerrar el servicio y el worker, y llamar a restore(session, game_closed=True). Si el worker no se detuvo o el juego sigue abierto, la restauración no se fuerza. Si cualquier archivo administrado fue modificado desde la instalación, Unity R1 conserva todo y devuelve un conflicto en vez de borrar datos ajenos.
 
 ## 7. Integración implementada en el host Windows
 
@@ -83,7 +83,7 @@ CI comprueba los contratos del motor, el host, el empaquetado, los harness C# y 
 
 ## 8. Selección de adaptador nativo conectada al host Windows
 
-UnityE1EngineAdapter.plugin_variant(report) y plugin_filename(report) exponen la selección de artefacto:
+UnityR1EngineAdapter.plugin_variant(report) y plugin_filename(report) exponen la selección de artefacto:
 
 - Windows Mono x86/x64: UnityE1.Mono.dll. Acepta ausencia de loader previo porque el instalador Mono puede instalar BepInEx 5.4.23.6, o una instalación existente con esa versión exacta.
 - Windows/Linux IL2CPP x64: UnityE1.IL2CPP.dll. Exige BepInEx 6.0.0-be.793 existente y detectado. El instalador agrega solamente el plugin y no toca el loader.
@@ -98,8 +98,8 @@ El host registra la variante seleccionada por el informe de compatibilidad y sol
 
 Unity R1 expone resultados estructurados desde el host Windows distribuible:
 
-- UnityE1EngineAdapter.diagnose convierte errores de detección/instalación en un diagnóstico en español, incluso si no llegó a crearse una sesión.
-- UnityE1EngineAdapter.compatibility_report produce la matriz, los requisitos del loader, las superficies UI y el estado de certificación.
+- UnityR1EngineAdapter.diagnose convierte errores de detección/instalación en un diagnóstico en español, incluso si no llegó a crearse una sesión.
+- UnityR1EngineAdapter.compatibility_report produce la matriz, los requisitos del loader, las superficies UI y el estado de certificación.
 - session.diagnostics combina último error, instalación, inventario, preparación y servicio.
 - GET /v1/diagnostics y GET /v1/compatibility están disponibles en el servicio local autenticado cuando la sesión está activa.
 
