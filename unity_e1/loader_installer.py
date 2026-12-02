@@ -270,8 +270,10 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
 def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes,
                     profile: dict, *, expected_plugin_sha256: str,
                     archive_bytes: bytes | None = None, fetcher=None) -> dict:
-    if not profile.get("installable") or profile.get("state") != "certified":
-        raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
+    certified = bool(profile.get("installable") and profile.get("state") == "certified")
+    pilot = bool(allow_pilot and profile.get("pilot_available") and profile.get("state") == "pilot-eligible")
+    if not (certified or pilot):
+        raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
     profile_key = str(profile.get("key", ""))
     if not profile_key.startswith("platform=windows;"):
         raise ValueError("UNITY_E1_PROFILE_PLATFORM_UNSUPPORTED")
