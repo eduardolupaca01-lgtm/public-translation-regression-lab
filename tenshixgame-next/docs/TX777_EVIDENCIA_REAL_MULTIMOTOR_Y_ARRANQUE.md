@@ -28,7 +28,7 @@ La fuente anterior no estaba correctamente graduada en la primera matriz R1. Los
 | GameMaker data.win | [42658820993](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42658820993) | GUI+V95 escribe cuatro cadenas JA en STRG de `data.win` sintético, punteros y SHA verificados | Juego ejecutable GameMaker, límites de variantes |
 | Light.vn 1.9.7 | [42655275676](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42655275676) | GUI+V95 instala guiones y recursos F10, protege F10 del autor y rollback por SHA | EXE Light.vn jugable, render o pulsación de F10 en escena |
 
-Las ocho filas originales de TX776 infravaloraban las pruebas del verdadero runtime de Godot y algunas de Java/i18next/VNM. **Se corrigió la matriz machine-readable** `TX776_MATRIZ_MOTORES_17_CONTRATO.json` para conservar el estado histórico y los IDs de CI, sin marcar como `installer_enabled` a ningún motor todavía no importado.
+Las ocho filas originales de TX776 infravaloraban las pruebas del verdadero runtime de Godot y algunas de Java/i18next/VNM. **Se corrigió la matriz machine-readable** `TX776_MATRIZ_MOTORES_16_CONTRATO.json` para conservar el estado histórico y los IDs de CI, sin marcar como `installer_enabled` a ningún motor todavía no importado.
 
 ### Clasificación verificable
 
