@@ -49,7 +49,7 @@ class RunningUnityGame:
         return True
 
 
-def launch_game(session, plugin_dll: bytes, args=None, *, cwd=None, env=None,
+def launch_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *, cwd=None, env=None,
                 popen_factory=subprocess.Popen, start_worker=True) -> RunningUnityGame:
     """Install if necessary, prepare inventory, start loopback bridge, then launch.
 
@@ -65,7 +65,7 @@ def launch_game(session, plugin_dll: bytes, args=None, *, cwd=None, env=None,
 
     try:
         # Idempotent only when E1's install receipt and every owned file still match.
-        session.install(plugin_dll)
+        session.install(plugin_dll, plugin_sha256=plugin_sha256)
         session.prepare()
         endpoint = session.start_prepared_service(start_worker=start_worker)
         process_env = os.environ.copy()
