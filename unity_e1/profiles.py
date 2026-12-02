@@ -28,7 +28,7 @@ def evaluate_profile(report: dict, certified_profiles: set[str] | None = None) -
         and report.get("unity_version") is not None
         and report.get("version_confidence") == "exact"
         and report.get("backend") in {"mono", "il2cpp"}
-        and report.get("architecture") in {"x86", "x64", "arm64", "universal"}
+        and report.get("architecture") in {"x86", "x64", "arm32", "arm64", "universal"}
     )
     loaders = report.get("loaders", [])
     no_loader = len(loaders) == 0
