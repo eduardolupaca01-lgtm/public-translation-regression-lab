@@ -2,8 +2,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unity_e1.acceptance import REQUIRED_CHECKS, load_certified_profiles, validate_acceptance_receipt
-from unity_e1.profiles import profile_key
+from unity_r1.acceptance import REQUIRED_CHECKS, load_certified_profiles, validate_acceptance_receipt
+from unity_r1.profiles import profile_key
 
 
 def valid_receipt(backend="mono", platform="windows", architecture="x64"):
@@ -16,12 +16,12 @@ def valid_receipt(backend="mono", platform="windows", architecture="x64"):
     checks = {name: True for name in REQUIRED_CHECKS}
     if backend == "mono":
         checks.update({"mono_plugin_loaded": True, "mono_update_pumped": True})
-        adapter_id = "unity-e1-mono"
+        adapter_id = "unity-r1-mono"
     else:
         checks.update({"il2cpp_interop_initialized": True, "il2cpp_runner_pumped": True})
-        adapter_id = "unity-e1-il2cpp"
+        adapter_id = "unity-r1-il2cpp"
     return {
-        "schema": "unity-e1-real-game-acceptance-v3", "adapter_id": adapter_id,
+        "schema": "unity-r1-real-game-acceptance-v3", "adapter_id": adapter_id,
         "profile_key": profile_key(report), "game_profile": report,
         "game_build_sha256": "a" * 64, "plugin_sha256": "b" * 64,
         "server_commit": "c" * 40, "opus_model_id": "opus-local-verified", "checks": checks,
@@ -70,7 +70,7 @@ class AcceptanceReceiptTests(unittest.TestCase):
             path = Path(td) / "compatibility_profiles.json"
             receipt = valid_receipt()
             path.write_text(json.dumps({
-                "schema": "unity-e1-compatibility-registry-v1",
+                "schema": "unity-r1-compatibility-registry-v1",
                 "certified_profiles": [receipt["profile_key"]], "acceptance_receipts": []
             }), encoding="utf-8")
             self.assertEqual(load_certified_profiles(path), set())
@@ -81,7 +81,7 @@ class AcceptanceReceiptTests(unittest.TestCase):
             good, bad = valid_receipt(), valid_receipt()
             bad["checks"]["real_opus_inference"] = False
             path.write_text(json.dumps({
-                "schema": "unity-e1-compatibility-registry-v1", "acceptance_receipts": [good, bad]
+                "schema": "unity-r1-compatibility-registry-v1", "acceptance_receipts": [good, bad]
             }), encoding="utf-8")
             self.assertEqual(load_certified_profiles(path), {good["profile_key"]})
 
