@@ -105,3 +105,5 @@ El catálogo ERRORS cubre los códigos de fallo emitidos por los módulos del mo
 La matriz nativa es Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL2CPP x64 con BepInEx 6.0.0-be.793 preinstalado. Las demás combinaciones se detectan pero no se modifican. Ninguna fila queda certificada solo por compilar o pasar un harness; se exige un recibo de juego real para el perfil exacto.
 
 <!-- Unity R1 integration verification trigger: exhaustive inventory and prepared-only build -->
+
+<!-- Unity R1 final integration verification trigger 2026-12-02 -->
