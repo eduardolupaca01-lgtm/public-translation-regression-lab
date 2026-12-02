@@ -59,3 +59,5 @@ jobs:
           retention-days: 30
 
 # Re-run full Unity R1 contracts and Windows delivery after inventory/prepared-only fixes.
+
+# PR validation: integration fixes must pass on both Windows and Ubuntu.
