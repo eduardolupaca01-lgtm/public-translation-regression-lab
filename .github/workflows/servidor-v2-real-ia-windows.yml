@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/servidor-r44-mv-nwbin
+      - feature/servidor-multimotor-clean-20261202
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/rpgxp/**"
