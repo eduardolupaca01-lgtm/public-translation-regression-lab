@@ -20,17 +20,23 @@ class FullE1FlowTests(unittest.TestCase):
             data=root/"Demo_Data"; (data/"Managed").mkdir(parents=True)
             (data/"Managed"/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
             (root/"UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
-            (root/"BepInEx").mkdir()
-            (root/"BepInEx"/"UnityE1.loader.json").write_text('{"loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
+            bepinex=root/"BepInEx"
+            (bepinex/"core").mkdir(parents=True)
+            (bepinex/"core"/"BepInEx.dll").write_bytes(b"existing-loader")
+            (bepinex/"UnityE1.loader.json").write_text('{"loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
             catalog=root/"Localization"/"en"; catalog.mkdir(parents=True)
             (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
             from unity_e1.probe import inspect_game
             report=inspect_game(exe)
             session=UnityE1Session(exe,root/"IA Traductora"/"cache.sqlite3",FakeOpus(),"model-e1",{profile_key(report)})
+            plugin = b"MZ" + (b"\0" * 510)
             try:
-                manifest=session.install({"UnityE1.plugin":b"fixture-plugin"})
-                self.assertEqual(manifest["schema"],"unity-e1-install-v1")
+                manifest=session.install(plugin)
+                self.assertEqual(manifest["schema"],"unity-e1-loader-install-v1")
+                plugin_path=bepinex/"plugins"/"IA Traductora"/"UnityE1.Mono.dll"
+                self.assertEqual(plugin_path.read_bytes(),plugin)
                 started=session.prepare()
+                self.assertTrue(started["inventory_complete"])
                 self.assertEqual(started["inventory"]["text_units"],2)
                 session.preparation.drain()
                 line={"id":"menu.play","context":"menu","language":"en","text":"PLAY"}
@@ -38,10 +44,14 @@ class FullE1FlowTests(unittest.TestCase):
                 unknown={"id":"scene.unknown","context":"scene-new","language":"en","text":"PLAY NOW"}
                 self.assertEqual(session.present(unknown),"PLAY NOW")
                 self.assertEqual(session.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0],2)
-                restored=session.restore()
+                restored=session.restore(game_closed=True)
                 self.assertTrue(restored["restored"])
+                self.assertFalse(plugin_path.exists())
+                self.assertTrue((bepinex/"core"/"BepInEx.dll").exists())
+                self.assertTrue((bepinex/"UnityE1.loader.json").exists())
             finally:
                 session.close()
 
 
-if __name__ == "__main__": unittest.main()
+if __name__ == "__main__":
+    unittest.main()
