@@ -14,11 +14,12 @@ from .unitypy_reader import BINARY_SUFFIXES, scan_binary_assets
 
 TEXT_SUFFIXES = {".json", ".csv", ".xml", ".yaml", ".yml", ".txt", ".ini", ".po", ".properties", ".strings", ".asset", ".prefab", ".unity", ".bytes", ".textasset"}
 SKIP_DIRS = {"ia traductora", "bepinex", "melonloader", ".git", "temp", "obj", "library", "logs", "crash reports"}
-MAX_FILES = 5000
-MAX_FILE_BYTES = 2 * 1024 * 1024
-MAX_TOTAL_BYTES = 128 * 1024 * 1024
-MAX_TEXT_CHARS = 100_000
-MAX_UNITS_PER_TEXT_FILE = 20_000
+# No product-level file, total-byte, or text-count ceiling.
+MAX_FILES = None
+MAX_FILE_BYTES = None
+MAX_TOTAL_BYTES = None
+MAX_TEXT_CHARS = None
+MAX_UNITS_PER_TEXT_FILE = None
 JAPANESE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff]")
 ENGLISH_CUES = {"play", "start", "continue", "options", "save", "load", "exit", "attack", "menu", "welcome", "press", "select", "new", "game", "yes", "no", "hello", "open", "close", "settings", "back", "next", "return", "inventory", "quest", "use", "cancel", "confirm", "level", "quit", "pause", "resume", "shop", "buy", "sell", "item", "equip", "skill", "magic", "fight", "talk", "choose", "enter", "leave", "accept", "decline", "the", "and", "you", "your", "this", "that", "is", "are", "was", "were", "to", "of", "in", "on", "for", "with", "not", "have", "will", "what", "where", "when", "who", "why", "how", "please", "thank"}
 
@@ -30,6 +31,9 @@ def source_language(text: str, declared: str | None = None) -> str | None:
         return "ja"
     words = set(re.findall(r"[A-Za-z]+", text.casefold()))
     if words & ENGLISH_CUES:
+        return "en"
+    # Include ordinary Latin-script UI strings even without an English cue word.
+    if re.search(r"[A-Za-z]", text):
         return "en"
     return None
 
@@ -52,7 +56,7 @@ def _path_language(path: str) -> str | None:
 
 
 def _entry(game_id: str, path: str, context: str, text: object, language: str | None = None, supplied_id: str = "") -> dict | None:
-    if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_CHARS:
+    if not isinstance(text, str) or not text.strip():
         return None
     lang = source_language(text, language) or _path_language(path)
     if lang not in {"en", "ja"}:
@@ -187,7 +191,7 @@ def _parse_unity_yaml(raw: str, game_id: str, path: str) -> list[dict]:
 
 def decode_resource_text(raw: bytes) -> str | None:
     """Decode bounded UTF-8/UTF-16 text without treating arbitrary binary as text."""
-    if not raw or len(raw) > MAX_FILE_BYTES:
+    if not raw:
         return None
     try:
         if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -264,8 +268,8 @@ def parse_text_resource(raw: bytes, game_id: str, path: str) -> list[dict]:
     return []
 
 
-def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files: int = MAX_FILES,
-                   max_total_bytes: int = MAX_TOTAL_BYTES, include_binary_assets: bool = True,
+def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files: int | None = None,
+                   max_total_bytes: int | None = None, include_binary_assets: bool = True,
                    unitypy_module=None) -> dict:
     requested_root = Path(game_root).expanduser().absolute()
     if requested_root.is_symlink():
@@ -278,7 +282,7 @@ def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files
     scanned = skipped = total_bytes = 0
     unsupported = set()
     stack = [root]
-    while stack and scanned < max_files and total_bytes < max_total_bytes:
+    while stack and (max_files is None or scanned < max_files) and (max_total_bytes is None or total_bytes < max_total_bytes):
         current = stack.pop()
         try:
             children = sorted(current.iterdir(), key=lambda p: p.name.casefold())
@@ -304,7 +308,7 @@ def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files
                 if child.suffix and child.suffix.casefold() not in BINARY_SUFFIXES:
                     unsupported.add(child.suffix.casefold())
                 continue
-            if st.st_size <= 0 or st.st_size > MAX_FILE_BYTES or total_bytes + st.st_size > max_total_bytes:
+            if st.st_size <= 0 or (max_total_bytes is not None and total_bytes + st.st_size > max_total_bytes):
                 skipped += 1
                 continue
             try:
@@ -331,7 +335,7 @@ def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files
                 rows.append(row)
 
     rows.sort(key=lambda r: (r["priority"], r["source_path"].casefold(), r["context"], r["id"]))
-    text_complete = not stack and scanned < max_files and total_bytes < max_total_bytes
+    text_complete = not stack and (max_files is None or scanned < max_files) and (max_total_bytes is None or total_bytes < max_total_bytes)
     return {
         "schema": "unity-e1-inventory-v1",
         "game_id": game_id,
