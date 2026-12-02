@@ -182,6 +182,15 @@ class ProbeTests(unittest.TestCase):
                 report=inspect_game(exe)
                 self.assertEqual(report["unity_version"],version)
 
+    def test_large_player_files_are_still_scanned_for_version_metadata(self):
+        from unity_e1.probe import _read_version
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "large-player.bin"
+            with path.open("wb") as stream:
+                stream.write(b"Unity 6000.6.11f1\\0")
+                stream.truncate(64 * 1024 * 1024 + 1)
+            self.assertIn("6000.6.11f1", _read_version(path))
+
     def test_version_parser_keeps_base_version_and_ignores_unity_suffix(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
