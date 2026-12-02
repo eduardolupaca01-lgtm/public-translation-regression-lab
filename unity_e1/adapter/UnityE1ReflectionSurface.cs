@@ -154,8 +154,14 @@ namespace Servidor.UnityE1
 
         private static float Number(object value)
         {
+            if (value == null) return Single.NaN;
             try { return Convert.ToSingle(value); }
-            catch { return 0f; }
+            catch { return Single.NaN; }
+        }
+
+        private static bool IsFinite(float value)
+        {
+            return !Single.IsNaN(value) && !Single.IsInfinity(value);
         }
 
         public bool TrySetText(string value)
@@ -176,17 +182,23 @@ namespace Servidor.UnityE1
             if (widthProperty == null || heightProperty == null) return false;
             float width = Number(widthProperty.GetValue(rect, null));
             float height = Number(heightProperty.GetValue(rect, null));
-            if (width <= 0 || height <= 0) return false;
+            if (!IsFinite(width) || !IsFinite(height) || width <= 0 || height <= 0) return false;
 
             object originalFont = Get("fontSize");
             float originalSize = Number(originalFont);
-            if (originalSize <= 0) return false;
+            if (!IsFinite(originalSize) || originalSize <= 0) return false;
             string originalText = CurrentText;
             if (originalText == null) return false;
 
             if (!Set("text", value)) return false;
             float preferredWidth = Number(Get("preferredWidth"));
             float preferredHeight = Number(Get("preferredHeight"));
+            if (!IsFinite(preferredWidth) || !IsFinite(preferredHeight))
+            {
+                Set("text", originalText);
+                if (originalFont != null) Set("fontSize", originalFont);
+                return false;
+            }
             if (preferredWidth <= width + 0.1f && preferredHeight <= height + 0.1f)
                 return true;
 
@@ -197,11 +209,12 @@ namespace Servidor.UnityE1
             if (selectedSize < minimum) selectedSize = minimum;
             if (selectedSize >= originalSize) selectedSize = originalSize - 1f;
 
-            if (selectedSize > 0 && Set("fontSize", selectedSize))
+            if (IsFinite(selectedSize) && selectedSize > 0 && Set("fontSize", selectedSize))
             {
                 preferredWidth = Number(Get("preferredWidth"));
                 preferredHeight = Number(Get("preferredHeight"));
-                if (preferredWidth <= width + 0.1f && preferredHeight <= height + 0.1f)
+                if (IsFinite(preferredWidth) && IsFinite(preferredHeight) &&
+                    preferredWidth <= width + 0.1f && preferredHeight <= height + 0.1f)
                     return true;
             }
 
