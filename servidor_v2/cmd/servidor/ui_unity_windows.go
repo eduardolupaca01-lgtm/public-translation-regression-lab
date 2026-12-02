@@ -480,6 +480,7 @@ func iaUnityCompleteOperation(ui *iaUI, operation, message string, inspected boo
 	ui.unityStatusText = message
 	if operation == "inspect" {
 		ui.unityInspectionOK = inspected
+		if !inspected { ui.unityInstallRequested = false }
 	}
 	if operation == "session" {
 		ui.unitySessionActive = false
