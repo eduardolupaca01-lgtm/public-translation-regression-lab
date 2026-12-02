@@ -5,7 +5,99 @@
     "version_whitelist": null,
     "detection_is_not_certification": true,
     "require_real_game_receipt": true,
-    "require_runtime_and_architecture_match": true
+    "require_runtime_and_architecture_match": true,
+    "require_loader_and_text_surface_receipt": true,
+    "unsupported_profiles_are_detected_but_not_modified": true
+  },
+  "detection_fixtures": {
+    "unity_versions": [
+      "3.5.7f1",
+      "4.7.2f1",
+      "5.6.7f1",
+      "2017.4.40f1",
+      "2018.4.36f1",
+      "2019.4.40f1",
+      "2020.3.48f1",
+      "2021.3.45f1",
+      "2022.3.17f1",
+      "6000.0.10f1"
+    ],
+    "executable_formats": [
+      "PE",
+      "ELF",
+      "Mach-O",
+      "Mach-O universal"
+    ],
+    "runtimes": [
+      "Mono",
+      "IL2CPP",
+      "ambiguous",
+      "unknown"
+    ],
+    "architectures": [
+      "x86",
+      "x64",
+      "arm64",
+      "universal"
+    ]
+  },
+  "implementation_profiles": {
+    "windows-mono-x86-bepinex-5.4.23.6": {
+      "state": "source-and-build-validation",
+      "certified": false,
+      "ui_surfaces": [
+        "uGUI",
+        "TextMeshPro"
+      ]
+    },
+    "windows-mono-x64-bepinex-5.4.23.6": {
+      "state": "source-and-build-validation",
+      "certified": false,
+      "ui_surfaces": [
+        "uGUI",
+        "TextMeshPro"
+      ]
+    },
+    "linux-mono": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "macos-mono": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "windows-il2cpp": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "linux-il2cpp": {
+      "state": "detected-only",
+      "certified": false
+    },
+    "macos-il2cpp": {
+      "state": "detected-only",
+      "certified": false
+    }
+  },
+  "text_surfaces": {
+    "uGUI": {
+      "state": "initial-native-adapter"
+    },
+    "TextMeshPro": {
+      "state": "reflection-hook-source"
+    },
+    "UI Toolkit": {
+      "state": "not-implemented"
+    },
+    "TextMesh": {
+      "state": "not-implemented"
+    },
+    "NGUI": {
+      "state": "not-implemented"
+    },
+    "IMGUI": {
+      "state": "not-implemented"
+    }
   },
   "certified_profiles": []
 }
