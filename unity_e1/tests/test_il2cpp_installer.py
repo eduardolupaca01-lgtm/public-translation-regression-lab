@@ -50,6 +50,25 @@ class Il2CppInstallerTests(unittest.TestCase):
             self.assertTrue((root / "BepInEx" / "core" / "BepInEx.Core.dll").exists())
             self.assertTrue((root / "winhttp.dll").exists())
 
+    def test_linux_il2cpp_loader_layout_supports_plugin_only_install(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_loader(root, platform="linux")
+            plugin = b"MZ" + b"\0" * 510
+            digest = hashlib.sha256(plugin).hexdigest()
+            manifest = install_bepinex6_il2cpp_plugin(
+                root, "linux", "x64", plugin, pilot_profile(platform="linux"),
+                expected_plugin_sha256=digest, allow_pilot=True, pilot_copy_verified=True
+            )
+            self.assertEqual(manifest["loader_version"], IL2CPP_LOADER_VERSION)
+            target = root / IL2CPP_PLUGIN_RELATIVE
+            self.assertTrue(target.is_file())
+            restored = restore_bepinex6_il2cpp_plugin(root, game_closed=True)
+            self.assertTrue(restored["restored"])
+            self.assertFalse(target.exists())
+            self.assertTrue((root / "libdoorstop.so").exists())
+            self.assertTrue((root / "BepInEx" / "core" / "BepInEx.Unity.IL2CPP.dll").exists())
+
     def test_install_is_idempotent_for_matching_receipt(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

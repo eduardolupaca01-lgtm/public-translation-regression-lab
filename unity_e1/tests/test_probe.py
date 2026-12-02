@@ -122,6 +122,30 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report["unity_version"], "2022.3.17f1")
             self.assertEqual(report["backend"], "mono")
 
+    def test_detects_exact_bepinex6_bleeding_edge_loader_for_il2cpp(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Game.exe"
+            make_pe(exe)
+            data = root / "Game_Data"
+            (data / "il2cpp_data" / "Metadata").mkdir(parents=True)
+            (data / "il2cpp_data" / "Metadata" / "global-metadata.dat").write_bytes(b"metadata")
+            (root / "GameAssembly.dll").write_bytes(b"native")
+            (root / "UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
+            bepinex = root / "BepInEx"
+            (bepinex / "core").mkdir(parents=True)
+            (bepinex / "core" / "BepInEx.Unity.IL2CPP.dll").write_bytes(b"il2cpp")
+            (bepinex / "LogOutput.log").write_text(
+                "BepInEx 6.0.0-be.793 - Unity IL2CPP", encoding="utf-8"
+            )
+            report = inspect_game(exe)
+            self.assertEqual(report["backend"], "il2cpp")
+            self.assertEqual(report["loaders"][0]["version"], "6.0.0-be.793")
+            profile = evaluate_profile(report)
+            self.assertEqual(profile["state"], "pilot-eligible")
+            self.assertTrue(profile["pilot_available"])
+            self.assertFalse(profile["installable"])
+
     def test_detects_old_version_without_whitelist(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td); exe = root / "Old.exe"; make_pe(exe)

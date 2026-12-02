@@ -79,6 +79,65 @@ class FullE1FlowTests(unittest.TestCase):
             finally:
                 pilot.close()
 
+    def test_il2cpp_session_installs_only_plugin_and_restores_existing_loader(self):
+        with tempfile.TemporaryDirectory() as td:
+            workspace = Path(td)
+            pilot_root = workspace / "pilot-copy"
+            original_root = workspace / "original-game"
+            pilot_root.mkdir()
+            original_root.mkdir()
+
+            exe = pilot_root / "Game.exe"
+            original_exe = original_root / "Game.exe"
+            make_pe(exe)
+            make_pe(original_exe)
+
+            pilot_data = pilot_root / "Game_Data" / "il2cpp_data" / "Metadata"
+            original_data = original_root / "Game_Data" / "il2cpp_data" / "Metadata"
+            pilot_data.mkdir(parents=True)
+            original_data.mkdir(parents=True)
+            (pilot_data / "global-metadata.dat").write_bytes(b"same-il2cpp-metadata")
+            (original_data / "global-metadata.dat").write_bytes(b"same-il2cpp-metadata")
+
+            (pilot_root / "GameAssembly.dll").write_bytes(b"native-game")
+            (pilot_root / "UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
+            bepinex = pilot_root / "BepInEx"
+            (bepinex / "core").mkdir(parents=True)
+            (bepinex / "core" / "BepInEx.Unity.IL2CPP.dll").write_bytes(b"bepinex-il2cpp-runtime")
+            (bepinex / "core" / "BepInEx.Core.dll").write_bytes(b"bepinex-core")
+            (bepinex / "LogOutput.log").write_text(
+                "BepInEx 6.0.0-be.793 - Unity IL2CPP", encoding="utf-8"
+            )
+            (pilot_root / "winhttp.dll").write_bytes(b"doorstop")
+
+            session = UnityE1Session(
+                exe,
+                workspace / "cache-il2cpp.sqlite3",
+                SharedOpusAdapter(FakeOpus()),
+                "model-e1",
+                set(),
+                pilot_confirmed=True,
+                pilot_copy_confirmed=True,
+                pilot_copy_of=original_root,
+            )
+            plugin = b"MZ" + (b"\0" * 510)
+            plugin_path = bepinex / "plugins" / "IA Traductora" / "UnityE1.IL2CPP.dll"
+            try:
+                self.assertEqual(session.report["backend"], "il2cpp")
+                self.assertTrue(session.pilot_copy_confirmed)
+                manifest = session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
+                self.assertEqual(manifest["loader_version"], "6.0.0-be.793")
+                self.assertFalse(manifest["loader_installed_by_e1"])
+                self.assertTrue(plugin_path.is_file())
+                restored = session.restore(game_closed=True)
+                self.assertTrue(restored["restored"])
+                self.assertFalse(plugin_path.exists())
+                self.assertTrue((bepinex / "core" / "BepInEx.Unity.IL2CPP.dll").exists())
+                self.assertTrue((bepinex / "core" / "BepInEx.Core.dll").exists())
+                self.assertTrue((pilot_root / "winhttp.dll").exists())
+            finally:
+                session.close()
+
     def test_three_sections_joined_in_one_clean_session(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
