@@ -26,6 +26,7 @@ def evaluate_profile(report: dict, certified_profiles: set[str] | None = None) -
     base_evidence = (
         report.get("platform") in {"windows", "linux", "macos"}
         and report.get("unity_version") is not None
+        and report.get("version_confidence") == "exact"
         and report.get("backend") in {"mono", "il2cpp"}
         and report.get("architecture") in {"x86", "x64", "arm64", "universal"}
     )
@@ -50,7 +51,7 @@ def evaluate_profile(report: dict, certified_profiles: set[str] | None = None) -
         state = "detected-not-certified"
     reasons = []
     if not base_evidence:
-        reasons.append("Unity version, platform, runtime or executable architecture is not fully identified.")
+        reasons.append("Unity version must be unambiguous and platform, runtime and executable architecture must be identified.")
     if base_evidence and not has_supported_loader:
         reasons.append("An existing loader conflicts with the initial BepInEx 5.4.23.6 Mono profile.")
     if base_evidence and (report.get("backend") != "mono" or report.get("platform") != "windows" or report.get("architecture") not in {"x86", "x64"}):
