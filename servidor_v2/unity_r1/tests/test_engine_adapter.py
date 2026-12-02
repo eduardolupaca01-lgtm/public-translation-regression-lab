@@ -16,7 +16,7 @@ class LocalOpus:
 
 
 class EngineAdapterTests(unittest.TestCase):
-    def test_adapter_identifies_as_unity_e1_and_detects_game(self):
+    def test_adapter_identifies_as_unity_r1_and_detects_game(self):
         adapter = UnityE1EngineAdapter()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -27,7 +27,7 @@ class EngineAdapterTests(unittest.TestCase):
             (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
             report = adapter.detect(exe)
         self.assertEqual(adapter.engine_id, "unity")
-        self.assertEqual(adapter.adapter_generation, "E1")
+        self.assertEqual(adapter.adapter_generation, "R1")
         self.assertEqual(report["unity_version"], "2022.3.17f1")
 
     def test_adapter_requires_server_local_opus_contract(self):
