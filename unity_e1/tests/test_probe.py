@@ -163,6 +163,13 @@ class ProbeTests(unittest.TestCase):
         self.assertFalse(profile["installable"])
         self.assertEqual(profile_key(report), "platform=windows;unity=5.3.8f1;backend=mono;arch=x86;loader=bepinex@5.4.23.6")
 
+    def test_ambiguous_version_evidence_never_allows_install(self):
+        report = {"platform":"windows","unity_version":"2022.3.17f1",
+                  "version_confidence":"exact-with-secondary-conflicts",
+                  "backend":"mono","architecture":"x64","loaders":[]}
+        key = profile_key(report)
+        self.assertFalse(evaluate_profile(report, {key})["installable"])
+
     def test_only_exact_bepinex_version_can_match_initial_profile(self):
         base = {"platform":"windows","unity_version":"2022.3.17f1","version_confidence":"exact","backend":"mono","architecture":"x64","loaders":[{"id":"bepinex","version":"5.4.23.6"}]}
         key = profile_key(base)
