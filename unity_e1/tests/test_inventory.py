@@ -23,7 +23,7 @@ class InventoryTests(unittest.TestCase):
         rows = parse_text_resource("menu.play=PLAY\nmenu.save=保存\n".encode(), "game", "ja/menu.properties")
         self.assertEqual([(r["language"], r["text"]) for r in rows], [("en", "PLAY"), ("ja", "保存")])
 
-    def test_bounded_read_only_scan_skips_symlink_and_binary(self):
+    def test_bounded_read_only_scan_skips_symlink_and_reports_binary_reader(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td); loc = root / "StreamingAssets"; loc.mkdir()
             target = loc / "strings.json"; target.write_text('{"entries":[{"id":"a","language":"en","text":"PLAY"}]}')
@@ -32,10 +32,12 @@ class InventoryTests(unittest.TestCase):
             try: (loc / "linked.txt").symlink_to(outside)
             except (OSError, NotImplementedError): pass
             before = target.read_bytes()
-            report = scan_resources(root, "game-id")
+            report = scan_resources(root, "game-id", unitypy_module=False)
             self.assertEqual(target.read_bytes(), before)
             self.assertEqual(report["counts"]["text_units"], 1)
-            self.assertIn(".assets", report["unsupported_extensions"])
+            self.assertEqual(report["counts"]["binary_files_seen"], 1)
+            self.assertEqual(report["binary_status"], "reader-unavailable")
+            self.assertFalse(report["complete"])
 
     def test_unity_localization_stringtable_yaml(self):
         raw = b"""MonoBehaviour:\n  m_TableCollectionName: UI\n  m_TableData:\n  - m_Id: 100\n    m_Localized: "PLAY"\n  - m_Id: 101\n    m_Localized: "OPTIONS"\n"""
@@ -48,4 +50,5 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(parse_text_resource(b"{not-json", "g", "bad.json"), [])
 
 
-if __name__ == "__main__": unittest.main()
+if __name__ == "__main__":
+    unittest.main()
