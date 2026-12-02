@@ -37,11 +37,7 @@ namespace Servidor.UnityE1
         private readonly Func<string, string, bool> validate;
         private readonly object gate = new object();
         private readonly HashSet<string> pendingKeys = new HashSet<string>(StringComparer.Ordinal);
-        private readonly Dictionary<string, int> retryAfterFrame = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly Queue<Pending> completed = new Queue<Pending>();
-        private int frame;
-        private const int MaxPending = 256;
-        private const int MaxPerPump = 32;
 
         public PreparedTextPresenter(IPreparedTranslationStore preparedStore,
             Func<string, string, bool> translationValidator)
@@ -71,7 +67,7 @@ namespace Servidor.UnityE1
             string key = cacheKey + "\0" + sourceLanguage + "\0" + sourceText;
             lock (gate)
             {
-                if (pendingKeys.Count >= MaxPending || !pendingKeys.Add(key)) return false;
+                if (pendingKeys.Count >= MaxPendingRequests || !pendingKeys.Add(key)) return false;
             }
 
             bool queued = ThreadPool.QueueUserWorkItem(delegate(object state)
@@ -82,8 +78,7 @@ namespace Servidor.UnityE1
                 result.Source = sourceText;
                 try
                 {
-                    result.Found = store.TryGetPrepared(cacheKey, "runtime-text",
-                        sourceLanguage, sourceText, out result.Translated);
+                    result.Found = store.TryGetPrepared(sourceLanguage, sourceText, out result.Translated);
                 }
                 catch
                 {
