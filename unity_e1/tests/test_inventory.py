@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from types import SimpleNamespace
+
 from unity_e1.inventory import parse_text_resource, scan_resources
+from unity_e1.unitypy_reader import read_binary_asset
 
 
 class InventoryTests(unittest.TestCase):
@@ -53,6 +56,48 @@ class InventoryTests(unittest.TestCase):
         rows = parse_text_resource(b"menu.play=PLAY", "game", "StreamingAssets/dialog.bytes")
         self.assertEqual(rows[0]["text"], "PLAY")
         self.assertEqual(rows[0]["language"], "en")
+
+    def test_utf16_localization_resources_are_decoded_with_or_without_bom(self):
+        source = "menu.play=PLAY\nmenu.save=保存\n"
+        with_bom = parse_text_resource(b"\xff\xfe" + source.encode("utf-16le"), "game", "Localization/ja/menu.properties")
+        without_bom = parse_text_resource(source.encode("utf-16le"), "game", "Localization/ja/menu.properties")
+        self.assertEqual([row["text"] for row in with_bom], ["PLAY", "保存"])
+        self.assertEqual([row["text"] for row in without_bom], ["PLAY", "保存"])
+
+    def test_textasset_utf16_and_partial_binary_scan_preserve_good_units(self):
+        class FakeObject:
+            def __init__(self, type_name, path_id, value=None, broken=False):
+                self.type = SimpleNamespace(name=type_name)
+                self.path_id = path_id
+                self.value = value
+                self.broken = broken
+            def parse_as_object(self):
+                return SimpleNamespace(m_Name="Menu", m_Script=self.value)
+            def parse_as_dict(self):
+                if self.broken:
+                    raise ValueError("malformed typetree")
+                return {"m_Name":"Menu", "text":"PLAY"}
+
+        class FakeUnityPy:
+            @staticmethod
+            def load(_path):
+                return SimpleNamespace(objects=[
+                    FakeObject("TextAsset", 1, b"\xff\xfe" + "menu.play=PLAY".encode("utf-16le")),
+                    FakeObject("MonoBehaviour", 2, broken=True),
+                    FakeObject("MonoBehaviour", 3),
+                ])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            asset = root / "menu.assets"
+            asset.write_bytes(b"fake-unity-binary")
+            result = read_binary_asset(asset, "game", unitypy_module=FakeUnityPy)
+            self.assertEqual(result["status"], "partial")
+            self.assertEqual(len(result["units"]), 2)
+            report = scan_resources(root, "game", unitypy_module=FakeUnityPy)
+            self.assertEqual(report["counts"]["text_units"], 2)
+            self.assertEqual(report["binary_status"], {"partial": 1})
+            self.assertFalse(report["complete"])
 
     def test_invalid_utf8_and_malformed_json_are_ignored(self):
         self.assertEqual(parse_text_resource(b"\xff\xfe", "g", "bad.json"), [])
