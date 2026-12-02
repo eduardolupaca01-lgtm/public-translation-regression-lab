@@ -1,4 +1,5 @@
 import tempfile
+import hashlib
 import unittest
 from pathlib import Path
 
@@ -31,7 +32,7 @@ class FullE1FlowTests(unittest.TestCase):
             session=UnityE1Session(exe,root/"IA Traductora"/"cache.sqlite3",FakeOpus(),"model-e1",{profile_key(report)})
             plugin = b"MZ" + (b"\0" * 510)
             try:
-                manifest=session.install(plugin)
+                manifest=session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
                 self.assertEqual(manifest["schema"],"unity-e1-loader-install-v1")
                 plugin_path=bepinex/"plugins"/"IA Traductora"/"UnityE1.Mono.dll"
                 self.assertEqual(plugin_path.read_bytes(),plugin)
