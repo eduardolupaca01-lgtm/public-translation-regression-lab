@@ -1,4 +1,5 @@
 import unittest
+import hashlib
 
 from unity_e1.game_launcher import launch_game
 
@@ -25,9 +26,10 @@ class FakeSession:
         self.prepared = False
         self.started = False
         self.closed = False
-    def install(self, plugin):
+    def install(self, plugin, plugin_sha256=None):
         self.installed = True
         self.plugin = plugin
+        self.plugin_sha256 = plugin_sha256
     def prepare(self):
         self.prepared = True
     def start_prepared_service(self, start_worker=True):
@@ -47,7 +49,7 @@ class LauncherTests(unittest.TestCase):
             process_box["process"] = process
             return process
         plugin = b"MZ" + b"\0"*510
-        running = launch_game(session, plugin, args=["-windowed"], popen_factory=popen)
+        running = launch_game(session, plugin, hashlib.sha256(plugin).hexdigest(), args=["-windowed"], popen_factory=popen)
         process = process_box["process"]
         self.assertTrue(session.installed and session.prepared and session.started)
         self.assertEqual(process.command, ["C:/Games/Demo/Demo.exe", "-windowed"])
@@ -59,7 +61,7 @@ class LauncherTests(unittest.TestCase):
     def test_uncertified_or_il2cpp_profile_never_launches(self):
         for session in (FakeSession(installable=False), FakeSession(backend="il2cpp")):
             with self.assertRaises(ValueError):
-                launch_game(session, b"MZ" + b"\0"*510, popen_factory=lambda *_a, **_k: None)
+                launch_game(session, b"MZ" + b"\0"*510, hashlib.sha256(b"MZ" + b"\0"*510).hexdigest(), popen_factory=lambda *_a, **_k: None)
             self.assertFalse(session.installed)
             self.assertFalse(session.started)
 
@@ -68,7 +70,7 @@ class LauncherTests(unittest.TestCase):
         def fail(*_args, **_kwargs):
             raise OSError("cannot-start")
         with self.assertRaisesRegex(OSError, "cannot-start"):
-            launch_game(session, b"MZ" + b"\0"*510, popen_factory=fail)
+            launch_game(session, b"MZ" + b"\0"*510, hashlib.sha256(b"MZ" + b"\0"*510).hexdigest(), popen_factory=fail)
         self.assertTrue(session.closed)
 
 
