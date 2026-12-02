@@ -22,12 +22,6 @@ def digest(file:Path):
  return h.hexdigest()
 WEB_HOST=("Jugar-IA.exe","Jugar-IA.exe.config","Microsoft.Web.WebView2.Core.dll",
           "Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll","WebView2-LICENSE.txt")
-UNITY_PACKAGE_FILES={
- "unity/UnityR1Runtime.exe": "runtime",
- "unity/mono/UnityR1.Mono.dll": "mono",
- "unity/il2cpp/UnityR1.IL2CPP.dll": "il2cpp",
-}
-
 JSON_RUNTIME_REQUIRED={"IATraductora.exe","_internal/python311.dll","_internal/base_library.zip"}
 JSON_RUNTIME_NONEMPTY={".exe",".dll",".pyd",".zip",".lib",".sys",".ocx",".so",".dylib",".bin",".pyc",".pyo",".dat",".spm",".whl"}
 JSON_RUNTIME_RESERVED={"CON","PRN","AUX","NUL","CONIN$","CONOUT$"}|{p+str(n) for p in ("COM","LPT") for n in range(10)}
@@ -84,30 +78,12 @@ def json_runtime_assets(root:Path):
   raise ValueError("IA_MV_JSON_RUNTIME_PAQUETE_INCOMPLETO")
  return assets
 
-def unity_package_assets(runtime,mono,il2cpp,out):
- values={"runtime":runtime,"mono":mono,"il2cpp":il2cpp}
- if all(value is None for value in values.values()):return {}
- if any(value is None for value in values.values()):raise ValueError("IA_UNITY_R1_PACKAGE_INCOMPLETE")
- assets={}
- for name,source in zip(UNITY_PACKAGE_FILES,values.values()):
-  source=Path(source)
-  limit=512*1024*1024 if name.endswith("UnityR1Runtime.exe") else 64*1024*1024
-  if source.is_symlink() or not source.is_file() or not 0<source.stat().st_size<=limit or source.resolve()==out.resolve():
-   raise ValueError("IA_UNITY_R1_ASSET_INVALIDO")
-  with source.open("rb") as stream:
-   if stream.read(2)!=b"MZ":raise ValueError("IA_UNITY_R1_ASSET_PE_INVALIDO")
-  assets[name]=source
- return assets
-
-def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_runtime=None,unity_mono=None,unity_il2cpp=None):
+def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None):
  if not executable.is_file() or not worker.is_file() or not plugin.is_file():
   raise RuntimeError("IA_ARCHIVOS_DE_COMPILACION_INCOMPLETOS")
  if out.resolve() in {executable.resolve(),worker.resolve(),plugin.resolve()}:
   raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
  files={"IATraductora.exe":worker,"IATraductora.js":plugin}
- unity_assets=unity_package_assets(unity_runtime,unity_mono,unity_il2cpp,out)
- if out.resolve() in {p.resolve() for p in unity_assets.values()}:raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
- files.update(unity_assets)
  if json_runtime_dir is not None:
   assets=json_runtime_assets(json_runtime_dir)
   if out.resolve() in {p.resolve() for p in assets.values()}:raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
@@ -185,8 +161,5 @@ if __name__=="__main__":
  a.add_argument('--rpgxp-launcher',type=Path)
  a.add_argument('--rpgxp-plugin',type=Path)
  a.add_argument('--json-runtime-dir',type=Path)
- a.add_argument('--unity-runtime',type=Path)
- a.add_argument('--unity-mono',type=Path)
- a.add_argument('--unity-il2cpp',type=Path)
  args=a.parse_args()
- build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_runtime=args.unity_runtime,unity_mono=args.unity_mono,unity_il2cpp=args.unity_il2cpp)
+ build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir)

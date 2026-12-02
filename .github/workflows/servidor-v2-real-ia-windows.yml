@@ -1,12 +1,10 @@
-name: Servidor Unity R1 - full multi-engine Windows x64 delivery
+name: Servidor multmotor - entrega Windows x64
 on:
   push:
     branches:
       - feature/servidor-r44-mv-nwbin
-      - feature/servidor-unity-r1-host-integration-20261202
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
-      - ".github/workflows/servidor-unity-r1.yml"
       - "servidor_v2/rpgxp/**"
       - "servidor_v2/tests/*rpgxp*"
       - "servidor_v2/tests/r44_nwbin_*"
@@ -35,8 +33,6 @@ on:
       - "servidor_v2/vxace/**"
       - "servidor_v2/tests/test_vxace_presentation.rb"
       - "servidor_v2/cmd/servidor/**"
-      - "servidor_v2/unity_r1/**"
-      - "servidor_v2/tests/test_pack_unity_assets.py"
       - "servidor_v2/tools/pack_vxace_assets.py"
       - "servidor_v2/plugin/IATraductora.js"
       - "servidor_v2/tests/test_mv_dialogue.js"
@@ -44,15 +40,14 @@ on:
       - "servidor_v2/tests/soldata_fixture.js"
   pull_request:
     branches:
-      - ci-unity-r1-base-20261202
-      - feature/servidor-unity-r1-host-integration-20261202
+      - feature/servidor-r44-mv-nwbin
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
-      - ".github/workflows/servidor-unity-r1.yml"
       - "servidor_v2/cmd/servidor/**"
-      - "servidor_v2/unity_r1/**"
       - "servidor_v2/tools/pack.py"
-      - "servidor_v2/tests/test_pack_unity_assets.py"
+      - "servidor_v2/tests/test_pack_vxace_assets.py"
+      - "servidor_v2/worker/IATraductora.py"
+      - "servidor_v2/plugin/IATraductora.js"
   workflow_dispatch:
 
 concurrency:
@@ -270,7 +265,7 @@ jobs:
       - name: Congelar el NUEVO motor Python CT2 con nombre propio y sin ventanas secundarias
         shell: pwsh
         run: |
-          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1 UnityPy==1.25.4
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
           if ($LASTEXITCODE -ne 0) { throw "IA_DEPENDENCIAS_INFERENCIA_NUEVA_NO_DISPONIBLES" }
           python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "dist/IATraductora.exe")) {
@@ -310,25 +305,6 @@ jobs:
           Remove-Item "dist/models" -Recurse -Force -ErrorAction Stop
           Write-Host "IA_NUEVO_BINARIO_CT2_CON_MODELOS_REALES_PASO"
 
-      - name: Build Unity R1 worker and native Mono/IL2CPP adapters
-        shell: pwsh
-        run: |
-          $unityDist=Join-Path $env:RUNNER_TEMP "unity-r1-package"
-          New-Item -ItemType Directory -Force -Path $unityDist,(Join-Path $unityDist "mono"),(Join-Path $unityDist "il2cpp") | Out-Null
-          Push-Location servidor_v2/unity_r1
-          try {
-            .\build_runtime.ps1 -OutputDir $unityDist -WorkerDir ..\worker -UnityDir .
-            if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_RUNTIME_BUILD_FAILED" }
-          } finally { Pop-Location }
-          dotnet build servidor_v2/unity_r1/adapter/mono/UnityR1Mono.csproj --configuration Release --nologo --output (Join-Path $unityDist "mono")
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $unityDist "mono/UnityR1.Mono.dll"))) { throw "UNITY_R1_MONO_ADAPTER_BUILD_FAILED" }
-          dotnet build servidor_v2/unity_r1/adapter/il2cpp/UnityR1Il2Cpp.csproj --configuration Release --nologo --output (Join-Path $unityDist "il2cpp")
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $unityDist "il2cpp/UnityR1.IL2CPP.dll"))) { throw "UNITY_R1_IL2CPP_ADAPTER_BUILD_FAILED" }
-          "UNITY_R1_DIST=$unityDist" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "UNITY_R1_RUNTIME_MONO_IL2CPP_BUILD_OK"
-      # Unity R1 contracts are executed once by servidor-unity-r1.yml.
-      # This delivery workflow only compiles runtime/adapters and packages them;
-      # it deliberately does not repeat the established Python/C#/Go test suites.
       - name: Crear un único Servidor.exe con los pesos OPUS originales y el instalador NUEVO
         shell: pwsh
         run: |
@@ -338,7 +314,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "IA_SERVIDOR_EXE_NO_COMPILA" }
           } finally { Pop-Location }
           $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
-          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-runtime (Join-Path $env:UNITY_R1_DIST "UnityR1Runtime.exe") --unity-mono (Join-Path $env:UNITY_R1_DIST "mono/UnityR1.Mono.dll") --unity-il2cpp (Join-Path $env:UNITY_R1_DIST "il2cpp/UnityR1.IL2CPP.dll") --out $out
+          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out)) {
             throw "IA_SERVIDOR_PROPIO_PAQUETE_INVALIDO"
           }
@@ -586,30 +562,30 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted experimental candidate; no game resources or runtime SDK.
-      # Publish only after the real-model and original preservation gates.
-      - name: Cifrar candidato Servidor Unity R1
+      # Encrypted multi-engine candidate; no game resources or runtime SDK.
+      # Publish only after the real-model and original-preservation gates.
+      - name: Cifrar candidato Servidor multmotor
         shell: pwsh
         run: |
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-UNITY-R1-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-UNITY-R1-Staging"
+          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-MULTIMOTOR-Cifrado"
+          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-MULTIMOTOR-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Servidor Unity R1 para Windows x64. Incluye RPG Maker, RenPy, WEB, Godot y Unity R1. Unity R1 integra el motor propio R1, los adaptadores Mono e IL2CPP, diagnostico de compatibilidad, preparacion OPUS local, memoria SQLite y restauracion del piloto. Selecciona una sola copia independiente del juego; confirma la selección y el instalador solo agrega archivos administrados por Unity R1 con manifiesto reversible. Los motores comparten los modelos OPUS locales. Verifica SHA256 antes de distribuir o instalar." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Unity-R1-Windows-x64.7z"
+          "Servidor multmotor para Windows x64. Incluye RPG Maker, RenPy, WEB y Godot. Los motores comparten los modelos OPUS locales. Verifica SHA256 antes de distribuir o instalar." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          $package=Join-Path $dir "Servidor-Multimotor-Windows-x64.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_UNITY_R1_CIFRADO_FALLO" }
+          if ($LASTEXITCODE -ne 0) { throw "IA_MULTIMOTOR_CIFRADO_FALLO" }
           & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_UNITY_R1_CIFRADO_NO_VERIFICA" }
+          if ($LASTEXITCODE -ne 0) { throw "IA_MULTIMOTOR_CIFRADO_NO_VERIFICA" }
           $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Unity-R1-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato Servidor Unity R1 cifrado
+          "$sha  Servidor-Multimotor-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
+      - name: Entregar candidato Servidor multmotor cifrado
         uses: actions/upload-artifact@v6
         with:
-          name: SERVIDOR-UNITY-R1-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-UNITY-R1-Cifrado/
+          name: SERVIDOR-MULTIMOTOR-WINDOWS-X64-CIFRADO
+          path: ${{ runner.temp }}/IA-SERVIDOR-MULTIMOTOR-Cifrado/
           retention-days: 7
           if-no-files-found: error

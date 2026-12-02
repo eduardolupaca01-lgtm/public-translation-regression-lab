@@ -109,36 +109,10 @@ func iaNavigationCaption(id int) (string, bool) {
 	case 303:
 		return "GODOT", true
 	case 304:
-		return "UNITY", true
-	case 305:
 		return "+", true
 	default:
 		return "", false
 	}
-}
-
-func iaUnityButtonCaption(id int) (string, bool) {
-	switch id {
-	case iaCmdUnityCopyBrowse:
-		return "EXE", true
-	case iaCmdUnityStart:
-		return "2. INSTALAR TRADUCTOR", true
-	case iaCmdUnityPlayNow:
-		return "JUGAR AHORA", true
-	case iaCmdUnityCancel:
-		return "CANCELAR", true
-	case iaCmdUnityStatus:
-		return "Estado IA Traductora", true
-	case iaCmdUnityRestore:
-		return "Restaurar Unity", true
-	default:
-		return "", false
-	}
-}
-
-func iaIsUnityButton(id int) bool {
-	_, ok := iaUnityButtonCaption(id)
-	return ok
 }
 
 func iaNavigationActive(id int, ui *iaUI) bool {
@@ -149,13 +123,11 @@ func iaNavigationActive(id int, ui *iaUI) bool {
 	case 300:
 		return ui.renpyActive
 	case 301:
-		return !ui.webActive && !ui.renpyActive && !ui.godotActive && !ui.unityActive
+		return !ui.webActive && !ui.renpyActive && !ui.godotActive
 	case 302:
 		return ui.webActive
 	case 303:
 		return ui.godotActive
-	case 304:
-		return ui.unityActive
 	default:
 		return false
 	}
@@ -163,13 +135,13 @@ func iaNavigationActive(id int, ui *iaUI) bool {
 
 func iaApplyControlFont(window uintptr,klass string,id int,title string){
     var font=iaThemeFontNormal
-    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityButton(id)||(id>=300&&id<=305){
+    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||(id>=300&&id<=304){
         font=iaThemeFontButton
     }
     if klass=="STATIC"&&font!=0{
         font=iaThemeFontBold
         if title=="Servidor"{font=iaThemeFontTitle}
-        if title=="RPG"||title=="UNITY"||title=="REN'PY"{font=iaThemeFontSection}
+        if title=="RPG"||title=="REN'PY"{font=iaThemeFontSection}
         if title=="Listo para instalar el traductor."||title=="Listo para seleccionar un juego WEB."{font=iaThemeFontNormal}
     }
     if font!=0{iaSendMessage.Call(window,iaWMSetFont,font,1)}
@@ -202,12 +174,12 @@ func iaColorControl(device,window uintptr)uintptr{
         iaSetTextColor.Call(device,iaRGB(255,255,255))
         return iaThemeBrushHeader
     }
-    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.unityStatus{
+    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus{
         iaSetTextColor.Call(device,iaRGB(6,53,128))
         return iaThemeBrushStatus
     }
     if window==ui.input||window==ui.logs||window==ui.webInput||window==ui.webLogs||
-        window==ui.renpyInput||window==ui.renpyLogs||window==ui.unityCopyInput||window==ui.unityLogs{
+        window==ui.renpyInput||window==ui.renpyLogs{
         iaSetTextColor.Call(device,iaRGB(19,42,75))
         return iaThemeBrushWhite
     }
@@ -232,8 +204,6 @@ func iaDrawButton(param uintptr)bool{
     var foreground uintptr=iaRGB(255,255,255)
     if caption,ok:=iaNavigationCaption(id);ok{
         text=caption
-    }else if caption,ok:=iaUnityButtonCaption(id);ok{
-        text=caption
     }else{switch id{
     case iaCmdBrowse: text="EXE"
     case iaCmdWebBrowse: text="EXE"
@@ -257,7 +227,7 @@ func iaDrawButton(param uintptr)bool{
     default: return false
     }}
     activeNav:=iaNavigationActive(id,&iaCurrentUI)
-    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityButton(id)||activeNav{
+    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||activeNav{
         background=iaRGB(0,96,225)
     }else if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover{
         background=iaRGB(221,230,244)
@@ -268,7 +238,7 @@ func iaDrawButton(param uintptr)bool{
             foreground=iaRGB(205,219,240)
         }
     }
-    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityButton(id)||id==301||id==302||id==304){
+    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==301||id==302||id==304){
         // Win32 ODS_DISABLED: visibly unavailable, not merely unclickable.
         background=iaRGB(219,227,238);foreground=iaRGB(91,106,127)
     }else if data.ItemState&1!=0{

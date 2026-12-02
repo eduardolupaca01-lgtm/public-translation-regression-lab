@@ -27,7 +27,7 @@ const (
  pluginName="IATraductora"
  // The JS payload now includes the read-only SOLData runtime adapter.
  installerBuildID="RPG-MVMZ-R42-20261127"
- packageBuildID="RPG-MVMZ-R47-UNITY-R1-20261202"
+ packageBuildID="RPG-MVMZ-R47-MULTIENGINE-20261202"
  maxArchive=int64(900*1024*1024)
 )
 type packageManifest struct{
@@ -114,7 +114,6 @@ func readPackage(filename string)(*packageReader,error){
    "models/opus_en_es/target.spm"}{
   if files[name]==nil{return nil,errors.New("IA_MODELOS_NO_INCLUIDOS")}
  }
- if err:=validateUnityPackage(files,manifest);err!=nil{return nil,err}
  // VX Ace support is optional for old MV/MZ packages, but the helper and
  // Ruby runtime must arrive together; never accept a half-packaged adapter.
  helperPresent:=files["vxace-helper.exe"]!=nil
@@ -147,15 +146,6 @@ func readPackage(filename string)(*packageReader,error){
  }
  good=true
  return &packageReader{f:f,archive:zr,files:files,manifest:manifest,jsonFiles:jsonFiles,jsonSHA:jsonSHA},nil
-}
-func validateUnityPackage(files map[string]*zip.File,manifest packageManifest)error{
- required:=[]string{"unity/UnityR1Runtime.exe","unity/mono/UnityR1.Mono.dll","unity/il2cpp/UnityR1.IL2CPP.dll"}
- present:=0
- for _,name:=range required{if files[name]!=nil{present++}}
- if present==0{return nil}
- if present!=len(required){return errors.New("IA_UNITY_R1_PACKAGE_INCOMPLETE")}
- for _,name:=range required{if len(manifest.Files[name])!=64{return errors.New("IA_UNITY_R1_PACKAGE_MANIFEST_INVALID")}}
- return nil
 }
 func readZip(item *zip.File,limit int64)([]byte,error){
  if item==nil||int64(item.UncompressedSize64)>limit{return nil,errors.New("IA_ARCHIVO_EXCESIVO")}
