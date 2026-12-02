@@ -57,13 +57,25 @@ def evaluate_profile(report: dict, certified_profiles: set[str] | None = None) -
         x.get("id") == SUPPORTED_LOADER and x.get("version") == SUPPORTED_IL2CPP_LOADER_VERSION
         for x in loaders
     )
-    legacy_mono = report.get("backend") == "mono" and version_major is not None and version_major < 5
+    version_conflict = version_confidence in {"authoritative-conflict", "secondary-conflicts"}
+    legacy_mono = (
+        report.get("backend") == "mono"
+        and version_confidence in {"exact", "secondary-only"}
+        and version_major is not None
+        and version_major < 5
+    )
+    mono_version_floor_proven = mono_loader or (
+        version_confidence in {"exact", "secondary-only"}
+        and version_major is not None
+        and version_major >= 5
+    )
     mono = (
         report.get("platform") == "windows"
         and report.get("backend") == "mono"
         and report.get("architecture") in {"x86", "x64"}
         and not other_loader
         and (not loaders or mono_loader)
+        and mono_version_floor_proven
         and not legacy_mono
     )
     il2cpp = (
@@ -74,15 +86,16 @@ def evaluate_profile(report: dict, certified_profiles: set[str] | None = None) -
         and il2cpp_loader
     )
     match = mono or il2cpp
-    authoritative_conflict = version_confidence == "authoritative-conflict"
-    pilot = bool(core_evidence and match and not authoritative_conflict)
+    pilot = bool(core_evidence and match and not version_conflict)
     is_certified = bool(pilot and version_exact and key in certified)
 
     if is_certified:
         state = "certified"
     elif pilot:
         state = "pilot-eligible"
-    elif not core_evidence or authoritative_conflict:
+    elif not core_evidence or version_conflict or (
+        report.get("backend") == "mono" and not mono_version_floor_proven and not legacy_mono
+    ):
         state = "incomplete-evidence"
     else:
         state = "detected-not-supported-by-current-adapter"
@@ -96,21 +109,27 @@ def evaluate_profile(report: dict, certified_profiles: set[str] | None = None) -
         reasons.append("The executable architecture could not be identified reliably.")
     if not digest_valid:
         reasons.append("A complete executable SHA-256 is required before any pilot.")
-    if authoritative_conflict:
+    if version_confidence == "authoritative-conflict":
         reasons.append("Authoritative Unity version sources conflict; installation is blocked until the conflict is resolved.")
-    elif not version_exact:
-        if unity_version:
-            reasons.append(
-                "Unity version evidence is secondary or ambiguous; this profile is pilot-only and cannot be certified."
-            )
-        else:
-            reasons.append(
-                "The exact Unity version was not found; a reversible pilot is allowed only on a separately selected game copy."
-            )
-    if legacy_mono:
+    elif version_confidence == "secondary-conflicts":
+        reasons.append("Secondary Unity version sources conflict; installation is blocked until the version can be established.")
+    elif report.get("backend") == "mono" and legacy_mono:
         reasons.append(
             "This Mono game reports Unity older than 5.0; the current BepInEx 5 adapter is not enabled for that legacy generation."
         )
+    elif report.get("backend") == "mono" and not mono_version_floor_proven:
+        reasons.append(
+            "The Unity version could not be established as 5.0 or newer, and no verified BepInEx 5 loader is present. Mono installation is blocked to avoid applying an incompatible loader."
+        )
+    elif not version_exact:
+        if unity_version:
+            reasons.append(
+                "Unity version evidence is secondary; this profile is pilot-only and cannot be certified."
+            )
+        else:
+            reasons.append(
+                "The exact Unity version was not found. A reversible pilot is allowed only when the existing loader independently proves the runtime is supported."
+            )
     if core_evidence and not match and not legacy_mono:
         reasons.append(
             "Native scope: Windows Mono x86/x64 with BepInEx 5.4.23.6; Windows/Linux IL2CPP x64 with existing BepInEx 6.0.0-be.793."

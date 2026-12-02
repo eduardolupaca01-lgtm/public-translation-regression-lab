@@ -281,7 +281,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report["authoritative_version_source"], "Game_Data/globalgamemanagers")
             self.assertTrue(any(item["role"] == "secondary" for item in report["version_evidence"]))
 
-    def test_missing_version_keeps_mono_evidence_for_reversible_pilot(self):
+    def test_missing_version_without_verified_loader_keeps_mono_evidence_but_blocks_install(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             exe = root / "Game.exe"
@@ -295,8 +295,8 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report["version_confidence"], "unknown-or-ambiguous")
             self.assertIn("unity-version-not-found", report["detection_reasons"])
             profile = evaluate_profile(report)
-            self.assertEqual(profile["state"], "pilot-eligible")
-            self.assertTrue(profile["pilot_available"])
+            self.assertEqual(profile["state"], "incomplete-evidence")
+            self.assertFalse(profile["pilot_available"])
             self.assertFalse(profile["installable"])
 
     def test_conflicting_authoritative_versions_are_explicitly_reported(self):
@@ -332,5 +332,49 @@ class ProbeTests(unittest.TestCase):
             profile = evaluate_profile(report)
             self.assertTrue(profile["pilot_available"])
             self.assertFalse(profile["installable"])
+
+    def test_renamed_executable_finds_product_named_data_directory(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Launcher.exe"
+            make_pe(exe)
+            data = root / "Spooky Milk Life Reborn_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.CoreModule.dll").write_bytes(b"mono")
+            (data / "globalgamemanagers").write_bytes(b"Unity 2022.3.17f1")
+            report = inspect_game(exe)
+            self.assertEqual(report["backend"], "mono")
+            self.assertEqual(report["unity_version"], "2022.3.17f1")
+            self.assertEqual(Path(report["data_directory"]).name, "Spooky Milk Life Reborn_Data")
+
+    def test_ambiguous_product_data_directories_are_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Launcher.exe"
+            make_pe(exe)
+            for name in ("ProductA_Data", "ProductB_Data"):
+                data = root / name
+                (data / "Managed").mkdir(parents=True)
+                (data / "Managed" / "UnityEngine.CoreModule.dll").write_bytes(b"mono")
+                (data / "globalgamemanagers").write_bytes(b"Unity 2022.3.17f1")
+            with self.assertRaisesRegex(ValueError, "DATA_DIRECTORY_AMBIGUOUS"):
+                inspect_game(exe)
+
+    def test_external_data_evidence_paths_are_relative(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "Game.app"
+            macos = app / "Contents" / "MacOS"
+            data = app / "Contents" / "Resources" / "Data"
+            macos.mkdir(parents=True)
+            (data / "Managed").mkdir(parents=True)
+            exe = macos / "Launcher"
+            make_macho(exe)
+            (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
+            (data / "globalgamemanagers").write_bytes(b"Unity 2022.3.17f1")
+            report = inspect_game(app)
+            evidence = report["authoritative_version_source"]
+            self.assertTrue(evidence.startswith("../"))
+            self.assertNotIn(str(Path(td)), evidence)
+            self.assertFalse(Path(evidence).is_absolute())
 
 if __name__ == "__main__": unittest.main()

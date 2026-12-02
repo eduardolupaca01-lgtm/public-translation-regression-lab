@@ -40,16 +40,32 @@ class UnityR1ProfileTests(unittest.TestCase):
         self.assertIn("loader=bepinex@unknown", profile_key(report(loader_version=None)))
 
 
-    def test_unknown_or_secondary_version_is_pilot_only_not_certified(self):
+    def test_unknown_mono_version_without_verified_loader_is_blocked(self):
         value = report(backend="mono", platform="windows", loader_version=None)
+        value["unity_version"] = None
+        value["version_confidence"] = "unknown-or-ambiguous"
+        result = evaluate_profile(value)
+        self.assertEqual(result["state"], "incomplete-evidence")
+        self.assertFalse(result["pilot_available"])
+        self.assertFalse(result["installable"])
+        self.assertTrue(any("5.0 or newer" in reason for reason in result["reasons"]))
+
+    def test_unknown_mono_version_with_verified_loader_is_pilot_only(self):
+        value = report(backend="mono", platform="windows", loader_version="5.4.23.6")
         value["unity_version"] = None
         value["version_confidence"] = "unknown-or-ambiguous"
         result = evaluate_profile(value)
         self.assertEqual(result["state"], "pilot-eligible")
         self.assertTrue(result["pilot_available"])
-        self.assertTrue(result["requires_pilot_confirmation"])
         self.assertFalse(result["installable"])
-        self.assertTrue(any("exact Unity version" in reason for reason in result["reasons"]))
+
+    def test_secondary_only_pre_unity5_version_is_blocked(self):
+        value = report(backend="mono", platform="windows", loader_version=None)
+        value["unity_version"] = "4.7.2f1"
+        value["version_confidence"] = "secondary-only"
+        result = evaluate_profile(value)
+        self.assertEqual(result["state"], "detected-not-supported-by-current-adapter")
+        self.assertFalse(result["pilot_available"])
 
     def test_secondary_only_version_is_pilot_only(self):
         value = report(backend="mono", platform="windows", loader_version=None)

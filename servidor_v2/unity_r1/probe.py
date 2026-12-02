@@ -181,10 +181,24 @@ def _read_version(path: Path) -> list[str]:
 
 
 def _evidence_path(path: Path, root: Path) -> str:
+    """Return a game-relative evidence path; never disclose a user's absolute path."""
     try:
-        return str(path.relative_to(root)).replace("\\", "/")
-    except ValueError:
-        return str(path)
+        return Path(os.path.relpath(str(path), str(root))).as_posix()
+    except (OSError, ValueError):
+        return "[external]/" + path.name
+
+
+def _has_unity_data_markers(candidate: Path) -> bool:
+    if not _directory(candidate):
+        return False
+    markers = (
+        candidate / "globalgamemanagers",
+        candidate / "globalgamemanagers.assets",
+        candidate / "Managed" / "UnityEngine.CoreModule.dll",
+        candidate / "Managed" / "UnityEngine.dll",
+        candidate / "il2cpp_data" / "Metadata" / "global-metadata.dat",
+    )
+    return any(_regular_file(marker) for marker in markers)
 
 
 def _candidate_version_files(root: Path, data_dir: Path, exe: Path) -> list[Path]:
@@ -273,25 +287,38 @@ def _loaders(root: Path) -> list[dict[str, str]]:
 
 
 def _game_data_dir(root: Path, exe: Path) -> Path | None:
-    candidates = [
+    # Prefer conventional locations, but require actual Unity markers before
+    # accepting a folder. A launcher may be renamed independently of the
+    # product's <ProductName>_Data directory.
+    preferred = (
         root / f"{exe.stem}_Data",
         root.parent / f"{exe.stem}_Data",
         root.parent / "Resources" / "Data",
         root.parent.parent / "Resources" / "Data",
         root.parent.parent / f"{exe.stem}_Data",
-    ]
-    for candidate in candidates:
-        if _directory(candidate):
+    )
+    for candidate in preferred:
+        if _has_unity_data_markers(candidate):
             return candidate
+
+    discovered: dict[str, Path] = {}
     for parent in (root, root.parent, root.parent.parent):
         if not _directory(parent):
             continue
         try:
-            for p in parent.iterdir():
-                if p.name.casefold() == f"{exe.stem}_data".casefold() and _directory(p):
-                    return p
+            children = list(parent.iterdir())
         except OSError:
             continue
+        for candidate in children:
+            if not candidate.name.casefold().endswith("_data"):
+                continue
+            if _has_unity_data_markers(candidate):
+                discovered[str(candidate.absolute()).casefold()] = candidate
+
+    if len(discovered) == 1:
+        return next(iter(discovered.values()))
+    if len(discovered) > 1:
+        raise ValueError("UNITY_R1_DATA_DIRECTORY_AMBIGUOUS")
     return None
 
 
