@@ -6,7 +6,7 @@ Unity E1 es una implementación limpia. No importa módulos de versiones Unity a
 
 - Probe de solo lectura para ejecutables PE, ELF y Mach-O, incluidos binarios Mach-O universales.
 - Reconocimiento de versiones Unity identificables desde generaciones antiguas hasta las actuales; no hay whitelist de versiones recientes.
-- Detección de Mono, IL2CPP, arquitecturas y cargadores existentes.
+- Detección de Mono, IL2CPP, arquitecturas x86/x64/ARM32/ARM64 y binarios universales, además de cargadores existentes.
 - Perfiles de instalación separados por plataforma, versión exacta, runtime, arquitectura, cargador y superficie de texto.
 - Un perfil solo se certifica mediante un recibo de juego real que vincula hash del ejecutable, hash del plugin, commit del Servidor, OPUS real, presentación y restauración; una clave añadida manualmente no basta.
 - Instalador transaccional BepInEx 5.4.23.6 para el primer perfil Windows Mono x86/x64. Verifica SHA-256 del archivo oficial, rechaza conflictos, no sobrescribe archivos ajenos y restaura solo archivos cuya huella siga coincidiendo.
