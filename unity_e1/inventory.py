@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .unitypy_reader import BINARY_SUFFIXES, scan_binary_assets
 
-TEXT_SUFFIXES = {".json", ".csv", ".xml", ".yaml", ".yml", ".txt", ".ini", ".po", ".properties", ".strings", ".asset", ".prefab", ".unity"}
+TEXT_SUFFIXES = {".json", ".csv", ".xml", ".yaml", ".yml", ".txt", ".ini", ".po", ".properties", ".strings", ".asset", ".prefab", ".unity", ".bytes", ".textasset"}
 SKIP_DIRS = {"ia traductora", ".git", "temp", "obj", "library", "logs", "crash reports"}
 MAX_FILES = 5000
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -207,6 +207,29 @@ def parse_text_resource(raw: bytes, game_id: str, path: str) -> list[dict]:
             return _parse_unity_yaml(text, game_id, path)
         if suffix in {".ini", ".txt", ".properties", ".strings", ".po"}:
             return _parse_key_value(text, game_id, path)
+        if suffix in {".bytes", ".textasset"}:
+            if text.lstrip().startswith(("{", "[")):
+                try:
+                    value = json.loads(text)
+                    rows: list[dict] = []
+                    _walk_json(value, game_id, path, rows)
+                    if rows:
+                        return rows
+                except ValueError:
+                    pass
+            if "," in text and "\\n" in text:
+                rows = _parse_csv(text, game_id, path)
+                if rows:
+                    return rows
+            rows = _parse_key_value(text, game_id, path)
+            if rows:
+                return rows
+            result = []
+            for index, line in enumerate(text.splitlines()):
+                row = _entry(game_id, path, "line/{}".format(index), line)
+                if row:
+                    result.append(row)
+            return result
     except (ValueError, TypeError, csv.Error):
         return []
     return []
