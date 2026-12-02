@@ -1,6 +1,6 @@
 import unittest
-from unity_e1.server_adapter import SharedOpusAdapter
-from unity_e1.preparation import TransientOpusError
+from unity_r1.server_adapter import SharedOpusAdapter
+from unity_r1.preparation import TransientOpusError
 
 
 class ServerOwnedOpus:
