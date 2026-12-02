@@ -119,22 +119,18 @@ func iaNavigationCaption(id int) (string, bool) {
 
 func iaUnityButtonCaption(id int) (string, bool) {
 	switch id {
-	case iaCmdUnityOriginalBrowse:
-		return "EXE ORIGINAL", true
 	case iaCmdUnityCopyBrowse:
-		return "COPIA EXE", true
-	case iaCmdUnityInspect:
-		return "2. DIAGNOSTICAR", true
+		return "EXE", true
 	case iaCmdUnityStart:
-		return "3. PREPARAR Y JUGAR", true
+		return "2. INSTALAR TRADUCTOR", true
 	case iaCmdUnityPlayNow:
 		return "JUGAR AHORA", true
 	case iaCmdUnityCancel:
 		return "CANCELAR", true
 	case iaCmdUnityStatus:
-		return "ESTADO UNITY", true
+		return "Estado IA Traductora", true
 	case iaCmdUnityRestore:
-		return "RESTAURAR UNITY", true
+		return "Restaurar Unity", true
 	default:
 		return "", false
 	}
@@ -173,7 +169,7 @@ func iaApplyControlFont(window uintptr,klass string,id int,title string){
     if klass=="STATIC"&&font!=0{
         font=iaThemeFontBold
         if title=="Servidor"{font=iaThemeFontTitle}
-        if title=="RPG"{font=iaThemeFontSection}
+        if title=="RPG"||title=="UNITY"||title=="REN'PY"{font=iaThemeFontSection}
         if title=="Listo para instalar el traductor."||title=="Listo para seleccionar un juego WEB."{font=iaThemeFontNormal}
     }
     if font!=0{iaSendMessage.Call(window,iaWMSetFont,font,1)}
@@ -206,11 +202,12 @@ func iaColorControl(device,window uintptr)uintptr{
         iaSetTextColor.Call(device,iaRGB(255,255,255))
         return iaThemeBrushHeader
     }
-    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus{
+    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.unityStatus{
         iaSetTextColor.Call(device,iaRGB(6,53,128))
         return iaThemeBrushStatus
     }
-    if window==ui.input||window==ui.logs||window==ui.webInput||window==ui.webLogs||window==ui.renpyInput||window==ui.renpyLogs{
+    if window==ui.input||window==ui.logs||window==ui.webInput||window==ui.webLogs||
+        window==ui.renpyInput||window==ui.renpyLogs||window==ui.unityCopyInput||window==ui.unityLogs{
         iaSetTextColor.Call(device,iaRGB(19,42,75))
         return iaThemeBrushWhite
     }

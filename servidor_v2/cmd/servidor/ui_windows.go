@@ -157,11 +157,12 @@ type iaUI struct{
     godotInfo,godotInput,godotBrowse,godotInstall,godotRecover,godotCheck,godotLogs,godotStatus uintptr
     godotPlay,godotPrepBtn uintptr
     godotFile,godotLogText,godotResult,godotProgress string
-    unityInfo,unityOriginalInput,unityOriginalBrowse,unityCopyInput,unityCopyBrowse uintptr
-    unityInspect,unityStart,unityPlayNow,unityCancel,unityRestore,unityStatusBtn,unityLogs,unityStatus uintptr
+    unityInfo,unityCopyInput,unityCopyBrowse uintptr
+    unityStart,unityPlayNow,unityCancel,unityRestore,unityStatusBtn,unityLogs,unityStatus uintptr
     unityOriginalFile,unityCopyFile,unityLogText,unityStatusText string
+    unityGamePID int
     unityRuntimePath,unityEngineRoot,unityPluginPath,unityPluginSHA,unityPluginFilename string
-    unityInspectionOK,unitySessionActive,unitySessionReady,unityGameLaunched,unityGameExited,unityRestoring bool
+    unityInspectionOK,unitySessionActive,unitySessionReady,unityGameLaunched,unityGameExited,unityRestoring,unityRestoreRequired bool
     unityProcess *iaUnityProcess
     unityOperation,unityResult string
     renpyBtn uintptr
@@ -605,12 +606,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.godotBtn{iaSwitchProgram(ui,3)}
         case 304:
             if lparam==ui.unityBtn{iaSwitchProgram(ui,4)}
-        case iaCmdUnityOriginalBrowse:
-            if lparam==ui.unityOriginalBrowse&&ui.unityActive&&!ui.busy{iaUnitySelectOriginal(ui)}
         case iaCmdUnityCopyBrowse:
             if lparam==ui.unityCopyBrowse&&ui.unityActive&&!ui.busy{iaUnitySelectCopy(ui)}
-        case iaCmdUnityInspect:
-            if lparam==ui.unityInspect&&ui.unityActive&&!ui.busy{iaUnityInspect(ui)}
         case iaCmdUnityStart:
             if lparam==ui.unityStart&&ui.unityActive&&!ui.busy{iaUnityStart(ui)}
         case iaCmdUnityPlayNow:

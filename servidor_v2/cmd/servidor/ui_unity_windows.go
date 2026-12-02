@@ -21,66 +21,123 @@ type iaUnityProcess struct {
 
 func iaCreateUnityControls(ui *iaUI) {
 	h := ui.hwnd
-	ui.unityInfo = iaControl(h, "STATIC", "1. Selecciona el EXE original y el EXE de una copia independiente:", 0, 230, 187, 780, 34, 0)
-	ui.unityOriginalInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 225, 597, 36, 0)
-	ui.unityOriginalBrowse = iaControl(h, "BUTTON", "EXE ORIGINAL", 0, 843, 224, 169, 38, iaCmdUnityOriginalBrowse)
-	ui.unityCopyInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 268, 597, 36, 0)
-	ui.unityCopyBrowse = iaControl(h, "BUTTON", "COPIA EXE", 0, 843, 267, 169, 38, iaCmdUnityCopyBrowse)
-	ui.unityInspect = iaControl(h, "BUTTON", "2. DIAGNOSTICAR", 0, 230, 315, 180, 44, iaCmdUnityInspect)
-	ui.unityStart = iaControl(h, "BUTTON", "3. PREPARAR Y JUGAR", 0, 420, 315, 235, 44, iaCmdUnityStart)
-	ui.unityPlayNow = iaControl(h, "BUTTON", "JUGAR AHORA", 0, 665, 315, 160, 44, iaCmdUnityPlayNow)
-	ui.unityCancel = iaControl(h, "BUTTON", "CANCELAR", 0, 835, 315, 177, 44, iaCmdUnityCancel)
-	ui.unityLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 370, 782, 250, 0)
-	ui.unityStatus = iaControl(h, "STATIC", "Unity R1: selecciona el original y una copia cerrada.", 0, 230, 628, 773, 39, 0)
-	ui.unityStatusBtn = iaControl(h, "BUTTON", "ESTADO UNITY", 0, 230, 670, 250, 36, iaCmdUnityStatus)
-	ui.unityRestore = iaControl(h, "BUTTON", "RESTAURAR UNITY", 0, 501, 710, 274, 36, iaCmdUnityRestore)
-	iaUnityAppend(ui, "[IA_UNITY_R1_LISTA] Motor E1 bajo identidad Unity R1; OPUS local compartido; piloto reversible.")
-	iaUnitySetStatus(ui, "Unity R1: selecciona el original y una copia independiente con el mismo EXE.")
+	ui.unityInfo = iaControl(h, "STATIC", "1. Selecciona el EXE de una copia cerrada del juego Unity:", 0, 230, 187, 780, 34, 0)
+	ui.unityCopyInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
+	ui.unityCopyBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdUnityCopyBrowse)
+	ui.unityStart = iaControl(h, "BUTTON", "2. INSTALAR TRADUCTOR", 0, 230, 302, 326, 59, iaCmdUnityStart)
+	ui.unityStatusBtn = iaControl(h, "BUTTON", "Estado IA Traductora", 0, 566, 302, 446, 59, iaCmdUnityStatus)
+	ui.unityPlayNow = iaControl(h, "BUTTON", "JUGAR AHORA", 0, 230, 360, 326, 44, iaCmdUnityPlayNow)
+	ui.unityCancel = iaControl(h, "BUTTON", "CANCELAR", 0, 566, 360, 446, 44, iaCmdUnityCancel)
+	ui.unityLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
+	ui.unityStatus = iaControl(h, "STATIC", "Selecciona un juego Unity.", 0, 230, 664, 773, 39, 0)
+	ui.unityRestore = iaControl(h, "BUTTON", "Restaurar Unity", 0, 501, 710, 274, 36, iaCmdUnityRestore)
+	iaShowWindow.Call(ui.unityPlayNow, 0)
+	iaShowWindow.Call(ui.unityCancel, 0)
+	iaUnityAppend(ui, "[IA_UNITY_R1_LISTA] Motor E1; worker OPUS local por sesión; piloto reversible.")
+	iaUnitySetStatus(ui, "Selecciona el EXE de una copia independiente y cerrada del juego.")
 }
 
 func iaUnityRefresh(ui *iaUI) {
+	iaUnityRefreshGameExit(ui)
 	ui.mu.Lock()
-	original := ui.unityOriginalFile
 	copyExe := ui.unityCopyFile
-	inspected := ui.unityInspectionOK
 	active := ui.unitySessionActive
 	ready := ui.unitySessionReady
 	launched := ui.unityGameLaunched
 	gameExited := ui.unityGameExited
 	restoring := ui.unityRestoring
+	restoreRequired := ui.unityRestoreRequired
+	busy := ui.busy
 	ui.mu.Unlock()
 
-	browseEnabled := ui.unityActive && !ui.busy && !active
-	inspectEnabled := browseEnabled && original != "" && copyExe != ""
-	startEnabled := browseEnabled && inspected
+	browseEnabled := iaUnityCanSelectCopy(ui.unityActive, busy, active, launched, gameExited, restoreRequired)
+	installEnabled := browseEnabled && copyExe != ""
+	statusEnabled := ui.unityActive && (active || (!busy && copyExe != ""))
 	playEnabled := ui.unityActive && active && ready && !launched
 	cancelEnabled := ui.unityActive && active && !launched
-	statusEnabled := ui.unityActive && (active || (!ui.busy && copyExe != ""))
-	restoreEnabled := ui.unityActive && copyExe != "" && !restoring && ((!active && !ui.busy) || (active && gameExited))
+	restoreEnabled := ui.unityActive && iaUnityCanRestore(active, launched, gameExited, busy, restoring, copyExe != "")
 
-	for _, item := range []struct {
-		handle  uintptr
-		enabled bool
-	}{
-		{ui.unityOriginalBrowse, browseEnabled},
+	for _, item := range []struct { handle uintptr; enabled bool }{
 		{ui.unityCopyBrowse, browseEnabled},
-		{ui.unityInspect, inspectEnabled},
-		{ui.unityStart, startEnabled},
+		{ui.unityStart, installEnabled},
 		{ui.unityPlayNow, playEnabled},
 		{ui.unityCancel, cancelEnabled},
 		{ui.unityStatusBtn, statusEnabled},
 		{ui.unityRestore, restoreEnabled},
 	} {
-		if item.handle == 0 {
-			continue
-		}
+		if item.handle == 0 { continue }
 		value := uintptr(0)
-		if item.enabled {
-			value = 1
-		}
+		if item.enabled { value = 1 }
 		iaEnableWindow.Call(item.handle, value)
 		iaInvalidateRect.Call(item.handle, 0, 1)
 	}
+	if ui.unityPlayNow != 0 {
+		show := uintptr(0)
+		if playEnabled { show = 5 }
+		iaShowWindow.Call(ui.unityPlayNow, show)
+	}
+	if ui.unityCancel != 0 {
+		show := uintptr(0)
+		if cancelEnabled { show = 5 }
+		iaShowWindow.Call(ui.unityCancel, show)
+	}
+}
+
+func iaUnityCanSelectCopy(active, busy, sessionActive, launched, gameExited, restoreRequired bool) bool {
+	return active && !busy && !sessionActive && !restoreRequired && (!launched || gameExited)
+}
+
+func iaUnityCanRestore(active, launched, gameExited, busy, restoring, copySelected bool) bool {
+	if !copySelected || busy || restoring { return false }
+	if active { return gameExited }
+	return !launched || gameExited
+}
+
+func iaUnityRefreshGameExit(ui *iaUI) {
+	ui.mu.Lock()
+	pid := ui.unityGamePID
+	launched := ui.unityGameLaunched
+	exited := ui.unityGameExited
+	ui.mu.Unlock()
+	if !launched || exited || pid <= 0 { return }
+	if unityGameProcessExited(pid) {
+		ui.mu.Lock()
+		if ui.unityGamePID == pid && !ui.unityGameExited {
+			ui.unityGameExited = true
+			ui.unityGamePID = 0
+			ui.unityStatusText = "El juego se cerró. Puedes restaurar Unity R1 en la copia."
+			iaUnityAppendLocked(ui, "[UNITY_R1_GAME_EXITED_PROCESS_CHECK]")
+		}
+		ui.mu.Unlock()
+		iaPostMessage.Call(ui.hwnd, iaWMUnityEvent, 0, 0)
+	}
+}
+
+func iaUnitySafeStderr(raw string) string {
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	safe := make([]string, 0, 8)
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" { continue }
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "traceback") || strings.HasPrefix(lower, "file ") ||
+			strings.Contains(lower, "/home/") || strings.Contains(lower, "/users/") ||
+			strings.Contains(lower, "ia_unity_e1_token") ||
+			(len(line) > 2 && line[1] == ':' && ((line[0] >= 'A' && line[0] <= 'Z') || (line[0] >= 'a' && line[0] <= 'z'))) {
+			continue
+		}
+		if len(line) > 240 { line = line[:240] }
+		safe = append(safe, line)
+	}
+	if len(safe) > 8 { safe = safe[len(safe)-8:] }
+	return strings.Join(safe, "\n")
+}
+
+func unityDiagnosticJSON(diagnostic map[string]any) string {
+	if len(diagnostic) == 0 { return "" }
+	encoded, err := json.Marshal(diagnostic)
+	if err != nil { return "" }
+	return string(encoded)
 }
 
 func iaUnityAppendLocked(ui *iaUI, line string) {
@@ -107,19 +164,15 @@ func iaUnitySetStatus(ui *iaUI, status string) {
 	iaPostMessage.Call(ui.hwnd, iaWMUnityEvent, 0, 0)
 }
 
-func iaUnitySelectOriginal(ui *iaUI) {
-	if !ui.unityActive || ui.busy {
-		return
-	}
-	filename, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona el EXE ORIGINAL del juego Unity")
+func iaUnitySelectOriginal(ui *iaUI) bool {
+	if !ui.unityActive || ui.busy { return false }
+	filename, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona el EXE ORIGINAL que corresponde a la copia Unity")
 	if err != nil {
 		iaUnityAppend(ui, "[UNITY_R1_ORIGINAL_SELECTOR_ERROR]")
 		iaUnitySetStatus(ui, "No se pudo seleccionar el EXE original.")
-		return
+		return false
 	}
-	if filename == "" {
-		return
-	}
+	if filename == "" { return false }
 	ui.mu.Lock()
 	ui.unityOriginalFile = filename
 	ui.unityInspectionOK = false
@@ -128,36 +181,44 @@ func iaUnitySelectOriginal(ui *iaUI) {
 	ui.unityPluginSHA = ""
 	ui.unitySessionReady = false
 	ui.mu.Unlock()
-	iaSet(ui.unityOriginalInput, filename)
-	iaUnityAppend(ui, "[UNITY_R1_ORIGINAL_SELECTED] EXE original seleccionado.")
-	iaUnitySetStatus(ui, "Selecciona ahora la copia independiente del mismo juego.")
+	iaUnityAppend(ui, "[UNITY_R1_ORIGINAL_SELECTED] EXE original de referencia seleccionado.")
+	iaUnitySetStatus(ui, "Referencia seleccionada. Se comprobará que la copia sea independiente y tenga el mismo ejecutable.")
 	iaUnityRefresh(ui)
+	return true
 }
 
 func iaUnitySelectCopy(ui *iaUI) {
-	if !ui.unityActive || ui.busy {
+	if !ui.unityActive || ui.busy { return }
+	iaUnityRefreshGameExit(ui)
+	ui.mu.Lock()
+	allowed := iaUnityCanSelectCopy(ui.unityActive, ui.busy, ui.unitySessionActive, ui.unityGameLaunched, ui.unityGameExited, ui.unityRestoreRequired)
+	ui.mu.Unlock()
+	if !allowed {
+		iaUnitySetStatus(ui, "Restaura la copia actual y cierra el juego antes de seleccionar otra.")
 		return
 	}
-	filename, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona el EXE de una COPIA independiente y cerrada")
+	filename, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona el EXE de una copia independiente y cerrada del juego Unity")
 	if err != nil {
 		iaUnityAppend(ui, "[UNITY_R1_COPY_SELECTOR_ERROR]")
 		iaUnitySetStatus(ui, "No se pudo seleccionar la copia.")
 		return
 	}
-	if filename == "" {
-		return
-	}
+	if filename == "" { return }
 	ui.mu.Lock()
 	ui.unityCopyFile = filename
+	ui.unityOriginalFile = ""
 	ui.unityInspectionOK = false
 	ui.unityPluginFilename = ""
 	ui.unityPluginPath = ""
 	ui.unityPluginSHA = ""
 	ui.unitySessionReady = false
+	ui.unityGameLaunched = false
+	ui.unityGameExited = false
+	ui.unityGamePID = 0
 	ui.mu.Unlock()
 	iaSet(ui.unityCopyInput, filename)
-	iaUnityAppend(ui, "[UNITY_R1_COPY_SELECTED] Copia independiente seleccionada.")
-	iaUnitySetStatus(ui, "Pulsa DIAGNOSTICAR para comprobar versión, runtime, arquitectura y adaptador.")
+	iaUnityAppend(ui, "[UNITY_R1_COPY_SELECTED] EXE de la copia independiente seleccionado.")
+	iaUnitySetStatus(ui, "Pulsa INSTALAR TRADUCTOR. Se solicitará el EXE original como referencia de seguridad.")
 	iaUnityRefresh(ui)
 }
 
@@ -210,7 +271,7 @@ func iaUnityInspect(ui *iaUI) {
 		ui.unityPluginSHA = pluginSHA
 		ui.unityPluginFilename = inspection.PluginFilename
 		ui.unityInspectionOK = true
-		ui.unityStatusText = unityFormatInspection(inspection) + " · copia verificada; perfil piloto, no certificado."
+		ui.unityStatusText = unityFormatInspection(inspection) + " · copia verificada; perfil piloto, no certificado. Pulsa INSTALAR TRADUCTOR para continuar."
 		ui.unityResult = "inspect-complete"
 		iaUnityAppendLocked(ui, "[UNITY_R1_INSPECTION_OK] "+unityFormatInspection(inspection))
 		iaUnityAppendLocked(ui, "[UNITY_R1_PILOT_COPY_SHA_OK] El EXE de la copia coincide con el original.")
@@ -220,24 +281,37 @@ func iaUnityInspect(ui *iaUI) {
 }
 
 func iaUnityStart(ui *iaUI) {
-	if !ui.unityActive || ui.busy {
-		return
-	}
+	if !ui.unityActive || ui.busy { return }
 	ui.mu.Lock()
 	original, copyExe := ui.unityOriginalFile, ui.unityCopyFile
 	inspected, pluginFilename := ui.unityInspectionOK, ui.unityPluginFilename
+	restoreRequired := ui.unityRestoreRequired
 	ui.mu.Unlock()
-	if !inspected || original == "" || copyExe == "" || pluginFilename == "" {
-		iaUnitySetStatus(ui, "Primero completa el diagnóstico de Unity R1.")
+	if copyExe == "" {
+		iaUnitySetStatus(ui, "Selecciona primero el EXE de una copia independiente.")
+		return
+	}
+	if restoreRequired {
+		iaUnitySetStatus(ui, "La copia conserva una instalación piloto. Restaura Unity antes de volver a instalar.")
+		return
+	}
+	if original == "" {
+		if !iaUnitySelectOriginal(ui) { return }
+		ui.mu.Lock()
+		original = ui.unityOriginalFile
+		inspected = ui.unityInspectionOK
+		pluginFilename = ui.unityPluginFilename
+		ui.mu.Unlock()
+	}
+	if !inspected || original == "" || pluginFilename == "" {
+		iaUnityInspect(ui)
 		return
 	}
 	question := "Se instalará Unity R1 únicamente en la copia independiente verificada. Se prepararán hasta 48 textos con OPUS local y el juego podrá iniciarse al terminar ese lote o al alcanzar 25 segundos. JUGAR AHORA permite adelantar el inicio; CANCELAR restaura el piloto si el juego aún no se abrió. ¿Continuar?"
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),
 		uintptr(unsafe.Pointer(iaUTF16("Servidor · Unity R1"))), 0x24|0x100)
-	if yes != 6 {
-		return
-	}
+	if yes != 6 { return }
 	ui.busy = true
 	ui.mu.Lock()
 	ui.unityOperation = "session"
@@ -246,6 +320,7 @@ func iaUnityStart(ui *iaUI) {
 	ui.unitySessionReady = false
 	ui.unityGameLaunched = false
 	ui.unityGameExited = false
+	ui.unityGamePID = 0
 	ui.mu.Unlock()
 	iaUnityRefresh(ui)
 	iaUnitySetStatus(ui, "Iniciando el piloto reversible y la preparación local OPUS...")
@@ -296,6 +371,8 @@ func iaUnityRunSession(ui *iaUI, original, copyExe, pluginFilename string) {
 	ui.unitySessionReady = false
 	ui.unityGameLaunched = false
 	ui.unityGameExited = false
+	ui.unityGamePID = 0
+	ui.unityRestoreRequired = true
 	ui.unityStatusText = "Unity R1 inició. Esperando confirmación del trabajador local..."
 	iaUnityAppendLocked(ui, "[UNITY_R1_SESSION_STARTED] Trabajador local conectado.")
 	ui.mu.Unlock()
@@ -309,6 +386,8 @@ func iaUnityRunSession(ui *iaUI, original, copyExe, pluginFilename string) {
 	scanErr := scanner.Err()
 	waitErr := command.Wait()
 	_ = stdin.Close()
+	iaUnityRefreshGameExit(ui)
+	stderrSummary := iaUnitySafeStderr(stderr.String())
 
 	ui.mu.Lock()
 	ui.unityProcess = nil
@@ -317,13 +396,18 @@ func iaUnityRunSession(ui *iaUI, original, copyExe, pluginFilename string) {
 	ui.unityRestoring = false
 	ui.unityResult = "session-exited"
 	if scanErr != nil {
-		ui.unityStatusText = "El canal de progreso Unity R1 se interrumpió."
 		iaUnityAppendLocked(ui, "[UNITY_R1_OUTPUT_CHANNEL_ERROR]")
-	} else if waitErr != nil {
-		ui.unityStatusText = "La sesión Unity R1 terminó con error. Revisa el diagnóstico."
-		iaUnityAppendLocked(ui, "[UNITY_R1_WORKER_EXIT_ERROR]")
-	} else if stderr.Len() > 0 && ui.unityStatusText == "" {
-		ui.unityStatusText = "La sesión Unity R1 terminó; revisa el diagnóstico."
+		if ui.unityStatusText == "" { ui.unityStatusText = "El canal de progreso Unity R1 se interrumpió." }
+	}
+	if waitErr != nil {
+		code := "process-wait-failed"
+		if exitErr, ok := waitErr.(*exec.ExitError); ok { code = fmt.Sprintf("exit=%d", exitErr.ExitCode()) }
+		iaUnityAppendLocked(ui, "[UNITY_R1_WORKER_EXIT_ERROR] "+code)
+		if ui.unityStatusText == "" { ui.unityStatusText = "La sesión Unity R1 terminó con error. Revisa el diagnóstico." }
+	}
+	if stderrSummary != "" {
+		iaUnityAppendLocked(ui, "[UNITY_R1_WORKER_STDERR] "+strings.ReplaceAll(stderrSummary, "\n", " | "))
+		if ui.unityStatusText == "" { ui.unityStatusText = "El trabajador Unity R1 informó un error de inicio. Copia el diagnóstico." }
 	}
 	if !ui.unityGameLaunched && !ui.unityGameExited && waitErr == nil && ui.unityStatusText == "" {
 		ui.unityStatusText = "La preparación Unity R1 terminó. La copia permanece cerrada."
@@ -334,9 +418,7 @@ func iaUnityRunSession(ui *iaUI, original, copyExe, pluginFilename string) {
 
 func iaUnityHandleWorkerLine(ui *iaUI, line string) {
 	var event unityWorkerEvent
-	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &event); err != nil {
-		return
-	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &event); err != nil { return }
 	ui.mu.Lock()
 	switch event.Event {
 	case "ready":
@@ -344,29 +426,37 @@ func iaUnityHandleWorkerLine(ui *iaUI, line string) {
 		ui.unityStatusText = "Preparación Unity R1 en marcha. Puedes esperar o pulsar JUGAR AHORA."
 		iaUnityAppendLocked(ui, "[UNITY_R1_READY] OPUS local conectado; memoria SQLite disponible.")
 	case "progress":
-		if len(event.Progress) > 0 {
-			ui.unityStatusText = "Preparación Unity R1: " + unityProgressSummary(event.Progress)
-		}
+		if len(event.Progress) > 0 { ui.unityStatusText = "Preparación Unity R1: " + unityProgressSummary(event.Progress) }
 	case "status":
 		ui.unityStatusText = "Estado Unity R1 actualizado."
 		iaUnityAppendLocked(ui, "[UNITY_R1_STATUS_RECEIVED]")
 	case "launched":
 		ui.unityGameLaunched = true
+		ui.unityGamePID = event.PID
 		ui.unityStatusText = "Juego Unity iniciado. OPUS continúa preparando y atendiendo textos nuevos."
 		iaUnityAppendLocked(ui, "[UNITY_R1_GAME_LAUNCHED]")
 	case "game-exited":
 		ui.unityGameExited = true
+		ui.unityGamePID = 0
 		ui.unityStatusText = "El juego se cerró. Puedes restaurar Unity R1 en la copia."
 		iaUnityAppendLocked(ui, "[UNITY_R1_GAME_EXITED]")
 	case "error":
 		ui.unityRestoring = false
 		ui.unityStatusText = unityDiagnosticSummary(event.Diagnostic)
 		iaUnityAppendLocked(ui, "[UNITY_R1_DIAGNOSTIC] "+ui.unityStatusText)
+		if encoded := unityDiagnosticJSON(event.Diagnostic); encoded != "" {
+			iaUnityAppendLocked(ui, "[UNITY_R1_DIAGNOSTIC_JSON] "+encoded)
+		}
 	case "cancelled":
+		ui.unityRestoreRequired = false
 		ui.unityStatusText = "Preparación cancelada; se restauraron los archivos propios del piloto."
 		iaUnityAppendLocked(ui, "[UNITY_R1_CANCELLED_AND_RESTORED]")
 	case "restored":
 		ui.unityRestoring = false
+		ui.unityRestoreRequired = false
+		ui.unityGameLaunched = false
+		ui.unityGameExited = false
+		ui.unityGamePID = 0
 		ui.unityStatusText = "Unity R1 restaurado. La copia del juego conserva sus archivos ajenos."
 		iaUnityAppendLocked(ui, "[UNITY_R1_RESTORED]")
 	case "closed":
@@ -441,11 +531,18 @@ func iaUnityCancel(ui *iaUI) {
 func iaUnityStatus(ui *iaUI) {
 	ui.mu.Lock()
 	active := ui.unitySessionActive
+	copyExe := ui.unityCopyFile
+	original := ui.unityOriginalFile
 	ui.mu.Unlock()
 	if active {
 		iaUnitySendCommand(ui, "status")
 		return
 	}
+	if copyExe == "" {
+		iaUnitySetStatus(ui, "Selecciona el EXE de una copia independiente para consultar su estado.")
+		return
+	}
+	if original == "" && !iaUnitySelectOriginal(ui) { return }
 	iaUnityInspect(ui)
 }
 
@@ -470,53 +567,45 @@ func iaUnitySendCommand(ui *iaUI, command string) {
 }
 
 func iaUnityRestore(ui *iaUI) {
-	if !ui.unityActive {
-		return
-	}
+	if !ui.unityActive { return }
+	iaUnityRefreshGameExit(ui)
 	ui.mu.Lock()
 	copyExe := ui.unityCopyFile
 	active := ui.unitySessionActive
+	launched := ui.unityGameLaunched
 	gameExited := ui.unityGameExited
+	busy := ui.busy
+	restoring := ui.unityRestoring
 	ui.mu.Unlock()
-	if copyExe == "" {
-		return
-	}
-	if active {
-		if !gameExited {
-			iaUnitySetStatus(ui, "Cierra el juego antes de restaurar Unity R1.")
-			return
-		}
-		yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,
-			uintptr(unsafe.Pointer(iaUTF16("Se restaurará únicamente el complemento Unity R1 de la copia seleccionada. El juego debe estar cerrado. ¿Continuar?"))),
-			uintptr(unsafe.Pointer(iaUTF16("Restaurar Unity R1"))), 0x24|0x100)
-		if yes == 6 {
-			ui.mu.Lock()
-			ui.unityRestoring = true
-			ui.mu.Unlock()
-			iaUnityRefresh(ui)
-			iaUnitySetStatus(ui, "Restaurando Unity R1 en la copia...")
-			iaUnitySendCommand(ui, "restore")
-		}
-		return
-	}
-	if ui.busy {
+	if copyExe == "" { return }
+	if !iaUnityCanRestore(active, launched, gameExited, busy, restoring, true) {
+		iaUnitySetStatus(ui, "No se puede restaurar todavía. Cierra el juego y espera a que el Servidor confirme su cierre.")
 		return
 	}
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,
-		uintptr(unsafe.Pointer(iaUTF16("Se comprobará la propiedad del complemento Unity R1 y se restaurará solo en la copia seleccionada. Cierra el juego antes de continuar. ¿Restaurar?"))),
-		uintptr(unsafe.Pointer(iaUTF16("Restaurar Unity R1"))), 0x24|0x100)
-	if yes != 6 {
+		uintptr(unsafe.Pointer(iaUTF16("Se comprobará el manifiesto y se restaurarán únicamente los archivos propios de Unity E1 en la copia seleccionada. El juego debe estar cerrado. ¿Continuar?"))),
+		uintptr(unsafe.Pointer(iaUTF16("Restaurar Unity"))), 0x24|0x100)
+	if yes != 6 { return }
+	if active {
+		ui.mu.Lock()
+		ui.unityRestoring = true
+		ui.mu.Unlock()
+		iaUnityRefresh(ui)
+		iaUnitySetStatus(ui, "Verificando y restaurando Unity R1 en la copia...")
+		iaUnitySendCommand(ui, "restore")
 		return
 	}
 	ui.busy = true
 	ui.mu.Lock()
+	ui.unityRestoring = true
 	ui.unityOperation = "restore"
 	ui.unityResult = ""
 	ui.mu.Unlock()
 	iaUnityRefresh(ui)
-	iaUnitySetStatus(ui, "Verificando y restaurando el complemento Unity R1...")
+	iaUnitySetStatus(ui, "Verificando el manifiesto y restaurando Unity R1...")
 	go func() {
 		paths, err := unityAssetsFromExecutable()
+		var event unityWorkerEvent
 		if err == nil {
 			command := exec.Command(paths.Runtime, unityRestoreArgs(paths.Runtime, copyExe)...)
 			unityPrepareProcess(command)
@@ -524,28 +613,37 @@ func iaUnityRestore(ui *iaUI) {
 			command.Stdout = &output
 			command.Stderr = &stderr
 			err = command.Run()
-			var event unityWorkerEvent
 			for _, line := range strings.Split(output.String(), "\n") {
-				if json.Unmarshal([]byte(strings.TrimSpace(line)), &event) == nil && event.Event != "" {
-					break
-				}
+				if json.Unmarshal([]byte(strings.TrimSpace(line)), &event) == nil && event.Event != "" { break }
 			}
 			if err == nil && event.Event == "restored" {
 				iaUnityAppend(ui, "[UNITY_R1_RESTORED]")
 				iaUnitySetStatus(ui, "Unity R1 restaurado en la copia seleccionada.")
+				ui.mu.Lock()
+				ui.unityRestoreRequired = false
+				ui.unityGameLaunched = false
+				ui.unityGameExited = false
+				ui.unityGamePID = 0
+				ui.unityRestoring = false
+				ui.mu.Unlock()
 			} else if event.Event == "error" {
 				iaUnityAppend(ui, "[UNITY_R1_RESTORE_DIAGNOSTIC] "+unityDiagnosticSummary(event.Diagnostic))
-				iaUnitySetStatus(ui, "No se pudo completar la restauración. Revisa el diagnóstico.")
+				if encoded := unityDiagnosticJSON(event.Diagnostic); encoded != "" { iaUnityAppend(ui, "[UNITY_R1_DIAGNOSTIC_JSON] "+encoded) }
+				iaUnitySetStatus(ui, "No se pudo completar la restauración. Copia el diagnóstico.")
 			} else {
 				iaUnityAppend(ui, "[UNITY_R1_RESTORE_FAILED]")
-				iaUnitySetStatus(ui, "No se pudo completar la restauración. Revisa el diagnóstico.")
+				iaUnitySetStatus(ui, "No se pudo completar la restauración. Copia el diagnóstico.")
 			}
+			if summary := iaUnitySafeStderr(stderr.String()); summary != "" { iaUnityAppend(ui, "[UNITY_R1_RESTORE_STDERR] "+strings.ReplaceAll(summary, "\n", " | ")) }
 		}
 		if err != nil {
-			iaUnityAppend(ui, "[UNITY_R1_RESTORE_FAILED] "+err.Error())
-			iaUnitySetStatus(ui, "Restauración detenida: "+err.Error())
+			safe := iaUnitySafeStderr(err.Error())
+			if safe == "" { safe = "UNITY_R1_RESTORE_PROCESS_FAILED" }
+			iaUnityAppend(ui, "[UNITY_R1_RESTORE_FAILED] "+safe)
+			iaUnitySetStatus(ui, "Restauración detenida. Copia el diagnóstico.")
 		}
 		ui.mu.Lock()
+		ui.unityRestoring = false
 		ui.unityResult = "restore-complete"
 		ui.mu.Unlock()
 		iaPostMessage.Call(ui.hwnd, iaWMUnityEvent, 0, 0)

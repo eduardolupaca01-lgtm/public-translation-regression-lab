@@ -36,6 +36,7 @@ type unityWorkerEvent struct {
 	Progress   json.RawMessage `json:"progress"`
 	Diagnostic map[string]any  `json:"diagnostic"`
 	ExitCode   int             `json:"exit_code"`
+	PID        int             `json:"pid"`
 }
 
 var unityRequiredPackageFiles = []string{
