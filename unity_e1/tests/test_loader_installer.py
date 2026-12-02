@@ -3,7 +3,6 @@ import hashlib
 import json
 import tempfile
 import shutil
-import os
 import unittest
 import zipfile
 from pathlib import Path
@@ -152,14 +151,13 @@ class LoaderInstallerTests(unittest.TestCase):
                              expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             plugin = root / PLUGIN_RELATIVE
             manifest_path = root / INSTALL_MANIFEST_RELATIVE
-            original_unlink = os.unlink
-            def fail_on_manifest(path, *args, **kwargs):
-                if os.path.normcase(os.fspath(path)) == os.path.normcase(str(manifest_path)):
+            def fail_on_manifest(path):
+                if path == manifest_path:
                     raise PermissionError("simulated manifest delete failure")
-                return original_unlink(path, *args, **kwargs)
-            # Patch the filesystem primitive so the failure is deterministic on
-            # PosixPath and WindowsPath implementations alike.
-            with patch("os.unlink", new=fail_on_manifest):
+                path.unlink()
+            # Inject at E1's owned-file boundary instead of patching OS-specific
+            # pathlib internals; this behaves identically on Windows, macOS and Linux.
+            with patch("unity_e1.loader_installer._unlink_owned_file", side_effect=fail_on_manifest):
                 result = restore_bepinex5(root, game_closed=True)
             self.assertFalse(result["restored"])
             self.assertEqual(plugin.read_bytes(), plugin_bytes())
