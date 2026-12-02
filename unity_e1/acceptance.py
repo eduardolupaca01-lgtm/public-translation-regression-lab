@@ -35,8 +35,8 @@ def validate_acceptance_receipt(receipt: dict) -> dict:
         return {"valid": False, "reason": "PROFILE_KEY_MISMATCH"}
     if report.get("platform") != "windows" or report.get("backend") != "mono" or report.get("architecture") not in {"x86", "x64"}:
         return {"valid": False, "reason": "PROFILE_NOT_IN_INITIAL_NATIVE_SCOPE"}
-    if not isinstance(report.get("unity_version"), str) or not report["unity_version"]:
-        return {"valid": False, "reason": "UNITY_VERSION_MISSING"}
+    if not isinstance(report.get("unity_version"), str) or not report["unity_version"] or report.get("version_confidence") != "exact":
+        return {"valid": False, "reason": "UNITY_VERSION_MISSING_OR_AMBIGUOUS"}
     if not any(
         item.get("id") == "bepinex" and item.get("version") == "5.4.23.6"
         for item in report.get("loaders", [])
