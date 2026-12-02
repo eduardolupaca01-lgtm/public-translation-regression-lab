@@ -190,34 +190,17 @@ namespace Servidor.UnityE1
             string originalText = CurrentText;
             if (originalText == null) return false;
 
+            // Measure the translated text at the game's existing font size.
+            // E1 never changes font size, wrapping, alignment or rect geometry.
             if (!Set("text", value)) return false;
             float preferredWidth = Number(Get("preferredWidth"));
             float preferredHeight = Number(Get("preferredHeight"));
-            if (!IsFinite(preferredWidth) || !IsFinite(preferredHeight))
-            {
-                Set("text", originalText);
-                if (originalFont != null) Set("fontSize", originalFont);
-                return false;
-            }
-            if (preferredWidth <= width + 0.1f && preferredHeight <= height + 0.1f)
+            if (IsFinite(preferredWidth) && IsFinite(preferredHeight) &&
+                preferredWidth <= width + 0.1f && preferredHeight <= height + 0.1f)
                 return true;
 
-            float scaleX = preferredWidth <= 0 ? 1f : width / preferredWidth;
-            float scaleY = preferredHeight <= 0 ? 1f : height / preferredHeight;
-            float selectedSize = originalSize * Math.Min(scaleX, scaleY);
-            float minimum = Math.Min(originalSize, 12f);
-            if (selectedSize < minimum) selectedSize = minimum;
-            if (selectedSize >= originalSize) selectedSize = originalSize - 1f;
-
-            if (IsFinite(selectedSize) && selectedSize > 0 && Set("fontSize", selectedSize))
-            {
-                preferredWidth = Number(Get("preferredWidth"));
-                preferredHeight = Number(Get("preferredHeight"));
-                if (IsFinite(preferredWidth) && IsFinite(preferredHeight) &&
-                    preferredWidth <= width + 0.1f && preferredHeight <= height + 0.1f)
-                    return true;
-            }
-
+            // A translation that does not fit is rejected; original text and
+            // font metrics are restored before returning to the game.
             Set("text", originalText);
             if (originalFont != null) Set("fontSize", originalFont);
             return false;
