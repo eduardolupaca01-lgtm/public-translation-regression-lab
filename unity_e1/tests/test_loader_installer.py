@@ -86,6 +86,7 @@ class LoaderInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "BepInEx").mkdir()
+            (root / "winhttp.dll").write_bytes(b"injector-fixture")
             with self.assertRaisesRegex(ValueError, "EXISTING_LOADER_VERSION_UNVERIFIED"):
                 install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             self.assertFalse((root / PLUGIN_RELATIVE).exists())
