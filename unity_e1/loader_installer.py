@@ -283,14 +283,16 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
         if not marker.exists():
             files[LOADER_MARKER_RELATIVE] = (json.dumps({
                 "schema": "unity-e1-loader-marker-v1", "loader": "bepinex",
-                "version": LOADER_VERSION, "owned_by_unity_e1": False
+                "version": LOADER_VERSION, "owned_by_unity_e1": False,
+                "plugin_sha256": _sha(plugin_dll)
             }, sort_keys=True) + "\n").encode("utf-8")
 
     marker_relative = LOADER_MARKER_RELATIVE
     if marker_relative not in files and loader_installed_by_e1:
         files[marker_relative] = (json.dumps({
             "schema": "unity-e1-loader-marker-v1", "loader": "bepinex",
-            "version": LOADER_VERSION, "owned_by_unity_e1": True
+            "version": LOADER_VERSION, "owned_by_unity_e1": True,
+            "plugin_sha256": _sha(plugin_dll)
         }, sort_keys=True) + "\n").encode("utf-8")
 
     if PLUGIN_RELATIVE in files:
