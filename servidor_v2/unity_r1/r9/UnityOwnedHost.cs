@@ -73,21 +73,19 @@ namespace Servidor.UnityR9 {
                     if(store==null){
                         store=new LocalStore(port,token);deferred.Attach(store);
                         try{LoadInitialLines();}
-                        catch(Exception){startupError="UNITY_R52_INITIAL_INDEX_INVALID";failed=true;}
+                        catch(Exception){FailClosed("UNITY_R52_INITIAL_INDEX_INVALID");}
                     }
                 }else if(runtime.Failed||store!=null||Now()-started>180){
-                    failed=true;if(String.IsNullOrEmpty(startupError))startupError="UNITY_R52_WORKER_FAILED";
-                    deferred.Detach();if(store!=null){store.Dispose();store=null;}
-                    try{runtime.Close(0);}catch(Exception){}
+                    FailClosed("UNITY_R52_WORKER_FAILED");
                 }
             }
             if(store!=null){
                 store.Pump(Now());
                 if(initialIndexLoaded&&!initialStatusValidated&&store.Preparation!=null){
                     try{ValidatePreparationStatus(store.Preparation);}
-                    catch(Exception){startupError="UNITY_R52_STATUS_MISMATCH";failed=true;}
+                    catch(Exception){FailClosed("UNITY_R52_STATUS_MISMATCH");}
                 }
-                if(skipWhenReady&&!skipSent){store.SkipPreparation();skipSent=true;}
+                if(store!=null&&skipWhenReady&&!skipSent){store.SkipPreparation();skipSent=true;}
             }
             foreach(DynamicBinding binding in dynamicBindings.ToArray()){
                 if(!dynamicBindings.Contains(binding))continue;
@@ -98,6 +96,15 @@ namespace Servidor.UnityR9 {
                 if(!frames.Contains(frame))continue;
                 try{frame.Tick();}catch(Exception){frame.Close(false);frames.Remove(frame);}
             }
+        }
+        void FailClosed(string code){
+            startupError=code;
+            failed=true;
+            // A mismatched or unreadable initial index must not leave the
+            // mailbox attached to live frames. EOF preserves SQLite progress.
+            deferred.Detach();
+            if(store!=null){store.Dispose();store=null;}
+            if(runtime!=null){try{runtime.Close(0);}catch(Exception){}}
         }
         static bool SafeDirectory(string path){
             try{
