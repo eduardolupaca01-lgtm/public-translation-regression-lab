@@ -35,6 +35,7 @@ namespace Servidor.UnityE1
         }
 
         private const int MaxPerPump = 32;
+        private const int MaxPendingRequests = 64;
         private readonly IPreparedTranslationStore store;
         private readonly Func<string, string, bool> validate;
         private readonly object gate = new object();
