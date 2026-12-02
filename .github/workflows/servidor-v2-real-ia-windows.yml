@@ -6,6 +6,7 @@ on:
       - feature/servidor-unity-r1-host-integration-20261202
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - ".github/workflows/servidor-unity-r1.yml"
       - "servidor_v2/rpgxp/**"
       - "servidor_v2/tests/*rpgxp*"
       - "servidor_v2/tests/r44_nwbin_*"
@@ -46,6 +47,7 @@ on:
       - ci-unity-r1-base-20261202
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - ".github/workflows/servidor-unity-r1.yml"
       - "servidor_v2/cmd/servidor/**"
       - "servidor_v2/unity_r1/**"
       - "servidor_v2/tools/pack.py"
