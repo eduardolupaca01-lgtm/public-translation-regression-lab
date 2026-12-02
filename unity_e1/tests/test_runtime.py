@@ -20,6 +20,8 @@ class FullE1FlowTests(unittest.TestCase):
             data=root/"Demo_Data"; (data/"Managed").mkdir(parents=True)
             (data/"Managed"/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
             (root/"UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
+            (root/"BepInEx").mkdir()
+            (root/"BepInEx"/"UnityE1.loader.json").write_text('{"loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
             catalog=root/"Localization"/"en"; catalog.mkdir(parents=True)
             (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
             from unity_e1.probe import inspect_game
