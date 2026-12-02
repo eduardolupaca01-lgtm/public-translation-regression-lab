@@ -33,10 +33,11 @@ El host entrega al adaptador:
 3. SharedOpusAdapter construido con la instancia local.
 4. model_id idéntico al del worker OPUS.
 5. DLL E1 de un paquete verificado y su SHA-256 esperado.
+6. Confirmación explícita del usuario para el modo piloto cuando el perfil todavía no tiene recibo real; sin esa confirmación, el instalador rechaza la operación.
 
-create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, la sesión no es instalable.
+create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, el perfil no se certifica. El host solo puede crear la sesión con pilot_confirmed=True después de una confirmación explícita del usuario; ese permiso abre un piloto reversible, no cambia el perfil a certificado.
 
-prepare(...) instala/verifica el paquete de forma idempotente, inventaría los recursos, crea la cola de preparación y arranca el servicio local. Devuelve PendingUnityLaunch: el juego todavía no se ha abierto.
+prepare(...) instala/verifica el paquete de forma idempotente, inventaría los recursos, crea la cola de preparación y arranca el servicio local. Un perfil pilot-eligible solo pasa si la sesión fue creada con confirmación explícita; el recibo de instalación queda marcado como pilot, nunca como certified. Devuelve PendingUnityLaunch: el juego todavía no se ha abierto.
 
 ## 4. Ventana de preparación y Jugar ahora
 
@@ -75,4 +76,4 @@ La integración final no puede declararse terminada hasta que el código fuente 
 - inicie el juego con las dos variables de sesión;
 - recoja recibos de aceptación de juegos reales.
 
-El CI de este repositorio prueba contratos con dobles controlados. No certifica por sí solo la integración con el ejecutable distribuible del Servidor ni la carga en un juego real.
+El CI de este repositorio prueba contratos con dobles controlados. No certifica por sí solo la integración con el ejecutable distribuible del Servidor ni la carga en un juego real. Un piloto requiere confirmación visible del usuario y una ruta de restauración; no se presenta como compatibilidad certificada.
