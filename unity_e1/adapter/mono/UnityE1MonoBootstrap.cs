@@ -18,6 +18,7 @@ namespace Servidor.UnityE1.Mono
 
         private void Awake()
         {
+            UnityEngineObjectBridge.Host = this;
             string portValue = Environment.GetEnvironmentVariable("IA_UNITY_E1_PORT");
             string token = Environment.GetEnvironmentVariable("IA_UNITY_E1_TOKEN");
             int port;
@@ -105,10 +106,6 @@ namespace Servidor.UnityE1.Mono
             UnityEngineObjectBridge.Host = null;
         }
 
-        private void Start()
-        {
-            UnityEngineObjectBridge.Host = this;
-        }
     }
 
     internal static class UnityEngineObjectBridge
