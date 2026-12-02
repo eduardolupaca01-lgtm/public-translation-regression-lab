@@ -12,7 +12,8 @@ class SharedOpusAdapter:
     is_local = True
 
     def __init__(self, opus):
-        if opus is None or not callable(getattr(opus, "translate", None)):
+        if (opus is None or not callable(getattr(opus, "translate", None)) or
+                not callable(getattr(opus, "validate_translation", None))):
             raise ValueError("UNITY_E1_SHARED_OPUS_CONTRACT_INVALID")
         if getattr(opus, "engine_id", None) != "opus-local" or getattr(opus, "is_local", False) is not True:
             raise ValueError("UNITY_E1_REMOTE_OR_UNVERIFIED_TRANSLATOR_REJECTED")
@@ -28,4 +29,6 @@ class SharedOpusAdapter:
         result = self._opus.translate(source_language, source_text)
         if not isinstance(result, str) or not result.strip():
             raise ValueError("UNITY_E1_OPUS_EMPTY_RESULT")
+        if self._opus.validate_translation(source_language, source_text, result) is not True:
+            raise ValueError("UNITY_E1_OPUS_VALIDATION_REJECTED")
         return result
