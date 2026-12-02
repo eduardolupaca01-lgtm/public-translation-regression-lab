@@ -15,9 +15,12 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.2" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="../UnityE1PreparedText.cs" Link="UnityE1PreparedText.cs" />
     <Compile Include="../UnityE1TextContract.cs" Link="UnityE1TextContract.cs" />
-    <Compile Include="../UnityE1UguiSurface.cs" Link="UnityE1UguiSurface.cs" />
+    <Compile Include="../UnityE1ReflectionSurface.cs" Link="UnityE1ReflectionSurface.cs" />
     <Compile Include="../LoopbackPreparedStore.cs" Link="LoopbackPreparedStore.cs" />
   </ItemGroup>
 </Project>
