@@ -9,7 +9,7 @@ on:
       - 'servidor_v2/tests/test_pack_unity_assets.py'
       - '.github/workflows/servidor-unity-r1.yml'
   pull_request:
-    branches: [ci-unity-r1-base-20261202]
+    branches: [ci-unity-r1-base-20261202, feature/servidor-unity-r1-host-integration-20261202]
     paths:
       - 'servidor_v2/unity_r1/**'
       - 'servidor_v2/cmd/servidor/**'
