@@ -61,3 +61,5 @@ jobs:
 # Re-run full Unity R1 contracts and Windows delivery after inventory/prepared-only fixes.
 
 # PR validation: integration fixes must pass on both Windows and Ubuntu.
+
+# Final validation: prepared-only mode and unbounded Unity resource inventory.
