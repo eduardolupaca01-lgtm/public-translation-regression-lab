@@ -72,7 +72,6 @@ class PreparedService:
                     language, source = body["language"], body["source"]
                     if language not in {"en", "ja"} or not isinstance(source, str) or not source or len(source) > 100000:
                         raise ValueError("input")
-                    # Serialize this read with the worker's SQLite transactions.
                     with service.session.store._lock:
                         rows = service.session.store.db.execute(
                             "SELECT DISTINCT translation FROM jobs WHERE game_id=? AND plan_id=? AND model_id=? AND language=? AND source=? AND state='done'",
