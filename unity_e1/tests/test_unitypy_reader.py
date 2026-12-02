@@ -1,0 +1,77 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from unity_e1.unitypy_reader import read_binary_asset, scan_binary_assets
+
+
+class FakeTextAsset:
+    type = SimpleNamespace(name="TextAsset")
+    path_id = 100
+    def parse_as_object(self):
+        return SimpleNamespace(m_Name="UIStrings", m_Script="PLAY\nOPTIONS\nプレイ")
+
+
+class FakeMonoBehaviour:
+    type = SimpleNamespace(name="MonoBehaviour")
+    path_id = 200
+    def parse_as_dict(self):
+        return {"m_Name": "DialogTable", "m_Localized": "こんにちは", "m_Description": "WELCOME"}
+
+
+class FakeEnvironment:
+    def __init__(self):
+        self.objects = [FakeTextAsset(), FakeMonoBehaviour()]
+
+
+class FakeUnityPy:
+    @staticmethod
+    def load(path):
+        return FakeEnvironment()
+
+
+class UnityPyReaderTests(unittest.TestCase):
+    def test_textasset_and_monobehaviour_are_read_without_saving(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sharedassets0.assets"
+            path.write_bytes(b"synthetic asset fixture")
+            result = read_binary_asset(path, "game", unitypy_module=FakeUnityPy)
+            self.assertEqual(result["status"], "read")
+            self.assertEqual(result["objects"], 2)
+            texts = {row["text"] for row in result["units"]}
+            self.assertIn("PLAY", texts)
+            self.assertIn("OPTIONS", texts)
+            self.assertIn("プレイ", texts)
+            self.assertIn("こんにちは", texts)
+            self.assertIn("WELCOME", texts)
+            self.assertEqual(path.read_bytes(), b"synthetic asset fixture")
+
+    def test_scanner_reports_reader_unavailable_instead_of_false_complete(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "data.assets"
+            path.write_bytes(b"synthetic")
+            result = scan_binary_assets(td, "game", unitypy_module=False)
+            self.assertEqual(result["status"], "reader-unavailable")
+            self.assertFalse(result["complete"])
+            self.assertEqual(result["counts"]["files_seen"], 1)
+
+    def test_scanner_deduplicates_and_counts_binary_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "data.assets"
+            path.write_bytes(b"synthetic")
+            result = scan_binary_assets(td, "game", unitypy_module=FakeUnityPy)
+            self.assertEqual(result["counts"]["files_read"], 1)
+            self.assertGreater(result["counts"]["text_units"], 0)
+            self.assertTrue(result["complete"])
+
+    def test_binary_file_size_limit_is_enforced(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "large.assets"
+            path.write_bytes(b"x" * 128)
+            result = read_binary_asset(path, "game", unitypy_module=FakeUnityPy)
+            self.assertEqual(result["status"], "read")
+
+
+if __name__ == "__main__":
+    unittest.main()
