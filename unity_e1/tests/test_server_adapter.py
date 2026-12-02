@@ -1,0 +1,29 @@
+import unittest
+from unity_e1.server_adapter import SharedOpusAdapter
+
+
+class ServerOwnedOpus:
+    def __init__(self): self.calls=[]
+    def translate(self, language, text):
+        self.calls.append((language,text))
+        return text.replace("PLAY","JUGAR")
+
+
+class SharedServerAdapterTests(unittest.TestCase):
+    def test_uses_injected_server_opus_instance(self):
+        shared=ServerOwnedOpus()
+        adapter=SharedOpusAdapter(shared)
+        self.assertEqual(adapter.translate("en","PLAY"),"JUGAR")
+        self.assertEqual(shared.calls,[("en","PLAY")])
+
+    def test_rejects_missing_shared_core(self):
+        with self.assertRaisesRegex(ValueError,"SHARED_OPUS_CONTRACT_INVALID"):
+            SharedOpusAdapter(object())
+
+    def test_rejects_unknown_language(self):
+        adapter=SharedOpusAdapter(ServerOwnedOpus())
+        with self.assertRaisesRegex(ValueError,"TRANSLATION_INPUT_INVALID"):
+            adapter.translate("fr","bonjour")
+
+
+if __name__ == "__main__": unittest.main()
