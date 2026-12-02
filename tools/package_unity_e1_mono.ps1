@@ -16,12 +16,12 @@ Unity E1 Mono adapter package
 ==============================
 
 This package contains the Unity E1 Mono adapter and the official BepInEx
-\${Manifest.version} loader distribution. BepInEx is a third-party project
+$($Manifest.version) loader distribution. BepInEx is a third-party project
 distributed under LGPL-2.1. UnityDoorstop is distributed under its MIT license.
 See THIRD_PARTY_LICENSES for license texts.
 
 BepInEx source:
-https://github.com/BepInEx/BepInEx/tree/v\${Manifest.version}
+https://github.com/BepInEx/BepInEx/tree/v$($Manifest.version)
 
 UnityDoorstop source:
 https://github.com/NeighTools/UnityDoorstop
