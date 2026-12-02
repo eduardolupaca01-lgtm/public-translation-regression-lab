@@ -33,6 +33,8 @@ class NativeAdapterSourceTests(unittest.TestCase):
         source = (ROOT / "adapter" / "UnityE1PreparedText.cs").read_text(encoding="utf-8")
         self.assertIn("ThreadPool.QueueUserWorkItem", source)
         self.assertIn("public void Pump()", source)
+        self.assertIn("retryAfterFrame", source)
+        self.assertIn("frame + 120", source)
         self.assertNotIn("Translate(", source)
 
 
