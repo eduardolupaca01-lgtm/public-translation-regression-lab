@@ -81,11 +81,11 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual(report["unity_version"],version)
 
     def test_profile_detection_never_certifies_automatically(self):
-        report = {"unity_version":"5.3.8f1", "backend":"mono", "architecture":"x86", "loaders":[]}
+        report = {"platform":"windows", "unity_version":"5.3.8f1", "backend":"mono", "architecture":"x86", "loaders":[]}
         profile = evaluate_profile(report)
         self.assertEqual(profile["state"], "detected-not-certified")
         self.assertFalse(profile["installable"])
-        self.assertEqual(profile_key(report), "unity=5.3.8f1;backend=mono;arch=x86;loader=none")
+        self.assertEqual(profile_key(report), "platform=windows;unity=5.3.8f1;backend=mono;arch=x86;loader=none")
 
     def test_rejects_non_executable_or_missing_data(self):
         with tempfile.TemporaryDirectory() as td:
