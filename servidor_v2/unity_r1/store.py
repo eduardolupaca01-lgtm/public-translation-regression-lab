@@ -1,4 +1,4 @@
-"""Durable E1 preparation and runtime-translation queue."""
+"""Durable SQLite store for pre-game Unity translation preparation."""
 from __future__ import annotations
 
 import hashlib
