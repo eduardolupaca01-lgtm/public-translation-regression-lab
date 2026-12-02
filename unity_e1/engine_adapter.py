@@ -25,8 +25,9 @@ class UnityE1EngineAdapter:
         return UnityE1Session(executable, sqlite_path, opus_adapter, model_id)
 
     def prepare(self, session: UnityE1Session, plugin_dll: bytes, plugin_sha256: str,
-                args=None, *, cwd=None, env=None):
-        return prepare_game(session, plugin_dll, plugin_sha256, args, cwd=cwd, env=env)
+                args=None, *, cwd=None, env=None, loader_archive: bytes | None = None):
+        return prepare_game(session, plugin_dll, plugin_sha256, args, cwd=cwd, env=env,
+                            loader_archive=loader_archive)
 
     def restore(self, session: UnityE1Session, *, game_closed: bool = False) -> dict:
         return session.restore(game_closed=game_closed)
