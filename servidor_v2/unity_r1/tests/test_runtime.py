@@ -67,21 +67,14 @@ class UnityR1FlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             workspace = Path(td)
             pilot_root = workspace / "pilot-copy"
-            original_root = workspace / "original-game"
             pilot_root.mkdir()
-            original_root.mkdir()
 
             exe = pilot_root / "Game.exe"
-            original_exe = original_root / "Game.exe"
             make_pe(exe)
-            make_pe(original_exe)
 
             pilot_data = pilot_root / "Game_Data" / "il2cpp_data" / "Metadata"
-            original_data = original_root / "Game_Data" / "il2cpp_data" / "Metadata"
             pilot_data.mkdir(parents=True)
-            original_data.mkdir(parents=True)
             (pilot_data / "global-metadata.dat").write_bytes(b"same-il2cpp-metadata")
-            (original_data / "global-metadata.dat").write_bytes(b"same-il2cpp-metadata")
 
             (pilot_root / "GameAssembly.dll").write_bytes(b"native-game")
             (pilot_root / "UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
