@@ -1,9 +1,10 @@
-"""Launch a certified Windows Mono game with the authenticated prepared-only bridge."""
+"""Two-stage launch: prepare first 48, then Play Now or launch after the 25s gate."""
 from __future__ import annotations
 
 import os
 import subprocess
-from pathlib import Path
+import threading
+import time
 
 
 class RunningUnityGame:
@@ -49,13 +50,57 @@ class RunningUnityGame:
         return True
 
 
-def launch_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *, cwd=None, env=None,
-                popen_factory=subprocess.Popen, start_worker=True) -> RunningUnityGame:
-    """Install if necessary, prepare inventory, start loopback bridge, then launch.
+class PendingUnityLaunch:
+    """A prepared game waiting for the startup gate or the user's Play Now action."""
+    def __init__(self, session, endpoint, command, cwd, process_env, popen_factory):
+        self.session = session
+        self.endpoint = endpoint
+        self.command = command
+        self.cwd = cwd
+        self.process_env = process_env
+        self.popen_factory = popen_factory
+        self.running = None
+        self._lock = threading.RLock()
 
-    The plugin DLL is expected to be supplied by the Server's verified E1 package.
-    This function refuses uncertified profiles and non-Windows/non-Mono runtimes.
-    """
+    def progress(self):
+        return self.session.preparation.progress()
+
+    def play_now(self):
+        self.session.play_now()
+        return self._launch()
+
+    def launch_if_ready(self):
+        if self.progress().get("gate_active"):
+            return None
+        return self._launch()
+
+    def wait_and_launch(self, poll_interval=0.1):
+        while self.progress().get("gate_active"):
+            time.sleep(max(0.02, min(float(poll_interval), 1.0)))
+        return self._launch()
+
+    def _launch(self):
+        with self._lock:
+            if self.running is not None:
+                return self.running
+            try:
+                process = self.popen_factory(self.command, cwd=self.cwd, env=self.process_env)
+            except Exception:
+                self.session.close()
+                raise
+            self.running = RunningUnityGame(process, self.session, self.endpoint)
+            return self.running
+
+    def cancel(self):
+        if self.running is not None:
+            raise RuntimeError("UNITY_E1_GAME_ALREADY_LAUNCHED")
+        return self.session.close()
+
+
+def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
+                 cwd=None, env=None, popen_factory=subprocess.Popen,
+                 start_worker=True) -> PendingUnityLaunch:
+    """Install/verify, scan, start OPUS preparation and return without launching."""
     if session.profile.get("state") != "certified" or not session.profile.get("installable"):
         raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
     if session.report.get("platform") != "windows" or session.report.get("backend") != "mono":
@@ -75,8 +120,25 @@ def launch_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *, cw
         process_env["IA_UNITY_E1_TOKEN"] = endpoint["token"]
         executable = session.report["executable"]
         command = [executable] + list(args or [])
-        process = popen_factory(command, cwd=str(cwd or session.report["game_root"]), env=process_env)
-        return RunningUnityGame(process, session, endpoint)
+        return PendingUnityLaunch(
+            session, endpoint, command,
+            str(cwd or session.report["game_root"]),
+            process_env, popen_factory,
+        )
     except Exception:
         session.close()
         raise
+
+
+def launch_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
+                cwd=None, env=None, popen_factory=subprocess.Popen,
+                start_worker=True) -> RunningUnityGame:
+    """Convenience path: wait for initial preparation or 25s timeout, then launch.
+
+    Server UI should call prepare_game() instead and expose pending.play_now().
+    """
+    pending = prepare_game(
+        session, plugin_dll, plugin_sha256, args, cwd=cwd, env=env,
+        popen_factory=popen_factory, start_worker=start_worker
+    )
+    return pending.wait_and_launch()
