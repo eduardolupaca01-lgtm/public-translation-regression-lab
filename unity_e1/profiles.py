@@ -1,6 +1,12 @@
-"""Evidence-based compatibility profiles. Detection is never certification."""
+"""Evidence-based Unity compatibility profiles and explicit pilot eligibility."""
+from __future__ import annotations
 
-SUPPORTED_MONO_LOADER = "bepinex@5.4.23.6"
+
+SUPPORTED_LOADER = "bepinex"
+SUPPORTED_LOADER_VERSION = "5.4.23.6"
+SUPPORTED_BACKEND = "mono"
+SUPPORTED_PLATFORMS = {"windows"}
+SUPPORTED_ARCHITECTURES = {"x86", "x64"}
 
 
 def profile_key(report: dict) -> str:
@@ -8,62 +14,64 @@ def profile_key(report: dict) -> str:
     platform = report.get("platform") or "unknown"
     backend = report.get("backend") or "unknown"
     arch = report.get("architecture") or "unknown"
-    loader_items = report.get("loaders", [])
-    if not loader_items:
-        # The first E1 Mono profile installs this pinned loader as part of E1 setup.
-        loaders = SUPPORTED_MONO_LOADER
-    else:
-        loaders = "+".join(sorted(
-            "{}@{}".format(x.get("id", "unknown"), x.get("version") or "unknown")
-            for x in loader_items
+    loaders = report.get("loaders") or []
+    if loaders:
+        loader_key = "+".join(sorted(
+            "{}@{}".format(item.get("id", "unknown"), item.get("version") or "unknown")
+            for item in loaders
         ))
-    return "platform={};unity={};backend={};arch={};loader={}".format(platform, version, backend, arch, loaders)
+    else:
+        # The first E1 native profile installs this pinned loader when absent.
+        loader_key = "{}@{}".format(SUPPORTED_LOADER, SUPPORTED_LOADER_VERSION)
+    return "platform={};unity={};backend={};arch={};loader={}".format(platform, version, backend, arch, loader_key)
 
 
 def evaluate_profile(report: dict, certified_profiles: set[str] | None = None) -> dict:
     key = profile_key(report)
     certified = certified_profiles or set()
     base_evidence = (
-        report.get("platform") in {"windows", "linux", "macos"}
-        and report.get("unity_version") is not None
+        report.get("unity_version") is not None
         and report.get("version_confidence") == "exact"
-        and report.get("backend") in {"mono", "il2cpp"}
-        and report.get("architecture") in {"x86", "x64", "arm32", "arm64", "universal"}
+        and report.get("platform") in SUPPORTED_PLATFORMS
+        and report.get("backend") == SUPPORTED_BACKEND
+        and report.get("architecture") in SUPPORTED_ARCHITECTURES
     )
-    loaders = report.get("loaders", [])
-    no_loader = len(loaders) == 0
-    has_supported_loader = no_loader or any(
-        "{}@{}".format(item.get("id"), item.get("version")) == SUPPORTED_MONO_LOADER
+    loaders = report.get("loaders") or []
+    loader_ids = {item.get("id") for item in loaders}
+    has_other_loader = any(item not in {SUPPORTED_LOADER} for item in loader_ids)
+    has_supported_loader = any(
+        item.get("id") == SUPPORTED_LOADER and item.get("version") == SUPPORTED_LOADER_VERSION
         for item in loaders
     )
-    implementation_match = (
-        report.get("backend") == "mono"
-        and report.get("platform") == "windows"
-        and report.get("architecture") in {"x86", "x64"}
-        and has_supported_loader
-    )
-    installable = bool(base_evidence and implementation_match and key in certified)
-    if not base_evidence:
-        state = "incomplete-evidence"
-    elif installable:
+    no_loader = not loaders
+    implementation_match = (no_loader or has_supported_loader) and not has_other_loader
+    pilot_available = bool(base_evidence and implementation_match)
+    is_certified = bool(pilot_available and key in certified)
+    if is_certified:
         state = "certified"
+    elif pilot_available:
+        state = "pilot-eligible"
+    elif base_evidence:
+        state = "detected-not-supported-by-current-adapter"
     else:
-        state = "detected-not-certified"
+        state = "incomplete-evidence"
+
     reasons = []
     if not base_evidence:
-        reasons.append("Unity version must be unambiguous and platform, runtime and executable architecture must be identified.")
-    if base_evidence and not has_supported_loader:
-        reasons.append("An existing loader conflicts with the initial BepInEx 5.4.23.6 Mono profile.")
-    if base_evidence and (report.get("backend") != "mono" or report.get("platform") != "windows" or report.get("architecture") not in {"x86", "x64"}):
-        reasons.append("The first native profile is Windows Mono x86/x64; other detected profiles need separate adapters and acceptance.")
-    if base_evidence and implementation_match and key not in certified:
-        reasons.append("No real-game acceptance receipt exists for this exact Unity version/runtime/architecture/loader profile.")
-    if report.get("backend") == "il2cpp":
-        reasons.append("IL2CPP is detected but its separate native adapter has not passed acceptance.")
+        reasons.append("Exact Unity version, platform, Mono runtime and x86/x64 architecture evidence is required.")
+    if base_evidence and not implementation_match:
+        reasons.append("The initial native adapter requires no existing loader or the exact pinned BepInEx 5.4.23.6 profile; conflicting loaders are not modified.")
+    if pilot_available and not is_certified:
+        reasons.append("This profile is not certified. Installation is allowed only through an explicit, reversible pilot confirmation.")
+    if is_certified:
+        reasons.append("This exact runtime profile has a complete real-game acceptance receipt.")
+
     return {
         "schema": "unity-e1-profile-v1",
         "key": key,
         "state": state,
-        "installable": installable,
+        "installable": is_certified,
+        "pilot_available": pilot_available,
+        "requires_pilot_confirmation": bool(pilot_available and not is_certified),
         "reasons": reasons,
     }
