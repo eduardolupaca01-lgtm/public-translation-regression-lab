@@ -326,7 +326,7 @@ def main(argv=None) -> int:
         return inspect_game(args.game_exe)
     if args.restore:
         return restore_game(args.game_exe, game_closed_confirmed=args.game_closed_confirmed)
-    required = (args.original_exe, args.engine_root, args.store_path, args.plugin_dll, args.plugin_sha256)
+    required = (args.engine_root, args.store_path, args.plugin_dll, args.plugin_sha256)
     if any(not value for value in required) or args.parent_pid <= 0:
         _emit("error", diagnostic=UnityR1EngineAdapter().diagnose(
             ValueError("UNITY_R1_RUNTIME_INPUT_INVALID"), phase="preparation"
