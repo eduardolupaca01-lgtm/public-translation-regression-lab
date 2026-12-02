@@ -63,6 +63,8 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Restore BepInEx 5 and Unity 5.6 reference packages
         run: dotnet restore unity_e1/adapter/mono/UnityE1Mono.csproj
+      - name: Record exact restored Mono adapter dependencies
+        run: dotnet list unity_e1/adapter/mono/UnityE1Mono.csproj package --include-transitive
       - name: Compile native Mono plugin
         run: dotnet build unity_e1/adapter/mono/UnityE1Mono.csproj --no-restore --configuration Release
       - name: Verify pinned BepInEx install and rollback against official archive
