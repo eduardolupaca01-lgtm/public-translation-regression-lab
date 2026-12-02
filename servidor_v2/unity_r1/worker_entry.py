@@ -135,7 +135,7 @@ def restore_game(executable: str | Path, *, game_closed_confirmed: bool) -> int:
 
 
 def _require_pilot_confirmation(args) -> None:
-    if not args.pilot_confirmed:
+    if not args.selected_copy_confirmed:
         raise ValueError("UNITY_R1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
 
 
@@ -168,7 +168,7 @@ def run_session(args) -> int:
             args.store_path,
             opus,
             model_id,
-            pilot_confirmed=True,
+            selected_copy_confirmed=True,
         )
         pending = adapter.prepare(session, plugin_bytes, actual_hash)
         _emit(
@@ -315,7 +315,7 @@ def build_parser():
     parser.add_argument("--plugin-dll")
     parser.add_argument("--plugin-sha256")
     parser.add_argument("--parent-pid", type=int, default=0)
-    parser.add_argument("--pilot-confirmed", action="store_true")
+    parser.add_argument("--selected-copy-confirmed", action="store_true")
     parser.add_argument("--game-closed-confirmed", action="store_true")
     return parser
 
