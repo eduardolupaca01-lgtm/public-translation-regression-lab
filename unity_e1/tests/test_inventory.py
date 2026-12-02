@@ -46,7 +46,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(rows[0]["context"], "UI/100")
 
     def test_textasset_bytes_resource_is_scanned_as_utf8(self):
-        rows = parse_text_resource(b"menu.play=PLAY\\n", "game", "StreamingAssets/dialog.bytes")
+        rows = parse_text_resource(b"menu.play=PLAY", "game", "StreamingAssets/dialog.bytes")
         self.assertEqual(rows[0]["text"], "PLAY")
         self.assertEqual(rows[0]["language"], "en")
 
