@@ -144,7 +144,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(inspect_game(exe)["backend"], "ambiguous")
 
     def test_version_parser_covers_old_intermediate_lts_and_current_formats(self):
-        versions = ["3.5.7f1", "4.7.2f1", "5.6.7f1", "2017.4.40f1", "2018.4.36f1", "2019.4.40f1", "2020.3.48f1", "2021.3.45f1", "2022.3.17f1", "6000.0.10f1"]
+        versions = ["3.5.7f1", "4.7.2f1", "5.6.7f1", "2017.4.40f1", "2018.4.36f1", "2019.4.40f1", "2020.3.48f1", "2021.3.45f1", "2022.3.17f1", "2023.2.20f1", "2024.1.0f1", "6000.0.10f1"]
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
             for index, version in enumerate(versions):
