@@ -114,6 +114,16 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(report["counts"]["text_units"], 12)
             self.assertTrue(report["complete"])
 
+    def test_text_resource_larger_than_old_file_limit_is_not_truncated(self):
+        long_value = "A" * (2 * 1024 * 1024 + 128)
+        rows = parse_text_resource(
+            ("menu.long=" + long_value).encode("utf-8"),
+            "game",
+            "StreamingAssets/large.properties",
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["text"], long_value)
+
     def test_latin_ui_text_without_english_cue_is_included(self):
         from unity_e1.inventory import source_language
         self.assertEqual(source_language("The mysterious phrase"), "en")
