@@ -5,6 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "r2"))
+sys.path.insert(1, str(HERE.parent / "r5"))
 from unity_pipeline import Queue
 from segmented_queue import run_slice
 from unity_bridge import Bridge
