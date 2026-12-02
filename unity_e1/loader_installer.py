@@ -143,18 +143,25 @@ def _extract_archive(data: bytes) -> dict[str, bytes]:
 
 
 def _read_existing_loader_version(root: Path) -> str | None:
-    marker = root / LOADER_MARKER_RELATIVE
-    if marker.is_file() and not marker.is_symlink():
+    loader_root = root / "BepInEx"
+    core = loader_root / "core" / "BepInEx.dll"
+    injector = root / "winhttp.dll"
+    # A marker or log is not enough: the loader's core and native entry point
+    # must both exist before an existing installation can be trusted.
+    if not (_regular_file(core) and _regular_file(injector)):
+        return None
+    marker = loader_root / MARKER_NAME
+    if _regular_file(marker):
         try:
-            value = json.loads(marker.read_text(encoding="utf-8"))
-            if value.get("loader") == "bepinex":
+            value = json.loads(marker.read_text(encoding="utf-8-sig"))
+            if value.get("schema") == "unity-e1-loader-marker-v1" and value.get("loader") == "bepinex":
                 return value.get("version")
         except Exception:
             return None
-    log = root / "BepInEx" / "LogOutput.log"
-    if log.is_file() and not log.is_symlink():
+    log = loader_root / "LogOutput.log"
+    if _regular_file(log) and log.stat().st_size <= 1024 * 1024:
         try:
-            raw = log.read_bytes()[:1024 * 1024]
+            raw = log.read_bytes()
             match = re.search(rb"BepInEx\s+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)", raw, re.I)
             if match:
                 return match.group(1).decode("ascii")
