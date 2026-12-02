@@ -248,13 +248,10 @@ func iaUnityInspect(ui *iaUI) {
 		ui.unityInspectionOK = true
 		ui.unityStatusText = unityFormatInspection(inspection) + " · juego verificado; instalación reversible preparada."
 		ui.unityResult = "inspect-complete"
-		installNow := ui.unityInstallRequested
-		ui.unityInstallRequested = false
 		iaUnityAppendLocked(ui, "[UNITY_R1_INSPECTION_OK] "+unityFormatInspection(inspection))
 		iaUnityAppendLocked(ui, "[UNITY_R1_SELECTED_COPY_VERIFIED] La ruta seleccionada es válida.")
 		ui.mu.Unlock()
 		iaPostMessage.Call(ui.hwnd, iaWMUnityEvent, 0, 0)
-		if installNow { go iaUnityStart(ui) }
 	}()
 }
 
@@ -627,7 +624,10 @@ func iaUnityDrain(ui *iaUI) {
 	statusText := ui.unityStatusText
 	operation := ui.unityOperation
 	result := ui.unityResult
+	startInstall := false
 	if result != "" {
+		startInstall = operation == "inspect" && result == "inspect-complete" && ui.unityInstallRequested
+		if startInstall { ui.unityInstallRequested = false }
 		ui.unityResult = ""
 		ui.unityOperation = ""
 		if operation == "inspect" || operation == "restore" || operation == "session" {
@@ -644,6 +644,7 @@ func iaUnityDrain(ui *iaUI) {
 		iaSet(ui.unityStatus, statusText)
 	}
 	iaUnityRefresh(ui)
+	if startInstall { go iaUnityStart(ui) }
 }
 
 func iaUnityCopyDiagnostics(ui *iaUI) error {
