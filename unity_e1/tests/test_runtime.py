@@ -5,10 +5,13 @@ from pathlib import Path
 
 from unity_e1.runtime import UnityE1Session
 from unity_e1.profiles import profile_key
+from unity_e1.server_adapter import SharedOpusAdapter
 from unity_e1.tests.test_probe import make_pe
 
 
 class FakeOpus:
+    engine_id = "opus-local"
+    is_local = True
     def translate(self, language, text):
         return text.replace("PLAY", "JUGAR").replace("OPTIONS", "OPCIONES")
 
@@ -29,7 +32,7 @@ class FullE1FlowTests(unittest.TestCase):
             (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
             from unity_e1.probe import inspect_game
             report=inspect_game(exe)
-            session=UnityE1Session(exe,root/"IA Traductora"/"cache.sqlite3",FakeOpus(),"model-e1",{profile_key(report)})
+            session=UnityE1Session(exe,root/"IA Traductora"/"cache.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",{profile_key(report)})
             plugin = b"MZ" + (b"\0" * 510)
             try:
                 manifest=session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
