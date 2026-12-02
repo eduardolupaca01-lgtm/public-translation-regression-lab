@@ -1,10 +1,21 @@
-"""Bridge to the Server-owned local OPUS core; no second translator is bundled."""
+"""Strict bridge to the Server-owned local OPUS core; no remote provider fallback."""
 
 class SharedOpusAdapter:
-    """Adapt the Server-owned local OPUS object to Unity E1's worker contract."""
+    """Accept only the Server's explicitly identified local OPUS worker.
+
+    The host worker must expose:
+      engine_id == "opus-local"
+      is_local is True
+      translate(source_language, source_text) -> str
+    """
+    engine_id = "opus-local"
+    is_local = True
+
     def __init__(self, opus):
         if opus is None or not callable(getattr(opus, "translate", None)):
             raise ValueError("UNITY_E1_SHARED_OPUS_CONTRACT_INVALID")
+        if getattr(opus, "engine_id", None) != "opus-local" or getattr(opus, "is_local", False) is not True:
+            raise ValueError("UNITY_E1_REMOTE_OR_UNVERIFIED_TRANSLATOR_REJECTED")
         self._opus = opus
 
     def translate(self, source_language: str, source_text: str) -> str:
