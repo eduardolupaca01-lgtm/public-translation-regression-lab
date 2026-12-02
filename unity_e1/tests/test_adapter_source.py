@@ -11,8 +11,8 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertIn("IA_UNITY_E1_TOKEN", source)
         self.assertIn("presenter.Pump()", source)
         self.assertIn('PatchTextType("UnityEngine.UI.Text")', source)
-        self.assertIn('PatchTextType("TMPro.TextMeshProUGUI")', source)
-        self.assertIn('PatchTextType("TMPro.TextMeshPro")', source)
+        self.assertIn('PatchTextType("TMPro.TMP_Text")', source)
+        self.assertIn('patchedTypeNames.Count < 2', source)
         self.assertNotIn("using UnityEngine.UI;", source)
 
     def test_reflection_surface_excludes_editable_fields_and_checks_layout(self):
