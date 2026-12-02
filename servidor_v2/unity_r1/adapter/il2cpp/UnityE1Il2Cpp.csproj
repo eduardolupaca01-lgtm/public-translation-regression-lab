@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
-    <AssemblyName>UnityE1.IL2CPP</AssemblyName>
-    <RootNamespace>Servidor.UnityE1</RootNamespace>
+    <AssemblyName>UnityR1.IL2CPP</AssemblyName>
+    <RootNamespace>Servidor.UnityR1</RootNamespace>
     <Version>0.1.0</Version>
     <LangVersion>7.3</LangVersion>
     <Nullable>disable</Nullable>
@@ -16,15 +16,15 @@
     <PackageReference Include="Il2CppInterop.ReferenceLibs" Version="1.0.0" IncludeAssets="compile" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../UnityE1PreparedText.cs" Link="UnityE1PreparedText.cs" />
-    <Compile Include="../UnityE1TextContract.cs" Link="UnityE1TextContract.cs" />
-    <Compile Include="../UnityE1ReflectionSurface.cs" Link="UnityE1ReflectionSurface.cs" />
-    <Compile Include="../UnityE1UiToolkitSurface.cs" Link="UnityE1UiToolkitSurface.cs" />
-    <Compile Include="../UnityE1NGuISurface.cs" Link="UnityE1NGuISurface.cs" />
-    <Compile Include="../UnityE1TextMeshSurface.cs" Link="UnityE1TextMeshSurface.cs" />
-    <Compile Include="../UnityE1SurfaceFactory.cs" Link="UnityE1SurfaceFactory.cs" />
-    <Compile Include="../UnityE1ValueResolver.cs" Link="UnityE1ValueResolver.cs" />
-    <Compile Include="../UnityE1ImGuiHooks.cs" Link="UnityE1ImGuiHooks.cs" />
+    <Compile Include="../UnityR1PreparedText.cs" Link="UnityR1PreparedText.cs" />
+    <Compile Include="../UnityR1TextContract.cs" Link="UnityR1TextContract.cs" />
+    <Compile Include="../UnityR1ReflectionSurface.cs" Link="UnityR1ReflectionSurface.cs" />
+    <Compile Include="../UnityR1UiToolkitSurface.cs" Link="UnityR1UiToolkitSurface.cs" />
+    <Compile Include="../UnityR1NGuISurface.cs" Link="UnityR1NGuISurface.cs" />
+    <Compile Include="../UnityR1TextMeshSurface.cs" Link="UnityR1TextMeshSurface.cs" />
+    <Compile Include="../UnityR1SurfaceFactory.cs" Link="UnityR1SurfaceFactory.cs" />
+    <Compile Include="../UnityR1ValueResolver.cs" Link="UnityR1ValueResolver.cs" />
+    <Compile Include="../UnityR1ImGuiHooks.cs" Link="UnityR1ImGuiHooks.cs" />
     <Compile Include="../LoopbackPreparedStore.cs" Link="LoopbackPreparedStore.cs" />
   </ItemGroup>
 </Project>
