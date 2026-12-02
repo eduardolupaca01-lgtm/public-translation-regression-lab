@@ -36,7 +36,7 @@ class Il2CppInstallerTests(unittest.TestCase):
             digest = hashlib.sha256(plugin).hexdigest()
             manifest = install_bepinex6_il2cpp_plugin(
                 root, "windows", "x64", plugin, pilot_profile(),
-                expected_plugin_sha256=digest, allow_pilot=True, pilot_copy_verified=True
+                expected_plugin_sha256=digest, allow_pilot=True, selected_copy_confirmed=True
             )
             target = root / IL2CPP_PLUGIN_RELATIVE
             self.assertEqual(manifest["loader_version"], IL2CPP_LOADER_VERSION)
@@ -58,7 +58,7 @@ class Il2CppInstallerTests(unittest.TestCase):
             digest = hashlib.sha256(plugin).hexdigest()
             manifest = install_bepinex6_il2cpp_plugin(
                 root, "linux", "x64", plugin, pilot_profile(platform="linux"),
-                expected_plugin_sha256=digest, allow_pilot=True, pilot_copy_verified=True
+                expected_plugin_sha256=digest, allow_pilot=True, selected_copy_confirmed=True
             )
             self.assertEqual(manifest["loader_version"], IL2CPP_LOADER_VERSION)
             target = root / IL2CPP_PLUGIN_RELATIVE
@@ -88,7 +88,7 @@ class Il2CppInstallerTests(unittest.TestCase):
                 install_bepinex6_il2cpp_plugin(
                     root, "windows", "x64", plugin, pilot_profile(),
                     expected_plugin_sha256=hashlib.sha256(plugin).hexdigest(),
-                    allow_pilot=True, pilot_copy_verified=True
+                    allow_pilot=True, selected_copy_confirmed=True
                 )
             self.assertFalse((root / IL2CPP_PLUGIN_RELATIVE).exists())
 
@@ -100,7 +100,7 @@ class Il2CppInstallerTests(unittest.TestCase):
                 install_bepinex6_il2cpp_plugin(
                     root, "windows", "x64", plugin, pilot_profile(),
                     expected_plugin_sha256=hashlib.sha256(plugin).hexdigest(),
-                    allow_pilot=True, pilot_copy_verified=True
+                    allow_pilot=True, selected_copy_confirmed=True
                 )
 
     def test_hash_mismatch_and_unsupported_architecture_are_rejected(self):
@@ -111,13 +111,13 @@ class Il2CppInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "PLUGIN_HASH_MISMATCH"):
                 install_bepinex6_il2cpp_plugin(
                     root, "windows", "x64", plugin, pilot_profile(),
-                    expected_plugin_sha256="a" * 64, allow_pilot=True, pilot_copy_verified=True
+                    expected_plugin_sha256="a" * 64, allow_pilot=True, selected_copy_confirmed=True
                 )
             with self.assertRaisesRegex(ValueError, "PLATFORM_OR_ARCHITECTURE_UNSUPPORTED"):
                 install_bepinex6_il2cpp_plugin(
                     root, "windows", "x86", plugin, pilot_profile(),
                     expected_plugin_sha256=hashlib.sha256(plugin).hexdigest(),
-                    allow_pilot=True, pilot_copy_verified=True
+                    allow_pilot=True, selected_copy_confirmed=True
                 )
 
     def test_modified_plugin_blocks_restore(self):
@@ -128,7 +128,7 @@ class Il2CppInstallerTests(unittest.TestCase):
             install_bepinex6_il2cpp_plugin(
                 root, "windows", "x64", plugin, pilot_profile(),
                 expected_plugin_sha256=hashlib.sha256(plugin).hexdigest(),
-                allow_pilot=True, pilot_copy_verified=True
+                allow_pilot=True, selected_copy_confirmed=True
             )
             target = root / IL2CPP_PLUGIN_RELATIVE
             target.write_bytes(b"modified")

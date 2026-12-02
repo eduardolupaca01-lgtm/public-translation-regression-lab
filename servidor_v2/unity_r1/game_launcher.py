@@ -36,7 +36,7 @@ class RunningUnityGame:
         try:
             code = self.process.wait(timeout=timeout)
             if not self.session.close():
-                raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
+                raise RuntimeError("UNITY_R1_BACKGROUND_WORKER_DID_NOT_STOP")
             self._closed = True
             return code
         except Exception as exc:
@@ -53,7 +53,7 @@ class RunningUnityGame:
                     self.process.kill()
                     self.process.wait(timeout=timeout)
             if not self.session.close(timeout):
-                raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
+                raise RuntimeError("UNITY_R1_BACKGROUND_WORKER_DID_NOT_STOP")
             self._closed = True
             return self.process.returncode
         except Exception as exc:
@@ -63,9 +63,9 @@ class RunningUnityGame:
     def close(self):
         try:
             if self.process.poll() is None:
-                raise RuntimeError("UNITY_E1_GAME_STILL_RUNNING")
+                raise RuntimeError("UNITY_R1_GAME_STILL_RUNNING")
             if not self._closed and not self.session.close():
-                raise RuntimeError("UNITY_E1_BACKGROUND_WORKER_DID_NOT_STOP")
+                raise RuntimeError("UNITY_R1_BACKGROUND_WORKER_DID_NOT_STOP")
             self._closed = True
             return True
         except Exception as exc:
@@ -105,7 +105,7 @@ class PendingUnityLaunch:
     def play_now(self):
         with self._lock:
             if self._cancelled:
-                error = RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                error = RuntimeError("UNITY_R1_LAUNCH_CANCELLED")
                 _record_session_error(self.session, error, "launch")
                 raise error
             try:
@@ -118,7 +118,7 @@ class PendingUnityLaunch:
     def launch_if_ready(self):
         with self._lock:
             if self._cancelled:
-                error = RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                error = RuntimeError("UNITY_R1_LAUNCH_CANCELLED")
                 _record_session_error(self.session, error, "launch")
                 raise error
             if self.progress().get("gate_active"):
@@ -129,7 +129,7 @@ class PendingUnityLaunch:
         while True:
             with self._lock:
                 if self._cancelled:
-                    error = RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                    error = RuntimeError("UNITY_R1_LAUNCH_CANCELLED")
                     _record_session_error(self.session, error, "launch")
                     raise error
                 if not self.progress().get("gate_active"):
@@ -139,7 +139,7 @@ class PendingUnityLaunch:
     def _launch(self):
         with self._lock:
             if self._cancelled:
-                error = RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+                error = RuntimeError("UNITY_R1_LAUNCH_CANCELLED")
                 _record_session_error(self.session, error, "launch")
                 raise error
             if self.running is not None:
@@ -160,14 +160,14 @@ class PendingUnityLaunch:
     def cancel(self):
         with self._lock:
             if self.running is not None:
-                error = RuntimeError("UNITY_E1_GAME_ALREADY_LAUNCHED")
+                error = RuntimeError("UNITY_R1_GAME_ALREADY_LAUNCHED")
                 _record_session_error(self.session, error, "shutdown")
                 raise error
             self._cancelled = True
         if not self.session.close():
-            error = RuntimeError("UNITY_E1_WORKER_DID_NOT_STOP")
+            error = RuntimeError("UNITY_R1_WORKER_DID_NOT_STOP")
             _record_session_error(self.session, error, "shutdown")
-            return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_WORKER_DID_NOT_STOP"]}
+            return {"restored": False, "removed": [], "conflicts": ["UNITY_R1_WORKER_DID_NOT_STOP"]}
         try:
             return self.session.restore(game_closed=True)
         except Exception as exc:
@@ -180,12 +180,11 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
                  start_worker=True, loader_archive: bytes | None = None) -> PendingUnityLaunch:
     """Install/verify, scan, start OPUS preparation and return without launching."""
     certified = session.profile.get("state") == "certified" and session.profile.get("installable") is True
-    pilot = (getattr(session, "pilot_confirmed", False) is True
-             and getattr(session, "pilot_copy_confirmed", False) is True
+    pilot = (getattr(session, "selected_copy_confirmed", False) is True
              and session.profile.get("state") == "pilot-eligible"
              and session.profile.get("pilot_available") is True)
     if not (certified or pilot):
-        error = ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
+        error = ValueError("UNITY_R1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
         _record_session_error(session, error, "launch")
         raise error
     platform = session.report.get("platform")
@@ -193,33 +192,33 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
     architecture = session.report.get("architecture")
     if backend == "mono":
         if platform != "windows":
-            error = ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+            error = ValueError("UNITY_R1_LAUNCH_PROFILE_UNSUPPORTED")
             _record_session_error(session, error, "launch")
             raise error
         if architecture not in {"x86", "x64"}:
-            error = ValueError("UNITY_E1_LAUNCH_ARCHITECTURE_UNSUPPORTED")
+            error = ValueError("UNITY_R1_LAUNCH_ARCHITECTURE_UNSUPPORTED")
             _record_session_error(session, error, "launch")
             raise error
     elif backend == "il2cpp":
         if platform not in {"windows", "linux"} or architecture != "x64":
-            error = ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+            error = ValueError("UNITY_R1_LAUNCH_PROFILE_UNSUPPORTED")
             _record_session_error(session, error, "launch")
             raise error
     else:
-        error = ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+        error = ValueError("UNITY_R1_LAUNCH_PROFILE_UNSUPPORTED")
         _record_session_error(session, error, "launch")
         raise error
 
     try:
-        # Idempotent only when E1's install receipt and every owned file still match.
+        # Idempotent only when R1's install receipt and every owned file still match.
         session.install(plugin_dll, plugin_sha256=plugin_sha256, loader_archive=loader_archive)
         session.prepare()
         endpoint = session.start_prepared_service(start_worker=start_worker)
         process_env = os.environ.copy()
         if env:
             process_env.update(env)
-        process_env["IA_UNITY_E1_PORT"] = str(endpoint["port"])
-        process_env["IA_UNITY_E1_TOKEN"] = endpoint["token"]
+        process_env["IA_UNITY_R1_PORT"] = str(endpoint["port"])
+        process_env["IA_UNITY_R1_TOKEN"] = endpoint["token"]
         executable = session.report["executable"]
         command = [executable] + list(args or [])
         return PendingUnityLaunch(

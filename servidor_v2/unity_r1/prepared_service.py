@@ -36,7 +36,7 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 class PreparedService:
     def __init__(self, session, *, host="127.0.0.1", port=0, start_worker=True, diagnostics_provider=None):
         if host != "127.0.0.1":
-            raise ValueError("UNITY_E1_LOOPBACK_ONLY")
+            raise ValueError("UNITY_R1_LOOPBACK_ONLY")
         self.session = session
         self.host = host
         self.requested_port = port
@@ -54,7 +54,7 @@ class PreparedService:
 
     def start(self):
         if self.server is not None:
-            raise RuntimeError("UNITY_E1_SERVICE_ALREADY_STARTED")
+            raise RuntimeError("UNITY_R1_SERVICE_ALREADY_STARTED")
         service = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -82,7 +82,7 @@ class PreparedService:
                         return self._send(501, {
                             "schema": "unity-e1-session-diagnostics-v1",
                             "status": "diagnostics-unavailable",
-                            "code": "UNITY_E1_DIAGNOSTICS_PROVIDER_NOT_CONFIGURED",
+                            "code": "UNITY_R1_DIAGNOSTICS_PROVIDER_NOT_CONFIGURED",
                         })
                     try:
                         value = service.diagnostics_provider()
@@ -93,7 +93,7 @@ class PreparedService:
                         return self._send(503, {
                             "schema": "unity-e1-session-diagnostics-v1",
                             "status": "diagnostics-unavailable",
-                            "code": "UNITY_E1_DIAGNOSTICS_UNAVAILABLE",
+                            "code": "UNITY_R1_DIAGNOSTICS_UNAVAILABLE",
                         })
                 return self._send(404, {"error": "route"})
             def do_POST(self):

@@ -25,10 +25,9 @@ class FakePreparation:
 
 
 class FakeSession:
-    def __init__(self, installable=True, platform="windows", backend="mono", arch="x64", gate_active=True, pilot_confirmed=False, pilot_copy_confirmed=False):
+    def __init__(self, installable=True, platform="windows", backend="mono", arch="x64", gate_active=True, selected_copy_confirmed=False):
         self.profile = {"state":"certified" if installable else "detected-not-certified","installable":installable}
-        self.pilot_confirmed = pilot_confirmed
-        self.pilot_copy_confirmed = pilot_copy_confirmed
+        self.selected_copy_confirmed = selected_copy_confirmed
         if not installable:
             self.profile.update({"state":"pilot-eligible","installable":False,"pilot_available":True})
         self.report = {"platform":platform,"backend":backend,"architecture":arch,
@@ -103,19 +102,13 @@ class LauncherTests(unittest.TestCase):
 
     def test_pilot_launch_requires_explicit_confirmation(self):
         plugin = b"MZ" + b"\0"*510
-        blocked = FakeSession(installable=False, pilot_confirmed=False)
+        blocked = FakeSession(installable=False, selected_copy_confirmed=False)
         with self.assertRaisesRegex(ValueError, "PILOT_CONFIRMED"):
             prepare_game(blocked, plugin, hashlib.sha256(plugin).hexdigest(),
                          popen_factory=lambda *_a, **_k: None)
         self.assertFalse(blocked.installed)
 
-        missing_copy = FakeSession(installable=False, pilot_confirmed=True, pilot_copy_confirmed=False)
-        with self.assertRaisesRegex(ValueError, "PILOT_CONFIRMED"):
-            prepare_game(missing_copy, plugin, hashlib.sha256(plugin).hexdigest(),
-                         popen_factory=lambda *_a, **_k: None)
-        self.assertFalse(missing_copy.installed)
-
-        confirmed = FakeSession(installable=False, pilot_confirmed=True, pilot_copy_confirmed=True)
+        confirmed = FakeSession(installable=False, selected_copy_confirmed=True)
         pending = prepare_game(confirmed, plugin, hashlib.sha256(plugin).hexdigest(),
                                popen_factory=lambda *_a, **_k: None)
         self.assertTrue(confirmed.installed and confirmed.prepared and confirmed.started)

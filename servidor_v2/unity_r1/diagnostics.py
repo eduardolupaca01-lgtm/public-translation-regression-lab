@@ -36,6 +36,10 @@ ERRORS = {
  "UNITY_R1_WORKER_STILL_RUNNING":("warning","El worker OPUS sigue trabajando","Espera a que termine la solicitud activa; R1 conserva la base de datos abierta.",True),
  "UNITY_R1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER":("error","Falta el adaptador OPUS local","La sesión necesita la instancia OPUS local compartida por el Servidor.",False),
  "UNITY_R1_OPUS_MODEL_ID_MISMATCH":("error","El model_id de OPUS no coincide","El model_id de la sesión debe ser exactamente el mismo que el del worker local.",False),
+ "UNITY_R1_SHARED_OPUS_CONTRACT_INVALID":("error","Contrato OPUS local inválido","La instancia OPUS no cumple el contrato compartido que exige Unity R1.",False),
+ "UNITY_R1_TRANSLATION_INPUT_INVALID":("error","Entrada de traducción no válida","El idioma o el texto de origen no cumple el contrato del adaptador OPUS local.",False),
+ "UNITY_R1_OPUS_EMPTY_RESULT":("error","OPUS devolvió un resultado vacío","No se presenta una traducción vacía; se conserva el texto original.",False),
+ "UNITY_R1_OPUS_VALIDATION_REJECTED":("warning","OPUS rechazó la traducción","El validador semántico local rechazó el resultado. Se conserva el texto original.",False),
  "UNITY_R1_BACKEND_UNSUPPORTED":("error","Runtime no soportado","No se instalará sobre un runtime desconocido o ambiguo.",False),
 
  "UNITY_R1_ARCHIVE_PATH_INVALID":("error","El paquete contiene una ruta insegura","El ZIP incluye una ruta absoluta, relativa o con separadores no permitidos. La extracción fue bloqueada.",False),
