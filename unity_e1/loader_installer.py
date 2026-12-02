@@ -27,6 +27,19 @@ def _manifest() -> dict:
     value = json.loads(path.read_text(encoding="utf-8"))
     if value.get("schema") != "unity-e1-loader-assets-v1" or value.get("version") != LOADER_VERSION:
         raise ValueError("UNITY_E1_LOADER_MANIFEST_INVALID")
+    assets = value.get("assets")
+    if not isinstance(assets, dict):
+        raise ValueError("UNITY_E1_LOADER_MANIFEST_INVALID")
+    for key in ("windows-x86", "windows-x64"):
+        asset = assets.get(key)
+        if not isinstance(asset, dict):
+            raise ValueError("UNITY_E1_LOADER_ASSET_MISSING")
+        if not isinstance(asset.get("url"), str) or not asset["url"].startswith(
+            "https://github.com/BepInEx/BepInEx/releases/download/v{}/".format(LOADER_VERSION)
+        ):
+            raise ValueError("UNITY_E1_LOADER_ASSET_URL_UNTRUSTED")
+        if not isinstance(asset.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]):
+            raise ValueError("UNITY_E1_LOADER_ASSET_HASH_INVALID")
     return value
 
 
@@ -316,10 +329,12 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
     if not _parents_safe(root, manifest_path.parent) or manifest_path.is_symlink() or not manifest_path.is_file():
         return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_MISSING_OR_UNSAFE"]}
     try:
+        if manifest_path.stat().st_size > 1024 * 1024:
+            return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_TOO_LARGE"]}
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except Exception:
         return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_INVALID"]}
-    if manifest.get("schema") != "unity-e1-loader-install-v1" or not isinstance(manifest.get("files"), dict):
+    if manifest.get("schema") != "unity-e1-loader-install-v1" or not isinstance(manifest.get("files"), dict) or len(manifest["files"]) > 1000:
         return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_INVALID"]}
 
     verified = []
