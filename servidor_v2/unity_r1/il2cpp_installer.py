@@ -117,7 +117,7 @@ def install_bepinex6_il2cpp_plugin(
             and existing.get("loader_version") == IL2CPP_LOADER_VERSION
             and existing.get("plugin_relative") == IL2CPP_PLUGIN_RELATIVE
             and existing.get("plugin_sha256") == expected_plugin_sha256
-            and existing.get("loader_installed_by_e1") is False
+            and existing.get("loader_installed_by_r1") is False
         ):
             intact = True
             for relative, record in existing.get("files", {}).items():
@@ -144,7 +144,7 @@ def install_bepinex6_il2cpp_plugin(
         marker_value = {
             "schema": "unity-r1-loader-marker-v1", "loader": "bepinex",
             "version": IL2CPP_LOADER_VERSION, "runtime": "il2cpp",
-            "owned_by_unity_r1": True, "loader_installed_by_e1": False,
+            "owned_by_unity_r1": True, "loader_installed_by_r1": False,
             "plugin_sha256": expected_plugin_sha256,
         }
         files[LOADER_MARKER_RELATIVE] = (json.dumps(marker_value, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
@@ -155,5 +155,5 @@ def install_bepinex6_il2cpp_plugin(
 
 
 def restore_bepinex6_il2cpp_plugin(game_root: str | Path, *, game_closed: bool = False) -> dict:
-    """Remove only E1-recorded files; keep the pre-existing BepInEx 6 loader intact."""
+    """Remove only R1-recorded files; keep the pre-existing BepInEx 6 loader intact."""
     return restore_bepinex5(game_root, game_closed=game_closed)
