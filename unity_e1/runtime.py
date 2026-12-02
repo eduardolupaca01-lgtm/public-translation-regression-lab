@@ -23,7 +23,8 @@ class UnityE1Session:
         if certified_profiles is None:
             registry = Path(__file__).resolve().with_name("compatibility_profiles.json")
             certified_profiles = load_certified_profiles(registry)
-        self.profile = evaluate_profile(self.report, certified_profiles)
+        self.certified_profiles = set(certified_profiles)
+        self.profile = evaluate_profile(self.report, self.certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
         self.model_id = model_id
