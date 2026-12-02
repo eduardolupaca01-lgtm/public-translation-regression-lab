@@ -11,7 +11,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .inventory import _entry, parse_text_resource
 
 BINARY_SUFFIXES = {".assets", ".bundle", ".assetbundle", ".ab", ".unity3d", ".resource", ".ress"}
 SKIP_DIRS = {"ia traductora", ".git", "temp", "obj", "library", "logs", "crash reports"}
@@ -60,6 +59,7 @@ def _asset_text_units(text: str, game_id: str, context: str, source_path: str) -
     if not text or len(text) > MAX_STRING_CHARS * 20:
         return []
     stripped = text.lstrip("\ufeff \t\r\n")
+    from .inventory import parse_text_resource
     if stripped.startswith(("{", "[")):
         rows = parse_text_resource(text.encode("utf-8"), game_id, source_path + ".json")
         if rows:
@@ -126,6 +126,7 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
                 elif type_name in {"MonoBehaviour", "ScriptableObject"}:
                     parsed = obj.parse_as_dict()
                     name = str(parsed.get("m_Name", "") or f"{type_name}-{path_id}") if isinstance(parsed, dict) else f"{type_name}-{path_id}"
+                    from .inventory import _entry
                     for field_path, text in _walk_localized(parsed):
                         if len(units) >= MAX_TEXT_UNITS_PER_FILE:
                             break
