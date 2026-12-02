@@ -124,6 +124,21 @@ internal sealed class FakePreparedStore : IPreparedTranslationStore
     }
 }
 
+internal sealed class MutablePreparedStore : IPreparedTranslationStore
+{
+    public readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
+    public volatile bool Found;
+    public int Calls;
+
+    public bool TryGetPrepared(string sourceLanguage, string sourceText, out string translatedText)
+    {
+        Interlocked.Increment(ref Calls);
+        translatedText = Found ? "JUGAR" : null;
+        Completed.Set();
+        return Found;
+    }
+}
+
 internal sealed class BlockingPreparedStore : IPreparedTranslationStore
 {
     public readonly ManualResetEventSlim Started = new ManualResetEventSlim(false);
@@ -331,6 +346,31 @@ internal static class Program
         Assert(staleComponent.text == "CHANGED BY GAME", "stale cache result cannot overwrite new game text");
     }
 
+    private static void TestCacheMissRetriesUntilPrepared()
+    {
+        var component = new FakeTextSurface("PLAY");
+        var surface = new UnityE1ReflectionSurface(component);
+        var store = new MutablePreparedStore();
+        var presenter = new PreparedTextPresenter(store, UnityE1TextContract.Valid);
+
+        Assert(presenter.Request(surface, "en", "PLAY"), "initial cache lookup is queued");
+        Assert(store.Completed.Wait(3000), "initial cache miss completed");
+        Thread.Sleep(25);
+        presenter.Pump();
+        Assert(component.text == "PLAY", "initial cache miss keeps original text");
+
+        store.Found = true;
+        store.Completed.Reset();
+        for (int i = 0; i < 119; i++) presenter.Pump();
+        Assert(store.Calls == 1, "retry backoff prevents per-frame cache polling");
+        presenter.Pump();
+        Assert(SpinWait.SpinUntil(() => store.Calls >= 2, 3000), "bounded retry is queued after delay");
+        Assert(store.Completed.Wait(3000), "prepared cache retry completed");
+        Thread.Sleep(25);
+        presenter.Pump();
+        Assert(component.text == "JUGAR", "text updates when preparation finishes later");
+    }
+
     private static void TestLoopbackPreparedClient()
     {
         string token = new string('a', 64);
@@ -374,6 +414,7 @@ internal static class Program
         TestStructuralContract();
         TestReflectionSurface();
         TestAsyncPreparedPresentation();
+        TestCacheMissRetriesUntilPrepared();
         TestLoopbackPreparedClient();
         Console.WriteLine("UNITY_E1_CSHARP_ADAPTER_ASSERTIONS_PASSED=" + assertions);
         return 0;
