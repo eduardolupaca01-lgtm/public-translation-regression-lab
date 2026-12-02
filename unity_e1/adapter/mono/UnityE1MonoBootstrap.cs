@@ -1,7 +1,8 @@
 // Initial BepInEx 5 / Unity Mono bootstrap.
-// UI package types are resolved at runtime, so a single plugin build does not
-// hard-link one UnityEngine.UI or TextMeshPro assembly version.
+// UI package types are resolved at runtime, so this plugin does not hard-link
+// one UnityEngine.UI or TextMeshPro assembly version.
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using BepInEx;
 using HarmonyLib;
@@ -14,11 +15,11 @@ namespace Servidor.UnityE1.Mono
         private Harmony harmony;
         private PreparedTextPresenter presenter;
         private bool applying;
-        private int patchedTypes;
+        private readonly HashSet<string> patchedTypeNames = new HashSet<string>(StringComparer.Ordinal);
 
         private void Awake()
         {
-            UnityEngineObjectBridge.Host = this;
+            UnityE1HostBridge.Host = this;
             string portValue = Environment.GetEnvironmentVariable("IA_UNITY_E1_PORT");
             string token = Environment.GetEnvironmentVariable("IA_UNITY_E1_TOKEN");
             int port;
@@ -32,18 +33,20 @@ namespace Servidor.UnityE1.Mono
             LoopbackPreparedStore store = new LoopbackPreparedStore(port, token);
             presenter = new PreparedTextPresenter(store, UnityE1TextContract.Valid);
             harmony = new Harmony("servidor.ia.unity.e1.mono");
+            PatchAvailableTextTypes();
+        }
 
+        private void PatchAvailableTextTypes()
+        {
             PatchTextType("UnityEngine.UI.Text");
             PatchTextType("TMPro.TMP_Text");
-
-            if (patchedTypes == 0)
-                Logger.LogWarning("No supported uGUI/TMP text surface was found. Original game text is unchanged.");
-            else
-                Logger.LogInfo("Unity E1 Mono prepared-only hooks initialized for " + patchedTypes + " text surfaces.");
+            if (patchedTypeNames.Count == 0)
+                return;
         }
 
         private void PatchTextType(string typeName)
         {
+            if (harmony == null || patchedTypeNames.Contains(typeName)) return;
             Type type = AccessTools.TypeByName(typeName);
             if (type == null) return;
             PropertyInfo property = type.GetProperty("text", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -51,11 +54,14 @@ namespace Servidor.UnityE1.Mono
             if (setter == null) return;
             harmony.Patch(setter, postfix: new HarmonyMethod(typeof(UnityE1MonoBootstrap).GetMethod(
                 "AfterTextSet", BindingFlags.Static | BindingFlags.NonPublic)));
-            patchedTypes++;
+            patchedTypeNames.Add(typeName);
+            Logger.LogInfo("Unity E1 prepared-only adapter detected " + typeName + ".");
         }
 
         private void Update()
         {
+            if (harmony != null && patchedTypeNames.Count < 2)
+                PatchAvailableTextTypes();
             if (presenter == null) return;
             applying = true;
             try { presenter.Pump(); }
@@ -66,8 +72,13 @@ namespace Servidor.UnityE1.Mono
         {
             if (String.IsNullOrEmpty(value)) return null;
             foreach (char c in value)
-                if ((c >= '\u3040' && c <= '\u30ff') || (c >= '\u31f0' && c <= '\u31ff'))
+            {
+                if ((c >= '\u3040' && c <= '\u30ff') ||
+                    (c >= '\u31f0' && c <= '\u31ff') ||
+                    (c >= '\u3400' && c <= '\u9fff') ||
+                    (c >= '\uf900' && c <= '\ufaff'))
                     return "ja";
+            }
             foreach (char c in value)
                 if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) return "en";
             return null;
@@ -75,7 +86,7 @@ namespace Servidor.UnityE1.Mono
 
         private static void AfterTextSet(object __instance)
         {
-            UnityE1MonoBootstrap host = FindHost();
+            UnityE1MonoBootstrap host = UnityE1HostBridge.Host;
             if (host == null || host.applying || host.presenter == null || __instance == null)
                 return;
             try
@@ -93,22 +104,15 @@ namespace Servidor.UnityE1.Mono
             }
         }
 
-        private static UnityE1MonoBootstrap FindHost()
-        {
-            // BepInEx owns a single plugin instance; this avoids static Unity object references.
-            return UnityEngineObjectBridge.Host;
-        }
-
         private void OnDestroy()
         {
             if (harmony != null) harmony.UnpatchSelf();
             presenter = null;
-            UnityEngineObjectBridge.Host = null;
+            UnityE1HostBridge.Host = null;
         }
-
     }
 
-    internal static class UnityEngineObjectBridge
+    internal static class UnityE1HostBridge
     {
         internal static UnityE1MonoBootstrap Host;
     }
