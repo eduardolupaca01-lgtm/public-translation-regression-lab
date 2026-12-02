@@ -12,7 +12,7 @@ class InstallAndPresentationTests(unittest.TestCase):
 
     def test_install_requires_exact_certified_profile(self):
         profile={"key":"mono-x64","state":"detected-not-certified","installable":False}
-        with self.assertRaisesRegex(ValueError,"PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED"):
+        with self.assertRaisesRegex(ValueError,"UNITY_E1_PROFILE_NOT_CERTIFIED"):
             install_sidecar(self.root,{"UnityE1.dll":b"plugin"},profile)
 
     def test_install_restore_owned_sidecar_only(self):
