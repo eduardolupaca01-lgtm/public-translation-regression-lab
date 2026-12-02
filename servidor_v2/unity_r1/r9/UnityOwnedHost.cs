@@ -42,7 +42,7 @@ namespace Servidor.UnityR9 {
             runtime=new OwnedRuntime();started=Now();
             preparation=new SessionPreparation(deferred,Now,TextContract.Valid);
             startup=new Thread(delegate(){
-                try{runtime.Start(gameExe,approvalSha,manifestSha);}
+                try{runtime.StartPrepared(gameExe,approvalSha,manifestSha);}
                 catch(Exception){startupError="UNITY_R52_WORKER_START_FAILED";failed=true;}
             });
             startup.IsBackground=true;startup.Start();

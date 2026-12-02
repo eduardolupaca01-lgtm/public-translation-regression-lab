@@ -120,11 +120,13 @@ public class R9NativeTests {
         Assert.IsFalse(skipped.gate_active);
         Assert.IsNull(LocalStore.ParsePreparationEnvelope("{\"schema\":\"wrong\"}"));
     }
-    [Test] public void R52OwnerRuntimeAlwaysStartsPreparedOnlyMode(){
-        string args=OwnedRuntime.BuildArguments(@"C:\Game\Game.exe",new string('a',64),new string('b',64));
-        StringAssert.Contains("--r52-prepare",args);
-        StringAssert.Contains("--approval-sha",args);
-        StringAssert.Contains("--manifest-sha",args);
+    [Test] public void R52OwnerExplicitlyOptsIntoPreparedOnlyMode(){
+        string prepared=OwnedRuntime.BuildArguments(@"C:\Game\Game.exe",new string('a',64),new string('b',64),true);
+        StringAssert.Contains("--r52-prepare",prepared);
+        StringAssert.Contains("--approval-sha",prepared);
+        StringAssert.Contains("--manifest-sha",prepared);
+        string legacy=OwnedRuntime.BuildArguments(@"C:\Game\Game.exe",new string('a',64),new string('b',64));
+        StringAssert.DoesNotContain("--r52-prepare",legacy);
     }
 
 }

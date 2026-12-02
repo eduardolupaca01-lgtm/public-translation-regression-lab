@@ -10,3 +10,6 @@ The new windows_acceptance.py assembles the original R9 scene and invokes the ch
 
 
 R52 preparation is started by the owner host. The owner runtime launches with --r52-prepare, reads the bounded initial-lines-v1 index from the game-local sidecar, and shows a startup panel with actual worker progress. The Jugar ahora action releases only the current gate; it does not cancel queued work or persist the settled marker. Prepared mode accepts only exact line identities already present in the static scan, so a newly visible unscanned dialogue cannot start a new inference. Native Unity editor certification still requires the licensed editor gate.
+
+
+Compatibility note: R52 prepared-only mode is enabled explicitly by UnityOwnedHost through OwnedRuntime.StartPrepared. Existing controlled OPUS acceptance sessions continue to use the three-argument Start overload and retain the legacy mailbox behavior; this keeps diagnostic regression fixtures independent of the static game inventory while the real owner host remains prepared-only.

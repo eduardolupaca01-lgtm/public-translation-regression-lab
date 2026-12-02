@@ -53,13 +53,23 @@ namespace Servidor.UnityR8 {
                 throw new IOException("runtime-binary-pin");
         }
         public static string BuildArguments(string exe,string approvalSha,string manifestSha) {
+            return BuildArguments(exe,approvalSha,manifestSha,false);
+        }
+        public static string BuildArguments(string exe,string approvalSha,string manifestSha,bool prepare) {
             if(String.IsNullOrEmpty(exe)||String.IsNullOrEmpty(approvalSha)||String.IsNullOrEmpty(manifestSha)||
                 exe.IndexOf('"')>=0||exe.IndexOf('\r')>=0||exe.IndexOf('\n')>=0||
                 approvalSha.IndexOf(' ')>=0||manifestSha.IndexOf(' ')>=0)
                 throw new ArgumentException("UNITY_R8_ARGUMENTS");
-            return "--exe \""+exe+"\" --approval-sha "+approvalSha+" --manifest-sha "+manifestSha+" --r52-prepare";
+            string args="--exe \""+exe+"\" --approval-sha "+approvalSha+" --manifest-sha "+manifestSha;
+            return prepare?args+" --r52-prepare":args;
         }
         public void Start(string gameExe,string approvalSha,string manifestSha){
+            Start(gameExe,approvalSha,manifestSha,false);
+        }
+        public void StartPrepared(string gameExe,string approvalSha,string manifestSha){
+            Start(gameExe,approvalSha,manifestSha,true);
+        }
+        void Start(string gameExe,string approvalSha,string manifestSha,bool prepare){
             if(String.IsNullOrEmpty(gameExe)||gameExe.IndexOfAny(new char[]{'"','\r','\n','\0'})>=0||!Pin.IsMatch(approvalSha??"")||!Pin.IsMatch(manifestSha??""))throw new ArgumentException("owner session");
             string exe=Path.GetFullPath(gameExe);if(!SafeFile(exe)||!exe.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new IOException("game-exe");
             string root=Path.GetDirectoryName(exe);
@@ -76,7 +86,7 @@ namespace Servidor.UnityR8 {
             if(!SafeDirectory(temp))throw new IOException("owned-temp");
             var start=new ProcessStartInfo();
             start.FileName=worker;start.WorkingDirectory=runtime;
-            start.Arguments=BuildArguments(exe,approvalSha,manifestSha);
+            start.Arguments=BuildArguments(exe,approvalSha,manifestSha,prepare);
             start.UseShellExecute=false;start.CreateNoWindow=true;
             start.RedirectStandardInput=true;start.RedirectStandardOutput=true;start.RedirectStandardError=true;
             start.EnvironmentVariables["TEMP"]=temp;start.EnvironmentVariables["TMP"]=temp;
