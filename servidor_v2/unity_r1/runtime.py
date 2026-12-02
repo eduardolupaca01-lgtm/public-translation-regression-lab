@@ -29,7 +29,6 @@ class UnityR1Session:
             certified_profiles = load_certified_profiles(registry)
         self.certified_profiles = set(certified_profiles)
         self.selected_copy_confirmed = selected_copy_confirmed is True
-        self.selected_copy_confirmed = selected_copy_confirmed is True
         self.profile = evaluate_profile(self.report, self.certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
@@ -72,7 +71,7 @@ class UnityR1Session:
                 result = install_bepinex6_il2cpp_plugin(
                     self.report["game_root"], self.report["platform"], self.report["architecture"],
                     plugin_dll, self.profile, expected_plugin_sha256=plugin_sha256,
-                    allow_pilot=self.selected_copy_confirmed and self.selected_copy_confirmed,
+                    allow_pilot=self.selected_copy_confirmed,
                     selected_copy_confirmed=self.selected_copy_confirmed,
                 )
             else:
