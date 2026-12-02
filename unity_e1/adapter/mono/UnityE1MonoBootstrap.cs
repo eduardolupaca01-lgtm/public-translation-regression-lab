@@ -25,7 +25,7 @@ namespace Servidor.UnityE1.Mono
             string token = Environment.GetEnvironmentVariable("IA_UNITY_E1_TOKEN");
             int port;
             if (!Int32.TryParse(portValue, out port) || port < 1024 || port > 65535 ||
-                String.IsNullOrEmpty(token) || token.Length != 64)
+                !IsSessionToken(token))
             {
                 Logger.LogWarning("Unity E1 session is not supplied by the Server; presentation remains inactive.");
                 return;
@@ -88,6 +88,14 @@ namespace Servidor.UnityE1.Mono
             {
                 applying = false;
             }
+        }
+
+        private static bool IsSessionToken(string value)
+        {
+            if (String.IsNullOrEmpty(value) || value.Length != 64) return false;
+            foreach (char c in value)
+                if (!Uri.IsHexDigit(c)) return false;
+            return true;
         }
 
         private static string SourceLanguage(string value)
