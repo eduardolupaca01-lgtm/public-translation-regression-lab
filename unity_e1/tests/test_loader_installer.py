@@ -105,6 +105,12 @@ class LoaderInstallerTests(unittest.TestCase):
             self.assertTrue((bepinex / "core" / "BepInEx.dll").exists())
             self.assertEqual(plugin.read_bytes(), b"changed")
 
+    def test_plugin_hash_mismatch_is_rejected_before_install(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(ValueError, "PLUGIN_HASH_MISMATCH"):
+                install_bepinex5(Path(td), "x64", plugin_bytes(), certified_profile(),
+                                 expected_plugin_sha256="0" * 64)
+
     def test_invalid_profile_and_plugin_payload_are_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
