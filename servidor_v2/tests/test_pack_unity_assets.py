@@ -30,8 +30,8 @@ class UnityPackageAssetsTests(unittest.TestCase):
                          "target_vocabulary.json", "OPUS_LICENSE.txt"):
                 (folder / name).write_bytes((model + ":" + name).encode())
         runtime = unity / "UnityR1Runtime.exe"
-        mono = unity / "UnityE1.Mono.dll"
-        il2cpp = unity / "UnityE1.IL2CPP.dll"
+        mono = unity / "UnityR1.Mono.dll"
+        il2cpp = unity / "UnityR1.IL2CPP.dll"
         runtime.parent.mkdir(parents=True)
         runtime.write_bytes(b"MZ" + b"runtime")
         mono.write_bytes(b"MZ" + b"mono")
@@ -55,8 +55,8 @@ class UnityPackageAssetsTests(unittest.TestCase):
             manifest, names = self._manifest(output)
             expected = {
                 "unity/UnityR1Runtime.exe",
-                "unity/mono/UnityE1.Mono.dll",
-                "unity/il2cpp/UnityE1.IL2CPP.dll",
+                "unity/mono/UnityR1.Mono.dll",
+                "unity/il2cpp/UnityR1.IL2CPP.dll",
             }
             self.assertTrue(expected.issubset(set(names)))
             self.assertTrue(expected.issubset(set(manifest["files"])))
