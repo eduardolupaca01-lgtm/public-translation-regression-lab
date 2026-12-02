@@ -30,3 +30,8 @@ Preparar antes de jugar los textos estáticos que los lectores R40/R51 consiguen
 python -m unittest discover -s servidor_v2/unity_r1/r52 -p "test_*.py" -v
 
 La matriz Windows/Ubuntu valida lectura estática, prioridades, persistencia, reanudación, límite de 25 segundos, marcador inicial y exclusión de textos no seguros.
+
+
+## Identidad compartida con la presentación nativa
+
+Cada unidad preparada usa Line.Id = unit_id y Line.Context = context_group. R52 serializa esa pareja en el mismo formato que R5 LocalStore/Bridge. Cuando el propietario solicita por primera vez esa misma línea, el trabajador recupera el resultado ya preparado desde SQLite, sin crear una segunda tarea. La prueba de integración verifica el mismo identificador de cola y que no se realiza una inferencia adicional.

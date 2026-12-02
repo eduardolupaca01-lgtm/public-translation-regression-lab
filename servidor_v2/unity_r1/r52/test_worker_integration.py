@@ -7,6 +7,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "r2"))
 from unity_pipeline import Queue
 from segmented_queue import run_slice
+from unity_bridge import Bridge
 from preparation import build_plan, progress_snapshot
 
 MODEL = "d" * 64
@@ -16,12 +17,9 @@ class FakeLocalOPUS:
     def __init__(self):
         self.calls = []
 
-    def translate_complete(self, language, source):
+    def infer(self, language, source):
         self.calls.append((language, source))
         return source.replace("PLAY", "JUGAR", 1)
-
-    def translate(self, language, source):
-        return self.translate_complete(language, source)
 
 
 class PreparedWorkerIntegrationTests(unittest.TestCase):
@@ -83,6 +81,24 @@ class PreparedWorkerIntegrationTests(unittest.TestCase):
                     "SELECT id,state FROM queue WHERE model=?", (MODEL,)
                 ).fetchall())
                 self.assertTrue(all(states.get(key) == "done" for key in initial_ids))
+
+                # The first native view uses the same stable Line identity.
+                # Its request must reuse the prepared SQLite row without
+                # triggering a second OPUS inference.
+                prepared = plan["jobs"][0]
+                original = next(row for row in units if row["context_group"] == prepared["context"])
+                bridge = Bridge(root, client, MODEL)
+                reused = bridge.request({
+                    "context": prepared["context"],
+                    "line_id": prepared["line_id"],
+                    "language": prepared["language"],
+                    "source": original["text"],
+                    "priority": 0,
+                })
+                self.assertEqual(reused["id"], prepared["queue_id"])
+                self.assertEqual(reused["state"], "done")
+                self.assertEqual(reused["translated"], original["text"].replace("PLAY", "JUGAR", 1))
+                self.assertEqual(len(client.calls), 48)
             finally:
                 queue.close()
 

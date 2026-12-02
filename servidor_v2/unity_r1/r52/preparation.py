@@ -311,16 +311,26 @@ def build_plan(
         initial = index < initial_total
         # R2 Queue.claim orders priority ascending: 0 is first, 2 is background.
         priority = 0 if initial else 2
-        context = "unity-r52:" + candidate["unit_id"]
+        # Match the exact R5 LocalStore/Bridge identity. An owner-authored
+        # Line(unit_id, context_group, language, text) then hits this same
+        # persistent row instead of creating a duplicate first-view job.
+        line_id = candidate["unit_id"]
+        line_context = candidate["context_group"]
+        queue_context = json.dumps(
+            [line_context, line_id], ensure_ascii=False, separators=(",", ":")
+        )
         queue_id = queue.enqueue(
-            context,
+            queue_context,
             candidate["language"],
             candidate["text"],
             model_identity,
             priority=priority,
         )
         jobs.append({
-            "unit_id": candidate["unit_id"],
+            "unit_id": line_id,
+            "line_id": line_id,
+            "context": line_context,
+            "language": candidate["language"],
             "queue_id": queue_id,
             "initial": initial,
             "resource_tier": candidate["resource_tier"],
