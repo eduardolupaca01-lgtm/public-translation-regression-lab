@@ -39,6 +39,8 @@ namespace Servidor.UnityE1
         private readonly object gate = new object();
         private readonly HashSet<string> pendingKeys = new HashSet<string>(StringComparer.Ordinal);
         private readonly Queue<Pending> completed = new Queue<Pending>();
+        private const int MaxPending = 256;
+        private const int MaxPerPump = 32;
 
         public PreparedTextPresenter(IPreparedTranslationStore preparedStore,
             Func<string, string, bool> translationValidator)
@@ -68,10 +70,10 @@ namespace Servidor.UnityE1
             string key = cacheKey + "\0" + sourceLanguage + "\0" + sourceText;
             lock (gate)
             {
-                if (!pendingKeys.Add(key)) return false;
+                if (pendingKeys.Count >= MaxPending || !pendingKeys.Add(key)) return false;
             }
 
-            ThreadPool.QueueUserWorkItem(delegate(object state)
+            bool queued = ThreadPool.QueueUserWorkItem(delegate(object state)
             {
                 Pending result = new Pending();
                 result.Surface = surface;
@@ -89,13 +91,19 @@ namespace Servidor.UnityE1
                 }
                 lock (gate) completed.Enqueue(result);
             });
+            if (!queued)
+            {
+                lock (gate) pendingKeys.Remove(key);
+                return false;
+            }
             return true;
         }
 
         // Call from Unity Update. Every Unity API call happens on the main thread.
         public void Pump()
         {
-            while (true)
+            int processed = 0;
+            while (processed < MaxPerPump)
             {
                 Pending item;
                 lock (gate)
@@ -103,6 +111,7 @@ namespace Servidor.UnityE1
                     if (completed.Count == 0) return;
                     item = completed.Dequeue();
                     pendingKeys.Remove(item.Key);
+                    processed++;
                 }
 
                 try
