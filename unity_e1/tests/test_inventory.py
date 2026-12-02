@@ -45,6 +45,11 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual([r["text"] for r in rows], ["PLAY", "OPTIONS"])
         self.assertEqual(rows[0]["context"], "UI/100")
 
+    def test_textasset_bytes_resource_is_scanned_as_utf8(self):
+        rows = parse_text_resource(b"menu.play=PLAY\\n", "game", "StreamingAssets/dialog.bytes")
+        self.assertEqual(rows[0]["text"], "PLAY")
+        self.assertEqual(rows[0]["language"], "en")
+
     def test_invalid_utf8_and_malformed_json_are_ignored(self):
         self.assertEqual(parse_text_resource(b"\xff\xfe", "g", "bad.json"), [])
         self.assertEqual(parse_text_resource(b"{not-json", "g", "bad.json"), [])
