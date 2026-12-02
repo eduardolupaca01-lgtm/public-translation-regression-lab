@@ -162,6 +162,7 @@ type iaUI struct{
     unityCopyFile,unityLogText,unityStatusText string
     unityGamePID int
     unityRuntimePath,unityEngineRoot,unityPluginPath,unityPluginSHA,unityPluginFilename string
+    unityInstallRequested bool
     unityInspectionOK,unitySessionActive,unitySessionReady,unityGameLaunched,unityGameExited,unityRestoring,unityRestoreRequired bool
     unityProcess *iaUnityProcess
     unityOperation,unityResult string
