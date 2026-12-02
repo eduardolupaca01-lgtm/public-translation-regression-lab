@@ -17,9 +17,7 @@ namespace Servidor.UnityE1
         string CurrentText { get; }
         bool IsAlive { get; }
         bool IsEditable { get; }
-        object CaptureLayout();
         bool TrySetText(string value);
-        void Restore(object snapshot);
     }
 
     public sealed class PreparedTextPresenter
@@ -124,14 +122,14 @@ namespace Servidor.UnityE1
                         surface.CurrentText != item.Source || !validate(item.Source, item.Translated))
                         continue;
 
-                    object snapshot = surface.CaptureLayout();
                     if (!surface.IsAlive || surface.IsEditable || surface.CurrentText != item.Source)
                         continue;
-                    if (!surface.TrySetText(item.Translated) || surface.CurrentText != item.Translated)
-                    {
-                        if (surface.IsAlive && !surface.IsEditable)
-                            surface.Restore(snapshot);
-                    }
+                    // Surface adapters must restore the original internally if the
+                    // new text does not fit. Never roll back over a later game update.
+                    if (!surface.TrySetText(item.Translated))
+                        continue;
+                    if (!surface.IsAlive || surface.IsEditable || surface.CurrentText != item.Translated)
+                        continue;
                 }
                 catch
                 {
