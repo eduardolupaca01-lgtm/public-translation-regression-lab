@@ -188,6 +188,7 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
     records = {}
     staged = []
     installed = []
+    temp_manifest = None
     try:
         for relative, payload in sorted(files.items()):
             safe = _safe_relative(relative)
@@ -231,6 +232,11 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
         for temp, _target in staged:
             try:
                 temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if temp_manifest is not None:
+            try:
+                temp_manifest.unlink(missing_ok=True)
             except OSError:
                 pass
         for target in reversed(installed):
