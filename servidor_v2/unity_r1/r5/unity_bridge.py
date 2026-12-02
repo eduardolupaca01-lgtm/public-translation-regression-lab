@@ -44,6 +44,10 @@ class Bridge:
         if type(priority) is not int or not 0<=priority<=2:raise ValueError("priority")
         q=Queue(self.root)
         policy=count_context(text,lang)
+        if self.preparation is not None:
+            allow=getattr(self.preparation,"allow_request",None)
+            if callable(allow) and not allow(ctx,id,lang,text):
+                raise ValueError("not-prepared")
         # Namespace only affected templates; keep all other completed entries
         # and older bytes intact, but do not expose a stale contextless result.
         identity=[ctx,id]+([policy] if policy else [])

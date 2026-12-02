@@ -14,6 +14,7 @@ from preparation import (
     build_plan,
     guess_source_language,
     progress_snapshot,
+    is_prepared_request,
     publish_progress,
     scan_inventory,
     sidecar_directory,
@@ -320,6 +321,26 @@ class R52PreparationTests(unittest.TestCase):
             finally:
                 queue.close()
 
+
+
+    def test_prepared_request_guard_uses_exact_r5_identity_and_rejects_new_text(self):
+        row = unit(
+            "プレイ",
+            10,
+            "ja",
+            path="Game_Data/StreamingAssets/strings-ja.json",
+        )
+        plan = self.make_plan([row], initial_limit=1)
+        job = plan["jobs"][0]
+        self.assertTrue(is_prepared_request(
+            plan, job["context"], job["line_id"], job["language"], row["text"]
+        ))
+        self.assertFalse(is_prepared_request(
+            plan, job["context"], job["line_id"], job["language"], "未登録の文章"
+        ))
+        self.assertFalse(is_prepared_request(
+            plan, "new-scene", "new-line", "en", "UNSCANNED TEXT"
+        ))
 
 
 if __name__ == "__main__":

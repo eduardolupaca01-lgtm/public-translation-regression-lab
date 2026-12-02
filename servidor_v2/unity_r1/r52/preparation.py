@@ -22,6 +22,7 @@ if str(R2_DIR) not in sys.path:
     sys.path.insert(0, str(R2_DIR))
 
 from unity_pipeline import Queue, controls
+from segmented_queue import count_context
 
 SCHEMA = "ia-unity-r52-preparation-plan-v1"
 PROGRESS_SCHEMA = "ia-unity-r52-progress-v1"
@@ -307,6 +308,31 @@ def inventory_fingerprint(inventory, executable_sha256=None):
     }))
 
 
+
+
+def prepared_queue_id(model_identity, context, line_id, language, source):
+    """Return the exact SQLite identity used by R5 Bridge for an owner Line."""
+    if (not isinstance(model_identity, str) or not model_identity
+            or not isinstance(context, str) or not context
+            or not isinstance(line_id, str) or not line_id
+            or language not in ("en", "ja")
+            or not isinstance(source, str) or not source):
+        return None
+    policy = count_context(source, language)
+    identity = [context, line_id] + ([policy] if policy else [])
+    queue_context = json.dumps(
+        identity, ensure_ascii=False, separators=(",", ":")
+    )
+    return _sha(_canonical([queue_context, language, source, model_identity, "es"]))
+
+
+def is_prepared_request(plan, context, line_id, language, source):
+    """Reject a first-view request unless its exact bytes were pre-enqueued."""
+    key = prepared_queue_id(plan.get("model"), context, line_id, language, source)
+    if key is None:
+        return False
+    return any(job.get("queue_id") == key for job in plan.get("jobs", []))
+
 def build_plan(
     queue,
     inventory,
@@ -345,8 +371,10 @@ def build_plan(
         # persistent row instead of creating a duplicate first-view job.
         line_id = candidate["unit_id"]
         line_context = candidate["context_group"]
+        policy = count_context(candidate["text"], candidate["language"])
+        identity = [line_context, line_id] + ([policy] if policy else [])
         queue_context = json.dumps(
-            [line_context, line_id], ensure_ascii=False, separators=(",", ":")
+            identity, ensure_ascii=False, separators=(",", ":")
         )
         queue_id = queue.enqueue(
             queue_context,
@@ -360,6 +388,7 @@ def build_plan(
             "line_id": line_id,
             "context": line_context,
             "language": candidate["language"],
+            "policy": policy or "",
             "queue_id": queue_id,
             "initial": initial,
             "resource_tier": candidate["resource_tier"],
@@ -631,6 +660,7 @@ class PreparedSession:
                 initial_limit=initial_limit,
             )
             self.last_progress = progress_snapshot(queue, self.plan)
+            self.allowed_queue_ids = {job["queue_id"] for job in self.plan["jobs"]}
             self.initial_lines_path = self.sidecar / "initial-lines-v1.json"
             _atomic_json(self.initial_lines_path, {
                 "schema": "ia-unity-r52-initial-lines-v1",
@@ -696,6 +726,10 @@ class PreparedSession:
             phase="error",
         )
         return self.snapshot()
+
+    def allow_request(self, context, line_id, language, source):
+        key = prepared_queue_id(self.plan["model"], context, line_id, language, source)
+        return key in self.allowed_queue_ids if key is not None else False
 
     def snapshot(self):
         return dict(self.last_record)

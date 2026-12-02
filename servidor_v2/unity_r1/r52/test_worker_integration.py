@@ -11,7 +11,7 @@ sys.path.insert(1, str(HERE.parent / "r5"))
 from unity_pipeline import Queue
 from segmented_queue import run_slice
 from unity_bridge import Bridge
-from preparation import build_plan, progress_snapshot
+from preparation import build_plan, progress_snapshot, is_prepared_request
 
 MODEL = "d" * 64
 
@@ -90,7 +90,11 @@ class PreparedWorkerIntegrationTests(unittest.TestCase):
                 # triggering a second OPUS inference.
                 prepared = plan["jobs"][0]
                 original = next(row for row in units if row["context_group"] == prepared["context"])
-                bridge = Bridge(root, client, MODEL)
+                class PreparedGuard:
+                    def allow_request(self, context, line_id, language, source):
+                        return is_prepared_request(plan, context, line_id, language, source)
+
+                bridge = Bridge(root, client, MODEL, preparation=PreparedGuard())
                 reused = bridge.request({
                     "context": prepared["context"],
                     "line_id": prepared["line_id"],
@@ -101,6 +105,17 @@ class PreparedWorkerIntegrationTests(unittest.TestCase):
                 self.assertEqual(reused["id"], prepared["queue_id"])
                 self.assertEqual(reused["state"], "done")
                 self.assertEqual(reused["translated"], original["text"].replace("PLAY", "JUGAR", 1))
+                self.assertEqual(len(client.calls), 48)
+                queue_count = queue.db.execute("SELECT count(*) FROM queue WHERE model=?", (MODEL,)).fetchone()[0]
+                with self.assertRaisesRegex(ValueError, "not-prepared"):
+                    bridge.request({
+                        "context": "runtime-only-scene",
+                        "line_id": "runtime-only-line",
+                        "language": "en",
+                        "source": "UNSCANNED TEXT",
+                        "priority": 0,
+                    })
+                self.assertEqual(queue.db.execute("SELECT count(*) FROM queue WHERE model=?", (MODEL,)).fetchone()[0], queue_count)
                 self.assertEqual(len(client.calls), 48)
             finally:
                 queue.close()
