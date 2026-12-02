@@ -150,17 +150,18 @@ class LoaderInstallerTests(unittest.TestCase):
             install_bepinex5(root, "x64", plugin_bytes(), certified_profile(),
                              expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             plugin = root / PLUGIN_RELATIVE
+            manifest_path = root / INSTALL_MANIFEST_RELATIVE
             original_unlink = Path.unlink
-            def fail_on_marker(path, *args, **kwargs):
-                if path == marker:
-                    raise PermissionError("simulated marker delete failure")
+            def fail_on_manifest(path, *args, **kwargs):
+                if path == manifest_path:
+                    raise PermissionError("simulated manifest delete failure")
                 return original_unlink(path, *args, **kwargs)
-            with patch.object(Path, "unlink", new=fail_on_marker):
+            with patch.object(Path, "unlink", new=fail_on_manifest):
                 result = restore_bepinex5(root, game_closed=True)
             self.assertFalse(result["restored"])
             self.assertEqual(plugin.read_bytes(), plugin_bytes())
             self.assertTrue(marker.is_file())
-            self.assertTrue((root / INSTALL_MANIFEST_RELATIVE).is_file())
+            self.assertTrue(manifest_path.is_file())
 
     def test_low_level_installer_rejects_pilot_without_verified_copy_proof(self):
         pilot_profile = {
