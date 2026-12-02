@@ -3,7 +3,7 @@ import hashlib
 import unittest
 from pathlib import Path
 
-from unity_e1.runtime import UnityE1Session
+from unity_e1.runtime import UnityR1Session
 from unity_e1.profiles import profile_key
 from unity_e1.server_adapter import SharedOpusAdapter
 from unity_e1.tests.test_probe import make_pe
@@ -19,11 +19,15 @@ class FakeOpus:
         return bool(translated and translated != source)
 
 
-class FullE1FlowTests(unittest.TestCase):
+class UnityR1FlowTests(unittest.TestCase):
+    def test_legacy_session_name_remains_a_compatibility_alias(self):
+        from unity_e1.runtime import UnityE1Session
+        self.assertIs(UnityE1Session, UnityR1Session)
+
     def test_session_rejects_mismatched_opus_cache_identity(self):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaisesRegex(ValueError, "OPUS_MODEL_ID_MISMATCH"):
-                UnityE1Session(Path(td)/"not-opened.exe", Path(td)/"cache.sqlite3",
+                UnityR1Session(Path(td)/"not-opened.exe", Path(td)/"cache.sqlite3",
                                SharedOpusAdapter(FakeOpus()), "wrong-model", set())
 
     def test_uncertified_profile_requires_explicit_reversible_pilot(self):
@@ -46,7 +50,7 @@ class FullE1FlowTests(unittest.TestCase):
             (root/"winhttp.dll").write_bytes(b"doorstop-fixture")
             (loader/"UnityE1.loader.json").write_text('{"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
             plugin=b"MZ" + (b"\0" * 510)
-            blocked=UnityE1Session(exe,root/"cache-blocked.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set())
+            blocked=UnityR1Session(exe,root/"cache-blocked.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set())
             try:
                 self.assertEqual(blocked.profile["state"],"pilot-eligible")
                 with self.assertRaisesRegex(ValueError,"PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED"):
@@ -54,7 +58,7 @@ class FullE1FlowTests(unittest.TestCase):
             finally:
                 blocked.close()
 
-            wrong=UnityE1Session(exe,root/"cache-wrong-copy.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=wrong_root)
+            wrong=UnityR1Session(exe,root/"cache-wrong-copy.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=wrong_root)
             try:
                 self.assertFalse(wrong.pilot_copy_confirmed)
                 with self.assertRaisesRegex(ValueError,"PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED"):
@@ -62,13 +66,13 @@ class FullE1FlowTests(unittest.TestCase):
             finally:
                 wrong.close()
 
-            same=UnityE1Session(exe,root/"cache-same-folder.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=root)
+            same=UnityR1Session(exe,root/"cache-same-folder.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=root)
             try:
                 self.assertFalse(same.pilot_copy_confirmed)
             finally:
                 same.close()
 
-            pilot=UnityE1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=original_root)
+            pilot=UnityR1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=original_root)
             try:
                 self.assertTrue(pilot.pilot_copy_confirmed)
                 manifest=pilot.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
@@ -110,7 +114,7 @@ class FullE1FlowTests(unittest.TestCase):
             )
             (pilot_root / "winhttp.dll").write_bytes(b"doorstop")
 
-            session = UnityE1Session(
+            session = UnityR1Session(
                 exe,
                 workspace / "cache-il2cpp.sqlite3",
                 SharedOpusAdapter(FakeOpus()),
@@ -154,7 +158,7 @@ class FullE1FlowTests(unittest.TestCase):
             (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
             from unity_e1.probe import inspect_game
             report=inspect_game(exe)
-            session=UnityE1Session(exe,root/"IA Traductora"/"cache.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",{profile_key(report)})
+            session=UnityR1Session(exe,root/"IA Traductora"/"cache.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",{profile_key(report)})
             plugin = b"MZ" + (b"\0" * 510)
             try:
                 manifest=session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
