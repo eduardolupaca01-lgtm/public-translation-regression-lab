@@ -55,6 +55,8 @@ La batería de versiones de detección incluye Unity 3.5, 4.7, 5.6, 2017–2022 
 
 ## Integración real con el Servidor
 
+El flujo de dos etapas, OPUS local, hashes y restauración está documentado en [SERVER_INTEGRATION.md](SERVER_INTEGRATION.md).
+
 Este repositorio público de regresiones no contiene el host distribuible del Servidor ni el worker OPUS privado. E1 define el contrato de integración, pero la conexión final con el host/worker real y la compilación del ejecutable del Servidor requieren ese código fuente autorizado. No se inventan endpoints ni se sustituyen los modelos reales por pruebas simuladas.
 
 **No se marca ningún perfil como 100% compatible hasta que exista recibo de instalación, carga del plugin, preparación con OPUS real, presentación dentro de un juego y restauración para ese perfil exacto.**
