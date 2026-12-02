@@ -41,6 +41,15 @@ on:
       - "servidor_v2/tests/test_mv_dialogue.js"
       - "servidor_v2/tests/test_mv_real_worker.js"
       - "servidor_v2/tests/soldata_fixture.js"
+  pull_request:
+    branches:
+      - ci-unity-r1-base-20261202
+    paths:
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - "servidor_v2/cmd/servidor/**"
+      - "servidor_v2/unity_r1/**"
+      - "servidor_v2/tools/pack.py"
+      - "servidor_v2/tests/test_pack_unity_assets.py"
   workflow_dispatch:
 
 concurrency:
