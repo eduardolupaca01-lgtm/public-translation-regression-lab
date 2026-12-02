@@ -5,7 +5,7 @@ Unity E1 es una implementación limpia. No importa módulos de versiones Unity a
 ## Sección 1 — Detección, compatibilidad e instalación
 
 - Probe de solo lectura para ejecutables PE, ELF y Mach-O, incluidos binarios Mach-O universales.
-- Reconocimiento de versiones Unity identificables desde generaciones antiguas hasta las actuales; no hay whitelist de versiones recientes.
+- Reconocimiento de versiones Unity identificables desde generaciones antiguas hasta las actuales; incluye designadores alpha, beta, final, China, patch y experimental, así como sufijos de compilación; no hay whitelist de versiones recientes.
 - Detección de Mono, IL2CPP, arquitecturas x86/x64/ARM32/ARM64 y binarios universales, además de cargadores existentes.
 - Perfiles de instalación separados por plataforma, versión exacta, runtime, arquitectura, cargador y superficie de texto. Un perfil sin recibo real solo puede probarse como piloto reversible en una copia separada del juego, tras confirmación explícita y comprobación de que el ejecutable de la copia coincide por SHA-256 con el original; nunca se marca como certificado por ese permiso.
 - Un perfil solo se certifica mediante un recibo de juego real que vincula hash del ejecutable, hash del plugin, commit del Servidor, OPUS real, presentación y restauración; una clave añadida manualmente no basta.
@@ -52,7 +52,7 @@ Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, s
 | IL2CPP en cualquier plataforma | Sí | Adaptador nativo separado pendiente | Pendiente | Detectado |
 | UI Toolkit, TextMesh, NGUI, IMGUI | Parcial según lector | Adaptadores concretos pendientes | Pendiente | No certificado |
 
-La batería de versiones de detección incluye Unity 3.5, 4.7, 5.6, 2017–2022 y 6000.0. No significa que cada juego de esas generaciones ya esté certificado. Unity tiene variaciones por versión, runtime, arquitectura, cargador, paquetes UI y modificaciones del propio juego. Por eso E1 no declara compatibilidad universal basándose solo en que la versión se haya reconocido o el plugin haya compilado.
+La batería de versiones de detección incluye Unity 1.6, 2.6, 3.5, 4.7, 5.6, 2017–2024 y Unity 6 desde 6000.0 hasta 6000.6. La nomenclatura de versiones se contrasta con la documentación oficial: el identificador puede usar a/b/f/c/p/x y las compilaciones experimentales x no llevan número incremental. No significa que cada juego de esas generaciones ya esté certificado. Unity tiene variaciones por versión, runtime, arquitectura, cargador, paquetes UI y modificaciones del propio juego. Por eso E1 no declara compatibilidad universal basándose solo en que la versión se haya reconocido o el plugin haya compilado.
 
 ## Integración real con el Servidor
 
