@@ -106,12 +106,13 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
 
     units: list[dict] = []
     object_count = 0
+    object_errors = 0
     try:
         env = unitypy_module.load(str(path))
         for obj in env.objects:
             object_count += 1
             if object_count > MAX_OBJECTS_PER_FILE:
-                return {"units": units, "status": "object-limit", "objects": object_count}
+                return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": "object-limit", "objects": object_count}
             type_name = getattr(getattr(obj, "type", None), "name", "")
             path_id = getattr(obj, "path_id", object_count)
             try:
@@ -134,11 +135,17 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
                 if len(units) >= MAX_TEXT_UNITS_PER_FILE:
                     break
             except Exception:
-                # One malformed/unsupported object does not block other objects.
+                # Keep good units but mark the file partial; it cannot certify a complete scan.
+                object_errors += 1
                 continue
-        return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": "read", "objects": object_count}
+        status = "partial" if object_errors else "read"
+        if len(units) >= MAX_TEXT_UNITS_PER_FILE:
+            status = "text-unit-limit"
+        return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": status,
+                "objects": object_count, "object_errors": object_errors}
     except Exception as exc:
-        return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": "parse-error:" + type(exc).__name__, "objects": object_count}
+        return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": "parse-error:" + type(exc).__name__,
+                "objects": object_count, "object_errors": object_errors}
     finally:
         try:
             del env
@@ -202,11 +209,13 @@ def scan_binary_assets(game_root: str | Path, game_id: str, *, unitypy_module=No
             size = path.stat().st_size
             result = read_binary_asset(path, game_id, unitypy_module=unitypy_module)
             statuses[result["status"]] = statuses.get(result["status"], 0) + 1
-            if result["status"] == "read":
+            # Preserve valid units from partial/limited files, but never call the
+            # inventory complete when any object or unit limit was reached.
+            rows.extend(result.get("units", []))
+            if result["status"] in {"read", "partial", "object-limit", "text-unit-limit"}:
                 files_read += 1
                 bytes_read += size
                 objects += result["objects"]
-                rows.extend(result["units"])
         except OSError:
             statuses["unreadable"] = statuses.get("unreadable", 0) + 1
     deduped = {}
