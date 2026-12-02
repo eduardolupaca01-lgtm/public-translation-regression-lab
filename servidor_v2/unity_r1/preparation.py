@@ -1,4 +1,4 @@
-"""48-first preparation plus asynchronous on-demand runtime translation."""
+"""Exhaustive pre-game preparation with a 48-item startup priority gate."""
 from __future__ import annotations
 
 import hashlib
@@ -62,10 +62,6 @@ class PreparationSession:
         self.plan = store.create_plan(game_id, self.plan_id, model_id, inventory["units"], INITIAL_LIMIT)
         self.clock = clock
         self.gate = PreparationGate(store, game_id, self.plan_id, model_id, clock(), max_wait)
-
-    def enqueue_runtime_text(self, language: str, source: str) -> dict:
-        """Add an unseen string to the same durable queue used by the local OPUS worker."""
-        return self.store.enqueue_runtime(self.game_id, self.plan_id, self.model_id, language, source)
 
     def process_one(self) -> bool:
         job = self.store.claim(self.game_id, self.plan_id, self.model_id)
