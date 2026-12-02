@@ -19,7 +19,7 @@ class FakeMonoBehaviour:
     type = SimpleNamespace(name="MonoBehaviour")
     path_id = 200
     def parse_as_dict(self):
-        return {"m_Name": "DialogTable", "m_Localized": "こんにちは", "m_Description": "WELCOME"}
+        return {"m_Name": "DialogTable", "m_Localized": "こんにちは", "m_Description": "WELCOME", "m_CustomButtonCopy": "START GAME"}
 
 
 class FakeEnvironment:
@@ -47,6 +47,7 @@ class UnityPyReaderTests(unittest.TestCase):
             self.assertIn("プレイ", texts)
             self.assertIn("こんにちは", texts)
             self.assertIn("WELCOME", texts)
+            self.assertIn("START GAME", texts)
             self.assertEqual(path.read_bytes(), b"synthetic asset fixture")
 
     def test_scanner_reports_reader_unavailable_instead_of_false_complete(self):
