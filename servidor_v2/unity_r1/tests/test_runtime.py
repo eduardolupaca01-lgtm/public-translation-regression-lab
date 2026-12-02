@@ -51,10 +51,10 @@ class UnityR1FlowTests(unittest.TestCase):
 
             selected=UnityR1Session(
                 exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-r1",
-                set(),pilot_confirmed=True,
+                set(),selected_copy_confirmed=True,
             )
             try:
-                self.assertTrue(selected.pilot_copy_confirmed)
+                self.assertTrue(selected.selected_copy_confirmed)
                 manifest=selected.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
                 self.assertEqual(manifest["certification"],"pilot")
                 selected.prepare()
@@ -93,7 +93,7 @@ class UnityR1FlowTests(unittest.TestCase):
                 SharedOpusAdapter(FakeOpus()),
                 "model-r1",
                 set(),
-                pilot_confirmed=True,
+                selected_copy_confirmed=True,
             )
             plugin = b"MZ" + (b"\0" * 510)
             plugin_path = bepinex / "plugins" / "IA Traductora" / "UnityR1.IL2CPP.dll"
