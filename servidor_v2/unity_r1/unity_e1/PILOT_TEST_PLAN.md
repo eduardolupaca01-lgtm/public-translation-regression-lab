@@ -13,7 +13,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 
 ## Ejecución
 
-1. Seleccionar el ejecutable de la copia y la ruta del juego original usada como referencia de copia.
+1. En la pestaña UNITY, selecciona el EXE de la copia en el único campo visible. Al pulsar INSTALAR TRADUCTOR, el Servidor solicita el EXE original en un diálogo secundario para validar la independencia y los hashes; el original no aparece como segundo campo.
 2. Confirmar por separado que se acepta un piloto reversible en esa copia. La confirmación no certifica compatibilidad.
 3. Ejecutar la detección y guardar el informe: versión Unity, plataforma, Mono, arquitectura, cargador y SHA-256.
 4. Instalar BepInEx 5.4.23.6 y UnityE1.Mono.dll. El instalador debe verificar hashes, no sobrescribir archivos existentes y registrar el manifiesto de restauración.
@@ -60,3 +60,17 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 El piloto solo se considera satisfactorio si el juego inicia y cierra sin errores, las superficies presentes se traducen correctamente, un texto no inventariado se traduce durante su primera aparición sin repetir la escena, el resultado reemplaza el texto en el mismo control, los campos editables no se alteran, los fallos conservan el original, el OPUS real responde localmente y la restauración termina sin conflictos.
 
 Un piloto satisfactorio aporta evidencia para solicitar la certificación de ese perfil exacto. No certifica automáticamente otras versiones Unity, arquitecturas, juegos, frameworks UI ni IL2CPP.
+
+
+## Diagnóstico que debe enviarse cuando una prueba falle
+
+Si la detección, instalación, preparación, carga del plugin, traducción en partida o restauración falla:
+
+1. No repitas la instalación sobre la misma copia si el estado de restauración indica conflicto o si el juego puede seguir abierto.
+2. En la pestaña UNITY, pulsa **Copiar diagnóstico** y conserva el registro completo, incluido el bloque `UNITY_R1_DIAGNOSTIC_JSON` cuando exista.
+3. Indica el identificador/versión del Servidor, versión Unity detectada, Mono o IL2CPP, arquitectura, versión del loader y el botón/etapa en que ocurrió el fallo.
+4. Indica si el juego llegó a abrirse, si se cerró normalmente y si la restauración terminó o quedó bloqueada.
+5. Adjunta una captura del mensaje visible si ayuda a reproducirlo. No envíes el EXE del juego, partidas guardadas, tokens ni archivos privados del juego.
+
+El diagnóstico estructurado está diseñado para omitir tokens y rutas absolutas. Si el worker falla antes de emitir JSON, el registro incluye el código de salida y un resumen de stderr filtrado. El diagnóstico sirve para corregir el motor y añadir una regresión reproducible; no se certifica el perfil hasta repetir la prueba real con éxito.
+

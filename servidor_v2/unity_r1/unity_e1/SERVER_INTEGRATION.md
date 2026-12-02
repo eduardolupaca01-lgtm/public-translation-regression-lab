@@ -14,7 +14,9 @@ La detección llama a detect(executable) y devuelve la versión exacta encontrad
 
 ## 2. Contrato OPUS compartido
 
-El host inyecta la instancia OPUS local ya creada por el Servidor. La instancia debe exponer:
+El host Windows inicia `UnityR1Runtime.exe` como worker local aislado para cada sesión. Dentro de ese proceso, `worker_entry.py` crea la instancia `NeuralOPUS` usando los modelos locales incluidos en el paquete del Servidor y la envuelve con el adaptador OPUS de Unity E1. No se reutiliza el mismo objeto Python en memoria de otro proceso: la separación por sesión es intencional y sigue el patrón de workers locales de los demás motores.
+
+La instancia de la sesión debe exponer:
 
 - engine_id == opus-local
 - is_local is True
@@ -22,7 +24,7 @@ El host inyecta la instancia OPUS local ya creada por el Servidor. La instancia 
 - translate(source_language, source_text) -> str
 - validate_translation(source_language, source_text, result) -> True
 
-Si falta una de estas garantías, E1 rechaza la sesión. No se crea otro traductor y no existe fallback remoto. El validador semántico sigue siendo propiedad del OPUS del Servidor. Los fallos temporales de comunicación del worker se clasifican como reintentables; una traducción inválida o rechazada no se presenta.
+Si falta una de estas garantías, E1 rechaza la sesión. No se usa un proveedor remoto ni un traductor alternativo. El validador semántico sigue siendo el nativo del OPUS local del Servidor. Los fallos temporales del worker se clasifican como reintentables; una traducción inválida o rechazada no se presenta.
 
 ## 3. Preparar antes de abrir el juego
 
@@ -30,7 +32,7 @@ El host entrega al adaptador:
 
 1. Ruta del ejecutable detectado.
 2. Ruta SQLite propia de E1.
-3. SharedOpusAdapter construido con la instancia local.
+3. UnityR1Runtime construye la instancia OPUS local de esa sesión a partir de los modelos empaquetados y la entrega al SharedOpusAdapter.
 4. model_id idéntico al del worker OPUS.
 5. DLL E1 seleccionada por UnityE1EngineAdapter.plugin_variant(report) y su SHA-256 esperado: Mono o IL2CPP, nunca intercambiables.
 6. Confirmación explícita del usuario para el modo piloto y la ruta del juego original; E1 comprueba que el piloto está en otra carpeta no solapada y que el ejecutable original tiene el mismo SHA-256. Sin ambas confirmaciones y esa verificación, el instalador rechaza la operación.
@@ -67,17 +69,17 @@ Al terminar el proceso, el host debe esperar a que el juego esté cerrado, cerra
 
 ## 7. Integración implementada en el host Windows
 
-La integración final no puede declararse terminada hasta que el código fuente autorizado del host del Servidor:
+La integración está implementada en el host Windows del Servidor:
 
-- registre el motor unity / E1;
-- inyecte el worker OPUS local real y su validador semántico;
-- entregue la DLL y el hash del paquete firmado/verificado;
-- conecte la UI de preparación, progreso, Jugar ahora y cancelar;
-- inicie el juego con las dos variables de sesión;
-- recoja recibos de aceptación de juegos reales.
+- registra el motor unity / E1 en la quinta pestaña;
+- solicita el EXE de una copia en el único campo visible y obtiene el original en un diálogo secundario para validar el piloto;
+- verifica la separación de carpetas y los hashes del ejecutable y de los datos Unity;
+- extrae del paquete la DLL correspondiente y comprueba su hash;
+- conecta el worker local OPUS, el servicio loopback y la memoria SQLite;
+- expone instalación/preparación, progreso, Jugar ahora, cancelar, estado, diagnóstico copiable y restauración;
+- bloquea la restauración mientras el juego pueda seguir ejecutándose.
 
-El CI comprueba los contratos del motor, el host, el empaquetado y la compilación de Windows. La carga en un juego real todavía requiere una prueba de aceptación para la combinación exacta de versión, backend, arquitectura y loader. Un piloto requiere confirmación visible del usuario, una copia separada con el mismo hash de ejecutable y una ruta de restauración; no se presenta como compatibilidad certificada.
-
+CI comprueba los contratos del motor, el host, el empaquetado, los harness C# y la compilación Windows. La carga dentro de videojuegos reales sigue requiriendo tus pruebas y un recibo de aceptación para la combinación exacta de versión, backend, arquitectura y loader. Un piloto requiere una copia separada verificada y nunca se presenta como compatibilidad certificada.
 
 ## 8. Selección de adaptador nativo conectada al host Windows
 
@@ -94,16 +96,16 @@ El host registra la variante seleccionada por el informe de compatibilidad y sol
 
 ## 9. Diagnóstico conectado a la UI del host
 
-Unity E1 expone resultados estructurados sin modificar todavía el host distribuible:
+Unity E1 expone resultados estructurados desde el host Windows distribuible:
 
 - UnityE1EngineAdapter.diagnose convierte errores de detección/instalación en un diagnóstico en español, incluso si no llegó a crearse una sesión.
 - UnityE1EngineAdapter.compatibility_report produce la matriz, los requisitos del loader, las superficies UI y el estado de certificación.
 - session.diagnostics combina último error, instalación, inventario, preparación y servicio.
 - GET /v1/diagnostics y GET /v1/compatibility están disponibles en el servicio local autenticado cuando la sesión está activa.
 
-El botón de estado del host podrá presentar title, message, code, severity, retryable y affected_path. Si la instalación falla antes de iniciar el servicio, el host debe conservar la sesión y consultar adapter.diagnostics(session); si falla la detección/creación de sesión, debe usar adapter.diagnose(error, phase="detection").
+El botón de estado del host presenta title, message, code, severity, retryable y affected_path. Si la instalación falla antes de iniciar el servicio, el host debe conservar la sesión y consultar adapter.diagnostics(session); si falla la detección/creación de sesión, debe usar adapter.diagnose(error, phase="detection").
 
-La pestaña UNITY del host presenta el diagnóstico previo y permite copiar el registro. Durante una sesión, el botón de estado consulta el servicio local y la ventana conserva los códigos de error.
+La pestaña UNITY del host presenta el diagnóstico previo y permite copiar el registro. Durante una sesión, el botón de estado consulta el servicio local. El registro conserva el código, fase, severidad, evidencia segura y el JSON del diagnóstico. Los errores de arranque del worker añaden un resumen de stderr filtrado para no copiar tokens ni rutas absolutas.
 
 
 ## 10. Contrato ampliado de compatibilidad y errores

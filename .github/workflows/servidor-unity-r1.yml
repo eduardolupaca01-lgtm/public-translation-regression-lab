@@ -34,12 +34,26 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: '1.23.x'
-      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: python -m pip install --disable-pip-version-check --no-input UnityPy==1.25.4
       - name: Unity R1 engine contracts
         working-directory: servidor_v2/unity_r1
         run: python test_runner.py
       - name: Unity R1 package contracts
         run: python -m unittest discover -s servidor_v2/tests -p 'test_pack_unity_assets.py' -v
+      - name: Unity R1 C# adapter harnesses
+        run: |
+          dotnet run --project servidor_v2/unity_r1/unity_e1/adapter/tests/UnityE1.AdapterHarness.csproj --configuration Release
+          dotnet run --project servidor_v2/unity_r1/unity_e1/adapter/tests/UnityE1.SurfaceHarness.csproj --configuration Release
       - name: Unity R1 Go host contracts
         working-directory: servidor_v2
         run: go test ./cmd/servidor -run 'TestValidateUnityPackage|TestUnity' -count=1 -v
+      - name: Upload Unity R1 test receipt
+        uses: actions/upload-artifact@v6
+        with:
+          name: UNITY-R1-TEST-RECEIPT-${{ matrix.os }}
+          path: servidor_v2/unity_r1/unity-r1-test-receipt.json
+          if-no-files-found: error
+          retention-days: 30

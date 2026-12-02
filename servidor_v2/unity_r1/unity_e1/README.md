@@ -24,7 +24,7 @@ Unity E1 es una implementación limpia. No importa módulos de versiones Unity a
 ## Sección 3 — OPUS local, presentación y lanzamiento
 
 - Adaptador de registro UnityE1EngineAdapter (id unity, generación E1) para el protocolo del Servidor.
-- Contrato de inyección para utilizar la instancia OPUS local del Servidor; exige identidad local, model_id estable y validador semántico del propio motor; no se incorpora un segundo traductor.
+- Worker local por sesión: UnityR1Runtime carga los mismos modelos OPUS empaquetados con el Servidor y crea su instancia NeuralOPUS aislada para esa sesión. El adaptador exige identidad OPUS local, model_id estable y el validador semántico nativo; no usa un proveedor remoto ni un traductor alternativo. La separación de proceso evita bloquear el host y sigue el patrón de workers de los demás motores.
 - Servicio local autenticado en 127.0.0.1, con límite de concurrencia y consulta cache-first. Un cache miss encola trabajo para el mismo OPUS local; no existe una llamada de inferencia desde el hilo principal de Unity ni fallback remoto.
 - Cliente compartido para Mono (.NET Framework 3.5) e IL2CPP (.NET 6); las consultas se hacen fuera del hilo de Unity y la presentación vuelve al hilo principal mediante Update o un runner IL2CPP.
 - Adaptadores de presentación para uGUI, TextMeshPro (incluidos SetText(string, ...)), TextMesh, NGUI UILabel y UI Toolkit TextElement. Los campos editables uGUI, TMP_InputField, NGUI UIInput y UI Toolkit TextField se excluyen.
@@ -40,7 +40,7 @@ Ejecutar:
 
     python -m unittest discover -s unity_e1/tests -v
 
-En CI, el harness C# de presentación comprueba la cola y el hilo principal; un segundo harness comprueba UI Toolkit, NGUI, TextMesh, IMGUI, preservación de GUIContent y exclusión de entradas editables. GitHub Actions valida Windows, Ubuntu y macOS, instala UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
+En CI, el harness C# de presentación comprueba la cola y el hilo principal; un segundo harness comprueba UI Toolkit, NGUI, TextMesh, IMGUI, preservación de GUIContent y exclusión de entradas editables. Ambos harness se ejecutan en Windows y Ubuntu. GitHub Actions instala la versión fijada UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas Python, Go y C#. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
 
 Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, servicio local, el gate de 25 segundos, deduplicación de textos nuevos y presentación asíncrona. No prueban la carga dentro de un videojuego distribuido ni sustituyen OPUS real. Los recibos de aceptación son la única vía para certificar perfiles.
 
@@ -59,14 +59,15 @@ Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, s
 
 La batería de versiones de detección incluye Unity 1.6, 2.6, 3.5, 4.7, 5.6, 2017–2024 y Unity 6 desde 6000.0 hasta 6000.6. La nomenclatura de versiones se contrasta con la documentación oficial: el identificador puede usar a/b/f/c/p/x y las compilaciones experimentales x no llevan número incremental. No significa que cada juego de esas generaciones ya esté certificado. Unity tiene variaciones por versión, runtime, arquitectura, cargador, paquetes UI y modificaciones del propio juego. Por eso E1 no declara compatibilidad universal basándose solo en que la versión se haya reconocido o el plugin haya compilado.
 
-## Integración real con el Servidor
+## Integración con el Servidor Windows
 
-El flujo de dos etapas, OPUS local, hashes y restauración está documentado en SERVER_INTEGRATION.md.
+El host Windows del Servidor integra Unity R1 mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. La pestaña UNITY sigue el patrón visual de los demás motores: un único campo visible para el EXE de la copia, el botón EXE, INSTALAR TRADUCTOR, Estado IA Traductora y el registro. Para preservar la verificación de piloto, al iniciar la instalación se solicita el EXE original en un diálogo secundario; no se muestra un segundo campo.
 
-Este repositorio público de regresiones no contiene el host distribuible del Servidor ni el worker OPUS privado. E1 define el contrato de integración, pero la conexión final con el host/worker real y la compilación del ejecutable del Servidor requieren ese código fuente autorizado. No se inventan endpoints ni se sustituyen los modelos reales por pruebas simuladas.
+El host comprueba que la copia está en una carpeta independiente, que el ejecutable coincide por SHA-256 y que existe evidencia de datos Unity. La instalación y restauración se limitan a la copia. Los botones JUGAR AHORA y CANCELAR aparecen durante la sesión cuando corresponde. La restauración queda bloqueada mientras el proceso del juego pueda seguir activo.
 
-Ningún perfil se marca como compatible hasta que exista recibo de instalación, carga del plugin, preparación con OPUS real, traducción de un texto no inventariado durante la partida, presentación dentro del mismo control y restauración para ese perfil exacto.
+UnityR1Runtime es un worker local por sesión. Utiliza los modelos OPUS incluidos en el paquete del Servidor y crea la instancia NeuralOPUS de esa sesión; el adaptador conserva el validador nativo y no permite fallback remoto. Esta separación de proceso es intencional y evita cargar inferencia dentro del hilo del juego o del host gráfico.
 
+La integración de host, empaquetado y compilación está cubierta por CI. La aceptación dentro de videojuegos reales sigue pendiente y la realizarás con tus copias de prueba. Ningún perfil se certifica automáticamente: se exige un recibo real para la combinación exacta de plataforma, runtime, arquitectura y loader.
 
 ## Adaptador IL2CPP — alcance actual
 
@@ -90,7 +91,7 @@ El informe de compatibilidad separa detección, soporte del adaptador, pre-chequ
 
 La sesión expone diagnostics() y compatibility_report(); el adaptador ofrece diagnose(error, ...) para errores ocurridos antes de crear una sesión. Cuando el servicio local está activo, las rutas autenticadas GET /v1/diagnostics y GET /v1/compatibility están disponibles junto al progreso existente GET /v1/status.
 
-Todas las rutas requieren X-IA-Token, escuchan solo en 127.0.0.1 y rechazan Origin. La conexión del botón de estado del host queda aplazada a la integración autorizada.
+Todas las rutas requieren X-IA-Token, escuchan solo en 127.0.0.1 y rechazan Origin. La pestaña UNITY del host Windows presenta el estado, conserva el diagnóstico estructurado y permite copiar el registro sin tokens ni rutas absolutas.
 
 
 ## Cobertura de diagnóstico y límites de compatibilidad
