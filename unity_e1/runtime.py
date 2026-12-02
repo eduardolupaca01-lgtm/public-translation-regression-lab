@@ -12,6 +12,7 @@ from .store import TranslationStore
 from .prepared_service import PreparedService
 from .server_adapter import SharedOpusAdapter
 from .loader_installer import install_bepinex5, restore_bepinex5
+from .il2cpp_installer import install_bepinex6_il2cpp_plugin, restore_bepinex6_il2cpp_plugin
 
 
 class UnityE1Session:
@@ -125,16 +126,23 @@ class UnityE1Session:
     def install(self, plugin_dll: bytes, *, plugin_sha256: str, loader_archive: bytes | None = None):
         if self.closed:
             raise ValueError("UNITY_E1_SESSION_CLOSED")
-        return install_bepinex5(
-            self.report["game_root"],
-            self.report["architecture"],
-            plugin_dll,
-            self.profile,
-            expected_plugin_sha256=plugin_sha256,
-            archive_bytes=loader_archive,
-            allow_pilot=self.pilot_confirmed and self.pilot_copy_confirmed,
-            pilot_copy_verified=self.pilot_copy_confirmed,
-        )
+        if self.report.get("backend") == "mono":
+            return install_bepinex5(
+                self.report["game_root"], self.report["architecture"], plugin_dll, self.profile,
+                expected_plugin_sha256=plugin_sha256, archive_bytes=loader_archive,
+                allow_pilot=self.pilot_confirmed and self.pilot_copy_confirmed,
+                pilot_copy_verified=self.pilot_copy_confirmed,
+            )
+        if self.report.get("backend") == "il2cpp":
+            if loader_archive is not None:
+                raise ValueError("UNITY_E1_IL2CPP_LOADER_ARCHIVE_NOT_SUPPORTED")
+            return install_bepinex6_il2cpp_plugin(
+                self.report["game_root"], self.report["platform"], self.report["architecture"],
+                plugin_dll, self.profile, expected_plugin_sha256=plugin_sha256,
+                allow_pilot=self.pilot_confirmed and self.pilot_copy_confirmed,
+                pilot_copy_verified=self.pilot_copy_confirmed,
+            )
+        raise ValueError("UNITY_E1_BACKEND_UNSUPPORTED")
 
     def prepare(self):
         if self.closed:
@@ -195,4 +203,6 @@ class UnityE1Session:
             return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_GAME_MUST_BE_CLOSED"]}
         if not self.close():
             return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_WORKER_STILL_RUNNING"]}
+        if self.report.get("backend") == "il2cpp":
+            return restore_bepinex6_il2cpp_plugin(self.report["game_root"], game_closed=True)
         return restore_bepinex5(self.report["game_root"], game_closed=True)

@@ -56,6 +56,28 @@ jobs:
           path: unity-e1-test-receipt.json
           if-no-files-found: warn
 
+  il2cpp-plugin-build:
+    name: Unity E1 IL2CPP plugin build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Restore pinned BepInEx 6 IL2CPP and reference libraries
+        run: dotnet restore unity_e1/adapter/il2cpp/UnityE1Il2Cpp.csproj
+      - name: Record exact IL2CPP adapter dependencies
+        run: dotnet list unity_e1/adapter/il2cpp/UnityE1Il2Cpp.csproj package --include-transitive
+      - name: Compile native IL2CPP plugin
+        run: dotnet build unity_e1/adapter/il2cpp/UnityE1Il2Cpp.csproj --no-restore --configuration Release
+      - name: Upload native IL2CPP plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-e1-il2cpp-plugin-build
+          path: unity_e1/adapter/il2cpp/bin/Release/net6.0/UnityE1.IL2CPP.dll
+          if-no-files-found: error
+
   mono-plugin-build:
     name: Unity E1 Mono plugin build
     runs-on: windows-latest

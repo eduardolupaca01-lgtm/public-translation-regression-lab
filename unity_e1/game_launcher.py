@@ -138,10 +138,19 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
              and session.profile.get("pilot_available") is True)
     if not (certified or pilot):
         raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
-    if session.report.get("platform") != "windows" or session.report.get("backend") != "mono":
+    platform = session.report.get("platform")
+    backend = session.report.get("backend")
+    architecture = session.report.get("architecture")
+    if backend == "mono":
+        if platform != "windows":
+            raise ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+        if architecture not in {"x86", "x64"}:
+            raise ValueError("UNITY_E1_LAUNCH_ARCHITECTURE_UNSUPPORTED")
+    elif backend == "il2cpp":
+        if platform not in {"windows", "linux"} or architecture != "x64":
+            raise ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
+    else:
         raise ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
-    if session.report.get("architecture") not in {"x86", "x64"}:
-        raise ValueError("UNITY_E1_LAUNCH_ARCHITECTURE_UNSUPPORTED")
 
     try:
         # Idempotent only when E1's install receipt and every owned file still match.

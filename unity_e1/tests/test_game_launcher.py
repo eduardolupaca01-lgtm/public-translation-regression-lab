@@ -113,13 +113,32 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(confirmed.installed and confirmed.prepared and confirmed.started)
         self.assertIsNone(pending.running)
 
-    def test_uncertified_or_il2cpp_profile_never_launches(self):
-        for session in (FakeSession(installable=False), FakeSession(backend="il2cpp")):
+    def test_uncertified_profile_never_launches(self):
+        session = FakeSession(installable=False)
+        plugin = b"MZ" + b"\0" * 510
+        with self.assertRaises(ValueError):
+            prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
+                         popen_factory=lambda *_a, **_k: None)
+        self.assertFalse(session.installed)
+        self.assertFalse(session.started)
+
+    def test_il2cpp_windows_and_linux_x64_profiles_can_prepare(self):
+        plugin = b"MZ" + b"\0" * 510
+        for platform in ("windows", "linux"):
+            session = FakeSession(installable=True, platform=platform, backend="il2cpp", arch="x64")
+            pending = prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
+                                   popen_factory=lambda *_a, **_k: None)
+            self.assertTrue(session.installed and session.prepared and session.started)
+            self.assertIsNone(pending.running)
+
+    def test_il2cpp_arm_and_windows_x86_remain_blocked(self):
+        plugin = b"MZ" + b"\0" * 510
+        for platform, arch in (("windows", "x86"), ("linux", "arm64"), ("macos", "x64")):
+            session = FakeSession(installable=True, platform=platform, backend="il2cpp", arch=arch)
             with self.assertRaises(ValueError):
-                prepare_game(session, b"MZ" + b"\0"*510, hashlib.sha256(b"MZ" + b"\0"*510).hexdigest(),
+                prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
                              popen_factory=lambda *_a, **_k: None)
             self.assertFalse(session.installed)
-            self.assertFalse(session.started)
 
     def test_cancel_before_launch_restores_plugin(self):
         session = FakeSession(gate_active=True)

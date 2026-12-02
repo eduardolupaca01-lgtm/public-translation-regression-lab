@@ -36,6 +36,15 @@ class EngineAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SERVER_LOCAL_OPUS"):
                 adapter.create_session(Path(td)/"missing.exe", Path(td)/"cache.sqlite3", object(), "m")
 
+    def test_adapter_selects_native_plugin_by_runtime_and_architecture(self):
+        adapter = UnityE1EngineAdapter()
+        self.assertEqual(adapter.plugin_variant({"platform": "windows", "backend": "mono", "architecture": "x86", "loaders": []}), "mono")
+        self.assertEqual(adapter.plugin_filename({"platform": "windows", "backend": "mono", "architecture": "x64", "loaders": []}), "UnityE1.Mono.dll")
+        self.assertEqual(adapter.plugin_variant({"platform": "linux", "backend": "il2cpp", "architecture": "x64", "loaders": [{"id": "bepinex", "version": "6.0.0-be.793"}]}), "il2cpp")
+        self.assertEqual(adapter.plugin_filename({"platform": "windows", "backend": "il2cpp", "architecture": "x64", "loaders": [{"id": "bepinex", "version": "6.0.0-be.793"}]}), "UnityE1.IL2CPP.dll")
+        self.assertIsNone(adapter.plugin_variant({"platform": "macos", "backend": "il2cpp", "architecture": "x64", "loaders": [{"id": "bepinex", "version": "6.0.0-be.793"}]}))
+        self.assertIsNone(adapter.plugin_variant({"platform": "windows", "backend": "il2cpp", "architecture": "x64", "loaders": []}))
+
     def test_diagnostics_are_scoped_to_unity_e1(self):
         adapter = UnityE1EngineAdapter()
         self.assertEqual(adapter.protocol_version, "1")

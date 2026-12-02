@@ -18,6 +18,26 @@ class UnityE1EngineAdapter:
     def detect(self, executable: str | Path) -> dict:
         return inspect_game(executable)
 
+    def plugin_variant(self, report: dict) -> str | None:
+        """Select a native artifact only for a supported runtime/loader combination."""
+        platform, backend, architecture = report.get("platform"), report.get("backend"), report.get("architecture")
+        loaders = report.get("loaders") or []
+        if backend == "mono" and platform == "windows" and architecture in {"x86", "x64"}:
+            if not loaders or all(x.get("id") == "bepinex" and x.get("version") == "5.4.23.6" for x in loaders):
+                return "mono"
+        if backend == "il2cpp" and platform in {"windows", "linux"} and architecture == "x64":
+            if any(x.get("id") == "bepinex" and x.get("version") == "6.0.0-be.793" for x in loaders) and all(x.get("id") == "bepinex" for x in loaders):
+                return "il2cpp"
+        return None
+
+    def plugin_filename(self, report: dict) -> str | None:
+        variant = self.plugin_variant(report)
+        if variant == "mono":
+            return "UnityE1.Mono.dll"
+        if variant == "il2cpp":
+            return "UnityE1.IL2CPP.dll"
+        return None
+
     def create_session(self, executable: str | Path, sqlite_path: str | Path,
                        opus_adapter: SharedOpusAdapter, model_id: str, *,
                        pilot_confirmed: bool = False,

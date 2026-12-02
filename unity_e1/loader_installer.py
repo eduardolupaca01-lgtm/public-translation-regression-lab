@@ -184,7 +184,8 @@ def _read_existing_loader_version(root: Path) -> str | None:
 
 
 def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
-                  certification: str, loader_installed_by_e1: bool, archive_sha256: str | None) -> dict:
+                  certification: str, loader_installed_by_e1: bool, archive_sha256: str | None,
+                  *, loader_version: str = LOADER_VERSION, plugin_relative: str = PLUGIN_RELATIVE) -> dict:
     sidecar_manifest = root / INSTALL_MANIFEST_RELATIVE
     created_dirs: list[Path] = []
     _ensure_parents(root, sidecar_manifest.parent, created_dirs)
@@ -192,7 +193,7 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
         if sidecar_manifest.is_file() and not sidecar_manifest.is_symlink():
             try:
                 previous = json.loads(sidecar_manifest.read_text(encoding="utf-8"))
-                intact = previous.get("schema") == "unity-e1-loader-install-v1" and previous.get("profile_key") == profile_key and previous.get("plugin_sha256") == _sha(files[PLUGIN_RELATIVE])
+                intact = previous.get("schema") == "unity-e1-loader-install-v1" and previous.get("profile_key") == profile_key and previous.get("plugin_sha256") == _sha(files[plugin_relative]) and previous.get("loader_version", LOADER_VERSION) == loader_version and previous.get("plugin_relative", PLUGIN_RELATIVE) == plugin_relative
                 for relative, record in previous.get("files", {}).items():
                     safe = _safe_relative(relative)
                     target = root.joinpath(*safe.parts)
@@ -232,12 +233,13 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
         value = {
             "schema": "unity-e1-loader-install-v1",
             "loader": "bepinex",
-            "loader_version": LOADER_VERSION,
+            "loader_version": loader_version,
             "loader_installed_by_e1": bool(loader_installed_by_e1),
             "profile_key": profile_key,
             "certification": certification,
             "archive_sha256": archive_sha256,
-            "plugin_sha256": records[PLUGIN_RELATIVE]["sha256"],
+            "plugin_sha256": records[plugin_relative]["sha256"],
+            "plugin_relative": plugin_relative,
             "files": records,
         }
         raw = (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")

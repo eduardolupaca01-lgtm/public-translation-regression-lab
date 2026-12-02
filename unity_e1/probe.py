@@ -234,7 +234,7 @@ def _loader_version(root: Path, loader_id: str) -> str | None:
     if loader_id == "bepinex" and _regular_file(log):
         try:
             raw = log.read_bytes()[:1024 * 1024]
-            match = re.search(rb"BepInEx\s+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)", raw, re.I)
+            match = re.search(rb"BepInEx\s+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?)", raw, re.I)
             if match:
                 return match.group(1).decode("ascii")
         except OSError:
