@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>UnityR1.IL2CPP</AssemblyName>
+    <RootNamespace>Servidor.UnityR1</RootNamespace>
+    <Version>0.1.0</Version>
+    <LangVersion>7.3</LangVersion>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreAdditionalProjectSources>https://api.nuget.org/v3/index.json;https://nuget.bepinex.dev/v3/index.json</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BepInEx.Unity.IL2CPP" Version="6.0.0-be.793" />
+    <PackageReference Include="Il2CppInterop.ReferenceLibs" Version="1.0.0" IncludeAssets="compile" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../UnityR1PreparedText.cs" Link="UnityR1PreparedText.cs" />
+    <Compile Include="../UnityR1TextContract.cs" Link="UnityR1TextContract.cs" />
+    <Compile Include="../UnityR1ReflectionSurface.cs" Link="UnityR1ReflectionSurface.cs" />
+    <Compile Include="../UnityR1UiToolkitSurface.cs" Link="UnityR1UiToolkitSurface.cs" />
+    <Compile Include="../UnityR1NGuISurface.cs" Link="UnityR1NGuISurface.cs" />
+    <Compile Include="../UnityR1TextMeshSurface.cs" Link="UnityR1TextMeshSurface.cs" />
+    <Compile Include="../UnityR1SurfaceFactory.cs" Link="UnityR1SurfaceFactory.cs" />
+    <Compile Include="../UnityR1ValueResolver.cs" Link="UnityR1ValueResolver.cs" />
+    <Compile Include="../UnityR1ImGuiHooks.cs" Link="UnityR1ImGuiHooks.cs" />
+    <Compile Include="../LoopbackPreparedStore.cs" Link="LoopbackPreparedStore.cs" />
+  </ItemGroup>
+</Project>
