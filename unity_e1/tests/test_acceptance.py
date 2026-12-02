@@ -10,7 +10,7 @@ from unity_e1.profiles import profile_key
 def valid_receipt():
     report = {
         "platform":"windows", "unity_version":"2022.3.17f1", "version_confidence":"exact",
-        "backend":"mono", "architecture":"x64", "loaders":[],
+        "backend":"mono", "architecture":"x64", "loaders":[{"id":"bepinex","version":"5.4.23.6"}],
         "executable_sha256":"a"*64,
     }
     return {
