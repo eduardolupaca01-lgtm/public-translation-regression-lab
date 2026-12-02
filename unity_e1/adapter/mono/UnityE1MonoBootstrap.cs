@@ -15,6 +15,7 @@ namespace Servidor.UnityE1.Mono
         private Harmony harmony;
         private PreparedTextPresenter presenter;
         private bool applying;
+        private int patchProbeFrame;
         private readonly HashSet<string> patchedTypeNames = new HashSet<string>(StringComparer.Ordinal);
 
         private void Awake()
@@ -71,7 +72,14 @@ namespace Servidor.UnityE1.Mono
             try
             {
                 if (harmony != null && patchedTypeNames.Count < 3)
-                    PatchAvailableTextTypes();
+                {
+                    patchProbeFrame++;
+                    if (patchProbeFrame >= 120)
+                    {
+                        patchProbeFrame = 0;
+                        PatchAvailableTextTypes();
+                    }
+                }
                 if (presenter == null) return;
                 applying = true;
                 try { presenter.Pump(); }
