@@ -1,5 +1,5 @@
 {
-  "schema": "unity-e1-loader-assets-v1",
+  "schema": "unity-r1-loader-assets-v1",
   "loader": "BepInEx",
   "version": "5.4.23.6",
   "release_url": "https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.6",
