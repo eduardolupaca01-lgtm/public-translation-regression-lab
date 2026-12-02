@@ -113,8 +113,8 @@ internal sealed class FakePreparedStore : IPreparedTranslationStore
         found = hasValue;
     }
 
-    public bool TryGetPrepared(string lineId, string context, string sourceLanguage,
-        string sourceText, out string translatedText)
+    public bool TryGetPrepared(string sourceLanguage, string sourceText,
+        out string translatedText)
     {
         WorkerThreadId = Thread.CurrentThread.ManagedThreadId;
         Interlocked.Increment(ref Calls);
@@ -130,8 +130,8 @@ internal sealed class BlockingPreparedStore : IPreparedTranslationStore
     public readonly ManualResetEventSlim Release = new ManualResetEventSlim(false);
     public readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
 
-    public bool TryGetPrepared(string lineId, string context, string sourceLanguage,
-        string sourceText, out string translatedText)
+    public bool TryGetPrepared(string sourceLanguage, string sourceText,
+        out string translatedText)
     {
         Started.Set();
         Release.Wait(5000);
@@ -346,7 +346,7 @@ internal static class Program
         {
             var store = new LoopbackPreparedStore(server.Port, token);
             string translated;
-            Assert(store.TryGetPrepared("line-1", "menu", "en", source, out translated),
+            Assert(store.TryGetPrepared("en", source, out translated),
                 "loopback client receives prepared translation");
             Assert(translated == "JUGAR \"AHORA\"\n", "loopback client decodes JSON escapes");
             Assert(server.Wait(3000), "loopback server completed request");
@@ -363,7 +363,7 @@ internal static class Program
         {
             var store = new LoopbackPreparedStore(server.Port, token);
             string translated;
-            Assert(!store.TryGetPrepared("line-2", "menu", "en", "UNPREPARED", out translated),
+            Assert(!store.TryGetPrepared("en", "UNPREPARED", out translated),
                 "loopback client treats cache miss as no translation");
             Assert(translated == null, "cache miss returns no translated text");
         }
