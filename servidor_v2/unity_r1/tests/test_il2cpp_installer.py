@@ -75,7 +75,7 @@ class Il2CppInstallerTests(unittest.TestCase):
             make_loader(root)
             plugin = b"MZ" + b"\0" * 510
             args = (root, "windows", "x64", plugin, pilot_profile())
-            kwargs = {"expected_plugin_sha256": hashlib.sha256(plugin).hexdigest(), "allow_pilot": True, "pilot_copy_verified": True}
+            kwargs = {"expected_plugin_sha256": hashlib.sha256(plugin).hexdigest(), "allow_pilot": True, "selected_copy_confirmed": True}
             install_bepinex6_il2cpp_plugin(*args, **kwargs)
             self.assertEqual(install_bepinex6_il2cpp_plugin(*args, **kwargs)["state"], "already-installed")
 

@@ -23,7 +23,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "--exclude":
     # executed successfully in the preceding focused contract job.
     exclusions = sys.argv[2:]
     if not exclusions:
-        raise SystemExit("UNITY_R1_EXCLUDE_REQUIRES_TEST_IDS")
+        raise SystemExit("UNITY_TEST_RUNNER_EXCLUDE_REQUIRES_TEST_IDS")
     excluded = [
         test for test in all_tests
         if any(test.id() == selector or test.id().endswith(selector) for selector in exclusions)
@@ -32,7 +32,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "--exclude":
         test.id() == selector or test.id().endswith(selector) for test in excluded
     )]
     if missing:
-        raise SystemExit("UNITY_R1_EXCLUDED_TEST_NOT_FOUND: " + ", ".join(missing))
+        raise SystemExit("UNITY_TEST_RUNNER_EXCLUDED_TEST_NOT_FOUND: " + ", ".join(missing))
     excluded_ids = {test.id() for test in excluded}
     suite = unittest.TestSuite([test for test in all_tests if test.id() not in excluded_ids])
 elif len(sys.argv) > 1:
@@ -46,7 +46,7 @@ elif len(sys.argv) > 1:
         test.id() == selector or test.id().endswith(selector) for test in selected
     )]
     if missing:
-        raise SystemExit("UNITY_R1_FOCUSED_TEST_NOT_FOUND: " + ", ".join(missing))
+        raise SystemExit("UNITY_TEST_RUNNER_FOCUSED_TEST_NOT_FOUND: " + ", ".join(missing))
     suite = unittest.TestSuite(selected)
 else:
     suite = discovered
