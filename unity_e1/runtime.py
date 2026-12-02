@@ -56,6 +56,10 @@ class UnityE1Session:
                 return False
             original_root = original_executable.parent.resolve(strict=True)
             selected_root = Path(self.report["game_root"]).resolve(strict=True)
+            selected_data = Path(self.report["data_directory"]).resolve(strict=True)
+            original_data = original_root / selected_data.name
+            if original_data.is_symlink() or not original_data.is_dir():
+                return False
             if original_root == selected_root:
                 return False
             try:
@@ -72,7 +76,26 @@ class UnityE1Session:
             with original_executable.open("rb") as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(chunk)
-            return digest.hexdigest() == self.report.get("executable_sha256")
+            if digest.hexdigest() != self.report.get("executable_sha256"):
+                return False
+
+            # Require at least one matching Unity data marker in the separate copy,
+            # not merely a duplicate executable placed in an otherwise empty folder.
+            markers = (
+                "globalgamemanagers",
+                "boot.config",
+                "Managed/UnityEngine.CoreModule.dll",
+                "Managed/UnityEngine.dll",
+                "il2cpp_data/Metadata/global-metadata.dat",
+            )
+            for relative in markers:
+                selected_marker = selected_data / relative
+                original_marker = original_data / relative
+                if (selected_marker.is_file() and not selected_marker.is_symlink()
+                        and original_marker.is_file() and not original_marker.is_symlink()):
+                    if hashlib.sha256(selected_marker.read_bytes()).digest() == hashlib.sha256(original_marker.read_bytes()).digest():
+                        return True
+            return False
         except (OSError, ValueError):
             return False
 
