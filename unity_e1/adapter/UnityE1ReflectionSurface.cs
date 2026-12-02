@@ -1,7 +1,6 @@
 // Reflection-based UI surface avoids compile-time dependencies on individual
 // Unity UI packages. Only components exposing preferred dimensions are modified.
 using System;
-using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 
@@ -25,22 +24,30 @@ namespace Servidor.UnityE1
 
         private PropertyInfo Property(string name)
         {
-            return componentType == null ? null : componentType.GetProperty(name,
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            try
+            {
+                return componentType == null ? null : componentType.GetProperty(name,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            }
+            catch { return null; }
         }
 
         private object Get(string name)
         {
-            PropertyInfo p = Property(name);
-            return p == null ? null : p.GetValue(component, null);
+            try
+            {
+                PropertyInfo p = Property(name);
+                return p == null ? null : p.GetValue(component, null);
+            }
+            catch { return null; }
         }
 
         private bool Set(string name, object value)
         {
-            PropertyInfo p = Property(name);
-            if (p == null || !p.CanWrite) return false;
             try
             {
+                PropertyInfo p = Property(name);
+                if (p == null || !p.CanWrite) return false;
                 object converted = value;
                 if (value != null && p.PropertyType != value.GetType())
                     converted = Convert.ChangeType(value, p.PropertyType);
@@ -88,20 +95,25 @@ namespace Servidor.UnityE1
             {
                 if (component == null) return true;
                 string[] inputTypes = { "UnityEngine.UI.InputField", "TMPro.TMP_InputField" };
-                MethodInfo getParent = componentType.GetMethod("GetComponentInParent", new Type[] { typeof(Type) });
-                if (getParent == null) return false;
+                MethodInfo getParent = null;
+                try { getParent = componentType.GetMethod("GetComponentInParent", new Type[] { typeof(Type) }); }
+                catch { }
+                // If the component API or all known input-field types are missing, fail closed.
+                if (getParent == null) return true;
+                bool inspectedAnyType = false;
                 foreach (string name in inputTypes)
                 {
                     Type inputType = AccessTools.TypeByName(name);
                     if (inputType == null) continue;
+                    inspectedAnyType = true;
                     try
                     {
                         if (getParent.Invoke(component, new object[] { inputType }) != null)
                             return true;
                     }
-                    catch { }
+                    catch { return true; }
                 }
-                return false;
+                return !inspectedAnyType;
             }
         }
 
@@ -132,8 +144,11 @@ namespace Servidor.UnityE1
             if (rectProperty == null) return false;
             object rect = rectProperty.GetValue(rectTransform, null);
             if (rect == null) return false;
-            float width = Number(rect.GetType().GetProperty("width").GetValue(rect, null));
-            float height = Number(rect.GetType().GetProperty("height").GetValue(rect, null));
+            PropertyInfo widthProperty = rect.GetType().GetProperty("width");
+            PropertyInfo heightProperty = rect.GetType().GetProperty("height");
+            if (widthProperty == null || heightProperty == null) return false;
+            float width = Number(widthProperty.GetValue(rect, null));
+            float height = Number(heightProperty.GetValue(rect, null));
             if (width <= 0 || height <= 0) return false;
 
             object originalFont = Get("fontSize");
