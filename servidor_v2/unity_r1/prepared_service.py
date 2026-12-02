@@ -1,4 +1,4 @@
-"""Authenticated loopback bridge for cache-first lookup and local runtime queueing."""
+"""Authenticated loopback bridge for prepared-only cache-first lookup."""
 from __future__ import annotations
 
 import hmac
@@ -124,12 +124,9 @@ class PreparedService:
                     )
                     if translated is not None and valid_translation(source, translated):
                         return self._send(200, {"found": True, "translated": translated})
-                    # A cache miss is not discarded: enqueue it idempotently for the
-                    # same local OPUS worker. Unity's presenter polls this endpoint
-                    # with bounded backoff and updates the same UI object when ready.
-                    queued = service.session.enqueue_runtime_text(language, source)
-                    if queued.get("state") == "queue-full":
-                        return self._send(429, {"found": False, "translated": None})
+                    # Prepared-only mode: never request translation because a line
+                    # appeared during gameplay. Keep the original visible; inventory
+                    # diagnostics identify resource coverage gaps for future repair.
                     return self._send(200, {"found": False, "translated": None})
                 except (ValueError, TypeError, UnicodeError):
                     return self._send(400, {"error": "invalid-request"})
