@@ -10,7 +10,16 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertIn("IA_UNITY_E1_PORT", source)
         self.assertIn("IA_UNITY_E1_TOKEN", source)
         self.assertIn("presenter.Pump()", source)
-        self.assertIn("GetComponentInParent<InputField>()", source)
+        self.assertIn('PatchTextType("UnityEngine.UI.Text")', source)
+        self.assertIn('PatchTextType("TMPro.TMP_Text")', source)
+        self.assertNotIn("using UnityEngine.UI;", source)
+
+    def test_reflection_surface_excludes_editable_fields_and_checks_layout(self):
+        source = (ROOT / "adapter" / "UnityE1ReflectionSurface.cs").read_text(encoding="utf-8")
+        self.assertIn("UnityEngine.UI.InputField", source)
+        self.assertIn("TMPro.TMP_InputField", source)
+        self.assertIn("preferredWidth", source)
+        self.assertIn("preferredHeight", source)
 
     def test_loopback_client_uses_only_prepared_lookup(self):
         source = (ROOT / "adapter" / "LoopbackPreparedStore.cs").read_text(encoding="utf-8")
@@ -26,4 +35,5 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertNotIn("Translate(", source)
 
 
-if __name__ == "__main__": unittest.main()
+if __name__ == "__main__":
+    unittest.main()
