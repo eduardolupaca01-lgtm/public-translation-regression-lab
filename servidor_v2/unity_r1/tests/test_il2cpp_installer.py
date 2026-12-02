@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from unity_e1.il2cpp_installer import (
+from unity_r1.il2cpp_installer import (
     IL2CPP_LOADER_VERSION, IL2CPP_PLUGIN_RELATIVE,
     install_bepinex6_il2cpp_plugin, restore_bepinex6_il2cpp_plugin,
 )
