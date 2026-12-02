@@ -20,10 +20,6 @@ class FakeOpus:
 
 
 class UnityR1FlowTests(unittest.TestCase):
-    def test_legacy_session_name_remains_a_compatibility_alias(self):
-        from unity_r1.runtime import UnityR1Session
-        self.assertIs(UnityR1Session, UnityR1Session)
-
     def test_session_rejects_mismatched_opus_cache_identity(self):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaisesRegex(ValueError, "OPUS_MODEL_ID_MISMATCH"):
