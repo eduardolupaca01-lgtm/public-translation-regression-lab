@@ -35,11 +35,6 @@ class PreparedPresenter:
         )
         if translated is not None and valid_translation(source, translated):
             return translated
-        try:
-            self.store.enqueue_runtime(
-                self.game_id, self.plan_id, self.model_id, language, source
-            )
-        except Exception:
-            # A queue failure must never damage or blank the game's original text.
-            pass
+        # Strict prepared-only mode: never request translation during gameplay.
+        # Preserve the original and report missing inventory through diagnostics.
         return source
