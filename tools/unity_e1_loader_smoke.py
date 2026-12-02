@@ -4,7 +4,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import tempfile
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from unity_e1.loader_installer import install_bepinex5, restore_bepinex5
 
