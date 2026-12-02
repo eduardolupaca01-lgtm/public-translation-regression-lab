@@ -1,6 +1,6 @@
 # Unity E1 — contrato de integración con el Servidor
 
-Este documento define el límite entre el host del Servidor y el motor Unity E1. El host distribuible y el worker OPUS real no están contenidos en este repositorio público de regresiones; el contrato no inventa rutas ni sustituye el worker por un proveedor remoto.
+Este documento define el límite entre el host del Servidor y el motor Unity E1. El host Windows del Servidor integra este contrato mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. El worker reutiliza el motor OPUS local del Servidor; no crea un proveedor remoto.
 
 ## 1. Identidad del motor
 
@@ -65,7 +65,7 @@ El plugin hace las consultas de red fuera del hilo de Unity. La lectura y modifi
 
 Al terminar el proceso, el host debe esperar a que el juego esté cerrado, cerrar el servicio y el worker, y llamar a restore(session, game_closed=True). Si el worker no se detuvo o el juego sigue abierto, la restauración no se fuerza. Si cualquier archivo administrado fue modificado desde la instalación, E1 conserva todo y devuelve un conflicto en vez de borrar datos ajenos.
 
-## 7. Qué falta en el repositorio del host
+## 7. Integración implementada en el host Windows
 
 La integración final no puede declararse terminada hasta que el código fuente autorizado del host del Servidor:
 
@@ -76,10 +76,10 @@ La integración final no puede declararse terminada hasta que el código fuente 
 - inicie el juego con las dos variables de sesión;
 - recoja recibos de aceptación de juegos reales.
 
-El CI de este repositorio prueba contratos con dobles controlados. No certifica por sí solo la integración con el ejecutable distribuible del Servidor ni la carga en un juego real. Un piloto requiere confirmación visible del usuario, una copia separada con el mismo hash de ejecutable y una ruta de restauración; no se presenta como compatibilidad certificada.
+El CI comprueba los contratos del motor, el host, el empaquetado y la compilación de Windows. La carga en un juego real todavía requiere una prueba de aceptación para la combinación exacta de versión, backend, arquitectura y loader. Un piloto requiere confirmación visible del usuario, una copia separada con el mismo hash de ejecutable y una ruta de restauración; no se presenta como compatibilidad certificada.
 
 
-## 8. Selección de adaptador nativo (preparado; host aún no integrado)
+## 8. Selección de adaptador nativo conectada al host Windows
 
 UnityE1EngineAdapter.plugin_variant(report) y plugin_filename(report) exponen la selección de artefacto:
 
@@ -89,10 +89,10 @@ UnityE1EngineAdapter.plugin_variant(report) y plugin_filename(report) exponen la
 
 El plugin IL2CPP deriva de BepInEx.Unity.IL2CPP.BasePlugin y registra un runner mediante AddComponent. El runner ejecuta el Pump de presentación en el hilo principal. Los lookups de red continúan en workers. La instalación IL2CPP requiere el runtime assembly, BepInEx.Core, la versión exacta en LogOutput.log y Doorstop nativo.
 
-Este cambio deja lista la variante y su contrato dentro del laboratorio de Unity E1. No registra aún Unity E1 en el host distribuible, no modifica el ejecutable del Servidor y no constituye la integración final.
+El host registra la variante seleccionada por el informe de compatibilidad y solo entrega la DLL cuyo nombre y hash corresponden al backend detectado. La compilación del Servidor empaqueta ambas variantes; el piloto no equivale a certificación real.
 
 
-## 9. Diagnóstico disponible antes de integrar el host
+## 9. Diagnóstico conectado a la UI del host
 
 Unity E1 expone resultados estructurados sin modificar todavía el host distribuible:
 
@@ -103,7 +103,7 @@ Unity E1 expone resultados estructurados sin modificar todavía el host distribu
 
 El botón de estado del host podrá presentar title, message, code, severity, retryable y affected_path. Si la instalación falla antes de iniciar el servicio, el host debe conservar la sesión y consultar adapter.diagnostics(session); si falla la detección/creación de sesión, debe usar adapter.diagnose(error, phase="detection").
 
-Este contrato prepara el diagnóstico dentro del motor. No cambia botones ni ventanas del host, no registra Unity E1 en el Servidor y no inicia la integración final.
+La pestaña UNITY del host presenta el diagnóstico previo y permite copiar el registro. Durante una sesión, el botón de estado consulta el servicio local y la ventana conserva los códigos de error.
 
 
 ## 10. Contrato ampliado de compatibilidad y errores
@@ -112,4 +112,4 @@ El informe unity-e1-compatibility-report-v1 incluye unity_version_policy, suppor
 
 El informe de sesión añade restoration para mostrar si no se ha intentado, se restauró o quedó bloqueada, junto con los archivos retirados y conflictos relativos. El catálogo de errores cubre los códigos emitidos por los módulos del motor y la suite detecta automáticamente códigos nuevos sin explicación.
 
-La detección de versión Unity no tiene lista blanca; reconocer una versión no equivale a certificarla. La certificación sigue exigiendo un recibo válido de prueba en un juego real para la combinación exacta.
+La detección de versión Unity no tiene lista blanca; reconocer una versión no equivale a certificarla. La certificación sigue exigiendo un recibo válido de prueba en un juego real para la combinación exacta. La entrega del Servidor incluye el runtime y los adaptadores, pero no convierte automáticamente un perfil piloto en certificado.

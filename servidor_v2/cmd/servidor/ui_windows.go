@@ -35,6 +35,7 @@ const(
     iaWMRenpyDone=0x8004
     iaWMGodotDone=0x8005
     iaWMGodotProgress=0x8006
+    iaWMUnityEvent=0x8007
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -59,6 +60,14 @@ const(
     iaCmdGodotStatus=116
     iaCmdGodotPlay=117
     iaCmdGodotPrepare=118
+    iaCmdUnityOriginalBrowse=119
+    iaCmdUnityCopyBrowse=120
+    iaCmdUnityInspect=121
+    iaCmdUnityStart=122
+    iaCmdUnityPlayNow=123
+    iaCmdUnityCancel=124
+    iaCmdUnityStatus=125
+    iaCmdUnityRestore=126
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -141,11 +150,20 @@ type iaUI struct{
     cloneBtn uintptr
     jsonBtn uintptr
     godotBtn uintptr
+    unityBtn uintptr
+    unityActive bool
     godotActive,godotReady,godotRecoverReady,godotLegacy,godotPlayReady bool
     godotPrepareProfile,godotPrepareReady bool
     godotInfo,godotInput,godotBrowse,godotInstall,godotRecover,godotCheck,godotLogs,godotStatus uintptr
     godotPlay,godotPrepBtn uintptr
     godotFile,godotLogText,godotResult,godotProgress string
+    unityInfo,unityOriginalInput,unityOriginalBrowse,unityCopyInput,unityCopyBrowse uintptr
+    unityInspect,unityStart,unityPlayNow,unityCancel,unityRestore,unityStatusBtn,unityLogs,unityStatus uintptr
+    unityOriginalFile,unityCopyFile,unityLogText,unityStatusText string
+    unityRuntimePath,unityEngineRoot,unityPluginPath,unityPluginSHA,unityPluginFilename string
+    unityInspectionOK,unitySessionActive,unitySessionReady,unityGameLaunched,unityGameExited,unityRestoring bool
+    unityProcess *iaUnityProcess
+    unityOperation,unityResult string
     renpyBtn uintptr
     renpyActive bool
     renpyInfo,renpyInput,renpyBrowse,renpyInstall,renpyRecover,renpyCheck,renpyLogs,renpyStatus uintptr
@@ -585,6 +603,24 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.renpyCheck&&ui.renpyActive&&!ui.busy{iaRenpyStatus(ui)}
         case 303:
             if lparam==ui.godotBtn{iaSwitchProgram(ui,3)}
+        case 304:
+            if lparam==ui.unityBtn{iaSwitchProgram(ui,4)}
+        case iaCmdUnityOriginalBrowse:
+            if lparam==ui.unityOriginalBrowse&&ui.unityActive&&!ui.busy{iaUnitySelectOriginal(ui)}
+        case iaCmdUnityCopyBrowse:
+            if lparam==ui.unityCopyBrowse&&ui.unityActive&&!ui.busy{iaUnitySelectCopy(ui)}
+        case iaCmdUnityInspect:
+            if lparam==ui.unityInspect&&ui.unityActive&&!ui.busy{iaUnityInspect(ui)}
+        case iaCmdUnityStart:
+            if lparam==ui.unityStart&&ui.unityActive&&!ui.busy{iaUnityStart(ui)}
+        case iaCmdUnityPlayNow:
+            if lparam==ui.unityPlayNow&&ui.unityActive{iaUnityPlayNow(ui)}
+        case iaCmdUnityCancel:
+            if lparam==ui.unityCancel&&ui.unityActive{iaUnityCancel(ui)}
+        case iaCmdUnityStatus:
+            if lparam==ui.unityStatusBtn&&ui.unityActive{iaUnityStatus(ui)}
+        case iaCmdUnityRestore:
+            if lparam==ui.unityRestore&&ui.unityActive{iaUnityRestore(ui)}
         case iaCmdGodotBrowse:
             if lparam==ui.godotBrowse&&ui.godotActive&&!ui.busy{iaGodotSelect(ui)}
         case iaCmdGodotInstall:
@@ -606,7 +642,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdWebInstall:
             if lparam==ui.webInstall&&iaWebActionAllowed(ui){iaWebInstallAction()}
         case iaCmdBrowse:
-            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive{return 0}
+            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityActive{return 0}
             file,err:=iaSelectFile(hwnd)
             if err!=nil{
                 iaLog("[IA_SELECTOR_ERROR] "+err.Error())
@@ -674,7 +710,9 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.jsonBtn&&iaRPGActionAllowed(ui,iaCmdJSONCopy){iaJSONPilotAction(false)}
         case iaCmdCopy:
             if lparam==ui.copyBtn{
-                if ui.godotActive{
+                if ui.unityActive{
+                    if err:=iaCopyDiagnostics(hwnd,ui.unityLogText);err!=nil{iaUnityAppend(ui,"[UNITY_R1_COPY_DIAGNOSTICS_ERROR]")}else{iaUnitySetStatus(ui,"Diagnóstico Unity R1 copiado.")}
+                }else if ui.godotActive{
                     if err:=iaCopyDiagnostics(hwnd,ui.godotLogText);err!=nil{iaGodotLog(ui,"IA_GODOT_COPIAR_ERROR")}else{iaSet(ui.godotStatus,"Diagnóstico Godot copiado.")}
                 }else if ui.renpyActive{
                     if err:=iaCopyDiagnostics(hwnd,ui.renpyLogText);err!=nil{iaRenpyLog(ui,"[IA_RENPY_COPIAR_ERROR]")}else{iaSet(ui.renpyStatus,"Diagnóstico Ren'Py copiado.")}
@@ -700,6 +738,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         ui.mu.Lock();s:=ui.godotProgress;ui.mu.Unlock();if ui.busy&&ui.godotActive&&s!=""{iaSet(ui.godotStatus,s)};return 0
     case iaWMGodotDone:
         iaGodotFinish(ui);return 0
+    case iaWMUnityEvent:
+        iaUnityDrain(ui);return 0
     case iaWMRenpyDone:
         iaRenpyFinish(ui);return 0
     case iaWMWebProgress:
@@ -779,20 +819,21 @@ func runUI(){
     reg,_,_:=iaRegClass.Call(uintptr(unsafe.Pointer(&class)))
     if reg==0{fmt.Fprintln(os.Stderr,"IA_VENTANA_NO_REGISTRADA");return}
     hwnd,_,_:=iaCreateWindow.Call(0,uintptr(unsafe.Pointer(className)),
-        uintptr(unsafe.Pointer(iaUTF16("Servidor R46 — cuatro motores (Godot piloto)"))),iaWSOverlappedWindow,
+        uintptr(unsafe.Pointer(iaUTF16("Servidor R47 — Unity R1 integrado"))),iaWSOverlappedWindow,
         100,60,1050,800,0,0,instance,0)
     if hwnd==0{fmt.Fprintln(os.Stderr,"IA_NO_SE_PUEDE_ABRIR_VENTANA");return}
     ui:=&iaCurrentUI;ui.hwnd=hwnd
-    ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R46",0,30,20,360,55,0)
+    ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R47",0,30,20,360,55,0)
     ui.sectionLabel=iaControl(hwnd,"STATIC","RPG",0,233,123,250,40,0)
-    for i,label:=range []string{"REN'PY","RPG","WEB","GODOT","05","+"}{
+    for i,label:=range []string{"REN'PY","RPG","WEB","GODOT","UNITY","+"}{
         style:=uint32(0)
-        if label!="RPG"&&label!="WEB"&&label!="REN'PY"&&label!="GODOT"{style|=iaWSDisabled}
+        if label!="RPG"&&label!="WEB"&&label!="REN'PY"&&label!="GODOT"&&label!="UNITY"{style|=iaWSDisabled}
         control:=iaControl(hwnd,"BUTTON",label,style,20,127+i*70,169,54,300+i)
         if label=="WEB"{ui.webBtn=control}
         if label=="RPG"{ui.rpgBtn=control}
         if label=="REN'PY"{ui.renpyBtn=control}
         if label=="GODOT"{ui.godotBtn=control}
+        if label=="UNITY"{ui.unityBtn=control}
     }
     ui.infoLabel=iaControl(hwnd,"STATIC","1. Selecciona el archivo EXE del juego (una copia cerrada):",0,230,187,780,34,0)
     ui.input=iaControl(hwnd,"EDIT","",iaWSBorder|iaESReadOnly,230,227,597,44,0)
@@ -816,8 +857,9 @@ func runUI(){
     iaCreateWebControls(ui)
     iaCreateRenpyControls(ui)
     iaCreateGodotControls(ui)
+    iaCreateUnityControls(ui)
     iaSwitchSection(ui,false)
-    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". MV/MZ/VX Ace, XP experimental, SOLData. Acciones separadas: INSTALAR TRADUCTOR, CREAR COPIA VX ACE y CREAR COPIA MV/JSON. Motor local OPUS.")
+    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, RenPy, WEB, Godot y Unity R1. Acciones separadas por motor. OPUS local compartido.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
     var msg iaMsg
     for {
@@ -825,7 +867,7 @@ func runUI(){
         if int32(success)<=0{break}
         // F10 is local to this UI message loop. No global hotkey,
         // hooks, process injection, or interception inside a game.
-        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive{
+        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityActive{
             if msg.LParam&(1<<30)==0{
                 iaUser32.NewProc("MessageBoxW").Call(hwnd,uintptr(unsafe.Pointer(iaUTF16(ui.jsonSummary))),uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Estado JSON"))),0x40)
             }

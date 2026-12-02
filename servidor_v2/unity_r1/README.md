@@ -17,7 +17,7 @@ El paquete Python se conserva como \`unity_e1\`, y los ensamblados/contratos \`U
 
 ## Estado de integración con Servidor
 
-Esta carpeta contiene el motor E1. La conexión operativa con el host Windows del Servidor requiere además el puente local OPUS, el empaquetado de \`UnityR1Runtime.exe\` y los dos plugins nativos, y los controles del host para seleccionar original/copia, preparar, Jugar ahora, cancelar, consultar diagnóstico y restaurar. No se debe declarar integración final hasta que esos controles y su flujo completo superen CI.
+La integración del host Windows está implementada en `servidor_v2/cmd/servidor/`: la quinta pestaña se muestra como UNITY, permite seleccionar el ejecutable original y una copia independiente, diagnosticar, preparar, Jugar ahora, cancelar, consultar estado y restaurar. El worker `UnityR1Runtime.exe` reutiliza el OPUS local del Servidor y la memoria SQLite de E1. El empaquetador incluye el runtime y los dos adaptadores nativos con hashes en el manifiesto. La entrega solo se considera terminada cuando pasan las pruebas del motor, host, empaquetado y compilación Windows del Servidor.
 
 ## Seguridad y certificación
 
