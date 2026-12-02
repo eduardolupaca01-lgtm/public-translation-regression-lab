@@ -1,0 +1,32 @@
+# Unity R52 — preparación anticipada (Sección 2)
+
+Esta rama parte de la entrega verificada de R51. No modifica la rama R51.
+
+## Objetivo
+
+Preparar antes de jugar los textos estáticos que los lectores R40/R51 consiguen extraer. La traducción se encola en el SQLite R2 existente y la procesa el trabajador local OPUS R8/R5. No se solicita traducción cuando aparece un texto en pantalla.
+
+## Contrato de preparación
+
+- El plan de recursos R51 ordena los candidatos por familia Unity y dependencias Addressables/StringTable.
+- Se priorizan hasta 48 unidades iniciales con prioridad 0 en la cola R2.
+- El resto se encola con prioridad 2 y continúa en segundo plano.
+- El progreso se deriva de los estados persistentes pending, running, done y rejected de SQLite.
+- Un cierre interrumpe el trabajador, no la memoria: al abrir de nuevo se vuelven a registrar las mismas claves y SQLite evita duplicar trabajos ya completados.
+- El grupo inicial completado escribe initial-ready-v1.json, ligado a huella del juego, plan y modelo. Las siguientes aperturas no muestran la preparación inicial.
+- Si el usuario pulsa continuar o se alcanza el límite de 25 segundos antes de completar el grupo inicial, se libera esa sesión sin escribir el marcador. La próxima apertura vuelve a mostrar la preparación y recupera el progreso de SQLite.
+- El inventario restante puede seguir pendiente aunque el grupo inicial ya esté listo.
+
+## Límites explícitos de esta primera subetapa
+
+- Se utilizan únicamente textos extraídos por lectores estáticos existentes.
+- Los campos de MonoBehaviour marcados como candidatos personalizados no se traducen automáticamente.
+- Los textos con idioma ambiguo o fuera de los modelos OPUS en/ja quedan registrados como excluidos, no se adivinan.
+- Esta subetapa no certifica que los textos se hayan presentado dentro del juego. La integración de la ventana Unity y la lectura de la memoria desde la interfaz se validarán después.
+- La lectura estática no demuestra cobertura universal de todas las versiones, paquetes cifrados o interfaces personalizadas.
+
+## Pruebas
+
+python -m unittest discover -s servidor_v2/unity_r1/r52 -p "test_*.py" -v
+
+La matriz Windows/Ubuntu valida lectura estática, prioridades, persistencia, reanudación, límite de 25 segundos, marcador inicial y exclusión de textos no seguros.
