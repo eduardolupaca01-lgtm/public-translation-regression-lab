@@ -16,7 +16,7 @@ from .il2cpp_installer import install_bepinex6_il2cpp_plugin, restore_bepinex6_i
 from .diagnostics import build_session_diagnostics, build_compatibility_report, diagnose_error
 
 
-class UnityE1Session:
+class UnityR1Session:
     def __init__(self, executable, store_path, translator, model_id, certified_profiles=None, *,
                  pilot_confirmed: bool = False, pilot_copy_confirmed: bool = False,
                  pilot_copy_of: str | Path | None = None):
@@ -269,3 +269,7 @@ class UnityE1Session:
         if not result.get("restored") and result.get("conflicts") and self.last_diagnostic is None:
             self.record_error(ValueError(str(result["conflicts"][0])), "restoration")
         return result
+
+
+# Compatibility alias for existing Server integrations and saved test imports.
+UnityE1Session = UnityR1Session
