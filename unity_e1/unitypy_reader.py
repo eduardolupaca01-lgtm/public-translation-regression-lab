@@ -20,7 +20,7 @@ MAX_BINARY_TOTAL_BYTES = 1024 * 1024 * 1024
 MAX_OBJECTS_PER_FILE = 100_000
 MAX_TEXT_UNITS_PER_FILE = 20_000
 MAX_STRING_CHARS = 20_000
-TEXT_FIELD = re.compile(r"(?:^|_)(?:text|localized|dialog|message|description|title|label|content|string|subtitle|caption)(?:$|_)", re.I)
+TEXT_FIELD = re.compile(r"text|localized|dialog|message|description|title|label|content|string|subtitle|caption", re.I)
 
 
 def _decode_text(value: Any) -> str | None:
