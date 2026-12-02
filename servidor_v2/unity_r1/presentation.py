@@ -1,4 +1,4 @@
-"""Cache-first presentation with asynchronous local runtime queueing."""
+"""Prepared-only cache-first presentation; cache misses preserve original text."""
 import re
 
 MARKS = re.compile(r"<[^<>\r\n]+>|\{[A-Za-z_][A-Za-z0-9_]*\}|%(?:\d+\$)?[sdif]|\[[A-Za-z0-9 _+.-]{1,32}\]")
