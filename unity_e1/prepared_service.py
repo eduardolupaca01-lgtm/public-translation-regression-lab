@@ -11,6 +11,28 @@ from .preparation import BackgroundWorker
 from .presentation import valid_translation
 
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    def __init__(self, server_address, handler_class, max_workers=16):
+        self._slots = threading.BoundedSemaphore(max_workers)
+        super().__init__(server_address, handler_class)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 class PreparedService:
     def __init__(self, session, *, host="127.0.0.1", port=0, start_worker=True):
         if host != "127.0.0.1":
@@ -86,7 +108,7 @@ class PreparedService:
                 except Exception:
                     return self._send(503, {"error": "prepared-store-unavailable"})
 
-        self.server = ThreadingHTTPServer((self.host, self.requested_port), Handler)
+        self.server = BoundedThreadingHTTPServer((self.host, self.requested_port), Handler, max_workers=16)
         self.server.daemon_threads = True
         if self.worker is not None:
             self.worker.start()
