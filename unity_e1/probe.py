@@ -53,8 +53,9 @@ def _pe_architecture(path: Path) -> tuple[str, str]:
             return "unknown", "missing-pe-signature"
         machine = int.from_bytes(pe[4:6], "little")
         magic = int.from_bytes(pe[24:26], "little")
-        arch = {0x014C: "x86", 0x8664: "x64", 0xAA64: "arm64"}.get(machine, "unknown")
-        expected_magic = 0x10B if arch == "x86" else 0x20B if arch in ("x64", "arm64") else None
+        arch = {0x014C: "x86", 0x8664: "x64", 0xAA64: "arm64", 0xA641: "arm64",
+                0x01C0: "arm32", 0x01C2: "arm32", 0x01C4: "arm32"}.get(machine, "unknown")
+        expected_magic = 0x10B if arch in ("x86", "arm32") else 0x20B if arch in ("x64", "arm64") else None
         if arch == "unknown":
             return arch, f"unsupported-machine-0x{machine:04x}"
         if magic != expected_magic:
@@ -74,7 +75,7 @@ def _elf_architecture(header: bytes) -> tuple[str, str]:
     if elf_class not in (1, 2):
         return "unknown", "invalid-elf-class"
     machine = int.from_bytes(header[18:20], endian)
-    arch = {3: "x86", 62: "x64", 183: "arm64"}.get(machine, "unknown")
+    arch = {3: "x86", 62: "x64", 40: "arm32", 183: "arm64"}.get(machine, "unknown")
     return arch, "elf-header" if arch != "unknown" else f"unsupported-elf-machine-{machine}"
 
 
@@ -82,7 +83,7 @@ def _macho_architecture(header: bytes) -> tuple[str, str]:
     if len(header) < 8:
         return "unknown", "short-macho-header"
     magic = header[:4]
-    cpu_map = {7: "x86", 0x01000007: "x64", 0x0100000C: "arm64"}
+    cpu_map = {7: "x86", 12: "arm32", 0x01000007: "x64", 0x0100000C: "arm64"}
     endian_map = {
         b"\xfe\xed\xfa\xce": "big",
         b"\xce\xfa\xed\xfe": "little",
