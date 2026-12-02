@@ -2,14 +2,14 @@
 using System;
 using System.Reflection;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
-    public static class UnityE1ImGuiHooks
+    public static class UnityR1ImGuiHooks
     {
-        private static UnityE1ValueResolver resolver;
+        private static UnityR1ValueResolver resolver;
         private static Func<string, string> languageDetector;
 
-        public static void Configure(UnityE1ValueResolver valueResolver, Func<string, string> detector)
+        public static void Configure(UnityR1ValueResolver valueResolver, Func<string, string> detector)
         {
             resolver = valueResolver;
             languageDetector = detector;
@@ -84,7 +84,7 @@ namespace Servidor.UnityE1
         // Harmony special arguments: __originalMethod and __args.
         public static void BeforeLabel(MethodBase __originalMethod, object[] __args)
         {
-            UnityE1ValueResolver currentResolver = resolver;
+            UnityR1ValueResolver currentResolver = resolver;
             Func<string, string> detect = languageDetector;
             if (currentResolver == null || detect == null || __originalMethod == null || __args == null)
                 return;
