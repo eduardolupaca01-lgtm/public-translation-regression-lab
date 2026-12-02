@@ -1,4 +1,4 @@
-# Unity E1 — diagnóstico y compatibilidad
+# Unity R1 — diagnóstico y compatibilidad
 
 ## Diagnóstico de errores
 
@@ -15,7 +15,7 @@ No se incluyen tokens, secretos, stack traces ni rutas absolutas. Los errores de
 | Windows | IL2CPP | x64 | UnityE1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; E1 solo agrega el plugin |
 | Linux | IL2CPP | x64 | UnityE1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; E1 solo agrega el plugin |
 
-Cualquier combinación fuera de esta matriz se puede detectar, pero queda en modo de solo diagnóstico y no se modifica. Entre las combinaciones no instalables están Linux Mono, macOS Mono/IL2CPP, IL2CPP x86/ARM, Mono ARM y runtimes o arquitecturas desconocidos.
+Cualquier versión de Unity identificable se reconoce sin lista blanca. Las combinaciones de plataforma/runtime/arquitectura fuera de esta matriz se detectan, pero permanecen en modo de solo diagnóstico y no se modifican. Entre las combinaciones no instalables están Linux Mono, macOS Mono/IL2CPP, IL2CPP x86/ARM, Mono ARM y runtimes o arquitecturas desconocidos.
 
 ## Versiones de Unity
 
@@ -42,11 +42,15 @@ Con una sesión activa, el servicio local ofrece:
 
 Las rutas requieren X-IA-Token, escuchan exclusivamente en 127.0.0.1 y rechazan solicitudes con Origin. El token nunca se devuelve en el informe.
 
-## Pendiente antes de integrar la interfaz anfitriona
+## Estado de integración anfitriona
 
-El motor y el servicio local ya exponen el contrato estructurado. La interfaz anfitriona todavía debe presentar los resultados de diagnóstico y compatibilidad en sus controles de estado. Esa conexión se mantiene aplazada hasta la autorización de integración. También queda pendiente la prueba del usuario dentro de juegos reales y la emisión de recibos de certificación.
+La interfaz anfitriona Windows ya presenta el estado, progreso, diagnóstico copiable, Jugar ahora, cancelar y restauración. Quedan pendientes las pruebas de aceptación dentro de juegos reales y los recibos de certificación para cada combinación exacta.
 
 
 ## OPUS, preparación y paquetes administrados
 
 El catálogo también identifica fallos del contrato OPUS local (modelo ausente, traductor remoto/no verificado, contrato incompleto, resultado vacío o validación rechazada), argumentos de preparación y planes inexistentes, texto de runtime inválido y conflictos de rutas/manifiestos del paquete administrado. Estos errores se explican sin exponer secretos ni sustituir OPUS por otro servicio.
+
+## Inventario completo y modo preparado exclusivamente
+
+La exploración de recursos de texto y archivos UnityPy no aplica límites funcionales de cantidad de archivos, bytes agregados, objetos, textos ni longitud de cadenas. Se mantienen controles de integridad de rutas, enlaces simbólicos, errores de lectura y estructuras recursivas malformadas. La partida solo consulta SQLite; los cache miss no se traducen ni se encolan durante el juego. La cobertura incompleta se informa en el diagnóstico para ampliar el inventario.
