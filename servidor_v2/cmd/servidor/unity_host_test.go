@@ -130,7 +130,7 @@ func TestUnitySessionArgsSelectExactPluginAndSharedStore(t *testing.T) {
 		t.Fatalf("unexpected plugin hash %s", pluginSHA)
 	}
 	joined := strings.Join(args, " ")
-	for _, expected := range []string{"--session", "--pilot-confirmed", "--game-closed-confirmed", "--parent-pid 1234", "--plugin-sha256 "+pluginSHA} {
+	for _, expected := range []string{"--session", "--selected-copy-confirmed", "--game-closed-confirmed", "--parent-pid 1234", "--plugin-sha256 "+pluginSHA} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("missing session argument %q in %s", expected, joined)
 		}
