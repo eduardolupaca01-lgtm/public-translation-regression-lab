@@ -10,7 +10,7 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from .unitypy_reader import scan_binary_assets
+from .unitypy_reader import BINARY_SUFFIXES, scan_binary_assets
 
 TEXT_SUFFIXES = {".json", ".csv", ".xml", ".yaml", ".yml", ".txt", ".ini", ".po", ".properties", ".strings", ".asset", ".prefab", ".unity"}
 SKIP_DIRS = {"ia traductora", ".git", "temp", "obj", "library", "logs", "crash reports"}
@@ -249,7 +249,7 @@ def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files
                 skipped += 1
                 continue
             if child.suffix.casefold() not in TEXT_SUFFIXES:
-                if child.suffix:
+                if child.suffix and child.suffix.casefold() not in BINARY_SUFFIXES:
                     unsupported.add(child.suffix.casefold())
                 continue
             if st.st_size <= 0 or st.st_size > MAX_FILE_BYTES or total_bytes + st.st_size > max_total_bytes:
