@@ -43,6 +43,14 @@ class SharedServerAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "MODEL_ID_REQUIRED"):
             SharedOpusAdapter(NoModelId())
 
+    def test_rejects_opus_output_without_semantic_approval(self):
+        class RejectingLocalOpus(ServerOwnedOpus):
+            def validate_translation(self, language, source, translated):
+                return False
+        adapter = SharedOpusAdapter(RejectingLocalOpus())
+        with self.assertRaisesRegex(ValueError, "OPUS_VALIDATION_REJECTED"):
+            adapter.translate("en", "PLAY")
+
     def test_rejects_unknown_language(self):
         adapter=SharedOpusAdapter(ServerOwnedOpus())
         with self.assertRaisesRegex(ValueError,"TRANSLATION_INPUT_INVALID"):
