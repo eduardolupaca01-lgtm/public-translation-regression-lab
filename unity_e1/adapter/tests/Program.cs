@@ -327,7 +327,10 @@ internal static class Program
     {
         string token = new string('a', 64);
         string source = "PLAY \"NOW\"\n";
-        using (FakeLoopbackServer server = new FakeLoopbackServer("{\"found\":true,\"translated\":\"JUGAR \\"AHORA\\"\\n\"}"))
+        string reply = JsonSerializer.Serialize(new Dictionary<string, object> {
+            { "found", true }, { "translated", "JUGAR \"AHORA\"\n" }
+        });
+        using (FakeLoopbackServer server = new FakeLoopbackServer(reply))
         {
             var store = new LoopbackPreparedStore(server.Port, token);
             string translated;
