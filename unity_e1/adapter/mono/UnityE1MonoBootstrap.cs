@@ -40,8 +40,7 @@ namespace Servidor.UnityE1.Mono
         private void PatchAvailableTextTypes()
         {
             PatchTextType("UnityEngine.UI.Text");
-            PatchTextType("TMPro.TextMeshProUGUI");
-            PatchTextType("TMPro.TextMeshPro");
+            PatchTextType("TMPro.TMP_Text");
             if (patchedTypeNames.Count == 0)
                 return;
         }
@@ -71,7 +70,7 @@ namespace Servidor.UnityE1.Mono
         {
             try
             {
-                if (harmony != null && patchedTypeNames.Count < 3)
+                if (harmony != null && patchedTypeNames.Count < 2)
                 {
                     patchProbeFrame++;
                     if (patchProbeFrame >= 120)
