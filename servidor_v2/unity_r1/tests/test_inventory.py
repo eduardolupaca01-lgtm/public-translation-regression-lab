@@ -5,8 +5,8 @@ from pathlib import Path
 
 from types import SimpleNamespace
 
-from unity_e1.inventory import parse_text_resource, scan_resources
-from unity_e1.unitypy_reader import read_binary_asset
+from unity_r1.inventory import parse_text_resource, scan_resources
+from unity_r1.unitypy_reader import read_binary_asset
 
 
 class InventoryTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(xml_rows[0]["text"], "PLAY")
 
     def test_kanji_only_japanese_text_is_detected(self):
-        from unity_e1.inventory import source_language
+        from unity_r1.inventory import source_language
         self.assertEqual(source_language("保存"), "ja")
 
     def test_key_value_and_japanese_detection(self):
@@ -35,7 +35,7 @@ class InventoryTests(unittest.TestCase):
             root = Path(td); loc = root / "StreamingAssets"; loc.mkdir()
             target = loc / "strings.json"; target.write_text('{"entries":[{"id":"a","language":"en","text":"PLAY"}]}')
             (loc / "bundle.assets").write_bytes(b"\x00\x01binary")
-            outside = root.parent / "external-unity-e1.txt"; outside.write_text("menu.play=PLAY")
+            outside = root.parent / "external-unity-r1.txt"; outside.write_text("menu.play=PLAY")
             try: (loc / "linked.txt").symlink_to(outside)
             except (OSError, NotImplementedError): pass
             before = target.read_bytes()
@@ -125,7 +125,7 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(rows[0]["text"], long_value)
 
     def test_latin_ui_text_without_english_cue_is_included(self):
-        from unity_e1.inventory import source_language
+        from unity_r1.inventory import source_language
         self.assertEqual(source_language("The mysterious phrase"), "en")
 
     def test_invalid_utf8_and_malformed_json_are_ignored(self):
