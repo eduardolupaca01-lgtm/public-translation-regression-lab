@@ -1,0 +1,44 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from unity_e1.engine_adapter import UnityE1EngineAdapter
+from unity_e1.tests.test_probe import make_pe
+from unity_e1.server_adapter import SharedOpusAdapter
+
+
+class LocalOpus:
+    engine_id = "opus-local"
+    is_local = True
+    model_id = "e1-test-model"
+    def translate(self, language, text): return text + " translated"
+
+
+class EngineAdapterTests(unittest.TestCase):
+    def test_adapter_identifies_as_unity_e1_and_detects_game(self):
+        adapter = UnityE1EngineAdapter()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Demo.exe"
+            make_pe(exe)
+            data = root / "Demo_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
+            report = adapter.detect(exe)
+        self.assertEqual(adapter.engine_id, "unity")
+        self.assertEqual(adapter.adapter_generation, "E1")
+        self.assertEqual(report["unity_version"], "2022.3.17f1")
+
+    def test_adapter_requires_server_local_opus_contract(self):
+        adapter = UnityE1EngineAdapter()
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(ValueError, "SERVER_LOCAL_OPUS"):
+                adapter.create_session(Path(td)/"missing.exe", Path(td)/"cache.sqlite3", object(), "m")
+
+    def test_diagnostics_are_scoped_to_unity_e1(self):
+        adapter = UnityE1EngineAdapter()
+        self.assertEqual(adapter.protocol_version, "1")
+
+
+if __name__ == "__main__":
+    unittest.main()
