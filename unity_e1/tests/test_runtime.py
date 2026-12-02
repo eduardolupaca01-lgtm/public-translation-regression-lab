@@ -28,8 +28,11 @@ class FullE1FlowTests(unittest.TestCase):
 
     def test_uncertified_profile_requires_explicit_reversible_pilot(self):
         with tempfile.TemporaryDirectory() as td:
-            root=Path(td)
+            workspace=Path(td)
+            root=workspace/"pilot-copy"; root.mkdir()
+            original_root=workspace/"original-game"; original_root.mkdir()
             exe=root/"Pilot.exe"; make_pe(exe)
+            original_exe=original_root/"Pilot.exe"; make_pe(original_exe)
             data=root/"Pilot_Data"; (data/"Managed").mkdir(parents=True)
             (data/"Managed"/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
             (root/"UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
@@ -47,8 +50,9 @@ class FullE1FlowTests(unittest.TestCase):
             finally:
                 blocked.close()
 
-            pilot=UnityE1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True)
+            pilot=UnityE1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=original_root)
             try:
+                self.assertTrue(pilot.pilot_copy_confirmed)
                 manifest=pilot.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
                 self.assertEqual(manifest["certification"],"pilot")
                 pilot.prepare()
