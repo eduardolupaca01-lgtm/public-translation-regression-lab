@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: unity-e1-${{ github.ref }}
+  group: unity-e1-{{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -28,8 +28,8 @@ permissions:
 
 jobs:
   unity-e1-core:
-    name: Unity E1 core (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Unity E1 core ({{ matrix.os }})
+    runs-on: {{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -52,7 +52,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unity-e1-receipt-${{ matrix.os }}
+          name: unity-e1-receipt-{{ matrix.os }}
           path: unity-e1-test-receipt.json
           if-no-files-found: warn
 
@@ -69,22 +69,24 @@ jobs:
         run: dotnet restore unity_e1/adapter/mono/UnityE1Mono.csproj
       - name: Record exact restored Mono adapter dependencies
         run: dotnet list unity_e1/adapter/mono/UnityE1Mono.csproj package --include-transitive
-      - name: Run C# prepared presentation and Unity surface behavior harness
+      - name: Run C# prepared presentation behavior harness
         run: dotnet run --project unity_e1/adapter/tests/UnityE1.AdapterHarness.csproj --configuration Release
+      - name: Run cross-surface Unity presentation harness
+        run: dotnet run --project unity_e1/adapter/tests/UnityE1.SurfaceHarness.csproj --configuration Release
       - name: Compile native Mono plugin
         run: dotnet build unity_e1/adapter/mono/UnityE1Mono.csproj --no-restore --configuration Release
       - name: Verify pinned BepInEx install and rollback against official archive
         run: python tools/unity_e1_loader_smoke.py --plugin unity_e1/adapter/mono/bin/Release/net35/UnityE1.Mono.dll --architecture x64
       - name: Package verified Windows x86 and x64 Mono installers
         shell: pwsh
-        run: ./tools/package_unity_e1_mono.ps1 -PluginPath unity_e1/adapter/mono/bin/Release/net35/UnityE1.Mono.dll -OutputDirectory "$env:RUNNER_TEMP/unity-e1-packages"
+        run: ./tools/package_unity_e1_mono.ps1 -PluginPath unity_e1/adapter/mono/bin/Release/net35/UnityE1.Mono.dll -OutputDirectory "{{ runner.temp }}/unity-e1-packages"
       - name: Upload native Mono installer packages
         uses: actions/upload-artifact@v4
         with:
           name: unity-e1-mono-windows-installers
           path: |
-            ${{ runner.temp }}/unity-e1-packages/UnityE1-Mono-Windows-x64.zip
-            ${{ runner.temp }}/unity-e1-packages/UnityE1-Mono-Windows-x86.zip
+            {{ runner.temp }}/unity-e1-packages/UnityE1-Mono-Windows-x64.zip
+            {{ runner.temp }}/unity-e1-packages/UnityE1-Mono-Windows-x86.zip
           if-no-files-found: error
       - name: Upload native plugin build
         uses: actions/upload-artifact@v4

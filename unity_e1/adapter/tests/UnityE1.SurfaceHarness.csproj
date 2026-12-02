@@ -5,9 +5,11 @@
     <LangVersion>7.3</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <NoWarn>$(NoWarn);SYSLIB0014</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="SurfaceHarness.cs" />
     <Compile Include="../UnityE1PreparedText.cs" Link="UnityE1PreparedText.cs" />
     <Compile Include="../UnityE1TextContract.cs" Link="UnityE1TextContract.cs" />
     <Compile Include="../UnityE1ReflectionSurface.cs" Link="UnityE1ReflectionSurface.cs" />

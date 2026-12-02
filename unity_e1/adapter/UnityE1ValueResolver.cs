@@ -15,6 +15,8 @@ namespace Servidor.UnityE1
 
         private const int MaxPending = 64;
         private const int MaxCacheEntries = 1024;
+        private const int MaxRetryEntries = 512;
+        private const int MaxSuppressedEntries = 512;
         private const int MaxRetryAttempts = 20;
         private const int RetryDelayFrames = 120;
         private const int MaxRetryDelayFrames = 1800;
@@ -26,6 +28,8 @@ namespace Servidor.UnityE1
         private readonly Dictionary<string, string> ready = new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Queue<string> readyOrder = new Queue<string>();
         private readonly Dictionary<string, Retry> retries = new Dictionary<string, Retry>(StringComparer.Ordinal);
+        private readonly HashSet<string> suppressed = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Queue<string> suppressedOrder = new Queue<string>();
         private int frame;
 
         public UnityE1ValueResolver(IPreparedTranslationStore preparedStore,
@@ -48,6 +52,24 @@ namespace Servidor.UnityE1
             return Math.Min(RetryDelayFrames << shift, MaxRetryDelayFrames);
         }
 
+        private void Suppress(string key)
+        {
+            if (!suppressed.Add(key)) return;
+            suppressedOrder.Enqueue(key);
+            while (suppressed.Count > MaxSuppressedEntries && suppressedOrder.Count > 0)
+                suppressed.Remove(suppressedOrder.Dequeue());
+        }
+
+        private void ScheduleRetry(string key, int attempts)
+        {
+            if (attempts > MaxRetryAttempts || (!retries.ContainsKey(key) && retries.Count >= MaxRetryEntries))
+            {
+                Suppress(key);
+                return;
+            }
+            retries[key] = new Retry { Attempts = attempts, NextFrame = frame + Delay(attempts) };
+        }
+
         public bool TryResolve(string language, string source, out string translated)
         {
             translated = null;
@@ -61,7 +83,7 @@ namespace Servidor.UnityE1
             {
                 if (ready.TryGetValue(key, out translated))
                     return true;
-                if (pending.Contains(key) || pending.Count >= MaxPending)
+                if (suppressed.Contains(key) || pending.Contains(key) || pending.Count >= MaxPending)
                     return false;
                 Retry retry;
                 if (retries.TryGetValue(key, out retry))
@@ -90,6 +112,7 @@ namespace Servidor.UnityE1
                         ready[key] = result;
                         readyOrder.Enqueue(key);
                         retries.Remove(key);
+                        suppressed.Remove(key);
                         while (ready.Count > MaxCacheEntries && readyOrder.Count > 0)
                         {
                             string oldest = readyOrder.Dequeue();
@@ -97,10 +120,8 @@ namespace Servidor.UnityE1
                                 ready.Remove(oldest);
                         }
                     }
-                    else if (nextAttempt <= MaxRetryAttempts)
-                    {
-                        retries[key] = new Retry { Attempts = nextAttempt, NextFrame = frame + Delay(nextAttempt) };
-                    }
+                    else
+                        ScheduleRetry(key, nextAttempt);
                 }
             });
 
@@ -109,8 +130,7 @@ namespace Servidor.UnityE1
                 lock (gate)
                 {
                     pending.Remove(key);
-                    if (nextAttempt <= MaxRetryAttempts)
-                        retries[key] = new Retry { Attempts = nextAttempt, NextFrame = frame + Delay(nextAttempt) };
+                    ScheduleRetry(key, nextAttempt);
                 }
             }
             return false;

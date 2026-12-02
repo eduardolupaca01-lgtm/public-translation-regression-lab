@@ -1,13 +1,15 @@
-# Unity E1 — first native loader profile
+# Unity E1 — Windows Mono native adapter
 
 **Runtime loader:** official BepInEx 5.4.23.6, Windows x86/x64.  
-**Compile-time API package:** BepInEx.Core 5.4.21 from the official BepInEx NuGet feed. The feed does not publish a stable BepInEx.Core 5.4.23.6 package; the CI restore verified this and the project pins the available 5.4.21 reference API while the packaged runtime loader remains the official 5.4.23.6 release.  
+**Compile-time API package:** BepInEx.Core 5.4.21 from the official BepInEx NuGet feed. The feed does not publish a stable BepInEx.Core 5.4.23.6 package; CI pins the available 5.4.21 reference API while the packaged runtime loader remains the official 5.4.23.6 release.  
 **Target framework:** .NET Framework 3.5.
 
-The plugin resolves uGUI Text and TextMeshProUGUI/TextMeshPro at runtime, without hard-linking a specific UI package assembly. Editable uGUI InputField and TMP_InputField surfaces are excluded. Cache misses, invalid translations, destroyed components and layout failures preserve the original text.
+The plugin resolves UI types at runtime, without hard-linking a specific UI package assembly. It hooks uGUI Text, TextMeshPro text and SetText(string, ...) overloads, legacy TextMesh, NGUI UILabel, and UI Toolkit TextElement. Editable uGUI InputField, TMP_InputField, NGUI UIInput and UI Toolkit TextField surfaces are excluded.
 
-The Server launcher starts the authenticated prepared-only loopback service and supplies IA_UNITY_E1_PORT and IA_UNITY_E1_TOKEN to the game process. The plugin only reads /v1/prepared-lookup; it has no live translate or enqueue route. Cache reads run on bounded worker threads and Unity text access is restricted to the main thread.
+IMGUI support is restricted to GUI.Label and GUILayout.Label overloads that accept string or GUIContent. Cache lookups are asynchronous; GUIContent is cloned to preserve its icon and tooltip rather than mutating shared content. TextField and other input controls are not patched.
 
-The CI workflow compiles the native plugin, verifies the pinned official BepInEx 5.4.23.6 Windows x86 and x64 archives by SHA-256, tests transactional install/restore, packages both architectures and uploads the build artifacts.
+All runtime text lookups use the authenticated Server-owned loopback session. No model call runs on Unity's main thread. Failed measurements, overlong text, missing metrics, stale components and invalid translations preserve the game's original text.
 
-**Acceptance boundary:** build and package validation are green, but the profile remains uncertified until the plugin is loaded in a real Unity Mono game, the real Server-owned OPUS worker returns prepared text, both uGUI and TMP rendering are verified, and the game closes/restores cleanly. Detection or compilation alone never certifies a profile.
+CI compiles the plugin, runs the prepared-presentation harness and a separate cross-surface harness, verifies the pinned official BepInEx 5.4.23.6 Windows x86/x64 archives by SHA-256, tests transactional install/restore, packages both architectures and uploads build artifacts.
+
+**Acceptance boundary:** source, harness and build validation do not prove loading inside a distributed game. Each exact profile still requires a real-game receipt with the Server-owned local OPUS worker, observed-text translation, same-control presentation, editable-field protection and clean restoration.
