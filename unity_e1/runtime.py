@@ -1,5 +1,6 @@
 """Orchestrator joining detection, installation, preparation and prepared presentation."""
 from pathlib import Path
+import hashlib
 
 from .acceptance import load_certified_profiles
 from .inventory import scan_resources
@@ -14,7 +15,9 @@ from .loader_installer import install_bepinex5, restore_bepinex5
 
 
 class UnityE1Session:
-    def __init__(self, executable, store_path, translator, model_id, certified_profiles=None, *, pilot_confirmed: bool = False):
+    def __init__(self, executable, store_path, translator, model_id, certified_profiles=None, *,
+                 pilot_confirmed: bool = False, pilot_copy_confirmed: bool = False,
+                 pilot_copy_of: str | Path | None = None):
         if not isinstance(translator, SharedOpusAdapter):
             raise ValueError("UNITY_E1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
         if model_id != translator.model_id:
@@ -25,6 +28,7 @@ class UnityE1Session:
             certified_profiles = load_certified_profiles(registry)
         self.certified_profiles = set(certified_profiles)
         self.pilot_confirmed = pilot_confirmed is True
+        self.pilot_copy_confirmed = self._verify_pilot_copy(pilot_copy_of) if pilot_copy_confirmed is True else False
         self.profile = evaluate_profile(self.report, self.certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
@@ -34,6 +38,43 @@ class UnityE1Session:
         self.inventory_report = None
         self.service = None
         self.closed = False
+
+    def _verify_pilot_copy(self, original_path: str | Path | None) -> bool:
+        if original_path is None:
+            return False
+        try:
+            supplied = Path(original_path).expanduser().absolute()
+            if supplied.is_symlink():
+                return False
+            if supplied.is_file():
+                original_executable = supplied.resolve(strict=True)
+            elif supplied.is_dir():
+                original_executable = supplied.resolve(strict=True) / Path(self.report["executable"]).name
+            else:
+                return False
+            if original_executable.is_symlink() or not original_executable.is_file():
+                return False
+            original_root = original_executable.parent.resolve(strict=True)
+            selected_root = Path(self.report["game_root"]).resolve(strict=True)
+            if original_root == selected_root:
+                return False
+            try:
+                selected_root.relative_to(original_root)
+                return False
+            except ValueError:
+                pass
+            try:
+                original_root.relative_to(selected_root)
+                return False
+            except ValueError:
+                pass
+            digest = hashlib.sha256()
+            with original_executable.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            return digest.hexdigest() == self.report.get("executable_sha256")
+        except (OSError, ValueError):
+            return False
 
     def install(self, plugin_dll: bytes, *, plugin_sha256: str, loader_archive: bytes | None = None):
         if self.closed:
@@ -45,13 +86,13 @@ class UnityE1Session:
             self.profile,
             expected_plugin_sha256=plugin_sha256,
             archive_bytes=loader_archive,
-            allow_pilot=self.pilot_confirmed,
+            allow_pilot=self.pilot_confirmed and self.pilot_copy_confirmed,
         )
 
     def prepare(self):
         if self.closed:
             raise ValueError("UNITY_E1_SESSION_CLOSED")
-        if not self.profile.get("installable") and not (self.pilot_confirmed and self.profile.get("pilot_available")):
+        if not self.profile.get("installable") and not (self.pilot_confirmed and self.pilot_copy_confirmed and self.profile.get("pilot_available")):
             raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
         inventory = scan_resources(self.report["game_root"], self.report["executable_sha256"])
         self.inventory_report = inventory
