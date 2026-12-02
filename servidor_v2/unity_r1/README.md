@@ -107,3 +107,5 @@ La matriz nativa es Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL
 <!-- Unity R1 integration verification trigger: exhaustive inventory and prepared-only build -->
 
 <!-- Unity R1 final integration verification trigger 2026-12-02 -->
+
+<!-- Unity R1: final CI rerun after workflow path-filter repair -->
