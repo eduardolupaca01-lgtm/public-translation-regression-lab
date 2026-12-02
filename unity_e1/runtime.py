@@ -9,11 +9,14 @@ from .probe import inspect_game
 from .presentation import PreparedPresenter
 from .store import TranslationStore
 from .prepared_service import PreparedService
+from .server_adapter import SharedOpusAdapter
 from .loader_installer import install_bepinex5, restore_bepinex5
 
 
 class UnityE1Session:
     def __init__(self, executable, store_path, translator, model_id, certified_profiles=None):
+        if not isinstance(translator, SharedOpusAdapter):
+            raise ValueError("UNITY_E1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
         self.report = inspect_game(executable)
         if certified_profiles is None:
             registry = Path(__file__).resolve().with_name("compatibility_profiles.json")
