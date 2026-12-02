@@ -373,6 +373,10 @@ def build_plan(
         "total": len(jobs),
         "initial_total": initial_total,
         "jobs": jobs,
+        "initial_lines": [
+            {"id": row["unit_id"], "context": row["context_group"], "language": row["language"], "text": row["text"]}
+            for row in candidates[:initial_total]
+        ],
         "excluded": excluded,
         "inventory_complete": inventory.get("complete") is True,
         "files_scanned": int((inventory.get("counts") or {}).get("files_scanned", 0) or 0),
@@ -627,6 +631,15 @@ class PreparedSession:
                 initial_limit=initial_limit,
             )
             self.last_progress = progress_snapshot(queue, self.plan)
+            self.initial_lines_path = self.sidecar / "initial-lines-v1.json"
+            _atomic_json(self.initial_lines_path, {
+                "schema": "ia-unity-r52-initial-lines-v1",
+                "game_sha256": self.plan["game_sha256"],
+                "plan_sha256": self.plan["plan_sha256"],
+                "model": self.plan["model"],
+                "initial_total": self.plan["initial_total"],
+                "lines": self.plan["initial_lines"],
+            })
         finally:
             queue.close()
         self.gate = InitialGate(

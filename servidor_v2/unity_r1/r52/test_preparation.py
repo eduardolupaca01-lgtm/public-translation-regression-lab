@@ -292,6 +292,12 @@ class R52PreparationTests(unittest.TestCase):
             self.assertEqual(session.snapshot()["phase"], "queued")
             self.assertTrue(session.snapshot()["gate_active"])
             self.assertTrue(session.progress_path.is_file())
+            self.assertTrue(session.initial_lines_path.is_file())
+            index = json.loads(session.initial_lines_path.read_text(encoding="utf-8"))
+            self.assertEqual(index["schema"], "ia-unity-r52-initial-lines-v1")
+            self.assertEqual(index["initial_total"], 2)
+            self.assertEqual(len(index["lines"]), 2)
+            self.assertEqual({row["language"] for row in index["lines"]}, {"en", "ja"})
             queue = Queue(root)
             try:
                 while session.last_progress["initial_done"] < 2:

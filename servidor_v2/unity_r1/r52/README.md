@@ -45,3 +45,6 @@ PreparedSession ejecuta el escaneo R40/R51, registra las unidades con la misma i
 ## Enlace con el runtime instalado
 
 R8 acepta el modo explícito --r52-prepare. En ese modo valida el perfil del juego, ejecuta PreparedSession con la huella del ejecutable y entrega el controlador al Bridge R5. El modo anterior permanece sin cambios cuando no se pasa esa opción; la activación desde la interfaz se completa en la Sección 3.
+
+
+El archivo local initial-lines-v1.json contiene solo las primeras unidades necesarias para que el adaptador nativo construya las mismas Line (id/contexto/idioma/texto) que ya están encoladas. Se guarda dentro del sidecar del juego y no se mezcla con el progreso, que continúa sin texto fuente.
