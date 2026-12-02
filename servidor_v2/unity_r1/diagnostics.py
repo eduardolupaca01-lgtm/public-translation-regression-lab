@@ -33,7 +33,7 @@ ERRORS = {
  "UNITY_R1_IL2CPP_INSTALL_RECEIPT_CONFLICT":("error","Recibo IL2CPP incompatible","Los archivos no coinciden con sus hashes. Conserva los datos y revisa el conflicto.",False),
  "UNITY_R1_RESTORE_FILE_CHANGED":("error","Un archivo administrado fue modificado","La restauración se detuvo para no borrar cambios ajenos.",False),
  "UNITY_R1_GAME_MUST_BE_CLOSED":("warning","El juego debe estar cerrado","Cierra el juego y espera a que termine el proceso antes de restaurar.",True),
- "UNITY_R1_WORKER_STILL_RUNNING":("warning","El worker OPUS sigue trabajando","Espera a que termine la solicitud activa; E1 conserva la base de datos abierta.",True),
+ "UNITY_R1_WORKER_STILL_RUNNING":("warning","El worker OPUS sigue trabajando","Espera a que termine la solicitud activa; R1 conserva la base de datos abierta.",True),
  "UNITY_R1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER":("error","Falta el adaptador OPUS local","La sesión necesita la instancia OPUS local compartida por el Servidor.",False),
  "UNITY_R1_OPUS_MODEL_ID_MISMATCH":("error","El model_id de OPUS no coincide","El model_id de la sesión debe ser exactamente el mismo que el del worker local.",False),
  "UNITY_R1_BACKEND_UNSUPPORTED":("error","Runtime no soportado","No se instalará sobre un runtime desconocido o ambiguo.",False),
@@ -161,10 +161,10 @@ def build_compatibility_report(report: dict, profile: dict | None=None, inventor
     runtime_known=report.get("backend") in {"mono","il2cpp"}
     arch_known=report.get("architecture") in {"x86","x64","arm32","arm64","universal"}
     matrix=[
-      {"id":"windows-mono-x86","platform":"windows","backend":"mono","architecture":"x86","supported":True,"certified":False,"plugin":"UnityR1.Mono.dll","loader":"BepInEx 5.4.23.6","installation":"E1 installs the pinned official archive when no existing loader is present and verifies its SHA-256.","real_game_validation":"pending"},
-      {"id":"windows-mono-x64","platform":"windows","backend":"mono","architecture":"x64","supported":True,"certified":False,"plugin":"UnityR1.Mono.dll","loader":"BepInEx 5.4.23.6","installation":"E1 installs the pinned official archive when no existing loader is present and verifies its SHA-256.","real_game_validation":"pending"},
-      {"id":"windows-il2cpp-x64","platform":"windows","backend":"il2cpp","architecture":"x64","supported":True,"certified":False,"plugin":"UnityR1.IL2CPP.dll","loader":"BepInEx 6.0.0-be.793 existente","installation":"E1 adds only its plugin; BepInEx 6 and Doorstop must already be installed and verified.","real_game_validation":"pending"},
-      {"id":"linux-il2cpp-x64","platform":"linux","backend":"il2cpp","architecture":"x64","supported":True,"certified":False,"plugin":"UnityR1.IL2CPP.dll","loader":"BepInEx 6.0.0-be.793 existente","installation":"E1 adds only its plugin; BepInEx 6 and Doorstop must already be installed and verified.","real_game_validation":"pending"},
+      {"id":"windows-mono-x86","platform":"windows","backend":"mono","architecture":"x86","supported":True,"certified":False,"plugin":"UnityR1.Mono.dll","loader":"BepInEx 5.4.23.6","installation":"R1 installs the pinned official archive when no existing loader is present and verifies its SHA-256.","real_game_validation":"pending"},
+      {"id":"windows-mono-x64","platform":"windows","backend":"mono","architecture":"x64","supported":True,"certified":False,"plugin":"UnityR1.Mono.dll","loader":"BepInEx 5.4.23.6","installation":"R1 installs the pinned official archive when no existing loader is present and verifies its SHA-256.","real_game_validation":"pending"},
+      {"id":"windows-il2cpp-x64","platform":"windows","backend":"il2cpp","architecture":"x64","supported":True,"certified":False,"plugin":"UnityR1.IL2CPP.dll","loader":"BepInEx 6.0.0-be.793 existente","installation":"R1 adds only its plugin; BepInEx 6 and Doorstop must already be installed and verified.","real_game_validation":"pending"},
+      {"id":"linux-il2cpp-x64","platform":"linux","backend":"il2cpp","architecture":"x64","supported":True,"certified":False,"plugin":"UnityR1.IL2CPP.dll","loader":"BepInEx 6.0.0-be.793 existente","installation":"R1 adds only its plugin; BepInEx 6 and Doorstop must already be installed and verified.","real_game_validation":"pending"},
     ]
     ui_registry=registry.get("text_surfaces",{}) if isinstance(registry.get("text_surfaces"),dict) else {}
     surfaces=[]
