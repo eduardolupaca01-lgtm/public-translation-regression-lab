@@ -63,22 +63,20 @@ def launch_game(session, plugin_dll: bytes, args=None, *, cwd=None, env=None,
     if session.report.get("architecture") not in {"x86", "x64"}:
         raise ValueError("UNITY_E1_LAUNCH_ARCHITECTURE_UNSUPPORTED")
 
-    plugin_path = Path(session.report["game_root"]) / "BepInEx" / "plugins" / "IA Traductora" / "UnityE1.Mono.dll"
-    if not plugin_path.is_file():
-        session.install(plugin_dll)
-
-    session.prepare()
-    endpoint = session.start_prepared_service(start_worker=start_worker)
-    process_env = os.environ.copy()
-    if env:
-        process_env.update(env)
-    process_env["IA_UNITY_E1_PORT"] = str(endpoint["port"])
-    process_env["IA_UNITY_E1_TOKEN"] = endpoint["token"]
-    executable = session.report["executable"]
-    command = [executable] + list(args or [])
     try:
+        # Idempotent only when E1's install receipt and every owned file still match.
+        session.install(plugin_dll)
+        session.prepare()
+        endpoint = session.start_prepared_service(start_worker=start_worker)
+        process_env = os.environ.copy()
+        if env:
+            process_env.update(env)
+        process_env["IA_UNITY_E1_PORT"] = str(endpoint["port"])
+        process_env["IA_UNITY_E1_TOKEN"] = endpoint["token"]
+        executable = session.report["executable"]
+        command = [executable] + list(args or [])
         process = popen_factory(command, cwd=str(cwd or session.report["game_root"]), env=process_env)
+        return RunningUnityGame(process, session, endpoint)
     except Exception:
         session.close()
         raise
-    return RunningUnityGame(process, session, endpoint)
