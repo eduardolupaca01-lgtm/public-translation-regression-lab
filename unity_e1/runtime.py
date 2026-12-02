@@ -14,7 +14,7 @@ from .loader_installer import install_bepinex5, restore_bepinex5
 
 
 class UnityE1Session:
-    def __init__(self, executable, store_path, translator, model_id, certified_profiles=None):
+    def __init__(self, executable, store_path, translator, model_id, certified_profiles=None, *, pilot_confirmed: bool = False):
         if not isinstance(translator, SharedOpusAdapter):
             raise ValueError("UNITY_E1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
         if model_id != translator.model_id:
@@ -24,7 +24,7 @@ class UnityE1Session:
             registry = Path(__file__).resolve().with_name("compatibility_profiles.json")
             certified_profiles = load_certified_profiles(registry)
         self.certified_profiles = set(certified_profiles)
-        self.pilot_confirmed = bool(pilot_confirmed)
+        self.pilot_confirmed = pilot_confirmed is True
         self.profile = evaluate_profile(self.report, self.certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
@@ -45,6 +45,7 @@ class UnityE1Session:
             self.profile,
             expected_plugin_sha256=plugin_sha256,
             archive_bytes=loader_archive,
+            allow_pilot=self.pilot_confirmed,
         )
 
     def prepare(self):
