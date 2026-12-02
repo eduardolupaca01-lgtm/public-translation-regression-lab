@@ -5,7 +5,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "r2"))
-from unity_pipeline import Queue, run_slice
+from unity_pipeline import Queue
+from segmented_queue import run_slice
 from preparation import build_plan, progress_snapshot
 
 MODEL = "d" * 64
