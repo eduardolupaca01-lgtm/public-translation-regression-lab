@@ -12,6 +12,7 @@ from unity_e1.tests.test_probe import make_pe
 class FakeOpus:
     engine_id = "opus-local"
     is_local = True
+    model_id = "model-e1"
     def translate(self, language, text):
         return text.replace("PLAY", "JUGAR").replace("OPTIONS", "OPCIONES")
 
