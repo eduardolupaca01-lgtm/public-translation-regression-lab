@@ -97,7 +97,7 @@ class LoaderInstallerTests(unittest.TestCase):
             (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
             (bepinex / "UnityE1.loader.json").write_text(
                 json.dumps({"loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
-            install_bepinex5(root, "x64", plugin_bytes(), certified_profile())
+            install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             plugin = root / PLUGIN_RELATIVE
             plugin.write_bytes(b"changed")
             result = restore_bepinex5(root, game_closed=True)
