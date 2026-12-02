@@ -17,6 +17,9 @@ namespace Servidor.UnityE1
             if (loopbackPort < 1024 || loopbackPort > 65535 ||
                 String.IsNullOrEmpty(sessionToken) || sessionToken.Length != 64)
                 throw new ArgumentException("invalid E1 session");
+            foreach (char c in sessionToken)
+                if (!Uri.IsHexDigit(c))
+                    throw new ArgumentException("invalid E1 session token");
             port = loopbackPort;
             token = sessionToken;
         }
