@@ -2,7 +2,19 @@ name: Public safe translation regression checks
 
 on:
   push:
+    paths-ignore:
+      - "unity_e1/**"
+      - "tools/unity_e1_test_runner.py"
+      - "tools/unity_e1_loader_smoke.py"
+      - "tools/package_unity_e1_mono.ps1"
+      - ".github/workflows/unity-e1.yml"
   pull_request:
+    paths-ignore:
+      - "unity_e1/**"
+      - "tools/unity_e1_test_runner.py"
+      - "tools/unity_e1_loader_smoke.py"
+      - "tools/package_unity_e1_mono.ps1"
+      - ".github/workflows/unity-e1.yml"
   workflow_dispatch:
 
 permissions:
