@@ -59,6 +59,7 @@ foreach ($Architecture in @("x64", "x86")) {
     New-Item -ItemType Directory -Force -Path $PluginDirectory | Out-Null
     Copy-Item -LiteralPath $PluginPath -Destination (Join-Path $PluginDirectory "UnityE1.Mono.dll") -Force
 
+    $PluginHash = (Get-FileHash -Algorithm SHA256 -Path $PluginPath).Hash.ToLowerInvariant()
     $Marker = @{
         schema = "unity-e1-loader-marker-v1"
         loader = "bepinex"
@@ -67,6 +68,7 @@ foreach ($Architecture in @("x64", "x86")) {
         architecture = $Architecture
         owned_by_unity_e1 = $true
         official_archive_sha256 = $ActualHash
+        plugin_sha256 = $PluginHash
     } | ConvertTo-Json -Depth 5
     Set-Content -LiteralPath (Join-Path $Stage "BepInEx/UnityE1.loader.json") -Value $Marker -Encoding utf8NoBOM
 
