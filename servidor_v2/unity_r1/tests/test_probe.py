@@ -170,7 +170,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(inspect_game(exe)["backend"], "ambiguous")
 
     def test_version_parser_covers_old_intermediate_lts_and_current_formats(self):
-        versions = ["1.6.0f1", "2.6.0f1", "3.5.7f1", "4.7.2f1", "5.6.7f1", "2017.4.40f1", "2018.4.36f1", "2019.4.40f1", "2020.3.48f1", "2021.3.45f1", "2022.3.0c1", "2022.3.0x", "2022.3.17f1", "2023.2.20f1", "2024.1.0f1", "6000.0.10f1", "6000.3.28f1", "6000.6.11f1"]
+        versions = ["1.6.0f1", "2.6.0f1", "3.5.7f1", "4.7.2f1", "5.6.7f1", "2017.4.40f1", "2018.4.36f1", "2019.4.40f1", "2020.3.48f1", "2021.3.45f1", "2022.3.0c1", "2022.3.0x", "2022.3.17f1", "2023.2.20f1", "2024.1.0f1", "6000.0.10f1", "6000.3.28f1", "6000.6.11f1", "10000.1.2f1", "2022.3.0b12"]
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
             for index, version in enumerate(versions):
@@ -187,9 +187,10 @@ class ProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "large-player.bin"
             with path.open("wb") as stream:
-                stream.write(b"Unity 6000.6.11f1\\0")
                 stream.truncate(64 * 1024 * 1024 + 1)
-            self.assertIn("6000.6.11f1", _read_version(path))
+                stream.seek(64 * 1024 * 1024 - 32)
+                stream.write(b"Unity 10000.1.2f1\\0")
+            self.assertIn("10000.1.2f1", _read_version(path))
 
     def test_version_parser_keeps_base_version_and_ignores_unity_suffix(self):
         with tempfile.TemporaryDirectory() as td:
