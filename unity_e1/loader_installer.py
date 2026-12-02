@@ -50,12 +50,28 @@ def _safe_directory(path: Path, create: bool = False) -> None:
         raise ValueError("UNITY_E1_DIRECTORY_MISSING")
 
 
-def _ensure_parents(root: Path, parent: Path) -> None:
+def _ensure_parents(root: Path, parent: Path, created: list[Path] | None = None) -> None:
     relative = parent.relative_to(root)
     current = root
     for part in relative.parts:
         current = current / part
+        existed = current.exists() or current.is_symlink()
         _safe_directory(current, create=True)
+        if not existed and created is not None:
+            created.append(current)
+
+
+def _parents_safe(root: Path, parent: Path) -> bool:
+    try:
+        relative = parent.relative_to(root)
+        current = root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink() or not current.is_dir():
+                return False
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def _sha(data: bytes) -> str:
@@ -137,12 +153,20 @@ def _read_existing_loader_version(root: Path) -> str | None:
 def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
                   loader_installed_by_e1: bool, archive_sha256: str | None) -> dict:
     sidecar_manifest = root / INSTALL_MANIFEST_RELATIVE
-    _ensure_parents(root, sidecar_manifest.parent)
+    created_dirs: list[Path] = []
+    _ensure_parents(root, sidecar_manifest.parent, created_dirs)
     if sidecar_manifest.exists() or sidecar_manifest.is_symlink():
         if sidecar_manifest.is_file() and not sidecar_manifest.is_symlink():
             try:
                 previous = json.loads(sidecar_manifest.read_text(encoding="utf-8"))
-                if previous.get("profile_key") == profile_key and previous.get("plugin_sha256") == _sha(files[PLUGIN_RELATIVE]):
+                intact = previous.get("schema") == "unity-e1-loader-install-v1" and previous.get("profile_key") == profile_key and previous.get("plugin_sha256") == _sha(files[PLUGIN_RELATIVE])
+                for relative, record in previous.get("files", {}).items():
+                    safe = _safe_relative(relative)
+                    target = root.joinpath(*safe.parts)
+                    if not _parents_safe(root, target.parent) or target.is_symlink() or not target.is_file() or _sha_file(target) != record.get("sha256"):
+                        intact = False
+                        break
+                if intact:
                     return {"schema": "unity-e1-loader-install-v1", "state": "already-installed", "files": previous.get("files", {})}
             except Exception:
                 pass
@@ -155,7 +179,7 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
         for relative, payload in sorted(files.items()):
             safe = _safe_relative(relative)
             target = root.joinpath(*safe.parts)
-            _ensure_parents(root, target.parent)
+            _ensure_parents(root, target.parent, created_dirs)
             if target.exists() or target.is_symlink():
                 raise ValueError("UNITY_E1_INSTALL_TARGET_EXISTS:" + relative)
             fd, temp_name = tempfile.mkstemp(prefix=".unity-e1-", dir=str(target.parent))
@@ -201,6 +225,11 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
                 target.unlink(missing_ok=True)
             except OSError:
                 pass
+        for directory in sorted(set(created_dirs), key=lambda p: len(p.parts), reverse=True):
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
         raise
 
 
@@ -209,7 +238,9 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
                     fetcher=None) -> dict:
     if not profile.get("installable") or profile.get("state") != "certified":
         raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
-    if not isinstance(plugin_dll, bytes) or not plugin_dll or len(plugin_dll) > MAX_SINGLE_FILE_BYTES:
+    if not str(profile.get("key", "")).startswith("platform=windows;"):
+        raise ValueError("UNITY_E1_PROFILE_PLATFORM_UNSUPPORTED")
+    if not isinstance(plugin_dll, bytes) or len(plugin_dll) < 256 or len(plugin_dll) > MAX_SINGLE_FILE_BYTES or plugin_dll[:2] != b"MZ":
         raise ValueError("UNITY_E1_PLUGIN_PAYLOAD_INVALID")
     requested_root = Path(game_root).expanduser().absolute()
     if requested_root.is_symlink():
@@ -225,6 +256,8 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
         raise ValueError("UNITY_E1_LOADER_ARCHITECTURE_UNSUPPORTED")
 
     bepinex_dir = root / "BepInEx"
+    if bepinex_dir.is_symlink():
+        raise ValueError("UNITY_E1_EXISTING_LOADER_LINKED")
     loader_installed_by_e1 = not _directory_exists(bepinex_dir)
     archive_sha256 = None
     files: dict[str, bytes] = {}
@@ -271,8 +304,8 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
         return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_GAME_ROOT_LINKED"]}
     root = requested_root.resolve(strict=True)
     manifest_path = root / INSTALL_MANIFEST_RELATIVE
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_MISSING"]}
+    if not _parents_safe(root, manifest_path.parent) or manifest_path.is_symlink() or not manifest_path.is_file():
+        return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_MISSING_OR_UNSAFE"]}
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except Exception:
