@@ -24,8 +24,11 @@ class FakePreparation:
 
 
 class FakeSession:
-    def __init__(self, installable=True, platform="windows", backend="mono", arch="x64", gate_active=True):
+    def __init__(self, installable=True, platform="windows", backend="mono", arch="x64", gate_active=True, pilot_confirmed=False):
         self.profile = {"state":"certified" if installable else "detected-not-certified","installable":installable}
+        self.pilot_confirmed = pilot_confirmed
+        if pilot_confirmed:
+            self.profile.update({"state":"pilot-eligible","installable":False,"pilot_available":True})
         self.report = {"platform":platform,"backend":backend,"architecture":arch,
                        "executable":"C:/Games/Demo/Demo.exe","game_root":"C:/Games/Demo"}
         self.installed = False
@@ -88,6 +91,20 @@ class LauncherTests(unittest.TestCase):
                               popen_factory=lambda command, cwd, env: FakeProcess(command, cwd, env))
         self.assertIsNotNone(running)
         self.assertTrue(session.started)
+
+    def test_pilot_launch_requires_explicit_confirmation(self):
+        plugin = b"MZ" + b"\0"*510
+        blocked = FakeSession(installable=False, pilot_confirmed=False)
+        with self.assertRaisesRegex(ValueError, "PILOT_CONFIRMED"):
+            prepare_game(blocked, plugin, hashlib.sha256(plugin).hexdigest(),
+                         popen_factory=lambda *_a, **_k: None)
+        self.assertFalse(blocked.installed)
+
+        confirmed = FakeSession(installable=False, pilot_confirmed=True)
+        pending = prepare_game(confirmed, plugin, hashlib.sha256(plugin).hexdigest(),
+                               popen_factory=lambda *_a, **_k: None)
+        self.assertTrue(confirmed.installed and confirmed.prepared and confirmed.started)
+        self.assertIsNone(pending.running)
 
     def test_uncertified_or_il2cpp_profile_never_launches(self):
         for session in (FakeSession(installable=False), FakeSession(backend="il2cpp")):
