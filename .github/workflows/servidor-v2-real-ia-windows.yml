@@ -1,3 +1,4 @@
+# Unity R1 final clean delivery trigger: compile/package only; approved Unity suites are not replayed.
 name: Servidor Unity R1 - full multi-engine Windows x64 delivery
 on:
   push:
