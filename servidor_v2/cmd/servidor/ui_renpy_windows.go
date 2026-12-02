@@ -40,7 +40,8 @@ func iaSwitchProgram(ui *iaUI,section int){
  for _,h:=range []uintptr{ui.webInfo,ui.webInput,ui.webBrowse,ui.webInstall,ui.webLogs,ui.webStatus}{show(h,section==2)}
  for _,h:=range []uintptr{ui.renpyInfo,ui.renpyInput,ui.renpyBrowse,ui.renpyInstall,ui.renpyRecover,ui.renpyCheck,ui.renpyLogs,ui.renpyStatus}{show(h,section==0)}
  for _,h:=range []uintptr{ui.godotInfo,ui.godotInput,ui.godotBrowse,ui.godotInstall,ui.godotRecover,ui.godotCheck,ui.godotLogs,ui.godotStatus}{show(h,section==3)}
- for _,h:=range []uintptr{ui.unityInfo,ui.unityOriginalInput,ui.unityOriginalBrowse,ui.unityCopyInput,ui.unityCopyBrowse,ui.unityInspect,ui.unityStart,ui.unityPlayNow,ui.unityCancel,ui.unityRestore,ui.unityStatusBtn,ui.unityLogs,ui.unityStatus}{show(h,section==4)}
+ for _,h:=range []uintptr{ui.unityInfo,ui.unityCopyInput,ui.unityCopyBrowse,ui.unityStart,ui.unityPlayNow,ui.unityCancel,ui.unityRestore,ui.unityStatusBtn,ui.unityLogs,ui.unityStatus}{show(h,section==4)}
+	if section==4 { iaUnityRefresh(ui) }
  label:=[]string{"REN'PY","RPG","WEB","GODOT","UNITY"}[section]
  if ui.sectionLabel!=0{iaSet(ui.sectionLabel,label)}
  iaRefreshRPGActions(ui);iaRefreshWebActions(ui);iaRefreshRenpy(ui);iaRefreshGodot(ui);iaUnityRefresh(ui)
