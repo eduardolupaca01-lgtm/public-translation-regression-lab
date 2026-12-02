@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from unity_e1.probe import inspect_game, pe_architecture, binary_architecture
-from unity_e1.profiles import evaluate_profile, profile_key
+from unity_r1.probe import inspect_game, pe_architecture, binary_architecture
+from unity_r1.profiles import evaluate_profile, profile_key
 
 
 def make_pe(path: Path, machine=0x8664):
@@ -183,7 +183,7 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual(report["unity_version"],version)
 
     def test_large_player_files_are_still_scanned_for_version_metadata(self):
-        from unity_e1.probe import _read_version
+        from unity_r1.probe import _read_version
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "large-player.bin"
             with path.open("wb") as stream:
