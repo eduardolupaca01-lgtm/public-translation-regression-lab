@@ -12,7 +12,7 @@ def make_pe(path: Path, machine=0x8664):
     data[0x3C:0x40] = (128).to_bytes(4, "little")
     data[128:132] = b"PE\0\0"
     data[132:134] = machine.to_bytes(2, "little")
-    magic = 0x10B if machine == 0x14C else 0x20B
+    magic = 0x10B if machine in (0x14C, 0x01C0, 0x01C2, 0x01C4) else 0x20B
     data[152:154] = magic.to_bytes(2, "little")
     data.extend(b"Unity 2022.3.17f1\0")
     path.write_bytes(data)
@@ -50,14 +50,14 @@ def make_fat_macho(path: Path):
 class ProbeTests(unittest.TestCase):
     def test_pe_architectures(self):
         with tempfile.TemporaryDirectory() as td:
-            for machine, expected in ((0x14C, "x86"), (0x8664, "x64"), (0xAA64, "arm64")):
+            for machine, expected in ((0x14C, "x86"), (0x8664, "x64"), (0xAA64, "arm64"), (0x01C4, "arm32")):
                 path = Path(td) / f"{expected}.exe"
                 make_pe(path, machine)
                 self.assertEqual(pe_architecture(path)[0], expected)
 
     def test_elf_architectures(self):
         with tempfile.TemporaryDirectory() as td:
-            for machine, expected in ((3, "x86"), (62, "x64"), (183, "arm64")):
+            for machine, expected in ((3, "x86"), (62, "x64"), (40, "arm32"), (183, "arm64")):
                 path = Path(td) / f"{expected}.bin"
                 make_elf(path, machine)
                 self.assertEqual(binary_architecture(path)[0], expected)
@@ -67,6 +67,8 @@ class ProbeTests(unittest.TestCase):
             path = Path(td) / "Game"
             make_macho(path)
             self.assertEqual(binary_architecture(path)[0], "x64")
+            make_macho(path, cpu=12)
+            self.assertEqual(binary_architecture(path)[0], "arm32")
             make_fat_macho(path)
             self.assertEqual(binary_architecture(path)[0], "universal")
 
@@ -144,7 +146,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(inspect_game(exe)["backend"], "ambiguous")
 
     def test_version_parser_covers_old_intermediate_lts_and_current_formats(self):
-        versions = ["3.5.7f1", "4.7.2f1", "5.6.7f1", "2017.4.40f1", "2018.4.36f1", "2019.4.40f1", "2020.3.48f1", "2021.3.45f1", "2022.3.17f1", "2023.2.20f1", "2024.1.0f1", "6000.0.10f1"]
+        versions = ["1.6.0f1", "2.6.0f1", "3.5.7f1", "4.7.2f1", "5.6.7f1", "2017.4.40f1", "2018.4.36f1", "2019.4.40f1", "2020.3.48f1", "2021.3.45f1", "2022.3.17f1", "2023.2.20f1", "2024.1.0f1", "6000.0.10f1"]
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
             for index, version in enumerate(versions):
