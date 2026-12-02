@@ -57,3 +57,5 @@ jobs:
           path: servidor_v2/unity_r1/unity-r1-test-receipt.json
           if-no-files-found: error
           retention-days: 30
+
+# Re-run full Unity R1 contracts and Windows delivery after inventory/prepared-only fixes.
