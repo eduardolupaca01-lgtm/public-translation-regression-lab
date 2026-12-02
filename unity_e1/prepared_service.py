@@ -58,6 +58,9 @@ class PreparedService:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            def setup(self):
+                super().setup()
+                self.connection.settimeout(3.0)
             def log_message(self, *_args):
                 pass
             def _send(self, status, value):
