@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from unity_e1.installer import install_sidecar, restore_sidecar, SIDECAR
-from unity_e1.presentation import valid_translation
+from unity_r1.installer import install_sidecar, restore_sidecar, SIDECAR
+from unity_r1.presentation import valid_translation
 
 
 class InstallAndPresentationTests(unittest.TestCase):
@@ -12,27 +12,27 @@ class InstallAndPresentationTests(unittest.TestCase):
 
     def test_install_requires_exact_certified_profile(self):
         profile={"key":"mono-x64","state":"detected-not-certified","installable":False}
-        with self.assertRaisesRegex(ValueError,"UNITY_E1_PROFILE_NOT_CERTIFIED"):
-            install_sidecar(self.root,{"UnityE1.dll":b"plugin"},profile)
+        with self.assertRaisesRegex(ValueError,"UNITY_R1_PROFILE_NOT_CERTIFIED"):
+            install_sidecar(self.root,{"UnityR1.dll":b"plugin"},profile)
 
     def test_install_restore_owned_sidecar_only(self):
         game=(self.root/"Game.exe"); game.write_bytes(b"original-game")
         profile={"key":"mono-x64-fixture","state":"certified","installable":True}
-        manifest=install_sidecar(self.root,{"UnityE1.dll":b"plugin-binary","config/e1.json":b"{}"},profile)
+        manifest=install_sidecar(self.root,{"UnityR1.dll":b"plugin-binary","config/e1.json":b"{}"},profile)
         self.assertEqual((self.root/"Game.exe").read_bytes(),b"original-game")
-        self.assertEqual(manifest["schema"],"unity-e1-install-v1")
+        self.assertEqual(manifest["schema"],"unity-r1-install-v1")
         result=restore_sidecar(self.root)
         self.assertTrue(result["restored"])
-        self.assertFalse((self.root/SIDECAR/"UnityE1.dll").exists())
+        self.assertFalse((self.root/SIDECAR/"UnityR1.dll").exists())
         self.assertEqual((self.root/"Game.exe").read_bytes(),b"original-game")
 
     def test_restore_refuses_modified_file(self):
         profile={"key":"fixture","state":"certified","installable":True}
-        install_sidecar(self.root,{"UnityE1.dll":b"plugin"},profile)
-        target=self.root/SIDECAR/"UnityE1.dll"; target.write_bytes(b"foreign-change")
+        install_sidecar(self.root,{"UnityR1.dll":b"plugin"},profile)
+        target=self.root/SIDECAR/"UnityR1.dll"; target.write_bytes(b"foreign-change")
         result=restore_sidecar(self.root)
         self.assertFalse(result["restored"])
-        self.assertIn("UnityE1.dll",result["conflicts"])
+        self.assertIn("UnityR1.dll",result["conflicts"])
         self.assertEqual(target.read_bytes(),b"foreign-change")
 
     def test_restore_is_all_or_nothing_on_conflict(self):
