@@ -1,11 +1,11 @@
-// Read-only loopback client for the Unity E1 prepared-only service.
+// Read-only loopback client for the Unity R1 prepared-only service.
 // Uses .NET 3.5-compatible WebRequest APIs and a narrow JSON codec.
 using System;
 using System.IO;
 using System.Net;
 using System.Text;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
     public sealed class LoopbackPreparedStore : IPreparedTranslationStore
     {
