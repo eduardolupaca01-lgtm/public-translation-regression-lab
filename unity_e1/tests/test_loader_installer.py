@@ -156,7 +156,9 @@ class LoaderInstallerTests(unittest.TestCase):
                 if path == manifest_path:
                     raise PermissionError("simulated manifest delete failure")
                 return original_unlink(path, *args, **kwargs)
-            with patch.object(Path, "unlink", new=fail_on_manifest):
+            # Patch the concrete platform path class; Path is a factory class on
+            # Windows/macOS and patching it does not intercept concrete unlink calls.
+            with patch.object(type(manifest_path), "unlink", new=fail_on_manifest):
                 result = restore_bepinex5(root, game_closed=True)
             self.assertFalse(result["restored"])
             self.assertEqual(plugin.read_bytes(), plugin_bytes())
