@@ -1,0 +1,78 @@
+# Unity E1 — contrato de integración con el Servidor
+
+Este documento define el límite entre el host del Servidor y el motor Unity E1. El host distribuible y el worker OPUS real no están contenidos en este repositorio público de regresiones; el contrato no inventa rutas ni sustituye el worker por un proveedor remoto.
+
+## 1. Identidad del motor
+
+El host registra UnityE1EngineAdapter con:
+
+- engine_id = "unity"
+- adapter_generation = "E1"
+- protocol_version = "1"
+
+La detección llama a detect(executable) y devuelve la versión exacta encontrada, plataforma, backend Mono/IL2CPP, arquitectura, cargadores y huella SHA-256 del ejecutable. Detectar no equivale a certificar.
+
+## 2. Contrato OPUS compartido
+
+El host inyecta la instancia OPUS local ya creada por el Servidor. La instancia debe exponer:
+
+- engine_id == "opus-local"
+- is_local is True
+- model_id estable y no vacío
+- translate(source_language, source_text) -> str
+- validate_translation(source_language, source_text, result) -> True
+
+Si falta una de estas garantías, E1 rechaza la sesión. No se crea otro traductor y no existe fallback remoto. El validador semántico sigue siendo propiedad del OPUS del Servidor.
+
+## 3. Preparar antes de abrir el juego
+
+El host entrega al adaptador:
+
+1. Ruta del ejecutable detectado.
+2. Ruta SQLite propia de E1.
+3. SharedOpusAdapter construido con la instancia local.
+4. model_id idéntico al del worker OPUS.
+5. DLL E1 de un paquete verificado y su SHA-256 esperado.
+
+create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, la sesión no es instalable.
+
+prepare(...) instala/verifica el paquete de forma idempotente, inventaría los recursos, crea la cola de preparación y arranca el servicio local. Devuelve PendingUnityLaunch: el juego todavía no se ha abierto.
+
+## 4. Ventana de preparación y Jugar ahora
+
+El host consulta pending.progress() para mostrar el estado. El plan prepara primero hasta 48 entradas elegibles y mantiene el resto en cola. La puerta inicial se cierra cuando termina ese lote o al alcanzar 25 segundos.
+
+- Al vencer el tiempo, el host puede llamar a pending.launch_if_ready().
+- El botón Jugar ahora llama a pending.play_now().
+- Cancelar antes de lanzar llama a pending.cancel(), detiene el worker y restaura solo los archivos E1 que sigan coincidiendo con su hash.
+- wait_and_launch() existe como ruta de conveniencia para automatización, no para ocultar el estado de preparación a la UI.
+
+La cola de fondo continúa después de abrir el juego. Un fallo de caché no crea trabajos nuevos.
+
+## 5. Sesión del plugin nativo
+
+El host pasa al proceso del juego dos variables de entorno:
+
+- IA_UNITY_E1_PORT: puerto efímero del servicio local.
+- IA_UNITY_E1_TOKEN: token aleatorio de sesión de 256 bits.
+
+El servicio escucha únicamente en 127.0.0.1, rechaza Origin, exige X-IA-Token, limita concurrencia y publica solamente /v1/prepared-lookup y /v1/status. No publica /translate ni /v1/request.
+
+El plugin consulta únicamente traducciones ya preparadas. El acceso a red se ejecuta fuera del hilo de Unity; la lectura y modificación de componentes Unity ocurre en Update, en el hilo principal. Si no hay traducción válida, se conserva el texto original.
+
+## 6. Cierre y restauración
+
+Al terminar el proceso, el host debe esperar a que el juego esté cerrado, cerrar el servicio y el worker, y llamar a restore(session, game_closed=True). Si el worker no se detuvo o el juego sigue abierto, la restauración no se fuerza. Si cualquier archivo administrado fue modificado desde la instalación, E1 conserva todo y devuelve un conflicto en vez de borrar datos ajenos.
+
+## 7. Qué falta en el repositorio del host
+
+La integración final no puede declararse terminada hasta que el código fuente autorizado del host del Servidor:
+
+- registre el motor unity / E1;
+- inyecte el worker OPUS local real y su validador semántico;
+- entregue la DLL y el hash del paquete firmado/verificado;
+- conecte la UI de preparación, progreso, Jugar ahora y cancelar;
+- inicie el juego con las dos variables de sesión;
+- recoja recibos de aceptación de juegos reales.
+
+El CI de este repositorio prueba contratos con dobles controlados. No certifica por sí solo la integración con el ejecutable distribuible del Servidor ni la carga en un juego real.
