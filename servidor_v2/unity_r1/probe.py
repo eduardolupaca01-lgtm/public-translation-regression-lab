@@ -9,11 +9,10 @@ import sys
 from pathlib import Path
 
 UNITY_VERSION = re.compile(
-    rb"(?<![0-9])((?:[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}[abfcp][0-9]{1,5}|"
-    rb"[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}x))(?:-[A-Za-z0-9._-]+)?(?![A-Za-z0-9])",
+    rb"(?<![0-9])((?:[0-9]+\.[0-9]+\.[0-9]+[abfcp][0-9]+|"
+    rb"[0-9]+\.[0-9]+\.[0-9]+x))(?:-[A-Za-z0-9._-]+)?(?![A-Za-z0-9])",
     re.I,
 )
-SEMVER = re.compile(rb"(?<![0-9])([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)(?![0-9])")
 LOADER_MARKERS = {
     "bepinex": ("BepInEx", "BepInEx/core", "BepInEx/plugins"),
     "melonloader": ("MelonLoader", "MelonLoader/Il2CppAssemblies"),
@@ -21,7 +20,7 @@ LOADER_MARKERS = {
     "unityinjector": ("UnityInjector",),
     "reipatcher": ("ReiPatcher",),
 }
-MAX_VERSION_SCAN = 64 * 1024 * 1024
+VERSION_SCAN_CHUNK = 4 * 1024 * 1024
 
 
 def _regular_file(path: Path) -> bool:
@@ -150,24 +149,32 @@ def pe_architecture(path: Path) -> tuple[str, str]:
 
 
 def _read_version(path: Path) -> list[str]:
+    """Find Unity version metadata across the entire candidate file.
+
+    Read in chunks so large player executables do not get skipped or loaded
+    wholly into memory. A small overlap preserves signatures crossing chunks.
+    """
     try:
-        size = path.stat().st_size
-        if size <= 0:
+        if path.stat().st_size <= 0:
             return []
-        # Scan a bounded prefix even when the player executable is larger.
+        found: list[str] = []
+        overlap = b""
+        text_pattern = re.compile(
+            r"(?<![0-9])((?:[0-9]+\.[0-9]+\.[0-9]+[abfcp][0-9]+|"
+            r"[0-9]+\.[0-9]+\.[0-9]+x))(?:-[A-Za-z0-9._-]+)?(?![A-Za-z0-9])",
+            re.I,
+        )
         with path.open("rb") as stream:
-            raw = stream.read(MAX_VERSION_SCAN)
-        found = [m.group(1).decode("ascii", "strict") for m in UNITY_VERSION.finditer(raw)]
-        try:
-            decoded = raw.decode("utf-16le", "ignore")
-            text_pattern = re.compile(
-                r"(?<![0-9])((?:[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}[abfcp][0-9]{1,5}|"
-                r"[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}x))(?:-[A-Za-z0-9._-]+)?(?![A-Za-z0-9])",
-                re.I,
-            )
-            found.extend(m.group(1) for m in text_pattern.finditer(decoded))
-        except UnicodeError:
-            pass
+            while True:
+                chunk = stream.read(VERSION_SCAN_CHUNK)
+                if not chunk:
+                    break
+                raw = overlap + chunk
+                found.extend(match.group(1).decode("ascii", "strict") for match in UNITY_VERSION.finditer(raw))
+                for encoding in ("utf-16le", "utf-16be"):
+                    decoded = raw.decode(encoding, "ignore")
+                    found.extend(match.group(1) for match in text_pattern.finditer(decoded))
+                overlap = raw[-512:]
         return list(dict.fromkeys(found))
     except (OSError, UnicodeError):
         return []
