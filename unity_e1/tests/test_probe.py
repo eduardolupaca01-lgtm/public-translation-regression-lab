@@ -161,9 +161,25 @@ class ProbeTests(unittest.TestCase):
     def test_profile_detection_never_certifies_automatically(self):
         report = {"platform":"windows", "unity_version":"5.3.8f1", "version_confidence":"exact", "backend":"mono", "architecture":"x86", "executable_sha256":"a"*64, "loaders":[]}
         profile = evaluate_profile(report)
-        self.assertEqual(profile["state"], "detected-not-certified")
+        self.assertEqual(profile["state"], "pilot-eligible")
         self.assertFalse(profile["installable"])
+        self.assertTrue(profile["pilot_available"])
         self.assertEqual(profile_key(report), "platform=windows;unity=5.3.8f1;backend=mono;arch=x86;loader=bepinex@5.4.23.6")
+
+    def test_identified_linux_arm32_and_il2cpp_profiles_are_not_misreported_as_unknown(self):
+        cases = [
+            {"platform":"linux","unity_version":"2022.3.17f1","version_confidence":"exact",
+             "backend":"mono","architecture":"arm32","executable_sha256":"c"*64,"loaders":[]},
+            {"platform":"windows","unity_version":"2022.3.17f1","version_confidence":"exact",
+             "backend":"il2cpp","architecture":"x64","executable_sha256":"d"*64,"loaders":[]},
+            {"platform":"macos","unity_version":"2022.3.17f1","version_confidence":"exact",
+             "backend":"mono","architecture":"arm64","executable_sha256":"e"*64,"loaders":[]},
+        ]
+        for report in cases:
+            profile = evaluate_profile(report)
+            self.assertEqual(profile["state"], "detected-not-supported-by-current-adapter")
+            self.assertFalse(profile["pilot_available"])
+            self.assertFalse(profile["installable"])
 
     def test_ambiguous_version_evidence_never_allows_install(self):
         report = {"platform":"windows","unity_version":"2022.3.17f1",
