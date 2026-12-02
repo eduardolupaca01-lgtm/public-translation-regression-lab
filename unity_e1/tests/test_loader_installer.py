@@ -152,7 +152,8 @@ class LoaderInstallerTests(unittest.TestCase):
             plugin = root / PLUGIN_RELATIVE
             manifest_path = root / INSTALL_MANIFEST_RELATIVE
             def fail_on_manifest(path):
-                if path == manifest_path:
+                if (path.name == "loader-install.json" and path.parent.name == "UnityE1"
+                        and path.parent.parent.name == ".local"):
                     raise PermissionError("simulated manifest delete failure")
                 path.unlink()
             # Inject at E1's owned-file boundary instead of patching OS-specific
