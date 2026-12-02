@@ -3,9 +3,9 @@ using System;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
-    public sealed class UnityE1UguiSurface : IUnityTextSurface
+    public sealed class UnityR1UguiSurface : IUnityTextSurface
     {
         private readonly Text text;
         private sealed class Snapshot
@@ -17,7 +17,7 @@ namespace Servidor.UnityE1
             public VerticalWrapMode Vertical;
         }
 
-        public UnityE1UguiSurface(Text component) { text = component; }
+        public UnityR1UguiSurface(Text component) { text = component; }
         public string CacheKey { get { return text == null ? "destroyed" : text.GetInstanceID().ToString(); } }
         public string CurrentText { get { return text == null ? null : text.text; } }
         public bool IsAlive { get { return text != null && text.gameObject.activeInHierarchy; } }
