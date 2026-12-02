@@ -58,6 +58,8 @@ class UnityE1Session:
             selected_root = Path(self.report["game_root"]).resolve(strict=True)
             selected_data = Path(self.report["data_directory"]).resolve(strict=True)
             original_data = original_root / selected_data.name
+            if selected_data.is_symlink() or not selected_data.is_dir():
+                return False
             if original_data.is_symlink() or not original_data.is_dir():
                 return False
             if original_root == selected_root:
@@ -88,13 +90,34 @@ class UnityE1Session:
                 "Managed/UnityEngine.dll",
                 "il2cpp_data/Metadata/global-metadata.dat",
             )
+            def safe_marker(base: Path, relative: str) -> Path | None:
+                candidate = base / relative
+                current = base
+                for part in Path(relative).parts[:-1]:
+                    current = current / part
+                    if current.is_symlink() or not current.is_dir():
+                        return None
+                if candidate.is_symlink() or not candidate.is_file():
+                    return None
+                return candidate
+
             for relative in markers:
-                selected_marker = selected_data / relative
-                original_marker = original_data / relative
-                if (selected_marker.is_file() and not selected_marker.is_symlink()
-                        and original_marker.is_file() and not original_marker.is_symlink()):
-                    if hashlib.sha256(selected_marker.read_bytes()).digest() == hashlib.sha256(original_marker.read_bytes()).digest():
-                        return True
+                selected_marker = safe_marker(selected_data, relative)
+                original_marker = safe_marker(original_data, relative)
+                if selected_marker is None or original_marker is None:
+                    continue
+                if selected_marker.stat().st_size != original_marker.stat().st_size:
+                    continue
+                left = hashlib.sha256()
+                with selected_marker.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        left.update(chunk)
+                right = hashlib.sha256()
+                with original_marker.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        right.update(chunk)
+                if left.digest() == right.digest():
+                    return True
             return False
         except (OSError, ValueError):
             return False
