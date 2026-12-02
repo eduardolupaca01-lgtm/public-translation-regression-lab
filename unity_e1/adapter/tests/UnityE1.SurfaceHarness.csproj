@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);SYSLIB0014</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../UnityE1PreparedText.cs" Link="UnityE1PreparedText.cs" />
+    <Compile Include="../UnityE1TextContract.cs" Link="UnityE1TextContract.cs" />
+    <Compile Include="../UnityE1ReflectionSurface.cs" Link="UnityE1ReflectionSurface.cs" />
+    <Compile Include="../UnityE1UiToolkitSurface.cs" Link="UnityE1UiToolkitSurface.cs" />
+    <Compile Include="../UnityE1NGuISurface.cs" Link="UnityE1NGuISurface.cs" />
+    <Compile Include="../UnityE1TextMeshSurface.cs" Link="UnityE1TextMeshSurface.cs" />
+    <Compile Include="../UnityE1SurfaceFactory.cs" Link="UnityE1SurfaceFactory.cs" />
+    <Compile Include="../UnityE1ValueResolver.cs" Link="UnityE1ValueResolver.cs" />
+    <Compile Include="../UnityE1ImGuiHooks.cs" Link="UnityE1ImGuiHooks.cs" />
+    <Compile Include="../LoopbackPreparedStore.cs" Link="LoopbackPreparedStore.cs" />
+  </ItemGroup>
+</Project>

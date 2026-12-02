@@ -12,11 +12,12 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertIn("presenter.Pump()", source)
         self.assertIn('PatchTextType("UnityEngine.UI.Text")', source)
         self.assertIn('PatchTextType("TMPro.TMP_Text")', source)
-        self.assertIn('patchedTypeNames.Count < 2', source)
+        self.assertIn('PatchTextType("UnityEngine.TextMesh")', source)
+        self.assertIn('PatchTextType("UILabel")', source)
+        self.assertIn('PatchTextType("UnityEngine.UIElements.TextElement")', source)
         self.assertIn("PatchStringSetTextMethods", source)
-        self.assertIn('method.Name != "SetText"', source)
-        self.assertIn("parameters[0].ParameterType != typeof(string)", source)
-        self.assertIn("patchedMethods", source)
+        self.assertIn("PatchImGuiMethods", source)
+        self.assertIn("UnityE1SurfaceFactory.Create", source)
         self.assertNotIn("using UnityEngine.UI;", source)
 
     def test_reflection_surface_excludes_editable_fields_and_checks_layout(self):
@@ -25,6 +26,34 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertIn("TMPro.TMP_InputField", source)
         self.assertIn("preferredWidth", source)
         self.assertIn("preferredHeight", source)
+
+    def test_ui_toolkit_adapter_measures_text_and_excludes_text_fields(self):
+        source = (ROOT / "adapter" / "UnityE1UiToolkitSurface.cs").read_text(encoding="utf-8")
+        self.assertIn("MeasureTextSize", source)
+        self.assertIn("TextInputBaseField", source)
+        self.assertIn("worldBound", source)
+
+    def test_ngui_adapter_uses_printed_size_and_excludes_uiinput(self):
+        source = (ROOT / "adapter" / "UnityE1NGuISurface.cs").read_text(encoding="utf-8")
+        self.assertIn("printedSize", source)
+        self.assertIn("UIInput", source)
+        self.assertIn("originalWidth", source)
+        self.assertIn("originalHeight", source)
+
+    def test_textmesh_adapter_preserves_existing_geometry(self):
+        source = (ROOT / "adapter" / "UnityE1TextMeshSurface.cs").read_text(encoding="utf-8")
+        self.assertIn("UnityEngine.Renderer", source)
+        self.assertIn("originalWidth", source)
+        self.assertIn("originalHeight", source)
+        self.assertIn("SetText(original)", source)
+
+    def test_imgui_hooks_only_target_display_labels_and_keep_gui_content(self):
+        source = (ROOT / "adapter" / "UnityE1ImGuiHooks.cs").read_text(encoding="utf-8")
+        self.assertIn("BeforeLabel", source)
+        self.assertIn("UnityEngine.GUIContent", source)
+        self.assertIn("CloneContent", source)
+        self.assertNotIn("TextField", source)
+        self.assertIn("TryResolve", source)
 
     def test_loopback_client_uses_cache_first_runtime_lookup(self):
         source = (ROOT / "adapter" / "LoopbackPreparedStore.cs").read_text(encoding="utf-8")

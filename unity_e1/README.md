@@ -27,10 +27,12 @@ Unity E1 es una implementación limpia. No importa módulos de versiones Unity a
 - Contrato de inyección para utilizar la instancia OPUS local del Servidor; exige identidad local, model_id estable y validador semántico del propio motor; no se incorpora un segundo traductor.
 - Servicio local autenticado en 127.0.0.1, con límite de concurrencia y consulta cache-first. Un cache miss encola trabajo para el mismo OPUS local; no existe una llamada de inferencia desde el hilo principal de Unity ni fallback remoto.
 - Cliente C# compatible con .NET 3.5; las consultas se hacen fuera del hilo de Unity y la presentación vuelve al hilo principal.
-- Fuente de adaptador BepInEx 5 / Unity Mono con hooks de uGUI y TextMeshPro, incluidos setter text y métodos SetText(string, ...), exclusión de campos editables y comprobación de ajuste del texto.
+- Adaptadores de presentación para uGUI, TextMeshPro (incluidos SetText(string, ...)), TextMesh, NGUI UILabel y UI Toolkit TextElement. Los campos editables uGUI, TMP_InputField, NGUI UIInput y UI Toolkit TextField se excluyen.
+- IMGUI traduce únicamente las sobrecargas de visualización GUI.Label y GUILayout.Label; los argumentos GUIContent se clonan para conservar iconos y tooltips, sin mutar objetos compartidos ni interceptar campos de entrada.
+- Las traducciones que no caben se rechazan sin cambiar geometría, tamaño de fuente ni controles del juego. TextMesh usa una política conservadora: no acepta traducciones que aumenten los límites del mesh.
 - Reintentos acotados con espera creciente: cuando OPUS termina, la misma superficie se actualiza sin repetir la escena; si el objeto desaparece o el juego cambia el texto, el resultado obsoleto se descarta.
 - Launcher Windows Mono que pasa el puerto y token de sesión al juego y cierra el servicio al terminar el proceso.
-- Workflow que compila el plugin y empaqueta el loader oficial para Windows x86/x64, con sus avisos y licencias.
+- Workflow que compila el complemento y empaqueta el loader oficial para Windows x86/x64, con sus avisos y licencias.
 
 ## Pruebas automatizadas
 
@@ -38,7 +40,7 @@ Ejecutar:
 
     python -m unittest discover -s unity_e1/tests -v
 
-GitHub Actions valida Windows, Ubuntu y macOS, instala UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
+En CI, el harness C# de presentación comprueba la cola y el hilo principal; un segundo harness comprueba UI Toolkit, NGUI, TextMesh, IMGUI, preservación de GUIContent y exclusión de entradas editables. GitHub Actions valida Windows, Ubuntu y macOS, instala UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
 
 Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, servicio local, el gate de 25 segundos, deduplicación de textos nuevos y presentación asíncrona. No prueban la carga dentro de un videojuego distribuido ni sustituyen OPUS real. Los recibos de aceptación son la única vía para certificar perfiles.
 
@@ -46,12 +48,12 @@ Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, s
 
 | Perfil | Detección | Código/compilación | Juego real | Estado |
 |---|---|---|---|---|
-| Windows Mono x86 | Sí | Primer adaptador BepInEx 5 | Pendiente | No certificado |
-| Windows Mono x64 | Sí | Primer adaptador BepInEx 5 | Pendiente | No certificado |
+| Windows Mono x86 | Sí | BepInEx 5, seis superficies implementadas | Pendiente | No certificado |
+| Windows Mono x64 | Sí | BepInEx 5, seis superficies implementadas | Pendiente | No certificado |
 | Linux Mono | Sí | Sin instalador/launcher certificado | Pendiente | Detectado |
 | macOS Mono | Sí | Sin instalador/launcher certificado | Pendiente | Detectado |
-| IL2CPP en cualquier plataforma | Sí | Adaptador nativo separado pendiente | Pendiente | Detectado |
-| UI Toolkit, TextMesh, NGUI, IMGUI | Parcial según lector | Adaptadores concretos pendientes | Pendiente | No certificado |
+| Windows/Linux IL2CPP | Sí | Adaptador separado pendiente de implementación | Pendiente | Detectado |
+| UI Toolkit, TextMesh, NGUI, IMGUI | Sí, según paquete presente | Adaptadores y harness sintético | Pendiente | No certificado |
 
 La batería de versiones de detección incluye Unity 1.6, 2.6, 3.5, 4.7, 5.6, 2017–2024 y Unity 6 desde 6000.0 hasta 6000.6. La nomenclatura de versiones se contrasta con la documentación oficial: el identificador puede usar a/b/f/c/p/x y las compilaciones experimentales x no llevan número incremental. No significa que cada juego de esas generaciones ya esté certificado. Unity tiene variaciones por versión, runtime, arquitectura, cargador, paquetes UI y modificaciones del propio juego. Por eso E1 no declara compatibilidad universal basándose solo en que la versión se haya reconocido o el plugin haya compilado.
 

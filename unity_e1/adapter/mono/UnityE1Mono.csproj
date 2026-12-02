@@ -3,7 +3,7 @@
     <TargetFramework>net35</TargetFramework>
     <AssemblyName>UnityE1.Mono</AssemblyName>
     <RootNamespace>Servidor.UnityE1</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.1.2</Version>
     <LangVersion>7.3</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
@@ -22,6 +22,12 @@
     <Compile Include="../UnityE1PreparedText.cs" Link="UnityE1PreparedText.cs" />
     <Compile Include="../UnityE1TextContract.cs" Link="UnityE1TextContract.cs" />
     <Compile Include="../UnityE1ReflectionSurface.cs" Link="UnityE1ReflectionSurface.cs" />
+    <Compile Include="../UnityE1UiToolkitSurface.cs" Link="UnityE1UiToolkitSurface.cs" />
+    <Compile Include="../UnityE1NGuISurface.cs" Link="UnityE1NGuISurface.cs" />
+    <Compile Include="../UnityE1TextMeshSurface.cs" Link="UnityE1TextMeshSurface.cs" />
+    <Compile Include="../UnityE1SurfaceFactory.cs" Link="UnityE1SurfaceFactory.cs" />
+    <Compile Include="../UnityE1ValueResolver.cs" Link="UnityE1ValueResolver.cs" />
+    <Compile Include="../UnityE1ImGuiHooks.cs" Link="UnityE1ImGuiHooks.cs" />
     <Compile Include="../LoopbackPreparedStore.cs" Link="LoopbackPreparedStore.cs" />
   </ItemGroup>
 </Project>
