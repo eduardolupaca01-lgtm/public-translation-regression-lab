@@ -107,6 +107,11 @@ def _sha_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _unlink_owned_file(path: Path) -> None:
+    """Single indirection keeps restore failure injection deterministic on all OSes."""
+    path.unlink()
+
+
 def _download(url: str) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "UnityE1-Installer/0.1"})
     with urllib.request.urlopen(request, timeout=30) as response:
@@ -398,12 +403,12 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
                 raise ValueError("UNITY_E1_RESTORE_PATH_CHANGED:" + relative)
             if _sha_file(target) != expected_sha:
                 raise ValueError("UNITY_E1_RESTORE_FILE_CHANGED:" + relative)
-            target.unlink()
+            _unlink_owned_file(target)
             removed.append(relative)
 
         if not _parents_safe(root, manifest_path.parent) or manifest_path.is_symlink() or not manifest_path.is_file():
             raise ValueError("UNITY_E1_RESTORE_MANIFEST_CHANGED")
-        manifest_path.unlink()
+        _unlink_owned_file(manifest_path)
     except (OSError, ValueError) as exc:
         rollback_errors = []
         removed_set = set(removed)
