@@ -18,7 +18,7 @@ REQUIRED_UI_SURFACES = ("ugui", "textmeshpro", "textmesh", "ngui", "ui_toolkit",
 
 
 def validate_acceptance_receipt(receipt: dict) -> dict:
-    if not isinstance(receipt, dict) or receipt.get("schema") != "unity-e1-real-game-acceptance-v3":
+    if not isinstance(receipt, dict) or receipt.get("schema") != "unity-r1-real-game-acceptance-v3":
         return {"valid": False, "reason": "RECEIPT_SCHEMA_INVALID"}
     report = receipt.get("game_profile")
     if not isinstance(report, dict) or not isinstance(report.get("loaders"), list):
@@ -32,10 +32,10 @@ def validate_acceptance_receipt(receipt: dict) -> dict:
     platform, backend, architecture = report.get("platform"), report.get("backend"), report.get("architecture")
     if backend == "mono":
         scope = platform == "windows" and architecture in {"x86", "x64"}
-        loader, adapter, runtime_checks = SUPPORTED_MONO_LOADER_VERSION, "unity-e1-mono", ("mono_plugin_loaded", "mono_update_pumped")
+        loader, adapter, runtime_checks = SUPPORTED_MONO_LOADER_VERSION, "unity-r1-mono", ("mono_plugin_loaded", "mono_update_pumped")
     elif backend == "il2cpp":
         scope = platform in {"windows", "linux"} and architecture == "x64"
-        loader, adapter, runtime_checks = SUPPORTED_IL2CPP_LOADER_VERSION, "unity-e1-il2cpp", ("il2cpp_interop_initialized", "il2cpp_runner_pumped")
+        loader, adapter, runtime_checks = SUPPORTED_IL2CPP_LOADER_VERSION, "unity-r1-il2cpp", ("il2cpp_interop_initialized", "il2cpp_runner_pumped")
     else:
         scope, loader, adapter, runtime_checks = False, "", "", ()
     if not scope:
@@ -85,7 +85,7 @@ def load_certified_profiles(registry_path: str | Path) -> set[str]:
         registry = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return set()
-    if not isinstance(registry, dict) or registry.get("schema") != "unity-e1-compatibility-registry-v1":
+    if not isinstance(registry, dict) or registry.get("schema") != "unity-r1-compatibility-registry-v1":
         return set()
     receipts = registry.get("acceptance_receipts", [])
     if not isinstance(receipts, list):
