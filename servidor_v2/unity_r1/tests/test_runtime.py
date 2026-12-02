@@ -3,10 +3,10 @@ import hashlib
 import unittest
 from pathlib import Path
 
-from unity_e1.runtime import UnityR1Session
-from unity_e1.profiles import profile_key
-from unity_e1.server_adapter import SharedOpusAdapter
-from unity_e1.tests.test_probe import make_pe
+from unity_r1.runtime import UnityR1Session
+from unity_r1.profiles import profile_key
+from unity_r1.server_adapter import SharedOpusAdapter
+from unity_r1.tests.test_probe import make_pe
 
 
 class FakeOpus:
@@ -21,8 +21,8 @@ class FakeOpus:
 
 class UnityR1FlowTests(unittest.TestCase):
     def test_legacy_session_name_remains_a_compatibility_alias(self):
-        from unity_e1.runtime import UnityE1Session
-        self.assertIs(UnityE1Session, UnityR1Session)
+        from unity_r1.runtime import UnityR1Session
+        self.assertIs(UnityR1Session, UnityR1Session)
 
     def test_session_rejects_mismatched_opus_cache_identity(self):
         with tempfile.TemporaryDirectory() as td:
@@ -107,7 +107,7 @@ class UnityR1FlowTests(unittest.TestCase):
                 pilot_confirmed=True,
             )
             plugin = b"MZ" + (b"\0" * 510)
-            plugin_path = bepinex / "plugins" / "IA Traductora" / "UnityE1.IL2CPP.dll"
+            plugin_path = bepinex / "plugins" / "IA Traductora" / "UnityR1.IL2CPP.dll"
             try:
                 self.assertEqual(session.report["backend"], "il2cpp")
                     manifest = session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
@@ -134,24 +134,24 @@ class UnityR1FlowTests(unittest.TestCase):
             (bepinex/"core").mkdir(parents=True)
             (bepinex/"core"/"BepInEx.dll").write_bytes(b"existing-loader")
             (root/"winhttp.dll").write_bytes(b"existing-injector")
-            (bepinex/"UnityE1.loader.json").write_text('{"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
+            (bepinex/"UnityR1.loader.json").write_text('{"schema":"unity-r1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
             catalog=root/"Localization"/"en"; catalog.mkdir(parents=True)
             (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
-            from unity_e1.probe import inspect_game
+            from unity_r1.probe import inspect_game
             report=inspect_game(exe)
             session=UnityR1Session(exe,root/"IA Traductora"/"cache.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",{profile_key(report)})
             plugin = b"MZ" + (b"\0" * 510)
             try:
                 manifest=session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
-                self.assertEqual(manifest["schema"],"unity-e1-loader-install-v1")
-                plugin_path=bepinex/"plugins"/"IA Traductora"/"UnityE1.Mono.dll"
+                self.assertEqual(manifest["schema"],"unity-r1-loader-install-v1")
+                plugin_path=bepinex/"plugins"/"IA Traductora"/"UnityR1.Mono.dll"
                 self.assertEqual(plugin_path.read_bytes(),plugin)
                 started=session.prepare()
                 self.assertTrue(started["inventory_complete"])
                 self.assertEqual(started["inventory"]["text_units"],2)
                 blocked=session.restore(game_closed=False)
                 self.assertFalse(blocked["restored"])
-                self.assertIn("UNITY_E1_GAME_MUST_BE_CLOSED", blocked["conflicts"])
+                self.assertIn("UNITY_R1_GAME_MUST_BE_CLOSED", blocked["conflicts"])
                 session.store.progress(session.preparation.game_id, session.preparation.plan_id, session.model_id)
                 session.preparation.drain()
                 line={"id":"menu.play","context":"menu","language":"en","text":"PLAY"}
@@ -170,7 +170,7 @@ class UnityR1FlowTests(unittest.TestCase):
                 self.assertTrue(restored["restored"])
                 self.assertFalse(plugin_path.exists())
                 self.assertTrue((bepinex/"core"/"BepInEx.dll").exists())
-                self.assertTrue((bepinex/"UnityE1.loader.json").exists())
+                self.assertTrue((bepinex/"UnityR1.loader.json").exists())
             finally:
                 session.close()
 
