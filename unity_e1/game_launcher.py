@@ -76,16 +76,27 @@ class PendingUnityLaunch:
         return progress
 
     def play_now(self):
+        with self._lock:
+            if self._cancelled:
+                raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
         self.session.play_now()
         return self._launch()
 
     def launch_if_ready(self):
+        with self._lock:
+            if self._cancelled:
+                raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
         if self.progress().get("gate_active"):
             return None
         return self._launch()
 
     def wait_and_launch(self, poll_interval=0.1):
-        while self.progress().get("gate_active"):
+        while True:
+            with self._lock:
+                if self._cancelled:
+                    raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
+            if not self.progress().get("gate_active"):
+                break
             time.sleep(max(0.02, min(float(poll_interval), 1.0)))
         return self._launch()
 
@@ -98,7 +109,11 @@ class PendingUnityLaunch:
             try:
                 process = self.popen_factory(self.command, cwd=self.cwd, env=self.process_env)
             except Exception:
-                self.session.close()
+                try:
+                    self.session.close()
+                    self.session.restore(game_closed=True)
+                except Exception:
+                    pass
                 raise
             self.running = RunningUnityGame(process, self.session, self.endpoint)
             return self.running
