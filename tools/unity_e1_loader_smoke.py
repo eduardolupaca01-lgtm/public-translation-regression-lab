@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -23,7 +24,8 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="unity-e1-bepinex-smoke-") as td:
         root = Path(td)
-        installed = install_bepinex5(root, args.architecture, plugin, profile)
+        plugin_sha256 = hashlib.sha256(plugin).hexdigest()
+        installed = install_bepinex5(root, args.architecture, plugin, profile, expected_plugin_sha256=plugin_sha256)
         if installed.get("loader_installed_by_e1") is not True:
             raise RuntimeError("E1 did not install the expected pinned BepInEx loader")
         if not (root / "BepInEx" / "core" / "BepInEx.dll").is_file():
