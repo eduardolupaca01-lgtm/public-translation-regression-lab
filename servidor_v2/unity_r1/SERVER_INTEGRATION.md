@@ -1,20 +1,20 @@
 # Unity R1 — contrato de integración con el Servidor
 
-Este documento define el límite entre el host del Servidor y el motor Unity E1. El host Windows del Servidor integra este contrato mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. El worker reutiliza el motor OPUS local del Servidor; no crea un proveedor remoto.
+Este documento define el límite entre el host del Servidor y el motor Unity R1. El host Windows del Servidor integra este contrato mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. El worker reutiliza el motor OPUS local del Servidor; no crea un proveedor remoto.
 
 ## 1. Identidad del motor
 
 El host registra UnityE1EngineAdapter con:
 
 - engine_id = unity
-- adapter_generation = E1
+- adapter_generation = R1
 - protocol_version = 1
 
 La detección llama a detect(executable) y devuelve la versión exacta encontrada, plataforma, backend Mono/IL2CPP, arquitectura, cargadores y huella SHA-256 del ejecutable. Detectar no equivale a certificar.
 
 ## 2. Contrato OPUS compartido
 
-El host Windows inicia `UnityR1Runtime.exe` como worker local aislado para cada sesión. Dentro de ese proceso, `worker_entry.py` crea la instancia `NeuralOPUS` usando los modelos locales incluidos en el paquete del Servidor y la envuelve con el adaptador OPUS de Unity E1. No se reutiliza el mismo objeto Python en memoria de otro proceso: la separación por sesión es intencional y sigue el patrón de workers locales de los demás motores.
+El host Windows inicia `UnityR1Runtime.exe` como worker local aislado para cada sesión. Dentro de ese proceso, `worker_entry.py` crea la instancia `NeuralOPUS` usando los modelos locales incluidos en el paquete del Servidor y la envuelve con el adaptador OPUS de Unity R1. No se reutiliza el mismo objeto Python en memoria de otro proceso: la separación por sesión es intencional y sigue el patrón de workers locales de los demás motores.
 
 La instancia de la sesión debe exponer:
 
@@ -24,20 +24,20 @@ La instancia de la sesión debe exponer:
 - translate(source_language, source_text) -> str
 - validate_translation(source_language, source_text, result) -> True
 
-Si falta una de estas garantías, E1 rechaza la sesión. No se usa un proveedor remoto ni un traductor alternativo. El validador semántico sigue siendo el nativo del OPUS local del Servidor. Los fallos temporales del worker se clasifican como reintentables; una traducción inválida o rechazada no se presenta.
+Si falta una de estas garantías, Unity R1 rechaza la sesión. No se usa un proveedor remoto ni un traductor alternativo. El validador semántico sigue siendo el nativo del OPUS local del Servidor. Los fallos temporales del worker se clasifican como reintentables; una traducción inválida o rechazada no se presenta.
 
 ## 3. Preparar antes de abrir el juego
 
 El host entrega al adaptador:
 
 1. Ruta del ejecutable detectado.
-2. Ruta SQLite propia de E1.
+2. Ruta SQLite propia de Unity R1.
 3. UnityR1Runtime construye la instancia OPUS local de esa sesión a partir de los modelos empaquetados y la entrega al SharedOpusAdapter.
 4. model_id idéntico al del worker OPUS.
-5. DLL E1 seleccionada por UnityE1EngineAdapter.plugin_variant(report) y su SHA-256 esperado: Mono o IL2CPP, nunca intercambiables.
-6. Confirmación explícita del usuario para el modo piloto y la ruta del juego original; E1 comprueba que el piloto está en otra carpeta no solapada y que el ejecutable original tiene el mismo SHA-256. Sin ambas confirmaciones y esa verificación, el instalador rechaza la operación.
+5. DLL interna seleccionada por UnityE1EngineAdapter.plugin_variant(report) y su SHA-256 esperado: Mono o IL2CPP, nunca intercambiables.
+6. Confirmación explícita del usuario para el modo piloto y la ruta del juego original; Unity R1 comprueba que el piloto está en otra carpeta no solapada y que el ejecutable original tiene el mismo SHA-256. Sin ambas confirmaciones y esa verificación, el instalador rechaza la operación.
 
-create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, el perfil no se certifica. El host solo puede crear la sesión con pilot_confirmed=True, pilot_copy_confirmed=True y pilot_copy_of=original_game_root después de que el usuario confirme que seleccionó una copia. E1 verifica que la copia y el original no comparten carpeta y que sus ejecutables coinciden por SHA-256. Ese permiso abre un piloto reversible en la copia, no cambia el perfil a certificado.
+create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, el perfil no se certifica. El host solo puede crear la sesión con pilot_confirmed=True, pilot_copy_confirmed=True y pilot_copy_of=original_game_root después de que el usuario confirme que seleccionó una copia. Unity R1 verifica que la copia y el original no comparten carpeta y que sus ejecutables coinciden por SHA-256. Ese permiso abre un piloto reversible en la copia, no cambia el perfil a certificado.
 
 prepare(...) instala/verifica el paquete de forma idempotente, inventaría los recursos, crea la cola de preparación y arranca el servicio local. Un perfil pilot-eligible solo pasa si la sesión fue creada con confirmación explícita y una copia separada verificada; el recibo de instalación queda marcado como pilot, nunca como certified. Devuelve PendingUnityLaunch: el juego todavía no se ha abierto.
 
@@ -47,7 +47,7 @@ El host consulta pending.progress() para mostrar el estado. El plan inventaría 
 
 - Al vencer el tiempo, el host puede llamar a pending.launch_if_ready().
 - El botón Jugar ahora llama a pending.play_now().
-- Cancelar antes de lanzar llama a pending.cancel(), detiene el worker y restaura solo los archivos E1 que sigan coincidiendo con su hash.
+- Cancelar antes de lanzar llama a pending.cancel(), detiene el worker y restaura solo los archivos administrados por Unity R1 que sigan coincidiendo con su hash.
 - wait_and_launch() existe como ruta de conveniencia para automatización, no para ocultar el estado de preparación a la UI.
 
 La preparación restante continúa en segundo plano después de abrir el juego. Durante la partida el plugin solo consulta las traducciones ya guardadas en SQLite. Un cache miss no se encola ni invoca OPUS: el texto original permanece visible y el diagnóstico registra la brecha para mejorar el inventario en una versión posterior. No se realiza traducción bajo demanda.
@@ -71,7 +71,7 @@ Al terminar el proceso, el host debe esperar a que el juego esté cerrado, cerra
 
 La integración está implementada en el host Windows del Servidor:
 
-- registra el motor unity / E1 en la quinta pestaña;
+- registra el motor unity / R1 en la quinta pestaña;
 - solicita el EXE de una copia en el único campo visible y obtiene el original en un diálogo secundario para validar el piloto;
 - verifica la separación de carpetas y los hashes del ejecutable y de los datos Unity;
 - extrae del paquete la DLL correspondiente y comprueba su hash;
@@ -96,7 +96,7 @@ El host registra la variante seleccionada por el informe de compatibilidad y sol
 
 ## 9. Diagnóstico conectado a la UI del host
 
-Unity E1 expone resultados estructurados desde el host Windows distribuible:
+Unity R1 expone resultados estructurados desde el host Windows distribuible:
 
 - UnityE1EngineAdapter.diagnose convierte errores de detección/instalación en un diagnóstico en español, incluso si no llegó a crearse una sesión.
 - UnityE1EngineAdapter.compatibility_report produce la matriz, los requisitos del loader, las superficies UI y el estado de certificación.
