@@ -79,26 +79,25 @@ class PendingUnityLaunch:
         with self._lock:
             if self._cancelled:
                 raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
-        self.session.play_now()
-        return self._launch()
+            self.session.play_now()
+            return self._launch()
 
     def launch_if_ready(self):
         with self._lock:
             if self._cancelled:
                 raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
-        if self.progress().get("gate_active"):
-            return None
-        return self._launch()
+            if self.progress().get("gate_active"):
+                return None
+            return self._launch()
 
     def wait_and_launch(self, poll_interval=0.1):
         while True:
             with self._lock:
                 if self._cancelled:
                     raise RuntimeError("UNITY_E1_LAUNCH_CANCELLED")
-            if not self.progress().get("gate_active"):
-                break
+                if not self.progress().get("gate_active"):
+                    return self._launch()
             time.sleep(max(0.02, min(float(poll_interval), 1.0)))
-        return self._launch()
 
     def _launch(self):
         with self._lock:
