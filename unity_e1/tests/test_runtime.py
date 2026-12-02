@@ -36,8 +36,8 @@ class FullE1FlowTests(unittest.TestCase):
             loader=root/"BepInEx"; (loader/"core").mkdir(parents=True)
             (loader/"core"/"BepInEx.dll").write_bytes(b"bepinex-core-fixture")
             (root/"winhttp.dll").write_bytes(b"doorstop-fixture")
-            (loader/"UnityE1.loader.json").write_text('{"loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
-            plugin=b"unity-e1-pilot-plugin"
+            (loader/"UnityE1.loader.json").write_text('{"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
+            plugin=b"MZ" + (b"\0" * 510)
             import hashlib
             blocked=UnityE1Session(exe,root/"cache-blocked.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set())
             try:
