@@ -43,6 +43,11 @@ class FullE1FlowTests(unittest.TestCase):
                 started=session.prepare()
                 self.assertTrue(started["inventory_complete"])
                 self.assertEqual(started["inventory"]["text_units"],2)
+                blocked=session.restore(game_closed=False)
+                self.assertFalse(blocked["restored"])
+                self.assertIn("UNITY_E1_GAME_STILL_RUNNING", blocked["conflicts"])
+                # A refused restore must not close the cache or prepared service.
+                session.store.progress(session.preparation.game_id, session.preparation.plan_id, session.model_id)
                 session.preparation.drain()
                 line={"id":"menu.play","context":"menu","language":"en","text":"PLAY"}
                 self.assertEqual(session.present(line),"JUGAR")
