@@ -29,9 +29,12 @@ def validate_acceptance_receipt(receipt: dict) -> dict:
     if not isinstance(receipt, dict) or receipt.get("schema") != "unity-e1-real-game-acceptance-v1":
         return {"valid": False, "reason": "RECEIPT_SCHEMA_INVALID"}
     report = receipt.get("game_profile")
-    if not isinstance(report, dict):
+    if not isinstance(report, dict) or not isinstance(report.get("loaders"), list):
         return {"valid": False, "reason": "GAME_PROFILE_MISSING"}
-    expected_key = profile_key(report)
+    try:
+        expected_key = profile_key(report)
+    except Exception:
+        return {"valid": False, "reason": "GAME_PROFILE_INVALID"}
     if receipt.get("profile_key") != expected_key:
         return {"valid": False, "reason": "PROFILE_KEY_MISMATCH"}
     if report.get("platform") != "windows" or report.get("backend") != "mono" or report.get("architecture") not in {"x86", "x64"}:
@@ -80,8 +83,14 @@ def load_certified_profiles(registry_path: str | Path) -> set[str]:
     if registry.get("schema") != "unity-e1-compatibility-registry-v1":
         return set()
     result = set()
-    for receipt in registry.get("acceptance_receipts", []):
-        validation = validate_acceptance_receipt(receipt)
+    receipts = registry.get("acceptance_receipts", [])
+    if not isinstance(receipts, list):
+        return set()
+    for receipt in receipts:
+        try:
+            validation = validate_acceptance_receipt(receipt)
+        except Exception:
+            continue
         if validation["valid"]:
             result.add(validation["profile_key"])
     return result
