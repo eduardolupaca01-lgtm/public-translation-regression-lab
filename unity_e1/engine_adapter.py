@@ -20,11 +20,13 @@ class UnityE1EngineAdapter:
 
     def create_session(self, executable: str | Path, sqlite_path: str | Path,
                        opus_adapter: SharedOpusAdapter, model_id: str, *,
-                       pilot_confirmed: bool = False) -> UnityE1Session:
+                       pilot_confirmed: bool = False,
+                       pilot_copy_confirmed: bool = False) -> UnityE1Session:
         if not isinstance(opus_adapter, SharedOpusAdapter):
             raise ValueError("UNITY_E1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
         return UnityE1Session(executable, sqlite_path, opus_adapter, model_id,
-                              pilot_confirmed=pilot_confirmed)
+                              pilot_confirmed=pilot_confirmed,
+                              pilot_copy_confirmed=pilot_copy_confirmed)
 
     def prepare(self, session: UnityE1Session, plugin_dll: bytes, plugin_sha256: str,
                 args=None, *, cwd=None, env=None, loader_archive: bytes | None = None):
