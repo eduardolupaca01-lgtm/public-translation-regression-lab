@@ -19,7 +19,7 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
 MAX_TEXT_CHARS = 100_000
 JAPANESE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
-ENGLISH_CUES = {"play", "start", "continue", "options", "save", "load", "exit", "attack", "menu", "welcome", "press", "select", "new", "game", "yes", "no"}
+ENGLISH_CUES = {"play", "start", "continue", "options", "save", "load", "exit", "attack", "menu", "welcome", "press", "select", "new", "game", "yes", "no", "hello", "open", "close", "settings", "back", "next", "return", "inventory", "quest", "use", "cancel", "confirm", "level", "quit", "pause", "resume", "shop", "buy", "sell", "item", "equip", "skill", "magic", "fight", "talk", "choose", "enter", "leave", "accept", "decline", "the", "and", "you", "your", "this", "that", "is", "are", "was", "were", "to", "of", "in", "on", "for", "with", "not", "have", "will", "what", "where", "when", "who", "why", "how", "please", "thank"}
 
 
 def source_language(text: str, declared: str | None = None) -> str | None:
@@ -77,13 +77,12 @@ def _walk_json(value, game_id: str, path: str, out: list[dict], context: str = "
                 row = _entry(game_id, path, local_context, value[locale], lang, local_id)
                 if row:
                     out.append(row)
-        for key in ("m_Text", "textValue", "localizedText", "value"):
-            if isinstance(value.get(key), str):
-                row = _entry(game_id, path, local_context, value[key], str(declared) if declared else None, local_id)
+        for key, item in value.items():
+            if isinstance(item, str) and re.search(r"text|localized|dialog|message|description|title|label|content|string|subtitle|caption", str(key), re.I):
+                row = _entry(game_id, path, local_context, item, str(declared) if declared else None, local_id)
                 if row:
                     out.append(row)
-        for key, item in value.items():
-            if isinstance(item, (dict, list)):
+            elif isinstance(item, (dict, list)):
                 _walk_json(item, game_id, path, out, f"{local_context}/{key}"[:512], str(declared) if declared else None, local_id)
 
 
