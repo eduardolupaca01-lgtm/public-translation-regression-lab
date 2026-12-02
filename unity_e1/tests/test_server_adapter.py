@@ -5,6 +5,7 @@ from unity_e1.server_adapter import SharedOpusAdapter
 class ServerOwnedOpus:
     engine_id = "opus-local"
     is_local = True
+    model_id = "opus-model-2026"
     def __init__(self): self.calls=[]
     def translate(self, language, text):
         self.calls.append((language,text))
@@ -29,6 +30,14 @@ class SharedServerAdapterTests(unittest.TestCase):
             def translate(self, language, text): return text
         with self.assertRaisesRegex(ValueError, "REMOTE_OR_UNVERIFIED"):
             SharedOpusAdapter(RemoteProvider())
+
+    def test_requires_stable_model_identity(self):
+        class NoModelId:
+            engine_id = "opus-local"
+            is_local = True
+            def translate(self, language, text): return text
+        with self.assertRaisesRegex(ValueError, "MODEL_ID_REQUIRED"):
+            SharedOpusAdapter(NoModelId())
 
     def test_rejects_unknown_language(self):
         adapter=SharedOpusAdapter(ServerOwnedOpus())
