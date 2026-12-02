@@ -24,7 +24,7 @@ La detección está configurada para identificar todas las versiones reconocible
 ## Loader y pre-chequeos
 
 - Mono: BepInEx 5.4.23.6. Si no existe un loader previo, el instalador puede aportar el paquete oficial fijado y verificar su SHA-256. Una instalación previa debe coincidir exactamente y contener los componentes requeridos.
-- IL2CPP: BepInEx 6.0.0-be.793 debe estar instalado previamente. Se comprueban el runtime assembly, BepInEx.Core, el log de versión y Doorstop. Unity E1 no descarga, sustituye ni actualiza BepInEx 6.
+- IL2CPP: BepInEx 6.0.0-be.793 debe estar instalado previamente. Se comprueban el runtime assembly, BepInEx.Core, el log de versión y Doorstop. Unity R1 no descarga, sustituye ni actualiza BepInEx 6.
 - Los manifiestos, marcadores, hashes, rutas, tamaños y enlaces simbólicos se validan antes de escribir o restaurar.
 
 ## Interfaces de texto
