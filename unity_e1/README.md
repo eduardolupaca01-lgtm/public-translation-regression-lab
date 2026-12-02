@@ -1,45 +1,59 @@
-# Unity E1 — implementación independiente
+# Unity E1 — motor independiente
 
-Unity E1 is a clean implementation. It does not import earlier Unity modules. Historical Unity work is research material only. XUnity AutoTranslator and other translators are technical references only; no source or binary is copied or required.
+Unity E1 es una implementación limpia. No importa módulos de versiones Unity anteriores. El trabajo histórico solo se consulta como referencia. XUnity AutoTranslator y otros traductores son referencias técnicas; no se copia ni se requiere su código o sus binarios.
 
-## Secciones
+## Sección 1 — Detección, compatibilidad e instalación
 
-- **Sección 1 — Detección, perfiles e instalación:** inspección de solo lectura de ejecutable, versión Unity, runtime, arquitectura y cargadores. La detección no certifica compatibilidad. La instalación es reversible, verifica hashes y exige un perfil certificado. El registro comienza vacío.
-- **Sección 2 — Inventario y preparación:** lectores JSON/CSV/XML/PO/key-value, YAML de Unity y tablas de localización. Para AssetBundles y archivos serializados se integra UnityPy 1.25.4, fijado como dependencia opcional y usado en modo de solo lectura; se desactiva su acelerador C de typetree y se aplican límites de archivos, bytes, objetos y textos. Los primeros 48 trabajos tienen prioridad; el resto sigue en segundo plano. La ventana inicial no supera 25 segundos; Jugar ahora cierra la espera, no la cola. SQLite conserva el progreso.
-- **Sección 3 — OPUS y presentación:** contrato para usar la instancia OPUS local propiedad del Servidor, sin crear otro traductor. El servicio local autenticado solo expone búsquedas preparadas. Un fallo de caché devuelve el original y no inicia inferencia. Existe fuente de un adaptador BepInEx 5 / Mono / uGUI y un proyecto .NET 3.5 para compilarlo con referencias Unity 5.6.
+- Probe de solo lectura para ejecutables PE, ELF y Mach-O, incluidos binarios Mach-O universales.
+- Reconocimiento de versiones Unity identificables desde generaciones antiguas hasta las actuales; no hay whitelist de versiones recientes.
+- Detección de Mono, IL2CPP, arquitecturas y cargadores existentes.
+- Perfiles de instalación separados por plataforma, versión exacta, runtime, arquitectura, cargador y superficie de texto.
+- Instalador transaccional BepInEx 5.4.23.6 para el primer perfil Windows Mono x86/x64. Verifica SHA-256 del archivo oficial, rechaza conflictos, no sobrescribe archivos ajenos y restaura solo archivos cuya huella siga coincidiendo.
+- El registro de perfiles certificados empieza vacío. Detectar una versión no autoriza a instalar.
 
-## Dependencias y referencias
+## Sección 2 — Inventario y preparación anticipada
 
-- UnityPy 1.25.4 (MIT) se usa únicamente como lector de recursos binarios. Su upstream declara soporte desde Unity 3.0, pero sigue en desarrollo activo y advierte de cambios entre versiones menores; por eso E1 fija la versión y conserva un diagnóstico cuando un archivo no se puede leer.
-- El adaptador Mono usa las APIs de BepInEx 5 y Unity UI como referencias de compilación. No se incorpora el código de XUnity AutoTranslator.
-- BepInEx 6 / IL2CPP requiere una implementación y una matriz de pruebas distintas; no se marca como soportado por el adaptador Mono.
+- Lectores JSON, CSV, XML, PO, key-value, YAML de Unity, tablas de localización y TextAssets UTF-8.
+- UnityPy 1.25.4 como lector de solo lectura para AssetBundles y archivos serializados; versión fijada, acelerador C de typetree desactivado y límites de archivos, bytes, objetos y textos.
+- IDs estables, deduplicación y progreso persistente SQLite.
+- Primeros 48 textos elegibles con prioridad alta; el resto continúa en segundo plano.
+- Ventana inicial máxima de 25 segundos; **Jugar ahora** cierra la espera, no cancela la cola.
+- Un texto no preparado conserva el original. No hay endpoint ni ruta de inferencia en vivo.
 
-## Pruebas
+## Sección 3 — OPUS local, presentación y lanzamiento
 
-Ejecutar el núcleo Python:
+- Contrato de inyección para utilizar la instancia OPUS local del Servidor; no se incorpora un segundo traductor.
+- Servicio local autenticado en 127.0.0.1, con límite de concurrencia y una sola ruta de consulta preparada.
+- Cliente C# compatible con .NET 3.5; las consultas se hacen fuera del hilo de Unity y la presentación vuelve al hilo principal.
+- Fuente de adaptador BepInEx 5 / Unity Mono con hooks de uGUI y TextMeshPro por reflexión, exclusión de campos editables y comprobación de ajuste del texto.
+- Launcher Windows Mono que pasa el puerto y token de sesión al juego y cierra el servicio al terminar el proceso.
+- Workflow que compila el plugin y empaqueta el loader oficial para Windows x86/x64, con sus avisos y licencias.
+
+## Pruebas automatizadas
+
+Ejecutar:
 
     python -m unittest discover -s unity_e1/tests -v
 
-GitHub Actions valida Windows y Ubuntu, instala la versión fijada de UnityPy, ejecuta todas las pruebas y guarda recibos JSON. Un trabajo adicional restaura y compila el complemento BepInEx Mono y publica su DLL como artefacto de compilación.
+GitHub Actions valida Windows y Ubuntu, instala UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
 
-Las pruebas con fixtures y un OPUS falso validan contratos, persistencia y rutas de control. **No** certifican la calidad del OPUS real, el arranque de un juego distribuido, la carga de un perfil concreto ni el renderizado en un videojuego real.
+Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, servicio local y ciclo de lanzamiento. No prueban la carga dentro de un videojuego distribuido ni sustituyen OPUS real.
 
-## Estado honesto de aceptación
+## Matriz de compatibilidad honesta
 
-| Área | Estado automatizado | Aceptación real |
-|---|---|---|
-| Probe y perfiles | Pruebas sintéticas | Corpus real de juegos y detección en Windows/Linux/macOS pendientes |
-| Instalación/restauración | Pruebas de sidecar y hashes | Instalación del loader, respaldo y restauración en juegos reales pendientes |
-| Inventario de texto | Pruebas de formatos | Cobertura de recursos reales por juego pendiente |
-| AssetBundles | Lector UnityPy fijado y tests con doble | Fixtures reales de AssetBundles antiguos/modernos pendientes |
-| Preparación | Cola, 48/25 s, recuperación | OPUS local real y pruebas de carga prolongada pendientes |
-| Mono/uGUI | Proyecto y código fuente; build CI en curso | Carga y presentación en juego real pendiente |
-| IL2CPP | Detección y clasificación | Plugin, build y aceptación real pendientes |
-| TMP, UI Toolkit, TextMesh, NGUI, IMGUI | Contratos iniciales | Adaptadores concretos y pruebas reales pendientes |
-| Servidor | Contrato de integración | Conexión con el host/worker OPUS real pendiente |
+| Perfil | Detección | Código/compilación | Juego real | Estado |
+|---|---|---|---|---|
+| Windows Mono x86 | Sí | Primer adaptador BepInEx 5 | Pendiente | No certificado |
+| Windows Mono x64 | Sí | Primer adaptador BepInEx 5 | Pendiente | No certificado |
+| Linux Mono | Sí | Sin instalador/launcher certificado | Pendiente | Detectado |
+| macOS Mono | Sí | Sin instalador/launcher certificado | Pendiente | Detectado |
+| IL2CPP en cualquier plataforma | Sí | Adaptador nativo separado pendiente | Pendiente | Detectado |
+| UI Toolkit, TextMesh, NGUI, IMGUI | Parcial según lector | Adaptadores concretos pendientes | Pendiente | No certificado |
 
-**Ningún perfil de Unity está certificado todavía.** La compatibilidad se certifica por versión exacta, runtime, arquitectura, sistema de carga y superficie de texto. Reconocer una versión no significa que E1 ya pueda modificarla con seguridad.
+La batería de versiones de detección incluye Unity 3.5, 4.7, 5.6, 2017–2022 y 6000.0. No significa que cada juego de esas generaciones ya esté certificado. Unity tiene variaciones por versión, runtime, arquitectura, cargador, paquetes UI y modificaciones del propio juego. Por eso E1 no declara compatibilidad universal basándose solo en que la versión se haya reconocido o el plugin haya compilado.
 
-## Integración con el Servidor
+## Integración real con el Servidor
 
-El repositorio público de regresiones no contiene el código fuente del host distribuible ni la instancia real del worker OPUS. E1 mantiene un contrato explícito y no inventa endpoints. El enlace final con el ejecutable del Servidor debe realizarse en su repositorio de código fuente autorizado, cuando esté disponible.
+Este repositorio público de regresiones no contiene el host distribuible del Servidor ni el worker OPUS privado. E1 define el contrato de integración, pero la conexión final con el host/worker real y la compilación del ejecutable del Servidor requieren ese código fuente autorizado. No se inventan endpoints ni se sustituyen los modelos reales por pruebas simuladas.
+
+**No se marca ningún perfil como 100% compatible hasta que exista recibo de instalación, carga del plugin, preparación con OPUS real, presentación dentro de un juego y restauración para ese perfil exacto.**
