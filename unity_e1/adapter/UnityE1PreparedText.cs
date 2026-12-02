@@ -49,16 +49,23 @@ namespace Servidor.UnityE1
             validate = translationValidator;
         }
 
-        // Schedules a read-only cache lookup. It cannot submit translation work.
+        // Called on Unity's main thread. Only the captured immutable key/text
+        // crosses to the worker; no Unity API is called from that worker.
         public bool Request(IUnityTextSurface surface, string sourceLanguage, string sourceText)
         {
-            if (surface == null || !surface.IsAlive || surface.IsEditable ||
-                String.IsNullOrEmpty(surface.CacheKey) ||
-                (sourceLanguage != "en" && sourceLanguage != "ja") ||
-                String.IsNullOrEmpty(sourceText) || surface.CurrentText != sourceText)
-                return false;
+            string cacheKey;
+            try
+            {
+                if (surface == null || !surface.IsAlive || surface.IsEditable ||
+                    (sourceLanguage != "en" && sourceLanguage != "ja") ||
+                    String.IsNullOrEmpty(sourceText) || surface.CurrentText != sourceText)
+                    return false;
+                cacheKey = surface.CacheKey;
+                if (String.IsNullOrEmpty(cacheKey)) return false;
+            }
+            catch { return false; }
 
-            string key = surface.CacheKey + "\0" + sourceLanguage + "\0" + sourceText;
+            string key = cacheKey + "\0" + sourceLanguage + "\0" + sourceText;
             lock (gate)
             {
                 if (!pendingKeys.Add(key)) return false;
@@ -72,7 +79,7 @@ namespace Servidor.UnityE1
                 result.Source = sourceText;
                 try
                 {
-                    result.Found = store.TryGetPrepared(surface.CacheKey, "runtime-text",
+                    result.Found = store.TryGetPrepared(cacheKey, "runtime-text",
                         sourceLanguage, sourceText, out result.Translated);
                 }
                 catch
@@ -85,7 +92,7 @@ namespace Servidor.UnityE1
             return true;
         }
 
-        // Call from Unity Update. No Unity API is accessed by the worker callback.
+        // Call from Unity Update. Every Unity API call happens on the main thread.
         public void Pump()
         {
             while (true)
@@ -98,18 +105,25 @@ namespace Servidor.UnityE1
                     pendingKeys.Remove(item.Key);
                 }
 
-                IUnityTextSurface surface = item.Surface;
-                if (!item.Found || surface == null || !surface.IsAlive || surface.IsEditable ||
-                    surface.CurrentText != item.Source || !validate(item.Source, item.Translated))
-                    continue;
-
-                object snapshot = surface.CaptureLayout();
-                if (!surface.IsAlive || surface.IsEditable || surface.CurrentText != item.Source)
-                    continue;
-                if (!surface.TrySetText(item.Translated) || surface.CurrentText != item.Translated)
+                try
                 {
-                    if (surface.IsAlive && !surface.IsEditable)
-                        surface.Restore(snapshot);
+                    IUnityTextSurface surface = item.Surface;
+                    if (!item.Found || surface == null || !surface.IsAlive || surface.IsEditable ||
+                        surface.CurrentText != item.Source || !validate(item.Source, item.Translated))
+                        continue;
+
+                    object snapshot = surface.CaptureLayout();
+                    if (!surface.IsAlive || surface.IsEditable || surface.CurrentText != item.Source)
+                        continue;
+                    if (!surface.TrySetText(item.Translated) || surface.CurrentText != item.Translated)
+                    {
+                        if (surface.IsAlive && !surface.IsEditable)
+                            surface.Restore(snapshot);
+                    }
+                }
+                catch
+                {
+                    // Any destroyed object, reflection failure or layout error keeps original UI text.
                 }
             }
         }
