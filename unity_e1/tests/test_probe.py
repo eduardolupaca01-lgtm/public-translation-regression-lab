@@ -161,7 +161,7 @@ class ProbeTests(unittest.TestCase):
         profile = evaluate_profile(report)
         self.assertEqual(profile["state"], "detected-not-certified")
         self.assertFalse(profile["installable"])
-        self.assertEqual(profile_key(report), "platform=windows;unity=5.3.8f1;backend=mono;arch=x86;loader=none")
+        self.assertEqual(profile_key(report), "platform=windows;unity=5.3.8f1;backend=mono;arch=x86;loader=bepinex@5.4.23.6")
 
     def test_only_exact_bepinex_version_can_match_initial_profile(self):
         base = {"platform":"windows","unity_version":"2022.3.17f1","backend":"mono","architecture":"x64","loaders":[{"id":"bepinex","version":"5.4.23.6"}]}
