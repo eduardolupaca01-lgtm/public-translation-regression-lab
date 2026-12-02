@@ -156,7 +156,7 @@ def _read_existing_loader_version(root: Path) -> str | None:
     injector = root / "winhttp.dll"
     # A marker or log is not enough: the loader's core and native entry point
     # must both exist before an existing installation can be trusted.
-    if not (_regular_file(core) and _regular_file(injector)):
+    if not (_parents_safe(root, core.parent) and _regular_file(core) and _regular_file(injector)):
         return None
     marker = loader_root / MARKER_NAME
     if _regular_file(marker):
