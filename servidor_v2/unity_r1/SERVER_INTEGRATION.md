@@ -1,4 +1,4 @@
-# Unity E1 — contrato de integración con el Servidor
+# Unity R1 — contrato de integración con el Servidor
 
 Este documento define el límite entre el host del Servidor y el motor Unity E1. El host Windows del Servidor integra este contrato mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. El worker reutiliza el motor OPUS local del Servidor; no crea un proveedor remoto.
 
@@ -43,14 +43,14 @@ prepare(...) instala/verifica el paquete de forma idempotente, inventaría los r
 
 ## 4. Ventana de preparación y Jugar ahora
 
-El host consulta pending.progress() para mostrar el estado. El plan prepara primero hasta 48 entradas elegibles y mantiene el resto en cola. La puerta inicial se cierra cuando termina ese lote o al alcanzar 25 segundos.
+El host consulta pending.progress() para mostrar el estado. El plan inventaría y encola todas las entradas extraíbles, sin máximo funcional de archivos, bytes, objetos o unidades. Prioriza las primeras 48 entradas elegibles para la ventana inicial y mantiene el resto en cola. La puerta inicial se cierra cuando termina ese lote o al alcanzar 25 segundos.
 
 - Al vencer el tiempo, el host puede llamar a pending.launch_if_ready().
 - El botón Jugar ahora llama a pending.play_now().
 - Cancelar antes de lanzar llama a pending.cancel(), detiene el worker y restaura solo los archivos E1 que sigan coincidiendo con su hash.
 - wait_and_launch() existe como ruta de conveniencia para automatización, no para ocultar el estado de preparación a la UI.
 
-La cola de preparación continúa después de abrir el juego. El primer texto que no esté en SQLite se encola de forma idempotente en esa misma cola, con prioridad sobre el inventario restante. OPUS lo procesa fuera del hilo de Unity. El plugin conserva el original y reintenta la consulta con backoff; al completarse la traducción, sustituye el texto en el mismo componente. Si el texto cambia o el componente desaparece, no aplica un resultado obsoleto.
+La preparación restante continúa en segundo plano después de abrir el juego. Durante la partida el plugin solo consulta las traducciones ya guardadas en SQLite. Un cache miss no se encola ni invoca OPUS: el texto original permanece visible y el diagnóstico registra la brecha para mejorar el inventario en una versión posterior. No se realiza traducción bajo demanda.
 
 ## 5. Sesión del plugin nativo
 
@@ -59,7 +59,7 @@ El host pasa al proceso del juego dos variables de entorno:
 - IA_UNITY_E1_PORT: puerto efímero del servicio local.
 - IA_UNITY_E1_TOKEN: token aleatorio de sesión de 256 bits.
 
-El servicio escucha únicamente en 127.0.0.1, rechaza Origin, exige X-IA-Token, limita concurrencia y publica /v1/prepared-lookup y /v1/status. La ruta prepared-lookup es cache-first: devuelve la traducción si existe y, en caso contrario, encola el texto observado para el worker OPUS local. No publica /translate ni /v1/request. La llamada al modelo ocurre solo en el worker del Servidor, nunca en el hilo principal de Unity.
+El servicio escucha únicamente en 127.0.0.1, rechaza Origin, exige X-IA-Token, limita concurrencia y publica /v1/prepared-lookup y /v1/status. La ruta prepared-lookup es exclusivamente cache-first: devuelve la traducción si existe y, en caso contrario, responde found=false sin encolar el texto ni invocar OPUS. No publica /translate ni /v1/request. No existe inferencia durante el juego.
 
 El plugin hace las consultas de red fuera del hilo de Unity. La lectura y modificación de componentes Unity ocurre en Update, en el hilo principal. Si OPUS no responde o rechaza el texto, el original permanece visible; no se crean ventanas superpuestas.
 
