@@ -131,8 +131,10 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
                  cwd=None, env=None, popen_factory=subprocess.Popen,
                  start_worker=True, loader_archive: bytes | None = None) -> PendingUnityLaunch:
     """Install/verify, scan, start OPUS preparation and return without launching."""
-    if session.profile.get("state") != "certified" or not session.profile.get("installable"):
-        raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
+    certified = session.profile.get("state") == "certified" and session.profile.get("installable") is True
+    pilot = getattr(session, "pilot_confirmed", False) is True and session.profile.get("state") == "pilot-eligible" and session.profile.get("pilot_available") is True
+    if not (certified or pilot):
+        raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
     if session.report.get("platform") != "windows" or session.report.get("backend") != "mono":
         raise ValueError("UNITY_E1_LAUNCH_PROFILE_UNSUPPORTED")
     if session.report.get("architecture") not in {"x86", "x64"}:
