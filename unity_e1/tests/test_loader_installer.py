@@ -2,6 +2,7 @@ import io
 import hashlib
 import json
 import tempfile
+import shutil
 import unittest
 import zipfile
 from pathlib import Path
@@ -107,6 +108,59 @@ class LoaderInstallerTests(unittest.TestCase):
             self.assertFalse(result["restored"])
             self.assertTrue((bepinex / "core" / "BepInEx.dll").exists())
             self.assertEqual(plugin.read_bytes(), b"changed")
+
+    def test_restore_rejects_symlinked_parent_without_touching_external_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "game"
+            root.mkdir()
+            bepinex = root / "BepInEx"
+            (bepinex / "core").mkdir(parents=True)
+            (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
+            (root / "winhttp.dll").write_bytes(b"injector-fixture")
+            (bepinex / "UnityE1.loader.json").write_text(
+                json.dumps({"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
+            install_bepinex5(root, "x64", plugin_bytes(), certified_profile(),
+                             expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
+            external = Path(td) / "external"
+            external.mkdir()
+            external_plugin = external / "UnityE1.Mono.dll"
+            external_plugin.write_bytes(plugin_bytes())
+            plugin_parent = (root / PLUGIN_RELATIVE).parent
+            shutil.rmtree(plugin_parent)
+            try:
+                plugin_parent.symlink_to(external, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest("directory symlinks unavailable: " + str(exc))
+            result = restore_bepinex5(root, game_closed=True)
+            self.assertFalse(result["restored"])
+            self.assertIn(PLUGIN_RELATIVE, result["conflicts"])
+            self.assertEqual(external_plugin.read_bytes(), plugin_bytes())
+            self.assertTrue((root / INSTALL_MANIFEST_RELATIVE).is_file())
+
+    def test_restore_rolls_back_if_a_file_delete_fails_midway(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bepinex = root / "BepInEx"
+            (bepinex / "core").mkdir(parents=True)
+            (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
+            (root / "winhttp.dll").write_bytes(b"injector-fixture")
+            marker = bepinex / "UnityE1.loader.json"
+            marker.write_text(
+                json.dumps({"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
+            install_bepinex5(root, "x64", plugin_bytes(), certified_profile(),
+                             expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
+            plugin = root / PLUGIN_RELATIVE
+            original_unlink = Path.unlink
+            def fail_on_marker(path, *args, **kwargs):
+                if path == marker:
+                    raise PermissionError("simulated marker delete failure")
+                return original_unlink(path, *args, **kwargs)
+            with patch.object(Path, "unlink", new=fail_on_marker):
+                result = restore_bepinex5(root, game_closed=True)
+            self.assertFalse(result["restored"])
+            self.assertEqual(plugin.read_bytes(), plugin_bytes())
+            self.assertTrue(marker.is_file())
+            self.assertTrue((root / INSTALL_MANIFEST_RELATIVE).is_file())
 
     def test_plugin_hash_mismatch_is_rejected_before_install(self):
         with tempfile.TemporaryDirectory() as td:
