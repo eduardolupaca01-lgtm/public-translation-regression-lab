@@ -101,7 +101,7 @@ namespace Servidor.UnityE1.Mono
 
         private void OnDestroy()
         {
-            if (harmony != null) harmony.UnpatchAll("servidor.ia.unity.e1.mono");
+            if (harmony != null) harmony.UnpatchSelf();
             presenter = null;
             UnityEngineObjectBridge.Host = null;
         }
