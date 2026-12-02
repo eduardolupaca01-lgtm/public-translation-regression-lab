@@ -32,6 +32,7 @@ class FakeSession:
         self.prepared = False
         self.started = False
         self.closed = False
+        self.restore_called = False
         self.gate_active = gate_active
         self.preparation = None
     def install(self, plugin, plugin_sha256=None):
@@ -49,6 +50,11 @@ class FakeSession:
     def close(self, timeout=10.0):
         self.closed = True
         return True
+    def restore(self, game_closed=False):
+        if not game_closed:
+            return {"restored":False,"removed":[],"conflicts":["UNITY_E1_GAME_STILL_RUNNING"]}
+        self.restore_called = True
+        return {"restored":True,"removed":["UnityE1.Mono.dll"],"conflicts":[]}
 
 
 class LauncherTests(unittest.TestCase):
@@ -88,6 +94,16 @@ class LauncherTests(unittest.TestCase):
                              popen_factory=lambda *_a, **_k: None)
             self.assertFalse(session.installed)
             self.assertFalse(session.started)
+
+    def test_cancel_before_launch_restores_plugin(self):
+        session = FakeSession(gate_active=True)
+        plugin = b"MZ" + b"\\0"*510
+        pending = prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
+                               popen_factory=lambda *_a, **_k: None)
+        result = pending.cancel()
+        self.assertTrue(result["restored"])
+        self.assertTrue(session.closed)
+        self.assertTrue(session.restore_called)
 
     def test_process_creation_failure_closes_session(self):
         session = FakeSession(gate_active=True)
