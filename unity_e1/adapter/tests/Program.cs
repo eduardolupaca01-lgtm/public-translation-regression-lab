@@ -67,6 +67,7 @@ internal sealed class FakeTextSurface
     public FakeGameObject gameObject { get; private set; }
     public FakeTransform transform { get; private set; }
     public object ParentInput { get; set; }
+    public bool InvalidMetrics { get; set; }
 
     public FakeTextSurface(string text, float width = 300, float height = 40)
     {
@@ -88,8 +89,8 @@ internal sealed class FakeTextSurface
         }
     }
 
-    public float preferredWidth { get { return Math.Max(1, text.Length * fontSize * 0.5f); } }
-    public float preferredHeight { get { return 20; } }
+    public float preferredWidth { get { return InvalidMetrics ? Single.NaN : Math.Max(1, text.Length * fontSize * 0.5f); } }
+    public float preferredHeight { get { return InvalidMetrics ? Single.NaN : 20; } }
     public string GetInstanceID() { return Id.ToString(); }
 
     public object GetComponentInParent(Type type)
@@ -264,6 +265,12 @@ internal static class Program
         Assert(!tooLongSurface.TrySetText(new string('X', 100)), "non-fitting translation is rejected");
         Assert(tooLong.text == "PLAY", "failed fit restores original text");
         Assert(Math.Abs(tooLong.fontSize - 20) < 0.01f, "failed fit restores font size");
+
+        var invalidMetrics = new FakeTextSurface("PLAY");
+        invalidMetrics.InvalidMetrics = true;
+        Assert(!new UnityE1ReflectionSurface(invalidMetrics).TrySetText("JUGAR"),
+            "unavailable layout metrics fail closed");
+        Assert(invalidMetrics.text == "PLAY", "invalid layout metrics preserve original text");
 
         var input = new FakeTextSurface("PLAYER NAME");
         input.ParentInput = new UnityEngine.UI.InputField();
