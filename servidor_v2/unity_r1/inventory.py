@@ -220,7 +220,7 @@ def decode_resource_text(raw: bytes) -> str | None:
 
 
 def parse_text_resource(raw: bytes, game_id: str, path: str) -> list[dict]:
-    if not raw or len(raw) > MAX_FILE_BYTES:
+    if not raw or (MAX_FILE_BYTES is not None and len(raw) > MAX_FILE_BYTES):
         return []
     text = decode_resource_text(raw)
     if text is None:
