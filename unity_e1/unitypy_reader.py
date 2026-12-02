@@ -59,7 +59,7 @@ def _asset_text_units(text: str, game_id: str, context: str, source_path: str) -
     if not text or len(text) > MAX_STRING_CHARS * 20:
         return []
     stripped = text.lstrip("\ufeff \t\r\n")
-    from .inventory import parse_text_resource
+    from .inventory import _entry, parse_text_resource
     if stripped.startswith(("{", "[")):
         rows = parse_text_resource(text.encode("utf-8"), game_id, source_path + ".json")
         if rows:
