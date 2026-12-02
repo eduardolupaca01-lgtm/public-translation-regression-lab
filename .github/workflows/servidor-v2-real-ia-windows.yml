@@ -326,39 +326,14 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $unityDist "il2cpp/UnityE1.IL2CPP.dll"))) { throw "UNITY_R1_IL2CPP_ADAPTER_BUILD_FAILED" }
           "UNITY_R1_DIST=$unityDist" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "UNITY_R1_RUNTIME_MONO_IL2CPP_BUILD_OK"
-      - name: Run Unity R1 engine, host and packaging contracts
-        shell: pwsh
-        run: |
-          Push-Location servidor_v2/unity_r1
-          try {
-            python test_runner.py
-            if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_ENGINE_CONTRACTS_FAILED" }
-          } finally { Pop-Location }
-          python -m unittest discover -s servidor_v2/tests -p "test_pack_unity_assets.py" -v
-          if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_PACKAGE_CONTRACTS_FAILED" }
-          dotnet run --project servidor_v2/unity_r1/adapter/tests/UnityE1.AdapterHarness.csproj --configuration Release
-          if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_ADAPTER_HARNESS_FAILED" }
-          dotnet run --project servidor_v2/unity_r1/adapter/tests/UnityE1.SurfaceHarness.csproj --configuration Release
-          if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_SURFACE_HARNESS_FAILED" }
-          Push-Location servidor_v2
-          try {
-            go test ./cmd/servidor -run "TestValidateUnityPackage|TestUnity" -count=1 -v
-            if ($LASTEXITCODE -ne 0) { throw "UNITY_R1_HOST_CONTRACTS_FAILED" }
-          } finally { Pop-Location }
-      - name: Upload Unity R1 test receipt
-        uses: actions/upload-artifact@v6
-        with:
-          name: UNITY-R1-TEST-RECEIPT-WINDOWS
-          path: servidor_v2/unity_r1/unity-r1-test-receipt.json
-          if-no-files-found: error
-          retention-days: 30
+      # Unity R1 contracts are executed once by servidor-unity-r1.yml.
+      # This delivery workflow only compiles runtime/adapters and packages them;
+      # it deliberately does not repeat the established Python/C#/Go test suites.
       - name: Crear un único Servidor.exe con los pesos OPUS originales y el instalador NUEVO
         shell: pwsh
         run: |
           Push-Location servidor_v2
           try {
-            go test ./...
-            if ($LASTEXITCODE -ne 0) { throw "IA_INSTALADOR_INDEPENDIENTE_REGRESION" }
             go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") ./cmd/servidor
             if ($LASTEXITCODE -ne 0) { throw "IA_SERVIDOR_EXE_NO_COMPILA" }
           } finally { Pop-Location }
