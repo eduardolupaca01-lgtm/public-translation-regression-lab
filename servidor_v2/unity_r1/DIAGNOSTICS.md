@@ -10,10 +10,10 @@ No se incluyen tokens, secretos, stack traces ni rutas absolutas. Los errores de
 
 | Plataforma | Runtime | Arquitectura | Plugin | Loader |
 |---|---|---|---|---|
-| Windows | Mono | x86 | UnityR1.Mono.dll | BepInEx 5.4.23.6; E1 instala el paquete oficial fijado y verifica SHA-256 si no existe uno previo |
-| Windows | Mono | x64 | UnityR1.Mono.dll | BepInEx 5.4.23.6; E1 instala el paquete oficial fijado y verifica SHA-256 si no existe uno previo |
-| Windows | IL2CPP | x64 | UnityR1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; E1 solo agrega el plugin |
-| Linux | IL2CPP | x64 | UnityR1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; E1 solo agrega el plugin |
+| Windows | Mono | x86 | UnityR1.Mono.dll | BepInEx 5.4.23.6; Unity R1 instala el paquete oficial fijado y verifica SHA-256 si no existe uno previo |
+| Windows | Mono | x64 | UnityR1.Mono.dll | BepInEx 5.4.23.6; Unity R1 instala el paquete oficial fijado y verifica SHA-256 si no existe uno previo |
+| Windows | IL2CPP | x64 | UnityR1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; Unity R1 solo agrega el plugin |
+| Linux | IL2CPP | x64 | UnityR1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; Unity R1 solo agrega el plugin |
 
 Cualquier versión de Unity identificable se reconoce sin lista blanca. Las combinaciones de plataforma/runtime/arquitectura fuera de esta matriz se detectan, pero permanecen en modo de solo diagnóstico y no se modifican. Entre las combinaciones no instalables están Linux Mono, macOS Mono/IL2CPP, IL2CPP x86/ARM, Mono ARM y runtimes o arquitecturas desconocidos.
 
