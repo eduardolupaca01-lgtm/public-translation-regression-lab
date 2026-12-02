@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 LOADER_VERSION = "5.4.23.6"
 PLUGIN_RELATIVE = "BepInEx/plugins/IA Traductora/UnityE1.Mono.dll"
 LOADER_MARKER_RELATIVE = "BepInEx/UnityE1.loader.json"
+MARKER_NAME = "UnityE1.loader.json"
 INSTALL_MANIFEST_RELATIVE = "IA Traductora/.local/UnityE1/loader-install.json"
 MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 32 * 1024 * 1024
@@ -41,6 +42,13 @@ def _manifest() -> dict:
         if not isinstance(asset.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]):
             raise ValueError("UNITY_E1_LOADER_ASSET_HASH_INVALID")
     return value
+
+
+def _regular_file(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(path.lstat().st_mode) and not path.is_symlink()
+    except OSError:
+        return False
 
 
 def _safe_relative(value: str) -> PurePosixPath:
