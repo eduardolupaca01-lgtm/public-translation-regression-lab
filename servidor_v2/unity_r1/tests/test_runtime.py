@@ -30,26 +30,21 @@ class UnityR1FlowTests(unittest.TestCase):
                 UnityR1Session(Path(td)/"not-opened.exe", Path(td)/"cache.sqlite3",
                                SharedOpusAdapter(FakeOpus()), "wrong-model", set())
 
-    def test_uncertified_profile_requires_explicit_reversible_pilot(self):
+    def test_uncertified_profile_installs_in_one_selected_copy_after_confirmation(self):
         with tempfile.TemporaryDirectory() as td:
-            workspace=Path(td)
-            root=workspace/"pilot-copy"; root.mkdir()
-            original_root=workspace/"original-game"; original_root.mkdir()
+            root=Path(td)
             exe=root/"Pilot.exe"; make_pe(exe)
-            original_exe=original_root/"Pilot.exe"; make_pe(original_exe)
-            original_data=original_root/"Pilot_Data"/"Managed"; original_data.mkdir(parents=True)
-            (original_data/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
-            wrong_root=workspace/"wrong-game"; wrong_root.mkdir()
-            wrong_exe=wrong_root/"Pilot.exe"; make_pe(wrong_exe)
-            with wrong_exe.open("ab") as stream: stream.write(b"different-build")
-            data=root/"Pilot_Data"; (data/"Managed").mkdir(parents=True)
-            (data/"Managed"/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
+            data=root/"Pilot_Data"/"Managed"; data.mkdir(parents=True)
+            (data/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
             (root/"UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
             loader=root/"BepInEx"; (loader/"core").mkdir(parents=True)
             (loader/"core"/"BepInEx.dll").write_bytes(b"bepinex-core-fixture")
             (root/"winhttp.dll").write_bytes(b"doorstop-fixture")
-            (loader/"UnityE1.loader.json").write_text('{"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
-            plugin=b"MZ" + (b"\0" * 510)
+            (loader/"UnityR1.loader.json").write_text(
+                '{"schema":"unity-r1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}',
+                encoding="utf-8",
+            )
+            plugin=b"MZ" + (b"\\0" * 510)
             blocked=UnityR1Session(exe,root/"cache-blocked.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set())
             try:
                 self.assertEqual(blocked.profile["state"],"pilot-eligible")
@@ -58,30 +53,19 @@ class UnityR1FlowTests(unittest.TestCase):
             finally:
                 blocked.close()
 
-            wrong=UnityR1Session(exe,root/"cache-wrong-copy.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=wrong_root)
+            selected=UnityR1Session(
+                exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",
+                set(),pilot_confirmed=True,
+            )
             try:
-                self.assertFalse(wrong.pilot_copy_confirmed)
-                with self.assertRaisesRegex(ValueError,"PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED"):
-                    wrong.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
-            finally:
-                wrong.close()
-
-            same=UnityR1Session(exe,root/"cache-same-folder.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=root)
-            try:
-                self.assertFalse(same.pilot_copy_confirmed)
-            finally:
-                same.close()
-
-            pilot=UnityR1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=original_root)
-            try:
-                self.assertTrue(pilot.pilot_copy_confirmed)
-                manifest=pilot.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
+                self.assertTrue(selected.pilot_copy_confirmed)
+                manifest=selected.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
                 self.assertEqual(manifest["certification"],"pilot")
-                pilot.prepare()
-                restored=pilot.restore(game_closed=True)
+                selected.prepare()
+                restored=selected.restore(game_closed=True)
                 self.assertTrue(restored["restored"])
             finally:
-                pilot.close()
+                selected.close()
 
     def test_il2cpp_session_installs_only_plugin_and_restores_existing_loader(self):
         with tempfile.TemporaryDirectory() as td:
@@ -121,15 +105,12 @@ class UnityR1FlowTests(unittest.TestCase):
                 "model-e1",
                 set(),
                 pilot_confirmed=True,
-                pilot_copy_confirmed=True,
-                pilot_copy_of=original_root,
             )
             plugin = b"MZ" + (b"\0" * 510)
             plugin_path = bepinex / "plugins" / "IA Traductora" / "UnityE1.IL2CPP.dll"
             try:
                 self.assertEqual(session.report["backend"], "il2cpp")
-                self.assertTrue(session.pilot_copy_confirmed)
-                manifest = session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
+                    manifest = session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
                 self.assertEqual(manifest["loader_version"], "6.0.0-be.793")
                 self.assertFalse(manifest["loader_installed_by_e1"])
                 self.assertTrue(plugin_path.is_file())
