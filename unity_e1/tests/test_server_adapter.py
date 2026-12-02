@@ -10,6 +10,8 @@ class ServerOwnedOpus:
     def translate(self, language, text):
         self.calls.append((language,text))
         return text.replace("PLAY","JUGAR")
+    def validate_translation(self, language, source, translated):
+        return bool(translated and translated != source)
 
 
 class SharedServerAdapterTests(unittest.TestCase):
@@ -36,6 +38,7 @@ class SharedServerAdapterTests(unittest.TestCase):
             engine_id = "opus-local"
             is_local = True
             def translate(self, language, text): return text
+            def validate_translation(self, language, source, translated): return True
         with self.assertRaisesRegex(ValueError, "MODEL_ID_REQUIRED"):
             SharedOpusAdapter(NoModelId())
 
