@@ -38,7 +38,9 @@ namespace Servidor.UnityE1
         private readonly Func<string, string, bool> validate;
         private readonly object gate = new object();
         private readonly HashSet<string> pendingKeys = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> retryAfterFrame = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly Queue<Pending> completed = new Queue<Pending>();
+        private int frame;
         private const int MaxPending = 256;
         private const int MaxPerPump = 32;
 
