@@ -115,7 +115,7 @@ class BackgroundWorker:
                         self._stop.wait(self.idle_sleep)
             except Exception as exc:
                 self.error = type(exc).__name__
-        self._thread = threading.Thread(target=run, name="unity-e1-preparation", daemon=True)
+        self._thread = threading.Thread(target=run, name="unity-r1-preparation", daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float = 10.0) -> bool:

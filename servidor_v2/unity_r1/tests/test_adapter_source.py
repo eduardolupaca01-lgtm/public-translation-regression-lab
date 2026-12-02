@@ -80,4 +80,10 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertNotIn("Translate(", source)
 
 
+    def test_late_loaded_text_surfaces_continue_to_be_probed(self):
+        mono = (Path(__file__).resolve().parents[1] / "adapter" / "mono" / "UnityR1MonoBootstrap.cs").read_text(encoding="utf-8")
+        il2cpp = (Path(__file__).resolve().parents[1] / "adapter" / "il2cpp" / "UnityR1Il2CppBootstrap.cs").read_text(encoding="utf-8")
+        self.assertIn("patchedTypeNames.Count < 6", mono)
+        self.assertIn("patchedTypeNames.Count < 6", il2cpp)
+
 if __name__ == "__main__": unittest.main()

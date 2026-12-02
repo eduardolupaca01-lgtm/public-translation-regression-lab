@@ -53,7 +53,7 @@ namespace Servidor.UnityR1.IL2CPP
         {
             try
             {
-                if (harmony != null && (patchedTypeNames.Count < 5 || patchedImGuiTypes.Count < 2))
+                if (harmony != null && (patchedTypeNames.Count < 6 || patchedImGuiTypes.Count < 2))
                 {
                     patchProbeFrame++;
                     if (patchProbeFrame >= 120)

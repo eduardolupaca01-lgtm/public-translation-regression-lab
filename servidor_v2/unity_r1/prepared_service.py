@@ -80,7 +80,7 @@ class PreparedService:
                 if self.path in {"/v1/diagnostics", "/v1/compatibility"}:
                     if service.diagnostics_provider is None:
                         return self._send(501, {
-                            "schema": "unity-e1-session-diagnostics-v1",
+                            "schema": "unity-r1-session-diagnostics-v1",
                             "status": "diagnostics-unavailable",
                             "code": "UNITY_R1_DIAGNOSTICS_PROVIDER_NOT_CONFIGURED",
                         })
@@ -91,7 +91,7 @@ class PreparedService:
                         return self._send(200, value)
                     except Exception:
                         return self._send(503, {
-                            "schema": "unity-e1-session-diagnostics-v1",
+                            "schema": "unity-r1-session-diagnostics-v1",
                             "status": "diagnostics-unavailable",
                             "code": "UNITY_R1_DIAGNOSTICS_UNAVAILABLE",
                         })
@@ -134,10 +134,11 @@ class PreparedService:
                     return self._send(503, {"error": "runtime-queue-unavailable"})
 
         self.server = BoundedThreadingHTTPServer((self.host, self.requested_port), Handler, max_workers=16)
-        self.server.daemon_threads = True
+        self.server.daemon_threads = False
+        self.server.block_on_close = True
         if self.worker is not None:
             self.worker.start()
-        self.http_thread = threading.Thread(target=self.server.serve_forever, name="unity-e1-prepared-service", daemon=True)
+        self.http_thread = threading.Thread(target=self.server.serve_forever, name="unity-r1-prepared-service", daemon=True)
         self.http_thread.start()
         return self.server.server_port
 

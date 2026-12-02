@@ -44,11 +44,31 @@ class PreparedServiceTests(unittest.TestCase):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, headers=headers, method="GET" if data is None else "POST")
         return urllib.request.urlopen(req, timeout=3)
 
+    def test_server_uses_joinable_request_threads(self):
+        self.assertFalse(self.service.server.daemon_threads)
+        self.assertTrue(self.service.server.block_on_close)
+
     def test_authenticated_diagnostics_endpoint_returns_session_state(self):
         with self.request("/v1/diagnostics", token=self.service.token) as response:
             value = json.loads(response.read().decode("utf-8"))
         self.assertEqual(value["schema"], "unity-r1-session-diagnostics-v1")
         self.assertEqual(value["status"], "pilot-confirmation-required")
+
+    def test_unconfigured_diagnostics_uses_r1_schema(self):
+        service = PreparedService(self.session, start_worker=False)
+        port = service.start()
+        try:
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/diagnostics",
+                headers={"X-IA-Token": service.token},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen(request, timeout=3)
+            value = json.loads(caught.exception.read().decode("utf-8"))
+            self.assertEqual(value["schema"], "unity-r1-session-diagnostics-v1")
+            self.assertEqual(value["code"], "UNITY_R1_DIAGNOSTICS_PROVIDER_NOT_CONFIGURED")
+        finally:
+            service.close()
 
     def test_authenticated_compatibility_endpoint_returns_report(self):
         with self.request("/v1/compatibility", token=self.service.token) as response:
