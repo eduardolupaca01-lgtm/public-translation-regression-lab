@@ -213,3 +213,5 @@ def scan_binary_assets(game_root: str | Path, game_id: str, *, unitypy_module=No
             "counts": {"files_seen": len(paths), "files_read": files_read, "objects": objects,
                        "text_units": len(deduped), "bytes_read": bytes_read},
             "status": statuses, "complete": complete}
+
+# Final CI trigger: full Unity R1 inventory and prepared-only contracts.
