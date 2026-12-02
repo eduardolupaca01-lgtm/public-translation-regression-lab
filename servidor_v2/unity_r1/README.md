@@ -65,7 +65,7 @@ El motor queda integrado directamente en `servidor_v2/unity_r1/`; no existe una 
 
 ## Integración con el Servidor Windows
 
-El host Windows del Servidor integra Unity R1 mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. La pestaña UNITY sigue el patrón visual de los demás motores: un único campo visible para el EXE de la copia, el botón EXE, INSTALAR TRADUCTOR, Estado IA Traductora y el registro. Para preservar la verificación de piloto, al iniciar la instalación se solicita el EXE original en un diálogo secundario; no se muestra un segundo campo.
+El host Windows del Servidor integra Unity R1 mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. La pestaña UNITY sigue el patrón visual de los demás motores: un único campo visible para el EXE de la copia, el botón EXE, INSTALAR TRADUCTOR, Estado IA Traductora y el registro. La instalación utiliza únicamente ese EXE seleccionado. Al pulsar INSTALAR TRADUCTOR, el Servidor verifica el ejecutable y su carpeta de datos, pide confirmar que se trata de una copia y crea un manifiesto reversible con hashes. No solicita un segundo EXE.
 
 El host comprueba que la copia está en una carpeta independiente, que el ejecutable coincide por SHA-256 y que existe evidencia de datos Unity. La instalación y restauración se limitan a la copia. Los botones JUGAR AHORA y CANCELAR aparecen durante la sesión cuando corresponde. La restauración queda bloqueada mientras el proceso del juego pueda seguir activo.
 
