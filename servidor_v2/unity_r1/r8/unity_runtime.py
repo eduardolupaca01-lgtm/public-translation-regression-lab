@@ -4,6 +4,7 @@ No external process discovery, game launching, game code patching or global file
 import argparse,json,os,sys
 from pathlib import Path
 from installer import verify_installed,sidecar,operation_lock,model_identity
+import player
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r5"))
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"r2"))
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"worker"))
@@ -23,7 +24,7 @@ class NeuralClient:
         if self.quality(lang,text,answer):raise PermanentError("neural-quality")
         return answer
 
-def run_session(exe,approval_sha,manifest_sha,input_stream,output_stream,client_factory=NeuralClient,require_frozen=False):
+def run_session(exe,approval_sha,manifest_sha,input_stream,output_stream,client_factory=NeuralClient,require_frozen=False,prepare=False,preparation_factory=None):
     exe=Path(exe).absolute();side=sidecar(exe.parent)
     with operation_lock(side):
         engine,_=verify_installed(exe,approval_sha,manifest_sha)
@@ -32,8 +33,23 @@ def run_session(exe,approval_sha,manifest_sha,input_stream,output_stream,client_
         # Parent pipe is the sole session lifetime. Never trust a recyclable PID.
         # Parent must send a first line and keep its pipe open.
         if input_stream.readline(128)!="IA_UNITY_START_V1\n":raise ValueError("session-start")
+        model=model_identity(engine)
+        preparation=None
+        if prepare:
+            info=player.inspect(exe)
+            if info.get("route")=="hold" or info.get("backend") not in ("mono","il2cpp") or not info.get("version") or info.get("arch") not in ("x86","x64","arm64"):
+                raise ValueError("UNITY_R52_PROFILE_HELD")
+            r52_dir=str(Path(__file__).resolve().parents[1]/"r52")
+            if r52_dir not in sys.path:sys.path.insert(0,r52_dir)
+            if preparation_factory is None:
+                from preparation import PreparedSession
+                preparation_factory=PreparedSession
+            preparation=preparation_factory(
+                exe.parent,info["version"],info["backend"],info["arch"],model,
+                executable_sha256=player.digest(exe),
+            )
         client=client_factory(engine)
-        bridge=Bridge(exe.parent,client,model_identity(engine))
+        bridge=Bridge(exe.parent,client,model,preparation=preparation)
         try:
             port=bridge.start()
             output_stream.write(json.dumps({"schema":"ia-unity-mailbox-v1","port":port,"token":bridge.token},separators=(",",":"))+"\n");output_stream.flush()
@@ -43,9 +59,9 @@ def run_session(exe,approval_sha,manifest_sha,input_stream,output_stream,client_
     return 0
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--exe",required=True,type=Path);p.add_argument("--approval-sha",required=True);p.add_argument("--manifest-sha",required=True)
+    p=argparse.ArgumentParser();p.add_argument("--exe",required=True,type=Path);p.add_argument("--approval-sha",required=True);p.add_argument("--manifest-sha",required=True);p.add_argument("--r52-prepare",action="store_true")
     a=p.parse_args()
-    try:return run_session(a.exe,a.approval_sha,a.manifest_sha,sys.stdin,sys.stdout,require_frozen=True)
+    try:return run_session(a.exe,a.approval_sha,a.manifest_sha,sys.stdin,sys.stdout,require_frozen=True,prepare=a.r52_prepare)
     except Exception:
         # No token, local paths or text in diagnostics.
         print("IA_UNITY_RUNTIME_HOLD",file=sys.stderr);return 2

@@ -40,3 +40,8 @@ Cada unidad preparada usa Line.Id = unit_id y Line.Context = context_group. R52 
 ## Control del trabajador
 
 PreparedSession ejecuta el escaneo R40/R51, registra las unidades con la misma identidad de línea que R5 y publica progreso sin texto fuente. R5 expone ese progreso en /v1/status y acepta POST /v1/preparation/skip para liberar la sesión actual sin guardar el marcador de asentamiento. El trabajador sigue procesando el resto en segundo plano.
+
+
+## Enlace con el runtime instalado
+
+R8 acepta el modo explícito --r52-prepare. En ese modo valida el perfil del juego, ejecuta PreparedSession con la huella del ejecutable y entrega el controlador al Bridge R5. El modo anterior permanece sin cambios cuando no se pasa esa opción; la activación desde la interfaz se completa en la Sección 3.
