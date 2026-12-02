@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace Servidor.UnityR1.IL2CPP
 {
-    [BepInPlugin("servidor.ia.unity.e1.il2cpp", "IA Traductora Unity R1 IL2CPP", "0.1.0")]
+    [BepInPlugin("servidor.ia.unity.r1.il2cpp", "IA Traductora Unity R1 IL2CPP", "0.1.0")]
     public sealed class UnityR1Il2CppBootstrap : BasePlugin
     {
         private static UnityR1Il2CppBootstrap host;
@@ -37,7 +37,7 @@ namespace Servidor.UnityR1.IL2CPP
             presenter = new PreparedTextPresenter(store, UnityR1TextContract.Valid);
             valueResolver = new UnityR1ValueResolver(store, UnityR1TextContract.Valid);
             UnityR1ImGuiHooks.Configure(valueResolver, SourceLanguage);
-            harmony = new Harmony("servidor.ia.unity.e1.il2cpp");
+            harmony = new Harmony("servidor.ia.unity.r1.il2cpp");
             PatchAvailableTextTypes();
             PatchImGuiMethods();
             AddComponent<UnityR1Il2CppRunner>();
