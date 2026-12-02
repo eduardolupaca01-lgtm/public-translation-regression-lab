@@ -3,14 +3,14 @@ using System;
 using System.Reflection;
 using HarmonyLib;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
-    public sealed class UnityE1NGuISurface : IUnityTextSurface
+    public sealed class UnityR1NGuISurface : IUnityTextSurface
     {
         private readonly object label;
         private readonly Type labelType;
 
-        public UnityE1NGuISurface(object value)
+        public UnityR1NGuISurface(object value)
         {
             label = value;
             labelType = value == null ? null : value.GetType();
