@@ -23,7 +23,7 @@ Unity R1 es una implementación propia y limpia. Reconoce versiones Unity identi
 
 ## Sección 3 — OPUS local, presentación y lanzamiento
 
-- Adaptador de registro UnityR1EngineAdapter (id unity, generación E1) para el protocolo del Servidor.
+- Adaptador de registro UnityR1EngineAdapter (id unity, generación R1) para el protocolo del Servidor.
 - Worker local por sesión: UnityR1Runtime carga los mismos modelos OPUS empaquetados con el Servidor y crea su instancia NeuralOPUS aislada para esa sesión. El adaptador exige identidad OPUS local, model_id estable y el validador semántico nativo; no usa un proveedor remoto ni un traductor alternativo. La separación de proceso evita bloquear el host y sigue el patrón de workers de los demás motores.
 - Servicio local autenticado en 127.0.0.1, con límite de concurrencia y consulta exclusivamente cache-first. Un cache miss devuelve not-found sin crear trabajos de inferencia durante el juego; no existe una llamada de inferencia desde Unity ni fallback remoto.
 - Cliente compartido para Mono (.NET Framework 3.5) e IL2CPP (.NET 6); las consultas se hacen fuera del hilo de Unity y la presentación vuelve al hilo principal mediante Update o un runner IL2CPP.
@@ -57,7 +57,7 @@ Las pruebas sintéticas verifican contratos, límites de seguridad, inventario e
 | IL2CPP x86/ARM y macOS | Sí | Sin instalador de plugin validado | Pendiente | Detectado |
 | UI Toolkit, TextMesh, NGUI, IMGUI | Sí, según paquete presente | Adaptadores y harness sintético | Pendiente | No certificado |
 
-La batería de versiones de detección incluye Unity 1.6, 2.6, 3.5, 4.7, 5.6, 2017–2024 y Unity 6 desde 6000.0 hasta 6000.6. La nomenclatura de versiones se contrasta con la documentación oficial: el identificador puede usar a/b/f/c/p/x y las compilaciones experimentales x no llevan número incremental. No significa que cada juego de esas generaciones ya esté certificado. Unity tiene variaciones por versión, runtime, arquitectura, cargador, paquetes UI y modificaciones del propio juego. Por eso E1 no declara compatibilidad universal basándose solo en que la versión se haya reconocido o el plugin haya compilado.
+La batería de versiones de detección incluye Unity 1.6, 2.6, 3.5, 4.7, 5.6, 2017–2024 y Unity 6 desde 6000.0 hasta 6000.6. La nomenclatura de versiones se contrasta con la documentación oficial: el identificador puede usar a/b/f/c/p/x y las compilaciones experimentales x no llevan número incremental. No significa que cada juego de esas generaciones ya esté certificado. Unity tiene variaciones por versión, runtime, arquitectura, cargador, paquetes UI y modificaciones del propio juego. Por eso Unity R1 no declara compatibilidad universal basándose solo en que la versión se haya reconocido o el plugin haya compilado.
 
 ## Nombre y ubicación de producto
 
