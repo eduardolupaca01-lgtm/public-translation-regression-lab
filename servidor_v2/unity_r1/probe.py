@@ -203,7 +203,7 @@ def _candidate_version_files(root: Path, data_dir: Path, exe: Path) -> list[Path
 
 def _version_source_role(path: Path, data_dir: Path) -> str:
     """Mark game-level metadata as authoritative; player binaries are secondary evidence."""
-    if path.parent == data_dir and path.name.casefold() in {"globalgamemanagers", "boot.config"}:
+    if path.parent == data_dir and path.name.casefold() == "globalgamemanagers":
         return "authoritative"
     return "secondary"
 

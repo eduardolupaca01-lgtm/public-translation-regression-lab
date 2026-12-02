@@ -243,12 +243,15 @@ func unityOrdinaryDirectory(path string) bool {
 
 func unityValidateGameCopy(gameExe string) error {
 	absolute, err := filepath.Abs(gameExe)
-	if err != nil { return errors.New("UNITY_R1_GAME_PATH_INVALID") }
+	if err != nil {
+		return errors.New("UNITY_R1_GAME_PATH_INVALID")
+	}
 	real, err := filepath.EvalSymlinks(absolute)
-	if err != nil || !ordinary(real) { return errors.New("UNITY_R1_GAME_EXECUTABLE_INVALID") }
-	root := filepath.Dir(real)
-	dataDir := filepath.Join(root, strings.TrimSuffix(filepath.Base(real), filepath.Ext(real))+"_Data")
-	if !unityOrdinaryDirectory(dataDir) { return errors.New("UNITY_R1_GAME_DATA_DIRECTORY_INVALID") }
+	if err != nil || !ordinary(real) {
+		return errors.New("UNITY_R1_GAME_EXECUTABLE_INVALID")
+	}
+	// Unity data directories are resolved by the read-only probe. Do not
+	// assume the data directory must share the executable's exact basename.
 	return nil
 }
 
@@ -278,7 +281,12 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 		}
 	}
 	if result.Event == "error" {
-		return result, unityDiagnosticError(result.Diagnostic)
+		diagnosticErr := unityDiagnosticError(result.Diagnostic)
+		if runErr != nil {
+			processErr := unityInspectionProcessError(runErr, stderr.String(), runtimePath, gameExe)
+			return result, fmt.Errorf("%w; %v", diagnosticErr, processErr)
+		}
+		return result, diagnosticErr
 	}
 	if runErr != nil {
 		return result, unityInspectionProcessError(runErr, stderr.String(), runtimePath, gameExe)
@@ -289,17 +297,95 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 	return result, nil
 }
 
+func unityInspectionSummary(result unityInspection) string {
+	summary, _ := result.Compatibility["summary"].(string)
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		summary = "faltan datos verificables para autorizar este perfil"
+	}
+	profile, _ := result.Compatibility["profile"].(map[string]any)
+	if reasons, ok := profile["reasons"].([]any); ok && len(reasons) > 0 {
+		parts := make([]string, 0, 2)
+		for _, raw := range reasons {
+			if value := strings.TrimSpace(fmt.Sprint(raw)); value != "" && value != "<nil>" {
+				parts = append(parts, value)
+				if len(parts) == 2 {
+					break
+				}
+			}
+		}
+		if len(parts) > 0 {
+			summary += " Motivos: " + strings.Join(parts, "; ")
+		}
+	}
+	requirements, ok := result.Compatibility["requirements"].([]any)
+	if !ok {
+		return summary
+	}
+	pending := make([]string, 0, len(requirements))
+	for _, raw := range requirements {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		status, _ := item["status"].(string)
+		switch status {
+		case "incomplete", "unknown", "unsupported", "missing", "version-mismatch", "components-missing":
+		default:
+			continue
+		}
+		label, _ := item["label"].(string)
+		if label == "" {
+			label, _ = item["id"].(string)
+		}
+		if label == "" {
+			continue
+		}
+		detail := label + " (" + status + ")"
+		observed := strings.TrimSpace(fmt.Sprint(item["observed"]))
+		if observed != "" && observed != "<nil>" {
+			detail += ": " + observed
+		}
+		pending = append(pending, detail)
+	}
+	if len(pending) > 0 {
+		summary += " Requisitos pendientes: " + strings.Join(pending, ", ")
+	}
+	return summary
+}
+
 func unityValidateInspectionResult(result unityInspection) error {
 	if result.Event != "inspection" {
 		return errors.New("UNITY_R1_INSPECTION_RESPONSE_INVALID")
 	}
-	if result.State == "incomplete-detection" {
-		summary, _ := result.Compatibility["summary"].(string)
-		if summary == "" { summary = "faltan datos verificables de versión, backend o arquitectura" }
-		return fmt.Errorf("UNITY_R1_DETECTION_INCOMPLETE: %s", summary)
+	switch result.State {
+	case "pilot-eligible", "certified":
+		// These are the only states that may proceed to an installer.
+	case "incomplete-detection":
+		return fmt.Errorf("UNITY_R1_DETECTION_INCOMPLETE: %s", unityInspectionSummary(result))
+	case "installation-blocked":
+		return fmt.Errorf("UNITY_R1_INSTALLATION_BLOCKED: %s", unityInspectionSummary(result))
+	case "detected-not-supported":
+		return fmt.Errorf("UNITY_R1_PROFILE_NOT_SUPPORTED: %s", unityInspectionSummary(result))
+	default:
+		return fmt.Errorf("UNITY_R1_INSPECTION_STATE_INVALID: %s", unityInspectionSummary(result))
 	}
-	if result.PluginFilename == "" {
+	if result.PluginFilename != "UnityR1.Mono.dll" && result.PluginFilename != "UnityR1.IL2CPP.dll" {
 		return errors.New("UNITY_R1_NATIVE_ADAPTER_NOT_AVAILABLE")
+	}
+	detected, ok := result.Compatibility["detected"].(map[string]any)
+	if !ok {
+		return errors.New("UNITY_R1_INSPECTION_BACKEND_MISSING")
+	}
+	backend, _ := detected["backend"].(string)
+	if backend == "mono" && result.PluginFilename != "UnityR1.Mono.dll" {
+		return errors.New("UNITY_R1_ADAPTER_BACKEND_MISMATCH")
+	}
+	if backend == "il2cpp" && result.PluginFilename != "UnityR1.IL2CPP.dll" {
+		return errors.New("UNITY_R1_ADAPTER_BACKEND_MISMATCH")
+	}
+	if backend != "mono" && backend != "il2cpp" {
+		return errors.New("UNITY_R1_BACKEND_UNSUPPORTED")
 	}
 	return nil
 }
@@ -318,7 +404,23 @@ func unityDiagnosticError(diagnostic map[string]any) error {
 	if code == "" {
 		code = "UNITY_R1_OPERATION_FAILED"
 	}
-	return errors.New(code)
+	parts := make([]string, 0, 2)
+	for _, key := range []string{"title", "message"} {
+		if value, ok := diagnostic[key].(string); ok {
+			value = strings.TrimSpace(value)
+			if value != "" {
+				parts = append(parts, value)
+			}
+		}
+	}
+	detail := strings.Join(parts, ": ")
+	if len(detail) > 600 {
+		detail = detail[:600]
+	}
+	if detail == "" {
+		return errors.New(code)
+	}
+	return fmt.Errorf("%s: %s", code, detail)
 }
 
 func unitySessionArgs(paths unityAssetPaths, gameExe, pluginFilename string, parentPID int) ([]string, string, error) {

@@ -66,5 +66,27 @@ class EngineAdapterTests(unittest.TestCase):
         self.assertEqual(adapter.protocol_version, "1")
 
 
+    def test_adapter_creates_session_with_the_worker_copy_confirmation_contract(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Demo.exe"
+            make_pe(exe)
+            data = root / "Demo_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
+            adapter = UnityR1EngineAdapter()
+            session = adapter.create_session(
+                exe,
+                root / "cache.sqlite3",
+                SharedOpusAdapter(LocalOpus()),
+                "r1-test-model",
+                selected_copy_confirmed=True,
+            )
+            try:
+                self.assertTrue(session.selected_copy_confirmed)
+                self.assertEqual(session.report["backend"], "mono")
+            finally:
+                session.close()
+
 if __name__ == "__main__":
     unittest.main()

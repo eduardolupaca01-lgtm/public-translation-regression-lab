@@ -9,18 +9,37 @@ if str(SERVER_ROOT) not in sys.path:
 import unity_r1  # noqa: F401; ensure the R1 package is importable for test discovery.
 loader = unittest.TestLoader()
 discovered = loader.discover(str(ROOT / "tests"), pattern="test_*.py", top_level_dir=str(SERVER_ROOT))
-if len(sys.argv) > 1:
+def flatten(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from flatten(item)
+        else:
+            yield item
+
+
+all_tests = list(flatten(discovered))
+if len(sys.argv) > 1 and sys.argv[1] == "--exclude":
+    # CI continuation mode: run the full suite except test IDs already
+    # executed successfully in the preceding focused contract job.
+    exclusions = sys.argv[2:]
+    if not exclusions:
+        raise SystemExit("UNITY_R1_EXCLUDE_REQUIRES_TEST_IDS")
+    excluded = [
+        test for test in all_tests
+        if any(test.id() == selector or test.id().endswith(selector) for selector in exclusions)
+    ]
+    missing = [selector for selector in exclusions if not any(
+        test.id() == selector or test.id().endswith(selector) for test in excluded
+    )]
+    if missing:
+        raise SystemExit("UNITY_R1_EXCLUDED_TEST_NOT_FOUND: " + ", ".join(missing))
+    excluded_ids = {test.id() for test in excluded}
+    suite = unittest.TestSuite([test for test in all_tests if test.id() not in excluded_ids])
+elif len(sys.argv) > 1:
     # Focused CI mode: discover definitions but execute only the named test IDs.
-    # The full suite remains available locally with no arguments.
-    def flatten(suite):
-        for item in suite:
-            if isinstance(item, unittest.TestSuite):
-                yield from flatten(item)
-            else:
-                yield item
     selectors = sys.argv[1:]
     selected = [
-        test for test in flatten(discovered)
+        test for test in all_tests
         if any(test.id() == selector or test.id().endswith(selector) for selector in selectors)
     ]
     missing = [selector for selector in selectors if not any(

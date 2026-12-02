@@ -109,7 +109,20 @@ func TestUnityValidateGameCopyAcceptsOneSelectedUnityCopy(t *testing.T) {
 		t.Fatal("missing executable must be rejected")
 	}
 	if err := unityValidateGameCopy(gameExe + ".missing"); err == nil {
-		t.Fatal("missing game data must be rejected")
+		t.Fatal("missing executable must be rejected")
+	}
+}
+
+func TestUnityValidateGameCopyDefersDataDirectoryDiscoveryToProbe(t *testing.T) {
+	root := t.TempDir()
+	gameExe := filepath.Join(root, "Launcher.exe")
+	if err := os.WriteFile(gameExe, []byte("Unity executable"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Some Unity games keep <product>_Data or Resources/Data beside a
+	// launcher whose basename differs. The probe owns that discovery.
+	if err := unityValidateGameCopy(gameExe); err != nil {
+		t.Fatalf("valid executable path must reach the Unity probe: %v", err)
 	}
 }
 
@@ -143,9 +156,95 @@ func TestUnityInspectionRejectsIncompleteDetection(t *testing.T) {
 }
 
 func TestUnityInspectionAcceptsCompleteSupportedDetection(t *testing.T) {
-	result := unityInspection{Event: "inspection", State: "pilot-eligible", PluginFilename: "UnityR1.Mono.dll"}
+	result := unityInspection{
+		Event: "inspection",
+		State: "pilot-eligible",
+		PluginFilename: "UnityR1.Mono.dll",
+		Compatibility: map[string]any{
+			"detected": map[string]any{"backend": "mono"},
+		},
+	}
 	if err := unityValidateInspectionResult(result); err != nil {
 		t.Fatalf("complete pilot detection should pass inspection: %v", err)
+	}
+}
+
+func TestUnityInspectionRejectsInstallationBlockedProfile(t *testing.T) {
+	result := unityInspection{
+		Event: "inspection",
+		State: "installation-blocked",
+		PluginFilename: "UnityR1.Mono.dll",
+		Compatibility: map[string]any{"summary": "BepInEx components are missing"},
+	}
+	err := unityValidateInspectionResult(result)
+	if err == nil || !strings.Contains(err.Error(), "UNITY_R1_INSTALLATION_BLOCKED") {
+		t.Fatalf("installation-blocked profile must be rejected, got %v", err)
+	}
+}
+
+func TestUnityInspectionRejectsUnsupportedProfile(t *testing.T) {
+	result := unityInspection{
+		Event: "inspection",
+		State: "detected-not-supported",
+		PluginFilename: "UnityR1.Mono.dll",
+		Compatibility: map[string]any{"summary": "No native adapter for this platform"},
+	}
+	err := unityValidateInspectionResult(result)
+	if err == nil || !strings.Contains(err.Error(), "UNITY_R1_PROFILE_NOT_SUPPORTED") {
+		t.Fatalf("unsupported profile must be rejected, got %v", err)
+	}
+}
+
+func TestUnityInspectionRejectsUnknownState(t *testing.T) {
+	result := unityInspection{Event: "inspection", State: "unexpected", PluginFilename: "UnityR1.Mono.dll"}
+	err := unityValidateInspectionResult(result)
+	if err == nil || !strings.Contains(err.Error(), "UNITY_R1_INSPECTION_STATE_INVALID") {
+		t.Fatalf("unknown inspection state must be rejected, got %v", err)
+	}
+}
+
+func TestUnityInspectionRejectsBackendPluginMismatch(t *testing.T) {
+	result := unityInspection{
+		Event: "inspection",
+		State: "pilot-eligible",
+		PluginFilename: "UnityR1.Mono.dll",
+		Compatibility: map[string]any{"detected": map[string]any{"backend": "il2cpp"}},
+	}
+	err := unityValidateInspectionResult(result)
+	if err == nil || !strings.Contains(err.Error(), "UNITY_R1_ADAPTER_BACKEND_MISMATCH") {
+		t.Fatalf("backend/plugin mismatch must be rejected, got %v", err)
+	}
+}
+
+func TestUnityInspectionDiagnosticIncludesIncompleteRequirementDetails(t *testing.T) {
+	result := unityInspection{
+		Event: "inspection",
+		State: "incomplete-detection",
+		PluginFilename: "UnityR1.Mono.dll",
+		Compatibility: map[string]any{
+			"summary": "Missing reliable metadata",
+			"profile": map[string]any{"reasons": []any{"The Unity version was not found."}},
+			"requirements": []any{
+				map[string]any{"id": "unity-version", "label": "Versión de Unity", "status": "incomplete"},
+			},
+		},
+	}
+	err := unityValidateInspectionResult(result)
+	if err == nil || !strings.Contains(err.Error(), "Versión de Unity") || !strings.Contains(err.Error(), "version was not found") {
+		t.Fatalf("diagnostic should expose the missing requirement and reason, got %v", err)
+	}
+}
+
+func TestUnityDiagnosticErrorPreservesSafeMessage(t *testing.T) {
+	err := unityDiagnosticError(map[string]any{
+		"code": "UNITY_R1_DATA_DIRECTORY_NOT_FOUND",
+		"title": "Falta la carpeta de datos de Unity",
+		"message": "El detector no encontró una carpeta de datos reconocible.",
+	})
+	if err == nil || !strings.Contains(err.Error(), "UNITY_R1_DATA_DIRECTORY_NOT_FOUND") ||
+		!strings.Contains(err.Error(), "Falta la carpeta") ||
+		!strings.Contains(err.Error(), "carpeta de datos reconocible") {
+		t.Fatalf("structured diagnostic details were lost: %v", err)
 	}
 }
 

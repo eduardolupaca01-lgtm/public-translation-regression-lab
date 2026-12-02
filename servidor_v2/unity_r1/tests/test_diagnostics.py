@@ -113,5 +113,23 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertNotIn("token",value["service"])
 
 
+    def test_session_diagnostics_uses_selected_copy_confirmation_contract(self):
+        detected = report()
+        profile = evaluate_profile(detected, set())
+        session = SimpleNamespace(
+            report=detected,
+            profile=profile,
+            inventory_report=None,
+            installation_report=None,
+            preparation=None,
+            service=None,
+            closed=False,
+            selected_copy_confirmed=True,
+            last_diagnostic=None,
+            last_restore_report=None,
+        )
+        value = build_session_diagnostics(session)
+        self.assertEqual(value["status"], "ready-to-install")
+
 if __name__ == "__main__":
     unittest.main()

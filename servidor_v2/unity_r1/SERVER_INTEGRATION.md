@@ -35,9 +35,9 @@ El host entrega al adaptador:
 3. UnityR1Runtime construye la instancia OPUS local de esa sesión a partir de los modelos empaquetados y la entrega al SharedOpusAdapter.
 4. model_id idéntico al del worker OPUS.
 5. DLL interna seleccionada por UnityR1EngineAdapter.plugin_variant(report) y su SHA-256 esperado: Mono o IL2CPP, nunca intercambiables.
-6. Confirmación explícita del usuario para el modo piloto y la ruta del juego original; Unity R1 comprueba que el piloto está en otra carpeta no solapada y que el ejecutable original tiene el mismo SHA-256. Sin ambas confirmaciones y esa verificación, el instalador rechaza la operación.
+6. Confirmación explícita del usuario de que seleccionó una copia independiente para el modo piloto. El host valida que el EXE seleccionado sea un archivo normal; el probe resuelve la carpeta de datos Unity y calcula la huella del ejecutable seleccionado. La interfaz no compara automáticamente esa ruta ni su hash con una instalación original no seleccionada, por lo que el usuario debe preparar conscientemente la copia antes de continuar.
 
-create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, el perfil no se certifica. El host solo puede crear la sesión con pilot_confirmed=True, pilot_copy_confirmed=True y pilot_copy_of=original_game_root después de que el usuario confirme que seleccionó una copia. Unity R1 verifica que la copia y el original no comparten carpeta y que sus ejecutables coinciden por SHA-256. Ese permiso abre un piloto reversible en la copia, no cambia el perfil a certificado.
+create_session(...) vuelve a detectar el juego y evalúa su clave de perfil contra compatibility_profiles.json. Si no hay recibo real válido, el perfil no se certifica. El contrato real del worker utiliza selected_copy_confirmed=True después de la confirmación expresa del usuario. Unity R1 mantiene manifiestos y hashes de los archivos que administra y restaura únicamente esos archivos; ese permiso abre un piloto reversible en la copia elegida, no cambia el perfil a certificado.
 
 prepare(...) instala/verifica el paquete de forma idempotente, inventaría los recursos, crea la cola de preparación y arranca el servicio local. Un perfil pilot-eligible solo pasa si la sesión fue creada con confirmación explícita y una copia separada verificada; el recibo de instalación queda marcado como pilot, nunca como certified. Devuelve PendingUnityLaunch: el juego todavía no se ha abierto.
 
@@ -72,14 +72,14 @@ Al terminar el proceso, el host debe esperar a que el juego esté cerrado, cerra
 La integración está implementada en el host Windows del Servidor:
 
 - registra el motor unity / R1 en la quinta pestaña;
-- solicita el EXE de una copia en el único campo visible y obtiene el original en un diálogo secundario para validar el piloto;
-- verifica la separación de carpetas y los hashes del ejecutable y de los datos Unity;
+- solicita el EXE en el único campo visible y pide al usuario confirmar que seleccionó una copia independiente;
+- valida el archivo ejecutable y deja que el probe encuentre la carpeta de datos Unity; no compara automáticamente con una ruta original;
 - extrae del paquete la DLL correspondiente y comprueba su hash;
 - conecta el worker local OPUS, el servicio loopback y la memoria SQLite;
 - expone instalación/preparación, progreso, Jugar ahora, cancelar, estado, diagnóstico copiable y restauración;
 - bloquea la restauración mientras el juego pueda seguir ejecutándose.
 
-CI comprueba los contratos del motor, el host, el empaquetado, los harness C# y la compilación Windows. La carga dentro de videojuegos reales sigue requiriendo tus pruebas y un recibo de aceptación para la combinación exacta de versión, backend, arquitectura y loader. Un piloto requiere una copia separada verificada y nunca se presenta como compatibilidad certificada.
+CI comprueba los contratos del motor, el host, el empaquetado, los harness C# y la compilación Windows. La carga dentro de videojuegos reales sigue requiriendo tus pruebas y un recibo de aceptación para la combinación exacta de versión, backend, arquitectura y loader. Un piloto requiere confirmación expresa del usuario de que seleccionó una copia independiente; el host no compara automáticamente con una ruta original. Nunca se presenta como compatibilidad certificada.
 
 ## 8. Selección de adaptador nativo conectada al host Windows
 

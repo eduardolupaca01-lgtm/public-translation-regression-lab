@@ -307,12 +307,30 @@ class ProbeTests(unittest.TestCase):
             data = root / "Game_Data"
             (data / "Managed").mkdir(parents=True)
             (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
-            (data / "globalgamemanagers").write_bytes(b"Unity 2022.3.17f1")
-            (data / "boot.config").write_text("Unity 2021.3.45f1", encoding="utf-8")
+            (data / "globalgamemanagers").write_bytes(b"Unity 2022.3.17f1 Unity 2021.3.45f1")
+            (data / "boot.config").write_text("Unity 2020.3.48f1", encoding="utf-8")
             report = inspect_game(exe)
             self.assertIsNone(report["unity_version"])
             self.assertEqual(report["version_confidence"], "authoritative-conflict")
             self.assertIn("unity-version-authoritative-conflict", report["detection_reasons"])
             self.assertFalse(evaluate_profile(report)["pilot_available"])
+
+    def test_boot_config_only_is_secondary_version_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Game.exe"
+            make_pe(exe)
+            exe.write_bytes(exe.read_bytes().replace(b"Unity 2022.3.17f1", b"No Unity version"))
+            data = root / "Game_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
+            (data / "boot.config").write_text("Unity 2021.3.45f1", encoding="utf-8")
+            report = inspect_game(exe)
+            self.assertEqual(report["unity_version"], "2021.3.45f1")
+            self.assertEqual(report["version_confidence"], "secondary-only")
+            self.assertIsNone(report["authoritative_version_source"])
+            profile = evaluate_profile(report)
+            self.assertTrue(profile["pilot_available"])
+            self.assertFalse(profile["installable"])
 
 if __name__ == "__main__": unittest.main()

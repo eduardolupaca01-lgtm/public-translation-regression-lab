@@ -19,7 +19,7 @@ Cualquier versión de Unity identificable se reconoce sin lista blanca. Las comb
 
 ## Versiones de Unity
 
-La detección está configurada para identificar todas las versiones reconocibles; no existe una lista blanca de versiones Unity. Esto no significa que todas estén certificadas o que un juego pueda instalarse automáticamente. La instalación depende de la plataforma, runtime, arquitectura y loader compatibles. La certificación requiere un recibo válido de prueba en un juego real para el perfil exacto.
+La detección está configurada para identificar todas las versiones reconocibles; no existe una lista blanca de versiones Unity. Si falta la versión exacta o solo existe evidencia secundaria, un perfil puede ser pilot-eligible únicamente cuando plataforma, runtime, arquitectura, hash y loader son suficientes para seleccionar el adaptador. Ese estado exige confirmación expresa de una copia independiente y nunca certifica el perfil. Un conflicto entre fuentes principales de versión bloquea el piloto. La certificación requiere un recibo válido de prueba en un juego real para el perfil exacto.
 
 ## Loader y pre-chequeos
 

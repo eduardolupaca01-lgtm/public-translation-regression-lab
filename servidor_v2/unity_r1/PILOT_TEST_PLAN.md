@@ -9,7 +9,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 - Cerrar el juego y cualquier launcher que mantenga sus archivos abiertos.
 - Tener el Servidor ejecutándose con su instancia OPUS local real y su validador semántico.
 - Verificar que el paquete Windows x86/x64 fue descargado del artefacto de CI y que el hash del plugin coincide con su manifiesto.
-- No continuar si la detección devuelve IL2CPP, backend ambiguo, versión ambigua, arquitectura no soportada o un cargador incompatible.
+- Para este procedimiento Mono, no continuar si el backend es ambiguo, existe conflicto entre fuentes principales de versión, la arquitectura no está soportada o el cargador es incompatible. Si la versión exacta no aparece o solo hay evidencia secundaria, solo se permite un piloto reversible cuando plataforma, Mono, arquitectura y hash del ejecutable estén verificados y el usuario confirme una copia independiente. Ese piloto nunca certifica el perfil. Para IL2CPP, seguir la sección específica.
 
 ## Ejecución
 
@@ -21,8 +21,8 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 6. Esperar a que termine el lote inicial o usar Jugar ahora. Los textos restantes deben continuar preparándose en segundo plano.
 7. Abrir el juego y comprobar uGUI, TextMeshPro (propiedad text y SetText(string, ...)), TextMesh, NGUI UILabel y UI Toolkit TextElement cuando estén presentes.
 8. En IMGUI, comprobar GUI.Label y GUILayout.Label con argumentos string y GUIContent; confirmar que los iconos y tooltips se conservan.
-9. Provocar un texto que no exista en los recursos inventariados: debe conservar el original al aparecer, entrar una sola vez en la cola OPUS y sustituirse en el mismo control cuando la traducción válida esté lista, sin repetir la escena ni crear una ventana adicional.
-10. Repetir el mismo texto en varios frames y superficies para comprobar deduplicación. Cambiar el texto antes de que llegue OPUS y confirmar que no se aplica una traducción obsoleta.
+9. Provocar un texto que no exista en los recursos inventariados: durante la partida debe conservar el original, no entrar en una cola OPUS ni iniciar inferencia; el cache miss debe quedar registrado como brecha de inventario para corregir el pre-scan en una preparación posterior.
+10. Repetir el mismo texto en varios frames y superficies para comprobar que los lookups cache-first no generan trabajos duplicados ni inferencia durante la partida. En la fase de preparación, comprobar la deduplicación y que una respuesta obsoleta no se aplica a una versión posterior del recurso.
 11. Confirmar que InputField, TMP_InputField, NGUI UIInput y UI Toolkit TextField siguen editables; que números, placeholders, etiquetas y saltos de línea se conservan; y que el texto que no cabe mantiene el original sin modificar geometría.
 12. Jugar durante al menos 15 minutos, cambiar escenas y abrir/cerrar menús para comprobar estabilidad, memoria y ausencia de errores repetidos.
 13. Cerrar el juego normalmente. Esperar a que el worker OPUS y el servicio local terminen.
@@ -31,7 +31,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 
 ## Piloto IL2CPP — Windows/Linux x64
 
-1. Seleccionar una copia completa del juego, separada de la instalación original, y confirmar que su ejecutable y al menos un marcador de datos Unity coinciden por SHA-256 con el original.
+1. Preparar una copia completa del juego en una carpeta separada de la instalación original y seleccionar su EXE. El host valida el ejecutable y el probe busca la carpeta de datos Unity; la interfaz solicita confirmación expresa de que se seleccionó una copia, pero no compara automáticamente el EXE con una ruta original.
 2. Confirmar expresamente el modo piloto. La confirmación permite una prueba reversible, no certifica compatibilidad.
 3. Verificar backend IL2CPP y arquitectura x64.
 4. Confirmar que el juego ya contiene BepInEx 6.0.0-be.793: BepInEx/core/BepInEx.Unity.IL2CPP.dll, BepInEx/core/BepInEx.Core.dll, BepInEx/LogOutput.log con la versión exacta y Doorstop nativo (winhttp.dll o libdoorstop.so).

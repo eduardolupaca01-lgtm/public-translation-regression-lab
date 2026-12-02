@@ -246,10 +246,10 @@ func iaUnityInspect(ui *iaUI) {
 		ui.unityPluginSHA = pluginSHA
 		ui.unityPluginFilename = inspection.PluginFilename
 		ui.unityInspectionOK = true
-		ui.unityStatusText = unityFormatInspection(inspection) + " · juego verificado; instalación reversible preparada."
+		ui.unityStatusText = unityFormatInspection(inspection) + " · inspección completada; ruta validada; piloto reversible disponible."
 		ui.unityResult = "inspect-complete"
 		iaUnityAppendLocked(ui, "[UNITY_R1_INSPECTION_OK] "+unityFormatInspection(inspection))
-		iaUnityAppendLocked(ui, "[UNITY_R1_SELECTED_COPY_VERIFIED] La ruta seleccionada es válida.")
+		iaUnityAppendLocked(ui, "[UNITY_R1_GAME_PATH_VALID] La ruta seleccionada es válida; confirma que sea una copia independiente.")
 		ui.mu.Unlock()
 		iaPostMessage.Call(ui.hwnd, iaWMUnityEvent, 0, 0)
 	}()

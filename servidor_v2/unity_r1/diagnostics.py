@@ -284,7 +284,7 @@ def build_session_diagnostics(session: object) -> dict:
     diagnostic=getattr(session,"last_diagnostic",None) or progress_error
     if diagnostic and diagnostic.get("severity")=="error": status,summary="attention-required",diagnostic.get("title","Hay un problema que necesita revisión.")
     elif compatibility["state"] in {"installation-blocked","detected-not-supported","incomplete-detection"}: status,summary=compatibility["state"],compatibility["summary"]
-    elif profile.get("pilot_available") and not (getattr(session,"pilot_confirmed",False) and getattr(session,"pilot_copy_confirmed",False)): status,summary="pilot-confirmation-required","El perfil requiere confirmación de piloto en una copia independiente."
+    elif profile.get("pilot_available") and not getattr(session,"selected_copy_confirmed",False): status,summary="pilot-confirmation-required","El perfil requiere confirmación de piloto en una copia independiente."
     elif running: status,summary="running","El servicio local de Unity R1 está activo."
     elif installation is not None: status,summary="installed","El plugin está instalado; el servicio todavía no está activo."
     else: status,summary="ready-to-install",compatibility["summary"]
