@@ -235,51 +235,15 @@ func unityPluginPath(paths unityAssetPaths, filename string) (string, error) {
 	}
 }
 
-func unityValidatePilotCopies(original, copyExe string) error {
-	originalAbs, err := filepath.Abs(original)
-	if err != nil {
-		return errors.New("UNITY_E1_ORIGINAL_PATH_INVALID")
-	}
-	copyAbs, err := filepath.Abs(copyExe)
-	if err != nil {
-		return errors.New("UNITY_E1_PILOT_PATH_INVALID")
-	}
-	originalReal, err := filepath.EvalSymlinks(originalAbs)
-	if err != nil || !ordinary(originalReal) {
-		return errors.New("UNITY_E1_ORIGINAL_EXECUTABLE_INVALID")
-	}
-	copyReal, err := filepath.EvalSymlinks(copyAbs)
-	if err != nil || !ordinary(copyReal) {
-		return errors.New("UNITY_E1_PILOT_EXECUTABLE_INVALID")
-	}
-	originalDir := filepath.Dir(originalReal)
-	copyDir := filepath.Dir(copyReal)
-	if sameOrNestedPath(originalDir, copyDir) || sameOrNestedPath(copyDir, originalDir) {
-		return errors.New("UNITY_E1_PILOT_COPY_MUST_BE_SEPARATE")
-	}
-	originalSHA, err := unityFileSHA256(originalReal)
-	if err != nil {
-		return errors.New("UNITY_E1_ORIGINAL_HASH_UNAVAILABLE")
-	}
-	copySHA, err := unityFileSHA256(copyReal)
-	if err != nil {
-		return errors.New("UNITY_E1_PILOT_HASH_UNAVAILABLE")
-	}
-	if originalSHA != copySHA {
-		return errors.New("UNITY_E1_PILOT_COPY_EXECUTABLE_MISMATCH")
-	}
+func unityValidateGameCopy(gameExe string) error {
+	absolute, err := filepath.Abs(gameExe)
+	if err != nil { return errors.New("UNITY_R1_GAME_PATH_INVALID") }
+	real, err := filepath.EvalSymlinks(absolute)
+	if err != nil || !ordinary(real) { return errors.New("UNITY_R1_GAME_EXECUTABLE_INVALID") }
+	root := filepath.Dir(real)
+	dataDir := filepath.Join(root, strings.TrimSuffix(filepath.Base(real), filepath.Ext(real))+"_Data")
+	if !ordinary(dataDir) { return errors.New("UNITY_R1_GAME_DATA_DIRECTORY_INVALID") }
 	return nil
-}
-
-func sameOrNestedPath(parent, child string) bool {
-	rel, err := filepath.Rel(parent, child)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
 func unityStorePath(root, gameExe string) (string, error) {
@@ -328,7 +292,7 @@ func unityDiagnosticError(diagnostic map[string]any) error {
 	return errors.New(code)
 }
 
-func unitySessionArgs(paths unityAssetPaths, gameExe, originalExe, pluginFilename string, parentPID int) ([]string, string, error) {
+func unitySessionArgs(paths unityAssetPaths, gameExe, pluginFilename string, parentPID int) ([]string, string, error) {
 	pluginPath, err := unityPluginPath(paths, pluginFilename)
 	if err != nil {
 		return nil, "", err
@@ -344,14 +308,12 @@ func unitySessionArgs(paths unityAssetPaths, gameExe, originalExe, pluginFilenam
 	args := []string{
 		"--session",
 		"--game-exe", gameExe,
-		"--original-exe", originalExe,
 		"--engine-root", paths.Root,
 		"--store-path", storePath,
 		"--plugin-dll", pluginPath,
 		"--plugin-sha256", pluginSHA,
 		"--parent-pid", strconv.Itoa(parentPID),
 		"--pilot-confirmed",
-		"--pilot-copy-confirmed",
 		"--game-closed-confirmed",
 	}
 	return args, pluginSHA, nil
