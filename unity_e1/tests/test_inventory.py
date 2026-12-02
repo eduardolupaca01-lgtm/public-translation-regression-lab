@@ -19,6 +19,10 @@ class InventoryTests(unittest.TestCase):
         xml_rows = parse_text_resource(b'<root><string name="menu.play" language="en">PLAY</string></root>', "game", "strings.xml")
         self.assertEqual(xml_rows[0]["text"], "PLAY")
 
+    def test_kanji_only_japanese_text_is_detected(self):
+        from unity_e1.inventory import source_language
+        self.assertEqual(source_language("保存"), "ja")
+
     def test_key_value_and_japanese_detection(self):
         rows = parse_text_resource("menu.play=PLAY\nmenu.save=保存\n".encode(), "game", "ja/menu.properties")
         self.assertEqual([(r["language"], r["text"]) for r in rows], [("en", "PLAY"), ("ja", "保存")])
