@@ -256,6 +256,7 @@ internal static class Program
         Assert(!surface.IsEditable, "display-only text is not editable");
         Assert(surface.TrySetText("JUGAR"), "fitting translation is applied");
         Assert(component.text == "JUGAR", "translated text is visible");
+        Assert(Math.Abs(component.fontSize - 20) < 0.01f, "successful presentation preserves original font size");
         Assert(component.LastTextSetThreadId == Thread.CurrentThread.ManagedThreadId, "surface mutation runs on caller thread");
 
         component.text = "PLAY";
