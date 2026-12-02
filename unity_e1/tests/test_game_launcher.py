@@ -35,6 +35,7 @@ class FakeSession:
         self.restore_called = False
         self.gate_active = gate_active
         self.preparation = None
+        self.play_now_calls = 0
     def install(self, plugin, plugin_sha256=None, loader_archive=None):
         self.installed = True
         self.plugin = plugin
@@ -46,6 +47,7 @@ class FakeSession:
         self.started = True
         return {"host":"127.0.0.1","port":32123,"token":"a"*64}
     def play_now(self):
+        self.play_now_calls += 1
         return self.preparation.play_now()
     def close(self, timeout=10.0):
         self.closed = True
@@ -104,6 +106,9 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(result["restored"])
         self.assertTrue(session.closed)
         self.assertTrue(session.restore_called)
+        with self.assertRaisesRegex(RuntimeError, "LAUNCH_CANCELLED"):
+            pending.play_now()
+        self.assertEqual(session.play_now_calls, 0)
 
     def test_process_creation_failure_closes_session(self):
         session = FakeSession(gate_active=True)
