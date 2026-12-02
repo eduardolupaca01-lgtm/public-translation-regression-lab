@@ -326,6 +326,10 @@ internal static class Program
     private static void TestLoopbackPreparedClient()
     {
         string token = new string('a', 64);
+        bool invalidTokenRejected = false;
+        try { new LoopbackPreparedStore(12345, new string('x', 64)); }
+        catch (ArgumentException) { invalidTokenRejected = true; }
+        Assert(invalidTokenRejected, "non-hex session tokens are rejected");
         string source = "PLAY \"NOW\"\n";
         string reply = JsonSerializer.Serialize(new Dictionary<string, object> {
             { "found", true }, { "translated", "JUGAR \"AHORA\"\n" }
