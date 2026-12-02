@@ -44,13 +44,16 @@ namespace Servidor.UnityE1
                 return false;
             Rect rect = text.rectTransform.rect;
             if (rect.width <= 0 || rect.height <= 0) return false;
+
             int original = text.fontSize;
             int minimum = Math.Min(original, 12);
             TextGenerator generator = new TextGenerator();
             TextGenerationSettings settings = text.GetGenerationSettings(rect.size);
-            text.resizeTextForBestFit = false;
-            text.horizontalOverflow = HorizontalWrapMode.Wrap;
-            text.verticalOverflow = VerticalWrapMode.Overflow;
+            settings.resizeTextForBestFit = false;
+            settings.horizontalOverflow = HorizontalWrapMode.Wrap;
+            settings.verticalOverflow = VerticalWrapMode.Overflow;
+
+            int selected = 0;
             for (int size = original; size >= minimum; size--)
             {
                 settings.fontSize = size;
@@ -58,12 +61,19 @@ namespace Servidor.UnityE1
                 float height = generator.GetPreferredHeight(value, settings) / text.pixelsPerUnit;
                 if (width <= rect.width + 0.1f && height <= rect.height + 0.1f)
                 {
-                    text.fontSize = size;
-                    text.text = value;
-                    return true;
+                    selected = size;
+                    break;
                 }
             }
-            return false;
+            if (selected == 0) return false;
+
+            // Mutate only after the whole translation fits; otherwise keep the original UI untouched.
+            text.fontSize = selected;
+            text.resizeTextForBestFit = false;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.text = value;
+            return true;
         }
 
         public void Restore(object snapshot)
