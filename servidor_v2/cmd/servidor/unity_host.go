@@ -281,20 +281,29 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 		return result, unityDiagnosticError(result.Diagnostic)
 	}
 	if runErr != nil {
-		detail := strings.TrimSpace(stderr.String())
-		detail = strings.ReplaceAll(detail, runtimePath, "[runtime]")
-		detail = strings.ReplaceAll(detail, gameExe, "[game]")
-		if len(detail) > 600 { detail = detail[:600] }
-		if detail == "" { detail = "sin detalle adicional en stderr" }
-		return result, fmt.Errorf("UNITY_R1_INSPECTION_PROCESS_FAILED: %v; %s", runErr, detail)
+		return result, unityInspectionProcessError(runErr, stderr.String(), runtimePath, gameExe)
 	}
 	if result.Event != "inspection" {
 		return result, errors.New("UNITY_R1_INSPECTION_RESPONSE_INVALID")
+	}
+	if result.State == "incomplete-detection" {
+		summary, _ := result.Compatibility["summary"].(string)
+		if summary == "" { summary = "faltan datos verificables de versión, backend o arquitectura" }
+		return result, fmt.Errorf("UNITY_R1_DETECTION_INCOMPLETE: %s", summary)
 	}
 	if result.PluginFilename == "" {
 		return result, errors.New("UNITY_R1_NATIVE_ADAPTER_NOT_AVAILABLE")
 	}
 	return result, nil
+}
+
+func unityInspectionProcessError(runErr error, stderr, runtimePath, gameExe string) error {
+	detail := strings.TrimSpace(stderr)
+	detail = strings.ReplaceAll(detail, runtimePath, "[runtime]")
+	detail = strings.ReplaceAll(detail, gameExe, "[game]")
+	if len(detail) > 600 { detail = detail[:600] }
+	if detail == "" { detail = "sin detalle adicional en stderr" }
+	return fmt.Errorf("UNITY_R1_INSPECTION_PROCESS_FAILED: %v; %s", runErr, detail)
 }
 
 func unityDiagnosticError(diagnostic map[string]any) error {
