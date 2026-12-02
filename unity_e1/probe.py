@@ -8,7 +8,11 @@ import stat
 import sys
 from pathlib import Path
 
-UNITY_VERSION = re.compile(rb"(?<![0-9])([0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}[abfp][0-9]{1,5})(?![0-9])", re.I)
+UNITY_VERSION = re.compile(
+    rb"(?<![0-9])((?:[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}[abfcp][0-9]{1,5}|"
+    rb"[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}x))(?:-[A-Za-z0-9._-]+)?(?![A-Za-z0-9])",
+    re.I,
+)
 SEMVER = re.compile(rb"(?<![0-9])([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)(?![0-9])")
 LOADER_MARKERS = {
     "bepinex": ("BepInEx", "BepInEx/core", "BepInEx/plugins"),
@@ -157,7 +161,11 @@ def _read_version(path: Path) -> list[str]:
         found = [m.group(1).decode("ascii", "strict") for m in UNITY_VERSION.finditer(raw)]
         try:
             decoded = raw.decode("utf-16le", "ignore")
-            text_pattern = re.compile(r"(?<![0-9])([0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}[abfp][0-9]{1,5})(?![0-9])", re.I)
+            text_pattern = re.compile(
+                r"(?<![0-9])((?:[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}[abfcp][0-9]{1,5}|"
+                r"[0-9]{1,4}\.[0-9]{1,3}\.[0-9]{1,4}x))(?:-[A-Za-z0-9._-]+)?(?![A-Za-z0-9])",
+                re.I,
+            )
             found.extend(m.group(1) for m in text_pattern.finditer(decoded))
         except UnicodeError:
             pass
