@@ -5,14 +5,14 @@ using System.Reflection;
 using BepInEx;
 using HarmonyLib;
 
-namespace Servidor.UnityE1.Mono
+namespace Servidor.UnityR1.Mono
 {
-    [BepInPlugin("servidor.ia.unity.e1", "IA Traductora Unity E1", "0.1.2")]
-    public sealed class UnityE1MonoBootstrap : BaseUnityPlugin
+    [BepInPlugin("servidor.ia.unity.e1", "IA Traductora Unity R1", "0.1.2")]
+    public sealed class UnityR1MonoBootstrap : BaseUnityPlugin
     {
         private Harmony harmony;
         private PreparedTextPresenter presenter;
-        private UnityE1ValueResolver valueResolver;
+        private UnityR1ValueResolver valueResolver;
         private bool applying;
         private int patchProbeFrame;
         private readonly HashSet<string> patchedTypeNames = new HashSet<string>(StringComparer.Ordinal);
@@ -21,21 +21,21 @@ namespace Servidor.UnityE1.Mono
 
         private void Awake()
         {
-            UnityE1HostBridge.Host = this;
-            string portValue = Environment.GetEnvironmentVariable("IA_UNITY_E1_PORT");
-            string token = Environment.GetEnvironmentVariable("IA_UNITY_E1_TOKEN");
+            UnityR1HostBridge.Host = this;
+            string portValue = Environment.GetEnvironmentVariable("IA_UNITY_R1_PORT");
+            string token = Environment.GetEnvironmentVariable("IA_UNITY_R1_TOKEN");
             int port;
             if (!Int32.TryParse(portValue, out port) || port < 1024 || port > 65535 ||
                 !IsSessionToken(token))
             {
-                Logger.LogWarning("Unity E1 session is not supplied by the Server; presentation remains inactive.");
+                Logger.LogWarning("Unity R1 session is not supplied by the Server; presentation remains inactive.");
                 return;
             }
 
             LoopbackPreparedStore store = new LoopbackPreparedStore(port, token);
-            presenter = new PreparedTextPresenter(store, UnityE1TextContract.Valid);
-            valueResolver = new UnityE1ValueResolver(store, UnityE1TextContract.Valid);
-            UnityE1ImGuiHooks.Configure(valueResolver, SourceLanguage);
+            presenter = new PreparedTextPresenter(store, UnityR1TextContract.Valid);
+            valueResolver = new UnityR1ValueResolver(store, UnityR1TextContract.Valid);
+            UnityR1ImGuiHooks.Configure(valueResolver, SourceLanguage);
             harmony = new Harmony("servidor.ia.unity.e1.mono");
             PatchAvailableTextTypes();
             PatchImGuiMethods();
@@ -69,11 +69,11 @@ namespace Servidor.UnityE1.Mono
 
                 if (!patched) return;
                 patchedTypeNames.Add(typeName);
-                Logger.LogInfo("Unity E1 cache-first adapter detected " + typeName + ".");
+                Logger.LogInfo("Unity R1 cache-first adapter detected " + typeName + ".");
             }
             catch (Exception ex)
             {
-                Logger.LogWarning("Unity E1 could not hook " + typeName + ": " + ex.GetType().Name);
+                Logger.LogWarning("Unity R1 could not hook " + typeName + ": " + ex.GetType().Name);
             }
         }
 
@@ -89,7 +89,7 @@ namespace Servidor.UnityE1.Mono
                 if (parameters.Length == 0 || parameters[0].ParameterType != typeof(string))
                     continue;
                 try { patched = PatchMethod(method) || patched; }
-                catch (Exception ex) { Logger.LogWarning("Unity E1 could not hook TMP SetText: " + ex.GetType().Name); }
+                catch (Exception ex) { Logger.LogWarning("Unity R1 could not hook TMP SetText: " + ex.GetType().Name); }
             }
             return patched;
         }
@@ -98,7 +98,7 @@ namespace Servidor.UnityE1.Mono
         {
             if (method == null || harmony == null || patchedMethods.Contains(method))
                 return false;
-            harmony.Patch(method, postfix: new HarmonyMethod(typeof(UnityE1MonoBootstrap).GetMethod(
+            harmony.Patch(method, postfix: new HarmonyMethod(typeof(UnityR1MonoBootstrap).GetMethod(
                 "AfterTextSet", BindingFlags.Static | BindingFlags.NonPublic)));
             patchedMethods.Add(method);
             return true;
@@ -134,14 +134,14 @@ namespace Servidor.UnityE1.Mono
                 if (!hasDisplayText) continue;
                 try
                 {
-                    harmony.Patch(method, prefix: new HarmonyMethod(typeof(UnityE1ImGuiHooks).GetMethod(
+                    harmony.Patch(method, prefix: new HarmonyMethod(typeof(UnityR1ImGuiHooks).GetMethod(
                         "BeforeLabel", BindingFlags.Static | BindingFlags.Public)));
                     patchedMethods.Add(method);
                     patched = true;
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogWarning("Unity E1 could not hook IMGUI Label: " + ex.GetType().Name);
+                    Logger.LogWarning("Unity R1 could not hook IMGUI Label: " + ex.GetType().Name);
                 }
             }
             if (patched) patchedImGuiTypes.Add(typeName);
@@ -198,12 +198,12 @@ namespace Servidor.UnityE1.Mono
 
         private static void AfterTextSet(object __instance)
         {
-            UnityE1MonoBootstrap host = UnityE1HostBridge.Host;
+            UnityR1MonoBootstrap host = UnityR1HostBridge.Host;
             if (host == null || host.applying || host.presenter == null || __instance == null)
                 return;
             try
             {
-                IUnityTextSurface surface = UnityE1SurfaceFactory.Create(__instance);
+                IUnityTextSurface surface = UnityR1SurfaceFactory.Create(__instance);
                 if (!surface.IsAlive || surface.IsEditable) return;
                 string source = surface.CurrentText;
                 string language = SourceLanguage(source);
@@ -216,15 +216,15 @@ namespace Servidor.UnityE1.Mono
         private void OnDestroy()
         {
             if (harmony != null) harmony.UnpatchSelf();
-            UnityE1ImGuiHooks.Configure(null, null);
+            UnityR1ImGuiHooks.Configure(null, null);
             presenter = null;
             valueResolver = null;
-            UnityE1HostBridge.Host = null;
+            UnityR1HostBridge.Host = null;
         }
     }
 
-    internal static class UnityE1HostBridge
+    internal static class UnityR1HostBridge
     {
-        internal static UnityE1MonoBootstrap Host;
+        internal static UnityR1MonoBootstrap Host;
     }
 }
