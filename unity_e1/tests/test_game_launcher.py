@@ -35,7 +35,7 @@ class FakeSession:
         self.restore_called = False
         self.gate_active = gate_active
         self.preparation = None
-    def install(self, plugin, plugin_sha256=None):
+    def install(self, plugin, plugin_sha256=None, loader_archive=None):
         self.installed = True
         self.plugin = plugin
         self.plugin_sha256 = plugin_sha256
