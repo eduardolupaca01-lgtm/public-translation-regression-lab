@@ -18,7 +18,7 @@ from .diagnostics import build_session_diagnostics, build_compatibility_report, 
 
 class UnityR1Session:
     def __init__(self, executable, store_path, translator, model_id, certified_profiles=None, *,
-                 pilot_confirmed: bool = False, pilot_copy_confirmed: bool = False):
+                 pilot_confirmed: bool = False):
         if not isinstance(translator, SharedOpusAdapter):
             raise ValueError("UNITY_R1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
         if model_id != translator.model_id:
@@ -29,7 +29,7 @@ class UnityR1Session:
             certified_profiles = load_certified_profiles(registry)
         self.certified_profiles = set(certified_profiles)
         self.pilot_confirmed = pilot_confirmed is True
-        self.pilot_copy_confirmed = pilot_copy_confirmed is True
+        self.pilot_copy_confirmed = self.pilot_confirmed
         self.profile = evaluate_profile(self.report, self.certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
