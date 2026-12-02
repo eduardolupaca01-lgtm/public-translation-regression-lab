@@ -1,0 +1,81 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unity_e1.diagnostics import build_compatibility_report, build_session_diagnostics, diagnose_error
+from unity_e1.profiles import evaluate_profile
+
+
+def report(platform="windows",backend="mono",architecture="x64",loaders=None,root=None):
+    return {"platform":platform,"unity_version":"2022.3.17f1","version_confidence":"exact","backend":backend,"architecture":architecture,"loaders":[] if loaders is None else loaders,"executable_sha256":"a"*64,"game_root":None if root is None else str(root)}
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def test_specific_error_is_explained(self):
+        value=diagnose_error(ValueError("UNITY_E1_IL2CPP_CORE_ASSEMBLY_MISSING"),report=report(backend="il2cpp"),phase="installation")
+        self.assertEqual(value["code"],"UNITY_E1_IL2CPP_CORE_ASSEMBLY_MISSING")
+        self.assertIn("BepInEx.Core.dll",value["title"])
+        self.assertEqual(value["phase"],"instalación")
+
+    def test_only_safe_relative_target_is_reported(self):
+        value=diagnose_error(ValueError("UNITY_E1_INSTALL_TARGET_EXISTS:BepInEx/plugins/E1.dll"))
+        self.assertEqual(value["affected_path"],"BepInEx/plugins/E1.dll")
+        unsafe=diagnose_error(ValueError("UNITY_E1_INSTALL_TARGET_EXISTS:../../outside.dll"))
+        self.assertNotIn("affected_path",unsafe)
+
+    def test_unknown_error_does_not_leak_exception_text(self):
+        value=diagnose_error(RuntimeError("secret-token-abc123"))
+        self.assertEqual(value["code"],"UNITY_E1_UNCLASSIFIED_ERROR")
+        self.assertNotIn("secret-token-abc123",str(value))
+
+    def test_mono_report_shows_plugin_loader_strategy_and_ui_coverage(self):
+        detected=report()
+        value=build_compatibility_report(detected,evaluate_profile(detected,set()))
+        self.assertEqual(value["state"],"pilot-eligible")
+        self.assertEqual(value["selected_plugin"]["filename"],"UnityE1.Mono.dll")
+        self.assertEqual(value["loader_preflight"]["status"],"installer-will-provide")
+        self.assertFalse(value["certification"]["certified"])
+        self.assertEqual(len(value["ui_surfaces"]),6)
+        self.assertTrue(all(x["real_game_validation"]=="pending-user-test" for x in value["ui_surfaces"]))
+
+    def test_il2cpp_preflight_checks_existing_loader(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); core=root/"BepInEx"/"core"; core.mkdir(parents=True)
+            (core/"BepInEx.Unity.IL2CPP.dll").write_bytes(b"runtime")
+            (core/"BepInEx.Core.dll").write_bytes(b"core")
+            (root/"BepInEx"/"LogOutput.log").write_text("BepInEx 6.0.0-be.793",encoding="utf-8")
+            (root/"winhttp.dll").write_bytes(b"doorstop")
+            detected=report(backend="il2cpp",loaders=[{"id":"bepinex","version":"6.0.0-be.793"}],root=root)
+            value=build_compatibility_report(detected,evaluate_profile(detected,set()))
+            self.assertEqual(value["loader_preflight"]["status"],"verified")
+            self.assertEqual(value["selected_plugin"]["filename"],"UnityE1.IL2CPP.dll")
+
+    def test_missing_il2cpp_core_blocks_installation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); core=root/"BepInEx"/"core"; core.mkdir(parents=True)
+            (core/"BepInEx.Unity.IL2CPP.dll").write_bytes(b"runtime")
+            (root/"BepInEx"/"LogOutput.log").write_text("BepInEx 6.0.0-be.793",encoding="utf-8")
+            (root/"winhttp.dll").write_bytes(b"doorstop")
+            detected=report(backend="il2cpp",loaders=[{"id":"bepinex","version":"6.0.0-be.793"}],root=root)
+            value=build_compatibility_report(detected,evaluate_profile(detected,set()))
+            self.assertEqual(value["state"],"installation-blocked")
+            self.assertIn("BepInEx/core/BepInEx.Core.dll",value["loader_preflight"]["missing_files"])
+
+    def test_unsupported_combination_is_not_installable(self):
+        detected=report(platform="macos",backend="il2cpp",architecture="arm64")
+        value=build_compatibility_report(detected,evaluate_profile(detected,set()))
+        self.assertEqual(value["state"],"detected-not-supported")
+        self.assertIsNone(value["selected_plugin"]["filename"])
+
+    def test_session_report_combines_error_and_compatibility(self):
+        detected=report(); profile=evaluate_profile(detected,set())
+        session=SimpleNamespace(report=detected,profile=profile,inventory_report=None,installation_report=None,preparation=None,service=None,closed=False,pilot_confirmed=False,pilot_copy_confirmed=False,last_diagnostic=diagnose_error(ValueError("UNITY_E1_PLUGIN_HASH_MISMATCH"),phase="installation"))
+        value=build_session_diagnostics(session)
+        self.assertEqual(value["status"],"attention-required")
+        self.assertEqual(value["diagnostic"]["code"],"UNITY_E1_PLUGIN_HASH_MISMATCH")
+        self.assertEqual(value["compatibility"]["selected_plugin"]["filename"],"UnityE1.Mono.dll")
+        self.assertNotIn("token",value["service"])
+
+
+if __name__ == "__main__":
+    unittest.main()
