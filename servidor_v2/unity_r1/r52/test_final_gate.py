@@ -6,7 +6,7 @@ WORKER = "b" * 64
 
 
 class R52FinalGateTests(unittest.TestCase):
-    def test_accepts_r48_pe_and_r52_worker_import_receipts(self):
+    def test_accepts_r48_and_r52_import_receipts(self):
         result = validate_report({
             "status": "passed",
             "exe_sha256": EXE,
@@ -19,7 +19,7 @@ class R52FinalGateTests(unittest.TestCase):
         self.assertTrue(result["manual_game_test_required"])
         self.assertFalse(result["native_render_certified"])
 
-    def test_rejects_missing_r52_import_receipt(self):
+    def test_rejects_missing_import_receipt(self):
         with self.assertRaisesRegex(ValueError, "UNITY_R52_WORKER_IMPORT_NOT_PASSED"):
             validate_report({
                 "status": "passed",
