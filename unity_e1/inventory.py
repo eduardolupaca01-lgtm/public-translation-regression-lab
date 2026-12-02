@@ -10,6 +10,8 @@ import stat
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from .unitypy_reader import scan_binary_assets
+
 TEXT_SUFFIXES = {".json", ".csv", ".xml", ".yaml", ".yml", ".txt", ".ini", ".po", ".properties", ".strings", ".asset", ".prefab", ".unity"}
 SKIP_DIRS = {"ia traductora", ".git", "temp", "obj", "library", "logs", "crash reports"}
 MAX_FILES = 5000
@@ -130,10 +132,9 @@ def _parse_key_value(raw: str, game_id: str, path: str) -> list[dict]:
                 try: msgid = json.loads(line[6:])
                 except ValueError: msgid = None
             elif line.startswith("msgstr ") and msgid:
-                try: json.loads(line[7:])
-                except ValueError: pass
                 row = _entry(game_id, path, f"{Path(path).stem}/{hashlib.sha1(msgid.encode()).hexdigest()[:12]}", msgid, None)
-                if row: rows.append(row)
+                if row:
+                    rows.append(row)
                 msgid = None
         return rows
     for index, line in enumerate(raw.splitlines()):
@@ -144,7 +145,8 @@ def _parse_key_value(raw: str, game_id: str, path: str) -> list[dict]:
         if not value or not re.search(r"text|dialog|message|title|label|name|play|menu|option|string", key, re.I):
             continue
         row = _entry(game_id, path, key or f"line/{index}", value, None)
-        if row: rows.append(row)
+        if row:
+            rows.append(row)
     return rows
 
 
@@ -172,12 +174,14 @@ def _parse_unity_yaml(raw: str, game_id: str, path: str) -> list[dict]:
         key = _yaml_scalar(match.group(1))
         value = _yaml_scalar(localized.group(1))
         row = _entry(game_id, path, f"{table_name}/{key}", value, _path_language(path), key)
-        if row: rows.append(row)
+        if row:
+            rows.append(row)
     if not rows:
         for index, match in enumerate(re.finditer(r"(?m)^\s*m_(?:Text|Name|LocalizedText):\s*(.+?)\s*$", raw)):
             value = _yaml_scalar(match.group(1))
             row = _entry(game_id, path, f"{table_name}/{index}", value, _path_language(path))
-            if row: rows.append(row)
+            if row:
+                rows.append(row)
     return rows
 
 
@@ -195,8 +199,10 @@ def parse_text_resource(raw: bytes, game_id: str, path: str) -> list[dict]:
             rows: list[dict] = []
             _walk_json(value, game_id, path, rows)
             return rows
-        if suffix == ".csv": return _parse_csv(text, game_id, path)
-        if suffix == ".xml": return _parse_xml(text, game_id, path)
+        if suffix == ".csv":
+            return _parse_csv(text, game_id, path)
+        if suffix == ".xml":
+            return _parse_xml(text, game_id, path)
         if suffix in {".asset", ".prefab", ".unity", ".yaml", ".yml"}:
             return _parse_unity_yaml(text, game_id, path)
         if suffix in {".ini", ".txt", ".properties", ".strings", ".po"}:
@@ -206,7 +212,9 @@ def parse_text_resource(raw: bytes, game_id: str, path: str) -> list[dict]:
     return []
 
 
-def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files: int = MAX_FILES, max_total_bytes: int = MAX_TOTAL_BYTES) -> dict:
+def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files: int = MAX_FILES,
+                   max_total_bytes: int = MAX_TOTAL_BYTES, include_binary_assets: bool = True,
+                   unitypy_module=None) -> dict:
     requested_root = Path(game_root).expanduser().absolute()
     if requested_root.is_symlink():
         raise ValueError("UNITY_E1_GAME_ROOT_LINKED")
@@ -228,34 +236,65 @@ def scan_resources(game_root: str | os.PathLike[str], game_id: str, *, max_files
             try:
                 st = child.lstat()
             except OSError:
-                skipped += 1; continue
+                skipped += 1
+                continue
             if stat.S_ISLNK(st.st_mode):
-                skipped += 1; continue
+                skipped += 1
+                continue
             if stat.S_ISDIR(st.st_mode):
                 if child.name.casefold() not in SKIP_DIRS:
                     stack.append(child)
                 continue
             if not stat.S_ISREG(st.st_mode):
-                skipped += 1; continue
+                skipped += 1
+                continue
             if child.suffix.casefold() not in TEXT_SUFFIXES:
                 if child.suffix:
                     unsupported.add(child.suffix.casefold())
                 continue
             if st.st_size <= 0 or st.st_size > MAX_FILE_BYTES or total_bytes + st.st_size > max_total_bytes:
-                skipped += 1; continue
+                skipped += 1
+                continue
             try:
                 raw = child.read_bytes()
             except OSError:
-                skipped += 1; continue
+                skipped += 1
+                continue
             rel = str(child.relative_to(root)).replace("\\", "/")
-            scanned += 1; total_bytes += len(raw)
+            scanned += 1
+            total_bytes += len(raw)
             for row in parse_text_resource(raw, game_id, rel):
                 identity = (row["id"], row["language"], row["text"])
                 if identity not in seen:
-                    seen.add(identity); rows.append(row)
+                    seen.add(identity)
+                    rows.append(row)
+
+    binary = {"units": [], "counts": {"files_seen": 0, "files_read": 0, "objects": 0, "text_units": 0, "bytes_read": 0}, "status": "disabled", "complete": True}
+    if include_binary_assets:
+        binary = scan_binary_assets(root, game_id, unitypy_module=unitypy_module)
+        for row in binary["units"]:
+            identity = (row["id"], row["language"], row["text"])
+            if identity not in seen:
+                seen.add(identity)
+                rows.append(row)
+
     rows.sort(key=lambda r: (r["priority"], r["source_path"].casefold(), r["context"], r["id"]))
+    text_complete = not stack and scanned < max_files and total_bytes < max_total_bytes
     return {
-        "schema": "unity-e1-inventory-v1", "game_id": game_id,
-        "units": rows, "counts": {"files_read": scanned, "text_units": len(rows), "skipped": skipped, "bytes_read": total_bytes},
-        "unsupported_extensions": sorted(unsupported), "complete": not stack and scanned < max_files and total_bytes < max_total_bytes,
+        "schema": "unity-e1-inventory-v1",
+        "game_id": game_id,
+        "units": rows,
+        "counts": {
+            "files_read": scanned,
+            "text_units": len(rows),
+            "skipped": skipped,
+            "bytes_read": total_bytes,
+            "binary_files_seen": binary["counts"]["files_seen"],
+            "binary_files_read": binary["counts"]["files_read"],
+            "binary_objects": binary["counts"]["objects"],
+            "binary_bytes_read": binary["counts"]["bytes_read"],
+        },
+        "unsupported_extensions": sorted(unsupported),
+        "binary_status": binary["status"],
+        "complete": text_complete and binary["complete"],
     }
