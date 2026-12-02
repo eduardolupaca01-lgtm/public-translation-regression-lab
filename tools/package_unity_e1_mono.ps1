@@ -68,13 +68,12 @@ foreach ($Architecture in @("x64", "x86")) {
         owned_by_unity_e1 = $true
         official_archive_sha256 = $ActualHash
     } | ConvertTo-Json -Depth 5
-    Set-Content -LiteralPath (Join-Path $Stage "BepInEx/UnityE1.loader.json") -Value $Marker -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $Stage "BepInEx/UnityE1.loader.json") -Value $Marker -Encoding utf8NoBOM
 
     $ThirdParty = Join-Path $Stage "THIRD_PARTY_LICENSES"
     New-Item -ItemType Directory -Force -Path $ThirdParty | Out-Null
     Copy-Item (Join-Path $LicenseDirectory "BepInEx-LGPL-2.1.txt") (Join-Path $ThirdParty "BepInEx-LGPL-2.1.txt")
     Copy-Item (Join-Path $LicenseDirectory "UnityDoorstop-MIT.txt") (Join-Path $ThirdParty "UnityDoorstop-MIT.txt")
-    Copy-Item (Join-Path $LicenseDirectory "UnityPy-MIT.txt") (Join-Path $ThirdParty "UnityPy-MIT.txt")
     Set-Content -LiteralPath (Join-Path $Stage "THIRD_PARTY_NOTICES.txt") -Value $Notices -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $Stage "UNITY_E1_INSTALLER_README.txt") -Value @"
 Unity E1 — BepInEx 5.4.23.6 Mono package ($Architecture)
