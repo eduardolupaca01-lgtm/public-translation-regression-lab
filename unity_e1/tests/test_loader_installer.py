@@ -38,6 +38,7 @@ class LoaderInstallerTests(unittest.TestCase):
             bepinex = root / "BepInEx"
             (bepinex / "core").mkdir(parents=True)
             (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
+            (root / "winhttp.dll").write_bytes(b"injector-fixture")
             (bepinex / "UnityE1.loader.json").write_text(
                 json.dumps({"loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
             result = install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
@@ -95,6 +96,7 @@ class LoaderInstallerTests(unittest.TestCase):
             bepinex = root / "BepInEx"
             (bepinex / "core").mkdir(parents=True)
             (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
+            (root / "winhttp.dll").write_bytes(b"injector-fixture")
             (bepinex / "UnityE1.loader.json").write_text(
                 json.dumps({"loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
             install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
