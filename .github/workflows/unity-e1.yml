@@ -34,6 +34,8 @@ jobs:
           python-version: "3.11"
       - name: Reject accidental private assets
         run: python tools/publication_guard.py
+      - name: Install pinned Unity binary asset reader
+        run: python -m pip install -r unity_e1/requirements-assets.txt
       - name: Compile E1 Python modules
         run: python -m compileall -q unity_e1 tools/unity_e1_test_runner.py
       - name: Run all three E1 sections together
@@ -45,3 +47,23 @@ jobs:
           name: unity-e1-receipt-${{ matrix.os }}
           path: unity-e1-test-receipt.json
           if-no-files-found: warn
+
+  mono-plugin-build:
+    name: Unity E1 Mono plugin build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Restore BepInEx 5 and Unity 5.6 reference packages
+        run: dotnet restore unity_e1/adapter/mono/UnityE1Mono.csproj
+      - name: Compile native Mono plugin
+        run: dotnet build unity_e1/adapter/mono/UnityE1Mono.csproj --no-restore --configuration Release
+      - name: Upload native plugin build
+        uses: actions/upload-artifact@v4
+        with:
+          name: unity-e1-mono-plugin-build
+          path: unity_e1/adapter/mono/bin/Release/net35/UnityE1.Mono.dll
+          if-no-files-found: error
