@@ -128,7 +128,7 @@ class UnityR1FlowTests(unittest.TestCase):
             (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
             from unity_r1.probe import inspect_game
             report=inspect_game(exe)
-            session=UnityR1Session(exe,root/"IA Traductora"/"cache.sqlite3",SharedOpusAdapter(FakeOpus()),"model-r1",{profile_key(report)})
+            session=UnityR1Session(exe,root/"IA Traductora"/"cache.sqlite3",SharedOpusAdapter(FakeOpus()),"model-r1",{profile_key(report)},selected_copy_confirmed=True)
             plugin = b"MZ" + (b"\0" * 510)
             try:
                 manifest=session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
