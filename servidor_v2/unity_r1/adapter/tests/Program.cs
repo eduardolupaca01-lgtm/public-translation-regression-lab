@@ -6,7 +6,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
-using Servidor.UnityE1;
+using Servidor.UnityR1;
 
 namespace HarmonyLib
 {
@@ -257,16 +257,16 @@ internal static class Program
 
     private static void TestStructuralContract()
     {
-        Assert(UnityE1TextContract.Valid("PLAY 12", "JUGAR 12"), "preserve numeric tokens");
-        Assert(!UnityE1TextContract.Valid("PLAY 12", "JUGAR 13"), "reject changed number");
-        Assert(!UnityE1TextContract.Valid("Use {item}", "Usar {object}"), "reject changed placeholder");
-        Assert(!UnityE1TextContract.Valid("PLAY\nNOW", "JUGAR"), "reject changed line breaks");
+        Assert(UnityR1TextContract.Valid("PLAY 12", "JUGAR 12"), "preserve numeric tokens");
+        Assert(!UnityR1TextContract.Valid("PLAY 12", "JUGAR 13"), "reject changed number");
+        Assert(!UnityR1TextContract.Valid("Use {item}", "Usar {object}"), "reject changed placeholder");
+        Assert(!UnityR1TextContract.Valid("PLAY\nNOW", "JUGAR"), "reject changed line breaks");
     }
 
     private static void TestReflectionSurface()
     {
         var component = new FakeTextSurface("PLAY");
-        var surface = new UnityE1ReflectionSurface(component);
+        var surface = new UnityR1ReflectionSurface(component);
         Assert(surface.IsAlive, "active Unity object is alive");
         Assert(!surface.IsEditable, "display-only text is not editable");
         Assert(surface.TrySetText("JUGAR"), "fitting translation is applied");
@@ -277,39 +277,39 @@ internal static class Program
         component.text = "PLAY";
         component.fontSize = 20;
         var tooLong = new FakeTextSurface("PLAY", 120, 30);
-        var tooLongSurface = new UnityE1ReflectionSurface(tooLong);
+        var tooLongSurface = new UnityR1ReflectionSurface(tooLong);
         Assert(!tooLongSurface.TrySetText(new string('X', 100)), "non-fitting translation is rejected");
         Assert(tooLong.text == "PLAY", "failed fit restores original text");
         Assert(Math.Abs(tooLong.fontSize - 20) < 0.01f, "failed fit restores font size");
 
         var invalidMetrics = new FakeTextSurface("PLAY");
         invalidMetrics.InvalidMetrics = true;
-        Assert(!new UnityE1ReflectionSurface(invalidMetrics).TrySetText("JUGAR"),
+        Assert(!new UnityR1ReflectionSurface(invalidMetrics).TrySetText("JUGAR"),
             "unavailable layout metrics fail closed");
         Assert(invalidMetrics.text == "PLAY", "invalid layout metrics preserve original text");
 
         var input = new FakeTextSurface("PLAYER NAME");
         input.ParentInput = new UnityEngine.UI.InputField();
-        var inputSurface = new UnityE1ReflectionSurface(input);
+        var inputSurface = new UnityR1ReflectionSurface(input);
         Assert(inputSurface.IsEditable, "uGUI input field is detected");
         Assert(!inputSurface.TrySetText("JUGADOR"), "editable input field is never modified");
 
         var tmpInput = new FakeTextSurface("ENTER NAME");
         tmpInput.ParentInput = new TMPro.TMP_InputField();
-        Assert(new UnityE1ReflectionSurface(tmpInput).IsEditable, "TMP input field is detected");
+        Assert(new UnityR1ReflectionSurface(tmpInput).IsEditable, "TMP input field is detected");
 
         var inactive = new FakeTextSurface("PLAY");
         inactive.gameObject.activeInHierarchy = false;
-        Assert(!new UnityE1ReflectionSurface(inactive).IsAlive, "inactive object is rejected");
+        Assert(!new UnityR1ReflectionSurface(inactive).IsAlive, "inactive object is rejected");
     }
 
     private static void TestAsyncPreparedPresentation()
     {
         int mainThread = Thread.CurrentThread.ManagedThreadId;
         var component = new FakeTextSurface("PLAY");
-        var surface = new UnityE1ReflectionSurface(component);
+        var surface = new UnityR1ReflectionSurface(component);
         var store = new FakePreparedStore("JUGAR");
-        var presenter = new PreparedTextPresenter(store, UnityE1TextContract.Valid);
+        var presenter = new PreparedTextPresenter(store, UnityR1TextContract.Valid);
 
         Assert(presenter.Request(surface, "en", "PLAY"), "prepared lookup is queued");
         Assert(store.Completed.Wait(3000), "worker completed prepared lookup");
@@ -320,9 +320,9 @@ internal static class Program
         Assert(component.LastTextSetThreadId == mainThread, "main-thread pump owns UI mutation");
 
         var missComponent = new FakeTextSurface("PLAY");
-        var missSurface = new UnityE1ReflectionSurface(missComponent);
+        var missSurface = new UnityR1ReflectionSurface(missComponent);
         var missStore = new FakePreparedStore(null, false);
-        var missPresenter = new PreparedTextPresenter(missStore, UnityE1TextContract.Valid);
+        var missPresenter = new PreparedTextPresenter(missStore, UnityR1TextContract.Valid);
         Assert(missPresenter.Request(missSurface, "en", "PLAY"), "cache miss lookup is queued");
         Assert(missStore.Completed.Wait(3000), "cache miss completed");
         missPresenter.Pump();
@@ -330,13 +330,13 @@ internal static class Program
 
         var editableComponent = new FakeTextSurface("PLAYER");
         editableComponent.ParentInput = new UnityEngine.UI.InputField();
-        Assert(!presenter.Request(new UnityE1ReflectionSurface(editableComponent), "en", "PLAYER"),
+        Assert(!presenter.Request(new UnityR1ReflectionSurface(editableComponent), "en", "PLAYER"),
             "editable field is not queued");
 
         var staleComponent = new FakeTextSurface("PLAY");
-        var staleSurface = new UnityE1ReflectionSurface(staleComponent);
+        var staleSurface = new UnityR1ReflectionSurface(staleComponent);
         var blockingStore = new BlockingPreparedStore();
-        var stalePresenter = new PreparedTextPresenter(blockingStore, UnityE1TextContract.Valid);
+        var stalePresenter = new PreparedTextPresenter(blockingStore, UnityR1TextContract.Valid);
         Assert(stalePresenter.Request(staleSurface, "en", "PLAY"), "stale lookup queued");
         Assert(blockingStore.Started.Wait(3000), "stale lookup started");
         staleComponent.text = "CHANGED BY GAME";
@@ -349,9 +349,9 @@ internal static class Program
     private static void TestCacheMissRetriesUntilPrepared()
     {
         var component = new FakeTextSurface("PLAY");
-        var surface = new UnityE1ReflectionSurface(component);
+        var surface = new UnityR1ReflectionSurface(component);
         var store = new MutablePreparedStore();
-        var presenter = new PreparedTextPresenter(store, UnityE1TextContract.Valid);
+        var presenter = new PreparedTextPresenter(store, UnityR1TextContract.Valid);
 
         Assert(presenter.Request(surface, "en", "PLAY"), "initial cache lookup is queued");
         Assert(store.Completed.Wait(3000), "initial cache miss completed");
@@ -416,7 +416,7 @@ internal static class Program
         TestAsyncPreparedPresentation();
         TestCacheMissRetriesUntilPrepared();
         TestLoopbackPreparedClient();
-        Console.WriteLine("UNITY_E1_CSHARP_ADAPTER_ASSERTIONS_PASSED=" + assertions);
+        Console.WriteLine("UNITY_R1_CSHARP_ADAPTER_ASSERTIONS_PASSED=" + assertions);
         return 0;
     }
 }
