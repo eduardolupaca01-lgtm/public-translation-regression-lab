@@ -33,6 +33,9 @@ class FullE1FlowTests(unittest.TestCase):
             original_root=workspace/"original-game"; original_root.mkdir()
             exe=root/"Pilot.exe"; make_pe(exe)
             original_exe=original_root/"Pilot.exe"; make_pe(original_exe)
+            wrong_root=workspace/"wrong-game"; wrong_root.mkdir()
+            wrong_exe=wrong_root/"Pilot.exe"; make_pe(wrong_exe)
+            with wrong_exe.open("ab") as stream: stream.write(b"different-build")
             data=root/"Pilot_Data"; (data/"Managed").mkdir(parents=True)
             (data/"Managed"/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
             (root/"UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
@@ -49,6 +52,20 @@ class FullE1FlowTests(unittest.TestCase):
                     blocked.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
             finally:
                 blocked.close()
+
+            wrong=UnityE1Session(exe,root/"cache-wrong-copy.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=wrong_root)
+            try:
+                self.assertFalse(wrong.pilot_copy_confirmed)
+                with self.assertRaisesRegex(ValueError,"PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED"):
+                    wrong.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
+            finally:
+                wrong.close()
+
+            same=UnityE1Session(exe,root/"cache-same-folder.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=root)
+            try:
+                self.assertFalse(same.pilot_copy_confirmed)
+            finally:
+                same.close()
 
             pilot=UnityE1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True,pilot_copy_of=original_root)
             try:
