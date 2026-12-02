@@ -248,4 +248,71 @@ class ProbeTests(unittest.TestCase):
                 inspect_game(exe)
 
 
+    def test_version_parser_handles_compound_release_suffixes(self):
+        versions = ["2022.3.0f1c1", "6000.0.10f1p2", "2022.3.0b12"]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for index, version in enumerate(versions):
+                game = root / f"Compound{index}"
+                game.mkdir()
+                exe = game / "Game.exe"
+                make_pe(exe)
+                data = game / "Game_Data"
+                (data / "Managed").mkdir(parents=True)
+                (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
+                (data / "globalgamemanagers").write_bytes(("Unity " + version).encode("utf-16le"))
+                report = inspect_game(exe)
+                self.assertEqual(report["unity_version"], version)
+                self.assertEqual(report["version_confidence"], "exact")
+
+    def test_authoritative_game_metadata_wins_over_secondary_binary_strings(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Game.exe"
+            make_pe(exe)
+            data = root / "Game_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.CoreModule.dll").write_bytes(b"mono")
+            (data / "globalgamemanagers").write_bytes(b"Unity 2022.3.17f1")
+            (root / "UnityPlayer.dll").write_bytes(b"Unity 2021.3.45f1")
+            report = inspect_game(exe)
+            self.assertEqual(report["unity_version"], "2022.3.17f1")
+            self.assertEqual(report["version_confidence"], "exact")
+            self.assertEqual(report["authoritative_version_source"], "Game_Data/globalgamemanagers")
+            self.assertTrue(any(item["role"] == "secondary" for item in report["version_evidence"]))
+
+    def test_missing_version_keeps_mono_evidence_for_reversible_pilot(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Game.exe"
+            make_pe(exe)
+            exe.write_bytes(exe.read_bytes().replace(b"Unity 2022.3.17f1", b"No Unity version"))
+            data = root / "Game_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
+            report = inspect_game(exe)
+            self.assertIsNone(report["unity_version"])
+            self.assertEqual(report["version_confidence"], "unknown-or-ambiguous")
+            self.assertIn("unity-version-not-found", report["detection_reasons"])
+            profile = evaluate_profile(report)
+            self.assertEqual(profile["state"], "pilot-eligible")
+            self.assertTrue(profile["pilot_available"])
+            self.assertFalse(profile["installable"])
+
+    def test_conflicting_authoritative_versions_are_explicitly_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Game.exe"
+            make_pe(exe)
+            data = root / "Game_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
+            (data / "globalgamemanagers").write_bytes(b"Unity 2022.3.17f1")
+            (data / "boot.config").write_text("Unity 2021.3.45f1", encoding="utf-8")
+            report = inspect_game(exe)
+            self.assertIsNone(report["unity_version"])
+            self.assertEqual(report["version_confidence"], "authoritative-conflict")
+            self.assertIn("unity-version-authoritative-conflict", report["detection_reasons"])
+            self.assertFalse(evaluate_profile(report)["pilot_available"])
+
 if __name__ == "__main__": unittest.main()

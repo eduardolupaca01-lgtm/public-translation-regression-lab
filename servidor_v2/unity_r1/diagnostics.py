@@ -175,14 +175,27 @@ def build_compatibility_report(report: dict, profile: dict | None=None, inventor
         overall,summary,recommendation="installation-blocked","El adaptador existe, pero faltan archivos del loader o la versión no coincide.","Corrige los archivos o la versión indicados en loader_preflight y vuelve a diagnosticar."
     elif profile.get("state")=="certified":
         overall,summary,recommendation="certified","Este perfil exacto tiene un recibo válido de juego real.","Mantén las versiones registradas; cualquier cambio requiere nueva validación."
+    elif profile.get("pilot_available") and not version_exact:
+        overall,summary,recommendation="pilot-eligible","El runtime, la plataforma y la arquitectura permiten una prueba reversible, pero la versión exacta de Unity no quedó confirmada. Este perfil no puede certificarse todavía.","Solo continúa en una copia independiente que hayas confirmado. Si el juego no inicia, restaura la copia y conserva el diagnóstico."
     elif profile.get("pilot_available"):
         overall,summary,recommendation="pilot-eligible","La combinación coincide con un adaptador, pero todavía no está certificada.","Prueba solo en una copia independiente, con confirmación expresa y restauración verificable."
     elif profile.get("state")=="incomplete-evidence":
-        overall,summary,recommendation="incomplete-detection","Faltan datos fiables para decidir si Unity R1 puede instalarse.","Revisa el ejecutable, la versión, el runtime y la arquitectura."
+        reasons=report.get("detection_reasons") or []
+        if "unity-version-authoritative-conflict" in reasons:
+            summary="Las fuentes principales de versión de Unity discrepan. No se permite instalar hasta resolver esa contradicción."
+        else:
+            missing=[]
+            if not report.get("unity_version") or report.get("version_confidence")!="exact": missing.append("versión exacta de Unity")
+            if report.get("backend") not in {"mono","il2cpp"}: missing.append("runtime Mono/IL2CPP")
+            if report.get("architecture") not in {"x86","x64","arm32","arm64","universal"}: missing.append("arquitectura")
+            if report.get("platform") not in {"windows","linux","macos"}: missing.append("plataforma")
+            if not report.get("executable_sha256"): missing.append("SHA-256 del ejecutable")
+            summary="Faltan datos verificables: "+", ".join(missing or ["evidencia del ejecutable"])+"."
+        overall,recommendation="incomplete-detection","No fuerces la instalación. Conserva el informe detallado y corrige la evidencia que falta."
     else:
         overall,summary,recommendation="detected-not-supported","El juego fue detectado, pero esta combinación no tiene un instalador nativo habilitado.","No fuerces la instalación. Conserva el informe y espera un adaptador."
     requirements=[
-      {"id":"unity-version","label":"Versión de Unity","status":"verified" if version_exact else "incomplete","observed":report.get("unity_version")},
+      {"id":"unity-version","label":"Versión de Unity","status":"verified" if version_exact else "pilot-only" if profile.get("pilot_available") else "incomplete","observed":report.get("unity_version"),"confidence":report.get("version_confidence"),"evidence":report.get("version_evidence",[])},
       {"id":"runtime","label":"Runtime","status":"verified" if runtime_known and report.get("backend")!="ambiguous" else "unknown","observed":report.get("backend")},
       {"id":"architecture","label":"Arquitectura","status":"verified" if arch_known and variant else "unsupported","observed":report.get("architecture")},
       {"id":"loader","label":"Loader","status":loader["status"],"observed":loader["observed_version"],"required":loader["required_version"],"missing_files":loader["missing_files"]},
@@ -191,12 +204,12 @@ def build_compatibility_report(report: dict, profile: dict | None=None, inventor
     ]
     return {
       "schema":"unity-r1-compatibility-report-v1","state":overall,"summary":summary,"recommendation":recommendation,
-      "detected":{"platform":report.get("platform"),"unity_version":report.get("unity_version"),"version_confidence":report.get("version_confidence"),"backend":report.get("backend"),"architecture":report.get("architecture"),"loaders":report.get("loaders") or [],"executable_hash_available":bool(report.get("executable_sha256")),"executable_hash_prefix":str(report.get("executable_sha256",""))[:12] or None},
+      "detected":{"platform":report.get("platform"),"unity_version":report.get("unity_version"),"version_confidence":report.get("version_confidence"),"version_evidence":report.get("version_evidence",[]),"version_sources":report.get("version_sources",[]),"authoritative_version_source":report.get("authoritative_version_source"),"detection_reasons":report.get("detection_reasons",[]),"backend":report.get("backend"),"backend_evidence":report.get("backend_evidence",[]),"architecture":report.get("architecture"),"architecture_evidence":report.get("architecture_evidence"),"loaders":report.get("loaders") or [],"executable_hash_available":bool(report.get("executable_sha256")),"executable_hash_prefix":str(report.get("executable_sha256",""))[:12] or None},
       "unity_version_policy":{
         "detection":"all-identifiable-versions" if registry.get("policy",{}).get("detect_all_identifiable_versions") else "registry-controlled",
         "version_whitelist":registry.get("policy",{}).get("version_whitelist"),
         "certification":"exact-profile-and-valid-real-game-receipt-required",
-        "note":"Reconocer una versión de Unity no demuestra compatibilidad. La instalación depende de plataforma, runtime, arquitectura y loader; la certificación exige una prueba real."
+        "note":"Se reconocen todas las versiones identificables. Si la versión exacta falta o solo existe evidencia secundaria, puede autorizarse únicamente un piloto reversible con runtime/plataforma/arquitectura verificables; la certificación siempre exige versión exacta y prueba real."
       },
       "unsupported_policy":{
         "default_state":"detected-not-supported",

@@ -54,15 +54,16 @@ class UnityR1EngineAdapter:
 
     def create_session(self, executable: str | Path, sqlite_path: str | Path,
                        opus_adapter: SharedOpusAdapter, model_id: str, *,
-                       pilot_confirmed: bool = False,
-                       pilot_copy_confirmed: bool = False,
-                       pilot_copy_of: str | Path | None = None) -> UnityR1Session:
+                       selected_copy_confirmed: bool = False) -> UnityR1Session:
         if not isinstance(opus_adapter, SharedOpusAdapter):
             raise ValueError("UNITY_R1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
-        return UnityR1Session(executable, sqlite_path, opus_adapter, model_id,
-                              pilot_confirmed=pilot_confirmed,
-                              pilot_copy_confirmed=pilot_copy_confirmed,
-                              pilot_copy_of=pilot_copy_of)
+        return UnityR1Session(
+            executable,
+            sqlite_path,
+            opus_adapter,
+            model_id,
+            selected_copy_confirmed=selected_copy_confirmed,
+        )
 
     def prepare(self, session: UnityR1Session, plugin_dll: bytes, plugin_sha256: str,
                 args=None, *, cwd=None, env=None, loader_archive: bytes | None = None):

@@ -9,8 +9,8 @@ import sys
 from pathlib import Path
 
 UNITY_VERSION = re.compile(
-    rb"(?<![0-9])((?:[0-9]+\.[0-9]+\.[0-9]+[abfcp][0-9]+|"
-    rb"[0-9]+\.[0-9]+\.[0-9]+x))(?:-[A-Za-z0-9._-]+)?(?![A-Za-z0-9])",
+    rb"(?<![0-9])((?:[0-9]+\.[0-9]+\.[0-9]+(?:[abfcp][0-9]+)+|"
+    rb"[0-9]+\.[0-9]+\.[0-9]+x))(?:[-+][A-Za-z0-9][A-Za-z0-9._+-]*)?(?![A-Za-z0-9])",
     re.I,
 )
 LOADER_MARKERS = {
@@ -160,8 +160,8 @@ def _read_version(path: Path) -> list[str]:
         found: list[str] = []
         overlap = b""
         text_pattern = re.compile(
-            r"(?<![0-9])((?:[0-9]+\.[0-9]+\.[0-9]+[abfcp][0-9]+|"
-            r"[0-9]+\.[0-9]+\.[0-9]+x))(?:-[A-Za-z0-9._-]+)?(?![A-Za-z0-9])",
+            r"(?<![0-9])((?:[0-9]+\.[0-9]+\.[0-9]+(?:[abfcp][0-9]+)+|"
+            r"[0-9]+\.[0-9]+\.[0-9]+x))(?:[-+][A-Za-z0-9][A-Za-z0-9._+-]*)?(?![A-Za-z0-9])",
             re.I,
         )
         with path.open("rb") as stream:
@@ -190,11 +190,22 @@ def _evidence_path(path: Path, root: Path) -> str:
 def _candidate_version_files(root: Path, data_dir: Path, exe: Path) -> list[Path]:
     runtime_root = exe.parent
     candidates = [
-        data_dir / "globalgamemanagers", data_dir / "boot.config",
-        runtime_root / "UnityPlayer.dll", runtime_root / "UnityPlayer.so",
-        runtime_root / "UnityPlayer.dylib", exe,
+        data_dir / "globalgamemanagers",
+        data_dir / "boot.config",
+        data_dir / "globalgamemanagers.assets",
+        runtime_root / "UnityPlayer.dll",
+        runtime_root / "UnityPlayer.so",
+        runtime_root / "UnityPlayer.dylib",
+        exe,
     ]
     return [p for p in candidates if _regular_file(p)]
+
+
+def _version_source_role(path: Path, data_dir: Path) -> str:
+    """Mark game-level metadata as authoritative; player binaries are secondary evidence."""
+    if path.parent == data_dir and path.name.casefold() in {"globalgamemanagers", "boot.config"}:
+        return "authoritative"
+    return "secondary"
 
 
 def _backend(root: Path, data_dir: Path) -> tuple[str, list[str]]:
@@ -327,18 +338,47 @@ def inspect_game(executable: str | os.PathLike[str]) -> dict:
     backend, backend_evidence = _backend(runtime_root, data_dir)
     versions = []
     version_sources = []
-    authoritative_version = None
+    version_evidence = []
+    authoritative_versions = []
+    secondary_versions = []
     authoritative_source = None
     for candidate in _candidate_version_files(runtime_root, data_dir, exe):
         found = _read_version(candidate)
-        if found and authoritative_version is None and len(set(found)) == 1:
-            authoritative_version = found[0]
-            authoritative_source = _evidence_path(candidate, runtime_root)
+        if not found:
+            continue
+        relative = _evidence_path(candidate, runtime_root)
+        role = _version_source_role(candidate, data_dir)
+        version_evidence.append({"source": relative, "role": role, "versions": found})
+        target = authoritative_versions if role == "authoritative" else secondary_versions
         for version in found:
             if version not in versions:
                 versions.append(version)
-                version_sources.append(_evidence_path(candidate, runtime_root))
-    unity_version = authoritative_version
+                version_sources.append(relative)
+            if version not in target:
+                target.append(version)
+
+    if authoritative_versions:
+        if len(authoritative_versions) == 1:
+            unity_version = authoritative_versions[0]
+            version_confidence = "exact"
+            authoritative_source = next(
+                (item["source"] for item in version_evidence
+                 if item["role"] == "authoritative" and unity_version in item["versions"]),
+                None,
+            )
+        else:
+            unity_version = None
+            version_confidence = "authoritative-conflict"
+    elif secondary_versions:
+        if len(secondary_versions) == 1:
+            unity_version = secondary_versions[0]
+            version_confidence = "secondary-only"
+        else:
+            unity_version = None
+            version_confidence = "secondary-conflicts"
+    else:
+        unity_version = None
+        version_confidence = "unknown-or-ambiguous"
     loaders = _loaders(runtime_root)
     try:
         digest = hashlib.sha256()
@@ -354,6 +394,31 @@ def inspect_game(executable: str | os.PathLike[str]) -> dict:
             version_major = int(unity_version.split(".", 1)[0])
         except ValueError:
             pass
+    detection_reasons = []
+    if version_confidence == "unknown-or-ambiguous":
+        detection_reasons.append("unity-version-not-found")
+    elif version_confidence == "secondary-only":
+        detection_reasons.append("unity-version-secondary-evidence-only")
+    elif version_confidence == "secondary-conflicts":
+        detection_reasons.append("unity-version-secondary-conflict")
+    elif version_confidence == "authoritative-conflict":
+        detection_reasons.append("unity-version-authoritative-conflict")
+    if backend == "unknown":
+        detection_reasons.append("runtime-not-found")
+    elif backend == "ambiguous":
+        detection_reasons.append("runtime-conflict")
+    if arch == "unknown":
+        detection_reasons.append("architecture-not-found")
+    if platform == "unknown":
+        detection_reasons.append("platform-not-found")
+    if not exe_sha256:
+        detection_reasons.append("executable-hash-unavailable")
+
+    exact_detection = bool(
+        unity_version and version_confidence == "exact"
+        and backend in {"mono", "il2cpp"} and arch != "unknown"
+        and platform != "unknown" and exe_sha256
+    )
     return {
         "schema": "unity-r1-probe-v1",
         "executable": str(exe),
@@ -363,8 +428,10 @@ def inspect_game(executable: str | os.PathLike[str]) -> dict:
         "unity_version": unity_version,
         "unity_versions_found": versions,
         "version_sources": version_sources,
-        "version_confidence": "exact" if unity_version and len(versions) == 1 else "exact-with-secondary-conflicts" if unity_version else "unknown-or-ambiguous",
+        "version_evidence": version_evidence,
+        "version_confidence": version_confidence,
         "authoritative_version_source": authoritative_source,
+        "detection_reasons": detection_reasons,
         "generation": "legacy" if version_major is not None and version_major < 2017 else "modern-or-unknown",
         "backend": backend,
         "backend_evidence": backend_evidence,
@@ -372,7 +439,7 @@ def inspect_game(executable: str | os.PathLike[str]) -> dict:
         "architecture_evidence": arch_source,
         "loaders": loaders,
         "executable_sha256": exe_sha256,
-        "detection": "identified" if unity_version and backend != "unknown" and arch != "unknown" else "partial",
+        "detection": "identified" if exact_detection else "partial",
         "compatibility": "detected-not-certified",
         "installable": False,
         "limitations": ["Detection does not certify loader, runtime, text capture, or rendering compatibility."],
