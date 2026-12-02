@@ -21,7 +21,7 @@ class UnityE1Session:
         self.service = None
         self.closed = False
 
-    def install(self, plugin_dll: bytes, *, loader_archive: bytes | None = None):
+    def install(self, plugin_dll: bytes, *, plugin_sha256: str, loader_archive: bytes | None = None):
         if self.closed:
             raise ValueError("UNITY_E1_SESSION_CLOSED")
         return install_bepinex5(
@@ -29,6 +29,7 @@ class UnityE1Session:
             self.report["architecture"],
             plugin_dll,
             self.profile,
+            expected_plugin_sha256=plugin_sha256,
             archive_bytes=loader_archive,
         )
 
