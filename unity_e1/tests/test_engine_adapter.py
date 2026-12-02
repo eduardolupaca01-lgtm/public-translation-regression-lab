@@ -12,6 +12,7 @@ class LocalOpus:
     is_local = True
     model_id = "e1-test-model"
     def translate(self, language, text): return text + " translated"
+    def validate_translation(self, language, source, translated): return translated != source
 
 
 class EngineAdapterTests(unittest.TestCase):
