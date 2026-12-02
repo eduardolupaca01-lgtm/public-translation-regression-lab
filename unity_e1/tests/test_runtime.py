@@ -20,6 +20,12 @@ class FakeOpus:
 
 
 class FullE1FlowTests(unittest.TestCase):
+    def test_session_rejects_mismatched_opus_cache_identity(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(ValueError, "OPUS_MODEL_ID_MISMATCH"):
+                UnityE1Session(Path(td)/"not-opened.exe", Path(td)/"cache.sqlite3",
+                               SharedOpusAdapter(FakeOpus()), "wrong-model", set())
+
     def test_three_sections_joined_in_one_clean_session(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
