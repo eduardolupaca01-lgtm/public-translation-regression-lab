@@ -36,7 +36,8 @@ class FullE1FlowTests(unittest.TestCase):
             bepinex=root/"BepInEx"
             (bepinex/"core").mkdir(parents=True)
             (bepinex/"core"/"BepInEx.dll").write_bytes(b"existing-loader")
-            (bepinex/"UnityE1.loader.json").write_text('{"loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
+            (root/"winhttp.dll").write_bytes(b"existing-injector")
+            (bepinex/"UnityE1.loader.json").write_text('{"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
             catalog=root/"Localization"/"en"; catalog.mkdir(parents=True)
             (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
             from unity_e1.probe import inspect_game
