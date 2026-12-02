@@ -21,4 +21,10 @@ receipt = {
 }
 (ROOT / "unity-e1-test-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(receipt, indent=2))
+for test, detail in result.failures:
+    print("FAIL:", test)
+    print(detail)
+for test, detail in result.errors:
+    print("ERROR:", test)
+    print(detail)
 sys.exit(0 if result.wasSuccessful() else 1)
