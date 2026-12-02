@@ -99,7 +99,7 @@ internal sealed class FakePreparedStore : IPreparedTranslationStore
     private readonly bool found;
     public readonly ManualResetEventSlim Completed = new ManualResetEventSlim(false);
     public int WorkerThreadId { get; private set; }
-    public int Calls { get; private set; }
+    public int Calls;
 
     public FakePreparedStore(string value, bool hasValue = true)
     {
