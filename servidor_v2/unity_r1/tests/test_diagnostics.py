@@ -20,8 +20,8 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(value["phase"],"instalación")
 
     def test_only_safe_relative_target_is_reported(self):
-        value=diagnose_error(ValueError("UNITY_R1_INSTALL_TARGET_EXISTS:BepInEx/plugins/E1.dll"))
-        self.assertEqual(value["affected_path"],"BepInEx/plugins/E1.dll")
+        value=diagnose_error(ValueError("UNITY_R1_INSTALL_TARGET_EXISTS:BepInEx/plugins/R1.dll"))
+        self.assertEqual(value["affected_path"],"BepInEx/plugins/R1.dll")
         unsafe=diagnose_error(ValueError("UNITY_R1_INSTALL_TARGET_EXISTS:../../outside.dll"))
         self.assertNotIn("affected_path",unsafe)
 
