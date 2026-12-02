@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from unity_e1.probe import inspect_game, pe_architecture
+from unity_e1.probe import inspect_game, pe_architecture, binary_architecture
 from unity_e1.profiles import evaluate_profile, profile_key
 
 
@@ -18,6 +18,35 @@ def make_pe(path: Path, machine=0x8664):
     path.write_bytes(data)
 
 
+def make_elf(path: Path, machine=62, elf_class=2, endian=1, version=b"Unity 2021.3.5f1"):
+    data = bytearray(128)
+    data[:4] = b"\x7fELF"
+    data[4] = elf_class
+    data[5] = endian
+    data[6] = 1
+    data[18:20] = machine.to_bytes(2, "little" if endian == 1 else "big")
+    data.extend(version + b"\0")
+    path.write_bytes(data)
+
+
+def make_macho(path: Path, cpu=0x01000007, version=b"Unity 2022.3.17f1"):
+    data = bytearray(128)
+    data[:4] = b"\xcf\xfa\xed\xfe"
+    data[4:8] = cpu.to_bytes(4, "little")
+    data.extend(version + b"\0")
+    path.write_bytes(data)
+
+
+def make_fat_macho(path: Path):
+    data = bytearray(8 + 2 * 20)
+    data[:4] = b"\xca\xfe\xba\xbe"
+    data[4:8] = (2).to_bytes(4, "big")
+    data[8:12] = (0x01000007).to_bytes(4, "big")
+    data[28:32] = (0x0100000C).to_bytes(4, "big")
+    data.extend(b"Unity 6000.0.10f1\0")
+    path.write_bytes(data)
+
+
 class ProbeTests(unittest.TestCase):
     def test_pe_architectures(self):
         with tempfile.TemporaryDirectory() as td:
@@ -25,6 +54,21 @@ class ProbeTests(unittest.TestCase):
                 path = Path(td) / f"{expected}.exe"
                 make_pe(path, machine)
                 self.assertEqual(pe_architecture(path)[0], expected)
+
+    def test_elf_architectures(self):
+        with tempfile.TemporaryDirectory() as td:
+            for machine, expected in ((3, "x86"), (62, "x64"), (183, "arm64")):
+                path = Path(td) / f"{expected}.bin"
+                make_elf(path, machine)
+                self.assertEqual(binary_architecture(path)[0], expected)
+
+    def test_macho_and_universal_architectures(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "Game"
+            make_macho(path)
+            self.assertEqual(binary_architecture(path)[0], "x64")
+            make_fat_macho(path)
+            self.assertEqual(binary_architecture(path)[0], "universal")
 
     def test_detects_unity_version_mono_and_loader_without_running_game(self):
         with tempfile.TemporaryDirectory() as td:
@@ -40,9 +84,41 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(report["unity_version"], "2022.3.17f1")
             self.assertEqual(report["backend"], "mono")
             self.assertEqual(report["architecture"], "x64")
+            self.assertEqual(report["platform"], "windows")
             self.assertEqual(report["loaders"][0]["id"], "bepinex")
             self.assertFalse(report["installable"])
             self.assertEqual(report["compatibility"], "detected-not-certified")
+
+    def test_detects_linux_unity_player(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Game.x86_64"
+            make_elf(exe)
+            data = root / "Game_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.CoreModule.dll").write_bytes(b"mono")
+            (root / "UnityPlayer.so").write_bytes(b"Unity 2021.3.5f1")
+            report = inspect_game(exe)
+            self.assertEqual(report["platform"], "linux")
+            self.assertEqual(report["architecture"], "x64")
+            self.assertEqual(report["unity_version"], "2021.3.5f1")
+            self.assertEqual(report["backend"], "mono")
+
+    def test_detects_macos_app_bundle(self):
+        with tempfile.TemporaryDirectory() as td:
+            app = Path(td) / "Demo.app"
+            exe = app / "Contents" / "MacOS" / "Demo"
+            exe.parent.mkdir(parents=True)
+            make_macho(exe)
+            data = app / "Contents" / "Resources" / "Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.CoreModule.dll").write_bytes(b"mono")
+            (data / "globalgamemanagers").write_bytes(b"Unity 2022.3.17f1")
+            report = inspect_game(app)
+            self.assertEqual(report["platform"], "macos")
+            self.assertEqual(report["architecture"], "x64")
+            self.assertEqual(report["unity_version"], "2022.3.17f1")
+            self.assertEqual(report["backend"], "mono")
 
     def test_detects_old_version_without_whitelist(self):
         with tempfile.TemporaryDirectory() as td:
@@ -87,10 +163,17 @@ class ProbeTests(unittest.TestCase):
         self.assertFalse(profile["installable"])
         self.assertEqual(profile_key(report), "platform=windows;unity=5.3.8f1;backend=mono;arch=x86;loader=none")
 
+    def test_only_exact_bepinex_version_can_match_initial_profile(self):
+        base = {"platform":"windows","unity_version":"2022.3.17f1","backend":"mono","architecture":"x64","loaders":[{"id":"bepinex","version":"5.4.23.6"}]}
+        key = profile_key(base)
+        self.assertTrue(evaluate_profile(base, {key})["installable"])
+        base["loaders"][0]["version"] = "5.4.23.5"
+        self.assertFalse(evaluate_profile(base, {key})["installable"])
+
     def test_rejects_non_executable_or_missing_data(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td); exe = root / "not-unity.exe"; exe.write_text("no")
-            with self.assertRaisesRegex(ValueError, "DATA_DIRECTORY"):
+            with self.assertRaisesRegex(ValueError, "EXECUTABLE_FORMAT"):
                 inspect_game(exe)
 
 
