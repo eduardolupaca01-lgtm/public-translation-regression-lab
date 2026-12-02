@@ -1,6 +1,6 @@
 # Unity R1 — motor integrado en el Servidor
 
-Unity R1 es una implementación limpia. No importa módulos de versiones Unity anteriores. El trabajo histórico solo se consulta como referencia. XUnity AutoTranslator y otros traductores son referencias técnicas; no se copia ni se requiere su código o sus binarios.
+Unity R1 es una implementación propia y limpia. Reconoce versiones Unity identificables de generaciones antiguas a actuales sin lista blanca; la detección de versión se mantiene separada de la compatibilidad instalable de cada combinación de plataforma, runtime, arquitectura y loader. XUnity AutoTranslator y otros traductores son referencias técnicas; no se copia ni se requiere su código o sus binarios.
 
 ## Sección 1 — Detección, compatibilidad e instalación
 
@@ -17,15 +17,15 @@ Unity R1 es una implementación limpia. No importa módulos de versiones Unity a
 - Lectores JSON, CSV, XML, PO, key-value, YAML de Unity, tablas de localización y TextAssets UTF-8.
 - UnityPy 1.25.4 como lector de solo lectura para AssetBundles y archivos serializados; versión fijada, acelerador C de typetree desactivado y límites de archivos, bytes, objetos y textos.
 - IDs estables, deduplicación y progreso persistente SQLite.
-- Primeros 48 textos elegibles con prioridad alta; el resto continúa en segundo plano.
+- Todos los textos extraíbles se inventarían sin un máximo funcional de archivos, bytes agregados, objetos o unidades. Los primeros 48 elegibles reciben prioridad inicial; el resto continúa en segundo plano hasta completar el inventario.
 - Ventana inicial máxima de 25 segundos; Jugar ahora cierra la espera, no cancela la cola.
-- Los textos no encontrados en el inventario no se descartan: el primer intento consulta SQLite y, si hay un fallo de caché, se encola de forma idempotente en la misma cola del OPUS local. El texto original permanece visible hasta que llega una traducción válida.
+- La partida funciona en modo preparado exclusivamente: el plugin solo consulta SQLite. Un cache miss no dispara traducción durante el juego; conserva el texto original y queda registrado como brecha de inventario para ampliar el lector y corregir el pre-scan.
 
 ## Sección 3 — OPUS local, presentación y lanzamiento
 
 - Adaptador de registro UnityR1EngineAdapter (id unity, generación E1) para el protocolo del Servidor.
 - Worker local por sesión: UnityR1Runtime carga los mismos modelos OPUS empaquetados con el Servidor y crea su instancia NeuralOPUS aislada para esa sesión. El adaptador exige identidad OPUS local, model_id estable y el validador semántico nativo; no usa un proveedor remoto ni un traductor alternativo. La separación de proceso evita bloquear el host y sigue el patrón de workers de los demás motores.
-- Servicio local autenticado en 127.0.0.1, con límite de concurrencia y consulta cache-first. Un cache miss encola trabajo para el mismo OPUS local; no existe una llamada de inferencia desde el hilo principal de Unity ni fallback remoto.
+- Servicio local autenticado en 127.0.0.1, con límite de concurrencia y consulta exclusivamente cache-first. Un cache miss devuelve not-found sin crear trabajos de inferencia durante el juego; no existe una llamada de inferencia desde Unity ni fallback remoto.
 - Cliente compartido para Mono (.NET Framework 3.5) e IL2CPP (.NET 6); las consultas se hacen fuera del hilo de Unity y la presentación vuelve al hilo principal mediante Update o un runner IL2CPP.
 - Adaptadores de presentación para uGUI, TextMeshPro (incluidos SetText(string, ...)), TextMesh, NGUI UILabel y UI Toolkit TextElement. Los campos editables uGUI, TMP_InputField, NGUI UIInput y UI Toolkit TextField se excluyen.
 - IMGUI traduce únicamente las sobrecargas de visualización GUI.Label y GUILayout.Label; los argumentos GUIContent se clonan para conservar iconos y tooltips, sin mutar objetos compartidos ni interceptar campos de entrada.
@@ -42,7 +42,7 @@ Ejecutar:
 
 En CI, el harness C# de presentación comprueba la cola y el hilo principal; un segundo harness comprueba UI Toolkit, NGUI, TextMesh, IMGUI, preservación de GUIContent y exclusión de entradas editables. Ambos harness se ejecutan en Windows y Ubuntu. GitHub Actions instala la versión fijada UnityPy 1.25.4, compila el núcleo y ejecuta las pruebas Python, Go y C#. El trabajo nativo compila el complemento contra BepInEx 5 y referencias Unity 5.6; además verifica instalación/restauración del archivo oficial BepInEx con hashes y genera paquetes Windows x86/x64.
 
-Las pruebas sintéticas verifican contratos, límites, persistencia, rollback, servicio local, el gate de 25 segundos, deduplicación de textos nuevos y presentación asíncrona. No prueban la carga dentro de un videojuego distribuido ni sustituyen OPUS real. Los recibos de aceptación son la única vía para certificar perfiles.
+Las pruebas sintéticas verifican contratos, límites de seguridad, inventario exhaustivo, persistencia, rollback, servicio local preparado, el gate de 25 segundos, deduplicación y presentación cache-first. No prueban la carga dentro de un videojuego distribuido ni sustituyen OPUS real. Los recibos de aceptación son la única vía para certificar perfiles.
 
 ## Matriz de compatibilidad honesta
 
@@ -71,7 +71,7 @@ El host comprueba que la copia está en una carpeta independiente, que el ejecut
 
 UnityR1Runtime es un worker local por sesión. Utiliza los modelos OPUS incluidos en el paquete del Servidor y crea la instancia NeuralOPUS de esa sesión; el adaptador conserva el validador nativo y no permite fallback remoto. Esta separación de proceso es intencional y evita cargar inferencia dentro del hilo del juego o del host gráfico.
 
-La integración de host, empaquetado y compilación está cubierta por CI. La aceptación dentro de videojuegos reales sigue pendiente y la realizarás con tus copias de prueba. Ningún perfil se certifica automáticamente: se exige un recibo real para la combinación exacta de plataforma, runtime, arquitectura y loader.
+La integración de host, empaquetado y compilación está cubierta por CI. La aceptación dentro de videojuegos reales sigue pendiente y la realizarás con tus copias de prueba. El objetivo del motor es traducir todos los textos extraíbles antes de jugar; no existe una ruta de traducción bajo demanda durante la partida. Ningún perfil se certifica automáticamente: se exige un recibo real para la combinación exacta de plataforma, runtime, arquitectura y loader.
 
 ## Adaptador IL2CPP — alcance actual
 
