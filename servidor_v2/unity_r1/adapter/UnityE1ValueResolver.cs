@@ -3,9 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
-    public sealed class UnityE1ValueResolver
+    public sealed class UnityR1ValueResolver
     {
         private sealed class Retry
         {
@@ -32,7 +32,7 @@ namespace Servidor.UnityE1
         private readonly Queue<string> suppressedOrder = new Queue<string>();
         private int frame;
 
-        public UnityE1ValueResolver(IPreparedTranslationStore preparedStore,
+        public UnityR1ValueResolver(IPreparedTranslationStore preparedStore,
             Func<string, string, bool> translationValidator)
         {
             if (preparedStore == null || translationValidator == null)
