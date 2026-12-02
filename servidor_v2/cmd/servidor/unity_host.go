@@ -235,6 +235,11 @@ func unityPluginPath(paths unityAssetPaths, filename string) (string, error) {
 	}
 }
 
+func unityOrdinaryDirectory(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+}
+
 func unityValidateGameCopy(gameExe string) error {
 	absolute, err := filepath.Abs(gameExe)
 	if err != nil { return errors.New("UNITY_R1_GAME_PATH_INVALID") }
@@ -242,7 +247,7 @@ func unityValidateGameCopy(gameExe string) error {
 	if err != nil || !ordinary(real) { return errors.New("UNITY_R1_GAME_EXECUTABLE_INVALID") }
 	root := filepath.Dir(real)
 	dataDir := filepath.Join(root, strings.TrimSuffix(filepath.Base(real), filepath.Ext(real))+"_Data")
-	if !ordinary(dataDir) { return errors.New("UNITY_R1_GAME_DATA_DIRECTORY_INVALID") }
+	if !unityOrdinaryDirectory(dataDir) { return errors.New("UNITY_R1_GAME_DATA_DIRECTORY_INVALID") }
 	return nil
 }
 
