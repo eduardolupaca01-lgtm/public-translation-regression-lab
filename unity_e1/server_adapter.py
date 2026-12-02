@@ -16,6 +16,10 @@ class SharedOpusAdapter:
             raise ValueError("UNITY_E1_SHARED_OPUS_CONTRACT_INVALID")
         if getattr(opus, "engine_id", None) != "opus-local" or getattr(opus, "is_local", False) is not True:
             raise ValueError("UNITY_E1_REMOTE_OR_UNVERIFIED_TRANSLATOR_REJECTED")
+        model_id = getattr(opus, "model_id", None)
+        if not isinstance(model_id, str) or not model_id.strip():
+            raise ValueError("UNITY_E1_OPUS_MODEL_ID_REQUIRED")
+        self.model_id = model_id
         self._opus = opus
 
     def translate(self, source_language: str, source_text: str) -> str:
