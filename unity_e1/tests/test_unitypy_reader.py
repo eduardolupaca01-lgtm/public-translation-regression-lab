@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,8 +70,9 @@ class UnityPyReaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "large.assets"
             path.write_bytes(b"x" * 128)
-            result = read_binary_asset(path, "game", unitypy_module=FakeUnityPy)
-            self.assertEqual(result["status"], "read")
+            with patch("unity_e1.unitypy_reader.MAX_BINARY_FILE_BYTES", 64):
+                result = read_binary_asset(path, "game", unitypy_module=FakeUnityPy)
+            self.assertEqual(result["status"], "size-limit")
 
 
 if __name__ == "__main__":
