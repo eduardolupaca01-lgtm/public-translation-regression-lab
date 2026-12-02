@@ -27,7 +27,7 @@ Unity E1 es una implementación limpia. No importa módulos de versiones Unity a
 - Contrato de inyección para utilizar la instancia OPUS local del Servidor; exige identidad local, model_id estable y validador semántico del propio motor; no se incorpora un segundo traductor.
 - Servicio local autenticado en 127.0.0.1, con límite de concurrencia y consulta cache-first. Un cache miss encola trabajo para el mismo OPUS local; no existe una llamada de inferencia desde el hilo principal de Unity ni fallback remoto.
 - Cliente C# compatible con .NET 3.5; las consultas se hacen fuera del hilo de Unity y la presentación vuelve al hilo principal.
-- Fuente de adaptador BepInEx 5 / Unity Mono con hooks de uGUI y TextMeshPro por reflexión, exclusión de campos editables y comprobación de ajuste del texto.
+- Fuente de adaptador BepInEx 5 / Unity Mono con hooks de uGUI y TextMeshPro, incluidos setter text y métodos SetText(string, ...), exclusión de campos editables y comprobación de ajuste del texto.
 - Reintentos acotados con espera creciente: cuando OPUS termina, la misma superficie se actualiza sin repetir la escena; si el objeto desaparece o el juego cambia el texto, el resultado obsoleto se descarta.
 - Launcher Windows Mono que pasa el puerto y token de sesión al juego y cierra el servicio al terminar el proceso.
 - Workflow que compila el plugin y empaqueta el loader oficial para Windows x86/x64, con sus avisos y licencias.

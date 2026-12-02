@@ -13,6 +13,10 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertIn('PatchTextType("UnityEngine.UI.Text")', source)
         self.assertIn('PatchTextType("TMPro.TMP_Text")', source)
         self.assertIn('patchedTypeNames.Count < 2', source)
+        self.assertIn("PatchStringSetTextMethods", source)
+        self.assertIn('method.Name != "SetText"', source)
+        self.assertIn("parameters[0].ParameterType != typeof(string)", source)
+        self.assertIn("patchedMethods", source)
         self.assertNotIn("using UnityEngine.UI;", source)
 
     def test_reflection_surface_excludes_editable_fields_and_checks_layout(self):

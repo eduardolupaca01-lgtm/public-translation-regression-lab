@@ -9,7 +9,7 @@ using HarmonyLib;
 
 namespace Servidor.UnityE1.Mono
 {
-    [BepInPlugin("servidor.ia.unity.e1", "IA Traductora Unity E1", "0.1.0")]
+    [BepInPlugin("servidor.ia.unity.e1", "IA Traductora Unity E1", "0.1.1")]
     public sealed class UnityE1MonoBootstrap : BaseUnityPlugin
     {
         private Harmony harmony;
@@ -17,6 +17,7 @@ namespace Servidor.UnityE1.Mono
         private bool applying;
         private int patchProbeFrame;
         private readonly HashSet<string> patchedTypeNames = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<MethodBase> patchedMethods = new HashSet<MethodBase>();
 
         private void Awake()
         {
@@ -52,18 +53,58 @@ namespace Servidor.UnityE1.Mono
             if (type == null) return;
             try
             {
+                bool patched = false;
                 PropertyInfo property = type.GetProperty("text", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 MethodInfo setter = property == null ? null : property.GetSetMethod(true);
-                if (setter == null) return;
-                harmony.Patch(setter, postfix: new HarmonyMethod(typeof(UnityE1MonoBootstrap).GetMethod(
-                    "AfterTextSet", BindingFlags.Static | BindingFlags.NonPublic)));
+                if (setter != null)
+                    patched = PatchMethod(setter) || patched;
+
+                // TextMeshPro games frequently update labels through SetText(...)
+                // rather than assigning TMP_Text.text. Hook every string-first overload.
+                if (typeName == "TMPro.TMP_Text")
+                    patched = PatchStringSetTextMethods(type) || patched;
+
+                if (!patched) return;
                 patchedTypeNames.Add(typeName);
-                Logger.LogInfo("Unity E1 prepared-only adapter detected " + typeName + ".");
+                Logger.LogInfo("Unity E1 cache-first runtime adapter detected " + typeName + ".");
             }
             catch (Exception ex)
             {
                 Logger.LogWarning("Unity E1 could not hook " + typeName + ": " + ex.GetType().Name);
             }
+        }
+
+        private bool PatchStringSetTextMethods(Type type)
+        {
+            bool patched = false;
+            MethodInfo[] methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (MethodInfo method in methods)
+            {
+                if (method == null || method.Name != "SetText" || patchedMethods.Contains(method))
+                    continue;
+                ParameterInfo[] parameters = method.GetParameters();
+                if (parameters.Length == 0 || parameters[0].ParameterType != typeof(string))
+                    continue;
+                try
+                {
+                    patched = PatchMethod(method) || patched;
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning("Unity E1 could not hook TextMeshPro SetText overload: " + ex.GetType().Name);
+                }
+            }
+            return patched;
+        }
+
+        private bool PatchMethod(MethodInfo method)
+        {
+            if (method == null || harmony == null || patchedMethods.Contains(method))
+                return false;
+            harmony.Patch(method, postfix: new HarmonyMethod(typeof(UnityE1MonoBootstrap).GetMethod(
+                "AfterTextSet", BindingFlags.Static | BindingFlags.NonPublic)));
+            patchedMethods.Add(method);
+            return true;
         }
 
         private void Update()

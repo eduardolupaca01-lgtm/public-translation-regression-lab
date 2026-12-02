@@ -19,7 +19,7 @@ Este procedimiento valida el primer perfil implementado: Windows x86/x64 + Unity
 4. Instalar BepInEx 5.4.23.6 y UnityE1.Mono.dll. El instalador debe verificar hashes, no sobrescribir archivos existentes y registrar el manifiesto de restauración.
 5. Iniciar la preparación. Confirmar que se inventarían recursos, que OPUS local procesa la cola y que el servicio escucha solo en 127.0.0.1.
 6. Esperar a que termine el lote inicial o usar Jugar ahora. Los textos restantes deben continuar preparándose en segundo plano.
-7. Abrir el juego y comprobar varios textos uGUI y TextMeshPro: menús, diálogos, opciones y mensajes.
+7. Abrir el juego y comprobar varios textos uGUI y TextMeshPro, incluyendo asignaciones a text y llamadas TMP_Text.SetText(string, ...): menús, diálogos, opciones y mensajes.
 8. Provocar un texto que no exista en los recursos inventariados: debe conservar el original al aparecer, entrar una sola vez en la cola OPUS y sustituirse en el mismo control cuando la traducción válida esté lista, sin repetir la escena ni crear una ventana adicional.
 9. Repetir el mismo texto en varios frames y superficies para comprobar deduplicación. Cambiar el texto antes de que llegue OPUS y confirmar que no se aplica una traducción obsoleta.
 10. Confirmar que números, placeholders, etiquetas y saltos de línea se conservan; que el texto que no cabe mantiene el original; y que el tamaño, alineación y geometría del juego no cambian.
