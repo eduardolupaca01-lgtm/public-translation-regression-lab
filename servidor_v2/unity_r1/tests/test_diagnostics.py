@@ -2,10 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unity_e1.diagnostics import ERRORS, build_compatibility_report, build_session_diagnostics, diagnose_error
+from unity_r1.diagnostics import ERRORS, build_compatibility_report, build_session_diagnostics, diagnose_error
 import subprocess
 import re
-from unity_e1.profiles import evaluate_profile
+from unity_r1.profiles import evaluate_profile
 
 
 def report(platform="windows",backend="mono",architecture="x64",loaders=None,root=None):
@@ -14,27 +14,27 @@ def report(platform="windows",backend="mono",architecture="x64",loaders=None,roo
 
 class DiagnosticsTests(unittest.TestCase):
     def test_specific_error_is_explained(self):
-        value=diagnose_error(ValueError("UNITY_E1_IL2CPP_CORE_ASSEMBLY_MISSING"),report=report(backend="il2cpp"),phase="installation")
-        self.assertEqual(value["code"],"UNITY_E1_IL2CPP_CORE_ASSEMBLY_MISSING")
+        value=diagnose_error(ValueError("UNITY_R1_IL2CPP_CORE_ASSEMBLY_MISSING"),report=report(backend="il2cpp"),phase="installation")
+        self.assertEqual(value["code"],"UNITY_R1_IL2CPP_CORE_ASSEMBLY_MISSING")
         self.assertIn("BepInEx.Core.dll",value["title"])
         self.assertEqual(value["phase"],"instalación")
 
     def test_only_safe_relative_target_is_reported(self):
-        value=diagnose_error(ValueError("UNITY_E1_INSTALL_TARGET_EXISTS:BepInEx/plugins/E1.dll"))
+        value=diagnose_error(ValueError("UNITY_R1_INSTALL_TARGET_EXISTS:BepInEx/plugins/E1.dll"))
         self.assertEqual(value["affected_path"],"BepInEx/plugins/E1.dll")
-        unsafe=diagnose_error(ValueError("UNITY_E1_INSTALL_TARGET_EXISTS:../../outside.dll"))
+        unsafe=diagnose_error(ValueError("UNITY_R1_INSTALL_TARGET_EXISTS:../../outside.dll"))
         self.assertNotIn("affected_path",unsafe)
 
     def test_unknown_error_does_not_leak_exception_text(self):
         value=diagnose_error(RuntimeError("secret-token-abc123"))
-        self.assertEqual(value["code"],"UNITY_E1_UNCLASSIFIED_ERROR")
+        self.assertEqual(value["code"],"UNITY_R1_UNCLASSIFIED_ERROR")
         self.assertNotIn("secret-token-abc123",str(value))
 
     def test_mono_report_shows_plugin_loader_strategy_and_ui_coverage(self):
         detected=report()
         value=build_compatibility_report(detected,evaluate_profile(detected,set()))
         self.assertEqual(value["state"],"pilot-eligible")
-        self.assertEqual(value["selected_plugin"]["filename"],"UnityE1.Mono.dll")
+        self.assertEqual(value["selected_plugin"]["filename"],"UnityR1.Mono.dll")
         self.assertEqual(value["loader_preflight"]["status"],"installer-will-provide")
         self.assertFalse(value["certification"]["certified"])
         self.assertEqual(len(value["ui_surfaces"]),6)
@@ -50,7 +50,7 @@ class DiagnosticsTests(unittest.TestCase):
             detected=report(backend="il2cpp",loaders=[{"id":"bepinex","version":"6.0.0-be.793"}],root=root)
             value=build_compatibility_report(detected,evaluate_profile(detected,set()))
             self.assertEqual(value["loader_preflight"]["status"],"verified")
-            self.assertEqual(value["selected_plugin"]["filename"],"UnityE1.IL2CPP.dll")
+            self.assertEqual(value["selected_plugin"]["filename"],"UnityR1.IL2CPP.dll")
 
     def test_missing_il2cpp_core_blocks_installation(self):
         with tempfile.TemporaryDirectory() as td:
@@ -76,10 +76,10 @@ class DiagnosticsTests(unittest.TestCase):
         for source in root.glob("*.py"):
             if source.name == "diagnostics.py":
                 continue
-            emitted.update(re.findall(r"(UNITY_E1_[A-Z0-9_]+)",source.read_text(encoding="utf-8")))
+            emitted.update(re.findall(r"(UNITY_R1_[A-Z0-9_]+)",source.read_text(encoding="utf-8")))
         # These are environment-variable names, not diagnostic error codes.
-        emitted.discard("UNITY_E1_PORT")
-        emitted.discard("UNITY_E1_TOKEN")
+        emitted.discard("UNITY_R1_PORT")
+        emitted.discard("UNITY_R1_TOKEN")
         self.assertGreaterEqual(len(emitted),85)
         self.assertEqual(emitted-set(ERRORS),set())
         for code in sorted(emitted):
@@ -89,7 +89,7 @@ class DiagnosticsTests(unittest.TestCase):
 
     def test_subprocess_timeout_is_retryable_and_does_not_leak_command(self):
         value=diagnose_error(subprocess.TimeoutExpired("secret-command",1),phase="launch")
-        self.assertEqual(value["code"],"UNITY_E1_OPERATION_TIMEOUT")
+        self.assertEqual(value["code"],"UNITY_R1_OPERATION_TIMEOUT")
         self.assertTrue(value["retryable"])
         self.assertNotIn("secret-command",str(value))
 
@@ -105,11 +105,11 @@ class DiagnosticsTests(unittest.TestCase):
 
     def test_session_report_combines_error_and_compatibility(self):
         detected=report(); profile=evaluate_profile(detected,set())
-        session=SimpleNamespace(report=detected,profile=profile,inventory_report=None,installation_report=None,preparation=None,service=None,closed=False,pilot_confirmed=False,pilot_copy_confirmed=False,last_diagnostic=diagnose_error(ValueError("UNITY_E1_PLUGIN_HASH_MISMATCH"),phase="installation"))
+        session=SimpleNamespace(report=detected,profile=profile,inventory_report=None,installation_report=None,preparation=None,service=None,closed=False,pilot_confirmed=False,pilot_copy_confirmed=False,last_diagnostic=diagnose_error(ValueError("UNITY_R1_PLUGIN_HASH_MISMATCH"),phase="installation"))
         value=build_session_diagnostics(session)
         self.assertEqual(value["status"],"attention-required")
-        self.assertEqual(value["diagnostic"]["code"],"UNITY_E1_PLUGIN_HASH_MISMATCH")
-        self.assertEqual(value["compatibility"]["selected_plugin"]["filename"],"UnityE1.Mono.dll")
+        self.assertEqual(value["diagnostic"]["code"],"UNITY_R1_PLUGIN_HASH_MISMATCH")
+        self.assertEqual(value["compatibility"]["selected_plugin"]["filename"],"UnityR1.Mono.dll")
         self.assertNotIn("token",value["service"])
 
 
