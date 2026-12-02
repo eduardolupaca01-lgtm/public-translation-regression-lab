@@ -238,8 +238,11 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
                     fetcher=None) -> dict:
     if not profile.get("installable") or profile.get("state") != "certified":
         raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
-    if not str(profile.get("key", "")).startswith("platform=windows;"):
+    profile_key = str(profile.get("key", ""))
+    if not profile_key.startswith("platform=windows;"):
         raise ValueError("UNITY_E1_PROFILE_PLATFORM_UNSUPPORTED")
+    if ";arch={};".format(architecture) not in profile_key or "loader=bepinex@{}".format(LOADER_VERSION) not in profile_key:
+        raise ValueError("UNITY_E1_PROFILE_LOADER_MISMATCH")
     if not isinstance(plugin_dll, bytes) or len(plugin_dll) < 256 or len(plugin_dll) > MAX_SINGLE_FILE_BYTES or plugin_dll[:2] != b"MZ":
         raise ValueError("UNITY_E1_PLUGIN_PAYLOAD_INVALID")
     requested_root = Path(game_root).expanduser().absolute()
