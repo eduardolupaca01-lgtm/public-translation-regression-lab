@@ -138,45 +138,4 @@ namespace Servidor.UnityE1
         }
     }
 
-    public abstract class UnityFrameworkAdapter
-    {
-        protected readonly PreparedTextPresenter Presenter;
-        protected UnityFrameworkAdapter(PreparedTextPresenter presenter)
-        {
-            if (presenter == null) throw new ArgumentNullException("presenter");
-            Presenter = presenter;
-        }
-        public abstract string FrameworkId { get; }
-    }
-
-    public sealed class UguiAdapter : UnityFrameworkAdapter
-    {
-        public UguiAdapter(PreparedTextPresenter p) : base(p) { }
-        public override string FrameworkId { get { return "ugui"; } }
-    }
-    public sealed class TextMeshProAdapter : UnityFrameworkAdapter
-    {
-        public TextMeshProAdapter(PreparedTextPresenter p) : base(p) { }
-        public override string FrameworkId { get { return "textmeshpro"; } }
-    }
-    public sealed class UiToolkitAdapter : UnityFrameworkAdapter
-    {
-        public UiToolkitAdapter(PreparedTextPresenter p) : base(p) { }
-        public override string FrameworkId { get { return "ui-toolkit"; } }
-    }
-    public sealed class TextMeshAdapter : UnityFrameworkAdapter
-    {
-        public TextMeshAdapter(PreparedTextPresenter p) : base(p) { }
-        public override string FrameworkId { get { return "textmesh"; } }
-    }
-    public sealed class NguiAdapter : UnityFrameworkAdapter
-    {
-        public NguiAdapter(PreparedTextPresenter p) : base(p) { }
-        public override string FrameworkId { get { return "ngui"; } }
-    }
-    public sealed class ImguiAdapter : UnityFrameworkAdapter
-    {
-        public ImguiAdapter(PreparedTextPresenter p) : base(p) { }
-        public override string FrameworkId { get { return "imgui"; } }
-    }
 }
