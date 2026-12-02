@@ -55,14 +55,14 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertNotIn("TextField", source)
         self.assertIn("TryResolve", source)
 
-    def test_loopback_client_uses_cache_first_runtime_lookup(self):
+    def test_loopback_client_uses_prepared_only_lookup(self):
         source = (ROOT / "adapter" / "LoopbackPreparedStore.cs").read_text(encoding="utf-8")
         self.assertIn("/v1/prepared-lookup", source)
         self.assertIn("127.0.0.1", source)
         self.assertNotIn("/translate", source)
         self.assertNotIn("/v1/request", source)
         service = (ROOT / "prepared_service.py").read_text(encoding="utf-8")
-        self.assertIn("enqueue_runtime_text", service)
+        self.assertNotIn("enqueue_runtime_text", service)
 
     def test_native_presenter_has_async_queue_and_bounded_retry(self):
         source = (ROOT / "adapter" / "UnityE1PreparedText.cs").read_text(encoding="utf-8")
