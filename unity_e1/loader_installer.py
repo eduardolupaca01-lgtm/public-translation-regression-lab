@@ -1,4 +1,4 @@
-"""Transactional BepInEx 5.4.23.6 Mono loader installation for certified Windows profiles."""
+"""Transactional BepInEx 5.4.23.6 install for certified or explicitly confirmed pilot profiles."""
 from __future__ import annotations
 
 import hashlib
