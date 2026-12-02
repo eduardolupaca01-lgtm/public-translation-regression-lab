@@ -275,7 +275,7 @@ def build_session_diagnostics(session: object) -> dict:
     elif running: status,summary="running","El servicio local de Unity R1 está activo."
     elif installation is not None: status,summary="installed","El plugin está instalado; el servicio todavía no está activo."
     else: status,summary="ready-to-install",compatibility["summary"]
-    receipt=None if not isinstance(installation,dict) else {k:installation.get(k) for k in ("state","certification","loader_version","plugin_relative","loader_installed_by_e1")}
+    receipt=None if not isinstance(installation,dict) else {k:installation.get(k) for k in ("state","certification","loader_version","plugin_relative","loader_installed_by_r1")}
     return {
       "schema":"unity-r1-session-diagnostics-v1","status":status,"summary":summary,"diagnostic":diagnostic,"compatibility":compatibility,
       "installation":{"state":"not-installed" if installation is None else "installed","receipt":receipt},
