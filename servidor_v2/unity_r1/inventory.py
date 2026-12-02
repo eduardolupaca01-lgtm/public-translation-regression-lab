@@ -1,4 +1,4 @@
-"""Bounded, read-only inventory for explicit Unity text resources and catalogs."""
+"""Complete read-only inventory for supported Unity text resources and binary assets."""
 from __future__ import annotations
 
 import csv
