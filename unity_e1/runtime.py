@@ -1,4 +1,7 @@
 """Orchestrator joining detection, installation, preparation and prepared presentation."""
+from pathlib import Path
+
+from .acceptance import load_certified_profiles
 from .inventory import scan_resources
 from .preparation import PreparationSession
 from .profiles import evaluate_profile
@@ -12,6 +15,9 @@ from .loader_installer import install_bepinex5, restore_bepinex5
 class UnityE1Session:
     def __init__(self, executable, store_path, translator, model_id, certified_profiles=None):
         self.report = inspect_game(executable)
+        if certified_profiles is None:
+            registry = Path(__file__).resolve().with_name("compatibility_profiles.json")
+            certified_profiles = load_certified_profiles(registry)
         self.profile = evaluate_profile(self.report, certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
