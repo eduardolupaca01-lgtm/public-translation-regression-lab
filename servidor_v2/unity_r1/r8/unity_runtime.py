@@ -34,6 +34,9 @@ def run_session(exe,approval_sha,manifest_sha,input_stream,output_stream,client_
         # Parent must send a first line and keep its pipe open.
         if input_stream.readline(128)!="IA_UNITY_START_V1\n":raise ValueError("session-start")
         model=model_identity(engine)
+        # Load and preflight OPUS before starting the 25-second initial gate.
+        # The Unity owner displays its startup panel while this worker initializes.
+        client=client_factory(engine)
         preparation=None
         if prepare:
             info=player.inspect(exe)
@@ -48,7 +51,6 @@ def run_session(exe,approval_sha,manifest_sha,input_stream,output_stream,client_
                 exe.parent,info["version"],info["backend"],info["arch"],model,
                 executable_sha256=player.digest(exe),
             )
-        client=client_factory(engine)
         bridge=Bridge(exe.parent,client,model,preparation=preparation)
         try:
             port=bridge.start()
@@ -62,7 +64,10 @@ def main():
     p=argparse.ArgumentParser();p.add_argument("--exe",required=True,type=Path);p.add_argument("--approval-sha",required=True);p.add_argument("--manifest-sha",required=True);p.add_argument("--r52-prepare",action="store_true")
     a=p.parse_args()
     try:return run_session(a.exe,a.approval_sha,a.manifest_sha,sys.stdin,sys.stdout,require_frozen=True,prepare=a.r52_prepare)
-    except Exception:
-        # No token, local paths or text in diagnostics.
-        print("IA_UNITY_RUNTIME_HOLD",file=sys.stderr);return 2
+    except Exception as error:
+        # Only stable all-caps codes are exposed; never paths or source text.
+        code=str(error)
+        if not code or len(code)>128 or any(not (c.isupper() or c.isdigit() or c=="_") for c in code):
+            code="IA_UNITY_RUNTIME_HOLD"
+        print(code,file=sys.stderr);return 2
 if __name__=="__main__":raise SystemExit(main())

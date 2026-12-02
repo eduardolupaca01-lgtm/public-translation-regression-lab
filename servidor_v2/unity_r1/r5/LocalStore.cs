@@ -16,9 +16,23 @@ namespace Servidor.UnityR5 {
         [Serializable] sealed class Submit {public string context,line_id,language,source;public int priority;}
         [Serializable] sealed class Poll {public string id;}
         [Serializable] sealed class Response {public string id,state,translated;}
+        [Serializable] public sealed class PreparationStatus {
+            public string schema,game_sha256,plan_sha256,model,phase,gate_reason;
+            public int files_scanned,total,done,ready,rejected,pending;
+            public int initial_total,initial_done,initial_ready,initial_rejected,remaining_seconds;
+            public bool inventory_complete,gate_active;
+        }
+        [Serializable] sealed class PreparationEnvelope {
+            public string schema;
+            public PreparationStatus preparation;
+        }
         readonly Dictionary<string,Entry> entries=new Dictionary<string,Entry>(StringComparer.Ordinal);
         readonly ResidentWindow<string> resident=new ResidentWindow<string>(4096);
         readonly string endpoint,token;bool closed;
+        UnityWebRequest statusRequest,skipRequest;
+        PreparationStatus preparationStatus;
+        double nextStatusPoll;
+        public PreparationStatus Preparation {get{return preparationStatus;}}
         public LocalStore(int port,string sessionToken){
             if(port<1024||port>65535||String.IsNullOrEmpty(sessionToken)||sessionToken.Length!=64)throw new ArgumentException("session");
             foreach(char c in sessionToken)if(!Uri.IsHexDigit(c))throw new ArgumentException("session");
@@ -52,6 +66,7 @@ namespace Servidor.UnityR5 {
         public int Rejected {get{int n=0;foreach(Entry e in entries.Values)if(e.Rejected)n++;return n;}}
         public void Pump(double now){
             if(closed||Double.IsNaN(now)||Double.IsInfinity(now))return;
+            PollPreparation(now);
             int active=0;
             foreach(Entry e in entries.Values){
                 if(e.Active==null)continue;
@@ -78,6 +93,68 @@ namespace Servidor.UnityR5 {
                 catch(Exception){request.Dispose();Retry(e,now);}
             }
         }
+        public static PreparationStatus ParsePreparationEnvelope(string json){
+            if(String.IsNullOrEmpty(json)||json.Length>65536)return null;
+            try{
+                PreparationEnvelope envelope=JsonUtility.FromJson<PreparationEnvelope>(json);
+                if(envelope==null||envelope.schema!="ia-unity-mailbox-v1"||envelope.preparation==null||
+                    envelope.preparation.schema!="ia-unity-r52-progress-v1")return null;
+                return envelope.preparation;
+            }catch(ArgumentException){return null;}
+        }
+        public static PreparationStatus ParsePreparationSkip(string json){
+            if(String.IsNullOrEmpty(json)||json.Length>65536)return null;
+            try{
+                PreparationStatus status=JsonUtility.FromJson<PreparationStatus>(json);
+                return status!=null&&status.schema=="ia-unity-r52-progress-v1"?status:null;
+            }catch(ArgumentException){return null;}
+        }
+        bool RequestSucceeded(UnityWebRequest request){
+#if UNITY_2020_2_OR_NEWER
+            return request.result==UnityWebRequest.Result.Success;
+#else
+            return !request.isNetworkError&&!request.isHttpError;
+#endif
+        }
+        void PollPreparation(double now){
+            if(skipRequest!=null&&skipRequest.isDone){
+                UnityWebRequest request=skipRequest;skipRequest=null;
+                try{
+                    if(RequestSucceeded(request)&&request.downloadedBytes<=65536)
+                        preparationStatus=ParsePreparationSkip(request.downloadHandler.text);
+                }finally{request.Dispose();}
+                if(statusRequest!=null){statusRequest.Abort();statusRequest.Dispose();statusRequest=null;}
+                nextStatusPoll=now+.35;
+            }
+            if(statusRequest!=null&&statusRequest.isDone){
+                UnityWebRequest request=statusRequest;statusRequest=null;
+                try{
+                    if(RequestSucceeded(request)&&request.downloadedBytes<=65536)
+                        preparationStatus=ParsePreparationEnvelope(request.downloadHandler.text);
+                }finally{request.Dispose();}
+                nextStatusPoll=now+.35;
+            }
+            if(statusRequest==null&&skipRequest==null&&now>=nextStatusPoll){
+                var request=UnityWebRequest.Get(endpoint+"/v1/status");
+                request.redirectLimit=0;request.timeout=5;
+                request.SetRequestHeader("X-IA-Token",token);
+                try{request.SendWebRequest();statusRequest=request;}
+                catch(Exception){request.Dispose();nextStatusPoll=now+.5;}
+            }
+        }
+        public void SkipPreparation(){
+            if(closed||skipRequest!=null)return;
+            if(statusRequest!=null){statusRequest.Abort();statusRequest.Dispose();statusRequest=null;}
+            byte[] bytes=Encoding.UTF8.GetBytes("{}");
+            var request=new UnityWebRequest(endpoint+"/v1/preparation/skip","POST");
+            request.uploadHandler=new UploadHandlerRaw(bytes);
+            request.downloadHandler=new DownloadHandlerBuffer();
+            request.SetRequestHeader("Content-Type","application/json");
+            request.SetRequestHeader("X-IA-Token",token);
+            request.redirectLimit=0;request.timeout=5;
+            try{request.SendWebRequest();skipRequest=request;}
+            catch(Exception){request.Dispose();}
+        }
         static bool ValidId(string id){if(id==null||id.Length!=64)return false;foreach(char c in id)if(!Uri.IsHexDigit(c))return false;return true;}
         void Retry(Entry e,double now){e.Failures++;e.Sent=3;e.Next=now+Math.Min(5,e.Failures*.5);if(e.Failures>=5)e.Rejected=true;}
         void Complete(Entry e,double now){
@@ -101,6 +178,8 @@ namespace Servidor.UnityR5 {
         }
         public void Dispose(){
             if(closed)return;closed=true;
+            if(statusRequest!=null){statusRequest.Abort();statusRequest.Dispose();statusRequest=null;}
+            if(skipRequest!=null){skipRequest.Abort();skipRequest.Dispose();skipRequest=null;}
             foreach(Entry e in entries.Values)if(e.Active!=null){e.Active.Abort();e.Active.Dispose();e.Active=null;}
             entries.Clear();resident.Clear();
         }
