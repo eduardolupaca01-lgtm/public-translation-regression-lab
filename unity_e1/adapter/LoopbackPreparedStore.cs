@@ -176,6 +176,7 @@ namespace Servidor.UnityE1
                 request.ContentType = "application/json; charset=utf-8";
                 request.Headers["X-IA-Token"] = token;
                 request.AllowAutoRedirect = false;
+                request.Proxy = null;
                 request.Timeout = 1500;
                 request.ReadWriteTimeout = 1500;
 
