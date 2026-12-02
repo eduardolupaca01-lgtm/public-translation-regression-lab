@@ -34,7 +34,7 @@ certified, do not install this package.
 
 foreach ($Architecture in @("x64", "x86")) {
     $Key = "windows-$Architecture"
-    $Asset = $Manifest.assets.$Key
+    $Asset = $Manifest.assets.PSObject.Properties[$Key].Value
     if ($null -eq $Asset) { throw "Missing loader asset manifest entry: $Key" }
 
     $Work = Join-Path $env:RUNNER_TEMP ("unity-e1-mono-" + $Architecture)
