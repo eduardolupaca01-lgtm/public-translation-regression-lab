@@ -1,10 +1,10 @@
-// Unity E1 presentation contract. Cache lookups are asynchronous;
+// Unity R1 presentation contract. Cache lookups are asynchronous;
 // Unity object access and text assignment remain on the main thread.
 using System;
 using System.Collections.Generic;
 using System.Threading;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
     public interface IPreparedTranslationStore
     {
