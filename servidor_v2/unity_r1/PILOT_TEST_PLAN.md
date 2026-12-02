@@ -35,7 +35,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 2. Confirmar expresamente el modo piloto. La confirmación permite una prueba reversible, no certifica compatibilidad.
 3. Verificar backend IL2CPP y arquitectura x64.
 4. Confirmar que el juego ya contiene BepInEx 6.0.0-be.793: BepInEx/core/BepInEx.Unity.IL2CPP.dll, BepInEx/core/BepInEx.Core.dll, BepInEx/LogOutput.log con la versión exacta y Doorstop nativo (winhttp.dll o libdoorstop.so).
-5. Si el loader falta, está en otra versión o falta un componente, abortar sin escribir archivos. Unity E1 no instala ni actualiza BepInEx 6.
+5. Si el loader falta, está en otra versión o falta un componente, abortar sin escribir archivos. Unity R1 no instala ni actualiza BepInEx 6.
 6. Instalar solo UnityE1.IL2CPP.dll y el marcador/recibo E1. Verificar que el hash del plugin coincide con el paquete.
 7. Iniciar el juego y comprobar que BepInEx carga el plugin, Il2CppInterop se inicializa y el runner ejecuta el Pump en el hilo principal.
 8. Probar las superficies UI presentes, los controles editables, las dimensiones y los textos incluidos en el inventario previo se presenten desde SQLite; los cache miss conserven el original sin iniciar traducción durante el juego.
