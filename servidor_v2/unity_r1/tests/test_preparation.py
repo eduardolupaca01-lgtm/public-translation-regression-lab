@@ -67,7 +67,7 @@ class PreparationTests(unittest.TestCase):
         resumed.drain()
         self.assertEqual(len(self.opus.calls),5)
 
-    def test_unseen_runtime_text_is_queued_and_replaced_without_revisiting_scene(self):
+    def test_unseen_runtime_text_is_not_translated_during_gameplay(self):
         session=PreparationSession(self.store,self.opus,"game",{"units":units(1)},"model-a")
         session.drain()
         presenter=PreparedPresenter(self.store,"game",session.plan_id,"model-a")
@@ -77,27 +77,28 @@ class PreparationTests(unittest.TestCase):
         before=self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
         self.assertEqual(presenter.present(unseen),"PLAY NOW")
         after=self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
-        self.assertEqual(after,before+1)
-        self.assertEqual(self.store.db.execute("SELECT runtime FROM jobs WHERE source='PLAY NOW'").fetchone()[0],1)
-        session.drain()
-        self.assertEqual(presenter.present(unseen),"JUGAR NOW")
+        self.assertEqual(after,before)
+        self.assertIsNone(self.store.db.execute("SELECT 1 FROM jobs WHERE source='PLAY NOW'").fetchone())
 
-    def test_runtime_jobs_are_prioritized_over_background_inventory(self):
-        session=PreparationSession(self.store,self.opus,"game",{"units":units(55)},"model-a")
-        queued=session.enqueue_runtime_text("en","VISIBLE DIALOG")
-        self.assertTrue(queued["accepted"])
-        job=self.store.claim("game",session.plan_id,"model-a")
-        self.assertEqual(job["source"],"VISIBLE DIALOG")
-        self.assertEqual(job["runtime"],1)
-        self.store.finish(job["id"],job["lease"],"DIÁLOGO VISIBLE")
-
-    def test_runtime_enqueue_is_idempotent(self):
+    def test_legacy_runtime_jobs_are_disabled_when_old_cache_is_reopened(self):
         session=PreparationSession(self.store,self.opus,"game",{"units":units(1)},"model-a")
-        first=session.enqueue_runtime_text("en","NEW OPTION")
-        second=session.enqueue_runtime_text("en","NEW OPTION")
-        self.assertTrue(first["queued"])
-        self.assertFalse(second["queued"])
-        self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs WHERE runtime=1").fetchone()[0],1)
+        now=time.time()
+        self.store.db.execute(
+            """INSERT INTO jobs
+            (id,game_id,plan_id,model_id,line_id,context,language,source,state,priority,
+             created,updated,runtime,retry_after)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ("legacy-runtime","game",session.plan_id,"model-a","legacy-line","runtime",
+             "en","UNSEEN TEXT","pending",2,now,now,1,0)
+        )
+        self.store.close()
+        self.store=TranslationStore(self.path)
+        legacy=self.store.db.execute("SELECT state,error FROM jobs WHERE id='legacy-runtime'").fetchone()
+        self.assertEqual(legacy["state"],"rejected")
+        self.assertEqual(legacy["error"],"RUNTIME_TRANSLATION_DISABLED")
+        claimed=self.store.claim("game",session.plan_id,"model-a")
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["runtime"],0)
 
     def test_background_worker_keeps_running_after_play_now(self):
         session=PreparationSession(self.store,self.opus,"game",{"units":units(8)},"model-a")

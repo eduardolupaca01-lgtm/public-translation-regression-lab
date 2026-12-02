@@ -14,12 +14,7 @@ from typing import Any
 
 BINARY_SUFFIXES = {".assets", ".bundle", ".assetbundle", ".ab", ".unity3d", ".resource", ".ress"}
 SKIP_DIRS = {"ia traductora", ".git", "temp", "obj", "library", "logs", "crash reports"}
-MAX_BINARY_FILES = 256
-MAX_BINARY_FILE_BYTES = 256 * 1024 * 1024
-MAX_BINARY_TOTAL_BYTES = 1024 * 1024 * 1024
-MAX_OBJECTS_PER_FILE = 100_000
-MAX_TEXT_UNITS_PER_FILE = 20_000
-MAX_STRING_CHARS = 20_000
+# Complete per-file traversal; no arbitrary file/object/text-count/string-length ceiling.
 TEXT_FIELD = re.compile(r"text|localized|dialog|message|description|title|label|content|string|subtitle|caption", re.I)
 
 
@@ -28,7 +23,7 @@ def _decode_text(value: Any) -> str | None:
         return value
     if isinstance(value, (bytes, bytearray, memoryview)):
         raw = bytes(value)
-        if not raw or len(raw) > MAX_STRING_CHARS * 4:
+        if not raw:
             return None
         from .inventory import decode_resource_text
         return decode_resource_text(raw)
@@ -36,7 +31,7 @@ def _decode_text(value: Any) -> str | None:
 
 
 def _walk_localized(value: Any, prefix: str = "", depth: int = 0):
-    if depth > 16:
+    if depth > 64:
         return
     if isinstance(value, dict):
         for key, item in value.items():
@@ -47,14 +42,14 @@ def _walk_localized(value: Any, prefix: str = "", depth: int = 0):
             elif isinstance(item, (dict, list, tuple)):
                 yield from _walk_localized(item, path, depth + 1)
     elif isinstance(value, (list, tuple)):
-        for index, item in enumerate(value[:5000]):
+        for index, item in enumerate(value):
             path = f"{prefix}/{index}" if prefix else str(index)
             if isinstance(item, (dict, list, tuple)):
                 yield from _walk_localized(item, path, depth + 1)
 
 
 def _asset_text_units(text: str, game_id: str, context: str, source_path: str) -> list[dict]:
-    if not text or len(text) > MAX_STRING_CHARS * 20:
+    if not text:
         return []
     stripped = text.lstrip("\ufeff \t\r\n")
     from .inventory import _entry, parse_text_resource
@@ -69,7 +64,7 @@ def _asset_text_units(text: str, game_id: str, context: str, source_path: str) -
     rows = []
     for index, line in enumerate(text.splitlines()):
         line = line.strip()
-        if not line or len(line) > MAX_STRING_CHARS:
+        if not line:
             continue
         row = _entry(game_id, source_path, f"{context}/line/{index}", line)
         if row:
@@ -94,8 +89,8 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
         size = path.stat().st_size
     except OSError:
         return {"units": [], "status": "unreadable", "objects": 0}
-    if not size or size > MAX_BINARY_FILE_BYTES:
-        return {"units": [], "status": "size-limit", "objects": 0}
+    if not size:
+        return {"units": [], "status": "empty", "objects": 0}
 
     if unitypy_module is False:
         return {"units": [], "status": "reader-unavailable", "objects": 0}
@@ -111,8 +106,6 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
         env = unitypy_module.load(str(path))
         for obj in env.objects:
             object_count += 1
-            if object_count > MAX_OBJECTS_PER_FILE:
-                return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": "object-limit", "objects": object_count}
             type_name = getattr(getattr(obj, "type", None), "name", "")
             path_id = getattr(obj, "path_id", object_count)
             try:
@@ -127,24 +120,18 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
                     name = str(parsed.get("m_Name", "") or f"{type_name}-{path_id}") if isinstance(parsed, dict) else f"{type_name}-{path_id}"
                     from .inventory import _entry
                     for field_path, text in _walk_localized(parsed):
-                        if len(units) >= MAX_TEXT_UNITS_PER_FILE:
-                            break
                         row = _entry(game_id, str(path), f"{name}/{path_id}/{field_path}", text)
                         if row:
                             units.append(row)
-                if len(units) >= MAX_TEXT_UNITS_PER_FILE:
-                    break
             except Exception:
                 # Keep good units but mark the file partial; it cannot certify a complete scan.
                 object_errors += 1
                 continue
         status = "partial" if object_errors else "read"
-        if len(units) >= MAX_TEXT_UNITS_PER_FILE:
-            status = "text-unit-limit"
-        return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": status,
+        return {"units": units, "status": status,
                 "objects": object_count, "object_errors": object_errors}
     except Exception as exc:
-        return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": "parse-error:" + type(exc).__name__,
+        return {"units": units, "status": "parse-error:" + type(exc).__name__,
                 "objects": object_count, "object_errors": object_errors}
     finally:
         try:
@@ -155,8 +142,8 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
 
 
 def scan_binary_assets(game_root: str | Path, game_id: str, *, unitypy_module=None,
-                       max_files: int = MAX_BINARY_FILES,
-                       max_total_bytes: int = MAX_BINARY_TOTAL_BYTES) -> dict:
+                       max_files: int | None = None,
+                       max_total_bytes: int | None = None) -> dict:
     root = Path(game_root).expanduser().resolve(strict=True)
     paths = []
     total = 0
@@ -176,15 +163,15 @@ def scan_binary_assets(game_root: str | Path, game_id: str, *, unitypy_module=No
                 continue
             if not size:
                 continue
-            if size > MAX_BINARY_FILE_BYTES or total + size > max_total_bytes:
+            if max_total_bytes is not None and total + size > max_total_bytes:
                 limit_hit = True
                 continue
             paths.append(path)
             total += size
-            if len(paths) >= max_files:
+            if max_files is not None and len(paths) >= max_files:
                 limit_hit = True
                 break
-        if len(paths) >= max_files:
+        if max_files is not None and len(paths) >= max_files:
             break
 
     if not paths:
@@ -209,8 +196,7 @@ def scan_binary_assets(game_root: str | Path, game_id: str, *, unitypy_module=No
             size = path.stat().st_size
             result = read_binary_asset(path, game_id, unitypy_module=unitypy_module)
             statuses[result["status"]] = statuses.get(result["status"], 0) + 1
-            # Preserve valid units from partial/limited files, but never call the
-            # inventory complete when any object or unit limit was reached.
+            # Preserve every valid unit; parser errors remain visible in status.
             rows.extend(result.get("units", []))
             if result["status"] in {"read", "partial", "object-limit", "text-unit-limit"}:
                 files_read += 1

@@ -74,13 +74,22 @@ class UnityPyReaderTests(unittest.TestCase):
         self.assertIsNotNone(helper)
         self.assertIsNone(helper.read_typetree_boost)
 
-    def test_binary_file_size_limit_is_enforced(self):
+    def test_binary_text_strings_are_not_truncated_at_old_character_limit(self):
+        class LongTextAsset:
+            type = SimpleNamespace(name="TextAsset")
+            path_id = 301
+            def parse_as_object(self):
+                return SimpleNamespace(m_Name="LongCatalog", m_Script="PLAY " + ("dialogue " * 3000))
+        class LongUnityPy:
+            @staticmethod
+            def load(_path):
+                return SimpleNamespace(objects=[LongTextAsset()])
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "large.assets"
-            path.write_bytes(b"x" * 128)
-            with patch("unity_e1.unitypy_reader.MAX_BINARY_FILE_BYTES", 64):
-                result = read_binary_asset(path, "game", unitypy_module=FakeUnityPy)
-            self.assertEqual(result["status"], "size-limit")
+            path.write_bytes(b"synthetic asset")
+            result = read_binary_asset(path, "game", unitypy_module=LongUnityPy)
+            self.assertEqual(result["status"], "read")
+            self.assertTrue(any(len(row["text"]) > 20000 for row in result["units"]))
 
 
 if __name__ == "__main__":
