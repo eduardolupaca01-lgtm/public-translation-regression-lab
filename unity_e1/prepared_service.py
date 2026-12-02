@@ -21,7 +21,7 @@ class PreparedService:
         self.token = secrets.token_hex(32)
         self.server = None
         self.http_thread = None
-        self.worker = BackgroundWorker(session.preparation) if start_worker else None
+        self.worker = BackgroundWorker(session) if start_worker else None
 
     def _authorized(self, handler):
         if handler.headers.get("Origin") is not None:
@@ -51,7 +51,7 @@ class PreparedService:
                     return self._send(403, {"error": "forbidden"})
                 if self.path != "/v1/status":
                     return self._send(404, {"error": "route"})
-                return self._send(200, service.session.preparation.progress())
+                return self._send(200, service.session.progress())
             def do_POST(self):
                 if not service._authorized(self):
                     return self._send(403, {"error": "forbidden"})
@@ -72,11 +72,12 @@ class PreparedService:
                     language, source = body["language"], body["source"]
                     if language not in {"en", "ja"} or not isinstance(source, str) or not source or len(source) > 100000:
                         raise ValueError("input")
-                    rows = service.session.store.db.execute(
-                        "SELECT DISTINCT translation FROM jobs WHERE game_id=? AND plan_id=? AND model_id=? AND language=? AND source=? AND state='done'",
-                        (service.session.game_id, service.session.plan_id, service.session.model_id, language, source)
-                    ).fetchall()
-                    # Ambiguous contextual results fail closed. This query is read-only.
+                    # Serialize this read with the worker's SQLite transactions.
+                    with service.session.store._lock:
+                        rows = service.session.store.db.execute(
+                            "SELECT DISTINCT translation FROM jobs WHERE game_id=? AND plan_id=? AND model_id=? AND language=? AND source=? AND state='done'",
+                            (service.session.game_id, service.session.plan_id, service.session.model_id, language, source)
+                        ).fetchall()
                     translated = rows[0]["translation"] if len(rows) == 1 else None
                     if translated is None or not valid_translation(source, translated):
                         return self._send(200, {"found": False, "translated": None})
