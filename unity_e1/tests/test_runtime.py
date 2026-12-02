@@ -26,6 +26,37 @@ class FullE1FlowTests(unittest.TestCase):
                 UnityE1Session(Path(td)/"not-opened.exe", Path(td)/"cache.sqlite3",
                                SharedOpusAdapter(FakeOpus()), "wrong-model", set())
 
+    def test_uncertified_profile_requires_explicit_reversible_pilot(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            exe=root/"Pilot.exe"; make_pe(exe)
+            data=root/"Pilot_Data"; (data/"Managed").mkdir(parents=True)
+            (data/"Managed"/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
+            (root/"UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
+            loader=root/"BepInEx"; (loader/"core").mkdir(parents=True)
+            (loader/"core"/"BepInEx.dll").write_bytes(b"bepinex-core-fixture")
+            (root/"winhttp.dll").write_bytes(b"doorstop-fixture")
+            (loader/"UnityE1.loader.json").write_text('{"loader":"bepinex","version":"5.4.23.6"}',encoding="utf-8")
+            plugin=b"unity-e1-pilot-plugin"
+            import hashlib
+            blocked=UnityE1Session(exe,root/"cache-blocked.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set())
+            try:
+                self.assertEqual(blocked.profile["state"],"pilot-eligible")
+                with self.assertRaisesRegex(ValueError,"PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED"):
+                    blocked.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
+            finally:
+                blocked.close()
+
+            pilot=UnityE1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True)
+            try:
+                manifest=pilot.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
+                self.assertEqual(manifest["certification"],"pilot")
+                pilot.prepare()
+                restored=pilot.restore(game_closed=True)
+                self.assertTrue(restored["restored"])
+            finally:
+                pilot.close()
+
     def test_three_sections_joined_in_one_clean_session(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
