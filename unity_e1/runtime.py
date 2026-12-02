@@ -29,6 +29,7 @@ class UnityE1Session:
         self.model_id = model_id
         self.preparation = None
         self.presenter = None
+        self.inventory_report = None
         self.service = None
         self.closed = False
 
@@ -50,6 +51,7 @@ class UnityE1Session:
         if not self.profile["installable"]:
             raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
         inventory = scan_resources(self.report["game_root"], self.report["executable_sha256"])
+        self.inventory_report = inventory
         self.preparation = PreparationSession(
             self.store, self.translator, self.report["executable_sha256"], inventory, self.model_id
         )
