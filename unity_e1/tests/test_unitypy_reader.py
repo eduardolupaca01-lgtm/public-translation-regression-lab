@@ -1,10 +1,11 @@
 import tempfile
 import unittest
+import importlib.util
 from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
-from unity_e1.unitypy_reader import read_binary_asset, scan_binary_assets
+from unity_e1.unitypy_reader import read_binary_asset, scan_binary_assets, _unitypy_module
 
 
 class FakeTextAsset:
@@ -65,6 +66,13 @@ class UnityPyReaderTests(unittest.TestCase):
             self.assertEqual(result["counts"]["files_read"], 1)
             self.assertGreater(result["counts"]["text_units"], 0)
             self.assertTrue(result["complete"])
+
+    @unittest.skipUnless(importlib.util.find_spec("UnityPy"), "UnityPy optional dependency is not installed")
+    def test_pinned_unitypy_dependency_imports_and_disables_native_typetree(self):
+        module, helper = _unitypy_module()
+        self.assertIsNotNone(module)
+        self.assertIsNotNone(helper)
+        self.assertIsNone(helper.read_typetree_boost)
 
     def test_binary_file_size_limit_is_enforced(self):
         with tempfile.TemporaryDirectory() as td:
