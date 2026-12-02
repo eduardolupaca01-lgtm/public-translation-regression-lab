@@ -34,6 +34,7 @@ namespace Servidor.UnityE1
             public bool Found;
         }
 
+        private const int MaxPerPump = 32;
         private readonly IPreparedTranslationStore store;
         private readonly Func<string, string, bool> validate;
         private readonly object gate = new object();
