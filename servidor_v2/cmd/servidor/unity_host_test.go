@@ -15,8 +15,8 @@ func unityTestPackage(t *testing.T) *packageReader {
 	t.Helper()
 	entries := map[string]string{
 		"unity/UnityR1Runtime.exe":          "MZ-unity-runtime",
-		"unity/mono/UnityE1.Mono.dll":       "MZ-mono-plugin",
-		"unity/il2cpp/UnityE1.IL2CPP.dll":   "MZ-il2cpp-plugin",
+		"unity/mono/UnityR1.Mono.dll":       "MZ-mono-plugin",
+		"unity/il2cpp/UnityR1.IL2CPP.dll":   "MZ-il2cpp-plugin",
 	}
 	for _, model := range []string{"opus_en_es", "opus_ja_es"} {
 		for _, name := range unityRequiredModelFiles {
@@ -90,7 +90,7 @@ func TestUnityExtractAssetsAtPublishesOnlyVerifiedFiles(t *testing.T) {
 
 func TestUnityExtractAssetsAtRejectsIncompletePackage(t *testing.T) {
 	pkg := unityTestPackage(t)
-	delete(pkg.files, "unity/il2cpp/UnityE1.IL2CPP.dll")
+	delete(pkg.files, "unity/il2cpp/UnityR1.IL2CPP.dll")
 	if _, err := unityExtractAssetsAt(pkg, t.TempDir()); err == nil {
 		t.Fatal("incomplete native package must be rejected")
 	}
@@ -114,7 +114,7 @@ func TestUnityValidateGameCopyAcceptsOneSelectedUnityCopy(t *testing.T) {
 
 func TestUnitySessionArgsSelectExactPluginAndSharedStore(t *testing.T) {
 	root := t.TempDir()
-	mono := filepath.Join(root, "unity", "mono", "UnityE1.Mono.dll")
+	mono := filepath.Join(root, "unity", "mono", "UnityR1.Mono.dll")
 	if err := os.MkdirAll(filepath.Dir(mono), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestUnitySessionArgsSelectExactPluginAndSharedStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := unityAssetPaths{Root: root, MonoPlugin: mono}
-	args, pluginSHA, err := unitySessionArgs(paths, filepath.Join(root, "copy", "Game.exe"), "UnityE1.Mono.dll", 1234)
+	args, pluginSHA, err := unitySessionArgs(paths, filepath.Join(root, "copy", "Game.exe"), "UnityR1.Mono.dll", 1234)
 	if err != nil {
 		t.Fatal(err)
 	}
