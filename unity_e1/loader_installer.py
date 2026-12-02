@@ -381,7 +381,7 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
             if _sha(data) != record["sha256"]:
                 conflicts.append(relative)
                 continue
-            verified.append((relative, target, data, stat.S_IMODE(st.st_mode), st.st_atime_ns, st.st_mtime_ns))
+            verified.append((relative, target, data, record["sha256"], stat.S_IMODE(st.st_mode), st.st_atime_ns, st.st_mtime_ns))
         except (OSError, ValueError):
             conflicts.append(relative)
     if conflicts:
@@ -389,12 +389,12 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
 
     removed = []
     try:
-        for relative, target, _data, _mode, _atime_ns, _mtime_ns in sorted(
+        for relative, target, _data, expected_sha, _mode, _atime_ns, _mtime_ns in sorted(
             verified, key=lambda item: len(PurePosixPath(item[0]).parts), reverse=True
         ):
             if not _parents_safe(root, target.parent) or target.is_symlink() or not target.is_file():
                 raise ValueError("UNITY_E1_RESTORE_PATH_CHANGED:" + relative)
-            if _sha_file(target) != next(record["sha256"] for key, record in manifest["files"].items() if key == relative):
+            if _sha_file(target) != expected_sha:
                 raise ValueError("UNITY_E1_RESTORE_FILE_CHANGED:" + relative)
             target.unlink()
             removed.append(relative)
@@ -405,7 +405,7 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
     except (OSError, ValueError) as exc:
         rollback_errors = []
         removed_set = set(removed)
-        for relative, target, data, mode, atime_ns, mtime_ns in reversed(verified):
+        for relative, target, data, _expected_sha, mode, atime_ns, mtime_ns in reversed(verified):
             if relative not in removed_set:
                 continue
             try:
@@ -428,7 +428,7 @@ def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dic
         return {"restored": False, "removed": [], "conflicts": [conflict]}
 
     candidate_dirs = set()
-    for relative, _target, _data, _mode, _atime_ns, _mtime_ns in verified:
+    for relative, _target, _data, _expected_sha, _mode, _atime_ns, _mtime_ns in verified:
         parent = root.joinpath(*PurePosixPath(relative).parts).parent
         while parent != root:
             candidate_dirs.add(parent)
