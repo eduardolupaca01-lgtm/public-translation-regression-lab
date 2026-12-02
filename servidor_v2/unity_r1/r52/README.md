@@ -13,7 +13,7 @@ Preparar antes de jugar los textos estáticos que los lectores R40/R51 consiguen
 - El resto se encola con prioridad 2 y continúa en segundo plano.
 - El progreso se deriva de los estados persistentes pending, running, done y rejected de SQLite.
 - Un cierre interrumpe el trabajador, no la memoria: al abrir de nuevo se vuelven a registrar las mismas claves y SQLite evita duplicar trabajos ya completados.
-- El grupo inicial completado escribe initial-ready-v1.json, ligado a huella del juego, plan y modelo. Las siguientes aperturas no muestran la preparación inicial.
+- Cuando todas las tareas iniciales llegan a un estado terminal (done o rejected), se escribe initial-settled-v1.json, ligado a la huella del juego, plan y modelo. El progreso conserva por separado cuántas quedaron listas y cuántas fueron rechazadas; las siguientes aperturas no repiten la espera inicial.
 - Si el usuario pulsa continuar o se alcanza el límite de 25 segundos antes de completar el grupo inicial, se libera esa sesión sin escribir el marcador. La próxima apertura vuelve a mostrar la preparación y recupera el progreso de SQLite.
 - El inventario restante puede seguir pendiente aunque el grupo inicial ya esté listo.
 
@@ -35,3 +35,8 @@ La matriz Windows/Ubuntu valida lectura estática, prioridades, persistencia, re
 ## Identidad compartida con la presentación nativa
 
 Cada unidad preparada usa Line.Id = unit_id y Line.Context = context_group. R52 serializa esa pareja en el mismo formato que R5 LocalStore/Bridge. Cuando el propietario solicita por primera vez esa misma línea, el trabajador recupera el resultado ya preparado desde SQLite, sin crear una segunda tarea. La prueba de integración verifica el mismo identificador de cola y que no se realiza una inferencia adicional.
+
+
+## Control del trabajador
+
+PreparedSession ejecuta el escaneo R40/R51, registra las unidades con la misma identidad de línea que R5 y publica progreso sin texto fuente. R5 expone ese progreso en /v1/status y acepta POST /v1/preparation/skip para liberar la sesión actual sin guardar el marcador de asentamiento. El trabajador sigue procesando el resto en segundo plano.

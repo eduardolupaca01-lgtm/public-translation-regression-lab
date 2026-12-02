@@ -9,6 +9,7 @@ sys.path.insert(0, str(HERE.parent / "r2"))
 from unity_pipeline import Queue
 from preparation import (
     InitialGate,
+    PreparedSession,
     build_candidates,
     build_plan,
     guess_source_language,
@@ -105,6 +106,9 @@ class R52PreparationTests(unittest.TestCase):
 
     def test_language_detection_is_conservative(self):
         self.assertEqual(guess_source_language("PLAY"), "en")
+        self.assertEqual(guess_source_language("Open the door now"), "en")
+        self.assertIsNone(guess_source_language("Bonjour le monde"))
+        self.assertIsNone(guess_source_language("Olá tudo bem"))
         self.assertEqual(guess_source_language("こんにちは"), "ja")
         self.assertIsNone(guess_source_language("Jugar ahora"))
         self.assertIsNone(guess_source_language("Iniciar juego"))
@@ -188,7 +192,7 @@ class R52PreparationTests(unittest.TestCase):
 
     def test_skip_releases_this_launch_but_next_launch_shows_gate_again(self):
         plan = self.make_plan([unit(f"PLAY {index}", index, "en") for index in range(4)], initial_limit=3)
-        marker = sidecar_directory(self.root) / "initial-ready-v1.json"
+        marker = sidecar_directory(self.root) / "initial-settled-v1.json"
         gate = InitialGate(marker, plan, initial_done=0)
         self.assertTrue(gate.active)
         gate.skip()
@@ -200,7 +204,7 @@ class R52PreparationTests(unittest.TestCase):
 
     def test_25_second_timeout_does_not_persist_ready_marker(self):
         plan = self.make_plan([unit(f"PLAY {index}", index, "en") for index in range(4)], initial_limit=3)
-        marker = sidecar_directory(self.root) / "initial-ready-v1.json"
+        marker = sidecar_directory(self.root) / "initial-settled-v1.json"
         now = [100.0]
         gate = InitialGate(marker, plan, initial_done=0, clock=lambda: now[0])
         now[0] += 25.1
@@ -212,17 +216,17 @@ class R52PreparationTests(unittest.TestCase):
     def test_initial_group_completion_persists_marker_but_background_continues(self):
         rows = [unit(f"PLAY {index}", index, "en") for index in range(55)]
         plan = self.make_plan(rows, initial_limit=48)
-        marker = sidecar_directory(self.root) / "initial-ready-v1.json"
+        marker = sidecar_directory(self.root) / "initial-settled-v1.json"
         gate = InitialGate(marker, plan, initial_done=0)
         self.complete_initial(plan)
         snapshot = progress_snapshot(self.queue, plan)
         self.assertEqual((snapshot["initial_done"], snapshot["done"], snapshot["pending"]), (48, 48, 7))
         self.assertFalse(gate.tick(snapshot))
-        self.assertEqual(gate.reason, "initial-ready")
+        self.assertEqual(gate.reason, "initial-settled")
         self.assertTrue(marker.is_file())
         reopened = InitialGate(marker, plan, initial_done=snapshot["initial_done"])
         self.assertFalse(reopened.active)
-        self.assertEqual(reopened.reason, "already-prepared")
+        self.assertEqual(reopened.reason, "already-settled")
         self.assertEqual(progress_snapshot(self.queue, plan)["pending"], 7)
 
     def test_rejected_initial_jobs_are_terminal_but_not_counted_as_ready(self):
@@ -236,13 +240,13 @@ class R52PreparationTests(unittest.TestCase):
         self.assertEqual(snapshot["initial_done"], 2)
         self.assertEqual(snapshot["initial_ready"], 1)
         self.assertEqual(snapshot["initial_rejected"], 1)
-        gate = InitialGate(sidecar_directory(self.root) / "initial-ready-v1.json", plan, initial_done=2)
+        gate = InitialGate(sidecar_directory(self.root) / "initial-settled-v1.json", plan, initial_done=2)
         self.assertFalse(gate.active)
-        self.assertEqual(gate.reason, "initial-ready")
+        self.assertEqual(gate.reason, "initial-settled")
 
     def test_empty_inventory_does_not_show_gate_again(self):
         plan = self.make_plan([], initial_limit=48)
-        marker = sidecar_directory(self.root) / "initial-ready-v1.json"
+        marker = sidecar_directory(self.root) / "initial-settled-v1.json"
         gate = InitialGate(marker, plan, initial_done=0)
         self.assertFalse(gate.active)
         self.assertEqual(gate.reason, "no-candidates")
@@ -252,7 +256,7 @@ class R52PreparationTests(unittest.TestCase):
     def test_progress_file_contains_counts_not_source_text(self):
         plan = self.make_plan([unit("PRIVATE DIALOGUE", 1, "en")], initial_limit=1)
         snapshot = progress_snapshot(self.queue, plan)
-        marker = sidecar_directory(self.root) / "initial-ready-v1.json"
+        marker = sidecar_directory(self.root) / "initial-settled-v1.json"
         gate = InitialGate(marker, plan, initial_done=0)
         path = sidecar_directory(self.root) / "auto-progress-v1.json"
         record = publish_progress(path, plan, snapshot, gate, phase="working")
@@ -261,6 +265,55 @@ class R52PreparationTests(unittest.TestCase):
         self.assertNotIn("PRIVATE DIALOGUE", raw)
         self.assertNotIn("source_location", raw)
         self.assertEqual(record["initial_total"], 1)
+
+
+    def test_prepared_session_scans_queues_and_publishes_settled_progress(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "Game_Data" / "StreamingAssets" / "localization.json"
+            target.parent.mkdir(parents=True)
+            original = json.dumps({
+                "schema": "unity-ia-catalog-v1",
+                "entries": [
+                    {"key": "menu.play", "context": "menu", "en": "PLAY", "ja": "プレイ"},
+                ],
+            }, ensure_ascii=False).encode("utf-8")
+            target.write_bytes(original)
+            session = PreparedSession(
+                root,
+                "6000.3.17f1",
+                "mono",
+                "x64",
+                MODEL,
+                executable_sha256=EXE_SHA,
+                parse_unity_objects=False,
+            )
+            self.assertEqual(session.plan["total"], 2)
+            self.assertEqual(session.snapshot()["phase"], "queued")
+            self.assertTrue(session.snapshot()["gate_active"])
+            self.assertTrue(session.progress_path.is_file())
+            queue = Queue(root)
+            try:
+                while session.last_progress["initial_done"] < 2:
+                    claimed = queue.claim(1, model=MODEL)
+                    self.assertTrue(claimed)
+                    key, lease, _language, _source, _priority = claimed[0]
+                    self.assertTrue(queue.complete(key, lease, "JUGAR"))
+                    session.refresh(queue)
+                self.assertEqual(session.last_progress["initial_ready"], 2)
+                self.assertFalse(session.snapshot()["gate_active"])
+                self.assertEqual(session.snapshot()["phase"], "complete")
+                self.assertEqual(session.snapshot()["gate_reason"], "initial-settled")
+                self.assertTrue(session.marker_path.is_file())
+                marker = json.loads(session.marker_path.read_text(encoding="utf-8"))
+                self.assertEqual(marker["schema"], "ia-unity-r52-initial-settled-v1")
+                self.assertTrue(marker["settled"])
+                progress = session.progress_path.read_text(encoding="utf-8")
+                self.assertNotIn("PLAY", progress)
+                self.assertEqual(target.read_bytes(), original)
+            finally:
+                queue.close()
+
 
 
 if __name__ == "__main__":

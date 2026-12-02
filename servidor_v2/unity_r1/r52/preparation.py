@@ -14,7 +14,6 @@ import re
 import secrets
 import sys
 import time
-import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,7 +25,7 @@ from unity_pipeline import Queue, controls
 
 SCHEMA = "ia-unity-r52-preparation-plan-v1"
 PROGRESS_SCHEMA = "ia-unity-r52-progress-v1"
-READY_SCHEMA = "ia-unity-r52-initial-ready-v1"
+SETTLED_SCHEMA = "ia-unity-r52-initial-settled-v1"
 INITIAL_LIMIT = 48
 GATE_SECONDS = 25
 MAX_CANDIDATES = 100000
@@ -47,6 +46,36 @@ SPANISH_COMMON = frozenset({
     "al", "con", "de", "del", "el", "ella", "en", "es", "la", "las",
     "lo", "los", "para", "por", "que", "se", "si", "su", "una", "uno",
     "y",
+})
+
+ENGLISH_STRONG = frozenset({
+    "attack", "back", "buy", "cancel", "choose", "close", "confirm",
+    "continue", "credits", "defend", "door", "equip", "exit", "fight",
+    "game", "go", "gold", "hello", "health", "help", "inventory", "items",
+    "journal", "key", "level", "load", "mana", "map", "menu", "mission",
+    "missions", "new", "next", "open", "options", "pause", "play", "press",
+    "previous", "purchase", "quest", "quit", "resume", "return", "save",
+    "select", "sell", "settings", "shop", "skill", "skills", "start", "stop",
+    "talk", "title", "trade", "unequip", "use", "welcome", "yes",
+})
+ENGLISH_COMMON = frozenset({
+    "a", "after", "all", "am", "an", "and", "are", "as", "at", "be", "been",
+    "before", "but", "by", "can", "could", "did", "do", "does", "for", "from",
+    "had", "has", "have", "he", "her", "here", "him", "his", "how", "i", "if",
+    "in", "into", "is", "it", "its", "me", "my", "of", "on", "or", "our",
+    "out", "please", "she", "so", "that", "the", "their", "them", "then",
+    "there", "they", "this", "those", "to", "up", "us", "was", "we", "were",
+    "what", "when", "where", "which", "who", "will", "with", "you", "your",
+})
+OTHER_LANGUAGE_COMMON = frozenset({
+    "bonjour", "merci", "salut", "avec", "dans", "des", "du", "est", "les",
+    "pour", "vous", "je", "nous", "une", "un", "mais",
+    "ciao", "grazie", "sono", "per", "non", "il", "lo", "gli", "che",
+    "ola", "olá", "obrigado", "obrigada", "voce", "você", "nao", "não",
+    "muito", "bem", "esta", "está", "com",
+    "danke", "bitte", "nicht", "und", "ist", "der", "die", "das", "ein",
+    "eine", "mit", "für", "ich", "spiel",
+    "hallo", "het", "een", "van", "zijn",
 })
 
 
@@ -129,10 +158,10 @@ def _read_json(path, maximum=16384):
 
 
 def guess_source_language(text, declared="und"):
-    """Use explicit catalog language first; infer only clear Japanese or Latin text.
+    """Accept explicit EN/JA metadata or high-confidence Japanese/English text.
 
-    Han-only text is intentionally left unresolved because it can be Chinese
-    or Japanese. Unsupported/ambiguous languages are not sent to EN/JA OPUS.
+    Han-only and other Latin-script languages remain unresolved; script alone
+    is not enough evidence to send a string to the English OPUS model.
     """
     if declared in ("en", "ja"):
         return declared
@@ -147,13 +176,13 @@ def guess_source_language(text, declared="und"):
     }
     if words & SPANISH_STRONG or len(words & SPANISH_COMMON) >= 2:
         return None
-    letters = [char for char in plain if char.isalpha()]
-    if not letters:
+    if words & OTHER_LANGUAGE_COMMON:
         return None
-    if all(unicodedata.name(char, "").startswith("LATIN") for char in letters):
+    if words & ENGLISH_STRONG:
+        return "en"
+    if len(words & ENGLISH_COMMON) >= 2:
         return "en"
     return None
-
 
 def _source_path(occurrence):
     location = occurrence.get("source_location") or occurrence.get("context") or ""
@@ -381,11 +410,11 @@ def progress_snapshot(queue, plan):
 
 
 class InitialGate:
-    """25-second startup gate; only a completed initial group is remembered.
+    """25-second gate; remember only that the initial group has settled.
 
-    User skip and timeout release the current launch but deliberately do not
-    write the ready marker. A later launch shows the gate again unless the
-    first group has since become terminal in the persistent queue.
+    A settled group may include rejected entries. Progress keeps ready and
+    rejected counts separate so the UI never describes a rejection as ready.
+    Skip and timeout release this launch without writing the settled marker.
     """
     def __init__(
         self,
@@ -409,32 +438,32 @@ class InitialGate:
         initial_total = int(plan.get("initial_total", 0))
         if self._marker_matches() and initial_done >= initial_total:
             self.active = False
-            self.reason = "already-prepared"
+            self.reason = "already-settled"
         elif initial_total == 0:
-            self._mark_ready()
+            self._mark_settled()
             self.active = False
             self.reason = "no-candidates"
         elif initial_done >= initial_total:
-            self._mark_ready()
+            self._mark_settled()
             self.active = False
-            self.reason = "initial-ready"
+            self.reason = "initial-settled"
 
     def _marker_matches(self):
         marker = _read_json(self.marker_path, 4096)
         return bool(
             marker
-            and marker.get("schema") == READY_SCHEMA
-            and marker.get("ready") is True
+            and marker.get("schema") == SETTLED_SCHEMA
+            and marker.get("settled") is True
             and marker.get("game_sha256") == self.plan.get("game_sha256")
             and marker.get("plan_sha256") == self.plan.get("plan_sha256")
             and marker.get("model") == self.plan.get("model")
             and marker.get("initial_total") == self.plan.get("initial_total")
         )
 
-    def _mark_ready(self):
+    def _mark_settled(self):
         _atomic_json(self.marker_path, {
-            "schema": READY_SCHEMA,
-            "ready": True,
+            "schema": SETTLED_SCHEMA,
+            "settled": True,
             "game_sha256": self.plan["game_sha256"],
             "plan_sha256": self.plan["plan_sha256"],
             "model": self.plan["model"],
@@ -449,9 +478,9 @@ class InitialGate:
         if not self.active:
             return False
         if int(progress.get("initial_done", 0)) >= int(self.plan.get("initial_total", 0)):
-            self._mark_ready()
+            self._mark_settled()
             self.active = False
-            self.reason = "initial-ready"
+            self.reason = "initial-settled"
         elif progress.get("state") == "error":
             self.active = False
             self.reason = "preparation-error"
@@ -464,6 +493,12 @@ class InitialGate:
         if self.active:
             self.active = False
             self.reason = "user-skip"
+        return self.active
+
+    def fail(self):
+        if self.active:
+            self.active = False
+            self.reason = "preparation-error"
         return self.active
 
     def status(self):
@@ -550,3 +585,104 @@ def scan_inventory(
     finally:
         readers._walk = original_walk
         readers.scan = original_scan
+
+
+class PreparedSession:
+    """Scan once, enqueue the plan, and publish text-free progress for R5."""
+
+    def __init__(
+        self,
+        game_root,
+        unity_version,
+        backend,
+        architecture,
+        model_identity,
+        *,
+        executable_sha256=None,
+        initial_limit=INITIAL_LIMIT,
+        max_wait=GATE_SECONDS,
+        parse_unity_objects=True,
+        worker_timeout=45,
+    ):
+        self.root = Path(game_root).expanduser().resolve(strict=True)
+        self.sidecar = sidecar_directory(self.root)
+        self.progress_path = self.sidecar / "auto-progress-v1.json"
+        self.marker_path = self.sidecar / "initial-settled-v1.json"
+        inventory, resource_plan = scan_inventory(
+            self.root,
+            unity_version,
+            backend,
+            architecture,
+            parse_unity_objects=parse_unity_objects,
+            worker_timeout=worker_timeout,
+        )
+        queue = Queue(self.root)
+        try:
+            self.plan = build_plan(
+                queue,
+                inventory,
+                resource_plan,
+                model_identity,
+                executable_sha256=executable_sha256,
+                initial_limit=initial_limit,
+            )
+            self.last_progress = progress_snapshot(queue, self.plan)
+        finally:
+            queue.close()
+        self.gate = InitialGate(
+            self.marker_path,
+            self.plan,
+            initial_done=self.last_progress["initial_done"],
+            max_wait=max_wait,
+        )
+        self.last_record = publish_progress(
+            self.progress_path,
+            self.plan,
+            self.last_progress,
+            self.gate,
+            phase="queued",
+        )
+
+    def refresh(self, queue, phase=None):
+        self.last_progress = progress_snapshot(queue, self.plan)
+        self.gate.tick(self.last_progress)
+        if phase is None:
+            if self.last_progress["pending"] == 0:
+                phase = "complete"
+            elif self.gate.active:
+                phase = "preparing"
+            else:
+                phase = "background"
+        self.last_record = publish_progress(
+            self.progress_path,
+            self.plan,
+            self.last_progress,
+            self.gate,
+            phase=phase,
+        )
+        return self.snapshot()
+
+    def skip(self):
+        self.gate.skip()
+        self.last_record = publish_progress(
+            self.progress_path,
+            self.plan,
+            self.last_progress,
+            self.gate,
+            phase="user-skip",
+        )
+        return self.snapshot()
+
+    def fail(self):
+        self.gate.fail()
+        self.last_record = publish_progress(
+            self.progress_path,
+            self.plan,
+            self.last_progress,
+            self.gate,
+            phase="error",
+        )
+        return self.snapshot()
+
+    def snapshot(self):
+        return dict(self.last_record)
