@@ -37,6 +37,11 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertIn("MaxPerPump = 32", source)
         self.assertIn("MaxPendingRequests = 64", source)
         self.assertEqual(source.count("private const int MaxPerPump = 32;"), 1)
+        self.assertIn("retryAfterFrame", source)
+        self.assertIn("RetryDelayFrames = 120", source)
+        self.assertIn("MaxRetryAttempts = 20", source)
+        self.assertIn("ProcessDueRetries()", source)
+        self.assertIn("ScheduleRetry(", source)
         self.assertNotIn("Translate(", source)
 
 
