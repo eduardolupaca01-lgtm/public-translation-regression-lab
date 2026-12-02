@@ -33,10 +33,10 @@ class NativeAdapterSourceTests(unittest.TestCase):
         source = (ROOT / "adapter" / "UnityE1PreparedText.cs").read_text(encoding="utf-8")
         self.assertIn("ThreadPool.QueueUserWorkItem", source)
         self.assertIn("public void Pump()", source)
-        self.assertIn("retryAfterFrame", source)
-        self.assertIn("frame + 120", source)
+        self.assertIn("pendingKeys.Count >= MaxPendingRequests", source)
         self.assertIn("MaxPerPump = 32", source)
         self.assertIn("MaxPendingRequests = 64", source)
+        self.assertEqual(source.count("private const int MaxPerPump = 32;"), 1)
         self.assertNotIn("Translate(", source)
 
 
