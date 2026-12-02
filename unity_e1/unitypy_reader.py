@@ -6,8 +6,7 @@ asset parsing inside the Python implementation. No asset is ever saved or patche
 from __future__ import annotations
 
 import gc
-import hashlib
-import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,7 @@ from typing import Any
 from .inventory import _entry, parse_text_resource
 
 BINARY_SUFFIXES = {".assets", ".bundle", ".assetbundle", ".ab", ".unity3d", ".resource", ".ress"}
+SKIP_DIRS = {"ia traductora", ".git", "temp", "obj", "library", "logs", "crash reports"}
 MAX_BINARY_FILES = 256
 MAX_BINARY_FILE_BYTES = 256 * 1024 * 1024
 MAX_BINARY_TOTAL_BYTES = 1024 * 1024 * 1024
@@ -85,7 +85,7 @@ def _unitypy_module():
         from UnityPy.helpers import TypeTreeHelper
     except ImportError:
         return None, None
-    # The upstream project documents that the C implementation can crash Python.
+    # Upstream warns the optional C typetree reader can crash Python on malformed assets.
     TypeTreeHelper.read_typetree_boost = None
     return UnityPy, TypeTreeHelper
 
@@ -99,6 +99,8 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
     if not size or size > MAX_BINARY_FILE_BYTES:
         return {"units": [], "status": "size-limit", "objects": 0}
 
+    if unitypy_module is False:
+        return {"units": [], "status": "reader-unavailable", "objects": 0}
     if unitypy_module is None:
         unitypy_module, _ = _unitypy_module()
     if unitypy_module is None:
@@ -133,7 +135,7 @@ def read_binary_asset(path: str | Path, game_id: str, *, unitypy_module=None) ->
                 if len(units) >= MAX_TEXT_UNITS_PER_FILE:
                     break
             except Exception:
-                # A malformed/unsupported object is isolated; other objects remain scannable.
+                # One malformed/unsupported object does not block other objects.
                 continue
         return {"units": units[:MAX_TEXT_UNITS_PER_FILE], "status": "read", "objects": object_count}
     except Exception as exc:
@@ -152,23 +154,41 @@ def scan_binary_assets(game_root: str | Path, game_id: str, *, unitypy_module=No
     root = Path(game_root).expanduser().resolve(strict=True)
     paths = []
     total = 0
-    for path in sorted(root.rglob("*"), key=lambda p: str(p).casefold()):
-        try:
-            if path.is_symlink() or not path.is_file() or path.suffix.casefold() not in BINARY_SUFFIXES:
+    limit_hit = False
+    unreadable = 0
+    for current, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = [name for name in sorted(dirs, key=str.casefold)
+                   if name.casefold() not in SKIP_DIRS and not (Path(current) / name).is_symlink()]
+        for name in sorted(names, key=str.casefold):
+            path = Path(current) / name
+            if path.is_symlink() or path.suffix.casefold() not in BINARY_SUFFIXES:
                 continue
-            size = path.stat().st_size
-        except OSError:
-            continue
-        if not size or size > MAX_BINARY_FILE_BYTES or total + size > max_total_bytes:
-            continue
-        paths.append(path)
-        total += size
+            try:
+                size = path.stat().st_size
+            except OSError:
+                unreadable += 1
+                continue
+            if not size:
+                continue
+            if size > MAX_BINARY_FILE_BYTES or total + size > max_total_bytes:
+                limit_hit = True
+                continue
+            paths.append(path)
+            total += size
+            if len(paths) >= max_files:
+                limit_hit = True
+                break
         if len(paths) >= max_files:
             break
 
     if not paths:
+        status = "size-limit" if limit_hit else "unreadable" if unreadable else "no-binary-assets"
         return {"units": [], "counts": {"files_seen": 0, "files_read": 0, "objects": 0, "text_units": 0, "bytes_read": 0},
-                "status": "no-binary-assets", "complete": True}
+                "status": status, "complete": not limit_hit and not unreadable}
+
+    if unitypy_module is False:
+        return {"units": [], "counts": {"files_seen": len(paths), "files_read": 0, "objects": 0, "text_units": 0, "bytes_read": 0},
+                "status": "reader-unavailable", "complete": False}
     if unitypy_module is None:
         unitypy_module, _ = _unitypy_module()
     if unitypy_module is None:
@@ -193,7 +213,7 @@ def scan_binary_assets(game_root: str | Path, game_id: str, *, unitypy_module=No
     deduped = {}
     for row in rows:
         deduped[(row["id"], row["language"], row["text"])] = row
-    complete = len(paths) < max_files and total < max_total_bytes and all(k == "read" for k in statuses)
+    complete = not limit_hit and not unreadable and all(k == "read" for k in statuses)
     return {"units": sorted(deduped.values(), key=lambda r: (r["source_path"], r["context"], r["id"])),
             "counts": {"files_seen": len(paths), "files_read": files_read, "objects": objects,
                        "text_units": len(deduped), "bytes_read": bytes_read},
