@@ -1,4 +1,4 @@
-# Unity E1 — Windows Mono native adapter
+# Unity R1 — Windows Mono native adapter
 
 **Runtime loader:** official BepInEx 5.4.23.6, Windows x86/x64.  
 **Compile-time API package:** BepInEx.Core 5.4.21 from the official BepInEx NuGet feed. The feed does not publish a stable BepInEx.Core 5.4.23.6 package; CI pins the available 5.4.21 reference API while the packaged runtime loader remains the official 5.4.23.6 release.  
