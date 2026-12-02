@@ -14,11 +14,11 @@ func TestValidateUnityPackageAllowsLegacyPackages(t *testing.T) {
 func TestValidateUnityPackageRequiresAllThreeAssets(t *testing.T) {
 	files := map[string]*zip.File{
 		"unity/UnityR1Runtime.exe": &zip.File{},
-		"unity/mono/UnityE1.Mono.dll": &zip.File{},
+		"unity/mono/UnityR1.Mono.dll": &zip.File{},
 	}
 	manifest := packageManifest{Files: map[string]string{
 		"unity/UnityR1Runtime.exe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		"unity/mono/UnityE1.Mono.dll": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		"unity/mono/UnityR1.Mono.dll": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 	}}
 	if err := validateUnityPackage(files, manifest); err == nil {
 		t.Fatal("partial Unity package must be rejected")
@@ -28,13 +28,13 @@ func TestValidateUnityPackageRequiresAllThreeAssets(t *testing.T) {
 func TestValidateUnityPackageRequiresManifestHashes(t *testing.T) {
 	files := map[string]*zip.File{
 		"unity/UnityR1Runtime.exe": &zip.File{},
-		"unity/mono/UnityE1.Mono.dll": &zip.File{},
-		"unity/il2cpp/UnityE1.IL2CPP.dll": &zip.File{},
+		"unity/mono/UnityR1.Mono.dll": &zip.File{},
+		"unity/il2cpp/UnityR1.IL2CPP.dll": &zip.File{},
 	}
 	manifest := packageManifest{Files: map[string]string{
 		"unity/UnityR1Runtime.exe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		"unity/mono/UnityE1.Mono.dll": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		"unity/il2cpp/UnityE1.IL2CPP.dll": "short",
+		"unity/mono/UnityR1.Mono.dll": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		"unity/il2cpp/UnityR1.IL2CPP.dll": "short",
 	}}
 	if err := validateUnityPackage(files, manifest); err == nil {
 		t.Fatal("Unity assets without complete SHA-256 manifest entries must be rejected")
