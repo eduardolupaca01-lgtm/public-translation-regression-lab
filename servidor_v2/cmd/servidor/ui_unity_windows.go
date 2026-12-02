@@ -33,7 +33,7 @@ func iaCreateUnityControls(ui *iaUI) {
 	ui.unityRestore = iaControl(h, "BUTTON", "Restaurar Unity", 0, 501, 710, 274, 36, iaCmdUnityRestore)
 	iaShowWindow.Call(ui.unityPlayNow, 0)
 	iaShowWindow.Call(ui.unityCancel, 0)
-	iaUnityAppend(ui, "[IA_UNITY_R1_LISTA] Motor E1; worker OPUS local por sesión; piloto reversible.")
+	iaUnityAppend(ui, "[IA_UNITY_R1_LISTA] Motor Unity R1; OPUS local; instalación reversible.")
 	iaUnitySetStatus(ui, "Selecciona el EXE de una copia independiente y cerrada del juego.")
 }
 
@@ -505,17 +505,15 @@ func iaUnityStatus(ui *iaUI) {
 	ui.mu.Lock()
 	active := ui.unitySessionActive
 	copyExe := ui.unityCopyFile
-	original := ui.unityOriginalFile
 	ui.mu.Unlock()
 	if active {
 		iaUnitySendCommand(ui, "status")
 		return
 	}
 	if copyExe == "" {
-		iaUnitySetStatus(ui, "Selecciona el EXE de una copia independiente para consultar su estado.")
+		iaUnitySetStatus(ui, "Selecciona el EXE del juego para consultar su estado.")
 		return
 	}
-	if original == "" && !iaUnitySelectOriginal(ui) { return }
 	iaUnityInspect(ui)
 }
 
