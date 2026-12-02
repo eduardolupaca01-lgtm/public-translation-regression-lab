@@ -1,7 +1,7 @@
 name: Servidor Unity R1 - engine, host and package contracts
 on:
   push:
-    branches: [feature/servidor-unity-r1-host-integration-20261202]
+    branches: [feature/servidor-unity-r1-host-integration-20261202, feature/unity-r1-unlimited-preparation-20261202]
     paths:
       - 'servidor_v2/unity_r1/**'
       - 'servidor_v2/cmd/servidor/**'
