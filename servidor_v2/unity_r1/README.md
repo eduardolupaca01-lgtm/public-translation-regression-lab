@@ -109,3 +109,7 @@ La matriz nativa es Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL
 <!-- Unity R1 final integration verification trigger 2026-12-02 -->
 
 <!-- Unity R1: final CI rerun after workflow path-filter repair -->
+
+## Validación final de entrega
+
+La CI de cierre ejecuta únicamente las regresiones afectadas por el inventario sin topes y el modo de traducción preparada. La compilación final compila el runtime y los adaptadores Mono/IL2CPP y empaqueta el Servidor sin repetir los harness y contratos ya aprobados.
