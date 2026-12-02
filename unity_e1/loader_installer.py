@@ -271,9 +271,9 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
 def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes,
                     profile: dict, *, expected_plugin_sha256: str,
                     archive_bytes: bytes | None = None, fetcher=None,
-                    allow_pilot: bool = False) -> dict:
+                    allow_pilot: bool = False, pilot_copy_verified: bool = False) -> dict:
     certified = bool(profile.get("installable") and profile.get("state") == "certified")
-    pilot = bool(allow_pilot is True and profile.get("pilot_available") and profile.get("state") == "pilot-eligible")
+    pilot = bool(allow_pilot is True and pilot_copy_verified is True and profile.get("pilot_available") and profile.get("state") == "pilot-eligible")
     if not (certified or pilot):
         raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
     profile_key = str(profile.get("key", ""))
