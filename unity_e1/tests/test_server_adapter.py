@@ -30,6 +30,7 @@ class SharedServerAdapterTests(unittest.TestCase):
             engine_id = "remote-api"
             is_local = False
             def translate(self, language, text): return text
+            def validate_translation(self, language, source, translated): return True
         with self.assertRaisesRegex(ValueError, "REMOTE_OR_UNVERIFIED"):
             SharedOpusAdapter(RemoteProvider())
 
