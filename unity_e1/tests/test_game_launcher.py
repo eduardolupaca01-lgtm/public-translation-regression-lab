@@ -1,7 +1,7 @@
-import unittest
 import hashlib
+import unittest
 
-from unity_e1.game_launcher import launch_game
+from unity_e1.game_launcher import launch_game, prepare_game
 
 
 class FakeProcess:
@@ -17,8 +17,14 @@ class FakeProcess:
     def kill(self): self.returncode = -9
 
 
+class FakePreparation:
+    def __init__(self, active=True): self.active = active
+    def progress(self): return {"gate_active": self.active}
+    def play_now(self): self.active = False; return self.progress()
+
+
 class FakeSession:
-    def __init__(self, installable=True, platform="windows", backend="mono", arch="x64"):
+    def __init__(self, installable=True, platform="windows", backend="mono", arch="x64", gate_active=True):
         self.profile = {"state":"certified" if installable else "detected-not-certified","installable":installable}
         self.report = {"platform":platform,"backend":backend,"architecture":arch,
                        "executable":"C:/Games/Demo/Demo.exe","game_root":"C:/Games/Demo"}
@@ -26,51 +32,71 @@ class FakeSession:
         self.prepared = False
         self.started = False
         self.closed = False
+        self.gate_active = gate_active
+        self.preparation = None
     def install(self, plugin, plugin_sha256=None):
         self.installed = True
         self.plugin = plugin
         self.plugin_sha256 = plugin_sha256
     def prepare(self):
         self.prepared = True
+        self.preparation = FakePreparation(self.gate_active)
     def start_prepared_service(self, start_worker=True):
         self.started = True
         return {"host":"127.0.0.1","port":32123,"token":"a"*64}
+    def play_now(self):
+        return self.preparation.play_now()
     def close(self, timeout=10.0):
         self.closed = True
         return True
 
 
 class LauncherTests(unittest.TestCase):
-    def test_launcher_installs_prepares_injects_only_session_environment(self):
-        session = FakeSession()
+    def test_prepare_does_not_launch_until_play_now(self):
+        session = FakeSession(gate_active=True)
         process_box = {}
         def popen(command, cwd, env):
             process = FakeProcess(command, cwd, env)
             process_box["process"] = process
             return process
         plugin = b"MZ" + b"\0"*510
-        running = launch_game(session, plugin, hashlib.sha256(plugin).hexdigest(), args=["-windowed"], popen_factory=popen)
-        process = process_box["process"]
+        pending = prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
+                               args=["-windowed"], popen_factory=popen)
         self.assertTrue(session.installed and session.prepared and session.started)
+        self.assertIsNone(pending.running)
+        self.assertTrue(pending.progress()["gate_active"])
+        running = pending.play_now()
+        process = process_box["process"]
         self.assertEqual(process.command, ["C:/Games/Demo/Demo.exe", "-windowed"])
         self.assertEqual(process.env["IA_UNITY_E1_PORT"], "32123")
         self.assertEqual(process.env["IA_UNITY_E1_TOKEN"], "a"*64)
         self.assertEqual(running.wait(), 0)
         self.assertTrue(session.closed)
 
+    def test_launch_game_waits_for_gate_to_close(self):
+        session = FakeSession(gate_active=False)
+        plugin = b"MZ" + b"\0"*510
+        running = launch_game(session, plugin, hashlib.sha256(plugin).hexdigest(),
+                              popen_factory=lambda command, cwd, env: FakeProcess(command, cwd, env))
+        self.assertIsNotNone(running)
+        self.assertTrue(session.started)
+
     def test_uncertified_or_il2cpp_profile_never_launches(self):
         for session in (FakeSession(installable=False), FakeSession(backend="il2cpp")):
             with self.assertRaises(ValueError):
-                launch_game(session, b"MZ" + b"\0"*510, hashlib.sha256(b"MZ" + b"\0"*510).hexdigest(), popen_factory=lambda *_a, **_k: None)
+                prepare_game(session, b"MZ" + b"\0"*510, hashlib.sha256(b"MZ" + b"\0"*510).hexdigest(),
+                             popen_factory=lambda *_a, **_k: None)
             self.assertFalse(session.installed)
             self.assertFalse(session.started)
 
     def test_process_creation_failure_closes_session(self):
-        session = FakeSession()
+        session = FakeSession(gate_active=True)
         def fail(*_args, **_kwargs):
             raise OSError("cannot-start")
+        plugin = b"MZ" + b"\0"*510
+        pending = prepare_game(session, plugin, hashlib.sha256(plugin).hexdigest(), popen_factory=fail)
         with self.assertRaisesRegex(OSError, "cannot-start"):
-            launch_game(session, b"MZ" + b"\0"*510, hashlib.sha256(b"MZ" + b"\0"*510).hexdigest(), popen_factory=fail)
+            pending.play_now()
         self.assertTrue(session.closed)
 
 
