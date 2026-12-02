@@ -1,4 +1,5 @@
 import io
+import hashlib
 import json
 import tempfile
 import unittest
@@ -39,7 +40,7 @@ class LoaderInstallerTests(unittest.TestCase):
             (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
             (bepinex / "UnityE1.loader.json").write_text(
                 json.dumps({"loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
-            result = install_bepinex5(root, "x64", plugin_bytes(), certified_profile())
+            result = install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             self.assertEqual(result["schema"], "unity-e1-loader-install-v1")
             plugin = root / PLUGIN_RELATIVE
             self.assertEqual(plugin.read_bytes(), plugin_bytes())
@@ -60,7 +61,7 @@ class LoaderInstallerTests(unittest.TestCase):
                 "assets":{"windows-x64":{"url":"https://example.invalid/bepinex.zip","sha256":_sha(archive)}}
             }
             with patch("unity_e1.loader_installer._manifest", return_value=fake_manifest):
-                result = install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), fetcher=lambda _url: archive)
+                result = install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest(), fetcher=lambda _url: archive)
             self.assertTrue(result["loader_installed_by_e1"])
             self.assertTrue((root / "BepInEx" / "core" / "BepInEx.dll").exists())
             self.assertTrue((root / PLUGIN_RELATIVE).exists())
@@ -110,7 +111,7 @@ class LoaderInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "PROFILE_NOT_CERTIFIED"):
                 install_bepinex5(root, "x64", plugin_bytes(), {"state":"detected-not-certified","installable":False})
             with self.assertRaisesRegex(ValueError, "PLUGIN_PAYLOAD_INVALID"):
-                install_bepinex5(root, "x64", b"not-a-pe", certified_profile())
+                install_bepinex5(root, "x64", b"not-a-pe", certified_profile(), expected_plugin_sha256=hashlib.sha256(b"not-a-pe").hexdigest())
 
 
 if __name__ == "__main__":
