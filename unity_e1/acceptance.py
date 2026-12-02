@@ -40,7 +40,7 @@ def validate_acceptance_receipt(receipt: dict) -> dict:
     if not any(
         item.get("id") == "bepinex" and item.get("version") == "5.4.23.6"
         for item in report.get("loaders", [])
-    ) and "loader=bepinex@5.4.23.6" not in expected_key:
+    ):
         return {"valid": False, "reason": "LOADER_PROFILE_MISMATCH"}
     game_hash = receipt.get("game_build_sha256")
     if not isinstance(game_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", game_hash):
