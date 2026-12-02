@@ -152,12 +152,11 @@ def pe_architecture(path: Path) -> tuple[str, str]:
 def _read_version(path: Path) -> list[str]:
     try:
         size = path.stat().st_size
-        if size <= 0 or size > MAX_VERSION_SCAN:
+        if size <= 0:
             return []
+        # Scan a bounded prefix even when the player executable is larger.
         with path.open("rb") as stream:
-            raw = stream.read(MAX_VERSION_SCAN + 1)
-        if len(raw) > MAX_VERSION_SCAN:
-            return []
+            raw = stream.read(MAX_VERSION_SCAN)
         found = [m.group(1).decode("ascii", "strict") for m in UNITY_VERSION.finditer(raw)]
         try:
             decoded = raw.decode("utf-16le", "ignore")
