@@ -149,7 +149,7 @@ func readPackage(filename string)(*packageReader,error){
  return &packageReader{f:f,archive:zr,files:files,manifest:manifest,jsonFiles:jsonFiles,jsonSHA:jsonSHA},nil
 }
 func validateUnityPackage(files map[string]*zip.File,manifest packageManifest)error{
- required:=[]string{"unity/UnityR1Runtime.exe","unity/mono/UnityE1.Mono.dll","unity/il2cpp/UnityE1.IL2CPP.dll"}
+ required:=[]string{"unity/UnityR1Runtime.exe","unity/mono/UnityR1.Mono.dll","unity/il2cpp/UnityR1.IL2CPP.dll"}
  present:=0
  for _,name:=range required{if files[name]!=nil{present++}}
  if present==0{return nil}
