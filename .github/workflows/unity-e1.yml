@@ -19,6 +19,10 @@ on:
       - ".github/workflows/unity-e1.yml"
   workflow_dispatch:
 
+concurrency:
+  group: unity-e1-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
