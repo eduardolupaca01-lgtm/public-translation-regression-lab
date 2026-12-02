@@ -638,3 +638,5 @@ jobs:
           path: ${{ runner.temp }}/IA-UNITY-R1-Cifrado/
           retention-days: 7
           if-no-files-found: error
+
+# Full Windows delivery validation after Unity R1 unlimited inventory fix.
