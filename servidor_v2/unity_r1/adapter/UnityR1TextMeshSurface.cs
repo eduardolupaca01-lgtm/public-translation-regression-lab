@@ -3,14 +3,14 @@ using System;
 using System.Reflection;
 using HarmonyLib;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
-    public sealed class UnityE1TextMeshSurface : IUnityTextSurface
+    public sealed class UnityR1TextMeshSurface : IUnityTextSurface
     {
         private readonly object component;
         private readonly Type componentType;
 
-        public UnityE1TextMeshSurface(object value)
+        public UnityR1TextMeshSurface(object value)
         {
             component = value;
             componentType = value == null ? null : value.GetType();

@@ -3,9 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
-namespace Servidor.UnityE1
+namespace Servidor.UnityR1
 {
-    public static class UnityE1TextContract
+    public static class UnityR1TextContract
     {
         private static readonly Regex Marks = new Regex(
             @"<[^<>\r\n]+>|\{[A-Za-z_][A-Za-z0-9_]*\}|%(?:\d+\$)?[sdif]|\[[A-Za-z0-9 _+.-]{1,32}\]",

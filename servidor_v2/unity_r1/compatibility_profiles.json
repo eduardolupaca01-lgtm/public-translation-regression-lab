@@ -1,5 +1,5 @@
 {
-  "schema": "unity-e1-compatibility-registry-v1",
+  "schema": "unity-r1-compatibility-registry-v1",
   "policy": {
     "detect_all_identifiable_versions": true,
     "version_whitelist": null,
@@ -166,9 +166,9 @@
     ]
   },
   "diagnostics": {
-    "schema": "unity-e1-diagnostic-v1",
-    "compatibility_report_schema": "unity-e1-compatibility-report-v1",
-    "session_report_schema": "unity-e1-session-diagnostics-v1",
+    "schema": "unity-r1-diagnostic-v1",
+    "compatibility_report_schema": "unity-r1-compatibility-report-v1",
+    "session_report_schema": "unity-r1-session-diagnostics-v1",
     "authenticated_endpoints": [
       "/v1/diagnostics",
       "/v1/compatibility"
@@ -177,6 +177,6 @@
     "real_game_certification_required": true,
     "host_ui_integration": "windows-host-integrated; real-game-acceptance-pending",
     "error_catalog_complete": true,
-    "error_catalog_test": "discovers UNITY_E1_* failure codes in engine modules and asserts they are mapped"
+    "error_catalog_test": "discovers UNITY_R1_* failure codes in engine modules and asserts they are mapped"
   }
 }

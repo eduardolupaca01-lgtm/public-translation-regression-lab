@@ -56,8 +56,8 @@ La preparación restante continúa en segundo plano después de abrir el juego. 
 
 El host pasa al proceso del juego dos variables de entorno:
 
-- IA_UNITY_E1_PORT: puerto efímero del servicio local.
-- IA_UNITY_E1_TOKEN: token aleatorio de sesión de 256 bits.
+- IA_UNITY_R1_PORT: puerto efímero del servicio local.
+- IA_UNITY_R1_TOKEN: token aleatorio de sesión de 256 bits.
 
 El servicio escucha únicamente en 127.0.0.1, rechaza Origin, exige X-IA-Token, limita concurrencia y publica /v1/prepared-lookup y /v1/status. La ruta prepared-lookup es exclusivamente cache-first: devuelve la traducción si existe y, en caso contrario, responde found=false sin encolar el texto ni invocar OPUS. No publica /translate ni /v1/request. No existe inferencia durante el juego.
 
@@ -85,8 +85,8 @@ CI comprueba los contratos del motor, el host, el empaquetado, los harness C# y 
 
 UnityR1EngineAdapter.plugin_variant(report) y plugin_filename(report) exponen la selección de artefacto:
 
-- Windows Mono x86/x64: UnityE1.Mono.dll. Acepta ausencia de loader previo porque el instalador Mono puede instalar BepInEx 5.4.23.6, o una instalación existente con esa versión exacta.
-- Windows/Linux IL2CPP x64: UnityE1.IL2CPP.dll. Exige BepInEx 6.0.0-be.793 existente y detectado. El instalador agrega solamente el plugin y no toca el loader.
+- Windows Mono x86/x64: UnityR1.Mono.dll. Acepta ausencia de loader previo porque el instalador Mono puede instalar BepInEx 5.4.23.6, o una instalación existente con esa versión exacta.
+- Windows/Linux IL2CPP x64: UnityR1.IL2CPP.dll. Exige BepInEx 6.0.0-be.793 existente y detectado. El instalador agrega solamente el plugin y no toca el loader.
 - Otras combinaciones: devuelve None y deben bloquearse antes de escribir archivos o iniciar el juego.
 
 El plugin IL2CPP deriva de BepInEx.Unity.IL2CPP.BasePlugin y registra un runner mediante AddComponent. El runner ejecuta el Pump de presentación en el hilo principal. Los lookups de red continúan en workers. La instalación IL2CPP requiere el runtime assembly, BepInEx.Core, la versión exacta en LogOutput.log y Doorstop nativo.
@@ -110,7 +110,7 @@ La pestaña UNITY del host presenta el diagnóstico previo y permite copiar el r
 
 ## 10. Contrato ampliado de compatibilidad y errores
 
-El informe unity-e1-compatibility-report-v1 incluye unity_version_policy, support_matrix, unsupported_policy, loader_preflight, ui_surfaces y certification. La matriz nativa está limitada a Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL2CPP x64 con BepInEx 6.0.0-be.793 ya instalado. Todas las demás combinaciones se detectan sin modificarse.
+El informe unity-r1-compatibility-report-v1 incluye unity_version_policy, support_matrix, unsupported_policy, loader_preflight, ui_surfaces y certification. La matriz nativa está limitada a Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL2CPP x64 con BepInEx 6.0.0-be.793 ya instalado. Todas las demás combinaciones se detectan sin modificarse.
 
 El informe de sesión añade restoration para mostrar si no se ha intentado, se restauró o quedó bloqueada, junto con los archivos retirados y conflictos relativos. El catálogo de errores cubre los códigos emitidos por los módulos del motor y la suite detecta automáticamente códigos nuevos sin explicación.
 

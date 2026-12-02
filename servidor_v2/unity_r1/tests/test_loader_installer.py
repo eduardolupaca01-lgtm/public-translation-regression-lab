@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from unity_e1.loader_installer import (
+from unity_r1.loader_installer import (
     PLUGIN_RELATIVE, LOADER_MARKER_RELATIVE, INSTALL_MANIFEST_RELATIVE,
     install_bepinex5, restore_bepinex5, _extract_archive, _sha,
 )
@@ -40,10 +40,10 @@ class LoaderInstallerTests(unittest.TestCase):
             (bepinex / "core").mkdir(parents=True)
             (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
             (root / "winhttp.dll").write_bytes(b"injector-fixture")
-            (bepinex / "UnityE1.loader.json").write_text(
-                json.dumps({"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
+            (bepinex / "UnityR1.loader.json").write_text(
+                json.dumps({"schema":"unity-r1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
             result = install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
-            self.assertEqual(result["schema"], "unity-e1-loader-install-v1")
+            self.assertEqual(result["schema"], "unity-r1-loader-install-v1")
             plugin = root / PLUGIN_RELATIVE
             self.assertEqual(plugin.read_bytes(), plugin_bytes())
             self.assertTrue((root / INSTALL_MANIFEST_RELATIVE).is_file())
@@ -52,19 +52,19 @@ class LoaderInstallerTests(unittest.TestCase):
             self.assertTrue(restored["restored"])
             self.assertFalse(plugin.exists())
             self.assertTrue((bepinex / "core" / "BepInEx.dll").exists())
-            self.assertTrue((bepinex / "UnityE1.loader.json").exists())
+            self.assertTrue((bepinex / "UnityR1.loader.json").exists())
 
     def test_fresh_loader_install_verifies_archive_and_restores_all_owned_files(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             archive = fake_loader_zip()
             fake_manifest = {
-                "schema":"unity-e1-loader-assets-v1", "version":"5.4.23.6",
+                "schema":"unity-r1-loader-assets-v1", "version":"5.4.23.6",
                 "assets":{"windows-x64":{"url":"https://example.invalid/bepinex.zip","sha256":_sha(archive)}}
             }
-            with patch("unity_e1.loader_installer._manifest", return_value=fake_manifest):
+            with patch("unity_r1.loader_installer._manifest", return_value=fake_manifest):
                 result = install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest(), fetcher=lambda _url: archive)
-            self.assertTrue(result["loader_installed_by_e1"])
+            self.assertTrue(result["loader_installed_by_r1"])
             self.assertTrue((root / "BepInEx" / "core" / "BepInEx.dll").exists())
             self.assertTrue((root / PLUGIN_RELATIVE).exists())
             self.assertEqual(json.loads((root / LOADER_MARKER_RELATIVE).read_text())["version"], "5.4.23.6")
@@ -99,8 +99,8 @@ class LoaderInstallerTests(unittest.TestCase):
             (bepinex / "core").mkdir(parents=True)
             (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
             (root / "winhttp.dll").write_bytes(b"injector-fixture")
-            (bepinex / "UnityE1.loader.json").write_text(
-                json.dumps({"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
+            (bepinex / "UnityR1.loader.json").write_text(
+                json.dumps({"schema":"unity-r1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
             install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             plugin = root / PLUGIN_RELATIVE
             plugin.write_bytes(b"changed")
@@ -117,13 +117,13 @@ class LoaderInstallerTests(unittest.TestCase):
             (bepinex / "core").mkdir(parents=True)
             (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
             (root / "winhttp.dll").write_bytes(b"injector-fixture")
-            (bepinex / "UnityE1.loader.json").write_text(
-                json.dumps({"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
+            (bepinex / "UnityR1.loader.json").write_text(
+                json.dumps({"schema":"unity-r1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
             install_bepinex5(root, "x64", plugin_bytes(), certified_profile(),
                              expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             external = Path(td) / "external"
             external.mkdir()
-            external_plugin = external / "UnityE1.Mono.dll"
+            external_plugin = external / "UnityR1.Mono.dll"
             external_plugin.write_bytes(plugin_bytes())
             plugin_parent = (root / PLUGIN_RELATIVE).parent
             shutil.rmtree(plugin_parent)
@@ -144,21 +144,21 @@ class LoaderInstallerTests(unittest.TestCase):
             (bepinex / "core").mkdir(parents=True)
             (bepinex / "core" / "BepInEx.dll").write_bytes(b"existing-core")
             (root / "winhttp.dll").write_bytes(b"injector-fixture")
-            marker = bepinex / "UnityE1.loader.json"
+            marker = bepinex / "UnityR1.loader.json"
             marker.write_text(
-                json.dumps({"schema":"unity-e1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
+                json.dumps({"schema":"unity-r1-loader-marker-v1","loader":"bepinex","version":"5.4.23.6"}), encoding="utf-8")
             install_bepinex5(root, "x64", plugin_bytes(), certified_profile(),
                              expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest())
             plugin = root / PLUGIN_RELATIVE
             manifest_path = root / INSTALL_MANIFEST_RELATIVE
             def fail_on_manifest(path):
-                if (path.name == "loader-install.json" and path.parent.name == "UnityE1"
+                if (path.name == "loader-install.json" and path.parent.name == "UnityR1"
                         and path.parent.parent.name == ".local"):
                     raise PermissionError("simulated manifest delete failure")
                 path.unlink()
-            # Inject at E1's owned-file boundary instead of patching OS-specific
+            # Inject at Unity R1's owned-file boundary instead of patching OS-specific
             # pathlib internals; this behaves identically on Windows, macOS and Linux.
-            with patch("unity_e1.loader_installer._unlink_owned_file", side_effect=fail_on_manifest):
+            with patch("unity_r1.loader_installer._unlink_owned_file", side_effect=fail_on_manifest):
                 result = restore_bepinex5(root, game_closed=True)
             self.assertFalse(result["restored"])
             self.assertEqual(plugin.read_bytes(), plugin_bytes())

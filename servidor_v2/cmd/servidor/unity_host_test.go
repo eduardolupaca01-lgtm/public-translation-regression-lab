@@ -15,8 +15,8 @@ func unityTestPackage(t *testing.T) *packageReader {
 	t.Helper()
 	entries := map[string]string{
 		"unity/UnityR1Runtime.exe":          "MZ-unity-runtime",
-		"unity/mono/UnityE1.Mono.dll":       "MZ-mono-plugin",
-		"unity/il2cpp/UnityE1.IL2CPP.dll":   "MZ-il2cpp-plugin",
+		"unity/mono/UnityR1.Mono.dll":       "MZ-mono-plugin",
+		"unity/il2cpp/UnityR1.IL2CPP.dll":   "MZ-il2cpp-plugin",
 	}
 	for _, model := range []string{"opus_en_es", "opus_ja_es"} {
 		for _, name := range unityRequiredModelFiles {
@@ -90,68 +90,31 @@ func TestUnityExtractAssetsAtPublishesOnlyVerifiedFiles(t *testing.T) {
 
 func TestUnityExtractAssetsAtRejectsIncompletePackage(t *testing.T) {
 	pkg := unityTestPackage(t)
-	delete(pkg.files, "unity/il2cpp/UnityE1.IL2CPP.dll")
+	delete(pkg.files, "unity/il2cpp/UnityR1.IL2CPP.dll")
 	if _, err := unityExtractAssetsAt(pkg, t.TempDir()); err == nil {
 		t.Fatal("incomplete native package must be rejected")
 	}
 }
 
-func TestUnityValidatePilotCopiesRequiresSeparateIdenticalExecutables(t *testing.T) {
+func TestUnityValidateGameCopyAcceptsOneSelectedUnityCopy(t *testing.T) {
 	root := t.TempDir()
-	originalDir := filepath.Join(root, "original")
-	copyDir := filepath.Join(root, "pilot-copy")
-	if err := os.MkdirAll(originalDir, 0700); err != nil {
-		t.Fatal(err)
+	gameExe := filepath.Join(root, "Game.exe")
+	if err := os.WriteFile(gameExe, []byte("Unity executable"), 0600); err != nil { t.Fatal(err) }
+	if err := os.Mkdir(filepath.Join(root, "Game_Data"), 0700); err != nil { t.Fatal(err) }
+	if err := unityValidateGameCopy(gameExe); err != nil {
+		t.Fatalf("one selected game copy should validate: %v", err)
 	}
-	if err := os.MkdirAll(copyDir, 0700); err != nil {
-		t.Fatal(err)
+	if err := unityValidateGameCopy(filepath.Join(root, "missing.exe")); err == nil {
+		t.Fatal("missing executable must be rejected")
 	}
-	original := filepath.Join(originalDir, "Game.exe")
-	pilot := filepath.Join(copyDir, "Game.exe")
-	content := []byte("same synthetic Unity executable")
-	if err := os.WriteFile(original, content, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(pilot, content, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := unityValidatePilotCopies(original, pilot); err != nil {
-		t.Fatalf("identical independent copies should pass: %v", err)
-	}
-	if err := os.WriteFile(pilot, []byte("different executable"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := unityValidatePilotCopies(original, pilot); err == nil {
-		t.Fatal("different executable hashes must be rejected")
-	}
-	if err := unityValidatePilotCopies(original, original); err == nil {
-		t.Fatal("the original must never be used as its own pilot copy")
-	}
-}
-
-func TestUnityValidatePilotCopiesRejectsNestedCopy(t *testing.T) {
-	root := t.TempDir()
-	originalDir := filepath.Join(root, "original")
-	pilotDir := filepath.Join(originalDir, "pilot")
-	if err := os.MkdirAll(pilotDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	original := filepath.Join(originalDir, "Game.exe")
-	pilot := filepath.Join(pilotDir, "Game.exe")
-	if err := os.WriteFile(original, []byte("same"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(pilot, []byte("same"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := unityValidatePilotCopies(original, pilot); err == nil {
-		t.Fatal("nested game directories must be rejected")
+	if err := unityValidateGameCopy(gameExe + ".missing"); err == nil {
+		t.Fatal("missing game data must be rejected")
 	}
 }
 
 func TestUnitySessionArgsSelectExactPluginAndSharedStore(t *testing.T) {
 	root := t.TempDir()
-	mono := filepath.Join(root, "unity", "mono", "UnityE1.Mono.dll")
+	mono := filepath.Join(root, "unity", "mono", "UnityR1.Mono.dll")
 	if err := os.MkdirAll(filepath.Dir(mono), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +122,7 @@ func TestUnitySessionArgsSelectExactPluginAndSharedStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := unityAssetPaths{Root: root, MonoPlugin: mono}
-	args, pluginSHA, err := unitySessionArgs(paths, filepath.Join(root, "copy", "Game.exe"), filepath.Join(root, "original", "Game.exe"), "UnityE1.Mono.dll", 1234)
+	args, pluginSHA, err := unitySessionArgs(paths, filepath.Join(root, "copy", "Game.exe"), "UnityR1.Mono.dll", 1234)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,12 +130,12 @@ func TestUnitySessionArgsSelectExactPluginAndSharedStore(t *testing.T) {
 		t.Fatalf("unexpected plugin hash %s", pluginSHA)
 	}
 	joined := strings.Join(args, " ")
-	for _, expected := range []string{"--session", "--pilot-confirmed", "--pilot-copy-confirmed", "--game-closed-confirmed", "--parent-pid 1234", "--plugin-sha256 "+pluginSHA} {
+	for _, expected := range []string{"--session", "--selected-copy-confirmed", "--game-closed-confirmed", "--parent-pid 1234", "--plugin-sha256 "+pluginSHA} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("missing session argument %q in %s", expected, joined)
 		}
 	}
-	if _, _, err := unitySessionArgs(paths, "copy", "original", "unknown.dll", 1234); err == nil {
+	if _, _, err := unitySessionArgs(paths, "copy", "unknown.dll", 1234); err == nil {
 		t.Fatal("unknown plugin filename must be rejected")
 	}
 }

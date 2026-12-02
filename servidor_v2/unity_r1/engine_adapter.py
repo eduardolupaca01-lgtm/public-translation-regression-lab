@@ -47,9 +47,9 @@ class UnityR1EngineAdapter:
     def plugin_filename(self, report: dict) -> str | None:
         variant = self.plugin_variant(report)
         if variant == "mono":
-            return "UnityE1.Mono.dll"
+            return "UnityR1.Mono.dll"
         if variant == "il2cpp":
-            return "UnityE1.IL2CPP.dll"
+            return "UnityR1.IL2CPP.dll"
         return None
 
     def create_session(self, executable: str | Path, sqlite_path: str | Path,
@@ -58,7 +58,7 @@ class UnityR1EngineAdapter:
                        pilot_copy_confirmed: bool = False,
                        pilot_copy_of: str | Path | None = None) -> UnityR1Session:
         if not isinstance(opus_adapter, SharedOpusAdapter):
-            raise ValueError("UNITY_E1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
+            raise ValueError("UNITY_R1_REQUIRES_SERVER_LOCAL_OPUS_ADAPTER")
         return UnityR1Session(executable, sqlite_path, opus_adapter, model_id,
                               pilot_confirmed=pilot_confirmed,
                               pilot_copy_confirmed=pilot_copy_confirmed,
@@ -92,4 +92,4 @@ class UnityR1EngineAdapter:
 
 
 # Compatibility alias for existing test modules and external Python callers.
-UnityE1EngineAdapter = UnityR1EngineAdapter
+UnityR1EngineAdapter = UnityR1EngineAdapter

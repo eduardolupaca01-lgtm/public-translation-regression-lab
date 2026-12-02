@@ -33,7 +33,7 @@ func iaCreateUnityControls(ui *iaUI) {
 	ui.unityRestore = iaControl(h, "BUTTON", "Restaurar Unity", 0, 501, 710, 274, 36, iaCmdUnityRestore)
 	iaShowWindow.Call(ui.unityPlayNow, 0)
 	iaShowWindow.Call(ui.unityCancel, 0)
-	iaUnityAppend(ui, "[IA_UNITY_R1_LISTA] Motor E1; worker OPUS local por sesión; piloto reversible.")
+	iaUnityAppend(ui, "[IA_UNITY_R1_LISTA] Motor Unity R1; OPUS local; instalación reversible.")
 	iaUnitySetStatus(ui, "Selecciona el EXE de una copia independiente y cerrada del juego.")
 }
 
@@ -122,7 +122,7 @@ func iaUnitySafeStderr(raw string) string {
 		lower := strings.ToLower(line)
 		if strings.HasPrefix(lower, "traceback") || strings.HasPrefix(lower, "file ") ||
 			strings.Contains(lower, "/home/") || strings.Contains(lower, "/users/") ||
-			strings.Contains(lower, "ia_unity_e1_token") ||
+			strings.Contains(lower, "ia_unity_r1_token") ||
 			(len(line) > 2 && line[1] == ':' && ((line[0] >= 'A' && line[0] <= 'Z') || (line[0] >= 'a' && line[0] <= 'z'))) {
 			continue
 		}
@@ -164,29 +164,6 @@ func iaUnitySetStatus(ui *iaUI, status string) {
 	iaPostMessage.Call(ui.hwnd, iaWMUnityEvent, 0, 0)
 }
 
-func iaUnitySelectOriginal(ui *iaUI) bool {
-	if !ui.unityActive || ui.busy { return false }
-	filename, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona el EXE ORIGINAL que corresponde a la copia Unity")
-	if err != nil {
-		iaUnityAppend(ui, "[UNITY_R1_ORIGINAL_SELECTOR_ERROR]")
-		iaUnitySetStatus(ui, "No se pudo seleccionar el EXE original.")
-		return false
-	}
-	if filename == "" { return false }
-	ui.mu.Lock()
-	ui.unityOriginalFile = filename
-	ui.unityInspectionOK = false
-	ui.unityPluginFilename = ""
-	ui.unityPluginPath = ""
-	ui.unityPluginSHA = ""
-	ui.unitySessionReady = false
-	ui.mu.Unlock()
-	iaUnityAppend(ui, "[UNITY_R1_ORIGINAL_SELECTED] EXE original de referencia seleccionado.")
-	iaUnitySetStatus(ui, "Referencia seleccionada. Se comprobará que la copia sea independiente y tenga el mismo ejecutable.")
-	iaUnityRefresh(ui)
-	return true
-}
-
 func iaUnitySelectCopy(ui *iaUI) {
 	if !ui.unityActive || ui.busy { return }
 	iaUnityRefreshGameExit(ui)
@@ -197,17 +174,17 @@ func iaUnitySelectCopy(ui *iaUI) {
 		iaUnitySetStatus(ui, "Restaura la copia actual y cierra el juego antes de seleccionar otra.")
 		return
 	}
-	filename, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona el EXE de una copia independiente y cerrada del juego Unity")
+	filename, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona el EXE de la copia del juego Unity")
 	if err != nil {
 		iaUnityAppend(ui, "[UNITY_R1_COPY_SELECTOR_ERROR]")
-		iaUnitySetStatus(ui, "No se pudo seleccionar la copia.")
+		iaUnitySetStatus(ui, "No se pudo seleccionar el juego.")
 		return
 	}
 	if filename == "" { return }
 	ui.mu.Lock()
 	ui.unityCopyFile = filename
-	ui.unityOriginalFile = ""
 	ui.unityInspectionOK = false
+	ui.unityInstallRequested = false
 	ui.unityPluginFilename = ""
 	ui.unityPluginPath = ""
 	ui.unityPluginSHA = ""
@@ -217,36 +194,34 @@ func iaUnitySelectCopy(ui *iaUI) {
 	ui.unityGamePID = 0
 	ui.mu.Unlock()
 	iaSet(ui.unityCopyInput, filename)
-	iaUnityAppend(ui, "[UNITY_R1_COPY_SELECTED] EXE de la copia independiente seleccionado.")
-	iaUnitySetStatus(ui, "Pulsa INSTALAR TRADUCTOR. Se solicitará el EXE original como referencia de seguridad.")
+	iaUnityAppend(ui, "[UNITY_R1_GAME_SELECTED] Juego Unity seleccionado.")
+	iaUnitySetStatus(ui, "Juego seleccionado. Pulsa INSTALAR TRADUCTOR; Unity R1 verificará e instalará en esta misma copia.")
 	iaUnityRefresh(ui)
 }
 
 func iaUnityInspect(ui *iaUI) {
-	if !ui.unityActive || ui.busy {
-		return
-	}
+	if !ui.unityActive || ui.busy { return }
 	ui.mu.Lock()
-	original, copyExe := ui.unityOriginalFile, ui.unityCopyFile
+	copyExe := ui.unityCopyFile
 	ui.unityOperation = "inspect"
 	ui.unityResult = ""
 	ui.unityInspectionOK = false
 	ui.mu.Unlock()
-	if original == "" || copyExe == "" {
-		iaUnitySetStatus(ui, "Selecciona el EXE original y el EXE de la copia.")
+	if copyExe == "" {
+		iaUnitySetStatus(ui, "Selecciona primero el EXE del juego.")
 		return
 	}
 	ui.busy = true
 	iaUnityRefresh(ui)
-	iaUnitySetStatus(ui, "Verificando que la copia sea independiente y conserve el mismo EXE...")
+	iaUnitySetStatus(ui, "Verificando el juego seleccionado y su compatibilidad...")
 	go func() {
 		paths, err := unityAssetsFromExecutable()
 		if err != nil {
-			iaUnityCompleteOperation(ui, "inspect", "No se pudo preparar el runtime de Unity R1: "+err.Error(), false)
+			iaUnityCompleteOperation(ui, "inspect", "No se pudo preparar el runtime Unity R1: "+err.Error(), false)
 			return
 		}
-		if err = unityValidatePilotCopies(original, copyExe); err != nil {
-			iaUnityCompleteOperation(ui, "inspect", "Copia bloqueada: "+err.Error(), false)
+		if err = unityValidateGameCopy(copyExe); err != nil {
+			iaUnityCompleteOperation(ui, "inspect", "No se puede instalar en esta ruta: "+err.Error(), false)
 			return
 		}
 		inspection, err := unityInspectExecutable(paths.Runtime, copyExe)
@@ -271,10 +246,10 @@ func iaUnityInspect(ui *iaUI) {
 		ui.unityPluginSHA = pluginSHA
 		ui.unityPluginFilename = inspection.PluginFilename
 		ui.unityInspectionOK = true
-		ui.unityStatusText = unityFormatInspection(inspection) + " · copia verificada; perfil piloto, no certificado. Pulsa INSTALAR TRADUCTOR para continuar."
+		ui.unityStatusText = unityFormatInspection(inspection) + " · juego verificado; instalación reversible preparada."
 		ui.unityResult = "inspect-complete"
 		iaUnityAppendLocked(ui, "[UNITY_R1_INSPECTION_OK] "+unityFormatInspection(inspection))
-		iaUnityAppendLocked(ui, "[UNITY_R1_PILOT_COPY_SHA_OK] El EXE de la copia coincide con el original.")
+		iaUnityAppendLocked(ui, "[UNITY_R1_SELECTED_COPY_VERIFIED] La ruta seleccionada es válida.")
 		ui.mu.Unlock()
 		iaPostMessage.Call(ui.hwnd, iaWMUnityEvent, 0, 0)
 	}()
@@ -283,31 +258,26 @@ func iaUnityInspect(ui *iaUI) {
 func iaUnityStart(ui *iaUI) {
 	if !ui.unityActive || ui.busy { return }
 	ui.mu.Lock()
-	original, copyExe := ui.unityOriginalFile, ui.unityCopyFile
+	copyExe := ui.unityCopyFile
 	inspected, pluginFilename := ui.unityInspectionOK, ui.unityPluginFilename
 	restoreRequired := ui.unityRestoreRequired
 	ui.mu.Unlock()
 	if copyExe == "" {
-		iaUnitySetStatus(ui, "Selecciona primero el EXE de una copia independiente.")
+		iaUnitySetStatus(ui, "Selecciona primero el EXE del juego.")
 		return
 	}
 	if restoreRequired {
-		iaUnitySetStatus(ui, "La copia conserva una instalación piloto. Restaura Unity antes de volver a instalar.")
+		iaUnitySetStatus(ui, "La copia conserva una instalación. Restaura Unity R1 antes de volver a instalar.")
 		return
 	}
-	if original == "" {
-		if !iaUnitySelectOriginal(ui) { return }
+	if !inspected || pluginFilename == "" {
 		ui.mu.Lock()
-		original = ui.unityOriginalFile
-		inspected = ui.unityInspectionOK
-		pluginFilename = ui.unityPluginFilename
+		ui.unityInstallRequested = true
 		ui.mu.Unlock()
-	}
-	if !inspected || original == "" || pluginFilename == "" {
 		iaUnityInspect(ui)
 		return
 	}
-	question := "Se instalará Unity R1 únicamente en la copia independiente verificada. Se prepararán hasta 48 textos con OPUS local y el juego podrá iniciarse al terminar ese lote o al alcanzar 25 segundos. JUGAR AHORA permite adelantar el inicio; CANCELAR restaura el piloto si el juego aún no se abrió. ¿Continuar?"
+	question := "Se instalará la IA Traductora únicamente en el juego seleccionado. Confirma que has seleccionado una COPIA del juego y no la instalación original. Unity R1 creará un manifiesto con hashes y solo añadirá archivos propios; no sobrescribirá archivos existentes. ¿Continuar?"
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),
 		uintptr(unsafe.Pointer(iaUTF16("Servidor · Unity R1"))), 0x24|0x100)
@@ -323,21 +293,21 @@ func iaUnityStart(ui *iaUI) {
 	ui.unityGamePID = 0
 	ui.mu.Unlock()
 	iaUnityRefresh(ui)
-	iaUnitySetStatus(ui, "Iniciando el piloto reversible y la preparación local OPUS...")
-	go iaUnityRunSession(ui, original, copyExe, pluginFilename)
+	iaUnitySetStatus(ui, "Instalando en la copia seleccionada y preparando OPUS local...")
+	go iaUnityRunSession(ui, copyExe, pluginFilename)
 }
 
-func iaUnityRunSession(ui *iaUI, original, copyExe, pluginFilename string) {
+func iaUnityRunSession(ui *iaUI, copyExe, pluginFilename string) {
 	paths, err := unityAssetsFromExecutable()
 	if err != nil {
 		iaUnityCompleteOperation(ui, "session", "No se pudo abrir el paquete Unity R1: "+err.Error(), false)
 		return
 	}
-	if err = unityValidatePilotCopies(original, copyExe); err != nil {
-		iaUnityCompleteOperation(ui, "session", "Copia bloqueada: "+err.Error(), false)
+	if err = unityValidateGameCopy(copyExe); err != nil {
+		iaUnityCompleteOperation(ui, "session", "Instalación bloqueada: "+err.Error(), false)
 		return
 	}
-	args, pluginSHA, err := unitySessionArgs(paths, copyExe, original, pluginFilename, os.Getpid())
+	args, pluginSHA, err := unitySessionArgs(paths, copyExe, pluginFilename, os.Getpid())
 	if err != nil {
 		iaUnityCompleteOperation(ui, "session", "No se pudo preparar el adaptador Unity: "+err.Error(), false)
 		return
@@ -510,6 +480,7 @@ func iaUnityCompleteOperation(ui *iaUI, operation, message string, inspected boo
 	ui.unityStatusText = message
 	if operation == "inspect" {
 		ui.unityInspectionOK = inspected
+		if !inspected { ui.unityInstallRequested = false }
 	}
 	if operation == "session" {
 		ui.unitySessionActive = false
@@ -532,17 +503,15 @@ func iaUnityStatus(ui *iaUI) {
 	ui.mu.Lock()
 	active := ui.unitySessionActive
 	copyExe := ui.unityCopyFile
-	original := ui.unityOriginalFile
 	ui.mu.Unlock()
 	if active {
 		iaUnitySendCommand(ui, "status")
 		return
 	}
 	if copyExe == "" {
-		iaUnitySetStatus(ui, "Selecciona el EXE de una copia independiente para consultar su estado.")
+		iaUnitySetStatus(ui, "Selecciona el EXE del juego para consultar su estado.")
 		return
 	}
-	if original == "" && !iaUnitySelectOriginal(ui) { return }
 	iaUnityInspect(ui)
 }
 
@@ -583,7 +552,7 @@ func iaUnityRestore(ui *iaUI) {
 		return
 	}
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,
-		uintptr(unsafe.Pointer(iaUTF16("Se comprobará el manifiesto y se restaurarán únicamente los archivos propios de Unity E1 en la copia seleccionada. El juego debe estar cerrado. ¿Continuar?"))),
+		uintptr(unsafe.Pointer(iaUTF16("Se comprobará el manifiesto y se restaurarán únicamente los archivos propios de Unity R1 en la copia seleccionada. El juego debe estar cerrado. ¿Continuar?"))),
 		uintptr(unsafe.Pointer(iaUTF16("Restaurar Unity"))), 0x24|0x100)
 	if yes != 6 { return }
 	if active {
@@ -656,7 +625,10 @@ func iaUnityDrain(ui *iaUI) {
 	statusText := ui.unityStatusText
 	operation := ui.unityOperation
 	result := ui.unityResult
+	startInstall := false
 	if result != "" {
+		startInstall = operation == "inspect" && result == "inspect-complete" && ui.unityInstallRequested
+		if startInstall { ui.unityInstallRequested = false }
 		ui.unityResult = ""
 		ui.unityOperation = ""
 		if operation == "inspect" || operation == "restore" || operation == "session" {
@@ -673,6 +645,7 @@ func iaUnityDrain(ui *iaUI) {
 		iaSet(ui.unityStatus, statusText)
 	}
 	iaUnityRefresh(ui)
+	if startInstall { go iaUnityStart(ui) }
 }
 
 func iaUnityCopyDiagnostics(ui *iaUI) error {

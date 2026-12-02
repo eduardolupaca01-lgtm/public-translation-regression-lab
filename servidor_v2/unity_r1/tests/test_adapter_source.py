@@ -6,9 +6,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class NativeAdapterSourceTests(unittest.TestCase):
     def test_mono_bootstrap_uses_server_session_and_main_thread_pump(self):
-        source = (ROOT / "adapter" / "mono" / "UnityE1MonoBootstrap.cs").read_text(encoding="utf-8")
-        self.assertIn("IA_UNITY_E1_PORT", source)
-        self.assertIn("IA_UNITY_E1_TOKEN", source)
+        source = (ROOT / "adapter" / "mono" / "UnityR1MonoBootstrap.cs").read_text(encoding="utf-8")
+        self.assertIn("IA_UNITY_R1_PORT", source)
+        self.assertIn("IA_UNITY_R1_TOKEN", source)
         self.assertIn("presenter.Pump()", source)
         self.assertIn('PatchTextType("UnityEngine.UI.Text")', source)
         self.assertIn('PatchTextType("TMPro.TMP_Text")', source)
@@ -17,38 +17,38 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertIn('PatchTextType("UnityEngine.UIElements.TextElement")', source)
         self.assertIn("PatchStringSetTextMethods", source)
         self.assertIn("PatchImGuiMethods", source)
-        self.assertIn("UnityE1SurfaceFactory.Create", source)
+        self.assertIn("UnityR1SurfaceFactory.Create", source)
         self.assertNotIn("using UnityEngine.UI;", source)
 
     def test_reflection_surface_excludes_editable_fields_and_checks_layout(self):
-        source = (ROOT / "adapter" / "UnityE1ReflectionSurface.cs").read_text(encoding="utf-8")
+        source = (ROOT / "adapter" / "UnityR1ReflectionSurface.cs").read_text(encoding="utf-8")
         self.assertIn("UnityEngine.UI.InputField", source)
         self.assertIn("TMPro.TMP_InputField", source)
         self.assertIn("preferredWidth", source)
         self.assertIn("preferredHeight", source)
 
     def test_ui_toolkit_adapter_measures_text_and_excludes_text_fields(self):
-        source = (ROOT / "adapter" / "UnityE1UiToolkitSurface.cs").read_text(encoding="utf-8")
+        source = (ROOT / "adapter" / "UnityR1UiToolkitSurface.cs").read_text(encoding="utf-8")
         self.assertIn("MeasureTextSize", source)
         self.assertIn("TextInputBaseField", source)
         self.assertIn("worldBound", source)
 
     def test_ngui_adapter_uses_printed_size_and_excludes_uiinput(self):
-        source = (ROOT / "adapter" / "UnityE1NGuISurface.cs").read_text(encoding="utf-8")
+        source = (ROOT / "adapter" / "UnityR1NGuISurface.cs").read_text(encoding="utf-8")
         self.assertIn("printedSize", source)
         self.assertIn("UIInput", source)
         self.assertIn("originalWidth", source)
         self.assertIn("originalHeight", source)
 
     def test_textmesh_adapter_preserves_existing_geometry(self):
-        source = (ROOT / "adapter" / "UnityE1TextMeshSurface.cs").read_text(encoding="utf-8")
+        source = (ROOT / "adapter" / "UnityR1TextMeshSurface.cs").read_text(encoding="utf-8")
         self.assertIn("UnityEngine.Renderer", source)
         self.assertIn("originalWidth", source)
         self.assertIn("originalHeight", source)
         self.assertIn("SetText(original)", source)
 
     def test_imgui_hooks_only_target_display_labels_and_keep_gui_content(self):
-        source = (ROOT / "adapter" / "UnityE1ImGuiHooks.cs").read_text(encoding="utf-8")
+        source = (ROOT / "adapter" / "UnityR1ImGuiHooks.cs").read_text(encoding="utf-8")
         self.assertIn("BeforeLabel", source)
         self.assertIn("UnityEngine.GUIContent", source)
         self.assertIn("CloneContent", source)
@@ -65,7 +65,7 @@ class NativeAdapterSourceTests(unittest.TestCase):
         self.assertNotIn("enqueue_runtime_text", service)
 
     def test_native_presenter_has_async_queue_and_bounded_retry(self):
-        source = (ROOT / "adapter" / "UnityE1PreparedText.cs").read_text(encoding="utf-8")
+        source = (ROOT / "adapter" / "UnityR1PreparedText.cs").read_text(encoding="utf-8")
         self.assertIn("ThreadPool.QueueUserWorkItem", source)
         self.assertIn("public void Pump()", source)
         self.assertIn("pendingKeys.Count >= MaxPendingRequests", source)

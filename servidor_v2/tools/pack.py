@@ -24,8 +24,8 @@ WEB_HOST=("Jugar-IA.exe","Jugar-IA.exe.config","Microsoft.Web.WebView2.Core.dll"
           "Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll","WebView2-LICENSE.txt")
 UNITY_PACKAGE_FILES={
  "unity/UnityR1Runtime.exe": "runtime",
- "unity/mono/UnityE1.Mono.dll": "mono",
- "unity/il2cpp/UnityE1.IL2CPP.dll": "il2cpp",
+ "unity/mono/UnityR1.Mono.dll": "mono",
+ "unity/il2cpp/UnityR1.IL2CPP.dll": "il2cpp",
 }
 
 JSON_RUNTIME_REQUIRED={"IATraductora.exe","_internal/python311.dll","_internal/base_library.zip"}

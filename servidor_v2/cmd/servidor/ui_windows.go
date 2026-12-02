@@ -159,9 +159,10 @@ type iaUI struct{
     godotFile,godotLogText,godotResult,godotProgress string
     unityInfo,unityCopyInput,unityCopyBrowse uintptr
     unityStart,unityPlayNow,unityCancel,unityRestore,unityStatusBtn,unityLogs,unityStatus uintptr
-    unityOriginalFile,unityCopyFile,unityLogText,unityStatusText string
+    unityCopyFile,unityLogText,unityStatusText string
     unityGamePID int
     unityRuntimePath,unityEngineRoot,unityPluginPath,unityPluginSHA,unityPluginFilename string
+    unityInstallRequested bool
     unityInspectionOK,unitySessionActive,unitySessionReady,unityGameLaunched,unityGameExited,unityRestoring,unityRestoreRequired bool
     unityProcess *iaUnityProcess
     unityOperation,unityResult string

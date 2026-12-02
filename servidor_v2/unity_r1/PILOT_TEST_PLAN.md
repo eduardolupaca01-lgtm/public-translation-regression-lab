@@ -5,7 +5,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 ## Antes de iniciar
 
 - Usar una copia completa del juego en una carpeta distinta a la instalación original.
-- La copia debe conservar el mismo ejecutable y al menos un marcador de datos Unity con el mismo SHA-256 que el original. E1 verifica ambos puntos antes de permitir el piloto.
+- El usuario selecciona una sola copia independiente del juego y confirma esa selección. Unity R1 valida el ejecutable y la carpeta de datos antes de instalar; no solicita un segundo EXE original.
 - Cerrar el juego y cualquier launcher que mantenga sus archivos abiertos.
 - Tener el Servidor ejecutándose con su instancia OPUS local real y su validador semántico.
 - Verificar que el paquete Windows x86/x64 fue descargado del artefacto de CI y que el hash del plugin coincide con su manifiesto.
@@ -13,10 +13,10 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 
 ## Ejecución
 
-1. En la pestaña UNITY, selecciona el EXE de la copia en el único campo visible. Al pulsar INSTALAR TRADUCTOR, el Servidor solicita el EXE original en un diálogo secundario para validar la independencia y los hashes; el original no aparece como segundo campo.
+1. En la pestaña UNITY, selecciona el EXE de la copia en el único campo visible. Pulsa INSTALAR TRADUCTOR; el Servidor inspecciona ese mismo juego, solicita una confirmación de que es una copia independiente y realiza la instalación reversible en esa misma carpeta. No aparece un segundo selector.
 2. Confirmar por separado que se acepta un piloto reversible en esa copia. La confirmación no certifica compatibilidad.
 3. Ejecutar la detección y guardar el informe: versión Unity, plataforma, Mono, arquitectura, cargador y SHA-256.
-4. Instalar BepInEx 5.4.23.6 y UnityE1.Mono.dll. El instalador debe verificar hashes, no sobrescribir archivos existentes y registrar el manifiesto de restauración.
+4. Instalar BepInEx 5.4.23.6 y UnityR1.Mono.dll. El instalador debe verificar hashes, no sobrescribir archivos existentes y registrar el manifiesto de restauración.
 5. Iniciar la preparación. Confirmar que se inventarían recursos, que OPUS local procesa la cola y que el servicio escucha solo en 127.0.0.1.
 6. Esperar a que termine el lote inicial o usar Jugar ahora. Los textos restantes deben continuar preparándose en segundo plano.
 7. Abrir el juego y comprobar uGUI, TextMeshPro (propiedad text y SetText(string, ...)), TextMesh, NGUI UILabel y UI Toolkit TextElement cuando estén presentes.
@@ -26,7 +26,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 11. Confirmar que InputField, TMP_InputField, NGUI UIInput y UI Toolkit TextField siguen editables; que números, placeholders, etiquetas y saltos de línea se conservan; y que el texto que no cabe mantiene el original sin modificar geometría.
 12. Jugar durante al menos 15 minutos, cambiar escenas y abrir/cerrar menús para comprobar estabilidad, memoria y ausencia de errores repetidos.
 13. Cerrar el juego normalmente. Esperar a que el worker OPUS y el servicio local terminen.
-14. Ejecutar restauración. Debe eliminar solo los archivos instalados por E1 cuyos hashes sigan coincidiendo; ante cualquier conflicto debe detenerse sin borrar datos ajenos.
+14. Ejecutar restauración. Debe eliminar solo los archivos instalados por Unity R1 cuyos hashes sigan coincidiendo; ante cualquier conflicto debe detenerse sin borrar datos ajenos.
 
 
 ## Piloto IL2CPP — Windows/Linux x64
@@ -36,11 +36,11 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 3. Verificar backend IL2CPP y arquitectura x64.
 4. Confirmar que el juego ya contiene BepInEx 6.0.0-be.793: BepInEx/core/BepInEx.Unity.IL2CPP.dll, BepInEx/core/BepInEx.Core.dll, BepInEx/LogOutput.log con la versión exacta y Doorstop nativo (winhttp.dll o libdoorstop.so).
 5. Si el loader falta, está en otra versión o falta un componente, abortar sin escribir archivos. Unity R1 no instala ni actualiza BepInEx 6.
-6. Instalar solo UnityE1.IL2CPP.dll y el marcador/recibo E1. Verificar que el hash del plugin coincide con el paquete.
+6. Instalar solo UnityR1.IL2CPP.dll y el marcador/recibo R1. Verificar que el hash del plugin coincide con el paquete.
 7. Iniciar el juego y comprobar que BepInEx carga el plugin, Il2CppInterop se inicializa y el runner ejecuta el Pump en el hilo principal.
 8. Probar las superficies UI presentes, los controles editables, las dimensiones y los textos incluidos en el inventario previo se presenten desde SQLite; los cache miss conserven el original sin iniciar traducción durante el juego.
 9. Confirmar que no se ejecuta inferencia en el hilo de Unity y que los fallos conservan el texto original.
-10. Cerrar el juego, detener el worker y el servicio, y restaurar. Solo se deben retirar el plugin y el marcador creados por E1; BepInEx 6 y Doorstop deben permanecer intactos.
+10. Cerrar el juego, detener el worker y el servicio, y restaurar. Solo se deben retirar el plugin y el marcador creados por Unity R1; BepInEx 6 y Doorstop deben permanecer intactos.
 
 ## Evidencia que debe guardarse
 

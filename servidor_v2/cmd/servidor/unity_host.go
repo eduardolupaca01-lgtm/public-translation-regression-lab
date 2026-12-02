@@ -41,8 +41,8 @@ type unityWorkerEvent struct {
 
 var unityRequiredPackageFiles = []string{
 	"unity/UnityR1Runtime.exe",
-	"unity/mono/UnityE1.Mono.dll",
-	"unity/il2cpp/UnityE1.IL2CPP.dll",
+	"unity/mono/UnityR1.Mono.dll",
+	"unity/il2cpp/UnityR1.IL2CPP.dll",
 }
 
 var unityRequiredModelFiles = []string{
@@ -112,8 +112,8 @@ func unityExtractAssetsAt(pkg *packageReader, cacheRoot string) (unityAssetPaths
 	paths := unityAssetPaths{
 		Root:         root,
 		Runtime:      filepath.Join(root, "unity", "UnityR1Runtime.exe"),
-		MonoPlugin:   filepath.Join(root, "unity", "mono", "UnityE1.Mono.dll"),
-		IL2CPPPlugin: filepath.Join(root, "unity", "il2cpp", "UnityE1.IL2CPP.dll"),
+		MonoPlugin:   filepath.Join(root, "unity", "mono", "UnityR1.Mono.dll"),
+		IL2CPPPlugin: filepath.Join(root, "unity", "il2cpp", "UnityR1.IL2CPP.dll"),
 	}
 	for _, filename := range []string{paths.Runtime, paths.MonoPlugin, paths.IL2CPPPlugin} {
 		if !ordinary(filename) {
@@ -226,66 +226,35 @@ func unityFileSHA256(filename string) (string, error) {
 
 func unityPluginPath(paths unityAssetPaths, filename string) (string, error) {
 	switch filename {
-	case "UnityE1.Mono.dll":
+	case "UnityR1.Mono.dll":
 		return paths.MonoPlugin, nil
-	case "UnityE1.IL2CPP.dll":
+	case "UnityR1.IL2CPP.dll":
 		return paths.IL2CPPPlugin, nil
 	default:
-		return "", errors.New("UNITY_E1_NATIVE_ADAPTER_NOT_AVAILABLE")
+		return "", errors.New("UNITY_R1_NATIVE_ADAPTER_NOT_AVAILABLE")
 	}
 }
 
-func unityValidatePilotCopies(original, copyExe string) error {
-	originalAbs, err := filepath.Abs(original)
-	if err != nil {
-		return errors.New("UNITY_E1_ORIGINAL_PATH_INVALID")
-	}
-	copyAbs, err := filepath.Abs(copyExe)
-	if err != nil {
-		return errors.New("UNITY_E1_PILOT_PATH_INVALID")
-	}
-	originalReal, err := filepath.EvalSymlinks(originalAbs)
-	if err != nil || !ordinary(originalReal) {
-		return errors.New("UNITY_E1_ORIGINAL_EXECUTABLE_INVALID")
-	}
-	copyReal, err := filepath.EvalSymlinks(copyAbs)
-	if err != nil || !ordinary(copyReal) {
-		return errors.New("UNITY_E1_PILOT_EXECUTABLE_INVALID")
-	}
-	originalDir := filepath.Dir(originalReal)
-	copyDir := filepath.Dir(copyReal)
-	if sameOrNestedPath(originalDir, copyDir) || sameOrNestedPath(copyDir, originalDir) {
-		return errors.New("UNITY_E1_PILOT_COPY_MUST_BE_SEPARATE")
-	}
-	originalSHA, err := unityFileSHA256(originalReal)
-	if err != nil {
-		return errors.New("UNITY_E1_ORIGINAL_HASH_UNAVAILABLE")
-	}
-	copySHA, err := unityFileSHA256(copyReal)
-	if err != nil {
-		return errors.New("UNITY_E1_PILOT_HASH_UNAVAILABLE")
-	}
-	if originalSHA != copySHA {
-		return errors.New("UNITY_E1_PILOT_COPY_EXECUTABLE_MISMATCH")
-	}
+func unityOrdinaryDirectory(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+}
+
+func unityValidateGameCopy(gameExe string) error {
+	absolute, err := filepath.Abs(gameExe)
+	if err != nil { return errors.New("UNITY_R1_GAME_PATH_INVALID") }
+	real, err := filepath.EvalSymlinks(absolute)
+	if err != nil || !ordinary(real) { return errors.New("UNITY_R1_GAME_EXECUTABLE_INVALID") }
+	root := filepath.Dir(real)
+	dataDir := filepath.Join(root, strings.TrimSuffix(filepath.Base(real), filepath.Ext(real))+"_Data")
+	if !unityOrdinaryDirectory(dataDir) { return errors.New("UNITY_R1_GAME_DATA_DIRECTORY_INVALID") }
 	return nil
-}
-
-func sameOrNestedPath(parent, child string) bool {
-	rel, err := filepath.Rel(parent, child)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
 func unityStorePath(root, gameExe string) (string, error) {
 	absolute, err := filepath.Abs(gameExe)
 	if err != nil {
-		return "", errors.New("UNITY_E1_PILOT_PATH_INVALID")
+		return "", errors.New("UNITY_R1_PILOT_PATH_INVALID")
 	}
 	key := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(absolute))))
 	return filepath.Join(root, "store", hex.EncodeToString(key[:])+".sqlite3"), nil
@@ -309,13 +278,13 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 		return result, unityDiagnosticError(result.Diagnostic)
 	}
 	if runErr != nil {
-		return result, errors.New("UNITY_E1_INSPECTION_PROCESS_FAILED")
+		return result, errors.New("UNITY_R1_INSPECTION_PROCESS_FAILED")
 	}
 	if result.Event != "inspection" {
-		return result, errors.New("UNITY_E1_INSPECTION_RESPONSE_INVALID")
+		return result, errors.New("UNITY_R1_INSPECTION_RESPONSE_INVALID")
 	}
 	if result.PluginFilename == "" {
-		return result, errors.New("UNITY_E1_NATIVE_ADAPTER_NOT_AVAILABLE")
+		return result, errors.New("UNITY_R1_NATIVE_ADAPTER_NOT_AVAILABLE")
 	}
 	return result, nil
 }
@@ -323,19 +292,19 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 func unityDiagnosticError(diagnostic map[string]any) error {
 	code, _ := diagnostic["code"].(string)
 	if code == "" {
-		code = "UNITY_E1_OPERATION_FAILED"
+		code = "UNITY_R1_OPERATION_FAILED"
 	}
 	return errors.New(code)
 }
 
-func unitySessionArgs(paths unityAssetPaths, gameExe, originalExe, pluginFilename string, parentPID int) ([]string, string, error) {
+func unitySessionArgs(paths unityAssetPaths, gameExe, pluginFilename string, parentPID int) ([]string, string, error) {
 	pluginPath, err := unityPluginPath(paths, pluginFilename)
 	if err != nil {
 		return nil, "", err
 	}
 	pluginSHA, err := unityFileSHA256(pluginPath)
 	if err != nil {
-		return nil, "", errors.New("UNITY_E1_PLUGIN_HASH_UNAVAILABLE")
+		return nil, "", errors.New("UNITY_R1_PLUGIN_HASH_UNAVAILABLE")
 	}
 	storePath, err := unityStorePath(paths.Root, gameExe)
 	if err != nil {
@@ -344,14 +313,12 @@ func unitySessionArgs(paths unityAssetPaths, gameExe, originalExe, pluginFilenam
 	args := []string{
 		"--session",
 		"--game-exe", gameExe,
-		"--original-exe", originalExe,
 		"--engine-root", paths.Root,
 		"--store-path", storePath,
 		"--plugin-dll", pluginPath,
 		"--plugin-sha256", pluginSHA,
 		"--parent-pid", strconv.Itoa(parentPID),
-		"--pilot-confirmed",
-		"--pilot-copy-confirmed",
+		"--selected-copy-confirmed",
 		"--game-closed-confirmed",
 	}
 	return args, pluginSHA, nil

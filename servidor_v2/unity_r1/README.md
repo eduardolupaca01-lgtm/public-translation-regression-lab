@@ -61,11 +61,11 @@ La batería de versiones de detección incluye Unity 1.6, 2.6, 3.5, 4.7, 5.6, 20
 
 ## Nombre y ubicación de producto
 
-El motor queda integrado directamente en `servidor_v2/unity_r1/`; no existe una subcarpeta `unity_e1/`. El nombre de producto, el paquete Python y el runtime distribuible son Unity R1. Los nombres de los ensamblados nativos `UnityE1.Mono.dll` y `UnityE1.IL2CPP.dll` se conservan como identificadores binarios internos porque el host del Servidor ya los consume; no representan un segundo motor ni una segunda instalación.
+El motor queda integrado directamente en `servidor_v2/unity_r1/`; no existe una subcarpeta `unity_r1/`. El nombre de producto, el paquete Python y el runtime distribuible son Unity R1. Los nombres de los ensamblados nativos `UnityR1.Mono.dll` y `UnityR1.IL2CPP.dll` se conservan como identificadores binarios internos porque el host del Servidor ya los consume; no representan un segundo motor ni una segunda instalación.
 
 ## Integración con el Servidor Windows
 
-El host Windows del Servidor integra Unity R1 mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. La pestaña UNITY sigue el patrón visual de los demás motores: un único campo visible para el EXE de la copia, el botón EXE, INSTALAR TRADUCTOR, Estado IA Traductora y el registro. Para preservar la verificación de piloto, al iniciar la instalación se solicita el EXE original en un diálogo secundario; no se muestra un segundo campo.
+El host Windows del Servidor integra Unity R1 mediante `unity_host.go`, `ui_unity_windows.go` y el worker empaquetado `UnityR1Runtime.exe`. La pestaña UNITY sigue el patrón visual de los demás motores: un único campo visible para el EXE de la copia, el botón EXE, INSTALAR TRADUCTOR, Estado IA Traductora y el registro. La instalación utiliza únicamente ese EXE seleccionado. Al pulsar INSTALAR TRADUCTOR, el Servidor verifica el ejecutable y su carpeta de datos, pide confirmar que se trata de una copia y crea un manifiesto reversible con hashes. No solicita un segundo EXE.
 
 El host comprueba que la copia está en una carpeta independiente, que el ejecutable coincide por SHA-256 y que existe evidencia de datos Unity. La instalación y restauración se limitan a la copia. Los botones JUGAR AHORA y CANCELAR aparecen durante la sesión cuando corresponde. La restauración queda bloqueada mientras el proceso del juego pueda seguir activo.
 
@@ -75,10 +75,10 @@ La integración de host, empaquetado y compilación está cubierta por CI. La ac
 
 ## Adaptador IL2CPP — alcance actual
 
-- Plugin independiente UnityE1.IL2CPP.dll, dirigido a .NET 6 y compilado contra BepInEx.Unity.IL2CPP 6.0.0-be.793.
+- Plugin independiente UnityR1.IL2CPP.dll, dirigido a .NET 6 y compilado contra BepInEx.Unity.IL2CPP 6.0.0-be.793.
 - Plataformas iniciales: Windows x64 y Linux x64.
 - Requiere una instalación BepInEx 6 IL2CPP existente y verificada, con runtime assembly, BepInEx.Core, LogOutput.log de la versión exacta y Doorstop nativo.
-- El instalador solo agrega UnityE1.IL2CPP.dll y un marcador E1 cuando hace falta. No descarga, reemplaza ni actualiza BepInEx.
+- El instalador solo agrega UnityR1.IL2CPP.dll y un marcador R1 cuando hace falta. No descarga, reemplaza ni actualiza BepInEx.
 - BasePlugin.AddComponent registra el runner IL2CPP; el runner bombea la presentación en el hilo principal.
 - Comparte el protocolo local cache-first y el OPUS del Servidor; no hace inferencia dentro de Unity.
 - CI compila el plugin IL2CPP y prueba el instalador, selección de perfil, hashes y restauración.

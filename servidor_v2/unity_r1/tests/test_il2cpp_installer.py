@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from unity_e1.il2cpp_installer import (
+from unity_r1.il2cpp_installer import (
     IL2CPP_LOADER_VERSION, IL2CPP_PLUGIN_RELATIVE,
     install_bepinex6_il2cpp_plugin, restore_bepinex6_il2cpp_plugin,
 )
@@ -40,7 +40,7 @@ class Il2CppInstallerTests(unittest.TestCase):
             )
             target = root / IL2CPP_PLUGIN_RELATIVE
             self.assertEqual(manifest["loader_version"], IL2CPP_LOADER_VERSION)
-            self.assertFalse(manifest["loader_installed_by_e1"])
+            self.assertFalse(manifest["loader_installed_by_r1"])
             self.assertTrue(target.is_file())
             self.assertEqual(target.read_bytes(), plugin)
             restored = restore_bepinex6_il2cpp_plugin(root, game_closed=True)

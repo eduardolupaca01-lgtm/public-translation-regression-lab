@@ -5,7 +5,7 @@ from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
-from unity_e1.unitypy_reader import read_binary_asset, scan_binary_assets, _unitypy_module
+from unity_r1.unitypy_reader import read_binary_asset, scan_binary_assets, _unitypy_module
 
 
 class FakeTextAsset:

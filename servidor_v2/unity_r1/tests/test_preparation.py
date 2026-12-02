@@ -3,9 +3,9 @@ import unittest
 import time
 from pathlib import Path
 
-from unity_e1.preparation import BackgroundWorker, PreparationSession, TransientOpusError
-from unity_e1.store import TranslationStore
-from unity_e1.presentation import PreparedPresenter
+from unity_r1.preparation import BackgroundWorker, PreparationSession, TransientOpusError
+from unity_r1.store import TranslationStore
+from unity_r1.presentation import PreparedPresenter
 
 
 class FakeOpus:

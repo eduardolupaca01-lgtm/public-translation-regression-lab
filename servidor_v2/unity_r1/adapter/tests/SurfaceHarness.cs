@@ -1,7 +1,7 @@
 using System;
 using System.Reflection;
 using System.Threading;
-using Servidor.UnityE1;
+using Servidor.UnityR1;
 
 namespace HarmonyLib
 {
@@ -205,7 +205,7 @@ internal static class SurfaceHarness
             panel = new object(),
             worldBound = new UnityEngine.Rect(100, 30)
         };
-        var surface = new UnityE1UiToolkitSurface(label);
+        var surface = new UnityR1UiToolkitSurface(label);
         Assert(surface.IsAlive, "UI Toolkit element with panel is alive");
         Assert(!surface.IsEditable, "UI Toolkit label is display-only");
         Assert(surface.TrySetText("JUGAR"), "UI Toolkit translation fitting the visual bounds is accepted");
@@ -220,7 +220,7 @@ internal static class SurfaceHarness
             worldBound = new UnityEngine.Rect(100, 30),
             parent = new UnityEngine.UIElements.TextField()
         };
-        var fieldSurface = new UnityE1UiToolkitSurface(field);
+        var fieldSurface = new UnityR1UiToolkitSurface(field);
         Assert(fieldSurface.IsEditable, "UI Toolkit TextField ancestor is detected");
         Assert(!fieldSurface.TrySetText("JUGADOR"), "UI Toolkit editable text is never changed");
     }
@@ -228,7 +228,7 @@ internal static class SurfaceHarness
     private static void TestNGuI()
     {
         var label = new UILabel("PLAY", 100, 30);
-        var surface = new UnityE1NGuISurface(label);
+        var surface = new UnityR1NGuISurface(label);
         Assert(surface.IsAlive, "NGUI label is alive");
         Assert(!surface.IsEditable, "NGUI display label is not editable");
         Assert(surface.TrySetText("JUGAR"), "NGUI printed-size measurement accepts fitting text");
@@ -238,13 +238,13 @@ internal static class SurfaceHarness
 
         var input = new UILabel("PLAYER", 100, 30);
         input.ParentInput = new UIInput();
-        Assert(new UnityE1NGuISurface(input).IsEditable, "NGUI UIInput ancestor is detected");
+        Assert(new UnityR1NGuISurface(input).IsEditable, "NGUI UIInput ancestor is detected");
     }
 
     private static void TestTextMesh()
     {
         var mesh = new UnityEngine.TextMesh("LONGER");
-        var surface = new UnityE1TextMeshSurface(mesh);
+        var surface = new UnityR1TextMeshSurface(mesh);
         Assert(surface.IsAlive, "TextMesh component is alive");
         Assert(surface.TrySetText("SHORT"), "TextMesh translation that does not grow mesh bounds is accepted");
         Assert(mesh.text == "SHORT", "TextMesh text is replaced");
@@ -254,46 +254,46 @@ internal static class SurfaceHarness
 
     private static void TestFactory()
     {
-        Assert(UnityE1SurfaceFactory.Create(new UnityEngine.TextMesh("A")) is UnityE1TextMeshSurface,
+        Assert(UnityR1SurfaceFactory.Create(new UnityEngine.TextMesh("A")) is UnityR1TextMeshSurface,
             "surface factory selects TextMesh adapter");
-        Assert(UnityE1SurfaceFactory.Create(new UILabel("A", 50, 20)) is UnityE1NGuISurface,
+        Assert(UnityR1SurfaceFactory.Create(new UILabel("A", 50, 20)) is UnityR1NGuISurface,
             "surface factory selects NGUI adapter");
-        Assert(UnityE1SurfaceFactory.Create(new UnityEngine.UIElements.TextElement()) is UnityE1UiToolkitSurface,
+        Assert(UnityR1SurfaceFactory.Create(new UnityEngine.UIElements.TextElement()) is UnityR1UiToolkitSurface,
             "surface factory selects UI Toolkit adapter");
     }
 
     private static void TestImGuiResolver()
     {
         var store = new FakePreparedStore("JUGAR");
-        var resolver = new UnityE1ValueResolver(store, UnityE1TextContract.Valid);
-        UnityE1ImGuiHooks.Configure(resolver, delegate(string value) { return "en"; });
+        var resolver = new UnityR1ValueResolver(store, UnityR1TextContract.Valid);
+        UnityR1ImGuiHooks.Configure(resolver, delegate(string value) { return "en"; });
 
         MethodInfo stringLabel = typeof(FakeGUI).GetMethod("Label", new Type[] { typeof(string) });
         object[] stringArgs = new object[] { "PLAY" };
-        UnityE1ImGuiHooks.BeforeLabel(stringLabel, stringArgs);
+        UnityR1ImGuiHooks.BeforeLabel(stringLabel, stringArgs);
         Assert((string)stringArgs[0] == "PLAY", "IMGUI cache miss keeps the original string");
         Assert(store.Completed.Wait(3000), "IMGUI resolver performs lookup on a worker thread");
         Assert(store.WorkerThreadId != Thread.CurrentThread.ManagedThreadId, "IMGUI lookup never blocks the Unity thread");
         resolver.Pump();
-        UnityE1ImGuiHooks.BeforeLabel(stringLabel, stringArgs);
+        UnityR1ImGuiHooks.BeforeLabel(stringLabel, stringArgs);
         Assert((string)stringArgs[0] == "JUGAR", "IMGUI string label uses cached translation on the next draw");
 
         var contentStore = new FakePreparedStore("INICIAR");
-        var contentResolver = new UnityE1ValueResolver(contentStore, UnityE1TextContract.Valid);
-        UnityE1ImGuiHooks.Configure(contentResolver, delegate(string value) { return "en"; });
+        var contentResolver = new UnityR1ValueResolver(contentStore, UnityR1TextContract.Valid);
+        UnityR1ImGuiHooks.Configure(contentResolver, delegate(string value) { return "en"; });
         MethodInfo contentLabel = typeof(FakeGUI).GetMethod("Label", new Type[] { typeof(UnityEngine.GUIContent) });
         var original = new UnityEngine.GUIContent("START", new object(), "Start game");
         object[] contentArgs = new object[] { original };
-        UnityE1ImGuiHooks.BeforeLabel(contentLabel, contentArgs);
+        UnityR1ImGuiHooks.BeforeLabel(contentLabel, contentArgs);
         Assert(contentStore.Completed.Wait(3000), "IMGUI GUIContent lookup completes asynchronously");
         contentResolver.Pump();
-        UnityE1ImGuiHooks.BeforeLabel(contentLabel, contentArgs);
+        UnityR1ImGuiHooks.BeforeLabel(contentLabel, contentArgs);
         var replaced = contentArgs[0] as UnityEngine.GUIContent;
         Assert(replaced != null && replaced.text == "INICIAR", "IMGUI GUIContent label uses cached translation");
         Assert(Object.ReferenceEquals(replaced.image, original.image), "IMGUI replacement preserves icon");
         Assert(replaced.tooltip == original.tooltip, "IMGUI replacement preserves tooltip");
         Assert(original.text == "START", "IMGUI does not mutate the game's shared GUIContent object");
-        UnityE1ImGuiHooks.Configure(null, null);
+        UnityR1ImGuiHooks.Configure(null, null);
     }
 
     public static int Main()
@@ -303,7 +303,7 @@ internal static class SurfaceHarness
         TestTextMesh();
         TestFactory();
         TestImGuiResolver();
-        Console.WriteLine("UNITY_E1_SURFACE_ASSERTIONS_PASSED=" + assertions);
+        Console.WriteLine("UNITY_R1_SURFACE_ASSERTIONS_PASSED=" + assertions);
         return 0;
     }
 }

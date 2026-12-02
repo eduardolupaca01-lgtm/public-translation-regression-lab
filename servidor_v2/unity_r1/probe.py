@@ -227,7 +227,7 @@ def _backend(root: Path, data_dir: Path) -> tuple[str, list[str]]:
 
 
 def _loader_version(root: Path, loader_id: str) -> str | None:
-    marker = root / "BepInEx" / "UnityE1.loader.json"
+    marker = root / "BepInEx" / "UnityR1.loader.json"
     if loader_id == "bepinex" and _regular_file(marker):
         try:
             import json
@@ -310,7 +310,7 @@ def _resolve_executable(value: str | os.PathLike[str]) -> Path:
             for candidate in sorted(macos.iterdir(), key=lambda p: p.name.casefold()):
                 if _regular_file(candidate) and binary_architecture(candidate)[0] != "unknown":
                     return candidate
-    raise ValueError("UNITY_E1_EXECUTABLE_INVALID")
+    raise ValueError("UNITY_R1_EXECUTABLE_INVALID")
 
 
 def inspect_game(executable: str | os.PathLike[str]) -> dict:
@@ -319,11 +319,11 @@ def inspect_game(executable: str | os.PathLike[str]) -> dict:
     runtime_root = exe.parent
     arch, arch_source = binary_architecture(exe)
     if arch == "unknown":
-        raise ValueError("UNITY_E1_EXECUTABLE_FORMAT_UNSUPPORTED")
+        raise ValueError("UNITY_R1_EXECUTABLE_FORMAT_UNSUPPORTED")
     platform = _platform_for(exe, arch_source)
     data_dir = _game_data_dir(runtime_root, exe)
     if data_dir is None:
-        raise ValueError("UNITY_E1_DATA_DIRECTORY_NOT_FOUND")
+        raise ValueError("UNITY_R1_DATA_DIRECTORY_NOT_FOUND")
     backend, backend_evidence = _backend(runtime_root, data_dir)
     versions = []
     version_sources = []
@@ -355,7 +355,7 @@ def inspect_game(executable: str | os.PathLike[str]) -> dict:
         except ValueError:
             pass
     return {
-        "schema": "unity-e1-probe-v1",
+        "schema": "unity-r1-probe-v1",
         "executable": str(exe),
         "game_root": str(runtime_root),
         "data_directory": str(data_dir),
