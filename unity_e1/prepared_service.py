@@ -84,6 +84,8 @@ class PreparedService:
                     return self._send(404, {"error": "route"})
                 if self.headers.get("Transfer-Encoding") is not None:
                     return self._send(400, {"error": "request"})
+                if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
+                    return self._send(415, {"error": "content-type"})
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     if not 0 < length <= 65536:
