@@ -20,8 +20,8 @@ permissions:
 
 jobs:
   unity-e1-core:
-    name: Unity E1 core (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Unity E1 core (\${{ matrix.os }})
+    runs-on: \${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Reject accidental private assets
+        run: python tools/publication_guard.py
       - name: Compile E1 Python modules
         run: python -m compileall -q unity_e1 tools/unity_e1_test_runner.py
       - name: Run all three E1 sections together
@@ -40,6 +42,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unity-e1-receipt-${{ matrix.os }}
+          name: unity-e1-receipt-\${{ matrix.os }}
           path: unity-e1-test-receipt.json
           if-no-files-found: warn
