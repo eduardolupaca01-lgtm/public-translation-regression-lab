@@ -49,23 +49,37 @@ namespace Servidor.UnityE1.Mono
             if (harmony == null || patchedTypeNames.Contains(typeName)) return;
             Type type = AccessTools.TypeByName(typeName);
             if (type == null) return;
-            PropertyInfo property = type.GetProperty("text", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            MethodInfo setter = property == null ? null : property.GetSetMethod(true);
-            if (setter == null) return;
-            harmony.Patch(setter, postfix: new HarmonyMethod(typeof(UnityE1MonoBootstrap).GetMethod(
-                "AfterTextSet", BindingFlags.Static | BindingFlags.NonPublic)));
-            patchedTypeNames.Add(typeName);
-            Logger.LogInfo("Unity E1 prepared-only adapter detected " + typeName + ".");
+            try
+            {
+                PropertyInfo property = type.GetProperty("text", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                MethodInfo setter = property == null ? null : property.GetSetMethod(true);
+                if (setter == null) return;
+                harmony.Patch(setter, postfix: new HarmonyMethod(typeof(UnityE1MonoBootstrap).GetMethod(
+                    "AfterTextSet", BindingFlags.Static | BindingFlags.NonPublic)));
+                patchedTypeNames.Add(typeName);
+                Logger.LogInfo("Unity E1 prepared-only adapter detected " + typeName + ".");
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("Unity E1 could not hook " + typeName + ": " + ex.GetType().Name);
+            }
         }
 
         private void Update()
         {
-            if (harmony != null && patchedTypeNames.Count < 2)
-                PatchAvailableTextTypes();
-            if (presenter == null) return;
-            applying = true;
-            try { presenter.Pump(); }
-            finally { applying = false; }
+            try
+            {
+                if (harmony != null && patchedTypeNames.Count < 2)
+                    PatchAvailableTextTypes();
+                if (presenter == null) return;
+                applying = true;
+                try { presenter.Pump(); }
+                finally { applying = false; }
+            }
+            catch
+            {
+                applying = false;
+            }
         }
 
         private static string SourceLanguage(string value)
