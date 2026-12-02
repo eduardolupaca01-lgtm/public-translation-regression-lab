@@ -13,7 +13,7 @@ from pathlib import Path
 from .unitypy_reader import BINARY_SUFFIXES, scan_binary_assets
 
 TEXT_SUFFIXES = {".json", ".csv", ".xml", ".yaml", ".yml", ".txt", ".ini", ".po", ".properties", ".strings", ".asset", ".prefab", ".unity", ".bytes", ".textasset"}
-SKIP_DIRS = {"ia traductora", ".git", "temp", "obj", "library", "logs", "crash reports"}
+SKIP_DIRS = {"ia traductora", "bepinex", "melonloader", ".git", "temp", "obj", "library", "logs", "crash reports"}
 MAX_FILES = 5000
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
