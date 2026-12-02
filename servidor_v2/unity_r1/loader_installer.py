@@ -184,7 +184,7 @@ def _read_existing_loader_version(root: Path) -> str | None:
 
 
 def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
-                  certification: str, loader_installed_by_e1: bool, archive_sha256: str | None,
+                  certification: str, loader_installed_by_r1: bool, archive_sha256: str | None,
                   *, loader_version: str = LOADER_VERSION, plugin_relative: str = PLUGIN_RELATIVE) -> dict:
     sidecar_manifest = root / INSTALL_MANIFEST_RELATIVE
     created_dirs: list[Path] = []
@@ -234,7 +234,7 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
             "schema": "unity-r1-loader-install-v1",
             "loader": "bepinex",
             "loader_version": loader_version,
-            "loader_installed_by_e1": bool(loader_installed_by_e1),
+            "loader_installed_by_r1": bool(loader_installed_by_r1),
             "profile_key": profile_key,
             "certification": certification,
             "archive_sha256": archive_sha256,
@@ -310,11 +310,11 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
     bepinex_dir = root / "BepInEx"
     if bepinex_dir.is_symlink():
         raise ValueError("UNITY_R1_EXISTING_LOADER_LINKED")
-    loader_installed_by_e1 = not _directory_exists(bepinex_dir)
+    loader_installed_by_r1 = not _directory_exists(bepinex_dir)
     archive_sha256 = None
     files: dict[str, bytes] = {}
 
-    if loader_installed_by_e1:
+    if loader_installed_by_r1:
         data = archive_bytes if archive_bytes is not None else (fetcher or _download)(asset["url"])
         archive_sha256 = _sha(data)
         if archive_sha256 != asset["sha256"]:
@@ -333,7 +333,7 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
             }, sort_keys=True) + "\n").encode("utf-8")
 
     marker_relative = LOADER_MARKER_RELATIVE
-    if marker_relative not in files and loader_installed_by_e1:
+    if marker_relative not in files and loader_installed_by_r1:
         files[marker_relative] = (json.dumps({
             "schema": "unity-r1-loader-marker-v1", "loader": "bepinex",
             "version": LOADER_VERSION, "owned_by_unity_r1": True,
@@ -343,7 +343,7 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
     if PLUGIN_RELATIVE in files:
         raise ValueError("UNITY_R1_LOADER_ARCHIVE_CONTAINS_PLUGIN_PATH")
     files[PLUGIN_RELATIVE] = plugin_dll
-    return _commit_files(root, files, profile["key"], "pilot" if pilot else "certified", loader_installed_by_e1, archive_sha256)
+    return _commit_files(root, files, profile["key"], "pilot" if pilot else "certified", loader_installed_by_r1, archive_sha256)
 
 
 def _directory_exists(path: Path) -> bool:
