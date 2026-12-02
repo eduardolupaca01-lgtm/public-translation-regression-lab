@@ -5,8 +5,8 @@ from .profiles import evaluate_profile
 from .probe import inspect_game
 from .presentation import PreparedPresenter
 from .store import TranslationStore
-from .installer import install_sidecar, restore_sidecar
 from .prepared_service import PreparedService
+from .loader_installer import install_bepinex5, restore_bepinex5
 
 
 class UnityE1Session:
@@ -19,19 +19,42 @@ class UnityE1Session:
         self.preparation = None
         self.presenter = None
         self.service = None
+        self.closed = False
 
-    def install(self, package: dict[str, bytes]):
-        return install_sidecar(self.report["game_root"], package, self.profile)
+    def install(self, plugin_dll: bytes, *, loader_archive: bytes | None = None):
+        if self.closed:
+            raise ValueError("UNITY_E1_SESSION_CLOSED")
+        return install_bepinex5(
+            self.report["game_root"],
+            self.report["architecture"],
+            plugin_dll,
+            self.profile,
+            archive_bytes=loader_archive,
+        )
 
     def prepare(self):
+        if self.closed:
+            raise ValueError("UNITY_E1_SESSION_CLOSED")
         if not self.profile["installable"]:
             raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
         inventory = scan_resources(self.report["game_root"], self.report["executable_sha256"])
-        self.preparation = PreparationSession(self.store, self.translator, self.report["executable_sha256"], inventory, self.model_id)
-        self.presenter = PreparedPresenter(self.store, self.preparation.game_id, self.preparation.plan_id, self.model_id)
-        return {"profile": self.profile, "inventory": inventory["counts"], "progress": self.preparation.progress()}
+        self.preparation = PreparationSession(
+            self.store, self.translator, self.report["executable_sha256"], inventory, self.model_id
+        )
+        self.presenter = PreparedPresenter(
+            self.store, self.preparation.game_id, self.preparation.plan_id, self.model_id
+        )
+        return {
+            "profile": self.profile,
+            "inventory": inventory["counts"],
+            "inventory_complete": inventory["complete"],
+            "binary_status": inventory["binary_status"],
+            "progress": self.preparation.progress(),
+        }
 
     def start_prepared_service(self, start_worker=True):
+        if self.closed:
+            raise ValueError("UNITY_E1_SESSION_CLOSED")
         if self.preparation is None:
             raise ValueError("UNITY_E1_PREPARATION_NOT_STARTED")
         if self.service is not None:
@@ -40,19 +63,31 @@ class UnityE1Session:
         port = self.service.start()
         return {"host": "127.0.0.1", "port": port, "token": self.service.token}
 
+    def play_now(self):
+        if self.preparation is None:
+            raise ValueError("UNITY_E1_PREPARATION_NOT_STARTED")
+        return self.preparation.play_now()
+
     def present(self, line: dict) -> str:
         if self.presenter is None:
             return line["text"]
         return self.presenter.present(line)
 
-    def restore(self):
+    def close(self, timeout: float = 10.0) -> bool:
+        if self.closed:
+            return True
         if self.service is not None:
-            self.service.close()
-            self.service = None
-        return restore_sidecar(self.report["game_root"])
-
-    def close(self):
-        if self.service is not None:
-            self.service.close()
+            if not self.service.close(timeout):
+                # Keep SQLite open while a background OPUS call may still use it.
+                return False
             self.service = None
         self.store.close()
+        self.closed = True
+        return True
+
+    def restore(self, *, game_closed: bool = False) -> dict:
+        if not game_closed:
+            return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_GAME_MUST_BE_CLOSED"]}
+        if not self.close():
+            return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_WORKER_STILL_RUNNING"]}
+        return restore_bepinex5(self.report["game_root"], game_closed=True)
