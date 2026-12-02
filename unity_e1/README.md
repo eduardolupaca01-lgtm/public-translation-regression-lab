@@ -80,3 +80,14 @@ Ningún perfil se marca como compatible hasta que exista recibo de instalación,
 - La compilación no certifica ningún juego. La aceptación real de Windows/Linux IL2CPP x64 sigue pendiente.
 
 El resto de plataformas, arquitecturas y versiones de loader permanece detectado pero no instalable por esta variante.
+
+
+## Diagnóstico y compatibilidad antes de instalar
+
+Unity E1 ofrece diagnósticos estructurados en español para errores de detección, loader, DLL/hash, arquitectura, permisos, servicio, OPUS y restauración. Cada diagnóstico incluye código, severidad, fase, explicación y acción recomendada.
+
+El informe de compatibilidad separa detección, soporte del adaptador, pre-chequeo del loader, cobertura UI y certificación. No declara un juego compatible por el mero hecho de reconocer su versión o compilar el plugin.
+
+La sesión expone diagnostics() y compatibility_report(); el adaptador ofrece diagnose(error, ...) para errores ocurridos antes de crear una sesión. Cuando el servicio local está activo, las rutas autenticadas GET /v1/diagnostics y GET /v1/compatibility están disponibles junto al progreso existente GET /v1/status.
+
+Todas las rutas requieren X-IA-Token, escuchan solo en 127.0.0.1 y rechazan Origin. La conexión del botón de estado del host queda aplazada a la integración autorizada.

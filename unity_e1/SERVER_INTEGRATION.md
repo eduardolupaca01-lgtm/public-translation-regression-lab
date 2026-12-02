@@ -90,3 +90,17 @@ UnityE1EngineAdapter.plugin_variant(report) y plugin_filename(report) exponen la
 El plugin IL2CPP deriva de BepInEx.Unity.IL2CPP.BasePlugin y registra un runner mediante AddComponent. El runner ejecuta el Pump de presentación en el hilo principal. Los lookups de red continúan en workers. La instalación IL2CPP requiere el runtime assembly, BepInEx.Core, la versión exacta en LogOutput.log y Doorstop nativo.
 
 Este cambio deja lista la variante y su contrato dentro del laboratorio de Unity E1. No registra aún Unity E1 en el host distribuible, no modifica el ejecutable del Servidor y no constituye la integración final.
+
+
+## 9. Diagnóstico disponible antes de integrar el host
+
+Unity E1 expone resultados estructurados sin modificar todavía el host distribuible:
+
+- UnityE1EngineAdapter.diagnose convierte errores de detección/instalación en un diagnóstico en español, incluso si no llegó a crearse una sesión.
+- UnityE1EngineAdapter.compatibility_report produce la matriz, los requisitos del loader, las superficies UI y el estado de certificación.
+- session.diagnostics combina último error, instalación, inventario, preparación y servicio.
+- GET /v1/diagnostics y GET /v1/compatibility están disponibles en el servicio local autenticado cuando la sesión está activa.
+
+El botón de estado del host podrá presentar title, message, code, severity, retryable y affected_path. Si la instalación falla antes de iniciar el servicio, el host debe conservar la sesión y consultar adapter.diagnostics(session); si falla la detección/creación de sesión, debe usar adapter.diagnose(error, phase="detection").
+
+Este contrato prepara el diagnóstico dentro del motor. No cambia botones ni ventanas del host, no registra Unity E1 en el Servidor y no inicia la integración final.

@@ -164,5 +164,17 @@
     "supported_architectures": [
       "x64"
     ]
+  },
+  "diagnostics": {
+    "schema": "unity-e1-diagnostic-v1",
+    "compatibility_report_schema": "unity-e1-compatibility-report-v1",
+    "session_report_schema": "unity-e1-session-diagnostics-v1",
+    "authenticated_endpoints": [
+      "/v1/diagnostics",
+      "/v1/compatibility"
+    ],
+    "installation_errors_actionable": true,
+    "real_game_certification_required": true,
+    "host_ui_integration": "deferred-until-explicit-authorization"
   }
 }

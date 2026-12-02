@@ -7,6 +7,15 @@ import threading
 import time
 
 
+def _record_session_error(session, error, phase):
+    recorder = getattr(session, "record_error", None)
+    if callable(recorder):
+        try:
+            recorder(error, phase)
+        except Exception:
+            pass
+
+
 class RunningUnityGame:
     def __init__(self, process, session, endpoint):
         self.process = process
@@ -107,7 +116,8 @@ class PendingUnityLaunch:
                 return self.running
             try:
                 process = self.popen_factory(self.command, cwd=self.cwd, env=self.process_env)
-            except Exception:
+            except Exception as exc:
+                _record_session_error(self.session, exc, "launch")
                 try:
                     self.session.close()
                     self.session.restore(game_closed=True)
@@ -137,7 +147,9 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
              and session.profile.get("state") == "pilot-eligible"
              and session.profile.get("pilot_available") is True)
     if not (certified or pilot):
-        raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
+        error = ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
+        _record_session_error(session, error, "launch")
+        raise error
     platform = session.report.get("platform")
     backend = session.report.get("backend")
     architecture = session.report.get("architecture")
@@ -169,7 +181,8 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
             str(cwd or session.report["game_root"]),
             process_env, popen_factory,
         )
-    except Exception:
+    except Exception as exc:
+        _record_session_error(session, exc, "preparation")
         try:
             session.close()
             session.restore(game_closed=True)
