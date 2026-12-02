@@ -67,7 +67,7 @@ class PreparationTests(unittest.TestCase):
         resumed.drain()
         self.assertEqual(len(self.opus.calls),5)
 
-    def test_unseen_runtime_text_is_queued_and_replaced_without_revisiting_scene(self):
+    def test_unseen_runtime_text_is_not_translated_during_gameplay(self):
         session=PreparationSession(self.store,self.opus,"game",{"units":units(1)},"model-a")
         session.drain()
         presenter=PreparedPresenter(self.store,"game",session.plan_id,"model-a")
@@ -77,27 +77,8 @@ class PreparationTests(unittest.TestCase):
         before=self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
         self.assertEqual(presenter.present(unseen),"PLAY NOW")
         after=self.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0]
-        self.assertEqual(after,before+1)
-        self.assertEqual(self.store.db.execute("SELECT runtime FROM jobs WHERE source='PLAY NOW'").fetchone()[0],1)
-        session.drain()
-        self.assertEqual(presenter.present(unseen),"JUGAR NOW")
-
-    def test_runtime_jobs_are_prioritized_over_background_inventory(self):
-        session=PreparationSession(self.store,self.opus,"game",{"units":units(55)},"model-a")
-        queued=session.enqueue_runtime_text("en","VISIBLE DIALOG")
-        self.assertTrue(queued["accepted"])
-        job=self.store.claim("game",session.plan_id,"model-a")
-        self.assertEqual(job["source"],"VISIBLE DIALOG")
-        self.assertEqual(job["runtime"],1)
-        self.store.finish(job["id"],job["lease"],"DIÁLOGO VISIBLE")
-
-    def test_runtime_enqueue_is_idempotent(self):
-        session=PreparationSession(self.store,self.opus,"game",{"units":units(1)},"model-a")
-        first=session.enqueue_runtime_text("en","NEW OPTION")
-        second=session.enqueue_runtime_text("en","NEW OPTION")
-        self.assertTrue(first["queued"])
-        self.assertFalse(second["queued"])
-        self.assertEqual(self.store.db.execute("SELECT count(*) FROM jobs WHERE runtime=1").fetchone()[0],1)
+        self.assertEqual(after,before)
+        self.assertIsNone(self.store.db.execute("SELECT 1 FROM jobs WHERE source='PLAY NOW'").fetchone())
 
     def test_background_worker_keeps_running_after_play_now(self):
         session=PreparationSession(self.store,self.opus,"game",{"units":units(8)},"model-a")
