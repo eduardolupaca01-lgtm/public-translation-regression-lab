@@ -1,0 +1,45 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from unity_e1.runtime import UnityE1Session
+from unity_e1.profiles import profile_key
+from unity_e1.tests.test_probe import make_pe
+
+
+class FakeOpus:
+    def translate(self, language, text):
+        return text.replace("PLAY", "JUGAR").replace("OPTIONS", "OPCIONES")
+
+
+class FullE1FlowTests(unittest.TestCase):
+    def test_three_sections_joined_in_one_clean_session(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            exe=root/"Demo.exe"; make_pe(exe)
+            data=root/"Demo_Data"; (data/"Managed").mkdir(parents=True)
+            (data/"Managed"/"UnityEngine.CoreModule.dll").write_bytes(b"managed")
+            (root/"UnityPlayer.dll").write_bytes(b"Unity 2022.3.17f1")
+            catalog=root/"Localization"/"en"; catalog.mkdir(parents=True)
+            (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
+            from unity_e1.probe import inspect_game
+            report=inspect_game(exe)
+            session=UnityE1Session(exe,root/"IA Traductora"/"cache.sqlite3",FakeOpus(),"model-e1",{profile_key(report)})
+            try:
+                manifest=session.install({"UnityE1.plugin":b"fixture-plugin"})
+                self.assertEqual(manifest["schema"],"unity-e1-install-v1")
+                started=session.prepare()
+                self.assertEqual(started["inventory"]["text_units"],2)
+                session.preparation.drain()
+                line={"id":"menu.play","context":"menu","language":"en","text":"PLAY"}
+                self.assertEqual(session.present(line),"JUGAR")
+                unknown={"id":"scene.unknown","context":"scene-new","language":"en","text":"PLAY NOW"}
+                self.assertEqual(session.present(unknown),"PLAY NOW")
+                self.assertEqual(session.store.db.execute("SELECT count(*) FROM jobs").fetchone()[0],2)
+                restored=session.restore()
+                self.assertTrue(restored["restored"])
+            finally:
+                session.close()
+
+
+if __name__ == "__main__": unittest.main()
