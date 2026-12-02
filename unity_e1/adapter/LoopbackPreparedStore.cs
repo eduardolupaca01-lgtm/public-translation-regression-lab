@@ -159,8 +159,8 @@ namespace Servidor.UnityE1
             return false;
         }
 
-        public bool TryGetPrepared(string lineId, string context, string sourceLanguage,
-            string sourceText, out string translatedText)
+        public bool TryGetPrepared(string sourceLanguage, string sourceText,
+            out string translatedText)
         {
             translatedText = null;
             if ((sourceLanguage != "en" && sourceLanguage != "ja") ||
