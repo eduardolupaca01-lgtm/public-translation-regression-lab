@@ -80,6 +80,26 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(after,before)
         self.assertIsNone(self.store.db.execute("SELECT 1 FROM jobs WHERE source='PLAY NOW'").fetchone())
 
+    def test_legacy_runtime_jobs_are_disabled_when_old_cache_is_reopened(self):
+        session=PreparationSession(self.store,self.opus,"game",{"units":units(1)},"model-a")
+        now=time.time()
+        self.store.db.execute(
+            """INSERT INTO jobs
+            (id,game_id,plan_id,model_id,line_id,context,language,source,state,priority,
+             created,updated,runtime,retry_after)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ("legacy-runtime","game",session.plan_id,"model-a","legacy-line","runtime",
+             "en","UNSEEN TEXT","pending",2,now,now,1,0)
+        )
+        self.store.close()
+        self.store=TranslationStore(self.path)
+        legacy=self.store.db.execute("SELECT state,error FROM jobs WHERE id='legacy-runtime'").fetchone()
+        self.assertEqual(legacy["state"],"rejected")
+        self.assertEqual(legacy["error"],"RUNTIME_TRANSLATION_DISABLED")
+        claimed=self.store.claim("game",session.plan_id,"model-a")
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["runtime"],0)
+
     def test_background_worker_keeps_running_after_play_now(self):
         session=PreparationSession(self.store,self.opus,"game",{"units":units(8)},"model-a")
         session.play_now()
