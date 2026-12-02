@@ -103,7 +103,9 @@ class PendingUnityLaunch:
     def cancel(self):
         if self.running is not None:
             raise RuntimeError("UNITY_E1_GAME_ALREADY_LAUNCHED")
-        return self.session.close()
+        if not self.session.close():
+            return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_WORKER_DID_NOT_STOP"]}
+        return self.session.restore(game_closed=True)
 
 
 def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
@@ -135,7 +137,11 @@ def prepare_game(session, plugin_dll: bytes, plugin_sha256: str, args=None, *,
             process_env, popen_factory,
         )
     except Exception:
-        session.close()
+        try:
+            session.close()
+            session.restore(game_closed=True)
+        except Exception:
+            pass
         raise
 
 
