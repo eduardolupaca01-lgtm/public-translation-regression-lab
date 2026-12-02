@@ -7,15 +7,15 @@ using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 using UnityEngine;
 
-namespace Servidor.UnityE1.IL2CPP
+namespace Servidor.UnityR1.IL2CPP
 {
-    [BepInPlugin("servidor.ia.unity.e1.il2cpp", "IA Traductora Unity E1 IL2CPP", "0.1.0")]
-    public sealed class UnityE1Il2CppBootstrap : BasePlugin
+    [BepInPlugin("servidor.ia.unity.e1.il2cpp", "IA Traductora Unity R1 IL2CPP", "0.1.0")]
+    public sealed class UnityR1Il2CppBootstrap : BasePlugin
     {
-        private static UnityE1Il2CppBootstrap host;
+        private static UnityR1Il2CppBootstrap host;
         private Harmony harmony;
         private PreparedTextPresenter presenter;
-        private UnityE1ValueResolver valueResolver;
+        private UnityR1ValueResolver valueResolver;
         private bool applying;
         private int patchProbeFrame;
         private readonly HashSet<string> patchedTypeNames = new HashSet<string>(StringComparer.Ordinal);
@@ -25,23 +25,23 @@ namespace Servidor.UnityE1.IL2CPP
         public override void Load()
         {
             host = this;
-            string portValue = Environment.GetEnvironmentVariable("IA_UNITY_E1_PORT");
-            string token = Environment.GetEnvironmentVariable("IA_UNITY_E1_TOKEN");
+            string portValue = Environment.GetEnvironmentVariable("IA_UNITY_R1_PORT");
+            string token = Environment.GetEnvironmentVariable("IA_UNITY_R1_TOKEN");
             int port;
             if (!Int32.TryParse(portValue, out port) || port < 1024 || port > 65535 || !IsSessionToken(token))
             {
-                Log.LogWarning("Unity E1 IL2CPP session is not supplied by the Server; presentation remains inactive.");
+                Log.LogWarning("Unity R1 IL2CPP session is not supplied by the Server; presentation remains inactive.");
                 return;
             }
             LoopbackPreparedStore store = new LoopbackPreparedStore(port, token);
-            presenter = new PreparedTextPresenter(store, UnityE1TextContract.Valid);
-            valueResolver = new UnityE1ValueResolver(store, UnityE1TextContract.Valid);
-            UnityE1ImGuiHooks.Configure(valueResolver, SourceLanguage);
+            presenter = new PreparedTextPresenter(store, UnityR1TextContract.Valid);
+            valueResolver = new UnityR1ValueResolver(store, UnityR1TextContract.Valid);
+            UnityR1ImGuiHooks.Configure(valueResolver, SourceLanguage);
             harmony = new Harmony("servidor.ia.unity.e1.il2cpp");
             PatchAvailableTextTypes();
             PatchImGuiMethods();
-            AddComponent<UnityE1Il2CppRunner>();
-            Log.LogInfo("Unity E1 IL2CPP adapter initialized with the Server-owned prepared-text session.");
+            AddComponent<UnityR1Il2CppRunner>();
+            Log.LogInfo("Unity R1 IL2CPP adapter initialized with the Server-owned prepared-text session.");
         }
 
         internal static void PumpHost()
@@ -98,9 +98,9 @@ namespace Servidor.UnityE1.IL2CPP
                 if (typeName == "TMPro.TMP_Text") patched = PatchStringSetTextMethods(type) || patched;
                 if (!patched) return;
                 patchedTypeNames.Add(typeName);
-                Log.LogInfo("Unity E1 IL2CPP adapter detected " + typeName + ".");
+                Log.LogInfo("Unity R1 IL2CPP adapter detected " + typeName + ".");
             }
-            catch (Exception ex) { Log.LogWarning("Unity E1 IL2CPP could not hook " + typeName + ": " + ex.GetType().Name); }
+            catch (Exception ex) { Log.LogWarning("Unity R1 IL2CPP could not hook " + typeName + ": " + ex.GetType().Name); }
         }
 
         private bool PatchStringSetTextMethods(Type type)
@@ -113,7 +113,7 @@ namespace Servidor.UnityE1.IL2CPP
                 ParameterInfo[] parameters = method.GetParameters();
                 if (parameters.Length == 0 || parameters[0].ParameterType != typeof(string)) continue;
                 try { patched = PatchMethod(method) || patched; }
-                catch (Exception ex) { Log.LogWarning("Unity E1 IL2CPP could not hook TMP SetText: " + ex.GetType().Name); }
+                catch (Exception ex) { Log.LogWarning("Unity R1 IL2CPP could not hook TMP SetText: " + ex.GetType().Name); }
             }
             return patched;
         }
@@ -121,7 +121,7 @@ namespace Servidor.UnityE1.IL2CPP
         private bool PatchMethod(MethodInfo method)
         {
             if (method == null || harmony == null || patchedMethods.Contains(method)) return false;
-            harmony.Patch(method, postfix: new HarmonyMethod(typeof(UnityE1Il2CppBootstrap).GetMethod(
+            harmony.Patch(method, postfix: new HarmonyMethod(typeof(UnityR1Il2CppBootstrap).GetMethod(
                 "AfterTextSet", BindingFlags.Static | BindingFlags.NonPublic)));
             patchedMethods.Add(method);
             return true;
@@ -156,12 +156,12 @@ namespace Servidor.UnityE1.IL2CPP
                 if (!displayText) continue;
                 try
                 {
-                    harmony.Patch(method, prefix: new HarmonyMethod(typeof(UnityE1ImGuiHooks).GetMethod(
+                    harmony.Patch(method, prefix: new HarmonyMethod(typeof(UnityR1ImGuiHooks).GetMethod(
                         "BeforeLabel", BindingFlags.Static | BindingFlags.Public)));
                     patchedMethods.Add(method);
                     patched = true;
                 }
-                catch (Exception ex) { Log.LogWarning("Unity E1 IL2CPP could not hook IMGUI Label: " + ex.GetType().Name); }
+                catch (Exception ex) { Log.LogWarning("Unity R1 IL2CPP could not hook IMGUI Label: " + ex.GetType().Name); }
             }
             if (patched) patchedImGuiTypes.Add(typeName);
         }
@@ -189,11 +189,11 @@ namespace Servidor.UnityE1.IL2CPP
 
         private static void AfterTextSet(object __instance)
         {
-            UnityE1Il2CppBootstrap current = host;
+            UnityR1Il2CppBootstrap current = host;
             if (current == null || current.applying || current.presenter == null || __instance == null) return;
             try
             {
-                IUnityTextSurface surface = UnityE1SurfaceFactory.Create(__instance);
+                IUnityTextSurface surface = UnityR1SurfaceFactory.Create(__instance);
                 if (!surface.IsAlive || surface.IsEditable) return;
                 string source = surface.CurrentText;
                 string language = SourceLanguage(source);
@@ -206,7 +206,7 @@ namespace Servidor.UnityE1.IL2CPP
         public override bool Unload()
         {
             if (harmony != null) harmony.UnpatchSelf();
-            UnityE1ImGuiHooks.Configure(null, null);
+            UnityR1ImGuiHooks.Configure(null, null);
             presenter = null;
             valueResolver = null;
             host = null;
@@ -214,9 +214,9 @@ namespace Servidor.UnityE1.IL2CPP
         }
     }
 
-    public sealed class UnityE1Il2CppRunner : MonoBehaviour
+    public sealed class UnityR1Il2CppRunner : MonoBehaviour
     {
-        public UnityE1Il2CppRunner(IntPtr ptr) : base(ptr) { }
-        public void Update() { UnityE1Il2CppBootstrap.PumpHost(); }
+        public UnityR1Il2CppRunner(IntPtr ptr) : base(ptr) { }
+        public void Update() { UnityR1Il2CppBootstrap.PumpHost(); }
     }
 }
