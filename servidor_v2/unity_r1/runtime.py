@@ -29,7 +29,7 @@ class UnityR1Session:
             certified_profiles = load_certified_profiles(registry)
         self.certified_profiles = set(certified_profiles)
         self.selected_copy_confirmed = selected_copy_confirmed is True
-        self.selected_copy_confirmed = self.selected_copy_confirmed
+        self.selected_copy_confirmed = selected_copy_confirmed is True
         self.profile = evaluate_profile(self.report, self.certified_profiles)
         self.store = TranslationStore(store_path)
         self.translator = translator
@@ -63,7 +63,7 @@ class UnityR1Session:
                 result = install_bepinex5(
                     self.report["game_root"], self.report["architecture"], plugin_dll, self.profile,
                     expected_plugin_sha256=plugin_sha256, archive_bytes=loader_archive,
-                    allow_pilot=self.selected_copy_confirmed and self.selected_copy_confirmed,
+                    allow_pilot=self.selected_copy_confirmed,
                     selected_copy_confirmed=self.selected_copy_confirmed,
                 )
             elif self.report.get("backend") == "il2cpp":
@@ -91,7 +91,7 @@ class UnityR1Session:
             raise error
         try:
             if not self.profile.get("installable") and not (
-                self.selected_copy_confirmed and self.selected_copy_confirmed and self.profile.get("pilot_available")
+                self.selected_copy_confirmed and self.profile.get("pilot_available")
             ):
                 raise ValueError("UNITY_R1_PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED")
             inventory = scan_resources(self.report["game_root"], self.report["executable_sha256"])
