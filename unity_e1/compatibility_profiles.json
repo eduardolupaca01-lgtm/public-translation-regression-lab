@@ -99,5 +99,6 @@
       "state": "not-implemented"
     }
   },
-  "certified_profiles": []
+  "certified_profiles": [],
+  "acceptance_receipts": []
 }
