@@ -12,7 +12,7 @@ from unity_r1.tests.test_probe import make_pe
 class FakeOpus:
     engine_id = "opus-local"
     is_local = True
-    model_id = "model-e1"
+    model_id = "model-r1"
     def translate(self, language, text):
         return text.replace("PLAY", "JUGAR").replace("OPTIONS", "OPCIONES")
     def validate_translation(self, language, source, translated):
@@ -41,7 +41,7 @@ class UnityR1FlowTests(unittest.TestCase):
                 encoding="utf-8",
             )
             plugin=b"MZ" + (b"\\0" * 510)
-            blocked=UnityR1Session(exe,root/"cache-blocked.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set())
+            blocked=UnityR1Session(exe,root/"cache-blocked.sqlite3",SharedOpusAdapter(FakeOpus()),"model-r1",set())
             try:
                 self.assertEqual(blocked.profile["state"],"pilot-eligible")
                 with self.assertRaisesRegex(ValueError,"PROFILE_NOT_CERTIFIED_OR_PILOT_CONFIRMED"):
@@ -50,7 +50,7 @@ class UnityR1FlowTests(unittest.TestCase):
                 blocked.close()
 
             selected=UnityR1Session(
-                exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",
+                exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-r1",
                 set(),pilot_confirmed=True,
             )
             try:
@@ -91,7 +91,7 @@ class UnityR1FlowTests(unittest.TestCase):
                 exe,
                 workspace / "cache-il2cpp.sqlite3",
                 SharedOpusAdapter(FakeOpus()),
-                "model-e1",
+                "model-r1",
                 set(),
                 pilot_confirmed=True,
             )
@@ -101,7 +101,7 @@ class UnityR1FlowTests(unittest.TestCase):
                 self.assertEqual(session.report["backend"], "il2cpp")
                     manifest = session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
                 self.assertEqual(manifest["loader_version"], "6.0.0-be.793")
-                self.assertFalse(manifest["loader_installed_by_e1"])
+                self.assertFalse(manifest["loader_installed_by_r1"])
                 self.assertTrue(plugin_path.is_file())
                 restored = session.restore(game_closed=True)
                 self.assertTrue(restored["restored"])
@@ -128,7 +128,7 @@ class UnityR1FlowTests(unittest.TestCase):
             (catalog/"strings.csv").write_text("id,context,language,text\nmenu.play,menu,en,PLAY\nmenu.options,menu,en,OPTIONS\n",encoding="utf-8")
             from unity_r1.probe import inspect_game
             report=inspect_game(exe)
-            session=UnityR1Session(exe,root/"IA Traductora"/"cache.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",{profile_key(report)})
+            session=UnityR1Session(exe,root/"IA Traductora"/"cache.sqlite3",SharedOpusAdapter(FakeOpus()),"model-r1",{profile_key(report)})
             plugin = b"MZ" + (b"\0" * 510)
             try:
                 manifest=session.install(plugin, plugin_sha256=hashlib.sha256(plugin).hexdigest())
