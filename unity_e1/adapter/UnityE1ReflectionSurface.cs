@@ -1,0 +1,179 @@
+// Reflection-based UI surface avoids compile-time dependencies on individual
+// Unity UI packages. Only components exposing preferred dimensions are modified.
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+
+namespace Servidor.UnityE1
+{
+    public sealed class UnityE1ReflectionSurface : IUnityTextSurface
+    {
+        private readonly object component;
+        private readonly Type componentType;
+        private sealed class Snapshot
+        {
+            public string Text;
+            public object FontSize;
+        }
+
+        public UnityE1ReflectionSurface(object value)
+        {
+            component = value;
+            componentType = value == null ? null : value.GetType();
+        }
+
+        private PropertyInfo Property(string name)
+        {
+            return componentType == null ? null : componentType.GetProperty(name,
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        }
+
+        private object Get(string name)
+        {
+            PropertyInfo p = Property(name);
+            return p == null ? null : p.GetValue(component, null);
+        }
+
+        private bool Set(string name, object value)
+        {
+            PropertyInfo p = Property(name);
+            if (p == null || !p.CanWrite) return false;
+            try
+            {
+                object converted = value;
+                if (value != null && p.PropertyType != value.GetType())
+                    converted = Convert.ChangeType(value, p.PropertyType);
+                p.SetValue(component, converted, null);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public string CacheKey
+        {
+            get
+            {
+                if (component == null) return null;
+                try
+                {
+                    MethodInfo id = componentType.GetMethod("GetInstanceID", Type.EmptyTypes);
+                    return id == null ? component.GetHashCode().ToString() : id.Invoke(component, null).ToString();
+                }
+                catch { return null; }
+            }
+        }
+
+        public string CurrentText { get { return Get("text") as string; } }
+
+        public bool IsAlive
+        {
+            get
+            {
+                if (component == null || componentType == null) return false;
+                try
+                {
+                    object gameObject = Get("gameObject");
+                    if (gameObject == null) return false;
+                    PropertyInfo active = gameObject.GetType().GetProperty("activeInHierarchy");
+                    return active == null || Convert.ToBoolean(active.GetValue(gameObject, null));
+                }
+                catch { return false; }
+            }
+        }
+
+        public bool IsEditable
+        {
+            get
+            {
+                if (component == null) return true;
+                string[] inputTypes = { "UnityEngine.UI.InputField", "TMPro.TMP_InputField" };
+                MethodInfo getParent = componentType.GetMethod("GetComponentInParent", new Type[] { typeof(Type) });
+                if (getParent == null) return false;
+                foreach (string name in inputTypes)
+                {
+                    Type inputType = AccessTools.TypeByName(name);
+                    if (inputType == null) continue;
+                    try
+                    {
+                        if (getParent.Invoke(component, new object[] { inputType }) != null)
+                            return true;
+                    }
+                    catch { }
+                }
+                return false;
+            }
+        }
+
+        public object CaptureLayout()
+        {
+            Snapshot snapshot = new Snapshot();
+            snapshot.Text = CurrentText;
+            snapshot.FontSize = Get("fontSize");
+            return snapshot;
+        }
+
+        private static float Number(object value)
+        {
+            try { return Convert.ToSingle(value); }
+            catch { return 0f; }
+        }
+
+        public bool TrySetText(string value)
+        {
+            if (!IsAlive || IsEditable || String.IsNullOrEmpty(value) ||
+                Property("preferredWidth") == null || Property("preferredHeight") == null ||
+                Property("rectTransform") == null || Property("fontSize") == null)
+                return false;
+
+            object rectTransform = Get("rectTransform");
+            if (rectTransform == null) return false;
+            PropertyInfo rectProperty = rectTransform.GetType().GetProperty("rect");
+            if (rectProperty == null) return false;
+            object rect = rectProperty.GetValue(rectTransform, null);
+            if (rect == null) return false;
+            float width = Number(rect.GetType().GetProperty("width").GetValue(rect, null));
+            float height = Number(rect.GetType().GetProperty("height").GetValue(rect, null));
+            if (width <= 0 || height <= 0) return false;
+
+            object originalFont = Get("fontSize");
+            float originalSize = Number(originalFont);
+            if (originalSize <= 0) return false;
+            string originalText = CurrentText;
+            if (originalText == null) return false;
+
+            if (!Set("text", value)) return false;
+            float preferredWidth = Number(Get("preferredWidth"));
+            float preferredHeight = Number(Get("preferredHeight"));
+            if (preferredWidth <= width + 0.1f && preferredHeight <= height + 0.1f)
+                return true;
+
+            float scaleX = preferredWidth <= 0 ? 1f : width / preferredWidth;
+            float scaleY = preferredHeight <= 0 ? 1f : height / preferredHeight;
+            float selectedSize = originalSize * Math.Min(scaleX, scaleY);
+            float minimum = Math.Min(originalSize, 12f);
+            if (selectedSize < minimum) selectedSize = minimum;
+            if (selectedSize >= originalSize) selectedSize = originalSize - 1f;
+
+            if (selectedSize > 0 && Set("fontSize", selectedSize))
+            {
+                preferredWidth = Number(Get("preferredWidth"));
+                preferredHeight = Number(Get("preferredHeight"));
+                if (preferredWidth <= width + 0.1f && preferredHeight <= height + 0.1f)
+                    return true;
+            }
+
+            Set("text", originalText);
+            if (originalFont != null) Set("fontSize", originalFont);
+            return false;
+        }
+
+        public void Restore(object value)
+        {
+            Snapshot snapshot = value as Snapshot;
+            if (snapshot == null || !IsAlive || IsEditable) return;
+            Set("text", snapshot.Text);
+            if (snapshot.FontSize != null) Set("fontSize", snapshot.FontSize);
+        }
+    }
+}
