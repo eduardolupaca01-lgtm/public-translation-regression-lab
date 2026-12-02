@@ -30,10 +30,8 @@ def _decode_text(value: Any) -> str | None:
         raw = bytes(value)
         if not raw or len(raw) > MAX_STRING_CHARS * 4:
             return None
-        try:
-            return raw.decode("utf-8-sig", "strict")
-        except UnicodeDecodeError:
-            return None
+        from .inventory import decode_resource_text
+        return decode_resource_text(raw)
     return None
 
 
