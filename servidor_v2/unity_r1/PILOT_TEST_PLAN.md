@@ -1,4 +1,4 @@
-# Unity E1 — plan de prueba piloto reversible
+# Unity R1 — plan de prueba piloto reversible
 
 Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL2CPP x64 con BepInEx 6.0.0-be.793 existente. No certifica otros runtimes, arquitecturas, loaders ni plataformas.
 
@@ -38,7 +38,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 5. Si el loader falta, está en otra versión o falta un componente, abortar sin escribir archivos. Unity E1 no instala ni actualiza BepInEx 6.
 6. Instalar solo UnityE1.IL2CPP.dll y el marcador/recibo E1. Verificar que el hash del plugin coincide con el paquete.
 7. Iniciar el juego y comprobar que BepInEx carga el plugin, Il2CppInterop se inicializa y el runner ejecuta el Pump en el hilo principal.
-8. Probar las superficies UI presentes, los controles editables, las dimensiones y un texto no inventariado que pase por la cola OPUS local y sustituya el texto en el mismo control.
+8. Probar las superficies UI presentes, los controles editables, las dimensiones y los textos incluidos en el inventario previo se presenten desde SQLite; los cache miss conserven el original sin iniciar traducción durante el juego.
 9. Confirmar que no se ejecuta inferencia en el hilo de Unity y que los fallos conservan el texto original.
 10. Cerrar el juego, detener el worker y el servicio, y restaurar. Solo se deben retirar el plugin y el marcador creados por E1; BepInEx 6 y Doorstop deben permanecer intactos.
 
@@ -48,7 +48,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 - Clave exacta del perfil y estado pilot.
 - Hash SHA-256 del paquete, del plugin y del ejecutable.
 - Recibo de preparación con cantidad de recursos encontrados, preparados, pendientes y rechazados.
-- Contadores de textos observados, cache hits, runtime enqueued, traducciones válidas, deduplicaciones y fallos.
+- Contadores de textos inventariados, preparados, pendientes, cache hits, cache miss, rechazados y errores de lectura.
 - Evidencia de cada superficie UI presente y de que los controles de entrada se excluyeron.
 - LogOutput.log de BepInEx y log del Servidor/OPUS, sin tokens ni secretos.
 - Capturas del mismo menú o diálogo antes/después, sin incluir datos privados.
@@ -57,7 +57,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 
 ## Criterio de aceptación
 
-El piloto solo se considera satisfactorio si el juego inicia y cierra sin errores, las superficies presentes se traducen correctamente, un texto no inventariado se traduce durante su primera aparición sin repetir la escena, el resultado reemplaza el texto en el mismo control, los campos editables no se alteran, los fallos conservan el original, el OPUS real responde localmente y la restauración termina sin conflictos.
+El piloto solo se considera satisfactorio si el juego inicia y cierra sin errores, las superficies presentes se traducen correctamente, ningún cache miss invoque traducción durante la partida y los textos inventariables estén preparados antes del juego, el resultado reemplaza el texto en el mismo control, los campos editables no se alteran, los fallos conservan el original, el OPUS real responde localmente y la restauración termina sin conflictos.
 
 Un piloto satisfactorio aporta evidencia para solicitar la certificación de ese perfil exacto. No certifica automáticamente otras versiones Unity, arquitecturas, juegos, frameworks UI ni IL2CPP.
 
