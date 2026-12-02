@@ -318,7 +318,7 @@ func unitySessionArgs(paths unityAssetPaths, gameExe, pluginFilename string, par
 		"--plugin-dll", pluginPath,
 		"--plugin-sha256", pluginSHA,
 		"--parent-pid", strconv.Itoa(parentPID),
-		"--pilot-confirmed",
+		"--selected-copy-confirmed",
 		"--game-closed-confirmed",
 	}
 	return args, pluginSHA, nil
