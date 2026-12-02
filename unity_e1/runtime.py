@@ -110,6 +110,7 @@ class UnityE1Session:
             expected_plugin_sha256=plugin_sha256,
             archive_bytes=loader_archive,
             allow_pilot=self.pilot_confirmed and self.pilot_copy_confirmed,
+            pilot_copy_verified=self.pilot_copy_confirmed,
         )
 
     def prepare(self):
