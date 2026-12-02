@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -264,6 +265,8 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 	var result unityInspection
 	command := exec.Command(runtimePath, "--inspect", "--game-exe", gameExe)
 	unityPrepareProcess(command)
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
 	output, runErr := command.Output()
 	for _, line := range strings.Split(string(output), "\n") {
 		line = strings.TrimSpace(line)
@@ -278,7 +281,12 @@ func unityInspectExecutable(runtimePath, gameExe string) (unityInspection, error
 		return result, unityDiagnosticError(result.Diagnostic)
 	}
 	if runErr != nil {
-		return result, errors.New("UNITY_R1_INSPECTION_PROCESS_FAILED")
+		detail := strings.TrimSpace(stderr.String())
+		detail = strings.ReplaceAll(detail, runtimePath, "[runtime]")
+		detail = strings.ReplaceAll(detail, gameExe, "[game]")
+		if len(detail) > 600 { detail = detail[:600] }
+		if detail == "" { detail = "sin detalle adicional en stderr" }
+		return result, fmt.Errorf("UNITY_R1_INSPECTION_PROCESS_FAILED: %v; %s", runErr, detail)
 	}
 	if result.Event != "inspection" {
 		return result, errors.New("UNITY_R1_INSPECTION_RESPONSE_INVALID")
