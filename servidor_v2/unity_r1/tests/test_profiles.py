@@ -1,5 +1,5 @@
 import unittest
-from unity_e1.profiles import SUPPORTED_IL2CPP_LOADER_VERSION, evaluate_profile, profile_key
+from unity_r1.profiles import SUPPORTED_IL2CPP_LOADER_VERSION, evaluate_profile, profile_key
 
 
 def report(platform="windows", backend="il2cpp", architecture="x64", loader_version=SUPPORTED_IL2CPP_LOADER_VERSION):
@@ -11,7 +11,7 @@ def report(platform="windows", backend="il2cpp", architecture="x64", loader_vers
     }
 
 
-class UnityE1ProfileTests(unittest.TestCase):
+class UnityR1ProfileTests(unittest.TestCase):
     def test_windows_and_linux_il2cpp_x64_with_exact_loader_are_pilot_eligible(self):
         for platform in ("windows", "linux"):
             result = evaluate_profile(report(platform=platform))
