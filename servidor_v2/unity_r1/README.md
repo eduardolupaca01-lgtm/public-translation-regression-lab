@@ -103,3 +103,5 @@ Todas las rutas requieren X-IA-Token, escuchan solo en 127.0.0.1 y rechazan Orig
 El catálogo ERRORS cubre los códigos de fallo emitidos por los módulos del motor; la prueba automatizada detecta códigos nuevos sin traducción para evitar regresiones. El informe expone la política de versiones Unity (detección de todas las versiones identificables, sin lista blanca), las combinaciones detectadas pero no instalables y los requisitos exactos de cada loader.
 
 La matriz nativa es Windows Mono x86/x64 con BepInEx 5.4.23.6 y Windows/Linux IL2CPP x64 con BepInEx 6.0.0-be.793 preinstalado. Las demás combinaciones se detectan pero no se modifican. Ninguna fila queda certificada solo por compilar o pasar un harness; se exige un recibo de juego real para el perfil exacto.
+
+<!-- Unity R1 integration verification trigger: exhaustive inventory and prepared-only build -->
