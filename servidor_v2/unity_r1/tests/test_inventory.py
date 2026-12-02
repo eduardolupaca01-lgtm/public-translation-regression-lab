@@ -99,6 +99,25 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(report["binary_status"], {"partial": 1})
             self.assertFalse(report["complete"])
 
+    def test_inventory_scans_all_supported_files_without_default_count_ceiling(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for index in range(12):
+                folder = root / f"part-{index:02d}"
+                folder.mkdir()
+                (folder / "strings.json").write_text(
+                    json.dumps({"text": f"PLAY OPTION {index}", "language": "en"}),
+                    encoding="utf-8",
+                )
+            report = scan_resources(root, "game", max_files=None, max_total_bytes=None, include_binary_assets=False)
+            self.assertEqual(report["counts"]["files_read"], 12)
+            self.assertEqual(report["counts"]["text_units"], 12)
+            self.assertTrue(report["complete"])
+
+    def test_latin_ui_text_without_english_cue_is_included(self):
+        from unity_e1.inventory import source_language
+        self.assertEqual(source_language("The mysterious phrase"), "en")
+
     def test_invalid_utf8_and_malformed_json_are_ignored(self):
         self.assertEqual(parse_text_resource(b"\xff\xfe", "g", "bad.json"), [])
         self.assertEqual(parse_text_resource(b"{not-json", "g", "bad.json"), [])
