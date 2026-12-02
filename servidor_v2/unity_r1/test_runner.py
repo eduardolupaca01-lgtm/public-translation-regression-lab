@@ -8,14 +8,29 @@ if str(SERVER_ROOT) not in sys.path:
     sys.path.insert(0, str(SERVER_ROOT))
 import unity_r1  # noqa: F401; registers the temporary legacy import alias for existing tests.
 loader = unittest.TestLoader()
+discovered = loader.discover(str(ROOT / "tests"), pattern="test_*.py", top_level_dir=str(SERVER_ROOT))
 if len(sys.argv) > 1:
-    # Focused CI mode: run only the regressions affected by the current change.
+    # Focused CI mode: discover definitions but execute only the named test IDs.
     # The full suite remains available locally with no arguments.
-    suite = unittest.TestSuite()
-    for test_name in sys.argv[1:]:
-        suite.addTests(loader.loadTestsFromName(test_name))
+    def flatten(suite):
+        for item in suite:
+            if isinstance(item, unittest.TestSuite):
+                yield from flatten(item)
+            else:
+                yield item
+    selectors = sys.argv[1:]
+    selected = [
+        test for test in flatten(discovered)
+        if any(test.id() == selector or test.id().endswith(selector) for selector in selectors)
+    ]
+    missing = [selector for selector in selectors if not any(
+        test.id() == selector or test.id().endswith(selector) for test in selected
+    )]
+    if missing:
+        raise SystemExit("UNITY_R1_FOCUSED_TEST_NOT_FOUND: " + ", ".join(missing))
+    suite = unittest.TestSuite(selected)
 else:
-    suite = loader.discover(str(ROOT / "tests"), pattern="test_*.py", top_level_dir=str(SERVER_ROOT))
+    suite = discovered
 result = unittest.TestResult()
 started = time.time()
 suite.run(result)
