@@ -1,5 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using Servidor.UnityE1;
 
@@ -135,6 +140,95 @@ internal sealed class BlockingPreparedStore : IPreparedTranslationStore
     }
 }
 
+internal sealed class FakeLoopbackServer : IDisposable
+{
+    private readonly TcpListener listener;
+    private readonly Thread thread;
+    private readonly string response;
+    public int Port { get; private set; }
+    public string RequestPath { get; private set; }
+    public string RequestToken { get; private set; }
+    public string RequestBody { get; private set; }
+
+    public FakeLoopbackServer(string jsonResponse)
+    {
+        response = jsonResponse;
+        listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        thread = new Thread(Serve);
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
+    private void Serve()
+    {
+        try
+        {
+            using (TcpClient client = listener.AcceptTcpClient())
+            using (NetworkStream stream = client.GetStream())
+            {
+                MemoryStream headerBytes = new MemoryStream();
+                int state = 0;
+                while (headerBytes.Length < 16384)
+                {
+                    int value = stream.ReadByte();
+                    if (value < 0) return;
+                    headerBytes.WriteByte((byte)value);
+                    if ((state == 0 || state == 2) && value == 13) state++;
+                    else if ((state == 1 || state == 3) && value == 10)
+                    {
+                        state++;
+                        if (state == 4) break;
+                    }
+                    else state = value == 13 ? 1 : 0;
+                }
+                string header = Encoding.ASCII.GetString(headerBytes.ToArray());
+                string[] lines = header.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+                if (lines.Length > 0)
+                {
+                    string[] first = lines[0].Split(' ');
+                    if (first.Length > 1) RequestPath = first[1];
+                }
+                int length = 0;
+                foreach (string line in lines)
+                {
+                    if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                        Int32.TryParse(line.Substring(line.IndexOf(':') + 1).Trim(), out length);
+                    if (line.StartsWith("X-IA-Token:", StringComparison.OrdinalIgnoreCase))
+                        RequestToken = line.Substring(line.IndexOf(':') + 1).Trim();
+                }
+                if (length < 0 || length > 65536) return;
+                byte[] body = new byte[length];
+                int offset = 0;
+                while (offset < length)
+                {
+                    int read = stream.Read(body, offset, length - offset);
+                    if (read <= 0) return;
+                    offset += read;
+                }
+                RequestBody = Encoding.UTF8.GetString(body);
+                byte[] payload = Encoding.UTF8.GetBytes(response);
+                string responseHeader = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: " +
+                    payload.Length.ToString() + "\r\nConnection: close\r\n\r\n";
+                byte[] prefix = Encoding.ASCII.GetBytes(responseHeader);
+                stream.Write(prefix, 0, prefix.Length);
+                stream.Write(payload, 0, payload.Length);
+                stream.Flush();
+            }
+        }
+        catch { }
+    }
+
+    public bool Wait(int milliseconds) { return thread.Join(milliseconds); }
+
+    public void Dispose()
+    {
+        try { listener.Stop(); } catch { }
+        try { thread.Join(1000); } catch { }
+    }
+}
+
 internal static class Program
 {
     private static int assertions;
@@ -229,11 +323,43 @@ internal static class Program
         Assert(staleComponent.text == "CHANGED BY GAME", "stale cache result cannot overwrite new game text");
     }
 
+    private static void TestLoopbackPreparedClient()
+    {
+        string token = new string('a', 64);
+        string source = "PLAY \"NOW\"\n";
+        using (FakeLoopbackServer server = new FakeLoopbackServer("{\"found\":true,\"translated\":\"JUGAR \\"AHORA\\"\\n\"}"))
+        {
+            var store = new LoopbackPreparedStore(server.Port, token);
+            string translated;
+            Assert(store.TryGetPrepared("line-1", "menu", "en", source, out translated),
+                "loopback client receives prepared translation");
+            Assert(translated == "JUGAR \"AHORA\"\n", "loopback client decodes JSON escapes");
+            Assert(server.Wait(3000), "loopback server completed request");
+            Assert(server.RequestPath == "/v1/prepared-lookup", "client uses prepared-only route");
+            Assert(server.RequestToken == token, "client supplies session token");
+            using (JsonDocument body = JsonDocument.Parse(server.RequestBody))
+            {
+                Assert(body.RootElement.GetProperty("language").GetString() == "en", "request carries source language");
+                Assert(body.RootElement.GetProperty("source").GetString() == source, "request safely escapes source text");
+            }
+        }
+
+        using (FakeLoopbackServer server = new FakeLoopbackServer("{\"found\":false,\"translated\":null}"))
+        {
+            var store = new LoopbackPreparedStore(server.Port, token);
+            string translated;
+            Assert(!store.TryGetPrepared("line-2", "menu", "en", "UNPREPARED", out translated),
+                "loopback client treats cache miss as no translation");
+            Assert(translated == null, "cache miss returns no translated text");
+        }
+    }
+
     public static int Main()
     {
         TestStructuralContract();
         TestReflectionSurface();
         TestAsyncPreparedPresentation();
+        TestLoopbackPreparedClient();
         Console.WriteLine("UNITY_E1_CSHARP_ADAPTER_ASSERTIONS_PASSED=" + assertions);
         return 0;
     }
