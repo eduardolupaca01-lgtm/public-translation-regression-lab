@@ -47,7 +47,7 @@ class FullE1FlowTests(unittest.TestCase):
             finally:
                 blocked.close()
 
-            pilot=UnityE1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True)
+            pilot=UnityE1Session(exe,root/"cache-pilot.sqlite3",SharedOpusAdapter(FakeOpus()),"model-e1",set(),pilot_confirmed=True,pilot_copy_confirmed=True)
             try:
                 manifest=pilot.install(plugin,plugin_sha256=hashlib.sha256(plugin).hexdigest())
                 self.assertEqual(manifest["certification"],"pilot")
