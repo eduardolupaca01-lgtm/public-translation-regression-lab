@@ -2,7 +2,7 @@
 
 ## Diagnóstico de errores
 
-El catálogo de diagnóstico cubre los códigos de fallo emitidos por los módulos del motor. Cada entrada devuelve código estable UNITY_E1_*, severidad, fase, título en español, acción segura recomendada, posibilidad de reintento y evidencia disponible de la detección. La ruta afectada solo se incluye cuando es relativa y segura.
+El catálogo de diagnóstico cubre los códigos de fallo emitidos por los módulos del motor. Cada entrada devuelve código estable UNITY_R1_*, severidad, fase, título en español, acción segura recomendada, posibilidad de reintento y evidencia disponible de la detección. La ruta afectada solo se incluye cuando es relativa y segura.
 
 No se incluyen tokens, secretos, stack traces ni rutas absolutas. Los errores desconocidos conservan su código si lo tienen y solicitan guardar los logs sin secretos. Los timeouts de operaciones y procesos se presentan como avisos reintentables.
 
@@ -10,10 +10,10 @@ No se incluyen tokens, secretos, stack traces ni rutas absolutas. Los errores de
 
 | Plataforma | Runtime | Arquitectura | Plugin | Loader |
 |---|---|---|---|---|
-| Windows | Mono | x86 | UnityE1.Mono.dll | BepInEx 5.4.23.6; E1 instala el paquete oficial fijado y verifica SHA-256 si no existe uno previo |
-| Windows | Mono | x64 | UnityE1.Mono.dll | BepInEx 5.4.23.6; E1 instala el paquete oficial fijado y verifica SHA-256 si no existe uno previo |
-| Windows | IL2CPP | x64 | UnityE1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; E1 solo agrega el plugin |
-| Linux | IL2CPP | x64 | UnityE1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; E1 solo agrega el plugin |
+| Windows | Mono | x86 | UnityR1.Mono.dll | BepInEx 5.4.23.6; E1 instala el paquete oficial fijado y verifica SHA-256 si no existe uno previo |
+| Windows | Mono | x64 | UnityR1.Mono.dll | BepInEx 5.4.23.6; E1 instala el paquete oficial fijado y verifica SHA-256 si no existe uno previo |
+| Windows | IL2CPP | x64 | UnityR1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; E1 solo agrega el plugin |
+| Linux | IL2CPP | x64 | UnityR1.IL2CPP.dll | BepInEx 6.0.0-be.793 ya instalado; E1 solo agrega el plugin |
 
 Cualquier versión de Unity identificable se reconoce sin lista blanca. Las combinaciones de plataforma/runtime/arquitectura fuera de esta matriz se detectan, pero permanecen en modo de solo diagnóstico y no se modifican. Entre las combinaciones no instalables están Linux Mono, macOS Mono/IL2CPP, IL2CPP x86/ARM, Mono ARM y runtimes o arquitecturas desconocidos.
 
