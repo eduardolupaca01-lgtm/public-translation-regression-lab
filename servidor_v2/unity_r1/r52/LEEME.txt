@@ -1,0 +1,25 @@
+SERVIDOR R47 - UNITY R52
+
+Esta entrega añade preparación anticipada antes de entrar al juego.
+
+Comportamiento esperado:
+1. El trabajador carga OPUS y examina los recursos estáticos del juego.
+2. Encola primero hasta 48 unidades iniciales y deja el resto en segundo plano.
+3. La ventana de inicio muestra progreso real y ofrece "Jugar ahora".
+4. Si se espera y el grupo inicial termina, la siguiente apertura no vuelve a mostrar la espera.
+5. Si se entra antes de terminar o se cierra el juego, SQLite conserva el progreso y la siguiente apertura lo recupera.
+6. En modo preparado, una línea que no se haya encontrado en el escaneo no inicia una traducción nueva al aparecer en pantalla.
+
+Importante:
+- La cobertura depende de los recursos que el lector puede extraer y del perfil de Unity que se haya verificado.
+- Los idiomas ambiguos, los campos personalizados no verificados y los recursos no compatibles se muestran como excluidos o diagnosticados; no se adivinan.
+- El estado de compilación y las pruebas automáticas no sustituyen la prueba manual en un juego real.
+- El comportamiento de renderizado nativo y la compatibilidad universal con todas las versiones de Unity no se declaran certificados por esta entrega.
+
+Para probar:
+- Instala el ejecutable en una copia del juego.
+- Abre el juego y espera a que termine la preparación inicial.
+- Cierra y vuelve a abrir para comprobar que no aparece de nuevo la ventana.
+- Repite y pulsa "Jugar ahora" antes de terminar; cierra y abre otra vez para comprobar que recupera el progreso.
+- Comprueba que los textos no preparados no disparen traducción al aparecer.
+- Si falla, conserva el informe de diagnóstico y comunica si falló el inicio, el progreso, la recuperación o la presentación.

@@ -42,14 +42,14 @@ class Bridge:
         if not all(isinstance(s,str) and 0<len(s)<=512 and "\0" not in s for s in (ctx,id)) or not isinstance(text,str) or not 0<len(text)<=100000:
             raise ValueError("line")
         if type(priority) is not int or not 0<=priority<=2:raise ValueError("priority")
+        q=Queue(self.root)
         policy=count_context(text,lang)
         if self.preparation is not None:
             allow=getattr(self.preparation,"allow_request",None)
             if callable(allow) and not allow(ctx,id,lang,text):
                 raise ValueError("not-prepared")
-        # Reject unscanned text before opening SQLite. This also guarantees
-        # the prepared-only path does not leak a database handle on rejection.
-        q=Queue(self.root)
+        # Namespace only affected templates; keep all other completed entries
+        # and older bytes intact, but do not expose a stale contextless result.
         identity=[ctx,id]+([policy] if policy else [])
         try:key=q.enqueue(json.dumps(identity,ensure_ascii=False,separators=(",",":")),lang,text,self.model,priority)
         finally:q.close()

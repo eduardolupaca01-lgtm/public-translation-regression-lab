@@ -34,16 +34,14 @@ def run_session(exe,approval_sha,manifest_sha,input_stream,output_stream,client_
         # Parent must send a first line and keep its pipe open.
         if input_stream.readline(128)!="IA_UNITY_START_V1\n":raise ValueError("session-start")
         model=model_identity(engine)
-        info=None
-        if prepare:
-            info=player.inspect(exe)
-            if info.get("route")=="hold" or info.get("backend") not in ("mono","il2cpp") or not info.get("version") or info.get("arch") not in ("x86","x64","arm64"):
-                raise ValueError("UNITY_R52_PROFILE_HELD")
         # Load and preflight OPUS before starting the 25-second initial gate.
         # The Unity owner displays its startup panel while this worker initializes.
         client=client_factory(engine)
         preparation=None
         if prepare:
+            info=player.inspect(exe)
+            if info.get("route")=="hold" or info.get("backend") not in ("mono","il2cpp") or not info.get("version") or info.get("arch") not in ("x86","x64","arm64"):
+                raise ValueError("UNITY_R52_PROFILE_HELD")
             r52_dir=str(Path(__file__).resolve().parents[1]/"r52")
             if r52_dir not in sys.path:sys.path.insert(0,r52_dir)
             if preparation_factory is None:
