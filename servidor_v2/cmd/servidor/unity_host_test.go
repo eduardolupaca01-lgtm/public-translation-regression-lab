@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"errors"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -109,6 +110,22 @@ func TestUnityValidateGameCopyAcceptsOneSelectedUnityCopy(t *testing.T) {
 	}
 	if err := unityValidateGameCopy(gameExe + ".missing"); err == nil {
 		t.Fatal("missing game data must be rejected")
+	}
+}
+
+func TestUnityInspectionProcessErrorPreservesCauseAndRedactsPaths(t *testing.T) {
+	err := unityInspectionProcessError(
+		errors.New("exit status 1"),
+		"fatal: runtime failed at C:\\Games\\Private\\Game.exe",
+		"C:\\Build\\UnityR1Runtime.exe",
+		"C:\\Games\\Private\\Game.exe",
+	)
+	message := err.Error()
+	if !strings.Contains(message, "exit status 1") || !strings.Contains(message, "fatal: runtime failed") {
+		t.Fatalf("inspection cause was lost: %s", message)
+	}
+	if strings.Contains(message, "C:\\Games\\Private") || strings.Contains(message, "C:\\Build") {
+		t.Fatalf("private absolute paths were not redacted: %s", message)
 	}
 }
 
