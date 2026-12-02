@@ -234,8 +234,8 @@ def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
 
 
 def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes,
-                    profile: dict, *, archive_bytes: bytes | None = None,
-                    fetcher=None) -> dict:
+                    profile: dict, *, expected_plugin_sha256: str,
+                    archive_bytes: bytes | None = None, fetcher=None) -> dict:
     if not profile.get("installable") or profile.get("state") != "certified":
         raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
     profile_key = str(profile.get("key", ""))
@@ -245,6 +245,10 @@ def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes
         raise ValueError("UNITY_E1_PROFILE_LOADER_MISMATCH")
     if not isinstance(plugin_dll, bytes) or len(plugin_dll) < 256 or len(plugin_dll) > MAX_SINGLE_FILE_BYTES or plugin_dll[:2] != b"MZ":
         raise ValueError("UNITY_E1_PLUGIN_PAYLOAD_INVALID")
+    if not isinstance(expected_plugin_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_plugin_sha256):
+        raise ValueError("UNITY_E1_PLUGIN_HASH_REQUIRED")
+    if _sha(plugin_dll) != expected_plugin_sha256:
+        raise ValueError("UNITY_E1_PLUGIN_HASH_MISMATCH")
     requested_root = Path(game_root).expanduser().absolute()
     if requested_root.is_symlink():
         raise ValueError("UNITY_E1_GAME_ROOT_LINKED")
