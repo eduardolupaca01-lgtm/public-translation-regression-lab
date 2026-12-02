@@ -146,7 +146,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(inspect_game(exe)["backend"], "ambiguous")
 
     def test_version_parser_covers_old_intermediate_lts_and_current_formats(self):
-        versions = ["1.6.0f1", "2.6.0f1", "3.5.7f1", "4.7.2f1", "5.6.7f1", "2017.4.40f1", "2018.4.36f1", "2019.4.40f1", "2020.3.48f1", "2021.3.45f1", "2022.3.17f1", "2023.2.20f1", "2024.1.0f1", "6000.0.10f1"]
+        versions = ["1.6.0f1", "2.6.0f1", "3.5.7f1", "4.7.2f1", "5.6.7f1", "2017.4.40f1", "2018.4.36f1", "2019.4.40f1", "2020.3.48f1", "2021.3.45f1", "2022.3.0c1", "2022.3.0x", "2022.3.17f1", "2023.2.20f1", "2024.1.0f1", "6000.0.10f1", "6000.3.28f1", "6000.6.11f1"]
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
             for index, version in enumerate(versions):
@@ -157,6 +157,18 @@ class ProbeTests(unittest.TestCase):
                 (data/"globalgamemanagers").write_bytes(("Unity "+version).encode("utf-16le"))
                 report=inspect_game(exe)
                 self.assertEqual(report["unity_version"],version)
+
+    def test_version_parser_keeps_base_version_and_ignores_unity_suffix(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "Game.exe"
+            make_pe(exe)
+            data = root / "Game_Data"
+            (data / "Managed").mkdir(parents=True)
+            (data / "Managed" / "UnityEngine.dll").write_bytes(b"mono")
+            (data / "globalgamemanagers").write_bytes("Unity 2022.3.0f1-Sunflower".encode("utf-16le"))
+            report = inspect_game(exe)
+            self.assertEqual(report["unity_version"], "2022.3.0f1")
 
     def test_profile_detection_never_certifies_automatically(self):
         report = {"platform":"windows", "unity_version":"5.3.8f1", "version_confidence":"exact", "backend":"mono", "architecture":"x86", "executable_sha256":"a"*64, "loaders":[]}
