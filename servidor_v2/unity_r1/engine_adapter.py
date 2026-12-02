@@ -1,4 +1,4 @@
-"""Server-facing Unity E1 engine adapter contract."""
+"""Server-facing Unity R1 engine adapter contract."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,7 +15,7 @@ from .diagnostics import build_compatibility_report, build_session_diagnostics, 
 class UnityR1EngineAdapter:
     engine_id = "unity"
     engine_name = "Unity"
-    adapter_generation = "E1"
+    adapter_generation = "R1"
     protocol_version = "1"
 
     def detect(self, executable: str | Path) -> dict:
