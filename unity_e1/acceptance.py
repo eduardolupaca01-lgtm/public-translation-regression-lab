@@ -48,6 +48,10 @@ def validate_acceptance_receipt(receipt: dict) -> dict:
     plugin_hash = receipt.get("plugin_sha256")
     if not isinstance(plugin_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", plugin_hash):
         return {"valid": False, "reason": "PLUGIN_HASH_INVALID"}
+    if report.get("executable_sha256") != game_hash:
+        return {"valid": False, "reason": "GAME_HASH_PROFILE_MISMATCH"}
+    if not isinstance(receipt.get("opus_model_id"), str) or not receipt["opus_model_id"]:
+        return {"valid": False, "reason": "OPUS_MODEL_ID_MISSING"}
     server_commit = receipt.get("server_commit")
     if not isinstance(server_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", server_commit):
         return {"valid": False, "reason": "SERVER_COMMIT_INVALID"}
