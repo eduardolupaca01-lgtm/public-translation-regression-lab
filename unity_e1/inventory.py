@@ -18,6 +18,7 @@ MAX_FILES = 5000
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 128 * 1024 * 1024
 MAX_TEXT_CHARS = 100_000
+MAX_UNITS_PER_TEXT_FILE = 20_000
 JAPANESE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff]")
 ENGLISH_CUES = {"play", "start", "continue", "options", "save", "load", "exit", "attack", "menu", "welcome", "press", "select", "new", "game", "yes", "no", "hello", "open", "close", "settings", "back", "next", "return", "inventory", "quest", "use", "cancel", "confirm", "level", "quit", "pause", "resume", "shop", "buy", "sell", "item", "equip", "skill", "magic", "fight", "talk", "choose", "enter", "leave", "accept", "decline", "the", "and", "you", "your", "this", "that", "is", "are", "was", "were", "to", "of", "in", "on", "for", "with", "not", "have", "will", "what", "where", "when", "who", "why", "how", "please", "thank"}
 
@@ -184,12 +185,41 @@ def _parse_unity_yaml(raw: str, game_id: str, path: str) -> list[dict]:
     return rows
 
 
+def decode_resource_text(raw: bytes) -> str | None:
+    """Decode bounded UTF-8/UTF-16 text without treating arbitrary binary as text."""
+    if not raw or len(raw) > MAX_FILE_BYTES:
+        return None
+    try:
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            return raw.decode("utf-16", "strict")
+        if raw.startswith(b"\xef\xbb\xbf"):
+            return raw.decode("utf-8-sig", "strict")
+        try:
+            return raw.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            pass
+        if len(raw) % 2:
+            return None
+        for encoding in ("utf-16le", "utf-16be"):
+            try:
+                candidate = raw.decode(encoding, "strict")
+            except UnicodeDecodeError:
+                continue
+            if not candidate or "\x00" in candidate:
+                continue
+            printable = sum(char.isprintable() or char in "\r\n\t" for char in candidate)
+            if printable / len(candidate) >= 0.85:
+                return candidate
+        return None
+    except UnicodeDecodeError:
+        return None
+
+
 def parse_text_resource(raw: bytes, game_id: str, path: str) -> list[dict]:
     if not raw or len(raw) > MAX_FILE_BYTES:
         return []
-    try:
-        text = raw.decode("utf-8-sig", "strict")
-    except UnicodeDecodeError:
+    text = decode_resource_text(raw)
+    if text is None:
         return []
     suffix = Path(path).suffix.casefold()
     try:
