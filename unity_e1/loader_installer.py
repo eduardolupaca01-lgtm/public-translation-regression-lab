@@ -1,0 +1,318 @@
+"""Transactional BepInEx 5.4.23.6 Mono loader installation for certified Windows profiles."""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path, PurePosixPath
+
+LOADER_VERSION = "5.4.23.6"
+PLUGIN_RELATIVE = "BepInEx/plugins/IA Traductora/UnityE1.Mono.dll"
+LOADER_MARKER_RELATIVE = "BepInEx/UnityE1.loader.json"
+INSTALL_MANIFEST_RELATIVE = "IA Traductora/.local/UnityE1/loader-install.json"
+MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
+MAX_EXTRACTED_BYTES = 32 * 1024 * 1024
+MAX_SINGLE_FILE_BYTES = 8 * 1024 * 1024
+
+
+def _manifest() -> dict:
+    path = Path(__file__).resolve().parent / "loader" / "bepinex5-assets.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if value.get("schema") != "unity-e1-loader-assets-v1" or value.get("version") != LOADER_VERSION:
+        raise ValueError("UNITY_E1_LOADER_MANIFEST_INVALID")
+    return value
+
+
+def _safe_relative(value: str) -> PurePosixPath:
+    if not isinstance(value, str) or not value or "\\" in value or ":" in value:
+        raise ValueError("UNITY_E1_ARCHIVE_PATH_INVALID")
+    path = PurePosixPath(value)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        raise ValueError("UNITY_E1_ARCHIVE_PATH_INVALID")
+    return path
+
+
+def _safe_directory(path: Path, create: bool = False) -> None:
+    if path.exists() or path.is_symlink():
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+            raise ValueError("UNITY_E1_UNSAFE_DIRECTORY")
+    elif create:
+        path.mkdir()
+    else:
+        raise ValueError("UNITY_E1_DIRECTORY_MISSING")
+
+
+def _ensure_parents(root: Path, parent: Path) -> None:
+    relative = parent.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        _safe_directory(current, create=True)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _download(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": "UnityE1-Installer/0.1"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        data = response.read(MAX_ARCHIVE_BYTES + 1)
+    if not data or len(data) > MAX_ARCHIVE_BYTES:
+        raise ValueError("UNITY_E1_LOADER_ARCHIVE_SIZE_INVALID")
+    return data
+
+
+def _extract_archive(data: bytes) -> dict[str, bytes]:
+    if not data or len(data) > MAX_ARCHIVE_BYTES:
+        raise ValueError("UNITY_E1_LOADER_ARCHIVE_SIZE_INVALID")
+    result = {}
+    total = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as archive:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                relative = _safe_relative(info.filename)
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode == stat.S_IFLNK:
+                    raise ValueError("UNITY_E1_LOADER_ARCHIVE_SYMLINK")
+                if info.file_size < 0 or info.file_size > MAX_SINGLE_FILE_BYTES:
+                    raise ValueError("UNITY_E1_LOADER_FILE_SIZE_INVALID")
+                total += info.file_size
+                if total > MAX_EXTRACTED_BYTES:
+                    raise ValueError("UNITY_E1_LOADER_EXTRACTED_SIZE_INVALID")
+                payload = archive.read(info)
+                if len(payload) != info.file_size:
+                    raise ValueError("UNITY_E1_LOADER_ARCHIVE_TRUNCATED")
+                name = relative.as_posix()
+                if name in result:
+                    raise ValueError("UNITY_E1_LOADER_DUPLICATE_ARCHIVE_PATH")
+                result[name] = payload
+    except zipfile.BadZipFile as exc:
+        raise ValueError("UNITY_E1_LOADER_ARCHIVE_INVALID") from exc
+    required = {"BepInEx/core/BepInEx.dll", "winhttp.dll", "doorstop_config.ini"}
+    if not required.issubset(set(result)):
+        raise ValueError("UNITY_E1_LOADER_ARCHIVE_LAYOUT_UNSUPPORTED")
+    return result
+
+
+def _read_existing_loader_version(root: Path) -> str | None:
+    marker = root / LOADER_MARKER_RELATIVE
+    if marker.is_file() and not marker.is_symlink():
+        try:
+            value = json.loads(marker.read_text(encoding="utf-8"))
+            if value.get("loader") == "bepinex":
+                return value.get("version")
+        except Exception:
+            return None
+    log = root / "BepInEx" / "LogOutput.log"
+    if log.is_file() and not log.is_symlink():
+        try:
+            raw = log.read_bytes()[:1024 * 1024]
+            match = re.search(rb"BepInEx\s+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)", raw, re.I)
+            if match:
+                return match.group(1).decode("ascii")
+        except OSError:
+            pass
+    return None
+
+
+def _commit_files(root: Path, files: dict[str, bytes], profile_key: str,
+                  loader_installed_by_e1: bool, archive_sha256: str | None) -> dict:
+    sidecar_manifest = root / INSTALL_MANIFEST_RELATIVE
+    _ensure_parents(root, sidecar_manifest.parent)
+    if sidecar_manifest.exists() or sidecar_manifest.is_symlink():
+        if sidecar_manifest.is_file() and not sidecar_manifest.is_symlink():
+            try:
+                previous = json.loads(sidecar_manifest.read_text(encoding="utf-8"))
+                if previous.get("profile_key") == profile_key and previous.get("plugin_sha256") == _sha(files[PLUGIN_RELATIVE]):
+                    return {"schema": "unity-e1-loader-install-v1", "state": "already-installed", "files": previous.get("files", {})}
+            except Exception:
+                pass
+        raise ValueError("UNITY_E1_INSTALL_MANIFEST_CONFLICT")
+
+    records = {}
+    staged = []
+    installed = []
+    try:
+        for relative, payload in sorted(files.items()):
+            safe = _safe_relative(relative)
+            target = root.joinpath(*safe.parts)
+            _ensure_parents(root, target.parent)
+            if target.exists() or target.is_symlink():
+                raise ValueError("UNITY_E1_INSTALL_TARGET_EXISTS:" + relative)
+            fd, temp_name = tempfile.mkstemp(prefix=".unity-e1-", dir=str(target.parent))
+            temp = Path(temp_name)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            staged.append((temp, target))
+            records[relative] = {"sha256": _sha(payload), "size": len(payload)}
+
+        for temp, target in staged:
+            os.replace(temp, target)
+            installed.append(target)
+
+        value = {
+            "schema": "unity-e1-loader-install-v1",
+            "loader": "bepinex",
+            "loader_version": LOADER_VERSION,
+            "loader_installed_by_e1": bool(loader_installed_by_e1),
+            "profile_key": profile_key,
+            "archive_sha256": archive_sha256,
+            "plugin_sha256": records[PLUGIN_RELATIVE]["sha256"],
+            "files": records,
+        }
+        raw = (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+        fd, temp_name = tempfile.mkstemp(prefix=".unity-e1-manifest-", dir=str(sidecar_manifest.parent))
+        temp_manifest = Path(temp_name)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_manifest, sidecar_manifest)
+        return value
+    except Exception:
+        for temp, _target in staged:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        for target in reversed(installed):
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+
+def install_bepinex5(game_root: str | Path, architecture: str, plugin_dll: bytes,
+                    profile: dict, *, archive_bytes: bytes | None = None,
+                    fetcher=None) -> dict:
+    if not profile.get("installable") or profile.get("state") != "certified":
+        raise ValueError("UNITY_E1_PROFILE_NOT_CERTIFIED")
+    if not isinstance(plugin_dll, bytes) or not plugin_dll or len(plugin_dll) > MAX_SINGLE_FILE_BYTES:
+        raise ValueError("UNITY_E1_PLUGIN_PAYLOAD_INVALID")
+    requested_root = Path(game_root).expanduser().absolute()
+    if requested_root.is_symlink():
+        raise ValueError("UNITY_E1_GAME_ROOT_LINKED")
+    root = requested_root.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("UNITY_E1_GAME_ROOT_INVALID")
+
+    manifest = _manifest()
+    asset_key = "windows-" + architecture
+    asset = manifest["assets"].get(asset_key)
+    if asset is None or architecture not in {"x86", "x64"}:
+        raise ValueError("UNITY_E1_LOADER_ARCHITECTURE_UNSUPPORTED")
+
+    bepinex_dir = root / "BepInEx"
+    loader_installed_by_e1 = not _directory_exists(bepinex_dir)
+    archive_sha256 = None
+    files: dict[str, bytes] = {}
+
+    if loader_installed_by_e1:
+        data = archive_bytes if archive_bytes is not None else (fetcher or _download)(asset["url"])
+        archive_sha256 = _sha(data)
+        if archive_sha256 != asset["sha256"]:
+            raise ValueError("UNITY_E1_LOADER_ARCHIVE_HASH_MISMATCH")
+        files.update(_extract_archive(data))
+    else:
+        existing_version = _read_existing_loader_version(root)
+        if existing_version != LOADER_VERSION:
+            raise ValueError("UNITY_E1_EXISTING_LOADER_VERSION_UNVERIFIED")
+        marker = root / LOADER_MARKER_RELATIVE
+        if not marker.exists():
+            files[LOADER_MARKER_RELATIVE] = (json.dumps({
+                "schema": "unity-e1-loader-marker-v1", "loader": "bepinex",
+                "version": LOADER_VERSION, "owned_by_unity_e1": False
+            }, sort_keys=True) + "\n").encode("utf-8")
+
+    marker_relative = LOADER_MARKER_RELATIVE
+    if marker_relative not in files and loader_installed_by_e1:
+        files[marker_relative] = (json.dumps({
+            "schema": "unity-e1-loader-marker-v1", "loader": "bepinex",
+            "version": LOADER_VERSION, "owned_by_unity_e1": True
+        }, sort_keys=True) + "\n").encode("utf-8")
+
+    if PLUGIN_RELATIVE in files:
+        raise ValueError("UNITY_E1_LOADER_ARCHIVE_CONTAINS_PLUGIN_PATH")
+    files[PLUGIN_RELATIVE] = plugin_dll
+    return _commit_files(root, files, profile["key"], loader_installed_by_e1, archive_sha256)
+
+
+def _directory_exists(path: Path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
+def restore_bepinex5(game_root: str | Path, *, game_closed: bool = False) -> dict:
+    if not game_closed:
+        return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_GAME_MUST_BE_CLOSED"]}
+    requested_root = Path(game_root).expanduser().absolute()
+    if requested_root.is_symlink():
+        return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_GAME_ROOT_LINKED"]}
+    root = requested_root.resolve(strict=True)
+    manifest_path = root / INSTALL_MANIFEST_RELATIVE
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_MISSING"]}
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_INVALID"]}
+    if manifest.get("schema") != "unity-e1-loader-install-v1" or not isinstance(manifest.get("files"), dict):
+        return {"restored": False, "removed": [], "conflicts": ["UNITY_E1_INSTALL_MANIFEST_INVALID"]}
+
+    verified = []
+    conflicts = []
+    for relative, record in manifest["files"].items():
+        try:
+            safe = _safe_relative(relative)
+            target = root.joinpath(*safe.parts)
+            if target.is_symlink() or not target.is_file() or _sha_file(target) != record.get("sha256"):
+                conflicts.append(relative)
+            else:
+                verified.append((relative, target))
+        except (OSError, ValueError):
+            conflicts.append(relative)
+    if conflicts:
+        return {"restored": False, "removed": [], "conflicts": conflicts}
+
+    removed = []
+    for relative, target in sorted(verified, key=lambda item: len(PurePosixPath(item[0]).parts), reverse=True):
+        target.unlink()
+        removed.append(relative)
+    manifest_path.unlink()
+
+    candidate_dirs = set()
+    for relative, _target in verified:
+        parent = root.joinpath(*PurePosixPath(relative).parts).parent
+        while parent != root:
+            candidate_dirs.add(parent)
+            parent = parent.parent
+    candidate_dirs.add(manifest_path.parent)
+    candidate_dirs.add(manifest_path.parent.parent)
+    candidate_dirs.add(manifest_path.parent.parent.parent)
+    for directory in sorted(candidate_dirs, key=lambda p: len(p.parts), reverse=True):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+    return {"restored": True, "removed": removed, "conflicts": []}
