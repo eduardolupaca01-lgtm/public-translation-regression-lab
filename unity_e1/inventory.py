@@ -78,7 +78,7 @@ def _walk_json(value, game_id: str, path: str, out: list[dict], context: str = "
                 if row:
                     out.append(row)
         for key, item in value.items():
-            if isinstance(item, str) and re.search(r"text|localized|dialog|message|description|title|label|content|string|subtitle|caption", str(key), re.I):
+            if isinstance(item, str) and str(key).casefold() != "text" and re.search(r"text|localized|dialog|message|description|title|label|content|string|subtitle|caption", str(key), re.I):
                 row = _entry(game_id, path, local_context, item, str(declared) if declared else None, local_id)
                 if row:
                     out.append(row)
