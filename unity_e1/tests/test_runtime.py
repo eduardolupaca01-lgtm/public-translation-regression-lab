@@ -15,6 +15,8 @@ class FakeOpus:
     model_id = "model-e1"
     def translate(self, language, text):
         return text.replace("PLAY", "JUGAR").replace("OPTIONS", "OPCIONES")
+    def validate_translation(self, language, source, translated):
+        return bool(translated and translated != source)
 
 
 class FullE1FlowTests(unittest.TestCase):
