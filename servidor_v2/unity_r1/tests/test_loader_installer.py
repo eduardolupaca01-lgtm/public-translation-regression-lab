@@ -64,7 +64,7 @@ class LoaderInstallerTests(unittest.TestCase):
             }
             with patch("unity_r1.loader_installer._manifest", return_value=fake_manifest):
                 result = install_bepinex5(root, "x64", plugin_bytes(), certified_profile(), expected_plugin_sha256=hashlib.sha256(plugin_bytes()).hexdigest(), fetcher=lambda _url: archive)
-            self.assertTrue(result["loader_installed_by_e1"])
+            self.assertTrue(result["loader_installed_by_r1"])
             self.assertTrue((root / "BepInEx" / "core" / "BepInEx.dll").exists())
             self.assertTrue((root / PLUGIN_RELATIVE).exists())
             self.assertEqual(json.loads((root / LOADER_MARKER_RELATIVE).read_text())["version"], "5.4.23.6")
