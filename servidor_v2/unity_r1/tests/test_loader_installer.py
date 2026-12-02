@@ -156,7 +156,7 @@ class LoaderInstallerTests(unittest.TestCase):
                         and path.parent.parent.name == ".local"):
                     raise PermissionError("simulated manifest delete failure")
                 path.unlink()
-            # Inject at E1's owned-file boundary instead of patching OS-specific
+            # Inject at Unity R1's owned-file boundary instead of patching OS-specific
             # pathlib internals; this behaves identically on Windows, macOS and Linux.
             with patch("unity_r1.loader_installer._unlink_owned_file", side_effect=fail_on_manifest):
                 result = restore_bepinex5(root, game_closed=True)
