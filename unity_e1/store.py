@@ -22,6 +22,7 @@ class TranslationStore:
     def __init__(self, path: str | Path):
         self._lock = threading.RLock()
         self.path = Path(path)
+        self._closed = False
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(self.path), timeout=30, isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -132,4 +133,7 @@ class TranslationStore:
 
     @_synchronized
     def close(self) -> None:
+        if self._closed:
+            return
         self.db.close()
+        self._closed = True
