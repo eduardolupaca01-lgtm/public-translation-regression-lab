@@ -13,7 +13,7 @@ Este procedimiento cubre los perfiles nativos piloto disponibles: Windows Mono x
 
 ## Ejecución
 
-1. En la pestaña UNITY, selecciona el EXE de la copia en el único campo visible. Al pulsar INSTALAR TRADUCTOR, el Servidor solicita el EXE original en un diálogo secundario para validar la independencia y los hashes; el original no aparece como segundo campo.
+1. En la pestaña UNITY, selecciona el EXE de la copia en el único campo visible. Pulsa INSTALAR TRADUCTOR; el Servidor inspecciona ese mismo juego, solicita una confirmación de que es una copia independiente y realiza la instalación reversible en esa misma carpeta. No aparece un segundo selector.
 2. Confirmar por separado que se acepta un piloto reversible en esa copia. La confirmación no certifica compatibilidad.
 3. Ejecutar la detección y guardar el informe: versión Unity, plataforma, Mono, arquitectura, cargador y SHA-256.
 4. Instalar BepInEx 5.4.23.6 y UnityR1.Mono.dll. El instalador debe verificar hashes, no sobrescribir archivos existentes y registrar el manifiesto de restauración.
