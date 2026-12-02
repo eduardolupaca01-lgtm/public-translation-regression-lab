@@ -10,15 +10,15 @@
     "E3": "Owner's real game visibly translated, including choices and native speaker",
     "E4": "Owner's game moved to another clean Windows machine and used offline"
   },
-  "catalog_family_count": 17,
+  "catalog_family_count": 16,
   "installed_in_unified_R1": false,
   "physically_certified_game_families": 0,
   "source_notes": [
     "Historical TX354 reported 0 of 52 physical Windows10 scenarios at its own date; this is not a claim that physical tests could never be completed later.",
-    "17 menu families are not 17 TX207 resource profiles and not five launcher variants.",
+    "16 menu families are not 17 TX207 resource profiles and not five launcher variants.",
     "The TX775 V95 package applies only to MV/MZ and is not part of unified R1 detector EXE.",
     "Every adaptation must be validated before install and revert correctly without touching unrelated data.",
-    "Source-backed TX200 real Windows QA includes Godot official engine, Chromium Tyrano/VNM, Java JAR and i18next runtime plus GUI fixture tests for LCF, KAG, Unity, Unreal, GameMaker and Light.vn; all remain NOT_IN_R1.",
+    "Source-backed TX200 real Windows QA includes Godot official engine, Chromium Tyrano/VNM, Java JAR and i18next runtime plus GUI fixture tests for LCF, KAG, Unreal, GameMaker and Light.vn; all remain NOT_IN_R1.",
     "No release-level real user-game certification exists merely from recorded synthetic Windows CI success; each family stays disabled in the R1 detector for installation."
   ],
   "families": [
@@ -135,18 +135,6 @@
       "unified_detector_installer_enabled": false,
       "physical_game_certified": false,
       "notes": "Lectores MPS/Data.wolf acotados; variantes packed no certificadas"
-    },
-    {
-      "id": "unity",
-      "name": "Unity",
-      "evidence_status": "historical-binary-fixture-gui",
-      "unified_detector_installer_enabled": false,
-      "physical_game_certified": false,
-      "notes": "V95 EXE instaló componentes Mono/IL2CPP y verificó rollback SHA sobre carpetas sintéticas; no juego Unity ejecutable.",
-      "historical_ci_runs": [
-        42645706956
-      ],
-      "import_status": "NOT_IN_R1"
     },
     {
       "id": "unreal",

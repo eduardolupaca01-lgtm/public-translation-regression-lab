@@ -181,23 +181,6 @@ func godot(root,sel string)[]candidate{
     }
     return nil
 }
-func unity(root,sel string)[]candidate {
-    if !ordinaryFile(root,"UnityPlayer.dll"){return nil}
-    if sel!=""{
-        base:=strings.TrimSuffix(sel,filepath.Ext(sel))+"_Data"
-        if ordinaryDir(root,base)&&ordinaryFile(root,base+"/globalgamemanagers"){
-            return []candidate{{engine:"Unity",version:"no identificada",
-                signals:[]string{"UnityPlayer.dll",base+"/globalgamemanagers"}}}
-        }
-    }
-    for _,d:=range listSafe(root){
-        if strings.HasSuffix(strings.ToLower(d.Name()),"_data")&&ordinaryDir(root,d.Name())&&ordinaryFile(root,d.Name()+"/globalgamemanagers"){
-            return []candidate{{engine:"Unity",version:"no identificada",
-                signals:[]string{"UnityPlayer.dll",d.Name()+"/globalgamemanagers"}}}
-        }
-    }
-    return nil
-}
 func unreal(root string)[]candidate {
     if ordinaryDir(root,"Engine/Binaries")&&ordinaryDir(root,"Content/Paks"){
         return []candidate{{engine:"Unreal Engine",version:"no identificada",
@@ -279,7 +262,6 @@ func candidates(root,selected,sel string)[]candidate{
     case "rpg-maker":return rpg(root)
     case "renpy":return renpy(root)
     case "godot":return godot(root,sel)
-    case "unity":return unity(root,sel)
     case "unreal":return unreal(root)
     case "gamemaker":return gamemaker(root)
     case "wolf":return wolf(root)

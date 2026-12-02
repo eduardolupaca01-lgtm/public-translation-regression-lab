@@ -88,13 +88,6 @@ func TestRGSSSeparateXPVXAndVXAce(t *testing.T){
         })
     }
 }
-func TestUnityAndRPGAreNotExchangeable(t *testing.T){
-    root:=fixture(t)
-    put(t,root,"UnityPlayer.dll",[]byte("fixture"))
-    put(t,root,"Game_Data/globalgamemanagers",[]byte("fixture"))
-    runCheck(t,root,"unity","Unity","identified")
-    runCheck(t,root,"rpg-maker","","unknown")
-}
 func TestRenpyDistributionVersionHintNotCertification(t *testing.T){
     root:=fixture(t)
     if err:=os.MkdirAll(filepath.Join(root,"renpy"),0700);err!=nil{t.Fatal(err)}

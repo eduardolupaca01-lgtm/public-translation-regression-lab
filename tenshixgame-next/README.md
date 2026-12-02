@@ -10,11 +10,11 @@ TX777 sustituye el arranque exterior por una interfaz Win32 que se muestra inmed
 
 Código fuente aislado `tools/tx777/`, [causa y evidencia multimotor recuperada](docs/TX777_EVIDENCIA_REAL_MULTIMOTOR_Y_ARRANQUE.md). **No atribuirle un EXE aprobado hasta que Windows Actions publique exitosamente el paquete cifrado TX777.** Mientras tanto el EXE TX776 sigue siendo el archivo de prueba anterior.
 
-El análisis de once cuentas demuestra además adaptadores Windows históricos más avanzados (Godot 4.3 oficial, VNM/Tyrano Chromium, Java JAR, i18next, LCF, KAG, Unity, Unreal, GameMaker y Light.vn). Véase la [matriz de 17 familias con IDs exactos de CI](docs/TX776_MATRIZ_MOTORES_17_CONTRATO.json). La nueva R1 todavía NO contiene esos adaptadores: certificación de proyectos de muestra no se convierte automáticamente en compatibilidad universal.
+El análisis de once cuentas demuestra además adaptadores Windows históricos más avanzados (Godot 4.3 oficial, VNM/Tyrano Chromium, Java JAR, i18next, LCF, KAG, Unreal, GameMaker y Light.vn). Véase la [matriz de 16 familias con IDs exactos de CI](docs/TX776_MATRIZ_MOTORES_16_CONTRATO.json). La nueva R1 todavía NO contiene esos adaptadores: certificación de proyectos de muestra no se convierte automáticamente en compatibilidad universal.
 
 ## 1. Detector R1 (nuevo, solo lectura)
 
-`tenshixgame-next/` tiene una interfaz Win32 y CLI de catálogo de **17 familias** de motores. Identifica la familia, submotor y, cuando las firmas permiten comprobarla, la versión del juego seleccionado. RPG Maker se distingue entre 2000/2003, XP, VX, VX Ace, MV y MZ. La familia no demuestra compatibilidad del traductor: **el detector NO instala IA, NO ejecuta el juego y NO traduce**.
+`tenshixgame-next/` tiene una interfaz Win32 y CLI de catálogo de **16 familias** de motores. Identifica la familia, submotor y, cuando las firmas permiten comprobarla, la versión del juego seleccionado. RPG Maker se distingue entre 2000/2003, XP, VX, VX Ace, MV y MZ. La familia no demuestra compatibilidad del traductor: **el detector NO instala IA, NO ejecuta el juego y NO traduce**.
 
 También inspecciona una instalación portátil propia de la generación TX771–TX775 sin modificar archivos: marcador propietario, SHA-256 del trabajador, presencia de complemento, manifiesto, caché por entrada, controles de nombre, parámetros RPG, cifras visibles, carpetas temporales e instalaciones App previas. El resultado no confirma que una escena haya mostrado español ni que todos los modelos estén completos.
 

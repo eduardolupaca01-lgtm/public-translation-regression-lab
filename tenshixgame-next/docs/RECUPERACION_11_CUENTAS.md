@@ -4,7 +4,7 @@ Fecha: 22 noviembre 2026. Rama pública aislada: rebuild/tenshixgame-unificado-d
 
 ## Requisitos aclarados por el propietario
 
-La imagen TX200 era un EJEMPLO de organización por familias, no una referencia visual obligatoria ni un contrato de compatibilidad. Seleccionar «RPG Maker» solo fija la familia de búsqueda: el detector debe inspeccionar el EXE/carpeta e identificar 2000/2003, XP, VX, VX Ace, MV o MZ mediante firmas objetivas. Unite es un proyecto Unity y se analiza como tal si hay evidencia; U2U todavía no tiene detector probado. No asumir que RPG significa solo MV/MZ.
+La imagen TX200 era un EJEMPLO de organización por familias, no una referencia visual obligatoria ni un contrato de compatibilidad. Seleccionar «RPG Maker» solo fija la familia de búsqueda: el detector debe inspeccionar el EXE/carpeta e identificar 2000/2003, XP, VX, VX Ace, MV o MZ mediante firmas objetivas. El catálogo de RPG Maker se limita a 2000/2003, XP, VX, VX Ace, MV y MZ. No asumir que RPG significa solo MV/MZ.
 
 El flujo meta es seleccionar familia, seleccionar Game.exe o carpeta de una COPIA cerrada, analizar la versión sin escrituras, comprobar adaptador certificado, e instalar IA original V95 con modelos/caché/textos DENTRO del juego. La carpeta completa debe funcionar cuando se mueva a otra computadora Windows compatible; el jugador inicia su Game.exe sin tener que volver a ejecutar el instalador, sin API y sin un worker global. Los nombres de personajes, ventanas, elecciones, códigos del autor y partidas se preservan. Cuando el juego se cierra, deben terminar sus procesos.
 
@@ -36,9 +36,9 @@ Fuentes primarias:
 - Panda 6 familias: https://github.com/pandascanlation-art/tenshixgame-tx/blob/9ddbc298741a803db7a9346e3e6e2a5edb8a69f3/docs/TENSHIXGAME_RPG_SIX_FAMILIES_INTEGRATION.md
 - TX769 frente a TX203 y Ultra: https://github.com/eduardolupaca01-lgtm/public-translation-regression-lab/blob/a7b4788b434237b81912ac8ed7d88bfb358ccfd9/docs/TX769_AUDITORIA_TX203_RC_ULTRA_RENPY_Y_RPG.md
 
-## Matriz de 17 familias: evidencia y límites
+## Matriz de 16 familias: evidencia y límites
 
-17 familias de interfaz NO son 17 perfiles de recurso ni 17 motores certificados. El registro TX354 identifica 17 familias, 17 perfiles en 14 grupos, cinco variantes de launcher y 0 de 52 escenarios de aceptación física en Windows 10 superados en su corte de fecha.
+16 familias de interfaz están disponibles en este detector. El registro histórico TX354 documentó un catálogo más amplio, pero no define la selección activa ni la certificación actual.
 
 | Grupo | Avances recuperados | Bloqueo para certificar |
 |---|---|---|
@@ -53,7 +53,6 @@ Fuentes primarias:
 | SRPG Studio | Catálogos/exportaciones | Hooks de ventana real |
 | Visual Novel Maker | JSON y Chromium de prueba | Export real y persistencia |
 | WOLF RPG | MPS/Data.wolf acotados | WOLF Pro y texto visible |
-| Unity | Recursos Mono/IL2CPP de prueba | ABI/versión/juego y UI reales |
 | Unreal Engine | LOCRES/PAK de prueba | IoStore y firmas, runtime real |
 | GameMaker | FORM/GEN8/STRG y GML | Validación de data.win real por versión |
 | Java/JVM | Swing, ResourceBundle y JAR de prueba | Aplicaciones reales y firmas |
@@ -68,7 +67,7 @@ Prioridades: (P0) cadena desde fuente real hasta píxeles en español con la mis
 
 ## Nueva arquitectura y pruebas implementadas en esta rama
 
-- internal/engine: 17 grupos de selección y detección acotada de firmas dentro de la carpeta seleccionada. Conflicto/ambigüedad bloquea instalaciones.
+- internal/engine: 16 grupos de selección y detección acotada de firmas dentro de la carpeta seleccionada. Conflicto/ambigüedad bloquea instalaciones.
 - internal/translation: clave SHA256 exacta fuente+idioma+familia+motor SIN ruta absoluta, independiente del cambio de disco. Preserva whitespace y códigos.
 - cmd/tenshixgame-gui: ventana Win32 de selección y análisis. No es un instalador del modelo aún.
 - cmd/tenshixgame: línea de comandos JSON para inspección técnica.

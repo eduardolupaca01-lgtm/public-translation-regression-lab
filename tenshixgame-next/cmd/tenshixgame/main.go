@@ -12,8 +12,8 @@ import (
     "github.com/eduardolupaca01-lgtm/public-translation-regression-lab/tenshixgame-next/internal/portable"
 )
 func main(){
-    catalog:=flag.Bool("catalogo",false,"mostrar los 17 grupos (no certificaciones)")
-    family:=flag.String("familia","","familia elegida: rpg-maker, renpy, unity...")
+    catalog:=flag.Bool("catalogo",false,"mostrar los 16 grupos (no certificaciones)")
+    family:=flag.String("familia","","familia elegida: rpg-maker, renpy, godot...")
     game:=flag.String("juego","","ruta del EXE, JAR, SWF o carpeta del juego")
     flag.Parse()
     encoder:=json.NewEncoder(os.Stdout)

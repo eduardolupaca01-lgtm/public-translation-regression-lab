@@ -20,7 +20,7 @@ Escala: E0 = fuente/doc identificados; E1 = test sintético; E2 = EXE Windows re
 | lupacaeduardo0-gif | [renpy-universal-lab](https://github.com/lupacaeduardo0-gif/renpy-universal-lab) | Investigación general de compatibilidad; no mover ejecutables, estado de partidas ni código de aplicaciones ajenas |
 | blogsloprz-ship-it | [renpy-universal-lab](https://github.com/blogsloprz-ship-it/renpy-universal-lab) | Historial de formatos, runtimes y catálogos; conservar hipótesis verificables sin mezclar aplicaciones |
 | mauriciocamacho98765-byte | [renpy-universal-lab-qa](https://github.com/mauriciocamacho98765-byte/renpy-universal-lab-qa) | Precedente mínimo de pruebas de runner; no contiene un traductor Windows final en su main |
-| drimt902-netizen | [tenshixgame-tx200](https://github.com/drimt902-netizen/tenshixgame-tx200) | Matriz histórica TX200 de 17 familias, pruebas TX203 y datos de recuperación. No reinstalar íntegramente su antiguo supervisor |
+| drimt902-netizen | [tenshixgame-tx200](https://github.com/drimt902-netizen/tenshixgame-tx200) | Matriz histórica TX200; el detector activo conserva 16 familias, pruebas TX203 y datos de recuperación. No reinstalar íntegramente su antiguo supervisor |
 | camachogomez791-byte | [tenshixgame-tx20026](https://github.com/camachogomez791-byte/tenshixgame-tx20026) | Sonda TX207, contratos de 17 perfiles, ciclo de vida de procesos y TX710 diagnóstico JSONL. Su escritura en AppData NO cumple el modelo totalmente portátil del usuario |
 | pandascanlation-art | [tenshixgame-tx](https://github.com/pandascanlation-art/tenshixgame-tx) | TX657–667 sustituyen diálogo y opciones dentro de sus ventanas nativas, con F10 y sin caja sobrepuesta; fixtures no equivalen a juego real |
 
@@ -28,7 +28,7 @@ Duplicados comprobados: los SHA principales 5c89a246e2497fe412a7846b4dea934c23f5
 
 ## Motores: catálogo versus capacidad real
 
-El catálogo original de 17 grupos incluye RPG Maker, Ren'Py, Godot, TyranoScript, KiriKiri/KAG, HTML5/NW.js, Light.vn, Flash/SWF, SRPG Studio, Visual Novel Maker, WOLF RPG, Unity, Unreal Engine, GameMaker, Java/JVM, RPG Developer Bakin y Node/i18next. Son grupos de selección, NO 17 instalaciones certificadas.
+El catálogo activo contiene 16 grupos de selección: RPG Maker, Ren'Py, Godot, TyranoScript, KiriKiri/KAG, HTML5/NW.js, Light.vn, Flash/SWF, SRPG Studio, Visual Novel Maker, WOLF RPG, Unreal Engine, GameMaker, Java/JVM, RPG Developer Bakin y Node/i18next. Son grupos de selección, NO 16 instalaciones certificadas.
 
 - RPG Maker MV/MZ: puente V95 local, caché, instalación/restauración, F10, diálogos y opciones en ventana nativa. E2 sintético, E3/E4 no acreditados sobre el juego del propietario.
 - RPG Maker XP/VX/VX Ace: puente Ruby RGSS histórico; no conectado como instalador certificado al mismo botón. RPG Maker 2000/2003: LCF de lectura/preflight sin escritor/inyección verificados.
@@ -41,7 +41,7 @@ Fuentes contrastadas: [matriz TX200](https://github.com/drimt902-netizen/tenshix
 
 | Bloque | Recuperado / prueba | Pendiente real |
 |---|---|---|
-| Detector y selección | R1 identifica 17 familias por firmas, variantes ambiguas se bloquean | Adaptador específico por versión y juego |
+| Detector y selección | R1 identifica 16 familias por firmas, variantes ambiguas se bloquean | Adaptador específico por versión y juego |
 | IA V95 original | TX775 compiló el EXE cifrado con 26 gates en Windows; usa local sin servicio externo | Prueba de traducción real y archivo local al cambiar computadora |
 | Cache/diccionarios | TX757–TX775 y R1 comparten clave nativa, verifican textos, números y códigos RPG | Contar realmente frases solicitadas, persistidas, recuperadas y dibujadas |
 | Ventana nativa y F10 | Panda + Eduardo hooks MV/MZ y pruebas TX768 | Nombres personalizados, opciones, menús y primera pantalla del juego del propietario |

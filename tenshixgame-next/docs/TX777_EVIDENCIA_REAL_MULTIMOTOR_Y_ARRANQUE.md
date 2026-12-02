@@ -24,7 +24,6 @@ La fuente anterior no estaba correctamente graduada en la primera matriz R1. Los
 | Java 17 / JAR | [42639074168](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42639074168) | **Aplicación JAR ejecutable real** tras GUI + V95 carga Bundle ES, y restaurar devuelve EN | GUI de videojuegos Java reales y JAR firmados |
 | Node/i18next | [42647682867](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42647682867) | **Biblioteca i18next 23.0.0 real** consume ES de un catálogo escrito por V95 y revierte | Juegos NW.js comerciales y todas las configuraciones |
 | KiriKiri/KAG | [42660338480](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42660338480) | EXE GUI+V95 convierte guiones KAG UTF-16, preserva macros, marca F10, rollback SHA | Motor jugable completo, empaquetados/cifrados |
-| Unity Mono/IL2CPP | [42645706956](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42645706956) | GUI+V95 instala componentes en raíces de prueba y los restaura con defensa contra recibos maliciosos | Runtime Unity real y textos renderizados de título |
 | Unreal LOCRES v2 | [42646864070](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42646864070) | GUI+V95 transforma LOCRES binario y restaura SHA, bloquea IoStore inseguro | PAK/IoStore y runtime Unreal comercial |
 | GameMaker data.win | [42658820993](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42658820993) | GUI+V95 escribe cuatro cadenas JA en STRG de `data.win` sintético, punteros y SHA verificados | Juego ejecutable GameMaker, límites de variantes |
 | Light.vn 1.9.7 | [42655275676](https://github.com/drimt902-netizen/tenshixgame-tx200/actions/runs/42655275676) | GUI+V95 instala guiones y recursos F10, protege F10 del autor y rollback por SHA | EXE Light.vn jugable, render o pulsación de F10 en escena |
@@ -34,14 +33,14 @@ Las ocho filas originales de TX776 infravaloraban las pruebas del verdadero runt
 ### Clasificación verificable
 
 - **Nivel A, V95 y prueba de motor/biblioteca real de muestra:** Godot 4.3, Tyrano en Chromium, VNM en Chromium, Java JAR, i18next real.
-- **Nivel B, instalador y recursos propios de formato real con fixtures y rollback:** LCF, KAG, Unity, Unreal LOCRES, GameMaker STRG, Light.vn.
+- **Nivel B, instalador y recursos propios de formato real con fixtures y rollback:** LCF, KAG, Unreal LOCRES, GameMaker STRG, Light.vn.
 - **Nivel C, investigación de variantes o herramientas de lectura:** demás familias que no tienen cadena Windows V95 y restauración demostradas en fuente consultada.
 - **No confundir nivel A con una prueba física de videojuegos completos**. Los tests no cubren plataformas distintas ni autores de juegos comerciales desconocidos.
 
 ## 3. Plan de recuperación sin volver a hacer pruebas ya superadas
 
 1. **TX777 P0:** comprobar que el EXE original abre una GUI real sin popup V95 y sin leer el paquete neuronal antes de mostrar una ventana, que el código de error se puede copiar y que el juego anterior no sufre cambios.
-2. **Integración multimotor P0:** rescatar el código, manifiestos, hashes y pruebas del último TX200 apto para los once motores con evidencia, en adaptadores independientes. No instalar plugin JS MV/MZ sobre KAG, Unity, LCF, LOCRES o JAR. Bloquear submotores ambiguos.
+2. **Integración multimotor P0:** rescatar el código, manifiestos, hashes y pruebas del último TX200 apto para los once motores con evidencia, en adaptadores independientes. No instalar plugin JS MV/MZ sobre KAG, LCF, LOCRES o JAR. Bloquear submotores ambiguos.
 3. **Seguridad P0:** cada adaptador debe conservar journal de instalación, SHA original, rollback byte exacto, modelos dentro de la carpeta del juego, cierre de proceso y no modificar partidas ni complementos de autor.
 4. **Evidencia P1:** ensayar uno por uno en el EXE unificado con la versión exacta del runtime, reconocer cuándo no hay motor real; no afirmar compatibilidad comercial por éxito de CI.
 5. **Entrega P1:** pruebas visuales sobre copia de juego, después cerrar y mover la **carpeta completa** a otra computadora offline sin reinstalar modelos.
@@ -49,7 +48,7 @@ Las ocho filas originales de TX776 infravaloraban las pruebas del verdadero runt
 
 ## 4. Origen y límites de los datos
 
-Documentos del repositorio histórico (solo lectura): `docs/TX200_QA_EXE_UNIFICADO_VERIFICADO_20261109.md`, `docs/TX200_KAG_WIN32_REAL_EXE_V95_20261109.md`, `docs/TX200_TYRANO174_CHROMIUM_REAL_F10_20261109.md`, `docs/TX200_UNITY_NEW_EXE_NATIVE_GUI_QA_20261109.md`, `docs/TX200_UNREAL_LOCRES_NEW_EXE_QA_20261109.md`, `docs/TX200_JAVA_JAR_V95_RUNTIME_QA_20261109.md`, `docs/TX200_I18NEXT_ACTUAL_LIBRARY_NEW_EXE_QA_20261109.md`, `docs/TX200_LIGHT197_WIN32_NATIVE_GUI_F10_20261109.md`, `docs/TX200_GAMEMAKER_BINARY_STRG_NEW_EXE_QA_20261109.md`, `docs/TX200_VNM179_REAL_WIN32_V95_CHROMIUM_PASS_20261109.md`. El origen original de V95 es SHA privado fijado y la rama pública de reconstrucción es independiente.
+Documentos del repositorio histórico (solo lectura): `docs/TX200_QA_EXE_UNIFICADO_VERIFICADO_20261109.md`, `docs/TX200_KAG_WIN32_REAL_EXE_V95_20261109.md`, `docs/TX200_TYRANO174_CHROMIUM_REAL_F10_20261109.md`, `docs/TX200_UNREAL_LOCRES_NEW_EXE_QA_20261109.md`, `docs/TX200_JAVA_JAR_V95_RUNTIME_QA_20261109.md`, `docs/TX200_I18NEXT_ACTUAL_LIBRARY_NEW_EXE_QA_20261109.md`, `docs/TX200_LIGHT197_WIN32_NATIVE_GUI_F10_20261109.md`, `docs/TX200_GAMEMAKER_BINARY_STRG_NEW_EXE_QA_20261109.md`, `docs/TX200_VNM179_REAL_WIN32_V95_CHROMIUM_PASS_20261109.md`. El origen original de V95 es SHA privado fijado y la rama pública de reconstrucción es independiente.
 
 **Once cuentas conectadas:** se verificaron sus repos pertinentes y ramas de trabajo; algunas tienen múltiples versiones de un programa de otra plataforma que no son fuente de un instalador Windows y no deben importarse ni tocarse. La parte Windows reutilizable concentra evidencias en Drimt, Eduardo, Panda y Camacho. No se han leído todos los commits de cada rama histórica ni se han realizado miles de ejecuciones reales.
 
