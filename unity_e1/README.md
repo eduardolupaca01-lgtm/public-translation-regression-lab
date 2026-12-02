@@ -23,6 +23,7 @@ Unity E1 es una implementación limpia. No importa módulos de versiones Unity a
 
 ## Sección 3 — OPUS local, presentación y lanzamiento
 
+- Adaptador de registro `UnityE1EngineAdapter` (id `unity`, generación `E1`) para el protocolo del Servidor.
 - Contrato de inyección para utilizar la instancia OPUS local del Servidor; no se incorpora un segundo traductor.
 - Servicio local autenticado en 127.0.0.1, con límite de concurrencia y una sola ruta de consulta preparada.
 - Cliente C# compatible con .NET 3.5; las consultas se hacen fuera del hilo de Unity y la presentación vuelve al hilo principal.
