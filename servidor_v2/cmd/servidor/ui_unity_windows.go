@@ -122,7 +122,7 @@ func iaUnitySafeStderr(raw string) string {
 		lower := strings.ToLower(line)
 		if strings.HasPrefix(lower, "traceback") || strings.HasPrefix(lower, "file ") ||
 			strings.Contains(lower, "/home/") || strings.Contains(lower, "/users/") ||
-			strings.Contains(lower, "ia_unity_e1_token") ||
+			strings.Contains(lower, "ia_unity_r1_token") ||
 			(len(line) > 2 && line[1] == ':' && ((line[0] >= 'A' && line[0] <= 'Z') || (line[0] >= 'a' && line[0] <= 'z'))) {
 			continue
 		}
