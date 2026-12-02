@@ -10,7 +10,7 @@ from unity_r1.server_adapter import SharedOpusAdapter
 class LocalOpus:
     engine_id = "opus-local"
     is_local = True
-    model_id = "e1-test-model"
+    model_id = "r1-test-model"
     def translate(self, language, text): return text + " translated"
     def validate_translation(self, language, source, translated): return translated != source
 
