@@ -5,9 +5,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from unity_e1.preparation import PreparationSession
-from unity_e1.prepared_service import PreparedService
-from unity_e1.store import TranslationStore
+from unity_r1.preparation import PreparationSession
+from unity_r1.prepared_service import PreparedService
+from unity_r1.store import TranslationStore
 
 
 class FakeOpus:
@@ -23,9 +23,9 @@ class PreparedServiceTests(unittest.TestCase):
         self.session = PreparationSession(self.store, FakeOpus(), "game", inventory, "model")
         self.session.drain()
         self.service = PreparedService(self.session, start_worker=False, diagnostics_provider=lambda: {
-            "schema": "unity-e1-session-diagnostics-v1",
+            "schema": "unity-r1-session-diagnostics-v1",
             "status": "pilot-confirmation-required",
-            "compatibility": {"schema": "unity-e1-compatibility-report-v1", "state": "pilot-eligible"},
+            "compatibility": {"schema": "unity-r1-compatibility-report-v1", "state": "pilot-eligible"},
             "diagnostic": None,
         })
         self.port = self.service.start()
@@ -47,13 +47,13 @@ class PreparedServiceTests(unittest.TestCase):
     def test_authenticated_diagnostics_endpoint_returns_session_state(self):
         with self.request("/v1/diagnostics", token=self.service.token) as response:
             value = json.loads(response.read().decode("utf-8"))
-        self.assertEqual(value["schema"], "unity-e1-session-diagnostics-v1")
+        self.assertEqual(value["schema"], "unity-r1-session-diagnostics-v1")
         self.assertEqual(value["status"], "pilot-confirmation-required")
 
     def test_authenticated_compatibility_endpoint_returns_report(self):
         with self.request("/v1/compatibility", token=self.service.token) as response:
             value = json.loads(response.read().decode("utf-8"))
-        self.assertEqual(value["schema"], "unity-e1-compatibility-report-v1")
+        self.assertEqual(value["schema"], "unity-r1-compatibility-report-v1")
         self.assertEqual(value["state"], "pilot-eligible")
 
     def test_diagnostics_endpoint_rejects_missing_token_and_origin(self):
