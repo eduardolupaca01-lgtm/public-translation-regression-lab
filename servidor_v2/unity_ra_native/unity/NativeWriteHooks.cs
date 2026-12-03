@@ -58,9 +58,10 @@ namespace UnityRA.Native
             }
             catch(Exception)
             {
-                // Transaction rollback: never leave a half-installed set.
+                // HarmonyX: remove only this instance's patches. The legacy
+                // UnpatchAll(string) API is an error in the bundled loader.
                 Errors++;
-                try{harmony.UnpatchAll(Owner);patched.Clear();}catch(Exception){Errors++;}
+                try{harmony.UnpatchSelf();patched.Clear();}catch(Exception){Errors++;}
             }
         }
         static void VisiblePrefix(object __instance,ref int __0)
@@ -93,7 +94,7 @@ namespace UnityRA.Native
         }
         public static void Stop()
         {
-            try{harmony.UnpatchAll(Owner);}catch(Exception){Errors++;}
+            try{harmony.UnpatchSelf();}catch(Exception){Errors++;}
             patched.Clear();pending.Clear();queued.Clear();
         }
     }
