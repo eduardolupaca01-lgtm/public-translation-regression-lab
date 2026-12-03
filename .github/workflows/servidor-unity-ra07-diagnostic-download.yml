@@ -1,0 +1,58 @@
+name: Servidor RA07 - diagnostico Windows descargable
+on:
+  push:
+    branches:
+      - feature/servidor-unity-ra07-diagnostic-download-20261203
+    paths:
+      - '.github/workflows/servidor-unity-ra07-diagnostic-download.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: servidor_v2
+        shell: pwsh
+    env:
+      GOOS: windows
+      GOARCH: amd64
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache-dependency-path: servidor_v2/go.sum
+      - name: Verify certification gate is empty
+        run: |
+          $catalog = Get-Content unity_ra/certified_profiles.json -Raw
+          if ($catalog.Trim() -ne '[]') { throw 'RA07_DIAGNOSTIC_ONLY_REQUIRES_EMPTY_CATALOG' }
+      - name: Test Unity inspection and GUI
+        run: |
+          go test ./unity_ra
+          if ($LASTEXITCODE -ne 0) { throw 'RA07_INSPECTION_TEST_FAILED' }
+          go test ./cmd/servidor -run 'TestRA07|TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp'
+          if ($LASTEXITCODE -ne 0) { throw 'RA07_GUI_TEST_FAILED' }
+      - name: Build read-only diagnostic executable
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'Servidor-RA07-Diagnostico'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $exe = Join-Path $out 'Servidor-RA07-Diagnostico.exe'
+          go build -trimpath -ldflags '-H=windowsgui' -o $exe ./cmd/servidor
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $exe -PathType Leaf)) { throw 'RA07_DIAGNOSTIC_BUILD_FAILED' }
+          $sha = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          "$sha  Servidor-RA07-Diagnostico.exe" | Set-Content -Encoding ascii (Join-Path $out 'SHA256.txt')
+          Copy-Item ../docs/servidor-ra07-diagnostic-download.txt (Join-Path $out 'LEEME.txt')
+          "RA07 diagnostic build SHA256: $sha" >> $env:GITHUB_STEP_SUMMARY
+          "Solo diagnostico Unity: no contiene modelos OPUS ni adaptadores. No instala ni traduce." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-RA07-Diagnostico-Windows-x64
+          path: ${{ runner.temp }}/Servidor-RA07-Diagnostico/*
+          if-no-files-found: error
+          retention-days: 14

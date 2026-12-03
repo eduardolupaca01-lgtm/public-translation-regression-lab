@@ -1,0 +1,20 @@
+SERVIDOR RA07 FIX4 — DIAGNOSTICO UNITY (Windows x64)
+Base aprobada: d4b3becef99a5b1d08ae5467844f33283f181494
+Validacion integrada: 47058524670
+
+IMPORTANTE: este ejecutable es la interfaz de diagnostico sin paquete
+de traduccion. No contiene los modelos OPUS ni adaptadores Unity reales.
+No permite instalar el traductor Unity. No sustituye a tu Servidor completo.
+Los otros motores tampoco incluyen sus paquetes en esta compilacion.
+
+1. Extraer el ZIP en una carpeta independiente.
+2. Ejecutar Servidor-RA07-Diagnostico.exe.
+3. Abrir el panel UNITY y elegir el EXE de una copia cerrada del juego.
+4. Consultar Estado IA Traductora y copiar el diagnostico.
+5. Enviar el diagnostico y la version de Windows, sin compartir el juego
+   completo ni archivos privados.
+
+PROFILE_NOT_CERTIFIED significa que se ha detectado un perfil, pero falta
+un adaptador real aprobado para ese perfil. El boton de instalacion
+permanece bloqueado intencionalmente. Esta prueba no modifica los juegos.
+SHA256.txt contiene la huella del ejecutable.
