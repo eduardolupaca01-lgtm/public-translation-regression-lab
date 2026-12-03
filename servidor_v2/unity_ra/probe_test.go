@@ -15,6 +15,7 @@ func peFixture(x64 bool) []byte {
  if x64 {machine,optionalSize,magic=0x8664,240,0x20b}
  binary.LittleEndian.PutUint16(b[68:],machine);binary.LittleEndian.PutUint16(b[70:],1);binary.LittleEndian.PutUint16(b[84:],optionalSize);binary.LittleEndian.PutUint16(b[88:],magic)
  // A section table exists; this fixture is a header only, not a runnable EXE.
+ if x64 {binary.LittleEndian.PutUint32(b[88+108:],16)}else{binary.LittleEndian.PutUint32(b[88+92:],16)}
  copy(b[88+int(optionalSize):],".text")
  return b
 }
