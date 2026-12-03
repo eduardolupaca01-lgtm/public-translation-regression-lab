@@ -33,6 +33,8 @@ jobs:
           dotnet-version: '8.0.x'
       - name: All RA worker and release gate contracts
         run: python -m unittest discover -s tests -p 'test_unity_ra0[4567].py' -v
+      - name: RA08 exact upstream license regression
+        run: python -m unittest discover -s tests -p test_unity_ra08_build.py -v
       - name: Existing packaging regression
         run: python -m unittest discover -s tests -p test_pack_vxace_assets.py -v
       - uses: actions/setup-node@v4

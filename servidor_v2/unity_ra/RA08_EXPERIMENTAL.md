@@ -6,3 +6,6 @@ Install only on a closed disposable copy. The RA07 installation journal, verifie
 The ordinary committed experimental catalog is empty. CI builds and verifies both managed adapters and embeds only the generated trial pins. The definitive certification catalog and real-game acceptance gate are separate. The OPUS laboratory checks real translation with a synthetic parent, not actual Unity gameplay.
 
 The complete EXE includes the existing owner-controlled model assets. Distribution uses an encrypted 7z only if the repository owner sets a separate Actions secret SERVIDOR_RA08_DELIVERY_PASSWORD (at least 16 characters); never publish the unencrypted EXE or reuse the source decryption credential.
+
+## Fix1 — loader license
+The original native build passed for Mono x86 but the packager incorrectly required GNU text in the upstream license. BepInEx v5.4.23.5 is MIT. The exact upstream license is retained in tools/licenses and verified against its Git blob identity 95d9ddeceb34ca0ec1cc794e13a3af0c18bd53f2, with LF normalization for Windows checkouts. It is checked before native compilation and included in both archives, independently of dependency notices. No license bypass is permitted. Regression tests cover missing, modified and CRLF files and separate dependency notices. This fix does not certify actual Unity gameplay.

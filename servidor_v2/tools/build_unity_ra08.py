@@ -17,6 +17,33 @@ VERSION="5.4.23.5"
 REF_URL="https://unity.bepinex.dev/libraries/2019.4.40.zip"
 SOURCE_URL="https://github.com/BepInEx/BepInEx/tree/v"+VERSION
 LIMIT=128*1024*1024
+LICENSE_PATH=BASE/"tools/licenses/BepInEx-5.4.23.5.LICENSE.txt"
+# Exact Git blob identity from the upstream v5.4.23.5 tag, not a keyword guess.
+LICENSE_BLOB_SHA1="95d9ddeceb34ca0ec1cc794e13a3af0c18bd53f2"
+
+def verified_loader_license(path=LICENSE_PATH):
+    if path.is_symlink() or not path.is_file():raise RuntimeError("RA08_LOADER_LICENSE_MISSING")
+    if path.stat().st_size>1024*1024:raise RuntimeError("RA08_LOADER_LICENSE_LIMIT")
+    raw=path.read_bytes().replace(b"\r\n",b"\n")
+    blob=hashlib.sha1(b"blob "+str(len(raw)).encode("ascii")+b"\0"+raw).hexdigest()
+    if blob!=LICENSE_BLOB_SHA1:raise RuntimeError("RA08_LOADER_LICENSE_HASH")
+    return raw
+
+def add_loader_notices(payload,loader):
+    # Always include the exact upstream BepInEx license even if another
+    # dependency already provides a LICENSE file in the release archive.
+    for n,b in entries(loader):
+        if not n.startswith("BepInEx/core/") and PurePosixPath(n).name.lower().startswith(("license","licence","notice","copying")):
+            payload["BepInEx/core/RA08-Upstream-"+PurePosixPath(n).name]=b
+    payload["BepInEx/core/RA08-BepInEx-LICENSE.txt"]=verified_loader_license()
+    payload["BepInEx/core/RA08-THIRD-PARTY-NOTICES.txt"]=(
+        "BepInEx "+VERSION+" (MIT); upstream binaries unmodified.\n"
+        "Other bundled dependencies retain their respective licenses; upstream notices preserved.\n"
+        "Corresponding source and dependency notices: "+SOURCE_URL+"\n"
+        "Release: https://github.com/BepInEx/BepInEx/releases/tag/v"+VERSION+"\n"
+        "Unity reference assemblies are not distributed.\n"
+        "RA08 is an experimental adapter; real game acceptance has not been established.\n").encode()
+
 
 def download(url, cap=LIMIT):
     with urllib.request.urlopen(urllib.request.Request(url,headers={"User-Agent":"Servidor-RA08-build"}),timeout=90) as response:
@@ -63,26 +90,7 @@ def compile_adapter(out,arch,refs,refs_sha):
     dll=(target/"UnityRA.Mono.dll").read_bytes()
     if not dll.startswith(b"MZ") or b"BSJB" not in dll:raise RuntimeError("RA08_PLUGIN_NOT_MANAGED")
     payload[PLUGIN]=dll
-    # Preserve third-party notices from the upstream distribution. Reference
-    # assemblies are used only for compilation and never enter this archive.
-    for n,b in entries(loader):
-        if not n.startswith("BepInEx/core/") and PurePosixPath(n).name.lower().startswith(("license","licence","notice","copying")):
-            payload["BepInEx/core/RA08-Upstream-"+PurePosixPath(n).name]=b
-    if not any("license" in n.lower() or "copying" in n.lower() for n in payload):
-        for name in ("LICENSE","LICENSE.md","COPYING"):
-            try:
-                license_data=download("https://raw.githubusercontent.com/BepInEx/BepInEx/v"+VERSION+"/"+name,1024*1024)
-                if b"GNU" not in license_data:continue
-                payload["BepInEx/core/RA08-Upstream-LICENSE.txt"]=license_data
-                break
-            except Exception:continue
-        else:raise RuntimeError("RA08_LOADER_LICENSE_MISSING")
-    payload["BepInEx/core/RA08-THIRD-PARTY-NOTICES.txt"]=(
-        "BepInEx "+VERSION+" (LGPL-2.1); upstream binaries unmodified.\n"
-        "Corresponding source and dependency notices: "+SOURCE_URL+"\n"
-        "Release: https://github.com/BepInEx/BepInEx/releases/tag/v"+VERSION+"\n"
-        "Unity reference assemblies are not distributed.\n"
-        "RA08 is an experimental adapter; real game acceptance has not been established.\n").encode()
+    add_loader_notices(payload,loader)
     ident="ra08-mono-"+arch
     archive=out/"archives"/(ident+".zip")
     archive.parent.mkdir(parents=True,exist_ok=True)
@@ -97,6 +105,8 @@ def compile_adapter(out,arch,refs,refs_sha):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument("--out",type=Path,required=True);a=ap.parse_args()
+    verified_loader_license()
+    print("RA08_LOADER_LICENSE_VERIFIED_MIT",flush=True)
     out=a.out.resolve();out.mkdir(parents=True,exist_ok=False)
     refs=out/"private-build"/"references";refs.mkdir(parents=True)
     raw=download(REF_URL)
