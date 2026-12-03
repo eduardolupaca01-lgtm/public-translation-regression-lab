@@ -17,6 +17,7 @@ import(
  "path"
  "path/filepath"
  "strings"
+ "servidor-v2/unity_ra"
 )
 
 const (
@@ -83,7 +84,7 @@ func readPackage(filename string)(*packageReader,error){
  zr,err:=zip.NewReader(io.NewSectionReader(f,stat.Size()-56-size,size),size)
  if err!=nil{return nil,errors.New("IA_PAQUETE_ZIP_INVALIDO")}
  files:=map[string]*zip.File{};var sum int64
- ordinaryCount,offlineCount:=0,0
+ ordinaryCount,offlineCount,raCount:=0,0,0
  offlineNames:=map[string]mvJSONRuntimePathEntry{}
  for _,item:=range zr.File{
   if !safeFile(item.Name)||item.FileInfo().IsDir()||item.Mode()&os.ModeSymlink!=0||
@@ -92,9 +93,14 @@ func readPackage(filename string)(*packageReader,error){
   if strings.HasPrefix(strings.ToLower(item.Name),"json-runtime/"){
    if !item.Mode().IsRegular()||!mvJSONRuntimeName(item.Name)||!mvJSONRuntimeSizeValid(item.Name,item.UncompressedSize64)||!mvJSONRuntimeAddPath(offlineNames,item.Name){return nil,mvJSONError("RUNTIME_PAQUETE_INVALIDO")}
    offlineCount++
+  }else if strings.HasPrefix(strings.ToLower(item.Name),"unity-ra/"){
+   id:=strings.TrimSuffix(strings.TrimPrefix(item.Name,"unity-ra/"),".zip")
+   pin,e:=unityra.CertifiedProfileByID(id)
+   if e!=nil||item.Name!=unityra.ArchiveName(pin)||!item.Mode().IsRegular()||item.UncompressedSize64==0||item.UncompressedSize64>128<<20{return nil,errors.New("IA_UNITY_RA_PAQUETE_INVALIDO")}
+   raCount++
   }else{ordinaryCount++}
   sum+=int64(item.UncompressedSize64)
-  if sum>maxArchive||ordinaryCount>66||offlineCount>1024{return nil,errors.New("IA_PAQUETE_EXPANSION")}
+  if sum>maxArchive||ordinaryCount>66||offlineCount>1024||raCount>8{return nil,errors.New("IA_PAQUETE_EXPANSION")}
   files[item.Name]=item
  }
  mf:=files["manifest.json"]
@@ -106,6 +112,10 @@ func readPackage(filename string)(*packageReader,error){
  for filename,sha:=range manifest.Files{
   if !safeFile(filename)||files[filename]==nil||len(sha)!=64{
    return nil,errors.New("IA_ARCHIVOS_MANIFIESTO_INCORRECTOS")
+  }
+  if strings.HasPrefix(filename,"unity-ra/"){
+   pin,e:=unityra.CertifiedProfileByID(strings.TrimSuffix(strings.TrimPrefix(filename,"unity-ra/"),".zip"))
+   if e!=nil||sha!=pin.ArchiveSHA256{return nil,errors.New("IA_UNITY_RA_SHA_NO_CERTIFICADO")}
   }
  }
  for _,name:=range []string{"IATraductora.exe","IATraductora.js","models/opus_ja_es/model.bin",

@@ -5,6 +5,8 @@ import (
  "bytes"
  "crypto/sha256"
  "debug/pe"
+ _ "embed"
+ "encoding/json"
  "encoding/hex"
  "errors"
  "fmt"
@@ -30,7 +32,25 @@ type ProfilePin struct{
 // Empty until a genuine Windows game acceptance run and loader/adapter
 // binaries have been independently reviewed. No synthetic fixture may
 // populate this list. Keep previous accepted pins for restoration.
-var releasePins=[]ProfilePin{}
+//go:embed certified_profiles.json
+var releaseCatalog []byte
+var releasePins=readReleasePins(releaseCatalog)
+
+func readReleasePins(raw []byte)[]ProfilePin{
+ var pins []ProfilePin
+ d:=json.NewDecoder(bytes.NewReader(raw));d.DisallowUnknownFields()
+ if d.Decode(&pins)!=nil||pins==nil||len(pins)>8{return nil}
+ var extra any;if d.Decode(&extra)!=io.EOF{return nil}
+ ids:=map[string]bool{}
+ for _,p:=range pins{if !validPin(p)||ids[p.ID]{return nil};ids[p.ID]=true}
+ return pins
+}
+func certifiedAdapter(a *AdapterPackage)error{
+ if a==nil{return errors.New("ADAPTER_NOT_AVAILABLE")}
+ p,e:=CertifiedProfileByID(a.pin.ID);if e!=nil{return e}
+ if p!=a.pin{return errors.New("ADAPTER_PROFILE_NOT_CERTIFIED")}
+ return nil
+}
 
 func CandidateLoader(r Report)string{
  if r.State!="candidate-detected"||r.Architecture!="x86"&&r.Architecture!="x64"{return "unsupported"}

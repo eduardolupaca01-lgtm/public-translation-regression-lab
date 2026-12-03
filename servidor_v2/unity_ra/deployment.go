@@ -165,13 +165,39 @@ func installWithGuard(exe string,a *AdapterPackage,guard closeGuard,after func(s
   if f.Name=="winhttp.dll"{if h,e:=checkGame(exe,a.pin);e!=nil||h!=gameSHA{return errors.New("GAME_CHANGED_DURING_INSTALL")}}
   exists,e:=targetPresence(root,f.Name);if e!=nil||exists{return errors.New("DESTINATION_CONFLICT")}
   if e=ensureParents(root,f.Name);e!=nil{return e}
+  h,_,e:=digestFile(stagedFile(stage,i),maxAdapterFile);if e!=nil||h!=f.SHA256{return errors.New("STAGED_PAYLOAD_CHANGED")}
   if e=os.Link(stagedFile(stage,i),destination(root,f.Name));e!=nil{return errors.New("CREATE_ONLY_LINK_FAILED")}
   if after!=nil{if e=after(f.Name);e!=nil{return e}}
  }
  if s:=InspectDeployment(exe,a);s.State!="files-installed"{return errors.New("INSTALL_VERIFICATION_FAILED")}
  return nil
 }
-func InstallVerified(exe string,a *AdapterPackage)error{return installWithGuard(exe,a,gameClosed,nil)}
+func InstallVerified(exe string,a *AdapterPackage)error{
+ if e:=certifiedAdapter(a);e!=nil{return e}
+ return installWithGuard(exe,a,gameClosed,nil)
+}
+func CheckInstallReady(exe string,a *AdapterPackage)error{
+ if e:=certifiedAdapter(a);e!=nil{return e}
+ if !matchesPin(Inspect(exe),a.pin){return errors.New("GAME_PROFILE_MISMATCH")}
+ if e:=gameClosed(exe);e!=nil{return e}
+ root:=filepath.Dir(exe);if !isDirectory(root){return errors.New("GAME_ROOT_UNSAFE")}
+ return freshRoot(root)
+}
+func DeploymentExists(exe string)(bool,error){
+ root:=filepath.Dir(exe);if !isDirectory(root){return false,errors.New("GAME_ROOT_UNSAFE")}
+ entries,e:=os.ReadDir(root);if e!=nil{return false,errors.New("GAME_ROOT_UNREADABLE")}
+ for _,entry:=range entries{if strings.EqualFold(entry.Name(),deploymentDir){
+  if entry.Name()!=deploymentDir||!isDirectory(stagePath(root)){return false,errors.New("STAGE_UNSAFE")}
+  return true,nil
+ }}
+ return false,nil
+}
+func CheckRestoreReady(exe string,a *AdapterPackage)error{
+ if e:=certifiedAdapter(a);e!=nil{return e}
+ if e:=gameClosed(exe);e!=nil{return e}
+ if s:=InspectDeployment(exe,a);s.State!="files-installed"&&s.State!="interrupted"{return errors.New(s.Code)}
+ return nil
+}
 
 // Keep sidecar, receipt, stage and any new runtime/user data. No RemoveAll,
 // backup overwrites, process termination, or guessed ownership.
@@ -200,5 +226,8 @@ func restoreWithGuard(exe string,a *AdapterPackage,guard closeGuard)error{
  if s:=InspectDeployment(exe,a);s.State!="restored-or-staged"{return errors.New("RESTORE_VERIFICATION_FAILED")}
  return nil
 }
-func RestoreVerified(exe string,a *AdapterPackage)error{return restoreWithGuard(exe,a,gameClosed)}
+func RestoreVerified(exe string,a *AdapterPackage)error{
+ if e:=certifiedAdapter(a);e!=nil{return e}
+ return restoreWithGuard(exe,a,gameClosed)
+}
 func SafeDeploymentError(e error)string{return deploymentCode(e)}

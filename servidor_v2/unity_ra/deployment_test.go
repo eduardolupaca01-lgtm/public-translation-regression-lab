@@ -91,3 +91,12 @@ func TestRA03RestoreRejectsReplacementAndTampering(t *testing.T){
   if !isRegular(proxy){t.Fatal("partial destructive restoration")}
  })}
 }
+
+func TestRA03ReleaseCatalogAndPublicGuard(t *testing.T){
+ exe,_:=game(t,true,"2021.3.1f1",false);a:=raAdapter(t,exe,raFixtureFiles(false,true))
+ if e:=InstallVerified(exe,a);e==nil{t.Fatal("public entry accepted uncertified package")}
+ if e:=RestoreVerified(exe,a);e==nil{t.Fatal("public restore accepted uncertified package")}
+ if _,e:=os.Stat(stagePath(filepath.Dir(exe)));!os.IsNotExist(e){t.Fatal("uncertified stage created")}
+ for _,raw:=range []string{"null","{}","[] {}","[{}]","[{\"ID\":\"qa\",\"unknown\":true}]"}{if readReleasePins([]byte(raw))!=nil{t.Fatalf("accepted %s",raw)}}
+ if p:=readReleasePins([]byte("[]"));p==nil||len(p)!=0{t.Fatal("invalid empty release catalog")}
+}

@@ -30,6 +30,7 @@ jobs:
       - name: RA03 installation and restoration contracts
         run: go test -v ./unity_ra -run 'TestRA03'
       - run: go vet ./unity_ra
+      - run: python -m py_compile tools/pack.py
       - if: runner.os == 'Windows'
         run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp'
       - if: runner.os == 'Windows'

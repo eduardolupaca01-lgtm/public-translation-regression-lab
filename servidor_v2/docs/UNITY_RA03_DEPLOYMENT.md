@@ -16,3 +16,8 @@ https://docs.bepinex.dev/articles/user_guide/installation/ (Unity Mono);
 https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html (IL2CPP, variantes de arquitectura y builds bleeding-edge);
 https://docs.bepinex.dev/v5.4.11/articles/dev_guide/plugin_tutorial/index.html (plugin propio).
 No se incorpora código ni binarios BepInEx todavía. El código de captura/presentación nativa y la conexión OPUS de RA se desarrollan de forma independiente. Licencias y procedencia de cargadores deben revisarse antes de distribuirlos.
+
+## Conexión con Servidor
+- El catálogo compilado y el empaquetador comparten certified_profiles.json (vacío en RA03). Un ZIP que no figure con SHA exacto no puede formar parte del paquete final ni habilitar la instalación. La API de instalación/restauración comprueba de nuevo que el perfil está certificado; los fixtures solo llaman a funciones internas.
+- Los botones Win32 Instalar/Restaurar ejecutan operaciones en segundo plano tras confirmación explícita y una nueva comprobación del paquete incrustado. Estado IA Traductora vuelve a inspeccionar el recibo y el juego. Se informa del estado de archivos, nunca de traducción activa sin prueba real.
+- pack.py admite --unity-ra-dir (opcional). El lector de paquetes mantiene los límites previos y admite hasta 8 ZIP RA certificados. Los motores existentes conservan su ruta de empaquetado cuando no se proporciona ese directorio.
