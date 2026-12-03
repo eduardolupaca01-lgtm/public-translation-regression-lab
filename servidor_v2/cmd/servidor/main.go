@@ -499,7 +499,24 @@ func main(){
  godotInspectFlag:=flag.Bool("godot-inspect",false,"Diagnóstico Godot de solo lectura")
  godotStatusFlag:=flag.Bool("godot-status",false,"Estado Godot")
  godotPrepareFlag:=flag.Bool("godot-prepare",false,"Preparar memoria de recursos de texto Godot sin abrir el juego")
+ raAudit:=flag.Bool("unity-ra-package-audit",false,"Validar el contenido completo del paquete de Servidor")
+ raRequire:=flag.Bool("unity-ra-require-certified",false,"Exigir perfiles Mono e IL2CPP certificados en la auditoría")
+ raInspect:=flag.Bool("unity-ra-inspect",false,"Diagnóstico Unity RA de solo lectura")
+ raStatus:=flag.Bool("unity-ra-status",false,"Estado de una instalación Unity RA")
+ raInstall:=flag.Bool("unity-ra-install",false,"Instalar Unity RA certificado en una copia cerrada")
+ raRestore:=flag.Bool("unity-ra-restore",false,"Restaurar exclusivamente archivos propios Unity RA")
  flag.Parse()
+ if *raAudit||*raRequire||*raInspect||*raStatus||*raInstall||*raRestore{
+  action:="";count:=0
+  for _,x:=range []struct{enabled bool;name string}{{*raAudit,"unity-ra-package-audit"},{*raInspect,"unity-ra-inspect"},{*raStatus,"unity-ra-status"},{*raInstall,"unity-ra-install"},{*raRestore,"unity-ra-restore"}}{if x.enabled{count++;action=x.name}}
+  valid:=count==1&&flag.NArg()==0&&(!*raRequire||*raAudit)
+  if *raAudit{valid=valid&&*exe==""}else{valid=valid&&*exe!=""}
+  flag.Visit(func(f *flag.Flag){if f.Name!=action&&!(f.Name=="game"&&!*raAudit)&&!(f.Name=="package"&&!*raInspect)&&!(f.Name=="unity-ra-require-certified"&&*raAudit){valid=false}})
+  if !valid{fmt.Fprintln(os.Stderr,"IA_UNITY_RA_ARGUMENTOS_INVALIDOS");os.Exit(1)}
+  result,e:=raCommand(action,*exe,*payload,*raRequire)
+  if e!=nil{fmt.Fprintln(os.Stderr,"IA_UNITY_RA_"+unityra.SafeDeploymentError(e));os.Exit(1)}
+  fmt.Println(result);return
+ }
  if *godotPrepareFlag{
   valid:=*exe!=""&&flag.NArg()==0
   flag.Visit(func(f *flag.Flag){if f.Name!="game"&&f.Name!="package"&&f.Name!="godot-prepare"{valid=false}})

@@ -266,11 +266,49 @@ def engine_asset(name):
         name == "models/opus_" + lang + "_es/" + f for lang in ("en", "ja") for f in MODEL_NAMES)
 
 
+def installation_paths(exe, engine):
+    """Validate the original spelling first, then compare physical identity.
+
+    Windows short/long and extended path spellings can designate the same
+    ordinary directory. Textual equality is not a file-identity check.
+    Never resolve away a symlink or reparse point before checking it.
+    """
+    exe = Path(exe).absolute()
+    engine = Path(engine).absolute()
+    if ".." in exe.parts or not physical(exe):
+        fail("INSTALLATION_GAME_PATH")
+    side = exe.parent / "UnityRA"
+    if not physical(side, True):
+        fail("INSTALLATION_SIDECAR_PATH")
+    expected = side / "engine"
+    if not physical(expected, True):
+        fail("INSTALLATION_EXPECTED_ENGINE_PATH")
+    if ".." in engine.parts or not physical(engine, True):
+        fail("INSTALLATION_WORKER_PATH")
+    try:
+        matches = os.path.samefile(engine, expected)
+    except OSError:
+        fail("INSTALLATION_ENGINE_IDENTITY")
+    if not matches:
+        fail("INSTALLATION_ENGINE_MISMATCH")
+    try:
+        canonical_exe = exe.resolve(strict=True)
+        canonical_side = canonical_exe.parent / "UnityRA"
+        canonical_engine = canonical_side / "engine"
+        if (not physical(canonical_exe) or not physical(canonical_side, True)
+                or not physical(canonical_engine, True)
+                or not os.path.samefile(exe, canonical_exe)
+                or not os.path.samefile(side, canonical_side)
+                or not os.path.samefile(engine, canonical_engine)):
+            fail("INSTALLATION_CANONICAL_IDENTITY")
+    except OSError:
+        fail("INSTALLATION_CANONICAL_IDENTITY")
+    return canonical_exe, canonical_side, canonical_engine
+
+
 def verified_installation(exe, engine):
+    exe, side, engine = installation_paths(exe, engine)
     root = exe.parent
-    side = root / "UnityRA"
-    if not physical(exe) or not physical(side, True) or not physical(engine, True) or engine != side / "engine":
-        fail("INSTALLATION_PATH")
     deployment_raw = checked_read(side / "deployment.json", 1 << 20)
     dep = parse_json(deployment_raw)
     game = checked_sha(exe, 2 << 30)
@@ -982,10 +1020,7 @@ def publish_status_safely(path,service):
 def run_unity_ra(exe,engine,nonce,parent,neural_factory,quality,started):
     if not isinstance(nonce,str) or not re.fullmatch(r"[0-9a-f]{32}",nonce) or exe.suffix.lower()!=".exe":
         fail("SESSION_INVALID")
-    exe=exe.absolute()
-    side=exe.parent/"UnityRA"
-    if not physical(exe) or not physical(side,True):
-        fail("INSTALLATION_PATH")
+    exe,side,engine=installation_paths(exe,engine)
     with game_handle(exe,parent) as alive,session_lock(side):
         side,game,plan_sha,identity,units=verified_installation(exe,engine)
         if not alive():

@@ -11,7 +11,7 @@ const r42Notice=require("./r42_notice_contract.js");
 r42Notice.selfTest();
 
 function fixture(translationDelay=0,options={}){
-    const posts=[],batches=[],jsonParseSizes=options.jsonParseSizes||[],state=options.fsState||{files:{},dirs:{}};
+    const posts=[],delivered=[],batches=[],jsonParseSizes=options.jsonParseSizes||[],state=options.fsState||{files:{},dirs:{}};
     const read=state.files,dirs=state.dirs;
     const source=fs.readFileSync(
         path.join(__dirname,"..","plugin","IATraductora.js"),"utf8");
@@ -88,16 +88,24 @@ function fixture(translationDelay=0,options={}){
                     setTimeout(()=>request.emit("error",Error("IA connection unavailable")),0);
                     return;
                 }
-                let result;
+                let result, responseTexts=[];
                 if(requestOptions.path==="/status"){
                     result={schema:"ia-traductora-bridge-v1",active:true,batch:!!options.batch};
                 }else{
                     const payload=JSON.parse(body.toString());
                     if(requestOptions.path==="/translate_batch"){
                         batches.push(payload.texts.length);
+                        responseTexts=payload.texts.slice();
                         result={results:payload.texts.map(text=>responseFor({source:payload.source,text}))};
-                    }else result=responseFor(payload);
+                    }else{
+                        responseTexts=[payload.text];
+                        result=responseFor(payload);
+                    }
                 }
+                // Test-only transport latency. Keep the default mock behavior
+                // unless the specific regression opts into delayed replies.
+                const delay=requestOptions.path==="/status"?0:
+                    Math.max(translationDelay,...responseTexts.map(t=>options.responseDelays&&options.responseDelays[t]||0));
                 const response=new EventEmitter();
                 response.statusCode=options.qualityReject&&requestOptions.path!=="/status"?422:200;
                 response.resume=()=>{};
@@ -105,7 +113,8 @@ function fixture(translationDelay=0,options={}){
                     callback(response);
                     response.emit("data",Buffer.from(JSON.stringify(result)));
                     response.emit("end");
-                },requestOptions.path==="/status"?0:translationDelay);
+                    delivered.push(...responseTexts);
+                },delay);
             };
             return request;
         }
@@ -268,7 +277,7 @@ function fixture(translationDelay=0,options={}){
     if(persistent)context.PluginManager={parameters(name){return name==="IATraductora"?{iaHalvaRoot:persistent}:{};}};
     if(options.configure)options.configure(context);
     vm.runInNewContext(source,context,{filename:"IATraductora.js"});
-    return {context,posts,batches,$gameMessage,jsonParseSizes,spawnCount:()=>spawnCount};
+    return {context,posts,delivered,batches,$gameMessage,jsonParseSizes,spawnCount:()=>spawnCount};
 }
 const wait=t=>new Promise(resolve=>setTimeout(resolve,t));
 
@@ -990,7 +999,7 @@ async function testR41PlainQuestTxtAndLongNativeJournal(mz){
     console.log("IA_R41_QUEST_TXT_LONG_NATIVE_CONTROLS_READ_ONLY_PASS "+(mz?"MZ":"MV"));
 }
 
-async function testR4P2QuestMetadataAndVisibleRefresh(){
+async function testR4P2QuestMetadataAndVisibleRefresh(liveDelay=5){
     const root=path.join("/tmp","servidor-qa-juego-日本語","www","data");
     const state={files:{},dirs:{[root]:true}};
     state.files[path.join(root,"System.json")]=JSON.stringify({startMapId:1});
@@ -1004,12 +1013,16 @@ async function testR4P2QuestMetadataAndVisibleRefresh(){
     const untouched=JSON.stringify(plugins);
     const responses={[title]:"Encuentra la llave perdida",[desc]:"Debes encontrar la llave antes del amanecer.",
         [obj]:"Registra el jardín.","20 gold":"20 monedas","This is a live objective.":"Este es un objetivo activo."};
-    const f=fixture(5,{fsState:state,plugins,batch:true,responses});
+    const live="This is a live objective.",translated=responses[live];
+    const f=fixture(5,{fsState:state,plugins,batch:true,responses,responseDelays:{[live]:liveDelay}});
     new f.context.Scene_Title().start();
-    const deadline=Date.now()+2500;
-    while(Date.now()<deadline&&![title,desc,obj].every(x=>f.posts.some(p=>p.text===x)))await wait(25);
-    await wait(70);
+    const deadline=Date.now()+5000;
+    // The request being recorded does not mean its HTTP response has
+    // reached the cache. Wait for the real mock deliveries, then check the
+    // native renderer. No extra render is triggered to manufacture a hit.
+    while(Date.now()<deadline&&![title,desc,obj].every(x=>f.delivered.includes(x)))await wait(25);
     assert.ok([title,desc,obj].every(x=>f.posts.some(p=>p.text===x)),"nested mission fields inventoried before opening quest journal");
+    assert.ok([title,desc,obj].every(x=>f.delivered.includes(x)),"quest metadata HTTP responses did not arrive");
     assert.ok(!f.posts.some(p=>/disabled content|unrelated content|never a display field|Aldren|Westbridge/.test(p.text)));
     assert.equal(JSON.stringify(plugins),untouched,"quest parameters are not modified");
     const scene=new f.context.Scene_Map();f.context.SceneManager._scene=scene;
@@ -1017,13 +1030,27 @@ async function testR4P2QuestMetadataAndVisibleRefresh(){
     Window_QuestData.prototype=Object.create(f.context.Window_Base.prototype);
     Window_QuestData.prototype.constructor=Window_QuestData;
     Window_QuestData.prototype.index=function(){return this.selection;};
-    Window_QuestData.prototype.refresh=function(){this.refreshes++;this.drawTextEx("This is a live objective.",0,0);};
+    Window_QuestData.prototype.refresh=function(){this.refreshes++;this.drawTextEx(live,0,0);};
     const win=new Window_QuestData();
     win.drawText(title,0,0,400);assert.equal(win.lastText,"Encuentra la llave perdida");
     win.drawTextEx(desc,0,0);assert.equal(win.lastTextEx,"Debes encontrar la llave antes del amanecer.");
-    win.refresh();assert.equal(win.lastTextEx,"This is a live objective.");
-    await wait(160);assert.equal(win.lastTextEx,"Este es un objetivo activo.");
+    win.refresh();assert.equal(win.lastTextEx,live);
+    const refreshDeadline=Date.now()+5000;
+    // The real native hook waits for the translation, then schedules a
+    // 100 ms repaint. Poll the rendered property, not the wall-clock delay.
+    // A slow or missing answer still fails this bounded regression.
+    while(Date.now()<refreshDeadline&&win.lastTextEx!==translated)await wait(20);
+    assert.ok(f.posts.some(p=>p.text===live),"live objective was never requested");
+    assert.ok(f.delivered.includes(live),"live objective response was never delivered");
+    assert.equal(win.lastTextEx,translated,"native refresh did not render the translated objective");
     assert.equal(win.selection,3);assert.equal(win.refreshes,2);
+    assert.equal(f.posts.filter(p=>p.text===live).length,1,"live objective requested more than once");
+    // Detect any queued duplicate refresh without calling refresh ourselves.
+    await wait(130);
+    assert.equal(win.refreshes,2);assert.equal(win.selection,3);
+    assert.equal(win.lastTextEx,translated);
+    assert.equal(JSON.stringify(plugins),untouched,"quest parameters are not modified by live refresh");
+    console.log("IA_R4P2_QUEST_METADATA_NATIVE_REFRESH_PASS delay="+liveDelay);
 }
 async function testR4P2PriorityCommonAndInkChoice(){
     const data=path.join("/tmp","servidor-qa-juego-日本語","www","data"),ink=path.join(data,"ink");
@@ -4192,6 +4219,12 @@ async function testR26CustomPixiAndPluginCanvasSurfaces(){
     console.log("IA_R26_CUSTOM_PIXI_CANVAS_PLUGIN_PARAMETER_AND_WHOLE_TEXT_PASS");
 }
 (async()=>{
+    if(process.argv.length>2){
+        assert.deepEqual(process.argv.slice(2),["--ra07-quest-refresh"],"unknown regression selector");
+        await testR4P2QuestMetadataAndVisibleRefresh();
+        await testR4P2QuestMetadataAndVisibleRefresh(250);
+        return;
+    }
     await testR30LateRoundscapeHooksAndVerticalText();
     await testR26CustomPixiAndPluginCanvasSurfaces();
     await testR25MZBufferedMessageFlowAndShortLabels();
@@ -4251,6 +4284,7 @@ async function testR26CustomPixiAndPluginCanvasSurfaces(){
     await testR41PlainQuestTxtAndLongNativeJournal(false);
     await testR41PlainQuestTxtAndLongNativeJournal(true);
     await testR4P2QuestMetadataAndVisibleRefresh();
+    await testR4P2QuestMetadataAndVisibleRefresh(250);
     await testR4P2PriorityCommonAndInkChoice();
     await testR4P3NativeSafetyAndNames();
     await testR4P3PageAndChoiceSafety();
