@@ -34,6 +34,10 @@ jobs:
       - name: RA04 preparation and RA03 activation contracts
         run: go test -v ./unity_ra -run 'TestRA0[34]'
       - run: go vet ./unity_ra
+      - name: Local worker, contextual SQLite and startup budget
+        run: python -m unittest discover -s tests -p test_unity_ra04.py -v
+      - name: Worker syntax
+        run: python -m py_compile worker/IATraductora.py worker/unity_ra_runtime.py
       - if: runner.os == 'Windows'
         run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp'
       - if: runner.os == 'Windows'

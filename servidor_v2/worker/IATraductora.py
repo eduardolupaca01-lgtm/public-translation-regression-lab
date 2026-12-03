@@ -1214,7 +1214,7 @@ def safe_startup_code(error):
              "IA_WEB_ARGUMENTOS_INVALIDOS","IA_WEB_RUTA_INVALIDA","IA_WEB_INDEX_INVALIDO",
              "IA_WEB_MODULO_NO_ADMITIDO","IA_WEB_RECURSOS_INCOMPLETOS","IA_WEB_PUERTO_OCUPADO"}
     if str(error) in allowed:return str(error)
-    if re.fullmatch(r"IA_(?:MV_JSON|GODOT)_[A-Z0-9_]{1,64}",str(error)):return str(error)
+    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA)_[A-Z0-9_]{1,64}",str(error)):return str(error)
     if isinstance(error,MemoryError):return "IA_MEMORIA_INSUFICIENTE"
     if isinstance(error,sqlite3.Error):return "IA_CACHE_PERSISTENTE_INACCESIBLE"
     if "version" in raw and ("model" in raw or "binary" in raw):
@@ -1258,7 +1258,10 @@ def write_startup_code(filename, code):
         pass
 
 def main():
+    started=time.monotonic()
     p=argparse.ArgumentParser()
+    p.add_argument("--unity-ra-exe",type=Path)
+    p.add_argument("--unity-ra-session")
     p.add_argument("--game-root",type=Path)
     p.add_argument("--halva-content",type=Path)
     p.add_argument("--web-root",type=Path)
@@ -1281,6 +1284,19 @@ def main():
         if args.mv_json_pilot or args.mv_json_direct:
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
+        if args.unity_ra_exe is not None or args.unity_ra_session is not None:
+            if (args.unity_ra_exe is None or not args.unity_ra_session or args.parent_pid<=0 or
+                args.game_root is not None or args.web_root is not None or args.halva_content is not None or
+                args.renpy_root is not None or args.renpy_session is not None or args.godot_root is not None or
+                args.godot_session is not None or args.godot_legacy_launch is not None or args.godot_prepare is not None or
+                args.rpgxp_lab or args.check_models or args.mv_json_pilot or args.mv_json_direct or args.web_no_browser or os.name!="nt"):
+                raise ValueError("IA_UNITY_RA_ARGUMENTOS_INVALIDOS")
+            from unity_ra_runtime import run_unity_ra
+            os.environ.setdefault("OMP_WAIT_POLICY","PASSIVE")
+            threads=min(2,max(1,(os.cpu_count() or 2)//2))
+            run_unity_ra(args.unity_ra_exe,engine,args.unity_ra_session,args.parent_pid,
+                         lambda folder:NeuralOPUS(folder,pilot_threads=threads),native_quality_reason,started)
+            return
         if args.godot_prepare is not None:
             if (args.godot_root is None or args.godot_session is not None or args.godot_legacy_launch is not None or args.parent_pid!=0 or
                 args.game_root is not None or args.web_root is not None or args.halva_content is not None or
