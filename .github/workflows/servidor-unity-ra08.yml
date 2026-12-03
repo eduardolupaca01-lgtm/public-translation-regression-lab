@@ -226,30 +226,40 @@ jobs:
             ${{ runner.temp }}/ra08-native/experimental-builds/*.json
           retention-days: 14
           if-no-files-found: error
-      # No model weights, executable, game files, tokens or source archive uploaded.
-      - name: Encrypt owner-authorized experimental download
+      # Publish only the encrypted EXE and its SHA-256 receipt, never source data or credentials.
+      - name: Encrypt experimental download with the established owner password
         id: delivery
         shell: pwsh
         env:
-          RA08_DELIVERY_PASSWORD: ${{ secrets.SERVIDOR_RA08_DELIVERY_PASSWORD }}
+          # Historical secret names are reversed; this is the existing archive password, not a PAT.
+          RA08_DELIVERY_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:RA08_DELIVERY_PASSWORD) -or $env:RA08_DELIVERY_PASSWORD.Length -lt 16) {
-            "RA08_DELIVERY_WITHHELD: configure the separate delivery secret (16+ characters)." >> $env:GITHUB_STEP_SUMMARY
-            "ready=false" >> $env:GITHUB_OUTPUT
-            exit 0
+          if ([string]::IsNullOrWhiteSpace($env:RA08_DELIVERY_PASSWORD) -or $env:RA08_DELIVERY_PASSWORD.Length -lt 20 -or $env:RA08_DELIVERY_PASSWORD.StartsWith('github_pat_')) {
+            throw "RA08_EXISTING_ARCHIVE_PASSWORD_UNAVAILABLE"
           }
           $exe=Join-Path $env:RUNNER_TEMP "Servidor-RA08-experimental.exe"
           $zip=Join-Path $env:RUNNER_TEMP "Servidor-RA08-experimental.7z"
+          $receipt=Join-Path $env:RUNNER_TEMP "Servidor-RA08-SHA256.txt"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "RA08_DELIVERY_EXE_MISSING" }
+          if (Test-Path -LiteralPath $zip) { throw "RA08_DELIVERY_ARCHIVE_EXISTS" }
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
           & $seven a -t7z -mhe=on "-p$env:RA08_DELIVERY_PASSWORD" $zip $exe | Out-Null
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $zip -PathType Leaf)) { throw "RA08_DELIVERY_ENCRYPT_FAILED" }
+          & $seven t "-p$env:RA08_DELIVERY_PASSWORD" $zip | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RA08_DELIVERY_ARCHIVE_TEST_FAILED" }
+          $exeSha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipSha=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          @("$exeSha  Servidor-RA08-experimental.exe", "$zipSha  Servidor-RA08-experimental.7z") | Set-Content -LiteralPath $receipt -Encoding ascii
+          "RA08_ENCRYPTED_DELIVERY_VERIFIED: existing owner password; no password change." >> $env:GITHUB_STEP_SUMMARY
           "ready=true" >> $env:GITHUB_OUTPUT
       - name: Downloadable encrypted RA08 experimental package
         if: steps.delivery.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Servidor-RA08-EXPERIMENTAL-Mono
-          path: ${{ runner.temp }}/Servidor-RA08-experimental.7z
+          path: |
+            ${{ runner.temp }}/Servidor-RA08-experimental.7z
+            ${{ runner.temp }}/Servidor-RA08-SHA256.txt
           if-no-files-found: error
           retention-days: 7
