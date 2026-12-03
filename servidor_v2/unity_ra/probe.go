@@ -29,7 +29,7 @@ func (r Report) Summary() string {
  } { if item.value!="" { fields=append(fields,item.label+": "+item.value) } }
  for _, e:=range r.Evidence { fields=append(fields,"Evidencia: "+e) }
  for _, w:=range r.Warnings { fields=append(fields,"Aviso: "+w) }
- if !r.Installable { fields=append(fields,"Instalación no habilitada: adaptador RA aún no certificado.") }
+ if !r.Installable { fields=append(fields,"La detección por sí sola no autoriza la instalación; se requiere un adaptador certificado y verificado.") }
  return strings.Join(fields,"\r\n")
 }
 

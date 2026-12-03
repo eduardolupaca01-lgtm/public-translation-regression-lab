@@ -143,7 +143,9 @@ type iaUI struct{
     unityRABtn uintptr
     unityRAActive bool
     unityRAInfo,unityRAInput,unityRABrowse,unityRAInstall,unityRACheck,unityRALogs,unityRAStatus,unityRARecover uintptr
-    unityRAFile,unityRALogText,unityRAResult string
+    unityRAFile,unityRALogText string
+    unityRAReadyInstall,unityRAReadyRestore bool
+    unityRAOutcome iaRAResult
     godotBtn uintptr
     godotActive,godotReady,godotRecoverReady,godotLegacy,godotPlayReady bool
     godotPrepareProfile,godotPrepareReady bool
@@ -593,6 +595,10 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.unityRABrowse{iaUnityRASelect(ui)}
         case iaCmdUnityRAStatus:
             if lparam==ui.unityRACheck{iaUnityRAInspect(ui)}
+        case iaCmdUnityRAInstall:
+            if lparam==ui.unityRAInstall{iaUnityRAAction(ui,false)}
+        case iaCmdUnityRARecover:
+            if lparam==ui.unityRARecover{iaUnityRAAction(ui,true)}
         case 303:
             if lparam==ui.godotBtn{iaSwitchProgram(ui,3)}
         case iaCmdGodotBrowse:
