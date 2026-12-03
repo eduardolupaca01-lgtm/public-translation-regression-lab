@@ -200,4 +200,99 @@ class TestRA07InstallationPaths(unittest.TestCase):
             self.assertTrue(os.path.samefile(short_game,self.game))
             self.assertEqual(self.ra.installation_paths(short_game,long_engine)[0],self.game.resolve())
 
+
+class TestRA07PackagedLaboratory(unittest.TestCase):
+    def test_real_loopback_http_status_lookup_and_token(self):
+        # Exercise the exact client used by the packaged worker laboratory.
+        # A real localhost server catches the import/function shadowing bug
+        # without downloading models or waiting for the Windows build.
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+        from probe_unity_ra07_package import local_http, ready, plan_units
+        token="a"*64
+        unit=plan_units()[0]
+        received=[]
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*args):pass
+            def send_json(self,code,payload):
+                raw=json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Length",str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            def do_GET(self):
+                received.append(self.path)
+                if self.headers.get("X-IA-Token")!=token:
+                    self.send_json(403,{"error":"denied"});return
+                if self.path!="/status":
+                    self.send_json(404,{});return
+                self.send_json(200,{"state":"preparing","schema":"unity-ra-status-v1"})
+            def do_POST(self):
+                received.append(self.path)
+                if self.headers.get("X-IA-Token")!=token:
+                    self.send_json(403,{"error":"denied"});return
+                raw=self.rfile.read(int(self.headers["Content-Length"]))
+                body=json.loads(raw)
+                expected={k:v for k,v in unit.items() if k not in ("priority","spanish")}
+                if self.path!="/lookup" or body!=expected:
+                    self.send_json(400,{"error":"body"});return
+                self.send_json(200,{"state":"ready","origin":"opus","text":"<b>Buenos días.</b>"})
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            d={"port":server.server_port,"token":token}
+            self.assertEqual(local_http(d,"/status")["state"],"preparing")
+            self.assertEqual(ready(d,unit)["text"],"<b>Buenos días.</b>")
+            with self.assertRaisesRegex(RuntimeError,"RA07_LOCAL_HTTP"):
+                local_http(dict(d,token="b"*64),"/status")
+            self.assertEqual(received,["/status","/lookup","/status"])
+        finally:
+            server.shutdown();server.server_close();thread.join(5)
+            self.assertFalse(thread.is_alive())
+
+    def test_shutdown_not_killing_live_worker_first(self):
+        from probe_unity_ra07_package import shutdown_session
+        import subprocess
+        import sys
+        # Real process handles. Parent accepts EOF; worker independently
+        # waits for the parent's marker, simulating the RA lifecycle.
+        with tempfile.TemporaryDirectory() as tmp:
+            marker=Path(tmp)/"parent-closed"
+            parent=subprocess.Popen([sys.executable,"-c",
+                "import sys,pathlib;sys.stdin.buffer.read();pathlib.Path(sys.argv[1]).write_bytes(b'closed')",str(marker)],
+                stdin=subprocess.PIPE)
+            worker=subprocess.Popen([sys.executable,"-c",
+                "import pathlib,sys,time;p=pathlib.Path(sys.argv[1]);deadline=time.monotonic()+10\n"
+                "while not p.exists() and time.monotonic()<deadline:time.sleep(.02)\n"
+                "sys.exit(0 if p.exists() else 9)",str(marker)])
+            try:
+                self.assertTrue(shutdown_session(parent,worker))
+                self.assertEqual(parent.returncode,0)
+                self.assertEqual(worker.returncode,0)
+                self.assertTrue(marker.is_file())
+            finally:
+                for proc in (parent,worker):
+                    if proc.poll() is None:proc.kill();proc.wait()
+                if parent.stdin and not parent.stdin.closed:parent.stdin.close()
+
+    def test_primary_error_survives_cleanup_error(self):
+        from probe_unity_ra07_package import lab_directory
+        from unittest.mock import patch
+        import shutil
+        with tempfile.TemporaryDirectory() as base:
+            root=None
+            try:
+                with patch("probe_unity_ra07_package.shutil.rmtree",side_effect=PermissionError("locked")), \
+                     patch("probe_unity_ra07_package.time.sleep"):
+                    with self.assertRaisesRegex(RuntimeError,"original failure"):
+                        with lab_directory(Path(base)) as root:
+                            raise RuntimeError("original failure")
+                    with self.assertRaisesRegex(RuntimeError,"RA07_LAB_CLEANUP_FAILED"):
+                        with lab_directory(Path(base)):
+                            pass
+            finally:
+                # The real cleanup is restored before removing test fixtures.
+                for child in Path(base).iterdir():shutil.rmtree(child)
+
 if __name__=="__main__":unittest.main()

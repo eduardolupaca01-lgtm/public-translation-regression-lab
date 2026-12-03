@@ -8,7 +8,8 @@ tool and cannot change the compiled release catalog.
 from __future__ import annotations
 import argparse
 import hashlib
-import http.client
+from http.client import HTTPConnection, HTTPException
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -115,8 +116,8 @@ def deactivate_lab(root,side,files):
         if not os.path.samefile(src,dest) or sha(dest)!=entry["SHA256"]:fail("LAB_OWNERSHIP")
         dest.unlink()
 
-def http(d,path,body=None):
-    conn=http.client.HTTPConnection("127.0.0.1",d["port"],timeout=3)
+def local_http(d,path,body=None):
+    conn=HTTPConnection("127.0.0.1",d["port"],timeout=3)
     try:
         raw=json.dumps(body,ensure_ascii=False).encode("utf8") if body is not None else None
         conn.request("GET" if body is None else "POST",path,body=raw,
@@ -124,12 +125,16 @@ def http(d,path,body=None):
         r=conn.getresponse()
         data=r.read(32769)
         if r.status!=200 or len(data)>32768:fail("LOCAL_HTTP")
-        return json.loads(data)
+        answer=json.loads(data)
+        if not isinstance(answer,dict):fail("LOCAL_HTTP_SCHEMA")
+        return answer
+    except (OSError, HTTPException, ValueError):
+        fail("LOCAL_HTTP_TRANSPORT")
     finally:conn.close()
 
 def ready(d,unit):
     body={k:v for k,v in unit.items() if k not in ("priority","spanish")}
-    return http(d,"/lookup",body)
+    return local_http(d,"/lookup",body)
 
 def prove_translation(unit,answer):
     text=answer.get("text","")
@@ -145,8 +150,62 @@ def stop_owned(proc):
         try:proc.wait(timeout=8)
         except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=8)
 
+
+def shutdown_session(parent,worker):
+    """Release the synthetic game first, so the actual worker can exit via
+    its parent-handle monitor and finish SQLite and PyInstaller cleanup.
+    Do not terminate the outer onefile process while its child is healthy.
+    """
+    forced=False
+    if parent is not None:
+        if parent.stdin is not None and not parent.stdin.closed:
+            try:parent.stdin.close()
+            except BrokenPipeError:pass
+        try:parent.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            forced=True
+            stop_owned(parent)
+    if worker is not None:
+        try:worker.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            forced=True
+            stop_owned(worker)
+    return not forced
+
+
+@contextmanager
+def lab_directory(temp_base):
+    """Bounded cleanup of this run's own scratch directory only.
+    A cleanup exception must not replace the original test exception.
+    """
+    tmp=Path(tempfile.mkdtemp(prefix="ra07-worker-",dir=temp_base))
+    failed=False
+    try:
+        yield tmp
+    except BaseException:
+        failed=True
+        raise
+    finally:
+        for attempt in range(20):
+            try:
+                shutil.rmtree(tmp)
+                break
+            except FileNotFoundError:
+                if not tmp.exists():break
+                if attempt==19:
+                    if not failed:fail("LAB_CLEANUP_FAILED")
+                    print("RA07_LAB_CLEANUP_FAILED_AFTER_PRIMARY_ERROR",file=sys.stderr,flush=True)
+                else:time.sleep(.25)
+            except OSError:
+                if attempt==19:
+                    if not failed:fail("LAB_CLEANUP_FAILED")
+                    print("RA07_LAB_CLEANUP_FAILED_AFTER_PRIMARY_ERROR",file=sys.stderr,flush=True)
+                else:time.sleep(.25)
+
+
 def run_session(game,side,units,files,game_sha,warm):
     parent=None;worker=None
+    shutdown_complete=False
     nonce=secrets.token_hex(16)
     desc=side/("session-"+nonce+".json")
     diag=side/("startup-"+nonce+".json")
@@ -179,10 +238,11 @@ def run_session(game,side,units,files,game_sha,warm):
                 break
             time.sleep(.2)
         if d is None:fail("DESCRIPTOR_TIMEOUT")
+        print("RA07_WORKER_SESSION_DESCRIPTOR_PASS",flush=True)
         status=None
         while time.monotonic()<deadline:
             if worker.poll() is not None:fail("WORKER_EXITED")
-            status=http(d,"/status")
+            status=local_http(d,"/status")
             if status.get("schema")!="unity-ra-status-v1" or status.get("game_sha256")!=game_sha:fail("STATUS_IDENTITY")
             if status.get("state")=="failed":fail("WORKER_FAILED")
             answers=[ready(d,u) for u in units]
@@ -195,15 +255,22 @@ def run_session(game,side,units,files,game_sha,warm):
             if any(x.get("state") in ("rejected","failed") for x in answers):fail("MODEL_REJECTED")
             time.sleep(.3)
         else:fail("INFERENCE_TIMEOUT")
-        parent.stdin.close();parent.wait(timeout=15)
-        worker.wait(timeout=60)
-        if worker.returncode!=0:fail("WORKER_SHUTDOWN")
+        clean=shutdown_session(parent,worker)
+        shutdown_complete=True
+        if not clean or parent.returncode!=0 or worker.returncode!=0:fail("WORKER_SHUTDOWN")
         if desc.exists():fail("SESSION_NOT_CLEANED")
+        print("RA07_WORKER_CLEAN_SHUTDOWN_PASS",flush=True)
         return {"prepared":status["prepared"],"cache_hits":status["cache_hits"]}
     finally:
-        stop_owned(worker);stop_owned(parent)
-        if parent is not None and parent.stdin is not None and not parent.stdin.closed:parent.stdin.close()
-        deactivate_lab(game.parent,side,files)
+        primary_failure=sys.exc_info()[0] is not None
+        try:
+            if not shutdown_complete:
+                clean=shutdown_session(parent,worker)
+                if not clean:fail("WORKER_FORCED_SHUTDOWN")
+            deactivate_lab(game.parent,side,files)
+        except Exception:
+            if not primary_failure:raise
+            print("RA07_SESSION_CLEANUP_FAILED_AFTER_PRIMARY_ERROR",file=sys.stderr,flush=True)
 
 def main():
     p=argparse.ArgumentParser()
@@ -218,7 +285,7 @@ def main():
     temp_base=Path(os.environ.get("RUNNER_TEMP",tempfile.gettempdir())).resolve(strict=True)
     if not physical(temp_base,True):
         fail("LAB_TEMP_PATH_UNSAFE")
-    with tempfile.TemporaryDirectory(prefix="ra07-worker-",dir=temp_base) as tmp:
+    with lab_directory(temp_base) as tmp:
         root=Path(tmp)/"laboratorio-日本語";root.mkdir()
         game,side,units,files,game_sha=make_fixture(root,args.parent_fixture,args.package)
         cold=run_session(game,side,units,files,game_sha,False)
