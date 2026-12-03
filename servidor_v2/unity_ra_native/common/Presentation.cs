@@ -210,7 +210,7 @@ namespace UnityRA.Native
                 if(reply.State!="ready"||!Identity.ValidSource(reply.Text)||reply.Text==entry.Original){entry.Terminal=true;return;}
                 // The worker validates placeholders and numbers; the client
                 // never writes a late response to a changed or editable field.
-                if(!s.Alive||s.EditableOrSensitive||s.Context!=entry.Context||s.Read()!=entry.Original)return;
+                if(!s.Alive||s.EditableOrSensitive||s.Context!=entry.Context||s.Read()!=entry.Original||bridge.Revision!=entry.Revision)return;
                 if(!s.CanRender(reply.Text)){FontRejected++;entry.Terminal=true;return;}
                 s.Set(reply.Text);
                 if(s.Alive&&s.Read()==reply.Text){entry.Applied=reply.Text;Applied++;}

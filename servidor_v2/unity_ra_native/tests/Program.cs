@@ -83,5 +83,9 @@ static class Program
         var reply=Wire.Decode<Reply>(System.Text.Encoding.UTF8.GetBytes("{\"state\":\"ready\",\"text\":\"Iniciar\",\"origin\":\"opus\"}"));
         Check(reply.State=="ready"&&reply.Text=="Iniciar","wire reply");
     }
-    static void Main(){StartupAndNative();StaleAndContexts();Exclusions();ExactPlan();Console.WriteLine("UNITY_RA05_CORE_PASS "+count);}
+    static void Main(){StartupAndNative();StaleAndContexts();Exclusions();ExactPlan();Console.WriteLine("UNITY_RA05_CORE_PASS "+count);
+#if RA_SHIM
+        NativeSurfaceTests.Run();
+#endif
+    }
 }

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework Condition="'$(TargetFramework)'==''">netstandard2.0</TargetFramework><AssemblyName>UnityRA.Mono</AssemblyName></PropertyGroup>
+  <Import Project="../NativeProfile.props"/>
+  <PropertyGroup Condition="'$(EnableToolkit)'=='true'"><DefineConstants>$(DefineConstants);RA_UITOOLKIT</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(EnableNgui)'=='true'"><DefineConstants>$(DefineConstants);RA_NGUI</DefineConstants></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="MonoPlugin.cs"/>
+    <Reference Include="BepInEx"><HintPath>$(LoaderReferences)/BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UIElementsModule" Condition="'$(EnableToolkit)'=='true'"><HintPath>$(GameReferences)/UnityEngine.UIElementsModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="RequireMonoLoader" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(LoaderReferences)/BepInEx.dll')" Text="BepInEx 5 Mono reference missing"/>
+  </Target>
+</Project>
