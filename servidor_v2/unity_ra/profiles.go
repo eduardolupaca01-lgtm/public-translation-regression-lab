@@ -44,7 +44,7 @@ func readReleasePins(raw []byte)[]ProfilePin{
  ids:=map[string]bool{};profiles:=map[string]bool{}
  for _,p:=range pins{
   key:=p.Version+"|"+p.Backend+"|"+p.Arch
-  if !validPin(p)||ids[p.ID]||profiles[key]{return nil};ids[p.ID]=true;profiles[key]=true
+  if !validPin(p)||strings.HasPrefix(p.ID,"ra08-")||ids[p.ID]||profiles[key]{return nil};ids[p.ID]=true;profiles[key]=true
  }
  return pins
 }
@@ -70,12 +70,13 @@ func validDigest(s string)bool{
 }
 var profileID=regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,63}$")
 func validPin(p ProfilePin)bool{
+ if strings.HasPrefix(p.ID,"ra08-"){return IsExperimentalPin(p)}
  if !profileID.MatchString(p.ID)||!versionPattern.MatchString(p.Version)||!validDigest(p.ArchiveSHA256)||!validDigest(p.AcceptanceSHA256){return false}
  if p.Arch!="x86"&&p.Arch!="x64"{return false}
  return p.Backend=="Mono"&&(p.Loader=="bepinex5-mono"||p.Loader=="mono-legacy-review")||p.Backend=="IL2CPP"&&p.Loader=="bepinex6-il2cpp"
 }
 func matchesPin(r Report,p ProfilePin)bool{
- return validPin(p)&&r.State=="candidate-detected"&&r.Version==p.Version&&r.Backend==p.Backend&&r.Architecture==p.Arch&&CandidateLoader(r)==p.Loader
+ return validPin(p)&&r.State=="candidate-detected"&&((!IsExperimentalPin(p)&&r.Version==p.Version)||(IsExperimentalPin(p)&&experimentalReportVersion(r)))&&r.Backend==p.Backend&&r.Architecture==p.Arch&&CandidateLoader(r)==p.Loader
 }
 func resolveProfile(r Report,pins []ProfilePin)(ProfilePin,error){
  var found ProfilePin
@@ -155,6 +156,7 @@ func VerifyAdapter(p ProfilePin,raw []byte)(*AdapterPackage,error){
  for _,n:=range required{if a.entries[n]==nil{return nil,errors.New("ADAPTER_INCOMPLETE")}}
  proxy,e:=a.read("winhttp.dll");if e!=nil||peArchBytes(proxy)!=p.Arch{return nil,errors.New("ADAPTER_PROXY_ARCH")}
  plug,e:=a.read(pluginPath(p));if e!=nil||peArchBytes(plug)==""{return nil,errors.New("ADAPTER_PLUGIN_PE")}
+ if IsExperimentalPin(p)&&!managedPEBytes(plug){return nil,errors.New("ADAPTER_PLUGIN_NOT_MANAGED")}
  for name,f:=range a.entries{
   r,e:=f.Open();if e!=nil{return nil,e};h:=sha256.New()
   n,e:=io.Copy(h,io.LimitReader(r,maxAdapterFile+1));ce:=r.Close()

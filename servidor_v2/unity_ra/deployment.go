@@ -191,11 +191,11 @@ func installCore(exe string,a *AdapterPackage,guard closeGuard,after func(string
  return nil
 }
 func InstallVerified(exe string,a *AdapterPackage)error{
- if e:=certifiedAdapter(a);e!=nil{return e}
+ if e:=authorizedAdapter(a);e!=nil{return e}
  return errors.New("PREPARATION_ENGINE_REQUIRED")
 }
 func CheckInstallReady(exe string,a *AdapterPackage)error{
- if e:=certifiedAdapter(a);e!=nil{return e}
+ if e:=authorizedAdapter(a);e!=nil{return e}
  if !matchesPin(Inspect(exe),a.pin){return errors.New("GAME_PROFILE_MISMATCH")}
  if e:=gameClosed(exe);e!=nil{return e}
  return checkInstallRoot(exe,a)
@@ -210,7 +210,7 @@ func DeploymentExists(exe string)(bool,error){
  return false,nil
 }
 func CheckRestoreReady(exe string,a *AdapterPackage)error{
- if e:=certifiedAdapter(a);e!=nil{return e}
+ if e:=authorizedAdapter(a);e!=nil{return e}
  if e:=gameClosed(exe);e!=nil{return e}
  if s:=InspectDeployment(exe,a);s.State!="files-installed"&&s.State!="interrupted"{return errors.New(s.Code)}
  return nil
@@ -241,7 +241,7 @@ func restoreWithGuard(exe string,a *AdapterPackage,guard closeGuard)error{
  return nil
 }
 func RestoreVerified(exe string,a *AdapterPackage)error{
- if e:=certifiedAdapter(a);e!=nil{return e}
+ if e:=authorizedAdapter(a);e!=nil{return e}
  return restoreWithGuard(exe,a,gameClosed)
 }
 func SafeDeploymentError(e error)string{return deploymentCode(e)}

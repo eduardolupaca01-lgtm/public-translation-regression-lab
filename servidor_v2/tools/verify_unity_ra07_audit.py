@@ -52,7 +52,7 @@ def category(stderr):
     return stderr if CODE.fullmatch(stderr) else "UNCLASSIFIED"
 
 
-def integration_audit(argv, package):
+def integration_audit(argv, package, experimental=False):
     code, stdout, stderr = invoke(argv, package)
     if code != 0 or stderr:
         fail("RA07_POSITIVE_AUDIT_FAILED:" + category(stderr))
@@ -60,10 +60,11 @@ def integration_audit(argv, package):
         result = json.loads(stdout)
     except ValueError:
         fail("RA07_POSITIVE_AUDIT_JSON")
-    if not isinstance(result, dict) or set(result) != FIELDS:
+    if not isinstance(result, dict) or set(result) != (FIELDS | {"experimental_profiles"} if experimental else FIELDS):
         fail("RA07_POSITIVE_AUDIT_SCHEMA")
-    if (result["schema"] != SCHEMA or result["mode"] != "integration-only"
-        or result["unity_enabled"] is not False
+    if (result["schema"] != SCHEMA or result["mode"] != ("experimental-catalog-package" if experimental else "integration-only")
+        or result["unity_enabled"] is not experimental
+        or experimental and (type(result.get("experimental_profiles")) is not int or result["experimental_profiles"] != 2)
         or type(result["mono_profiles"]) is not int or result["mono_profiles"] != 0
         or type(result["il2cpp_profiles"]) is not int or result["il2cpp_profiles"] != 0):
         fail("RA07_CATALOG_EXPECTATION")
@@ -88,11 +89,12 @@ def main():
     p.add_argument("--audit", type=Path, required=True)
     p.add_argument("--package", type=Path, required=True)
     p.add_argument("--report", type=Path, required=True)
+    p.add_argument("--experimental", action="store_true")
     args = p.parse_args()
     try:
         if not args.audit.is_file() or not args.package.is_file():
             fail("RA07_AUDIT_INPUT_MISSING")
-        result = integration_audit([str(args.audit.resolve())], args.package.resolve())
+        result = integration_audit([str(args.audit.resolve())], args.package.resolve(), args.experimental)
         # Bind the sanitized report to the actual package; no game paths,
         # tokens or weights are published.
         with args.package.open("rb") as f:

@@ -3,6 +3,7 @@ package unityra
 import (
  "context"
  "encoding/binary"
+ "errors"
  "fmt"
  "io"
  "io/fs"
@@ -33,6 +34,7 @@ func (i Inventory) Summary()string{
   keys:=make([]string,0,len(m));for k:=range m{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{lines=append(lines,fmt.Sprintf("%s: %d",k,m[k]))}
  }
  lines=append(lines,"Inventario de solo lectura. Incluye TextAsset en perfiles reconocidos; no incluye todos los objetos serializados ni textos creados durante la partida. No es una traducción.")
+ lines=append(lines,"Un inventario parcial o sin candidatos no bloquea por sí solo la instalación; la captura durante la partida requiere probar el adaptador.")
  return strings.Join(lines,"\r\n")
 }
 
@@ -80,6 +82,18 @@ func (i *Inventory) spend(n int64)bool{
  i.readBytes+=n;return true
 }
 
+// Only fixed parser categories may enter the copyable diagnostic. Never
+// include an OS error string, absolute path, bundle name or game text.
+func bundleDirectoryIssue(e error)string{
+ if errors.Is(e,io.EOF)||errors.Is(e,io.ErrUnexpectedEOF){return "BUNDLE_READ_TRUNCATED"}
+ if e==nil{return "BUNDLE_DIRECTORY_REASON_OTHER"}
+ switch e.Error(){
+ case "BUNDLE_HEADER_TRUNCATED","BUNDLE_SIGNATURE_UNSUPPORTED","BUNDLE_VERSION_UNSUPPORTED","BUNDLE_HEADER_INVALID","BUNDLE_FLAGS_UNSUPPORTED","BUNDLE_PADDING_VERSION_UNSUPPORTED","BUNDLE_INFO_RANGE","BUNDLE_DATA_PADDING_RANGE","BUNDLE_BLOCK_COUNT","BUNDLE_BLOCK_RANGE","BUNDLE_DATA_SIZE_MISMATCH","BUNDLE_NODE_COUNT","BUNDLE_NODE_INVALID","BUNDLE_INFO_TRAILING","RANGE_OR_LIMIT","SCAN_BUDGET_EXHAUSTED","BUNDLE_INFO_COMPRESSION_UNSUPPORTED","BUNDLE_INFO_DECOMPRESSION_LIMIT","BUNDLE_INFO_UNCOMPRESSED_SIZE_MISMATCH","BUNDLE_INFO_LZ4_LENGTH","BUNDLE_INFO_LZ4_LITERAL_RANGE","BUNDLE_INFO_LZ4_OFFSET","BUNDLE_INFO_LZ4_MATCH_RANGE","BUNDLE_INFO_LZ4_OUTPUT_SIZE":
+  return e.Error()
+ default:return "BUNDLE_DIRECTORY_REASON_OTHER"
+ }
+}
+
 // Inventory resources only from the selected executable's physical _Data
 // directory. No user saves, executable launches, network or writes.
 func ScanResources(ctx context.Context,exe string)Inventory{
@@ -108,11 +122,15 @@ func ScanResources(ctx context.Context,exe string)Inventory{
   head:=make([]byte,48);n,e:=f.ReadAt(head,0);if e!=nil&&e!=io.EOF{i.issue("FILE_READ_FAILED");return nil};head=head[:n]
   if possibleBundle(name,head){
    i.Bundles++
-   // Reading compressed metadata is bounded per archive; charge maximum
-   // metadata reservation so a tree of hostile bundles cannot exhaust RAM/IO.
-   reserve:=st.Size();if reserve>maxBundleInfo+512{reserve=maxBundleInfo+512}
-   if !i.spend(reserve){return stop}
-   b,e:=ReadUnityFSDirectory(f,st.Size());if e!=nil{i.issue("BUNDLE_DIRECTORY_UNSUPPORTED_OR_INVALID");return nil}
+   // Charge each bounded metadata read, not an assumed 16 MiB per bundle.
+   // Node/block readers retain their existing charges and size limits.
+   b,e:=ReadUnityFSDirectory(budgetReader{r:f,spend:i.spend},st.Size())
+   if e!=nil{
+    i.issue("BUNDLE_DIRECTORY_UNSUPPORTED_OR_INVALID")
+    i.issue(bundleDirectoryIssue(e))
+    if i.Issues["TOTAL_INPUT_LIMIT"]>0{return stop}
+    return nil
+   }
    i.Nodes+=len(b.Nodes);i.Formats["UnityFS-directory"]++
    for _,node:=range b.Nodes{
     if ctx.Err()!=nil{i.issue("SCAN_CANCELLED_OR_TIMEOUT");return stop}

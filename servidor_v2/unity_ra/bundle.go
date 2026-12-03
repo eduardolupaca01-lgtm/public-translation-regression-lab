@@ -7,6 +7,7 @@ import (
  "fmt"
  "io"
  "path"
+ "regexp"
  "strings"
  "unicode/utf8"
 )
@@ -14,6 +15,10 @@ import (
 const maxBundleInfo=16<<20
 const maxBundleBlock=16<<20
 const maxBundleNodes=100000
+
+// Only unambiguous Unity 6 revisions enable the 0x200 alignment flag.
+// Earlier or stripped revisions may use that bit differently.
+var unity6PaddingRevision=regexp.MustCompile("^6000\\.[0-9]{1,3}\\.[0-9]{1,4}f[0-9]{1,5}$")
 
 type BundleNode struct { Name string; Offset, Size uint64; Flags uint32 }
 type bundleBlock struct { plain, compressed uint32; flags uint16; fileOffset, logicalOffset uint64 }
@@ -62,7 +67,7 @@ func (c *bundleCursor) str(max int)string{
 }
 func readAtBounded(r io.ReaderAt,off,size,total uint64,limit int)([]byte,error){
  if off>total||size>total-off||size>uint64(limit){return nil,errors.New("RANGE_OR_LIMIT")}
- b:=make([]byte,int(size));n,e:=r.ReadAt(b,int64(off));if e!=nil||n!=len(b){return nil,io.ErrUnexpectedEOF};return b,nil
+ b:=make([]byte,int(size));n,e:=r.ReadAt(b,int64(off));if e!=nil{return nil,e};if n!=len(b){return nil,io.ErrUnexpectedEOF};return b,nil
 }
 func validNodeName(name string)bool{
  if name==""||strings.ContainsAny(name,"\\:\x00")||strings.HasPrefix(name,"/")||path.Clean(name)!=name{return false}
@@ -71,8 +76,8 @@ func validNodeName(name string)bool{
 }
 
 // ReadUnityFSDirectory recognizes standard UnityFS 6-8, including metadata
-// at either end of the archive. Deliberately reject ambiguous padding /
-// encryption flags, LZMA and old UnityWeb/UnityRaw rather than guess.
+// at either end of the archive and 16-byte data alignment for Unity 6.
+// Ambiguous older/stripped revisions, encryption flags and LZMA remain blocked.
 func ReadUnityFSDirectory(r io.ReaderAt,size int64)(BundleDirectory,error){
  var d BundleDirectory
  if size<32{return d,errors.New("BUNDLE_HEADER_TRUNCATED")}
@@ -83,11 +88,14 @@ func ReadUnityFSDirectory(r io.ReaderAt,size int64)(BundleDirectory,error){
  d.Format=c.u32();if d.Format<6||d.Format>8{return d,errors.New("BUNDLE_VERSION_UNSUPPORTED")}
  c.str(64);d.Engine=c.str(64);declared:=c.u64();comp:=c.u32();plain:=c.u32();flags:=c.u32()
  if c.err!=nil||declared!=total||comp==0||plain==0||plain>maxBundleInfo||comp>maxBundleInfo{return d,errors.New("BUNDLE_HEADER_INVALID")}
- if flags&0x40==0||flags & ^uint32(0xff)!=0{return d,errors.New("BUNDLE_FLAGS_UNSUPPORTED")}
+ if flags&0x40==0||flags & ^uint32(0x2ff)!=0{return d,errors.New("BUNDLE_FLAGS_UNSUPPORTED")}
+ if flags&0x200!=0&&!unity6PaddingRevision.MatchString(d.Engine){return d,errors.New("BUNDLE_PADDING_VERSION_UNSUPPORTED")}
  start:=uint64(c.p);if d.Format>=7{start=(start+15)&^uint64(15)}
  if start>total||uint64(comp)>total-start{return d,errors.New("BUNDLE_INFO_RANGE")}
  infoAt,dataAt,dataEnd:=start,start+uint64(comp),total
  if flags&0x80!=0{infoAt=total-uint64(comp);dataAt=start;dataEnd=infoAt}
+ if flags&0x200!=0{dataAt=(dataAt+15)&^uint64(15)}
+ if dataAt>dataEnd{return d,errors.New("BUNDLE_DATA_PADDING_RANGE")}
  packed,e:=readAtBounded(r,infoAt,uint64(comp),total,maxBundleInfo);if e!=nil{return d,e}
  info,e:=decodeBundleBlock(packed,int(plain),flags&63,maxBundleInfo);if e!=nil{return d,fmt.Errorf("BUNDLE_INFO_%w",e)}
  c=bundleCursor{b:info};c.take(16);count:=c.u32()

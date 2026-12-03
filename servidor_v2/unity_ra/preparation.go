@@ -157,7 +157,7 @@ func stagePreparation(stage,gameSHA,profile string,inv Inventory,sources []Engin
  return publishOrVerify(filepath.Join(stage,"translation-owner-v1.json"),data,maxReceipt)
 }
 func InstallPrepared(exe string,a *AdapterPackage,sources []EngineSource)error{
- if e:=certifiedAdapter(a);e!=nil{return e}
+ if e:=authorizedAdapter(a);e!=nil{return e}
  if e:=ValidateEngineSources(sources);e!=nil{return e}
  return installCore(exe,a,gameClosed,nil,func(stage,gameSHA string)error{
   ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()

@@ -95,7 +95,7 @@ func readPackage(filename string)(*packageReader,error){
    offlineCount++
   }else if strings.HasPrefix(strings.ToLower(item.Name),"unity-ra/"){
    id:=strings.TrimSuffix(strings.TrimPrefix(item.Name,"unity-ra/"),".zip")
-   pin,e:=unityra.CertifiedProfileByID(id)
+   pin,e:=unityra.InstallProfileByID(id)
    if e!=nil||item.Name!=unityra.ArchiveName(pin)||!item.Mode().IsRegular()||item.UncompressedSize64==0||item.UncompressedSize64>128<<20{return nil,errors.New("IA_UNITY_RA_PAQUETE_INVALIDO")}
    raCount++
   }else{ordinaryCount++}
@@ -114,7 +114,7 @@ func readPackage(filename string)(*packageReader,error){
    return nil,errors.New("IA_ARCHIVOS_MANIFIESTO_INCORRECTOS")
   }
   if strings.HasPrefix(filename,"unity-ra/"){
-   pin,e:=unityra.CertifiedProfileByID(strings.TrimSuffix(strings.TrimPrefix(filename,"unity-ra/"),".zip"))
+   pin,e:=unityra.InstallProfileByID(strings.TrimSuffix(strings.TrimPrefix(filename,"unity-ra/"),".zip"))
    if e!=nil||sha!=pin.ArchiveSHA256{return nil,errors.New("IA_UNITY_RA_SHA_NO_CERTIFICADO")}
   }
  }
