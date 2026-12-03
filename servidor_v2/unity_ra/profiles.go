@@ -76,7 +76,7 @@ func validPin(p ProfilePin)bool{
  return p.Backend=="Mono"&&(p.Loader=="bepinex5-mono"||p.Loader=="mono-legacy-review")||p.Backend=="IL2CPP"&&p.Loader=="bepinex6-il2cpp"
 }
 func matchesPin(r Report,p ProfilePin)bool{
- return validPin(p)&&r.State=="candidate-detected"&&((!IsExperimentalPin(p)&&r.Version==p.Version)||(IsExperimentalPin(p)&&experimentalVersion.MatchString(r.Version)))&&r.Backend==p.Backend&&r.Architecture==p.Arch&&CandidateLoader(r)==p.Loader
+ return validPin(p)&&r.State=="candidate-detected"&&((!IsExperimentalPin(p)&&r.Version==p.Version)||(IsExperimentalPin(p)&&experimentalReportVersion(r)))&&r.Backend==p.Backend&&r.Architecture==p.Arch&&CandidateLoader(r)==p.Loader
 }
 func resolveProfile(r Report,pins []ProfilePin)(ProfilePin,error){
  var found ProfilePin

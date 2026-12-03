@@ -16,6 +16,18 @@ var experimentalCatalog []byte
 var experimentalPins=readExperimentalPins(experimentalCatalog)
 var experimentalVersion=regexp.MustCompile("^(2019\\.4|2020\\.3|2021\\.3|2022\\.3)\\.[0-9]{1,4}f[0-9]{1,5}$")
 
+// These two Unity 6 revisions were reported by the owner as Mono x64.
+// Authorize a trial with the verified native package, not a compatibility
+// certificate or an open-ended exception for future Unity releases.
+func experimentalReportVersion(r Report)bool{
+ if experimentalVersion.MatchString(r.Version){return true}
+ switch r.Version{
+ case "6000.0.85f2","6000.3.17f1":
+  return r.Backend=="Mono"&&r.Architecture=="x64"&&r.Family=="unity-6-and-later"
+ default:return false
+ }
+}
+
 type experimentalBuild struct{
  ID,Version,Backend,Arch,Loader,ArchiveSHA256,BuildEvidenceSHA256 string
 }
