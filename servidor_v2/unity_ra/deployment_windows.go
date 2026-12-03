@@ -48,3 +48,8 @@ func lockDeployment(stage string)(func(),error){
  if ok==0{f.Close();return nil,errors.New("OPERATION_BUSY")}
  return func(){raKernel.NewProc("UnlockFileEx").Call(f.Fd(),0,1,0,uintptr(unsafe.Pointer(&ol)));f.Close()},nil
 }
+
+func reparseInfo(st os.FileInfo)bool{
+ if data,ok:=st.Sys().(*syscall.Win32FileAttributeData);ok{return data.FileAttributes&0x400!=0}
+ return true // fail closed if Windows metadata is unavailable
+}

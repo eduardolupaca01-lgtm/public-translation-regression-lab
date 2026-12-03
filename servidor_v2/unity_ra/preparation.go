@@ -2,8 +2,6 @@ package unityra
 
 import (
  "context"
- "crypto/sha256"
- "encoding/hex"
  "encoding/json"
  "errors"
  "fmt"
@@ -126,11 +124,11 @@ type preparationOwner struct{
 func copyEngineSource(stage string,s EngineSource)error{
  dir:=filepath.Join(stage,"engine")
  if e:=ensureParents(dir,s.Name);e!=nil{return e}
+ dest:=destination(dir,s.Name)
+ exists,e:=verifiedExisting(dest,s.SHA256,s.Size,maxEngineBytes);if e!=nil{return errors.New("PREPARATION_ENGINE_EXISTING_CHANGED")}
+ if exists{return nil}
  r,e:=s.Open();if e!=nil{return errors.New("PREPARATION_ENGINE_OPEN_FAILED")};defer r.Close()
- dst,e:=os.OpenFile(destination(dir,s.Name),os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600);if e!=nil{return errors.New("PREPARATION_ENGINE_CREATE_FAILED")}
- h:=sha256.New();n,e:=io.Copy(io.MultiWriter(dst,h),io.LimitReader(r,s.Size+1))
- if e==nil{e=dst.Sync()};ce:=dst.Close()
- if e!=nil||ce!=nil||n!=s.Size||hex.EncodeToString(h.Sum(nil))!=s.SHA256{return errors.New("PREPARATION_ENGINE_SHA_MISMATCH")}
+ if e=publishVerified(dest,r,s.Size,s.SHA256);e!=nil{return errors.New("PREPARATION_ENGINE_SHA_MISMATCH")}
  return nil
 }
 func stagePreparation(stage,gameSHA,profile string,inv Inventory,sources []EngineSource)error{
@@ -139,17 +137,24 @@ func stagePreparation(stage,gameSHA,profile string,inv Inventory,sources []Engin
  p,e:=BuildPreparationPlan(inv,gameSHA);if e!=nil{return e}
  raw,e:=json.Marshal(p);if e!=nil||len(raw)>maxPlanBytes{return errors.New("PREPARATION_PLAN_LIMIT")}
  dep,_,e:=digestFile(filepath.Join(stage,receiptName),maxReceipt);if e!=nil{return errors.New("PREPARATION_DEPLOYMENT_MISSING")}
- if e=os.Mkdir(filepath.Join(stage,"engine"),0700);e!=nil{return errors.New("PREPARATION_ENGINE_DIRECTORY")}
+ if e=ensureDirectory(filepath.Join(stage,"engine"));e!=nil{return errors.New("PREPARATION_ENGINE_DIRECTORY")}
  owner:=preparationOwner{"unity-ra-translation-owner-v1",gameSHA,profile,dep,sha(raw),map[string]string{}}
  ordered:=append([]EngineSource(nil),sources...);sort.Slice(ordered,func(i,j int)bool{return ordered[i].Name<ordered[j].Name})
- for _,s:=range ordered{
-  if e=copyEngineSource(stage,s);e!=nil{return e}
-  owner.Engine[s.Name]=s.SHA256
- }
- if e=writeNew(filepath.Join(stage,"preparation-v1.json"),raw);e!=nil{return errors.New("PREPARATION_PLAN_WRITE")}
+ for _,s:=range ordered{owner.Engine[s.Name]=s.SHA256}
  data,e:=json.Marshal(owner);if e!=nil{return e}
- // Publication of the receipt is the final step before loader activation.
- return writeNew(filepath.Join(stage,"translation-owner-v1.json"),data)
+ // Preflight every existing preparation artifact before copying missing
+ // ones. A different model or resource plan requires explicit migration.
+ for _,record:=range []struct{name string;data []byte}{{"preparation-v1.json",raw},{"translation-owner-v1.json",data}}{
+  if _,e=verifiedExisting(filepath.Join(stage,record.name),sha(record.data),int64(len(record.data)),maxPlanBytes);e!=nil{return errors.New("PREPARATION_REVISION_CHANGED")}
+ }
+ for _,s:=range ordered{
+  if _,e=verifiedExisting(destination(filepath.Join(stage,"engine"),s.Name),s.SHA256,s.Size,maxEngineBytes);e!=nil{return errors.New("PREPARATION_ENGINE_EXISTING_CHANGED")}
+ }
+ if e=verifyEngineTree(filepath.Join(stage,"engine"),owner.Engine);e!=nil{return e}
+ for _,s:=range ordered{if e=copyEngineSource(stage,s);e!=nil{return e}}
+ if e=publishOrVerify(filepath.Join(stage,"preparation-v1.json"),raw,maxPlanBytes);e!=nil{return errors.New("PREPARATION_PLAN_WRITE")}
+ // The translation receipt is published last before loader activation.
+ return publishOrVerify(filepath.Join(stage,"translation-owner-v1.json"),data,maxReceipt)
 }
 func InstallPrepared(exe string,a *AdapterPackage,sources []EngineSource)error{
  if e:=certifiedAdapter(a);e!=nil{return e}

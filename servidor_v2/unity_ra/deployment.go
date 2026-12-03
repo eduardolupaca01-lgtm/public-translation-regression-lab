@@ -10,7 +10,6 @@ import (
  "os"
  "path/filepath"
  "reflect"
- "sort"
  "strings"
 )
 
@@ -108,26 +107,19 @@ func validateReceipt(exe string,a *AdapterPackage)(deploymentReceipt,error){
 // Verify every staged file and every existing destination before removing
 // even one link. SHA alone is insufficient: require the same physical file.
 func verifyDeployment(exe string,a *AdapterPackage)([]bool,error){
- if _,e:=validateReceipt(exe,a);e!=nil{return nil,e}
- root:=filepath.Dir(exe);stage:=stagePath(root);present:=make([]bool,len(a.files))
- for i,f:=range a.files{
-  h,source,e:=digestFile(stagedFile(stage,i),maxAdapterFile)
-  if e!=nil||h!=f.SHA256||source.Size()!=f.Size{return nil,errors.New("STAGED_PAYLOAD_CHANGED")}
-  exists,e:=targetPresence(root,f.Name);if e!=nil{return nil,e}
-  if !exists{continue}
-  h,dst,e:=digestFile(destination(root,f.Name),maxAdapterFile)
-  if e!=nil||h!=f.SHA256||!os.SameFile(source,dst){return nil,errors.New("DESTINATION_NOT_OWNED_OR_CHANGED")}
-  present[i]=true
- }
- return present,nil
+ present,_,e:=recoveryFiles(exe,a)
+ return present,e
 }
 func InspectDeployment(exe string,a *AdapterPackage)DeploymentState{
  s:=DeploymentState{State:"blocked",Code:"DEPLOYMENT_UNVERIFIED"}
  if a==nil{return s};s.Profile=a.pin.ID;s.Expected=len(a.files)
  if _,e:=os.Lstat(stagePath(filepath.Dir(exe)));os.IsNotExist(e){s.State="not-installed";s.Code="NO_RECEIPT";return s}
- p,e:=verifyDeployment(exe,a);if e!=nil{s.Code=deploymentCode(e);return s}
+ p,missing,e:=recoveryFiles(exe,a);if e!=nil{s.Code=deploymentCode(e);return s}
  for _,v:=range p{if v{s.Present++}}
- switch s.Present{case 0:s.State="restored-or-staged";s.Code="NO_ACTIVE_FILES";case s.Expected:s.State="files-installed";s.Code="FILES_VERIFIED_RUNTIME_NOT_PROVEN";default:s.State="interrupted";s.Code="RECOVERY_AVAILABLE"}
+ switch {case s.Present==s.Expected:s.State="files-installed";s.Code="FILES_VERIFIED_RUNTIME_NOT_PROVEN"
+ case missing>0:s.State="staging-incomplete";s.Code="STAGING_RESUME_AVAILABLE"
+ case s.Present==0:s.State="restored-or-staged";s.Code="NO_ACTIVE_FILES"
+ default:s.State="interrupted";s.Code="RECOVERY_AVAILABLE"}
  return s
 }
 func deploymentCode(e error)string{
@@ -149,18 +141,36 @@ func installCore(exe string,a *AdapterPackage,guard closeGuard,after func(string
  root:=filepath.Dir(exe);if !isDirectory(root){return errors.New("GAME_ROOT_UNSAFE")}
  gameSHA,e:=checkGame(exe,a.pin);if e!=nil{return e}
  if e=guard(exe);e!=nil{return e}
- if e=freshRoot(root);e!=nil{return e}
  stage:=stagePath(root)
- if e=os.Mkdir(stage,0700);e!=nil{return errors.New("STAGE_ALREADY_EXISTS")}
- lock,e:=lockDeployment(stage);if e!=nil{return e};defer lock()
- if e=os.Mkdir(filepath.Join(stage,"payload"),0700);e!=nil{return e}
- for i,f:=range a.files{
-  raw,e:=a.read(f.Name);if e!=nil||sha(raw)!=f.SHA256{return errors.New("ADAPTER_ENTRY_SHA")}
-  if e=writeNew(stagedFile(stage,i),raw);e!=nil{return errors.New("STAGE_WRITE_FAILED")}
+ staged,e:=DeploymentExists(exe);if e!=nil{return e}
+ if !staged{
+  if e=freshRoot(root);e!=nil{return e}
+  if e=os.Mkdir(stage,0700);e!=nil{return errors.New("STAGE_ALREADY_EXISTS")}
  }
- receipt:=deploymentReceipt{"unity-ra-deployment-v1",a.pin.ID,a.pin.ArchiveSHA256,filepath.Base(exe),gameSHA,a.files}
- data,e:=json.Marshal(receipt);if e!=nil{return e};if len(data)>maxReceipt{return errors.New("RECEIPT_LIMIT")}
- if e=writeNew(filepath.Join(stage,receiptName),data);e!=nil{return errors.New("RECEIPT_WRITE_FAILED")}
+ lock,e:=lockDeployment(stage);if e!=nil{return e};defer lock()
+ if e=guard(exe);e!=nil{return e}
+ if staged{
+  if _,e=validateReceipt(exe,a);e!=nil{return e}
+ }else{
+  receipt:=deploymentReceipt{"unity-ra-deployment-v1",a.pin.ID,a.pin.ArchiveSHA256,filepath.Base(exe),gameSHA,a.files}
+  data,e:=json.Marshal(receipt);if e!=nil{return e};if len(data)>maxReceipt{return errors.New("RECEIPT_LIMIT")}
+  // Publish the immutable receipt before staging any loader/engine bytes.
+  if e=publishBytes(filepath.Join(stage,receiptName),data);e!=nil{return errors.New("RECEIPT_WRITE_FAILED")}
+ }
+ present,_,e:=recoveryFiles(exe,a);if e!=nil{return e}
+ if e=checkResumeRoot(root,a);e!=nil{return e}
+ // Never add files underneath an already-active incomplete loader.
+ if present[len(present)-1]{
+  for _,v:=range present{if !v{return errors.New("ACTIVE_LOADER_INCOMPLETE_RESTORE_FIRST")}}
+ }
+ if e=ensureDirectory(filepath.Join(stage,"payload"));e!=nil{return e}
+ for i,f:=range a.files{
+  dest:=stagedFile(stage,i)
+  exists,e:=verifiedExisting(dest,f.SHA256,f.Size,maxAdapterFile);if e!=nil{return errors.New("STAGED_PAYLOAD_CHANGED")}
+  if exists{continue}
+  raw,e:=a.read(f.Name);if e!=nil||int64(len(raw))!=f.Size||sha(raw)!=f.SHA256{return errors.New("ADAPTER_ENTRY_SHA")}
+  if e=publishBytes(dest,raw);e!=nil{return errors.New("STAGE_WRITE_FAILED")}
+ }
  if before!=nil{
   if e=guard(exe);e!=nil{return e}
   if e=before(stage,gameSHA);e!=nil{return e}
@@ -168,6 +178,7 @@ func installCore(exe string,a *AdapterPackage,guard closeGuard,after func(string
  // If interrupted after this point, keep the receipt and staged bytes.
  // The restore command can remove the exact links even after process exit.
  for i,f:=range a.files{
+  if present[i]{continue}
   if e=guard(exe);e!=nil{return e}
   if f.Name=="winhttp.dll"{if h,e:=checkGame(exe,a.pin);e!=nil||h!=gameSHA{return errors.New("GAME_CHANGED_DURING_INSTALL")}}
   exists,e:=targetPresence(root,f.Name);if e!=nil||exists{return errors.New("DESTINATION_CONFLICT")}
@@ -187,8 +198,7 @@ func CheckInstallReady(exe string,a *AdapterPackage)error{
  if e:=certifiedAdapter(a);e!=nil{return e}
  if !matchesPin(Inspect(exe),a.pin){return errors.New("GAME_PROFILE_MISMATCH")}
  if e:=gameClosed(exe);e!=nil{return e}
- root:=filepath.Dir(exe);if !isDirectory(root){return errors.New("GAME_ROOT_UNSAFE")}
- return freshRoot(root)
+ return checkInstallRoot(exe,a)
 }
 func DeploymentExists(exe string)(bool,error){
  root:=filepath.Dir(exe);if !isDirectory(root){return false,errors.New("GAME_ROOT_UNSAFE")}
@@ -215,7 +225,6 @@ func restoreWithGuard(exe string,a *AdapterPackage,guard closeGuard)error{
  if !isDirectory(stage){return errors.New("STAGE_MISSING_OR_UNSAFE")}
  lock,e:=lockDeployment(stage);if e!=nil{return e};defer lock()
  present,e:=verifyDeployment(exe,a);if e!=nil{return e}
- dirs:=map[string]bool{}
  for i:=len(a.files)-1;i>=0;i--{
   f:=a.files[i]
   if present[i]{
@@ -225,12 +234,10 @@ func restoreWithGuard(exe string,a *AdapterPackage,guard closeGuard)error{
    h,dst,e:=digestFile(destination(root,f.Name),maxAdapterFile);if e!=nil||h!=f.SHA256||!os.SameFile(src,dst){return errors.New("DESTINATION_NOT_OWNED_OR_CHANGED")}
    if e=os.Remove(destination(root,f.Name));e!=nil{return errors.New("REMOVE_OWNED_LINK_FAILED")}
   }
-  for dir:=filepath.Dir(destination(root,f.Name));dir!=root;dir=filepath.Dir(dir){dirs[dir]=true}
  }
- ordered:=make([]string,0,len(dirs));for d:=range dirs{ordered=append(ordered,d)}
- sort.Slice(ordered,func(i,j int)bool{return len(ordered[i])>len(ordered[j])})
- for _,d:=range ordered{if isDirectory(d){_ = os.Remove(d)}} // only empty directories
- if s:=InspectDeployment(exe,a);s.State!="restored-or-staged"{return errors.New("RESTORE_VERIFICATION_FAILED")}
+ // Directory ownership is not recorded, so leave even empty directories.
+ // A restored or interrupted stage is kept intact for explicit reinstall.
+ if s:=InspectDeployment(exe,a);s.State=="blocked"||s.Present!=0{return errors.New("RESTORE_VERIFICATION_FAILED")}
  return nil
 }
 func RestoreVerified(exe string,a *AdapterPackage)error{
