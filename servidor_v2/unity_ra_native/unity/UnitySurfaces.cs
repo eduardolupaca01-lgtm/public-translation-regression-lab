@@ -240,14 +240,35 @@ namespace UnityRA.Native
     internal sealed class ToolkitSurface : ISurface
     {
         readonly UIDocument doc;readonly TextElement element;readonly VisualElement root;
-        readonly string path;readonly FieldProtection protection;
-        ToolkitSurface(UIDocument d,VisualElement r,TextElement e,string p,FieldProtection guard)
-        {doc=d;root=r;element=e;path=p;protection=guard;}
+        readonly FieldProtection protection;
+        ToolkitSurface(UIDocument d,VisualElement r,TextElement e,FieldProtection guard)
+        {doc=d;root=r;element=e;protection=guard;}
         public string Kind{get{return "uitoolkit";}}
         public string Slot{get{return "uitoolkit:"+doc.GetInstanceID()+":"+RuntimeHelpers.GetHashCode(element);}}
-        public string Context{get{return NativeIdentity.Context(doc,0)+"|"+path;}}
-        public bool Alive{get{return doc!=null&&doc.isActiveAndEnabled&&doc.rootVisualElement==root&&element.panel!=null&&element.visible&&element.resolvedStyle.display!=DisplayStyle.None&&Attached();}}
-        bool Attached(){int depth=0;for(var e=(VisualElement)element;e!=null;e=e.parent){if(++depth>64)return false;if(e==root)return true;}return false;}
+        public string Context
+        {
+            get{
+                var owner=NativeIdentity.Context(doc,0);if(owner==null)return null;
+                var indices=new List<int>();var e=(VisualElement)element;
+                for(int depth=0;e!=null&&depth<64;depth++)
+                {
+                    if(e==root){indices.Reverse();return owner+"|"+string.Join("/",indices);}
+                    var parent=e.parent;if(parent==null||parent.childCount>8192)return null;
+                    int index=parent.IndexOf(e);if(index<0)return null;
+                    indices.Add(index);e=parent;
+                }
+                return null;
+            }
+        }
+        public bool Alive
+        {
+            get{
+                if(doc==null||!doc.isActiveAndEnabled||doc.rootVisualElement!=root||element.panel==null||Context==null)return false;
+                int depth=0;for(var e=(VisualElement)element;e!=null;e=e.parent)
+                {if(++depth>64||!e.visible||e.resolvedStyle.display==DisplayStyle.None)return false;if(e==root)return true;}
+                return false;
+            }
+        }
         public bool EditableOrSensitive
         {
             get{
@@ -280,8 +301,8 @@ namespace UnityRA.Native
                 while(stack.Count>0&&visited++<8192&&added<cap)
                 {
                     var v=stack.Pop();var e=v.Key;
-                    if(e.GetType()==typeof(Label)||e.GetType()==typeof(Button))
-                    {list.Add(new ToolkitSurface(doc,root,(TextElement)e,v.Value,guard));added++;}
+                    if(e.GetType()==typeof(UnityEngine.UIElements.Label)||e.GetType()==typeof(UnityEngine.UIElements.Button))
+                    {list.Add(new ToolkitSurface(doc,root,(TextElement)e,guard));added++;}
                     for(int n=Math.Min(e.childCount,1024)-1;n>=0;n--)
                         stack.Push(new KeyValuePair<VisualElement,string>(e.ElementAt(n),v.Value+"/"+n));
                 }
@@ -298,13 +319,14 @@ namespace UnityRA.Native
         readonly Stopwatch elapsed=Stopwatch.StartNew();
         readonly SurfaceScanner scanner=new SurfaceScanner();
         readonly Action<string> log;
+        readonly string backend;
         List<ISurface> batch=new List<ISurface>();
         int cursor;
         double nextScan,nextReport;
         bool disposed;
         public UnitySession(string backend,string locale,Action<string> report)
         {
-            log=report??(_=>{});
+            log=report??(_=>{});this.backend=backend;
             string exe;
             using(var self=Process.GetCurrentProcess())exe=self.MainModule.FileName;
             bridge=new LocalBridge(exe,backend,log);
@@ -321,7 +343,7 @@ namespace UnityRA.Native
             while(cursor<batch.Count&&count++<48&&frame.Elapsed.TotalMilliseconds<2)
                 presentation.Observe(batch[cursor++]);
             if(now>=nextReport)
-            {log(presentation.Summary());nextReport=now+5;}
+            {bridge.Report(presentation.Stats(backend));log(presentation.Summary());nextReport=now+5;}
 #if RA_LEGACY_INPUT
             try{if(Input.GetKeyDown(KeyCode.F10))log(presentation.Summary());}catch(Exception){}
 #endif

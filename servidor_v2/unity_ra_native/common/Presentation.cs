@@ -100,6 +100,17 @@ namespace UnityRA.Native
         [DataMember(Name="text")] public string Text;
         [DataMember(Name="origin")] public string Origin;
     }
+    [DataContract]
+    public sealed class PresentationStats
+    {
+        [DataMember(Name="backend")] public string Backend;
+        [DataMember(Name="observed")] public int Observed;
+        [DataMember(Name="applied")] public int Applied;
+        [DataMember(Name="excluded")] public int Excluded;
+        [DataMember(Name="font_rejected")] public int FontRejected;
+        [DataMember(Name="errors")] public int Errors;
+        [DataMember(Name="startup_released")] public bool StartupReleased;
+    }
     public interface ITranslationBridge : IDisposable
     {
         bool Connected { get; }
@@ -176,11 +187,16 @@ namespace UnityRA.Native
                 var revision=bridge.Revision;
                 if(entry!=null&&(entry.Context!=context||entry.Revision!=revision))
                 {
+                    // A reparented object may still display our old Spanish. Do not
+                    // enqueue that value as new English or Japanese under another identity.
+                    if(entry.Context!=context&&entry.Applied!=null&&current==entry.Applied)
+                    {entry.Surface=s;entry.Seen=now;entry.Terminal=true;return;}
                     // Restore only through the current live surface and only
                     // if it is still our previous value. Never restore a stale request.
                     if(entry.Context==context&&current==entry.Applied&&entry.Applied!=null)
                     {
-                        if(s.CanRender(entry.Original)) {s.Set(entry.Original);current=s.Read();}
+                        s.Set(entry.Original);current=s.Read();
+                        if(current==entry.Applied){entry.Seen=now;return;}
                     }
                     states.Remove(id);entry=null;
                 }
@@ -238,6 +254,8 @@ namespace UnityRA.Native
             foreach(var entry in states.Values)RestoreEntry(entry);
             states.Clear();
         }
+        public PresentationStats Stats(string backend)
+        {return new PresentationStats{Backend=backend,Observed=Observed,Applied=Applied,Excluded=Excluded,FontRejected=FontRejected,Errors=Errors,StartupReleased=StartupReleased};}
         public string Summary()
         {
             return string.Format(CultureInfo.InvariantCulture,"RA05 | connected={0} | startup_released={1} | observed={2} | applied={3} | excluded={4} | font_rejected={5} | errors={6}",bridge.Connected,StartupReleased,Observed,Applied,Excluded,FontRejected,Errors);

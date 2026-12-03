@@ -46,6 +46,7 @@ namespace UnityEngine
 namespace UnityEngine.UI
 {
     public class Graphic:UnityEngine.Behaviour{}
+    public class Button:UnityEngine.Behaviour{}
     public class Text:Graphic{public string text;public UnityEngine.Font font=new UnityEngine.Font();}
     public class InputField:UnityEngine.Behaviour{public Text textComponent;public Graphic placeholder;}
 }
@@ -67,6 +68,8 @@ namespace UnityEngine.UIElements
         public ResolvedStyle resolvedStyle=new ResolvedStyle{display=DisplayStyle.Flex,unityFont=new UnityEngine.Font()};
         public int childCount{get{return children.Count;}}
         public VisualElement ElementAt(int i){return children[i];}
+        public int IndexOf(VisualElement e){return children.IndexOf(e);}
+        public void Remove(VisualElement e){if(children.Remove(e))e.parent=null;}
         public void Add(VisualElement e){children.Add(e);e.parent=this;}
     }
     public class TextElement:VisualElement{public string text;}
@@ -94,3 +97,5 @@ namespace BepInEx.Unity.IL2CPP
 }
 public class UILabel:UnityEngine.MonoBehaviour{public string text{get;set;}public UnityEngine.Font trueTypeFont{get;set;}=new UnityEngine.Font();}
 public class UIInput:UnityEngine.MonoBehaviour{}
+
+namespace Il2CppInterop.Runtime.Attributes { [AttributeUsage(AttributeTargets.Method)] public sealed class HideFromIl2CppAttribute:Attribute{} }

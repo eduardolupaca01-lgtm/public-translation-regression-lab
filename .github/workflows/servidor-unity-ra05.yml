@@ -7,6 +7,8 @@ on:
       - 'servidor_v2/unity_ra_native/**'
       - 'servidor_v2/unity_ra/**'
       - 'servidor_v2/cmd/servidor/*unity_ra*'
+      - 'servidor_v2/worker/unity_ra_runtime.py'
+      - 'servidor_v2/tests/test_unity_ra05.py'
       - '.github/workflows/servidor-unity-ra05.yml'
   workflow_dispatch:
 permissions:
@@ -29,6 +31,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: RA05 presentation telemetry and RA04 worker regression
+        run: python -m unittest discover -s tests -p 'test_unity_ra0[45].py' -v
+      - name: Servidor diagnostic contract
+        run: go test ./unity_ra -run TestRA05PresentationSummary -v
       - name: RA05 core and native contract harness
         run: dotnet run --project unity_ra_native/tests/Contracts.csproj -c Release
       - name: Mono source and synthetic Unity API contracts

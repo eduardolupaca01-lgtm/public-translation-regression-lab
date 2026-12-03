@@ -22,3 +22,6 @@ CI compila y ejecuta el núcleo y los dos adaptadores contra shims de API explí
 - https://docs.unity3d.com/2019.3/Documentation/ScriptReference/Object.FindObjectsOfType.html
 - https://docs.unity3d.com/Packages/com.unity.textmeshpro@3.0/api/TMPro.TMP_FontAsset.HasCharacter.html
 - https://docs.unity3d.com/2022.3/Documentation/ScriptReference/UIElements.UIDocument.html
+
+## Diagnóstico de presentación RA05
+El adaptador envía exclusivamente contadores acumulados por sesión mediante POST /presentation autenticado. El worker rechaza claves ajenas, texto, valores inválidos y retrocesos, y persiste el último registro junto al estado RA04. Estado IA Traductora muestra observaciones, escrituras nativas comprobadas por lectura posterior, exclusiones, fuentes sin glifos y errores. Es telemetría reportada por el adaptador, no una prueba visual; no indica si el proceso sigue vivo. Un fallo en este informe no bloquea las consultas de traducción. Se comprobó también la identidad de elementos reparentados de UI Toolkit y se oculta el método de inicialización gestionado de IL2CPP.

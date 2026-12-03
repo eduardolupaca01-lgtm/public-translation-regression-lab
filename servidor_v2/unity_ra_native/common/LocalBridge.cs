@@ -60,6 +60,7 @@ namespace UnityRA.Native
         readonly Thread thread;
         volatile bool stopped,connected,released;
         string revision="";
+        PresentationStats latestStats;
         PlanIndex plan=new PlanIndex(null);
         const int MaxJobs=8192;
         public bool Connected { get { return connected; } }
@@ -129,14 +130,15 @@ namespace UnityRA.Native
             if(s.IndexOf('"')>=0||s.IndexOf('\0')>=0)throw new IOException("argument invalid");
             return "\""+s+"\"";
         }
-        static byte[] Response(HttpClient client,Descriptor d,string route,Unit unit)
+        public void Report(PresentationStats stats){lock(sync){latestStats=stats;}}
+        static byte[] Response(HttpClient client,Descriptor d,string route,byte[] body)
         {
-            using(var request=new HttpRequestMessage(unit==null?HttpMethod.Get:HttpMethod.Post,"http://127.0.0.1:"+d.Port+route))
+            using(var request=new HttpRequestMessage(body==null?HttpMethod.Get:HttpMethod.Post,"http://127.0.0.1:"+d.Port+route))
             {
                 request.Headers.Add("X-IA-Token",d.Token);
-                if(unit!=null)
+                if(body!=null)
                 {
-                    var body=Wire.Encode(unit);if(body.Length>32768)throw new IOException("request limit");
+                    if(body.Length>32768)throw new IOException("request limit");
                     request.Content=new ByteArrayContent(body);
                     request.Content.Headers.ContentType=new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
                 }
@@ -201,6 +203,7 @@ namespace UnityRA.Native
                     http.Timeout=TimeSpan.FromSeconds(2);
                     http.MaxResponseContentBufferSize=32768;
                     var nextStatus=DateTime.MinValue;
+                    var nextPresentation=DateTime.MinValue;
                     int failures=0;
                     while(!stopped&&!worker.HasExited)
                     {
@@ -212,6 +215,16 @@ namespace UnityRA.Native
                                 if(status.Schema!="unity-ra-status-v1"||status.Game!=gameHash||status.Plan!=owner.Plan)throw new IOException("status identity");
                                 connected=true;released=status.Released;nextStatus=DateTime.UtcNow.AddMilliseconds(500);
                                 if(status.State=="failed"||status.State=="stopped")break;
+                            }
+                            if(DateTime.UtcNow>=nextPresentation)
+                            {
+                                PresentationStats stats;lock(sync)stats=latestStats;
+                                if(stats!=null)
+                                {
+                                    // Old or incompatible worker telemetry must not disable translation.
+                                    try{Response(http,d,"/presentation",Wire.Encode(stats));}catch(Exception){}
+                                }
+                                nextPresentation=DateTime.UtcNow.AddSeconds(5);
                             }
                             Job job=null;string key=null;
                             lock(sync)
@@ -229,7 +242,7 @@ namespace UnityRA.Native
                             if(job!=null)
                             {
                                 Reply answer;
-                                try{answer=Wire.Decode<Reply>(Response(http,d,"/request",job.Unit));}
+                                try{answer=Wire.Decode<Reply>(Response(http,d,"/request",Wire.Encode(job.Unit)));}
                                 catch{lock(sync){job.Retry=DateTime.UtcNow.AddMilliseconds(500);pending.Enqueue(key);}throw;}
                                 lock(sync)
                                 {

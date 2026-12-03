@@ -26,7 +26,7 @@ static class NativeSurfaceTests
 #if !RA_IL2CPP
         var ng=Obj(9).Add<UILabel>();ng.text="Options";
         var ngParent=Obj(10);ngParent.Add<UIInput>();var ngChild=Obj(0);ngChild.transform.parent=ngParent.transform;var ngPrivate=ngChild.Add<UILabel>();ngPrivate.text="Private";
-        var doc=Obj(11).Add<UIDocument>();var label=new Label{text="Help"};var button=new Button{text="Back"};doc.rootVisualElement.Add(label);doc.rootVisualElement.Add(button);
+        var doc=Obj(11).Add<UIDocument>();var label=new Label{text="Help"};var button=new UnityEngine.UIElements.Button{text="Back"};doc.rootVisualElement.Add(label);doc.rootVisualElement.Add(button);
         var field=new TextField();var privateLabel=new Label{text="Email"};field.Add(privateLabel);doc.rootVisualElement.Add(field);
 #endif
         var scanner=new SurfaceScanner();

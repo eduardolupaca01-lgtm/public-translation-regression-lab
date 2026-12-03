@@ -58,6 +58,7 @@ static class Program
         p.Observe(a);p.Observe(c);Check(b.Requests.Count==2,"same text different context");
         foreach(var u in b.Requests.Values)b.Ready(u,u.Context=="scene/1"?"Iniciar":"Comenzar");
         p.Observe(a);p.Observe(c);Check(a.Text=="Iniciar"&&c.Text=="Comenzar","context isolation");
+        a.Context="scene/moved";p.Observe(a);Check(a.Text=="Iniciar"&&b.Requests.Count==2,"moved translation not requeued");
         a.Text="Start";b.Revision=new string('b',64);p.Observe(a);Check(a.Text=="Start"&&b.Requests.Count==3,"revision invalidation");
     }
     static void Exclusions()
@@ -82,6 +83,8 @@ static class Program
         Check(read.Key==row.AsUnit().Key,"wire fields");
         var reply=Wire.Decode<Reply>(System.Text.Encoding.UTF8.GetBytes("{\"state\":\"ready\",\"text\":\"Iniciar\",\"origin\":\"opus\"}"));
         Check(reply.State=="ready"&&reply.Text=="Iniciar","wire reply");
+        var stats=Wire.Decode<PresentationStats>(Wire.Encode(p.Stats("Mono")));
+        Check(stats.Backend=="Mono"&&stats.Observed==2,"wire counters");
     }
     static void Main(){StartupAndNative();StaleAndContexts();Exclusions();ExactPlan();Console.WriteLine("UNITY_RA05_CORE_PASS "+count);
 #if RA_SHIM

@@ -1,6 +1,7 @@
 using System;
 using BepInEx;
 using BepInEx.Unity.IL2CPP;
+using Il2CppInterop.Runtime.Attributes;
 using UnityEngine;
 
 namespace UnityRA.Native
@@ -25,6 +26,7 @@ namespace UnityRA.Native
         public RaIl2CppDriver(IntPtr ptr):base(ptr){}
         // Called by the loader; the private Unity lifecycle methods do not
         // carry managed delegates across native method signatures.
+        [HideFromIl2Cpp]
         internal void Initialize(string locale,Action<string> log)
         {report=log;session=new UnitySession("IL2CPP",locale,log);}
         void Update(){if(session!=null)try{session.Tick();}catch(Exception){if(report!=null)report("RA05_SCAN_FAILED");}}
