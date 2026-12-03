@@ -32,14 +32,25 @@ MAKE_SURFACE=r'''        public static ISurface MakeSurface(Component component,
         }
 '''
 
+def hooks(s):
+    return one(s,'        public static int Methods{get{return patched.Count;}}',
+        '        public static int Methods{get{return patched.Count;}}\n        public static bool HasPending{get{return pending.Count!=0;}}')
+
+def hook_tests(s):
+    s=one(s,'Notify(text);Notify(text);int count=0;',
+        'Check(!NativeWriteHooks.HasPending,"empty_queue");Notify(text);Notify(text);Check(NativeWriteHooks.HasPending,"pending_queue");int count=0;')
+    return one(s,'Check(count==1,"dedup");','Check(count==1,"dedup");Check(!NativeWriteHooks.HasPending,"drained_queue");')
+
 def reflection(s):
     return one(s,'        static int Ordinal(Component c,Type t)',MAKE_SURFACE+'        static int Ordinal(Component c,Type t)')
 
 CHANGES=r'''#if RA_NATIVE_HOOKS && RA_REFLECT_UI && !RA_IL2CPP
         public void ProcessChanges(Presentation presentation)
         {
-            // Refresh input references before processing notifications, even
-            // when no full scan is due. Unknown inputs remain fail-closed.
+            // Do not enumerate input assets every frame when nothing changed.
+            if(!NativeWriteHooks.HasPending)return;
+            // Refresh input references before processing pending notifications.
+            // Unknown inputs remain fail-closed, even between full scans.
             if(!protection.Refresh()){Errors++;return;}
             NativeWriteHooks.Drain(c=>{
                 var surface=ReflectionUI.MakeSurface(c,protection);
@@ -166,6 +177,8 @@ def program(s):
 ''')
 
 EXTRA={
+ 'unity_ra_native/unity/NativeWriteHooks.cs':hooks,
+ 'unity_ra_native/tests/WriteHookTests.cs':hook_tests,
  'unity_ra_native/common/Presentation.cs':presentation,
  'unity_ra_native/unity/ReflectionUI.cs':reflection,
  'unity_ra_native/unity/UnitySurfaces.cs':surfaces,
