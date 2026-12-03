@@ -1,0 +1,34 @@
+name: Unity RA02 - resource inventory contracts
+on:
+  push:
+    branches:
+      - feature/servidor-unity-ra02-resource-inventory-20261203
+    paths:
+      - 'servidor_v2/unity_ra/**'
+      - 'servidor_v2/cmd/servidor/ui_unity_ra_windows.go'
+      - '.github/workflows/servidor-unity-ra02.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+      - name: RA02 resource and inherited detector contracts
+        run: go test -v ./unity_ra
+      - run: go vet ./unity_ra
+      - if: runner.os == 'Windows'
+        run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp'
+      - if: runner.os == 'Windows'
+        run: go build -trimpath -o Servidor-RA02-bootstrap.exe ./cmd/servidor
