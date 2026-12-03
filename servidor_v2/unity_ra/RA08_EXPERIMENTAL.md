@@ -1,0 +1,8 @@
+# RA08 experimental trial (not certification)
+Windows Mono x86/x64 final 2019.4, 2020.3, 2021.3 and 2022.3 LTS releases are candidate profiles. IL2CPP and earlier/later versions are not authorized for RA08. Compilation uses upstream BepInEx 5.4.23.5 binaries with pinned SHA-256 and Unity 2019.4.40 versioned reference libraries. Reference DLLs are not redistributed; the observed reference archive hash is recorded. Actual game compatibility remains unproven.
+
+Install only on a closed disposable copy. The RA07 installation journal, verified hashes, foreign loader checks, and restore ownership checks remain active. Use the same package to restore. Existing BepInEx user-generated configuration or caches are preserved, so subsequent reinstall may require a new clean copy. Use BepInEx/config/pe.servidor.unityra.cfg SourceLocale=ja or en if automatic source selection misses the game's language. Do not include game files, full logs, tokens, or private paths when reporting problems.
+
+The ordinary committed experimental catalog is empty. CI builds and verifies both managed adapters and embeds only the generated trial pins. The definitive certification catalog and real-game acceptance gate are separate. The OPUS laboratory checks real translation with a synthetic parent, not actual Unity gameplay.
+
+The complete EXE includes the existing owner-controlled model assets. Distribution uses an encrypted 7z only if the repository owner sets a separate Actions secret SERVIDOR_RA08_DELIVERY_PASSWORD (at least 16 characters); never publish the unencrypted EXE or reuse the source decryption credential.

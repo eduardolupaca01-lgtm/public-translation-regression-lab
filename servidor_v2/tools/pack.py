@@ -7,9 +7,11 @@ from pathlib import Path
 if __package__:
  from .pack_vxace_assets import validated_assets
  from .unity_ra_release import read_catalog,validate_release
+ from .unity_ra_experimental import read_experimental_catalog,validate_experimental
 else:
  from pack_vxace_assets import validated_assets
  from unity_ra_release import read_catalog,validate_release
+ from unity_ra_experimental import read_experimental_catalog,validate_experimental
 
 SCHEMA="ia-traductora-package-v1"
 MAGIC=b"SERVIDOR2ZIPSHA1"
@@ -80,9 +82,9 @@ def json_runtime_assets(root:Path):
   raise ValueError("IA_MV_JSON_RUNTIME_PAQUETE_INCOMPLETO")
  return assets
 
-def unity_ra_assets(folder:Path,out:Path):
+def unity_ra_assets(folder:Path,out:Path,experimental=False):
  """Only archives explicitly approved by the same compile-time catalog."""
- profiles=read_catalog()
+ profiles=read_experimental_catalog() if experimental else read_catalog()
  allowed={p["ID"]:p["ArchiveSHA256"] for p in profiles}
  if not folder.is_dir() or folder.is_symlink():raise RuntimeError("IA_UNITY_RA_DIRECTORIO_INVALIDO")
  assets={}
@@ -95,14 +97,15 @@ def unity_ra_assets(folder:Path,out:Path):
  if set(assets)!={"unity-ra/"+ident+".zip" for ident in allowed}:raise RuntimeError("IA_UNITY_RA_PAQUETES_INCOMPLETOS")
  return assets
 
-def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False):
+def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False):
+ if experimental_unity_ra and (require_unity_ra or unity_ra_dir is None or read_catalog()):raise RuntimeError("IA_UNITY_RA_EXPERIMENTAL_MODE_CONFLICT")
  if not executable.is_file() or not worker.is_file() or not plugin.is_file():
   raise RuntimeError("IA_ARCHIVOS_DE_COMPILACION_INCOMPLETOS")
  if out.resolve() in {executable.resolve(),worker.resolve(),plugin.resolve()}:
   raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
  files={"IATraductora.exe":worker,"IATraductora.js":plugin}
  if unity_ra_dir is not None:
-  files.update(unity_ra_assets(unity_ra_dir,out))
+  files.update(unity_ra_assets(unity_ra_dir,out,experimental_unity_ra))
  if json_runtime_dir is not None:
   assets=json_runtime_assets(json_runtime_dir)
   if out.resolve() in {p.resolve() for p in assets.values()}:raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
@@ -150,7 +153,9 @@ def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_h
   if not optional.is_file():raise RuntimeError("IA_LICENCIA_MODELO_FALTANTE")
   files[f"models/{lang}/OPUS_LICENSE.txt"]=optional
  checks={name:digest(p) for name,p in files.items()}
- if unity_ra_dir is not None or require_unity_ra:
+ if experimental_unity_ra:
+  validate_experimental(files)
+ elif unity_ra_dir is not None or require_unity_ra:
   validate_release(files,checks,require_unity_ra)
  metadata={"schema":SCHEMA,"files":checks}
  manifest=json.dumps(metadata,separators=(",",":")).encode("utf8")
@@ -184,5 +189,6 @@ if __name__=="__main__":
  a.add_argument('--json-runtime-dir',type=Path)
  a.add_argument('--unity-ra-dir',type=Path)
  a.add_argument('--require-unity-ra',action='store_true')
+ a.add_argument('--experimental-unity-ra',action='store_true')
  args=a.parse_args()
- build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra)
+ build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra)
