@@ -1,0 +1,11 @@
+SERVIDOR UNITY RA08 FIX5 — EXPERIMENTAL MONO
+
+Este paquete incorpora captura de cambios de texto, preservación de nombres y un ajuste de revelado que no reduce los caracteres visibles. Usa la misma contraseña de entrega.
+
+Probar sobre una copia limpia y cerrada del juego. Conservar el instalador y la copia anteriores para restaurar su instalación propia. No eliminar manualmente cachés ni archivos del juego.
+
+Abrir UNITY, seleccionar el EXE e instalar. Al iniciar la partida, el botón IA Traductora | F10 muestra preparación opcional, traducciones precargadas, aplicaciones y captura directa. La espera inicial no bloquea los diálogos. Inglés/Japonés puede seleccionarse explícitamente si Automático omite frases.
+
+Informar si el texto completo sigue cortado, si falta el nombre del hablante y los contadores Captura directa, Métodos, Fallos, Fuentes y Motivos de rechazo. No enviar juegos completos, modelos ni credenciales. Las categorías de rechazo son eventos de validación, no líneas únicas.
+
+No es certificación de compatibilidad universal. No cubre IL2CPP como instalación experimental ni sistemas gráficos privados no identificados. Se conserva el código de los otros motores.
