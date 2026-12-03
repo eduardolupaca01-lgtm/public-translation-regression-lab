@@ -1,0 +1,11 @@
+SERVIDOR — UNITY RA08 FIX6 EXPERIMENTAL
+
+Descomprimir con la misma contraseña de entregas anteriores. SHA256.txt identifica los archivos publicados por esta ejecución.
+
+Usar una copia limpia y cerrada del juego. Conservar el instalador anterior para restaurar la instalación anterior; no borrar ni renombrar archivos o memoria manualmente. La carpeta de datos continúa siendo IA Traductora.
+
+Fix6 separa texto de comandos y metadatos, reutiliza la memoria antes de preparar, añade comprobación de revelado antes del dibujado y una fuente auxiliar dinámica cuando faltan caracteres españoles. No se descargan fuentes ni se altera la fuente principal. Se conserva la preparación opcional hasta 25 segundos solo mientras exista trabajo inicial pendiente. Si la memoria válida ya está preparada, no debe mostrarse una espera vacía. El primer uso de la política revisada puede recalcular traducciones.
+
+Comprobar el botón IA Traductora / F10, los nombres, diálogos largos y cortos, y repetir la apertura. Estado IA Traductora diferencia ahora categorías de rechazo, métodos de captura y fuentes auxiliares. Usar Inglés o Japonés solo cuando corresponda al idioma real del juego.
+
+Esta compilación es experimental. Las pruebas automatizadas no garantizan que todos los juegos ni todos sus sistemas de texto funcionen. El contador no identifica automáticamente el botón Jugar de cualquier juego. Guardar el diagnóstico de la partida problemática, sin compartir credenciales ni el juego completo.
