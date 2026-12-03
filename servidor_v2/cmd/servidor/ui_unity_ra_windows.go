@@ -2,7 +2,11 @@
 
 package main
 
-import "servidor-v2/unity_ra"
+import (
+ "context"
+ "time"
+ "servidor-v2/unity_ra"
+)
 
 const (
  iaCmdUnityRABrowse=119
@@ -22,7 +26,7 @@ func iaCreateUnityRAControls(ui *iaUI){
  ui.unityRALogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.unityRAStatus=iaControl(h,"STATIC","Selecciona un juego Unity.",0,230,664,773,39,0)
  ui.unityRARecover=iaControl(h,"BUTTON","Restaurar Unity",iaWSDisabled,501,710,274,36,iaCmdUnityRARecover)
- iaUnityRALog(ui,"[UNITY_RA_LISTA] Base independiente de diagnóstico. No instala adaptadores aún.")
+ iaUnityRALog(ui,"[UNITY_RA_LISTA] RA02: inspección e inventario de recursos. No instala adaptadores aún.")
 }
 
 func iaUnityRALog(ui *iaUI,s string){
@@ -56,6 +60,11 @@ func iaUnityRAInspect(ui *iaUI){
   result:="[UNITY_RA_INSPECTION_FAILED] Error interno en la inspección; no se modificaron archivos."
   defer func(){if recover()!=nil{result="[UNITY_RA_INSPECTION_FAILED] Error interno; instalación bloqueada."};ui.mu.Lock();ui.unityRAResult=result;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMUnityRADone,0,0)}()
   r:=unityra.Inspect(selected);result=r.Summary()
+  if r.State=="candidate-detected"{
+   // The diagnostic budget is separate from the future in-game preparation.
+   ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
+   inv:=unityra.ScanResources(ctx,selected);result+="\r\n"+inv.Summary()
+  }
  }()
 }
 
