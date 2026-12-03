@@ -1,0 +1,44 @@
+name: Unity RA04 - preparation and OPUS contracts
+on:
+  push:
+    branches:
+      - feature/servidor-unity-ra04-opus-preparation-20261203
+    paths:
+      - 'servidor_v2/unity_ra/**'
+      - 'servidor_v2/cmd/servidor/*unity_ra*'
+      - 'servidor_v2/worker/IATraductora.py'
+      - 'servidor_v2/worker/unity_ra_runtime.py'
+      - 'servidor_v2/tests/test_unity_ra04.py'
+      - '.github/workflows/servidor-unity-ra04.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: RA04 preparation and RA03 activation contracts
+        run: go test -v ./unity_ra -run 'TestRA0[34]'
+      - run: go vet ./unity_ra
+      - name: Local worker, contextual SQLite and startup budget
+        run: python -m unittest discover -s tests -p test_unity_ra04.py -v
+      - name: Worker syntax
+        run: python -m py_compile worker/IATraductora.py worker/unity_ra_runtime.py
+      - if: runner.os == 'Windows'
+        run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp'
+      - if: runner.os == 'Windows'
+        run: go build -trimpath -o Servidor-RA04-bootstrap.exe ./cmd/servidor

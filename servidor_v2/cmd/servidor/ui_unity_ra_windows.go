@@ -29,7 +29,7 @@ func iaCreateUnityRAControls(ui *iaUI){
  ui.unityRALogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.unityRAStatus=iaControl(h,"STATIC","Selecciona un juego Unity.",0,230,664,773,39,0)
  ui.unityRARecover=iaControl(h,"BUTTON","Restaurar Unity",iaWSDisabled,501,710,274,36,iaCmdUnityRARecover)
- iaUnityRALog(ui,"[UNITY_RA_LISTA] RA03: perfiles, inventario e instalación reversible. Solo se habilitan paquetes certificados.")
+ iaUnityRALog(ui,"[UNITY_RA_LISTA] RA04: preparación OPUS y memoria local. Solo se habilitan paquetes certificados.")
 }
 
 func iaUnityRALog(ui *iaUI,s string){
@@ -80,7 +80,7 @@ func iaRAState(selected string,inventory bool)iaRAResult{
   if e!=nil{out.log+="\r\n[UNITY_RA_RECOVERY_PROFILE_NOT_PACKAGED]";return out}
   a,e:=iaRAOpenAdapter(pin)
   if e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
-  state:=unityra.InspectDeployment(selected,a);out.log+="\r\n"+state.Summary()
+  state:=unityra.InspectDeployment(selected,a);out.log+="\r\n"+state.Summary()+"\r\n"+unityra.PreparationSummary(selected)
   if e:=unityra.CheckRestoreReady(selected,a);e==nil{out.restore=true;out.status="Restauración propia disponible."}else{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]"}
   return out
  }
@@ -122,8 +122,10 @@ func iaUnityRAAction(ui *iaUI,restore bool){
   var pin unityra.ProfilePin;var e error
   if restore{var id string;id,e=unityra.ReadDeploymentID(selected);if e==nil{pin,e=unityra.CertifiedProfileByID(id)}}else{pin,e=unityra.CertifiedProfile(unityra.Inspect(selected))}
   if e==nil{
-   var a *unityra.AdapterPackage;a,e=iaRAOpenAdapter(pin)
-   if e==nil{if restore{e=unityra.RestoreVerified(selected,a)}else{e=unityra.InstallVerified(selected,a)}}
+   if restore{
+    var a *unityra.AdapterPackage;a,e=iaRAOpenAdapter(pin)
+    if e==nil{e=unityra.RestoreVerified(selected,a)}
+   }else{e=raPreparedInstall(selected,pin)}
   }
   out:=iaRAState(selected,false)
   out.log="[UNITY_RA_OPERATION_"+unityra.SafeDeploymentError(e)+"]\r\n"+out.log

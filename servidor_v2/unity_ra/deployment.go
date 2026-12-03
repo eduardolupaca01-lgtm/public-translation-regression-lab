@@ -142,6 +142,9 @@ type closeGuard func(string)error
 // Only new files and verified hard links are created. The receipt exists
 // before any activation link. A crash can leave a recoverable partial state.
 func installWithGuard(exe string,a *AdapterPackage,guard closeGuard,after func(string)error)error{
+ return installCore(exe,a,guard,after,nil)
+}
+func installCore(exe string,a *AdapterPackage,guard closeGuard,after func(string)error,before func(stage,gameSHA string)error)error{
  if a==nil||guard==nil{return errors.New("ADAPTER_NOT_AVAILABLE")}
  root:=filepath.Dir(exe);if !isDirectory(root){return errors.New("GAME_ROOT_UNSAFE")}
  gameSHA,e:=checkGame(exe,a.pin);if e!=nil{return e}
@@ -158,6 +161,10 @@ func installWithGuard(exe string,a *AdapterPackage,guard closeGuard,after func(s
  receipt:=deploymentReceipt{"unity-ra-deployment-v1",a.pin.ID,a.pin.ArchiveSHA256,filepath.Base(exe),gameSHA,a.files}
  data,e:=json.Marshal(receipt);if e!=nil{return e};if len(data)>maxReceipt{return errors.New("RECEIPT_LIMIT")}
  if e=writeNew(filepath.Join(stage,receiptName),data);e!=nil{return errors.New("RECEIPT_WRITE_FAILED")}
+ if before!=nil{
+  if e=guard(exe);e!=nil{return e}
+  if e=before(stage,gameSHA);e!=nil{return e}
+ }
  // If interrupted after this point, keep the receipt and staged bytes.
  // The restore command can remove the exact links even after process exit.
  for i,f:=range a.files{
@@ -174,7 +181,7 @@ func installWithGuard(exe string,a *AdapterPackage,guard closeGuard,after func(s
 }
 func InstallVerified(exe string,a *AdapterPackage)error{
  if e:=certifiedAdapter(a);e!=nil{return e}
- return installWithGuard(exe,a,gameClosed,nil)
+ return errors.New("PREPARATION_ENGINE_REQUIRED")
 }
 func CheckInstallReady(exe string,a *AdapterPackage)error{
  if e:=certifiedAdapter(a);e!=nil{return e}
