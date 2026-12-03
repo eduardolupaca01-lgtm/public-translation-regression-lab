@@ -451,6 +451,7 @@ class Service:
         self.stopping=self.failed=False
         self.thread=None
         self.token=secrets.token_hex(32)
+        self.presentation=None
         with self.cv:
             for u in units:
                 self._enqueue(u)
@@ -484,17 +485,34 @@ class Service:
                 self._enqueue(replace(u,priority=0,spanish=""))
             return {"state":"pending" if k in self.queue or k in self.active else "not-prepared","text":u.text}
 
+    def record_presentation(self, data):
+        fields=("observed","applied","excluded","font_rejected","errors")
+        if not isinstance(data,dict) or set(data)!={"backend","startup_released",*fields}:
+            fail("PRESENTATION_SCHEMA")
+        if data["backend"] not in ("Mono","IL2CPP") or type(data["startup_released"]) is not bool:
+            fail("PRESENTATION_SCHEMA")
+        if any(type(data[f]) is not int or not 0<=data[f]<=2147483647 for f in fields):
+            fail("PRESENTATION_COUNTS")
+        with self.cv:
+            if self.presentation is not None:
+                if self.presentation["backend"]!=data["backend"] or any(data[f]<self.presentation[f] for f in fields) or self.presentation["startup_released"] and not data["startup_released"]:
+                    fail("PRESENTATION_REGRESSION")
+            self.presentation=dict(data)
+        return {"state":"accepted"}
+
     def status(self):
         with self.cv:
             remaining=max(0,min(STARTUP_SECONDS*1000,int((STARTUP_SECONDS-(self.clock()-self.started))*1000)))
             initial_pending=len(self.initial-self.finished)
             released=remaining==0 or initial_pending==0
             state="failed" if self.failed else "stopped" if self.stopping else "preparing" if not released else "background" if self.queue or self.active else "idle"
-            return {"schema":STATUS_SCHEMA,"game_sha256":self.game,"plan_sha256":self.plan_sha,
+            out={"schema":STATUS_SCHEMA,"game_sha256":self.game,"plan_sha256":self.plan_sha,
                     "state":state,"startup_released":released,"startup_remaining_ms":remaining,
                     "initial_total":len(self.initial),"initial_pending":initial_pending,
                     "prepared":self.prepared,"cache_hits":self.hits,"authored":self.authored,
                     "rejected":self.rejected,"pending":len(self.queue)+len(self.active)}
+            if self.presentation is not None:out["presentation"]=dict(self.presentation)
+            return out
 
     def process_once(self):
         batch=[]
@@ -614,7 +632,7 @@ def handler(service):
         def do_POST(self):
             if not self.authorized():
                 return self.send_json(403,{"error":"IA_UNITY_RA_AUTH"})
-            if self.path not in ("/lookup","/request"):
+            if self.path not in ("/lookup","/request","/presentation"):
                 return self.send_json(404,{"error":"IA_UNITY_RA_ROUTE"})
             try:
                 n=int(self.headers.get("Content-Length","0"))
@@ -623,8 +641,12 @@ def handler(service):
                 body=self.rfile.read(n)
                 if len(body)!=n:
                     fail("REQUEST_SIZE")
-                u=read_unit(parse_json(body),planned=False)
-                answer=service.lookup(u,request=self.path=="/request")
+                data=parse_json(body)
+                if self.path=="/presentation":
+                    answer=service.record_presentation(data)
+                else:
+                    u=read_unit(data,planned=False)
+                    answer=service.lookup(u,request=self.path=="/request")
             except (ValueError,TypeError,UnicodeError,RecursionError):
                 return self.send_json(400,{"error":"IA_UNITY_RA_REQUEST_INVALID"})
             return self.send_json(200,answer)

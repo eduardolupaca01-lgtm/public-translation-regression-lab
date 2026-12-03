@@ -1,0 +1,48 @@
+name: Unity RA05 - native presentation contracts
+on:
+  push:
+    branches:
+      - feature/servidor-unity-ra05-native-presentation-20261203
+    paths:
+      - 'servidor_v2/unity_ra_native/**'
+      - 'servidor_v2/unity_ra/**'
+      - 'servidor_v2/cmd/servidor/*unity_ra*'
+      - 'servidor_v2/worker/unity_ra_runtime.py'
+      - 'servidor_v2/tests/test_unity_ra05.py'
+      - '.github/workflows/servidor-unity-ra05.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: RA05 presentation telemetry and RA04 worker regression
+        run: python -m unittest discover -s tests -p 'test_unity_ra0[45].py' -v
+      - name: Servidor diagnostic contract
+        run: go test ./unity_ra -run TestRA05PresentationSummary -v
+      - name: RA05 core and native contract harness
+        run: dotnet run --project unity_ra_native/tests/Contracts.csproj -c Release
+      - name: Mono source and synthetic Unity API contracts
+        run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=Mono
+      - name: IL2CPP source and synthetic Unity API contracts
+        run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=IL2CPP
+      - if: runner.os == 'Windows'
+        run: go build -trimpath -o Servidor-RA05-bootstrap.exe ./cmd/servidor

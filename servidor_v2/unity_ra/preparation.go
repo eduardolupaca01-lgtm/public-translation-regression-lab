@@ -190,8 +190,24 @@ func PreparationSummary(exe string)string{
   Hits int `json:"cache_hits"`
   Rejected int `json:"rejected"`
   Pending int `json:"pending"`
+  Presentation *struct{
+   Backend string `json:"backend"`
+   Observed int `json:"observed"`
+   Applied int `json:"applied"`
+   Excluded int `json:"excluded"`
+   FontRejected int `json:"font_rejected"`
+   Errors int `json:"errors"`
+   StartupReleased bool `json:"startup_released"`
+  } `json:"presentation"`
  }
  if json.Unmarshal(data,&s)!=nil||s.Schema!="unity-ra-status-v1"||s.GameSHA!=owner.GameSHA||s.PlanSHA!=owner.PlanSHA||s.Prepared<0||s.Hits<0||s.Rejected<0||s.Pending<0||s.Prepared>200000||s.Hits>200000||s.Rejected>200000||s.Pending>200000{return out+"\r\n[UNITY_RA_OPUS_STATUS_INVALID]"}
  switch s.State{case "preparing","background","idle","stopped","failed":default:return out+"\r\n[UNITY_RA_OPUS_STATUS_INVALID]"}
- return out+fmt.Sprintf("\r\n[UNITY_RA_OPUS_LAST_REPORT] %s | aceptados: %d | memoria: %d | rechazados: %d | pendientes: %d",s.State,s.Prepared,s.Hits,s.Rejected,s.Pending)
+ out+=fmt.Sprintf("\r\n[UNITY_RA_OPUS_LAST_REPORT] %s | aceptados: %d | memoria: %d | rechazados: %d | pendientes: %d",s.State,s.Prepared,s.Hits,s.Rejected,s.Pending)
+ if n:=s.Presentation;n!=nil{
+  valid:=n.Backend=="Mono"||n.Backend=="IL2CPP"
+  for _,v:=range []int{n.Observed,n.Applied,n.Excluded,n.FontRejected,n.Errors}{if v<0||int64(v)>2147483647{valid=false}}
+  if !valid{return out+"\r\n[UNITY_RA_PRESENTATION_REPORT_INVALID]"}
+  out+=fmt.Sprintf("\r\n[UNITY_RA_PRESENTATION_LAST_REPORT] %s | observados: %d | aplicados: %d | excluidos: %d | fuente: %d | errores: %d | inicio liberado: %t",n.Backend,n.Observed,n.Applied,n.Excluded,n.FontRejected,n.Errors,n.StartupReleased)
+ }else{out+="\r\n[UNITY_RA_PRESENTATION_NOT_OBSERVED]"}
+ return out
 }

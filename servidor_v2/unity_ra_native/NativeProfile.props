@@ -1,0 +1,31 @@
+<Project>
+  <PropertyGroup>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ImplicitUsings>disable</ImplicitUsings><Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion><GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <EnableUGUI Condition="'$(EnableUGUI)'=='' and Exists('$(GameReferences)/UnityEngine.UI.dll')">true</EnableUGUI>
+    <EnableTMP Condition="'$(EnableTMP)'=='' and Exists('$(GameReferences)/Unity.TextMeshPro.dll')">true</EnableTMP>
+    <EnableTextMesh Condition="'$(EnableTextMesh)'=='' and (Exists('$(GameReferences)/UnityEngine.TextRenderingModule.dll') or Exists('$(GameReferences)/UnityEngine.dll'))">true</EnableTextMesh>
+    <EnableLegacyInput Condition="'$(EnableLegacyInput)'==''">false</EnableLegacyInput>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(EnableUGUI)'=='true'"><DefineConstants>$(DefineConstants);RA_UGUI</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(EnableTMP)'=='true'"><DefineConstants>$(DefineConstants);RA_TMP</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(EnableTextMesh)'=='true'"><DefineConstants>$(DefineConstants);RA_TEXTMESH</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(EnableLegacyInput)'=='true'"><DefineConstants>$(DefineConstants);RA_LEGACY_INPUT</DefineConstants></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)common/*.cs"/>
+    <Compile Include="$(MSBuildThisFileDirectory)unity/*.cs"/>
+    <Reference Include="UnityEngine" Condition="Exists('$(GameReferences)/UnityEngine.dll')"><HintPath>$(GameReferences)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule" Condition="Exists('$(GameReferences)/UnityEngine.CoreModule.dll')"><HintPath>$(GameReferences)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule" Condition="Exists('$(GameReferences)/UnityEngine.TextRenderingModule.dll')"><HintPath>$(GameReferences)/UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UIModule" Condition="Exists('$(GameReferences)/UnityEngine.UIModule.dll')"><HintPath>$(GameReferences)/UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UI" Condition="'$(EnableUGUI)'=='true'"><HintPath>$(GameReferences)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.TextMeshPro" Condition="'$(EnableTMP)'=='true'"><HintPath>$(GameReferences)/Unity.TextMeshPro.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.InputLegacyModule" Condition="'$(EnableLegacyInput)'=='true' and Exists('$(GameReferences)/UnityEngine.InputLegacyModule.dll')"><HintPath>$(GameReferences)/UnityEngine.InputLegacyModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="RequireProfileReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(GameReferences)'=='' or '$(LoaderReferences)'==''" Text="Use exact game/loader reference directories. No substitute SDK or release certification."/>
+    <Error Condition="!Exists('$(GameReferences)/UnityEngine.CoreModule.dll') and !Exists('$(GameReferences)/UnityEngine.dll')" Text="Unity player references unavailable"/>
+    <Error Condition="'$(EnableUGUI)'!='true' and '$(EnableTMP)'!='true' and '$(EnableTextMesh)'!='true' and '$(EnableToolkit)'!='true' and '$(EnableNgui)'!='true'" Text="No surface enabled for this profile"/>
+  </Target>
+</Project>

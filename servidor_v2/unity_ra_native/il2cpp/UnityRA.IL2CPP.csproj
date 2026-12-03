@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework Condition="'$(TargetFramework)'==''">net6.0</TargetFramework><AssemblyName>UnityRA.IL2CPP</AssemblyName><DefineConstants>$(DefineConstants);RA_IL2CPP</DefineConstants></PropertyGroup>
+  <Import Project="../NativeProfile.props"/>
+  <ItemGroup>
+    <Compile Include="Il2CppPlugin.cs"/>
+    <Reference Include="BepInEx.Core"><HintPath>$(LoaderReferences)/BepInEx.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP"><HintPath>$(LoaderReferences)/BepInEx.Unity.IL2CPP.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2CppInterop.Runtime"><HintPath>$(LoaderReferences)/Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Il2Cppmscorlib" Condition="Exists('$(GameReferences)/Il2Cppmscorlib.dll')"><HintPath>$(GameReferences)/Il2Cppmscorlib.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Target Name="RequireIl2CppLoader" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(LoaderReferences)/BepInEx.Unity.IL2CPP.dll') or !Exists('$(LoaderReferences)/Il2CppInterop.Runtime.dll')" Text="BepInEx IL2CPP/interop references missing"/>
+  </Target>
+</Project>
