@@ -37,7 +37,7 @@ func safeStat(path string) (os.FileInfo,error) {
  abs,e:=filepath.Abs(path);if e!=nil{return nil,e}
  for p:=abs;;p=filepath.Dir(p) {
   st,e:=os.Lstat(p);if e!=nil{return nil,e}
-  if st.Mode()&os.ModeSymlink!=0 || st.Mode()&os.ModeIrregular!=0 {return nil,fmt.Errorf("unsafe path")}
+  if st.Mode()&os.ModeSymlink!=0 || st.Mode()&os.ModeIrregular!=0 || reparseInfo(st) {return nil,fmt.Errorf("unsafe path")}
   if filepath.Dir(p)==p {break}
  }
  return os.Lstat(abs)

@@ -20,3 +20,5 @@ func lockDeployment(stage string)(func(),error){
  if e=syscall.Flock(int(f.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{f.Close();return nil,errors.New("OPERATION_BUSY")}
  return func(){_ = syscall.Flock(int(f.Fd()),syscall.LOCK_UN);_ = f.Close()},nil
 }
+
+func reparseInfo(os.FileInfo)bool{return false}

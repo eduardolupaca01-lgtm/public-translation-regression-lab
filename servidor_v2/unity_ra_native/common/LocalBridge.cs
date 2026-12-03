@@ -58,7 +58,7 @@ namespace UnityRA.Native
         readonly string gameExe,backend;
         readonly Action<string> log;
         readonly Thread thread;
-        volatile bool stopped,connected,released;
+        volatile bool stopped,connected,released,finished;
         string revision="";
         PresentationStats latestStats;
         PlanIndex plan=new PlanIndex(null);
@@ -79,6 +79,7 @@ namespace UnityRA.Native
                 if(stopped||string.IsNullOrEmpty(revision))return false;
                 var key=unit.Key;
                 if(jobs.ContainsKey(key))return true;
+                if(finished)return false;
                 if(jobs.Count>=MaxJobs)return false;
                 jobs.Add(key,new Job{Unit=unit,Retry=DateTime.UtcNow});
                 pending.Enqueue(key);Monitor.PulseAll(sync);return true;
@@ -153,6 +154,34 @@ namespace UnityRA.Native
         }
         void Run()
         {
+            var budget=new RecoveryBudget();
+            try
+            {
+                while(!stopped)
+                {
+                    if(!RunAttempt())break;
+                    int delay=budget.NextDelay(true);
+                    if(delay==0)break;
+                    log("RA06_WORKER_RESTART");
+                    lock(sync)
+                    {
+                        pending.Clear();
+                        foreach(var pair in jobs)
+                        {
+                            var job=pair.Value;
+                            if(job.Reply!=null)continue; // validated ready or terminal
+                            job.Attempts=0;job.Retry=DateTime.UtcNow;
+                            pending.Enqueue(pair.Key);
+                        }
+                    }
+                    var wait=Stopwatch.StartNew();
+                    while(!stopped&&wait.ElapsedMilliseconds<delay)Thread.Sleep(50);
+                }
+            }
+            finally{connected=false;finished=true;}
+        }
+        bool RunAttempt()
+        {
             Process worker=null;
             try
             {
@@ -175,8 +204,13 @@ namespace UnityRA.Native
                 var root=Path.GetDirectoryName(exe);var data=Path.Combine(root,Path.GetFileNameWithoutExtension(exe)+"_Data");
                 foreach(var marker in new[]{Path.Combine(root,"UnityPlayer.dll"),Path.Combine(root,"GameAssembly.dll"),Path.Combine(data,"Managed","Assembly-CSharp.dll"),Path.Combine(data,"globalgamemanagers"),Path.Combine(data,"il2cpp_data","Metadata","global-metadata.dat")})
                     if(File.Exists(marker))markers.Add(HashFile(marker,2L<<30));
-                if(stopped)return;
-                lock(sync){plan=new PlanIndex(p.Units);revision=Identity.Hash(markers.ToArray());}
+                if(stopped)return false;
+                var checkedRevision=Identity.Hash(markers.ToArray());
+                lock(sync)
+                {
+                    if(revision!=""&&revision!=checkedRevision)return false;
+                    plan=new PlanIndex(p.Units);revision=checkedRevision;
+                }
                 var nonce=Nonce();
                 int pid;using(var self=Process.GetCurrentProcess())pid=self.Id;
                 var info=new ProcessStartInfo(engine,"--unity-ra-exe "+Quote(exe)+" --unity-ra-session "+nonce+" --parent-pid "+pid)
@@ -196,7 +230,7 @@ namespace UnityRA.Native
                     }
                     Thread.Sleep(100);
                 }
-                if(stopped)return;
+                if(stopped){worker.Dispose();return false;}
                 if(d==null)throw new IOException("worker not ready");
                 using(var http=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false}))
                 {
@@ -213,7 +247,7 @@ namespace UnityRA.Native
                             {
                                 var status=Wire.Decode<Status>(Response(http,d,"/status",null));
                                 if(status.Schema!="unity-ra-status-v1"||status.Game!=gameHash||status.Plan!=owner.Plan)throw new IOException("status identity");
-                                connected=true;released=status.Released;nextStatus=DateTime.UtcNow.AddMilliseconds(500);
+                                connected=true;released=released||status.Released;nextStatus=DateTime.UtcNow.AddMilliseconds(500);
                                 if(status.State=="failed"||status.State=="stopped")break;
                             }
                             if(DateTime.UtcNow>=nextPresentation)
@@ -266,8 +300,17 @@ namespace UnityRA.Native
                     }
                 }
             }
-            catch(Exception){log("RA05_LOCAL_BRIDGE_UNAVAILABLE");}
-            finally{connected=false;if(worker!=null)worker.Dispose();}
+            catch(Exception){log("RA06_LOCAL_BRIDGE_UNAVAILABLE");}
+            finally{connected=false;}
+            // Never start a second worker while the original is alive.
+            // Failed validation before Process.Start is not retryable.
+            bool exited=false;
+            if(worker!=null)
+            {
+                try{exited=worker.HasExited;}catch(Exception){}
+                finally{worker.Dispose();}
+            }
+            return !stopped&&exited;
         }
         public void Dispose()
         {

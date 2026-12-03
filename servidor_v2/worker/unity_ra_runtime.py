@@ -335,23 +335,231 @@ def verified_installation(exe, engine):
     return side, game, owner["plan_sha256"], identity, units
 
 
+CACHE_DDL = "CREATE TABLE ra_memory (key TEXT PRIMARY KEY, identity TEXT NOT NULL, game TEXT NOT NULL, locale TEXT NOT NULL, resource TEXT NOT NULL, context TEXT NOT NULL, resource_sha TEXT NOT NULL, original TEXT NOT NULL, target TEXT NOT NULL, origin TEXT NOT NULL)"
+RECOVERY_DDL = "CREATE TABLE ra_recovery (game TEXT NOT NULL, kind TEXT NOT NULL)"
+MAX_SNAPSHOT_BYTES = 256 << 20
+
+
+class CacheDamage(Exception):
+    pass
+
+
+def cache_exists(path):
+    return path.exists() or path.is_symlink()
+
+
+def cache_paths(path):
+    return (path, path.with_name(path.name+"-wal"), path.with_name(path.name+"-shm"),
+            path.with_name(path.name+"-journal"))
+
+
+def check_cache_paths(path, snapshot=False):
+    for index, p in enumerate(cache_paths(path)):
+        if cache_exists(p):
+            if not physical(p):
+                fail("CACHE_UNSAFE")
+            if snapshot and index:
+                fail("CACHE_SNAPSHOT_SIDECAR")
+
+
+def check_cache_schema(db, game, kind=None):
+    db.execute("PRAGMA trusted_schema=OFF")
+    # A foreign schema is never adopted or silently overwritten.
+    objects = db.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+    wanted = [("table","ra_memory",CACHE_DDL)]
+    if kind:
+        wanted.append(("table","ra_recovery",RECOVERY_DDL))
+    if sorted(objects) != sorted(wanted):
+        fail("CACHE_SCHEMA")
+    if kind and db.execute("SELECT game,kind FROM ra_recovery").fetchall() != [(game,kind)]:
+        fail("CACHE_OWNER")
+    deadline = time.monotonic()+5
+    db.set_progress_handler(lambda: int(time.monotonic()>deadline),10000)
+    try:
+        if db.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
+            raise CacheDamage("CACHE_INTEGRITY")
+    finally:
+        db.set_progress_handler(None,0)
+
+
+def corrupt_cache(error):
+    if isinstance(error, CacheDamage):
+        return True
+    return isinstance(error, sqlite3.DatabaseError) and (getattr(error,"sqlite_errorcode",0)&255) in (sqlite3.SQLITE_CORRUPT,sqlite3.SQLITE_NOTADB)
+
+
+def open_cache(path, mode, immutable=False):
+    uri = path.resolve().as_uri()+"?mode="+mode+("&immutable=1" if immutable else "")
+    return sqlite3.connect(uri,uri=True,timeout=2,check_same_thread=False)
+
+
+def temporary_cache(side):
+    path=side/(".ra-cache-"+secrets.token_hex(16)+".tmp")
+    with path.open("xb"):
+        pass
+    return path
+
+
+def cleanup_cache_temp(path):
+    # The caller owns only this random temporary family, never a user's DB.
+    for p in cache_paths(path):
+        if ordinary(p):
+            try:p.unlink()
+            except OSError:pass
+
+
+def flush_cache(path):
+    with path.open("r+b") as f:
+        f.flush();os.fsync(f.fileno())
+
+
+def verified_snapshot(path, game):
+    check_cache_paths(path,snapshot=True)
+    if not physical(path) or not 0<path.stat().st_size<=MAX_SNAPSHOT_BYTES:
+        fail("CACHE_SNAPSHOT_LIMIT")
+    db=open_cache(path,"ro",immutable=True)
+    try:
+        check_cache_schema(db,game,"backup")
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
+def copy_cache(source,dest,game,kind):
+    deadline=time.monotonic()+5
+    def progress(status,remaining,total):
+        if time.monotonic()>deadline or total*4096>MAX_SNAPSHOT_BYTES*2:
+            fail("CACHE_COPY_LIMIT")
+    page_size=source.execute("PRAGMA page_size").fetchone()[0]
+    pages=source.execute("PRAGMA page_count").fetchone()[0]
+    if page_size*pages>MAX_SNAPSHOT_BYTES:
+        fail("CACHE_COPY_LIMIT")
+    source.backup(dest,pages=128,progress=progress,sleep=.025)
+    dest.execute("PRAGMA journal_mode=DELETE")
+    dest.execute("PRAGMA synchronous=FULL")
+    dest.execute("PRAGMA trusted_schema=OFF")
+    dest.execute("CREATE TABLE IF NOT EXISTS ra_recovery (game TEXT NOT NULL, kind TEXT NOT NULL)")
+    dest.execute("DELETE FROM ra_recovery")
+    dest.execute("INSERT INTO ra_recovery VALUES (?,?)",(game,kind))
+    dest.commit()
+    check_cache_schema(dest,game,kind)
+
+
 class Memory:
     def __init__(self, side, identity, game, quality):
-        self.identity, self.game, self.quality = identity, game, quality
-        self.path = side / "translation-memory-v1.sqlite3"
-        for p in (self.path, side / (self.path.name+"-wal"), side / (self.path.name+"-shm"), side / (self.path.name+"-journal")):
-            if (p.exists() or p.is_symlink()) and not physical(p):
-                fail("CACHE_UNSAFE")
-        self.db = sqlite3.connect(self.path, timeout=5, check_same_thread=False)
+        self.identity,self.game,self.quality=identity,game,quality
+        self.side=side
+        self.primary=side/"translation-memory-v1.sqlite3"
+        self.recovered=side/"translation-memory-v1.recovered.sqlite3"
+        self.backup=side/"translation-memory-v1.backup.sqlite3"
+        self.path=self.primary
+        self.cache_state="primary"
+        self.backup_state="not-written"
+        self.db=None
+        if not physical(side,True):
+            fail("CACHE_UNSAFE")
+        # A recovered database is a separate, durable branch. Never replace
+        # the damaged primary or its WAL/SHM, even on later launches.
+        if cache_exists(self.recovered):
+            self.path=self.recovered
+            self.cache_state="recovered"
+            self.db=self._open_existing(self.path,"recovered")
+            return
+        check_cache_paths(self.primary)
+        if cache_exists(self.primary):
+            try:
+                self.db=self._open_existing(self.primary)
+                return
+            except (sqlite3.DatabaseError,CacheDamage) as error:
+                if not corrupt_cache(error):
+                    raise
+                self._recover()
+                return
+        if any(cache_exists(p) for p in cache_paths(self.primary)[1:]) or cache_exists(self.backup):
+            self._recover()
+            return
+        temp=temporary_cache(side)
         try:
-            if self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() != "wal":
+            db=open_cache(temp,"rw")
+            try:
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute(CACHE_DDL)
+                db.commit()
+                check_cache_schema(db,game)
+            finally:db.close()
+            flush_cache(temp)
+            os.link(temp,self.primary)
+        finally:cleanup_cache_temp(temp)
+        self.db=self._open_existing(self.primary)
+
+    def _open_existing(self,path,kind=None):
+        check_cache_paths(path)
+        db=open_cache(path,"rw")
+        try:
+            check_cache_schema(db,self.game,kind)
+            if db.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower()!="wal":
                 fail("CACHE_WAL")
-            self.db.execute("PRAGMA synchronous=FULL")
-            self.db.execute("CREATE TABLE IF NOT EXISTS ra_memory (key TEXT PRIMARY KEY, identity TEXT NOT NULL, game TEXT NOT NULL, locale TEXT NOT NULL, resource TEXT NOT NULL, context TEXT NOT NULL, resource_sha TEXT NOT NULL, original TEXT NOT NULL, target TEXT NOT NULL, origin TEXT NOT NULL)")
-            self.db.commit()
+            db.execute("PRAGMA synchronous=FULL")
+            return db
         except BaseException:
-            self.db.close()
+            db.close()
             raise
+
+    def _recover(self):
+        try:
+            source=verified_snapshot(self.backup,self.game)
+            try:
+                temp=temporary_cache(self.side)
+                try:
+                    dest=open_cache(temp,"rw")
+                    try:copy_cache(source,dest,self.game,"recovered")
+                    finally:dest.close()
+                    if temp.stat().st_size>MAX_SNAPSHOT_BYTES:fail("CACHE_COPY_LIMIT")
+                    flush_cache(temp)
+                    # Exclusive creation; existing recovered data is sacred.
+                    os.link(temp,self.recovered)
+                finally:cleanup_cache_temp(temp)
+            finally:source.close()
+        except (OSError,ValueError,sqlite3.DatabaseError,CacheDamage):
+            fail("CACHE_RECOVERY_UNAVAILABLE")
+        self.path=self.recovered
+        self.cache_state="recovered"
+        self.backup_state="verified"
+        self.db=self._open_existing(self.path,"recovered")
+
+    def snapshot(self):
+        # Called outside the queue lock. A second read-only connection uses
+        # SQLite's online backup, including committed WAL pages, not raw copies.
+        temp=None
+        try:
+            check_cache_paths(self.backup,snapshot=True)
+            if cache_exists(self.backup):
+                existing=verified_snapshot(self.backup,self.game)
+                existing.close()
+            source=open_cache(self.path,"ro")
+            try:
+                temp=temporary_cache(self.side)
+                dest=open_cache(temp,"rw")
+                try:copy_cache(source,dest,self.game,"backup")
+                finally:dest.close()
+            finally:source.close()
+            if temp.stat().st_size>MAX_SNAPSHOT_BYTES:fail("CACHE_COPY_LIMIT")
+            flush_cache(temp)
+            if cache_exists(self.backup):
+                # Revalidate ownership before replacing only the known backup.
+                existing=verified_snapshot(self.backup,self.game)
+                existing.close()
+                os.replace(temp,self.backup)
+            else:
+                os.link(temp,self.backup)
+            self.backup_state="verified"
+            return True
+        except (OSError,ValueError,sqlite3.DatabaseError,CacheDamage):
+            self.backup_state="blocked"
+            return False
+        finally:
+            if temp is not None:cleanup_cache_temp(temp)
 
     def get(self, u):
         row = self.db.execute("SELECT target,origin FROM ra_memory WHERE key=? AND identity=? AND game=? AND locale=? AND resource=? AND context=? AND resource_sha=? AND original=?",
@@ -452,6 +660,8 @@ class Service:
         self.thread=None
         self.token=secrets.token_hex(32)
         self.presentation=None
+        self.status_write_errors=0
+        self._checkpointed=0
         with self.cv:
             for u in units:
                 self._enqueue(u)
@@ -474,7 +684,11 @@ class Service:
     def lookup(self,u,request=False):
         k=u.key(self.identity,self.game)
         with self.cv:
-            result=self.memory.get(u)
+            try:
+                result=self.memory.get(u)
+            except sqlite3.DatabaseError:
+                self.failed=True
+                return {"state":"failed","text":u.text}
             if result:
                 return {"state":"ready","text":result[0],"origin":result[1]}
             if self.failed:
@@ -512,6 +726,9 @@ class Service:
                     "prepared":self.prepared,"cache_hits":self.hits,"authored":self.authored,
                     "rejected":self.rejected,"pending":len(self.queue)+len(self.active)}
             if self.presentation is not None:out["presentation"]=dict(self.presentation)
+            out["cache_state"]=self.memory.cache_state
+            out["backup_state"]=self.memory.backup_state
+            out["status_write_errors"]=self.status_write_errors
             return out
 
     def process_once(self):
@@ -596,12 +813,21 @@ class Service:
         self.thread=threading.Thread(target=self.run,name="UnityRA-OPUS",daemon=False)
         self.thread.start()
 
+    def checkpoint_memory(self):
+        with self.cv:
+            committed=self.prepared
+        if committed<=self._checkpointed:
+            return
+        if self.memory.snapshot():
+            self._checkpointed=committed
+
     def close(self):
         with self.cv:
             self.stopping=True
             self.cv.notify_all()
         if self.thread is not None:
             self.thread.join()
+        self.checkpoint_memory()
         with self.cv:
             self.memory.close()
 
@@ -741,6 +967,18 @@ def write_json(path,obj,replace_owned=False):
             tmp.unlink()
 
 
+def publish_status_safely(path,service):
+    try:
+        write_json(path,service.status(),True)
+        return True
+    except (OSError,ValueError,TypeError):
+        # Preserve foreign or temporarily locked reports. Telemetry is not
+        # an activation gate and must not take the local worker offline.
+        with service.cv:
+            service.status_write_errors=min(2147483647,service.status_write_errors+1)
+        return False
+
+
 def run_unity_ra(exe,engine,nonce,parent,neural_factory,quality,started):
     if not isinstance(nonce,str) or not re.fullmatch(r"[0-9a-f]{32}",nonce) or exe.suffix.lower()!=".exe":
         fail("SESSION_INVALID")
@@ -764,25 +1002,29 @@ def run_unity_ra(exe,engine,nonce,parent,neural_factory,quality,started):
             server.timeout=.25
             server.daemon_threads=False
             server.block_on_close=True
-            write_json(status_path,service.status(),True)
+            publish_status_safely(status_path,service)
             write_json(session,{"schema":SESSION_SCHEMA,"nonce":nonce,"port":server.server_port,"token":service.token,"parent":parent})
             published=True
             service.start()
             last=0.0
+            last_backup=time.monotonic()
             while alive():
                 server.handle_request()
                 now=time.monotonic()
                 if now-last>=1:
                     # Status is an owned local report, not evidence of
                     # visual application or a complete translation.
-                    write_json(status_path,service.status(),True)
+                    publish_status_safely(status_path,service)
                     last=now
+                if now-last_backup>=30:
+                    service.checkpoint_memory()
+                    last_backup=now
         finally:
             if server is not None:
                 server.server_close()
             service.close()
             try:
-                write_json(status_path,service.status(),True)
+                publish_status_safely(status_path,service)
             finally:
                 if published:
                     try:

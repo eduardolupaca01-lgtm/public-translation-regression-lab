@@ -29,7 +29,7 @@ func iaCreateUnityRAControls(ui *iaUI){
  ui.unityRALogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.unityRAStatus=iaControl(h,"STATIC","Selecciona un juego Unity.",0,230,664,773,39,0)
  ui.unityRARecover=iaControl(h,"BUTTON","Restaurar Unity",iaWSDisabled,501,710,274,36,iaCmdUnityRARecover)
- iaUnityRALog(ui,"[UNITY_RA_LISTA] RA04: preparación OPUS y memoria local. Solo se habilitan paquetes certificados.")
+ iaUnityRALog(ui,"[UNITY_RA_LISTA] RA06: instalación reanudable, recuperación y memoria local. Solo perfiles certificados.")
 }
 
 func iaUnityRALog(ui *iaUI,s string){
@@ -82,6 +82,11 @@ func iaRAState(selected string,inventory bool)iaRAResult{
   if e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
   state:=unityra.InspectDeployment(selected,a);out.log+="\r\n"+state.Summary()+"\r\n"+unityra.PreparationSummary(selected)
   if e:=unityra.CheckRestoreReady(selected,a);e==nil{out.restore=true;out.status="Restauración propia disponible."}else{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]"}
+  if state.State!="files-installed"{
+   if e:=unityra.CheckInstallReady(selected,a);e==nil{
+    out.install=true;out.status="Puedes reanudar la instalación; se conservará la memoria."
+   }else{out.log+="\r\n[UNITY_RA_RESUME_"+unityra.SafeDeploymentError(e)+"]"}
+  }
   return out
  }
  if r.State!="candidate-detected"{out.status="Juego o perfil no reconocido.";return out}
@@ -114,7 +119,7 @@ func iaUnityRAInspect(ui *iaUI){
 func iaUnityRAAction(ui *iaUI,restore bool){
  if ui.busy||!ui.unityRAActive||ui.unityRAFile==""||(!restore&&!ui.unityRAReadyInstall)||(restore&&!ui.unityRAReadyRestore){return}
  selected:=ui.unityRAFile
- question:="¿Instalar Unity RA en esta COPIA cerrada del juego?\nNo se sobrescribirán archivos del juego."
+ question:="¿Instalar o reanudar Unity RA en esta COPIA cerrada del juego?\nSe conservarán archivos verificados y memoria. No se sobrescribirán originales."
  if restore{question="¿Restaurar esta copia cerrada?\nSolo se retirarán los archivos propios verificados."}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Unity RA"))),0x124)
  if yes!=6{return}
