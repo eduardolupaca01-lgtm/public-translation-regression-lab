@@ -35,6 +35,11 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_unity_ra0[4567].py' -v
       - name: Existing packaging regression
         run: python -m unittest discover -s tests -p test_pack_vxace_assets.py -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Native quest refresh - normal and delayed response regression
+        run: node tests/test_mv_dialogue.js --ra07-quest-refresh
       - run: go test -v ./unity_ra
       - run: go test ./cmd/servidor -run TestRA07 -v
       - run: go vet ./unity_ra
