@@ -19,7 +19,7 @@ const maxScanInput=128<<20
 
 type Inventory struct{
  State string
- Files, Bundles, Nodes, Serialized, Catalogs int
+ Files, Bundles, Nodes, Serialized, TextAssets, Catalogs int
  Units []Unit
  Issues map[string]int
  Formats map[string]int
@@ -28,11 +28,11 @@ type Inventory struct{
 
 func (i *Inventory) issue(code string){i.Issues[code]++}
 func (i Inventory) Summary()string{
- lines:=[]string{fmt.Sprintf("[UNITY_RA_RESOURCE_%s] Archivos: %d | Paquetes: %d | Entradas: %d | Serializados: %d | Catálogos: %d | Textos candidatos: %d",strings.ToUpper(i.State),i.Files,i.Bundles,i.Nodes,i.Serialized,i.Catalogs,len(i.Units))}
+ lines:=[]string{fmt.Sprintf("[UNITY_RA_RESOURCE_%s] Archivos: %d | Paquetes: %d | Entradas: %d | Serializados: %d | TextAsset: %d | Catálogos: %d | Textos candidatos: %d",strings.ToUpper(i.State),i.Files,i.Bundles,i.Nodes,i.Serialized,i.TextAssets,i.Catalogs,len(i.Units))}
  for _,m:=range []map[string]int{i.Formats,i.Issues}{
   keys:=make([]string,0,len(m));for k:=range m{keys=append(keys,k)};sort.Strings(keys);for _,k:=range keys{lines=append(lines,fmt.Sprintf("%s: %d",k,m[k]))}
  }
- lines=append(lines,"Inventario de solo lectura. No incluye aún los objetos serializados sin lector ni los textos creados durante la partida. No es una traducción.")
+ lines=append(lines,"Inventario de solo lectura. Incluye TextAsset en perfiles reconocidos; no incluye todos los objetos serializados ni textos creados durante la partida. No es una traducción.")
  return strings.Join(lines,"\r\n")
 }
 
@@ -61,6 +61,19 @@ func (i *Inventory) addCandidates(name string,b []byte){
  if e!=nil{i.issue("TEXT_SCHEMA_OR_ENCODING_UNSUPPORTED");return}
  if len(units)>maxScanUnits-len(i.Units){i.issue("TOTAL_UNIT_LIMIT");return}
  i.Units=append(i.Units,units...);i.Formats[strings.ToLower(path.Ext(name))]++
+}
+func (i *Inventory) addSerialized(r io.ReaderAt,size int64,name string){
+ i.Serialized++
+ // The full object table is checked before extraction; only TextAsset
+ // objects in supported Windows profiles are read.
+ a,e:=ReadSerializedTextAssets(r,size,name)
+ if e!=nil{i.issue("SERIALIZED_PROFILE_UNSUPPORTED_OR_INVALID");return}
+ i.Formats["SerializedFile-TextAsset"]++
+ i.TextAssets+=a.TextAssets
+ if a.Unsupported>0{i.Issues["TEXTASSET_SCHEMA_OR_LAYOUT_UNSUPPORTED"]+=a.Unsupported}
+ if a.NonText>0{i.Issues["SERIALIZED_OTHER_OBJECTS_PENDING"]+=a.NonText}
+ if len(a.Units)>maxScanUnits-len(i.Units){i.issue("TOTAL_UNIT_LIMIT");return}
+ i.Units=append(i.Units,a.Units...)
 }
 func (i *Inventory) spend(n int64)bool{
  if n<0||n>maxScanInput-i.readBytes{i.issue("TOTAL_INPUT_LIMIT");return false}
@@ -103,7 +116,11 @@ func ScanResources(ctx context.Context,exe string)Inventory{
    i.Nodes+=len(b.Nodes);i.Formats["UnityFS-directory"]++
    for _,node:=range b.Nodes{
     if ctx.Err()!=nil{i.issue("SCAN_CANCELLED_OR_TIMEOUT");return stop}
-    if node.Flags&4!=0||strings.HasPrefix(path.Base(node.Name),"CAB-")&&!strings.Contains(path.Base(node.Name),"."){i.Serialized++;i.issue("SERIALIZED_OBJECT_READER_PENDING");continue}
+    if node.Flags&4!=0||strings.HasPrefix(path.Base(node.Name),"CAB-")&&!strings.Contains(path.Base(node.Name),"."){
+     reader:=&bundleNodeReader{directory:b,file:f,total:st.Size(),node:node,spend:i.spend,cacheIndex:-1}
+     if node.Size>uint64(^uint64(0)>>1){i.issue("SERIALIZED_NODE_LIMIT");continue}
+     i.addSerialized(reader,int64(node.Size),name+"/@bundle/"+node.Name);continue
+    }
     if !textExtension(node.Name){continue}
     if node.Size>maxTextBytes{i.issue("BUNDLE_TEXT_LIMIT");continue}
     // Charge actual intersecting compressed block sizes, not just node bytes.
@@ -114,7 +131,7 @@ func ScanResources(ctx context.Context,exe string)Inventory{
    }
    return nil
   }
-  if serializedHeader(head,st.Size()){i.Serialized++;i.issue("SERIALIZED_OBJECT_READER_PENDING");return nil}
+  if serializedHeader(head,st.Size()){i.addSerialized(budgetReader{r:f,spend:i.spend},st.Size(),name);return nil}
   if isCatalog(name){i.Catalogs++;i.issue("ADDRESSABLES_CATALOG_METADATA_ONLY");return nil}
   if !textExtension(name){return nil}
   // Restrict loose text to StreamingAssets or legacy Raw. No settings, code
