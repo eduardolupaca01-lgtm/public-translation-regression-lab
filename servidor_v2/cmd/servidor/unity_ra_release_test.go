@@ -35,7 +35,9 @@ func ra07Fixture(t *testing.T,change string)string{
 func TestRA07PackageAudit(t *testing.T){
  p,e:=readPackage(ra07Fixture(t,""));if e!=nil{t.Fatal(e)};defer p.Close()
  a,e:=raAuditPackage(p,false);if e!=nil||a.UnityEnabled||a.Mode!="integration-only"||a.VerifiedFiles<20{t.Fatalf("%+v %v",a,e)}
- if _,e=raAuditPackage(p,true);e==nil{t.Fatal("uncertified release accepted")}
+ if _,e=raAuditPackage(p,true);e==nil||e.Error()!="AUDIT_UNITY_CERTIFICATION_INCOMPLETE"{t.Fatalf("wrong strict gate outcome: %v",e)}
+ output,e:=raCommand("unity-ra-package-audit","",ra07Fixture(t,""),true)
+ if output!=""||e==nil||e.Error()!="AUDIT_UNITY_CERTIFICATION_INCOMPLETE"{t.Fatalf("wrong command gate outcome: %q %v",output,e)}
 }
 func TestRA07PackageAuditRejects(t *testing.T){
  for _,kind:=range []string{"tamper","missing"}{

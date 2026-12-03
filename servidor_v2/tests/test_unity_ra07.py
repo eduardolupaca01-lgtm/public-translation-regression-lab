@@ -9,6 +9,9 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 import unity_ra_release as r
 from pack import build, MODELS, SUFFIX
+from verify_unity_ra07_audit import integration_audit, DENIED
+import contextlib
+import io
 
 class TestRA07Release(unittest.TestCase):
     def test_empty_catalog_cannot_release(self):
@@ -58,4 +61,66 @@ class TestRA07Release(unittest.TestCase):
             p["AcceptanceSHA256"]="0"*64
             with self.assertRaisesRegex(RuntimeError,"ACCEPTANCE_SHA"):
                 r.validate_evidence(p,archive,checks,root)
+
+class TestRA07AuditExitCode(unittest.TestCase):
+    def run_fixture(self, positive_code=0, negative_code=1, negative_error=DENIED,
+                    positive_error="", negative_stdout="", overrides=None):
+        # Real child processes (not mock return values); no game/model files.
+        report={"schema":"unity-ra-package-audit-v1","mode":"integration-only",
+                "verified_files":31,"shared_engine_files":17,"mono_profiles":0,
+                "il2cpp_profiles":0,"unity_enabled":False}
+        report.update(overrides or {})
+        source=(
+            "import sys\n"
+            "strict='--unity-ra-require-certified' in sys.argv\n"
+            "if strict:\n"
+            f"    print({negative_stdout!r},end='')\n"
+            f"    print({negative_error!r},file=sys.stderr)\n"
+            f"    sys.exit({negative_code})\n"
+            f"print({json.dumps(report)!r})\n"
+            f"print({positive_error!r},file=sys.stderr,end='')\n"
+            f"sys.exit({positive_code})\n"
+        )
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            result=integration_audit([sys.executable,"-c",source],Path("fixture.exe"))
+        return result,output.getvalue()
+
+    def test_expected_denial_is_success_and_logged(self):
+        result,output=self.run_fixture()
+        self.assertFalse(result["unity_enabled"])
+        self.assertIn("RA07_POSITIVE_PACKAGE_AUDIT_PASS",output)
+        self.assertIn("RA07_EXPECTED_RELEASE_DENIAL_PASS "+DENIED,output)
+
+    def test_unexpected_failure_not_accepted_as_expected_denial(self):
+        for kwargs in (
+            {"negative_code":2}, {"negative_error":"IA_UNITY_RA_PACKAGE_INVALID"},
+            {"negative_error":""}, {"negative_stdout":"unexpected"},
+            {"negative_error":DENIED+"\nother failure"},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(RuntimeError,"NEGATIVE_AUDIT_UNEXPECTED"):
+                self.run_fixture(**kwargs)
+
+    def test_unexpected_success_rejected(self):
+        with self.assertRaisesRegex(RuntimeError,"FALSE_RELEASE"):
+            self.run_fixture(negative_code=0,negative_error="")
+
+    def test_positive_audit_must_pass_first(self):
+        for kwargs in (
+            {"positive_code":1,"positive_error":"IA_UNITY_RA_AUDIT_ENTRY_SHA"},
+            {"positive_error":"unexpected"},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(RuntimeError,"POSITIVE_AUDIT_FAILED"):
+                self.run_fixture(**kwargs)
+
+    def test_catalog_and_count_types(self):
+        for overrides,code in (
+            ({"unity_enabled":True},"CATALOG_EXPECTATION"),
+            ({"mono_profiles":False},"CATALOG_EXPECTATION"),
+            ({"mode":"certified-catalog-package"},"CATALOG_EXPECTATION"),
+            ({"shared_engine_files":True},"AUDIT_COUNTS"),
+            ({"verified_files":5},"AUDIT_COUNTS"),
+        ):
+            with self.subTest(overrides=overrides),self.assertRaisesRegex(RuntimeError,code):
+                self.run_fixture(overrides=overrides)
+
 if __name__=="__main__":unittest.main()

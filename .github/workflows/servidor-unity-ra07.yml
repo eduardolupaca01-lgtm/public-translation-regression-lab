@@ -186,14 +186,14 @@ jobs:
           New-Item -ItemType Directory -Path $ra | Out-Null
           python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out -PathType Leaf)) { throw "RA07_PACKAGE_BUILD" }
+          Write-Host "RA07_FULL_INTEGRATION_EXE_CREATED"
+      - name: Audit integration package and verify exact expected release denial
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor-RA07-integration.exe"
           $audit=Join-Path $env:RUNNER_TEMP "ra07-audit.exe"
-          $result=& $audit --unity-ra-package-audit --package $out
-          if ($LASTEXITCODE -ne 0) { throw "RA07_PACKAGE_AUDIT" }
-          $json=$result | ConvertFrom-Json
-          if ($json.mode -ne "integration-only" -or $json.unity_enabled -or $json.mono_profiles -ne 0 -or $json.il2cpp_profiles -ne 0) { throw "RA07_CATALOG_EXPECTATION" }
-          $result | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP "ra07-package-audit.json")
-          & $audit --unity-ra-package-audit --unity-ra-require-certified --package $out 2>$null
-          if ($LASTEXITCODE -eq 0) { throw "RA07_FALSE_RELEASE" }
+          python servidor_v2/tools/verify_unity_ra07_audit.py --audit $audit --package $out --report (Join-Path $env:RUNNER_TEMP "ra07-package-audit.json")
+          if ($LASTEXITCODE -ne 0) { throw "RA07_PACKAGE_AUDIT_OR_RELEASE_DENIAL_FAILED" }
       - name: Actual packaged RA worker, real JA and EN OPUS, persistent memory
         shell: pwsh
         run: |
