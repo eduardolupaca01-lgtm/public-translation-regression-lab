@@ -103,6 +103,9 @@ namespace UnityRA.Native
                 foreach(var input in UnityEngine.Object.FindObjectsOfType<TMP_InputField>())
                 {if(input==null)continue;Protect(input.textComponent);Protect(input.placeholder);}
 #endif
+#if RA_REFLECT_UI && !RA_IL2CPP
+                if(!ReflectionUI.ProtectInputs(Protect))return false;
+#endif
                 return true;
             }
             catch(Exception){return false;}
@@ -110,6 +113,9 @@ namespace UnityRA.Native
         public bool Protected(Component c)
         {
             if(c==null||external.Contains(c.GetInstanceID()))return true;
+#if RA_REFLECT_UI && !RA_IL2CPP
+            if(ReflectionUI.IsInput(c))return true;
+#endif
 #if RA_UGUI
             if(c.GetComponentInParent<InputField>()!=null)return true;
 #endif
@@ -176,6 +182,9 @@ namespace UnityRA.Native
                 }
                 Finish("textmesh",a.Length,start);
             }catch(Exception){}
+#endif
+#if RA_REFLECT_UI && !RA_IL2CPP
+            try{ReflectionUI.Collect(result,protection,Begin,Finish);}catch(Exception){}
 #endif
 #if RA_NGUI && !RA_IL2CPP
             try{NguiSurface.Collect(result,protection,PerKind);}catch(Exception){}

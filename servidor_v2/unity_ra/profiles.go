@@ -156,6 +156,7 @@ func VerifyAdapter(p ProfilePin,raw []byte)(*AdapterPackage,error){
  for _,n:=range required{if a.entries[n]==nil{return nil,errors.New("ADAPTER_INCOMPLETE")}}
  proxy,e:=a.read("winhttp.dll");if e!=nil||peArchBytes(proxy)!=p.Arch{return nil,errors.New("ADAPTER_PROXY_ARCH")}
  plug,e:=a.read(pluginPath(p));if e!=nil||peArchBytes(plug)==""{return nil,errors.New("ADAPTER_PLUGIN_PE")}
+ if IsExperimentalPin(p)&&!managedPEBytes(plug){return nil,errors.New("ADAPTER_PLUGIN_NOT_MANAGED")}
  for name,f:=range a.entries{
   r,e:=f.Open();if e!=nil{return nil,e};h:=sha256.New()
   n,e:=io.Copy(h,io.LimitReader(r,maxAdapterFile+1));ce:=r.Close()

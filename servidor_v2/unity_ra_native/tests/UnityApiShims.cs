@@ -14,6 +14,7 @@ namespace UnityEngine
         public static T[] FindObjectsOfType<T>() where T:Object{return All.OfType<T>().ToArray();}
         public static Object[] FindObjectsOfType(Type t){return All.Where(t.IsInstanceOfType).ToArray();}
     }
+    public static class Resources{public static Object[] FindObjectsOfTypeAll(Type t){return Object.FindObjectsOfType(t);}}
     public struct Scene{public string path,name;public int buildIndex;}
     public class GameObject:Object
     {
@@ -47,14 +48,14 @@ namespace UnityEngine.UI
 {
     public class Graphic:UnityEngine.Behaviour{}
     public class Button:UnityEngine.Behaviour{}
-    public class Text:Graphic{public string text;public UnityEngine.Font font=new UnityEngine.Font();}
-    public class InputField:UnityEngine.Behaviour{public Text textComponent;public Graphic placeholder;}
+    public class Text:Graphic{public string text{get;set;} public UnityEngine.Font font{get;set;}=new UnityEngine.Font();}
+    public class InputField:UnityEngine.Behaviour{public Text textComponent{get;set;} public Graphic placeholder{get;set;}}
 }
 namespace TMPro
 {
     public class TMP_FontAsset:UnityEngine.Object{public bool Allow=true;public bool HasCharacter(int c){return Allow;}}
-    public class TMP_Text:UnityEngine.UI.Graphic{public string text;public TMP_FontAsset font=new TMP_FontAsset();}
-    public class TMP_InputField:UnityEngine.Behaviour{public TMP_Text textComponent;public UnityEngine.UI.Graphic placeholder;}
+    public class TMP_Text:UnityEngine.UI.Graphic{public string text{get;set;} public TMP_FontAsset font{get;set;}=new TMP_FontAsset();}
+    public class TMP_InputField:UnityEngine.Behaviour{public TMP_Text textComponent{get;set;} public UnityEngine.UI.Graphic placeholder{get;set;}}
 }
 namespace UnityEngine.UIElements
 {

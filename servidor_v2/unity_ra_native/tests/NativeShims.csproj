@@ -2,10 +2,12 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems><ImplicitUsings>disable</ImplicitUsings><Nullable>disable</Nullable>
-    <DefineConstants>$(DefineConstants);RA_UGUI;RA_TMP;RA_TEXTMESH;RA_LEGACY_INPUT;RA_SHIM</DefineConstants>
+    <DefineConstants>$(DefineConstants);RA_TEXTMESH;RA_LEGACY_INPUT;RA_SHIM</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Backend)'=='IL2CPP'"><DefineConstants>$(DefineConstants);RA_IL2CPP</DefineConstants></PropertyGroup>
   <PropertyGroup Condition="'$(Backend)'!='IL2CPP'"><DefineConstants>$(DefineConstants);RA_NGUI;RA_UITOOLKIT</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(Backend)'!='MonoReflect'"><DefineConstants>$(DefineConstants);RA_UGUI;RA_TMP</DefineConstants></PropertyGroup>
+  <PropertyGroup Condition="'$(Backend)'=='MonoReflect'"><DefineConstants>$(DefineConstants);RA_REFLECT_UI</DefineConstants></PropertyGroup>
   <ItemGroup>
     <Compile Include="../common/*.cs"/><Compile Include="../unity/*.cs"/>
     <Compile Include="Program.cs"/><Compile Include="UnityApiShims.cs"/><Compile Include="NativeSurfaceTests.cs"/>
