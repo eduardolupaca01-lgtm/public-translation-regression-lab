@@ -1292,9 +1292,14 @@ def main():
                 args.rpgxp_lab or args.check_models or args.mv_json_pilot or args.mv_json_direct or args.web_no_browser or os.name!="nt"):
                 raise ValueError("IA_UNITY_RA_ARGUMENTOS_INVALIDOS")
             from unity_ra_runtime import run_unity_ra
+            # Keep the original executable path for RA's reparse-point and
+            # physical-identity checks. PyInstaller can use another spelling
+            # of the same directory than the game argument. Other modes keep
+            # their original resolved engine path.
+            ra_engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).absolute().parent
             os.environ.setdefault("OMP_WAIT_POLICY","PASSIVE")
             threads=min(2,max(1,(os.cpu_count() or 2)//2))
-            run_unity_ra(args.unity_ra_exe,engine,args.unity_ra_session,args.parent_pid,
+            run_unity_ra(args.unity_ra_exe,ra_engine,args.unity_ra_session,args.parent_pid,
                          lambda folder:NeuralOPUS(folder,pilot_threads=threads),native_quality_reason,started)
             return
         if args.godot_prepare is not None:

@@ -19,6 +19,10 @@ import subprocess
 import tempfile
 import time
 import zipfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
+from unity_ra_runtime import installation_paths, physical
 
 MODELS=("opus_ja_es","opus_en_es")
 MODEL_NAMES=("model.bin","config.json","source.spm","target.spm","shared_vocabulary.json",
@@ -150,6 +154,11 @@ def run_session(game,side,units,files,game_sha,warm):
         parent=subprocess.Popen([str(game)],cwd=str(game.parent),stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         activate_lab(game.parent,side,files)
+        # Check ordinary original paths and the worker's canonical path
+        # before running the frozen executable. Emit only bounded categories.
+        installation_paths(game, side/"engine")
+        installation_paths(game, (side/"engine").resolve(strict=True))
+        print("RA07_LOCAL_INSTALLATION_PATH_PREFLIGHT_PASS",flush=True)
         worker=subprocess.Popen([str(side/"engine"/"IATraductora.exe"),"--unity-ra-exe",str(game),
                                 "--unity-ra-session",nonce,"--parent-pid",str(parent.pid),"--diagnostic-file",str(diag)],
                                cwd=str(game.parent),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
@@ -203,7 +212,13 @@ def main():
     p.add_argument("--report",type=Path,required=True)
     args=p.parse_args()
     if os.name!="nt":fail("WINDOWS_REQUIRED")
-    with tempfile.TemporaryDirectory(prefix="ra07-worker-") as tmp:
+    # Windows CI may expose a short-name TEMP or an alias in an ancestor.
+    # Allocate the lab in the physical runner temp directory rather than
+    # following a reparse point from a game supplied by the user.
+    temp_base=Path(os.environ.get("RUNNER_TEMP",tempfile.gettempdir())).resolve(strict=True)
+    if not physical(temp_base,True):
+        fail("LAB_TEMP_PATH_UNSAFE")
+    with tempfile.TemporaryDirectory(prefix="ra07-worker-",dir=temp_base) as tmp:
         root=Path(tmp)/"laboratorio-日本語";root.mkdir()
         game,side,units,files,game_sha=make_fixture(root,args.parent_fixture,args.package)
         cold=run_session(game,side,units,files,game_sha,False)
