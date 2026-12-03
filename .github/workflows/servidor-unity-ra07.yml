@@ -45,3 +45,168 @@ jobs:
         run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp'
       - if: runner.os == 'Windows'
         run: go build -trimpath -o Servidor-RA07-bootstrap.exe ./cmd/servidor
+
+  real-package-integration:
+    name: Windows full integration package and genuine OPUS laboratory
+    needs: contracts
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache-dependency-path: servidor_v2/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Existing engine regressions and new host build
+        shell: pwsh
+        run: |
+          python -m unittest discover -s servidor_v2/tests -p test_worker.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_REGRESSION" }
+          node servidor_v2/tests/test_mv_dialogue.js
+          if ($LASTEXITCODE -ne 0) { throw "RA07_RPG_REGRESSION" }
+          Push-Location servidor_v2
+          try {
+            go test ./...
+            if ($LASTEXITCODE -ne 0) { throw "RA07_GO_REGRESSION" }
+            go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "ra07-bootstrap.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "RA07_HOST_BUILD_FAILED" }
+            go build -trimpath -o (Join-Path $env:RUNNER_TEMP "ra07-audit.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "RA07_AUDITOR_BUILD_FAILED" }
+            go build -trimpath -o (Join-Path $env:RUNNER_TEMP "ra07-parent.exe") ./tests/fixtures/unity_ra07_parent
+            if ($LASTEXITCODE -ne 0) { throw "RA07_FIXTURE_BUILD_FAILED" }
+          } finally { Pop-Location }
+          cargo build --release --manifest-path servidor_v2/vxace-helper/Cargo.toml --bins
+          if ($LASTEXITCODE -ne 0) { throw "RA07_VXACE_BUILD_FAILED" }
+          servidor_v2/tools/build_webhost.ps1 -Output (Join-Path $env:RUNNER_TEMP "ia-webhost")
+      - name: Retrieve pinned Servidor model source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $location=Join-Path $env:RUNNER_TEMP "ia-v2-old-verified-source"
+          New-Item -ItemType Directory -Force -Path $location | Out-Null
+          gh run download 45117163135 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-RPG-MV-WIN10-V95-CIFRADO --dir $location | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "IA_CI_ORIGINAL_VERIFIED_MODELS_UNAVAILABLE" }
+          $archives=@(Get-ChildItem -LiteralPath $location -Filter '*.7z' -File)
+          if ($archives.Count -ne 1) { throw "IA_CI_ORIGINAL_ARCHIVE_AMBIGUOUS" }
+          $sha=(Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -ne "74848905ad3313c08f8af7781c73234338de293e3a08fc2b06fb89b7b3971c57") {
+            throw "IA_CI_ORIGINAL_ARCHIVE_PIN_INVALID"
+          }
+          $env:IA_CIPHER=$archives[0].FullName
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          & $seven x "-p$env:IA_PASSWORD" "-o$destination" -y $archives[0].FullName | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "IA_MODELOS_ORIGINALES_NO_DESCIFRADOS" }
+          $old=Join-Path $destination "Servidor.exe"
+          if (!(Test-Path -LiteralPath $old -PathType Leaf)) { throw "IA_FUENTE_ORIGINAL_AUSENTE" }
+          Write-Host "IA_MODELOS_ORIGINALES_VERIFICADOS_SOLO_COMO_FUENTE_DE_BUILD"
+      - name: Extract only verified model assets in isolated fixture
+        shell: pwsh
+        run: |
+          $old=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source\Servidor.exe"
+          $game=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-source-日本語"
+          $js=Join-Path $game "www\js"
+          $data=Join-Path $game "www\data"
+          New-Item -ItemType Directory -Force -Path (Join-Path $js "plugins"),$data | Out-Null
+          [IO.File]::WriteAllBytes((Join-Path $game 'Game.exe'),[byte[]]@(77,90,0,0))
+          'var $plugins = [];' | Set-Content -LiteralPath (Join-Path $js 'plugins.js') -Encoding UTF8
+          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_core.js') -Encoding UTF8
+          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_managers.js') -Encoding UTF8
+          '{}' | Set-Content -LiteralPath (Join-Path $data 'System.json') -Encoding UTF8
+          $env:TX771_PORTABLE_GAME_EXE=Join-Path $game "Game.exe"
+          $env:TX541_RPG_DIAGNOSTIC_FILE=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-diagnostic.txt"
+          $output=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-output.txt"
+          $errors=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-errors.txt"
+          $p=Start-Process -FilePath $old -ArgumentList "--rpg-onefile-portable-smoke" -Wait -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors -ErrorAction Stop
+          if ($null -eq $p -or $p.ExitCode -ne 0) {
+            throw "IA_FUENTE_VERIFICADA_NO_EXTRAE_MODELOS_HOLD"
+          }
+          $engine=Join-Path $game "Tenshixgame-IA\.local\TENSHIXGAME-RPG\engine\engine"
+          $owner=Join-Path $game "Tenshixgame-IA\portable-owner-v1.json"
+          $worker=Join-Path $engine "TenshixgameAI.exe"
+          if (!(Test-Path -LiteralPath $worker -PathType Leaf) -or !(Test-Path -LiteralPath $owner -PathType Leaf)) {
+            throw "IA_MODELO_ORIGINAL_Y_PROPIEDAD_NO_VERIFICABLE"
+          }
+          $ownerData=Get-Content -LiteralPath $owner -Raw | ConvertFrom-Json
+          $sha=(Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($ownerData.worker_sha256 -ne $sha -or $ownerData.schema -ne "tenshixgame-rpg-portable-owner-v1") {
+            throw "IA_FIRMA_DEL_MODELO_ORIGINAL_INVALIDA"
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $engine "bundle_manifest.json"))) {
+            throw "IA_MODELOS_ORIGINALES_SIN_MANIFIESTO"
+          }
+          $dest=Join-Path $env:RUNNER_TEMP "ia-v2-models"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          foreach($name in @("opus_ja_es","opus_en_es")) {
+            Copy-Item -LiteralPath (Join-Path $engine "models\$name") -Destination (Join-Path $dest $name) -Recurse -ErrorAction Stop
+            $model=Join-Path $dest "$name\model.bin"
+            if (!(Test-Path $model) -or (Get-Item -LiteralPath $model).Length -lt 50000000) {
+              throw "IA_MODELO_OPUS_PESO_INVALIDO"
+            }
+            if (!(Test-Path -LiteralPath (Join-Path $dest "$name\OPUS_LICENSE.txt"))) {
+              throw "IA_LICENCIA_OPUS_FALTANTE"
+            }
+          }
+          Write-Host "IA_DOS_MODELOS_OPUS_FIRMADOS_LISTOS_PARA_NUEVO_RUNTIME"
+      - name: Freeze the existing shared OPUS worker
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
+          python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
+      - name: Build full Servidor integration EXE, no uncertified adapters
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor-RA07-integration.exe"
+          $boot=Join-Path $env:RUNNER_TEMP "ra07-bootstrap.exe"
+          $ra=Join-Path $env:RUNNER_TEMP "ra07-empty-adapters"
+          New-Item -ItemType Directory -Path $ra | Out-Null
+          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --out $out
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out -PathType Leaf)) { throw "RA07_PACKAGE_BUILD" }
+          $audit=Join-Path $env:RUNNER_TEMP "ra07-audit.exe"
+          $result=& $audit --unity-ra-package-audit --package $out
+          if ($LASTEXITCODE -ne 0) { throw "RA07_PACKAGE_AUDIT" }
+          $json=$result | ConvertFrom-Json
+          if ($json.mode -ne "integration-only" -or $json.unity_enabled -or $json.mono_profiles -ne 0 -or $json.il2cpp_profiles -ne 0) { throw "RA07_CATALOG_EXPECTATION" }
+          $result | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP "ra07-package-audit.json")
+          & $audit --unity-ra-package-audit --unity-ra-require-certified --package $out 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "RA07_FALSE_RELEASE" }
+      - name: Actual packaged RA worker, real JA and EN OPUS, persistent memory
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_unity_ra07_package.py --package (Join-Path $env:RUNNER_TEMP "Servidor-RA07-integration.exe") --parent-fixture (Join-Path $env:RUNNER_TEMP "ra07-parent.exe") --report (Join-Path $env:RUNNER_TEMP "ra07-opus-lab.json")
+          if ($LASTEXITCODE -ne 0) { throw "RA07_PACKAGED_OPUS_LAB_FAILED" }
+          "RA07 full package and actual worker OPUS cold/warm laboratory passed; no real Unity player certified." >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload sanitized QA receipts only
+        uses: actions/upload-artifact@v4
+        with:
+          name: RA07-integration-evidence-not-release
+          path: |
+            ${{ runner.temp }}/ra07-package-audit.json
+            ${{ runner.temp }}/ra07-opus-lab.json
+          retention-days: 14
+          if-no-files-found: error
+      # No model weights, executable, game files, tokens or source archive uploaded.
