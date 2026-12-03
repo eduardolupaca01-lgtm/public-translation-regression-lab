@@ -1,0 +1,11 @@
+SERVIDOR — Unity RA08 Fix4 EXPERIMENTAL (Mono)
+
+Cambios: frases cortas, precarga en el juego de traducciones ya preparadas, mantenimiento del revelado de caracteres y fuentes de respaldo del propio juego. Textos largos se procesan completos por segmentos; no se guardan resultados parciales.
+
+Usar una copia limpia y cerrada del juego. Conservar el Servidor anterior para restaurar su instalación anterior; no borrar a mano BepInEx ni IA Traductora. No se migran automáticamente diarios o archivos de una revisión distinta.
+
+Al abrir el juego, se muestra la preparación inicial hasta 25 s; puedes continuar sin esperar. La traducción sigue en segundo plano. F10 muestra cuántas traducciones están precargadas en el propio juego, aplicaciones nativas y ajustes de revelado. Prueba también el selector Inglés/Japonés si el modo automático no reconoce el origen.
+
+Si una palabra sigue cortada, envía el diagnóstico F10 y una captura después de terminar la animación de texto. No compartas juegos completos, claves ni partidas privadas. Que el EXE compile no certifica todos los sistemas de diálogo o diseño de pantalla.
+
+La contraseña del archivo de descarga es la misma anterior.
