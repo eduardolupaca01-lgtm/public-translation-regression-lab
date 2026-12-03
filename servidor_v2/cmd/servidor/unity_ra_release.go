@@ -21,6 +21,7 @@ type raPackageAudit struct{
  MonoProfiles int `json:"mono_profiles"`
  IL2CPPProfiles int `json:"il2cpp_profiles"`
  UnityEnabled bool `json:"unity_enabled"`
+ ExperimentalProfiles int `json:"experimental_profiles,omitempty"`
 }
 func raVerifyZipFile(z *zip.File,want string)error{
  if z==nil||!z.Mode().IsRegular()||z.UncompressedSize64>uint64(maxArchive){return errors.New("AUDIT_ENTRY_INVALID")}
@@ -41,16 +42,16 @@ func raAuditPackage(pkg *packageReader,requireUnity bool)(raPackageAudit,error){
  for _,name:=range mvJSONRequiredRuntime{z:=pkg.jsonFiles[name];if z==nil||z.UncompressedSize64==0{return a,errors.New("AUDIT_JSON_RUNTIME_MISSING")}}
  for name,h:=range pkg.manifest.Files{if e=raVerifyZipFile(pkg.files[name],h);e!=nil{return a,e};a.VerifiedFiles++}
  for name,h:=range pkg.jsonSHA{if e=raVerifyZipFile(pkg.jsonFiles[name],h);e!=nil{return a,e};a.VerifiedFiles++}
- pins,e:=unityra.CertifiedProfiles();if e!=nil{return a,e}
+ pins,e:=unityra.InstallProfiles();if e!=nil{return a,e}
  for _,pin:=range pins{
   if _,e=raAdapterFromPackage(pkg,pin);e!=nil{return a,e}
-  if pin.Backend=="Mono"{a.MonoProfiles++}else if pin.Backend=="IL2CPP"{a.IL2CPPProfiles++}
+  if unityra.IsExperimentalPin(pin){a.ExperimentalProfiles++}else if pin.Backend=="Mono"{a.MonoProfiles++}else if pin.Backend=="IL2CPP"{a.IL2CPPProfiles++}
  }
  a.UnityEnabled=len(pins)>0
  if requireUnity{
-  if a.MonoProfiles==0||a.IL2CPPProfiles==0{return a,errors.New("AUDIT_UNITY_CERTIFICATION_INCOMPLETE")}
+  if a.ExperimentalProfiles>0||a.MonoProfiles==0||a.IL2CPPProfiles==0{return a,errors.New("AUDIT_UNITY_CERTIFICATION_INCOMPLETE")}
   a.Mode="certified-catalog-package"
- }else if a.UnityEnabled{a.Mode="certified-profiles-present"}
+ }else if a.ExperimentalProfiles>0{a.Mode="experimental-catalog-package"}else if a.UnityEnabled{a.Mode="certified-profiles-present"}
  return a,nil
 }
 func raCommand(action,exe,packagePath string,requireUnity bool)(string,error){
@@ -68,9 +69,9 @@ func raCommand(action,exe,packagePath string,requireUnity bool)(string,error){
  if action=="unity-ra-package-audit"{r,e:=raAuditPackage(pkg,requireUnity);if e!=nil{return "",e};b,e:=json.Marshal(r);return string(b),e}
  var pin unityra.ProfilePin
  switch action{
- case "unity-ra-install":pin,e=unityra.CertifiedProfile(unityra.Inspect(exe))
+ case "unity-ra-install":pin,e=unityra.InstallProfile(unityra.Inspect(exe))
  case "unity-ra-status","unity-ra-restore":
-  var id string;id,e=unityra.ReadDeploymentID(exe);if e==nil{pin,e=unityra.CertifiedProfileByID(id)}
+  var id string;id,e=unityra.ReadDeploymentID(exe);if e==nil{pin,e=unityra.InstallProfileByID(id)}
  default:return "",errors.New("COMMAND_INVALID")
  }
  if e!=nil{return "",e}

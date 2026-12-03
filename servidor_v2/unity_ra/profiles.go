@@ -44,7 +44,7 @@ func readReleasePins(raw []byte)[]ProfilePin{
  ids:=map[string]bool{};profiles:=map[string]bool{}
  for _,p:=range pins{
   key:=p.Version+"|"+p.Backend+"|"+p.Arch
-  if !validPin(p)||ids[p.ID]||profiles[key]{return nil};ids[p.ID]=true;profiles[key]=true
+  if !validPin(p)||strings.HasPrefix(p.ID,"ra08-")||ids[p.ID]||profiles[key]{return nil};ids[p.ID]=true;profiles[key]=true
  }
  return pins
 }
@@ -70,12 +70,13 @@ func validDigest(s string)bool{
 }
 var profileID=regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,63}$")
 func validPin(p ProfilePin)bool{
+ if strings.HasPrefix(p.ID,"ra08-"){return IsExperimentalPin(p)}
  if !profileID.MatchString(p.ID)||!versionPattern.MatchString(p.Version)||!validDigest(p.ArchiveSHA256)||!validDigest(p.AcceptanceSHA256){return false}
  if p.Arch!="x86"&&p.Arch!="x64"{return false}
  return p.Backend=="Mono"&&(p.Loader=="bepinex5-mono"||p.Loader=="mono-legacy-review")||p.Backend=="IL2CPP"&&p.Loader=="bepinex6-il2cpp"
 }
 func matchesPin(r Report,p ProfilePin)bool{
- return validPin(p)&&r.State=="candidate-detected"&&r.Version==p.Version&&r.Backend==p.Backend&&r.Architecture==p.Arch&&CandidateLoader(r)==p.Loader
+ return validPin(p)&&r.State=="candidate-detected"&&((!IsExperimentalPin(p)&&r.Version==p.Version)||(IsExperimentalPin(p)&&experimentalVersion.MatchString(r.Version)))&&r.Backend==p.Backend&&r.Architecture==p.Arch&&CandidateLoader(r)==p.Loader
 }
 func resolveProfile(r Report,pins []ProfilePin)(ProfilePin,error){
  var found ProfilePin

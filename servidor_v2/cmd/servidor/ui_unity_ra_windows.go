@@ -73,7 +73,7 @@ func iaRAState(selected string,inventory bool)iaRAResult{
  if staged{
   id,e:=unityra.ReadDeploymentID(selected)
   if e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
-  pin,e:=unityra.CertifiedProfileByID(id)
+  pin,e:=unityra.InstallProfileByID(id)
   if e!=nil{out.log+="\r\n[UNITY_RA_RECOVERY_PROFILE_NOT_PACKAGED]";return out}
   a,e:=iaRAOpenAdapter(pin)
   if e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
@@ -91,13 +91,13 @@ func iaRAState(selected string,inventory bool)iaRAResult{
   ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
   inv:=unityra.ScanResources(ctx,selected);out.log+="\r\n"+inv.Summary()
  }
- pin,e:=unityra.CertifiedProfile(r)
+ pin,e:=unityra.InstallProfile(r)
  if e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";out.status="Perfil detectado; adaptador aún no certificado.";return out}
  a,e:=iaRAOpenAdapter(pin)
  if e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
  out.log+="\r\n"+a.Summary()
  if e=unityra.CheckInstallReady(selected,a);e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
- out.install=true;out.status="Perfil certificado; instalación disponible."
+ out.install=true;out.status="Perfil autorizado; instalación disponible."
  return out
 }
 func iaRAStart(ui *iaUI,status string,work func()iaRAResult){
@@ -117,12 +117,13 @@ func iaUnityRAAction(ui *iaUI,restore bool){
  if ui.busy||!ui.unityRAActive||ui.unityRAFile==""||(!restore&&!ui.unityRAReadyInstall)||(restore&&!ui.unityRAReadyRestore){return}
  selected:=ui.unityRAFile
  question:="¿Instalar o reanudar Unity RA en esta COPIA cerrada del juego?\nSe conservarán archivos verificados y memoria. No se sobrescribirán originales."
+ if !restore{if p,e:=unityra.InstallProfile(unityra.Inspect(selected));e==nil&&unityra.IsExperimentalPin(p){question="Unity RA08 EXPERIMENTAL (Mono). No se garantiza compatibilidad. Instalar únicamente en una copia cerrada y desechable. ¿Continuar?"}}
  if restore{question="¿Restaurar esta copia cerrada?\nSolo se retirarán los archivos propios verificados."}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Unity RA"))),0x124)
  if yes!=6{return}
  iaRAStart(ui,"Verificando y ejecutando operación Unity RA...",func()iaRAResult{
   var pin unityra.ProfilePin;var e error
-  if restore{var id string;id,e=unityra.ReadDeploymentID(selected);if e==nil{pin,e=unityra.CertifiedProfileByID(id)}}else{pin,e=unityra.CertifiedProfile(unityra.Inspect(selected))}
+  if restore{var id string;id,e=unityra.ReadDeploymentID(selected);if e==nil{pin,e=unityra.InstallProfileByID(id)}}else{pin,e=unityra.InstallProfile(unityra.Inspect(selected))}
   if e==nil{
    if restore{
     var a *unityra.AdapterPackage;a,e=iaRAOpenAdapter(pin)
