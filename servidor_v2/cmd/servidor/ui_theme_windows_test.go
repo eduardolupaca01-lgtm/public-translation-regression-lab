@@ -10,7 +10,8 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         301: "RPG",
         302: "WEB",
         303: "GODOT",
-        304: "+",
+        304: "UNITY",
+        305: "+",
     } {
         got, ok := iaNavigationCaption(id)
         if !ok || got != expected {
@@ -19,6 +20,9 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
     }
     if !iaNavigationActive(301, &iaUI{}) {
         t.Fatal("RPG must remain the default active navigation section")
+    }
+    if !iaNavigationActive(304, &iaUI{unityRAActive: true}) || iaNavigationActive(301, &iaUI{unityRAActive: true}) {
+        t.Fatal("Unity RA must highlight only the fifth section")
     }
     if !iaNavigationActive(303, &iaUI{godotActive: true}) {
         t.Fatal("Godot navigation must highlight while Godot is active")
