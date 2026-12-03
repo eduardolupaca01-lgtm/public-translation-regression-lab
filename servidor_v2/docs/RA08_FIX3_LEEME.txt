@@ -1,0 +1,27 @@
+SERVIDOR — UNITY RA08 FIX3 EXPERIMENTAL
+
+Usa una copia limpia y cerrada del juego para esta nueva version.
+No renombres ni borres a mano UnityRA, BepInEx o archivos del juego.
+Conserva el EXE anterior para restaurar la instalacion anterior y conserva
+su carpeta y memoria: esta version no realiza una migracion automatica.
+
+Las nuevas instalaciones crean IA Traductora. BepInEx y los archivos de
+carga son dependencias separadas y no se renombran.
+
+Al abrir el juego debe aparecer el boton IA Traductora | F10.
+F10 o el boton abre el panel de estado. La preparacion inicial muestra
+un contador de hasta 25 segundos, pero una traduccion lista se aplica
+sin esperar a que termine el resto de la cola. La partida no se congela.
+Puedes ocultar la espera con Continuar sin esperar.
+
+Si Automatico no identifica el idioma, elige Ingles o Japones en el panel.
+Esta seleccion se guarda para proximas sesiones. Los nombres desconocidos
+y los campos editables permanecen protegidos.
+
+Listos/Memoria no significa Aplicaciones: el panel muestra ambos.
+Si no se traduce, copia el panel F10 y Estado IA Traductora del Servidor.
+No envies partidas, tokens, juegos completos ni archivos privados.
+
+Experimental: no se certifica compatibilidad universal ni se garantiza
+que todos los sistemas de texto personalizados esten cubiertos.
+La descarga mantiene la misma contraseña utilizada anteriormente.
