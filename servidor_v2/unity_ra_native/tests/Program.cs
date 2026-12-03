@@ -86,7 +86,15 @@ static class Program
         var stats=Wire.Decode<PresentationStats>(Wire.Encode(p.Stats("Mono")));
         Check(stats.Backend=="Mono"&&stats.Observed==2,"wire counters");
     }
-    static void Main(){StartupAndNative();StaleAndContexts();Exclusions();ExactPlan();Console.WriteLine("UNITY_RA05_CORE_PASS "+count);
+    static void Recovery()
+    {
+        var budget=new RecoveryBudget();
+        Check(budget.NextDelay(false)==0,"never duplicate live worker");
+        Check(budget.NextDelay(true)==1000,"first retry");
+        Check(budget.NextDelay(true)==2000,"second retry");
+        Check(budget.NextDelay(true)==0,"retry cap");
+    }
+    static void Main(){Recovery();StartupAndNative();StaleAndContexts();Exclusions();ExactPlan();Console.WriteLine("UNITY_RA05_CORE_PASS "+count);
 #if RA_SHIM
         NativeSurfaceTests.Run();
 #endif

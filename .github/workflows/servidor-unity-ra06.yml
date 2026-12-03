@@ -28,6 +28,20 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: RA04-RA06 worker and recovery contracts
+        run: python -m unittest discover -s tests -p 'test_unity_ra0[456].py' -v
+      - name: RA05 and RA06 native core contracts
+        run: dotnet run --project unity_ra_native/tests/Contracts.csproj -c Release
+      - name: Mono source and synthetic Unity API contracts
+        run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=Mono
+      - name: IL2CPP source and synthetic Unity API contracts
+        run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=IL2CPP
       - name: All Unity RA Go contracts
         run: go test -v ./unity_ra
       - run: go vet ./unity_ra
