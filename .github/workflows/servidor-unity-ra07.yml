@@ -1,0 +1,47 @@
+name: Unity RA07 - integration and release gate
+on:
+  push:
+    branches:
+      - feature/servidor-unity-ra07-integration-20261203
+    paths:
+      - 'servidor_v2/**'
+      - '.github/workflows/servidor-unity-ra07.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: All RA worker and release gate contracts
+        run: python -m unittest discover -s tests -p 'test_unity_ra0[4567].py' -v
+      - name: Existing packaging regression
+        run: python -m unittest discover -s tests -p test_pack_vxace_assets.py -v
+      - run: go test -v ./unity_ra
+      - run: go test ./cmd/servidor -run TestRA07 -v
+      - run: go vet ./unity_ra
+      - run: dotnet run --project unity_ra_native/tests/Contracts.csproj -c Release
+      - run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=Mono
+      - run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=IL2CPP
+      - if: runner.os == 'Windows'
+        run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp'
+      - if: runner.os == 'Windows'
+        run: go build -trimpath -o Servidor-RA07-bootstrap.exe ./cmd/servidor

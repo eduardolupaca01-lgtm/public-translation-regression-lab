@@ -41,8 +41,11 @@ func readReleasePins(raw []byte)[]ProfilePin{
  d:=json.NewDecoder(bytes.NewReader(raw));d.DisallowUnknownFields()
  if d.Decode(&pins)!=nil||pins==nil||len(pins)>8{return nil}
  var extra any;if d.Decode(&extra)!=io.EOF{return nil}
- ids:=map[string]bool{}
- for _,p:=range pins{if !validPin(p)||ids[p.ID]{return nil};ids[p.ID]=true}
+ ids:=map[string]bool{};profiles:=map[string]bool{}
+ for _,p:=range pins{
+  key:=p.Version+"|"+p.Backend+"|"+p.Arch
+  if !validPin(p)||ids[p.ID]||profiles[key]{return nil};ids[p.ID]=true;profiles[key]=true
+ }
  return pins
 }
 func certifiedAdapter(a *AdapterPackage)error{
@@ -78,6 +81,10 @@ func resolveProfile(r Report,pins []ProfilePin)(ProfilePin,error){
  var found ProfilePin
  for _,p:=range pins{if matchesPin(r,p){if found.ID!=""{return ProfilePin{},errors.New("PROFILE_AMBIGUOUS")};found=p}}
  if found.ID==""{return ProfilePin{},errors.New("PROFILE_NOT_CERTIFIED")};return found,nil
+}
+func CertifiedProfiles()([]ProfilePin,error){
+ if releasePins==nil{return nil,errors.New("PROFILE_CATALOG_INVALID")}
+ out:=make([]ProfilePin,len(releasePins));copy(out,releasePins);return out,nil
 }
 func CertifiedProfile(r Report)(ProfilePin,error){return resolveProfile(r,releasePins)}
 func CertifiedProfileByID(id string)(ProfilePin,error){

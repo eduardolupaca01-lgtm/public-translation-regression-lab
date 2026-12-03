@@ -22,10 +22,17 @@ func raEngineSources(p *packageReader)([]unityra.EngineSource,error){
 func raPreparedInstall(exe string,pin unityra.ProfilePin)error{
  self,e:=os.Executable();if e!=nil{return errors.New("SERVIDOR_EXE_UNAVAILABLE")}
  pkg,e:=readPackage(self);if e!=nil{return errors.New("SERVIDOR_PACKAGE_UNAVAILABLE")};defer pkg.Close()
+ return raInstallFromPackage(exe,pkg,pin)
+}
+func raAdapterFromPackage(pkg *packageReader,pin unityra.ProfilePin)(*unityra.AdapterPackage,error){
+ if pkg==nil{return nil,errors.New("PACKAGE_UNAVAILABLE")}
  name:=unityra.ArchiveName(pin)
- if pkg.manifest.Files[name]!=pin.ArchiveSHA256||pkg.files[name]==nil{return errors.New("ADAPTER_NOT_PACKAGED")}
- raw,e:=readZip(pkg.files[name],128<<20);if e!=nil{return errors.New("ADAPTER_READ_FAILED")}
- a,e:=unityra.VerifyAdapter(pin,raw);if e!=nil{return e}
+ if pkg.manifest.Files[name]!=pin.ArchiveSHA256||pkg.files[name]==nil{return nil,errors.New("ADAPTER_NOT_PACKAGED")}
+ raw,e:=readZip(pkg.files[name],128<<20);if e!=nil{return nil,errors.New("ADAPTER_READ_FAILED")}
+ return unityra.VerifyAdapter(pin,raw)
+}
+func raInstallFromPackage(exe string,pkg *packageReader,pin unityra.ProfilePin)error{
+ a,e:=raAdapterFromPackage(pkg,pin);if e!=nil{return e}
  sources,e:=raEngineSources(pkg);if e!=nil{return e}
  return unityra.InstallPrepared(exe,a,sources)
 }

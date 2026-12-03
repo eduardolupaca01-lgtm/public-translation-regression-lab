@@ -6,8 +6,10 @@ from pathlib import Path
 
 if __package__:
  from .pack_vxace_assets import validated_assets
+ from .unity_ra_release import read_catalog,validate_release
 else:
  from pack_vxace_assets import validated_assets
+ from unity_ra_release import read_catalog,validate_release
 
 SCHEMA="ia-traductora-package-v1"
 MAGIC=b"SERVIDOR2ZIPSHA1"
@@ -80,15 +82,8 @@ def json_runtime_assets(root:Path):
 
 def unity_ra_assets(folder:Path,out:Path):
  """Only archives explicitly approved by the same compile-time catalog."""
- catalog=Path(__file__).resolve().parents[1]/"unity_ra"/"certified_profiles.json"
- profiles=json.loads(catalog.read_text(encoding="utf-8"))
- if not isinstance(profiles,list) or len(profiles)>8:raise RuntimeError("IA_UNITY_RA_CATALOGO_INVALIDO")
- allowed={}
- keys={"ID","Version","Backend","Arch","Loader","ArchiveSHA256","AcceptanceSHA256"}
- for p in profiles:
-  if not isinstance(p,dict) or set(p)!=keys or not all(isinstance(x,str) for x in p.values()):raise RuntimeError("IA_UNITY_RA_CATALOGO_INVALIDO")
-  if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}",p["ID"]) or p["ID"] in allowed or not re.fullmatch(r"[0-9a-f]{64}",p["ArchiveSHA256"]) or not re.fullmatch(r"[0-9a-f]{64}",p["AcceptanceSHA256"]):raise RuntimeError("IA_UNITY_RA_CATALOGO_INVALIDO")
-  allowed[p["ID"]]=p["ArchiveSHA256"]
+ profiles=read_catalog()
+ allowed={p["ID"]:p["ArchiveSHA256"] for p in profiles}
  if not folder.is_dir() or folder.is_symlink():raise RuntimeError("IA_UNITY_RA_DIRECTORIO_INVALIDO")
  assets={}
  for source in folder.iterdir():
@@ -100,7 +95,7 @@ def unity_ra_assets(folder:Path,out:Path):
  if set(assets)!={"unity-ra/"+ident+".zip" for ident in allowed}:raise RuntimeError("IA_UNITY_RA_PAQUETES_INCOMPLETOS")
  return assets
 
-def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None):
+def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False):
  if not executable.is_file() or not worker.is_file() or not plugin.is_file():
   raise RuntimeError("IA_ARCHIVOS_DE_COMPILACION_INCOMPLETOS")
  if out.resolve() in {executable.resolve(),worker.resolve(),plugin.resolve()}:
@@ -155,6 +150,8 @@ def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_h
   if not optional.is_file():raise RuntimeError("IA_LICENCIA_MODELO_FALTANTE")
   files[f"models/{lang}/OPUS_LICENSE.txt"]=optional
  checks={name:digest(p) for name,p in files.items()}
+ if unity_ra_dir is not None or require_unity_ra:
+  validate_release(files,checks,require_unity_ra)
  metadata={"schema":SCHEMA,"files":checks}
  manifest=json.dumps(metadata,separators=(",",":")).encode("utf8")
  if len(manifest)>256*1024 or sum(p.stat().st_size for p in files.values())+len(manifest)>900*1024*1024:
@@ -186,5 +183,6 @@ if __name__=="__main__":
  a.add_argument('--rpgxp-plugin',type=Path)
  a.add_argument('--json-runtime-dir',type=Path)
  a.add_argument('--unity-ra-dir',type=Path)
+ a.add_argument('--require-unity-ra',action='store_true')
  args=a.parse_args()
- build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir)
+ build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra)

@@ -29,7 +29,7 @@ func iaCreateUnityRAControls(ui *iaUI){
  ui.unityRALogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.unityRAStatus=iaControl(h,"STATIC","Selecciona un juego Unity.",0,230,664,773,39,0)
  ui.unityRARecover=iaControl(h,"BUTTON","Restaurar Unity",iaWSDisabled,501,710,274,36,iaCmdUnityRARecover)
- iaUnityRALog(ui,"[UNITY_RA_LISTA] RA06: instalación reanudable, recuperación y memoria local. Solo perfiles certificados.")
+ iaUnityRALog(ui,"[UNITY_RA_LISTA] RA07: integración y diagnóstico. Solo perfiles certificados.")
 }
 
 func iaUnityRALog(ui *iaUI,s string){
@@ -62,10 +62,7 @@ func iaRAOpenAdapter(pin unityra.ProfilePin)(*unityra.AdapterPackage,error){
  return iaRAAdapterFromPackage(pkg,pin)
 }
 func iaRAAdapterFromPackage(pkg *packageReader,pin unityra.ProfilePin)(*unityra.AdapterPackage,error){
- name:=unityra.ArchiveName(pin)
- if pkg==nil||pkg.manifest.Files[name]!=pin.ArchiveSHA256||pkg.files[name]==nil{return nil,errors.New("ADAPTER_NOT_PACKAGED")}
- raw,e:=readZip(pkg.files[name],128<<20);if e!=nil{return nil,errors.New("ADAPTER_READ_FAILED")}
- return unityra.VerifyAdapter(pin,raw)
+ return raAdapterFromPackage(pkg,pin)
 }
 func iaRAState(selected string,inventory bool)iaRAResult{
  r:=unityra.Inspect(selected)
