@@ -96,10 +96,7 @@ func readPackage(filename string)(*packageReader,error){
   }else if strings.HasPrefix(strings.ToLower(item.Name),"unity-ra/"){
    id:=strings.TrimSuffix(strings.TrimPrefix(item.Name,"unity-ra/"),".zip")
    pin,e:=unityra.InstallProfileByID(id)
-   if e!=nil{return nil,errors.New("IA_UNITY_RA_PAQUETE_PERFIL_NO_AUTORIZADO")}
-   if item.Name!=unityra.ArchiveName(pin){return nil,errors.New("IA_UNITY_RA_PAQUETE_NOMBRE_INVALIDO")}
-   if !item.Mode().IsRegular(){return nil,errors.New("IA_UNITY_RA_PAQUETE_TIPO_INVALIDO")}
-   if item.UncompressedSize64==0||item.UncompressedSize64>128<<20{return nil,errors.New("IA_UNITY_RA_PAQUETE_TAMANO_INVALIDO")}
+   if e!=nil||item.Name!=unityra.ArchiveName(pin)||!item.Mode().IsRegular()||item.UncompressedSize64==0||item.UncompressedSize64>128<<20{return nil,errors.New("IA_UNITY_RA_PAQUETE_INVALIDO")}
    raCount++
   }else{ordinaryCount++}
   sum+=int64(item.UncompressedSize64)
