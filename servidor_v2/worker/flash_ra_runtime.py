@@ -2,7 +2,7 @@
 Only the new Flash entry point uses this module. No changes to other engines.
 """
 from __future__ import annotations
-import collections,contextlib,hashlib,hmac,json,mimetypes,os,queue,re,secrets,signal,sqlite3,stat,subprocess,sys,threading,time
+import collections,contextlib,hashlib,hmac,json,mimetypes,os,queue,re,secrets,signal,socket,sqlite3,stat,subprocess,sys,threading,time
 from http.server import BaseHTTPRequestHandler,HTTPServer
 from pathlib import Path,PurePosixPath
 from urllib.parse import urlsplit,unquote,quote
@@ -237,6 +237,10 @@ class BridgeServer(HTTPServer):
         self.session=session;self.game=game;self.original=original;self.adapter=adapter;self.ticket=ticket
         self.main=swf_bytes(bounded(game/original,MAX_INPUT));self.entry=Path(original).stem+'.swf'
         super().__init__(('127.0.0.1',port),Handler);self.timeout=.5
+    def server_bind(self):
+        # Never take over a Windows port already held by another process.
+        if os.name=='nt':self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        super().server_bind()
 
 class Handler(BaseHTTPRequestHandler):
     server_version='ServidorFlash/1'
@@ -298,14 +302,16 @@ def run_flash(game,engine,neural_factory,quality):
             atomic(root/'status.json',{'schema':SCHEMA,'pid':os.getpid(),'time':int(time.time()),'status':{'phase':'verificando instalacion'}})
             root,r=verify(game,engine)
             s=Session(root,r,neural_factory,quality)
-            # Stable private origin preserves SharedObject locations across sessions.
-            connection=root/'local-bridge.json';port=0;ticket=secrets.token_hex(32)
+            # Ruffle 0.8.0 keys SharedObject by host+path, not TCP port. Keep
+            # the private path stable and let the OS pick a fresh exclusive port.
+            # This avoids TIME_WAIT conflicts without hijacking another listener.
+            connection=root/'local-bridge.json';ticket=secrets.token_hex(32)
             if connection.exists():
-                saved=json.loads(bounded(connection,1024));ticket=saved.get('ticket','');port=saved.get('port',0)
-                if not re.fullmatch('[a-f0-9]{64}',ticket) or type(port)!=int or not 1024<=port<=65535:fail('BRIDGE_DESCRIPTOR')
-            try:server=BridgeServer(s,game,r['original'],bounded(root/'adapter.swf',1024*1024),ticket,port)
-            except OSError:fail('BRIDGE_PORT_BUSY')
-            if not connection.exists():atomic(connection,{'ticket':ticket,'port':server.server_port})
+                saved=json.loads(bounded(connection,1024));ticket=saved.get('ticket','')
+                if not re.fullmatch('[a-f0-9]{64}',ticket):fail('BRIDGE_DESCRIPTOR')
+            try:server=BridgeServer(s,game,r['original'],bounded(root/'adapter.swf',1024*1024),ticket,0)
+            except OSError:fail('BRIDGE_BIND_FAILED')
+            atomic(connection,{'ticket':ticket,'port':server.server_port})
             server_thread=threading.Thread(target=server.serve_forever,daemon=True);server_thread.start()
             preparation_thread=threading.Thread(target=prepare,args=(s,game,r['original']),daemon=True);preparation_thread.start()
             for d in ('saves','config','cache'):

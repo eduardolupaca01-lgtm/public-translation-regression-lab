@@ -71,6 +71,22 @@ class FlashTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);(root/'file').write_text('secret');(root/'link').symlink_to(root/'file')
             with self.assertRaises(FlashError):ordinary(root/'link')
+    def test_exclusive_new_port_does_not_steal_existing_listener(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'game.swf').write_bytes(fixture());n=Neural()
+            session=Session(root,{'original_sha256':'a'*64},lambda _:n,lambda *x:None)
+            old=BridgeServer(session,root,'game.swf',b'FWS','b'*64)
+            fresh=None
+            try:
+                with self.assertRaises(OSError):
+                    BridgeServer(session,root,'game.swf',b'FWS','b'*64,old.server_port)
+                fresh=BridgeServer(session,root,'game.swf',b'FWS','b'*64,0)
+                self.assertNotEqual(old.server_port,fresh.server_port)
+                self.assertEqual(old.entry,fresh.entry)
+                self.assertEqual(old.ticket,fresh.ticket)
+            finally:
+                if fresh:fresh.server_close()
+                old.server_close();session.close()
     def test_empty_candidate_no_translation(self):
         with tempfile.TemporaryDirectory() as d:
             n=Neural();s=Session(Path(d),{'original_sha256':'a'*64},lambda _:n,lambda *x:None)
