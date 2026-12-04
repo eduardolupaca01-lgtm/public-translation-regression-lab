@@ -1,0 +1,322 @@
+--- a/flash_ra/detect_test.go
++++ b/flash_ra/detect_test.go
+@@ -115,13 +115,21 @@
+ 		t.Fatal("foreign mutation")
+ 	}
+ }
+-func TestInstallerRefusesAVM1AndBadHash(t *testing.T) {
++func TestInstallerAVM1AndBadHash(t *testing.T) {
+ 	game := t.TempDir()
+ 	p := filepath.Join(game, "test.swf")
+ 	os.WriteFile(p, sample(false), 0600)
+-	if e := Install(p, testAssets()); e == nil {
+-		t.Fatal("AVM1 falsely supported")
++	if e := Install(p, testAssets()); e != nil {
++		t.Fatal(e)
+ 	}
++	if r, e := Verify(game); e != nil || r.Backend != "AVM1" {
++		t.Fatal("AVM1 installation", e)
++	}
++	if e := Restore(game); e != nil {
++		t.Fatal(e)
++	}
++	game = t.TempDir()
++	p = filepath.Join(game, "test.swf")
+ 	os.WriteFile(p, sample(true), 0600)
+ 	a := testAssets()
+ 	x := a["adapter.swf"]
+--- a/flash_ra/ra02_test.go
++++ b/flash_ra/ra02_test.go
+@@ -0,0 +1,133 @@
++package flashra
++
++import (
++	"bytes"
++	"compress/zlib"
++	"encoding/binary"
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/ulikunitz/xz/lzma"
++)
++
++func projectorFixture(movie []byte) []byte {
++	pe := make([]byte, 512)
++	copy(pe, []byte("MZ"))
++	binary.LittleEndian.PutUint32(pe[60:64], 128)
++	copy(pe[128:], []byte("PE\x00\x00"))
++	out := append(pe, movie...)
++	out = append(out, 0x56, 0x34, 0x12, 0xfa)
++	n := make([]byte, 4)
++	binary.LittleEndian.PutUint32(n, uint32(len(movie)))
++	return append(out, n...)
++}
++func TestRA02ProjectorCompressionAndLZMA(t *testing.T) {
++	for _, as3 := range []bool{true, false} {
++		raw := sample(as3)
++		raw[3] = 15
++		var compressed bytes.Buffer
++		z := zlib.NewWriter(&compressed)
++		z.Write(raw[8:])
++		z.Close()
++		cws := append(append([]byte{}, raw[:8]...), compressed.Bytes()...)
++		cws[0] = 'C'
++		var l bytes.Buffer
++		w, e := (lzma.WriterConfig{DictCap: 2 << 20, SizeInHeader: true, Size: int64(len(raw) - 8)}).NewWriter(&l)
++		if e != nil {
++			t.Fatal(e)
++		}
++		w.Write(raw[8:])
++		if e = w.Close(); e != nil {
++			t.Fatal(e)
++		}
++		lz := l.Bytes()
++		zws := append([]byte{}, raw[:8]...)
++		zws[0] = 'Z'
++		n := make([]byte, 4)
++		binary.LittleEndian.PutUint32(n, uint32(len(lz)-13))
++		zws = append(zws, n...)
++		zws = append(zws, lz[:5]...)
++		zws = append(zws, lz[13:]...)
++		for _, movie := range [][]byte{raw, cws, zws} {
++			for _, container := range [][]byte{movie, projectorFixture(movie)} {
++				p := filepath.Join(t.TempDir(), "game.exe")
++				os.WriteFile(p, container, 0600)
++				profile, e := Inspect(p)
++				if e != nil {
++					t.Fatal(e)
++				}
++				if profile.Compression != string(movie[:3]) || strings.Contains(profile.Summary(), "MZ") {
++					t.Fatalf("wrong signature: %+v", profile)
++				}
++				if (profile.Backend == "AVM2") != as3 {
++					t.Fatal("wrong backend")
++				}
++			}
++		}
++		for n := 0; n < len(zws); n++ {
++			if _, _, e := Decode(zws[:n]); e == nil {
++				t.Fatalf("LZMA truncated %d", n)
++			}
++		}
++	}
++}
++func TestRA02StandaloneCompanionAndAmbiguity(t *testing.T) {
++	game := t.TempDir()
++	exe := filepath.Join(game, "player.exe")
++	pe := make([]byte, 512)
++	copy(pe, []byte("MZ"))
++	binary.LittleEndian.PutUint32(pe[60:64], 128)
++	copy(pe[128:], []byte("PE\x00\x00"))
++	binary.LittleEndian.PutUint16(pe[134:136], 1)
++	binary.LittleEndian.PutUint32(pe[168:172], 256)
++	binary.LittleEndian.PutUint32(pe[172:176], 256)
++	os.WriteFile(exe, pe, 0600)
++	movie := filepath.Join(game, "game.swf")
++	os.WriteFile(movie, sample(false), 0600)
++	p, e := Inspect(exe)
++	if e != nil || p.Entry != "game.swf" || p.Container != "SWF-companion" {
++		t.Fatalf("%+v %v", p, e)
++	}
++	if e := Install(exe, testAssets()); e != nil {
++		t.Fatal(e)
++	}
++	r, e := Verify(game)
++	if e != nil || r.Original != "game.swf" {
++		t.Fatal("wrong companion owner", e)
++	}
++	if e = Restore(game); e != nil {
++		t.Fatal(e)
++	}
++	got, _ := os.ReadFile(exe)
++	if !bytes.Equal(got, pe) {
++		t.Fatal("player changed")
++	}
++	os.WriteFile(filepath.Join(game, "second.swf"), sample(true), 0600)
++	if _, e = Inspect(exe); e == nil || e.Error() != "FLASH_MULTIPLE_SWF_SELECT_ONE" {
++		t.Fatalf("ambiguous companion accepted: %v", e)
++	}
++}
++func TestRA02LaunchReportIsSanitized(t *testing.T) {
++	game := t.TempDir()
++	root := filepath.Join(game, filepath.FromSlash(Folder))
++	os.MkdirAll(root, 0700)
++	if !strings.Contains(LaunchSummary(game), "FLASH_LAUNCHER_NOT_OBSERVED") {
++		t.Fatal("absence not explained")
++	}
++	RecordLaunch(game, "worker-starting")
++	if !strings.Contains(LaunchSummary(game), "worker-starting") {
++		t.Fatal("launch not recorded")
++	}
++	RecordLaunch(game, "private/path with token")
++	if strings.Contains(LaunchSummary(game), "private") {
++		t.Fatal("private report accepted")
++	}
++	payload, _ := json.Marshal(map[string]interface{}{"schema": Schema, "phase": "C:/private/path"})
++	os.WriteFile(filepath.Join(root, "launcher-status.json"), payload, 0600)
++	if !strings.Contains(LaunchSummary(game), "FLASH_LAUNCH_REPORT_INVALID") {
++		t.Fatal("malformed category exposed")
++	}
++}
+--- a/tests/test_flash_ra02.py
++++ b/tests/test_flash_ra02.py
+@@ -0,0 +1,73 @@
++"""RA02 format and bridge regressions; synthetic data only."""
++import json,lzma,struct,tempfile,threading,time,unittest,urllib.request,urllib.error,zlib
++from pathlib import Path
++from urllib.parse import urlencode,parse_qs
++from test_flash_ra import fixture,Neural
++from flash_ra_format import inspect,swf_bytes,MAX_SWF
++from flash_ra_runtime import BridgeServer,Session
++
++def projector(movie):
++    pe=bytearray(512);pe[:2]=b'MZ';struct.pack_into('<I',pe,60,128);pe[128:132]=b'PE\0\0'
++    return bytes(pe)+movie+b'\x56\x34\x12\xfa'+struct.pack('<I',len(movie))
++
++def zws(movie):
++    body=lzma.compress(movie[8:],format=lzma.FORMAT_RAW,filters=[{'id':lzma.FILTER_LZMA1,'dict_size':2*1024*1024,'lc':3,'lp':0,'pb':2}])
++    return b'ZWS'+bytes([max(13,movie[3])])+movie[4:8]+struct.pack('<I',len(body))+b'\x5d'+struct.pack('<I',2*1024*1024)+body
++
++class RA02Tests(unittest.TestCase):
++    def test_projector_reports_movie_compression_not_mz(self):
++        raw=fixture(False);compressed=b'CWS'+raw[3:8]+zlib.compress(raw[8:])
++        result=inspect(projector(compressed))
++        self.assertEqual(result['signature'],'CWS');self.assertEqual(result['container'],'projector')
++        self.assertEqual(result['backend'],'AVM1')
++    def test_lzma_movies_and_projectors(self):
++        for avm in (True,False):
++            raw=fixture(avm);encoded=zws(raw)
++            for data in (encoded,projector(encoded)):
++                result=inspect(data)
++                self.assertEqual(result['signature'],'ZWS')
++                self.assertEqual(result['backend'],'AVM2' if avm else 'AVM1')
++                self.assertEqual(swf_bytes(data)[8:],raw[8:])
++    def test_lzma_bounds_and_truncation(self):
++        data=zws(fixture())
++        for n in range(len(data)):
++            with self.subTest(length=n),self.assertRaises(ValueError):inspect(data[:n])
++        for mutate in (
++            lambda b:b+bytearray(b'x'),
++            lambda b:b[:4]+struct.pack('<I',MAX_SWF+1)+b[8:],
++            lambda b:b[:12]+b'\xff'+b[13:],
++            lambda b:b[:13]+struct.pack('<I',128*1024*1024)+b[17:],
++        ):
++            with self.assertRaises(ValueError):inspect(bytes(mutate(bytearray(data))))
++    def test_exact_overlay_not_arbitrary_magic(self):
++        raw=fixture();pe=bytearray(512);pe[:2]=b'MZ';struct.pack_into('<I',pe,60,128);pe[128:132]=b'PE\0\0'
++        struct.pack_into('<H',pe,134,1);struct.pack_into('<H',pe,148,0)
++        struct.pack_into('<II',pe,168,256,256)
++        result=inspect(bytes(pe)+raw);self.assertEqual(result['container'],'projector-overlay')
++        with self.assertRaises(ValueError):inspect(bytes(pe)+b'unrelated'+raw)
++    def test_form_bridge_and_resource_cache_query(self):
++        with tempfile.TemporaryDirectory() as directory:
++            root=Path(directory);(root/'game.swf').write_bytes(fixture(False));neural=Neural()
++            session=Session(root,{'original_sha256':'a'*64},lambda _:neural,lambda *args:None)
++            server=BridgeServer(session,root,'game.swf',fixture(False),'b'*64)
++            threading.Thread(target=server.serve_forever,daemon=True).start()
++            base=f'http://127.0.0.1:{server.server_port}/'+('b'*64)
++            def request(value):
++                req=urllib.request.Request(base+'/api-avm1',data=urlencode(value).encode(),headers={'Content-Type':'application/x-www-form-urlencoded'})
++                with urllib.request.urlopen(req,timeout=3) as r:return parse_qs(r.read().decode(),keep_blank_values=True)
++            try:
++                request({'version':1,'count':1,'t0':'Open the door, please.','language':'en','after':0,'applied':0,'game_loaded':'true'})
++                result={}
++                for _ in range(80):
++                    result=request({'version':1,'count':0,'language':'en','after':0})
++                    if result.get('count')!=['0']:break
++                    time.sleep(.025)
++                self.assertEqual(result['o0'],['Abre la puerta, por favor.'])
++                self.assertEqual(len(neural.calls),1)
++                for data in ({'version':1,'count':17},{'version':1,'count':0,'private':'secret'}):
++                    with self.assertRaises(urllib.error.HTTPError):request(data)
++                with urllib.request.urlopen(base+'/game/game.swf?cache=123',timeout=3) as r:self.assertEqual(r.read(),fixture(False))
++                with self.assertRaises(urllib.error.HTTPError):urllib.request.urlopen(base+'/api-avm1?cache=123',timeout=3)
++            finally:server.shutdown();server.server_close();session.close()
++
++if __name__=='__main__':unittest.main()
+--- a/tools/test_flash_native.py
++++ b/tools/test_flash_native.py
+@@ -8,7 +8,7 @@
+ from flash_ra_runtime import Session,BridgeServer
+ 
+ def main():
+- p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);a=p.parse_args()
++ p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);p.add_argument('--backend',choices=['AVM1','AVM2'],default='AVM2');a=p.parse_args()
+  ruffle=next((a.native/'ruffle-linux').rglob('ruffle'))
+  class Controlled:
+   def translate(self,lang,source):
+@@ -16,10 +16,10 @@
+    if source=='Thank you very much.':return 'Muchas gracias.'
+    raise AssertionError('unexpected text including input')
+  with tempfile.TemporaryDirectory(prefix='flash-native-') as td:
+-  root=Path(td);(root/'fixture.swf').write_bytes((a.native/'fixture.swf').read_bytes())
++  root=Path(td);(root/'fixture.swf').write_bytes((a.native/('fixture-avm1.swf' if a.backend=='AVM1' else 'fixture.swf')).read_bytes())
+   session=Session(root,{'original_sha256':'a'*64},lambda _:Controlled(),lambda *_:'')
+   session.status['inventory_complete']=True
+-  ticket='a'*64;server=BridgeServer(session,root,'fixture.swf',(a.native/'package/adapter.swf').read_bytes(),ticket)
++  ticket='a'*64;server=BridgeServer(session,root,'fixture.swf',(a.native/'package'/('adapter-avm1.swf' if a.backend=='AVM1' else 'adapter.swf')).read_bytes(),ticket)
+   thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start();base=f'http://127.0.0.1:{server.server_port}'
+   args=['xvfb-run','-a',str(ruffle),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--tcp-connections','deny','--open-url-mode','deny','-Pbase='+base,'-Pticket='+ticket,'-Pentry=fixture.swf','-Pw=800','-Ph=600','-Pfps=30',base+'/'+ticket+'/adapter.swf']
+   runtime=root/'xdg';runtime.mkdir(mode=0o700)
+@@ -41,6 +41,6 @@
+    print(safe[-16000:],flush=True)
+    raise AssertionError('FLASH_NATIVE_ASSERTION_FAILED')
+   assert session.telemetry.get('applied',0)==2 and session.telemetry.get('excluded',0)>=1,session.telemetry
+-  assert all('PRIVATE_USER_INPUT' not in s for _,s in session.complete),'FLASH_INPUT_CAPTURED'
+-  print('FLASH_NATIVE_CONTROLLED_TRANSLATOR_PASS',json.dumps(session.telemetry,sort_keys=True))
++  assert all('PRIVATE_USER_INPUT' not in s and 'BOUND_GAME_STATE' not in s for _,s in session.complete),'FLASH_INPUT_CAPTURED'
++  print('FLASH_NATIVE_CONTROLLED_TRANSLATOR_PASS',a.backend,json.dumps(session.telemetry,sort_keys=True))
+ if __name__=='__main__':main()
+--- a/tools/probe_flash_ra01_package.py
++++ b/tools/probe_flash_ra01_package.py
+@@ -1,12 +1,12 @@
+ #!/usr/bin/env python3
+ """Real installed Flash package, actual Ruffle and packaged OPUS, cold and warm.
+-Uses only our synthetic AS3 game; never claims acceptance of a user's game.
++Uses only our synthetic AVM1/AVM2 fixtures; never claims acceptance of a user's game.
+ """
+ import argparse,hashlib,json,os,subprocess,tempfile,time
+ from pathlib import Path
+ 
+ def main():
+- p=argparse.ArgumentParser();p.add_argument('--audit',type=Path,required=True);p.add_argument('--package',type=Path,required=True);p.add_argument('--fixture',type=Path,required=True);p.add_argument('--report',type=Path,required=True);a=p.parse_args()
++ p=argparse.ArgumentParser();p.add_argument('--audit',type=Path,required=True);p.add_argument('--package',type=Path,required=True);p.add_argument('--fixture',type=Path,required=True);p.add_argument('--report',type=Path,required=True);p.add_argument('--backend',choices=('AVM1','AVM2'),default='AVM2');a=p.parse_args()
+  with tempfile.TemporaryDirectory(prefix='flash-native-opus-') as td:
+   game=Path(td);original=game/'test.swf';original.write_bytes(a.fixture.read_bytes());original_sha=hashlib.sha256(original.read_bytes()).hexdigest()
+   def cli(mode):
+@@ -15,6 +15,8 @@
+    result=subprocess.run(args,capture_output=True,timeout=120)
+    if result.returncode:raise RuntimeError('FLASH_PACKAGE_'+mode.upper()+'_FAILED')
+   cli('install');rows=[]
++  receipt=json.loads((game/'IA Traductora'/'Flash'/'installation.json').read_text())
++  if receipt['backend']!=a.backend or 'adapter-avm1.swf' not in receipt['files']:raise RuntimeError('FLASH_REAL_BACKEND_FILES_REQUIRED')
+   for warm in (False,True):
+    root=game/'IA Traductora'/'Flash';status=root/'status.json'
+    if status.exists():status.unlink()
+@@ -27,6 +29,8 @@
+     raise RuntimeError('FLASH_NATIVE_SESSION_TIMEOUT') from None
+    if proc.returncode:raise RuntimeError('FLASH_NATIVE_SESSION_EXITED')
+    r=json.loads(status.read_text());s=r['status'];v=r['presentation']
++   launch=json.loads((root/'launcher-status.json').read_text())
++   if launch.get('revision')!='RA02' or launch.get('phase')!='worker-finished':raise RuntimeError('FLASH_LAUNCH_REPORT_FAILED')
+    if v.get('applied',0)<2 or v.get('excluded',0)<1 or not v.get('game_loaded'):raise RuntimeError('FLASH_NATIVE_PRESENTATION_FAILED')
+    if warm and s.get('memory',0)<2:raise RuntimeError('FLASH_WARM_MEMORY_FAILED')
+    if not warm and s.get('ready',0)<2:raise RuntimeError('FLASH_COLD_OPUS_FAILED')
+@@ -37,6 +41,6 @@
+   if not (root/'memory.sqlite3').is_file() or (game/'Jugar Flash con IA.exe').exists():raise RuntimeError('FLASH_RESTORE_FAILED')
+   # Reinstallation retains memory and uses the same original identity.
+   cli('install');cli('restore')
+- a.report.write_text(json.dumps({'schema':'flash-ra01-package-proof-v1','runtime':'Ruffle 0.8.0','model':'actual packaged OPUS','fixture':'own synthetic AS3 game','user_game_certified':False,'sessions':rows,'restoration':'pass'},indent=2)+'\n')
+- print('FLASH_PACKAGED_OPUS_NATIVE_COLD_WARM_PASS')
++ a.report.write_text(json.dumps({'schema':'flash-ra02-package-proof-v1','runtime':'Ruffle 0.8.0','model':'actual packaged OPUS','fixture':'own synthetic '+a.backend+' game','user_game_certified':False,'sessions':rows,'restoration':'pass'},indent=2)+'\n')
++ print('FLASH_PACKAGED_OPUS_NATIVE_COLD_WARM_PASS',a.backend)
+ if __name__=='__main__':main()
+--- a/tests/fixtures/flash_ra02_inspect/main.go
++++ b/tests/fixtures/flash_ra02_inspect/main.go
+@@ -0,0 +1,3 @@
++package main
++import("encoding/json";"os"; flash "servidor-v2/flash_ra")
++func main(){for _,p:=range os.Args[1:]{v,e:=flash.Inspect(p);out:=map[string]interface{}{"file":p,"profile":v};if e!=nil{out["error"]=flash.SafeCode(e)};json.NewEncoder(os.Stdout).Encode(out)}}
