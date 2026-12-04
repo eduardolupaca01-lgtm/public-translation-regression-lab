@@ -1,0 +1,19 @@
+# Unity RA08 Fix8 — descubrimiento incremental y respuestas pendientes
+
+Base runtime: 2abbb591fa01cf4385306f0022e90c3120e6ae5c (Fix7). Revisión de los diagnósticos del propietario y de los archivos montados disponibles. No se publican archivos del juego, diálogos, fuentes, credenciales ni rutas privadas. Los nombres de archivos repetidos no prueban que todos los archivos de cada sesión hayan podido inspeccionarse por separado.
+
+Los máximos de 365556, 366831 y 374127 microsegundos son picos, no promedios ni prueba de que cada captura durase ese tiempo. Fix7 incluía instalación de hooks y búsquedas globales en el tramo medido. Se necesita separar arranque, descubrimiento y trabajo estable para atribuir las pausas. El video no ofrece una comparación equivalente de frametime sin traductor.
+
+## Implementación
+- Registro persistente de componentes conocidos. La captura normal usa referencias registradas, sin repetir FindObjectsOfType/FindObjectsOfTypeAll por cada notificación. El arranque conserva un único reconocimiento de etiquetas ya persistentes y una instantánea de referencias de entrada por generación de escena. El recorrido de escenas posteriores se reparte entre actualizaciones. Las consultas de arranque y ciertas llamadas de Unity no son interrumpibles: no se promete un límite duro de microsegundos.
+- Hooks de ciclo de vida y cambios de referencias de InputField mantienen el registro de entradas. La captura permanece cerrada hasta verificar sus referencias; los campos editables y sus placeholders separados no se traducen. Las búsquedas de tipos se cachean y se invalidan al cargar ensamblados. Los métodos ya instalados no vuelven a enumerarse cada cinco segundos salvo cambios de ensamblados.
+- Una cola limitada vuelve a comprobar componentes que esperan respuesta, sin exigir otra búsqueda de escena o una visita al menú. Las respuestas siguen vinculadas al texto, contexto y revisión actuales; no se escriben en un diálogo cambiado ni en un campo que se ha vuelto editable. Esta corrección no demuestra por sí sola la causa de todas las esperas de minutos observadas.
+- Cuando no existe plan estático, un primer estado idle no cierra permanentemente la preparación opcional: el primer trabajo real puede abrir una única ventana de hasta 25 segundos. Se termina al vaciarse esa cola y no se reinicia en cada diálogo. Una preparación estática ya recuperada de memoria no muestra un contador vacío. No se afirma reconocer universalmente el botón Jugar.
+- El diagnóstico separa el máximo de captura estable, pasadas mayores de 4 ms, instalación de hooks, descubrimiento y número de consultas globales. No se incluyen textos del juego.
+
+## Alcance y pendiente
+Es el adaptador compartido de las familias Mono ya autorizadas por Fix7, sin listas de juegos concretos. Conserva fuentes, revelado, precarga estática, memoria, restauración, carpeta IA Traductora y contraseña de entrega. No cambia modelos ni lógica de otros motores.
+
+Esto NO convierte los formatos de recursos aún desconocidos en un plan completo. En los recursos beta aportados, los TextAsset inspeccionados eran scripts/metadatos y los metadatos mencionan Fungus; la presencia de ese framework no prueba la ubicación de todo el guion. La extracción de campos de diálogo adicionales requiere una integración reconocida y validada. No se habilitan versiones o backends que no tengan adaptador.
+
+Aplicar tools/apply_ra08_live_fix8.py antes de cada prueba/build; una segunda aplicación verifica la composición. Se incluyen contratos de cola pendiente, contador runtime, protección de referencias de entrada y telemetría. No considerar este cambio aprobado ni publicar el EXE hasta pasar compilación C# real, regresiones y laboratorio empaquetado. La aceptación de fluidez y presentación requiere los juegos reales.
