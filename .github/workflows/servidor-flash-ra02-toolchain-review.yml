@@ -8,36 +8,51 @@ permissions:
 jobs:
   tools:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Verify published compiler hashes without executing downloaded code
+      - name: Verify published compiler hashes using bounded mirror retries
         shell: python
         run: |
-          import hashlib,json,os,urllib.request
+          import hashlib,json,os,urllib.request,concurrent.futures
           from pathlib import Path
           root=Path(os.environ['RUNNER_TEMP'])/'flash-ra02-tools';root.mkdir()
           pins={'mtasc-1.15-linux-x86_64.tgz':'492e2c5955b29ad3e4467f3793fc8a4fdd9cb64878e8f0b7530b0cdeff76050a','mtasc-1.15-win.zip':'97094f110862b958bd146439808e8eee08be73c433c1c76916759624f59ed2a1'}
-          receipt=[]
-          for name,want in pins.items():
-              url='https://downloads.sourceforge.net/project/mtasc/'+name
-              req=urllib.request.Request(url,headers={'User-Agent':'Servidor-Flash-RA02-review'})
-              with urllib.request.urlopen(req,timeout=90) as r: raw=r.read(4*1024*1024+1)
-              digest=hashlib.sha256(raw).hexdigest()
-              assert digest==want and len(raw)<4*1024*1024,'COMPILER_HASH'
-              (root/name).write_bytes(raw)
-              receipt.append({'name':name,'sha256':digest,'source':url})
+          def get(item):
+              name,want=item
+              for host in ('altushost-swe.dl.sourceforge.net','netix.dl.sourceforge.net','phoenixnap.dl.sourceforge.net','downloads.sourceforge.net'):
+                  url='https://'+host+'/project/mtasc/'+name
+                  try:
+                      req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'})
+                      with urllib.request.urlopen(req,timeout=20) as r: raw=r.read(4*1024*1024+1)
+                      digest=hashlib.sha256(raw).hexdigest()
+                      if digest!=want or len(raw)>=4*1024*1024:continue
+                      (root/name).write_bytes(raw)
+                      return {'name':name,'sha256':digest,'source':url}
+                  except Exception as e: print(name,host,type(e).__name__,flush=True)
+              raise RuntimeError('COMPILER_NOT_VERIFIED '+name)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:receipt=list(pool.map(get,pins.items()))
           (root/'compiler-lock.json').write_text(json.dumps(receipt,indent=2))
-      - name: Obtain official distribution libraries for isolated local renderer tests
+      - uses: actions/setup-go@v5
+        if: always()
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Retrieve Go LZMA module with public checksum validation
+        if: always()
+        shell: python
         run: |
-          sudo apt-get update -qq
-          mkdir -p "$RUNNER_TEMP/flash-ra02-tools/linux-libs"
-          cd "$RUNNER_TEMP/flash-ra02-tools/linux-libs"
-          apt-get download libxkbcommon-x11-0 libxcb-xkb1
-          sha256sum *.deb > SHA256SUMS
+          import json,os,subprocess,shutil
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'flash-ra02-tools';root.mkdir(exist_ok=True)
+          r=subprocess.run(['go','mod','download','-json','github.com/ulikunitz/xz@v0.5.18'],capture_output=True,text=True,check=True)
+          data=json.loads(r.stdout)
+          for key in ('Zip','GoMod','Info'):shutil.copy2(data[key],root/('xz-v0.5.18'+Path(data[key]).suffix))
+          (root/'xz-lock.json').write_text(json.dumps({k:data[k] for k in ('Path','Version','Sum','GoModSum')},indent=2))
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: FLASH-RA02-compiler-review
           path: ${{ runner.temp }}/flash-ra02-tools/*
