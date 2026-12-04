@@ -1,0 +1,291 @@
+--- a/cmd/servidor/main.go
++++ b/cmd/servidor/main.go
+@@ -124,6 +124,12 @@
+    "models/opus_en_es/target.spm"}{
+   if files[name]==nil{return nil,errors.New("IA_MODELOS_NO_INCLUIDOS")}
+  }
++ flashCount:=0
++ for name:=range files{if strings.HasPrefix(strings.ToLower(name),"flash-ra/"){flashCount++}}
++ if flashCount>0{
++  if flashCount!=4{return nil,fmt.Errorf("FLASH_PACKAGE_SET")}
++  for _,name:=range []string{"ruffle.exe","LICENSE.md","adapter.swf","launcher.exe"}{if files["flash-ra/"+name]==nil{return nil,fmt.Errorf("FLASH_PACKAGE_SET")}}
++ }
+  // VX Ace support is optional for old MV/MZ packages, but the helper and
+  // Ruby runtime must arrive together; never accept a half-packaged adapter.
+  helperPresent:=files["vxace-helper.exe"]!=nil
+@@ -470,6 +476,7 @@
+  return build+" SHA256="+hash(source),nil
+ }
+ func main(){
++ if flashEntrypoint(){return}
+  exe:=flag.String("game","","Game.exe de una copia cerrada de RPG Maker MV, MZ, VX Ace o XP experimental")
+  payload:=flag.String("package","","Ejecutable Servidor.exe con paquete firmado; por defecto el propio ejecutable")
+  recoverGame:=flag.Bool("recover",false,"Recuperar el inicio RPG original (no necesita modelos)")
+--- a/cmd/servidor/ui_windows.go
++++ b/cmd/servidor/ui_windows.go
+@@ -141,6 +141,9 @@
+     cloneBtn uintptr
+     jsonBtn uintptr
+     unityRABtn uintptr
++    flashActive bool
++    flashBtn,flashInfo,flashInput,flashBrowse,flashInstall,flashCheck,flashLogs,flashStatus,flashRestore uintptr
++    flashFile,flashLogText,flashResult string
+     unityRAActive bool
+     unityRAInfo,unityRAInput,unityRABrowse,unityRAInstall,unityRACheck,unityRALogs,unityRAStatus,unityRARecover uintptr
+     unityRAFile,unityRALogText string
+@@ -366,7 +369,7 @@
+ // Keep action availability independent from control captions. In particular,
+  // a recognized offline-only layout must never dispatch the normal installer.
+ func iaRPGActionAllowed(ui *iaUI,command int)bool{
+-    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.gameFile==""{return false}
++    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.flashActive||ui.gameFile==""{return false}
+     if ui.jsonPilot{
+         switch command{
+         case iaCmdInstall,iaCmdJSONCopy:return !ui.jsonRecovery
+@@ -589,6 +592,16 @@
+             if lparam==ui.renpyRecover{iaStartRenpy(ui,true)}
+         case iaCmdRenpyStatus:
+             if lparam==ui.renpyCheck&&ui.renpyActive&&!ui.busy{iaRenpyStatus(ui)}
++        case 305:
++            if lparam==ui.flashBtn{iaSwitchProgram(ui,5)}
++        case iaCmdFlashBrowse:
++            if lparam==ui.flashBrowse{iaFlashSelect(ui)}
++        case iaCmdFlashInstall:
++            if lparam==ui.flashInstall{iaFlashAction(ui,"install")}
++        case iaCmdFlashStatus:
++            if lparam==ui.flashCheck{iaFlashAction(ui,"status")}
++        case iaCmdFlashRestore:
++            if lparam==ui.flashRestore{iaFlashAction(ui,"restore")}
+         case 304:
+             if lparam==ui.unityRABtn{iaSwitchProgram(ui,4)}
+         case iaCmdUnityRABrowse:
+@@ -622,7 +635,7 @@
+         case iaCmdWebInstall:
+             if lparam==ui.webInstall&&iaWebActionAllowed(ui){iaWebInstallAction()}
+         case iaCmdBrowse:
+-            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive{return 0}
++            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.flashActive{return 0}
+             file,err:=iaSelectFile(hwnd)
+             if err!=nil{
+                 iaLog("[IA_SELECTOR_ERROR] "+err.Error())
+@@ -690,7 +703,9 @@
+             if lparam==ui.jsonBtn&&iaRPGActionAllowed(ui,iaCmdJSONCopy){iaJSONPilotAction(false)}
+         case iaCmdCopy:
+             if lparam==ui.copyBtn{
+-                if ui.unityRAActive{
++                if ui.flashActive{
++                    if err:=iaCopyDiagnostics(hwnd,ui.flashLogText);err!=nil{iaFlashLog(ui,"[FLASH_COPY_ERROR]")}else{iaSet(ui.flashStatus,"Diagnostico Flash copiado.")}
++                }else if ui.unityRAActive{
+                     if err:=iaCopyDiagnostics(hwnd,ui.unityRALogText);err!=nil{iaUnityRALog(ui,"[UNITY_RA_COPIAR_ERROR]")}else{iaSet(ui.unityRAStatus,"Diagnóstico Unity RA copiado.")}
+                 }else if ui.godotActive{
+                     if err:=iaCopyDiagnostics(hwnd,ui.godotLogText);err!=nil{iaGodotLog(ui,"IA_GODOT_COPIAR_ERROR")}else{iaSet(ui.godotStatus,"Diagnóstico Godot copiado.")}
+@@ -714,6 +729,8 @@
+         return 0
+     case 0x0113: // WM_TIMER: RenPy progress only
+         if wparam==0x5245{iaRenpyTick(ui);return 0}
++    case iaWMFlashDone:
++        iaFlashFinish(ui);return 0
+     case iaWMUnityRADone:
+         iaUnityRAFinish(ui);return 0
+     case iaWMGodotProgress:
+@@ -805,7 +822,7 @@
+     ui:=&iaCurrentUI;ui.hwnd=hwnd
+     ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R47",0,30,20,360,55,0)
+     ui.sectionLabel=iaControl(hwnd,"STATIC","RPG",0,233,123,250,40,0)
+-    for i,label:=range []string{"REN'PY","RPG","WEB","GODOT","UNITY","+"}{
++    for i,label:=range []string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","+"}{
+         style:=uint32(0)
+         if label=="+"{style|=iaWSDisabled}
+         control:=iaControl(hwnd,"BUTTON",label,style,20,127+i*70,169,54,300+i)
+@@ -814,6 +831,7 @@
+         if label=="REN'PY"{ui.renpyBtn=control}
+         if label=="GODOT"{ui.godotBtn=control}
+         if label=="UNITY"{ui.unityRABtn=control}
++        if label=="FLASH"{ui.flashBtn=control}
+     }
+     ui.infoLabel=iaControl(hwnd,"STATIC","1. Selecciona el archivo EXE del juego (una copia cerrada):",0,230,187,780,34,0)
+     ui.input=iaControl(hwnd,"EDIT","",iaWSBorder|iaESReadOnly,230,227,597,44,0)
+@@ -838,6 +856,7 @@
+     iaCreateRenpyControls(ui)
+     iaCreateGodotControls(ui)
+     iaCreateUnityRAControls(ui)
++    iaCreateFlashControls(ui)
+     iaSwitchSection(ui,false)
+     iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, RenPy, WEB, Godot y Unity RA (diagnóstico). Acciones separadas por motor. OPUS local compartido.")
+     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
+@@ -847,7 +866,7 @@
+         if int32(success)<=0{break}
+         // F10 is local to this UI message loop. No global hotkey,
+         // hooks, process injection, or interception inside a game.
+-        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive{
++        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive{
+             if msg.LParam&(1<<30)==0{
+                 iaUser32.NewProc("MessageBoxW").Call(hwnd,uintptr(unsafe.Pointer(iaUTF16(ui.jsonSummary))),uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Estado JSON"))),0x40)
+             }
+--- a/cmd/servidor/ui_renpy_windows.go
++++ b/cmd/servidor/ui_renpy_windows.go
+@@ -34,17 +34,18 @@
+ }
+ func iaSwitchRenpy(ui *iaUI){iaSwitchProgram(ui,0)}
+ func iaSwitchProgram(ui *iaUI,section int){
+- if ui.busy||section<0||section>4{return};ui.renpyActive=section==0;ui.webActive=section==2;ui.godotActive=section==3;ui.unityRAActive=section==4
++ if ui.busy||section<0||section>5{return};ui.renpyActive=section==0;ui.webActive=section==2;ui.godotActive=section==3;ui.unityRAActive=section==4;ui.flashActive=section==5
+  show:=func(h uintptr,visible bool){if h==0{return};v:=uintptr(0);if visible{v=5};iaShowWindow.Call(h,v)}
+  for _,h:=range []uintptr{ui.infoLabel,ui.input,ui.browse,ui.install,ui.cloneBtn,ui.jsonBtn,ui.logs,ui.statusLabel,ui.recoverBtn}{show(h,section==1)}
+  for _,h:=range []uintptr{ui.webInfo,ui.webInput,ui.webBrowse,ui.webInstall,ui.webLogs,ui.webStatus}{show(h,section==2)}
+  for _,h:=range []uintptr{ui.renpyInfo,ui.renpyInput,ui.renpyBrowse,ui.renpyInstall,ui.renpyRecover,ui.renpyCheck,ui.renpyLogs,ui.renpyStatus}{show(h,section==0)}
+  for _,h:=range []uintptr{ui.godotInfo,ui.godotInput,ui.godotBrowse,ui.godotInstall,ui.godotRecover,ui.godotCheck,ui.godotLogs,ui.godotStatus}{show(h,section==3)}
+ 	 for _,h:=range []uintptr{ui.unityRAInfo,ui.unityRAInput,ui.unityRABrowse,ui.unityRAInstall,ui.unityRACheck,ui.unityRALogs,ui.unityRAStatus,ui.unityRARecover}{show(h,section==4)}
+-	 label:=[]string{"REN'PY","RPG","WEB","GODOT","UNITY"}[section]
++ for _,h:=range []uintptr{ui.flashInfo,ui.flashInput,ui.flashBrowse,ui.flashInstall,ui.flashCheck,ui.flashLogs,ui.flashStatus,ui.flashRestore}{show(h,section==5)}
++	 label:=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH"}[section]
+  if ui.sectionLabel!=0{iaSet(ui.sectionLabel,label)}
+- iaRefreshRPGActions(ui);iaRefreshWebActions(ui);iaRefreshRenpy(ui);iaRefreshGodot(ui);iaRefreshUnityRA(ui)
+- for _,h:=range []uintptr{ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.hwnd}{if h!=0{iaInvalidateRect.Call(h,0,1)}}
++ iaRefreshRPGActions(ui);iaRefreshWebActions(ui);iaRefreshRenpy(ui);iaRefreshGodot(ui);iaRefreshUnityRA(ui);iaRefreshFlash(ui)
++ for _,h:=range []uintptr{ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.hwnd}{if h!=0{iaInvalidateRect.Call(h,0,1)}}
+ }
+ func iaRenpySelect(ui *iaUI){
+  p,e:=iaChooseFile(ui.hwnd,iaExeFilterUTF16(),"Selecciona el EXE de una COPIA cerrada de Ren'Py")
+--- a/cmd/servidor/ui_theme_windows.go
++++ b/cmd/servidor/ui_theme_windows.go
+@@ -111,6 +111,8 @@
+ 	case 304:
+ 		return "UNITY", true
+ 	case 305:
++		return "FLASH", true
++	case 306:
+ 		return "+", true
+ 	default:
+ 		return "", false
+@@ -125,13 +127,15 @@
+ 	case 300:
+ 		return ui.renpyActive
+ 	case 301:
+-		return !ui.webActive && !ui.renpyActive && !ui.godotActive && !ui.unityRAActive
++		return !ui.webActive && !ui.renpyActive && !ui.godotActive && !ui.unityRAActive && !ui.flashActive
+ 	case 302:
+ 		return ui.webActive
+ 	case 303:
+ 		return ui.godotActive
+ 	case 304:
+ 		return ui.unityRAActive
++	case 305:
++		return ui.flashActive
+ 	default:
+ 		return false
+ 	}
+@@ -139,13 +143,13 @@
+ 
+ func iaApplyControlFont(window uintptr,klass string,id int,title string){
+     var font=iaThemeFontNormal
+-    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||(id>=300&&id<=305){
++    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||(iaIsUnityRAButton(id)||iaIsFlashButton(id))||(id>=300&&id<=306){
+         font=iaThemeFontButton
+     }
+     if klass=="STATIC"&&font!=0{
+         font=iaThemeFontBold
+         if title=="Servidor"{font=iaThemeFontTitle}
+-        if title=="RPG"||title=="REN'PY"||title=="UNITY"{font=iaThemeFontSection}
++        if title=="RPG"||title=="REN'PY"||title=="UNITY"||title=="FLASH"{font=iaThemeFontSection}
+         if title=="Listo para instalar el traductor."||title=="Listo para seleccionar un juego WEB."{font=iaThemeFontNormal}
+     }
+     if font!=0{iaSendMessage.Call(window,iaWMSetFont,font,1)}
+@@ -211,6 +215,10 @@
+     }else{switch id{
+     case iaCmdBrowse: text="EXE"
+     case iaCmdWebBrowse: text="EXE"
++    case iaCmdFlashBrowse: text="SWF / EXE"
++    case iaCmdFlashInstall: text="2. INSTALAR TRADUCTOR"
++    case iaCmdFlashStatus: text="Estado IA Traductora"
++    case iaCmdFlashRestore: text="Restaurar Flash"
+     case iaCmdUnityRABrowse: text="EXE"
+     case iaCmdUnityRAInstall: text="2. INSTALAR TRADUCTOR"
+     case iaCmdUnityRAStatus: text="Estado IA Traductora"
+@@ -235,7 +243,7 @@
+     default: return false
+     }}
+     activeNav:=iaNavigationActive(id,&iaCurrentUI)
+-    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||activeNav{
++    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||(iaIsUnityRAButton(id)||iaIsFlashButton(id))||activeNav{
+         background=iaRGB(0,96,225)
+     }else if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover{
+         background=iaRGB(221,230,244)
+@@ -246,7 +254,7 @@
+             foreground=iaRGB(205,219,240)
+         }
+     }
+-    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||id==301||id==302||id==304||id==305){
++    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||(iaIsUnityRAButton(id)||iaIsFlashButton(id))||id==301||id==302||id==304||id==305){
+         // Win32 ODS_DISABLED: visibly unavailable, not merely unclickable.
+         background=iaRGB(219,227,238);foreground=iaRGB(91,106,127)
+     }else if data.ItemState&1!=0{
+--- a/cmd/servidor/ui_theme_windows_test.go
++++ b/cmd/servidor/ui_theme_windows_test.go
+@@ -11,7 +11,8 @@
+         302: "WEB",
+         303: "GODOT",
+         304: "UNITY",
+-        305: "+",
++        305: "FLASH",
++        306: "+",
+     } {
+         got, ok := iaNavigationCaption(id)
+         if !ok || got != expected {
+@@ -28,3 +29,8 @@
+         t.Fatal("Godot navigation must highlight while Godot is active")
+     }
+ }
++
++func TestFlashNavigationIsIndependent(t *testing.T){
++ u:=&iaUI{flashActive:true}
++ if !iaNavigationActive(305,u)||iaNavigationActive(301,u)||iaNavigationActive(304,u){t.Fatal("Flash selection leaked into another engine")}
++}
+--- a/worker/IATraductora.py
++++ b/worker/IATraductora.py
+@@ -1258,6 +1258,13 @@
+         pass
+ 
+ def main():
++    if len(sys.argv)==3 and sys.argv[1]=="--flash-ra-root":
++        from flash_ra_runtime import run_flash
++        engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).absolute().parent
++        run_flash(Path(sys.argv[2]),engine,
++                  lambda folder:NeuralOPUS(folder,pilot_threads=min(2,max(1,(os.cpu_count() or 2)//2))),
++                  native_quality_reason)
++        return
+     started=time.monotonic()
+     p=argparse.ArgumentParser()
+     p.add_argument("--unity-ra-exe",type=Path)
+--- a/tools/pack.py
++++ b/tools/pack.py
+@@ -97,13 +97,18 @@
+  if set(assets)!={"unity-ra/"+ident+".zip" for ident in allowed}:raise RuntimeError("IA_UNITY_RA_PAQUETES_INCOMPLETOS")
+  return assets
+ 
+-def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False):
++def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,flash_ra_dir=None):
+  if experimental_unity_ra and (require_unity_ra or unity_ra_dir is None or read_catalog()):raise RuntimeError("IA_UNITY_RA_EXPERIMENTAL_MODE_CONFLICT")
+  if not executable.is_file() or not worker.is_file() or not plugin.is_file():
+   raise RuntimeError("IA_ARCHIVOS_DE_COMPILACION_INCOMPLETOS")
+  if out.resolve() in {executable.resolve(),worker.resolve(),plugin.resolve()}:
+   raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
+  files={"IATraductora.exe":worker,"IATraductora.js":plugin}
++ if flash_ra_dir is not None:
++  from flash_ra_build import validated_package
++  for name,path in validated_package(Path(flash_ra_dir)).items():
++   if path.resolve()==out.resolve():raise RuntimeError("FLASH_OUTPUT_COLLISION")
++   files["flash-ra/"+name]=path
+  if unity_ra_dir is not None:
+   files.update(unity_ra_assets(unity_ra_dir,out,experimental_unity_ra))
+  if json_runtime_dir is not None:
+@@ -188,7 +193,8 @@
+  a.add_argument('--rpgxp-plugin',type=Path)
+  a.add_argument('--json-runtime-dir',type=Path)
+  a.add_argument('--unity-ra-dir',type=Path)
++ a.add_argument('--flash-ra-dir',type=Path)
+  a.add_argument('--require-unity-ra',action='store_true')
+  a.add_argument('--experimental-unity-ra',action='store_true')
+  args=a.parse_args()
+- build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra)
++ build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra,flash_ra_dir=args.flash_ra_dir)
