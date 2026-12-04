@@ -1,0 +1,26 @@
+name: FLASH RA02 public source review
+on:
+  push:
+    branches: [fix/servidor-flash-ra02-20261204]
+    paths: [.github/workflows/servidor-flash-ra02-source-review.yml]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Archive tracked public source only
+        run: |
+          git archive --format=zip HEAD -o "$RUNNER_TEMP/flash-ra02-source.zip"
+          git rev-parse HEAD > "$RUNNER_TEMP/flash-ra02-source-commit.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FLASH-RA02-public-source-review
+          path: |
+            ${{ runner.temp }}/flash-ra02-source.zip
+            ${{ runner.temp }}/flash-ra02-source-commit.txt
+          retention-days: 2
+          if-no-files-found: error
