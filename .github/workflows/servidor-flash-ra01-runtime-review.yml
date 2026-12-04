@@ -1,0 +1,45 @@
+name: Flash RA01 - fixed runtime verification
+on:
+  push:
+    branches: [feature/servidor-flash-ra01-20261204]
+    paths: [.github/workflows/servidor-flash-ra01-runtime-review.yml]
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Inspect official Ruffle 0.8.0 release and verify its published asset digests
+        shell: python
+        run: |
+          import hashlib,json,os,urllib.request
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'flash-runtime-review';root.mkdir()
+          url='https://api.github.com/repos/ruffle-rs/ruffle/releases/tags/v0.8.0'
+          with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Servidor-Flash-RA01-build'}),timeout=30) as r:
+              release=json.load(r)
+          assert release['tag_name']=='v0.8.0' and not release['draft']
+          names={'ruffle-0.8.0-windows-x86_64.zip','ruffle-0.8.0-linux-x86_64.tar.gz'}
+          receipt=[]
+          for asset in release['assets']:
+              if asset['name'] not in names:continue
+              assert asset['browser_download_url'].startswith('https://github.com/ruffle-rs/ruffle/releases/download/v0.8.0/')
+              assert asset['digest'].startswith('sha256:') and asset['size']<100*1024*1024
+              with urllib.request.urlopen(asset['browser_download_url'],timeout=90) as r:raw=r.read(100*1024*1024+1)
+              digest=hashlib.sha256(raw).hexdigest()
+              assert len(raw)==asset['size'] and asset['digest']=='sha256:'+digest
+              (root/asset['name']).write_bytes(raw)
+              receipt.append({'name':asset['name'],'sha256':digest,'size':len(raw),'url':asset['browser_download_url']})
+          assert {x['name'] for x in receipt}==names
+          (root/'runtime-lock.json').write_text(json.dumps(receipt,indent=2))
+          print(json.dumps(receipt,indent=2))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flash-RA01-runtime-review
+          path: ${{ runner.temp }}/flash-runtime-review/*
+          retention-days: 2
+          if-no-files-found: error
