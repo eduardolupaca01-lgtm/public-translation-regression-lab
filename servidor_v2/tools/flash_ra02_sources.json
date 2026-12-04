@@ -1,0 +1,86 @@
+{
+  "cmd/servidor/flash_ra.go": {
+    "after": "78ce2791528fbcfaddae6ddc32c7b829d55ac24280505f091426b48b97d1d2ae",
+    "before": "a9d9406de87d064468a78052c1fc556552dbf17fb36617a8a90fb653f84c3a8b"
+  },
+  "cmd/servidor/flash_ra02_package_gate_test.go": {
+    "after": "e1cc0ad60382fedf434ccee66aa825e12b250d8ee1d733186336918e3cf685ee",
+    "before": null
+  },
+  "cmd/servidor/main.go": {
+    "after": "ca04c5b51ac58d617f0b5b50258bd310782cb8ab4534d1f7e68adceafc060021",
+    "before": "54f8e69522074ca6a10c73f266e08ebbacf1242dfd6a4aa5dbd128e7a194da57"
+  },
+  "cmd/servidor/ui_flash_windows.go": {
+    "after": "15949ae47224236608cd8a6b86e9d7373d1628a2a8a31c5602128fce7c70fb08",
+    "before": "921b736997866c6406f0b14fd86819082d6695d79d8e8949b623e2b8bb801b91"
+  },
+  "flash_ra/as2/FlashRA1.as": {
+    "after": "a1db506577728c1cc416a9718b4d560de9490be9012b788c8efad44152d70db8",
+    "before": null
+  },
+  "flash_ra/detect.go": {
+    "after": "58869783cdb365547887c45beac6143546a2dc5eedad9d235514c2d5d8bc25e6",
+    "before": "0a7275fac7e71e025fd6d8b4ff4746bb93ab53886181e10de99befff652eb11e"
+  },
+  "flash_ra/detect_test.go": {
+    "after": "caa30bffa8e6b3ae56296ad115ae6a7141301ee6d2f495f3ed51255d2baa9300",
+    "before": "500896bdc2b4477bbe62cb2a0fedc3094883ce3396acbd60a3d7525e463c1d9d"
+  },
+  "flash_ra/haxe/FlashRA.hx": {
+    "after": "7842802f7e04b0e45843c1da69531330346eef3e24a449a8c3106414ab79f038",
+    "before": "b7c8ade598a664d9ec7a9ac29256ae43bab80d9f4e23e3714f0aae0ff5aa86d5"
+  },
+  "flash_ra/install.go": {
+    "after": "ce204b3ec4193b14d418418010181a90114445a42554fddd34a257ccbda53e4d",
+    "before": "ea1a28f1d2bea7aa1882a6183b0dca717e32ae0dee57464eba36c013258316ae"
+  },
+  "flash_ra/launch_status.go": {
+    "after": "6e762b79055c6a61dc326f2ad4479c382f01a1eb8ace9888601fd7775dab3fb6",
+    "before": null
+  },
+  "flash_ra/ra02_test.go": {
+    "after": "ed12c51a62d1f580428b8d77275b93c31c2d1106b920fd00155dbf39254dc3ee",
+    "before": null
+  },
+  "flash_ra/testdata/FixtureAVM1.as": {
+    "after": "c044884c042a4187410dfbcfde6c8fc78674543f2a51e65ac1dee4dcbd2c858a",
+    "before": null
+  },
+  "go.mod": {
+    "after": "73229be044234962b929b977348b1650bdc07bc88a22d514dfcc781d89bb3df8",
+    "before": "a1ad0fd0cc9ce7dc82f421ffec91da541f22da3541c89d8e2daaf2f89bf62237"
+  },
+  "go.sum": {
+    "after": "88d4d1dd62d0fcc19b72df4c7d41dbe9d7a59173999cf64cc429c91b0e224ae5",
+    "before": "78bc1d38b73255c5deddce3438d9439fa21f7c5b9add2af584891509ab9f29f3"
+  },
+  "tests/fixtures/flash_ra02_inspect/main.go": {
+    "after": "6391286c77293c071d25c5f99bb3f814f105c4b79fa951e839a9ed49851a0337",
+    "before": null
+  },
+  "tests/test_flash_ra02.py": {
+    "after": "98fd5301a6bc217876ce351ce5ed317b0889c72e3530a0adb1973c31604c71e4",
+    "before": null
+  },
+  "tools/flash_ra_build.py": {
+    "after": "93286a50720bc7a2217b53d5acdfaf4667c13a90c0ec66a03e22c8fd0cdbe3a1",
+    "before": "bf074bf4eee541445219dd0136ed793aef36c237f09e737fd5f60100edb23691"
+  },
+  "tools/probe_flash_ra01_package.py": {
+    "after": "61dbf38e6e304a18feedcdafbd8b09ffd6e7b3303d565db08a946213e391c944",
+    "before": "d7487b01672470124f9b46f156247f2fe089b448fed0db23d8d98a343a8bb183"
+  },
+  "tools/test_flash_native.py": {
+    "after": "b35a5cc4224bd108b499141e71b38be274102c6c79aab0997cc1163f6b8f71c5",
+    "before": "68b7b591d12076e87d4014addcbc461794a742bd548ffa0dcab6c0602fa27c58"
+  },
+  "worker/flash_ra_format.py": {
+    "after": "110a898611ff042a35492a5af47b8ff71a41fb94e559b0f61b3e87a1b3ca8a88",
+    "before": "7c8f6e987fbf4e8bd32bf2529bd576ad65a7626d30c44f6547bd64b305a11967"
+  },
+  "worker/flash_ra_runtime.py": {
+    "after": "7493e302f366b3c37e2f9668590fbce976f76e95bd5788027cffcb3a80fbbec5",
+    "before": "e0d163aef7ce4a45005be20742536eddf6f3be4a8f2bb6facfc51431631ff3eb"
+  }
+}
