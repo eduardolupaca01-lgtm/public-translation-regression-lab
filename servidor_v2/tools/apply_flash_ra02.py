@@ -8,22 +8,31 @@ STAMP='.flash-ra02-source-state.json'
 DIRECT={'go.mod','go.sum','flash_ra/detect.go','worker/flash_ra_format.py','flash_ra/as2/FlashRA1.as','flash_ra/testdata/FixtureAVM1.as','flash_ra/launch_status.go'}
 PARTS=('flash_ra02_integration.patch','flash_ra02_tests.patch')
 def sha(raw):return hashlib.sha256(raw).hexdigest()
+def canonical(raw):
+    # Git on Windows may check UTF-8 source out with CRLF. Verify exactly the
+    # same logical bytes as Git's LF blob; no other whitespace is discarded.
+    raw.decode('utf-8','strict')
+    return raw.replace(b'\r\n',b'\n')
 def apply(root=ROOT):
     root=Path(root);stamp=root/STAMP
     if stamp.exists():
-        expected=json.loads(stamp.read_text())
+        expected=json.loads(stamp.read_text('utf-8'))
         if not expected or any(sha((root/p).read_bytes())!=h for p,h in expected.items()):
             raise RuntimeError('FLASH_RA02_SOURCE_RECEIPT_CHANGED')
         print('FLASH_RA02_SOURCE_RECEIPT_VERIFIED');return
-    manifest=json.loads((root/'tools/flash_ra02_sources.json').read_text())
+    manifest=json.loads((root/'tools/flash_ra02_sources.json').read_text('utf-8'))
+    direct={}
     for path in DIRECT:
-        if sha((root/path).read_bytes())!=manifest[path]['after']:
+        value=canonical((root/path).read_bytes())
+        if sha(value)!=manifest[path]['after']:
             raise RuntimeError('FLASH_RA02_DIRECT_SOURCE_CHANGED:'+path)
+        direct[path]=value
+    for path,value in direct.items():(root/path).write_bytes(value)
     previous.apply(root)
-    old=json.loads((root/previous.STAMP).read_text())
+    old=json.loads((root/previous.STAMP).read_text('utf-8'))
     updates={}
     for part in PARTS:
-        lines=(root/'tools'/part).read_text().splitlines(True);i=0
+        lines=(root/'tools'/part).read_text('utf-8').splitlines(True);i=0
         while i<len(lines):
             if not lines[i].startswith('--- a/'):raise RuntimeError('FLASH_RA02_PATCH_HEADER')
             path=lines[i][6:].strip();i+=1
@@ -34,7 +43,7 @@ def apply(root=ROOT):
                 if target.exists():raise RuntimeError('FLASH_RA02_NEW_FILE_EXISTS')
                 raw=b''
             else:
-                raw=target.read_bytes()
+                raw=canonical(target.read_bytes())
                 if sha(raw)!=want:raise RuntimeError('FLASH_RA02_BASE_CHANGED:'+path)
             source=raw.decode().splitlines(True);out=[];cursor=0
             while i<len(lines) and lines[i].startswith('@@'):
