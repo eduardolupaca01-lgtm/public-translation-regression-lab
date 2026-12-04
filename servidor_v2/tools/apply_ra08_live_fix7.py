@@ -64,19 +64,38 @@ def hooks(s):
     s=one(s,'int count=Math.Min(pending.Count,128);','int count=Math.Min(pending.Count,16);')
     return one(s,'while(count-->0)','while(count-->0&&(withinBudget==null||withinBudget()))')
 
+def cadence(s):
+    return one(s,'        public int Passes {get;private set;}',
+        '        public int Passes {get;private set;}\n        public bool PreferNotifications {get{return (Passes&1)==1;}}')
+
+def cadence_tests(s):
+    s=one(s,'var cadence=new CaptureCadence();int count=0;',
+        'var cadence=new CaptureCadence();int count=0,notificationTurns=0,periodicTurns=0;')
+    s=one(s,'for(int i=0;i<600;i++)if(cadence.Begin(i/60.0))count++;',
+        'for(int i=0;i<600;i++)if(cadence.Begin(i/60.0)){count++;if(cadence.PreferNotifications)notificationTurns++;else periodicTurns++;}')
+    return one(s,'Check(count==200&&cadence.Passes==200,"capture_every_frame");',
+        'Check(count==200&&cadence.Passes==200,"capture_every_frame");\n        Check(notificationTurns==100&&periodicTurns==100,"capture_path_starvation");')
+
 def surfaces(s):
     s=one(s,'public void ProcessChanges(Presentation presentation)',
         'public void ProcessChanges(Presentation presentation,Stopwatch frame)')
     s=one(s,'if(!NativeWriteHooks.HasPending)return;',
         'if(!NativeWriteHooks.HasPending||frame.Elapsed.TotalMilliseconds>=1)return;')
+    # The protection refresh cannot be interrupted. Once it succeeds, process
+    # at least one queued component rather than refresh and defer forever.
+    s=one(s,'            NativeWriteHooks.Drain(c=>{',
+        '            int processed=0;\n            NativeWriteHooks.Drain(c=>{\n                processed++;')
     s=one(s,'presentation.Observe(surface);}\n            });',
-        'presentation.Observe(surface);}\n            },()=>frame.Elapsed.TotalMilliseconds<2);')
+        'presentation.Observe(surface);}\n            },()=>processed==0||frame.Elapsed.TotalMilliseconds<2);')
     s=one(s,'        double nextScan,nextReport,nextHooks;',
         '        double nextScan,nextReport,nextHooks,nextLog;\n        readonly CaptureCadence capture=new CaptureCadence();')
     s=one(s,'            double now=elapsed.Elapsed.TotalSeconds;\n            try',
         '            double now=elapsed.Elapsed.TotalSeconds;\n            if(!capture.Begin(now))return;\n            var frame=Stopwatch.StartNew();\n            try')
     s=one(s,'nextHooks=now+2','nextHooks=now+5')
-    s=one(s,'scanner.ProcessChanges(presentation);','scanner.ProcessChanges(presentation,frame);')
+    # Alternate preferred paths so heavy write traffic cannot indefinitely
+    # starve completion of already queued translations in the periodic batch.
+    s=one(s,'scanner.ProcessChanges(presentation);',
+        'if(capture.PreferNotifications)scanner.ProcessChanges(presentation,frame);')
     s=one(s,'if(cursor>=batch.Count&&now>=nextScan)',
         'if(cursor>=batch.Count&&now>=nextScan&&frame.Elapsed.TotalMilliseconds<2)')
     s=one(s,'var frame=Stopwatch.StartNew();int count=0;','int count=0;')
@@ -143,12 +162,14 @@ EXTRA={
  'unity_ra/preparation.go':preparation,
  'worker/unity_ra_runtime.py':worker,
  'unity_ra_native/common/Presentation.cs':presentation,
+ 'unity_ra_native/common/CaptureCadence.cs':cadence,
  'unity_ra_native/unity/NativeFontFallback.cs':fonts,
  'unity_ra_native/unity/NativeWriteHooks.cs':hooks,
  'unity_ra_native/unity/UnitySurfaces.cs':surfaces,
  'unity_ra_native/mono/MonoPlugin.cs':mono,
  'unity_ra_native/tests/UnityApiShims.cs':shims,
  'unity_ra_native/tests/NativeFix7Tests.cs':native_tests,
+ 'unity_ra_native/tests/Fix7Contracts.cs':cadence_tests,
  'unity_ra_native/tests/Contracts.csproj':project,
  'unity_ra_native/tests/NativeShims.csproj':native_project,
  'unity_ra_native/tests/Program.cs':program,
