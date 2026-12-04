@@ -1,0 +1,26 @@
+name: RA08 Fix9 - public source review snapshot
+on:
+  push:
+    branches: [fix/servidor-unity-ra08-live-fix9-20261203]
+    paths: ['.github/workflows/servidor-unity-ra08-fix9-source-review.yml']
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Archive tracked public sources only
+        run: |
+          git archive --format=zip --output="$RUNNER_TEMP/ra08-review-source.zip" HEAD servidor_v2 .github/workflows
+          git rev-parse HEAD > "$RUNNER_TEMP/ra08-review-source-commit.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RA08-Fix9-public-source-review
+          path: |
+            ${{ runner.temp }}/ra08-review-source.zip
+            ${{ runner.temp }}/ra08-review-source-commit.txt
+          if-no-files-found: error
+          retention-days: 2
