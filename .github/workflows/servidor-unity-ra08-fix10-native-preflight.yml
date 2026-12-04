@@ -1,0 +1,27 @@
+name: RA08 Fix10 - genuine native dependency preflight
+on:
+  push:
+    branches: [fix/servidor-unity-ra08-live-fix10-20261204]
+    paths: ['servidor_v2/**', '.github/workflows/servidor-unity-ra08-fix10-native-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile all genuine adapters without model assets
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/apply_ra08_live_fix10.py
+          if ($LASTEXITCODE -ne 0) { throw 'RA10_PREFLIGHT_SOURCE' }
+          python servidor_v2/tools/build_unity_ra08.py --out (Join-Path $env:RUNNER_TEMP 'ra10-native-preflight')
+          if ($LASTEXITCODE -ne 0) { throw 'RA10_PREFLIGHT_NATIVE' }

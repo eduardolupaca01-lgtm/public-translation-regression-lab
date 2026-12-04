@@ -1,0 +1,35 @@
+name: RA08 Fix10 - public IL2CPP dependency review
+on:
+  push:
+    branches: [fix/servidor-unity-ra08-live-fix10-20261204]
+    paths: ['.github/workflows/servidor-unity-ra08-fix10-sdk-review.yml']
+permissions:
+  contents: read
+jobs:
+  sdk:
+    runs-on: windows-2022
+    steps:
+      - name: Download public pinned runtime and compile-only references
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'ra08-public-sdk'
+          New-Item -ItemType Directory $out | Out-Null
+          Invoke-WebRequest 'https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip' -OutFile (Join-Path $out 'bepinex-il2cpp-793.zip')
+          if ((Get-FileHash (Join-Path $out 'bepinex-il2cpp-793.zip') -Algorithm SHA256).Hash -ne '5B63D7D0E92A2448CCD13B738FF95FF1CC1026C6D718555D4DF8E6C824953AC4') { throw 'RUNTIME_CHANGED' }
+          Invoke-WebRequest 'https://nuget.bepinex.dev/v3/package/il2cppinterop.referencelibs/1.0.0/il2cppinterop.referencelibs.1.0.0.nupkg' -OutFile (Join-Path $out 'il2cpp-reference-libs.nupkg')
+          $zip=[System.IO.Compression.ZipFile]::OpenRead((Join-Path $out 'il2cpp-reference-libs.nupkg'))
+          try { $zip.Entries | ForEach-Object FullName | Set-Content (Join-Path $out 'reference-members.txt') } finally { $zip.Dispose() }
+          $ref=Join-Path $out 'unity-refs'
+          New-Item -ItemType Directory $ref | Out-Null
+          foreach ($name in @('UnityEngine.CoreModule.dll','UnityEngine.InputLegacyModule.dll','Unity.InputSystem.dll')) {
+            Invoke-WebRequest ('https://raw.githubusercontent.com/BepInEx/BepInEx/dbc82f05b8ea34833de5b6a723eb60dd8398e0b1/Runtimes/Unity/BepInEx.Unity.IL2CPP/lib/'+$name) -OutFile (Join-Path $ref $name)
+          }
+          Invoke-WebRequest 'https://raw.githubusercontent.com/BepInEx/BepInEx/dbc82f05b8ea34833de5b6a723eb60dd8398e0b1/LICENSE' -OutFile (Join-Path $out 'BepInEx-793.LICENSE')
+          Get-ChildItem $out -File -Recurse | Get-FileHash -Algorithm SHA256 | Select-Object @{Name='File';Expression={Split-Path $_.Path -Leaf}},Hash | ConvertTo-Json | Set-Content (Join-Path $out 'sha256.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RA08-Fix10-public-sdk-review
+          path: ${{ runner.temp }}/ra08-public-sdk/
+          if-no-files-found: error
+          retention-days: 2

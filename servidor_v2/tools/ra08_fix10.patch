@@ -1,0 +1,553 @@
+--- a/tools/build_unity_ra08.py
++++ b/tools/build_unity_ra08.py
+@@ -92,2 +92,9 @@
+     payload[PLUGIN]=dll
++    boot=work/"boot"
++    subprocess.run(["dotnet","build",str(BASE/"unity_ra_native/boot/UnityRA.Boot.csproj"),"-c","Release","-o",str(boot),
++                    "-p:LoaderReferences="+str(work/"BepInEx/core"),"-p:ContinuousIntegrationBuild=true"],check=True)
++    boot_dll=(boot/"UnityRA.Boot.dll").read_bytes()
++    if not boot_dll.startswith(b"MZ") or b"BSJB" not in boot_dll:raise RuntimeError("RA10_BOOT_NOT_MANAGED")
++    payload["BepInEx/patchers/UnityRA.Boot.dll"]=boot_dll
++
+     add_loader_notices(payload,loader)
+@@ -121,2 +128,4 @@
+     pins=[compile_adapter(out,arch,refs,refs_sha) for arch in ("x86","x64")]
++    from build_unity_ra10_il2cpp import compile_il2cpp
++    pins.append(compile_il2cpp(out))
+     write_json(out/"experimental_profiles.json",pins)
+--- a/tools/unity_ra_experimental.py
++++ b/tools/unity_ra_experimental.py
+@@ -13,2 +13,3 @@
+ }
++IL2CPP_LOADER="5b63d7d0e92a2448ccd13b738ff95ff1cc1026c6d718555d4df8e6c824953ac4"
+ FIELDS={"ID","Version","Backend","Arch","Loader","ArchiveSHA256","BuildEvidenceSHA256"}
+@@ -38,3 +39,3 @@
+     pins=parse((root/"experimental_profiles.json").read_bytes())
+-    if not isinstance(pins,list) or len(pins)!=2:fail("CATALOG")
++    if not isinstance(pins,list) or len(pins)!=3:fail("CATALOG")
+     seen=set()
+@@ -42,6 +43,8 @@
+         if not isinstance(pin,dict) or set(pin)!=FIELDS or not all(isinstance(v,str) for v in pin.values()):fail("FIELDS")
+-        a=pin["Arch"]
+-        if a not in PINNED_LOADER or a in seen or pin["ID"]!="ra08-mono-"+a or pin["Version"]!="2019.4.40f1" or pin["Backend"]!="Mono" or pin["Loader"]!="bepinex5-mono":fail("PROFILE")
++        a=pin["Arch"];backend=pin["Backend"];key=backend+"-"+a
++        mono=backend=="Mono" and a in PINNED_LOADER and pin["ID"]=="ra08-mono-"+a and pin["Version"]=="2019.4.40f1" and pin["Loader"]=="bepinex5-mono"
++        il2cpp=backend=="IL2CPP" and a=="x64" and pin["ID"]=="ra08-il2cpp-x64" and pin["Version"]=="6000.0.0f1" and pin["Loader"]=="bepinex6-il2cpp"
++        if key in seen or not (mono or il2cpp):fail("PROFILE")
+         if not all(DIGEST.fullmatch(pin[k]) for k in ("ArchiveSHA256","BuildEvidenceSHA256")):fail("HASH")
+-        seen.add(a)
++        seen.add(key)
+     return pins
+@@ -56,3 +59,3 @@
+         e=parse(raw)
+-        expected={"schema":"unity-ra08-experimental-build-v1","profile":ident,"version":pin["Version"],"backend":"Mono","arch":pin["Arch"],"loader":pin["Loader"],"archive_sha256":pin["ArchiveSHA256"],"loader_sha256":PINNED_LOADER[pin["Arch"]],"runtime_tested":False}
++        expected={"schema":"unity-ra08-experimental-build-v1","profile":ident,"version":pin["Version"],"backend":pin["Backend"],"arch":pin["Arch"],"loader":pin["Loader"],"archive_sha256":pin["ArchiveSHA256"],"loader_sha256":(IL2CPP_LOADER if pin["Backend"]=="IL2CPP" else PINNED_LOADER[pin["Arch"]]),"runtime_tested":False}
+         if not isinstance(e,dict) or set(e)!=set(expected)|{"plugin_sha256","references_sha256"} or any(e.get(k)!=v for k,v in expected.items()) or e["runtime_tested"] is not False:fail("BUILD_RECORD")
+@@ -62,3 +65,3 @@
+         with zipfile.ZipFile(path) as z:
+-            if sha(z.read(PLUGIN))!=e["plugin_sha256"]:fail("PLUGIN_HASH")
++            if sha(z.read(PLUGIN if pin["Backend"]=="Mono" else "BepInEx/plugins/UnityRA/UnityRA.IL2CPP.dll"))!=e["plugin_sha256"]:fail("PLUGIN_HASH")
+     return pins
+--- a/tools/verify_unity_ra07_audit.py
++++ b/tools/verify_unity_ra07_audit.py
+@@ -66,3 +66,3 @@
+         or result["unity_enabled"] is not experimental
+-        or experimental and (type(result.get("experimental_profiles")) is not int or result["experimental_profiles"] != 2)
++        or experimental and (type(result.get("experimental_profiles")) is not int or result["experimental_profiles"] != 3)
+         or type(result["mono_profiles"]) is not int or result["mono_profiles"] != 0
+--- a/unity_ra/experimental.go
++++ b/unity_ra/experimental.go
+@@ -21,3 +21,5 @@
+ func experimentalReportVersion(r Report)bool{
+- if r.Backend!="Mono"||(r.Architecture!="x86"&&r.Architecture!="x64"){return false}
++ if r.Backend!="Mono"&&r.Backend!="IL2CPP"{return false}
++ if r.Architecture!="x86"&&r.Architecture!="x64"{return false}
++ if r.Backend=="IL2CPP"&&r.Architecture!="x64"{return false}
+  if r.Family=="modern"{return experimentalVersion.MatchString(r.Version)}
+@@ -30,2 +32,3 @@
+ func IsExperimentalPin(p ProfilePin)bool{
++ if p.ID=="ra08-il2cpp-x64"{return p.Version=="6000.0.0f1"&&p.Backend=="IL2CPP"&&p.Arch=="x64"&&p.Loader=="bepinex6-il2cpp"&&validDigest(p.ArchiveSHA256)&&p.AcceptanceSHA256==""}
+  return (p.Arch=="x86"||p.Arch=="x64")&&p.ID=="ra08-mono-"+p.Arch&&p.Version=="2019.4.40f1"&&p.Backend=="Mono"&&p.Loader=="bepinex5-mono"&&validDigest(p.ArchiveSHA256)&&p.AcceptanceSHA256==""
+@@ -35,3 +38,3 @@
+  d:=json.NewDecoder(bytes.NewReader(raw));d.DisallowUnknownFields()
+- if d.Decode(&builds)!=nil||builds==nil||len(builds)>2{return nil}
++ if d.Decode(&builds)!=nil||builds==nil||len(builds)>3{return nil}
+  var extra any;if d.Decode(&extra)!=io.EOF{return nil}
+--- a/unity_ra/experimental_build_test.go
++++ b/unity_ra/experimental_build_test.go
+@@ -12,3 +12,3 @@
+  pins,e:=InstallProfiles();if e!=nil{t.Fatal(e)}
+- if len(pins)!=2{t.Fatalf("want two experimental pins, got %d",len(pins))}
++ if len(pins)!=3{t.Fatalf("want three experimental pins, got %d",len(pins))}
+  for _,p:=range pins{
+--- a/unity_ra/inventory.go
++++ b/unity_ra/inventory.go
+@@ -35,3 +35,3 @@
+  }
+- lines=append(lines,"Inventario de solo lectura. Incluye TextAsset en perfiles reconocidos; no incluye todos los objetos serializados ni textos creados durante la partida. No es una traducción.")
++ lines=append(lines,"Inventario de solo lectura. Incluye TextAsset y campos de dialogo con esquema tipado reconocido; quedan formatos serializados y textos de partida sin interpretar. No es una traducción.")
+  lines=append(lines,"Un inventario parcial o sin candidatos no bloquea por sí solo la instalación; la captura durante la partida requiere probar el adaptador.")
+@@ -74,2 +74,4 @@
+  i.TextAssets+=a.TextAssets
++ if a.TypedObjects>0{i.Formats["SerializedFile-typed-dialogue"]+=a.TypedObjects}
++ if a.TypedUnsupported>0{i.Issues["TYPED_DIALOGUE_LAYOUT_UNSUPPORTED"]+=a.TypedUnsupported}
+  if a.Unsupported>0{i.Issues["TEXTASSET_SCHEMA_OR_LAYOUT_UNSUPPORTED"]+=a.Unsupported}
+--- a/unity_ra/live_fix7_test.go
++++ b/unity_ra/live_fix7_test.go
+@@ -8,3 +8,5 @@
+   if !experimentalReportVersion(r){t.Fatalf("experimental family denied: %s",version)}
+-  r.Backend="IL2CPP";if experimentalReportVersion(r){t.Fatal("Mono loader accepted IL2CPP")}
++  r.Backend="IL2CPP"
++  mono:=ProfilePin{"ra08-mono-x64","2019.4.40f1","Mono","x64","bepinex5-mono",strings.Repeat("a",64),""}
++  if matchesPin(r,mono){t.Fatal("Mono loader accepted IL2CPP")}
+   r.Backend="Mono";r.Architecture="x86";if experimentalReportVersion(r){t.Fatal("unbuilt Unity6 ABI accepted")}
+--- a/unity_ra/preparation.go
++++ b/unity_ra/preparation.go
+@@ -191,2 +191,3 @@
+  out+=preparationOmissions(p)
++ out+=bootSummary(stage)
+  data,e:=readPreparationFile(filepath.Join(stage,"translation-status-v1.json"),8192);if e!=nil{return out+"\r\n[UNITY_RA_OPUS_SESSION_NOT_OBSERVED]"}
+--- a/unity_ra/profiles.go
++++ b/unity_ra/profiles.go
+@@ -112,2 +112,3 @@
+  switch name{case "winhttp.dll","doorstop_config.ini",".doorstop_version":return true}
++ if name=="BepInEx/patchers/UnityRA.Boot.dll"&&p.Backend=="Mono"{return true}
+  if strings.HasPrefix(name,"BepInEx/core/"){return true}
+@@ -155,2 +156,4 @@
+  if p.Backend=="Mono"{required=append(required,"BepInEx/core/BepInEx.dll")}else{required=append(required,"BepInEx/core/BepInEx.Unity.IL2CPP.dll")}
++ if IsExperimentalPin(p)&&p.Backend=="Mono"{required=append(required,"BepInEx/patchers/UnityRA.Boot.dll")}
++ if IsExperimentalPin(p)&&p.Backend=="IL2CPP"{required=append(required,"dotnet/coreclr.dll","dotnet/hostfxr.dll","BepInEx/core/Il2CppInterop.Runtime.dll")}
+  for _,n:=range required{if a.entries[n]==nil{return nil,errors.New("ADAPTER_INCOMPLETE")}}
+--- a/unity_ra/serialized.go
++++ b/unity_ra/serialized.go
+@@ -19,8 +19,8 @@
+ 
+-type serialObject struct {id int64; at,size uint64; class uint32; stripped bool}
+-type serialType struct{class uint32; stripped bool}
+-type TextAssetResult struct{Units []Unit; TextAssets, Unsupported, NonText int}
++type serialObject struct {id int64; at,size uint64; class uint32; stripped bool; tree []textTreeNode}
++type serialType struct{class uint32; stripped bool; tree []textTreeNode}
++type TextAssetResult struct{Units []Unit; TextAssets, Unsupported, NonText, TypedObjects, TypedUnsupported int}
+ 
+ // ReadSerializedTextAssets reads the type and object tables of standard
+-// Windows player SerializedFile versions 17-22, then only class 49 payloads.
++// Windows player SerializedFile versions 17-22, then only TextAssets and recognized typed dialogue payloads.
+ // It never searches arbitrary binary strings or executes the contained code.
+@@ -47,2 +47,3 @@
+   if id==114{c.take(16)};c.take(16)
++  var tree []textTreeNode
+   if hasTree{
+@@ -52,3 +53,4 @@
+    if c.err!=nil||nodes>1000000||skip>uint64(len(b)-c.p){return result,errors.New("SERIALIZED_TYPETREE_RANGE")}
+-   c.take(int(skip))
++   nodeBytes:=c.take(int(uint64(nodes)*stride));stringBytes:=c.take(int(stringsSize))
++   if id==114||id==102{tree=parseTextTree(nodeBytes,stringBytes,int(nodes),int(stride),order)}
+    if v>=21{deps:=c.num32();if c.err!=nil||uint64(deps)*4>uint64(len(b)-c.p){return result,errors.New("SERIALIZED_TYPE_DEPS")};c.take(int(deps)*4)}
+@@ -56,3 +58,3 @@
+   if c.err!=nil{return result,errors.New("SERIALIZED_TYPE_TRUNCATED")}
+-  types=append(types,serialType{id,stripped[0]==1})
++  types=append(types,serialType{id,stripped[0]==1,tree})
+  }
+@@ -67,3 +69,3 @@
+   if c.err!=nil||id==0||seen[id]||uint64(typ)>=uint64(len(types))||at>uint64(size)-offset||n>uint64(size)-offset-at{return result,errors.New("SERIALIZED_OBJECT_RANGE")}
+-  seen[id]=true;objects=append(objects,serialObject{id,offset+at,n,types[typ].class,types[typ].stripped})
++  seen[id]=true;objects=append(objects,serialObject{id,offset+at,n,types[typ].class,types[typ].stripped,types[typ].tree})
+  }
+@@ -74,3 +76,10 @@
+  for _,o:=range objects{
+-  if o.class!=49{result.NonText++;continue};result.TextAssets++
++  if o.class!=49{
++   if (o.class==114||o.class==102)&&len(o.tree)>0&&knownTreeText(o.tree)&&o.size<=maxTextBytes{
++    raw,e:=readAtBounded(r,o.at,o.size,uint64(size),maxTextBytes)
++    if e==nil{var units []Unit;units,e=readTreeText(raw,o.tree,order,fmt.Sprintf("%s/@object/%d",resource,o.id));if e==nil&&len(units)<=maxScanUnits-len(result.Units){result.Units=append(result.Units,units...);result.TypedObjects++;continue}}
++    result.TypedUnsupported++
++   }
++   result.NonText++;continue
++  };result.TextAssets++
+   if o.stripped||o.size>maxTextBytes+2048||o.size<8{result.Unsupported++;continue}
+@@ -97,2 +106,3 @@
+ func textAssetCandidates(prefix,name string,b []byte)([]Unit,error){
++ if units,handled,e:=graphCandidates(prefix+name,b);handled{return units,e}
+  low:=strings.ToLower(name)
+--- a/unity_ra/structured.go
++++ b/unity_ra/structured.go
+@@ -179,2 +179,3 @@
+  case ".json":
++  if handled,err:=readDialogueGraph(s,add);handled{if err!=nil{return nil,err};return units,nil}
+   l:=jsonLocale(name);if l==""{return nil,errors.New("JSON_SCHEMA_UNSUPPORTED")};e=localeJSON(s,l,add)
+--- a/unity_ra_native/common/LiveState.cs
++++ b/unity_ra_native/common/LiveState.cs
+@@ -18,2 +18,3 @@
+         public bool Discovering;
++        public int ScriptsLocated,ScriptsPrepared,ScriptsPending;
+         public int PreparedInClient,RevealAdjustments;
+@@ -34,2 +35,3 @@
+                 "\nPrecargados en juego: "+PreparedInClient+" | Ajustes de revelado: "+RevealAdjustments+
++                "\nDialogos anticipados: "+ScriptsPrepared+" | Por preparar: "+ScriptsPending+" | Objetos: "+ScriptsLocated+
+                 "\nCaptura directa: "+HookEvents+" | Metodos: "+HookMethods+" | Fallos: "+HookErrors+
+--- a/unity_ra_native/common/LocalBridge.cs
++++ b/unity_ra_native/common/LocalBridge.cs
+@@ -54,5 +54,5 @@
+     }
+-    public sealed class LocalBridge : ITranslationBridge, IPreparedBridge
+-    {
+-        sealed class Job { public Unit Unit;public Reply Reply;public DateTime Retry;public int Attempts; }
++    public sealed class LocalBridge : ITranslationBridge, IPreparedBridge, IRuntimePreparation
++    {
++        sealed class Job { public Unit Unit;public Reply Reply;public DateTime Retry;public int Attempts;public bool Background; }
+         readonly object sync=new object();
+@@ -60,2 +60,4 @@
+         readonly Queue<string> pending=new Queue<string>();
++        readonly Queue<string> prefetch=new Queue<string>();
++        readonly RuntimePreparationIndex runtimePrepared=new RuntimePreparationIndex();
+         readonly string gameExe,backend;
+@@ -73,3 +75,19 @@
+         public int PreparedCount{get{lock(sync)return prepared==null?0:prepared.Count;}}
+-        public Unit ResolvePrepared(string locale,string text){lock(sync)return prepared==null?null:prepared.Resolve(locale,text);}
++        public Unit ResolvePrepared(string locale,string text){lock(sync)return (prepared==null?null:prepared.Resolve(locale,text))??runtimePrepared.Resolve(locale,text);}
++        public int PreparedRuntimeCount{get{lock(sync)return runtimePrepared.ReadyCount;}}
++        public int PendingRuntimeCount{get{lock(sync)return runtimePrepared.PendingCount;}}
++        public bool Prepare(string resource,string context,string text,string declaredLocale)
++        {
++            lock(sync)
++            {
++                if(stopped||finished||!Identity.IsSha(revision)||!LanguageEvidence.Natural(text)||string.IsNullOrEmpty(context)||context.Length>4000)return false;
++                var locale=plan.Locale(text,declaredLocale);if(locale==null)return true;
++                var unit=new Unit{Resource=resource,Context=context,Text=text,Locale=locale,ResourceSha=revision};
++                if(jobs.ContainsKey(unit.Key)){runtimePrepared.Add(unit);var old=jobs[unit.Key];if(old.Reply!=null)runtimePrepared.Complete(unit,old.Reply);return true;}
++                // Leave headroom for currently visible captions.
++                if(jobs.Count>=MaxJobs-512)return false;
++                jobs.Add(unit.Key,new Job{Unit=unit,Background=true,Retry=DateTime.UtcNow});
++                runtimePrepared.Add(unit);prefetch.Enqueue(unit.Key);Monitor.PulseAll(sync);return true;
++            }
++        }
+         const int MaxJobs=8192;
+@@ -91,3 +109,3 @@
+                 if(prepared!=null&&prepared.Read(unit)!=null)return true;
+-                if(jobs.ContainsKey(key))return true;
++                Job old;if(jobs.TryGetValue(key,out old)){if(old.Background&&old.Reply==null){old.Background=false;old.Retry=DateTime.UtcNow;pending.Enqueue(key);}return true;}
+                 if(finished)return false;
+@@ -160,3 +178,3 @@
+                     {
+-                        pending.Clear();
++                        pending.Clear();prefetch.Clear();
+                         foreach(var pair in jobs)
+@@ -166,3 +184,3 @@
+                             job.Attempts=0;job.Retry=DateTime.UtcNow;
+-                            pending.Enqueue(pair.Key);
++                            (job.Background?prefetch:pending).Enqueue(pair.Key);
+                         }
+@@ -173,3 +191,3 @@
+             }
+-            catch(Exception error){Stage("Error de arranque del puente");log(BootDiagnosis.Category(error));}
++            catch(Exception error){Stage("Error de arranque del puente");BootRecord.Mark(BootDiagnosis.Category(error));log(BootDiagnosis.Category(error));}
+             finally{connected=false;finished=true;}
+@@ -211,4 +229,4 @@
+                 {UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root};
+-                Stage("Iniciando OPUS");
+-                worker=Process.Start(info);
++                Stage("Iniciando OPUS");BootRecord.Mark("worker-starting");
++                worker=Process.Start(info);BootRecord.Mark("worker-started");
+                 if(worker==null)throw new IOException("worker start");
+@@ -245,3 +263,3 @@
+                                 if(status.Schema!="unity-ra-status-v1"||status.Game!=gameHash||status.Plan!=owner.Plan)throw new IOException("status identity");
+-                                connected=true;released=released||status.Released;nextStatus=DateTime.UtcNow.AddMilliseconds(500);
++                                if(!connected)BootRecord.Mark("worker-connected");connected=true;released=released||status.Released;nextStatus=DateTime.UtcNow.AddMilliseconds(500);
+                                 lock(sync){view=new WorkerView{State=status.State,Connected=true,Prepared=status.Prepared,CacheHits=status.CacheHits,Rejected=status.Rejected,Pending=status.Pending,InitialTotal=status.InitialTotal,InitialPending=status.InitialPending,RejectionSummary=RejectionSummary.Format(status.RejectionReasons)};statusAt=DateTime.UtcNow;}
+@@ -274,2 +292,3 @@
+                                     var k=pending.Dequeue();var j=jobs[k];
++                                    if(j.Reply!=null||j.Background)continue;
+                                     if(j.Retry<=DateTime.UtcNow){job=j;key=k;break;}
+@@ -277,2 +296,13 @@
+                                 }
++                                if(job==null)
++                                {
++                                    int backgroundCount=prefetch.Count;
++                                    while(backgroundCount-->0)
++                                    {
++                                        var k=prefetch.Dequeue();var j=jobs[k];
++                                        if(j.Reply!=null||!j.Background)continue;
++                                        if(j.Retry<=DateTime.UtcNow){job=j;key=k;break;}
++                                        prefetch.Enqueue(k);
++                                    }
++                                }
+                                 if(job==null)Monitor.Wait(sync,50);
+@@ -282,4 +312,4 @@
+                                 Reply answer;
+-                                try{answer=Wire.Decode<Reply>(Response(http,d,"/request",Wire.Encode(job.Unit)));}
+-                                catch{lock(sync){job.Retry=DateTime.UtcNow.AddMilliseconds(500);pending.Enqueue(key);}throw;}
++                                try{answer=Wire.Decode<Reply>(Response(http,d,job.Background?"/prefetch":"/request",Wire.Encode(job.Unit)));}
++                                catch{lock(sync){job.Retry=DateTime.UtcNow.AddMilliseconds(500);(job.Background?prefetch:pending).Enqueue(key);}throw;}
+                                 lock(sync)
+@@ -288,3 +318,3 @@
+                                     {
+-                                        if(++job.Attempts<300){job.Retry=DateTime.UtcNow.AddMilliseconds(120);pending.Enqueue(key);}
++                                        if(++job.Attempts<300){job.Retry=DateTime.UtcNow.AddMilliseconds(job.Background?500:120);(job.Background?prefetch:pending).Enqueue(key);}
+                                         else job.Reply=new Reply{State="rejected",Text=job.Unit.Text};
+@@ -293,2 +323,3 @@
+                                     else job.Reply=new Reply{State="rejected",Text=job.Unit.Text};
++                                    if(job.Reply!=null)runtimePrepared.Complete(job.Unit,job.Reply);
+                                 }
+@@ -306,3 +337,3 @@
+             }
+-            catch(Exception){Stage("Error de conexion: consultar Estado IA Traductora");log("RA06_LOCAL_BRIDGE_UNAVAILABLE");}
++            catch(Exception error){Stage("Error de conexion: consultar Estado IA Traductora");log(BootDiagnosis.Category(error));log("RA06_LOCAL_BRIDGE_UNAVAILABLE");}
+             finally{connected=false;}
+--- a/unity_ra_native/common/MonoTransport.cs
++++ b/unity_ra_native/common/MonoTransport.cs
+@@ -12,3 +12,3 @@
+             if(port<1024||port>65535||!Identity.IsSha(token)||
+-                (route!="/status"&&route!="/request"&&route!="/lookup"&&route!="/prepared"&&route!="/presentation"))throw new IOException("RA09_LOCAL_ARGUMENT");
++                (route!="/status"&&route!="/request"&&route!="/lookup"&&route!="/prefetch"&&route!="/prepared"&&route!="/presentation"))throw new IOException("RA09_LOCAL_ARGUMENT");
+             if(body!=null&&body.Length>32768)throw new IOException("RA09_LOCAL_BODY_LIMIT");
+@@ -36,3 +36,3 @@
+                 {
+-                    if(response!=null&&response.StatusCode==HttpStatusCode.BadRequest&&route=="/request")
++                    if(response!=null&&response.StatusCode==HttpStatusCode.BadRequest&&(route=="/request"||route=="/prefetch"))
+                         return Wire.Encode(new Reply{State="rejected",Text="",Origin="invalid-request"});
+--- a/unity_ra_native/common/UsefulPreparation.cs
++++ b/unity_ra_native/common/UsefulPreparation.cs
+@@ -8,2 +8,11 @@
+         public int Remaining(double elapsed){return started<0?25:Math.Max(0,(int)Math.Ceiling(25-(elapsed-started)));}
++        public string Phase(HudView view)
++        {
++            if(view==null)return "Iniciando complemento";
++            var w=view.Worker;
++            if(w==null||!w.Connected)return w==null?"Iniciando complemento":w.State;
++            if(view.Discovering)return "Localizando dialogos y componentes";
++            if(view.ScriptsPending>0||w.InitialPending>0||w.Pending>0)return "Preparando traducciones";
++            return "Comprobando recursos cargados";
++        }
+         public bool Visible(HudView view)
+@@ -12,16 +21,19 @@
+             var w=view.Worker;
+-            if(w==null||!w.Connected||w.AgeSeconds<0||w.AgeSeconds>5)return false;
+-            if(w.State=="failed"||w.State=="stopped"){complete=true;return false;}
+-            if(w.InitialTotal>0)
++            if(w!=null&&(w.State=="failed"||w.State=="stopped")){complete=true;return false;}
++            bool connected=w!=null&&w.Connected&&w.AgeSeconds>=0&&w.AgeSeconds<=5;
++            if(!connected)
+             {
+-                if(w.InitialPending<=0){complete=true;return false;}
++                if(started<0)started=view.Elapsed;
++                if(Remaining(view.Elapsed)==0){complete=true;return false;}
++                return true;
+             }
+-            else if(w.Pending<=0&&!view.Discovering)
++            bool work=view.Discovering||view.ScriptsPending>0||w.Pending>0||w.InitialPending>0;
++            if(!work)
+             {
++                if(started<0&&w.InitialTotal>0){complete=true;return false;}
+                 if(started<0)return false;
+                 if(quietSince<0)quietSince=view.Elapsed;
+-                if(view.Elapsed-quietSince>=2||Remaining(view.Elapsed)==0){complete=true;return false;}
++                if(view.Elapsed-quietSince>=2){complete=true;return false;}
+             }
+-            else quietSince=-1;
+-            if(started<0)started=view.Elapsed;
++            else {quietSince=-1;if(started<0)started=view.Elapsed;}
+             if(Remaining(view.Elapsed)==0){complete=true;return false;}
+--- a/unity_ra_native/il2cpp/Il2CppPlugin.cs
++++ b/unity_ra_native/il2cpp/Il2CppPlugin.cs
+@@ -8,3 +8,3 @@
+ {
+-    [BepInPlugin("pe.servidor.unityra","Unity RA","0.5.0")]
++    [BepInPlugin("pe.servidor.unityra","Unity RA","0.8.10")]
+     public sealed class Il2CppPlugin : BasePlugin
+@@ -13,2 +13,3 @@
+         {
++            BootRecord.Mark("il2cpp-plugin-load");
+             try
+@@ -18,3 +19,3 @@
+                 driver.Initialize(locale,s=>Log.LogInfo(s));
+-            }catch(Exception){Log.LogWarning("RA05_IL2CPP_STARTUP_UNAVAILABLE");}
++            }catch(Exception e){BootRecord.Mark(BootDiagnosis.Category(e));Log.LogWarning(BootDiagnosis.Category(e));Log.LogWarning("RA05_IL2CPP_STARTUP_UNAVAILABLE");}
+         }
+@@ -23,3 +24,7 @@
+     {
++#if RA_GENUINE_IL2CPP
++        Il2CppSession session;
++#else
+         UnitySession session;
++#endif
+         Action<string> report;
+@@ -30,4 +35,14 @@
+         internal void Initialize(string locale,Action<string> log)
+-        {report=log;session=new UnitySession("IL2CPP",locale,log);}
++        {
++            report=log;
++#if RA_GENUINE_IL2CPP
++            session=new Il2CppSession(locale,log);
++#else
++            session=new UnitySession("IL2CPP",locale,log);
++#endif
++        }
+         void Update(){if(session!=null)try{session.Tick();}catch(Exception){if(report!=null)report("RA05_SCAN_FAILED");}}
++#if RA_GENUINE_IL2CPP
++        void OnGUI(){if(session!=null)try{session.Draw();}catch(Exception e){session.HudFailure(e);}}
++#endif
+         void OnDestroy(){if(session!=null)session.Dispose();}
+--- a/unity_ra_native/il2cpp/UnityRA.IL2CPP.csproj
++++ b/unity_ra_native/il2cpp/UnityRA.IL2CPP.csproj
+@@ -1,6 +1,5 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+-  <PropertyGroup><TargetFramework Condition="'$(TargetFramework)'==''">net6.0</TargetFramework><AssemblyName>UnityRA.IL2CPP</AssemblyName><DefineConstants>$(DefineConstants);RA_IL2CPP</DefineConstants></PropertyGroup>
+-  <Import Project="../NativeProfile.props"/>
++  <PropertyGroup><TargetFramework>net6.0</TargetFramework><AssemblyName>UnityRA.IL2CPP</AssemblyName><LangVersion>latest</LangVersion><EnableDefaultCompileItems>false</EnableDefaultCompileItems><Nullable>disable</Nullable><DefineConstants>RA_IL2CPP;RA_GENUINE_IL2CPP</DefineConstants></PropertyGroup>
+   <ItemGroup>
+-    <Compile Include="Il2CppPlugin.cs"/>
++    <Compile Include="../common/*.cs"/><Compile Include="Il2CppPlugin.cs"/><Compile Include="DynamicIl2Cpp.cs"/>
+     <Reference Include="BepInEx.Core"><HintPath>$(LoaderReferences)/BepInEx.Core.dll</HintPath><Private>false</Private></Reference>
+@@ -8,7 +7,7 @@
+     <Reference Include="Il2CppInterop.Runtime"><HintPath>$(LoaderReferences)/Il2CppInterop.Runtime.dll</HintPath><Private>false</Private></Reference>
+-    <Reference Include="Il2Cppmscorlib" Condition="Exists('$(GameReferences)/Il2Cppmscorlib.dll')"><HintPath>$(GameReferences)/Il2Cppmscorlib.dll</HintPath><Private>false</Private></Reference>
++    <Reference Include="Il2CppInterop.Common"><HintPath>$(LoaderReferences)/Il2CppInterop.Common.dll</HintPath><Private>false</Private></Reference>
++    <Reference Include="0Harmony"><HintPath>$(LoaderReferences)/0Harmony.dll</HintPath><Private>false</Private></Reference>
++    <Reference Include="Il2Cppmscorlib"><HintPath>$(GameReferences)/Il2Cppmscorlib.dll</HintPath><Private>false</Private></Reference>
++    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameReferences)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+   </ItemGroup>
+-  <Target Name="RequireIl2CppLoader" BeforeTargets="ResolveReferences">
+-    <Error Condition="!Exists('$(LoaderReferences)/BepInEx.Unity.IL2CPP.dll') or !Exists('$(LoaderReferences)/Il2CppInterop.Runtime.dll')" Text="BepInEx IL2CPP/interop references missing"/>
+-  </Target>
+ </Project>
+--- a/unity_ra_native/mono/MonoPlugin.cs
++++ b/unity_ra_native/mono/MonoPlugin.cs
+@@ -6,3 +6,3 @@
+     // BepInEx 5 Mono. The references are supplied by the exact game/profile.
+-    [BepInPlugin("pe.servidor.unityra","Unity RA","0.8.9")]
++    [BepInPlugin("pe.servidor.unityra","Unity RA","0.8.10")]
+     public sealed class MonoPlugin : BaseUnityPlugin
+@@ -10,4 +10,8 @@
+         UnitySession session;
++        readonly LiveHud bootHud=new LiveHud();
++        string bootFailure="Arranque pendiente";
++        readonly System.Diagnostics.Stopwatch bootClock=System.Diagnostics.Stopwatch.StartNew();
+         void Awake()
+         {
++            BootRecord.Mark("plugin-awake");
+             try
+@@ -18,7 +22,7 @@
+                 session=new UnitySession("Mono",setting.Value,s=>Logger.LogInfo(s),value=>setting.Value=value);
+-            }catch(Exception error){Logger.LogWarning(BootDiagnosis.Category(error));Logger.LogWarning("RA05_STARTUP_UNAVAILABLE");}
++            }catch(Exception error){bootFailure=BootDiagnosis.Category(error);BootRecord.Mark(bootFailure);Logger.LogWarning(BootDiagnosis.Category(error));Logger.LogWarning("RA05_STARTUP_UNAVAILABLE");}
+         }
+-        void Update(){if(session!=null)try{session.Tick();}catch(Exception){Logger.LogWarning("RA05_SCAN_FAILED");}}
+-        bool hudError;
+-        void OnGUI(){if(session!=null)try{session.DrawHUD();}catch(Exception){if(!hudError){hudError=true;Logger.LogWarning("RA08_HUD_DRAW_FAILED");}}}
++        bool firstTick;void Update(){if(!firstTick){firstTick=true;BootRecord.Mark("plugin-update");}if(session!=null)try{session.Tick();}catch(Exception){Logger.LogWarning("RA05_SCAN_FAILED");}}
++        bool hudError,hudReady;
++        void OnGUI(){try{if(session!=null)session.DrawHUD();else bootHud.Draw(new HudView{Worker=new WorkerView{State=bootFailure},Elapsed=bootClock.Elapsed.TotalSeconds},_=>{});if(!hudReady){hudReady=true;BootRecord.Mark("hud-visible");}}catch(Exception){if(!hudError){hudError=true;Logger.LogWarning("RA08_HUD_DRAW_FAILED");BootRecord.Mark("hud-failed");}}}
+         void OnDestroy(){if(session!=null)session.Dispose();}
+--- a/unity_ra_native/mono/UnityRA.Mono.csproj
++++ b/unity_ra_native/mono/UnityRA.Mono.csproj
+@@ -1,3 +1,3 @@
+ <Project Sdk="Microsoft.NET.Sdk">
+-  <PropertyGroup><TargetFramework Condition="'$(TargetFramework)'==''">netstandard2.0</TargetFramework><AssemblyName>UnityRA.Mono</AssemblyName></PropertyGroup>
++  <PropertyGroup><TargetFramework Condition="'$(TargetFramework)'==''">net46</TargetFramework><AssemblyName>UnityRA.Mono</AssemblyName></PropertyGroup>
+   <Import Project="../NativeProfile.props"/>
+@@ -7,2 +7,3 @@
+     <Compile Include="MonoPlugin.cs"/>
++    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net46" Version="1.0.3" PrivateAssets="all"/>
+     <Reference Include="BepInEx"><HintPath>$(LoaderReferences)/BepInEx.dll</HintPath><Private>false</Private></Reference>
+--- a/unity_ra_native/tests/Contracts.csproj
++++ b/unity_ra_native/tests/Contracts.csproj
+@@ -8,3 +8,3 @@
+     <Compile Include="../common/*.cs"/>
+-    <Compile Include="Program.cs"/><Compile Include="Fix3Contracts.cs"/><Compile Include="Fix4Contracts.cs"/><Compile Include="Fix5Contracts.cs"/><Compile Include="Fix6Contracts.cs"/><Compile Include="Fix7Contracts.cs"/><Compile Include="Fix8Contracts.cs"/><Compile Include="Fix9Contracts.cs"/>
++    <Compile Include="Program.cs"/><Compile Include="Fix3Contracts.cs"/><Compile Include="Fix4Contracts.cs"/><Compile Include="Fix5Contracts.cs"/><Compile Include="Fix6Contracts.cs"/><Compile Include="Fix7Contracts.cs"/><Compile Include="Fix8Contracts.cs"/><Compile Include="Fix9Contracts.cs"/><Compile Include="Fix10Contracts.cs"/>
+   </ItemGroup>
+--- a/unity_ra_native/tests/Fix6Contracts.cs
++++ b/unity_ra_native/tests/Fix6Contracts.cs
+@@ -22,3 +22,4 @@
+         var prep=new UsefulPreparation();var v=new HudView{Elapsed=1,Worker=new WorkerView{Connected=false}};
+-        Need(!prep.Visible(v),"fake countdown before connection");
++        Need(prep.Visible(v),"bootstrap discovery indicator missing");
++        prep=new UsefulPreparation();
+         v.Worker=new WorkerView{Connected=true,AgeSeconds=0,InitialTotal=12,InitialPending=0,Pending=0,State="idle"};
+@@ -28,3 +29,4 @@
+         Need(prep.Visible(v),"cold preparation missing");v.Elapsed=2;Need(prep.Remaining(v.Elapsed)==24,"timer after pending work");
+-        v.Worker.InitialPending=0;Need(!prep.Visible(v),"completed preparation stayed open");
++        v.Worker.InitialPending=0;v.Worker.Pending=0;Need(prep.Visible(v),"quiet grace missing");
++        v.Elapsed=4;Need(!prep.Visible(v),"completed preparation stayed open");
+         prep=new UsefulPreparation();v.Elapsed=100;v.Worker.InitialPending=10;Need(prep.Visible(v),"late actual startup");
+--- a/unity_ra_native/tests/NativeShims.csproj
++++ b/unity_ra_native/tests/NativeShims.csproj
+@@ -14,3 +14,3 @@
+     <Compile Include="HookApiShims.cs"/><Compile Include="NativeFix7Tests.cs"/><Compile Include="NativeFix8Tests.cs"/><Compile Include="WriteHookTests.cs"/>
+-    <Compile Include="Fix3Contracts.cs"/><Compile Include="Fix4Contracts.cs"/><Compile Include="Fix5Contracts.cs"/><Compile Include="Fix6Contracts.cs"/><Compile Include="Fix7Contracts.cs"/><Compile Include="Fix8Contracts.cs"/><Compile Include="Fix9Contracts.cs"/><Compile Include="LiveHudShims.cs"/><Compile Include="LiveHudTests.cs"/>
++    <Compile Include="Fix3Contracts.cs"/><Compile Include="Fix4Contracts.cs"/><Compile Include="Fix5Contracts.cs"/><Compile Include="Fix6Contracts.cs"/><Compile Include="Fix7Contracts.cs"/><Compile Include="Fix8Contracts.cs"/><Compile Include="Fix9Contracts.cs"/><Compile Include="Fix10Contracts.cs"/><Compile Include="LiveHudShims.cs"/><Compile Include="LiveHudTests.cs"/>
+     <Compile Include="../common/*.cs"/><Compile Include="../unity/*.cs"/>
+--- a/unity_ra_native/tests/Program.cs
++++ b/unity_ra_native/tests/Program.cs
+@@ -96,3 +96,3 @@
+     }
+-    static void Main(){Fix9Contracts.Run();Fix8Contracts.Run();
++    static void Main(){Fix10Contracts.Run();Fix9Contracts.Run();Fix8Contracts.Run();
+ #if RA_SHIM && RA_REFLECT_UI && !RA_IL2CPP
+--- a/unity_ra_native/unity/LiveHud.cs
++++ b/unity_ra_native/unity/LiveHud.cs
+@@ -28,11 +28,11 @@
+                 {
+-                    GUI.Box(new Rect(x,54,width,105),"");
++                    GUI.Box(new Rect(x,54,width,129),"");
+                     var w=v.Worker??new WorkerView();
+-                    string message="Preparacion inicial: "+preparation.Remaining(v.Elapsed)+" s\nPrecargados: "+v.PreparedInClient+" | En cola: "+w.Pending;
++                    string message="Preparacion inicial: "+preparation.Remaining(v.Elapsed)+" s\n"+preparation.Phase(v)+"\nPrecargados: "+(v.PreparedInClient+v.ScriptsPrepared)+" | En cola: "+(w.Pending+v.ScriptsPending);
+                     if(!w.Connected)message+=" | Conectando IA";
+-                    GUI.Label(new Rect(x+12,62,width-24,58),message,style);
+-                    if(GUI.Button(new Rect(x+12,124,width-24,27),"Continuar sin esperar"))skip=true;
++                    GUI.Label(new Rect(x+12,62,width-24,84),message,style);
++                    if(GUI.Button(new Rect(x+12,148,width-24,27),"Continuar sin esperar"))skip=true;
+                 }
+                 if(!expanded)return;
+-                float y=preparing?166:54;
++                float y=preparing?190:54;
+                 GUI.Box(new Rect(x,y,width,360),"");
+--- a/unity_ra_native/unity/RuntimeObjectIndex.cs
++++ b/unity_ra_native/unity/RuntimeObjectIndex.cs
+@@ -57,2 +57,3 @@
+             if(c==null||c.gameObject==null)return;
++            ScriptDialoguePreparation.Track(c);
+             var target=IsInput(c)?inputs:IsText(c)?texts:null;if(target==null)return;
+@@ -196,2 +197,3 @@
+             if(started)AppDomain.CurrentDomain.AssemblyLoad-=AssemblyLoaded;
++            ScriptDialoguePreparation.Reset();
+             texts.Clear();inputs.Clear();types.Clear();started=false;invalid=false;typesDirty=false;privacyReady=false;textsBootstrapped=false;
+--- a/unity_ra_native/unity/UnitySurfaces.cs
++++ b/unity_ra_native/unity/UnitySurfaces.cs
+@@ -405,2 +405,5 @@
+                 scanner.PumpPending(presentation,()=>frame.Elapsed.TotalMilliseconds<2);
++#if RA_REFLECT_UI && !RA_IL2CPP
++                ScriptDialoguePreparation.Pump(bridge,presentation.SourceLocale,()=>frame.Elapsed.TotalMilliseconds<1);
++#endif
+                 if(cursor>=batch.Count&&now>=nextScan&&frame.Elapsed.TotalMilliseconds<2)
+@@ -450,3 +453,4 @@
+ #if RA_REFLECT_UI && !RA_IL2CPP
+-                Discovering=!RuntimeObjectIndex.Complete,
++                Discovering=!RuntimeObjectIndex.Complete||ScriptDialoguePreparation.Busy,
++                ScriptsLocated=ScriptDialoguePreparation.Located,ScriptsPrepared=bridge.PreparedRuntimeCount,ScriptsPending=bridge.PendingRuntimeCount,
+ #endif
+--- a/worker/unity_ra_runtime.py
++++ b/worker/unity_ra_runtime.py
+@@ -772,3 +772,3 @@
+ 
+-    def lookup(self,u,request=False):
++    def lookup(self,u,request=False,prepare=False):
+         k=u.key(self.identity,self.game)
+@@ -786,4 +786,4 @@
+                 return {"state":"rejected","text":u.text}
+-            if request and not self.stopping:
+-                self._enqueue(replace(u,priority=0,spanish=""))
++            if (request or prepare) and not self.stopping:
++                self._enqueue(replace(u,priority=0 if request else 20,spanish=""))
+             return {"state":"pending" if k in self.queue or k in self.active else "not-prepared","text":u.text}
+@@ -962,3 +962,3 @@
+                 return self.send_json(403,{"error":"IA_UNITY_RA_AUTH"})
+-            if self.path not in ("/lookup","/request","/presentation","/prepared"):
++            if self.path not in ("/lookup","/request","/prefetch","/presentation","/prepared"):
+                 return self.send_json(404,{"error":"IA_UNITY_RA_ROUTE"})
+@@ -978,3 +978,3 @@
+                     u=read_unit(data,planned=False)
+-                    answer=service.lookup(u,request=self.path=="/request")
++                    answer=service.lookup(u,request=self.path=="/request",prepare=self.path=="/prefetch")
+             except (ValueError,TypeError,UnicodeError,RecursionError):
