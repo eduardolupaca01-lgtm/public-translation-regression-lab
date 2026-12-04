@@ -1,0 +1,318 @@
+--- a/cmd/servidor/ui_unity_ra_windows.go
++++ b/cmd/servidor/ui_unity_ra_windows.go
+@@ -31,3 +31,3 @@
+  ui.unityRARecover=iaControl(h,"BUTTON","Restaurar Unity",iaWSDisabled,501,710,274,36,iaCmdUnityRARecover)
+- iaUnityRALog(ui,"[UNITY_RA_LISTA] RA07: integración y diagnóstico. Solo perfiles certificados.")
++ iaUnityRALog(ui,"[UNITY_RA_LISTA] RA08 Fix11: instalación experimental, conexión local y diagnóstico de arranque.")
+ }
+@@ -79,2 +79,3 @@
+   if e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
++  out.log+="\r\n"+unityra.ActivationSummary(selected,a)
+   state:=unityra.InspectDeployment(selected,a);out.log+="\r\n"+state.Summary()+"\r\n"+unityra.PreparationSummary(selected)
+@@ -97,3 +98,3 @@
+  if e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
+- out.log+="\r\n"+a.Summary()
++ out.log+="\r\n"+a.Summary()+"\r\n"+unityra.ActivationSummary(selected,a)
+  if e=unityra.CheckInstallReady(selected,a);e!=nil{out.log+="\r\n[UNITY_RA_"+unityra.SafeDeploymentError(e)+"]";return out}
+@@ -119,3 +120,3 @@
+  question:="¿Instalar o reanudar Unity RA en esta COPIA cerrada del juego?\nSe conservarán archivos verificados y memoria. No se sobrescribirán originales."
+- if !restore{if p,e:=unityra.InstallProfile(unityra.Inspect(selected));e==nil&&unityra.IsExperimentalPin(p){question="Unity RA08 EXPERIMENTAL (Mono). No se garantiza compatibilidad. Instalar únicamente en una copia cerrada y desechable. ¿Continuar?"}}
++ if !restore{if p,e:=unityra.InstallProfile(unityra.Inspect(selected));e==nil&&unityra.IsExperimentalPin(p){question="Unity RA08 EXPERIMENTAL. No se garantiza compatibilidad. Instalar únicamente en una copia cerrada y desechable. ¿Continuar?"}}
+  if restore{question="¿Restaurar esta copia cerrada?\nSolo se retirarán los archivos propios verificados."}
+--- a/tools/probe_unity_ra07_package.py
++++ b/tools/probe_unity_ra07_package.py
+@@ -3,4 +3,4 @@
+ 
+-The parent is a purpose-built waiting process, not Unity. The adapter
+-files are inert sentinels and are never loaded. This is not a certification
++The parent is a purpose-built waiting process, not Unity. The adapter files can come from the actual bundled archive (mandatory in Fix11),
++but the parent never loads Unity or these adapters. This is not a certification
+ tool and cannot change the compiled release catalog.
+@@ -23,2 +23,4 @@
+ import sys
++import io
++import stat
+ 
+@@ -78,3 +80,37 @@
+ 
+-def make_fixture(root,parent_fixture,package):
++def adapter_payload(package,require_native=False):
++    """Use every file from the genuine pinned Mono archive. A sentinel-only lab
++    cannot detect mismatches between installer and worker authorization."""
++    key="unity-ra/ra08-mono-x64.zip"
++    with zipfile.ZipFile(package) as z:
++        if key not in z.namelist():
++            if require_native:fail("REAL_ADAPTER_MISSING")
++            return None,None
++        info=z.getinfo(key)
++        if info.file_size>128<<20:fail("REAL_ADAPTER_LIMIT")
++        manifest=json.loads(z.read("manifest.json"))
++        raw=z.read(key)
++        want=manifest["files"].get(key)
++        actual=hashlib.sha256(raw).hexdigest()
++        if actual!=want:fail("REAL_ADAPTER_HASH")
++    payload={};total=0;seen=set()
++    with zipfile.ZipFile(io.BytesIO(raw)) as nested:
++        for item in nested.infolist():
++            n=item.filename
++            if (not n or n.startswith("/") or "\\" in n or ":" in n
++                or any(x in ("",".","..") for x in n.split("/"))
++                or n.casefold() in seen or item.is_dir()
++                or stat.S_IFMT(item.external_attr>>16) not in (0,stat.S_IFREG)):
++                fail("REAL_ADAPTER_PATH")
++            if not (n in ("winhttp.dll","doorstop_config.ini",".doorstop_version","BepInEx/patchers/UnityRA.Boot.dll")
++                    or n.startswith(("BepInEx/core/","BepInEx/plugins/UnityRA/"))):fail("REAL_ADAPTER_PATH")
++            total+=item.file_size
++            if not 0<item.file_size<=64<<20 or total>256<<20 or len(payload)>=2048:fail("REAL_ADAPTER_LIMIT")
++            seen.add(n.casefold());payload[n]=nested.read(item)
++    required={"winhttp.dll","doorstop_config.ini","BepInEx/core/BepInEx.dll",
++              "BepInEx/plugins/UnityRA/UnityRA.Mono.dll","BepInEx/patchers/UnityRA.Boot.dll"}
++    if not required<=set(payload):fail("REAL_ADAPTER_INCOMPLETE")
++    return payload,actual
++
++def make_fixture(root,parent_fixture,package,require_native=False):
+     game=root/"Game.exe";shutil.copyfile(parent_fixture,game)
+@@ -85,7 +121,11 @@
+     (side/"payload").mkdir()
+-    # Inert files, never interpreted as DLLs. Start the waiting process
+-    # before publishing them and never start a real player with them.
++    payload,archive_sha=adapter_payload(package,require_native)
++    if payload is None:
++        # Legacy RA07-only fixtures remain explicit; Fix11 CI forbids this fallback.
++        payload={n:("RA07 laboratory sentinel, NOT executable: "+n).encode() for n in
++                 ("BepInEx/core/BepInEx.dll","BepInEx/plugins/UnityRA/UnityRA.Mono.dll","doorstop_config.ini","winhttp.dll")}
++        archive_sha="a"*64
+     files=[]
+-    for index,name in enumerate(("BepInEx/core/BepInEx.dll","BepInEx/plugins/UnityRA/UnityRA.Mono.dll","doorstop_config.ini","winhttp.dll")):
+-        data=("RA07 laboratory sentinel, NOT executable: "+name).encode()
++    for index,name in enumerate(sorted(payload,key=lambda n:(n=="winhttp.dll",n))):
++        data=payload[name]
+         staged=side/"payload"/("%04d.bin"%index)
+@@ -94,3 +134,3 @@
+     receipt={"Schema":"unity-ra-deployment-v1","Profile":"ra07-lab-not-certified",
+-             "ArchiveSHA256":"a"*64,"EXE":game.name,"GameSHA256":game_sha,"Files":files}
++             "ArchiveSHA256":archive_sha,"EXE":game.name,"GameSHA256":game_sha,"Files":files}
+     record(side/"deployment.json",receipt)
+@@ -279,2 +319,3 @@
+     p.add_argument("--report",type=Path,required=True)
++    p.add_argument("--require-native-adapter",action="store_true")
+     args=p.parse_args()
+@@ -289,3 +330,3 @@
+         root=Path(tmp)/"laboratorio-日本語";root.mkdir()
+-        game,side,units,files,game_sha=make_fixture(root,args.parent_fixture,args.package)
++        game,side,units,files,game_sha=make_fixture(root,args.parent_fixture,args.package,args.require_native_adapter)
+         cold=run_session(game,side,units,files,game_sha,False)
+@@ -294,2 +335,4 @@
+         if sha(game)!=game_sha or (root/"Game_Data"/"saves"/"original.save").read_bytes()!=b"RA07 fixture original save":fail("ORIGINAL_CHANGED")
++    if args.require_native_adapter:
++        print("RA11_GENUINE_DEPLOYMENT_WORKER_COLD_WARM_PASS files="+str(len(files)),flush=True)
+     result={"schema":"unity-ra07-worker-lab-v1","package_sha256":sha(args.package),"cold":cold,"warm":warm,
+--- a/unity_ra/boot_report.go
++++ b/unity_ra/boot_report.go
+@@ -7,3 +7,3 @@
+  var r struct{Schema string `json:"schema"`; Revision string `json:"revision"`;PID int `json:"pid"`;Ticks int64 `json:"utc_ticks"`;Phase string `json:"phase"`}
+- if json.Unmarshal(b,&r)!=nil||r.Schema!="unity-ra-boot-v1"||r.Revision!="0.8.10"||r.PID<=0||r.Ticks<=0||!bootPhase.MatchString(r.Phase){return "\r\n[UNITY_RA_BOOT_REPORT_INVALID]"}
++ if json.Unmarshal(b,&r)!=nil||r.Schema!="unity-ra-boot-v1"||(r.Revision!="0.8.10"&&r.Revision!="0.8.11")||r.PID<=0||r.Ticks<=0||!bootPhase.MatchString(r.Phase){return "\r\n[UNITY_RA_BOOT_REPORT_INVALID]"}
+  return fmt.Sprintf("\r\n[UNITY_RA_BOOT_LAST_REPORT] version: %s | fase: %s | PID del informe: %d",r.Revision,r.Phase,r.PID)
+--- a/unity_ra/deployment.go
++++ b/unity_ra/deployment.go
+@@ -115,2 +115,3 @@
+  s:=DeploymentState{State:"blocked",Code:"DEPLOYMENT_UNVERIFIED"}
++ var bindError error;a,bindError=bindActivation(exe,a);if bindError!=nil{s.Code=deploymentCode(bindError);return s}
+  if a==nil{return s};s.Profile=a.pin.ID;s.Expected=len(a.files)
+@@ -141,2 +142,3 @@
+  if a==nil||guard==nil{return errors.New("ADAPTER_NOT_AVAILABLE")}
++ var bindError error;a,bindError=bindActivation(exe,a);if bindError!=nil{return bindError}
+  root:=filepath.Dir(exe);if !isDirectory(root){return errors.New("GAME_ROOT_UNSAFE")}
+@@ -183,3 +185,3 @@
+   if e=guard(exe);e!=nil{return e}
+-  if f.Name=="winhttp.dll"{if h,e:=checkGame(exe,a.pin);e!=nil||h!=gameSHA{return errors.New("GAME_CHANGED_DURING_INSTALL")}}
++  if f.Name=="winhttp.dll"||f.Name=="version.dll"{if h,e:=checkGame(exe,a.pin);e!=nil||h!=gameSHA{return errors.New("GAME_CHANGED_DURING_INSTALL")}}
+   exists,e:=targetPresence(root,f.Name);if e!=nil||exists{return errors.New("DESTINATION_CONFLICT")}
+@@ -199,2 +201,3 @@
+  if e:=authorizedAdapter(a);e!=nil{return e}
++ var bindError error;a,bindError=bindActivation(exe,a);if bindError!=nil{return bindError}
+  if !matchesPin(Inspect(exe),a.pin){return errors.New("GAME_PROFILE_MISMATCH")}
+@@ -224,2 +227,3 @@
+  if a==nil||guard==nil{return errors.New("ADAPTER_NOT_AVAILABLE")}
++ var bindError error;a,bindError=bindActivation(exe,a);if bindError!=nil{return bindError}
+  if e:=guard(exe);e!=nil{return e}
+--- a/unity_ra/probe.go
++++ b/unity_ra/probe.go
+@@ -149,3 +149,6 @@
+   b:=header(meta,8)
+-  if !hasAssembly||len(b)!=8||binary.LittleEndian.Uint32(b[:4])!=0xfab11baf||binary.LittleEndian.Uint32(b[4:])==0 {r.Code="IL2CPP_METADATA_INCOMPLETE";return r}
++  if reason,detail:=metadataDiagnosis(meta,hasAssembly,b);reason!="" {
++   r.Code="IL2CPP_METADATA_INCOMPLETE";r.Warnings=append(r.Warnings,"[UNITY_RA_"+reason+"] "+detail);return r
++  }
++  r.Evidence=append(r.Evidence,fmt.Sprintf("IL2CPP metadata version: %d",binary.LittleEndian.Uint32(b[4:])))
+   if architecture(gameAssembly)!=r.Architecture {r.Code="IL2CPP_ARCH_MISMATCH";return r}
+--- a/unity_ra_native/common/BootRecord.cs
++++ b/unity_ra_native/common/BootRecord.cs
+@@ -31,3 +31,3 @@
+                         if(File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return;
+-                        var raw="{\"schema\":\"unity-ra-boot-v1\",\"revision\":\"0.8.10\",\"pid\":"+self.Id+
++                        var raw="{\"schema\":\"unity-ra-boot-v1\",\"revision\":\"0.8.11\",\"pid\":"+self.Id+
+                             ",\"utc_ticks\":"+DateTime.UtcNow.Ticks+",\"phase\":\""+phase+"\"}";
+--- a/unity_ra_native/common/LiveState.cs
++++ b/unity_ra_native/common/LiveState.cs
+@@ -28,3 +28,3 @@
+             string state=w.Connected?"Conectada":w.State;
+-            return "IA Traductora - Unity RA08 | F10\n"+state+
++            return "IA Traductora - Unity RA08 Fix11 | F10\n"+state+
+                 " | Listos: "+(w.Prepared+w.CacheHits)+" | Pendientes: "+w.Pending+
+--- a/unity_ra_native/common/LocalBridge.cs
++++ b/unity_ra_native/common/LocalBridge.cs
+@@ -197,2 +197,3 @@
+             Process worker=null;
++            bool permanentFailure=false;
+             try
+@@ -227,3 +228,4 @@
+                 int pid;using(var self=Process.GetCurrentProcess())pid=self.Id;
+-                var info=new ProcessStartInfo(engine,"--unity-ra-exe "+Quote(exe)+" --unity-ra-session "+nonce+" --parent-pid "+pid)
++                var startupPath=Path.Combine(side,"startup-"+nonce+".json");
++                var info=new ProcessStartInfo(engine,"--unity-ra-exe "+Quote(exe)+" --unity-ra-session "+nonce+" --parent-pid "+pid+" --diagnostic-file "+Quote(startupPath))
+                 {UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root};
+@@ -247,3 +249,16 @@
+                 if(stopped){worker.Dispose();return false;}
+-                if(d==null)throw new IOException("worker not ready");
++                if(d==null)
++                {
++                    string code=worker.HasExited?"IA_UNITY_RA_WORKER_EXITED":"IA_UNITY_RA_STARTUP_TIMEOUT";
++                    if(File.Exists(startupPath))
++                    {
++                        code=StartupFailure.Parse(ReadBounded(startupPath,1024));
++                        // A last successful checkpoint must not be displayed as the failure.
++                        if(code.EndsWith("_VALIDATING",StringComparison.Ordinal)||code.EndsWith("_VERIFIED",StringComparison.Ordinal)||
++                            code.EndsWith("_READY",StringComparison.Ordinal))
++                            code=worker.HasExited?"IA_UNITY_RA_WORKER_EXITED_DURING_STARTUP":"IA_UNITY_RA_STARTUP_TIMEOUT";
++                    }
++                    permanentFailure=StartupFailure.Permanent(code);
++                    throw new WorkerStartupException(code);
++                }
+                 using(var http=new MonoTransport.Session())
+@@ -262,3 +277,3 @@
+                                 var status=Wire.Decode<Status>(Response(http,d,"/status",null));
+-                                if(status.Schema!="unity-ra-status-v1"||status.Game!=gameHash||status.Plan!=owner.Plan)throw new IOException("status identity");
++                                if(status.Schema!="unity-ra-status-v1"||status.Game!=gameHash||status.Plan!=owner.Plan)throw new InvalidDataException("status identity");
+                                 if(!connected)BootRecord.Mark("worker-connected");connected=true;released=released||status.Released;nextStatus=DateTime.UtcNow.AddMilliseconds(500);
+@@ -328,7 +343,10 @@
+                         }
+-                        catch(Exception)
++                        catch(Exception error)
+                         {
+                             connected=false;
+-                            if(++failures>=8)break;
+-                            Thread.Sleep(250);
++                            // Invalid identity or wire format is not a transient network failure.
++                            if(error is InvalidDataException||error is FormatException||error is InvalidOperationException)throw;
++                            if(++failures==8){Stage("Reconectando con el trabajador local");BootRecord.Mark("worker-reconnecting");}
++                            if(failures>=24)throw new WorkerStartupException("IA_UNITY_RA_LOCAL_CONNECTION_FAILED");
++                            Thread.Sleep(Math.Min(1000,failures*125));
+                         }
+@@ -337,3 +355,10 @@
+             }
+-            catch(Exception error){Stage("Error de conexion: consultar Estado IA Traductora");log(BootDiagnosis.Category(error));log("RA06_LOCAL_BRIDGE_UNAVAILABLE");}
++            catch(Exception error)
++            {
++                var failure=error as WorkerStartupException;
++                var code=failure==null?BootDiagnosis.Category(error):failure.Code;
++                permanentFailure=permanentFailure||StartupFailure.Permanent(code);
++                Stage("Error de inicio/conexion: "+code);BootRecord.Mark(code);
++                log(code);log("RA06_LOCAL_BRIDGE_UNAVAILABLE");
++            }
+             finally{connected=false;}
+@@ -347,3 +372,3 @@
+             }
+-            return !stopped&&exited;
++            return !stopped&&exited&&!permanentFailure;
+         }
+--- a/unity_ra_native/common/UsefulPreparation.cs
++++ b/unity_ra_native/common/UsefulPreparation.cs
+@@ -21,3 +21,3 @@
+             var w=view.Worker;
+-            if(w!=null&&(w.State=="failed"||w.State=="stopped")){complete=true;return false;}
++            if(w!=null&&(w.State=="failed"||w.State=="stopped"||(w.State!=null&&w.State.StartsWith("Error de inicio/conexion:",StringComparison.Ordinal)))){complete=true;return false;}
+             bool connected=w!=null&&w.Connected&&w.AgeSeconds>=0&&w.AgeSeconds<=5;
+--- a/unity_ra_native/il2cpp/Il2CppPlugin.cs
++++ b/unity_ra_native/il2cpp/Il2CppPlugin.cs
+@@ -8,3 +8,3 @@
+ {
+-    [BepInPlugin("pe.servidor.unityra","Unity RA","0.8.10")]
++    [BepInPlugin("pe.servidor.unityra","Unity RA","0.8.11")]
+     public sealed class Il2CppPlugin : BasePlugin
+--- a/unity_ra_native/mono/MonoPlugin.cs
++++ b/unity_ra_native/mono/MonoPlugin.cs
+@@ -6,3 +6,3 @@
+     // BepInEx 5 Mono. The references are supplied by the exact game/profile.
+-    [BepInPlugin("pe.servidor.unityra","Unity RA","0.8.10")]
++    [BepInPlugin("pe.servidor.unityra","Unity RA","0.8.11")]
+     public sealed class MonoPlugin : BaseUnityPlugin
+--- a/unity_ra_native/tests/Contracts.csproj
++++ b/unity_ra_native/tests/Contracts.csproj
+@@ -8,3 +8,3 @@
+     <Compile Include="../common/*.cs"/>
+-    <Compile Include="Program.cs"/><Compile Include="Fix3Contracts.cs"/><Compile Include="Fix4Contracts.cs"/><Compile Include="Fix5Contracts.cs"/><Compile Include="Fix6Contracts.cs"/><Compile Include="Fix7Contracts.cs"/><Compile Include="Fix8Contracts.cs"/><Compile Include="Fix9Contracts.cs"/><Compile Include="Fix10Contracts.cs"/>
++    <Compile Include="Program.cs"/><Compile Include="Fix3Contracts.cs"/><Compile Include="Fix4Contracts.cs"/><Compile Include="Fix5Contracts.cs"/><Compile Include="Fix6Contracts.cs"/><Compile Include="Fix7Contracts.cs"/><Compile Include="Fix8Contracts.cs"/><Compile Include="Fix9Contracts.cs"/><Compile Include="Fix10Contracts.cs"/><Compile Include="Fix11Contracts.cs"/>
+   </ItemGroup>
+--- a/unity_ra_native/tests/NativeShims.csproj
++++ b/unity_ra_native/tests/NativeShims.csproj
+@@ -14,3 +14,3 @@
+     <Compile Include="HookApiShims.cs"/><Compile Include="NativeFix7Tests.cs"/><Compile Include="NativeFix8Tests.cs"/><Compile Include="WriteHookTests.cs"/>
+-    <Compile Include="Fix3Contracts.cs"/><Compile Include="Fix4Contracts.cs"/><Compile Include="Fix5Contracts.cs"/><Compile Include="Fix6Contracts.cs"/><Compile Include="Fix7Contracts.cs"/><Compile Include="Fix8Contracts.cs"/><Compile Include="Fix9Contracts.cs"/><Compile Include="Fix10Contracts.cs"/><Compile Include="LiveHudShims.cs"/><Compile Include="LiveHudTests.cs"/>
++    <Compile Include="Fix3Contracts.cs"/><Compile Include="Fix4Contracts.cs"/><Compile Include="Fix5Contracts.cs"/><Compile Include="Fix6Contracts.cs"/><Compile Include="Fix7Contracts.cs"/><Compile Include="Fix8Contracts.cs"/><Compile Include="Fix9Contracts.cs"/><Compile Include="Fix10Contracts.cs"/><Compile Include="Fix11Contracts.cs"/><Compile Include="LiveHudShims.cs"/><Compile Include="LiveHudTests.cs"/>
+     <Compile Include="../common/*.cs"/><Compile Include="../unity/*.cs"/>
+--- a/unity_ra_native/tests/Program.cs
++++ b/unity_ra_native/tests/Program.cs
+@@ -96,3 +96,3 @@
+     }
+-    static void Main(){Fix10Contracts.Run();Fix9Contracts.Run();Fix8Contracts.Run();
++    static void Main(){Fix11Contracts.Run();Fix10Contracts.Run();Fix9Contracts.Run();Fix8Contracts.Run();
+ #if RA_SHIM && RA_REFLECT_UI && !RA_IL2CPP
+--- a/worker/IATraductora.py
++++ b/worker/IATraductora.py
+@@ -1301,4 +1301,6 @@
+             threads=min(2,max(1,(os.cpu_count() or 2)//2))
++            write_startup_code(args.diagnostic_file,"IA_UNITY_RA_INSTALLATION_VALIDATING")
+             run_unity_ra(args.unity_ra_exe,ra_engine,args.unity_ra_session,args.parent_pid,
+-                         lambda folder:NeuralOPUS(folder,pilot_threads=threads),native_quality_reason,started)
++                         lambda folder:NeuralOPUS(folder,pilot_threads=threads),native_quality_reason,started,
++                         checkpoint=lambda code:write_startup_code(args.diagnostic_file,code))
+             return
+--- a/worker/unity_ra_runtime.py
++++ b/worker/unity_ra_runtime.py
+@@ -339,3 +339,3 @@
+             fail("DEPLOYMENT_FILES")
+-        allowed = n in ("winhttp.dll", "doorstop_config.ini", ".doorstop_version") or n.startswith(("BepInEx/core/", "BepInEx/plugins/UnityRA/", "dotnet/"))
++        allowed = n in ("winhttp.dll", "version.dll", "doorstop_config.ini", ".doorstop_version", "BepInEx/patchers/UnityRA.Boot.dll") or n.startswith(("BepInEx/core/", "BepInEx/plugins/UnityRA/", "dotnet/"))
+         if not allowed:
+@@ -350,4 +350,12 @@
+             fail("DEPLOYMENT_NOT_ACTIVE")
+-    if "winhttp.dll" not in names or not ({"bepinex/plugins/unityra/unityra.mono.dll", "bepinex/plugins/unityra/unityra.il2cpp.dll"} & names):
++    if len({"winhttp.dll", "version.dll"} & names) != 1 or not ({"bepinex/plugins/unityra/unityra.mono.dll", "bepinex/plugins/unityra/unityra.il2cpp.dll"} & names):
+         fail("DEPLOYMENT_NOT_ACTIVE")
++    if "version.dll" in names and ("bepinex/plugins/unityra/unityra.mono.dll" not in names
++                                   or "bepinex/plugins/unityra/unityra.il2cpp.dll" in names):
++        fail("DEPLOYMENT_BACKEND_MISMATCH")
++    # The boot patcher belongs only to a Mono deployment, not to arbitrary patchers.
++    if "bepinex/patchers/unityra.boot.dll" in names and (
++            "bepinex/plugins/unityra/unityra.mono.dll" not in names
++            or "bepinex/plugins/unityra/unityra.il2cpp.dll" in names):
++        fail("DEPLOYMENT_BACKEND_MISMATCH")
+     owner = parse_json(checked_read(side / "translation-owner-v1.json", 65536))
+@@ -1085,3 +1093,3 @@
+ 
+-def run_unity_ra(exe,engine,nonce,parent,neural_factory,quality,started):
++def run_unity_ra(exe,engine,nonce,parent,neural_factory,quality,started,checkpoint=None):
+     if not isinstance(nonce,str) or not re.fullmatch(r"[0-9a-f]{32}",nonce) or exe.suffix.lower()!=".exe":
+@@ -1089,4 +1097,6 @@
+     exe,side,engine=installation_paths(exe,engine)
++    if checkpoint is not None: checkpoint("IA_UNITY_RA_INSTALLATION_VALIDATING")
+     with game_handle(exe,parent) as alive,session_lock(side):
+         side,game,plan_sha,identity,units=verified_installation(exe,engine)
++        if checkpoint is not None: checkpoint("IA_UNITY_RA_INSTALLATION_VERIFIED")
+         if not alive():
+@@ -1108,2 +1118,3 @@
+             published=True
++            if checkpoint is not None: checkpoint("IA_UNITY_RA_SESSION_READY")
+             service.start()
