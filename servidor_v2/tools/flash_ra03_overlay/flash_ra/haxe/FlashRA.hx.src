@@ -93,7 +93,7 @@ class FlashRA extends Sprite {
   var fps=Std.parseFloat(Std.string(p.fps));if(fps>=1&&fps<=240)stage.frameRate=fps;
   var w=Std.parseFloat(Std.string(p.w)),h=Std.parseFloat(Std.string(p.h));
   if(w>=100&&w<=8192)widthGame=w;if(h>=100&&h<=8192)heightGame=h;
-  stage.scaleMode=flash.display.StageScaleMode.SHOW_ALL;stage.align="";
+  stage.scaleMode=flash.display.StageScaleMode.SHOW_ALL;stage.align=flash.display.StageAlign.TOP_LEFT;
   started=flash.Lib.getTimer();lastActive=started;
   loader=new Loader();addChild(loader);
   loader.contentLoaderInfo.addEventListener(Event.COMPLETE,function(_){ready=true;state.phase="descubriendo";walk=[stage];nextDiscover=0;});

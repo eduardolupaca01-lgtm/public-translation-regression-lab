@@ -17,7 +17,7 @@
   },
   "flash_ra/haxe/FlashRA.hx": {
     "before": "7842802f7e04b0e45843c1da69531330346eef3e24a449a8c3106414ab79f038",
-    "after": "553c2333e649be6db9acd62bb5eacaf2adb159d7d4262089ab4f7a53efa74783"
+    "after": "858a72680e799774ddd990c81391ac602318fc92f38a579e12717cac9d3d9b06"
   },
   "flash_ra/install.go": {
     "before": "ce204b3ec4193b14d418418010181a90114445a42554fddd34a257ccbda53e4d",
