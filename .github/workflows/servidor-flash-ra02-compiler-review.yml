@@ -1,0 +1,38 @@
+name: FLASH RA02 original AS2 compiler review
+on:
+  push:
+    branches: [fix/servidor-flash-ra02-20261204]
+    paths: [.github/workflows/servidor-flash-ra02-compiler-review.yml]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Retrieve original compiler archives for license and format inspection
+        shell: python
+        run: |
+          import hashlib,json,os,urllib.request
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'as2-review';root.mkdir()
+          results=[]
+          for name in ('mtasc-1.15-linux-x86_64.tgz','mtasc-1.15-win.zip','mtasc-source-1.15.zip'):
+              url='https://downloads.sourceforge.net/project/mtasc/'+name
+              req=urllib.request.Request(url,headers={'User-Agent':'Servidor-Flash-build-review'})
+              with urllib.request.urlopen(req,timeout=60) as r: raw=r.read(4*1024*1024+1)
+              assert 1000<len(raw)<4*1024*1024
+              assert raw.startswith(b'PK') if name.endswith('.zip') else raw.startswith(b'\x1f\x8b')
+              (root/name).write_bytes(raw)
+              results.append({'name':name,'url':url,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()})
+          (root/'review.json').write_text(json.dumps(results,indent=2))
+          print(json.dumps(results,indent=2))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FLASH-RA02-AS2-compiler-review
+          path: ${{ runner.temp }}/as2-review/*
+          retention-days: 2
+          if-no-files-found: error
