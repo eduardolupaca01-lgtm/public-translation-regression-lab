@@ -1,0 +1,23 @@
+# Unity RA08 Fix7 — fuentes del juego, carga acotada y familias Mono
+
+Base: 6027091300697910fe8548336edc259efa592747. Revisión de los diagnósticos, memoria, data.unity3d, metadatos y ensamblados aportados por el propietario, sin ejecutar código del juego. Los archivos privados, diálogos, fuentes y rutas no forman parte de este commit.
+
+## Hallazgos
+La memoria local contiene traducciones completas de las cuatro frases de las nuevas capturas. También se localizaron sus originales en un TextAsset del paquete. El componente de diálogo de la escena usa una fuente TMP estática que no contiene caracteres españoles; el mismo juego tiene una fuente de recurso estándar con esos caracteres. El estado reporta 39 rechazos de fuente y cero fuentes auxiliares. Esto aporta una causa concreta de presentación, no una ausencia universal de textos. Los ensamblados incluyen también un animador de texto, pero su mera presencia no demuestra que todos los diálogos lo utilicen.
+
+El código de captura repetía consultas de protección/escaneo en cada frame con notificaciones. Parte de ese trabajo quedaba fuera del presupuesto del recorrido periódico. Los logs también advertían sobre intentos de parchear métodos heredados de TMP ya cubiertos por sus tipos base. El video enviado no aporta una comparación de FPS/frametime sin traductor: no se atribuye toda pausa ni se promete una ganancia de FPS medida.
+
+La política experimental de Unity 6 autorizaba dos revisiones exactas. El lector UnityFS limitaba el flag de padding 0x200 a Unity 6 y rechazaba paquetes de 2021 antes de inspeccionar su contenido. El resumen de rechazos no reconocía todas las categorías fijas producidas por el worker.
+
+## Cambios
+- Primero se prueba una fuente TMP existente en el juego: recurso estándar LiberationSans SDF y luego fuentes cargadas, con búsqueda acotada y cacheada. Solo se añade un respaldo si contiene el carácter solicitado y no introduce un ciclo. Se verifica que la fuente principal pueda resolverlo después. Se conservan referencias ajenas y se eliminan exclusivamente las propias al cerrar. No se reemplaza la fuente principal ni se distribuyen archivos de fuentes; el respaldo dinámico anterior queda como alternativa.
+- Captura de cambios y recorrido de componentes a un máximo de 20 pasadas por segundo; hasta 16 notificaciones por pasada y presupuesto compartido con el recorrido periódico. Las notificaciones se conservan entre pasadas y el guardado de revelado antes de dibujar no se retrasa. La enumeración de objetos Unity no es interrumpible: el presupuesto es cooperativo, no una garantía dura de 2 ms. Se mide el máximo observado. Los logs de resumen pasan a una vez cada cinco segundos. La animación y el reloj del juego no se modifican.
+- Los hooks enumeran miembros declarados en cada tipo, sin volver a parchear métodos heredados. Se mantiene el rollback limitado al adaptador.
+- Familias experimentales: Mono 2019.4 y 2020–2023 x86/x64, y 6000.x x64, revisiones finales/parche/beta (f/p/b), no listas de juegos concretos. Incluye 6000.3.10f1 y 6000.4.0b2 como intentos experimentales. Versiones alpha, familias mayores desconocidas, arquitecturas no disponibles e IL2CPP no se autorizan con el cargador Mono. Esto no certifica todas las versiones de Unity. Se mantienen los hashes, validación de arquitectura y restauración.
+- Padding UnityFS de revisiones 2020–2023 y 6000 validado con los mismos límites de estructura, tamaño, rango y compresión. No se ignoran flags desconocidos ni rutas inseguras.
+- Vocabulario de rechazo alineado con el worker; métricas de pasadas de captura y tiempo máximo en Estado IA Traductora. Sin textos del juego ni credenciales.
+
+## Pruebas y límites
+Ejecutar tools/apply_ra08_live_fix7.py dos veces antes de pruebas y compilación: compone Fix3–Fix6, valida los anclajes y comprueba el recibo SHA-256. Tests cubren fuentes existentes con glifos españoles, preservación de referencias ajenas, ciclos, límites de consulta, miembros heredados, versiones no enumeradas, variantes de bundles y telemetría. La compilación nativa usa el cargador real y el paquete se prueba con OPUS genuino. La aceptación visual y el rendimiento requieren repetir los juegos reales.
+
+No se añaden modelos, no se cambia la política de memoria Fix6 ni se elimina SQLite. Se conservan IA Traductora, preparación útil, contraseña de entrega y motores anteriores. Para cambiar el paquete utilizar una copia limpia cerrada, conservar el instalador previo para su restauración y no borrar manualmente memorias. Un juego sin un esquema de recursos reconocido todavía puede traducir texto capturado durante la partida; no se garantiza cobertura de todos los renderizadores o animadores personalizados.

@@ -1,0 +1,17 @@
+SERVIDOR — UNITY RA08 FIX7 EXPERIMENTAL
+
+Instalar solo en una copia limpia, cerrada y desechable del juego.
+Conservar el instalador anterior para restaurar su propia instalación.
+No renombrar ni borrar manualmente IA Traductora, BepInEx o sus memorias.
+
+Cambios: respaldo con fuentes existentes del juego, captura acotada,
+menos parches repetidos, lectura de bundles con padding 2020–2023,
+y perfiles experimentales por familias Mono (no por dos revisiones exactas).
+Unity 6000.x x64 incluye revisiones beta, con compatibilidad no certificada.
+IL2CPP y versiones fuera de las familias indicadas no usan el cargador Mono.
+
+La carpeta sigue siendo IA Traductora. La contraseña de entrega no cambia.
+No se cambia el reloj del juego ni los pesos OPUS. No hay garantía de FPS.
+Comprobar diálogos, nombres, acentos y animaciones; probar también reapertura.
+Copiar Estado IA Traductora y el diagnóstico F10 si algo no funciona.
+No compartir juegos completos, fuentes, credenciales ni archivos privados en GitHub.
