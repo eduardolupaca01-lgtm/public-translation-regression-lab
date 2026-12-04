@@ -58,6 +58,26 @@ class RA03Tests(unittest.TestCase):
                     with urllib.request.urlopen(base+'/game/movie.swf',timeout=5) as response:self.assertEqual(response.read(),raw)
                     self.assertEqual(rect(server.adapter)[:2],rect(movie_header(raw))[:2])
                 finally:server.shutdown();server.server_close();session.close()
+    def test_warm_static_main_and_asset_preserve_original(self):
+        raw=static_fixture_start()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);main=root/'main.swf';asset=root/'scene.swf'
+            main.write_bytes(raw);asset.write_bytes(raw)
+            session=Session(root,{'original_sha256':'a'*64,'backend':'AVM1'},lambda _:Neural(),lambda *a:None)
+            session.memory.put('en','Start','Inicio')
+            server=BridgeServer(session,root,'main.swf',fixture(False),'b'*64)
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                base=f'http://127.0.0.1:{server.server_port}/'+('b'*64)
+                for name in ('main.swf','scene.swf'):
+                    with urllib.request.urlopen(base+'/game/'+name,timeout=5) as response:
+                        self.assertIn(b'Inicio\0',decode_payload(response.read()))
+                self.assertEqual(main.read_bytes(),raw);self.assertEqual(asset.read_bytes(),raw)
+                self.assertEqual(session.status['static_replacements'],1)
+                self.assertEqual(session.status['static_asset_replacements'],1)
+                self.assertTrue(session.submit('Inicio','en',True))
+                self.assertEqual(session.complete[('en','Inicio')],'')
+            finally:server.shutdown();server.server_close();session.close()
     def test_background_cannot_starve_live_fields(self):
         gate=threading.Event()
         def factory(_):

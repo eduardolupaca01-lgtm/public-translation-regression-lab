@@ -32,6 +32,8 @@ class FlashRA1 {
     var dismissed:Boolean=false;
     var preparationDone:Boolean=false;
     var loaded:Boolean=false;
+    var loadStarted:Boolean=false;
+    var gameLoader:MovieClipLoader;
     var state:Object;
     var keys:Object;
     var label:TextField;
@@ -61,8 +63,14 @@ class FlashRA1 {
         loader.addListener(listener);
         // Retain loader and listener until game assets have finished loading.
         root.__ia_loader=loader;root.__ia_listener=listener;
-        loader.loadClip(base+"/"+ticket+"/game/"+String(root.entry),game);
+        gameLoader=loader;
+        // Poll the bridge while the optional initial preparation runs.
+        // Start immediately on Continue, with a hard 25-second upper bound.
         root.onEnterFrame=function(){self.tick();};
+    }
+    function startGame():Void {
+        if(loadStarted)return;loadStarted=true;
+        gameLoader.loadClip(base+"/"+ticket+"/game/"+String(root.entry),game);
     }
     function button(parent:MovieClip,name:String,title:String,x:Number,y:Number,w:Number,fn:Function):MovieClip {
         var b:MovieClip=parent.createEmptyMovieClip(name,parent.getNextHighestDepth());
@@ -122,6 +130,12 @@ class FlashRA1 {
     }
     function tick():Void {
         var now:Number=getTimer();
+        if(!loadStarted){
+            var known:Boolean=state.static_candidates!=undefined;
+            var noStatic:Boolean=known&&Number(state.static_candidates)==0;
+            var done:Boolean=state.inventory_complete=="true"&&Number(state.pending)==0;
+            if(dismissed||now-started>=25000||noStatic||done)startGame();
+        }
         if(loaded&&now>=nextTick){
             var begin:Number=now;var n:Number=0;
             if(todo.length==0&&now>=nextWalk){serial++;todo.push(game);game.__ia_flash_walk=serial;for(var level:Number=1;level<=32;level++){var extra:Object=eval("_level"+level);if(typeof(extra)=="movieclip"&&extra!=root&&extra!=game){extra.__ia_flash_walk=serial;todo.push(extra);}}nextWalk=now+1500;}

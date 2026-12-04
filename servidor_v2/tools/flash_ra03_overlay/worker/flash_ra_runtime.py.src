@@ -127,7 +127,7 @@ class Session:
         self.memory=Memory(root,receipt['original_sha256']);self.lock=threading.RLock();self.stop=threading.Event()
         self.jobs=queue.PriorityQueue(4096);self.order=0;self.queued={};self.complete={};self.visible=set();self.deliveries=[]
         self.status={'phase':'iniciando OPUS local','ready':0,'pending':0,'memory':0,'rejected':0,'prepared':0,'inventory_complete':False,'inventory_partial':True}
-        self.telemetry={};self.last_activity=time.monotonic();self.ready=threading.Event()
+        self.telemetry={};self.static_outputs=set();self.last_activity=time.monotonic();self.ready=threading.Event()
         self.thread=threading.Thread(target=self.work,name='flash-local-opus',daemon=True);self.thread.start()
     def publish(self,mode,source,out):
         self.complete[(mode,source)]=out
@@ -137,6 +137,11 @@ class Session:
         if mode not in ('auto','en','ja') or not isinstance(source,str) or len(source)>4800:fail('REQUEST_INVALID')
         key=(mode,source)
         with self.lock:
+            # Translated static labels are already presented in Spanish. Do not feed them back into OPUS.
+            if visible and source in self.static_outputs:
+                if key not in self.visible:
+                    self.visible.add(key);self.publish(mode,source,'')
+                return True
             # Background inventory cannot exhaust the slots reserved for visible fields.
             if not visible and (len(self.queued)>=512 or len(self.complete)+len(self.queued)>=10000):return False
             if visible and key not in self.visible and len(self.visible)>=16000:return False
@@ -173,6 +178,12 @@ class Session:
             if ('auto',source) in self.complete:return self.complete[('auto',source)]
         out=self.memory.get(lang,source)
         return out if out and not self.quality(lang,source,out) else None
+    def playback_lookup(self,source):
+        out=self.static_lookup(source)
+        if out and out!=source:
+            with self.lock:
+                if len(self.static_outputs)<16000:self.static_outputs.add(out)
+        return out
     def work(self):
         try:
             self.neural=self.neural_factory(self.root/'engine');self.ready.set()
@@ -287,7 +298,7 @@ class BridgeServer(ThreadingHTTPServer):
         self.session=session;self.game=game;self.original=original;self.adapter=adapter;self.ticket=ticket
         self.entry=Path(original).stem+'.swf'
         self.slots=threading.BoundedSemaphore(8)
-        self.movie_lock=threading.Lock();self.main=None;self.main_path=game/original
+        self.movie_lock=threading.Lock();self.asset_lock=threading.Lock();self.asset_cache=collections.OrderedDict();self.asset_cache_bytes=0;self.main=None;self.main_path=game/original
         ordinary(self.main_path);size=self.main_path.stat().st_size
         if not 12<=size<=MAX_INPUT:fail('SIZE_LIMIT')
         # Projector trailer identifies the validated SWF byte span. No executable
@@ -305,7 +316,8 @@ class BridgeServer(ThreadingHTTPServer):
                     self.main_size=len(self.main)
             stream.seek(self.main_offset);prefix=self.main[:65536] if self.main is not None else stream.read(min(65536,self.main_size))
         head=movie_header(prefix)
-        self.static_allowed=session.receipt.get('backend')=='AVM1' and struct.unpack_from('<I',head,4)[0]<=STATIC_LIMIT
+        self.avm1=session.receipt.get('backend')=='AVM1'
+        self.static_allowed=self.avm1 and struct.unpack_from('<I',head,4)[0]<=STATIC_LIMIT
         if len(adapter)>=12:
             a=swf_bytes(adapter);_,_,pos=rect(a);_,_,moviepos=rect(head)
             a=bytearray(a[:8]+head[8:moviepos+2]+a[pos+2:])
@@ -325,16 +337,35 @@ class BridgeServer(ThreadingHTTPServer):
     def movie_copy(self):
         if not self.static_allowed:return self.main
         with self.movie_lock:
-            if self.main is None:
-                with self.main_path.open('rb') as f:
-                    f.seek(self.main_offset);raw=f.read(self.main_size)
+            if self.main is None or not getattr(self,'main_prepared',False):
+                if self.main is not None:raw=self.main
+                else:
+                    with self.main_path.open('rb') as f:
+                        f.seek(self.main_offset);raw=f.read(self.main_size)
                 try:
-                    self.main,count=private_movie(raw,self.session.static_lookup)
+                    self.main,count=private_movie(raw,self.session.playback_lookup)
                     with self.session.lock:self.session.status['static_replacements']=count
                 except (ValueError,OSError,FlashError,struct.error):
                     self.main=raw
                     with self.session.lock:self.session.status['static_copy_failed']=1
+                self.main_prepared=True
             return self.main
+    def asset_movie(self,rel,raw):
+        # Only validated SWF assets under the game's own directory reach here.
+        # Each private copy is stable for the session; cache memory is bounded.
+        if not self.avm1 or len(raw)>STATIC_LIMIT:return raw
+        with self.asset_lock:
+            if rel in self.asset_cache:
+                self.asset_cache.move_to_end(rel);return self.asset_cache[rel]
+            try:copy,count=private_movie(raw,self.session.playback_lookup)
+            except (ValueError,OSError,FlashError,struct.error):return raw
+            if not count:return raw
+            if len(copy)<=STATIC_LIMIT:
+                while self.asset_cache and self.asset_cache_bytes+len(copy)>STATIC_LIMIT:
+                    _,old=self.asset_cache.popitem(last=False);self.asset_cache_bytes-=len(old)
+                self.asset_cache[rel]=copy;self.asset_cache_bytes+=len(copy)
+            with self.session.lock:self.session.status['static_asset_replacements']=self.session.status.get('static_asset_replacements',0)+count
+            return copy
     def server_bind(self):
         # Never take over a Windows port already held by another process.
         if os.name=='nt':self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
@@ -383,6 +414,7 @@ class Handler(BaseHTTPRequestHandler):
             p=self.server.game/rel
             if p.suffix.lower() not in ASSETS:fail('PATH_DENIED')
             raw=bounded(p,64*1024*1024)
+            if p.suffix.lower()=='.swf':raw=self.server.asset_movie(rel,raw)
             kind='application/x-shockwave-flash' if p.suffix.lower()=='.swf' else mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
             self.send(200,raw,kind)
         except Exception:

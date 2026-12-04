@@ -328,7 +328,7 @@ func Status(selected string) string {
 			s += "\r\n[FLASH_LAST_REPORT] " + phase
 		}
 	}
-	for _, name := range []string{"ready", "pending", "memory", "rejected", "prepared", "inventory_deferred", "inventory_large_deferred", "static_candidates", "static_replacements", "static_copy_failed", "movie_bytes", "movie_uncompressed_bytes", "movie_requests", "asset_failures", "compatibility_only"} {
+	for _, name := range []string{"ready", "pending", "memory", "rejected", "prepared", "inventory_deferred", "inventory_large_deferred", "static_candidates", "static_replacements", "static_asset_replacements", "static_copy_failed", "movie_bytes", "movie_uncompressed_bytes", "movie_requests", "asset_failures", "compatibility_only"} {
 		if n, ok := report.Status[name].(float64); ok && n >= 0 && n < 1e10 {
 			s += fmt.Sprintf(" | %s: %.0f", name, n)
 		}
