@@ -51,6 +51,12 @@ def apply(root=ROOT):
             out.extend(source[cursor:at]);out.extend(after);cursor=at+oldn
         out.extend(source[cursor:]);updates[path]="".join(out)
     if not updates:raise RuntimeError("RA10_PATCH_EMPTY")
+    # Doorstop hosts CoreCLR directly. The pinned upstream distribution has no
+    # hostfxr; require the actual managed core library, not an unrelated host.
+    profile=updates.get("unity_ra/profiles.go","")
+    if profile.count('"dotnet/hostfxr.dll"')!=1:
+        raise RuntimeError("RA10_CORECLR_LAYOUT_ANCHOR")
+    updates["unity_ra/profiles.go"]=profile.replace('"dotnet/hostfxr.dll"','"dotnet/System.Private.CoreLib.dll"')
     for path in NEW_FILES:
         if not (root/path).is_file():raise RuntimeError("RA10_SOURCE_MISSING:"+path)
     for path,value in updates.items():(root/path).write_bytes(value.encode("utf-8"))

@@ -18,7 +18,7 @@ def compile_il2cpp(out):
     raw=download(RUNTIME_URL,64*1024*1024)
     if sha(raw)!=IL2CPP_LOADER:raise RuntimeError("RA10_IL2CPP_LOADER_HASH")
     payload={n:b for n,b in entries(raw) if n in ("winhttp.dll","doorstop_config.ini",".doorstop_version") or n.startswith(("BepInEx/core/","dotnet/"))}
-    required={"winhttp.dll","doorstop_config.ini","BepInEx/core/BepInEx.Unity.IL2CPP.dll","BepInEx/core/Il2CppInterop.Runtime.dll","dotnet/coreclr.dll","dotnet/hostfxr.dll"}
+    required={"winhttp.dll","doorstop_config.ini","BepInEx/core/BepInEx.Unity.IL2CPP.dll","BepInEx/core/Il2CppInterop.Runtime.dll","dotnet/coreclr.dll","dotnet/System.Private.CoreLib.dll"}
     if not required<=set(payload):raise RuntimeError("RA10_IL2CPP_RUNTIME_INCOMPLETE")
     work=out/"private-build"/"il2cpp-x64"
     for n,b in payload.items():
