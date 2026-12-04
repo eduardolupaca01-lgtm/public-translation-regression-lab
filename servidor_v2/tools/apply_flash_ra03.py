@@ -26,12 +26,12 @@ def apply(root=ROOT):
             if target.exists():raise RuntimeError('FLASH_RA03_NEW_FILE_EXISTS:'+path)
         elif sha(canonical(target.read_bytes()))!=entry['before']:
             raise RuntimeError('FLASH_RA03_BASE_CHANGED:'+path)
-        payload=canonical((root/'tools/flash_ra03_overlay'/path).read_bytes())
+        payload=canonical((root/'tools/flash_ra03_overlay'/(path+'.src')).read_bytes())
         if sha(payload)!=entry['after']:raise RuntimeError('FLASH_RA03_OVERLAY_CHANGED:'+path)
         updates[path]=payload
     for path,raw in updates.items():
         target=root/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
-    paths=set(old)|set(updates)|{'tools/flash_ra03_overlay/'+p for p in updates}|{'tools/apply_flash_ra03.py','tools/flash_ra03_sources.json','docs/FLASH_RA03_EXPERIMENTAL.md'}
+    paths=set(old)|set(updates)|{'tools/flash_ra03_overlay/'+p+'.src' for p in updates}|{'tools/apply_flash_ra03.py','tools/flash_ra03_sources.json','docs/FLASH_RA03_EXPERIMENTAL.md'}
     stamp.write_text(json.dumps({p:sha((root/p).read_bytes()) for p in sorted(paths)},sort_keys=True,indent=2)+'\n')
     print('FLASH_RA03_SOURCE_COMPOSED',len(paths))
 if __name__=='__main__':apply()
