@@ -1,8 +1,11 @@
 name: Unity RA08 composed source review
 on:
   push:
-    branches: [fix/servidor-unity-ra08-live-fix8-20261203]
-    paths: ['.github/workflows/servidor-unity-ra08-source-review.yml']
+    branches:
+      - fix/servidor-unity-ra08-live-fix8-20261203
+    paths:
+      - '.github/workflows/servidor-unity-ra08-source-review.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -17,8 +20,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Collect tracked public source only
-        run: |
-          git archive --format=zip --output=ra08-source.zip HEAD servidor_v2 .github/workflows
+        run: git archive --format=zip --output=ra08-source.zip HEAD servidor_v2 .github/workflows
       - uses: actions/upload-artifact@v4
         with:
           name: RA08-source-review-no-game-data
