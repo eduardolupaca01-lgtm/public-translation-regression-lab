@@ -1,0 +1,32 @@
+name: FLASH RA02 LZMA dependency review
+on:
+  push:
+    branches: [fix/servidor-flash-ra02-20261204]
+    paths: [.github/workflows/servidor-flash-ra02-lzma-review.yml]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Resolve the pinned module through Go checksum verification
+        run: |
+          mkdir -p "$RUNNER_TEMP/lzma-review"
+          go mod download -json github.com/ulikunitz/xz@v0.5.12 > "$RUNNER_TEMP/lzma-review/module.json"
+          python3 - <<'PY'
+          import json,os,shutil
+          from pathlib import Path
+          p=Path(os.environ['RUNNER_TEMP'])/'lzma-review';j=json.loads((p/'module.json').read_text())
+          assert not j.get('Error') and j['Version']=='v0.5.12' and j['Sum'].startswith('h1:')
+          for key,name in [('Zip','xz-v0.5.12.zip'),('GoMod','v0.5.12.mod'),('Info','v0.5.12.info')]:shutil.copyfile(j[key],p/name)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FLASH-RA02-LZMA-review
+          path: ${{ runner.temp }}/lzma-review/*
+          retention-days: 2
+          if-no-files-found: error
