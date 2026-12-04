@@ -1,0 +1,9 @@
+SERVIDOR UNITY RA08 FIX9 — EXPERIMENTAL MONO
+
+Misma contraseña de descarga. Instalar únicamente en una copia limpia y cerrada del juego. Conservar el instalador anterior para restaurar su propia instalación; no borrar manualmente IA Traductora ni su memoria.
+
+Fix9 conserva el rendimiento incremental de Fix8, unifica frases animadas y corrige narración literal entre signos angulares. Reduce dependencias de arranque en juegos Mono con bibliotecas recortadas. La preparación es opcional, hasta 25 segundos, vinculada a trabajo o descubrimiento real; no significa que el guion entero esté preparado.
+
+Familias experimentales sin cambios: Mono 2019.4 y 2020–2023 x86/x64; Unity 6000.x Mono x64 f/b/p. IL2CPP todavía requiere su paquete nativo y no está habilitado en esta edición.
+
+Probar HUD/F10, frase animada completa, cambio de escena y fluidez. Copiar Estado IA Traductora al terminar. El laboratorio no certifica compatibilidad con todos los juegos.
