@@ -354,3 +354,23 @@
   print('FLASH_TOOLCHAIN_AND_ADAPTER_READY')
  
  def seal(folder,launcher):
+--- a/cmd/servidor/main.go
++++ b/cmd/servidor/main.go
+@@ -127,6 +127,11 @@
+- flashCount:=0
+- for name:=range files{if strings.HasPrefix(strings.ToLower(name),"flash-ra/"){flashCount++}}
+- if flashCount>0{
+-  if flashCount!=4{return nil,fmt.Errorf("FLASH_PACKAGE_SET")}
+-  for _,name:=range []string{"ruffle.exe","LICENSE.md","adapter.swf","launcher.exe"}{if files["flash-ra/"+name]==nil{return nil,fmt.Errorf("FLASH_PACKAGE_SET")}}
+- }
++ flashCount:=0
++ for name:=range files{if strings.HasPrefix(strings.ToLower(name),"flash-ra/"){flashCount++}}
++ if flashCount>0{
++  // RA02 adds the independently compiled AVM1 adapter. The complete set
++  // must match the packer; keep rejecting partial and unexpected packages.
++  if flashCount!=5{return nil,fmt.Errorf("FLASH_PACKAGE_SET")}
++  for _,name:=range []string{"ruffle.exe","LICENSE.md","adapter.swf","adapter-avm1.swf","launcher.exe"}{
++   item:=files["flash-ra/"+name]
++   if item==nil||!item.Mode().IsRegular()||item.UncompressedSize64==0||item.UncompressedSize64>128<<20{return nil,fmt.Errorf("FLASH_PACKAGE_SET")}
++  }
++ }

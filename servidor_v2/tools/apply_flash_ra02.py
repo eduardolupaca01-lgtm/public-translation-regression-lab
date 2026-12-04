@@ -5,7 +5,7 @@ from pathlib import Path
 import apply_flash_ra01 as previous
 ROOT=Path(__file__).resolve().parents[1]
 STAMP='.flash-ra02-source-state.json'
-DIRECT={'go.mod','go.sum','flash_ra/detect.go','worker/flash_ra_format.py','flash_ra/as2/FlashRA1.as','flash_ra/testdata/FixtureAVM1.as','flash_ra/launch_status.go'}
+DIRECT={'go.mod','go.sum','flash_ra/detect.go','worker/flash_ra_format.py','flash_ra/as2/FlashRA1.as','flash_ra/testdata/FixtureAVM1.as','flash_ra/launch_status.go','cmd/servidor/flash_ra02_package_gate_test.go'}
 PARTS=('flash_ra02_integration.patch','flash_ra02_tests.patch')
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def canonical(raw):

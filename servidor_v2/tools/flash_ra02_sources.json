@@ -3,6 +3,14 @@
     "after": "78ce2791528fbcfaddae6ddc32c7b829d55ac24280505f091426b48b97d1d2ae",
     "before": "a9d9406de87d064468a78052c1fc556552dbf17fb36617a8a90fb653f84c3a8b"
   },
+  "cmd/servidor/flash_ra02_package_gate_test.go": {
+    "after": "e1cc0ad60382fedf434ccee66aa825e12b250d8ee1d733186336918e3cf685ee",
+    "before": null
+  },
+  "cmd/servidor/main.go": {
+    "after": "ca04c5b51ac58d617f0b5b50258bd310782cb8ab4534d1f7e68adceafc060021",
+    "before": "54f8e69522074ca6a10c73f266e08ebbacf1242dfd6a4aa5dbd128e7a194da57"
+  },
   "cmd/servidor/ui_flash_windows.go": {
     "after": "15949ae47224236608cd8a6b86e9d7373d1628a2a8a31c5602128fce7c70fb08",
     "before": "921b736997866c6406f0b14fd86819082d6695d79d8e8949b623e2b8bb801b91"
