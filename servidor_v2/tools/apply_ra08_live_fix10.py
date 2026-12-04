@@ -57,6 +57,14 @@ def apply(root=ROOT):
     if profile.count('"dotnet/hostfxr.dll"')!=1:
         raise RuntimeError("RA10_CORECLR_LAYOUT_ANCHOR")
     updates["unity_ra/profiles.go"]=profile.replace('"dotnet/hostfxr.dll"','"dotnet/System.Private.CoreLib.dll"')
+    # Generated IL2CPP wrappers are resolved lazily by BepInEx. Request only
+    # known presentation assemblies; never load arbitrary game paths or types.
+    il_path="unity_ra_native/il2cpp/DynamicIl2Cpp.cs"
+    il=(root/il_path).read_text("utf-8")
+    anchor='            return null;\n        }\n        public static object Cast(Il2CppObjectBase value,Type type)'
+    replacement='            string assembly=null;\n            if(name.StartsWith("TMPro.",StringComparison.Ordinal))assembly="Unity.TextMeshPro";\n            else if(name.StartsWith("UnityEngine.UI.",StringComparison.Ordinal))assembly="UnityEngine.UI";\n            else if(name=="UnityEngine.TextMesh")assembly="UnityEngine.TextRenderingModule";\n            else if(name=="UnityEngine.GUI"||name=="UnityEngine.GUIUtility"||name=="UnityEngine.Event")assembly="UnityEngine.IMGUIModule";\n            else if(name=="Fungus.Say"||name=="Fungus.Menu")assembly="Fungus";\n            if(assembly!=null)\n            {\n                try{t=Assembly.Load(new AssemblyName(assembly)).GetType(name,false);if(t!=null){types[name]=t;return t;}}\n                catch(System.IO.FileNotFoundException){}\n                catch(System.IO.FileLoadException){}\n                catch(BadImageFormatException){}\n            }\n            return null;\n        }\n        public static object Cast(Il2CppObjectBase value,Type type)'
+    if il.count(anchor)!=1:raise RuntimeError("RA10_INTEROP_RESOLUTION_ANCHOR")
+    updates[il_path]=il.replace(anchor,replacement,1)
     for path in NEW_FILES:
         if not (root/path).is_file():raise RuntimeError("RA10_SOURCE_MISSING:"+path)
     for path,value in updates.items():(root/path).write_bytes(value.encode("utf-8"))
