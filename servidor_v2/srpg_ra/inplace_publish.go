@@ -49,7 +49,15 @@ func publicationEntries(stage string,r InPlaceReceipt)([]publicationEntry,error)
     e=filepath.WalkDir(stage,func(path string,d fs.DirEntry,walkErr error)error{
         if walkErr!=nil{return publicationError("STAGE_WALK",walkErr)}
         rel,e:=filepath.Rel(stage,path);if e!=nil{return Err("STAGE_PATH")};rel=filepath.ToSlash(rel)
-        if d.IsDir(){if !dirs[rel]{return Err("STAGE_FOREIGN_DIRECTORY")};return ordinary(path,true)}
+        if d.IsDir(){
+            if !dirs[rel]{
+                // The typed exporter creates category directories even
+                // when a game has no records in those categories.
+                if !strings.HasPrefix(rel,"catalog/"){return Err("STAGE_FOREIGN_DIRECTORY")}
+                for _,part:=range strings.Split(rel,"/"){if !safeName(part){return Err("STAGE_PATH")}}
+            }
+            return ordinary(path,true)
+        }
         want,ok:=expected[rel];if !ok{return Err("STAGE_FOREIGN_FILE")}
         if e=ordinary(path,false);e!=nil{return e}
         st,e:=os.Stat(path);if e!=nil||st.Size()<0||st.Size()>MaxAsset{return Err("STAGE_SIZE")}
@@ -127,7 +135,12 @@ func publishInPlaceStage(stage,root string,r InPlaceReceipt,move func(string,str
     for _,v:=range entries{
         if e=createPublicationParents(root,v.rel);e!=nil{return nil,e}
         src:=filepath.Join(stage,filepath.FromSlash(v.rel));dst:=filepath.Join(root,filepath.FromSlash(v.rel))
-        if e=copyPublicationFile(src,dst,v);e!=nil{return nil,e}
+        if e=copyPublicationFile(src,dst,v);e!=nil{
+            // Remove empty directories created for this failed copy, but
+            // never remove a foreign file or a nonempty directory.
+            for parent:=filepath.Dir(dst);parent!=root;parent=filepath.Dir(parent){if ordinary(parent,true)==nil{_ = os.Remove(parent)}}
+            return nil,e
+        }
         made=append(made,v)
     }
     if e=verifyPublication(root,r,entries);e!=nil{return nil,e}
@@ -149,8 +162,7 @@ func publishInPlaceInstallation(stage,game string,r InPlaceReceipt,launcher Asse
     if e=ensureClosed(r.Original);e!=nil{return e}
     if h,e:=digest(filepath.Join(game,"data.dts"));e!=nil||h!=r.DataSHA{return Err("ORIGINAL_CHANGED")}
     // Only startable after all the assets, catalog and archive receipt
-    // have passed their exact verification. Antivirus handle races retry
-    // boundedly, without weakening file ownership checks.
+    // have passed their exact verification.
     if launcher.SHA!=r.Files[LauncherAsset]{return Err("LAUNCHER_HASH")}
     if e=extract(filepath.Join(game,Launcher),launcher);e!=nil{return e};launcherCreated=true
     if _,e=VerifyInPlace(game,true);e!=nil{return e}

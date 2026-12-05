@@ -25,6 +25,7 @@ func checkPublished(t *testing.T,game string,original []byte){
 }
 func TestSRPGPublicationCreateOnlyFallback(t *testing.T){
     game,stage,r,asset,original:=publicationFixture(t)
+    if e:=os.MkdirAll(filepath.Join(stage,"catalog","empty","category"),0700);e!=nil{t.Fatal(e)}
     if e:=publishInPlaceInstallation(stage,game,r,asset,func(string,string)error{return os.ErrPermission});e!=nil{t.Fatal(e)}
     checkPublished(t,game,original)
     if e:=RestoreInPlaceArchive(game);e!=nil{t.Fatal(e)}
