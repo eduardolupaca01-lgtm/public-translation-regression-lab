@@ -1,4 +1,4 @@
-/* Servidor SRPG RA08 - bounded request/reply native display bridge.
+/* Servidor SRPG RA09 - bounded request/reply native display bridge.
  * No full cache read on the game's main thread. Original game values, save
  * objects, controls and progressive messages remain native.
  */
@@ -7,10 +7,11 @@
     var cache={},queue={},order=[],warmName='-',warmLoaded={},warmSources={},warmSeen={},outputs={},warmBudget=3,observed=0,applied=0,hud=0,hooks=0;
     var lastTick=0,lastSend=0,lastToggle=0,expanded=false,ready=false,scanDone=false,initialDone=false;
     var accepted=0,pending=0,errors=0,gate=0,gateUsed=false,ack='',connected=false,lastHeartbeat=0;
-    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0;
+    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0,latePages=0,lateUnique=0,lateSeen={},messageMissing=0,fitUnique=0,fitSeen={},sceneHint=0,mapHint=0,fitRecovered=0,fitRecoveredSeen={},fontTable=null,fitCache={},fitCacheSize=0;
     var own=Object.prototype.hasOwnProperty,cap=98304;
     function now(){return (new Date()).getTime();}
-    function key(s){return '$'+s;}
+    function canonical(s){return s.replace(/\r\n/g,'\n').replace(/\r/g,'\n');}
+    function key(s){return '$'+canonical(s);}
     function read(name,limit){
         if(!fs)return null;
         var path=base+name,stream=null;
@@ -50,17 +51,17 @@
     }
     function remember(s){
         if(!validText(s)||!connected||own.call(outputs,key(s))||own.call(cache,key(s))||own.call(queue,key(s))||order.length>=512)return;
-        queue[key(s)]=true;order.push(s);observed++;
+        s=canonical(s);queue[key(s)]=true;order.push(s);observed++;
     }
     function value(s,important){
         if(!validText(s))return s;
         var k=key(s),local=localTerm(s),out;
         if(own.call(outputs,k))return s;
         if(local){lookupHits++;outputs[key(local)]=true;return local;}
-        if(!own.call(cache,k))warmLookup(s,important);
+        if(!own.call(cache,k))warmLookup(canonical(s),important);
         if(own.call(cache,k)){
             out=cache[k];
-            if(out){lookupHits++;if(own.call(warmSources,k))warmHits++;return out;}
+            if(out){lookupHits++;if(own.call(warmSources,k))warmHits++;return canonical(out);}
             return s;
         }
         remember(s);return s;
@@ -115,7 +116,7 @@
             s=unhex(p[0]);out=unhex(p[1]);
             if(s===null||!validText(s)||bucket(s)!==ident||!out||out.length>12000||s===out){warmErrors++;continue;}
             if(!own.call(cache,key(s))){
-                cache[key(s)]=out;warmSources[key(s)]=true;outputs[key(out)]=true;
+                cache[key(s)]=canonical(out);warmSources[key(s)]=true;outputs[key(out)]=true;
                 delete queue[key(s)];
             }
         }
@@ -141,7 +142,7 @@
             s=unhex(fields[0]);out=fields[1]==='-'?'':unhex(fields[1]);
             if(s===null||!validText(s)||out===null||out.length>12000||own.call(seen,key(s))){replyErrors++;continue;}
             seen[key(s)]=true;
-            if(!own.call(cache,key(s))){cache[key(s)]=out;replyRows++;if(out)outputs[key(out)]=true;}
+            if(!own.call(cache,key(s))){cache[key(s)]=canonical(out);replyRows++;if(out)outputs[key(out)]=true;}
             delete queue[key(s)];
         }
         // Acknowledge only a structurally complete frame. Invalid individual
@@ -183,7 +184,7 @@
                 try{lines.push(encodeURIComponent(s));refs.push(s);}catch(ignore){}
             }
             var next=seq+1;
-            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique,warmReads,warmHits,warmUnique,warmErrors,scrollApplied].join('\t');
+            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique,warmReads,warmHits,warmUnique,warmErrors,scrollApplied,latePages,lateUnique,messageMissing,fitUnique,sceneHint,mapHint,fitRecovered].join('\t');
             if(write('requests.txt',head+'\n'+lines.join('\n')+(lines.length?'\n':''))){
                 seq=next;lastSend=t;
             }
@@ -210,13 +211,43 @@
         }catch(e){}
         return true;
     }
+    function getFontTable(){
+        if(fontTable!==null)return fontTable;
+        fontTable={};var raw=read('fit-fonts.txt',8192),rows=records(raw),h,i,a,b;
+        if(!rows||rows.length<2)return fontTable;
+        h=rows[0].split('\t');
+        if(h.length!==2||h[0]!=='SRPG_FIT1'||Number(h[1])!==rows.length-2||rows[rows.length-1]!=='END')return fontTable;
+        for(i=1;i<rows.length-1;i++){
+            a=rows[i].split('\t');if(a.length!==3||!/^\d{1,5}$/.test(a[0])||!/^\d{1,2}$/.test(a[1]))continue;
+            b=a[2].split(',');if(b.length>8)continue;
+            fontTable['$'+a[0]]={size:Number(a[1]),choices:b};
+        }
+        return fontTable;
+    }
+    function fitFont(font,out,limit){
+        try{
+            var id=font.getId(),size=font.getSize(),data=getFontTable()['$'+id],list,i,p,n,f,k=id+'|'+limit+'|'+out;
+            if(!data||data.size!==size||font.isPrivate())return null;
+            if(own.call(fitCache,k))return fitCache[k];
+            list=root.getBaseData().getFontList();f=null;
+            for(i=0;i<data.choices.length;i++){
+                p=data.choices[i].split(':');if(p.length!==2||!/^\d{1,5}$/.test(p[0])||!/^\d{1,2}$/.test(p[1]))continue;
+                n=Number(p[1]);if(n<12||n>=size||n*100<size*72)continue;
+                var candidate=list.getDataFromId(Number(p[0]));
+                if(candidate&&candidate.getSize()===n&&!candidate.isPrivate()&&root.getGraphicsManager().getTextWidth(out,candidate)<=limit){f=candidate;break;}
+            }
+            if(fitCacheSize<2048){fitCache[k]=f;fitCacheSize++;}
+            return f;
+        }catch(e){return null;}
+    }
+    function rejectFit(s){fitRejected++;if(!own.call(fitSeen,key(s))){fitSeen[key(s)]=true;fitUnique++;}}
     // The original width parameter is a pixel limit. A range also has its
     // own width. Do not arbitrarily enlarge a menu or overwrite neighbors.
     function wrapDraw(name,textIndex,lengthIndex,fontIndex,isCount,rangeIndex){
         if(typeof TextRenderer==='undefined'||typeof TextRenderer[name]!=='function')return;
         var original=TextRenderer[name];
         TextRenderer[name]=function(){
-            var s=arguments[textIndex],out,limit,args,i,w;
+            var s=arguments[textIndex],out,limit,args,i,w,chosen=null;
             if(!validText(s))return original.apply(this,arguments);
             if(isCount&&typeof arguments[lengthIndex]==='number'&&arguments[lengthIndex]<s.length){remember(s);return original.apply(this,arguments);}
             out=value(s);
@@ -226,10 +257,15 @@
                 w=arguments[rangeIndex].width;limit=typeof limit==='number'&&limit>=0?Math.min(w,limit):w;
             }
             if(!isCount&&typeof limit==='number'&&limit>=0){
-                try{if(root.getGraphicsManager().getTextWidth(out,arguments[fontIndex])>limit){fitRejected++;return original.apply(this,arguments);}}
-                catch(e){fitRejected++;return original.apply(this,arguments);}
+                try{if(root.getGraphicsManager().getTextWidth(out,arguments[fontIndex])>limit){
+                    chosen=fitFont(arguments[fontIndex],out,limit);
+                    if(!chosen){rejectFit(s);return original.apply(this,arguments);}
+                    if(!own.call(fitRecoveredSeen,key(s))){fitRecoveredSeen[key(s)]=true;fitRecovered++;}
+                }}
+                catch(e){rejectFit(s);return original.apply(this,arguments);}
             }
             args=[];for(i=0;i<arguments.length;i++)args[i]=arguments[i];args[textIndex]=out;
+            if(chosen)args[fontIndex]=chosen;
             if(isCount&&typeof args[lengthIndex]==='number')args[lengthIndex]=out.length;
             var result=original.apply(this,args);countApplied(s,out);return result;
         };
@@ -243,8 +279,100 @@
             // is available before a scene; a cache miss renders normally.
             var out=value(text,true),r=setter.call(this,out);
             if(out!==text){countApplied(text,out);messageApplied++;}
+            else if(validText(text)&&!own.call(outputs,key(text)))messageMissing++;
             return r;
         };
+        hooks++;
+    }
+    // SRPG's CoreAnalyzer draws formatted glyphs directly, bypassing
+    // TextRenderer. A late result may be presented on a completely revealed
+    // normal dialogue page, without moving or resetting the original parser.
+    // Only plain text and balanced native color controls qualify.
+    function colorLines(s){
+        if(typeof s!=='string'||s.length>4800)return null;
+        s=canonical(s);
+        if(/\\(?!C\[[0-9]{1,3}\])/.test(s))return null;
+        var rows=s.split('\n'),out=[],i,line,tokens;
+        for(i=0;i<rows.length;i++){
+            line=rows[i];tokens=line.match(/\\C\[[0-9]{1,3}\]/g)||[];
+            // A complete drawing effect is confined to the line.
+            if(tokens.length&&tokens[tokens.length-1]!=='\\C[0]')return null;
+            out.push({raw:line,text:line.replace(/\\C\[[0-9]{1,3}\]/g,''),tokens:tokens.join('|')});
+        }
+        return out;
+    }
+    function wrapCore(){
+        if(typeof CoreAnalyzer==='undefined'||typeof CoreAnalyzer.setCoreAnalyzerData!=='function'||typeof CoreAnalyzer.drawCoreAnalyzer!=='function')return;
+        var set=CoreAnalyzer.setCoreAnalyzerData,draw=CoreAnalyzer.drawCoreAnalyzer;
+        CoreAnalyzer.setCoreAnalyzerData=function(text,info){
+            var out=value(text,true);
+            this.__iaSource=out===text&&validText(text)&&!own.call(outputs,key(text))?text:null;
+            this.__iaShadow=null;this.__iaShadowKey='';this.__iaShadowLines=null;this.__iaShadowOut=null;this.__iaShadowWidth=0;
+            if(out!==text){countApplied(text,out);messageApplied++;}
+            return set.call(this,out,info);
+        };
+        function latePage(obj){
+            var source=obj.__iaSource,k=typeof source==='string'?key(source):'',out;
+            if(!source||!own.call(cache,k)||!(out=cache[k])||typeof createObject!=='function')return null;
+            var lines=obj._textLineArray,info=obj._parserInfo,i;
+            if(!lines||!lines.length||!info||!info.defaultFont||!(obj.__iaWidth>0))return null;
+            for(i=0;i<lines.length;i++)if(lines[i].currentIndex!==lines[i].text.length)return null;
+            if(obj.__iaShadow&&obj.__iaShadowLines===lines&&obj.__iaShadowOut===out&&obj.__iaShadowWidth===obj.__iaWidth)return obj.__iaShadow;
+            var src=colorLines(source),dst=colorLines(out),idx={},offset=0,n,at,rows=[];
+            if(!src||!dst||src.length!==dst.length)return null;
+            // Compare every native row to its exact original control-stripped
+            // line and base index. This excludes variable substitutions,
+            // custom layout, and every timed or non-color control.
+            for(i=0;i<src.length;i++){
+                if(src[i].tokens!==dst[i].tokens)return null;
+                idx['$'+offset]=i;offset+=src[i].text.length+1;
+            }
+            var plain=[];for(i=0;i<src.length;i++)plain.push(src[i].text);
+            if(typeof obj._totalText!=='string'||canonical(obj._totalText)!==plain.join('\n'))return null;
+            for(i=0;i<lines.length;i++){
+                n=lines[i];at=idx['$'+n.baseIndex];
+                if(typeof at!=='number'||n.currentIndex!==n.text.length||n.text!==src[at].text)return null;
+                if(i&&at!==idx['$'+lines[i-1].baseIndex]+1)return null;
+                if(root.getGraphicsManager().getTextWidth(dst[at].text,info.defaultFont)>obj.__iaWidth){rejectFit(source);return null;}
+                rows.push(dst[at]);
+            }
+            var signature=lines[0].baseIndex+':'+lines.length+':'+out;
+            if(obj.__iaShadowKey===signature&&obj.__iaShadow)return obj.__iaShadow;
+            var shadow=createObject(CoreAnalyzer),copy={},raw=[];
+            for(var prop in info)if(own.call(info,prop))copy[prop]=info[prop];
+            shadow._maxRowCount=rows.length;
+            for(i=0;i<rows.length;i++)raw.push(rows[i].raw);
+            set.call(shadow,raw.join('\n'),copy);
+            if(!shadow._textLineArray||shadow._textLineArray.length!==rows.length)return null;
+            for(i=0;i<rows.length;i++){
+                if(shadow._textLineArray[i].text!==rows[i].text)return null;
+                shadow._textLineArray[i].currentIndex=rows[i].text.length;
+            }
+            obj.__iaShadow=shadow;obj.__iaShadowKey=signature;obj.__iaShadowLines=lines;obj.__iaShadowOut=out;obj.__iaShadowWidth=obj.__iaWidth;
+            latePages++;if(!own.call(lateSeen,k)){lateSeen[k]=true;lateUnique++;}
+            return shadow;
+        }
+        CoreAnalyzer.drawCoreAnalyzer=function(){
+            var shadow=null;
+            try{shadow=latePage(this);}catch(e){shadow=null;}
+            return draw.apply(shadow||this,arguments);
+        };
+        // Actual normal message-window geometry. No assumptions about
+        // shop tooltips, custom popups, or screen width.
+        if(typeof BaseMessageView!=='undefined'&&typeof BaseMessageView.drawMessageView==='function'){
+            var view=BaseMessageView.drawMessageView;
+            BaseMessageView.drawMessageView=function(){
+                var core=null;
+                try{
+                    core=this._messageAnalyzer.getCoreAnalyzer();
+                    var layout=this._messageLayout,ui=layout.getWindowTextUI(),pic=ui.getUIImage();
+                    if(core&&pic&&typeof pic.getWidth==='function'){
+                        core.__iaWidth=Math.max(0,pic.getWidth()+layout.getWindowX()-layout.getTextX()-24);
+                    }
+                }catch(e){core=null;}
+                try{return view.apply(this,arguments);}finally{if(core)core.__iaWidth=0;}
+            };
+        }
         hooks++;
     }
     function wrapScroll(){
@@ -272,7 +400,7 @@
                 gm.drawText(x+8,59,'Capturados: '+observed+' | Aplicados: '+applied,width-12,0xffffff,255,font);
                 gm.drawText(x+8,82,'Recibidos: '+replyRows+' | No caben: '+fitRejected,width-12,0xffffff,255,font);
                 gm.drawText(x+8,105,'OPUS distintos: '+replyUnique+' | Memoria: '+warmUnique,width-12,0xffffff,255,font);
-                gm.drawText(x+8,128,'Fallos: '+(errors+replyErrors+replyHeaderErrors+warmErrors),width-12,0xffffff,255,font);
+                gm.drawText(x+8,128,'Páginas: '+latePages+' | Fallos: '+(errors+replyErrors+replyHeaderErrors+warmErrors),width-12,0xffffff,255,font);
             }
             hud++;
         }catch(e){}
@@ -287,7 +415,7 @@
             wrapDraw('drawRangeText',2,3,5,false,0);
             wrapDraw('drawRangeAlphaText',2,3,6,false,0);
             wrapDraw('drawCharText',2,3,5,true,-1);
-            wrapMessage();wrapScroll();
+            wrapMessage();wrapCore();wrapScroll();
             if(typeof TitleCommand!=='undefined'){
                 var commands=[TitleCommand.NewGame,TitleCommand.Continue],i;
                 for(i=0;i<commands.length;i++)if(commands[i]&&typeof commands[i].openCommand==='function'){
@@ -298,7 +426,20 @@
         tick();return setup.apply(this,arguments);
     };
     ScriptCall_Move=function(scene,commandType){
-        warmBudget=3;tick();
+        warmBudget=3;
+        sceneHint=0;mapHint=0;
+        try{
+            if(typeof SceneType!=='undefined'){
+                if(scene===SceneType.TITLE)sceneHint=1;
+                else if(scene===SceneType.REST)sceneHint=2;
+                else if(scene===SceneType.BATTLESETUP||scene===SceneType.FREE)sceneHint=3;
+            }
+            if(sceneHint>=2&&typeof root.getCurrentSession==='function'){
+                var current=root.getCurrentSession(),map=current&&current.getCurrentMapInfo(),id=map&&map.getId();
+                if(typeof id==='number'&&id>=0&&id<=65535&&Math.floor(id)===id)mapHint=id+1;
+            }
+        }catch(e){}
+        tick();
         if(typeof SceneType!=='undefined'&&(scene===SceneType.REST||scene===SceneType.BATTLESETUP||scene===SceneType.FREE))startGate();
         if(holding()&&typeof MoveResult!=='undefined')return MoveResult.CONTINUE;
         return move.apply(this,arguments);
