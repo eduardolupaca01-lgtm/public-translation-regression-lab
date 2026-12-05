@@ -35,4 +35,6 @@ c.ScriptCall_Draw(0,1,0);assert(draws.some(x=>String(x[2]).includes('Recibidos:'
 t+=800;control(true,2);c.ScriptCall_Move(0,0);draws=[];c.ScriptCall_Draw(0,1,0);assert(!draws.some(x=>String(x[2]).includes('Recibidos:')));
 c.TitleCommand.NewGame.openCommand();assert.equal(c.ScriptCall_Move(0,0),7);
 assert(readSizes.every(x=>x<98304));
+t+=800;control(true,2);c.ScriptCall_Move(0,0);
+assert(Number(files[base+'requests.txt'].split('\n')[0].split('\t')[17])>=3);
 console.log('SRPG_BOUNDED_REPLY_AND_NATIVE_LIFECYCLE_PASS_NOT_GAMEPLAY');

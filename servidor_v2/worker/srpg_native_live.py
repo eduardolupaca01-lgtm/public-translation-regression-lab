@@ -15,7 +15,7 @@ PLAN_SCHEMA='servidor-srpg-live-script-v1'
 NAME='zz_Servidor_SRPG_RA06.js'
 MAX_SCRIPT=32*1024*1024
 MAX_REPLY=96*1024
-TELEMETRY=('captured','applied','hud','hooks','reply_rows','reply_errors','fit_rejected','lookup_hits','message_applied','max_tick_ms','reply_bytes','f10_toggles')
+TELEMETRY=('captured','applied','hud','hooks','reply_rows','reply_errors','fit_rejected','lookup_hits','message_applied','max_tick_ms','reply_bytes','f10_toggles','reply_applied')
 def fail(code):raise SrpgError('SRPG_'+code)
 def word(b,p):return struct.unpack_from('<I',b,p)[0]
 def wide(s):
@@ -133,19 +133,29 @@ def ensure_native(game,root,r):
         write_json(root/'native-plan.json',plan)
         publish_archive(root,live,staged,r['original'],previous.get('applied_fields',0),previous.get('published',0))
     native_prefix(game,r)
+def legacy_dirs(root):
+    return sorted({d for pattern in ('SRPG-RA03-respaldo*','SRPG-RA04-respaldo*','SRPG-RA05-respaldo*') for d in root.parent.glob(pattern)})[-20:]
 def marker_ok(root,r):
-    try:
-        m=json.loads(bounded(root/'initial-scan.json',4096),object_pairs_hook=unique)
-        return m=={'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY}
-    except Exception:return False
+    expected={'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY}
+    for path in (root,*legacy_dirs(root)):
+        try:
+            if path!=root:
+                receipt=json.loads(bounded(path/'inplace.json',1024*1024),object_pairs_hook=unique)
+                if receipt.get('data_sha256')!=r['data_sha256'] or receipt.get('original_sha256')!=r.get('original_sha256'):continue
+            m=json.loads(bounded(path/'initial-scan.json',4096),object_pairs_hook=unique)
+            if m==expected:
+                if path!=root:write_json(root/'initial-scan.json',expected)
+                return True
+        except (OSError,ValueError,SrpgError):continue
+    return False
 def parse_request(raw,nonce,last):
     if len(raw)>128*1024 or not raw.endswith(b'\n'):return None
     try:
         rows=raw.decode('ascii').splitlines();h=rows[0].split('\t')
-        if len(h)!=17 or h[0]!='SRPG_LIVE_REQUEST2' or h[1]!=nonce:return None
+        if len(h)!=18 or h[0]!='SRPG_LIVE_REQUEST2' or h[1]!=nonce:return None
         seq,n=map(int,h[2:4])
         if not last<seq<=1000000000 or not 0<=n<=8 or len(rows)!=n+1 or h[8] not in ('none','done','skip'):return None
-        counters=list(map(int,h[4:8]+h[9:17]))
+        counters=list(map(int,h[4:8]+h[9:18]))
         if len(counters)!=len(TELEMETRY) or not all(0<=x<=1000000000 for x in counters):return None
         texts=[unquote(x,encoding='utf-8',errors='strict') for x in rows[1:]]
         if any(not t or len(t.encode('utf-16le'))//2>4800 or '\0' in t for t in texts):return None
@@ -182,8 +192,7 @@ def foreground_f10(pid):
     return owner.value==pid and bool(u.GetAsyncKeyState(0x79)&0x8000)
 def import_legacy_memory(root,mem,r):
     # Read only exact owned legacy memory; do not execute the older worker.
-    backups=sorted({d for pattern in ('SRPG-RA03-respaldo*','SRPG-RA04-respaldo*','SRPG-RA05-respaldo*') for d in root.parent.glob(pattern)})
-    for d in backups[-20:]:
+    for d in legacy_dirs(root):
         try:
             receipt=json.loads(bounded(d/'inplace.json',1024*1024),object_pairs_hook=unique)
             if receipt.get('data_sha256')!=r['data_sha256'] or receipt.get('original_sha256')!=r['original_sha256']:continue
@@ -351,7 +360,7 @@ def run_live(game,engine,factory,quality,install_only=False):
         # A released host may deny COM. Preserve a useful, verified static
         # fallback on the *closed* original archive, never while it is open.
         # Do not label this as dynamic capture or a successful native HUD.
-        if not last_beat or not counts.get('applied',0):
+        if not last_beat or not counts.get('reply_applied',0):
             from srpg_inplace_runtime import build_snapshot
             _,cache,_,_,_=work.snapshot()
             entries={s:v for s,v in cache.items() if v}
@@ -362,7 +371,7 @@ def run_live(game,engine,factory,quality,install_only=False):
                     counts['static_fallback']=1
                 except Exception:
                     work.error=work.error or 'SRPG_STATIC_FALLBACK_NOT_APPLIED'
-            work.error=work.error or ('SRPG_NATIVE_LINK_NOT_OBSERVED' if not last_beat else 'SRPG_NATIVE_NO_VISIBLE_APPLY')
+            work.error=work.error or ('SRPG_NATIVE_LINK_NOT_OBSERVED' if not last_beat else 'SRPG_NATIVE_NO_OPUS_APPLY')
         report('stopped' if last_beat else 'native-not-observed',counts)
     except Exception as e:
         error=str(e) if isinstance(e,SrpgError) and re.fullmatch('SRPG_[A-Z0-9_]{1,90}',str(e)) else 'SRPG_LIVE_SESSION_FAILED'

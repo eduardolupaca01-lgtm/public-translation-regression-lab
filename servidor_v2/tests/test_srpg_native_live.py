@@ -36,10 +36,10 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(SrpgError):native_prefix(game,r)
     def test_request_contract(self):
         nonce='a'*32
-        raw=('\t'.join(['SRPG_LIVE_REQUEST2',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1'])+'\nOpen%20the%20door\n').encode()
+        raw=('\t'.join(['SRPG_LIVE_REQUEST2',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3'])+'\nOpen%20the%20door\n').encode()
         seq,texts,counts,ack=parse_request(raw,nonce,0)
         self.assertEqual(texts,['Open the door']);self.assertEqual(counts['applied'],3);self.assertEqual(ack,'done')
-        self.assertEqual(counts['reply_rows'],6);self.assertEqual(counts['max_tick_ms'],10)
+        self.assertEqual(counts['reply_rows'],6);self.assertEqual(counts['max_tick_ms'],10);self.assertEqual(counts['reply_applied'],3)
         self.assertIsNone(parse_request(raw,'b'*32,0));self.assertIsNone(parse_request(raw,nonce,1));self.assertIsNone(parse_request(raw[:-1],nonce,0))
         result=reply_bytes(nonce,1,seq,[(0,'Abre la puerta'),(1,'')])
         self.assertEqual(result.decode().splitlines()[1],'0\t'+'Abre la puerta'.encode('utf-16be').hex())
@@ -60,4 +60,17 @@ class NativeTests(unittest.TestCase):
             from srpg_inplace_runtime import POLICY
             (state/'initial-scan.json').write_text(json.dumps({'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY}))
             self.assertTrue(marker_ok(state,r))
+    def test_completed_scan_survives_verified_same_game_upgrade(self):
+        with tempfile.TemporaryDirectory() as d:
+            game,state,r,raw=self.fixture(Path(d))
+            r['original_sha256']='a'*64
+            retired=state.parent/'SRPG-RA05-respaldo';retired.mkdir()
+            from srpg_inplace_runtime import POLICY
+            expected={'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY}
+            (retired/'initial-scan.json').write_text(json.dumps(expected))
+            (retired/'inplace.json').write_text(json.dumps(dict(r,original_sha256='b'*64)))
+            self.assertFalse(marker_ok(state,r))
+            (retired/'inplace.json').write_text(json.dumps(r))
+            self.assertTrue(marker_ok(state,r))
+            self.assertEqual(json.loads((state/'initial-scan.json').read_text()),expected)
 if __name__=='__main__':unittest.main()

@@ -7,7 +7,7 @@
     var cache={},queue={},order=[],sent={},observed=0,applied=0,hud=0,hooks=0;
     var lastTick=0,lastSend=0,lastToggle=0,expanded=false,ready=false,scanDone=false,initialDone=false;
     var accepted=0,pending=0,errors=0,gate=0,gateUsed=false,ack='',connected=false,lastHeartbeat=0;
-    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0;
+    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0;
     var own=Object.prototype.hasOwnProperty,cap=98304;
     function now(){return (new Date()).getTime();}
     function key(s){return '$'+s;}
@@ -54,6 +54,10 @@
         if(local){lookupHits++;return local;}
         if(own.call(cache,k)){out=cache[k];if(out){lookupHits++;return out;}return s;}
         remember(s);return s;
+    }
+    function countApplied(s,out){
+        applied++;
+        if(own.call(cache,key(s))&&cache[key(s)]===out&&out!==s&&!localTerm(s))replyApplied++;
     }
     function unhex(h){
         if(h.length>48000||h.length%4||/[^0-9a-f]/.test(h))return null;
@@ -110,7 +114,7 @@
                 try{lines.push(encodeURIComponent(s));refs.push(s);}catch(ignore){}
             }
             var next=seq+1;
-            var head=['SRPG_LIVE_REQUEST2',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles].join('\t');
+            var head=['SRPG_LIVE_REQUEST2',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied].join('\t');
             if(write('requests.txt',head+'\n'+lines.join('\n')+(lines.length?'\n':''))){
                 seq=next;sent['$'+seq]=refs;delete sent['$'+(seq-16)];lastSend=t;
             }
@@ -158,7 +162,7 @@
             }
             args=[];for(i=0;i<arguments.length;i++)args[i]=arguments[i];args[textIndex]=out;
             if(isCount&&typeof args[lengthIndex]==='number')args[lengthIndex]=out.length;
-            var result=original.apply(this,args);applied++;return result;
+            var result=original.apply(this,args);countApplied(s,out);return result;
         };
         hooks++;
     }
@@ -168,7 +172,7 @@
         MessageAnalyzer.setMessageAnalyzerText=function(text){
             var out=value(text),r=setter.call(this,out);
             this.__iaPendingMessage=null;
-            if(out!==text){applied++;messageApplied++;}
+            if(out!==text){countApplied(text,out);messageApplied++;}
             else if(connected&&ready&&validText(text)&&!own.call(cache,key(text))){
                 // Original parser is initialized for callers that immediately
                 // inspect it. A bounded pre-presentation hold may replace it
@@ -183,7 +187,7 @@
             out=value(item.source);
             if(out!==item.source){
                 obj.__iaPendingMessage=null;
-                setter.call(obj,out);applied++;messageApplied++;return true;
+                setter.call(obj,out);countApplied(item.source,out);messageApplied++;return true;
             }
             if(!connected||!ready||now()>=item.until||own.call(cache,key(item.source))){
                 obj.__iaPendingMessage=null;return true;
@@ -224,7 +228,7 @@
                 gm.drawText(x+8,36,'Listos: '+accepted+' | Pendientes: '+pending,width-12,0xffffff,255,font);
                 gm.drawText(x+8,59,'Capturados: '+observed+' | Aplicados: '+applied,width-12,0xffffff,255,font);
                 gm.drawText(x+8,82,'Recibidos: '+replyRows+' | No caben: '+fitRejected,width-12,0xffffff,255,font);
-                gm.drawText(x+8,105,'Servicio: '+errors+' | Enlace: '+replyErrors,width-12,0xffffff,255,font);
+                gm.drawText(x+8,105,'OPUS aplicado: '+replyApplied+' | Fallos: '+(errors+replyErrors),width-12,0xffffff,255,font);
             }
             hud++;
         }catch(e){}
