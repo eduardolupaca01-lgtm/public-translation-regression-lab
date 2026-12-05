@@ -366,7 +366,7 @@
             for(i=0;i<tokens.length;i++)active=Number(tokens[i].substring(3,tokens[i].length-1));
             if(active)joined+='\\C[0]';
             obj.__iaPage={src:src,start:start,last:last,text:joined};
-            if(joined!==canonical(source)&&validText(joined)&&!own.call(cache,key(source))){
+            if(joined!==canonical(source)&&validText(joined)&&!(own.call(cache,key(source))&&cache[key(source)])){
                 focusText(joined);remember(joined);pageRequested++;
             }
             return obj.__iaPage;
@@ -403,7 +403,7 @@
             }
             if(!(obj.__iaWidth>0)){lateFailure('geometry',source);return null;}
             if(obj.__iaShadow&&obj.__iaShadowLines===lines&&obj.__iaShadowOut===out&&obj.__iaShadowWidth===obj.__iaWidth)return obj.__iaShadow;
-            var src=partial?colorLines(selected):page.src,dst=colorLines(out),rows=[],start=partial?0:page.start,last=partial?src.length:page.last;
+            var src=partial?colorLines(selected):page.src,dst=colorLines(out),rows=[],start=partial?0:page.start,last=partial?(src?src.length:0):page.last;
             if(!src||!dst||src.length!==dst.length){lateFailure('controls',source);return null;}
             for(i=0;i<src.length;i++){
                 if(src[i].tokens!==dst[i].tokens||src[i].initial!==dst[i].initial){lateFailure('controls',source);return null;}

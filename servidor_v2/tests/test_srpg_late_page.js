@@ -51,6 +51,7 @@ assert.equal(original._textLineArray[0].text,'Second colored line');
 const multi='Tutorial first\n\\C[1]Open the door\\C[0]\n\nTutorial second\nThank you';
 const piece='Tutorial first\n\\C[1]Open the door\\C[0]';
 m.setMessageAnalyzerText(multi);
+reply(multi,'');t+=600;control();c.ScriptCall_Move(3,0);
 original._textLineArray=original._textLineArray.slice(0,3);
 view.drawMessageView();
 t+=600;control();c.ScriptCall_Move(3,0);

@@ -107,8 +107,13 @@ def message_pages(text,rows=3):
 
 def page_inventory(values):
     result={};parents={}
-    for rows in event_groups(values).values():
+    for group,rows in event_groups(values).items():
         for path,source in rows:
+            command=values[group[0]]
+            try:
+                for part in path[:-2]:command=command[part]
+                if not isinstance(command,dict) or command.get('type')!='message':continue
+            except (KeyError,TypeError,IndexError):continue
             # Restrict to typed message records, never derive from choices.
             # Only multi-row strings create useful independent pages.
             if '\n' not in canonical(source):continue
