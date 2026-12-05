@@ -4,7 +4,7 @@ from pathlib import Path
 from test_flash_ra import fixture,Neural
 from test_flash_ra03 import bitpack,box,tag
 from flash_ra_format import rect,decode_payload
-from flash_ra_static import candidates,private_movie,rectangle,records
+from flash_ra_static import candidates,private_movie,rectangle,records,initial_symbols
 from flash_ra_locale import native_spanish
 from flash_ra_runtime import Session,BridgeServer
 
@@ -39,6 +39,9 @@ def resource_fixture():
                        'control':{'version':1}}).encode()
 
 class RA04Tests(unittest.TestCase):
+    def test_first_frame_symbol_priority(self):
+        raw=multiline_fixture(place=True);_,at=rectangle(raw,8)
+        self.assertIn(3,initial_symbols(raw,at+4))
     def test_multiline_not_lost_and_fitted(self):
         raw=multiline_fixture()
         self.assertEqual(candidates(raw),['Open the door\nThank you'])

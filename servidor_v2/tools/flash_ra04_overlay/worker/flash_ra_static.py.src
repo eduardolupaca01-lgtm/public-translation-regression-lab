@@ -121,6 +121,66 @@ def label(code,b,fonts):
         elif max(line_end)-min(line_end)<height*.45 and max(line_x)-min(line_x)>height*.5:alignment=1
     return source,bytes(b[:rect_end]),bounds,style,alignment
 
+def matrix_end(b,p):
+    r=Bits(b,p)
+    for _ in range(2):
+        if r.read(1):
+            n=r.read(5);r.read(n,True);r.read(n,True)
+    n=r.read(5);r.read(n,True);r.read(n,True)
+    return r.end()
+
+def first_frame_chars(b,p):
+    depths={}
+    for c,_,_,v in records(b,p):
+        if c in (0,1):break
+        try:
+            if c==4 and len(v)>=4:depths[u16(v,2)]=u16(v,0)
+            elif c==26 and len(v)>=5 and v[0]&2:depths[u16(v,1)]=u16(v,3)
+            elif c==70 and len(v)>=6 and v[0]&2:
+                at=4
+                if v[1]&8 or v[1]&16:at=bytes(v).index(0,at)+1
+                depths[u16(v,2)]=u16(v,at)
+            elif c==5 and len(v)>=4:depths.pop(u16(v,2),None)
+            elif c==28 and len(v)>=2:depths.pop(u16(v,0),None)
+        except (ValueError,IndexError,struct.error):continue
+    return list(depths.values())
+
+def button_chars(code,b):
+    p=2 if code==7 else 5;out=[]
+    while p<len(b) and len(out)<512:
+        flags=b[p];p+=1
+        if not flags or p+4>len(b):break
+        out.append(u16(b,p));p+=4
+        try:
+            p=matrix_end(b,p)
+            if code==34:
+                r=Bits(b,p);add=r.read(1);mul=r.read(1);n=r.read(4)
+                if mul:
+                    for _ in range(4):r.read(n)
+                if add:
+                    for _ in range(4):r.read(n)
+                p=r.end()
+                # A filtered button record has variable-length filter lists.
+                # The first reference is still useful; leave the rest alone.
+                if flags&16:break
+                if flags&32:p+=1
+        except (ValueError,IndexError,struct.error):break
+    return out
+
+def initial_symbols(movie,p):
+    links={}
+    for c,_,_,v in records(movie,p):
+        try:
+            if c==39 and len(v)>=6:links[u16(v,0)]=first_frame_chars(v,4)
+            elif c in (7,34):links[u16(v,0)]=button_chars(c,v)
+        except (ValueError,IndexError,struct.error):continue
+    todo=first_frame_chars(movie,p);seen=set()
+    while todo and len(seen)<65535:
+        ident=todo.pop()
+        if ident in seen:continue
+        seen.add(ident);todo.extend(links.get(ident,()))
+    return seen
+
 def inventory(raw):
     payload,_=container_payload(raw)
     if len(payload)<12 or u32(payload,4)>LIMIT:return None,{}
@@ -136,6 +196,9 @@ def inventory(raw):
         if c in (11,33) and len(labels)<MAX_LABELS:
             try:labels[start]=label(c,v,fonts)
             except (ValueError,IndexError,struct.error):continue
+    # Prepare first-frame and button labels before speculative later scenes.
+    initial=initial_symbols(movie,p)
+    labels=dict(sorted(labels.items(),key=lambda item:(u16(item[1][1],0) not in initial,item[0])))
     return movie,labels
 
 def candidates(raw):

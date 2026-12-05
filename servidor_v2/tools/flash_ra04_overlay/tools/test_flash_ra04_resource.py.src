@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real AVM2 loader resolves a relative JSON URL under the private base."""
-import argparse,os,subprocess,sys,tempfile,threading
+import argparse,json,os,subprocess,sys,tempfile,threading,time
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'worker'));sys.path.insert(0,str(ROOT/'tests'))
@@ -16,12 +16,21 @@ def main():
 import flash.net.URLLoader;
 import flash.net.URLRequest;
 import flash.events.Event;
-import flash.system.System;
+import flash.events.IOErrorEvent;
+import flash.events.SecurityErrorEvent;
 class FixtureResource extends Sprite {
+ var loader:URLLoader;
  public static function main(){flash.Lib.current.addChild(new FixtureResource());}
- public function new(){super();var loader=new URLLoader();
- loader.addEventListener(Event.COMPLETE,function(_){var data:Dynamic=haxe.Json.parse(Std.string(loader.data));if(data.dialogues[0].zero=="Abre la puerta"){trace("FLASH_NATIVE_JSON_ES_PASS");System.exit(0);}else{trace("FLASH_NATIVE_JSON_ES_FAIL");System.exit(1);}});
- loader.load(new URLRequest("dialogue.json"));}
+ public function new(){super();addEventListener(Event.ADDED_TO_STAGE,init);}
+ function init(e:Event){
+ removeEventListener(Event.ADDED_TO_STAGE,init);
+ trace("FLASH_NATIVE_JSON_INIT");
+ loader=new URLLoader();
+ loader.addEventListener(Event.COMPLETE,function(_){try{var data:Dynamic=haxe.Json.parse(Std.string(loader.data));var rows:Array<Dynamic>=data.dialogues;if(rows[0].zero=="Abre la puerta")trace("FLASH_NATIVE_JSON_ES_PASS");else trace("FLASH_NATIVE_JSON_ES_FAIL");}catch(e:Dynamic){trace("FLASH_NATIVE_JSON_PARSE_FAIL");}});
+ loader.addEventListener(IOErrorEvent.IO_ERROR,function(e){trace("FLASH_NATIVE_JSON_IO_FAIL "+e.errorID);});
+ loader.addEventListener(SecurityErrorEvent.SECURITY_ERROR,function(e){trace("FLASH_NATIVE_JSON_SECURITY_FAIL "+e.errorID);});
+ try{loader.load(new URLRequest("dialogue.json"));}catch(e:Dynamic){trace("FLASH_NATIVE_JSON_LOAD_THROW");}
+ }
 }""")
         movie=root/'movie.swf';subprocess.run([str(haxe),'-cp',str(root),'-main','FixtureResource','--swf',str(movie),'--swf-version','11','-D','swf-header=800:600:30:111111'],check=True,timeout=60)
         (root/'dialogue.json').write_bytes(resource_fixture())
@@ -31,8 +40,26 @@ class FixtureResource extends Sprite {
         base=f'http://127.0.0.1:{server.server_port}';private=base+'/'+('b'*64)
         try:
             cmd=[str(ruffle),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--tcp-connections','deny','--open-url-mode','deny','--filesystem-access-mode','deny','--base',private+'/game/','-Pbase='+base,'-Pticket='+('b'*64),'-Pentry=movie.swf','-Pw=800','-Ph=600','-Pfps=30',private+'/adapter.swf']
-            result=subprocess.run(cmd,capture_output=True,timeout=60,env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11','RUST_LOG':'info'})
-            if b'FLASH_NATIVE_JSON_ES_PASS' not in result.stdout+result.stderr or not session.status.get('asset_json_served'):raise AssertionError('FLASH_NATIVE_RELATIVE_JSON_FAILED')
-            print('FLASH_NATIVE_RELATIVE_JSON_PASS')
+            runtime=root/'xdg';runtime.mkdir(mode=0o700)
+            env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11','RUST_LOG':'info','XDG_RUNTIME_DIR':str(runtime)}
+            env.pop('WAYLAND_DISPLAY',None)
+            log=root/'renderer.log'
+            with log.open('wb') as sink:
+                proc=subprocess.Popen(cmd,stdout=sink,stderr=subprocess.STDOUT,env=env)
+                try:
+                    for _ in range(80):
+                        text=log.read_bytes()[-65536:]
+                        if b'FLASH_NATIVE_JSON_ES_PASS' in text and session.status.get('asset_json_served'):
+                            print('FLASH_NATIVE_RELATIVE_JSON_PASS');return
+                        if proc.poll() is not None or any(mark in text for mark in (b'FLASH_NATIVE_JSON_ES_FAIL',b'FLASH_NATIVE_JSON_PARSE_FAIL',b'FLASH_NATIVE_JSON_IO_FAIL',b'FLASH_NATIVE_JSON_SECURITY_FAIL',b'FLASH_NATIVE_JSON_LOAD_THROW')):break
+                        time.sleep(.5)
+                    safe=log.read_text(errors='replace').replace('b'*64,'[TEST_TICKET]').replace(str(root),'[FIXTURE]').replace(str(a.native),'[BUILD]')
+                    print(safe[-12000:]);print(json.dumps(session.report(),sort_keys=True))
+                    raise AssertionError('FLASH_NATIVE_RELATIVE_JSON_FAILED')
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
         finally:server.shutdown();server.server_close();session.close()
 if __name__=='__main__':main()

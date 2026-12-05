@@ -1,7 +1,7 @@
 {
   "worker/flash_ra_static.py": {
     "before": "c635ba105f374a6fc7832da71ddda24081d652b325741dcb5de678348e1f544d",
-    "after": "60cc36d5738d5e989c0bb07ff1703627da3178f79da938257b7fb964fc6ae461"
+    "after": "c48ad261e2e9f5e417a498bf99bea4d828a6c633ae41ae591c3e3e7ef0a7774f"
   },
   "worker/flash_ra_locale.py": {
     "before": null,
@@ -45,7 +45,7 @@
   },
   "tests/test_flash_ra04.py": {
     "before": null,
-    "after": "fb4e8bdd7ef84aaab2050a0ebcfe3893f3263f5f701a33112c25087049d0e297"
+    "after": "24dfc1b0e86b535c195caafdbe805cdeec2daaa731ea8aa04f7927dd0de71a07"
   },
   "tools/test_flash_ra04_visible.py": {
     "before": null,
@@ -53,6 +53,6 @@
   },
   "tools/test_flash_ra04_resource.py": {
     "before": null,
-    "after": "5a6fa877c26d9ef673015c67c06862fd1449bf77fc13e9a0cad2ab50bfde363a"
+    "after": "5e007e352d2ad9cbb83b268759e20a5702bba9ff865af3631757357decb156f5"
   }
 }
