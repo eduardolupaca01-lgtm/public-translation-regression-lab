@@ -2,7 +2,7 @@
 
 package main
 
-import "unsafe"
+import ("unsafe"; srpgra "servidor-v2/srpg_ra")
 
 const(
     iaCmdSRPGBrowse=140
@@ -49,6 +49,7 @@ func iaSRPGAction(u *iaUI,action string){
         if yes!=6{return}
     }
     selected:=u.srpgFile;u.busy=true;iaRefreshSRPG(u);iaSet(u.srpgStatus,"Verificando SRPG...")
+    if action=="install"{iaUser32.NewProc("SetTimer").Call(u.hwnd,0x5352,1000,0)}
     go func(){
         result:="[SRPG_INTERNAL_ERROR]"
         defer func(){
@@ -58,7 +59,12 @@ func iaSRPGAction(u *iaUI,action string){
         s,e:=srpgCommand(action,selected,"");if e!=nil{result="["+e.Error()+"]"}else{result=s}
     }()
 }
+func iaSRPGTick(u *iaUI){
+    if !u.busy||!u.srpgActive{return}
+    if s:=srpgra.InPlaceProgress(u.srpgFile);s!=""{iaSet(u.srpgStatus,s)}
+}
 func iaSRPGFinish(u *iaUI){
+    iaUser32.NewProc("KillTimer").Call(u.hwnd,0x5352)
     u.mu.Lock();s:=u.srpgResult;u.srpgResult="";u.mu.Unlock()
     u.busy=false;iaSRPGLog(u,s);iaSet(u.srpgStatus,"Consulta Estado. Para jugar: Jugar SRPG con IA.exe.");iaRefreshSRPG(u)
 }

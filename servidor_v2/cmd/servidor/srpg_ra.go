@@ -57,7 +57,7 @@ func srpgCommand(action,selected,payload string)(string,error){
                 c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,"restore");c.Dir=game;srpgHideProcess(c)
                 if e=c.Run();e!=nil{return "",srpgra.Err("RESTORE_FAILED")}
             }
-            if _,e=srpgra.VerifyInPlace(game,false);e!=nil{return "",e}
+            if e=srpgra.FinishInPlaceRestore(game);e!=nil{return "",e}
             return srpgra.InPlaceStatus(abs),nil
         }
         if srpgra.IsPackedInstalled(game){if e=srpgra.RetireLegacy(game);e!=nil{return "",e};return "[SRPG_RA02_RETIRED] Original intacto. Partidas y memoria de la copia en IA Traductora/SRPG-RA02-respaldo.",nil}

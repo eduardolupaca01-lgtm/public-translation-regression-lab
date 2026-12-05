@@ -190,3 +190,21 @@ func InPlaceStatus(selected string)string{
     for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
     return s+"\r\nTraduccion de datos nativos; los textos no capturados y la presentacion visual no estan certificados."
 }
+
+func FinishInPlaceRestore(game string)error{
+    r,e:=VerifyInPlace(game,false);if e!=nil{return e}
+    path:=filepath.Join(game,Launcher)
+    if _,e=os.Lstat(path);os.IsNotExist(e){return nil}
+    h,e:=digest(path);if e!=nil||h!=r.Files[LauncherAsset]{return Err("FOREIGN_LAUNCHER")}
+    if e=os.Remove(path);e!=nil{return Err("RESTORE_LAUNCHER")}
+    return nil
+}
+func InPlaceProgress(selected string)string{
+    root:=State(filepath.Dir(selected))
+    raw,e:=readSmall(filepath.Join(root,"inplace-status.json"),32<<10);if e!=nil{return ""}
+    var p struct{Schema string `json:"schema"`;Phase string `json:"phase"`;Counts map[string]int `json:"counts"`}
+    if json.Unmarshal(raw,&p)!=nil||p.Schema!=InPlaceSchema||p.Phase!="preparing"{return ""}
+    total:=p.Counts["candidates"];ready:=p.Counts["ready"]+p.Counts["memory"]+p.Counts["glossary"]
+    if total<1||total>50000||ready<0||ready>total{return ""}
+    return fmt.Sprintf("Preparando textos SRPG: %d/%d | rechazados: %d",ready,total,p.Counts["rejected"])
+}
