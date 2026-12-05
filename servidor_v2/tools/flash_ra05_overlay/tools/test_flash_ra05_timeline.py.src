@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Actual native scene regression: observe glyph pixels, not startup/UI pixels."""
+import argparse,hashlib,os,re,subprocess,sys,tempfile,time
+from pathlib import Path
+from PIL import Image,ImageChops,ImageDraw,ImageGrab
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'worker'),str(ROOT/'tests')]
+from test_flash_ra05 import transition_fixture,TARGET,SOURCE
+from flash_ra_static import private_movie,decoded_labels
+
+def signature(im):
+    # Both fixture labels have exactly the same unusual RGB color (31,237,137).
+    # White startup messages, desktop, chrome, black and flat colored rectangles
+    # cannot serve as a reference. Keep only pixels belonging to the glyph color.
+    im=im.convert('RGB')
+    red,green,blue=im.split()
+    mask=ImageChops.multiply(red.point(lambda v:255 if 15<=v<=65 else 0),
+        green.point(lambda v:255 if 175<=v<=255 else 0))
+    mask=ImageChops.multiply(mask,blue.point(lambda v:255 if 85<=v<=170 else 0))
+    bbox=mask.getbbox()
+    if bbox is None:return None
+    width=bbox[2]-bbox[0];height=bbox[3]-bbox[1];pixels=mask.histogram()[255]
+    if not (30<=width<=350 and 8<=height<=90 and 80<=pixels<=10000):return None
+    if not .035<=pixels/(width*height)<=.85:return None
+    # The scene has a black background and only the colored static label.
+    dark=ImageChops.lighter(ImageChops.lighter(red,green),blue).histogram()
+    if sum(dark[:40])<im.width*im.height*.85:return None
+    return (width,height,pixels,hashlib.sha256(mask.crop(bbox).tobytes()).hexdigest())
+
+def validate_observer():
+    # These are test-harness negative controls, not simulated renderer results.
+    for color in ((0,0,0),(255,255,255),(31,237,137)):
+        assert signature(Image.new('RGB',(800,600),color)) is None
+    white=Image.new('RGB',(800,600));ImageDraw.Draw(white).rectangle((120,130,350,150),fill='white')
+    assert signature(white) is None
+    solid=Image.new('RGB',(800,600));ImageDraw.Draw(solid).rectangle((120,130,350,150),fill=(31,237,137))
+    assert signature(solid) is None
+
+def window_rect(name):
+    # Locate this particular player's client window on an isolated Xvfb display.
+    # Never use an arbitrary fixed crop of the entire desktop.
+    tree=subprocess.run(['xwininfo','-root','-tree'],capture_output=True,text=True,timeout=3,check=True).stdout
+    matches=[]
+    for line in tree.splitlines():
+        m=re.match(r'\s*(0x[0-9a-fA-F]+)\s+"([^"]*)"',line)
+        if m and name in m.group(2):matches.append(m.group(1))
+    for wid in matches:
+        result=subprocess.run(['xwininfo','-id',wid],capture_output=True,text=True,timeout=3)
+        if result.returncode or 'Map State: IsViewable' not in result.stdout:continue
+        keys=('Absolute upper-left X','Absolute upper-left Y','Width','Height')
+        values=[]
+        for key in keys:
+            m=re.search(r'^\s*'+re.escape(key)+r':\s*(-?\d+)',result.stdout,re.M)
+            if m is None:break
+            values.append(int(m.group(1)))
+        if len(values)==4:
+            x,y,w,h=values
+            if w>=640 and h>=480 and x>=0 and y>=0 and x+w<=1024 and y+h<=768:return (x,y,x+w,y+h)
+    return None
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);a=p.parse_args()
+    validate_observer()
+    exe=next((a.native/'ruffle-linux').rglob('ruffle'))
+    with tempfile.TemporaryDirectory(prefix='flash-ra05-scenes-') as d:
+        root=Path(d);runtime=root/'xdg';runtime.mkdir(mode=0o700)
+        env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11','XDG_RUNTIME_DIR':str(runtime),'RUST_LOG':'warn'}
+        env.pop('WAYLAND_DISPLAY',None)
+        def run(movie,name,expected=None):
+            file=root/(name+'.swf');file.write_bytes(movie);log=root/(name+'.log')
+            with log.open('wb') as sink:
+                child=subprocess.Popen([str(exe),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--open-url-mode','deny','--tcp-connections','deny','--filesystem-access-mode','deny',str(file)],stdout=sink,stderr=subprocess.STDOUT,env=env)
+                seen=set();sequence=[];last=None;stable=0;rect=None
+                try:
+                    deadline=time.monotonic()+35
+                    while time.monotonic()<deadline:
+                        time.sleep(.25)
+                        if child.poll() is not None:raise AssertionError('FLASH_SCENE_PLAYER_EXIT')
+                        rect=window_rect(file.name)
+                        sig=signature(ImageGrab.grab(bbox=rect,xdisplay=os.environ['DISPLAY'])) if rect else None
+                        if sig is None:last=None;stable=0;continue
+                        seen.add(sig)
+                        if sig==last:stable+=1
+                        else:last=sig;stable=1
+                        # Require multiple independent samples of painted glyphs.
+                        if stable<3:continue
+                        if expected is None:
+                            print('FLASH_SCENE_REFERENCE',name,sig,flush=True)
+                            return sig
+                        if sig not in expected:continue
+                        if not sequence or sig!=sequence[-1]:
+                            sequence.append(sig)
+                            print('FLASH_SCENE_TRANSITION',name,expected.index(sig)+1,flush=True)
+                        # Two full cycles, allowing either starting scene.
+                        if len(sequence)>=4 and len(set(sequence[-4:]))==2:
+                            if sequence[-4]==sequence[-2] and sequence[-3]==sequence[-1]:
+                                return
+                    print('FLASH_SCENE_DIAGNOSTICS',name,'window',rect,'seen',sorted(seen)[:12],'transitions',len(sequence),flush=True)
+                    raise AssertionError('FLASH_DISTINCT_SCENE_PIXELS_NOT_OBSERVED')
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
+                        try:child.wait(timeout=5)
+                        except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
+                    if not sequence and expected is not None:
+                        safe=log.read_text(errors='replace').replace(str(root),'[FIXTURE]').replace(str(a.native),'[BUILD]')
+                        print(safe[-4000:],flush=True)
+        for avm2 in (False,True):
+            backend='AVM2' if avm2 else 'AVM1'
+            refs=[]
+            for ident in (3,4):
+                converted,count=private_movie(transition_fixture(avm2,only=ident),TARGET.get)
+                assert count==2
+                assert decoded_labels(converted)=={k:TARGET[v] for k,v in SOURCE.items()}
+                refs.append(run(converted,backend+'-reference-'+str(ident)))
+            if refs[0]==refs[1]:raise AssertionError('FLASH_SCENE_REFERENCES_IDENTICAL')
+            movie,count=private_movie(transition_fixture(avm2),TARGET.get)
+            assert count==2
+            assert decoded_labels(movie)=={k:TARGET[v] for k,v in SOURCE.items()}
+            run(movie,backend+'-timeline',refs)
+            print('FLASH_NATIVE_DISTINCT_SCENES_PASS',backend,flush=True)
+if __name__=='__main__':main()

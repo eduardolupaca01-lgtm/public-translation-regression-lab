@@ -1,0 +1,62 @@
+"""Static type, distinct scene text, placement identity and disk-spool regressions."""
+import struct,tempfile,unittest,zlib
+from pathlib import Path
+from test_flash_ra import fixture
+from test_flash_ra02 import projector,zws
+from test_flash_ra03 import tag,box,bitpack
+from flash_ra_static import decoded_labels,private_movie,rectangle,records,LargePlan,font_tag,static_payload
+
+SOURCE={3:'Open the door',4:'Thank you'}
+TARGET={'Open the door':'¡Abre la puerta!','Thank you':'Muchas gracias'}
+def transition_fixture(avm2=False,only=None):
+    raw=fixture(avm2);_,at=rectangle(raw,8);at+=4
+    out=bytearray(raw[:at]);struct.pack_into('<H',out,at-4,2*256)
+    out.extend(tag(69,struct.pack('<I',8 if avm2 else 0))+tag(9,b'\0\0\0')+font_tag(10))
+    for ident,source in SOURCE.items():
+        info=('',struct.pack('<H',ident)+box(4800,1200),(0,4800,0,1200),(10,bytes([31,237,137,255]),400),0,b'\0',(0,),500)
+        payload=static_payload(11,info,source,10)
+        assert payload is not None
+        out.extend(tag(11,payload))
+    matrix=bitpack([(0,1),(0,1),(14,5),(2000,14),(2400,14)])
+    if only is None:
+        out.extend(tag(26,b'\x06'+struct.pack('<HH',1,3)+matrix)+tag(1,b'')*6)
+        # Move/replace the same timeline depth, as native static symbols.
+        out.extend(tag(26,b'\x07'+struct.pack('<HH',1,4)+matrix)+tag(1,b'')*6)
+        frames=12
+    else:
+        out.extend(tag(26,b'\x06'+struct.pack('<HH',1,only)+matrix)+tag(1,b''));frames=1
+    out.extend(tag(0,b''));struct.pack_into('<H',out,at-2,frames);struct.pack_into('<I',out,4,len(out))
+    return bytes(out)
+
+class RA05Tests(unittest.TestCase):
+    def test_distinct_static_type_id_and_timeline_unchanged(self):
+        from flash_ra_format import decode_payload,inspect
+        for avm2 in (False,True):
+            raw=transition_fixture(avm2);self.assertEqual(inspect(raw,inventory=False)['backend'],'AVM2' if avm2 else 'AVM1')
+            self.assertEqual(decoded_labels(raw),SOURCE)
+            out,count=private_movie(raw,TARGET.get)
+            self.assertEqual(count,2)
+            self.assertEqual(decoded_labels(out),{k:TARGET[v] for k,v in SOURCE.items()})
+            def retained(movie):
+                _,p=rectangle(movie,8)
+                return [(c,bytes(v)) for c,_,_,v in records(movie,p+4) if c not in (11,33,48,75)]
+            self.assertEqual(retained(decode_payload(raw)),retained(decode_payload(out)))
+            after=decode_payload(out);_,p=rectangle(after,8)
+            self.assertEqual([struct.unpack_from('<H',v)[0] for c,_,_,v in records(after,p+4) if c==11],[3,4])
+            self.assertFalse(any(c==37 for c,_,_,v in records(after,p+4)))
+    def test_large_spool_projector_span_all_compressions(self):
+        original=transition_fixture(True)
+        for payload in (original,b'CWS'+original[3:8]+zlib.compress(original[8:]),zws(original)):
+            with tempfile.TemporaryDirectory() as d:
+                root=Path(d);path=root/'game.exe';raw=projector(payload);path.write_bytes(raw)
+                plan=LargePlan(path,len(raw)-8-len(payload),len(payload),root)
+                try:
+                    self.assertEqual(set(plan.candidates()),set(SOURCE.values()))
+                    result,count=plan.render(TARGET.get,root)
+                    self.assertEqual(count,2);stream,n=result
+                    try:
+                        rendered=stream.read();self.assertEqual(n,len(rendered))
+                        self.assertEqual(decoded_labels(rendered),{k:TARGET[v] for k,v in SOURCE.items()})
+                    finally:stream.close()
+                finally:plan.close()
+                self.assertEqual(path.read_bytes(),raw)

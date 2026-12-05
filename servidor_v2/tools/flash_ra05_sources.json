@@ -1,0 +1,66 @@
+{
+  "tools/flash_ra_glyph_build.py": {
+    "before": null,
+    "after": "e32af42cfa796e31f478de7a14cee135d13720d1807abad51dd96504dd7e2302"
+  },
+  "worker/flash_ra_static.py": {
+    "before": "c48ad261e2e9f5e417a498bf99bea4d828a6c633ae41ae591c3e3e7ef0a7774f",
+    "after": "2f98fd7f0c7067d18ef29641e7ba3f6de009e3f5b2221f4e16400f32dd54bb8a"
+  },
+  "worker/flash_ra_runtime.py": {
+    "before": "e1d91d0ab2ae0ff86631270b838b5025ec571e22ecef571e82779472e72468e8",
+    "after": "aa205cefdcc835eeafb489ab352989754f8336c54af7c53eca3cf8e623776be7"
+  },
+  "flash_ra/haxe/FlashRA.hx": {
+    "before": "97f0de661511c0a84cf987d860afe7916721bc8f9d2079253291250c5fdc478b",
+    "after": "99c1db3d82f3fff2e56e4c99eb6a2e96019409808fbc483e138c824aab803662"
+  },
+  "flash_ra/as2/FlashRA1.as": {
+    "before": "d99ea64bc743deeea94078f2aa63837f4c04938263b45b6f4127c7dac16dda1c",
+    "after": "faecf6d1ca8332a452c2042daa60f96e4de1567783121dff110cffcf9ffc07ee"
+  },
+  "flash_ra/launch_status.go": {
+    "before": "4254a9973f91d1ebaf9d3a2430887eac963c87e1ad036c8f41769b01ec0427f4",
+    "after": "ee366da70c758e5c1c96ccc6e9fb06eba1a511ea286aacde5f7baff504ee2386"
+  },
+  "flash_ra/detect.go": {
+    "before": "0e157a7057f5e8b06171cb3b4202b3aadacfa8d71d13017f8b805b9327172201",
+    "after": "fa3db64622e0331a9f74f3e6c41d4558366f45de2bddd1512b94375eb4006b59"
+  },
+  "cmd/servidor/flash_ra.go": {
+    "before": "692d7550fa357894653ed4273b8fd22030b9b919492008d2aa80f66ca2cc9986",
+    "after": "368f8c4aa231174555c2ad67b515b3f156a8619ed10375456bf04e1aced868c5"
+  },
+  "cmd/servidor/ui_flash_windows.go": {
+    "before": "6c175e3ff47066b4fd4c72ced79c58275414d7b002233b19a757bad5d3078ebb",
+    "after": "3685a7fbd8989dfb7e7f3cc262869036b2d1cb22eefb1397db4b400ec2d64a96"
+  },
+  "flash_ra/install.go": {
+    "before": "171453af26e552a1b6df6215fcb2620e0fd610ed6046bfa794b79353bdc2500f",
+    "after": "f27f58b90d646fc9d35d07c684a9ad6044e746787285905b10dd4aebd0a5d436"
+  },
+  "tools/probe_flash_ra01_package.py": {
+    "before": "e799a824904b42e4208c906ec1f81bc0c5cfc7cea2c17021b93b14ef71dbc476",
+    "after": "45e18386c7f6b6005d4f0104a9ba1bafeb303356fc779091c9de21addf740936"
+  },
+  "tools/test_flash_ra04_resource.py": {
+    "before": "c30a0547fc7e76a36a9d5093221fc34e271592dd9665785e2338fdf0430175ad",
+    "after": "54be00ce47505cfb7485cd018e26dee2f3f4e38951638e41f0e8a18d18d43618"
+  },
+  "tests/test_flash_ra03.py": {
+    "before": "c62cc2cf8706465f84d1a8498c6ba72c7ed1d4caeaff303e535a8b4d3b841578",
+    "after": "de22c02bb892ac279eff9c5644a00379e2afd9250a5ee4ec79be5c037b7a1da8"
+  },
+  "tests/test_flash_ra04.py": {
+    "before": "24dfc1b0e86b535c195caafdbe805cdeec2daaa731ea8aa04f7927dd0de71a07",
+    "after": "ae5bfa642f0307b829782749c1c6a34e0bb056805f6ed1af44e2471baf03f57a"
+  },
+  "tests/test_flash_ra05.py": {
+    "before": null,
+    "after": "78a676007050dccd986fa8e3b00330dad136e8ccf34d99a962aa1a7aa656ae01"
+  },
+  "tools/test_flash_ra05_timeline.py": {
+    "before": null,
+    "after": "4926e4746f8d8c3bc974166973b990fca2c29c58c9bc6d2d8cd3f2545809b8f6"
+  }
+}

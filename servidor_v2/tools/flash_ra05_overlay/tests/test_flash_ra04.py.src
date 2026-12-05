@@ -1,0 +1,82 @@
+"""Real failure-shape regressions; only synthetic bytes and neutral text."""
+import json,struct,tempfile,threading,unittest,urllib.request,urllib.error
+from pathlib import Path
+from test_flash_ra import fixture,Neural
+from test_flash_ra03 import bitpack,box,tag
+from flash_ra_format import rect,decode_payload
+from flash_ra_static import candidates,private_movie,rectangle,records,initial_symbols,decoded_labels
+from flash_ra_locale import native_spanish
+from flash_ra_runtime import Session,BridgeServer
+
+def multiline_fixture(place=False):
+    original=fixture(False);_,_,at=rect(original);at+=4
+    lines=['Open the door','Thank you']
+    codes=sorted(set(map(ord,''.join(lines))));n=len(codes);gb=max(1,(n-1).bit_length())
+    font=struct.pack('<HBBB',2,4,0,4)+b'Sans'+struct.pack('<H',n)
+    font+=b''.join(struct.pack('<H',(n+1)*2+2*i) for i in range(n+1))+b'\0\0'*n+b''.join(struct.pack('<H',c) for c in codes)
+    label=struct.pack('<H',3)+box(4800,1200)+b'\0'+bytes([gb,10])
+    for i,source in enumerate(lines):
+        g=bitpack([(x,bits) for ch in source for x,bits in ((codes.index(ord(ch)),gb),(200,10))])
+        label+=bytes([0x8f if i==0 else 0x83])
+        if i==0:label+=struct.pack('<H',2)+b'\xff\xff\xff'
+        label+=struct.pack('<hh',0,400+480*i)
+        if i==0:label+=struct.pack('<H',400)
+        label+=bytes([len(source)])+g
+    label+=b'\0'
+    raw=bytearray(original[:at]+tag(9,b'\0\0\0')+tag(48,font)+tag(11,label))
+    if place:
+        # Character 3 at depth 1, matrix translates into the center-left.
+        matrix=bitpack([(0,1),(0,1),(14,5),(2000,14),(2400,14)])
+        raw.extend(tag(26,b'\x06'+struct.pack('<HH',1,3)+matrix)+tag(1,b'')+tag(0,b''))
+    else:raw.extend(original[at:])
+    struct.pack_into('<I',raw,4,len(raw));return bytes(raw)
+
+def resource_fixture():
+    return json.dumps({'dialogues':[{'mission':'intro_en','zero':'Open the door','one':'Thank you'},
+                                   {'mission':'intro_es','zero':'Abre la puerta','one':'Gracias'},
+                                   {'mission':'intro_fr','zero':'Bonjour','one':'Merci'}],
+                       'divers':[{'langues':'divers_en','Start':'Start'},{'langues':'divers_es','Start':'Inicio'}],
+                       'control':{'version':1}}).encode()
+
+class RA04Tests(unittest.TestCase):
+    def test_first_frame_symbol_priority(self):
+        raw=multiline_fixture(place=True);_,at=rectangle(raw,8)
+        self.assertIn(3,initial_symbols(raw,at+4))
+    def test_multiline_not_lost_and_fitted(self):
+        raw=multiline_fixture()
+        self.assertEqual(candidates(raw),['Open the door\nThank you'])
+        localized,count=private_movie(raw,lambda _: 'Abre la puerta\nMuchas gracias')
+        self.assertEqual(count,1)
+        self.assertEqual(' '.join(decoded_labels(localized)[3].split()),'Abre la puerta Muchas gracias')
+        f=decode_payload(localized);_,p=rectangle(f,8)
+        self.assertFalse(any(c==37 for c,_,_,v in records(f,p+4)))
+        self.assertEqual(private_movie(raw,lambda _: 'X'*1000),(raw,0))
+    def test_native_locale_preserves_schema_and_non_english_rows(self):
+        raw=resource_fixture();converted,outputs=native_spanish(raw);a=json.loads(raw);b=json.loads(converted)
+        self.assertEqual(len(outputs),3);self.assertEqual(b['dialogues'][0]['mission'],'intro_en')
+        self.assertEqual(b['dialogues'][0]['zero'],'Abre la puerta')
+        self.assertEqual(b['dialogues'][1:],a['dialogues'][1:]);self.assertEqual(b['control'],a['control'])
+        self.assertEqual(native_spanish(b'{"dialogues":[],"divers":[],"divers":[]}')[1],())
+        a['dialogues'][1]['extra']='new';changed,_=native_spanish(json.dumps(a).encode())
+        self.assertEqual(json.loads(changed)['dialogues'][0]['zero'],'Open the door')
+    def test_relative_resource_alias_and_security(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'movie.swf').write_bytes(fixture());raw=resource_fixture();(root/'dialogue data.json').write_bytes(raw)
+            (root/'IA Traductora').mkdir();(root/'IA Traductora'/'secret.json').write_text('{}')
+            session=Session(root,{'original_sha256':'a'*64,'backend':'AVM2'},lambda _:Neural(),lambda *a:None)
+            server=BridgeServer(session,root,'movie.swf',fixture(),'b'*64);threading.Thread(target=server.serve_forever,daemon=True).start()
+            base=f'http://127.0.0.1:{server.server_port}/'+('b'*64)
+            try:
+                for url in ('/dialogue%20data.json?cache=1','/game/dialogue%20data.json'):
+                    with urllib.request.urlopen(base+url,timeout=3) as response:
+                        self.assertEqual(json.load(response)['dialogues'][0]['zero'],'Abre la puerta')
+                self.assertEqual((root/'dialogue data.json').read_bytes(),raw)
+                self.assertEqual(session.status['asset_json_served'],2)
+                self.assertEqual(session.status['asset_alias_requests'],1)
+                self.assertTrue(session.submit('Abre la puerta','en',True))
+                self.assertEqual(session.complete[('en','Abre la puerta')],'')
+                for url in ('/api?cache=1','/game/%2e%2e/secret.json','/IA%20Traductora/secret.json','/missing.json'):
+                    with self.assertRaises(urllib.error.HTTPError):urllib.request.urlopen(base+url,timeout=3)
+                self.assertEqual(session.status['asset_missing'],1)
+                self.assertEqual(session.status['asset_json_failed'],1)
+            finally:server.shutdown();server.server_close();session.close()
