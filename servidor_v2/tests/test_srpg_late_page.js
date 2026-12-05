@@ -34,6 +34,7 @@ original._textLineArray[0].currentIndex=4;view.drawMessageView();assert.equal(sh
 reply(source,translated);t+=600;control();assert.equal(c.ScriptCall_Move(3,0),7);
 view.drawMessageView();assert.equal(shown.at(-1),'Trai\n');assert.equal(created,0);
 for(const line of original._textLineArray)line.currentIndex=line.text.length;
+original._textLineArray.at(-1).currentIndex++;
 const state=JSON.stringify(original._textLineArray);view.drawMessageView();assert.equal(shown.at(-1),'Mensaje de prueba\nAbre la puerta');
 view.drawMessageView();assert.equal(created,1);assert.equal(JSON.stringify(original._textLineArray),state);assert.equal(original._totalText,'Training message\nOpen the door');
 // Color continues across lines/pages. A raw-index host may differ in its
@@ -45,12 +46,28 @@ original._textLineArray[0].currentIndex=original._textLineArray[0].text.length;
 reply(colored,colorOut);t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();
 assert.equal(shown.at(-1),'Segunda línea');assert.equal(created,2);
 assert.equal(original._textLineArray[0].text,'Second colored line');
+// A complete independent page is sufficient even when a later part of
+// the whole message is still missing/rejected. Emulate real 3-row pages.
+const multi='Tutorial first\n\\C[1]Open the door\\C[0]\n\nTutorial second\nThank you';
+const piece='Tutorial first\n\\C[1]Open the door\\C[0]';
+m.setMessageAnalyzerText(multi);
+reply(multi,'');t+=600;control();c.ScriptCall_Move(3,0);
+original._textLineArray=original._textLineArray.slice(0,3);
+view.drawMessageView();
+t+=600;control();c.ScriptCall_Move(3,0);
+assert.equal(decodeURIComponent(files[base+'requests.txt'].split('\n')[1]),piece);
+reply(piece,'Primer tutorial\n\\C[1]Abre la puerta\\C[0]');t+=600;control();c.ScriptCall_Move(3,0);
+for(const line of original._textLineArray)line.currentIndex=line.text.length;
+original._textLineArray.at(-1).currentIndex++;
+const pageState=JSON.stringify(original._textLineArray);
+view.drawMessageView();assert.equal(shown.at(-1),'Primer tutorial\nAbre la puerta');
+assert.equal(JSON.stringify(original._textLineArray),pageState);assert.equal(created,3);
 // A timed control must never be processed a second time through the shadow.
 const timed='Wait\\W[10] please';m.setMessageAnalyzerText(timed);for(const line of original._textLineArray)line.currentIndex=line.text.length;
-reply(timed,'Espera\\W[10] por favor');t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();assert.equal(created,2);
+reply(timed,'Espera\\W[10] por favor');t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();assert.equal(created,3);
 reply('Short label','Texto más largo');t+=600;control();c.ScriptCall_Move(3,0);
 c.TextRenderer.drawText(0,0,'Short label',130,0,big);assert.equal(fitDraw.s,'Texto más largo');assert.equal(fitDraw.font,small);assert.equal(fitDraw.l,130);
 t+=600;control();c.ScriptCall_Move(3,0);
 const h=files[base+'requests.txt'].split('\n')[0].split('\t');
-assert.equal(Number(h[28]),2);assert.equal(Number(h[29]),2);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);assert.equal(Number(h[34]),1);assert(Number(h[36])>=1);assert(Number(h[40])>=1);
+assert.equal(Number(h[28]),3);assert.equal(Number(h[29]),3);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);assert.equal(Number(h[34]),1);assert(Number(h[36])>=1);assert(Number(h[40])>=1);assert(Number(h[41])>=1);assert.equal(Number(h[42]),1);assert.equal(Number(h[43]),1);assert(Number(h[44])>=2);
 console.log('SRPG_NATIVE_LATE_PAGE_NO_PARSER_RESET_PASS_NOT_GAMEPLAY');
