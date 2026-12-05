@@ -13,7 +13,7 @@ def transition_fixture(avm2=False,only=None):
     out=bytearray(raw[:at]);struct.pack_into('<H',out,at-4,2*256)
     out.extend(tag(69,struct.pack('<I',8 if avm2 else 0))+tag(9,b'\0\0\0')+font_tag(10))
     for ident,source in SOURCE.items():
-        info=('',struct.pack('<H',ident)+box(4800,1200),(0,4800,0,1200),(10,b'\xff'*4,400),0,b'\0',(0,),500)
+        info=('',struct.pack('<H',ident)+box(4800,1200),(0,4800,0,1200),(10,bytes([31,237,137,255]),400),0,b'\0',(0,),500)
         payload=static_payload(11,info,source,10)
         assert payload is not None
         out.extend(tag(11,payload))
