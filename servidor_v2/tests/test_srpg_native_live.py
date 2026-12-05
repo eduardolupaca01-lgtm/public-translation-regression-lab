@@ -1,7 +1,7 @@
 import hashlib,json,struct,tempfile,unittest,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'worker'))
-from srpg_native_live import script_plan,wide,ensure_native,native_prefix,parse_request,cache_bytes,marker_ok,NAME,ADAPTER
+from srpg_native_live import script_plan,wide,ensure_native,native_prefix,parse_request,reply_bytes,marker_ok,NAME,ADAPTER
 from srpg_inplace_runtime import SCHEMA
 from srpg_ra_runtime import SrpgError
 from srpg_packed_runtime import header
@@ -35,11 +35,23 @@ class NativeTests(unittest.TestCase):
             plan=json.loads((state/'native-plan.json').read_text());b=bytearray(new);b[plan['insert_offset']+10]^=1;live.write_bytes(b)
             with self.assertRaises(SrpgError):native_prefix(game,r)
     def test_request_contract(self):
-        nonce='a'*32;raw=('SRPG_LIVE_REQUEST1\t'+nonce+'\t1\t1\t2\t3\t4\t5\tdone\nOpen%20the%20door\n').encode()
+        nonce='a'*32
+        raw=('\t'.join(['SRPG_LIVE_REQUEST2',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1'])+'\nOpen%20the%20door\n').encode()
         seq,texts,counts,ack=parse_request(raw,nonce,0)
         self.assertEqual(texts,['Open the door']);self.assertEqual(counts['applied'],3);self.assertEqual(ack,'done')
+        self.assertEqual(counts['reply_rows'],6);self.assertEqual(counts['max_tick_ms'],10)
         self.assertIsNone(parse_request(raw,'b'*32,0));self.assertIsNone(parse_request(raw,nonce,1));self.assertIsNone(parse_request(raw[:-1],nonce,0))
-        self.assertIn(b'Abre%20la%20puerta',cache_bytes(nonce,1,{'Open the door':'Abre la puerta'}))
+        result=reply_bytes(nonce,1,seq,[(0,'Abre la puerta'),(1,'')])
+        self.assertEqual(result.decode().splitlines()[1],'0\t'+'Abre la puerta'.encode('utf-16be').hex())
+        self.assertLessEqual(len(reply_bytes(nonce,2,seq,[(i,'á'*12000) for i in range(8)])),96*1024)
+    def test_visible_lookup_does_not_copy_full_inventory(self):
+        from srpg_native_live import LiveWork
+        w=LiveWork(Path('.'),{}, {},None,None)
+        for i in range(3000):w.put('Training line '+str(i),'Línea '+str(i))
+        w.put('Open the door','Abre la puerta')
+        counts,scan,ready,results=w.summary(['Open the door','Unknown'])
+        self.assertEqual(results,[(0,'Abre la puerta')])
+        self.assertLess(len(reply_bytes('a'*32,0,1,results)),200)
     def test_reject_wrong_script_and_marker(self):
         with tempfile.TemporaryDirectory() as d:
             game,state,r,raw=self.fixture(Path(d));h,off=header(game/'data.dts')

@@ -186,14 +186,14 @@ func copyLauncherBack(root,game string)error{
 func InPlaceStatus(selected string)string{
     game:=filepath.Dir(selected);r,e:=ReadInPlace(game);if e!=nil{return "["+e.Error()+"]"}
     if _,e=VerifyInPlace(game,r.Active);e!=nil{return "["+e.Error()+"]"}
-    s:="[SRPG_PROFILE] SDTS 1209 | SRPG RA05 experimental | archivo original y partidas originales."
+    s:="[SRPG_PROFILE] SDTS 1209 | SRPG RA06 experimental | archivo original y partidas originales."
     if !r.Active{return s+"\r\n[SRPG_RESTORED] data.dts original verificado; memoria conservada."}
     s+=fmt.Sprintf("\r\n[SRPG_NATIVE_INSTALLED] %d catalogos; sin segundo juego. Abrir %s.",len(r.Catalog),r.LaunchName())
     raw,e:=readSmall(filepath.Join(State(game),"inplace-status.json"),32<<10);if e!=nil{return s+"\r\n[SRPG_PREPARATION_PENDING] Instalado; abre el lanzador para preparar traducciones."}
     var report struct{Schema string `json:"schema"`;Phase string `json:"phase"`;Error string `json:"error"`;Counts map[string]int `json:"counts"`}
     if json.Unmarshal(raw,&report)!=nil||report.Schema!=InPlaceSchema{return s+"\r\n[SRPG_REPORT_INVALID]"}
     switch report.Phase{case "preparing","prepared","playing","stopped","restored","failed","native-starting","native-connected","native-not-observed":s+="\r\n[SRPG_LAST_REPORT] "+report.Phase}
-    for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields","opus_calls","opus_call_errors","service_deferred","quality_errors","unsupported_text","captured","applied","hud","hooks","scan_complete","initial_complete","pending","static_fallback"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
+    for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields","opus_calls","opus_call_errors","service_deferred","quality_errors","unsupported_text","captured","applied","hud","hooks","scan_complete","initial_complete","pending","static_fallback","reply_rows","reply_errors","fit_rejected","lookup_hits","message_applied","max_tick_ms","reply_bytes","f10_toggles"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
     if report.Error!=""&&strings.HasPrefix(report.Error,"SRPG_")&&len(report.Error)<100&&strings.IndexFunc(report.Error,func(r rune)bool{return !(r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='_')})<0{s+="\r\n["+report.Error+"]"}
     if r.LauncherName==LiveLauncher{return s+"\r\nRA05: enlace nativo experimental. Solo captured/applied/hud confirman actividad del adaptador; no certifican cobertura total."}
     return s+"\r\nTraduccion estatica de datos nativos; presentacion no certificada."
@@ -215,4 +215,16 @@ func InPlaceProgress(selected string)string{
     total:=p.Counts["candidates"];ready:=p.Counts["ready"]+p.Counts["memory"]+p.Counts["glossary"]
     if total<1||total>50000||ready<0||ready>total{return ""}
     return fmt.Sprintf("Preparando textos SRPG: %d/%d | rechazados: %d",ready,total,p.Counts["rejected"])
+}
+
+// The launcher verifies its own and the worker's identities once. The
+// worker performs the complete receipt, model, backup and archive checks
+// before any execution. Avoid doing the same expensive archive scan twice.
+func VerifyLiveLaunch(game string)(InPlaceReceipt,error){
+    r,e:=ReadInPlace(game);if e!=nil{return r,e}
+    if !r.Active||r.LaunchName()!=LiveLauncher{return r,Err("STATE_MISMATCH")}
+    for _,v:=range []struct{path,sha string}{{filepath.Join(game,r.LaunchName()),r.Files[LauncherAsset]},{filepath.Join(State(game),"engine","IATraductora.exe"),r.Files["engine/IATraductora.exe"]}}{
+        h,e:=digest(v.path);if e!=nil||h!=v.sha{return r,Err("LAUNCH_ASSET_HASH")}
+    }
+    return r,nil
 }

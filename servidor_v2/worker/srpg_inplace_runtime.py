@@ -216,17 +216,12 @@ def verified_receipt(game,engine):
     launcher=r.get('launcher_name','Jugar SRPG con IA.exe')
     if launcher not in ('Jugar SRPG con IA.exe','SRPG IA.exe') or digest(game/launcher)!=r['files']['native/launcher.exe']:fail('LAUNCHER_HASH')
     live=game/'data.dts';raw,offset=header(live)
-    if offset!=r.get('offset'):
-        if launcher!='SRPG IA.exe':fail('DTS_PREFIX_CHANGED')
-        from srpg_native_live import native_prefix
-        native_prefix(game,r)
-    elif hash_prefix(live,offset)!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
+    if offset!=r.get('offset') and launcher!='SRPG IA.exe':fail('DTS_PREFIX_CHANGED')
     backup=root/'original-project.bin'
     if digest(backup)!=r['backup_sha256'] or not 32<=backup.stat().st_size<=MAX_PROJECT:fail('BACKUP_CHANGED')
-    # Verify that the exact original archive can be recovered from current
-    # resources and the small encrypted tail, without copying its assets.
     h=hashlib.sha256()
     if offset!=r['offset']:
+        from srpg_native_live import native_prefix
         class HashWriter:
             def write(self,data):h.update(data)
         native_prefix(game,r,HashWriter())
@@ -237,8 +232,9 @@ def verified_receipt(game,engine):
                 data=f.read(min(remaining,1024*1024))
                 if not data:fail('DTS_PREFIX_TRUNCATED')
                 h.update(data);remaining-=len(data)
+        if h.hexdigest()!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
     with backup.open('rb') as f:
-        for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+        for data in iter(lambda:f.read(1024*1024),b''):h.update(data)
     if h.hexdigest()!=r['data_sha256']:fail('BACKUP_IDENTITY')
     read_state(root,live)
     return root,r,catalog(root/'catalog',r['catalog'])

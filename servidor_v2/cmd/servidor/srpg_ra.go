@@ -50,8 +50,10 @@ func srpgCommand(action,selected,payload string)(string,error){
                 }
             }
             if e=srpgra.InstallInPlace(abs,assets);e!=nil{return "",e}
-            // Installation is file verification only. OPUS starts at launch,
-            // with optional preparation, not inside the Servidor install UI.
+            // Install the verified native adapter once, not on every launch.
+            // No OPUS inference or inventory translation during installation.
+            c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,"native-install");c.Dir=game;srpgHideProcess(c)
+            if e=c.Run();e!=nil{return srpgra.InPlaceStatus(abs),srpgra.Err("NATIVE_INSTALL_FAILED")}
             return srpgra.InPlaceStatus(abs),nil
         }
         if e=srpgra.Install(abs,assets);e!=nil{return "",e}
@@ -99,7 +101,7 @@ func srpgEntrypoint()bool{
     args:=os.Args[1:];has:=false
     for _,a:=range args{if strings.HasPrefix(a,"--srpg-"){has=true}}
     if !has{return false}
-    f:=flag.NewFlagSet("SRPG RA05",flag.ContinueOnError);f.SetOutput(io.Discard)
+    f:=flag.NewFlagSet("SRPG RA06",flag.ContinueOnError);f.SetOutput(io.Discard)
     game:=f.String("game","","");pkg:=f.String("package","","");flags:=map[string]*bool{}
     for _,a:=range []string{"inspect","status","install","restore","prepare","play","now"}{flags[a]=f.Bool("srpg-"+a,false,"")}
     e:=f.Parse(args);count:=0;action:=""
