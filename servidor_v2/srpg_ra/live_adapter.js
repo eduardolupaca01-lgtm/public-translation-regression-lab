@@ -7,7 +7,7 @@
     var cache={},queue={},order=[],warmName='-',warmLoaded={},warmSources={},warmSeen={},outputs={},warmBudget=3,observed=0,applied=0,hud=0,hooks=0;
     var lastTick=0,lastSend=0,lastToggle=0,expanded=false,ready=false,scanDone=false,initialDone=false;
     var accepted=0,pending=0,errors=0,gate=0,gateUsed=false,ack='',connected=false,lastHeartbeat=0;
-    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0,latePages=0,lateUnique=0,lateSeen={},messageMissing=0,fitUnique=0,fitSeen={},sceneHint=0,mapHint=0,fitRecovered=0,fitRecoveredSeen={},fontTable=null,fitCache={},fitCacheSize=0,focused='',focusSent=0,lateFailures={},lateWaiting=0,lateControls=0,lateGeometry=0,lateParser=0,lateFit=0;
+    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0,latePages=0,lateUnique=0,lateSeen={},messageMissing=0,fitUnique=0,fitSeen={},sceneHint=0,mapHint=0,fitRecovered=0,fitRecoveredSeen={},fontTable=null,fitCache={},fitCacheSize=0,focused='',focusAt=0,focusSent=0,lateFailures={},lateWaiting=0,lateControls=0,lateGeometry=0,lateParser=0,lateFit=0;
     var own=Object.prototype.hasOwnProperty,cap=98304;
     function now(){return (new Date()).getTime();}
     function canonical(s){return s.replace(/\r\n/g,'\n').replace(/\r/g,'\n');}
@@ -66,7 +66,7 @@
         }
         remember(s);return s;
     }
-    function focusText(s){if(validText(s))focused=canonical(s);}
+    function focusText(s){if(validText(s)){focused=canonical(s);focusAt=now();}}
     function countApplied(s,out){
         applied++;
         if(own.call(cache,key(s))&&cache[key(s)]===out&&out!==s&&!localTerm(s)){
@@ -181,7 +181,7 @@
             // Report the current full message even on a warm cache hit.
             // This lets the worker prepare following event messages before
             // the player advances. The frame carries at most eight strings.
-            if(focused)try{lines.push(encodeURIComponent(focused));refs.push(focused);included[key(focused)]=true;focusSent++;}catch(ignore){}
+            if(focused&&t-focusAt<12000)try{lines.push(encodeURIComponent(focused));refs.push(focused);included[key(focused)]=true;focusSent++;}catch(ignore){}
             n=Math.min(8,order.length);
             for(i=0;i<n&&lines.length<8;i++){
                 s=order.shift();order.push(s);

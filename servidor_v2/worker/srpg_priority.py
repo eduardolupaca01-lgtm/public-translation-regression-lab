@@ -35,9 +35,15 @@ def ordered_sources(values):
     A long map cannot starve all early tutorials in unrelated base pages.
     Subsequent visible-message and active-map hints override this order."""
     groups=event_groups(values);rank={};order=0
-    positions={}
+    positions={};choice=set()
     for group,rows in groups.items():
         for i,(path,s) in enumerate(rows):positions[(group[0],path)]=i
+        commands=values[group[0]]
+        try:
+            for part in group[1]:commands=commands[part]
+            if isinstance(commands,list) and any(isinstance(c,dict) and c.get('type')=='choice' for c in commands[:4]):
+                choice.add(group)
+        except (IndexError,KeyError,TypeError):pass
     for name,value in sorted(values.items()):
         low=name.lower()
         for path,s in locations(value):
@@ -48,9 +54,10 @@ def ordered_sources(values):
             if low=='commandlayout/title.json' or low in ('titles.json','difficulties.json'):tier=0
             elif is_data and base_name(name):
                 tier=1 if pos<12 else 4;sub=pos
+            elif is_data and (name,path[:-3]) in choice and pos<6:tier=2;sub=pos
             elif is_data and any(x in path for x in ('openingEvents','autoEvents','communicationEvents')):
-                tier=2 if pos<6 else 6;sub=pos
-            elif low.startswith(('commandlayout/','commandstrings/')) or low in ('items.json','weapons.json','skills.json','states.json','classes.json','players.json','shoplayout.json'):tier=3
+                tier=3 if pos<6 else 6;sub=pos
+            elif low.startswith(('commandlayout/','commandstrings/')) or low in ('items.json','weapons.json','skills.json','states.json','classes.json','players.json','shoplayout.json'):tier=4
             elif is_data and low.startswith('maps/'):tier=5 if pos<4 else 7;sub=pos
             elif is_data:tier=7;sub=pos
             value_rank=(tier,sub,order)

@@ -337,9 +337,10 @@ class LiveWork:
                 else:self.background.append(text)
             self.wake.set()
     def resolve(self,text):
-        if text in self.cache or text in self.pending:return text
         k=canonical(text)
-        return self.alias.get(k) or self.reverse_outputs.get(k) or text
+        if k in self.alias:return self.alias[k]
+        if k in self.reverse_outputs and self.reverse_outputs[k]:return self.reverse_outputs[k]
+        return text
     def visible(self,text,focus=False):
         with self.lock:text=self.resolve(text)
         self.add(text,True)
@@ -403,7 +404,7 @@ class LiveWork:
                 if not batch:self.wake.wait(.25);continue
                 warm=[];cold=[]
                 for la,s in batch:
-                    with self.lock:already_spanish=s in self.outputs
+                    with self.lock:already_spanish=s in self.outputs or canonical(s) in self.reverse_outputs and canonical(s) not in self.alias
                     if already_spanish:
                         with self.lock:self.put(s,'')
                         continue
