@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Native Ruffle root-dependent fixture: separate wrapper from native-root compatibility."""
+import argparse,os,subprocess,sys,tempfile,threading,time
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'worker'),str(ROOT/'tests')]
+from test_flash_ra import Neural
+from flash_ra_runtime import Session,BridgeServer
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);a=p.parse_args()
+    haxe=next(x for x in (a.native/'haxe').rglob('haxe') if x.is_file());ruffle=next((a.native/'ruffle-linux').rglob('ruffle'))
+    with tempfile.TemporaryDirectory(prefix='flash-ra06-root-') as d:
+        root=Path(d)
+        (root/'RootFixture.hx').write_text("""import flash.display.Sprite;
+import flash.events.Event;
+import flash.display.Stage;
+import flash.text.TextField;
+class RootFixture extends Sprite {
+ public static function main(){flash.Lib.current.addChild(new RootFixture());}
+ public function new(){super();addEventListener(Event.ADDED_TO_STAGE,init);}
+ function init(e:Event){
+ removeEventListener(Event.ADDED_TO_STAGE,init);
+ if(!Std.isOfType(flash.Lib.current.parent,Stage)){
+   flash.Lib.trace("FLASH_ROOT_WRAPPED");return;
+ }
+ var t=new TextField();t.text="Root movie loaded";addChild(t);
+ flash.Lib.trace("FLASH_ROOT_DIRECT_PASS");
+ }
+}""")
+        movie=root/'root.swf'
+        subprocess.run([str(haxe),'-cp',str(root),'-main','RootFixture','--swf',str(movie),'--swf-version','11','-D','swf-header=800:600:30:111111'],check=True,timeout=60)
+        original=movie.read_bytes()
+        session=Session(root,{'original_sha256':'a'*64,'backend':'AVM2'},lambda _:Neural(),lambda *a:None)
+        session.status['inventory_complete']=True
+        server=BridgeServer(session,root,'root.swf',(a.native/'package/adapter.swf').read_bytes(),'b'*64)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        base=f'http://127.0.0.1:{server.server_port}';private=base+'/'+('b'*64)
+        runtime=root/'xdg';runtime.mkdir(mode=0o700)
+        env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11','RUST_LOG':'info','XDG_RUNTIME_DIR':str(runtime)}
+        env.pop('WAYLAND_DISPLAY',None)
+        common=[str(ruffle),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--tcp-connections','deny','--open-url-mode','deny','--filesystem-access-mode','deny','--base',private+'/game/']
+        try:
+            for direct in (False,True):
+                log=root/('direct.log' if direct else 'wrapped.log')
+                args=common+([private+'/game/root.swf'] if direct else ['-Pbase='+base,'-Pticket='+('b'*64),'-Pentry=root.swf','-Pw=800','-Ph=600','-Pfps=30',private+'/adapter.swf'])
+                marker=b'FLASH_ROOT_DIRECT_PASS' if direct else b'FLASH_ROOT_WRAPPED'
+                other=b'FLASH_ROOT_WRAPPED' if direct else b'FLASH_ROOT_DIRECT_PASS'
+                with log.open('wb') as sink:
+                    proc=subprocess.Popen(args,stdout=sink,stderr=subprocess.STDOUT,env=env)
+                    try:
+                        for _ in range(100):
+                            raw=log.read_bytes()[-65536:]
+                            if marker in raw and other not in raw:break
+                            if other in raw or proc.poll() is not None:raise AssertionError('FLASH_ROOT_WRONG_CONTEXT')
+                            time.sleep(.2)
+                        else:raise AssertionError('FLASH_ROOT_FIXTURE_TIMEOUT')
+                    finally:
+                        if proc.poll() is None:
+                            proc.terminate()
+                            try:proc.wait(timeout=5)
+                            except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+            assert movie.read_bytes()==original
+            print('FLASH_NATIVE_ROOT_COMPATIBILITY_PASS_NOT_DYNAMIC_TRANSLATION')
+        finally:server.shutdown();server.server_close();session.close()
+if __name__=='__main__':main()

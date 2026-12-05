@@ -1,0 +1,14 @@
+//go:build windows
+
+package main
+
+import (
+    "syscall"
+    "unsafe"
+)
+func flashChooseRoot() bool {
+    title,_:=syscall.UTF16PtrFromString("Servidor FLASH - prueba de compatibilidad")
+    body,_:=syscall.UTF16PtrFromString("La sesion anterior registro un error del reproductor y no capturo texto.\n\n¿Probar el juego como pelicula raiz, sin el adaptador contenedor?\n\nSi: prueba de compatibilidad. Mantiene las restricciones y permite las traducciones estaticas disponibles, pero no captura dinamica ni panel F10.\nNo: iniciar el modo habitual.")
+    result,_,_:=syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0,uintptr(unsafe.Pointer(body)),uintptr(unsafe.Pointer(title)),0x124)
+    return result==6
+}

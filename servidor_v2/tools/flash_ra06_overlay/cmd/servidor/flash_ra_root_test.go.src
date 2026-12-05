@@ -1,0 +1,14 @@
+package main
+
+import "testing"
+
+func TestRA07FlashRootSuggestion(t *testing.T) {
+    cases:=[]struct{raw string;want bool}{
+        {`{"schema":"servidor-flash-ra01-v1","status":{"player_as_error_last":1009},"presentation":{"observed":0,"applied":0,"game_loaded":false}}`,true},
+        {`{"schema":"servidor-flash-ra01-v1","status":{"player_errors":1},"presentation":{"observed":0,"applied":0,"game_loaded":true}}`,true},
+        {`{"schema":"servidor-flash-ra01-v1","status":{"player_errors":1,"compatibility_only":1},"presentation":{"observed":0,"applied":0}}`,false},
+        {`{"schema":"servidor-flash-ra01-v1","status":{"player_errors":1},"presentation":{"observed":1,"applied":1}}`,false},
+        {`{"schema":"other","status":{"player_errors":1}}`,false},
+    }
+    for _,c:=range cases{if flashRootReport([]byte(c.raw))!=c.want{t.Fatalf("FLASH_ROOT_PROMPT_POLICY")}}
+}
