@@ -1,40 +1,43 @@
-// Request/reply protocol and native lifecycle contract on the actual adapter.
+// Modern Node contract with deliberately incompatible legacy regex split.
 const assert=require('assert'),vm=require('vm'),fs=require('fs');
 const src=fs.readFileSync('srpg_ra/live_adapter.js','utf8');
-let t=100000,origMoves=0,draws=[],messages=[],files={},confirm=false,rev=-1,readSizes=[],moveCount=0;
+let t=100000,origMoves=0,draws=[],messages=[],files={},confirm=false,rev=0,readSizes=[],moveCount=0;
 const nonce='a'.repeat(32),base='IA Traductora\\SRPG\\live\\';
 const fso={FileExists:p=>p in files,GetFile:p=>({Size:files[p].length}),OpenTextFile:p=>({ReadAll:()=>{readSizes.push(files[p].length);assert(!p.endsWith('cache.txt'));return files[p];},Close(){}}),CreateTextFile:p=>({Write:s=>files[p]=s,Close(){}})};
-function control(done,toggle=0){files[base+'control.txt']=['SRPG_LIVE2',nonce,rev,1,done?1:0,2510,8191,0,1,toggle,t].join('\t')+'\n';}
-function request(){const lines=files[base+'requests.txt'].split('\n');return {seq:Number(lines[0].split('\t')[2]),rows:lines.slice(1,-1).map(decodeURIComponent)};}
+function control(done,toggle=0){files[base+'control.txt']=['SRPG_LIVE3',nonce,rev,1,done?1:0,2510,8191,0,1,toggle,t].join('\t')+'\n';}
+function request(){const lines=files[base+'requests.txt'].split('\n');return {head:lines[0].split('\t'),rows:lines.slice(1,-1).map(decodeURIComponent)};}
 function hex(s){return Array.from({length:s.length},(_,i)=>s.charCodeAt(i).toString(16).padStart(4,'0')).join('');}
 function reply(map,corrupt=false){
- const q=request(),rows=[];q.rows.forEach((s,i)=>{if(Object.hasOwn(map,s))rows.push(i+'\t'+hex(map[s]));});
- if(corrupt)rows.push('7\tinvalid');
- files[base+'reply.txt']=['SRPG_LIVE_REPLY2',nonce,++rev,q.seq,rows.length].join('\t')+'\n'+rows.join('\n')+(rows.length?'\n':'');
+ const rows=Object.keys(map).map(s=>hex(s)+'\t'+(hex(map[s])||'-'));
+ if(corrupt)rows.push('invalid\tinvalid');
+ files[base+'reply.txt']=['SRPG_LIVE_REPLY3',nonce,++rev,rows.length].join('\t')+'\n'+rows.join('\n')+'\nEND\n';
 }
 const gm={drawText:(...args)=>draws.push(args),fillRange(){},getTextWidth:s=>s.length*8};
 const c={Date:function(){this.getTime=()=>t;},ActiveXObject:function(n){assert.equal(n,'Scripting.FileSystemObject');return fso;},root:{getGraphicsManager:()=>gm,getGameAreaWidth:()=>800,getCurrentScene:()=>0},SceneType:{TITLE:0,REST:6,BATTLESETUP:3,FREE:4},MoveResult:{CONTINUE:0},InputControl:{isSelectAction:()=>confirm,isCancelAction:()=>false},TextRenderer:{drawText(x,y,s,l,c,f){gm.drawText(x,y,s,l,c,255,f);},drawRangeText(range,format,s,l,c,f){gm.drawText(range.x,range.y,s,l,c,255,f);},getDefaultFont:()=>1},MessageAnalyzer:{setMessageAnalyzerText(s){messages.push(s);},moveMessageAnalyzer(){moveCount++;return 8;},drawMessageAnalyzer(){draws.push(['message']);}},TitleCommand:{NewGame:{openCommand(){}},Continue:{openCommand(){}}},ScriptCall_Setup(){},ScriptCall_Move(){origMoves++;return 7;},ScriptCall_Draw(){}};
-vm.createContext(c);files[base+'cache.txt']='x'.repeat(1200000);control(false);vm.runInContext(src,c);c.ScriptCall_Setup();
+vm.createContext(c);
+vm.runInContext("var origSplit=String.prototype.split;String.prototype.split=function(s){var a=origSplit.apply(this,arguments);if(s instanceof RegExp){while(a.length&&a[a.length-1]==='')a.pop();}return a;};",c);
+files[base+'cache.txt']='x'.repeat(1200000);control(false);vm.runInContext(src,c);c.ScriptCall_Setup();
 assert.equal(c.ScriptCall_Move(0,0),7);
 c.TextRenderer.drawRangeText({x:1,y:2,width:150},0,'【SAVE】',-1,0,1);assert.equal(draws.at(-1)[2],'【GUARDAR】');
 c.TitleCommand.NewGame.openCommand();t+=1000;control(false);assert.equal(c.ScriptCall_Move(0,0),0);
 c.ScriptCall_Draw(0,1,0);assert(draws.some(x=>String(x[2]).includes('Preparando:')));
-t+=25000;control(false);assert.equal(c.ScriptCall_Move(0,0),7);t+=800;control(true);c.ScriptCall_Move(0,0);assert(files[base+'requests.txt'].includes('\tdone\t'));
+t+=25000;control(false);assert.equal(c.ScriptCall_Move(0,0),7);t+=800;control(true);c.ScriptCall_Move(0,0);assert(request().head.includes('done'));
 c.TextRenderer.drawText(1,2,'Open the door',200,0,1);
-c.TextRenderer.drawText(1,2,'Thank you',200,0,1);
-c.MessageAnalyzer.setMessageAnalyzerText('Next scene');
-assert.equal(c.MessageAnalyzer.moveMessageAnalyzer(),0);assert.equal(moveCount,0);
-t+=400;control(true);c.ScriptCall_Move(0,0);
-assert(request().rows.includes('Next scene'));reply({'Open the door':'Abre la puerta','Thank you':'Gracias','Next scene':'Siguiente escena'},true);
-t+=200;control(true,1);c.ScriptCall_Move(0,0);
+c.MessageAnalyzer.setMessageAnalyzerText('Unknown line');assert.equal(messages.at(-1),'Unknown line');
+assert.equal(c.MessageAnalyzer.moveMessageAnalyzer(),8);assert.equal(moveCount,1);
+t+=400;control(true);c.ScriptCall_Move(0,0);assert(request().rows.includes('Open the door'));
+// Prefetched dialogue has never been requested; still usable at first draw.
+reply({'Open the door':'Abre la puerta','Thank you':'Gracias','Next scene':'Siguiente escena'},true);
+t+=600;control(true,1);c.ScriptCall_Move(0,0);
 c.TextRenderer.drawText(1,2,'Open the door',200,0,1);assert.equal(draws.at(-1)[2],'Abre la puerta');
 c.TextRenderer.drawText(1,2,'Thank you',200,0,1);assert.equal(draws.at(-1)[2],'Gracias');
-assert.equal(c.MessageAnalyzer.moveMessageAnalyzer(),8);assert.equal(messages.at(-1),'Siguiente escena');
-c.MessageAnalyzer.moveMessageAnalyzer();assert.equal(messages.filter(x=>x==='Siguiente escena').length,1);
+c.MessageAnalyzer.setMessageAnalyzerText('Next scene');assert.equal(messages.at(-1),'Siguiente escena');
+assert.equal(c.MessageAnalyzer.moveMessageAnalyzer(),8);
+assert.equal(messages.filter(x=>x==='Unknown line').length,1);
 c.ScriptCall_Draw(0,1,0);assert(draws.some(x=>String(x[2]).includes('Recibidos:')));
 t+=800;control(true,2);c.ScriptCall_Move(0,0);draws=[];c.ScriptCall_Draw(0,1,0);assert(!draws.some(x=>String(x[2]).includes('Recibidos:')));
 c.TitleCommand.NewGame.openCommand();assert.equal(c.ScriptCall_Move(0,0),7);
 assert(readSizes.every(x=>x<98304));
 t+=800;control(true,2);c.ScriptCall_Move(0,0);
-assert(Number(files[base+'requests.txt'].split('\n')[0].split('\t')[17])>=3);
-console.log('SRPG_BOUNDED_REPLY_AND_NATIVE_LIFECYCLE_PASS_NOT_GAMEPLAY');
+assert(Number(request().head[17])>=3);assert.equal(Number(request().head[18]),1);assert.equal(Number(request().head[22]),3);
+console.log('SRPG_ACKED_PREFETCH_NO_DIALOGUE_DELAY_PASS_NOT_GAMEPLAY');

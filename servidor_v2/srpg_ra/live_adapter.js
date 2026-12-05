@@ -1,13 +1,13 @@
-/* Servidor SRPG RA06 - bounded request/reply native display bridge.
+/* Servidor SRPG RA07 - bounded request/reply native display bridge.
  * No full cache read on the game's main thread. Original game values, save
  * objects, controls and progressive messages remain native.
  */
 (function(){
-    var base='IA Traductora\\SRPG\\live\\',fs=null,session='',seq=0,rev=-1;
-    var cache={},queue={},order=[],sent={},observed=0,applied=0,hud=0,hooks=0;
+    var base='IA Traductora\\SRPG\\live\\',fs=null,session='',seq=0,rev=0;
+    var cache={},queue={},order=[],observed=0,applied=0,hud=0,hooks=0;
     var lastTick=0,lastSend=0,lastToggle=0,expanded=false,ready=false,scanDone=false,initialDone=false;
     var accepted=0,pending=0,errors=0,gate=0,gateUsed=false,ack='',connected=false,lastHeartbeat=0;
-    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0;
+    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={};
     var own=Object.prototype.hasOwnProperty,cap=98304;
     function now(){return (new Date()).getTime();}
     function key(s){return '$'+s;}
@@ -57,7 +57,9 @@
     }
     function countApplied(s,out){
         applied++;
-        if(own.call(cache,key(s))&&cache[key(s)]===out&&out!==s&&!localTerm(s))replyApplied++;
+        if(own.call(cache,key(s))&&cache[key(s)]===out&&out!==s&&!localTerm(s)){
+            replyApplied++;if(!own.call(appliedSources,key(s))){appliedSources[key(s)]=true;replyUnique++;}
+        }
     }
     function unhex(h){
         if(h.length>48000||h.length%4||/[^0-9a-f]/.test(h))return null;
@@ -65,20 +67,47 @@
         for(i=0;i<h.length;i+=4)parts.push(String.fromCharCode(parseInt(h.substr(i,4),16)));
         return parts.join('');
     }
-    function receive(){
+    // Legacy JScript differs from modern JS on regex split and empty
+    // matches. Parse literal LF/CRLF records; an explicit END frame marker
+    // proves completeness without depending on a trailing empty element.
+    function records(raw){
+        var rows=[],p=0,n,line;
+        if(typeof raw!=='string'||!raw.length)return null;
+        while((n=raw.indexOf('\n',p))>=0){
+            line=raw.substring(p,n);p=n+1;
+            if(line.charAt(line.length-1)==='\r')line=line.substring(0,line.length-1);
+            rows.push(line);
+            if(rows.length>34)return null;
+        }
+        if(p!==raw.length)return null;
+        return rows;
+    }
+    function receive(expected){
+        replyReads++;
         var raw=read('reply.txt',cap);
-        if(!raw)return;
-        var rows=raw.split(/\r?\n/),head=rows[0].split('\t'),v=Number(head[2]),request=Number(head[3]),count=Number(head[4]),refs=sent['$'+request],i,fields,index,out,s;
-        if(head.length!==5||head[0]!=='SRPG_LIVE_REPLY2'||head[1]!==session||!isFinite(v)||v<=rev||!refs||!isFinite(count)||count<0||count>8||rows.length!==count+2||rows[rows.length-1]!=='')return;
-        rev=v;replyBytes+=raw.length;
+        if(!raw){replyMissing++;return;}
+        replyBytes+=raw.length;
+        var rows=records(raw),head,v,count,i,fields,s,out,seen={};
+        if(!rows||rows.length<2){replyHeaderErrors++;return;}
+        head=rows[0].split('\t');v=Number(head[2]);count=Number(head[3]);
+        if(head.length!==4||head[0]!=='SRPG_LIVE_REPLY3'||head[1]!==session||
+            !/^[0-9]+$/.test(head[2])||v!==expected||v<=rev||
+            !/^[0-9]+$/.test(head[3])||count<1||count>32||
+            rows.length!==count+2||rows[rows.length-1]!=='END'){
+            replyHeaderErrors++;return;
+        }
         for(i=1;i<=count;i++){
-            fields=rows[i].split('\t');index=Number(fields[0]);
-            if(fields.length!==2||!/^[0-7]$/.test(fields[0])||index>=refs.length){replyErrors++;continue;}
-            out=unhex(fields[1]);s=refs[index];
-            if(out===null||out.length>12000){replyErrors++;continue;}
+            fields=rows[i].split('\t');
+            if(fields.length!==2){replyErrors++;continue;}
+            s=unhex(fields[0]);out=fields[1]==='-'?'':unhex(fields[1]);
+            if(s===null||!validText(s)||out===null||out.length>12000||own.call(seen,key(s))){replyErrors++;continue;}
+            seen[key(s)]=true;
             if(!own.call(cache,key(s))){cache[key(s)]=out;replyRows++;}
             delete queue[key(s)];
         }
+        // Acknowledge only a structurally complete frame. Invalid individual
+        // rows are isolated and remain eligible for a later visible request.
+        rev=v;
         var left=[];
         for(i=0;i<order.length;i++)if(own.call(queue,key(order[i])))left.push(order[i]);
         order=left;
@@ -92,8 +121,8 @@
         raw=read('control.txt',2048);
         if(raw){
             h=raw.replace(/\r?\n$/,'').split('\t');
-            if(h.length===11&&h[0]==='SRPG_LIVE2'&&/^[0-9a-f]{32}$/.test(h[1])&&/^[0-9]+$/.test(h[10])&&Math.abs(t-Number(h[10]))<6000){
-                if(session!==h[1]){session=h[1];seq=0;rev=-1;sent={};lastToggle=Number(h[9]);gateUsed=false;ack='';cache={};queue={};order=[];}
+            if(h.length===11&&h[0]==='SRPG_LIVE3'&&/^[0-9a-f]{32}$/.test(h[1])&&/^[0-9]+$/.test(h[10])&&Math.abs(t-Number(h[10]))<6000){
+                if(session!==h[1]){session=h[1];seq=0;rev=0;lastToggle=Number(h[9]);gateUsed=false;ack='';cache={};queue={};order=[];appliedSources={};}
                 connected=true;lastHeartbeat=t;scanDone=h[3]==='1';initialDone=h[4]==='1';
                 accepted=Number(h[5])||0;pending=Number(h[6])||0;errors=Number(h[7])||0;ready=h[8]==='1';
                 if(Number(h[9])!==lastToggle){
@@ -101,22 +130,22 @@
                     if(delta>0&&delta%2){expanded=!expanded;toggles++;}
                     lastToggle=Number(h[9]);
                 }
-                if(Number(h[2])>rev)receive();
+                if(Number(h[2])>rev)receive(Number(h[2]));
             }
         }
         if(t-lastHeartbeat>6000){connected=false;gate=0;return;}
-        if(t-lastSend>=(order.length?300:750)){
+        if(t-lastSend>=(order.length?250:500)){
             n=Math.min(8,order.length);lines=[];refs=[];
-            // Rotate unresolved requests, so a slow dialogue cannot starve
-            // newly visible labels. Retain recent sequence maps for replies.
+            // Rotate unresolved visible requests. Replies carry the exact
+            // source rather than depending on transient request indices.
             for(i=0;i<n;i++){
                 s=order.shift();order.push(s);
                 try{lines.push(encodeURIComponent(s));refs.push(s);}catch(ignore){}
             }
             var next=seq+1;
-            var head=['SRPG_LIVE_REQUEST2',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied].join('\t');
+            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique].join('\t');
             if(write('requests.txt',head+'\n'+lines.join('\n')+(lines.length?'\n':''))){
-                seq=next;sent['$'+seq]=refs;delete sent['$'+(seq-16)];lastSend=t;
+                seq=next;lastSend=t;
             }
         }
     }
@@ -168,50 +197,14 @@
     }
     function wrapMessage(){
         if(typeof MessageAnalyzer==='undefined'||typeof MessageAnalyzer.setMessageAnalyzerText!=='function')return;
-        var setter=MessageAnalyzer.setMessageAnalyzerText,move=MessageAnalyzer.moveMessageAnalyzer,draw=MessageAnalyzer.drawMessageAnalyzer;
+        var setter=MessageAnalyzer.setMessageAnalyzerText;
         MessageAnalyzer.setMessageAnalyzerText=function(text){
+            // No per-dialog pause and no parser reset. Prefetched memory
+            // is available before a scene; a cache miss renders normally.
             var out=value(text),r=setter.call(this,out);
-            this.__iaPendingMessage=null;
             if(out!==text){countApplied(text,out);messageApplied++;}
-            else if(connected&&ready&&validText(text)&&!own.call(cache,key(text))){
-                // Original parser is initialized for callers that immediately
-                // inspect it. A bounded pre-presentation hold may replace it
-                // once, before the first move/draw; never reset visible text.
-                this.__iaPendingMessage={source:text,until:now()+1400};
-            }
             return r;
         };
-        function resolve(obj){
-            var item=obj.__iaPendingMessage,out;
-            if(!item)return true;
-            out=value(item.source);
-            if(out!==item.source){
-                obj.__iaPendingMessage=null;
-                setter.call(obj,out);countApplied(item.source,out);messageApplied++;return true;
-            }
-            if(!connected||!ready||now()>=item.until||own.call(cache,key(item.source))){
-                obj.__iaPendingMessage=null;return true;
-            }
-            return false;
-        }
-        if(typeof move==='function')MessageAnalyzer.moveMessageAnalyzer=function(){
-            if(!resolve(this))return MoveResult.CONTINUE;
-            return move.apply(this,arguments);
-        };
-        if(typeof draw==='function')MessageAnalyzer.drawMessageAnalyzer=function(){
-            if(!resolve(this))return;
-            return draw.apply(this,arguments);
-        };
-        // Do not defer alternative description paths which synchronously cut
-        // pages or build their own text containers from the original parser.
-        if(typeof MessageAnalyzer.cutPage==='function'){
-            var cut=MessageAnalyzer.cutPage;
-            MessageAnalyzer.cutPage=function(){this.__iaPendingMessage=null;return cut.apply(this,arguments);};
-        }
-        if(typeof MessageAnalyzer.getEnsureText==='function'){
-            var get=MessageAnalyzer.getEnsureText;
-            MessageAnalyzer.getEnsureText=function(){this.__iaPendingMessage=null;return get.apply(this,arguments);};
-        }
         hooks++;
     }
     function drawHud(){
@@ -228,7 +221,7 @@
                 gm.drawText(x+8,36,'Listos: '+accepted+' | Pendientes: '+pending,width-12,0xffffff,255,font);
                 gm.drawText(x+8,59,'Capturados: '+observed+' | Aplicados: '+applied,width-12,0xffffff,255,font);
                 gm.drawText(x+8,82,'Recibidos: '+replyRows+' | No caben: '+fitRejected,width-12,0xffffff,255,font);
-                gm.drawText(x+8,105,'OPUS aplicado: '+replyApplied+' | Fallos: '+(errors+replyErrors),width-12,0xffffff,255,font);
+                gm.drawText(x+8,105,'OPUS distintos: '+replyUnique+' | Fallos: '+(errors+replyErrors+replyHeaderErrors),width-12,0xffffff,255,font);
             }
             hud++;
         }catch(e){}

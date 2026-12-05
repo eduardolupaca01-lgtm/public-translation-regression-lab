@@ -150,7 +150,7 @@ func Inspect(selected string)(Profile,error){
     return Profile{Game:abs,Source:source,Loose:loose,Eligible:false},nil
 }
 func (p Profile) Summary()string{
-    if p.Packed{return fmt.Sprintf("[SRPG_PROFILE] SDTS %d | cifrado: %d | SRPG RA06 empaquetado experimental.\r\n[SRPG_TYPED_PREFLIGHT_REQUIRED] Se valida el proyecto y se conserva un respaldo reversible del texto; sin copia del juego.",p.Version,p.Encrypted)}
+    if p.Packed{return fmt.Sprintf("[SRPG_PROFILE] SDTS %d | cifrado: %d | SRPG RA07 empaquetado experimental.\r\n[SRPG_TYPED_PREFLIGHT_REQUIRED] Se valida el proyecto y se conserva un respaldo reversible del texto; sin copia del juego.",p.Version,p.Encrypted)}
     if !p.Loose{return "[SRPG_PROFILE] SRPG Studio candidato por archivos nativos.\r\n[SRPG_PACKED_OR_UNKNOWN_SCRIPT] No se modifican data.dts ni runtime.rts."}
     if p.Source==""{return "[SRPG_PROFILE] Script/Plugin/Material accesibles.\r\n[SRPG_LOCALIZATION_SOURCE_REQUIRED] Se requiere una unica exportacion JSON de origen."}
     return "[SRPG_PROFILE] Script/Plugin/Material y exportacion JSON identificados.\r\n[SRPG_RA01_ELIGIBLE_EXPERIMENTAL] Ruta de cache nativa; no certifica ejecucion ni cobertura total."
