@@ -28,16 +28,29 @@ func srpgCommand(action,selected,payload string)(string,error){
     switch action{
     case "inspect":
         p,e:=srpgra.Inspect(abs);if e!=nil{return "",e};return p.Summary(),nil
-    case "status":return srpgra.Status(abs),nil
+    case "status":
+        if srpgra.IsPackedInstalled(game){return srpgra.PackedStatus(abs),nil};return srpgra.Status(abs),nil
     case "install":
         if payload==""{payload,e=os.Executable();if e!=nil{return "",srpgra.Err("PACKAGE")}}
         p,e:=readPackage(payload);if e!=nil{return "",srpgra.Err("PACKAGE_INVALID")};defer p.Close()
         assets,e:=srpgPackageAssets(p);if e!=nil{return "",e}
-        if e=srpgra.Install(abs,assets);e!=nil{return "",e};return srpgra.Status(abs),nil
-    case "restore":
-        if e=srpgra.Restore(game);e!=nil{return "",e}
+        profile,e:=srpgra.Inspect(abs);if e!=nil{return "",e}
+        native,e:=srpgra.NativeAssets();if e!=nil{return "",e}
+        if profile.Packed{for n,a:=range native{assets[n]=a};if e=srpgra.InstallPacked(abs,assets);e!=nil{return "",e};return srpgra.PackedStatus(abs),nil}
+        if e=srpgra.Install(abs,assets);e!=nil{return "",e}
+        if e=srpgra.InstallLooseLauncher(game,native[srpgra.LauncherAsset]);e!=nil{_ = srpgra.Restore(game);return "",e}
         return srpgra.Status(abs),nil
+    case "restore":
+        if srpgra.IsPackedInstalled(game){if e=srpgra.RestorePacked(game);e!=nil{return "",e};return srpgra.PackedStatus(abs),nil}
+        if e=srpgra.RestoreLooseLauncher(game);e!=nil{return "",e};return srpgra.Status(abs),nil
     case "prepare","play","now":
+        if srpgra.IsPackedInstalled(game){
+            r,e:=srpgra.VerifyPacked(game,true);if e!=nil{return "",e}
+            if !strings.EqualFold(filepath.Base(abs),r.Original)||r.Files["engine/IATraductora.exe"]!=srpgWorkerPin{return "",srpgra.Err("WORKER_OR_GAME_PIN")}
+            c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,action);c.Dir=game;srpgHideProcess(c)
+            if action=="prepare"{if e=c.Run();e!=nil{return "",srpgra.Err("PREPARATION_FAILED")};return srpgra.PackedStatus(abs),nil}
+            if e=c.Start();e!=nil{return "",srpgra.Err("WORKER_START")};go func(){_ = c.Wait()}();return "[SRPG_LAUNCH_REQUESTED]",nil
+        }
         r,e:=srpgra.Verify(game);if e!=nil{return "",e}
         if !strings.EqualFold(filepath.Base(abs),r.Original)||len(srpgWorkerPin)!=64||r.Files["engine/IATraductora.exe"]!=srpgWorkerPin{return "",srpgra.Err("WORKER_OR_GAME_PIN")}
         c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,action)
@@ -56,7 +69,7 @@ func srpgEntrypoint()bool{
     args:=os.Args[1:];has:=false
     for _,a:=range args{if strings.HasPrefix(a,"--srpg-"){has=true}}
     if !has{return false}
-    f:=flag.NewFlagSet("SRPG RA01",flag.ContinueOnError);f.SetOutput(io.Discard)
+    f:=flag.NewFlagSet("SRPG RA02",flag.ContinueOnError);f.SetOutput(io.Discard)
     game:=f.String("game","","");pkg:=f.String("package","","");flags:=map[string]*bool{}
     for _,a:=range []string{"inspect","status","install","restore","prepare","play","now"}{flags[a]=f.Bool("srpg-"+a,false,"")}
     e:=f.Parse(args);count:=0;action:=""

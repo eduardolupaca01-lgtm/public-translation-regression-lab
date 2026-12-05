@@ -1,0 +1,33 @@
+//go:build windows
+
+package main
+
+import (
+    "os"
+    "os/exec"
+    "path/filepath"
+    "syscall"
+    "unsafe"
+    srpgra "servidor-v2/srpg_ra"
+)
+func message(text string,flags uintptr)uintptr{
+    a,_:=syscall.UTF16PtrFromString("IA Traductora - SRPG")
+    b,_:=syscall.UTF16PtrFromString(text)
+    v,_,_:=syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0,uintptr(unsafe.Pointer(b)),uintptr(unsafe.Pointer(a)),flags)
+    return v
+}
+func main(){
+    self,e:=os.Executable();if e!=nil{return}
+    game:=filepath.Dir(self);mode:="play"
+    if srpgra.IsPackedInstalled(game){
+        if _,e=srpgra.VerifyPacked(game,true);e!=nil{message(e.Error(),0x10);return}
+    }else{
+        if _,e=srpgra.Verify(game);e!=nil{message(e.Error(),0x10);return}
+        if e=srpgra.VerifyLooseLauncher(game);e!=nil{message(e.Error(),0x10);return}
+    }
+    answer:=message("¿Preparar traducciones antes de jugar?\n\nSi: preparacion inicial de hasta 25 segundos.\nNo: jugar con la memoria preparada.\nCancelar: no abrir el juego.\n\nEn juegos empaquetados la traduccion nueva se aplica al cargar una copia validada; no se modifica el archivo abierto.",0x123)
+    if answer==2||answer==0{return};if answer==7{mode="now"}else if answer!=6{return}
+    c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,mode)
+    c.Dir=game;c.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
+    if e=c.Run();e!=nil{message("SRPG_WORKER_FAILED. Consulta Estado IA Traductora.",0x10)}
+}
