@@ -27,6 +27,7 @@ type InPlaceReceipt struct {
     OriginalFiles map[string]string `json:"original_files"`
     Catalog map[string]string `json:"catalog"`
     Active bool `json:"active"`
+    LauncherName string `json:"launcher_name,omitempty"`
 }
 type ArchiveState struct {
     Schema string `json:"schema"`
@@ -61,6 +62,7 @@ func ReadInPlace(game string)(InPlaceReceipt,error){
     var r InPlaceReceipt
     b,e:=readSmall(filepath.Join(State(game),"inplace.json"),1<<20);if e!=nil{return r,e}
     if json.Unmarshal(b,&r)!=nil||r.Schema!=InPlaceSchema||!safeName(r.Original)||!validHash(r.OriginalSHA)||!validHash(r.DataSHA)||!validHash(r.PrefixSHA)||!validHash(r.BackupSHA)||r.Offset<168||r.Offset>4<<30||len(r.Files)!=len(PackedRequired())||len(r.Catalog)==0||len(r.Catalog)>4096{return r,Err("INPLACE_RECEIPT")}
+    if r.LauncherName!=""&&r.LauncherName!=LiveLauncher{return r,Err("INPLACE_RECEIPT")}
     for _,n:=range PackedRequired(){if !validHash(r.Files[n]){return r,Err("INPLACE_RECEIPT")}}
     if r.OriginalFiles[r.Original]!=r.OriginalSHA||!validHash(r.OriginalFiles["runtime.rts"]){return r,Err("INPLACE_RECEIPT")}
     for n,h:=range r.OriginalFiles{if (n!=r.Original&&n!="runtime.rts"&&n!="system.dat")||!validHash(h){return r,Err("INPLACE_RECEIPT")}}
@@ -75,13 +77,17 @@ func VerifyInPlace(game string,active bool)(InPlaceReceipt,error){
     h,e:=digest(filepath.Join(root,BackupTail));if e!=nil||h!=r.BackupSHA{return r,Err("BACKUP_CHANGED")}
     c,e:=catalogHashes(filepath.Join(root,"catalog"));if e!=nil||len(c)!=len(r.Catalog){return r,Err("CATALOG_CHANGED")}
     for n,h:=range r.Catalog{if c[n]!=h{return r,Err("CATALOG_CHANGED")}}
-    archive,e:=InspectPacked(filepath.Join(game,"data.dts"));if e!=nil||archive.Project!=r.Offset{return r,Err("DTS_HEADER_CHANGED")}
+    archive,e:=InspectPacked(filepath.Join(game,"data.dts"));if e!=nil{return r,e}
+    if archive.Project!=r.Offset{
+        if r.LauncherName!=LiveLauncher{return r,Err("DTS_HEADER_CHANGED")}
+        if e=copyOriginalPrefix(game,r,io.Discard);e!=nil{return r,e}
+    }
     raw,e:=readSmall(filepath.Join(root,"archive-state.json"),4096);if e!=nil{return r,e}
     var a ArchiveState
     if json.Unmarshal(raw,&a)!=nil||a.Schema!=InPlaceSchema||!validHash(a.Current)||(a.Pending!=""&&!validHash(a.Pending)){return r,Err("ARCHIVE_RECEIPT")}
     actual,e:=digest(filepath.Join(game,"data.dts"));if e!=nil||(actual!=a.Current&&actual!=a.Pending){return r,Err("DTS_FOREIGN_CHANGE")}
     if !active&&actual!=r.DataSHA{return r,Err("RESTORE_NOT_COMPLETE")}
-    if active{h,e=digest(filepath.Join(game,Launcher));if e!=nil||h!=r.Files[LauncherAsset]{return r,Err("LAUNCHER_HASH")}}
+    if active{h,e=digest(filepath.Join(game,r.LaunchName()));if e!=nil||h!=r.Files[LauncherAsset]{return r,Err("LAUNCHER_HASH")}}
     return r,nil
 }
 func publishDirectory(stage,root string)error{
@@ -102,13 +108,13 @@ func InstallInPlace(selected string,assets map[string]Asset)error{
         r,e:=VerifyInPlace(game,false);if e!=nil{return e}
         if !strings.EqualFold(r.Original,filepath.Base(p.Game)){return Err("ORIGINAL_CHANGED")}
         for n,a:=range assets{if a.SHA!=r.Files[n]{return Err("RESTORED_VERSION_CHANGED")}}
-        if e=extract(filepath.Join(game,Launcher),assets[LauncherAsset]);e!=nil{return e}
+        if e=extract(filepath.Join(game,r.LaunchName()),assets[LauncherAsset]);e!=nil{return e}
         r.Active=true
-        if e=writeInPlace(filepath.Join(root,"inplace.json"),r,false);e!=nil{_ = os.Remove(filepath.Join(game,Launcher));return e}
+        if e=writeInPlace(filepath.Join(root,"inplace.json"),r,false);e!=nil{_ = os.Remove(filepath.Join(game,r.LaunchName()));return e}
         return nil
     }
     if _,e=os.Lstat(root);!os.IsNotExist(e){return Err("OLD_INSTALLATION_RESTORE_FIRST")}
-    if _,e=os.Lstat(filepath.Join(game,Launcher));!os.IsNotExist(e){return Err("FOREIGN_LAUNCHER")}
+    for _,n:=range []string{Launcher,LiveLauncher}{if _,e=os.Lstat(filepath.Join(game,n));!os.IsNotExist(e){return Err("FOREIGN_LAUNCHER")}}
     for _,n:=range []string{"Script","Plugin","Material","Graphics","UI","Audio","Fonts","Video","localization.dat"}{
         if _,e=os.Lstat(filepath.Join(game,n));!os.IsNotExist(e){return Err("PACKED_EXTERNAL_RESOURCES_UNSUPPORTED")}
     }
@@ -117,7 +123,7 @@ func InstallInPlace(selected string,assets map[string]Asset)error{
     releasePublication,e:=publicationLock(parent);if e!=nil{return e};defer releasePublication()
     if _,e=os.Lstat(root);!os.IsNotExist(e){return Err("STATE_EXISTS")}
     stage,e:=os.MkdirTemp(parent,".srpg-inplace-");if e!=nil{return Err("STAGE")};defer os.RemoveAll(stage)
-    r:=InPlaceReceipt{Schema:InPlaceSchema,Original:filepath.Base(p.Game),Files:map[string]string{},OriginalFiles:map[string]string{},Active:true}
+    r:=InPlaceReceipt{Schema:InPlaceSchema,Original:filepath.Base(p.Game),Files:map[string]string{},OriginalFiles:map[string]string{},Active:true,LauncherName:LiveLauncher}
     for _,n:=range PackedRequired(){
         dest:=filepath.Join(stage,filepath.FromSlash(n));if e=os.MkdirAll(filepath.Dir(dest),0700);e!=nil{return Err("STAGE")}
         if e=extract(dest,assets[n]);e!=nil{return e};r.Files[n]=assets[n].SHA
@@ -180,21 +186,22 @@ func copyLauncherBack(root,game string)error{
 func InPlaceStatus(selected string)string{
     game:=filepath.Dir(selected);r,e:=ReadInPlace(game);if e!=nil{return "["+e.Error()+"]"}
     if _,e=VerifyInPlace(game,r.Active);e!=nil{return "["+e.Error()+"]"}
-    s:="[SRPG_PROFILE] SDTS 1209 | SRPG RA04 | archivo original y partidas originales."
+    s:="[SRPG_PROFILE] SDTS 1209 | SRPG RA05 experimental | archivo original y partidas originales."
     if !r.Active{return s+"\r\n[SRPG_RESTORED] data.dts original verificado; memoria conservada."}
-    s+=fmt.Sprintf("\r\n[SRPG_NATIVE_INSTALLED] %d catalogos; sin segundo juego. Abrir %s.",len(r.Catalog),Launcher)
+    s+=fmt.Sprintf("\r\n[SRPG_NATIVE_INSTALLED] %d catalogos; sin segundo juego. Abrir %s.",len(r.Catalog),r.LaunchName())
     raw,e:=readSmall(filepath.Join(State(game),"inplace-status.json"),32<<10);if e!=nil{return s+"\r\n[SRPG_PREPARATION_PENDING] Instalado; abre el lanzador para preparar traducciones."}
     var report struct{Schema string `json:"schema"`;Phase string `json:"phase"`;Error string `json:"error"`;Counts map[string]int `json:"counts"`}
     if json.Unmarshal(raw,&report)!=nil||report.Schema!=InPlaceSchema{return s+"\r\n[SRPG_REPORT_INVALID]"}
-    switch report.Phase{case "preparing","prepared","playing","stopped","restored","failed":s+="\r\n[SRPG_LAST_REPORT] "+report.Phase}
-    for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields","opus_calls","opus_call_errors","service_deferred","quality_errors","unsupported_text"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
+    switch report.Phase{case "preparing","prepared","playing","stopped","restored","failed","native-starting","native-connected","native-not-observed":s+="\r\n[SRPG_LAST_REPORT] "+report.Phase}
+    for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields","opus_calls","opus_call_errors","service_deferred","quality_errors","unsupported_text","captured","applied","hud","hooks","scan_complete","initial_complete","pending"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
     if report.Error!=""&&strings.HasPrefix(report.Error,"SRPG_")&&len(report.Error)<100&&strings.IndexFunc(report.Error,func(r rune)bool{return !(r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='_')})<0{s+="\r\n["+report.Error+"]"}
-    return s+"\r\nTraduccion de datos nativos; los textos no capturados y la presentacion visual no estan certificados."
+    if r.LauncherName==LiveLauncher{return s+"\r\nRA05: enlace nativo experimental. Solo captured/applied/hud confirman actividad del adaptador; no certifican cobertura total."}
+    return s+"\r\nTraduccion estatica de datos nativos; presentacion no certificada."
 }
 
 func FinishInPlaceRestore(game string)error{
     r,e:=VerifyInPlace(game,false);if e!=nil{return e}
-    path:=filepath.Join(game,Launcher)
+    path:=filepath.Join(game,r.LaunchName())
     if _,e=os.Lstat(path);os.IsNotExist(e){return nil}
     h,e:=digest(path);if e!=nil||h!=r.Files[LauncherAsset]{return Err("FOREIGN_LAUNCHER")}
     if e=os.Remove(path);e!=nil{return Err("RESTORE_LAUNCHER")}

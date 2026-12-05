@@ -44,7 +44,10 @@ func srpgCommand(action,selected,payload string)(string,error){
                 existing,e:=srpgra.ReadInPlace(game);if e!=nil{return "",e}
                 same:=true;for n,a:=range assets{if existing.Files[n]!=a.SHA{same=false;break}}
                 if same&&existing.Active{if _,e=srpgra.VerifyInPlace(game,true);e!=nil{return "",e};return srpgra.InPlaceStatus(abs),nil}
-                if !same{if e=srpgra.RetireUnmodifiedInPlace(game);e!=nil{return "",e}}
+                if !same{
+                    if e=srpgra.RestoreInPlaceArchive(game);e!=nil{return "",e}
+                    if e=srpgra.RetireUnmodifiedInPlace(game);e!=nil{return "",e}
+                }
             }
             if e=srpgra.InstallInPlace(abs,assets);e!=nil{return "",e}
             // Installation is file verification only. OPUS starts at launch,
@@ -96,7 +99,7 @@ func srpgEntrypoint()bool{
     args:=os.Args[1:];has:=false
     for _,a:=range args{if strings.HasPrefix(a,"--srpg-"){has=true}}
     if !has{return false}
-    f:=flag.NewFlagSet("SRPG RA04",flag.ContinueOnError);f.SetOutput(io.Discard)
+    f:=flag.NewFlagSet("SRPG RA05",flag.ContinueOnError);f.SetOutput(io.Discard)
     game:=f.String("game","","");pkg:=f.String("package","","");flags:=map[string]*bool{}
     for _,a:=range []string{"inspect","status","install","restore","prepare","play","now"}{flags[a]=f.Bool("srpg-"+a,false,"")}
     e:=f.Parse(args);count:=0;action:=""

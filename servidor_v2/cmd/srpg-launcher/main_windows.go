@@ -19,17 +19,23 @@ func message(text string,flags uintptr)uintptr{
 func main(){
     self,e:=os.Executable();if e!=nil{return}
     game:=filepath.Dir(self);mode:="play"
+    live:=false
     if srpgra.InPlaceInstalled(game){
-        if _,e=srpgra.VerifyInPlace(game,true);e!=nil{message(e.Error(),0x10);return}
+        r,err:=srpgra.VerifyInPlace(game,true);if err!=nil{message(err.Error(),0x10);return}
+        if r.LauncherName==srpgra.LiveLauncher{live=true;mode="live"}
     }else if srpgra.IsPackedInstalled(game){
         if _,e=srpgra.VerifyPacked(game,true);e!=nil{message(e.Error(),0x10);return}
     }else{
         if _,e=srpgra.Verify(game);e!=nil{message(e.Error(),0x10);return}
         if e=srpgra.VerifyLooseLauncher(game);e!=nil{message(e.Error(),0x10);return}
     }
+    if !live{
     answer:=message("¿Preparar traducciones antes de jugar?\n\nSi: preparar hasta 25 segundos antes de abrir.\nNo: jugar con la memoria preparada.\nCancelar: no abrir el juego.\n\nSe abre el game.exe original. En SDTS los nuevos textos se aplican antes de abrir o despues de cerrar el juego, no sobre el archivo abierto.",0x123)
     if answer==2||answer==0{return};if answer==7{mode="now"}else if answer!=6{return}
+    }
     c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,mode)
     c.Dir=game;c.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
-    if e=c.Run();e!=nil{message("SRPG_WORKER_FAILED. Consulta Estado IA Traductora.",0x10)}
+    if e=c.Run();e!=nil{
+        if live{message(srpgra.InPlaceStatus(filepath.Join(game,"game.exe")),0x10)}else{message("SRPG_WORKER_FAILED. Consulta Estado IA Traductora.",0x10)}
+    }
 }
