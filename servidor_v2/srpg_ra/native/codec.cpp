@@ -8,6 +8,7 @@
 #include <vector>
 #include <array>
 #include <cstring>
+#include <algorithm>
 #include "Crypt.h"
 #include "SRPG/SRPG_Project.h"
 
@@ -53,7 +54,7 @@ static int run(int argc,wchar_t** argv){
         Crypt::EncryptData(b);require(b!=a);Crypt::DecryptData(b);require(b==a);
         std::cout<<"SRPG_CODEC_CRYPT_ROUNDTRIP_PASS\n";return 0;
     }
-    require(argc==4||argc==5);std::wstring mode=argv[1];
+    require(argc==4||argc==6);std::wstring mode=argv[1];
     const fs::path source=argv[2],out=argv[3];
     require(fs::is_directory(out)&&fs::is_empty(out));
     auto input=project(source);
@@ -63,13 +64,16 @@ static int run(int argc,wchar_t** argv){
         parsed.WritePatch(out);
         std::cout<<"SRPG_TYPED_IDENTITY_PASS\n";return 0;
     }
-    require(mode==L"apply"&&argc==5&&fs::is_directory(argv[4]));
+    require(mode==L"apply"&&argc==6&&fs::is_directory(argv[4])&&fs::is_directory(argv[5]));
     parsed.ApplyPatch(argv[4]);
     const fs::path scratch=out/".translated";fs::create_directory(scratch);parsed.Dump(scratch);
     auto changed=read(scratch/"project.dat");require(changed.size()>=32&&std::equal(changed.begin(),changed.begin()+16,input.plain.begin()));
     SRPG_Project verified({input.version,input.flags,changed});
     exactRoundtrip(verified,out/".reparse",changed);
     const auto verify=out/"verify";fs::create_directory(verify);verified.WritePatch(verify);
+    // Reapply the original typed catalog. A reversible patch must reconstruct
+    // the exact original project, not just the exported text subset.
+    verified.ApplyPatch(argv[5]);exactRoundtrip(verified,out/".reverse",input.plain);
     auto encrypted=changed;Crypt::EnableCrypt(input.encrypted==1);Crypt::EncryptData(encrypted);
     auto check=encrypted;Crypt::DecryptData(check);require(check==changed);
     write(out/"project.enc",encrypted);fs::remove_all(scratch);

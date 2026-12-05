@@ -36,7 +36,15 @@ func srpgCommand(action,selected,payload string)(string,error){
         assets,e:=srpgPackageAssets(p);if e!=nil{return "",e}
         profile,e:=srpgra.Inspect(abs);if e!=nil{return "",e}
         native,e:=srpgra.NativeAssets();if e!=nil{return "",e}
-        if profile.Packed{for n,a:=range native{assets[n]=a};if e=srpgra.InstallPacked(abs,assets);e!=nil{return "",e};return srpgra.PackedStatus(abs),nil}
+        if profile.Packed{
+            for n,a:=range native{assets[n]=a}
+            if e=srpgra.InstallPacked(abs,assets);e!=nil{return "",e}
+            // Do not call a launcher-only installation translated. Require
+            // an actual native Spanish snapshot using the packaged models.
+            c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,"prepare");c.Dir=game;srpgHideProcess(c)
+            if e=c.Run();e!=nil{_ = srpgra.RestorePacked(game);return "",srpgra.Err("INITIAL_NATIVE_TRANSLATION_FAILED")}
+            return srpgra.PackedStatus(abs),nil
+        }
         if e=srpgra.Install(abs,assets);e!=nil{return "",e}
         if e=srpgra.InstallLooseLauncher(game,native[srpgra.LauncherAsset]);e!=nil{_ = srpgra.Restore(game);return "",e}
         return srpgra.Status(abs),nil

@@ -205,6 +205,9 @@ class Preparation:
 
 def run_srpg(game,engine,neural_factory,quality,mode):
     game=Path(game).absolute();root=game/STATE
+    if (root/'packed.json').exists():
+        from srpg_packed_runtime import run_packed
+        return run_packed(game,engine,neural_factory,quality,mode)
     if mode not in ('prepare','play','now'):fail('MODE')
     ordinary(root,True)
     lock=root/'session.lock'
