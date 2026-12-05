@@ -36,10 +36,10 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(SrpgError):native_prefix(game,r)
     def test_request_contract(self):
         nonce='a'*32
-        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1'])+'\nOpen%20the%20door\n').encode()
+        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1','1','1','2','3','2','37'])+'\nOpen%20the%20door\n').encode()
         seq,texts,counts,ack=parse_request(raw,nonce,0)
         self.assertEqual(texts,['Open the door']);self.assertEqual(counts['reply_revision'],1)
-        self.assertEqual(counts['reply_unique'],3);self.assertEqual(counts['warm_unique'],6);self.assertEqual(counts['scroll_applied'],1)
+        self.assertEqual(counts['reply_unique'],3);self.assertEqual(counts['warm_unique'],6);self.assertEqual(counts['scroll_applied'],1);self.assertEqual(counts['map_hint'],37);self.assertEqual(counts['late_unique'],1)
         self.assertIsNone(parse_request(raw,'b'*32,0));self.assertIsNone(parse_request(raw,nonce,1));self.assertIsNone(parse_request(raw[:-1],nonce,0))
         result,keys=reply_frame(nonce,1,[('Open the door','Abre la puerta'),('Untranslated','')])
         self.assertEqual(keys,('Open the door','Untranslated'))
@@ -110,4 +110,30 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(list(w.urgent),['First message','Continue','Back','Next scene'])
         self.assertNotIn('Unrelated message',w.pending)
         w.visible('First message');self.assertEqual(len(w.urgent),4)
+    def test_priority_and_recovery(self):
+        from srpg_priority import ordered_sources,scene_sources,import_recovery,canonical,aliases
+        from srpg_inplace_runtime import NativeMemory,POLICY
+        values={'Maps/map_000.json':{'id':0,'openingEvents':[{'pages':[{'commands':[{'type':'message','data':['Speculative map dialogue']}]}]}]},
+                'Maps/map_036.json':{'id':36,'autoEvents':[{'pages':[{'commands':[{'type':'message','data':['Start at chapter four?']},{'type':'choice','data':['Begin','Continue']}]}]}]},
+                'Base/autoevents.json':[{'pages':[{'commands':[{'type':'message','data':['First base tutorial']}]}]}]}
+        order=ordered_sources(values)
+        self.assertLess(order.index('Start at chapter four?'),order.index('Speculative map dialogue'))
+        self.assertLess(order.index('First base tutorial'),order.index('Speculative map dialogue'))
+        self.assertEqual(scene_sources(values,3,37),('Start at chapter four?','Begin','Continue'))
+        self.assertNotIn('Speculative map dialogue',scene_sources(values,2,0))
+        self.assertEqual(canonical('Line A\r\nLine B'),'Line A\nLine B')
+        self.assertNotIn('Line A\nLine B',aliases(['Line A\r\nLine B','Line A\nLine B']))
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);r={'data_sha256':'a'*64,'original_sha256':'b'*64}
+            mem=NativeMemory(root,r['original_sha256']+':'+r['data_sha256'])
+            try:
+                data={'schema':'srpg-memory-recovery-v1','game':r['data_sha256'],'exe':r['original_sha256'],'policy':POLICY,
+                      'rows':[['en','Start at chapter four?','¿Empezar en el capítulo cuatro?'],['en','Unrelated line','Texto ajeno']]}
+                (root/'SRPG-memoria.json').write_text(json.dumps(dict(data,exe='c'*64)))
+                self.assertEqual(import_recovery(root,mem,r,values),-1)
+                (root/'SRPG-memoria.json').write_text(json.dumps(data))
+                self.assertEqual(import_recovery(root,mem,r,values),1)
+                self.assertEqual(import_recovery(root,mem,r,values),0)
+                self.assertIsNone(mem.get('en','Unrelated line'))
+            finally:mem.close()
 if __name__=='__main__':unittest.main()

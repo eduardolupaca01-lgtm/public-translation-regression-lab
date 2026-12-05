@@ -61,9 +61,14 @@ def publish_index(root,r,entries):
     live=root/'live'
     if not live.exists():live.mkdir()
     ordinary(live,True)
-    groups=defaultdict(list)
+    groups=defaultdict(list);normalized={};ambiguous=set()
     for source,target in entries.items():
-        if valid_pair(source,target):groups[bucket(source)].append((source,target))
+        if valid_pair(source,target):
+            key=source.replace('\r\n','\n').replace('\r','\n');out=target.replace('\r\n','\n').replace('\r','\n')
+            if key in normalized and normalized[key]!=out:ambiguous.add(key)
+            else:normalized[key]=out
+    for source,target in normalized.items():
+        if source not in ambiguous:groups[bucket(source)].append((source,target))
     old=read_manifest(root,r);folder='warm-'+secrets.token_hex(8);path=live/folder
     path.mkdir()
     manifest={'schema':SCHEMA,'game':r['data_sha256'],'exe':r['original_sha256'],'policy':POLICY,'folder':folder,'rows':0,'files':{}}

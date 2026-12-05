@@ -1,0 +1,42 @@
+// Synthetic normal native message-page contract. No game code/data copied.
+const assert=require('assert'),vm=require('vm'),fs=require('fs');
+let t=100000,rev=0,files={},shown=[],moves=0,created=0;
+const base='IA Traductora\\SRPG\\live\\',nonce='a'.repeat(32);
+const src=fs.readFileSync('srpg_ra/live_adapter.js','utf8');
+const fso={FileExists:p=>p in files,GetFile:p=>({Size:files[p].length}),OpenTextFile:p=>({ReadAll:()=>files[p],Close(){}}),CreateTextFile:p=>({Write:s=>files[p]=s,Close(){}})};
+function control(){files[base+'control.txt']=['SRPG_LIVE3',nonce,rev,1,1,0,1,0,1,0,t,'-'].join('\t')+'\n';}
+function hex(s){return Array.from({length:s.length},(_,i)=>s.charCodeAt(i).toString(16).padStart(4,'0')).join('');}
+function reply(s,out){files[base+'reply.txt']=['SRPG_LIVE_REPLY3',nonce,++rev,1].join('\t')+'\n'+hex(s)+'\t'+hex(out)+'\nEND\n';}
+const core={
+ setCoreAnalyzerData(text,info){
+   this._parserInfo=info;this._totalText=text.replace(/\\C\[\d+\]/g,'');let offset=0;
+   this._textLineArray=this._totalText.split('\n').map(s=>{const r={text:s,baseIndex:offset,currentIndex:0};offset+=s.length+1;return r;});
+ },
+ drawCoreAnalyzer(){shown.push(this._textLineArray.map(r=>r.text.slice(0,r.currentIndex)).join('\n'));}
+};
+const c={Date:function(){this.getTime=()=>t;},ActiveXObject:function(){return fso;},
+ root:{getCurrentScene:()=>3,getCurrentSession:()=>({getCurrentMapInfo:()=>({getId:()=>36})}),getGameAreaWidth:()=>800,getGraphicsManager:()=>({getTextWidth:s=>s.length*8,drawText(){},fillRange(){}})},
+ SceneType:{TITLE:0,REST:6,BATTLESETUP:3,FREE:4},MoveResult:{CONTINUE:0},InputControl:{isSelectAction:()=>false,isCancelAction:()=>false},
+ TextRenderer:{drawText(){},getDefaultFont:()=>1},CoreAnalyzer:core,createObject(proto){created++;return Object.create(proto);},
+ MessageAnalyzer:{setMessageAnalyzerText(s){this._coreAnalyzer.setCoreAnalyzerData(s,{defaultFont:1,defaultColor:255});},getCoreAnalyzer(){return this._coreAnalyzer;}},
+ BaseMessageView:{drawMessageView(){this._messageAnalyzer.getCoreAnalyzer().drawCoreAnalyzer();}},
+ ScriptCall_Setup(){},ScriptCall_Move(){moves++;return 7;},ScriptCall_Draw(){}};
+vm.createContext(c);control();vm.runInContext(src,c);c.ScriptCall_Setup();c.ScriptCall_Move(3,0);
+const source='Training message\n\\C[1]Open the door\\C[0]',translated='Mensaje de prueba\n\\C[1]Abre la puerta\\C[0]';
+const original=Object.create(c.CoreAnalyzer),m=Object.create(c.MessageAnalyzer);m._coreAnalyzer=original;
+const view=Object.create(c.BaseMessageView);view._messageAnalyzer=m;
+view._messageLayout={getWindowTextUI:()=>({getUIImage:()=>({getWidth:()=>600})}),getWindowX:()=>0,getTextX:()=>50};
+m.setMessageAnalyzerText(source);
+original._textLineArray[0].currentIndex=4;view.drawMessageView();assert.equal(shown.at(-1),'Trai\n');
+reply(source,translated);t+=600;control();assert.equal(c.ScriptCall_Move(3,0),7);
+view.drawMessageView();assert.equal(shown.at(-1),'Trai\n');assert.equal(created,0);
+for(const line of original._textLineArray)line.currentIndex=line.text.length;
+const state=JSON.stringify(original._textLineArray);view.drawMessageView();assert.equal(shown.at(-1),'Mensaje de prueba\nAbre la puerta');
+view.drawMessageView();assert.equal(created,1);assert.equal(JSON.stringify(original._textLineArray),state);assert.equal(original._totalText,'Training message\nOpen the door');
+// A timed control must never be processed a second time through the shadow.
+const timed='Wait\\W[10] please';m.setMessageAnalyzerText(timed);for(const line of original._textLineArray)line.currentIndex=line.text.length;
+reply(timed,'Espera\\W[10] por favor');t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();assert.equal(created,1);
+t+=600;control();c.ScriptCall_Move(3,0);
+const h=files[base+'requests.txt'].split('\n')[0].split('\t');
+assert.equal(Number(h[28]),1);assert.equal(Number(h[29]),1);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);
+console.log('SRPG_NATIVE_LATE_PAGE_NO_PARSER_RESET_PASS_NOT_GAMEPLAY');

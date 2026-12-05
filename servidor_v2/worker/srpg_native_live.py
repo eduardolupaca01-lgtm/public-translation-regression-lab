@@ -1,4 +1,4 @@
-"""SRPG RA08: persistent exact-source memory pages and native scene prefetch.
+"""SRPG RA09: typed startup priority, scene hints and late native pages.
 Only supported SDTS 1209 releases with the expected native script lifecycle.
 No game process injection, network access, executable patch, or save writes.
 """
@@ -12,12 +12,13 @@ from srpg_inplace_runtime import (verified_receipt,closed,write_json,read_state,
     locations,lang,glossary,translate_group,NativeMemory,SCHEMA,POLICY,STATE)
 from srpg_live_payload import ADAPTER
 from srpg_warm_index import valid_pair,display_term,memory_entries,publish_index,index_folder
+from srpg_priority import ordered_sources,scene_sources,canonical,aliases,import_recovery
 PLAN_SCHEMA='servidor-srpg-live-script-v1'
-NAME='zz_Servidor_SRPG_RA08.js'
+NAME='zz_Servidor_SRPG_RA09.js'
 MAX_SCRIPT=32*1024*1024
 MAX_REPLY=96*1024
 PREFETCH_ROWS=32
-TELEMETRY=('captured','applied','hud','hooks','reply_rows','reply_errors','fit_rejected','lookup_hits','message_applied','max_tick_ms','reply_bytes','f10_toggles','reply_applied','reply_revision','reply_reads','reply_header_errors','reply_missing','reply_unique','warm_reads','warm_hits','warm_unique','warm_errors','scroll_applied')
+TELEMETRY=('captured','applied','hud','hooks','reply_rows','reply_errors','fit_rejected','lookup_hits','message_applied','max_tick_ms','reply_bytes','f10_toggles','reply_applied','reply_revision','reply_reads','reply_header_errors','reply_missing','reply_unique','warm_reads','warm_hits','warm_unique','warm_errors','scroll_applied','late_pages','late_unique','message_missing','fit_unique','scene_hint','map_hint')
 def fail(code):raise SrpgError('SRPG_'+code)
 def word(b,p):return struct.unpack_from('<I',b,p)[0]
 def wide(s):
@@ -154,11 +155,12 @@ def parse_request(raw,nonce,last):
     if len(raw)>128*1024 or not raw.endswith(b'\n'):return None
     try:
         rows=raw.decode('ascii').splitlines();h=rows[0].split('\t')
-        if len(h)!=28 or h[0]!='SRPG_LIVE_REQUEST3' or h[1]!=nonce:return None
+        if len(h)!=34 or h[0]!='SRPG_LIVE_REQUEST3' or h[1]!=nonce:return None
         seq,n=map(int,h[2:4])
         if not last<seq<=1000000000 or not 0<=n<=8 or len(rows)!=n+1 or h[8] not in ('none','done','skip'):return None
-        counters=list(map(int,h[4:8]+h[9:28]))
+        counters=list(map(int,h[4:8]+h[9:34]))
         if len(counters)!=len(TELEMETRY) or not all(0<=x<=1000000000 for x in counters):return None
+        if counters[-2]>3 or counters[-1]>65536:return None
         texts=[unquote(x,encoding='utf-8',errors='strict') for x in rows[1:]]
         if any(not t or len(t.encode('utf-16le'))//2>4800 or '\0' in t for t in texts):return None
         return seq,texts,dict(zip(TELEMETRY,counters)),h[8]
@@ -203,7 +205,10 @@ class ReplyPump:
             return
         with work.lock:
             while self.cursor<len(work.delivery) and work.delivery[self.cursor] in self.delivered:self.cursor+=1
-            rows=[(s,work.cache[s]) for s in dict.fromkeys(latest) if s in work.cache]
+            rows=[]
+            for s in dict.fromkeys(latest):
+                source=work.resolve(s)
+                if source in work.cache and s not in self.delivered:rows.append((s,canonical(work.cache[source])))
             # A small lookahead bounds each poll even with 50,000 entries.
             for s in work.delivery[self.cursor:self.cursor+96]:
                 if s not in self.delivered and s in work.cache and work.cache[s]:rows.append((s,work.cache[s]))
@@ -258,7 +263,9 @@ def persist_memory(game,root,r,values,counts,initial=False):
     mem=None;entries={}
     try:
         mem=NativeMemory(root,r['original_sha256']+':'+r['data_sha256'])
-        if initial:import_legacy_memory(root,mem,r)
+        if initial:
+            import_legacy_memory(root,mem,r)
+            counts['recovery_rows']=import_recovery(game,mem,r,values)
         entries=memory_entries(mem)
         current_folder,old_count=index_folder(root,r)
         if initial or current_folder=='-' or counts.get('ready',0)>0:
@@ -305,7 +312,7 @@ class LiveWork:
     def __init__(self,root,r,values,factory,quality):
         self.root=root;self.r=r;self.values=values;self.factory=factory;self.quality=quality
         self.lock=threading.RLock();self.stop=threading.Event();self.wake=threading.Event()
-        self.cache={};self.delivery=[];self.outputs=set();self.neighbors={};self.hinted=set();self.pending={};self.background=collections.deque();self.urgent=collections.deque();self.urgent_set=set()
+        self.cache={};self.delivery=[];self.outputs=set();self.neighbors={};self.hinted=set();self.alias={};self.visible_queue=collections.deque();self.visible_set=set();self.last_context=None;self.pending={};self.background=collections.deque();self.urgent=collections.deque();self.urgent_set=set()
         self.counts={k:0 for k in ('candidates','ready','memory','glossary','rejected','opus_calls','opus_call_errors','service_deferred','quality_errors','unsupported_text','captured','applied','hud','hooks','scan_complete','initial_complete','pending')}
         self.version=0;self.scan=False;self.error=None
     def add(self,text,urgent=False):
@@ -325,12 +332,24 @@ class LiveWork:
                 if urgent:self.urgent.append(text);self.urgent_set.add(text)
                 else:self.background.append(text)
             self.wake.set()
+    def resolve(self,text):
+        return text if text in self.cache or text in self.pending else self.alias.get(canonical(text),text)
     def visible(self,text):
+        with self.lock:text=self.resolve(text)
         self.add(text,True)
         with self.lock:
+            if text in self.pending and text not in self.visible_set:
+                self.visible_queue.append(text);self.visible_set.add(text)
             if text in self.hinted or len(self.hinted)>=50000:return
             self.hinted.add(text);following=self.neighbors.get(text,())
         for source in following:self.add(source,True)
+    def context(self,scene,map_hint):
+        if not scene and not map_hint:return
+        with self.lock:
+            if self.last_context==(scene,map_hint):return
+            self.last_context=(scene,map_hint)
+        for source in scene_sources(self.values,scene,map_hint):self.add(source,True)
+
     def put(self,s,out):
         previous=self.cache.get(s)
         self.cache[s]=out or ''
@@ -343,13 +362,9 @@ class LiveWork:
         try:
             mem=NativeMemory(self.root,self.r['original_sha256']+':'+self.r['data_sha256'])
             import_legacy_memory(self.root,mem,self.r)
-            with self.lock:self.neighbors=event_neighbors(self.values)
-            texts={}
-            for name in sorted(self.values,key=priority):
-                for path,s in locations(self.values[name]):
-                    if len(texts)>=50000:break
-                    texts[s]=texts.get(s,False) or bool(path and path[-1]=='commandName')
-            for s,is_menu in texts.items():
+            texts=ordered_sources(self.values)
+            with self.lock:self.neighbors=event_neighbors(self.values);self.alias=aliases(texts)
+            for s in texts:
                 if self.stop.is_set():return
                 la=lang(s);out=display_term(s)
                 kind='glossary' if out else 'memory'
@@ -362,9 +377,9 @@ class LiveWork:
             while not self.stop.is_set():
                 with self.lock:
                     batch=[]
-                    while len(batch)<6 and (self.urgent or self.background):
-                        q=self.urgent if self.urgent else self.background;s=q.popleft()
-                        self.urgent_set.discard(s)
+                    while len(batch)<6 and (self.visible_queue or self.urgent or self.background):
+                        q=self.visible_queue if self.visible_queue else self.urgent if self.urgent else self.background;s=q.popleft()
+                        self.visible_set.discard(s);self.urgent_set.discard(s)
                         la=self.pending.get(s)
                         if la and all(v!=s for _,v in batch):batch.append((la,s))
                     self.wake.clear()
@@ -452,6 +467,7 @@ def run_live(game,engine,factory,quality,install_only=False):
                     with work.lock:work.counts.update(telemetry)
                     pump.acknowledge(telemetry['reply_revision'])
                     for s in latest:work.visible(s)
+                    work.context(telemetry['scene_hint'],telemetry['map_hint'])
                     if ack=='done' and work.scan and not initial:
                         write_json(root/'initial-scan.json',{'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY});initial=True
             pressed=foreground_f10(child.pid)
@@ -473,7 +489,7 @@ def run_live(game,engine,factory,quality,install_only=False):
         # reversible and warm pages survive a typed serializer failure.
         persist_memory(game,root,r,values,counts)
         if not last_beat:work.error=work.error or 'SRPG_NATIVE_LINK_NOT_OBSERVED'
-        elif not counts.get('reply_applied',0) and not counts.get('warm_unique',0):work.error=work.error or 'SRPG_NATIVE_NO_OPUS_APPLY'
+        elif not counts.get('reply_applied',0) and not counts.get('warm_unique',0) and not counts.get('late_unique',0):work.error=work.error or 'SRPG_NATIVE_NO_OPUS_APPLY'
         report('stopped' if last_beat else 'native-not-observed',counts)
     except Exception as e:
         error=str(e) if isinstance(e,SrpgError) and re.fullmatch('SRPG_[A-Z0-9_]{1,90}',str(e)) else 'SRPG_LIVE_SESSION_FAILED'
