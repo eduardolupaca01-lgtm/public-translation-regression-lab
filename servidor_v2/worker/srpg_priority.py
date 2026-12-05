@@ -4,7 +4,7 @@ No title-specific dialogue, inferred executable code, or unknown event data.
 from collections import defaultdict
 import json,re,os
 from pathlib import Path
-from srpg_ra_runtime import bounded,unique,SrpgError,atomic,ordinary
+from srpg_ra_runtime import bounded,unique,SrpgError,atomic,ordinary,TOKEN
 from srpg_inplace_runtime import locations,lang,POLICY
 from srpg_warm_index import valid_pair,display_term
 
@@ -83,13 +83,18 @@ def scene_sources(values,scene,map_hint):
                 if len(result)>=256:return tuple(result)
     return tuple(result)
 
-def message_pages(text,rows=3):
+# These exact native delay controls affect the live parser only. Removing
+# them from a detached presentation page cannot replay waits or skip them
+# in the actual game state. Voice, variables, speed and other commands
+# remain unsupported in presentation-only derivation.
+VISUAL_WAIT=re.compile(r'\\(?:wa\[[0-9]{1,5}\]|[._])')
+def message_pages(text,rows=3,keep_empty=False):
     """Exact presentation-only submessages. The inspected native profile
     advances by three rows, including blank separators. No timed or variable
     commands qualify. Other native page sizes can still request their exact
     rows at runtime. Never use these pieces for native archive replacement."""
     if not isinstance(text,str) or not 1<=rows<=8:return ()
-    text=canonical(text)
+    text=VISUAL_WAIT.sub('',canonical(text))
     if len(text)>4800 or '\\' in re.sub(r'\\C\[[0-9]{1,3}\]','',text):return ()
     lines=text.split('\n');out=[];active=0
     for i in range(0,len(lines),rows):
@@ -98,11 +103,13 @@ def message_pages(text,rows=3):
         for line in group:
             for code in re.findall(r'\\C\[([0-9]{1,3})\]',line):active=int(code)
         while group and group[-1]=='':group.pop()
-        if not group:continue
+        if not group:
+            if keep_empty:out.append('')
+            continue
         page='\n'.join(group)
         if initial:page='\\C[%d]'%initial+page
         if active:page+='\\C[0]'
-        if lang(page):out.append(page)
+        if keep_empty or lang(page):out.append(page)
     return tuple(out)
 
 def page_inventory(values):
@@ -127,6 +134,31 @@ def page_inventory(values):
                 if page in parents and parents[page]!=source:parents[page]=None
                 else:parents[page]=source
     return result,parents
+
+def derived_page_pairs(source,target):
+    """Derive exact reusable visual pages only from a fully accepted pair.
+    Preserve every native control in the full source; do not infer missing
+    translations or alter the project archive with page fragments."""
+    if not valid_pair(source,target):return ()
+    a=message_pages(source,keep_empty=True);b=message_pages(target,keep_empty=True)
+    if not a or len(a)!=len(b):return ()
+    result=[]
+    for s,t in zip(a,b):
+        if s and t and s!=canonical(source) and valid_pair(s,t):result.append((s,t))
+    return tuple(result)
+
+def seed_pages(mem,entries,allowed):
+    # Do not overwrite a prior independently accepted page. Repeated pages
+    # with incompatible translations are ambiguous, not a reusable match.
+    found={};conflict=set()
+    for s,t in entries.items():
+        for page,out in derived_page_pairs(s,t):
+            if page not in allowed:continue
+            if page in found and found[page]!=out:conflict.add(page)
+            else:found[page]=out
+    rows=[(lang(s),s,t) for s,t in found.items() if s not in conflict and not valid_pair(s,mem.get(lang(s),s))]
+    if rows:mem.put_many(rows)
+    return len(rows)
 
 def recovery_sources(values,sources=None):
     result=set(ordered_sources(values) if sources is None else sources)

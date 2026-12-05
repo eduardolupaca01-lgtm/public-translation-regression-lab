@@ -1,4 +1,4 @@
-"""SRPG RA11: typed startup priority, scene hints and late native pages.
+"""SRPG RA12: typed startup priority, scene hints and late native pages.
 Only supported SDTS 1209 releases with the expected native script lifecycle.
 No game process injection, network access, executable patch, or save writes.
 """
@@ -12,9 +12,9 @@ from srpg_inplace_runtime import (verified_receipt,closed,write_json,read_state,
     locations,lang,glossary,translate_group,NativeMemory,SCHEMA,POLICY,STATE)
 from srpg_live_payload import ADAPTER
 from srpg_warm_index import valid_pair,display_term,memory_entries,publish_index,index_folder
-from srpg_priority import ordered_sources,scene_sources,canonical,aliases,import_recovery,export_recovery,font_fit_bytes,page_inventory,recovery_sources,local_recovery_path,message_pages
+from srpg_priority import ordered_sources,scene_sources,canonical,aliases,import_recovery,export_recovery,font_fit_bytes,page_inventory,recovery_sources,local_recovery_path,message_pages,derived_page_pairs,seed_pages,base_name
 PLAN_SCHEMA='servidor-srpg-live-script-v1'
-NAME='zz_Servidor_SRPG_RA11.js'
+NAME='zz_Servidor_SRPG_RA12.js'
 MAX_SCRIPT=32*1024*1024
 MAX_REPLY=96*1024
 PREFETCH_ROWS=32
@@ -193,10 +193,10 @@ class ReplyPump:
     """
     def __init__(self,nonce):
         self.nonce=nonce;self.revision=0;self.acked=0;self.sent=None;self.last_send=0
-        self.delivered=set();self.cursor=0;self.published=0;self.retries=0
+        self.delivered={};self.cursor=0;self.published=0;self.retries=0
     def acknowledge(self,revision):
         if self.sent is not None and revision==self.revision:
-            _,sources=self.sent;self.delivered.update(sources)
+            _,rows=self.sent;self.delivered.update(rows)
             self.acked=revision;self.sent=None
     def publish(self,work,latest,path,clock):
         if self.sent is not None:
@@ -204,18 +204,29 @@ class ReplyPump:
                 atomic(path,self.sent[0]);self.last_send=clock;self.retries+=1
             return
         with work.lock:
-            while self.cursor<len(work.delivery) and work.delivery[self.cursor] in self.delivered:self.cursor+=1
+            while self.cursor<len(work.delivery):
+                s=work.delivery[self.cursor]
+                if self.delivered.get(s)!=work.cache.get(s):break
+                self.cursor+=1
             rows=[]
             for s in dict.fromkeys(latest):
                 source=work.resolve(s)
-                if source in work.cache and s not in self.delivered:rows.append((s,canonical(work.cache[source])))
+                if source in work.cache:
+                    out=canonical(work.cache[source])
+                    if self.delivered.get(s)!=out:rows.append((s,out))
             # A small lookahead bounds each poll even with 50,000 entries.
             for s in work.delivery[self.cursor:self.cursor+96]:
-                if s not in self.delivered and s in work.cache and work.cache[s]:rows.append((s,work.cache[s]))
+                if s in work.cache and work.cache[s] and self.delivered.get(s)!=work.cache[s]:rows.append((s,work.cache[s]))
         raw,included=reply_frame(self.nonce,self.revision+1,rows)
         if not raw:return
         atomic(path,raw)
-        self.revision+=1;self.published+=1;self.sent=(raw,included);self.last_send=clock
+        self.revision+=1;self.published+=1
+        # ACK the actual values in this immutable frame, not a source-only
+        # terminal flag. A later verified page can replace an empty result.
+        sent_rows={}
+        for s,out in rows:
+            if s in included and s not in sent_rows:sent_rows[s]=out
+        self.sent=(raw,sent_rows);self.last_send=clock
 
 def foreground_f10(pid):
     if os.name!='nt':return False
@@ -269,6 +280,8 @@ def persist_memory(game,root,r,values,counts,initial=False):
             counts['recovery_rows']=import_recovery(game,mem,r,values,sources)
             vault=local_recovery_path(r)
             counts['local_recovered']=import_recovery(game,mem,r,values,sources,path=vault) if vault else 0
+        entries=memory_entries(mem)
+        counts['derived_pages']=seed_pages(mem,entries,set(page_inventory(values)[0]))
         entries=memory_entries(mem)
         counts['recovery_saved']=export_recovery(game,r,values,entries)
         vault=local_recovery_path(r,create=True)
@@ -362,13 +375,21 @@ class LiveWork:
             self.hinted.add(text);following=self.neighbors.get(text,())+self.page_neighbors.get(text,())
             parent=self.page_parents.get(text)
             if parent and parent!=text:following+=self.neighbors.get(parent,())[:3]
-        for source in dict.fromkeys(following):self.add(source,True)
+        self.promote_pages(text)
+        for source in dict.fromkeys(following):
+            self.add(source,True)
+            self.promote_pages(source,1)
+    def promote_pages(self,text,limit=3):
+        for s in message_pages(text)[:limit]:
+            if s!=canonical(text) and s in self.page_keys:self.add(s,True)
     def context(self,scene,map_hint):
         if not scene and not map_hint:return
         with self.lock:
             if self.last_context==(scene,map_hint):return
             self.last_context=(scene,map_hint)
-        for source in scene_sources(self.values,scene,map_hint):self.add(source,True)
+        for source in scene_sources(self.values,scene,map_hint):
+            self.promote_pages(source,2)
+            self.add(source,True)
 
     def put(self,s,out):
         previous=self.cache.get(s)
@@ -391,19 +412,27 @@ class LiveWork:
             imported=import_recovery(game,mem,self.r,self.values,allowed)
             vault=local_recovery_path(self.r)
             local=import_recovery(game,mem,self.r,self.values,allowed,path=vault) if vault else 0
-            with self.lock:self.counts['recovery_rows']=imported;self.counts['local_recovered']=local
+            derived=seed_pages(mem,memory_entries(mem),set(pages))
+            with self.lock:self.counts['recovery_rows']=imported;self.counts['local_recovered']=local;self.counts['derived_pages']=derived
             with self.lock:
                 self.neighbors=event_neighbors(self.values);self.alias=aliases(texts)
                 self.page_neighbors=pages;self.page_parents=parents;self.page_keys=set(pages)
                 self.counts['page_candidates']=len(pages)
-            for s in texts:
+            # Keep original early choice ordering, but queue safe page
+            # pieces alongside the first 256 missing full messages. This
+            # avoids starving the first playable event behind long parents.
+            for rank,s in enumerate(texts):
                 if self.stop.is_set():return
                 la=lang(s);out=display_term(s)
                 kind='glossary' if out else 'memory'
                 if not out:out=mem.get(la,s)
                 if valid_pair(s,out):
                     with self.lock:self.put(s,out);self.counts[kind]+=1
-                else:self.add(s)
+                else:
+                    if rank<256:
+                        for page in message_pages(s)[:2]:
+                            if page!=canonical(s) and page in pages:self.add(page)
+                    self.add(s)
             # Recover exact independent pages already accepted in earlier
             # sessions. Do not queue all speculative page variants.
             for s in pages:
@@ -437,9 +466,22 @@ class LiveWork:
                 stats={};rows=translate_group(model,self.quality,cold,stats) if cold else []
                 rows=[(la,s,out) for la,s,out in rows if valid_pair(s,out)]
                 mem.put_many(rows)
+                # Full-source translations can satisfy a pending page now,
+                # not just after the next game close. Only exact safe pairs.
+                derived={};ambiguous=set()
+                for _,s,out in rows:
+                    for page,target in derived_page_pairs(s,out):
+                        if page not in self.page_keys or valid_pair(page,mem.get(lang(page),page)):continue
+                        if page in derived and derived[page]!=target:ambiguous.add(page)
+                        else:derived[page]=target
+                extra=[(lang(s),s,t) for s,t in derived.items() if s not in ambiguous]
+                if extra:mem.put_many(extra)
                 with self.lock:
                     accepted={s:out for _,s,out in rows+warm}
                     for _,s in batch:self.put(s,accepted.get(s))
+                    for _,s,t in extra:
+                        if not self.cache.get(s):self.put(s,t)
+                    self.counts['derived_pages']=self.counts.get('derived_pages',0)+len(extra)
                     self.counts['ready']+=len(rows);self.counts['memory']+=len(warm)
                     self.counts['page_ready']=self.counts.get('page_ready',0)+sum(s in self.page_keys for _,s,_ in rows)
                     self.counts['rejected']+=len(cold)-len(rows)-stats.get('service_deferred',0)
@@ -457,12 +499,28 @@ class LiveWork:
             results=[(i,self.cache[s]) for i,s in enumerate(texts) if s in self.cache]
             ready=counts['ready']+counts['memory']+counts['glossary']
             return counts,self.scan,ready,results
+def acquire_live_lock(root,original,install_only=False,seconds=90,clock=time.monotonic,sleep=time.sleep,check_closed=closed):
+    """Do not start a second worker during the previous close transaction.
+    No deletion of stale/foreign locks; no termination of another process.
+    A new launch can wait for a closed game's owned save/finalization work."""
+    lock=root/'session.lock';deadline=clock()+(0 if install_only else seconds)
+    while True:
+        check_closed(original)
+        try:
+            fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+        except FileExistsError:
+            if clock()>=deadline:fail('SESSION_BUSY')
+            sleep(.35);continue
+        except OSError:fail('SESSION_LOCK_IO')
+        os.close(fd);return lock
+
 def run_live(game,engine,factory,quality,install_only=False):
     game=Path(game).absolute();root=game/STATE;ordinary(root,True)
-    lock=root/'session.lock'
-    try:fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
-    except OSError:fail('SESSION_BUSY')
-    os.close(fd);work=None;thread=None;child=None;last_report={};error=None
+    preliminary=json.loads(bounded(root/'inplace.json',1024*1024),object_pairs_hook=unique)
+    from srpg_ra_runtime import safe_base
+    if not safe_base(preliminary.get('original')):fail('INPLACE_RECEIPT')
+    lock=acquire_live_lock(root,preliminary['original'],install_only)
+    work=None;thread=None;child=None;last_report={};error=None
     try:
         root,r,values=verified_receipt(game,Path(engine));closed(r['original'])
         if r.get('launcher_name')!='SRPG IA.exe':fail('LIVE_PROFILE_UNSUPPORTED')
@@ -529,6 +587,7 @@ def run_live(game,engine,factory,quality,install_only=False):
         # Persist accepted memory even when live rendering succeeded.
         # The game is closed; never rebuild an open archive. Publication is
         # reversible and warm pages survive a typed serializer failure.
+        report('native-saving',counts)
         persist_memory(game,root,r,values,counts)
         if not last_beat:work.error=work.error or 'SRPG_NATIVE_LINK_NOT_OBSERVED'
         elif not counts.get('reply_applied',0) and not counts.get('warm_unique',0) and not counts.get('late_unique',0):work.error=work.error or 'SRPG_NATIVE_NO_OPUS_APPLY'

@@ -205,4 +205,48 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(mem.get('en',p1),out)
                 self.assertIsNone(mem.get('en',full))
             finally:mem.close()
+    def test_wait_controls_and_derived_page_memory(self):
+        from srpg_priority import message_pages,derived_page_pairs,seed_pages
+        from srpg_inplace_runtime import NativeMemory
+        source='First scene\\wa[60]\nOpen the door\n\nNext scene\nThank you'
+        target='Primera escena\\wa[60]\nAbre la puerta\n\nSiguiente escena\nGracias'
+        pages=message_pages(source)
+        self.assertEqual(pages,('First scene\nOpen the door','Next scene\nThank you'))
+        self.assertEqual(message_pages('Wait\\W[10]\nNext scene'),())
+        self.assertEqual(derived_page_pairs(source,target),((pages[0],'Primera escena\nAbre la puerta'),(pages[1],'Siguiente escena\nGracias')))
+        self.assertEqual(message_pages('One\n\n\n\n\n\nTwo',keep_empty=True),('One','','Two'))
+        with tempfile.TemporaryDirectory() as d:
+            m=NativeMemory(Path(d),'a')
+            try:
+                self.assertEqual(seed_pages(m,{source:target},set(pages)),2)
+                self.assertEqual(m.get('en',pages[0]),'Primera escena\nAbre la puerta')
+                self.assertEqual(seed_pages(m,{source:target},set(pages)),0)
+            finally:m.close()
+    def test_launch_waits_for_owned_close_without_removing_lock(self):
+        from srpg_native_live import acquire_live_lock
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);lock=root/'session.lock';lock.write_text('previous')
+            ticks=[0];seen=[]
+            def sleep(seconds):
+                ticks[0]+=seconds;seen.append(lock.read_text())
+                if len(seen)==2:lock.unlink() # prior owner completes
+            got=acquire_live_lock(root,'fixture.exe',seconds=2,clock=lambda:ticks[0],sleep=sleep,check_closed=lambda _:None)
+            self.assertEqual(got,lock);self.assertEqual(seen,['previous','previous']);self.assertTrue(lock.exists())
+            lock.write_text('foreign')
+            with self.assertRaisesRegex(SrpgError,'SESSION_BUSY'):
+                acquire_live_lock(root,'fixture.exe',install_only=True,clock=lambda:ticks[0],sleep=lambda _:None,check_closed=lambda _:None)
+            self.assertEqual(lock.read_text(),'foreign')
+    def test_empty_ack_can_be_replaced_by_derived_page(self):
+        from srpg_native_live import LiveWork,ReplyPump
+        with tempfile.TemporaryDirectory() as d:
+            w=LiveWork(Path(d),{}, {},None,None);p=ReplyPump('a'*32);path=Path(d)/'reply.txt'
+            w.put('Next scene','');p.publish(w,['Next scene'],path,1)
+            self.assertIn(b'\t-\n',path.read_bytes())
+            p.acknowledge(1);self.assertEqual(p.delivered['Next scene'],'')
+            w.put('Next scene','Siguiente escena')
+            p.publish(w,['Next scene'],path,2)
+            self.assertEqual(p.revision,2)
+            self.assertIn('Siguiente escena'.encode('utf-16be').hex().encode(),path.read_bytes())
+            p.acknowledge(2);self.assertEqual(p.delivered['Next scene'],'Siguiente escena')
+            p.publish(w,['Next scene'],path,3);self.assertEqual(p.revision,2)
 if __name__=='__main__':unittest.main()

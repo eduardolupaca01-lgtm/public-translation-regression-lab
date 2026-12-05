@@ -1,4 +1,4 @@
-/* Servidor SRPG RA11 - bounded request/reply native display bridge.
+/* Servidor SRPG RA12 - bounded request/reply native display bridge.
  * No full cache read on the game's main thread. Original game values, save
  * objects, controls and progressive messages remain native.
  */
@@ -116,7 +116,7 @@
             p=rows[i].split('\t');if(p.length!==2){warmErrors++;continue;}
             s=unhex(p[0]);out=unhex(p[1]);
             if(s===null||!validText(s)||bucket(s)!==ident||!out||out.length>12000||s===out){warmErrors++;continue;}
-            if(!own.call(cache,key(s))){
+            if(!own.call(cache,key(s))||!cache[key(s)]){
                 cache[key(s)]=canonical(out);warmSources[key(s)]=true;outputs[key(out)]=true;
                 delete queue[key(s)];
             }
@@ -143,7 +143,9 @@
             s=unhex(fields[0]);out=fields[1]==='-'?'':unhex(fields[1]);
             if(s===null||!validText(s)||out===null||out.length>12000||own.call(seen,key(s))){replyErrors++;continue;}
             seen[key(s)]=true;
-            if(!own.call(cache,key(s))){cache[key(s)]=canonical(out);replyRows++;if(out)outputs[key(out)]=true;}
+            if(!own.call(cache,key(s))||(!cache[key(s)]&&out)){
+                cache[key(s)]=canonical(out);replyRows++;if(out)outputs[key(out)]=true;
+            }
             delete queue[key(s)];
         }
         // Acknowledge only a structurally complete frame. Invalid individual
@@ -308,7 +310,9 @@
         if(typeof s!=='string'||s.length>4800)return null;
         s=canonical(s);
         // Native color spans can legitimately continue across a line or page.
-        // Do not replay any timed, variable, voice or unknown control.
+        // Strip only the native visual-inert wait markers for a detached
+        // page. The live parser still executes all original timing.
+        s=s.replace(/\\(?:wa\[[0-9]{1,5}\]|[._])/g,'');
         if(s.replace(/\\C\[[0-9]{1,3}\]/g,'').indexOf('\\')>=0)return null;
         var rows=s.split('\n'),out=[],i,line,tokens,active=0,j;
         for(i=0;i<rows.length;i++){
@@ -366,7 +370,7 @@
             for(i=0;i<tokens.length;i++)active=Number(tokens[i].substring(3,tokens[i].length-1));
             if(active)joined+='\\C[0]';
             obj.__iaPage={src:src,start:start,last:last,text:joined};
-            if(joined!==canonical(source)&&validText(joined)&&!(own.call(cache,key(source))&&cache[key(source)])){
+            if(joined!==canonical(source)&&validText(joined)&&!(own.call(cache,key(source))&&cache[key(source)]&&colorLines(cache[key(source)]))){
                 focusText(joined);remember(joined);pageRequested++;
             }
             return obj.__iaPage;
@@ -390,7 +394,7 @@
                 }else return null;
             }
             var full=own.call(cache,k)?cache[k]:null,partial=false,selected=source;
-            if(full){
+            if(full&&colorLines(full)){
                 out=full;
             }else{
                 var pageKey=key(page.text);
@@ -441,22 +445,39 @@
             try{shadow=latePage(this);}catch(e){shadow=null;if(this.__iaSource)lateFailure('parser',this.__iaSource);}
             return draw.apply(shadow||this,arguments);
         };
-        // Actual normal message-window geometry. No assumptions about
-        // shop tooltips, custom popups, or screen width.
-        if(typeof BaseMessageView!=='undefined'&&typeof BaseMessageView.drawMessageView==='function'){
-            var view=BaseMessageView.drawMessageView;
-            BaseMessageView.drawMessageView=function(){
-                var core=null;
+        // Native defineObject may copy inherited methods at class creation.
+        // Wrap the concrete message views as well as the base, using the
+        // real native window width and layout origin. Do not guess a global
+        // screen width for unknown custom message windows.
+        function viewGeometry(proto){
+            if(!proto||typeof proto.drawMessageView!=='function')return;
+            var view=proto.drawMessageView;
+            if(view.__iaGeometry)return;
+            var wrapped=function(){
+                var core=null,previous=0;
                 try{
                     core=this._messageAnalyzer.getCoreAnalyzer();
-                    var layout=this._messageLayout,ui=layout.getWindowTextUI(),pic=ui.getUIImage();
-                    if(core&&pic&&typeof pic.getWidth==='function'){
-                        core.__iaWidth=Math.max(0,pic.getWidth()+layout.getWindowX()-layout.getTextX()-24);
+                    previous=core.__iaWidth||0;
+                    var layout=this._messageLayout,width=0,ui,pic;
+                    if(typeof this.getTextWindowWidth==='function')width=this.getTextWindowWidth();
+                    else{
+                        ui=layout.getWindowTextUI();pic=ui&&ui.getUIImage();
+                        if(pic&&typeof pic.getWidth==='function')width=pic.getWidth();
                     }
-                }catch(e){core=null;}
-                try{return view.apply(this,arguments);}finally{if(core)core.__iaWidth=0;}
+                    if(typeof width==='number'&&width>0){
+                        core.__iaWidth=Math.max(0,width+layout.getWindowX()-layout.getTextX()-24);
+                    }
+                }catch(e){}
+                try{return view.apply(this,arguments);}finally{if(core)core.__iaWidth=previous;}
             };
+            wrapped.__iaGeometry=true;proto.drawMessageView=wrapped;
         }
+        if(typeof BaseMessageView!=='undefined')viewGeometry(BaseMessageView);
+        if(typeof FaceViewTop!=='undefined')viewGeometry(FaceViewTop);
+        if(typeof FaceViewCenter!=='undefined')viewGeometry(FaceViewCenter);
+        if(typeof FaceViewBottom!=='undefined')viewGeometry(FaceViewBottom);
+        if(typeof TeropView!=='undefined')viewGeometry(TeropView);
+        if(typeof StillView!=='undefined')viewGeometry(StillView);
         hooks++;
     }
     function wrapScroll(){
