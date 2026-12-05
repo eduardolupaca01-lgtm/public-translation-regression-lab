@@ -18,22 +18,38 @@ import flash.net.URLRequest;
 import flash.events.Event;
 import flash.events.IOErrorEvent;
 import flash.events.SecurityErrorEvent;
+import flash.text.TextField;
+import flash.text.TextFormat;
 class FixtureResource extends Sprite {
  var loader:URLLoader;
+ var presented:TextField;
  public static function main(){flash.Lib.current.addChild(new FixtureResource());}
  public function new(){super();addEventListener(Event.ADDED_TO_STAGE,init);}
  function init(e:Event){
  removeEventListener(Event.ADDED_TO_STAGE,init);
- trace("FLASH_NATIVE_JSON_INIT");
+ flash.Lib.trace("FLASH_NATIVE_JSON_INIT");
  loader=new URLLoader();
- loader.addEventListener(Event.COMPLETE,function(_){try{var data:Dynamic=haxe.Json.parse(Std.string(loader.data));var rows:Array<Dynamic>=data.dialogues;if(rows[0].zero=="Abre la puerta")trace("FLASH_NATIVE_JSON_ES_PASS");else trace("FLASH_NATIVE_JSON_ES_FAIL");}catch(e:Dynamic){trace("FLASH_NATIVE_JSON_PARSE_FAIL");}});
- loader.addEventListener(IOErrorEvent.IO_ERROR,function(e){trace("FLASH_NATIVE_JSON_IO_FAIL "+e.errorID);});
- loader.addEventListener(SecurityErrorEvent.SECURITY_ERROR,function(e){trace("FLASH_NATIVE_JSON_SECURITY_FAIL "+e.errorID);});
- try{loader.load(new URLRequest("dialogue.json"));}catch(e:Dynamic){trace("FLASH_NATIVE_JSON_LOAD_THROW");}
+ loader.addEventListener(Event.COMPLETE,function(_){
+  try{
+   var data:Dynamic=haxe.Json.parse(Std.string(loader.data));
+   var rows:Array<Dynamic>=data.dialogues;
+   if(rows[0].zero!="Abre la puerta"){flash.Lib.trace("FLASH_NATIVE_JSON_ES_FAIL");return;}
+   // Display the value actually read from JSON. No hardcoded display string.
+   presented=new TextField();
+   presented.defaultTextFormat=new TextFormat("_sans",24,0xffffff);
+   presented.x=30;presented.y=260;presented.width=730;presented.height=100;
+   presented.selectable=false;presented.text=Std.string(rows[0].zero);addChild(presented);
+   flash.Lib.trace("FLASH_NATIVE_JSON_ES_PASS");
+  }catch(e:Dynamic){flash.Lib.trace("FLASH_NATIVE_JSON_PARSE_FAIL");}
+ });
+ loader.addEventListener(IOErrorEvent.IO_ERROR,function(e){flash.Lib.trace("FLASH_NATIVE_JSON_IO_FAIL "+e.errorID);});
+ loader.addEventListener(SecurityErrorEvent.SECURITY_ERROR,function(e){flash.Lib.trace("FLASH_NATIVE_JSON_SECURITY_FAIL "+e.errorID);});
+ try{loader.load(new URLRequest("dialogue.json"));}catch(e:Dynamic){flash.Lib.trace("FLASH_NATIVE_JSON_LOAD_THROW");}
  }
 }""")
         movie=root/'movie.swf';subprocess.run([str(haxe),'-cp',str(root),'-main','FixtureResource','--swf',str(movie),'--swf-version','11','-D','swf-header=800:600:30:111111'],check=True,timeout=60)
-        (root/'dialogue.json').write_bytes(resource_fixture())
+        original_json=resource_fixture()
+        (root/'dialogue.json').write_bytes(original_json)
         session=Session(root,{'original_sha256':'a'*64,'backend':'AVM2'},lambda _:Neural(),lambda *a:None)
         server=BridgeServer(session,root,'movie.swf',(a.native/'package/adapter.swf').read_bytes(),'b'*64)
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -49,8 +65,15 @@ class FixtureResource extends Sprite {
                 try:
                     for _ in range(80):
                         text=log.read_bytes()[-65536:]
-                        if b'FLASH_NATIVE_JSON_ES_PASS' in text and session.status.get('asset_json_served'):
-                            print('FLASH_NATIVE_RELATIVE_JSON_PASS');return
+                        with session.lock:
+                            presented=('auto','Abre la puerta') in session.visible
+                            preserved=session.complete.get(('auto','Abre la puerta'))==''
+                            delivered=session.status.get('asset_json_served',0)>=1 and session.status.get('native_es_fields')==3
+                            loaded=session.telemetry.get('game_loaded') is True
+                            captured=session.status.get('localized_fields_seen',0)>=1
+                        if b'FLASH_NATIVE_JSON_ES_PASS' in text and delivered and loaded and captured and presented and preserved:
+                            if (root/'dialogue.json').read_bytes()!=original_json:raise AssertionError('FLASH_NATIVE_JSON_ORIGINAL_CHANGED')
+                            print('FLASH_NATIVE_RELATIVE_JSON_PASS: parsed Spanish, captured native field, original unchanged');return
                         if proc.poll() is not None or any(mark in text for mark in (b'FLASH_NATIVE_JSON_ES_FAIL',b'FLASH_NATIVE_JSON_PARSE_FAIL',b'FLASH_NATIVE_JSON_IO_FAIL',b'FLASH_NATIVE_JSON_SECURITY_FAIL',b'FLASH_NATIVE_JSON_LOAD_THROW')):break
                         time.sleep(.5)
                     safe=log.read_text(errors='replace').replace('b'*64,'[TEST_TICKET]').replace(str(root),'[FIXTURE]').replace(str(a.native),'[BUILD]')

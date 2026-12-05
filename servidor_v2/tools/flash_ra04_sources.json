@@ -53,6 +53,6 @@
   },
   "tools/test_flash_ra04_resource.py": {
     "before": null,
-    "after": "5e007e352d2ad9cbb83b268759e20a5702bba9ff865af3631757357decb156f5"
+    "after": "c30a0547fc7e76a36a9d5093221fc34e271592dd9665785e2338fdf0430175ad"
   }
 }
