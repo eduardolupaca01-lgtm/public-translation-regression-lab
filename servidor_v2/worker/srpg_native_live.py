@@ -1,4 +1,4 @@
-"""SRPG RA05: bounded native script append, fixed-file live cache bridge.
+"""SRPG RA07: acknowledged native response frames and warm prefetch.
 Only supported SDTS 1209 releases with the expected native script lifecycle.
 No game process injection, network access, executable patch, or save writes.
 """
@@ -12,10 +12,11 @@ from srpg_inplace_runtime import (verified_receipt,closed,write_json,read_state,
     locations,lang,glossary,translate_group,NativeMemory,SCHEMA,POLICY,STATE)
 from srpg_live_payload import ADAPTER
 PLAN_SCHEMA='servidor-srpg-live-script-v1'
-NAME='zz_Servidor_SRPG_RA06.js'
+NAME='zz_Servidor_SRPG_RA07.js'
 MAX_SCRIPT=32*1024*1024
 MAX_REPLY=96*1024
-TELEMETRY=('captured','applied','hud','hooks','reply_rows','reply_errors','fit_rejected','lookup_hits','message_applied','max_tick_ms','reply_bytes','f10_toggles','reply_applied')
+PREFETCH_ROWS=32
+TELEMETRY=('captured','applied','hud','hooks','reply_rows','reply_errors','fit_rejected','lookup_hits','message_applied','max_tick_ms','reply_bytes','f10_toggles','reply_applied','reply_revision','reply_reads','reply_header_errors','reply_missing','reply_unique')
 def fail(code):raise SrpgError('SRPG_'+code)
 def word(b,p):return struct.unpack_from('<I',b,p)[0]
 def wide(s):
@@ -152,31 +153,63 @@ def parse_request(raw,nonce,last):
     if len(raw)>128*1024 or not raw.endswith(b'\n'):return None
     try:
         rows=raw.decode('ascii').splitlines();h=rows[0].split('\t')
-        if len(h)!=18 or h[0]!='SRPG_LIVE_REQUEST2' or h[1]!=nonce:return None
+        if len(h)!=23 or h[0]!='SRPG_LIVE_REQUEST3' or h[1]!=nonce:return None
         seq,n=map(int,h[2:4])
         if not last<seq<=1000000000 or not 0<=n<=8 or len(rows)!=n+1 or h[8] not in ('none','done','skip'):return None
-        counters=list(map(int,h[4:8]+h[9:18]))
+        counters=list(map(int,h[4:8]+h[9:23]))
         if len(counters)!=len(TELEMETRY) or not all(0<=x<=1000000000 for x in counters):return None
         texts=[unquote(x,encoding='utf-8',errors='strict') for x in rows[1:]]
         if any(not t or len(t.encode('utf-16le'))//2>4800 or '\0' in t for t in texts):return None
         return seq,texts,dict(zip(TELEMETRY,counters)),h[8]
     except (ValueError,UnicodeError,IndexError):return None
 
-def reply_bytes(nonce,revision,seq,results):
-    """Only requested rows, index-addressed, ASCII UTF16 units.
-    No full dictionary, percent-decoding or large JSON in legacy JScript.
+def reply_frame(nonce,revision,results):
+    """Source-keyed ASCII UTF16 frames; explicit END and no empty rows.
+    Limit normal pages to 32 KiB, allowing one bounded longer dialogue.
     """
-    rows=[];size=128
-    for i,out in results:
-        if not 0<=i<8 or not isinstance(out,str):continue
+    rows=[];included=[];size=128;seen=set()
+    for source,out in results:
+        if len(rows)>=PREFETCH_ROWS:break
+        if source in seen or not isinstance(source,str) or not isinstance(out,str):continue
         try:
-            encoded=out.encode('utf-16be').hex()
+            a=source.encode('utf-16be').hex();b=out.encode('utf-16be').hex() or '-'
         except UnicodeError:continue
-        if len(encoded)>48000:continue
-        row=('%d\t%s\n'%(i,encoded)).encode('ascii')
+        if not a or len(a)>19200 or len(b)>48000:continue
+        row=(a+'\t'+b+'\n').encode('ascii')
         if size+len(row)>MAX_REPLY:continue
-        rows.append(row);size+=len(row)
-    return ('SRPG_LIVE_REPLY2\t%s\t%d\t%d\t%d\n'%(nonce,revision,seq,len(rows))).encode('ascii')+b''.join(rows)
+        if rows and size+len(row)>32*1024:continue
+        rows.append(row);included.append(source);seen.add(source);size+=len(row)
+    if not rows:return None,()
+    raw=('SRPG_LIVE_REPLY3\t%s\t%d\t%d\n'%(nonce,revision,len(rows))).encode()+b''.join(rows)+b'END\n'
+    return raw,tuple(included)
+
+class ReplyPump:
+    """One immutable frame in flight, retried until native receipt ACK.
+    No overwrite of an unacknowledged response and no request-index race.
+    Ready visible strings have priority, then warm/translated prefetch.
+    """
+    def __init__(self,nonce):
+        self.nonce=nonce;self.revision=0;self.acked=0;self.sent=None;self.last_send=0
+        self.delivered=set();self.cursor=0;self.published=0;self.retries=0
+    def acknowledge(self,revision):
+        if self.sent is not None and revision==self.revision:
+            _,sources=self.sent;self.delivered.update(sources)
+            self.acked=revision;self.sent=None
+    def publish(self,work,latest,path,clock):
+        if self.sent is not None:
+            if clock-self.last_send>=1.5:
+                atomic(path,self.sent[0]);self.last_send=clock;self.retries+=1
+            return
+        with work.lock:
+            while self.cursor<len(work.delivery) and work.delivery[self.cursor] in self.delivered:self.cursor+=1
+            rows=[(s,work.cache[s]) for s in dict.fromkeys(latest) if s in work.cache]
+            # A small lookahead bounds each poll even with 50,000 entries.
+            for s in work.delivery[self.cursor:self.cursor+96]:
+                if s not in self.delivered and s in work.cache and work.cache[s]:rows.append((s,work.cache[s]))
+        raw,included=reply_frame(self.nonce,self.revision+1,rows)
+        if not raw:return
+        atomic(path,raw)
+        self.revision+=1;self.published+=1;self.sent=(raw,included);self.last_send=clock
 
 def foreground_f10(pid):
     if os.name!='nt':return False
@@ -207,11 +240,40 @@ def import_legacy_memory(root,mem,r):
                         if len(batch)>=128:mem.put_many(batch);batch=[]
                 if batch:mem.put_many(batch)
         except (OSError,ValueError,sqlite3.Error,SrpgError):continue
+def seed_verified_memory(game,root,r,values):
+    """Keep previous accepted static coverage on upgrade; no OPUS inference.
+    This is a one-time installation operation, never a launch-time scan.
+    A failed typed re-export leaves the verified original archive in place.
+    """
+    from srpg_inplace_runtime import build_snapshot
+    mem=None;counts={'warm_seed_fields':0,'warm_seed_texts':0}
+    try:
+        mem=NativeMemory(root,r['original_sha256']+':'+r['data_sha256'])
+        import_legacy_memory(root,mem,r)
+        entries={}
+        for value in values.values():
+            for _,s in locations(value):
+                if s in entries:continue
+                out=mem.get(lang(s),s)
+                if out and out!=s and len(out)<=12000 and TOKEN.findall(s)==TOKEN.findall(out):entries[s]=out
+        if entries:
+            if build_snapshot(game,root,r,values,entries,counts):
+                counts['warm_seed_fields']=counts.get('applied_fields',0);counts['warm_seed_texts']=len(entries)
+    except Exception:
+        # Keep failure visible; do not advertise warm data that was not
+        # committed. The live adapter remains an independent route.
+        write_json(root/'inplace-status.json',{'schema':SCHEMA,'phase':'prepared','counts':counts,'error':'SRPG_WARM_SEED_NOT_APPLIED','runtime_certified':False})
+        return
+    finally:
+        if mem:mem.close()
+    if counts['warm_seed_fields']:
+        write_json(root/'inplace-status.json',{'schema':SCHEMA,'phase':'prepared','counts':counts,'runtime_certified':False,'mode':'verified_warm_seed'})
+
 class LiveWork:
     def __init__(self,root,r,values,factory,quality):
         self.root=root;self.r=r;self.values=values;self.factory=factory;self.quality=quality
         self.lock=threading.RLock();self.stop=threading.Event();self.wake=threading.Event()
-        self.cache={};self.outputs=set();self.pending={};self.background=collections.deque();self.urgent=collections.deque();self.urgent_set=set()
+        self.cache={};self.delivery=[];self.outputs=set();self.pending={};self.background=collections.deque();self.urgent=collections.deque();self.urgent_set=set()
         self.counts={k:0 for k in ('candidates','ready','memory','glossary','rejected','opus_calls','opus_call_errors','service_deferred','quality_errors','unsupported_text','captured','applied','hud','hooks','scan_complete','initial_complete','pending')}
         self.version=0;self.scan=False;self.error=None
     def add(self,text,urgent=False):
@@ -232,8 +294,11 @@ class LiveWork:
                 else:self.background.append(text)
             self.wake.set()
     def put(self,s,out):
+        previous=self.cache.get(s)
         self.cache[s]=out or ''
-        if out:self.outputs.add(out)
+        if out:
+            self.outputs.add(out)
+            if previous!=out:self.delivery.append(s)
         self.pending.pop(s,None);self.version+=1
     def run(self):
         mem=None
@@ -267,6 +332,10 @@ class LiveWork:
                 if not batch:self.wake.wait(.25);continue
                 warm=[];cold=[]
                 for la,s in batch:
+                    with self.lock:already_spanish=s in self.outputs
+                    if already_spanish:
+                        with self.lock:self.put(s,'')
+                        continue
                     out=mem.get(la,s)
                     if out and out!=s and len(out)<=12000 and TOKEN.findall(s)==TOKEN.findall(out):warm.append((la,s,out))
                     else:cold.append((la,s))
@@ -302,28 +371,27 @@ def run_live(game,engine,factory,quality,install_only=False):
         root,r,values=verified_receipt(game,Path(engine));closed(r['original'])
         if r.get('launcher_name')!='SRPG IA.exe':fail('LIVE_PROFILE_UNSUPPORTED')
         ensure_native(game,root,r)
-        if install_only:return
+        if install_only:
+            seed_verified_memory(game,root,r,values)
+            return
         live=root/'live'
         if not live.exists():live.mkdir()
         ordinary(live,True)
-        nonce=secrets.token_hex(16);initial=marker_ok(root,r);last_seq=0;revision=-1;toggle=0;down=False;last_beat=0
-        last_control=0;last_status=0;last_read=0;latest=[];last_reply=None
+        nonce=secrets.token_hex(16);initial=marker_ok(root,r);last_seq=0;toggle=0;down=False;last_beat=0
+        last_control=0;last_status=0;last_read=0;latest=[];pump=ReplyPump(nonce)
         work=LiveWork(root,r,values,factory,quality)
         def report(phase,counts):
             nonlocal last_report
-            last_report={'schema':SCHEMA,'phase':phase,'counts':counts,'time':int(time.time()),'runtime_certified':False,'gameplay_certified':False,'mode':'native_live_request_reply_v2','error':work.error if work else error}
+            last_report={'schema':SCHEMA,'phase':phase,'counts':counts,'time':int(time.time()),'runtime_certified':False,'gameplay_certified':False,'mode':'native_live_acknowledged_v3','error':work.error if work else error}
             write_json(root/'inplace-status.json',last_report)
         def publish(force=False):
-            nonlocal revision,last_control,last_reply
-            counts,scan,ready,results=work.summary(latest)
-            signature=(last_seq,tuple(results))
-            if results and signature!=last_reply:
-                new_revision=revision+1
-                atomic(live/'reply.txt',reply_bytes(nonce,new_revision,last_seq,results))
-                revision=new_revision;last_reply=signature
+            nonlocal last_control
             clock=time.monotonic()
+            pump.publish(work,latest,live/'reply.txt',clock)
+            counts,scan,ready,_=work.summary()
+            counts.update(reply_published=pump.published,reply_acked=pump.acked,reply_retries=pump.retries)
             if force or clock-last_control>=.25:
-                control=['SRPG_LIVE2',nonce,str(revision),'1' if scan else '0','1' if initial else '0',str(ready),str(counts['pending']),str(counts.get('opus_call_errors',0)),'1' if not work.error else '0',str(toggle),str(int(time.time()*1000))]
+                control=['SRPG_LIVE3',nonce,str(pump.revision),'1' if scan else '0','1' if initial else '0',str(ready),str(counts['pending']),str(counts.get('opus_call_errors',0)),'1' if not work.error else '0',str(toggle),str(int(time.time()*1000))]
                 atomic(live/'control.txt',('\t'.join(control)+'\n').encode('ascii'));last_control=clock
             counts['initial_complete']=int(initial)
             return counts
@@ -341,6 +409,7 @@ def run_live(game,engine,factory,quality,install_only=False):
                 if request:
                     last_seq,latest,telemetry,ack=request;last_beat=clock
                     with work.lock:work.counts.update(telemetry)
+                    pump.acknowledge(telemetry['reply_revision'])
                     for s in latest:work.add(s,True)
                     if ack=='done' and work.scan and not initial:
                         write_json(root/'initial-scan.json',{'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY});initial=True
@@ -356,6 +425,7 @@ def run_live(game,engine,factory,quality,install_only=False):
             time.sleep(.05)
         work.stop.set();work.wake.set();thread.join(20)
         _,_,pending,counts,_=work.snapshot();counts['pending']=pending;counts['initial_complete']=int(initial)
+        counts.update(reply_published=pump.published,reply_acked=pump.acked,reply_retries=pump.retries)
         if thread.is_alive():fail('WORKER_SHUTDOWN_PENDING')
         # A released host may deny COM. Preserve a useful, verified static
         # fallback on the *closed* original archive, never while it is open.

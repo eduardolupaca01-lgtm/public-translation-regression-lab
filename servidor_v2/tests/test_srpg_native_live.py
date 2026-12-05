@@ -1,7 +1,7 @@
 import hashlib,json,struct,tempfile,unittest,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'worker'))
-from srpg_native_live import script_plan,wide,ensure_native,native_prefix,parse_request,reply_bytes,marker_ok,NAME,ADAPTER
+from srpg_native_live import script_plan,wide,ensure_native,native_prefix,parse_request,reply_frame,ReplyPump,marker_ok,NAME,ADAPTER
 from srpg_inplace_runtime import SCHEMA
 from srpg_ra_runtime import SrpgError
 from srpg_packed_runtime import header
@@ -36,22 +36,33 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(SrpgError):native_prefix(game,r)
     def test_request_contract(self):
         nonce='a'*32
-        raw=('\t'.join(['SRPG_LIVE_REQUEST2',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3'])+'\nOpen%20the%20door\n').encode()
+        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3'])+'\nOpen%20the%20door\n').encode()
         seq,texts,counts,ack=parse_request(raw,nonce,0)
-        self.assertEqual(texts,['Open the door']);self.assertEqual(counts['applied'],3);self.assertEqual(ack,'done')
-        self.assertEqual(counts['reply_rows'],6);self.assertEqual(counts['max_tick_ms'],10);self.assertEqual(counts['reply_applied'],3)
+        self.assertEqual(texts,['Open the door']);self.assertEqual(counts['reply_revision'],1)
+        self.assertEqual(counts['reply_unique'],3)
         self.assertIsNone(parse_request(raw,'b'*32,0));self.assertIsNone(parse_request(raw,nonce,1));self.assertIsNone(parse_request(raw[:-1],nonce,0))
-        result=reply_bytes(nonce,1,seq,[(0,'Abre la puerta'),(1,'')])
-        self.assertEqual(result.decode().splitlines()[1],'0\t'+'Abre la puerta'.encode('utf-16be').hex())
-        self.assertLessEqual(len(reply_bytes(nonce,2,seq,[(i,'á'*12000) for i in range(8)])),96*1024)
-    def test_visible_lookup_does_not_copy_full_inventory(self):
+        result,keys=reply_frame(nonce,1,[('Open the door','Abre la puerta'),('Untranslated','')])
+        self.assertEqual(keys,('Open the door','Untranslated'))
+        self.assertEqual(result.decode().splitlines()[1],'Open the door'.encode('utf-16be').hex()+'\t'+'Abre la puerta'.encode('utf-16be').hex())
+        self.assertEqual(result.decode().splitlines()[-1],'END')
+        self.assertLessEqual(len(reply_frame(nonce,2,[(str(i),'á'*12000) for i in range(8)])[0]),96*1024)
+    def test_immutable_frame_ack_and_priority(self):
         from srpg_native_live import LiveWork
-        w=LiveWork(Path('.'),{}, {},None,None)
-        for i in range(3000):w.put('Training line '+str(i),'Línea '+str(i))
-        w.put('Open the door','Abre la puerta')
-        counts,scan,ready,results=w.summary(['Open the door','Unknown'])
-        self.assertEqual(results,[(0,'Abre la puerta')])
-        self.assertLess(len(reply_bytes('a'*32,0,1,results)),200)
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'reply.txt';w=LiveWork(Path(d),{}, {},None,None)
+            for i in range(3000):w.put('Training line '+str(i),'Línea '+str(i))
+            w.put('Open the door','Abre la puerta')
+            p=ReplyPump('a'*32);p.publish(w,['Open the door'],path,1)
+            first=path.read_bytes()
+            self.assertEqual(first.decode().splitlines()[1].split('\t')[0],'Open the door'.encode('utf-16be').hex())
+            w.put('Thank you','Gracias')
+            p.publish(w,['Thank you'],path,2);self.assertEqual(path.read_bytes(),first)
+            p.publish(w,['Thank you'],path,3);self.assertEqual(path.read_bytes(),first);self.assertEqual(p.retries,1)
+            p.acknowledge(99);self.assertIsNotNone(p.sent)
+            p.acknowledge(1);self.assertIsNone(p.sent)
+            p.publish(w,['Thank you'],path,4);self.assertEqual(p.revision,2)
+            self.assertEqual(path.read_bytes().decode().splitlines()[1].split('\t')[0],'Thank you'.encode('utf-16be').hex())
+            self.assertLessEqual(len(path.read_bytes()),96*1024)
     def test_reject_wrong_script_and_marker(self):
         with tempfile.TemporaryDirectory() as d:
             game,state,r,raw=self.fixture(Path(d));h,off=header(game/'data.dts')
