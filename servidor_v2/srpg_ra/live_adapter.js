@@ -1,4 +1,4 @@
-/* Servidor SRPG RA09 - bounded request/reply native display bridge.
+/* Servidor SRPG RA10 - bounded request/reply native display bridge.
  * No full cache read on the game's main thread. Original game values, save
  * objects, controls and progressive messages remain native.
  */
@@ -7,7 +7,7 @@
     var cache={},queue={},order=[],warmName='-',warmLoaded={},warmSources={},warmSeen={},outputs={},warmBudget=3,observed=0,applied=0,hud=0,hooks=0;
     var lastTick=0,lastSend=0,lastToggle=0,expanded=false,ready=false,scanDone=false,initialDone=false;
     var accepted=0,pending=0,errors=0,gate=0,gateUsed=false,ack='',connected=false,lastHeartbeat=0;
-    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0,latePages=0,lateUnique=0,lateSeen={},messageMissing=0,fitUnique=0,fitSeen={},sceneHint=0,mapHint=0,fitRecovered=0,fitRecoveredSeen={},fontTable=null,fitCache={},fitCacheSize=0;
+    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0,latePages=0,lateUnique=0,lateSeen={},messageMissing=0,fitUnique=0,fitSeen={},sceneHint=0,mapHint=0,fitRecovered=0,fitRecoveredSeen={},fontTable=null,fitCache={},fitCacheSize=0,focused='',focusAt=0,focusSent=0,lateFailures={},lateWaiting=0,lateControls=0,lateGeometry=0,lateParser=0,lateFit=0;
     var own=Object.prototype.hasOwnProperty,cap=98304;
     function now(){return (new Date()).getTime();}
     function canonical(s){return s.replace(/\r\n/g,'\n').replace(/\r/g,'\n');}
@@ -66,6 +66,7 @@
         }
         remember(s);return s;
     }
+    function focusText(s){if(validText(s)){focused=canonical(s);focusAt=now();}}
     function countApplied(s,out){
         applied++;
         if(own.call(cache,key(s))&&cache[key(s)]===out&&out!==s&&!localTerm(s)){
@@ -176,15 +177,19 @@
         }
         if(t-lastHeartbeat>6000){connected=false;gate=0;return;}
         if(t-lastSend>=(order.length?250:500)){
-            n=Math.min(8,order.length);lines=[];refs=[];
-            // Rotate unresolved visible requests. Replies carry the exact
-            // source rather than depending on transient request indices.
-            for(i=0;i<n;i++){
+            lines=[];refs=[];var included={};
+            // Report the current full message even on a warm cache hit.
+            // This lets the worker prepare following event messages before
+            // the player advances. The frame carries at most eight strings.
+            if(focused&&t-focusAt<12000)try{lines.push(encodeURIComponent(focused));refs.push(focused);included[key(focused)]=true;focusSent++;}catch(ignore){}
+            n=Math.min(8,order.length);
+            for(i=0;i<n&&lines.length<8;i++){
                 s=order.shift();order.push(s);
-                try{lines.push(encodeURIComponent(s));refs.push(s);}catch(ignore){}
+                if(own.call(included,key(s)))continue;
+                try{lines.push(encodeURIComponent(s));refs.push(s);included[key(s)]=true;}catch(ignore){}
             }
             var next=seq+1;
-            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique,warmReads,warmHits,warmUnique,warmErrors,scrollApplied,latePages,lateUnique,messageMissing,fitUnique,sceneHint,mapHint,fitRecovered].join('\t');
+            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique,warmReads,warmHits,warmUnique,warmErrors,scrollApplied,latePages,lateUnique,messageMissing,fitUnique,sceneHint,mapHint,fitRecovered,lateWaiting,lateControls,lateGeometry,lateParser,lateFit,focusSent].join('\t');
             if(write('requests.txt',head+'\n'+lines.join('\n')+(lines.length?'\n':''))){
                 seq=next;lastSend=t;
             }
@@ -277,6 +282,7 @@
         MessageAnalyzer.setMessageAnalyzerText=function(text){
             // No per-dialog pause and no parser reset. Prefetched memory
             // is available before a scene; a cache miss renders normally.
+            focusText(text);
             var out=value(text,true),r=setter.call(this,out);
             if(out!==text){countApplied(text,out);messageApplied++;}
             else if(validText(text)&&!own.call(outputs,key(text)))messageMissing++;
@@ -288,16 +294,27 @@
     // TextRenderer. A late result may be presented on a completely revealed
     // normal dialogue page, without moving or resetting the original parser.
     // Only plain text and balanced native color controls qualify.
+    function lateFailure(reason,s){
+        var k=reason+'|'+key(s);
+        if(own.call(lateFailures,k))return;
+        lateFailures[k]=true;
+        if(reason==='waiting')lateWaiting++;
+        else if(reason==='controls')lateControls++;
+        else if(reason==='geometry')lateGeometry++;
+        else if(reason==='parser')lateParser++;
+        else if(reason==='fit')lateFit++;
+    }
     function colorLines(s){
         if(typeof s!=='string'||s.length>4800)return null;
         s=canonical(s);
-        if(/\\(?!C\[[0-9]{1,3}\])/.test(s))return null;
-        var rows=s.split('\n'),out=[],i,line,tokens;
+        // Native color spans can legitimately continue across a line or page.
+        // Do not replay any timed, variable, voice or unknown control.
+        if(s.replace(/\\C\[[0-9]{1,3}\]/g,'').indexOf('\\')>=0)return null;
+        var rows=s.split('\n'),out=[],i,line,tokens,active=0,j;
         for(i=0;i<rows.length;i++){
             line=rows[i];tokens=line.match(/\\C\[[0-9]{1,3}\]/g)||[];
-            // A complete drawing effect is confined to the line.
-            if(tokens.length&&tokens[tokens.length-1]!=='\\C[0]')return null;
-            out.push({raw:line,text:line.replace(/\\C\[[0-9]{1,3}\]/g,''),tokens:tokens.join('|')});
+            out.push({raw:line,text:line.replace(/\\C\[[0-9]{1,3}\]/g,''),tokens:tokens.join('|'),initial:active});
+            for(j=0;j<tokens.length;j++)active=Number(tokens[j].substring(3,tokens[j].length-1));
         }
         return out;
     }
@@ -305,6 +322,7 @@
         if(typeof CoreAnalyzer==='undefined'||typeof CoreAnalyzer.setCoreAnalyzerData!=='function'||typeof CoreAnalyzer.drawCoreAnalyzer!=='function')return;
         var set=CoreAnalyzer.setCoreAnalyzerData,draw=CoreAnalyzer.drawCoreAnalyzer;
         CoreAnalyzer.setCoreAnalyzerData=function(text,info){
+            if(!own.call(outputs,key(typeof text==='string'?text:'')))focusText(text);
             var out=value(text,true);
             this.__iaSource=out===text&&validText(text)&&!own.call(outputs,key(text))?text:null;
             this.__iaShadow=null;this.__iaShadowKey='';this.__iaShadowLines=null;this.__iaShadowOut=null;this.__iaShadowWidth=0;
@@ -313,48 +331,66 @@
         };
         function latePage(obj){
             var source=obj.__iaSource,k=typeof source==='string'?key(source):'',out;
-            if(!source||!own.call(cache,k)||!(out=cache[k])||typeof createObject!=='function')return null;
-            var lines=obj._textLineArray,info=obj._parserInfo,i;
-            if(!lines||!lines.length||!info||!info.defaultFont||!(obj.__iaWidth>0))return null;
-            for(i=0;i<lines.length;i++)if(lines[i].currentIndex!==lines[i].text.length)return null;
+            if(!source||typeof createObject!=='function')return null;
+            var lines=obj._textLineArray,info=obj._parserInfo,i,j,n;
+            if(!lines||!lines.length||!info||!info.defaultFont){lateFailure('parser',source);return null;}
+            for(i=0;i<lines.length;i++)if(typeof lines[i].text!=='string'||lines[i].currentIndex!==lines[i].text.length)return null;
+            if(!own.call(cache,k)||!(out=cache[k])){lateFailure('waiting',source);return null;}
+            if(!(obj.__iaWidth>0)){lateFailure('geometry',source);return null;}
             if(obj.__iaShadow&&obj.__iaShadowLines===lines&&obj.__iaShadowOut===out&&obj.__iaShadowWidth===obj.__iaWidth)return obj.__iaShadow;
-            var src=colorLines(source),dst=colorLines(out),idx={},offset=0,n,at,rows=[];
-            if(!src||!dst||src.length!==dst.length)return null;
-            // Compare every native row to its exact original control-stripped
-            // line and base index. This excludes variable substitutions,
-            // custom layout, and every timed or non-color control.
+            var src=colorLines(source),dst=colorLines(out),idx={},offset=0,at,start=-1,matches=0,rows=[];
+            if(!src||!dst||src.length!==dst.length){lateFailure('controls',source);return null;}
             for(i=0;i<src.length;i++){
-                if(src[i].tokens!==dst[i].tokens)return null;
+                if(src[i].tokens!==dst[i].tokens||src[i].initial!==dst[i].initial){lateFailure('controls',source);return null;}
                 idx['$'+offset]=i;offset+=src[i].text.length+1;
             }
-            var plain=[];for(i=0;i<src.length;i++)plain.push(src[i].text);
-            if(typeof obj._totalText!=='string'||canonical(obj._totalText)!==plain.join('\n'))return null;
-            for(i=0;i<lines.length;i++){
-                n=lines[i];at=idx['$'+n.baseIndex];
-                if(typeof at!=='number'||n.currentIndex!==n.text.length||n.text!==src[at].text)return null;
-                if(i&&at!==idx['$'+lines[i-1].baseIndex]+1)return null;
-                if(root.getGraphicsManager().getTextWidth(dst[at].text,info.defaultFont)>obj.__iaWidth){rejectFit(source);return null;}
-                rows.push(dst[at]);
+            // Prefer exact original base indices. Some native implementations
+            // index raw instead of formatted text; then accept only a UNIQUE
+            // exact contiguous match of all fully revealed rows.
+            at=idx['$'+lines[0].baseIndex];
+            if(typeof at==='number'&&at+lines.length<=src.length){
+                start=at;
+                for(i=0;i<lines.length;i++)if(lines[i].text!==src[start+i].text||idx['$'+lines[i].baseIndex]!==start+i){start=-1;break;}
             }
-            var signature=lines[0].baseIndex+':'+lines.length+':'+out;
-            if(obj.__iaShadowKey===signature&&obj.__iaShadow)return obj.__iaShadow;
+            if(start<0){
+                for(i=0;i+lines.length<=src.length;i++){
+                    for(j=0;j<lines.length;j++)if(lines[j].text!==src[i+j].text)break;
+                    if(j===lines.length){start=i;matches++;}
+                    if(matches>1)break;
+                }
+                if(matches!==1){lateFailure('parser',source);return null;}
+            }
+            var font=info.defaultFont,fit=null,gm=root.getGraphicsManager(),maxText='',maxWidth=-1,w;
+            for(i=0;i<lines.length;i++){
+                n=dst[start+i];rows.push(n);w=gm.getTextWidth(n.text,font);
+                if(w>maxWidth){maxWidth=w;maxText=n.text;}
+            }
+            if(maxWidth>obj.__iaWidth){
+                fit=fitFont(font,maxText,obj.__iaWidth);
+                if(!fit){rejectFit(source);lateFailure('fit',source);return null;}
+                for(i=0;i<rows.length;i++)if(gm.getTextWidth(rows[i].text,fit)>obj.__iaWidth){lateFailure('fit',source);return null;}
+            }
             var shadow=createObject(CoreAnalyzer),copy={},raw=[];
             for(var prop in info)if(own.call(info,prop))copy[prop]=info[prop];
+            if(fit)copy.defaultFont=fit;
             shadow._maxRowCount=rows.length;
             for(i=0;i<rows.length;i++)raw.push(rows[i].raw);
+            // Recreate the inherited color on a later page in an isolated
+            // analyzer; the author's live parser and color state stay intact.
+            if(rows[0].initial)raw[0]='\\C['+rows[0].initial+']'+raw[0];
             set.call(shadow,raw.join('\n'),copy);
-            if(!shadow._textLineArray||shadow._textLineArray.length!==rows.length)return null;
+            if(!shadow._textLineArray||shadow._textLineArray.length!==rows.length){lateFailure('parser',source);return null;}
             for(i=0;i<rows.length;i++){
-                if(shadow._textLineArray[i].text!==rows[i].text)return null;
+                if(shadow._textLineArray[i].text!==rows[i].text){lateFailure('parser',source);return null;}
                 shadow._textLineArray[i].currentIndex=rows[i].text.length;
             }
-            obj.__iaShadow=shadow;obj.__iaShadowKey=signature;obj.__iaShadowLines=lines;obj.__iaShadowOut=out;obj.__iaShadowWidth=obj.__iaWidth;
+            obj.__iaShadow=shadow;obj.__iaShadowLines=lines;obj.__iaShadowOut=out;obj.__iaShadowWidth=obj.__iaWidth;
             latePages++;if(!own.call(lateSeen,k)){lateSeen[k]=true;lateUnique++;}
             return shadow;
         }
         CoreAnalyzer.drawCoreAnalyzer=function(){
             var shadow=null;
-            try{shadow=latePage(this);}catch(e){shadow=null;}
+            try{shadow=latePage(this);}catch(e){shadow=null;if(this.__iaSource)lateFailure('parser',this.__iaSource);}
             return draw.apply(shadow||this,arguments);
         };
         // Actual normal message-window geometry. No assumptions about
@@ -379,7 +415,7 @@
         if(typeof ScrollTextView==='undefined'||typeof ScrollTextView._prepareMemberData!=='function')return;
         var prepare=ScrollTextView._prepareMemberData;
         ScrollTextView._prepareMemberData=function(){
-            var result=prepare.apply(this,arguments),s=this._text,out=value(s,true);
+            var result=prepare.apply(this,arguments),s=this._text;focusText(s);var out=value(s,true);
             if(typeof s==='string'&&out!==s){this._text=out;countApplied(s,out);scrollApplied++;}
             return result;
         };

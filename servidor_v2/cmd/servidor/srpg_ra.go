@@ -101,7 +101,7 @@ func srpgEntrypoint()bool{
     args:=os.Args[1:];has:=false
     for _,a:=range args{if strings.HasPrefix(a,"--srpg-"){has=true}}
     if !has{return false}
-    f:=flag.NewFlagSet("SRPG RA09",flag.ContinueOnError);f.SetOutput(io.Discard)
+    f:=flag.NewFlagSet("SRPG RA10",flag.ContinueOnError);f.SetOutput(io.Discard)
     game:=f.String("game","","");pkg:=f.String("package","","");flags:=map[string]*bool{}
     for _,a:=range []string{"inspect","status","install","restore","prepare","play","now"}{flags[a]=f.Bool("srpg-"+a,false,"")}
     e:=f.Parse(args);count:=0;action:=""

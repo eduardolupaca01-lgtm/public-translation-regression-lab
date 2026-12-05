@@ -36,10 +36,10 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(SrpgError):native_prefix(game,r)
     def test_request_contract(self):
         nonce='a'*32
-        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1','1','1','2','3','2','37','1'])+'\nOpen%20the%20door\n').encode()
+        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1','1','1','2','3','2','37','1','2','3','4','5','6','7'])+'\nOpen%20the%20door\n').encode()
         seq,texts,counts,ack=parse_request(raw,nonce,0)
         self.assertEqual(texts,['Open the door']);self.assertEqual(counts['reply_revision'],1)
-        self.assertEqual(counts['reply_unique'],3);self.assertEqual(counts['warm_unique'],6);self.assertEqual(counts['scroll_applied'],1);self.assertEqual(counts['map_hint'],37);self.assertEqual(counts['late_unique'],1)
+        self.assertEqual(counts['reply_unique'],3);self.assertEqual(counts['warm_unique'],6);self.assertEqual(counts['scroll_applied'],1);self.assertEqual(counts['map_hint'],37);self.assertEqual(counts['late_unique'],1);self.assertEqual(counts['focus_sent'],7)
         self.assertIsNone(parse_request(raw,'b'*32,0));self.assertIsNone(parse_request(raw,nonce,1));self.assertIsNone(parse_request(raw[:-1],nonce,0))
         result,keys=reply_frame(nonce,1,[('Open the door','Abre la puerta'),('Untranslated','')])
         self.assertEqual(keys,('Open the door','Untranslated'))
@@ -147,4 +147,36 @@ class NativeTests(unittest.TestCase):
         self.assertIn('1\t20\t2:16',data)
         self.assertNotIn('1\t20\t3:18',data)
         self.assertNotIn('1\t20\t4:18',data)
+    def test_recovery_export_and_foreign_file_protection(self):
+        from srpg_priority import export_recovery,import_recovery
+        from srpg_inplace_runtime import NativeMemory
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);r={'data_sha256':'a'*64,'original_sha256':'b'*64}
+            values={'map.json':[{'type':'message','data':['First message']},{'type':'message','data':['Next scene']}]}
+            path=root/'SRPG-memoria.json'
+            self.assertEqual(export_recovery(root,r,values,{'First message':'Primer mensaje','Unknown':'Ajeno'}),1)
+            self.assertEqual(export_recovery(root,r,values,{'Next scene':'Siguiente escena'}),2)
+            good=path.read_bytes()
+            self.assertEqual(export_recovery(root,dict(r,original_sha256='c'*64),values,{'First message':'Otro'}),-1)
+            self.assertEqual(path.read_bytes(),good)
+            mem=NativeMemory(root,r['original_sha256']+':'+r['data_sha256'])
+            try:self.assertEqual(import_recovery(root,mem,r,values),2)
+            finally:mem.close()
+    def test_focus_from_warm_or_static_translated_message(self):
+        from srpg_native_live import LiveWork,event_neighbors
+        values={'map.json':[{'type':'message','data':['First message']},{'type':'message','data':['Next scene']}]}
+        w=LiveWork(Path('.'),{},values,None,None);w.neighbors=event_neighbors(values)
+        w.put('First message','Primer mensaje')
+        w.visible('Primer mensaje',focus=True)
+        self.assertIn('Next scene',w.pending)
+        self.assertNotIn('Primer mensaje',w.pending)
+        w.visible('Next scene',focus=True)
+        self.assertEqual(w.visible_queue[0],'Next scene')
+    def test_base_round_robin_does_not_starve_other_event(self):
+        from srpg_priority import scene_sources,ordered_sources
+        values={'Base/AutoEvents.json':[
+            {'commands':[{'type':'message','data':['First event '+str(i)]} for i in range(400)]},
+            {'commands':[{'type':'message','data':['Other event begins']}]}]}
+        self.assertLess(scene_sources(values,2,0).index('Other event begins'),3)
+        self.assertLess(ordered_sources(values).index('Other event begins'),3)
 if __name__=='__main__':unittest.main()
