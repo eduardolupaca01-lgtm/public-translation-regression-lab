@@ -1,5 +1,5 @@
 """Legacy exporter records, mixed style preservation, and external movie spool."""
-import hashlib,struct,tempfile,threading,unittest,urllib.request
+import hashlib,struct,tempfile,threading,time,unittest,urllib.request
 from pathlib import Path
 from unittest.mock import patch
 from test_flash_ra import fixture,Neural
@@ -60,6 +60,30 @@ class RA06Tests(unittest.TestCase):
             self.assertEqual(before['groups'][1]['runs'][0]['x'],after['groups'][1]['runs'][0]['x'])
             self.assertEqual(before['prefix'],after['prefix']);self.assertEqual(before['matrix'],after['matrix'])
             self.assertEqual(private_movie(raw,lambda _: 'X'*4800),(raw,0))
+    def test_partial_asset_cache_refreshes_after_more_translations(self):
+        gate=threading.Event()
+        class Delayed:
+            def translate(self,lang,source):
+                if source=='Thank you':gate.wait(8)
+                return TARGET[source]
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'main.swf').write_bytes(fixture(False))
+            asset=transition_fixture(False);(root/'scene.swf').write_bytes(asset)
+            s=Session(root,{'original_sha256':'a'*64,'backend':'AVM1'},lambda _:Delayed(),lambda *a:None)
+            s.memory.put('en','Open the door',TARGET['Open the door'])
+            server=BridgeServer(s,root,'main.swf',fixture(False),'b'*64)
+            try:
+                first=server.asset_movie('scene.swf',asset)
+                self.assertEqual(decoded_labels(first),{3:TARGET['Open the door'],4:'Thank you'})
+                self.assertNotIn('scene.swf',server.asset_cache)
+                gate.set()
+                deadline=time.monotonic()+5
+                while s.static_lookup('Thank you') is None and time.monotonic()<deadline:time.sleep(.02)
+                second=server.asset_movie('scene.swf',asset)
+                self.assertEqual(decoded_labels(second),{k:TARGET[v] for k,v in SOURCE.items()})
+                self.assertIn('scene.swf',server.asset_cache)
+                self.assertEqual((root/'scene.swf').read_bytes(),asset)
+            finally:gate.set();server.server_close();s.close()
     def test_large_secondary_uses_spool_not_asset_size_rejection(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);(root/'main.swf').write_bytes(fixture(False))

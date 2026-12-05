@@ -407,6 +407,9 @@ class BridgeServer(ThreadingHTTPServer):
         while waiting and time.monotonic()<deadline and not self.session.stop.is_set():
             with self.session.lock:waiting=[s for s in waiting if ('auto',s) not in self.session.complete]
             if waiting:self.session.stop.wait(.05)
+        # A partly translated resource must not become a permanently stale
+        # session cache. A later request can use newly available translations.
+        return len(labels)<=1024 and all(self.session.static_lookup(source) is not None for source in labels)
     def asset_movie(self,rel,raw):
         # Only validated SWF assets under the game's own directory reach here.
         # Each private copy is stable for the session; cache memory is bounded.
@@ -415,11 +418,11 @@ class BridgeServer(ThreadingHTTPServer):
             if rel in self.asset_cache:
                 self.asset_cache.move_to_end(rel);return self.asset_cache[rel]
             try:
-                self.request_asset_labels(static_candidates(raw))
+                complete=self.request_asset_labels(static_candidates(raw))
                 copy,count=private_movie(raw,self.session.playback_lookup)
             except (ValueError,OSError,FlashError,struct.error):return raw
             if not count:return raw
-            if len(copy)<=STATIC_LIMIT:
+            if complete and len(copy)<=STATIC_LIMIT:
                 while self.asset_cache and self.asset_cache_bytes+len(copy)>STATIC_LIMIT:
                     _,old=self.asset_cache.popitem(last=False);self.asset_cache_bytes-=len(old)
                 self.asset_cache[rel]=copy;self.asset_cache_bytes+=len(copy)

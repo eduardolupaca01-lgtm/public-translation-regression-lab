@@ -354,7 +354,8 @@ def fit_group(info,group,out,fid):
     if len(slots)>40:return None
     # Text can use vacant right-hand space but never overwrite another style.
     for y,(start,end) in list(slots.items()):
-        limit=max(end,right)
+        if end>right+20:return None
+        limit=right
         for other in info['groups']:
             if other is group:continue
             for r in other['runs']:
