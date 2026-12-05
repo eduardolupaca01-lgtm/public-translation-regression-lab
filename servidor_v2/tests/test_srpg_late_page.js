@@ -14,10 +14,13 @@ const core={
  },
  drawCoreAnalyzer(){shown.push(this._textLineArray.map(r=>r.text.slice(0,r.currentIndex)).join('\n'));}
 };
+const big={getId:()=>1,getSize:()=>20,isPrivate:()=>false},small={getId:()=>2,getSize:()=>16,isPrivate:()=>false};
+let fitDraw;
+files[base+'fit-fonts.txt']='SRPG_FIT1\t1\n1\t20\t2:16\nEND\n';
 const c={Date:function(){this.getTime=()=>t;},ActiveXObject:function(){return fso;},
- root:{getCurrentScene:()=>3,getCurrentSession:()=>({getCurrentMapInfo:()=>({getId:()=>36})}),getGameAreaWidth:()=>800,getGraphicsManager:()=>({getTextWidth:s=>s.length*8,drawText(){},fillRange(){}})},
+ root:{getCurrentScene:()=>3,getCurrentSession:()=>({getCurrentMapInfo:()=>({getId:()=>36})}),getGameAreaWidth:()=>800,getBaseData:()=>({getFontList:()=>({getDataFromId:id=>id===2?small:null})}),getGraphicsManager:()=>({getTextWidth:(s,f)=>s.length*(f===big?10:8),drawText(){},fillRange(){}})},
  SceneType:{TITLE:0,REST:6,BATTLESETUP:3,FREE:4},MoveResult:{CONTINUE:0},InputControl:{isSelectAction:()=>false,isCancelAction:()=>false},
- TextRenderer:{drawText(){},getDefaultFont:()=>1},CoreAnalyzer:core,createObject(proto){created++;return Object.create(proto);},
+ TextRenderer:{drawText(x,y,s,l,color,font){fitDraw={s,l,font};},getDefaultFont:()=>1},CoreAnalyzer:core,createObject(proto){created++;return Object.create(proto);},
  MessageAnalyzer:{setMessageAnalyzerText(s){this._coreAnalyzer.setCoreAnalyzerData(s,{defaultFont:1,defaultColor:255});},getCoreAnalyzer(){return this._coreAnalyzer;}},
  BaseMessageView:{drawMessageView(){this._messageAnalyzer.getCoreAnalyzer().drawCoreAnalyzer();}},
  ScriptCall_Setup(){},ScriptCall_Move(){moves++;return 7;},ScriptCall_Draw(){}};
@@ -36,7 +39,9 @@ view.drawMessageView();assert.equal(created,1);assert.equal(JSON.stringify(origi
 // A timed control must never be processed a second time through the shadow.
 const timed='Wait\\W[10] please';m.setMessageAnalyzerText(timed);for(const line of original._textLineArray)line.currentIndex=line.text.length;
 reply(timed,'Espera\\W[10] por favor');t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();assert.equal(created,1);
+reply('Short label','Texto más largo');t+=600;control();c.ScriptCall_Move(3,0);
+c.TextRenderer.drawText(0,0,'Short label',130,0,big);assert.equal(fitDraw.s,'Texto más largo');assert.equal(fitDraw.font,small);assert.equal(fitDraw.l,130);
 t+=600;control();c.ScriptCall_Move(3,0);
 const h=files[base+'requests.txt'].split('\n')[0].split('\t');
-assert.equal(Number(h[28]),1);assert.equal(Number(h[29]),1);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);
+assert.equal(Number(h[28]),1);assert.equal(Number(h[29]),1);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);assert.equal(Number(h[34]),1);
 console.log('SRPG_NATIVE_LATE_PAGE_NO_PARSER_RESET_PASS_NOT_GAMEPLAY');

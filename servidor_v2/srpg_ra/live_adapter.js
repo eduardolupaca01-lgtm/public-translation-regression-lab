@@ -7,7 +7,7 @@
     var cache={},queue={},order=[],warmName='-',warmLoaded={},warmSources={},warmSeen={},outputs={},warmBudget=3,observed=0,applied=0,hud=0,hooks=0;
     var lastTick=0,lastSend=0,lastToggle=0,expanded=false,ready=false,scanDone=false,initialDone=false;
     var accepted=0,pending=0,errors=0,gate=0,gateUsed=false,ack='',connected=false,lastHeartbeat=0;
-    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0,latePages=0,lateUnique=0,lateSeen={},messageMissing=0,fitUnique=0,fitSeen={},sceneHint=0,mapHint=0;
+    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0,latePages=0,lateUnique=0,lateSeen={},messageMissing=0,fitUnique=0,fitSeen={},sceneHint=0,mapHint=0,fitRecovered=0,fitRecoveredSeen={},fontTable=null,fitCache={},fitCacheSize=0;
     var own=Object.prototype.hasOwnProperty,cap=98304;
     function now(){return (new Date()).getTime();}
     function canonical(s){return s.replace(/\r\n/g,'\n').replace(/\r/g,'\n');}
@@ -184,7 +184,7 @@
                 try{lines.push(encodeURIComponent(s));refs.push(s);}catch(ignore){}
             }
             var next=seq+1;
-            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique,warmReads,warmHits,warmUnique,warmErrors,scrollApplied,latePages,lateUnique,messageMissing,fitUnique,sceneHint,mapHint].join('\t');
+            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique,warmReads,warmHits,warmUnique,warmErrors,scrollApplied,latePages,lateUnique,messageMissing,fitUnique,sceneHint,mapHint,fitRecovered].join('\t');
             if(write('requests.txt',head+'\n'+lines.join('\n')+(lines.length?'\n':''))){
                 seq=next;lastSend=t;
             }
@@ -211,6 +211,35 @@
         }catch(e){}
         return true;
     }
+    function getFontTable(){
+        if(fontTable!==null)return fontTable;
+        fontTable={};var raw=read('fit-fonts.txt',8192),rows=records(raw),h,i,a,b;
+        if(!rows||rows.length<2)return fontTable;
+        h=rows[0].split('\t');
+        if(h.length!==2||h[0]!=='SRPG_FIT1'||Number(h[1])!==rows.length-2||rows[rows.length-1]!=='END')return fontTable;
+        for(i=1;i<rows.length-1;i++){
+            a=rows[i].split('\t');if(a.length!==3||!/^\d{1,5}$/.test(a[0])||!/^\d{1,2}$/.test(a[1]))continue;
+            b=a[2].split(',');if(b.length>8)continue;
+            fontTable['$'+a[0]]={size:Number(a[1]),choices:b};
+        }
+        return fontTable;
+    }
+    function fitFont(font,out,limit){
+        try{
+            var id=font.getId(),size=font.getSize(),data=getFontTable()['$'+id],list,i,p,n,f,k=id+'|'+limit+'|'+out;
+            if(!data||data.size!==size||font.isPrivate())return null;
+            if(own.call(fitCache,k))return fitCache[k];
+            list=root.getBaseData().getFontList();f=null;
+            for(i=0;i<data.choices.length;i++){
+                p=data.choices[i].split(':');if(p.length!==2||!/^\d{1,5}$/.test(p[0])||!/^\d{1,2}$/.test(p[1]))continue;
+                n=Number(p[1]);if(n<12||n>=size||n*100<size*72)continue;
+                var candidate=list.getDataFromId(Number(p[0]));
+                if(candidate&&candidate.getSize()===n&&!candidate.isPrivate()&&root.getGraphicsManager().getTextWidth(out,candidate)<=limit){f=candidate;break;}
+            }
+            if(fitCacheSize<2048){fitCache[k]=f;fitCacheSize++;}
+            return f;
+        }catch(e){return null;}
+    }
     function rejectFit(s){fitRejected++;if(!own.call(fitSeen,key(s))){fitSeen[key(s)]=true;fitUnique++;}}
     // The original width parameter is a pixel limit. A range also has its
     // own width. Do not arbitrarily enlarge a menu or overwrite neighbors.
@@ -218,7 +247,7 @@
         if(typeof TextRenderer==='undefined'||typeof TextRenderer[name]!=='function')return;
         var original=TextRenderer[name];
         TextRenderer[name]=function(){
-            var s=arguments[textIndex],out,limit,args,i,w;
+            var s=arguments[textIndex],out,limit,args,i,w,chosen=null;
             if(!validText(s))return original.apply(this,arguments);
             if(isCount&&typeof arguments[lengthIndex]==='number'&&arguments[lengthIndex]<s.length){remember(s);return original.apply(this,arguments);}
             out=value(s);
@@ -228,10 +257,15 @@
                 w=arguments[rangeIndex].width;limit=typeof limit==='number'&&limit>=0?Math.min(w,limit):w;
             }
             if(!isCount&&typeof limit==='number'&&limit>=0){
-                try{if(root.getGraphicsManager().getTextWidth(out,arguments[fontIndex])>limit){rejectFit(s);return original.apply(this,arguments);}}
+                try{if(root.getGraphicsManager().getTextWidth(out,arguments[fontIndex])>limit){
+                    chosen=fitFont(arguments[fontIndex],out,limit);
+                    if(!chosen){rejectFit(s);return original.apply(this,arguments);}
+                    if(!own.call(fitRecoveredSeen,key(s))){fitRecoveredSeen[key(s)]=true;fitRecovered++;}
+                }}
                 catch(e){rejectFit(s);return original.apply(this,arguments);}
             }
             args=[];for(i=0;i<arguments.length;i++)args[i]=arguments[i];args[textIndex]=out;
+            if(chosen)args[fontIndex]=chosen;
             if(isCount&&typeof args[lengthIndex]==='number')args[lengthIndex]=out.length;
             var result=original.apply(this,args);countApplied(s,out);return result;
         };
@@ -273,15 +307,19 @@
         CoreAnalyzer.setCoreAnalyzerData=function(text,info){
             var out=value(text,true);
             this.__iaSource=out===text&&validText(text)&&!own.call(outputs,key(text))?text:null;
-            this.__iaShadow=null;this.__iaShadowKey='';
+            this.__iaShadow=null;this.__iaShadowKey='';this.__iaShadowLines=null;this.__iaShadowOut=null;this.__iaShadowWidth=0;
             if(out!==text){countApplied(text,out);messageApplied++;}
             return set.call(this,out,info);
         };
         function latePage(obj){
             var source=obj.__iaSource,k=typeof source==='string'?key(source):'',out;
             if(!source||!own.call(cache,k)||!(out=cache[k])||typeof createObject!=='function')return null;
-            var src=colorLines(source),dst=colorLines(out),lines=obj._textLineArray,info=obj._parserInfo,idx={},offset=0,i,n,at,rows=[];
-            if(!src||!dst||src.length!==dst.length||!lines||!lines.length||!info||!info.defaultFont||!(obj.__iaWidth>0))return null;
+            var lines=obj._textLineArray,info=obj._parserInfo,i;
+            if(!lines||!lines.length||!info||!info.defaultFont||!(obj.__iaWidth>0))return null;
+            for(i=0;i<lines.length;i++)if(lines[i].currentIndex!==lines[i].text.length)return null;
+            if(obj.__iaShadow&&obj.__iaShadowLines===lines&&obj.__iaShadowOut===out&&obj.__iaShadowWidth===obj.__iaWidth)return obj.__iaShadow;
+            var src=colorLines(source),dst=colorLines(out),idx={},offset=0,n,at,rows=[];
+            if(!src||!dst||src.length!==dst.length)return null;
             // Compare every native row to its exact original control-stripped
             // line and base index. This excludes variable substitutions,
             // custom layout, and every timed or non-color control.
@@ -310,7 +348,7 @@
                 if(shadow._textLineArray[i].text!==rows[i].text)return null;
                 shadow._textLineArray[i].currentIndex=rows[i].text.length;
             }
-            obj.__iaShadow=shadow;obj.__iaShadowKey=signature;
+            obj.__iaShadow=shadow;obj.__iaShadowKey=signature;obj.__iaShadowLines=lines;obj.__iaShadowOut=out;obj.__iaShadowWidth=obj.__iaWidth;
             latePages++;if(!own.call(lateSeen,k)){lateSeen[k]=true;lateUnique++;}
             return shadow;
         }

@@ -36,7 +36,7 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(SrpgError):native_prefix(game,r)
     def test_request_contract(self):
         nonce='a'*32
-        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1','1','1','2','3','2','37'])+'\nOpen%20the%20door\n').encode()
+        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1','1','1','2','3','2','37','1'])+'\nOpen%20the%20door\n').encode()
         seq,texts,counts,ack=parse_request(raw,nonce,0)
         self.assertEqual(texts,['Open the door']);self.assertEqual(counts['reply_revision'],1)
         self.assertEqual(counts['reply_unique'],3);self.assertEqual(counts['warm_unique'],6);self.assertEqual(counts['scroll_applied'],1);self.assertEqual(counts['map_hint'],37);self.assertEqual(counts['late_unique'],1)
@@ -136,4 +136,15 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(import_recovery(root,mem,r,values),0)
                 self.assertIsNone(mem.get('en','Unrelated line'))
             finally:mem.close()
+    def test_font_fit_same_family_and_style_only(self):
+        from srpg_priority import font_fit_bytes
+        fonts=[{'id':1,'name':'Large','fontName':'Neutral','fontSize':20,'bold':False},
+               {'id':2,'name':'Medium','fontName':'Neutral','fontSize':16,'bold':False},
+               {'id':3,'name':'Different','fontName':'Other','fontSize':18,'bold':False},
+               {'id':4,'name':'Bold','fontName':'Neutral','fontSize':18,'bold':True},
+               {'id':5,'name':'Tiny','fontName':'Neutral','fontSize':10,'bold':False}]
+        data=font_fit_bytes({'fonts.json':fonts}).decode().splitlines()
+        self.assertIn('1\t20\t2:16',data)
+        self.assertNotIn('1\t20\t3:18',data)
+        self.assertNotIn('1\t20\t4:18',data)
 if __name__=='__main__':unittest.main()

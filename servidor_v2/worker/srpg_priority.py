@@ -101,3 +101,25 @@ def import_recovery(game,mem,r,values):
         if batch:mem.put_many(batch)
         return len(batch)
     except (OSError,ValueError,TypeError,KeyError,SrpgError):return -1
+
+def font_fit_bytes(values):
+    """Use only existing fonts in the exact same family and style.
+    Metadata differences other than label, size and ID exclude a candidate.
+    """
+    fonts=values.get('fonts.json',[])
+    if not isinstance(fonts,list) or len(fonts)>256:return b'SRPG_FIT1\t0\nEND\n'
+    eligible={}
+    for f in fonts:
+        if not isinstance(f,dict):continue
+        ident,size,family=f.get('id'),f.get('fontSize'),f.get('fontName')
+        if type(ident) is not int or not 0<=ident<=65535 or type(size) is not int or not 12<=size<=96 or not isinstance(family,str) or not family:continue
+        if ident in eligible:return b'SRPG_FIT1\t0\nEND\n'
+        style={k:v for k,v in f.items() if k not in ('id','name','fontSize')}
+        eligible[ident]=(size,style)
+    rows=[]
+    for ident,(size,style) in sorted(eligible.items()):
+        matches=[(other,smaller) for other,(smaller,other_style) in eligible.items() if other_style==style and smaller<size and smaller*100>=size*72]
+        matches.sort(key=lambda x:(-x[1],x[0]))
+        if matches:rows.append(str(ident)+'\t'+str(size)+'\t'+','.join('%d:%d'%v for v in matches[:8])+'\n')
+        if len(rows)>=32:break
+    return ('SRPG_FIT1\t%d\n'%len(rows)+''.join(rows)+'END\n').encode('ascii')
