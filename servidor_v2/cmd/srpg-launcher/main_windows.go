@@ -27,7 +27,7 @@ func main(){
         if _,e=srpgra.Verify(game);e!=nil{message(e.Error(),0x10);return}
         if e=srpgra.VerifyLooseLauncher(game);e!=nil{message(e.Error(),0x10);return}
     }
-    answer:=message("¿Preparar traducciones antes de jugar?\n\nSi: preparacion inicial de hasta 25 segundos.\nNo: jugar con la memoria preparada.\nCancelar: no abrir el juego.\n\nSe abre el game.exe original. En SDTS los nuevos textos se aplican antes de abrir o despues de cerrar el juego, no sobre el archivo abierto.",0x123)
+    answer:=message("¿Preparar traducciones antes de jugar?\n\nSi: preparar hasta 25 segundos antes de abrir.\nNo: jugar con la memoria preparada.\nCancelar: no abrir el juego.\n\nSe abre el game.exe original. En SDTS los nuevos textos se aplican antes de abrir o despues de cerrar el juego, no sobre el archivo abierto.",0x123)
     if answer==2||answer==0{return};if answer==7{mode="now"}else if answer!=6{return}
     c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,mode)
     c.Dir=game;c.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}

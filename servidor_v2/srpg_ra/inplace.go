@@ -180,14 +180,15 @@ func copyLauncherBack(root,game string)error{
 func InPlaceStatus(selected string)string{
     game:=filepath.Dir(selected);r,e:=ReadInPlace(game);if e!=nil{return "["+e.Error()+"]"}
     if _,e=VerifyInPlace(game,r.Active);e!=nil{return "["+e.Error()+"]"}
-    s:="[SRPG_PROFILE] SDTS 1209 | SRPG RA03 | archivo original y partidas originales."
+    s:="[SRPG_PROFILE] SDTS 1209 | SRPG RA04 | archivo original y partidas originales."
     if !r.Active{return s+"\r\n[SRPG_RESTORED] data.dts original verificado; memoria conservada."}
     s+=fmt.Sprintf("\r\n[SRPG_NATIVE_INSTALLED] %d catalogos; sin segundo juego. Abrir %s.",len(r.Catalog),Launcher)
-    raw,e:=readSmall(filepath.Join(State(game),"inplace-status.json"),32<<10);if e!=nil{return s+"\r\n[SRPG_SESSION_NOT_OBSERVED]"}
-    var report struct{Schema string `json:"schema"`;Phase string `json:"phase"`;Counts map[string]int `json:"counts"`}
+    raw,e:=readSmall(filepath.Join(State(game),"inplace-status.json"),32<<10);if e!=nil{return s+"\r\n[SRPG_PREPARATION_PENDING] Instalado; abre el lanzador para preparar traducciones."}
+    var report struct{Schema string `json:"schema"`;Phase string `json:"phase"`;Error string `json:"error"`;Counts map[string]int `json:"counts"`}
     if json.Unmarshal(raw,&report)!=nil||report.Schema!=InPlaceSchema{return s+"\r\n[SRPG_REPORT_INVALID]"}
     switch report.Phase{case "preparing","prepared","playing","stopped","restored","failed":s+="\r\n[SRPG_LAST_REPORT] "+report.Phase}
-    for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
+    for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields","opus_calls","opus_call_errors","service_deferred","quality_errors","unsupported_text"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
+    if report.Error!=""&&strings.HasPrefix(report.Error,"SRPG_")&&len(report.Error)<100&&strings.IndexFunc(report.Error,func(r rune)bool{return !(r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='_')})<0{s+="\r\n["+report.Error+"]"}
     return s+"\r\nTraduccion de datos nativos; los textos no capturados y la presentacion visual no estan certificados."
 }
 

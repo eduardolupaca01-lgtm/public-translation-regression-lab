@@ -7,7 +7,8 @@ from pathlib import Path
 from srpg_ra_runtime import ordinary,bounded,digest,atomic,unique,safe_base,language,Memory,TOKEN,JP,EN,REQUIRED,SrpgError
 from srpg_packed_runtime import header,catalog,normalized,save_patch,copy_archive,priority,EXTRA,MAX_PROJECT
 SCHEMA='servidor-srpg-ra03-inplace-v1'
-POLICY='srpg-ra03-typed-events-v1'
+POLICY='srpg-ra04-typed-events-v2'
+OPUS_BATCH_LIMIT=6
 STATE='IA Traductora/SRPG'
 FIELDS={'name','description','desc','text','message','dialogue','title','caption','label','help','choice','choices','option','options','victorycondition','defeatcondition','victoryconds','defeatconds','objective','objectivetext','greeting','words','word','messages','texts','commandname','commandmsg','mapname','chaptername','infotext','msg','displayname','information','explanation','question','answer','string','strings','textlist'}
 DENIED={'custom','customparameters','script','code','formula','path','filename','file','url','id','key','type','condition','expression','parameter','parameters','resource','graphic','audio','font','fontname','switch','variable','comment','speaker','savefiletitle','windowtitle','gametitle','command','rewarddata','data'}
@@ -71,11 +72,15 @@ class NativeMemory(Memory):
         return r[0] if r else None
     def put_many(self,rows):
         self.db.executemany('INSERT OR REPLACE INTO srpg_translation VALUES (?,?,?,?,?)',[(self.game,POLICY,a,b,c) for a,b,c in rows]);self.db.commit()
-def translate_group(neural,quality,rows):
-    """Batch existing OPUS model calls; preserve native controls atomically.
-    Any failed segment retains the entire source. No partial string rewrite.
+def translate_group(neural,quality,rows,diagnostics=None):
+    """Use the actual shared OPUS contract: at most 6 source segments.
+    Preserve native controls and outer author punctuation. Distinguish
+    infrastructure errors from quality rejections; never discard good peers.
     """
-    plans={};segments={}
+    diagnostics=diagnostics if diagnostics is not None else {}
+    def bump(name,n=1):diagnostics[name]=diagnostics.get(name,0)+n
+    plans={};segments={};failed=set()
+    opens="(（[［【「『《〈〔";closes=")）]］】」』》〉〕"
     for language,source in rows:
         parts=[];valid=True
         for part in TOKEN.split(source):
@@ -83,23 +88,46 @@ def translate_group(neural,quality,rows):
             if TOKEN.fullmatch(part) or not part.strip() or not (JP.search(part) or EN.search(part)):
                 parts.append((part,None,''));continue
             l=len(part)-len(part.lstrip());r=len(part.rstrip());core=part[l:r]
-            if len(core)>600:valid=False;break
+            # Outer delimiters are literal, not sent to OPUS. The shared
+            # native quality guard expects consistent boundary punctuation.
+            left=len(core)-len(core.lstrip(opens))
+            right=len(core.rstrip(closes))
+            if right>left:
+                l+=left;r=l+right-left;core=part[l:r]
+            if len(core)>600 or not core.strip():valid=False;break
             k=(language,core);segments[k]=None;parts.append((part[:l],k,part[r:]))
         if valid:plans[(language,source)]=parts
+        else:bump('unsupported_text')
+    def accept(k,out):
+        if not isinstance(out,str) or not out.strip() or len(out)>4000 or TOKEN.search(out) or any(c in out for c in '\\{}<>') or any(ord(c)<32 for c in out):return
+        try:reason=quality(k[0],k[1],out)
+        except Exception:
+            failed.add(k);bump('quality_errors');return
+        if reason:return
+        segments[k]=out
+    def call(group):
+        if not group:return
+        language=group[0][0];texts=[k[1] for k in group]
+        if len(group)>OPUS_BATCH_LIMIT:raise AssertionError('SRPG_OPUS_BATCH_CONTRACT')
+        bump('opus_calls')
+        try:
+            if hasattr(neural,'translate_many'):out=neural.translate_many(language,texts)
+            else:out=[neural.translate(language,t) for t in texts]
+            if not isinstance(out,(list,tuple)) or len(out)!=len(group):raise RuntimeError('SRPG_OPUS_RESPONSE_CONTRACT')
+        except Exception:
+            bump('opus_call_errors')
+            # Isolate the failing request rather than poisoning the whole batch.
+            if len(group)>1:
+                middle=len(group)//2;call(group[:middle]);call(group[middle:]);return
+            failed.add(group[0]);return
+        for k,value in zip(group,out):accept(k,value)
     for language in ('en','ja'):
         keys=[k for k in segments if k[0]==language]
-        for at in range(0,len(keys),32):
-            group=keys[at:at+32];texts=[k[1] for k in group]
-            try:
-                outputs=neural.translate_many(language,texts) if hasattr(neural,'translate_many') else [neural.translate(language,t) for t in texts]
-            except Exception:outputs=[None]*len(texts)
-            if not isinstance(outputs,(list,tuple)) or len(outputs)!=len(texts):continue
-            for k,out in zip(group,outputs):
-                if not isinstance(out,str) or not out.strip() or len(out)>4000 or TOKEN.search(out) or any(c in out for c in '\\{}<>') or any(ord(c)<32 for c in out):continue
-                if quality(language,k[1],out):continue
-                segments[k]=out
+        for at in range(0,len(keys),OPUS_BATCH_LIMIT):call(keys[at:at+OPUS_BATCH_LIMIT])
     result=[]
     for (language,source),parts in plans.items():
+        if any(k is not None and k in failed for _,k,_ in parts):
+            bump('service_deferred');continue
         if any(k is not None and segments[k] is None for _,k,_ in parts):continue
         out=''.join(a+(segments[k] if k is not None else '')+b for a,k,b in parts)
         if out!=source and len(out)<=12000 and TOKEN.findall(source)==TOKEN.findall(out):result.append((language,source,out))
@@ -243,13 +271,13 @@ def restore(game,root,r):
 class Work:
     def __init__(self,root,r,values,factory,quality):
         self.root=root;self.r=r;self.values=values;self.factory=factory;self.quality=quality
-        self.counts={'candidates':0,'ready':0,'memory':0,'glossary':0,'rejected':0,'deferred':0,'published':0,'applied_fields':0}
+        self.counts={'candidates':0,'ready':0,'memory':0,'glossary':0,'rejected':0,'deferred':0,'published':0,'applied_fields':0,'opus_calls':0,'opus_call_errors':0,'service_deferred':0,'quality_errors':0,'unsupported_text':0}
         self.entries={};self.stop=threading.Event();self.done=threading.Event();self.error=None
         self.guard=threading.RLock();self.phase='preparing'
     def report(self,phase=None):
         with self.guard:
             if phase:self.phase=phase
-            write_json(self.root/'inplace-status.json',{'schema':SCHEMA,'phase':self.phase,'counts':dict(self.counts),'time':int(time.time()),'runtime_certified':False,'gameplay_certified':False,'mode':'native_inplace_snapshot'})
+            write_json(self.root/'inplace-status.json',{'schema':SCHEMA,'phase':self.phase,'counts':dict(self.counts),'time':int(time.time()),'runtime_certified':False,'gameplay_certified':False,'mode':'native_inplace_snapshot','error':self.error})
     def snapshot(self):
         with self.guard:return dict(self.entries)
     def run(self):
@@ -274,21 +302,39 @@ class Work:
                 if out and out!=source and len(out)<=12000 and TOKEN.findall(out)==TOKEN.findall(source):
                     with self.guard:self.entries[source]=out;self.counts['memory']+=1
                 else:pending.append((language,source))
-            self.report();neural=None
+            self.report();neural=None;consecutive_errors=0
             for i in range(0,len(pending),16):
                 if self.stop.is_set():
                     with self.guard:self.counts['deferred']+=len(pending)-i
                     break
-                if neural is None:neural=self.factory(self.root/'engine')
-                batch=pending[i:i+16];rows=translate_group(neural,self.quality,batch)
+                if neural is None:
+                    try:neural=self.factory(self.root/'engine')
+                    except Exception:
+                        self.error='SRPG_OPUS_INITIALIZATION_FAILED'
+                        with self.guard:self.counts['deferred']+=len(pending)-i
+                        break
+                batch=pending[i:i+16];stats={};rows=translate_group(neural,self.quality,batch,stats)
                 mem.put_many(rows)
                 with self.guard:
                     for _,source,out in rows:self.entries[source]=out
-                    self.counts['ready']+=len(rows);self.counts['rejected']+=len(batch)-len(rows)
+                    deferred=stats.get('service_deferred',0)
+                    self.counts['ready']+=len(rows)
+                    self.counts['rejected']+=len(batch)-len(rows)-deferred
+                    self.counts['deferred']+=deferred
+                    for key,n in stats.items():self.counts[key]=self.counts.get(key,0)+n
+                consecutive_errors=consecutive_errors+1 if deferred==len(batch) else 0
+                if consecutive_errors>=3:
+                    self.error='SRPG_OPUS_SERVICE_UNAVAILABLE'
+                    with self.guard:self.counts['deferred']+=len(pending)-i-len(batch)
+                    break
                 self.report()
-            self.report()
-        except Exception:
-            self.error='SRPG_INPLACE_WORKER_FAILED';self.report('failed')
+            self.report('failed' if self.error else None)
+        except Exception as e:
+            # No raw game text, paths, SQL or credentials in the report.
+            name=type(e).__name__
+            self.error={'OperationalError':'SRPG_MEMORY_IO','UnicodeEncodeError':'SRPG_TEXT_ENCODING','OSError':'SRPG_WORKER_IO','ValueError':'SRPG_WORKER_VALUE','TypeError':'SRPG_WORKER_TYPE'}.get(name,'SRPG_INPLACE_WORKER_FAILED')
+            with self.guard:self.counts['deferred']=max(self.counts['deferred'],self.counts['candidates']-sum(self.counts[k] for k in ('ready','memory','glossary','rejected')))
+            self.report('failed')
         finally:
             if mem:mem.close()
             self.done.set()
@@ -304,15 +350,16 @@ def run_inplace(game,engine,neural_factory,quality,mode):
         if mode=='restore':restore(game,root,r);return
         work=Work(root,r,values,neural_factory,quality);work.report()
         if mode=='prepare':
-            # No old 192-request cutoff. Translate all admitted typed texts
-            # before publishing the first installed native snapshot.
+            # Explicit maintenance/QA only. Ordinary installation never waits
+            # for this inventory. A controlled session owns the native archive.
             work.run()
-            if work.error or not build_snapshot(game,root,r,values,work.snapshot(),work.counts):fail('INITIAL_NATIVE_TRANSLATION_FAILED')
+            if work.error:raise SrpgError(work.error)
+            if not build_snapshot(game,root,r,values,work.snapshot(),work.counts):fail('NO_VALID_TRANSLATIONS')
             work.report('prepared');return
         thread=threading.Thread(target=work.run,daemon=True);thread.start()
         if mode=='play':
             work.done.wait(25)
-            if work.error:fail('INPLACE_WORKER_FAILED')
+            if work.error:raise SrpgError(work.error)
             entries=work.snapshot()
             state=read_state(root,game/'data.dts')
             if len(entries)>state.get('published',0):build_snapshot(game,root,r,values,entries,work.counts)
@@ -321,15 +368,18 @@ def run_inplace(game,engine,neural_factory,quality,mode):
         work.report('playing');child.wait()
         work.stop.set();thread.join(30)
         if thread.is_alive():fail('WORKER_SHUTDOWN_PENDING')
-        if work.error:fail('INPLACE_WORKER_FAILED')
+        if work.error:raise SrpgError(work.error)
         entries=work.snapshot();state=read_state(root,game/'data.dts')
         if len(entries)>state.get('published',0):build_snapshot(game,root,r,values,entries,work.counts)
         else:
             work.counts['published']=state.get('published',0);work.counts['applied_fields']=state.get('applied_fields',0)
         work.report('stopped')
-    except Exception:
-        if work:work.report('failed')
-        raise
+    except Exception as e:
+        code=str(e) if isinstance(e,SrpgError) and re.fullmatch(r'SRPG_[A-Z0-9_]{1,90}',str(e)) else 'SRPG_SESSION_IO_OR_RUNTIME'
+        if work:
+            work.error=work.error or code;work.report('failed')
+        else:write_json(root/'inplace-status.json',{'schema':SCHEMA,'phase':'failed','counts':{},'error':code,'runtime_certified':False})
+        raise SrpgError(code) from None
     finally:
         if work:work.stop.set()
         if thread and thread.is_alive():thread.join(10)

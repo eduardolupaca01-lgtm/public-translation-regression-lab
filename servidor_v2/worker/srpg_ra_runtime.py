@@ -207,7 +207,11 @@ def run_srpg(game,engine,neural_factory,quality,mode):
     game=Path(game).absolute();root=game/STATE
     if (root/'inplace.json').exists():
         from srpg_inplace_runtime import run_inplace
-        return run_inplace(game,engine,neural_factory,quality,mode)
+        try:return run_inplace(game,engine,neural_factory,quality,mode)
+        except Exception:
+            # run_inplace writes a bounded diagnostic. Suppress the frozen
+            # worker's unhandled exception popup, but preserve failure exit.
+            raise SystemExit(1) from None
     if (root/'packed.json').exists():
         from srpg_packed_runtime import run_packed
         return run_packed(game,engine,neural_factory,quality,mode)
