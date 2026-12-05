@@ -359,7 +359,6 @@ def run_inplace(game,engine,neural_factory,quality,mode):
         thread=threading.Thread(target=work.run,daemon=True);thread.start()
         if mode=='play':
             work.done.wait(25)
-            if work.error:raise SrpgError(work.error)
             entries=work.snapshot()
             state=read_state(root,game/'data.dts')
             if len(entries)>state.get('published',0):build_snapshot(game,root,r,values,entries,work.counts)
