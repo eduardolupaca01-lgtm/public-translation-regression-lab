@@ -1,0 +1,44 @@
+"""Read-only selection of author-provided Spanish locale rows.
+
+This recognizes a narrow multilingual JSON structure (dialogues/mission,
+divers/langues). It never invents translations, edits originals, changes
+row identifiers, changes nonlocalized rows, or interprets executable code.
+"""
+import json,re
+MAX_JSON=2*1024*1024
+ID=re.compile(r'^[A-Za-z0-9_-]{1,100}_(?:en|es)$')
+def unique(pairs):
+    out={}
+    for k,v in pairs:
+        if k in out:raise ValueError("duplicate JSON key")
+        out[k]=v
+    return out
+
+def native_spanish(raw):
+    if not isinstance(raw,bytes) or len(raw)>MAX_JSON:return raw,()
+    try:value=json.loads(raw.decode('utf-8-sig'),object_pairs_hook=unique)
+    except (ValueError,UnicodeError,RecursionError):return raw,()
+    if not isinstance(value,dict) or not all(isinstance(value.get(t),list) for t in ('dialogues','divers')):return raw,()
+    replacements=[]
+    for table,idkey in (('dialogues','mission'),('divers','langues')):
+        rows=value[table]
+        if len(rows)>2000 or not rows or any(not isinstance(row,dict) or not isinstance(row.get(idkey),str) for row in rows):return raw,()
+        byid={}
+        for row in rows:
+            if row[idkey] in byid:return raw,()
+            byid[row[idkey]]=row
+        for row in rows:
+            ident=row[idkey]
+            if not ID.fullmatch(ident) or not ident.endswith('_en'):continue
+            es=byid.get(ident[:-3]+'_es')
+            if not es or set(es)!=set(row):continue
+            if any(not isinstance(row[k],str) or not isinstance(es[k],str) or len(row[k])>4800 or len(es[k])>4800 for k in row):continue
+            # English and Spanish versions are authored translations of the
+            # same identified row. Preserve IDs and all keys, and don't
+            # replace any empty Spanish values or path/URL-looking resources.
+            for k in row:
+                if k==idkey or row[k]==es[k] or not es[k].strip():continue
+                if re.search(r'(?i)(?:https?://|[A-Za-z0-9_/.-]+\.(?:swf|png|jpg|xml|json|exe|mp3)\b)',row[k]+' '+es[k]):continue
+                row[k]=es[k];replacements.append(es[k])
+    if not replacements:return raw,()
+    return json.dumps(value,ensure_ascii=False,separators=(',',':')).encode('utf-8'),tuple(replacements)
