@@ -38,6 +38,14 @@ func main(){
     c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,mode)
     c.Dir=game;c.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
     if e=c.Run();e!=nil{
-        if live{message(srpgra.InPlaceStatus(filepath.Join(game,"game.exe")),0x10)}else{message("SRPG_WORKER_FAILED. Consulta Estado IA Traductora.",0x10)}
+        if live{
+            if exit,ok:=e.(*exec.ExitError);ok{
+                switch exit.ExitCode(){
+                case 3:message("SRPG sigue guardando la memoria o hay otra sesion activa. Consulta Estado IA Traductora.",0x30);return
+                case 4:message("Cierra el juego anterior antes de abrir SRPG IA.",0x30);return
+                }
+            }
+            message("No se pudo iniciar o finalizar SRPG. Consulta Estado IA Traductora para el diagnostico.",0x10)
+        }else{message("SRPG_WORKER_FAILED. Consulta Estado IA Traductora.",0x10)}
     }
 }

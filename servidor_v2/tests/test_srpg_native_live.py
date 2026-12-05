@@ -205,4 +205,34 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(mem.get('en',p1),out)
                 self.assertIsNone(mem.get('en',full))
             finally:mem.close()
+    def test_wait_controls_and_derived_page_memory(self):
+        from srpg_priority import message_pages,derived_page_pairs,seed_pages
+        from srpg_inplace_runtime import NativeMemory
+        source='First scene\\wa[60]\nOpen the door\n\nNext scene\nThank you'
+        target='Primera escena\\wa[60]\nAbre la puerta\n\nSiguiente escena\nGracias'
+        pages=message_pages(source)
+        self.assertEqual(pages,('First scene\nOpen the door','Next scene\nThank you'))
+        self.assertEqual(message_pages('Wait\\W[10]\nNext scene'),())
+        self.assertEqual(derived_page_pairs(source,target),((pages[0],'Primera escena\nAbre la puerta'),(pages[1],'Siguiente escena\nGracias')))
+        with tempfile.TemporaryDirectory() as d:
+            m=NativeMemory(Path(d),'a')
+            try:
+                self.assertEqual(seed_pages(m,{source:target},set(pages)),2)
+                self.assertEqual(m.get('en',pages[0]),'Primera escena\nAbre la puerta')
+                self.assertEqual(seed_pages(m,{source:target},set(pages)),0)
+            finally:m.close()
+    def test_launch_waits_for_owned_close_without_removing_lock(self):
+        from srpg_native_live import acquire_live_lock
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);lock=root/'session.lock';lock.write_text('previous')
+            ticks=[0];seen=[]
+            def sleep(seconds):
+                ticks[0]+=seconds;seen.append(lock.read_text())
+                if len(seen)==2:lock.unlink() # prior owner completes
+            got=acquire_live_lock(root,'fixture.exe',seconds=2,clock=lambda:ticks[0],sleep=sleep,check_closed=lambda _:None)
+            self.assertEqual(got,lock);self.assertEqual(seen,['previous','previous']);self.assertTrue(lock.exists())
+            lock.write_text('foreign')
+            with self.assertRaisesRegex(SrpgError,'SESSION_BUSY'):
+                acquire_live_lock(root,'fixture.exe',install_only=True,clock=lambda:ticks[0],sleep=lambda _:None,check_closed=lambda _:None)
+            self.assertEqual(lock.read_text(),'foreign')
 if __name__=='__main__':unittest.main()

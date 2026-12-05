@@ -230,10 +230,11 @@ def run_srpg(game,engine,neural_factory,quality,mode):
                 from srpg_native_live import run_live
                 return run_live(game,engine,neural_factory,quality,install_only=mode=='native-install')
             return run_inplace(game,engine,neural_factory,quality,mode)
-        except Exception:
-            # run_inplace writes a bounded diagnostic. Suppress the frozen
-            # worker's unhandled exception popup, but preserve failure exit.
-            raise SystemExit(1) from None
+        except Exception as e:
+            # Busy/closed-game guards must not replace the previous owner's
+            # session report, nor display that report as a giant error box.
+            code=str(e) if isinstance(e,SrpgError) else ''
+            raise SystemExit(3 if code=='SRPG_SESSION_BUSY' else 4 if code=='SRPG_CLOSE_GAME_FIRST' else 1) from None
     if (root/'packed.json').exists():
         from srpg_packed_runtime import run_packed
         return run_packed(game,engine,neural_factory,quality,mode)

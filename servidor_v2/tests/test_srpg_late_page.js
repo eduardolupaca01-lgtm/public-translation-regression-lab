@@ -9,7 +9,7 @@ function hex(s){return Array.from({length:s.length},(_,i)=>s.charCodeAt(i).toStr
 function reply(s,out){files[base+'reply.txt']=['SRPG_LIVE_REPLY3',nonce,++rev,1].join('\t')+'\n'+hex(s)+'\t'+hex(out)+'\nEND\n';}
 const core={
  setCoreAnalyzerData(text,info){
-   this._parserInfo=info;this._totalText=text.replace(/\\C\[\d+\]/g,'');let offset=0;
+   this._parserInfo=info;this._totalText=text.replace(/\\C\[\d+\]|\\wa\[\d+\]/g,'');let offset=0;
    this._textLineArray=this._totalText.split('\n').map(s=>{const r={text:s,baseIndex:offset,currentIndex:0};offset+=s.length+1;return r;});
  },
  drawCoreAnalyzer(){shown.push(this._textLineArray.map(r=>r.text.slice(0,r.currentIndex)).join('\n'));}
@@ -24,10 +24,13 @@ const c={Date:function(){this.getTime=()=>t;},ActiveXObject:function(){return fs
  MessageAnalyzer:{setMessageAnalyzerText(s){this._coreAnalyzer.setCoreAnalyzerData(s,{defaultFont:1,defaultColor:255});},getCoreAnalyzer(){return this._coreAnalyzer;}},
  BaseMessageView:{drawMessageView(){this._messageAnalyzer.getCoreAnalyzer().drawCoreAnalyzer();}},
  ScriptCall_Setup(){},ScriptCall_Move(){moves++;return 7;},ScriptCall_Draw(){}};
+// Model native defineObject inheritance by copying the base method
+// before installing the adapter, rather than a JS prototype lookup.
+c.FaceViewBottom=Object.assign({},c.BaseMessageView,{getTextWindowWidth(){return 600;}});
 vm.createContext(c);control();vm.runInContext(src,c);c.ScriptCall_Setup();c.ScriptCall_Move(3,0);
 const source='Training message\n\\C[1]Open the door\\C[0]',translated='Mensaje de prueba\n\\C[1]Abre la puerta\\C[0]';
 const original=Object.create(c.CoreAnalyzer),m=Object.create(c.MessageAnalyzer);m._coreAnalyzer=original;
-const view=Object.create(c.BaseMessageView);view._messageAnalyzer=m;
+const view=Object.create(c.FaceViewBottom);view._messageAnalyzer=m;
 view._messageLayout={getWindowTextUI:()=>({getUIImage:()=>({getWidth:()=>600})}),getWindowX:()=>0,getTextX:()=>50};
 m.setMessageAnalyzerText(source);
 original._textLineArray[0].currentIndex=4;view.drawMessageView();assert.equal(shown.at(-1),'Trai\n');
@@ -62,12 +65,22 @@ original._textLineArray.at(-1).currentIndex++;
 const pageState=JSON.stringify(original._textLineArray);
 view.drawMessageView();assert.equal(shown.at(-1),'Primer tutorial\nAbre la puerta');
 assert.equal(JSON.stringify(original._textLineArray),pageState);assert.equal(created,3);
+// Native wa timing stays in the original state; the detached view has
+// no timing control to execute again. This is not the unknown \W control.
+const waitSource='Wait here\\wa[60]\nOpen the door',waitTarget='Espera aquí\\wa[60]\nAbre la puerta';
+m.setMessageAnalyzerText(waitSource);
+for(const line of original._textLineArray)line.currentIndex=line.text.length;
+const waitState=JSON.stringify(original._textLineArray);
+reply(waitSource,waitTarget);t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();
+assert.equal(shown.at(-1),'Espera aquí\nAbre la puerta');
+assert.equal(JSON.stringify(original._textLineArray),waitState);
+assert.equal(created,4);
 // A timed control must never be processed a second time through the shadow.
 const timed='Wait\\W[10] please';m.setMessageAnalyzerText(timed);for(const line of original._textLineArray)line.currentIndex=line.text.length;
-reply(timed,'Espera\\W[10] por favor');t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();assert.equal(created,3);
+reply(timed,'Espera\\W[10] por favor');t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();assert.equal(created,4);
 reply('Short label','Texto más largo');t+=600;control();c.ScriptCall_Move(3,0);
 c.TextRenderer.drawText(0,0,'Short label',130,0,big);assert.equal(fitDraw.s,'Texto más largo');assert.equal(fitDraw.font,small);assert.equal(fitDraw.l,130);
 t+=600;control();c.ScriptCall_Move(3,0);
 const h=files[base+'requests.txt'].split('\n')[0].split('\t');
-assert.equal(Number(h[28]),3);assert.equal(Number(h[29]),3);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);assert.equal(Number(h[34]),1);assert(Number(h[36])>=1);assert(Number(h[40])>=1);assert(Number(h[41])>=1);assert.equal(Number(h[42]),1);assert.equal(Number(h[43]),1);assert(Number(h[44])>=2);
+assert.equal(Number(h[28]),4);assert.equal(Number(h[29]),4);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);assert.equal(Number(h[34]),1);assert(Number(h[36])>=1);assert(Number(h[40])>=1);assert(Number(h[41])>=1);assert.equal(Number(h[42]),1);assert.equal(Number(h[43]),1);assert(Number(h[44])>=2);
 console.log('SRPG_NATIVE_LATE_PAGE_NO_PARSER_RESET_PASS_NOT_GAMEPLAY');
