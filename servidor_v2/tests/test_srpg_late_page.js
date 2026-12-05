@@ -59,6 +59,8 @@ original._textLineArray=original._textLineArray.slice(0,3);
 view.drawMessageView();
 t+=600;control();c.ScriptCall_Move(3,0);
 assert.equal(decodeURIComponent(files[base+'requests.txt'].split('\n')[1]),piece);
+// A terminal empty reply must not poison a later accepted derived page.
+reply(piece,'');t+=600;control();c.ScriptCall_Move(3,0);
 reply(piece,'Primer tutorial\n\\C[1]Abre la puerta\\C[0]');t+=600;control();c.ScriptCall_Move(3,0);
 for(const line of original._textLineArray)line.currentIndex=line.text.length;
 original._textLineArray.at(-1).currentIndex++;

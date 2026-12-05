@@ -236,4 +236,17 @@ class NativeTests(unittest.TestCase):
             with self.assertRaisesRegex(SrpgError,'SESSION_BUSY'):
                 acquire_live_lock(root,'fixture.exe',install_only=True,clock=lambda:ticks[0],sleep=lambda _:None,check_closed=lambda _:None)
             self.assertEqual(lock.read_text(),'foreign')
+    def test_empty_ack_can_be_replaced_by_derived_page(self):
+        from srpg_native_live import LiveWork,ReplyPump
+        with tempfile.TemporaryDirectory() as d:
+            w=LiveWork(Path(d),{}, {},None,None);p=ReplyPump('a'*32);path=Path(d)/'reply.txt'
+            w.put('Next scene','');p.publish(w,['Next scene'],path,1)
+            self.assertIn(b'\t-\n',path.read_bytes())
+            p.acknowledge(1);self.assertEqual(p.delivered['Next scene'],'')
+            w.put('Next scene','Siguiente escena')
+            p.publish(w,['Next scene'],path,2)
+            self.assertEqual(p.revision,2)
+            self.assertIn('Siguiente escena'.encode('utf-16be').hex().encode(),path.read_bytes())
+            p.acknowledge(2);self.assertEqual(p.delivered['Next scene'],'Siguiente escena')
+            p.publish(w,['Next scene'],path,3);self.assertEqual(p.revision,2)
 if __name__=='__main__':unittest.main()

@@ -193,10 +193,10 @@ class ReplyPump:
     """
     def __init__(self,nonce):
         self.nonce=nonce;self.revision=0;self.acked=0;self.sent=None;self.last_send=0
-        self.delivered=set();self.cursor=0;self.published=0;self.retries=0
+        self.delivered={};self.cursor=0;self.published=0;self.retries=0
     def acknowledge(self,revision):
         if self.sent is not None and revision==self.revision:
-            _,sources=self.sent;self.delivered.update(sources)
+            _,rows=self.sent;self.delivered.update(rows)
             self.acked=revision;self.sent=None
     def publish(self,work,latest,path,clock):
         if self.sent is not None:
@@ -204,18 +204,29 @@ class ReplyPump:
                 atomic(path,self.sent[0]);self.last_send=clock;self.retries+=1
             return
         with work.lock:
-            while self.cursor<len(work.delivery) and work.delivery[self.cursor] in self.delivered:self.cursor+=1
+            while self.cursor<len(work.delivery):
+                s=work.delivery[self.cursor]
+                if self.delivered.get(s)!=work.cache.get(s):break
+                self.cursor+=1
             rows=[]
             for s in dict.fromkeys(latest):
                 source=work.resolve(s)
-                if source in work.cache and s not in self.delivered:rows.append((s,canonical(work.cache[source])))
+                if source in work.cache:
+                    out=canonical(work.cache[source])
+                    if self.delivered.get(s)!=out:rows.append((s,out))
             # A small lookahead bounds each poll even with 50,000 entries.
             for s in work.delivery[self.cursor:self.cursor+96]:
-                if s not in self.delivered and s in work.cache and work.cache[s]:rows.append((s,work.cache[s]))
+                if s in work.cache and work.cache[s] and self.delivered.get(s)!=work.cache[s]:rows.append((s,work.cache[s]))
         raw,included=reply_frame(self.nonce,self.revision+1,rows)
         if not raw:return
         atomic(path,raw)
-        self.revision+=1;self.published+=1;self.sent=(raw,included);self.last_send=clock
+        self.revision+=1;self.published+=1
+        # ACK the actual values in this immutable frame, not a source-only
+        # terminal flag. A later verified page can replace an empty result.
+        sent_rows={}
+        for s,out in rows:
+            if s in included and s not in sent_rows:sent_rows[s]=out
+        self.sent=(raw,sent_rows);self.last_send=clock
 
 def foreground_f10(pid):
     if os.name!='nt':return False

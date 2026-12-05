@@ -116,7 +116,7 @@
             p=rows[i].split('\t');if(p.length!==2){warmErrors++;continue;}
             s=unhex(p[0]);out=unhex(p[1]);
             if(s===null||!validText(s)||bucket(s)!==ident||!out||out.length>12000||s===out){warmErrors++;continue;}
-            if(!own.call(cache,key(s))){
+            if(!own.call(cache,key(s))||!cache[key(s)]){
                 cache[key(s)]=canonical(out);warmSources[key(s)]=true;outputs[key(out)]=true;
                 delete queue[key(s)];
             }
@@ -143,7 +143,9 @@
             s=unhex(fields[0]);out=fields[1]==='-'?'':unhex(fields[1]);
             if(s===null||!validText(s)||out===null||out.length>12000||own.call(seen,key(s))){replyErrors++;continue;}
             seen[key(s)]=true;
-            if(!own.call(cache,key(s))){cache[key(s)]=canonical(out);replyRows++;if(out)outputs[key(out)]=true;}
+            if(!own.call(cache,key(s))||(!cache[key(s)]&&out)){
+                cache[key(s)]=canonical(out);replyRows++;if(out)outputs[key(out)]=true;
+            }
             delete queue[key(s)];
         }
         // Acknowledge only a structurally complete frame. Invalid individual
