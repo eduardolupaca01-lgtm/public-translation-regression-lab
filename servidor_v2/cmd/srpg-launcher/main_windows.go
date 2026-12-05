@@ -21,8 +21,10 @@ func main(){
     game:=filepath.Dir(self);mode:="play"
     live:=false
     if srpgra.InPlaceInstalled(game){
-        r,err:=srpgra.VerifyInPlace(game,true);if err!=nil{message(err.Error(),0x10);return}
-        if r.LauncherName==srpgra.LiveLauncher{live=true;mode="live"}
+        r,err:=srpgra.ReadInPlace(game);if err!=nil{message(err.Error(),0x10);return}
+        if r.LauncherName==srpgra.LiveLauncher{
+            if _,err=srpgra.VerifyLiveLaunch(game);err!=nil{message(err.Error(),0x10);return};live=true;mode="live"
+        }else if _,err=srpgra.VerifyInPlace(game,true);err!=nil{message(err.Error(),0x10);return}
     }else if srpgra.IsPackedInstalled(game){
         if _,e=srpgra.VerifyPacked(game,true);e!=nil{message(e.Error(),0x10);return}
     }else{

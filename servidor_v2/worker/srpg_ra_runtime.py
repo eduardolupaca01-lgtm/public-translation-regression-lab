@@ -226,9 +226,9 @@ def run_srpg(game,engine,neural_factory,quality,mode):
         try:
             receipt=json.loads(bounded(root/'inplace.json',1024*1024),object_pairs_hook=unique)
             if receipt.get('launcher_name')=='SRPG IA.exe':
-                if mode not in ('live','play','now'):fail('USE_NATIVE_LAUNCHER')
+                if mode not in ('live','play','now','native-install'):fail('USE_NATIVE_LAUNCHER')
                 from srpg_native_live import run_live
-                return run_live(game,engine,neural_factory,quality)
+                return run_live(game,engine,neural_factory,quality,install_only=mode=='native-install')
             return run_inplace(game,engine,neural_factory,quality,mode)
         except Exception:
             # run_inplace writes a bounded diagnostic. Suppress the frozen
