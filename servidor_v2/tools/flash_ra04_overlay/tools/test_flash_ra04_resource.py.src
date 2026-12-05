@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Real AVM2 loader resolves a relative JSON URL under the private base."""
+import argparse,os,subprocess,sys,tempfile,threading
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'worker'));sys.path.insert(0,str(ROOT/'tests'))
+from flash_ra_runtime import Session,BridgeServer
+from test_flash_ra04 import resource_fixture
+from test_flash_ra import Neural
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);a=p.parse_args()
+    haxe=next(x for x in (a.native/'haxe').rglob('haxe') if x.is_file());ruffle=next((a.native/'ruffle-linux').rglob('ruffle'))
+    with tempfile.TemporaryDirectory(prefix='flash-ra04-resource-') as d:
+        root=Path(d);(root/'FixtureResource.hx').write_text("""import flash.display.Sprite;
+import flash.net.URLLoader;
+import flash.net.URLRequest;
+import flash.events.Event;
+import flash.system.System;
+class FixtureResource extends Sprite {
+ public static function main(){flash.Lib.current.addChild(new FixtureResource());}
+ public function new(){super();var loader=new URLLoader();
+ loader.addEventListener(Event.COMPLETE,function(_){var data:Dynamic=haxe.Json.parse(Std.string(loader.data));if(data.dialogues[0].zero=="Abre la puerta"){trace("FLASH_NATIVE_JSON_ES_PASS");System.exit(0);}else{trace("FLASH_NATIVE_JSON_ES_FAIL");System.exit(1);}});
+ loader.load(new URLRequest("dialogue.json"));}
+}""")
+        movie=root/'movie.swf';subprocess.run([str(haxe),'-cp',str(root),'-main','FixtureResource','--swf',str(movie),'--swf-version','11','-D','swf-header=800:600:30:111111'],check=True,timeout=60)
+        (root/'dialogue.json').write_bytes(resource_fixture())
+        session=Session(root,{'original_sha256':'a'*64,'backend':'AVM2'},lambda _:Neural(),lambda *a:None)
+        server=BridgeServer(session,root,'movie.swf',(a.native/'package/adapter.swf').read_bytes(),'b'*64)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        base=f'http://127.0.0.1:{server.server_port}';private=base+'/'+('b'*64)
+        try:
+            cmd=[str(ruffle),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--tcp-connections','deny','--open-url-mode','deny','--filesystem-access-mode','deny','--base',private+'/game/','-Pbase='+base,'-Pticket='+('b'*64),'-Pentry=movie.swf','-Pw=800','-Ph=600','-Pfps=30',private+'/adapter.swf']
+            result=subprocess.run(cmd,capture_output=True,timeout=60,env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11','RUST_LOG':'info'})
+            if b'FLASH_NATIVE_JSON_ES_PASS' not in result.stdout+result.stderr or not session.status.get('asset_json_served'):raise AssertionError('FLASH_NATIVE_RELATIVE_JSON_FAILED')
+            print('FLASH_NATIVE_RELATIVE_JSON_PASS')
+        finally:server.shutdown();server.server_close();session.close()
+if __name__=='__main__':main()

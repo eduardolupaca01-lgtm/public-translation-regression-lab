@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Actual Ruffle pixel proof for a placed, multiline translated static label."""
+import argparse,os,subprocess,sys,tempfile,time
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tests'))
+sys.path.insert(0,str(ROOT/'worker'))
+from test_flash_ra04 import multiline_fixture
+from flash_ra_static import private_movie
+from PIL import ImageGrab
+
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument('--native',type=Path,required=True);args=parser.parse_args()
+    ruffle=next((args.native/'ruffle-linux').rglob('ruffle'))
+    with tempfile.TemporaryDirectory(prefix='flash-ra04-visual-') as d:
+        root=Path(d);source=multiline_fixture(place=True)
+        translated,count=private_movie(source,lambda _: 'Abre la puerta\nMuchas gracias')
+        if count!=1:raise AssertionError('FLASH_STATIC_MULTILINE_CONVERSION_FAILED')
+        for label,movie in (('original',source),('translated',translated)):
+            path=root/(label+'.swf');path.write_bytes(movie)
+            child=subprocess.Popen([str(ruffle),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--open-url-mode','deny','--tcp-connections','deny','--filesystem-access-mode','deny',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11'})
+            try:
+                brightest=0
+                for _ in range(24):
+                    time.sleep(.5)
+                    if child.poll() is not None:raise AssertionError('FLASH_STATIC_RENDERER_EXIT')
+                    image=ImageGrab.grab(xdisplay=os.environ['DISPLAY']).convert('RGB')
+                    # Exclude window borders and desktop. The synthetic glyph
+                    # shapes are empty; only actual text paint creates white
+                    # pixels inside the known stage region.
+                    crop=image.crop((90,110,min(image.width,740),min(image.height,490)))
+                    pixels=sum(1 for red,green,blue in crop.getdata() if red>200 and green>200 and blue>200)
+                    brightest=max(brightest,pixels)
+                    if label=='translated' and brightest>100:break
+                if label=='original':baseline=brightest
+                elif brightest<baseline+100:raise AssertionError('FLASH_STATIC_NO_VISIBLE_PIXELS')
+            finally:
+                child.terminate()
+                try:child.wait(timeout=5)
+                except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
+        print('FLASH_STATIC_MULTILINE_NATIVE_PIXELS_PASS')
+if __name__=='__main__':main()
