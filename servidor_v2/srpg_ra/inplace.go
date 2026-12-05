@@ -114,6 +114,8 @@ func InstallInPlace(selected string,assets map[string]Asset)error{
     }
     parent:=filepath.Dir(root);if e=os.Mkdir(parent,0700);e!=nil&&!os.IsExist(e){return Err("STATE_PATH")}
     if e=ordinary(parent,true);e!=nil{return e}
+    releasePublication,e:=publicationLock(parent);if e!=nil{return e};defer releasePublication()
+    if _,e=os.Lstat(root);!os.IsNotExist(e){return Err("STATE_EXISTS")}
     stage,e:=os.MkdirTemp(parent,".srpg-inplace-");if e!=nil{return Err("STAGE")};defer os.RemoveAll(stage)
     r:=InPlaceReceipt{Schema:InPlaceSchema,Original:filepath.Base(p.Game),Files:map[string]string{},OriginalFiles:map[string]string{},Active:true}
     for _,n:=range PackedRequired(){
@@ -135,9 +137,7 @@ func InstallInPlace(selected string,assets map[string]Asset)error{
     if e=ensureClosed(r.Original);e!=nil{return e}
     if e=writeInPlace(filepath.Join(stage,"inplace.json"),r,true);e!=nil{return e}
     if e=writeInPlace(filepath.Join(stage,"archive-state.json"),ArchiveState{Schema:InPlaceSchema,Current:r.DataSHA},true);e!=nil{return e}
-    if e=publishDirectory(stage,root);e!=nil{return e}
-    if e=extract(filepath.Join(game,Launcher),assets[LauncherAsset]);e!=nil{_ = os.RemoveAll(root);return e}
-    return nil
+    return publishInPlaceInstallation(stage,game,r,assets[LauncherAsset],retryStageMove)
 }
 // The old RA02 clone is retired only after validating its ownership and
 // complete executable/archive/runtime hashes. Its own saves and memory are
