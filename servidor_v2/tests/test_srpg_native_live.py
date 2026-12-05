@@ -214,6 +214,7 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(pages,('First scene\nOpen the door','Next scene\nThank you'))
         self.assertEqual(message_pages('Wait\\W[10]\nNext scene'),())
         self.assertEqual(derived_page_pairs(source,target),((pages[0],'Primera escena\nAbre la puerta'),(pages[1],'Siguiente escena\nGracias')))
+        self.assertEqual(message_pages('One\n\n\n\n\n\nTwo',keep_empty=True),('One','','Two'))
         with tempfile.TemporaryDirectory() as d:
             m=NativeMemory(Path(d),'a')
             try:

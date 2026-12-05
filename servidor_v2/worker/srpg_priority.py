@@ -88,7 +88,7 @@ def scene_sources(values,scene,map_hint):
 # in the actual game state. Voice, variables, speed and other commands
 # remain unsupported in presentation-only derivation.
 VISUAL_WAIT=re.compile(r'\\(?:wa\[[0-9]{1,5}\]|[._])')
-def message_pages(text,rows=3):
+def message_pages(text,rows=3,keep_empty=False):
     """Exact presentation-only submessages. The inspected native profile
     advances by three rows, including blank separators. No timed or variable
     commands qualify. Other native page sizes can still request their exact
@@ -103,11 +103,13 @@ def message_pages(text,rows=3):
         for line in group:
             for code in re.findall(r'\\C\[([0-9]{1,3})\]',line):active=int(code)
         while group and group[-1]=='':group.pop()
-        if not group:continue
+        if not group:
+            if keep_empty:out.append('')
+            continue
         page='\n'.join(group)
         if initial:page='\\C[%d]'%initial+page
         if active:page+='\\C[0]'
-        if lang(page):out.append(page)
+        if keep_empty or lang(page):out.append(page)
     return tuple(out)
 
 def page_inventory(values):
@@ -138,11 +140,11 @@ def derived_page_pairs(source,target):
     Preserve every native control in the full source; do not infer missing
     translations or alter the project archive with page fragments."""
     if not valid_pair(source,target):return ()
-    a=message_pages(source);b=message_pages(target)
+    a=message_pages(source,keep_empty=True);b=message_pages(target,keep_empty=True)
     if not a or len(a)!=len(b):return ()
     result=[]
     for s,t in zip(a,b):
-        if s!=canonical(source) and valid_pair(s,t):result.append((s,t))
+        if s and t and s!=canonical(source) and valid_pair(s,t):result.append((s,t))
     return tuple(result)
 
 def seed_pages(mem,entries,allowed):
