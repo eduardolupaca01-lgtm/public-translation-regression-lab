@@ -1,0 +1,51 @@
+"""Static identity, exact timeline and disk spool regressions."""
+import struct,tempfile,unittest,zlib
+from pathlib import Path
+from test_flash_ra02 import projector
+from test_flash_ra03 import tag
+from test_flash_ra04 import multiline_fixture
+from flash_ra_static import decoded_labels,private_movie,rectangle,records,LargePlan
+
+def transition_fixture(avm2=False):
+    raw=multiline_fixture(place=True);_,p=rectangle(raw,8);p+=4
+    out=bytearray(raw[:p]);label=None;placement=None
+    for c,_,_,v in records(raw,p):
+        if c==69:out.extend(tag(c,struct.pack('<I',8 if avm2 else 0)))
+        elif c==11:label=bytes(v);out.extend(tag(c,label))
+        elif c==26:placement=bytes(v);break
+        elif c not in (0,1):out.extend(tag(c,bytes(v)))
+    assert label is not None and placement is not None
+    out.extend(tag(11,struct.pack('<H',4)+label[2:]))
+    out.extend(tag(26,placement)+tag(1,b''))
+    changed=bytearray(placement);changed[0]|=1;struct.pack_into('<H',changed,3,4)
+    out.extend(tag(26,bytes(changed))+tag(1,b'')+tag(0,b''))
+    struct.pack_into('<H',out,p-2,2);struct.pack_into('<I',out,4,len(out));return bytes(out)
+
+class RA05Tests(unittest.TestCase):
+    def test_static_type_id_and_timeline_unchanged(self):
+        from flash_ra_format import decode_payload
+        for avm2 in (False,True):
+            raw=transition_fixture(avm2);out,count=private_movie(raw,lambda _: '¡Abre la puerta!\nMuchas gracias')
+            self.assertEqual(count,2);self.assertEqual(set(decoded_labels(out)),{3,4})
+            self.assertIn('¡Abre la puerta!',decoded_labels(out)[3])
+            def retained(movie):
+                _,p=rectangle(movie,8)
+                return [(c,bytes(v)) for c,_,_,v in records(movie,p+4) if c not in (11,33,48,75)]
+            self.assertEqual(retained(decode_payload(raw)),retained(decode_payload(out)))
+            after=decode_payload(out);_,p=rectangle(after,8)
+            self.assertEqual([struct.unpack_from('<H',v)[0] for c,_,_,v in records(after,p+4) if c==11],[3,4])
+            self.assertFalse(any(c==37 for c,_,_,v in records(after,p+4)))
+    def test_large_spool_compressed_projector_span(self):
+        original=transition_fixture(True);payload=b'CWS'+original[3:8]+zlib.compress(original[8:])
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);path=root/'game.exe';raw=projector(payload);path.write_bytes(raw)
+            plan=LargePlan(path,len(raw)-8-len(payload),len(payload),root)
+            try:
+                self.assertEqual(len(plan.candidates()),1)
+                result,count=plan.render(lambda _: 'Abre la puerta\nMuchas gracias',root)
+                self.assertEqual(count,2);stream,n=result
+                try:
+                    rendered=stream.read();self.assertEqual(n,len(rendered));self.assertEqual(set(decoded_labels(rendered)),{3,4})
+                finally:stream.close()
+            finally:plan.close()
+            self.assertEqual(path.read_bytes(),raw)

@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Generate a renamed, licensed Latin glyph subset; no FontTools at runtime."""
+import base64,hashlib,io,tarfile,urllib.request
+from pathlib import Path
+from fontTools.ttLib import TTFont
+from fontTools.pens.basePen import BasePen
+ROOT=Path(__file__).resolve().parents[1]
+URL='https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz'
+SHA='7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0'
+class Bits:
+    def __init__(self):self.parts=[]
+    def put(self,v,n):
+        if n:self.parts.append(format(v&((1<<n)-1),'0'+str(n)+'b'))
+    def finish(self):
+        s=''.join(self.parts);s+='0'*((-len(s))%8)
+        return int(s or '0',2).to_bytes(len(s)//8,'big')
+def sbits(*v):return max(1,max(x.bit_length()+1 if x>=0 else (~x).bit_length()+1 for x in v))
+class GlyphPen(BasePen):
+    def __init__(self,gs,scale):
+        super().__init__(gs);self.scale=scale;self.bits=Bits();self.bits.put(1,4);self.bits.put(0,4);self.pos=(0,0);self.start=None
+    def point(self,p):return round(p[0]*self.scale),round(-p[1]*self.scale)
+    def _moveTo(self,p):
+        x,y=self.point(p);self.bits.put(0,1);self.bits.put(5,5);n=sbits(x,y)
+        self.bits.put(n,5);self.bits.put(x,n);self.bits.put(y,n);self.bits.put(1,1)
+        self.pos=(x,y);self.start=self.pos
+    def edge(self,to):
+        dx,dy=to[0]-self.pos[0],to[1]-self.pos[1]
+        if not dx and not dy:return
+        n=max(2,sbits(dx,dy));assert n<=17
+        self.bits.put(3,2);self.bits.put(n-2,4);self.bits.put(1,1);self.bits.put(dx,n);self.bits.put(dy,n);self.pos=to
+    def _lineTo(self,p):self.edge(self.point(p))
+    def _qCurveToOne(self,control,end):
+        q=self.point(control);to=self.point(end);ds=(q[0]-self.pos[0],q[1]-self.pos[1],to[0]-q[0],to[1]-q[1])
+        n=max(2,sbits(*ds));assert n<=17
+        self.bits.put(2,2);self.bits.put(n-2,4)
+        for d in ds:self.bits.put(d,n)
+        self.pos=to
+    def _curveToOne(self,*args):raise ValueError('expected quadratic font')
+    def _closePath(self):
+        if self.start is not None:self.edge(self.start)
+        self.start=None
+    def _endPath(self):self.start=None
+    def finish(self):self.bits.put(0,6);return self.bits.finish()
+def main():
+    with urllib.request.urlopen(urllib.request.Request(URL,headers={'User-Agent':'Servidor-Flash-font-build'}),timeout=90) as res:
+        data=res.read(4*1024*1024+1)
+    if hashlib.sha256(data).hexdigest()!=SHA:raise RuntimeError('FLASH_FONT_ARCHIVE_SHA')
+    with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as tar:
+        def member(suffix):
+            matches=[m for m in tar.getmembers() if m.isfile() and m.name.endswith(suffix)]
+            if len(matches)!=1 or matches[0].size>2*1024*1024:raise RuntimeError('FLASH_FONT_MEMBER')
+            return tar.extractfile(matches[0]).read()
+        font=TTFont(io.BytesIO(member('/LiberationSans-Regular.ttf')));license_text=member('/LICENSE').decode('utf-8')
+    gs=font.getGlyphSet();cm=font.getBestCmap();scale=1024/font['head'].unitsPerEm;glyphs={}
+    for code in sorted(set(range(32,127))|set(range(160,256))|{0x2013,0x2014,0x2018,0x2019,0x201c,0x201d,0x2026,0x20ac}):
+        if code not in cm:continue
+        name=cm[code];pen=GlyphPen(gs,scale);gs[name].draw(pen)
+        glyphs[code]=(base64.b64encode(pen.finish()).decode('ascii'),round(font['hmtx'].metrics[name][0]*scale))
+    if any(ord(c) not in glyphs for c in 'ñÑáéíóúüÁÉÍÓÚÜ¿¡'):raise RuntimeError('FLASH_FONT_SPANISH_MISSING')
+    (ROOT/'worker/flash_ra_fontdata.py').write_text('# Generated from verified Liberation Sans 2.1.5; renamed subset.\nGLYPHS='+repr(glyphs)+'\nFONT_LICENSE='+repr(license_text)+'\n',encoding='utf8')
+    (ROOT/'docs/FLASH_RA05_FONT_LICENSE.txt').write_text(license_text,encoding='utf8')
+    print('FLASH_NATIVE_GLYPH_DATA_READY',len(glyphs))
+if __name__=='__main__':main()
