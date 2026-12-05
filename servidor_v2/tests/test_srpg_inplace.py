@@ -33,6 +33,31 @@ class TestSRPGRA03(unittest.TestCase):
             def translate_many(self,lang,texts):return ['Abre la puerta' if x=='Open the door' else 'Gracias' if x=='Thank you' else None for x in texts]
         rows=translate_group(Neural(),lambda *a:None,[('en','Open the door\\C[2]\nThank you'),('en','Unknown sentence')])
         self.assertEqual(rows,[('en','Open the door\\C[2]\nThank you','Abre la puerta\\C[2]\nGracias')])
+    def test_real_six_segment_contract_and_error_isolation(self):
+        class StrictNeural:
+            def __init__(self):self.sizes=[]
+            def translate_many(self,lang,texts):
+                self.sizes.append(len(texts))
+                if len(texts)>6:raise ValueError('IA_LOTE_INVALIDO')
+                if 'Broken line' in texts:raise RuntimeError('fixture service error')
+                return ['Texto de prueba '+x.split()[-1] for x in texts]
+        model=StrictNeural();stats={}
+        sources=[('en','Training line '+str(i)) for i in range(32)]+[('en','Broken line')]
+        rows=translate_group(model,lambda *a:None,sources,stats)
+        self.assertEqual(len(rows),32)
+        self.assertTrue(all(1<=n<=6 for n in model.sizes))
+        self.assertEqual(stats['service_deferred'],1)
+        self.assertGreater(stats['opus_call_errors'],0)
+        self.assertEqual(len({s for _,s,_ in rows}),32)
+    def test_japanese_outer_delimiters_stay_literal(self):
+        class Neural:
+            def translate_many(self,lang,texts):
+                self.assertion=texts
+                return ['Hola']*len(texts)
+        model=Neural()
+        rows=translate_group(model,lambda *a:None,[('ja','「こんにちは」')])
+        self.assertEqual(model.assertion,['こんにちは'])
+        self.assertEqual(rows,[('ja','「こんにちは」','「Hola」')])
     def test_small_backup_restore_and_crash_recovery(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);live,backup,original=sample(root)

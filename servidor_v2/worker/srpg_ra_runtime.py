@@ -205,9 +205,29 @@ class Preparation:
 
 def run_srpg(game,engine,neural_factory,quality,mode):
     game=Path(game).absolute();root=game/STATE
+    if mode=='batch-proof':
+        # Internal packaged regression: use the actual frozen worker, actual
+        # local models and a neutral fixed fixture, never a commercial game.
+        # This path is admitted only on a verified loose installation.
+        from srpg_inplace_runtime import translate_group
+        root,receipt=verify(game,Path(engine))
+        sentences={
+            'en':['Open the door, please.','Thank you very much.','Where is the train station?','The sky is blue.','Good morning.','I need some water.','Close the window.','See you tomorrow.'],
+            'ja':['おはようございます。','ありがとうございます。','駅はどこですか？','空が青いです。','水をください。','窓を閉めてください。','また明日。','今日はいい天気です。']
+        }
+        model=neural_factory(root/'engine');stats={}
+        rows=translate_group(model,quality,[(lang,s) for lang,lines in sentences.items() for s in lines],stats)
+        accepted={lang:sum(a==lang for a,_,_ in rows) for lang in sentences}
+        if stats.get('opus_call_errors',0)!=0 or stats.get('opus_calls',0)!=4 or min(accepted.values())<4:raise SystemExit(1)
+        atomic(root/'batch-proof.json',json.dumps({'schema':'srpg-ra04-batch-proof-v1','accepted':accepted,'calls':stats['opus_calls'],'errors':0,'inputs':16,'runtime_certified':False}).encode())
+        return
     if (root/'inplace.json').exists():
         from srpg_inplace_runtime import run_inplace
-        return run_inplace(game,engine,neural_factory,quality,mode)
+        try:return run_inplace(game,engine,neural_factory,quality,mode)
+        except Exception:
+            # run_inplace writes a bounded diagnostic. Suppress the frozen
+            # worker's unhandled exception popup, but preserve failure exit.
+            raise SystemExit(1) from None
     if (root/'packed.json').exists():
         from srpg_packed_runtime import run_packed
         return run_packed(game,engine,neural_factory,quality,mode)

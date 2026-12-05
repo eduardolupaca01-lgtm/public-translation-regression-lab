@@ -28,11 +28,17 @@ def main():
             decoded={unquote(x.split('\t')[0]):unquote(x.split('\t')[1]) for x in lines[1:]}
             if len(decoded)!=2 or any(k==v or not v.strip() for k,v in decoded.items()):raise RuntimeError('SRPG_CACHE_OUTPUT_INVALID')
             rows.append({'warm':warm,'published':c['published'],'ready':c['ready'],'memory':c['memory']})
+        # Exercise the SRPG packed adapter's batch grouping through the
+        # actual installed frozen worker (not a mocked neural API).
+        r=subprocess.run([str(root/'engine'/'IATraductora.exe'),'--srpg-ra-root',str(game),'batch-proof'],capture_output=True,timeout=180)
+        if r.returncode:raise RuntimeError('SRPG_ACTUAL_OPUS_BATCH_CONTRACT_FAILED')
+        batch=json.loads((root/'batch-proof.json').read_text())
+        if batch['inputs']!=16 or batch['calls']!=4 or batch['errors']!=0 or min(batch['accepted'].values())<4:raise RuntimeError('SRPG_ACTUAL_OPUS_BATCH_RECEIPT')
         cli('restore')
         if (game/'Plugin'/'ServidorSRPG_RA01.js').exists() or not (root/'memory.sqlite3').is_file():raise RuntimeError('SRPG_RESTORE_FAILED')
         for n,h in before.items():
             if hashlib.sha256((game/n).read_bytes()).hexdigest()!=h:raise RuntimeError('SRPG_ORIGINAL_CHANGED')
         cli('install');cli('restore')
-        a.report.write_text(json.dumps({'schema':'srpg-ra01-package-proof-v1','model':'actual packaged OPUS en/ja-es','fixture':'synthetic explicit JSON and API contract','sessions':rows,'originals_unchanged':True,'runtime_certified':False,'gameplay_certified':False},indent=2)+'\n')
+        a.report.write_text(json.dumps({'schema':'srpg-ra01-package-proof-v1','model':'actual packaged OPUS en/ja-es','fixture':'synthetic explicit JSON and API contract','sessions':rows,'batch_proof':batch,'originals_unchanged':True,'runtime_certified':False,'gameplay_certified':False},indent=2)+'\n')
         print('SRPG_PACKAGED_OPUS_COLD_WARM_PASS_NOT_GAME_CERTIFICATION')
 if __name__=='__main__':main()

@@ -40,9 +40,15 @@ func srpgCommand(action,selected,payload string)(string,error){
         if profile.Packed{
             for n,a:=range native{assets[n]=a}
             if srpgra.IsPackedInstalled(game){if e=srpgra.RetireLegacy(game);e!=nil{return "",e}}
+            if srpgra.InPlaceInstalled(game){
+                existing,e:=srpgra.ReadInPlace(game);if e!=nil{return "",e}
+                same:=true;for n,a:=range assets{if existing.Files[n]!=a.SHA{same=false;break}}
+                if same&&existing.Active{if _,e=srpgra.VerifyInPlace(game,true);e!=nil{return "",e};return srpgra.InPlaceStatus(abs),nil}
+                if !same{if e=srpgra.RetireUnmodifiedInPlace(game);e!=nil{return "",e}}
+            }
             if e=srpgra.InstallInPlace(abs,assets);e!=nil{return "",e}
-            c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,"prepare");c.Dir=game;srpgHideProcess(c)
-            if e=c.Run();e!=nil{return "",srpgra.Err("INITIAL_NATIVE_TRANSLATION_FAILED")}
+            // Installation is file verification only. OPUS starts at launch,
+            // with optional preparation, not inside the Servidor install UI.
             return srpgra.InPlaceStatus(abs),nil
         }
         if e=srpgra.Install(abs,assets);e!=nil{return "",e}
@@ -51,13 +57,8 @@ func srpgCommand(action,selected,payload string)(string,error){
     case "restore":
         if srpgra.InPlaceInstalled(game){
             r,e:=srpgra.ReadInPlace(game);if e!=nil{return "",e}
-            if !strings.EqualFold(filepath.Base(abs),r.Original)||r.Files["engine/IATraductora.exe"]!=srpgWorkerPin{return "",srpgra.Err("WORKER_OR_GAME_PIN")}
-            if r.Active{
-                if _,e=srpgra.VerifyInPlace(game,true);e!=nil{return "",e}
-                c:=exec.Command(filepath.Join(srpgra.State(game),"engine","IATraductora.exe"),"--srpg-ra-root",game,"restore");c.Dir=game;srpgHideProcess(c)
-                if e=c.Run();e!=nil{return "",srpgra.Err("RESTORE_FAILED")}
-            }
-            if e=srpgra.FinishInPlaceRestore(game);e!=nil{return "",e}
+            if !strings.EqualFold(filepath.Base(abs),r.Original){return "",srpgra.Err("ORIGINAL_CHANGED")}
+            if e=srpgra.RestoreInPlaceArchive(game);e!=nil{return "",e}
             return srpgra.InPlaceStatus(abs),nil
         }
         if srpgra.IsPackedInstalled(game){if e=srpgra.RetireLegacy(game);e!=nil{return "",e};return "[SRPG_RA02_RETIRED] Original intacto. Partidas y memoria de la copia en IA Traductora/SRPG-RA02-respaldo.",nil}
@@ -95,7 +96,7 @@ func srpgEntrypoint()bool{
     args:=os.Args[1:];has:=false
     for _,a:=range args{if strings.HasPrefix(a,"--srpg-"){has=true}}
     if !has{return false}
-    f:=flag.NewFlagSet("SRPG RA03",flag.ContinueOnError);f.SetOutput(io.Discard)
+    f:=flag.NewFlagSet("SRPG RA04",flag.ContinueOnError);f.SetOutput(io.Discard)
     game:=f.String("game","","");pkg:=f.String("package","","");flags:=map[string]*bool{}
     for _,a:=range []string{"inspect","status","install","restore","prepare","play","now"}{flags[a]=f.Bool("srpg-"+a,false,"")}
     e:=f.Parse(args);count:=0;action:=""
