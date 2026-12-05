@@ -2,8 +2,9 @@
 No title-specific dialogue, inferred executable code, or unknown event data.
 """
 from collections import defaultdict
-import json,re
-from srpg_ra_runtime import bounded,unique,SrpgError,atomic
+import json,re,os
+from pathlib import Path
+from srpg_ra_runtime import bounded,unique,SrpgError,atomic,ordinary
 from srpg_inplace_runtime import locations,lang,POLICY
 from srpg_warm_index import valid_pair,display_term
 
@@ -52,9 +53,9 @@ def ordered_sources(values):
             pos=positions.get((name,path),0)
             tier=8;sub=0
             if low=='commandlayout/title.json' or low in ('titles.json','difficulties.json'):tier=0
+            elif is_data and (name,path[:-3]) in choice and pos<4:tier=1;sub=pos
             elif is_data and base_name(name):
-                tier=1 if pos<12 else 4;sub=pos
-            elif is_data and (name,path[:-3]) in choice and pos<6:tier=2;sub=pos
+                tier=2 if pos<12 else 4;sub=pos
             elif is_data and any(x in path for x in ('openingEvents','autoEvents','communicationEvents')):
                 tier=3 if pos<6 else 6;sub=pos
             elif low.startswith(('commandlayout/','commandstrings/')) or low in ('items.json','weapons.json','skills.json','states.json','classes.json','players.json','shoplayout.json'):tier=4
@@ -82,18 +83,80 @@ def scene_sources(values,scene,map_hint):
                 if len(result)>=256:return tuple(result)
     return tuple(result)
 
-def import_recovery(game,mem,r,values,sources=None):
+def message_pages(text,rows=3):
+    """Exact presentation-only submessages. The inspected native profile
+    advances by three rows, including blank separators. No timed or variable
+    commands qualify. Other native page sizes can still request their exact
+    rows at runtime. Never use these pieces for native archive replacement."""
+    if not isinstance(text,str) or not 1<=rows<=8:return ()
+    text=canonical(text)
+    if len(text)>4800 or '\\' in re.sub(r'\\C\[[0-9]{1,3}\]','',text):return ()
+    lines=text.split('\n');out=[];active=0
+    for i in range(0,len(lines),rows):
+        group=lines[i:i+rows]
+        initial=active
+        for line in group:
+            for code in re.findall(r'\\C\[([0-9]{1,3})\]',line):active=int(code)
+        while group and group[-1]=='':group.pop()
+        if not group:continue
+        page='\n'.join(group)
+        if initial:page='\\C[%d]'%initial+page
+        if active:page+='\\C[0]'
+        if lang(page):out.append(page)
+    return tuple(out)
+
+def page_inventory(values):
+    result={};parents={}
+    for rows in event_groups(values).values():
+        for path,source in rows:
+            # Restrict to typed message records, never derive from choices.
+            # Only multi-row strings create useful independent pages.
+            if '\n' not in canonical(source):continue
+            pages=message_pages(source)
+            if not pages or pages==(canonical(source),):continue
+            for i,page in enumerate(pages):
+                if len(result)>=40000 and page not in result:continue
+                following=tuple(dict.fromkeys(pages[i+1:i+4]))
+                if page in result and result[page]!=following:result[page]=()
+                else:result[page]=following
+                if page in parents and parents[page]!=source:parents[page]=None
+                else:parents[page]=source
+    return result,parents
+
+def recovery_sources(values,sources=None):
+    result=set(ordered_sources(values) if sources is None else sources)
+    result.update(page_inventory(values)[0])
+    return result
+
+def local_recovery_path(r,create=False):
+    """Private Windows account cache. A fresh game folder does not erase
+    accepted memory. All keys are exact original game/executable SHA256."""
+    if os.name!='nt' or not os.environ.get('LOCALAPPDATA'):return None
+    a,b=r.get('data_sha256',''),r.get('original_sha256','')
+    if not re.fullmatch('[0-9a-f]{64}',a) or not re.fullmatch('[0-9a-f]{64}',b):return None
+    root=Path(os.environ['LOCALAPPDATA'])
+    if not root.is_absolute():return None
+    try:
+        ordinary(root,True)
+        for part in ('Servidor','SRPG','Memoria'):
+            root=root/part
+            if create:root.mkdir(exist_ok=True)
+            ordinary(root,True)
+        return root/(a+'-'+b+'.json')
+    except (OSError,SrpgError):return None
+
+def import_recovery(game,mem,r,values,sources=None,path=None):
     """Optional user-supplied JSON. Original identity and exact typed source
     membership are required; never import code, unknown paths or executable
     data. Existing accepted memory wins. Return actual imported row count."""
-    path=game/'SRPG-memoria.json'
+    path=path if path is not None else game/'SRPG-memoria.json'
     if not path.exists():return 0
     try:
         payload=json.loads(bounded(path,32*1024*1024),object_pairs_hook=unique)
         if payload.get('schema')!='srpg-memory-recovery-v1' or payload.get('game')!=r['data_sha256'] or payload.get('exe')!=r['original_sha256'] or payload.get('policy')!=POLICY:return -1
         rows=payload.get('rows')
         if not isinstance(rows,list) or len(rows)>50000:return -1
-        sources=set(ordered_sources(values)) if sources is None else sources;accepted={};batch=[]
+        sources=recovery_sources(values) if sources is None else sources;accepted={};batch=[]
         for row in rows:
             if not isinstance(row,list) or len(row)!=3:continue
             la,s,out=row
@@ -106,13 +169,13 @@ def import_recovery(game,mem,r,values,sources=None):
         return len(batch)
     except (OSError,ValueError,TypeError,KeyError,SrpgError):return -1
 
-def export_recovery(game,r,values,entries):
+def export_recovery(game,r,values,entries,path=None):
     """Durable, portable, data-only same-game memory. Never replace a file
     belonging to another game or an invalid/unknown schema. Preserve rows
     previously exported but not yet imported into the current SQLite file."""
-    path=game/'SRPG-memoria.json'
+    path=path if path is not None else game/'SRPG-memoria.json'
     try:
-        sources=set(ordered_sources(values));saved={}
+        sources=recovery_sources(values);saved={}
         identity={'schema':'srpg-memory-recovery-v1','game':r['data_sha256'],'exe':r['original_sha256'],'policy':POLICY}
         if path.exists() or path.is_symlink():
             existing=json.loads(bounded(path,32*1024*1024),object_pairs_hook=unique)

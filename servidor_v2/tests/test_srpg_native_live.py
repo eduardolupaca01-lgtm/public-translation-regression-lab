@@ -36,10 +36,10 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(SrpgError):native_prefix(game,r)
     def test_request_contract(self):
         nonce='a'*32
-        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1','1','1','2','3','2','37','1','2','3','4','5','6','7'])+'\nOpen%20the%20door\n').encode()
+        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1','1','1','2','3','2','37','1','2','3','4','5','6','7','8','9','10','11'])+'\nOpen%20the%20door\n').encode()
         seq,texts,counts,ack=parse_request(raw,nonce,0)
         self.assertEqual(texts,['Open the door']);self.assertEqual(counts['reply_revision'],1)
-        self.assertEqual(counts['reply_unique'],3);self.assertEqual(counts['warm_unique'],6);self.assertEqual(counts['scroll_applied'],1);self.assertEqual(counts['map_hint'],37);self.assertEqual(counts['late_unique'],1);self.assertEqual(counts['focus_sent'],7)
+        self.assertEqual(counts['reply_unique'],3);self.assertEqual(counts['warm_unique'],6);self.assertEqual(counts['scroll_applied'],1);self.assertEqual(counts['map_hint'],37);self.assertEqual(counts['late_unique'],1);self.assertEqual(counts['focus_sent'],7);self.assertEqual(counts['terminal_index'],11)
         self.assertIsNone(parse_request(raw,'b'*32,0));self.assertIsNone(parse_request(raw,nonce,1));self.assertIsNone(parse_request(raw[:-1],nonce,0))
         result,keys=reply_frame(nonce,1,[('Open the door','Abre la puerta'),('Untranslated','')])
         self.assertEqual(keys,('Open the door','Untranslated'))
@@ -179,4 +179,30 @@ class NativeTests(unittest.TestCase):
             {'commands':[{'type':'message','data':['Other event begins']}]}]}
         self.assertLess(scene_sources(values,2,0).index('Other event begins'),3)
         self.assertLess(ordered_sources(values).index('Other event begins'),3)
+    def test_early_choice_precedes_large_base_inventory(self):
+        from srpg_priority import ordered_sources
+        values={'Base/AutoEvents.json':[{'commands':[{'type':'message','data':['Base tutorial '+str(i)]}]} for i in range(500)],
+                'Maps/map_036.json':{'id':36,'autoEvents':[{'commands':[{'type':'message','data':['Start chapter?']},{'type':'choice','data':['Begin','Continue']}]}]}}
+        order=ordered_sources(values)
+        self.assertLess(order.index('Start chapter?'),order.index('Base tutorial 0'))
+    def test_exact_independent_pages_and_recovery(self):
+        from srpg_priority import message_pages,page_inventory,export_recovery,import_recovery
+        from srpg_inplace_runtime import NativeMemory
+        full='First tutorial\n\\C[1]Open the door\\C[0]\n\nSecond tutorial\nThank you'
+        p1='First tutorial\n\\C[1]Open the door\\C[0]';p2='Second tutorial\nThank you'
+        self.assertEqual(message_pages(full),(p1,p2))
+        self.assertEqual(message_pages('Wait\\W[10]\nNext scene'),())
+        values={'Base/autoevents.json':[{'commands':[{'type':'message','data':[full]}]}]}
+        pages,parents=page_inventory(values)
+        self.assertEqual(pages[p1],(p2,));self.assertEqual(parents[p2],full)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);r={'data_sha256':'a'*64,'original_sha256':'b'*64}
+            path=root/'local.json';out='Primer tutorial\n\\C[1]Abre la puerta\\C[0]'
+            self.assertEqual(export_recovery(root,r,values,{p1:out},path=path),1)
+            mem=NativeMemory(root,r['original_sha256']+':'+r['data_sha256'])
+            try:
+                self.assertEqual(import_recovery(root,mem,r,values,path=path),1)
+                self.assertEqual(mem.get('en',p1),out)
+                self.assertIsNone(mem.get('en',full))
+            finally:mem.close()
 if __name__=='__main__':unittest.main()
