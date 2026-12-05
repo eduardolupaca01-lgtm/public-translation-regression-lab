@@ -33,6 +33,9 @@ type Profile struct {
     Source string
     Loose bool
     Eligible bool
+    Packed bool
+    Version uint32
+    Encrypted uint32
 }
 type Asset struct {
     SHA string
@@ -142,9 +145,12 @@ func Inspect(selected string)(Profile,error){
     if ordinary(filepath.Join(game,"runtime.rts"),false)!=nil&&ordinary(filepath.Join(game,"game.ini"),false)!=nil&&!scriptEvidence(game){return Profile{},Err("ENGINE_EVIDENCE_INSUFFICIENT")}
     loose:=ordinary(filepath.Join(game,"Plugin"),true)==nil&&ordinary(filepath.Join(game,"Material"),true)==nil&&scriptEvidence(game)
     source:=sourceFolder(game)
-    return Profile{Game:abs,Source:source,Loose:loose,Eligible:loose&&source!=""},nil
+    if loose&&source!=""{return Profile{Game:abs,Source:source,Loose:true,Eligible:true},nil}
+    if h,e:=InspectPacked(filepath.Join(game,"data.dts"));e==nil&&ordinary(filepath.Join(game,"runtime.rts"),false)==nil{return Profile{Game:abs,Packed:true,Version:h.Version,Encrypted:h.Encrypted,Eligible:true},nil}
+    return Profile{Game:abs,Source:source,Loose:loose,Eligible:false},nil
 }
 func (p Profile) Summary()string{
+    if p.Packed{return fmt.Sprintf("[SRPG_PROFILE] SDTS %d | cifrado: %d | SRPG RA02 empaquetado experimental.\r\n[SRPG_TYPED_PREFLIGHT_REQUIRED] Se valida el proyecto antes de instalar; original intacto.",p.Version,p.Encrypted)}
     if !p.Loose{return "[SRPG_PROFILE] SRPG Studio candidato por archivos nativos.\r\n[SRPG_PACKED_OR_UNKNOWN_SCRIPT] No se modifican data.dts ni runtime.rts."}
     if p.Source==""{return "[SRPG_PROFILE] Script/Plugin/Material accesibles.\r\n[SRPG_LOCALIZATION_SOURCE_REQUIRED] Se requiere una unica exportacion JSON de origen."}
     return "[SRPG_PROFILE] Script/Plugin/Material y exportacion JSON identificados.\r\n[SRPG_RA01_ELIGIBLE_EXPERIMENTAL] Ruta de cache nativa; no certifica ejecucion ni cobertura total."
@@ -177,7 +183,7 @@ func ReadReceipt(game string)(Receipt,error){
 func verify(game string,active bool)(Receipt,error){
     r,e:=ReadReceipt(game);if e!=nil{return r,e}
     if r.Active!=active{return r,Err("STATE_MISMATCH")}
-    p,e:=Inspect(filepath.Join(game,r.Original));if e!=nil||!p.Eligible||p.Source!=r.Source{return r,Err("PROFILE_CHANGED")}
+    p,e:=Inspect(filepath.Join(game,r.Original));if e!=nil||!p.Eligible||p.Packed||p.Source!=r.Source{return r,Err("PROFILE_CHANGED")}
     for _,x:=range []struct{path,sha string}{{filepath.Join(game,r.Original),r.OriginalSHA},{filepath.Join(game,"data.dts"),r.DataSHA}}{
         h,e:=digest(x.path);if e!=nil||h!=x.sha{return r,Err("ORIGINAL_CHANGED")}
     }
@@ -206,7 +212,7 @@ func extract(path string,a Asset)error{
     if we!=nil||se!=nil||ce!=nil||n!=a.Size||hex.EncodeToString(h.Sum(nil))!=a.SHA{_ = os.Remove(path);return Err("PACKAGE_HASH")};return nil
 }
 func Install(selected string,assets map[string]Asset)error{
-    p,e:=Inspect(selected);if e!=nil{return e};if !p.Eligible{return Err("ROUTE_NOT_READY")}
+    p,e:=Inspect(selected);if e!=nil{return e};if !p.Eligible||p.Packed{return Err("ROUTE_NOT_READY")}
     game:=filepath.Dir(p.Game)
     if _,e=os.Lstat(State(game));e==nil{
         release,e:=lock(game);if e!=nil{return e};defer release()
@@ -265,7 +271,7 @@ func Status(selected string)string{
     }
     if _,e=verify(game,r.Active);e!=nil{return s+"\r\n["+e.Error()+"]"}
     if !r.Active{return s+"\r\n[SRPG_RESTORED] Plugin desactivado; memoria y modelos conservados."}
-    s+=fmt.Sprintf("\r\n[SRPG_FILES_VERIFIED] %d/%d + plugin. Preparar y jugar desde Servidor.",len(r.Files),len(Required()))
+    s+=fmt.Sprintf("\r\n[SRPG_FILES_VERIFIED] %d/%d + plugin. Abrir Jugar SRPG con IA.exe.",len(r.Files),len(Required()))
     raw,e:=readSmall(filepath.Join(State(game),"status.json"),32<<10);if e!=nil{return s+"\r\n[SRPG_SESSION_NOT_OBSERVED]"}
     var report struct{Schema string `json:"schema"`;Phase string `json:"phase"`;Counts map[string]int `json:"counts"`}
     if json.Unmarshal(raw,&report)!=nil||report.Schema!=Schema{return s+"\r\n[SRPG_REPORT_INVALID]"}
