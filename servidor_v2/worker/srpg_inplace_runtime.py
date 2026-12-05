@@ -213,20 +213,30 @@ def verified_receipt(game,engine):
         if digest(game/n)!=h:fail('ORIGINAL_CHANGED')
     for n in ('data_sha256','prefix_sha256','backup_sha256'):
         if not hash_ok(r.get(n)):fail('INPLACE_RECEIPT')
-    if digest(game/'Jugar SRPG con IA.exe')!=r['files']['native/launcher.exe']:fail('LAUNCHER_HASH')
+    launcher=r.get('launcher_name','Jugar SRPG con IA.exe')
+    if launcher not in ('Jugar SRPG con IA.exe','SRPG IA.exe') or digest(game/launcher)!=r['files']['native/launcher.exe']:fail('LAUNCHER_HASH')
     live=game/'data.dts';raw,offset=header(live)
-    if offset!=r.get('offset') or hash_prefix(live,offset)!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
+    if offset!=r.get('offset'):
+        if launcher!='SRPG IA.exe':fail('DTS_PREFIX_CHANGED')
+        from srpg_native_live import native_prefix
+        native_prefix(game,r)
+    elif hash_prefix(live,offset)!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
     backup=root/'original-project.bin'
     if digest(backup)!=r['backup_sha256'] or not 32<=backup.stat().st_size<=MAX_PROJECT:fail('BACKUP_CHANGED')
     # Verify that the exact original archive can be recovered from current
     # resources and the small encrypted tail, without copying its assets.
     h=hashlib.sha256()
-    with live.open('rb') as f:
-        remaining=offset
-        while remaining:
-            b=f.read(min(remaining,1024*1024))
-            if not b:fail('DTS_PREFIX_TRUNCATED')
-            h.update(b);remaining-=len(b)
+    if offset!=r['offset']:
+        class HashWriter:
+            def write(self,data):h.update(data)
+        native_prefix(game,r,HashWriter())
+    else:
+        with live.open('rb') as f:
+            remaining=offset
+            while remaining:
+                data=f.read(min(remaining,1024*1024))
+                if not data:fail('DTS_PREFIX_TRUNCATED')
+                h.update(data);remaining-=len(data)
     with backup.open('rb') as f:
         for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
     if h.hexdigest()!=r['data_sha256']:fail('BACKUP_IDENTITY')
@@ -245,7 +255,10 @@ def build_snapshot(game,root,r,values,entries,counts):
     desired,changed=make_patch(values,entries)
     if not changed:return False
     live=game/'data.dts';closed(r['original'])
-    if hash_prefix(live,r['offset'])!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
+    if header(live)[1]!=r['offset']:
+        from srpg_native_live import native_prefix
+        native_prefix(game,r)
+    elif hash_prefix(live,r['offset'])!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
     with tempfile.TemporaryDirectory(prefix='.srpg-native-',dir=root) as td:
         temp=Path(td);patch=temp/'patch';out=temp/'out';patch.mkdir();out.mkdir()
         source=temp/'original.dts';codec_source(live,root/'original-project.bin',source)
@@ -255,7 +268,9 @@ def build_snapshot(game,root,r,values,entries,counts):
         if result.returncode:fail('TYPED_APPLY_FAILED')
         if normalized(catalog(out/'verify'))!=normalized(desired):fail('TYPED_REEXPORT_MISMATCH')
         stage=temp/'data.dts';copy_archive(live,out/'project.enc',stage)
-        if hash_prefix(stage,r['offset'])!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
+        # The copy_archive routine has already verified the complete
+        # existing prefix (including any independently verified native hook).
+        if header(stage)[1]!=header(live)[1]:fail('DTS_PREFIX_CHANGED')
         result=publish_archive(root,live,stage,r['original'],changed,len(entries))
         counts['applied_fields']=result['applied_fields'];counts['published']=result['published']
     return True

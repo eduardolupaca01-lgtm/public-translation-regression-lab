@@ -1,0 +1,348 @@
+"""SRPG RA05: bounded native script append, fixed-file live cache bridge.
+Only supported SDTS 1209 releases with the expected native script lifecycle.
+No game process injection, network access, executable patch, or save writes.
+"""
+from __future__ import annotations
+import collections,contextlib,hashlib,json,os,re,secrets,struct,subprocess,tempfile,threading,time,sqlite3
+from pathlib import Path
+from urllib.parse import quote,unquote
+from srpg_ra_runtime import ordinary,bounded,digest,atomic,unique,TOKEN,REQUIRED,SrpgError
+from srpg_packed_runtime import header,priority
+from srpg_inplace_runtime import (verified_receipt,closed,write_json,read_state,publish_archive,
+    locations,lang,glossary,translate_group,NativeMemory,SCHEMA,POLICY,STATE)
+from srpg_live_payload import ADAPTER
+PLAN_SCHEMA='servidor-srpg-live-script-v1'
+NAME='zz_Servidor_SRPG_RA05.js'
+MAX_SCRIPT=32*1024*1024
+MAX_CACHE=16*1024*1024
+def fail(code):raise SrpgError('SRPG_'+code)
+def word(b,p):return struct.unpack_from('<I',b,p)[0]
+def wide(s):
+    data=(s+'\0').encode('utf-16le')
+    return struct.pack('<I',len(data))+data
+def script_plan(raw,section,offset):
+    """Validate every length-prefixed UTF16 record and exact material tail.
+    The game author scripts are never evaluated or emitted."""
+    if len(section)<8 or len(section)>MAX_SCRIPT:fail('LIVE_SCRIPT_SIZE')
+    count=word(section,0)
+    if not 1<=count<=4096:fail('LIVE_SCRIPT_COUNT')
+    p=4;names=[];evidence=set()
+    def string():
+        nonlocal p
+        if p+4>len(section):fail('LIVE_SCRIPT_BOUNDS')
+        n=word(section,p);p+=4
+        if n<2 or n%2 or p+n>len(section):fail('LIVE_SCRIPT_BOUNDS')
+        try:s=section[p:p+n].decode('utf-16le','strict')
+        except UnicodeError:fail('LIVE_SCRIPT_ENCODING')
+        p+=n
+        if not s.endswith('\0') or '\0' in s[:-1]:fail('LIVE_SCRIPT_ENCODING')
+        return s[:-1]
+    for _ in range(count):
+        name=string();source=string();names.append(name)
+        if not name.lower().endswith('.js') or len(name)>1024:fail('LIVE_SCRIPT_NAME')
+        if name.casefold()==NAME.casefold():fail('LIVE_SCRIPT_ALREADY_PRESENT')
+        for marker in ('function ScriptCall_Setup(','function ScriptCall_Move(','function ScriptCall_Draw(','var TextRenderer','setMessageAnalyzerText:','TitleCommand.NewGame'):
+            if marker in source:evidence.add(marker)
+    at=p
+    if p+4>len(section):fail('LIVE_MATERIAL_BOUNDS')
+    n=word(section,p);p+=4
+    if n>4096:fail('LIVE_MATERIAL_BOUNDS')
+    for _ in range(n):
+        string() # material name is UTF-16; contents can be opaque binary
+        if p+4>len(section):fail("LIVE_MATERIAL_BOUNDS")
+        size=word(section,p);p+=4
+        if p+size>len(section):fail("LIVE_MATERIAL_BOUNDS")
+        p+=size
+    if p!=len(section) or len(evidence)!=6:fail('LIVE_PROFILE_UNSUPPORTED')
+    script_offset=168+word(raw,164)
+    if script_offset+len(section)!=offset:fail('LIVE_SCRIPT_OFFSET')
+    record=wide(NAME)+wide(ADAPTER)
+    if len(record)>1024*1024:fail('LIVE_SCRIPT_SIZE')
+    return count,script_offset+at,record
+def native_prefix(game,r,dst=None):
+    """Hash/write the exact original resource prefix from the injected file."""
+    root=game/STATE;live=game/'data.dts';raw,offset=header(live)
+    h=hashlib.sha256()
+    with live.open('rb') as f:
+        def emit(b):
+            h.update(b)
+            if dst:dst.write(b)
+        def copy(n):
+            if n<0:fail('LIVE_PLAN_BOUNDS')
+            while n:
+                b=f.read(min(n,1024*1024))
+                if not b:fail('DTS_PREFIX_TRUNCATED')
+                emit(b);n-=len(b)
+        if offset==r['offset']:copy(offset)
+        else:
+            p=json.loads(bounded(root/'native-plan.json',4096),object_pairs_hook=unique)
+            if p.get('schema')!=PLAN_SCHEMA or p.get('original')!=r['data_sha256'] or p.get('offset')!=r['offset']:fail('LIVE_PLAN_INVALID')
+            s,i,n,c=(p.get(k) for k in ('script_offset','insert_offset','added','script_count'))
+            if not all(type(v) is int for v in (s,i,n,c)) or not 168<=s<i<=r['offset']-4 or i<s+4 or not 16<=n<=1024*1024 or not 1<=c<=4096 or offset!=r['offset']+n or s!=168+word(raw,164):fail('LIVE_PLAN_BOUNDS')
+            f.seek(168);canonical=bytearray(raw);struct.pack_into('<I',canonical,20,r['offset']-168);emit(canonical)
+            copy(s-168)
+            count=f.read(4)
+            if len(count)!=4 or word(count,0)!=c+1:fail('LIVE_SCRIPT_COUNT')
+            emit(struct.pack('<I',c));copy(i-s-4)
+            record=f.read(n)
+            if hashlib.sha256(record).hexdigest()!=p.get('record_sha256') or record!=wide(NAME)+wide(ADAPTER):fail('LIVE_SCRIPT_CHANGED')
+            copy(r['offset']-i)
+    if h.hexdigest()!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
+    return offset
+def ensure_native(game,root,r):
+    live=game/'data.dts';raw,offset=header(live)
+    native_prefix(game,r)
+    if offset!=r['offset']:return
+    script_offset=168+word(raw,164)
+    if not 168<=script_offset<offset or offset-script_offset>MAX_SCRIPT:fail('LIVE_SCRIPT_OFFSET')
+    with live.open('rb') as f:
+        f.seek(script_offset);section=f.read(offset-script_offset)
+    count,insert,record=script_plan(raw,section,offset)
+    if offset+len(record)>0xffffffff:fail('LIVE_PLAN_BOUNDS')
+    closed(r['original'])
+    previous=read_state(root,live)
+    plan={'schema':PLAN_SCHEMA,'original':r['data_sha256'],'offset':offset,'script_offset':script_offset,
+          'insert_offset':insert,'added':len(record),'script_count':count,'record_sha256':hashlib.sha256(record).hexdigest()}
+    with tempfile.TemporaryDirectory(prefix='.srpg-live-',dir=root) as d:
+        staged=Path(d)/'data.dts'
+        with live.open('rb') as f,staged.open('xb') as out:
+            def copy(n):
+                while n:
+                    b=f.read(min(n,1024*1024))
+                    if not b:fail('DTS_PREFIX_TRUNCATED')
+                    out.write(b);n-=len(b)
+            h=bytearray(f.read(168));struct.pack_into('<I',h,20,offset+len(record)-168);out.write(h)
+            copy(script_offset-168);f.read(4);out.write(struct.pack('<I',count+1))
+            copy(insert-script_offset-4);out.write(record)
+            copy(live.stat().st_size-insert);out.flush();os.fsync(out.fileno())
+        if header(staged)[1]!=offset+len(record):fail('LIVE_PLAN_BOUNDS')
+        # Prove byte-for-byte reconstruction before publication, including
+        # the unchanged project tail and all original scripts/materials.
+        actual=hashlib.sha256()
+        with staged.open('rb') as f:
+            h=bytearray(f.read(168));struct.pack_into('<I',h,20,offset-168);actual.update(h)
+            def add(n):
+                while n:
+                    b=f.read(min(n,1024*1024))
+                    if not b:fail('LIVE_REVERSE')
+                    actual.update(b);n-=len(b)
+            add(script_offset-168);f.read(4);actual.update(struct.pack('<I',count))
+            add(insert-script_offset-4);f.seek(len(record),1);add(staged.stat().st_size-f.tell())
+        if actual.hexdigest()!=previous['current']:fail('LIVE_REVERSE')
+        write_json(root/'native-plan.json',plan)
+        publish_archive(root,live,staged,r['original'],previous.get('applied_fields',0),previous.get('published',0))
+    native_prefix(game,r)
+def marker_ok(root,r):
+    try:
+        m=json.loads(bounded(root/'initial-scan.json',4096),object_pairs_hook=unique)
+        return m=={'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY}
+    except Exception:return False
+def parse_request(raw,nonce,last):
+    if len(raw)>512*1024 or not raw.endswith(b'\n'):return None
+    try:
+        rows=raw.decode('ascii').splitlines();h=rows[0].split('\t')
+        if len(h)!=9 or h[0]!='SRPG_LIVE_REQUEST1' or h[1]!=nonce:return None
+        seq,n,captured,applied,hud,hooks=map(int,h[2:8])
+        if not last<seq<=1000000000 or not 0<=n<=24 or len(rows)!=n+1 or not all(0<=x<=1000000000 for x in (captured,applied,hud,hooks)) or h[8] not in ('none','done','skip'):return None
+        texts=[unquote(x,encoding='utf-8',errors='strict') for x in rows[1:]]
+        if any(len(t)>4800 or '\0' in t for t in texts):return None
+        return seq,texts,{'captured':captured,'applied':applied,'hud':hud,'hooks':hooks},h[8]
+    except (ValueError,UnicodeError,IndexError):return None
+def foreground_f10(pid):
+    if os.name!='nt':return False
+    import ctypes as c
+    from ctypes import wintypes as w
+    u=c.WinDLL('user32',use_last_error=True);u.GetForegroundWindow.restype=w.HWND
+    u.GetWindowThreadProcessId.argtypes=[w.HWND,c.POINTER(w.DWORD)]
+    u.GetAsyncKeyState.argtypes=[c.c_int];u.GetAsyncKeyState.restype=c.c_short
+    owner=w.DWORD();hwnd=u.GetForegroundWindow()
+    if not hwnd:return False
+    u.GetWindowThreadProcessId(hwnd,c.byref(owner))
+    # Only the designated F10 key and only while the owned game has focus.
+    return owner.value==pid and bool(u.GetAsyncKeyState(0x79)&0x8000)
+def import_legacy_memory(root,mem,r):
+    # Read only exact owned legacy memory; do not execute the older worker.
+    for d in sorted(root.parent.glob('SRPG-RA03-respaldo*'))[:20]:
+        try:
+            receipt=json.loads(bounded(d/'inplace.json',1024*1024),object_pairs_hook=unique)
+            if receipt.get('data_sha256')!=r['data_sha256'] or receipt.get('original_sha256')!=r['original_sha256']:continue
+            path=ordinary(d/'memory.sqlite3')
+            if path.stat().st_size>64*1024*1024:continue
+            with contextlib.closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+                rows=db.execute('SELECT language,source,output FROM srpg_translation WHERE game=? AND policy=? LIMIT 50000',(mem.game,POLICY))
+                batch=[]
+                for la,source,out in rows:
+                    if isinstance(source,str) and isinstance(out,str) and lang(source)==la and 0<len(out)<=12000 and out!=source and TOKEN.findall(source)==TOKEN.findall(out) and mem.get(la,source) is None:
+                        batch.append((la,source,out))
+                        if len(batch)>=128:mem.put_many(batch);batch=[]
+                if batch:mem.put_many(batch)
+        except (OSError,ValueError,sqlite3.Error,SrpgError):continue
+class LiveWork:
+    def __init__(self,root,r,values,factory,quality):
+        self.root=root;self.r=r;self.values=values;self.factory=factory;self.quality=quality
+        self.lock=threading.RLock();self.stop=threading.Event();self.wake=threading.Event()
+        self.cache={};self.outputs=set();self.pending={};self.background=collections.deque();self.urgent=collections.deque();self.urgent_set=set()
+        self.counts={k:0 for k in ('candidates','ready','memory','glossary','rejected','opus_calls','opus_call_errors','service_deferred','quality_errors','unsupported_text','captured','applied','hud','hooks','scan_complete','initial_complete','pending')}
+        self.version=0;self.scan=False;self.error=None
+    def add(self,text,urgent=False):
+        la=lang(text)
+        with self.lock:
+            if text in self.cache:return
+            if not la or text in self.outputs:
+                # A terminal identity response releases the native queue slot
+                # without ever sending an already translated output to OPUS.
+                if urgent and len(self.cache)+len(self.pending)<50000:self.put(text,'')
+                return
+            if text in self.pending:
+                if urgent and text not in self.urgent_set:
+                    self.urgent.append(text);self.urgent_set.add(text)
+            elif len(self.cache)+len(self.pending)<50000:
+                self.pending[text]=la
+                if urgent:self.urgent.append(text);self.urgent_set.add(text)
+                else:self.background.append(text)
+            self.wake.set()
+    def put(self,s,out):
+        self.cache[s]=out or ''
+        if out:self.outputs.add(out)
+        self.pending.pop(s,None);self.version+=1
+    def run(self):
+        mem=None
+        try:
+            mem=NativeMemory(self.root,self.r['original_sha256']+':'+self.r['data_sha256'])
+            import_legacy_memory(self.root,mem,self.r)
+            texts={}
+            for name in sorted(self.values,key=priority):
+                for path,s in locations(self.values[name]):
+                    if len(texts)>=50000:break
+                    texts[s]=texts.get(s,False) or bool(path and path[-1]=='commandName')
+            for s,is_menu in texts.items():
+                if self.stop.is_set():return
+                la=lang(s);out=glossary(s) if is_menu else None
+                kind='glossary' if out else 'memory'
+                if not out:out=mem.get(la,s)
+                if out and out!=s and len(out)<=12000 and TOKEN.findall(s)==TOKEN.findall(out):
+                    with self.lock:self.put(s,out);self.counts[kind]+=1
+                else:self.add(s)
+            with self.lock:self.counts['candidates']=len(texts);self.scan=True;self.counts['scan_complete']=1
+            model=None
+            while not self.stop.is_set():
+                with self.lock:
+                    batch=[]
+                    while len(batch)<6 and (self.urgent or self.background):
+                        q=self.urgent if self.urgent else self.background;s=q.popleft()
+                        self.urgent_set.discard(s)
+                        la=self.pending.get(s)
+                        if la and all(v!=s for _,v in batch):batch.append((la,s))
+                    self.wake.clear()
+                if not batch:self.wake.wait(.25);continue
+                warm=[];cold=[]
+                for la,s in batch:
+                    out=mem.get(la,s)
+                    if out and out!=s and len(out)<=12000 and TOKEN.findall(s)==TOKEN.findall(out):warm.append((la,s,out))
+                    else:cold.append((la,s))
+                if cold and model is None:model=self.factory(self.root/'engine')
+                stats={};rows=translate_group(model,self.quality,cold,stats) if cold else []
+                mem.put_many(rows)
+                with self.lock:
+                    accepted={s:out for _,s,out in rows+warm}
+                    for _,s in batch:self.put(s,accepted.get(s))
+                    self.counts['ready']+=len(rows);self.counts['memory']+=len(warm)
+                    self.counts['rejected']+=len(cold)-len(rows)-stats.get('service_deferred',0)
+                    for k,n in stats.items():self.counts[k]=self.counts.get(k,0)+n
+                    if stats.get('service_deferred',0):
+                        self.error='SRPG_LIVE_OPUS_SERVICE_ERROR';return
+        except Exception:self.error='SRPG_LIVE_WORKER_FAILED'
+        finally:
+            if mem:mem.close()
+    def snapshot(self):
+        with self.lock:return self.version,dict(self.cache),len(self.pending),dict(self.counts),self.scan
+def cache_bytes(nonce,g,entries):
+    rows=[];used=100
+    for s,out in entries.items():
+        line=(quote(s,safe='')+'\t'+quote(out,safe='')+'\n').encode('ascii')
+        if used+len(line)>MAX_CACHE or len(rows)>=50000:break
+        rows.append(line);used+=len(line)
+    return ('SRPG_LIVE_CACHE1\t%s\t%d\t%d\n'%(nonce,g,len(rows))).encode()+b''.join(rows)
+def run_live(game,engine,factory,quality):
+    game=Path(game).absolute();root=game/STATE;ordinary(root,True)
+    lock=root/'session.lock'
+    try:fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    except OSError:fail('SESSION_BUSY')
+    os.close(fd);work=None;thread=None;child=None;last_report={};error=None
+    try:
+        root,r,values=verified_receipt(game,Path(engine));closed(r['original'])
+        if r.get('launcher_name')!='SRPG IA.exe':fail('LIVE_PROFILE_UNSUPPORTED')
+        ensure_native(game,root,r)
+        live=root/'live'
+        if not live.exists():live.mkdir()
+        ordinary(live,True)
+        nonce=secrets.token_hex(16);initial=marker_ok(root,r);last_seq=0;generation=-1;sent=-1;toggle=0;down=False;last_beat=0;last_write=0
+        work=LiveWork(root,r,values,factory,quality)
+        def report(phase,counts):
+            nonlocal last_report
+            last_report={'schema':SCHEMA,'phase':phase,'counts':counts,'time':int(time.time()),'runtime_certified':False,'gameplay_certified':False,'mode':'native_live_experimental','error':work.error if work else error}
+            write_json(root/'inplace-status.json',last_report)
+        def publish():
+            nonlocal generation,sent,last_write
+            v,entries,pending,counts,scan=work.snapshot()
+            if v!=sent and (time.monotonic()-last_write>=1 or sent<0):
+                generation+=1;atomic(live/'cache.txt',cache_bytes(nonce,generation,entries));sent=v;last_write=time.monotonic()
+            ready=sum(bool(v) for v in entries.values())
+            control=['SRPG_LIVE1',nonce,str(generation),'1' if scan else '0','1' if initial else '0',str(ready),str(pending),str(counts.get('opus_call_errors',0)),'1' if not work.error else '0',str(toggle),str(int(time.time()*1000))]
+            atomic(live/'control.txt',('\t'.join(control)+'\n').encode('ascii'))
+            counts['pending']=pending;counts['initial_complete']=int(initial)
+            return counts
+        report('native-starting',publish())
+        # The game opens normally, before the background inventory runs.
+        child=subprocess.Popen([str(game/r['original'])],cwd=game,stdin=subprocess.DEVNULL)
+        thread=threading.Thread(target=work.run,daemon=True);thread.start()
+        started=time.monotonic();last_status=0
+        while child.poll() is None:
+            try:request=parse_request(bounded(live/'requests.txt',512*1024),nonce,last_seq)
+            except (OSError,SrpgError):request=None
+            if request:
+                last_seq,texts,telemetry,ack=request;last_beat=time.monotonic()
+                with work.lock:work.counts.update(telemetry)
+                for s in texts:work.add(s,True)
+                if ack=='done' and work.scan and not initial:
+                    write_json(root/'initial-scan.json',{'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY});initial=True
+            pressed=foreground_f10(child.pid)
+            if pressed and not down:toggle+=1
+            down=pressed
+            try:counts=publish()
+            except OSError:time.sleep(.2);continue # transient reader sharing
+            if time.monotonic()-last_status>=1:
+                phase='native-connected' if last_beat and time.monotonic()-last_beat<6 else 'native-not-observed' if time.monotonic()-started>8 else 'native-starting'
+                report(phase,counts);last_status=time.monotonic()
+            time.sleep(.2)
+        work.stop.set();work.wake.set();thread.join(20)
+        _,_,pending,counts,_=work.snapshot();counts['pending']=pending;counts['initial_complete']=int(initial)
+        if thread.is_alive():fail('WORKER_SHUTDOWN_PENDING')
+        # A released host may deny COM. Preserve a useful, verified static
+        # fallback on the *closed* original archive, never while it is open.
+        # Do not label this as dynamic capture or a successful native HUD.
+        if not last_beat:
+            from srpg_inplace_runtime import build_snapshot
+            _,cache,_,_,_=work.snapshot()
+            entries={s:v for s,v in cache.items() if v}
+            current=read_state(root,game/'data.dts')
+            if len(entries)>current.get('published',0):
+                try:
+                    build_snapshot(game,root,r,values,entries,counts)
+                    counts['static_fallback']=1
+                except Exception:
+                    work.error=work.error or 'SRPG_STATIC_FALLBACK_NOT_APPLIED'
+            work.error=work.error or 'SRPG_NATIVE_LINK_NOT_OBSERVED'
+        report('stopped' if last_beat else 'native-not-observed',counts)
+    except Exception as e:
+        error=str(e) if isinstance(e,SrpgError) and re.fullmatch('SRPG_[A-Z0-9_]{1,90}',str(e)) else 'SRPG_LIVE_SESSION_FAILED'
+        if work:work.error=work.error or error
+        write_json(root/'inplace-status.json',{'schema':SCHEMA,'phase':'failed','counts':last_report.get('counts',{}),'error':error,'runtime_certified':False})
+        raise SrpgError(error) from None
+    finally:
+        if work:work.stop.set();work.wake.set()
+        if thread and thread.is_alive():thread.join(10)
+        # Heartbeat expires even on unexpected termination. Never remove
+        # session ownership while the original game or model is still running.
+        if (not thread or not thread.is_alive()) and (not child or child.poll() is not None):
+            with contextlib.suppress(FileNotFoundError):lock.unlink()

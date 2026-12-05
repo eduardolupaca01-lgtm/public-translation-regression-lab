@@ -153,7 +153,7 @@ func publishInPlaceInstallation(stage,game string,r InPlaceReceipt,launcher Asse
     defer func(){
         if !success{
             if launcherCreated{
-                path:=filepath.Join(game,Launcher)
+                path:=filepath.Join(game,r.LaunchName())
                 if h,e:=digest(path);e==nil&&h==r.Files[LauncherAsset]{_ = os.Remove(path)}
             }
             cleanupPublication(root,entries)
@@ -164,7 +164,7 @@ func publishInPlaceInstallation(stage,game string,r InPlaceReceipt,launcher Asse
     // Only startable after all the assets, catalog and archive receipt
     // have passed their exact verification.
     if launcher.SHA!=r.Files[LauncherAsset]{return Err("LAUNCHER_HASH")}
-    if e=extract(filepath.Join(game,Launcher),launcher);e!=nil{return e};launcherCreated=true
+    if e=extract(filepath.Join(game,r.LaunchName()),launcher);e!=nil{return e};launcherCreated=true
     if _,e=VerifyInPlace(game,true);e!=nil{return e}
     success=true;return nil
 }

@@ -223,7 +223,13 @@ def run_srpg(game,engine,neural_factory,quality,mode):
         return
     if (root/'inplace.json').exists():
         from srpg_inplace_runtime import run_inplace
-        try:return run_inplace(game,engine,neural_factory,quality,mode)
+        try:
+            receipt=json.loads(bounded(root/'inplace.json',1024*1024),object_pairs_hook=unique)
+            if receipt.get('launcher_name')=='SRPG IA.exe':
+                if mode not in ('live','play','now'):fail('USE_NATIVE_LAUNCHER')
+                from srpg_native_live import run_live
+                return run_live(game,engine,neural_factory,quality)
+            return run_inplace(game,engine,neural_factory,quality,mode)
         except Exception:
             # run_inplace writes a bounded diagnostic. Suppress the frozen
             # worker's unhandled exception popup, but preserve failure exit.
