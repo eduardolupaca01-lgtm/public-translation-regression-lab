@@ -1,0 +1,66 @@
+{
+  "worker/flash_ra_static.py": {
+    "before": "2f98fd7f0c7067d18ef29641e7ba3f6de009e3f5b2221f4e16400f32dd54bb8a",
+    "after": "74bf3b1c30f1182679426f914c2ab342d8decb55d63f8b9edba49355adf29e12"
+  },
+  "worker/flash_ra_runtime.py": {
+    "before": "aa205cefdcc835eeafb489ab352989754f8336c54af7c53eca3cf8e623776be7",
+    "after": "973a967d0b72d84a28cf4a94caec920b1ddac767880d474a0b3259b808dfcb4c"
+  },
+  "cmd/servidor/flash_ra.go": {
+    "before": "368f8c4aa231174555c2ad67b515b3f156a8619ed10375456bf04e1aced868c5",
+    "after": "2d312f6fe35376a3fd5133d679b08a8905e8d3ff35f890327fd8e7b4644045b4"
+  },
+  "cmd/servidor/flash_ra_root.go": {
+    "before": null,
+    "after": "29d689fc069dff1160309b7aabdc78adaf737da2f8e98e5fe44852c37cbe0289"
+  },
+  "cmd/servidor/flash_ra_root_windows.go": {
+    "before": null,
+    "after": "48c97f8cf3ad6f2937dfe2464be15aa75e4b45b562324bd24444c4b493e513f8"
+  },
+  "cmd/servidor/flash_ra_root_other.go": {
+    "before": null,
+    "after": "a45fcc39c95439eec7000d5b7220a4f4e1555ded41828f13b537ccad2352d352"
+  },
+  "cmd/servidor/flash_ra_root_test.go": {
+    "before": null,
+    "after": "45a463cc52a490c59020f88dae7cf7f3f8c2438da5184c5e333a161e740bbe9f"
+  },
+  "flash_ra/install.go": {
+    "before": "f27f58b90d646fc9d35d07c684a9ad6044e746787285905b10dd4aebd0a5d436",
+    "after": "919b73adfb18925fd9fbd26373a3ad201280d796309f400e36cedb50c364670a"
+  },
+  "flash_ra/launch_status.go": {
+    "before": "ee366da70c758e5c1c96ccc6e9fb06eba1a511ea286aacde5f7baff504ee2386",
+    "after": "e0959c68974c43ddd19471621c52079ceb5c3d67ca64a6340fe86c5b28434205"
+  },
+  "flash_ra/detect.go": {
+    "before": "fa3db64622e0331a9f74f3e6c41d4558366f45de2bddd1512b94375eb4006b59",
+    "after": "71e740287b598913fc13c12fe3754e25079dcb1850d94566b75fa8af1002be14"
+  },
+  "cmd/servidor/ui_flash_windows.go": {
+    "before": "3685a7fbd8989dfb7e7f3cc262869036b2d1cb22eefb1397db4b400ec2d64a96",
+    "after": "2356dba207a01fd742fa9d2a58013666b98aa6e229de4009742ca0f79544a33b"
+  },
+  "flash_ra/as2/FlashRA1.as": {
+    "before": "faecf6d1ca8332a452c2042daa60f96e4de1567783121dff110cffcf9ffc07ee",
+    "after": "16015ecba943fbdd93244f38cd3c827a377239c7ea309612a18f184fb9e46508"
+  },
+  "flash_ra/haxe/FlashRA.hx": {
+    "before": "99c1db3d82f3fff2e56e4c99eb6a2e96019409808fbc483e138c824aab803662",
+    "after": "b011afe5a2cd9d6d9c4ef6fc666aefcd4510a09110f98721c3966bb04b3c6fe7"
+  },
+  "tools/probe_flash_ra01_package.py": {
+    "before": "45e18386c7f6b6005d4f0104a9ba1bafeb303356fc779091c9de21addf740936",
+    "after": "0dcf03c7dc1c7871b0b99a27a8ea012a22c8510705758f970b2ce7081c8cb0b0"
+  },
+  "tests/test_flash_ra06.py": {
+    "before": null,
+    "after": "6218013d5019ef6ff31e20f53edf8a562dcb24e84bd0a81ac4e66f12c360cfd2"
+  },
+  "tools/test_flash_ra06_root.py": {
+    "before": null,
+    "after": "bb0bd9f415d391a5534b27fe35f086b44c56200650200183a0088a770497c08b"
+  }
+}

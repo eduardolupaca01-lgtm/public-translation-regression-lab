@@ -1,0 +1,80 @@
+"""Legacy exporter records, mixed style preservation, and external movie spool."""
+import hashlib,struct,tempfile,threading,unittest,urllib.request
+from pathlib import Path
+from unittest.mock import patch
+from test_flash_ra import fixture,Neural
+from test_flash_ra03 import box,tag
+from test_flash_ra05 import transition_fixture,TARGET,SOURCE
+from flash_ra_format import decode_payload
+from flash_ra_static import font_tag,static_payload,rectangle,records,candidates,private_movie,decoded_labels,font,styled_plan,label,inventory_decoded
+from flash_ra_runtime import Session,BridgeServer
+
+def mixed_fixture(legacy=False):
+    base=fixture(False);_,at=rectangle(base,8);at+=4
+    # Speaker/style and dialogue use separate font IDs and colors, same symbol.
+    # A later line can use all available width. No actual game data.
+    def one(text,fid,color,x,y):
+        info=('',struct.pack('<H',3)+box(6400,1600),(0,6400,0,1600),(fid,color,400),0,b'\0',(x,),y)
+        raw=static_payload(11,info,text,fid)
+        _,p=rectangle(raw,2)
+        return raw[p+3:-1],raw[p+1:p+3]
+    a,bits=one('Start',10,b'\x10\xee\x10\xff',0,420)
+    b,bits2=one('Open the door',11,b'\xff\xff\xff\xff',1500,420)
+    assert bits==bits2
+    if legacy:a=bytes([a[0]&15])+a[1:];b=bytes([b[0]&15])+b[1:]
+    payload=struct.pack('<H',3)+box(6400,1600)+b'\0'+bits+a+b+b'\0'
+    raw=bytearray(base[:at]+font_tag(10)+font_tag(11)+tag(11,payload)+base[at:])
+    struct.pack_into('<I',raw,4,len(raw));return bytes(raw)
+
+def all_styles(raw):
+    movie=decode_payload(raw);_,p=rectangle(movie,8);p+=4;fonts={}
+    for c,_,_,v in records(movie,p):
+        if c in (48,75):
+            fid,codes=font(v,movie[3]);fonts[fid]=codes
+    for c,_,_,v in records(movie,p):
+        if c==11:
+            return styled_plan(c,v,fonts,False)
+    raise AssertionError('missing label')
+
+class RA06Tests(unittest.TestCase):
+    def test_legacy_nonzero_style_marker(self):
+        raw=transition_fixture(False)
+        movie=bytearray(raw);_,p=rectangle(movie,8);p+=4
+        # Modify only the high type bit of the first record of each label.
+        for c,start,end,v in list(records(movie,p)):
+            if c==11:
+                _,at=rectangle(v,2);header=end-len(v)
+                movie[header+at+3]&=15
+        raw=bytes(movie);self.assertEqual(set(candidates(raw)),set(SOURCE.values()))
+        converted,count=private_movie(raw,TARGET.get)
+        self.assertEqual(count,2);self.assertEqual(decoded_labels(converted),{k:TARGET[v] for k,v in SOURCE.items()})
+    def test_mixed_font_color_legacy_groups(self):
+        for legacy in (False,True):
+            raw=mixed_fixture(legacy);self.assertEqual(candidates(raw),['Start','Open the door'])
+            before=all_styles(raw);converted,count=private_movie(raw,{'Open the door':'Abre la puerta'}.get)
+            self.assertEqual(count,1)
+            after=all_styles(converted)
+            self.assertEqual([g['source'] for g in after['groups']],['Start','Abre la puerta'])
+            self.assertEqual(before['groups'][0]['runs'],after['groups'][0]['runs'])
+            self.assertEqual(before['groups'][1]['runs'][0]['style'][1],after['groups'][1]['runs'][0]['style'][1])
+            self.assertEqual(before['groups'][1]['runs'][0]['x'],after['groups'][1]['runs'][0]['x'])
+            self.assertEqual(before['prefix'],after['prefix']);self.assertEqual(before['matrix'],after['matrix'])
+            self.assertEqual(private_movie(raw,lambda _: 'X'*4800),(raw,0))
+    def test_large_secondary_uses_spool_not_asset_size_rejection(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'main.swf').write_bytes(fixture(False))
+            asset=transition_fixture(False);(root/'scene.swf').write_bytes(asset)
+            s=Session(root,{'original_sha256':'a'*64,'backend':'AVM1'},lambda _:Neural(),lambda *a:None)
+            for source,out in TARGET.items():s.memory.put('en',source,out)
+            server=BridgeServer(s,root,'main.swf',fixture(False),'b'*64)
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                # Force this small, valid test movie through the same large
+                # asset branch used by >64 MiB actual siblings.
+                with patch('flash_ra_runtime.STATIC_LIMIT',64):
+                    url=f'http://127.0.0.1:{server.server_port}/'+('b'*64)+'/game/scene.swf'
+                    with urllib.request.urlopen(url,timeout=10) as res:copy=res.read()
+                self.assertEqual(decoded_labels(copy),{k:TARGET[v] for k,v in SOURCE.items()})
+                self.assertEqual(s.status['asset_large_served'],1);self.assertEqual(s.status['static_asset_replacements'],2)
+                self.assertEqual((root/'scene.swf').read_bytes(),asset)
+            finally:server.shutdown();server.server_close();s.close()

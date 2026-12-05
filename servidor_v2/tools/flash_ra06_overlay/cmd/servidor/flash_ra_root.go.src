@@ -1,0 +1,33 @@
+package main
+
+import (
+    "encoding/json"
+    "path/filepath"
+    flashra "servidor-v2/flash_ra"
+)
+
+// A loaded-but-black movie cannot be inferred from game_loaded alone.
+// Offer the comparison only on an explicit previous player error.
+func flashRootReport(raw []byte) bool {
+    var r struct {
+        Schema string `json:"schema"`
+        Status struct {
+            Errors int `json:"player_errors"`
+            ASLast int `json:"player_as_error_last"`
+            Direct int `json:"compatibility_only"`
+        } `json:"status"`
+        Presentation struct {
+            Applied int `json:"applied"`
+            Observed int `json:"observed"`
+        } `json:"presentation"`
+    }
+    return json.Unmarshal(raw,&r)==nil && r.Schema==flashra.Schema &&
+        r.Status.Direct==0 && (r.Status.Errors>0||r.Status.ASLast==1009) &&
+        r.Presentation.Applied==0 && r.Presentation.Observed==0
+}
+func flashRootSuggested(game string) bool {
+    receipt,e:=flashra.Verify(game)
+    if e!=nil||receipt.Backend!="AVM2"{return false}
+    raw,e:=flashra.ReadFile(filepath.Join(game,filepath.FromSlash(flashra.Folder),"status.json"),64<<10)
+    return e==nil&&flashRootReport(raw)
+}
