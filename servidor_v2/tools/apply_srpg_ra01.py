@@ -66,7 +66,7 @@ def apply(root=ROOT):
     # Exact previous composition receipt protects all other source paths.
     # The six seams above are the only shared-file changes.
     for p,s in updates.items():(root/p).write_bytes(s.encode('utf8'))
-    added=['srpg_ra/adapter.js','srpg_ra/install.go','srpg_ra/install_test.go','worker/srpg_ra_runtime.py','cmd/servidor/srpg_ra.go','cmd/servidor/srpg_process_windows.go','cmd/servidor/srpg_process_other.go','cmd/servidor/ui_srpg_windows.go','tests/test_srpg_ra01.py','tests/test_srpg_ra01.js','tools/probe_srpg_ra01_package.py','tools/apply_srpg_ra01.py','docs/SRPG_RA01_EXPERIMENTAL.md']
+    added=['srpg_ra/adapter.js','srpg_ra/install.go','srpg_ra/install_test.go','srpg_ra/path_windows.go','srpg_ra/path_other.go','srpg_ra/path_windows_test.go','worker/srpg_ra_runtime.py','cmd/servidor/srpg_ra.go','cmd/servidor/srpg_process_windows.go','cmd/servidor/srpg_process_other.go','cmd/servidor/ui_srpg_windows.go','tests/test_srpg_ra01.py','tests/test_srpg_ra01.js','tools/probe_srpg_ra01_package.py','tools/apply_srpg_ra01.py','docs/SRPG_RA01_EXPERIMENTAL.md']
     paths=set(receipt)|set(added)
     stamp.write_text(json.dumps({p:sha(root/p) for p in sorted(paths)},sort_keys=True,indent=2)+'\n')
     print('SRPG_RA01_SOURCE_COMPOSED',len(paths))

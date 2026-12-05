@@ -27,12 +27,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Apply and reverify composed Fix11 source
-        run: |
-          python tools/apply_srpg_ra01.py
-          python tools/apply_srpg_ra01.py
-          python -m pip install fonttools==4.58.5
-          python tools/flash_ra_glyph_build.py
+      - name: Compose seven-engine source
+        run: python tools/apply_srpg_ra01.py
+      - name: Reverify seven-engine source receipt
+        run: python tools/apply_srpg_ra01.py
+      - name: Install Flash glyph build dependency
+        run: python -m pip install fonttools==4.58.5
+      - name: Build verified Flash glyph data
+        run: python tools/flash_ra_glyph_build.py
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
@@ -40,16 +42,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Flash detector, ownership, memory and local bridge
-        run: |
-          python -m unittest discover -s tests -p 'test_flash_ra*.py' -v
-          go test -v ./flash_ra
-          go vet ./flash_ra
-      - name: Independent SRPG contracts and ownership
-        run: |
-          go test -v ./srpg_ra
-          go vet ./srpg_ra
-          python -m unittest discover -s tests -p 'test_srpg_ra01.py' -v
+      - name: Flash detector, memory and local bridge
+        run: python -m unittest discover -s tests -p 'test_flash_ra*.py' -v
+      - name: Flash Go ownership contracts
+        run: go test -v ./flash_ra
+      - name: Flash Go vet
+        run: go vet ./flash_ra
+      - name: Independent SRPG Go detection, paths and ownership (uncached)
+        run: go test -count=1 -v ./srpg_ra
+      - name: Independent SRPG Go vet
+        run: go vet ./srpg_ra
+      - name: Independent SRPG Python cache and memory contracts
+        run: python -m unittest discover -s tests -p 'test_srpg_ra01.py' -v
       - name: Compile hash-verified Flash adapter and synthetic game
         run: python tools/flash_ra_build.py --out "${{ runner.temp }}/flash-native"
       - name: Native Ruffle render and editable-field preservation

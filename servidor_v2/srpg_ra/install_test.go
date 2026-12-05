@@ -55,7 +55,29 @@ func TestSRPGRejectPackedForeignAndAmbiguous(t *testing.T){
 func TestSRPGRejectCorruptAssetBeforePublication(t *testing.T){
     selected:=fixture(t);game:=filepath.Dir(selected);a:=assets()
     z:=a["engine/IATraductora.exe"];z.SHA=string(bytes.Repeat([]byte{'a'},64));a["engine/IATraductora.exe"]=z
-    if e:=Install(selected,a);e==nil{t.Fatal("corrupt asset accepted")}
+    if e:=Install(selected,a);e==nil||e.Error()!="SRPG_PACKAGE_HASH"{t.Fatalf("wrong rejection: %v",e)}
     if _,e:=os.Stat(pluginPath(game));!os.IsNotExist(e){t.Fatal("plugin leaked")}
     if _,e:=os.Stat(State(game));!os.IsNotExist(e){t.Fatal("receipt leaked")}
+}
+
+func TestSRPGOrdinaryUnicodePathsAndPEErrors(t *testing.T){
+    root:=filepath.Join(t.TempDir(),"Partida de prueba á日本")
+    if e:=os.Mkdir(root,0700);e!=nil{t.Fatal(e)}
+    selected:=filepath.Join(root,"Juego de prueba.exe")
+    b:=make([]byte,256);copy(b,[]byte("MZ"));b[60]=128;copy(b[128:],[]byte("PE\x00\x00"))
+    if e:=os.WriteFile(selected,b,0600);e!=nil{t.Fatal(e)}
+    if e:=ordinary(root,true);e!=nil{t.Fatalf("ordinary directory: %v",e)}
+    if e:=ordinary(selected,false);e!=nil{t.Fatalf("ordinary file: %v",e)}
+    if e:=checkPE(selected);e!=nil{t.Fatalf("valid PE: %v",e)}
+    if e:=checkPE(filepath.Join(root,"missing.exe"));e==nil||e.Error()!="SRPG_MISSING_FILE"{t.Fatalf("wrong missing-path diagnosis: %v",e)}
+    b[128]='X';if e:=os.WriteFile(selected,b,0600);e!=nil{t.Fatal(e)}
+    if e:=checkPE(selected);e==nil||e.Error()!="SRPG_EXE_INVALID"{t.Fatalf("invalid PE accepted: %v",e)}
+}
+func TestSRPGRefusesSymlinkAncestors(t *testing.T){
+    root:=t.TempDir();real:=filepath.Join(root,"real");link:=filepath.Join(root,"link")
+    if e:=os.Mkdir(real,0700);e!=nil{t.Fatal(e)}
+    if e:=os.WriteFile(filepath.Join(real,"file"),[]byte("fixture"),0600);e!=nil{t.Fatal(e)}
+    if e:=os.Symlink(real,link);e!=nil{t.Skipf("host does not allow symlinks: %v",e)}
+    if e:=ordinary(link,true);e==nil||e.Error()!="SRPG_LINK_REFUSED"{t.Fatalf("link directory not rejected: %v",e)}
+    if e:=ordinary(filepath.Join(link,"file"),false);e==nil||e.Error()!="SRPG_LINK_REFUSED"{t.Fatalf("link ancestor not rejected: %v",e)}
 }

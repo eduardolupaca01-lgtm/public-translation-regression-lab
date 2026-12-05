@@ -64,7 +64,9 @@ def verify(game,engine):
     root=game/STATE;ordinary(root,True)
     r=json.loads(bounded(root/'installation.json',128*1024),object_pairs_hook=unique)
     if r.get('schema')!=SCHEMA or r.get('active') is not True or not safe_base(r.get('original')) or not safe_base(r.get('source')):fail('RECEIPT')
-    if set(r.get('files',{}))!=REQUIRED or engine.absolute()!=(root/'engine').absolute():fail('ENGINE')
+    if set(r.get('files',{}))!=REQUIRED:fail('ENGINE')
+    ordinary(engine,True);ordinary(root/'engine',True)
+    if not os.path.samefile(engine,root/'engine'):fail('ENGINE')
     if digest(game/r['original'])!=r.get('original_sha256') or digest(game/'data.dts')!=r.get('data_sha256') or digest(game/PLUGIN)!=r.get('plugin_sha256'):fail('ORIGINAL_OR_PLUGIN_CHANGED')
     for rel in REQUIRED:
         if digest(root/rel)!=r['files'][rel]:fail('ASSET_HASH')

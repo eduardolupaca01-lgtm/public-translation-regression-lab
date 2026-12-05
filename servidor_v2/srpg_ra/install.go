@@ -60,16 +60,20 @@ func safeName(name string)bool{
 }
 func ordinary(path string,dir bool)error{
     abs,e:=filepath.Abs(path);if e!=nil{return Err("PATH")}
+    var leaf os.FileInfo
     for cur:=abs;;cur=filepath.Dir(cur){
         st,e:=os.Lstat(cur);if e!=nil{return Err("MISSING_FILE")}
-        if st.Mode()&os.ModeSymlink!=0{return Err("LINK_REFUSED")}
+        if st.Mode()&os.ModeSymlink!=0||redirected(st){return Err("LINK_REFUSED")}
+        if cur==abs{leaf=st}
         if cur==abs&&!dir{
             if !st.Mode().IsRegular(){return Err("FILE_TYPE")}
         }else if !st.IsDir(){return Err("PATH_TYPE")}
         if cur==filepath.Dir(cur){break}
     }
-    resolved,e:=filepath.EvalSymlinks(abs)
-    if e!=nil||!strings.EqualFold(filepath.Clean(resolved),filepath.Clean(abs)){return Err("LINK_REFUSED")}
+    // A legitimate Windows path may have a different 8.3/long spelling.
+    // Reject links/reparse points above and compare actual file identity.
+    current,e:=os.Stat(abs)
+    if e!=nil||leaf==nil||!os.SameFile(leaf,current){return Err("PATH_IDENTITY_CHANGED")}
     return nil
 }
 func digest(path string)(string,error){
@@ -84,11 +88,14 @@ func readSmall(path string,limit int64)([]byte,error){
     f,e:=os.Open(path);if e!=nil{return nil,Err("READ")};defer f.Close()
     b,e:=io.ReadAll(io.LimitReader(f,limit+1));if e!=nil||int64(len(b))>limit{return nil,Err("SIZE")};return b,nil
 }
-func validPE(path string)bool{
-    if ordinary(path,false)!=nil{return false};f,e:=os.Open(path);if e!=nil{return false};defer f.Close()
-    var head [64]byte;if _,e=io.ReadFull(f,head[:]);e!=nil||string(head[:2])!="MZ"{return false}
-    at:=binary.LittleEndian.Uint32(head[60:]);if at<64||at>1<<20{return false}
-    var signature [4]byte;_,e=f.ReadAt(signature[:],int64(at));return e==nil&&string(signature[:])=="PE\x00\x00"
+func checkPE(path string)error{
+    if e:=ordinary(path,false);e!=nil{return e}
+    f,e:=os.Open(path);if e!=nil{return Err("EXE_READ")};defer f.Close()
+    var head [64]byte;if _,e=io.ReadFull(f,head[:]);e!=nil||string(head[:2])!="MZ"{return Err("EXE_INVALID")}
+    at:=binary.LittleEndian.Uint32(head[60:]);if at<64||at>1<<20{return Err("EXE_INVALID")}
+    var signature [4]byte;_,e=f.ReadAt(signature[:],int64(at))
+    if e!=nil||string(signature[:])!="PE\x00\x00"{return Err("EXE_INVALID")}
+    return nil
 }
 func scriptEvidence(game string)bool{
     path:=filepath.Join(game,"Script");if ordinary(path,true)!=nil{return false}
@@ -129,7 +136,8 @@ func sourceFolder(game string)string{
     if len(candidates)!=1{return ""};return candidates[0]
 }
 func Inspect(selected string)(Profile,error){
-    abs,e:=filepath.Abs(selected);if e!=nil||!safeName(filepath.Base(abs))||strings.ToLower(filepath.Ext(abs))!=".exe"||!validPE(abs){return Profile{},Err("EXE_INVALID")}
+    abs,e:=filepath.Abs(selected);if e!=nil||!safeName(filepath.Base(abs))||strings.ToLower(filepath.Ext(abs))!=".exe"{return Profile{},Err("EXE_INVALID")}
+    if e=checkPE(abs);e!=nil{return Profile{},e}
     game:=filepath.Dir(abs);if ordinary(filepath.Join(game,"data.dts"),false)!=nil{return Profile{},Err("DATA_DTS_NOT_FOUND")}
     if ordinary(filepath.Join(game,"runtime.rts"),false)!=nil&&ordinary(filepath.Join(game,"game.ini"),false)!=nil&&!scriptEvidence(game){return Profile{},Err("ENGINE_EVIDENCE_INSUFFICIENT")}
     loose:=ordinary(filepath.Join(game,"Plugin"),true)==nil&&ordinary(filepath.Join(game,"Material"),true)==nil&&scriptEvidence(game)
