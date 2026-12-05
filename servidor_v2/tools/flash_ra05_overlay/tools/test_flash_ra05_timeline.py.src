@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Native Ruffle test: both independently translated scenes must paint."""
+import argparse,os,subprocess,sys,tempfile,time,hashlib
+from pathlib import Path
+from PIL import ImageGrab
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'worker'),str(ROOT/'tests')]
+from test_flash_ra05 import transition_fixture,TARGET
+from flash_ra_static import private_movie
+
+def signature():
+    im=ImageGrab.grab(xdisplay=os.environ['DISPLAY']).convert('RGB').crop((90,110,740,490))
+    mask=im.point(lambda v:255 if v>200 else 0).convert('L').point(lambda v:255 if v>240 else 0)
+    bb=mask.getbbox()
+    if bb is None or mask.histogram()[255]<100:return None
+    return (bb[2]-bb[0],bb[3]-bb[1],hashlib.sha256(mask.crop(bb).tobytes()).hexdigest())
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);a=p.parse_args()
+    exe=next((a.native/'ruffle-linux').rglob('ruffle'))
+    with tempfile.TemporaryDirectory(prefix='flash-ra05-scenes-') as d:
+        root=Path(d)
+        def run(movie,expected=None):
+            file=root/'fixture.swf';file.write_bytes(movie)
+            child=subprocess.Popen([str(exe),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--open-url-mode','deny','--tcp-connections','deny','--filesystem-access-mode','deny',str(file)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11'})
+            seen=set()
+            try:
+                for _ in range(100):
+                    time.sleep(.2)
+                    if child.poll() is not None:raise AssertionError('FLASH_SCENE_PLAYER_EXIT')
+                    sig=signature()
+                    if sig is not None:seen.add(sig)
+                    if expected is None and sig is not None:return sig
+                    if expected is not None and expected<=seen:return
+                raise AssertionError('FLASH_DISTINCT_SCENE_PIXELS_NOT_OBSERVED')
+            finally:
+                child.terminate()
+                try:child.wait(timeout=5)
+                except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
+        for avm2 in (False,True):
+            refs=[]
+            for ident in (3,4):
+                converted,count=private_movie(transition_fixture(avm2,only=ident),TARGET.get)
+                assert count==2;refs.append(run(converted))
+            if refs[0]==refs[1]:raise AssertionError('FLASH_SCENE_REFERENCES_IDENTICAL')
+            movie,count=private_movie(transition_fixture(avm2),TARGET.get)
+            assert count==2;run(movie,set(refs))
+            print('FLASH_NATIVE_DISTINCT_SCENES_PASS','AVM2' if avm2 else 'AVM1')
+if __name__=='__main__':main()

@@ -60,6 +60,7 @@ jobs:
           python -m pip install pillow==11.3.0
           xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra04_visible.py --native "${{ runner.temp }}/flash-native"
           xvfb-run -a python tools/test_flash_ra04_resource.py --native "${{ runner.temp }}/flash-native"
+          xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra05_timeline.py --native "${{ runner.temp }}/flash-native"
       - name: Worker, warm memory and stage telemetry contracts
         run: python -m unittest discover -s tests -p 'test_unity_ra*.py' -v
       - name: Existing packaging regression
