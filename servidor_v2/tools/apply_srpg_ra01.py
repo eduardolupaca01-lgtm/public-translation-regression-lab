@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""New SRPG integration seam over the verified six-engine assembly.
+No engine source is taken from external historical repositories.
+"""
+import hashlib,json
+from pathlib import Path
+import apply_flash_ra06 as baseline
+ROOT=Path(__file__).resolve().parents[1]
+STAMP='.srpg-ra01-source-state.json'
+def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def once(s,a,b):
+    if s.count(a)!=1:raise RuntimeError('SRPG_INTEGRATION_ANCHOR:'+a[:100])
+    return s.replace(a,b,1)
+def apply(root=ROOT):
+    root=Path(root);stamp=root/STAMP
+    if stamp.exists():
+        r=json.loads(stamp.read_text('utf8'))
+        if not r or any(sha(root/p)!=v for p,v in r.items()):raise RuntimeError('SRPG_SOURCE_RECEIPT_CHANGED')
+        print('SRPG_SOURCE_RECEIPT_VERIFIED');return
+    baseline.apply(root)
+    receipt=json.loads((root/baseline.STAMP).read_text('utf8'))
+    updates={}
+    def source(path):
+        if path not in receipt or sha(root/path)!=receipt[path]:raise RuntimeError('SRPG_BASE_CHANGED:'+path)
+        return (root/path).read_text('utf8')
+    p='cmd/servidor/main.go';s=source(p)
+    s=once(s,' if flashEntrypoint(){return}',' if srpgEntrypoint(){return}\n if flashEntrypoint(){return}')
+    updates[p]=s
+    p='worker/IATraductora.py';s=source(p)
+    s=once(s,'def main():\n    if len(sys.argv)==3 and sys.argv[1]=="--flash-ra-root":','def main():\n    if len(sys.argv)==4 and sys.argv[1]=="--srpg-ra-root":\n        from srpg_ra_runtime import run_srpg\n        engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).absolute().parent\n        run_srpg(Path(sys.argv[2]),engine,lambda folder:NeuralOPUS(folder,pilot_threads=min(2,max(1,(os.cpu_count() or 2)//2))),native_quality_reason,sys.argv[3])\n        return\n    if len(sys.argv)==3 and sys.argv[1]=="--flash-ra-root":')
+    updates[p]=s
+    p='cmd/servidor/ui_windows.go';s=source(p)
+    s=once(s,'    flashActive bool','    srpgActive bool\n    srpgBtn,srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore,srpgPlay,srpgNow uintptr\n    srpgFile,srpgLogText,srpgResult string\n    flashActive bool')
+    s=once(s,'||ui.flashActive||ui.gameFile==""','||ui.flashActive||ui.srpgActive||ui.gameFile==""')
+    s=once(s,'|| ui.flashActive{return 0}','|| ui.flashActive || ui.srpgActive{return 0}')
+    s=once(s,'        case 305:\n            if lparam==ui.flashBtn','        case 306:\n            if lparam==ui.srpgBtn{iaSwitchProgram(ui,6)}\n        case iaCmdSRPGBrowse:\n            if lparam==ui.srpgBrowse{iaSRPGSelect(ui)}\n        case iaCmdSRPGInstall:\n            if lparam==ui.srpgInstall{iaSRPGAction(ui,"install")}\n        case iaCmdSRPGStatus:\n            if lparam==ui.srpgCheck{iaSRPGAction(ui,"status")}\n        case iaCmdSRPGRestore:\n            if lparam==ui.srpgRestore{iaSRPGAction(ui,"restore")}\n        case iaCmdSRPGPlay:\n            if lparam==ui.srpgPlay{iaSRPGAction(ui,"play")}\n        case iaCmdSRPGNow:\n            if lparam==ui.srpgNow{iaSRPGAction(ui,"now")}\n        case 305:\n            if lparam==ui.flashBtn')
+    s=once(s,'                if ui.flashActive{','                if ui.srpgActive{\n                    if err:=iaCopyDiagnostics(hwnd,ui.srpgLogText);err!=nil{iaSRPGLog(ui,"[SRPG_COPY_ERROR]")}else{iaSet(ui.srpgStatus,"Diagnostico SRPG copiado.")}\n                }else if ui.flashActive{')
+    s=once(s,'    case iaWMFlashDone:','    case iaWMSRPGDone:\n        iaSRPGFinish(ui);return 0\n    case iaWMFlashDone:')
+    s=once(s,'"UNITY","FLASH","+"','"UNITY","FLASH","SRPG","+"')
+    s=once(s,'        if label=="FLASH"{ui.flashBtn=control}','        if label=="FLASH"{ui.flashBtn=control}\n        if label=="SRPG"{ui.srpgBtn=control}')
+    s=once(s,'    iaCreateFlashControls(ui)','    iaCreateFlashControls(ui)\n    iaCreateSRPGControls(ui)')
+    s=once(s,'&&!ui.flashActive{','&&!ui.flashActive&&!ui.srpgActive{')
+    s=once(s,'        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary','        if msg.Message==0x0100&&msg.WParam==0x79&&ui.srpgActive&&!ui.busy{\n            if msg.LParam&(1<<30)==0{iaSRPGAction(ui,"status")};continue\n        }\n        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary')
+    updates[p]=s
+    p='cmd/servidor/ui_renpy_windows.go';s=source(p)
+    s=once(s,'section>5{return}','section>6{return}')
+    s=once(s,'ui.flashActive=section==5','ui.flashActive=section==5;ui.srpgActive=section==6')
+    s=once(s,'\t label:=[]string{"REN\'PY","RPG","WEB","GODOT","UNITY","FLASH"}[section]',' for _,h:=range []uintptr{ui.srpgInfo,ui.srpgInput,ui.srpgBrowse,ui.srpgInstall,ui.srpgCheck,ui.srpgLogs,ui.srpgStatus,ui.srpgRestore,ui.srpgPlay,ui.srpgNow}{show(h,section==6)}\n\t label:=[]string{"REN\'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG"}[section]')
+    s=once(s,'iaRefreshFlash(ui)\n','iaRefreshFlash(ui);iaRefreshSRPG(ui)\n')
+    s=once(s,'ui.flashBtn,ui.hwnd','ui.flashBtn,ui.srpgBtn,ui.hwnd')
+    updates[p]=s
+    p='cmd/servidor/ui_theme_windows.go';s=source(p)
+    s=once(s,'\tcase 306:\n\t\treturn "+", true','\tcase 306:\n\t\treturn "SRPG", true\n\tcase 307:\n\t\treturn "+", true')
+    s=once(s,' && !ui.flashActive',' && !ui.flashActive && !ui.srpgActive')
+    s=once(s,'\tcase 305:\n\t\treturn ui.flashActive','\tcase 305:\n\t\treturn ui.flashActive\n\tcase 306:\n\t\treturn ui.srpgActive')
+    if s.count('(iaIsUnityRAButton(id)||iaIsFlashButton(id))')!=3:raise RuntimeError('SRPG_THEME_ANCHORS')
+    s=s.replace('(iaIsUnityRAButton(id)||iaIsFlashButton(id))','(iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id))')
+    s=once(s,'id>=300&&id<=306','id>=300&&id<=307')
+    s=once(s,'||title=="FLASH"','||title=="FLASH"||title=="SRPG"')
+    s=once(s,'    case iaCmdFlashBrowse: text="SWF / EXE"','    case iaCmdSRPGBrowse: text="EXE"\n    case iaCmdSRPGInstall: text="2. INSTALAR TRADUCTOR"\n    case iaCmdSRPGStatus: text="Estado IA Traductora"\n    case iaCmdSRPGRestore: text="Restaurar SRPG"\n    case iaCmdSRPGPlay: text="Preparar y jugar (25 s)"\n    case iaCmdSRPGNow: text="Jugar sin espera"\n    case iaCmdFlashBrowse: text="SWF / EXE"')
+    updates[p]=s
+    p='cmd/servidor/ui_theme_windows_test.go';s=source(p)
+    s=once(s,'        306: "+",','        306: "SRPG",\n        307: "+",')
+    s+='\nfunc TestSRPGNavigationIndependent(t *testing.T){\n u:=&iaUI{srpgActive:true}\n if !iaNavigationActive(306,u)||iaNavigationActive(301,u)||iaNavigationActive(305,u){t.Fatal("SRPG selection leaked")}\n}\n'
+    updates[p]=s
+    # Exact previous composition receipt protects all other source paths.
+    # The six seams above are the only shared-file changes.
+    for p,s in updates.items():(root/p).write_bytes(s.encode('utf8'))
+    added=['srpg_ra/adapter.js','srpg_ra/install.go','srpg_ra/install_test.go','srpg_ra/path_windows.go','srpg_ra/path_other.go','srpg_ra/path_windows_test.go','worker/srpg_ra_runtime.py','cmd/servidor/srpg_ra.go','cmd/servidor/srpg_process_windows.go','cmd/servidor/srpg_process_other.go','cmd/servidor/ui_srpg_windows.go','tests/test_srpg_ra01.py','tests/test_srpg_ra01.js','tools/probe_srpg_ra01_package.py','tools/apply_srpg_ra01.py','docs/SRPG_RA01_EXPERIMENTAL.md']
+    paths=set(receipt)|set(added)
+    stamp.write_text(json.dumps({p:sha(root/p) for p in sorted(paths)},sort_keys=True,indent=2)+'\n')
+    print('SRPG_RA01_SOURCE_COMPOSED',len(paths))
+if __name__=='__main__':apply()
