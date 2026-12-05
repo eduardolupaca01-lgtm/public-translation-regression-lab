@@ -16,6 +16,9 @@ function assert(ok,code){if(!ok){WScript.Echo(code);WScript.Quit(1);}}
 function hostRun(){
     ScriptCall_Setup();
     var start=(new Date()).getTime(),menu=false,dialogue=false,inventory=false;
+    ScriptCall_Move(0,0);
+    MessageAnalyzer.setMessageAnalyzerText('First warm dialogue');
+    assert(message==='Primer di\u00e1logo','SRPG_LEGACY_WARM_FIRST_PRESENTATION');
     MessageAnalyzer.setMessageAnalyzerText('Unseen message');
     assert(message==='Unseen message'&&MessageAnalyzer.moveMessageAnalyzer()===8,'SRPG_LEGACY_DIALOGUE_PAUSED');
     while((new Date()).getTime()-start<15000){

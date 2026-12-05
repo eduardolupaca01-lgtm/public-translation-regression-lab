@@ -1,13 +1,13 @@
-/* Servidor SRPG RA07 - bounded request/reply native display bridge.
+/* Servidor SRPG RA08 - bounded request/reply native display bridge.
  * No full cache read on the game's main thread. Original game values, save
  * objects, controls and progressive messages remain native.
  */
 (function(){
     var base='IA Traductora\\SRPG\\live\\',fs=null,session='',seq=0,rev=0;
-    var cache={},queue={},order=[],observed=0,applied=0,hud=0,hooks=0;
+    var cache={},queue={},order=[],warmName='-',warmLoaded={},warmSources={},warmSeen={},outputs={},warmBudget=3,observed=0,applied=0,hud=0,hooks=0;
     var lastTick=0,lastSend=0,lastToggle=0,expanded=false,ready=false,scanDone=false,initialDone=false;
     var accepted=0,pending=0,errors=0,gate=0,gateUsed=false,ack='',connected=false,lastHeartbeat=0;
-    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={};
+    var replyRows=0,replyErrors=0,fitRejected=0,lookupHits=0,messageApplied=0,maxTick=0,replyBytes=0,toggles=0,replyApplied=0,replyReads=0,replyHeaderErrors=0,replyMissing=0,replyUnique=0,appliedSources={},warmReads=0,warmHits=0,warmUnique=0,warmErrors=0,scrollApplied=0;
     var own=Object.prototype.hasOwnProperty,cap=98304;
     function now(){return (new Date()).getTime();}
     function key(s){return '$'+s;}
@@ -36,7 +36,11 @@
         'クエストマップ':'Misiones','サブイベント':'Eventos','会話選択':'Conversaciones','次の話へ進む':'Siguiente cap.',
         'ボーナス交換':'Canjear bonos','シーン回想':'Escenas','キャラクター解説':'Personajes','用語解説':'Glosario',
         'ギャラリー':'Galería','サウンドルーム':'Música','最初から始める':'Desde el inicio'};
+    var technicalTerms={"オン":"Sí","オフ":"No","高速":"Alta","普通":"Normal","低速":"Baja","瞬時":"Instant.","早送り":"Rápido","なし":"No","攻撃":"Ataque","命中":"Acierto","必殺":"Crítico","射程":"Alcance","耐久":"Durab.","所持":"En stock","守備":"Defensa","魔力":"Magia","力":"Fuerza","技":"Destreza","速さ":"Veloc.","幸運":"Suerte","魔防":"Def. mag.","移動":"Mov.","体格":"Constit.","修理":"Reparar","強化":"Mejorar","売却":"Vender","購入":"Comprar","武器強化":"Mejorar armas","アイテム修理":"Reparar objetos","物資補給":"Suministros","治療薬":"Medicina","ヒールミスト":"Bruma curativa","リペアハンマー":"Martillo reparador","戦闘画面の拡大":"Ampliar combate","リアル戦闘形式":"Combate animado","オートカーソル":"Cursor auto.","オートターンエンド":"Fin turno auto.","敵ターンスキップ":"Omitir turno rival","敵ユニットスピード":"Veloc. enemigo","ユニットスピード":"Veloc. unidad","マップのグリッド":"Cuadrícula","BGMの音量":"Vol. música","SEの音量":"Vol. efectos","情報収集":"Información","獲得ゴールド":"Oro obtenido","獲得ボーナス":"Bonos obtenidos","獲得アイテム":"Objetos obtenidos","ボーナスポイント":"Puntos de bonificación","アイテムの使用":"Usar objeto","アイテム交換":"Cambiar objetos","ストック交換":"Cambiar almacén","ユニット入替":"Cambiar unidades","ステータス確認":"Ver estado","身支度":"Equipamiento","チュートリアル":"Tutorial","確認":"Confirmar","はい":"Sí","いいえ":"No","キャンセル":"Cancelar"};
     function localTerm(s){
+        if(own.call(technicalTerms,s))return technicalTerms[s];
+        var numbered=s.match(/^(.+?)(\s*[-\u2013]\s*\d+)$/);
+        if(numbered&&own.call(technicalTerms,numbered[1]))return technicalTerms[numbered[1]]+numbered[2];
         var m=s.match(/^([【\[\u2605\u2606≪《「『]*)(.*?)([】\]\u2605\u2606≫》」』]*)$/);
         if(!m)return null;
         if(own.call(terms,m[2]))return m[1]+terms[m[2]]+m[3];
@@ -45,20 +49,28 @@
         return null;
     }
     function remember(s){
-        if(!validText(s)||!connected||own.call(cache,key(s))||own.call(queue,key(s))||order.length>=512)return;
+        if(!validText(s)||!connected||own.call(outputs,key(s))||own.call(cache,key(s))||own.call(queue,key(s))||order.length>=512)return;
         queue[key(s)]=true;order.push(s);observed++;
     }
-    function value(s){
+    function value(s,important){
         if(!validText(s))return s;
         var k=key(s),local=localTerm(s),out;
-        if(local){lookupHits++;return local;}
-        if(own.call(cache,k)){out=cache[k];if(out){lookupHits++;return out;}return s;}
+        if(own.call(outputs,k))return s;
+        if(local){lookupHits++;outputs[key(local)]=true;return local;}
+        if(!own.call(cache,k))warmLookup(s,important);
+        if(own.call(cache,k)){
+            out=cache[k];
+            if(out){lookupHits++;if(own.call(warmSources,k))warmHits++;return out;}
+            return s;
+        }
         remember(s);return s;
     }
     function countApplied(s,out){
         applied++;
         if(own.call(cache,key(s))&&cache[key(s)]===out&&out!==s&&!localTerm(s)){
-            replyApplied++;if(!own.call(appliedSources,key(s))){appliedSources[key(s)]=true;replyUnique++;}
+            if(own.call(warmSources,key(s))){
+                if(!own.call(warmSeen,key(s))){warmSeen[key(s)]=true;warmUnique++;}
+            }else{replyApplied++;if(!own.call(appliedSources,key(s))){appliedSources[key(s)]=true;replyUnique++;}}
         }
     }
     function unhex(h){
@@ -82,6 +94,33 @@
         if(p!==raw.length)return null;
         return rows;
     }
+    function bucket(s){
+        var h=5381,i;for(i=0;i<s.length;i++)h=(h*33+s.charCodeAt(i))>>>0;
+        return h%1024;
+    }
+    function warmLookup(source,important){
+        if(warmName==='-'||!connected)return;
+        var ident=bucket(source),k='$'+ident,raw,rows,head,n,i,p,s,out;
+        if(own.call(warmLoaded,k)||(!important&&warmBudget<=0))return;
+        warmBudget--;warmLoaded[k]=true;warmReads++;
+        // A single bounded exact bucket, never a full memory scan.
+        raw=read(warmName+'\\'+ident+'.txt',32768);
+        if(!raw)return;
+        rows=records(raw);
+        if(!rows||rows.length<3){warmErrors++;return;}
+        head=rows[0].split('\t');n=Number(head[2]);
+        if(head.length!==3||head[0]!=='SRPG_WARM1'||head[1]!==String(ident)||!/^[0-9]+$/.test(head[2])||n<1||n>32||rows.length!==n+2||rows[rows.length-1]!=='END'){warmErrors++;return;}
+        for(i=1;i<=n;i++){
+            p=rows[i].split('\t');if(p.length!==2){warmErrors++;continue;}
+            s=unhex(p[0]);out=unhex(p[1]);
+            if(s===null||!validText(s)||bucket(s)!==ident||!out||out.length>12000||s===out){warmErrors++;continue;}
+            if(!own.call(cache,key(s))){
+                cache[key(s)]=out;warmSources[key(s)]=true;outputs[key(out)]=true;
+                delete queue[key(s)];
+            }
+        }
+        var left=[];for(i=0;i<order.length;i++)if(own.call(queue,key(order[i])))left.push(order[i]);order=left;
+    }
     function receive(expected){
         replyReads++;
         var raw=read('reply.txt',cap);
@@ -102,7 +141,7 @@
             s=unhex(fields[0]);out=fields[1]==='-'?'':unhex(fields[1]);
             if(s===null||!validText(s)||out===null||out.length>12000||own.call(seen,key(s))){replyErrors++;continue;}
             seen[key(s)]=true;
-            if(!own.call(cache,key(s))){cache[key(s)]=out;replyRows++;}
+            if(!own.call(cache,key(s))){cache[key(s)]=out;replyRows++;if(out)outputs[key(out)]=true;}
             delete queue[key(s)];
         }
         // Acknowledge only a structurally complete frame. Invalid individual
@@ -121,9 +160,10 @@
         raw=read('control.txt',2048);
         if(raw){
             h=raw.replace(/\r?\n$/,'').split('\t');
-            if(h.length===11&&h[0]==='SRPG_LIVE3'&&/^[0-9a-f]{32}$/.test(h[1])&&/^[0-9]+$/.test(h[10])&&Math.abs(t-Number(h[10]))<6000){
-                if(session!==h[1]){session=h[1];seq=0;rev=0;lastToggle=Number(h[9]);gateUsed=false;ack='';cache={};queue={};order=[];appliedSources={};}
+            if(h.length===12&&(/^(?:-|warm-[0-9a-f]{16})$/).test(h[11])&&h[0]==='SRPG_LIVE3'&&/^[0-9a-f]{32}$/.test(h[1])&&/^[0-9]+$/.test(h[10])&&Math.abs(t-Number(h[10]))<6000){
+                if(session!==h[1]){session=h[1];seq=0;rev=0;lastToggle=Number(h[9]);gateUsed=false;ack='';cache={};queue={};order=[];appliedSources={};warmLoaded={};warmSources={};warmSeen={};outputs={};}
                 connected=true;lastHeartbeat=t;scanDone=h[3]==='1';initialDone=h[4]==='1';
+                if(warmName!==h[11]){warmName=h[11];warmLoaded={};}
                 accepted=Number(h[5])||0;pending=Number(h[6])||0;errors=Number(h[7])||0;ready=h[8]==='1';
                 if(Number(h[9])!==lastToggle){
                     var delta=Number(h[9])-lastToggle;
@@ -143,7 +183,7 @@
                 try{lines.push(encodeURIComponent(s));refs.push(s);}catch(ignore){}
             }
             var next=seq+1;
-            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique].join('\t');
+            var head=['SRPG_LIVE_REQUEST3',session,next,lines.length,observed,applied,hud,hooks,ack||'none',replyRows,replyErrors,fitRejected,lookupHits,messageApplied,maxTick,replyBytes,toggles,replyApplied,rev,replyReads,replyHeaderErrors,replyMissing,replyUnique,warmReads,warmHits,warmUnique,warmErrors,scrollApplied].join('\t');
             if(write('requests.txt',head+'\n'+lines.join('\n')+(lines.length?'\n':''))){
                 seq=next;lastSend=t;
             }
@@ -201,16 +241,26 @@
         MessageAnalyzer.setMessageAnalyzerText=function(text){
             // No per-dialog pause and no parser reset. Prefetched memory
             // is available before a scene; a cache miss renders normally.
-            var out=value(text),r=setter.call(this,out);
+            var out=value(text,true),r=setter.call(this,out);
             if(out!==text){countApplied(text,out);messageApplied++;}
             return r;
+        };
+        hooks++;
+    }
+    function wrapScroll(){
+        if(typeof ScrollTextView==='undefined'||typeof ScrollTextView._prepareMemberData!=='function')return;
+        var prepare=ScrollTextView._prepareMemberData;
+        ScrollTextView._prepareMemberData=function(){
+            var result=prepare.apply(this,arguments),s=this._text,out=value(s,true);
+            if(typeof s==='string'&&out!==s){this._text=out;countApplied(s,out);scrollApplied++;}
+            return result;
         };
         hooks++;
     }
     function drawHud(){
         if(typeof TextRenderer==='undefined')return;
         try{
-            var gm=root.getGraphicsManager(),font=TextRenderer.getDefaultFont(),w=root.getGameAreaWidth(),width=Math.min(w-12,gate?310:(expanded?286:192)),x=Math.max(6,w-width-6),height=gate?118:(expanded?130:29);
+            var gm=root.getGraphicsManager(),font=TextRenderer.getDefaultFont(),w=root.getGameAreaWidth(),width=Math.min(w-12,gate?310:(expanded?286:192)),x=Math.max(6,w-width-6),height=gate?118:(expanded?153:29);
             gm.fillRange(x,6,width,height,0x14263a,224);
             gm.drawText(x+8,11,connected?'IA Traductora | F10':'IA Traductora | sin enlace',width-12,0xffffff,255,font);
             if(gate){
@@ -221,7 +271,8 @@
                 gm.drawText(x+8,36,'Listos: '+accepted+' | Pendientes: '+pending,width-12,0xffffff,255,font);
                 gm.drawText(x+8,59,'Capturados: '+observed+' | Aplicados: '+applied,width-12,0xffffff,255,font);
                 gm.drawText(x+8,82,'Recibidos: '+replyRows+' | No caben: '+fitRejected,width-12,0xffffff,255,font);
-                gm.drawText(x+8,105,'OPUS distintos: '+replyUnique+' | Fallos: '+(errors+replyErrors+replyHeaderErrors),width-12,0xffffff,255,font);
+                gm.drawText(x+8,105,'OPUS distintos: '+replyUnique+' | Memoria: '+warmUnique,width-12,0xffffff,255,font);
+                gm.drawText(x+8,128,'Fallos: '+(errors+replyErrors+replyHeaderErrors+warmErrors),width-12,0xffffff,255,font);
             }
             hud++;
         }catch(e){}
@@ -236,7 +287,7 @@
             wrapDraw('drawRangeText',2,3,5,false,0);
             wrapDraw('drawRangeAlphaText',2,3,6,false,0);
             wrapDraw('drawCharText',2,3,5,true,-1);
-            wrapMessage();
+            wrapMessage();wrapScroll();
             if(typeof TitleCommand!=='undefined'){
                 var commands=[TitleCommand.NewGame,TitleCommand.Continue],i;
                 for(i=0;i<commands.length;i++)if(commands[i]&&typeof commands[i].openCommand==='function'){
@@ -244,10 +295,10 @@
                 }
             }
         }
-        return setup.apply(this,arguments);
+        tick();return setup.apply(this,arguments);
     };
     ScriptCall_Move=function(scene,commandType){
-        tick();
+        warmBudget=3;tick();
         if(typeof SceneType!=='undefined'&&(scene===SceneType.REST||scene===SceneType.BATTLESETUP||scene===SceneType.FREE))startGate();
         if(holding()&&typeof MoveResult!=='undefined')return MoveResult.CONTINUE;
         return move.apply(this,arguments);

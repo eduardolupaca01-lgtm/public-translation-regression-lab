@@ -36,10 +36,10 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(SrpgError):native_prefix(game,r)
     def test_request_contract(self):
         nonce='a'*32
-        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3'])+'\nOpen%20the%20door\n').encode()
+        raw=('\t'.join(['SRPG_LIVE_REQUEST3',nonce,'1','1','2','3','4','5','done','6','0','1','2','1','10','100','1','3','1','1','0','0','3','4','5','6','0','1'])+'\nOpen%20the%20door\n').encode()
         seq,texts,counts,ack=parse_request(raw,nonce,0)
         self.assertEqual(texts,['Open the door']);self.assertEqual(counts['reply_revision'],1)
-        self.assertEqual(counts['reply_unique'],3)
+        self.assertEqual(counts['reply_unique'],3);self.assertEqual(counts['warm_unique'],6);self.assertEqual(counts['scroll_applied'],1)
         self.assertIsNone(parse_request(raw,'b'*32,0));self.assertIsNone(parse_request(raw,nonce,1));self.assertIsNone(parse_request(raw[:-1],nonce,0))
         result,keys=reply_frame(nonce,1,[('Open the door','Abre la puerta'),('Untranslated','')])
         self.assertEqual(keys,('Open the door','Untranslated'))
@@ -84,4 +84,30 @@ class NativeTests(unittest.TestCase):
             (retired/'inplace.json').write_text(json.dumps(r))
             self.assertTrue(marker_ok(state,r))
             self.assertEqual(json.loads((state/'initial-scan.json').read_text()),expected)
+    def test_persistent_pages_and_exact_game_identity(self):
+        from srpg_warm_index import publish_index,index_folder,bucket,valid_pair,display_term
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);r={'data_sha256':'a'*64,'original_sha256':'b'*64}
+            entries={'Open the door':'Abre la puerta','\u3053\u3093\u306b\u3061\u306f':'Hola','Healing potion - 10':'- 10'}
+            folder,n=publish_index(root,r,entries)
+            self.assertEqual(n,2);self.assertEqual(index_folder(root,r),(folder,2))
+            self.assertEqual(index_folder(root,dict(r,original_sha256='c'*64)),('-',0))
+            p=root/'live'/folder/(str(bucket('Open the door'))+'.txt')
+            self.assertIn('Abre la puerta'.encode('utf-16be').hex(),p.read_text())
+            self.assertFalse(valid_pair('Healing potion - 10','- 10'))
+            self.assertEqual(display_term('\u547d\u4e2d'),'Acierto')
+            self.assertEqual(display_term('\u6cbb\u7642\u85ac - 10'),'Medicina - 10')
+            next_folder,n=publish_index(root,r,{'Next scene':'Siguiente escena'})
+            self.assertEqual(n,1);self.assertNotEqual(next_folder,folder)
+            self.assertFalse((root/'live'/folder).exists())
+    def test_event_neighbor_promotion(self):
+        from srpg_native_live import LiveWork,event_neighbors
+        value={'events':[{'pages':[{'commands':[{'type':'message','data':['First message']},{'type':'choice','data':['Continue','Back']},{'type':'message','data':['Next scene']}]}]},{'pages':[{'commands':[{'type':'message','data':['Unrelated message']}]}]}]}
+        values={'map.json':value}
+        w=LiveWork(Path('.'),{},values,None,None)
+        w.neighbors=event_neighbors(values)
+        w.visible('First message')
+        self.assertEqual(list(w.urgent),['First message','Continue','Back','Next scene'])
+        self.assertNotIn('Unrelated message',w.pending)
+        w.visible('First message');self.assertEqual(len(w.urgent),4)
 if __name__=='__main__':unittest.main()

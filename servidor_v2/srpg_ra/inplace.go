@@ -186,16 +186,16 @@ func copyLauncherBack(root,game string)error{
 func InPlaceStatus(selected string)string{
     game:=filepath.Dir(selected);r,e:=ReadInPlace(game);if e!=nil{return "["+e.Error()+"]"}
     if _,e=VerifyInPlace(game,r.Active);e!=nil{return "["+e.Error()+"]"}
-    s:="[SRPG_PROFILE] SDTS 1209 | SRPG RA07 experimental | archivo original y partidas originales."
+    s:="[SRPG_PROFILE] SDTS 1209 | SRPG RA08 experimental | archivo original y partidas originales."
     if !r.Active{return s+"\r\n[SRPG_RESTORED] data.dts original verificado; memoria conservada."}
     s+=fmt.Sprintf("\r\n[SRPG_NATIVE_INSTALLED] %d catalogos; sin segundo juego. Abrir %s.",len(r.Catalog),r.LaunchName())
     raw,e:=readSmall(filepath.Join(State(game),"inplace-status.json"),32<<10);if e!=nil{return s+"\r\n[SRPG_PREPARATION_PENDING] Instalado; abre el lanzador para preparar traducciones."}
     var report struct{Schema string `json:"schema"`;Phase string `json:"phase"`;Error string `json:"error"`;Counts map[string]int `json:"counts"`}
     if json.Unmarshal(raw,&report)!=nil||report.Schema!=InPlaceSchema{return s+"\r\n[SRPG_REPORT_INVALID]"}
     switch report.Phase{case "preparing","prepared","playing","stopped","restored","failed","native-starting","native-connected","native-not-observed":s+="\r\n[SRPG_LAST_REPORT] "+report.Phase}
-    for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields","opus_calls","opus_call_errors","service_deferred","quality_errors","unsupported_text","captured","applied","hud","hooks","scan_complete","initial_complete","pending","static_fallback","reply_rows","reply_errors","fit_rejected","lookup_hits","message_applied","max_tick_ms","reply_bytes","f10_toggles","reply_applied","reply_revision","reply_reads","reply_header_errors","reply_missing","reply_unique","reply_published","reply_acked","reply_retries","warm_seed_fields","warm_seed_texts"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
+    for _,n:=range []string{"candidates","ready","memory","glossary","rejected","deferred","published","applied_fields","opus_calls","opus_call_errors","service_deferred","quality_errors","unsupported_text","captured","applied","hud","hooks","scan_complete","initial_complete","pending","static_fallback","reply_rows","reply_errors","fit_rejected","lookup_hits","message_applied","max_tick_ms","reply_bytes","f10_toggles","reply_applied","reply_revision","reply_reads","reply_header_errors","reply_missing","reply_unique","reply_published","reply_acked","reply_retries","warm_seed_fields","warm_seed_texts","warm_reads","warm_hits","warm_unique","warm_errors","scroll_applied","warm_index_rows","warm_index_failed","static_snapshot","static_snapshot_failed"}{if x,ok:=report.Counts[n];ok&&x>=0&&x<=10000000{s+=fmt.Sprintf(" | %s: %d",n,x)}}
     if report.Error!=""&&strings.HasPrefix(report.Error,"SRPG_")&&len(report.Error)<100&&strings.IndexFunc(report.Error,func(r rune)bool{return !(r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='_')})<0{s+="\r\n["+report.Error+"]"}
-    if r.LauncherName==LiveLauncher{return s+"\r\nRA07: reply_rows/reply_acked confirman recepcion; reply_unique cuenta textos OPUS distintos dibujados. No certifica cobertura total."}
+    if r.LauncherName==LiveLauncher{return s+"\r\nRA08: reply_unique y warm_unique cuentan textos distintos por enlace y memoria; scroll_applied identifica narrativa desplazable. No certifica cobertura total."}
     return s+"\r\nTraduccion estatica de datos nativos; presentacion no certificada."
 }
 
