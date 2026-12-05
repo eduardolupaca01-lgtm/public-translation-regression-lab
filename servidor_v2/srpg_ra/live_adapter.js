@@ -81,13 +81,13 @@
         }
     }
     function startGate(){
-        if(!connected||initialDone||gateUsed)return;
+        if(!connected||!ready||initialDone||gateUsed)return;
         gateUsed=true;gate=now();
     }
     function holding(){
         if(!gate)return false;
         var t=now(),elapsed=t-gate;
-        if(!connected){gate=0;return false;}
+        if(!connected||!ready){gate=0;ack='skip';return false;}
         if(elapsed>=25000||(scanDone&&ready&&pending===0)){
             ack=scanDone?'done':'skip';gate=0;return false;
         }

@@ -47,7 +47,12 @@ def script_plan(raw,section,offset):
     if p+4>len(section):fail('LIVE_MATERIAL_BOUNDS')
     n=word(section,p);p+=4
     if n>4096:fail('LIVE_MATERIAL_BOUNDS')
-    for _ in range(n):string();string()
+    for _ in range(n):
+        string() # material name is UTF-16; contents can be opaque binary
+        if p+4>len(section):fail("LIVE_MATERIAL_BOUNDS")
+        size=word(section,p);p+=4
+        if p+size>len(section):fail("LIVE_MATERIAL_BOUNDS")
+        p+=size
     if p!=len(section) or len(evidence)!=6:fail('LIVE_PROFILE_UNSUPPORTED')
     script_offset=168+word(raw,164)
     if script_offset+len(section)!=offset:fail('LIVE_SCRIPT_OFFSET')
@@ -176,19 +181,25 @@ class LiveWork:
     def __init__(self,root,r,values,factory,quality):
         self.root=root;self.r=r;self.values=values;self.factory=factory;self.quality=quality
         self.lock=threading.RLock();self.stop=threading.Event();self.wake=threading.Event()
-        self.cache={};self.outputs=set();self.pending={};self.background=collections.deque();self.urgent=collections.deque()
+        self.cache={};self.outputs=set();self.pending={};self.background=collections.deque();self.urgent=collections.deque();self.urgent_set=set()
         self.counts={k:0 for k in ('candidates','ready','memory','glossary','rejected','opus_calls','opus_call_errors','service_deferred','quality_errors','unsupported_text','captured','applied','hud','hooks','scan_complete','initial_complete','pending')}
         self.version=0;self.scan=False;self.error=None
     def add(self,text,urgent=False):
         la=lang(text)
-        if not la:return
         with self.lock:
-            if text in self.cache or text in self.outputs:return
+            if text in self.cache:return
+            if not la or text in self.outputs:
+                # A terminal identity response releases the native queue slot
+                # without ever sending an already translated output to OPUS.
+                if urgent and len(self.cache)+len(self.pending)<50000:self.put(text,'')
+                return
             if text in self.pending:
-                if urgent:self.urgent.append(text)
+                if urgent and text not in self.urgent_set:
+                    self.urgent.append(text);self.urgent_set.add(text)
             elif len(self.cache)+len(self.pending)<50000:
                 self.pending[text]=la
-                (self.urgent if urgent else self.background).append(text)
+                if urgent:self.urgent.append(text);self.urgent_set.add(text)
+                else:self.background.append(text)
             self.wake.set()
     def put(self,s,out):
         self.cache[s]=out or ''
@@ -219,6 +230,7 @@ class LiveWork:
                     batch=[]
                     while len(batch)<6 and (self.urgent or self.background):
                         q=self.urgent if self.urgent else self.background;s=q.popleft()
+                        self.urgent_set.discard(s)
                         la=self.pending.get(s)
                         if la and all(v!=s for _,v in batch):batch.append((la,s))
                     self.wake.clear()
@@ -305,8 +317,23 @@ def run_live(game,engine,factory,quality):
             time.sleep(.2)
         work.stop.set();work.wake.set();thread.join(20)
         _,_,pending,counts,_=work.snapshot();counts['pending']=pending;counts['initial_complete']=int(initial)
-        report('stopped' if last_beat else 'native-not-observed',counts)
         if thread.is_alive():fail('WORKER_SHUTDOWN_PENDING')
+        # A released host may deny COM. Preserve a useful, verified static
+        # fallback on the *closed* original archive, never while it is open.
+        # Do not label this as dynamic capture or a successful native HUD.
+        if not last_beat:
+            from srpg_inplace_runtime import build_snapshot
+            _,cache,_,_,_=work.snapshot()
+            entries={s:v for s,v in cache.items() if v}
+            current=read_state(root,game/'data.dts')
+            if len(entries)>current.get('published',0):
+                try:
+                    build_snapshot(game,root,r,values,entries,counts)
+                    counts['static_fallback']=1
+                except Exception:
+                    work.error=work.error or 'SRPG_STATIC_FALLBACK_NOT_APPLIED'
+            work.error=work.error or 'SRPG_NATIVE_LINK_NOT_OBSERVED'
+        report('stopped' if last_beat else 'native-not-observed',counts)
     except Exception as e:
         error=str(e) if isinstance(e,SrpgError) and re.fullmatch('SRPG_[A-Z0-9_]{1,90}',str(e)) else 'SRPG_LIVE_SESSION_FAILED'
         if work:work.error=work.error or error

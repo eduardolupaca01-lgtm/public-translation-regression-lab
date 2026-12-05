@@ -9,7 +9,7 @@ from unittest.mock import patch
 class NativeTests(unittest.TestCase):
     def fixture(self,root):
         script='function ScriptCall_Setup(){} function ScriptCall_Move(){} function ScriptCall_Draw(){} var TextRenderer={}; var MessageAnalyzer={setMessageAnalyzerText:function(){}}; TitleCommand.NewGame;'
-        section=struct.pack('<I',1)+wide('fixture.js')+wide(script)+struct.pack('<I',1)+wide('material.txt')+wide('unchanged')
+        section=struct.pack('<I',1)+wide('fixture.js')+wide(script)+struct.pack('<I',1)+wide('material.txt')+struct.pack('<I',3)+b'\x00\xff\x01'
         h=bytearray(168);h[:4]=b'SDTS';struct.pack_into('<5I',h,4,1,1209,1,63,len(section)+256)
         struct.pack_into('<I',h,164,256)
         prefix=bytes(h)+b'R'*256+section;raw=prefix+b'X'*64

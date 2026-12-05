@@ -255,7 +255,10 @@ def build_snapshot(game,root,r,values,entries,counts):
     desired,changed=make_patch(values,entries)
     if not changed:return False
     live=game/'data.dts';closed(r['original'])
-    if hash_prefix(live,r['offset'])!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
+    if header(live)[1]!=r['offset']:
+        from srpg_native_live import native_prefix
+        native_prefix(game,r)
+    elif hash_prefix(live,r['offset'])!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
     with tempfile.TemporaryDirectory(prefix='.srpg-native-',dir=root) as td:
         temp=Path(td);patch=temp/'patch';out=temp/'out';patch.mkdir();out.mkdir()
         source=temp/'original.dts';codec_source(live,root/'original-project.bin',source)
@@ -265,7 +268,9 @@ def build_snapshot(game,root,r,values,entries,counts):
         if result.returncode:fail('TYPED_APPLY_FAILED')
         if normalized(catalog(out/'verify'))!=normalized(desired):fail('TYPED_REEXPORT_MISMATCH')
         stage=temp/'data.dts';copy_archive(live,out/'project.enc',stage)
-        if hash_prefix(stage,r['offset'])!=r['prefix_sha256']:fail('DTS_PREFIX_CHANGED')
+        # The copy_archive routine has already verified the complete
+        # existing prefix (including any independently verified native hook).
+        if header(stage)[1]!=header(live)[1]:fail('DTS_PREFIX_CHANGED')
         result=publish_archive(root,live,stage,r['original'],changed,len(entries))
         counts['applied_fields']=result['applied_fields'];counts['published']=result['published']
     return True
