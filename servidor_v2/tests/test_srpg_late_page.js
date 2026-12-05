@@ -36,12 +36,21 @@ view.drawMessageView();assert.equal(shown.at(-1),'Trai\n');assert.equal(created,
 for(const line of original._textLineArray)line.currentIndex=line.text.length;
 const state=JSON.stringify(original._textLineArray);view.drawMessageView();assert.equal(shown.at(-1),'Mensaje de prueba\nAbre la puerta');
 view.drawMessageView();assert.equal(created,1);assert.equal(JSON.stringify(original._textLineArray),state);assert.equal(original._totalText,'Training message\nOpen the door');
+// Color continues across lines/pages. A raw-index host may differ in its
+// base indices; unique exact native lines are still a safe presentation key.
+const colored='\\C[2]First colored line\nSecond colored line',colorOut='\\C[2]Primera línea\nSegunda línea';
+m.setMessageAnalyzerText(colored);
+original._textLineArray=[original._textLineArray[1]];original._textLineArray[0].baseIndex=999;
+original._textLineArray[0].currentIndex=original._textLineArray[0].text.length;
+reply(colored,colorOut);t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();
+assert.equal(shown.at(-1),'Segunda línea');assert.equal(created,2);
+assert.equal(original._textLineArray[0].text,'Second colored line');
 // A timed control must never be processed a second time through the shadow.
 const timed='Wait\\W[10] please';m.setMessageAnalyzerText(timed);for(const line of original._textLineArray)line.currentIndex=line.text.length;
-reply(timed,'Espera\\W[10] por favor');t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();assert.equal(created,1);
+reply(timed,'Espera\\W[10] por favor');t+=600;control();c.ScriptCall_Move(3,0);view.drawMessageView();assert.equal(created,2);
 reply('Short label','Texto más largo');t+=600;control();c.ScriptCall_Move(3,0);
 c.TextRenderer.drawText(0,0,'Short label',130,0,big);assert.equal(fitDraw.s,'Texto más largo');assert.equal(fitDraw.font,small);assert.equal(fitDraw.l,130);
 t+=600;control();c.ScriptCall_Move(3,0);
 const h=files[base+'requests.txt'].split('\n')[0].split('\t');
-assert.equal(Number(h[28]),1);assert.equal(Number(h[29]),1);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);assert.equal(Number(h[34]),1);
+assert.equal(Number(h[28]),2);assert.equal(Number(h[29]),2);assert.equal(Number(h[32]),3);assert.equal(Number(h[33]),37);assert.equal(Number(h[34]),1);assert(Number(h[36])>=1);assert(Number(h[40])>=1);
 console.log('SRPG_NATIVE_LATE_PAGE_NO_PARSER_RESET_PASS_NOT_GAMEPLAY');

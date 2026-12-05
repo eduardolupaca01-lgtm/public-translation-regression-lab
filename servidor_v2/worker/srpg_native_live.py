@@ -1,4 +1,4 @@
-"""SRPG RA09: typed startup priority, scene hints and late native pages.
+"""SRPG RA10: typed startup priority, scene hints and late native pages.
 Only supported SDTS 1209 releases with the expected native script lifecycle.
 No game process injection, network access, executable patch, or save writes.
 """
@@ -12,13 +12,13 @@ from srpg_inplace_runtime import (verified_receipt,closed,write_json,read_state,
     locations,lang,glossary,translate_group,NativeMemory,SCHEMA,POLICY,STATE)
 from srpg_live_payload import ADAPTER
 from srpg_warm_index import valid_pair,display_term,memory_entries,publish_index,index_folder
-from srpg_priority import ordered_sources,scene_sources,canonical,aliases,import_recovery,font_fit_bytes
+from srpg_priority import ordered_sources,scene_sources,canonical,aliases,import_recovery,export_recovery,font_fit_bytes
 PLAN_SCHEMA='servidor-srpg-live-script-v1'
-NAME='zz_Servidor_SRPG_RA09.js'
+NAME='zz_Servidor_SRPG_RA10.js'
 MAX_SCRIPT=32*1024*1024
 MAX_REPLY=96*1024
 PREFETCH_ROWS=32
-TELEMETRY=('captured','applied','hud','hooks','reply_rows','reply_errors','fit_rejected','lookup_hits','message_applied','max_tick_ms','reply_bytes','f10_toggles','reply_applied','reply_revision','reply_reads','reply_header_errors','reply_missing','reply_unique','warm_reads','warm_hits','warm_unique','warm_errors','scroll_applied','late_pages','late_unique','message_missing','fit_unique','scene_hint','map_hint','fit_recovered')
+TELEMETRY=('captured','applied','hud','hooks','reply_rows','reply_errors','fit_rejected','lookup_hits','message_applied','max_tick_ms','reply_bytes','f10_toggles','reply_applied','reply_revision','reply_reads','reply_header_errors','reply_missing','reply_unique','warm_reads','warm_hits','warm_unique','warm_errors','scroll_applied','late_pages','late_unique','message_missing','fit_unique','scene_hint','map_hint','fit_recovered','late_waiting','late_controls','late_geometry','late_parser','late_fit','focus_sent')
 def fail(code):raise SrpgError('SRPG_'+code)
 def word(b,p):return struct.unpack_from('<I',b,p)[0]
 def wide(s):
@@ -155,12 +155,12 @@ def parse_request(raw,nonce,last):
     if len(raw)>128*1024 or not raw.endswith(b'\n'):return None
     try:
         rows=raw.decode('ascii').splitlines();h=rows[0].split('\t')
-        if len(h)!=35 or h[0]!='SRPG_LIVE_REQUEST3' or h[1]!=nonce:return None
+        if len(h)!=41 or h[0]!='SRPG_LIVE_REQUEST3' or h[1]!=nonce:return None
         seq,n=map(int,h[2:4])
         if not last<seq<=1000000000 or not 0<=n<=8 or len(rows)!=n+1 or h[8] not in ('none','done','skip'):return None
-        counters=list(map(int,h[4:8]+h[9:35]))
+        counters=list(map(int,h[4:8]+h[9:41]))
         if len(counters)!=len(TELEMETRY) or not all(0<=x<=1000000000 for x in counters):return None
-        if counters[-3]>3 or counters[-2]>65536:return None
+        if counters[-9]>3 or counters[-8]>65536:return None
         texts=[unquote(x,encoding='utf-8',errors='strict') for x in rows[1:]]
         if any(not t or len(t.encode('utf-16le'))//2>4800 or '\0' in t for t in texts):return None
         return seq,texts,dict(zip(TELEMETRY,counters)),h[8]
@@ -267,6 +267,7 @@ def persist_memory(game,root,r,values,counts,initial=False):
             import_legacy_memory(root,mem,r)
             counts['recovery_rows']=import_recovery(game,mem,r,values)
         entries=memory_entries(mem)
+        counts['recovery_saved']=export_recovery(game,r,values,entries)
         current_folder,old_count=index_folder(root,r)
         if initial or current_folder=='-' or counts.get('ready',0)>0:
             _,n=publish_index(root,r,entries)
@@ -302,17 +303,20 @@ def event_neighbors(values):
             if len(path)>=3 and path[-2]=='data':
                 groups.setdefault((name,path[:-3]),[]).append(source)
     result={}
+    ambiguous=set()
     for group in groups.values():
         for i,s in enumerate(group):
-            if len(result)>=50000:break
-            if s not in result:result[s]=tuple(dict.fromkeys(group[i+1:i+7]))
-    return result
+            if s not in result and len(result)>=50000:break
+            following=tuple(dict.fromkeys(group[i+1:i+13]))
+            if s in result and result[s]!=following:ambiguous.add(s)
+            elif s not in result:result[s]=following
+    return {s:v for s,v in result.items() if s not in ambiguous}
 
 class LiveWork:
     def __init__(self,root,r,values,factory,quality):
         self.root=root;self.r=r;self.values=values;self.factory=factory;self.quality=quality
         self.lock=threading.RLock();self.stop=threading.Event();self.wake=threading.Event()
-        self.cache={};self.delivery=[];self.outputs=set();self.neighbors={};self.hinted=set();self.alias={};self.visible_queue=collections.deque();self.visible_set=set();self.last_context=None;self.pending={};self.background=collections.deque();self.urgent=collections.deque();self.urgent_set=set()
+        self.cache={};self.delivery=[];self.outputs=set();self.neighbors={};self.hinted=set();self.alias={};self.visible_queue=collections.deque();self.visible_set=set();self.last_context=None;self.last_focus=None;self.reverse_outputs={};self.pending={};self.background=collections.deque();self.urgent=collections.deque();self.urgent_set=set()
         self.counts={k:0 for k in ('candidates','ready','memory','glossary','rejected','opus_calls','opus_call_errors','service_deferred','quality_errors','unsupported_text','captured','applied','hud','hooks','scan_complete','initial_complete','pending')}
         self.version=0;self.scan=False;self.error=None
     def add(self,text,urgent=False):
@@ -333,12 +337,20 @@ class LiveWork:
                 else:self.background.append(text)
             self.wake.set()
     def resolve(self,text):
-        return text if text in self.cache or text in self.pending else self.alias.get(canonical(text),text)
-    def visible(self,text):
+        if text in self.cache or text in self.pending:return text
+        k=canonical(text)
+        return self.alias.get(k) or self.reverse_outputs.get(k) or text
+    def visible(self,text,focus=False):
         with self.lock:text=self.resolve(text)
         self.add(text,True)
         with self.lock:
-            if text in self.pending and text not in self.visible_set:
+            if focus and self.last_focus!=text:
+                self.last_focus=text
+                if text in self.pending:
+                    if text in self.visible_set:
+                        with contextlib.suppress(ValueError):self.visible_queue.remove(text)
+                    self.visible_queue.appendleft(text);self.visible_set.add(text)
+            elif text in self.pending and text not in self.visible_set:
                 self.visible_queue.append(text);self.visible_set.add(text)
             if text in self.hinted or len(self.hinted)>=50000:return
             self.hinted.add(text);following=self.neighbors.get(text,())
@@ -355,6 +367,9 @@ class LiveWork:
         self.cache[s]=out or ''
         if out:
             self.outputs.add(out)
+            normalized=canonical(out)
+            if normalized not in self.reverse_outputs:self.reverse_outputs[normalized]=s
+            elif self.reverse_outputs[normalized]!=s:self.reverse_outputs[normalized]=None
             if previous!=out:self.delivery.append(s)
         self.pending.pop(s,None);self.version+=1
     def run(self):
@@ -363,6 +378,8 @@ class LiveWork:
             mem=NativeMemory(self.root,self.r['original_sha256']+':'+self.r['data_sha256'])
             import_legacy_memory(self.root,mem,self.r)
             texts=ordered_sources(self.values)
+            imported=import_recovery(self.root.parent.parent,mem,self.r,self.values,set(texts))
+            with self.lock:self.counts['recovery_rows']=imported
             with self.lock:self.neighbors=event_neighbors(self.values);self.alias=aliases(texts)
             for s in texts:
                 if self.stop.is_set():return
@@ -467,7 +484,7 @@ def run_live(game,engine,factory,quality,install_only=False):
                     last_seq,latest,telemetry,ack=request;last_beat=clock
                     with work.lock:work.counts.update(telemetry)
                     pump.acknowledge(telemetry['reply_revision'])
-                    for s in latest:work.visible(s)
+                    for i,s in enumerate(latest):work.visible(s,focus=i==0)
                     work.context(telemetry['scene_hint'],telemetry['map_hint'])
                     if ack=='done' and work.scan and not initial:
                         write_json(root/'initial-scan.json',{'schema':'srpg-initial-scan-v1','game':r['data_sha256'],'policy':POLICY});initial=True

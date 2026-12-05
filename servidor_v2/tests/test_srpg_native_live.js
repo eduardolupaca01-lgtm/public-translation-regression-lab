@@ -32,7 +32,7 @@ t+=25000;control(false);assert.equal(c.ScriptCall_Move(0,0),7);t+=800;control(tr
 c.TextRenderer.drawText(1,2,'Open the door',200,0,1);
 c.MessageAnalyzer.setMessageAnalyzerText('Unknown line');assert.equal(messages.at(-1),'Unknown line');
 assert.equal(c.MessageAnalyzer.moveMessageAnalyzer(),8);assert.equal(moveCount,1);
-t+=400;control(true);c.ScriptCall_Move(0,0);assert(request().rows.includes('Open the door'));
+t+=400;control(true);c.ScriptCall_Move(0,0);assert(request().rows.includes('Open the door'));assert.equal(request().rows[0],'Unknown line');
 // Prefetched dialogue has never been requested; still usable at first draw.
 reply({'Open the door':'Abre la puerta','Thank you':'Gracias','Next scene':'Siguiente escena'},true);
 t+=600;control(true,1);c.ScriptCall_Move(0,0);
