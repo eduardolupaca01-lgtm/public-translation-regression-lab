@@ -82,7 +82,7 @@ def run(a,mode):
                 check(validate(src,value),"R49_REAL_OPUS_CASE_"+str(i+1))
                 if i==1:check(re.search(r"regal|obsequi|present|don",value,re.I),"R49_REAL_OPUS_GIFT_CONTEXT")
                 if i>=3:check(not re.search(r"\bsemanas?\b",value,re.I),"R50_PLAYTHROUGH_CONTEXT")
-                if i==3:check(re.search(r"dificult|desaf|nivel",value,re.I),"R50_DIFFICULTY_CONTEXT")
+                if i==3:check(re.search(r"(?:m[aá]s\s+(?:dif[ií]cil|complicad[oa]|exigente)|(?:dificultad|nivel|desaf[ií]o).{0,70}(?:aument|sub|increment|mayor|m[aá]s\s+alt)|(?:aument|sub|increment|mayor|m[aá]s\s+alt).{0,70}(?:dificultad|nivel|desaf[ií]o))",value,re.I),"R50_DIFFICULTY_CONTEXT")
         finally:stop(parent,process)
         db=root/"IA Traductora"/".local"/"Rpg"/"cache"/"translation-memory-v2.sqlite3"
         with closing(sqlite3.connect(db.resolve(strict=True).as_uri()+"?mode=ro",uri=True)) as c:

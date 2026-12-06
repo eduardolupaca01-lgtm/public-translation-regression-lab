@@ -28,7 +28,7 @@ def main():
     for i,(src,out) in enumerate(zip(CASES,values)):
         reason=ia.r50_quality_reason("ja",src,out)
         # The exact formerly failing case must remain part of the gate.
-        if reason or (i==1 and not re.search(r"regal|obsequi|present|don",out or "",re.I)) or (i==3 and not re.search(r"dificult|desaf|nivel",out or "",re.I)):
+        if reason or (i==1 and not re.search(r"regal|obsequi|present|don",out or "",re.I)) or (i==3 and not re.search(r"(?:m[aá]s\s+(?:dif[ií]cil|complicad[oa]|exigente)|(?:dificultad|nivel|desaf[ií]o).{0,70}(?:aument|sub|increment|mayor|m[aá]s\s+alt)|(?:aument|sub|increment|mayor|m[aá]s\s+alt).{0,70}(?:dificultad|nivel|desaf[ií]o))",out or "",re.I)):
             failed.append((i,src))
         print("R49_FIX2_AUTHORED_CASE "+json.dumps({"case":i+1,"translation":out,
              "quality":reason},ensure_ascii=True),flush=True)
