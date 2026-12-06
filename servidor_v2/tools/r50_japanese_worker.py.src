@@ -15,7 +15,7 @@ def r50_fixed(original):
         if b:change={"Aumenta":"Aumentan","Disminuye":"Disminuyen","Cambia":"Cambian"}[change]
         def term(v):return ("la " if v in ("vitalidad","defensa","velocidad") else "el ")+v
         return change+" "+term(a)+(" y "+term(b) if b else "")+" "+R50_LEXICON["subjects"][m[1]]+("." if m[5] else "")
-    m=re.fullmatch(r"([0-9０-９]{1,2})[周週]目や(.+?)(?:はこの難易度が)?おすすめ(。)?",original)
+    m=re.fullmatch(r"([0-9０-９]{1,2})[周週]目や(.+?)(?:に|はこの難易度が)?おすすめ(。)?",original)
     if m and m[2] in R50_LEXICON["conditions"]:
         return "Recomendado para la partida "+unicodedata.normalize("NFKC",m[1])+" o "+R50_LEXICON["conditions"][m[2]]+("." if m[3] else "")
     return None
@@ -66,7 +66,8 @@ def r50_variants(original):
     if r50_playthrough(original) and len(re.findall(r"[0-9０-９]+",original))==1:
         m=re.search(r"([0-9０-９]+)[周週]目",original)
         number=unicodedata.normalize("NFKC",m[1])
-        forms=[number+"周目",number+"回目のプレイ","第"+number+"回のプレイ"]
+        suffix=original[m.end():]
+        forms=[number+"周目",number+"回目","第"+number+"回"] if suffix.startswith("のプレイ") else [number+"周目",number+"回目のプレイ","第"+number+"回のプレイ"]
         variants.extend(original[:m.start()]+v+original[m.end():] for v in forms)
     # For rejected expressive text, remove only excessive repetition, not
     # words, native controls, quantities or the original cache identity.

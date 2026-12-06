@@ -51,7 +51,7 @@ function r50Fixed(raw){
     }
     // Complete conventional recommendation, with a known condition and an
     // explicit RPG replay count. No generic free-text substitutions.
-    m=/^([0-9０-９]{1,2})[周週]目や(.+?)(?:はこの難易度が)?おすすめ(。)?$/.exec(raw);
+    m=/^([0-9０-９]{1,2})[周週]目や(.+?)(?:に|はこの難易度が)?おすすめ(。)?$/.exec(raw);
     if(m&&r50Has(r50Lexicon.conditions,m[2])){
         var number=m[1].replace(/[０-９]/g,function(c){return String(c.charCodeAt(0)-65296);});
         return "Recomendado para la partida "+number+" o "+r50Lexicon.conditions[m[2]]+(m[3]?".":"");

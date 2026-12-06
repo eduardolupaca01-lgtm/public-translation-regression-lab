@@ -10,13 +10,16 @@ class R50Japanese(unittest.TestCase):
         self.assertEqual(ia.r50_fixed("味方の防御力が上昇する。"),"Aumenta la defensa del aliado.")
         src="2周目やチャレンジを楽しみたい時おすすめ。"
         self.assertEqual(ia.r50_fixed(src),"Recomendado para la partida 2 o si buscas un reto.")
+        self.assertEqual(ia.r50_fixed("2周目やチャレンジを楽しみたい時におすすめ。"),ia.r50_fixed(src))
+        self.assertEqual(ia.r50_fixed("2周目やチャレンジを楽しみたい時はこの難易度がおすすめ。"),ia.r50_fixed(src))
         self.assertIsNone(ia.r50_fixed("これは別の文章です。"))
         src="2周目のプレイです。"
         self.assertEqual(ia.r50_surface("ja",src,"Es la segunda partida."),"Es la partida 2.")
         self.assertEqual(ia.r50_surface("ja",src,"Es la tercera partida."),"Es la tercera partida.")
         self.assertIsNotNone(ia.r50_quality_reason("ja",src,"Es la semana 2."))
         self.assertIsNone(ia.r50_quality_reason("ja",src,"Es la partida 2."))
-        self.assertTrue(any("2回目" in x for x in ia.r50_variants(src)))
+        self.assertIn("2回目のプレイです。",ia.r50_variants(src))
+        self.assertFalse(any("のプレイのプレイ" in x for x in ia.r50_variants(src)))
     def test_semantic_cache_isolation(self):
         src="今日はいい天気です。";bad="Me encanta la tos fea.";good="Hoy hace buen tiempo."
         self.assertIsNone(ia.native_quality_reason("ja",src,bad))

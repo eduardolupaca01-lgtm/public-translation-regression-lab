@@ -1,7 +1,7 @@
 async function testR50JapaneseCoverage(){
     const root=path.join("/tmp","servidor-r50-neutral"),data=path.join(root,"data"),folder=path.join(root,"IA Traductora",".local","Rpg","cache");
     const journal=path.join(folder,"translations-ja-en-es-v2.jsonl");
-    const first="2周目やチャレンジを楽しみたい時おすすめ。",second="補正なし。";
+    const first="2周目やチャレンジを楽しみたい時におすすめ。",second="補正なし。";
     const bad="今日はいい天気です。";
     const records=[{schema:"ia-traductora-cache-v2",source:"ja",original:bad,translated:"Me encanta la tos fea.",composed:false},
         {schema:"ia-traductora-cache-v2",source:"ja",original:second,translated:"No hay compensación.",composed:false}];
