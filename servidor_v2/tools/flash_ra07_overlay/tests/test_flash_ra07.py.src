@@ -1,0 +1,57 @@
+"""Extensionless movies: real loopback, strict format admission, no asset leakage."""
+import hashlib,os,struct,tempfile,threading,unittest,urllib.request,urllib.error,zlib
+from pathlib import Path
+from test_flash_ra import fixture,Neural
+from test_flash_ra02 import zws
+from test_flash_ra05 import transition_fixture,TARGET,SOURCE
+from flash_ra_static import decoded_labels
+from flash_ra_runtime import Session,BridgeServer,extensionless_movie,prepare,FlashError
+
+class ExtensionlessTests(unittest.TestCase):
+    def test_real_local_movie_routes_and_negative_policy(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'main.swf').write_bytes(fixture(False));(root/'parts').mkdir()
+            raw=transition_fixture(False)
+            assets={'fws':raw,'cws':b'CWS'+raw[3:8]+zlib.compress(raw[8:]),'zws':zws(fixture(True))}
+            for name,data in assets.items():(root/'parts'/name).write_bytes(data)
+            bad={'plain':b'private text','fake':b'CWS\x07'+struct.pack('<I',64)+b'invalid compressed data',
+                 'truncated':assets['cws'][:-1],'bomb':b'CWS\x07'+struct.pack('<I',512<<20)+b'0123456789',
+                 'native':b'MZ'+b'\0'*64,'module.exe':assets['fws']}
+            for name,data in bad.items():(root/'parts'/name).write_bytes(data)
+            (root/'config').mkdir();(root/'config'/'movie').write_bytes(raw)
+            (root/'IA Traductora').mkdir();(root/'IA Traductora'/'movie').write_bytes(raw)
+            if os.name!='nt':(root/'parts'/'linked').symlink_to(root/'parts'/'fws')
+            s=Session(root,{'original_sha256':'a'*64,'backend':'AVM1'},lambda _:Neural(),lambda *a:None)
+            for source,out in TARGET.items():s.memory.put('en',source,out)
+            server=BridgeServer(s,root,'main.swf',fixture(False),'b'*64)
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            base=f'http://127.0.0.1:{server.server_port}/'+('b'*64)
+            def get(path):
+                with urllib.request.urlopen(base+'/'+path,timeout=10) as response:
+                    self.assertEqual(response.headers.get_content_type(),'application/x-shockwave-flash')
+                    return response.read()
+            try:
+                for path in ('game/parts/fws','game/parts/cws?cache=42','parts/cws'):
+                    self.assertEqual(decoded_labels(get(path)),{k:TARGET[v] for k,v in SOURCE.items()})
+                self.assertEqual(get('game/parts/zws'),assets['zws'])
+                self.assertEqual(s.status['asset_extensionless_served'],4)
+                denied=['game/parts/'+n for n in bad]+['game/config/movie','game/IA%20Traductora/movie','game/%2e%2e/parts/fws','game/parts/missing','game/parts/NUL']
+                if os.name!='nt':denied.append('game/parts/linked')
+                for path in denied:
+                    with self.subTest(path=path),self.assertRaises(urllib.error.HTTPError):get(path)
+                with self.assertRaises(urllib.error.HTTPError):
+                    urllib.request.urlopen(base.replace('b'*64,'c'*64)+'/game/parts/fws')
+                self.assertEqual(s.status['asset_extensionless_served'],4)
+                self.assertGreaterEqual(s.status['asset_extensionless_denied'],5)
+                for name,data in assets.items():self.assertEqual((root/'parts'/name).read_bytes(),data)
+                prepare(s,root,'main.swf',server)
+                self.assertEqual(s.status['inventory_extensionless'],3)
+            finally:server.shutdown();server.server_close();s.close()
+    def test_no_extension_does_not_admit_fake_swf(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'movie'
+            raw=fixture(False);p.write_bytes(raw+b'foreign tail')
+            with self.assertRaises(FlashError):extensionless_movie(p)
+            p.write_bytes(raw)
+            self.assertEqual(extensionless_movie(p),raw)
+if __name__=='__main__':unittest.main()
