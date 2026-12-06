@@ -1,0 +1,50 @@
+{
+  "worker/flash_ra_runtime.py": {
+    "before": "f30ab69de5b5e622494d98724f52f492b3ad5f01b042873a2e10227a9df3325c",
+    "after": "cfcb902b7c86a4b88d6e711948e7a15882f0835351a4a12165dc92501028f52d"
+  },
+  "flash_ra/install.go": {
+    "before": "919b73adfb18925fd9fbd26373a3ad201280d796309f400e36cedb50c364670a",
+    "after": "27796c4b9d6157b7030dc2d6a91fe47e306036c1b227e3e11bebd5c3d3eed510"
+  },
+  "flash_ra/detect.go": {
+    "before": "71e740287b598913fc13c12fe3754e25079dcb1850d94566b75fa8af1002be14",
+    "after": "2035a55ca4a0ee27cc714b7a6eea5a617a1067fc2dcf333bf2295403284e391e"
+  },
+  "flash_ra/launch_status.go": {
+    "before": "e0959c68974c43ddd19471621c52079ceb5c3d67ca64a6340fe86c5b28434205",
+    "after": "7c61fc8580b2321ce8ef8a5e691d29b164f0bed109ff7860059626742759c50e"
+  },
+  "cmd/servidor/flash_ra.go": {
+    "before": "2d312f6fe35376a3fd5133d679b08a8905e8d3ff35f890327fd8e7b4644045b4",
+    "after": "26a20ee8e2bec6f3bc5f7b191633c0e7fc64f86101a39c1517b7744da5279f9d"
+  },
+  "cmd/servidor/ui_flash_windows.go": {
+    "before": "2356dba207a01fd742fa9d2a58013666b98aa6e229de4009742ca0f79544a33b",
+    "after": "9b4b8199a3b794ff17be12cf6ea54cb8229f4b452599a072177bf9b1e876b8b2"
+  },
+  "flash_ra/as2/FlashRA1.as": {
+    "before": "16015ecba943fbdd93244f38cd3c827a377239c7ea309612a18f184fb9e46508",
+    "after": "1d3c7ebdc43d66f35f79cfb56e55665abd6d19599112c442b8ec00f07ed242ee"
+  },
+  "flash_ra/haxe/FlashRA.hx": {
+    "before": "b011afe5a2cd9d6d9c4ef6fc666aefcd4510a09110f98721c3966bb04b3c6fe7",
+    "after": "e3b70ae52aec9ccb92bc8e8e71b85fc6c11a71bb56ddebd30ad491dec97a8a37"
+  },
+  "tools/probe_flash_ra01_package.py": {
+    "before": "0dcf03c7dc1c7871b0b99a27a8ea012a22c8510705758f970b2ce7081c8cb0b0",
+    "after": "e752b02db641b8f6e2d12afcabaa373b2f7f3cf94d0db00b2b5f8fc2901b4f3b"
+  },
+  "tests/test_flash_ra07.py": {
+    "before": null,
+    "after": "6feccd24004843d8329928bc991c56ec5c9171d82bbd715c96a528bd498b0bab"
+  },
+  "flash_ra/ra07_test.go": {
+    "before": null,
+    "after": "9176e89cd7cdb1fa66f6d0d25299bc875038b534256c2ea1d483119e208a81df"
+  },
+  "tools/test_flash_ra07_loader.py": {
+    "before": null,
+    "after": "4e9bf6bd8c2545ed479847fb87b00f75bc0682b0e671a9f148edf5c9a6c38b76"
+  }
+}

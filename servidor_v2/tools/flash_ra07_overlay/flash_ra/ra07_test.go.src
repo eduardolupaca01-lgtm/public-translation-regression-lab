@@ -1,0 +1,46 @@
+package flashra
+
+import (
+    "bytes"
+    "encoding/json"
+    "os"
+    "path/filepath"
+    "strings"
+    "testing"
+)
+
+func TestRA07OldReceiptRestoreAndNewLauncher(t *testing.T) {
+    game:=t.TempDir()
+    original:=filepath.Join(game,"test.swf")
+    raw:=sample(false)
+    if e:=os.WriteFile(original,raw,0600);e!=nil{t.Fatal(e)}
+    if e:=Install(original,testAssets());e!=nil{t.Fatal(e)}
+    r,e:=Verify(game);if e!=nil{t.Fatal(e)}
+    if r.LaunchName()!=Launcher||Launcher!="Flash IA.exe"{t.Fatal("new launcher name")}
+    // Simulate a previous correctly owned launcher receipt, not an
+    // unverified renamed executable or a second live installation.
+    if e=os.Rename(filepath.Join(game,Launcher),filepath.Join(game,LegacyLauncher));e!=nil{t.Fatal(e)}
+    r.Files[LegacyLauncher]=r.Files[Launcher];delete(r.Files,Launcher)
+    path:=filepath.Join(game,filepath.FromSlash(Folder),"installation.json")
+    b,_:=json.Marshal(r);if e=os.WriteFile(path,b,0600);e!=nil{t.Fatal(e)}
+    if r,e=Verify(game);e!=nil||r.LaunchName()!=LegacyLauncher{t.Fatal("legacy receipt",e)}
+    if !strings.Contains(Status(original),LegacyLauncher){t.Fatal("wrong legacy status")}
+    memory:=filepath.Join(game,filepath.FromSlash(Folder),"memory.sqlite3")
+    if e=os.WriteFile(memory,[]byte("keep"),0600);e!=nil{t.Fatal(e)}
+    if e=Restore(game);e!=nil{t.Fatal(e)}
+    if e=Install(original,testAssets());e!=nil{t.Fatal(e)}
+    if r,e=Verify(game);e!=nil||r.LaunchName()!=Launcher{t.Fatal("migration",e)}
+    if _,e=os.Stat(filepath.Join(game,LegacyLauncher));!os.IsNotExist(e){t.Fatal("old launcher remains")}
+    if data,e:=os.ReadFile(memory);e!=nil||string(data)!="keep"{t.Fatal("memory changed")}
+    if data,e:=os.ReadFile(original);e!=nil||!bytes.Equal(data,raw){t.Fatal("original changed")}
+    if e=Restore(game);e!=nil{t.Fatal(e)}
+    if _,e=os.Stat(filepath.Join(game,Launcher));!os.IsNotExist(e){t.Fatal("new launcher remains")}
+}
+func TestRA07ForeignLegacyLauncherIsNotOverwritten(t *testing.T) {
+    game:=t.TempDir();original:=filepath.Join(game,"test.swf")
+    if e:=os.WriteFile(original,sample(false),0600);e!=nil{t.Fatal(e)}
+    path:=filepath.Join(game,LegacyLauncher)
+    if e:=os.WriteFile(path,[]byte("foreign"),0600);e!=nil{t.Fatal(e)}
+    if e:=Install(original,testAssets());e==nil||e.Error()!="FLASH_LAUNCHER_EXISTS"{t.Fatalf("foreign launcher: %v",e)}
+    if b,e:=os.ReadFile(path);e!=nil||string(b)!="foreign"{t.Fatal("foreign launcher altered")}
+}

@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Real AVM1 nested movie loading without a suffix. Neutral synthetic fixture."""
+import argparse,os,subprocess,sys,tempfile,threading,time,zlib
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'worker'),str(ROOT/'tests')]
+from flash_ra_runtime import Session,BridgeServer
+from test_flash_ra import Neural
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);a=p.parse_args()
+    compiler=next((a.native/'mtasc').rglob('mtasc'))
+    std=next(x for x in (a.native/'mtasc').rglob('std') if x.is_dir())
+    ruffle=next((a.native/'ruffle-linux').rglob('ruffle'))
+    with tempfile.TemporaryDirectory(prefix='flash-ra07-loader-') as d:
+        root=Path(d);(root/'parts').mkdir()
+        (root/'ChildMovie.as').write_text("""class ChildMovie {
+ static function main(mc:MovieClip):Void {
+  mc.createTextField("dialogue",1,30,100,730,100);
+  var t:TextField=mc.dialogue;t.selectable=false;t.text="Open the door, please.";
+  t.setTextFormat(new TextFormat("_sans",24,0xffffff));
+ }
+}""")
+        (root/'ParentMovie.as').write_text("""class ParentMovie {
+ static function main(mc:MovieClip):Void {
+  var target:MovieClip=mc.createEmptyMovieClip("lesson",3);
+  target._lockroot=true;
+  var loader:MovieClipLoader=new MovieClipLoader();
+  var listener:Object={onLoadInit:function(t:MovieClip){mc.childReady=true;trace("FLASH_SUFFIXLESS_CHILD_LOADED");},
+   onLoadError:function(){trace("FLASH_SUFFIXLESS_CHILD_FAILED");}};
+  loader.addListener(listener);mc.loader=loader;mc.listener=listener;mc.childReady=false;
+  loader.loadClip("parts/lesson",target);
+  var phase:Number=0;
+  mc.onEnterFrame=function(){
+   if(!mc.childReady)return;
+   var field:TextField=target.dialogue;
+   if(phase==0&&field.text=="Abre la puerta, por favor."){
+    trace("FLASH_SUFFIXLESS_FIRST_TRANSLATED");phase=1;field.text="Thank you very much.";
+   }else if(phase==1&&field.text=="Muchas gracias."){
+    phase=2;trace("FLASH_SUFFIXLESS_TWO_LINES_PASS");
+   }
+  };
+ }
+}""")
+        for name,out in (('ParentMovie','main.swf'),('ChildMovie','child.swf')):
+            subprocess.run([str(compiler),'-cp',str(std),'-cp',str(root),'-swf',str(root/out),'-header','800:600:30','-version','8','-main',str(root/(name+'.as'))],check=True,timeout=60)
+        child=(root/'child.swf').read_bytes()
+        if child[:3]==b'FWS':child=b'CWS'+child[3:8]+zlib.compress(child[8:])
+        (root/'parts'/'lesson').write_bytes(child);(root/'child.swf').unlink()
+        original=(root/'main.swf').read_bytes()
+        s=Session(root,{'original_sha256':'a'*64,'backend':'AVM1'},lambda _:Neural(),lambda *a:None)
+        s.status['inventory_complete']=True
+        server=BridgeServer(s,root,'main.swf',(a.native/'package/adapter-avm1.swf').read_bytes(),'b'*64)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        base=f'http://127.0.0.1:{server.server_port}';private=base+'/'+('b'*64)
+        runtime=root/'xdg';runtime.mkdir(mode=0o700)
+        env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11','RUST_LOG':'info','XDG_RUNTIME_DIR':str(runtime)}
+        env.pop('WAYLAND_DISPLAY',None)
+        cmd=[str(ruffle),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--tcp-connections','deny','--open-url-mode','deny','--filesystem-access-mode','deny','--base',private+'/game/','-Pbase='+base,'-Pticket='+('b'*64),'-Pentry=main.swf','-Pw=800','-Ph=600','-Pfps=30',private+'/adapter.swf']
+        try:
+            log=root/'renderer.log'
+            with log.open('wb') as sink:
+                proc=subprocess.Popen(cmd,stdout=sink,stderr=subprocess.STDOUT,env=env)
+                try:
+                    for _ in range(140):
+                        trace=log.read_bytes()[-65536:]
+                        with s.lock:
+                            delivered=s.status.get('asset_extensionless_served',0)>=1
+                            applied=s.telemetry.get('applied',0)>=2
+                        if b'FLASH_SUFFIXLESS_TWO_LINES_PASS' in trace and delivered and applied:
+                            assert (root/'parts'/'lesson').read_bytes()==child and (root/'main.swf').read_bytes()==original
+                            print('FLASH_NATIVE_SUFFIXLESS_AVM1_LOAD_AND_TRANSLATE_PASS')
+                            return
+                        if proc.poll() is not None or b'FLASH_SUFFIXLESS_CHILD_FAILED' in trace:break
+                        time.sleep(.25)
+                    print('FLASH_SUFFIXLESS_COUNTERS',s.status.get('asset_extensionless_served',0),s.telemetry.get('applied',0))
+                    print(log.read_text(errors='replace').replace('b'*64,'[TEST_TICKET]').replace(str(root),'[FIXTURE]').replace(str(a.native),'[BUILD]')[-8000:])
+                    raise AssertionError('FLASH_NATIVE_SUFFIXLESS_FAILED')
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+        finally:server.shutdown();server.server_close();s.close()
+if __name__=='__main__':main()
