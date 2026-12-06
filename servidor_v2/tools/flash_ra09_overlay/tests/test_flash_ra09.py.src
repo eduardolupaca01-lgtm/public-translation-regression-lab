@@ -1,6 +1,7 @@
 """Raw SWF media aliases: same strict validation, no arbitrary patches."""
 import io,os,struct,tempfile,threading,unittest,urllib.request,urllib.error,zlib,zipfile
 from pathlib import Path
+from urllib.parse import parse_qs,urlencode
 from test_flash_ra import fixture,Neural
 from test_flash_ra02 import zws
 from test_flash_ra05 import transition_fixture,SOURCE,TARGET
@@ -47,8 +48,28 @@ class RA09AliasTests(unittest.TestCase):
                 self.assertEqual(s.status['asset_patch_served'],1)
                 self.assertGreaterEqual(s.status['asset_movie_alias_failed'],6)
                 prepare(s,root,'main.swf',server)
-                self.assertEqual(s.status['inventory_movie_alias'],3)
-                self.assertEqual(s.status['startup_static_ready'],2)
+                # Derived startup counters are calculated by report/respond
+                # under the session lock, not maintained in the raw status
+                # dictionary on each preparation mutation.
+                state=s.report()['status']
+                self.assertEqual(state['inventory_movie_alias'],3)
+                self.assertTrue(state['startup_static_scan_done'])
+                self.assertEqual(state['startup_static_total'],2)
+                self.assertEqual(state['startup_static_ready'],2)
+                self.assertEqual(state['startup_static_pending'],0)
+                self.assertEqual(state['startup_static_rejected'],0)
+                # Exercise exactly the AVM1 polling protocol used by the
+                # adapter to decide whether preparation may finish early.
+                request=urllib.request.Request(base[:-len('game/')]+'api-avm1',
+                    data=urlencode({'version':1,'language':'auto','after':0,'count':0}).encode('ascii'),
+                    headers={'Content-Type':'application/x-www-form-urlencoded'},method='POST')
+                with urllib.request.urlopen(request,timeout=10) as response:
+                    status=parse_qs(response.read().decode('ascii'))
+                self.assertEqual(status['startup_static_scan_done'],['true'])
+                self.assertEqual(status['startup_static_total'],['2'])
+                self.assertEqual(status['startup_static_ready'],['2'])
+                self.assertEqual(status['startup_static_pending'],['0'])
+                self.assertEqual(status['startup_static_rejected'],['0'])
                 for n,b in assets.items():self.assertEqual((root/n).read_bytes(),b)
             finally:server.shutdown();server.server_close();s.close()
 if __name__=='__main__':unittest.main()
