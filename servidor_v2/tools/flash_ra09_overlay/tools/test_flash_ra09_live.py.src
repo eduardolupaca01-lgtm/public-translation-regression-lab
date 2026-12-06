@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Native Ruffle alias loading, noScale HUD and cached rapid text changes."""
+import argparse,os,subprocess,sys,tempfile,threading,time,zlib
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'worker'),str(ROOT/'tests')]
+from flash_ra_runtime import Session,BridgeServer
+from test_flash_ra import Neural
+
+def main():
+    parser=argparse.ArgumentParser();parser.add_argument('--native',type=Path,required=True);args=parser.parse_args()
+    compiler=next((args.native/'mtasc').rglob('mtasc'))
+    std=next(x for x in (args.native/'mtasc').rglob('std') if x.is_dir())
+    ruffle=next((args.native/'ruffle-linux').rglob('ruffle'))
+    with tempfile.TemporaryDirectory(prefix='flash-ra09-') as d:
+        root=Path(d);(root/'assets').mkdir()
+        (root/'Library.as').write_text("""class Library {
+ static function main(mc:MovieClip):Void {
+  mc.beginFill(0x208040,100);mc.moveTo(0,0);mc.lineTo(80,0);mc.lineTo(80,80);mc.lineTo(0,80);mc.lineTo(0,0);mc.endFill();
+ }
+}""")
+        (root/'Parent.as').write_text("""class Parent {
+ static function main(mc:MovieClip):Void {
+  Stage.scaleMode="noScale";Stage.align="TL";
+  mc.createTextField("dialogue",1,20,180,700,80);
+  var t:TextField=mc.dialogue;t.text="Open the door, please.";t.setTextFormat(new TextFormat("_sans",24,0xffffff));
+  mc.createTextField("entry",2,20,320,300,30);mc.entry.type="input";mc.entry.text="PRIVATE_INPUT";
+  var a:MovieClip=mc.createEmptyMovieClip("assetA",3);
+  var b:MovieClip=mc.createEmptyMovieClip("assetB",4);b._x=100;
+  var loader:MovieClipLoader=new MovieClipLoader();
+  var listener:Object={onLoadInit:function(c:MovieClip){mc.loadedCount++;},
+      onLoadError:function(){trace("FLASH_ALIAS_NATIVE_LOAD_FAILED");}};
+  mc.loadedCount=0;mc.loader=loader;mc.listener=listener;loader.addListener(listener);
+  loader.loadClip("assets/pictures.swc",a);loader.loadClip("update.patch",b);
+  var phase:Number=0;var count:Number=0;var frames:Number=0;var rewrites:Number=0;
+  mc.onEnterFrame=function(){
+   var controller:Object=eval("_level0").__ia_controller;
+   var badge:MovieClip=eval("_level0").__ia_flash_badge;
+   if(phase==0&&t.text=="Abre la puerta, por favor."){phase=1;t.text="Thank you very much.";}
+   else if(phase==1&&t.text=="Muchas gracias."){phase=2;frames=0;}
+   else if(phase==2){
+    frames++;
+    // Alternating already translated full messages, every two frames.
+    // The RA08 200ms source-change guard cannot keep up at 40 FPS.
+    if(frames%2==0){rewrites++;t.text=rewrites%2?"Open the door, please.":"Thank you very much.";}
+    else if(t.text=="Abre la puerta, por favor."||t.text=="Muchas gracias.")count++;
+    if(rewrites>=18){
+     var hudOK:Boolean=badge!=undefined&&Stage.width>800&&Math.abs(badge._x+badge._width-(Stage.width-5))<3&&Math.abs(badge._y-5)<3;
+     if(count>=12&&mc.loadedCount==2&&hudOK&&mc.entry.text=="PRIVATE_INPUT"&&controller.fastApply>=12){
+      trace("FLASH_ALIAS_NATIVE_STABLE_HUD_PASS");phase=3;
+     }else{trace("FLASH_ALIAS_NATIVE_STABLE_HUD_FAIL:"+count+":"+mc.loadedCount+":"+Stage.width+":"+badge._x+":"+controller.fastApply);phase=4;}
+    }
+   }
+  };
+ }
+}""")
+        for name,dest in (('Parent','main.swf'),('Library','lib.swf')):
+            subprocess.run([str(compiler),'-cp',str(std),'-cp',str(root),'-swf',str(root/dest),'-header','800:600:40','-version','8','-main',str(root/(name+'.as'))],check=True,timeout=60)
+        child=(root/'lib.swf').read_bytes();(root/'lib.swf').unlink()
+        if child[:3]==b'FWS':child=b'CWS'+child[3:8]+zlib.compress(child[8:])
+        (root/'assets/pictures.swc').write_bytes(child);(root/'update.patch').write_bytes(child)
+        main_bytes=(root/'main.swf').read_bytes()
+        s=Session(root,{'backend':'AVM1','original_sha256':'a'*64},lambda _:Neural(),lambda *a:None)
+        s.status['inventory_complete']=True
+        server=BridgeServer(s,root,'main.swf',(args.native/'package/adapter-avm1.swf').read_bytes(),'b'*64)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        base=f'http://127.0.0.1:{server.server_port}';private=base+'/'+('b'*64)
+        xdg=root/'xdg';xdg.mkdir(mode=0o700)
+        env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11','RUST_LOG':'info','XDG_RUNTIME_DIR':str(xdg)}
+        env.pop('WAYLAND_DISPLAY',None)
+        cmd=[str(ruffle),'--graphics','gl','--storage','memory','--no-gui','--width','1000','--height','700','--tcp-connections','deny','--open-url-mode','deny','--filesystem-access-mode','deny','--base',private+'/game/','-Pbase='+base,'-Pticket='+('b'*64),'-Pentry=main.swf','-Pw=800','-Ph=600','-Pfps=40',private+'/adapter.swf']
+        log=root/'renderer.log'
+        try:
+            with log.open('wb') as sink:
+                proc=subprocess.Popen(cmd,stdout=sink,stderr=subprocess.STDOUT,env=env)
+                try:
+                    deadline=time.monotonic()+35
+                    while time.monotonic()<deadline:
+                        trace=log.read_bytes()[-65536:]
+                        with s.lock:
+                            ok=s.status.get('asset_swc_served',0)==1 and s.status.get('asset_patch_served',0)==1 and s.telemetry.get('cache_fast_apply',0)>=12 and s.telemetry.get('hud_view_w',0)>800
+                        if b'FLASH_ALIAS_NATIVE_STABLE_HUD_PASS' in trace and ok:
+                            assert (root/'main.swf').read_bytes()==main_bytes
+                            assert (root/'assets/pictures.swc').read_bytes()==child and (root/'update.patch').read_bytes()==child
+                            print('FLASH_ALIAS_NATIVE_STABLE_HUD_PASS');return
+                        if proc.poll() is not None or b'FLASH_ALIAS_NATIVE_STABLE_HUD_FAIL' in trace or b'FLASH_ALIAS_NATIVE_LOAD_FAILED' in trace:break
+                        time.sleep(.2)
+                    print('FLASH_RA09_COUNTERS',s.report())
+                    print(log.read_text(errors='replace').replace('b'*64,'[TICKET]').replace(str(root),'[FIXTURE]').replace(str(args.native),'[BUILD]')[-8000:])
+                    raise AssertionError('FLASH_ALIAS_NATIVE_STABLE_HUD_NOT_OBSERVED')
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        try:proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+        finally:server.shutdown();server.server_close();s.close()
+if __name__=='__main__':main()

@@ -1,0 +1,46 @@
+{
+  "worker/flash_ra_runtime.py": {
+    "before": "afbf537e783825b396b0c60c78ef898cc65e000ca812ba55b568952482669b5f",
+    "after": "61cad70e12665799b6368f05f0fd29dc01354f9b98f0f6b50080a709eab4a977"
+  },
+  "flash_ra/as2/FlashRA1.as": {
+    "before": "05721ca0d31ba012568e6fbceeefd0f226a046e46adfa86fb87adeb249ed6e2c",
+    "after": "cb19d613ae0f780dfc05b8911f1758b9db20a76271f7164ac3cc6a561b64a275"
+  },
+  "flash_ra/haxe/FlashRA.hx": {
+    "before": "7c212589cb2971946950d3decfbd6123359d31b800917fa8d9fb940d8b734162",
+    "after": "994c3b10e21c87ddbed9cbb3e8293e9d411be2f5bf253aee8161310ad8576d91"
+  },
+  "flash_ra/detect.go": {
+    "before": "6d2afab27a948d3161173702a990f68824a2b59b5e6fece9ba2d52e2e31211bd",
+    "after": "b32daec34983ac03a43bc4bfa5d4c6670271b9e025f647894097851b565a47fb"
+  },
+  "flash_ra/install.go": {
+    "before": "a43bb44cfadd187ceca5f3e5bc4b1f677ac1d01410312d86ecd8aa242e0a243e",
+    "after": "2a35b385688d650a3e03f1949b755f224c8a60c4b1d13e7083c92ff7428469bb"
+  },
+  "flash_ra/launch_status.go": {
+    "before": "5039848876cbd89c94c423df1243a42df9440e66655025a7195c54a467782932",
+    "after": "a9d3b666722cda77d59232aaeb74f2588675f0d6c08b396d7480591607d052dc"
+  },
+  "cmd/servidor/flash_ra.go": {
+    "before": "7167d3e27e3e180552988ca4835df5b04e0a308e034f1a02f1caf173a517d9e8",
+    "after": "e860121315e50e2ba5873ce0ccbf41dcbefeb63bc6aa3fcc1527e798ff4152a2"
+  },
+  "cmd/servidor/ui_flash_windows.go": {
+    "before": "b1aa5fa00b6f9a5c7f8f91f3a65ad0ec0b44c5c69cf9f642be845e014d0013bf",
+    "after": "ab9bb650fddc823ba55ebf077f6cba6ef8a6fc31b7ce0c72d2d659d7d94fc121"
+  },
+  "tools/probe_flash_ra01_package.py": {
+    "before": "f46555d2c85353370b2edea22cc82d1fbf2500e116faf96d059afdbeb5a9d287",
+    "after": "4dc25c33b1943653e9f14141a1a2ee172e375261b571af653235d7fcc9a3e7ec"
+  },
+  "tests/test_flash_ra09.py": {
+    "before": null,
+    "after": "7bebc7b5d5296cc5b2112c8c9064031dd2d1db5c51f09e55f6f9bf02adec53ca"
+  },
+  "tools/test_flash_ra09_live.py": {
+    "before": null,
+    "after": "fcac0e0105db4af642a1bf2086b259ae26bbbdb264a2d6e09647a3dd82e802a2"
+  }
+}
