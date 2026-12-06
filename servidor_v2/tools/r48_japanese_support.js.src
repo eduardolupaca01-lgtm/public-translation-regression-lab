@@ -1,0 +1,122 @@
+// R48: Japanese presentation only. Never write actor, variable, choice,
+// interpreter or save data. Unknown kanji readings are not guessed.
+var r48ActorIdentities=Object.create(null),r48IdentityPaint=null,r48Locale="";
+var r48Stats={pagesKeptWhole:0,gateReleased:0,names:0,glyphFallback:0,liveMapSlices:0};
+function r48JapaneseLocale(){
+    var locale=typeof $dataSystem!=="undefined"&&$dataSystem?$dataSystem.locale:r48Locale;
+    return /^ja(?:[_-]|$)/i.test(locale||r48Locale||"");
+}
+function r48NameReading(raw){
+    if(typeof raw!=="string"||!raw.trim()||raw.length>100||/[\r\n\\\x1b<>\[\]]/.test(raw))return null;
+    if(!authoredSpeakerNames[raw]&&!r48ActorIdentities[raw])return null;
+    function one(name){
+        if(ownerNames[name]&&knownNames[name])return knownNames[name];
+        if(Object.prototype.hasOwnProperty.call(authoredKanaReadings,name))return authoredKanaReadings[name]||null;
+        if(knownNames[name])return knownNames[name];
+        var explicit=/^[\u3400-\u9fff々]{1,24}[（(]([ぁ-ゖァ-ヶー]{1,30})[）)]$/.exec(name);
+        if(explicit)return romanizeKana(explicit[1]);
+        // User-specified example, only in an exact, authored identity field.
+        // It is not a global substitution for this kanji inside prose.
+        if(name==="匠")return "Takumi";
+        if(/^[ぁ-ゖァ-ヶー]{1,30}$/.test(name))return romanizeKana(name);
+        return null;
+    }
+    var direct=one(raw);if(direct!==null)return direct;
+    if(Object.prototype.hasOwnProperty.call(authoredKanaReadings,raw))return null;
+    var text=typeof raw.normalize==="function"?raw.normalize("NFKC"):raw;
+    var parts=text.trim().split(/[ \u3000・]+/);
+    if(parts.length>8)return null;
+    var out=parts.map(one);
+    return out.every(function(v){return typeof v==="string"&&v.length>0;})?out.join(" "):null;
+}
+function r48ActorPaint(actor){
+    if(!actor||typeof actor.actorId!=="function"||typeof actor.name!=="function"||inputFormActive())return null;
+    try{
+        var id=actor.actorId(),raw=actor.name(),def=typeof $dataActors!=="undefined"&&$dataActors?$dataActors[id]:null;
+        // Preserve player-entered and runtime-renamed identities.
+        if(id===1||!def||def.name!==raw||!r48ActorIdentities[raw])return null;
+        var shown=r48NameReading(raw);
+        return shown&&shown!==raw?{raw:raw,shown:shown}:null;
+    }catch(_){return null;}
+}
+function r48GlyphCall(bitmap,args,draw){
+    var text=args[0],font=bitmap.fontFace,changed=false;
+    if(r48IdentityPaint&&text===r48IdentityPaint.raw){
+        args=Array.prototype.slice.call(args);text=args[0]=r48IdentityPaint.shown;
+    }
+    // The regular MZ font has Spanish glyphs, but its number-font subset
+    // and some custom faces do not. A local fallback is used identically
+    // for native width measurement and painting, with no file changes.
+    if(!inputFormActive()&&typeof font==="string"&&typeof text==="string"&&
+       /[áéíóúüñÁÉÍÓÚÜÑ¿¡\u0300-\u036f]/.test(text)&&!isJapanese(text)&&
+       (r48JapaneseLocale()||/rmmz-numberfont|mplus-2p-bold-sub/i.test(font))&&
+       !/^(?:Georgia|Verdana|Arial)(?:,|$)/i.test(font)){
+        bitmap.fontFace="Verdana, Arial, sans-serif";changed=true;r48Stats.glyphFallback++;
+    }
+    if(changed&&typeof text.normalize==="function"){
+        args=Array.prototype.slice.call(args);args[0]=text.normalize("NFC");
+    }
+    try{return draw.apply(bitmap,args);}finally{if(changed)bitmap.fontFace=font;}
+}
+function r48InstallBitmapGlyphs(){
+    if(typeof Bitmap==="undefined"||!Bitmap.prototype)return;
+    ["drawText","measureTextWidth"].forEach(function(method){
+        var original=Bitmap.prototype[method];
+        if(typeof original!=="function"||original._iaR48Glyph)return;
+        var wrapped=function(){return r48GlyphCall(this,arguments,original);};
+        wrapped._iaR48Glyph=true;Bitmap.prototype[method]=wrapped;
+    });
+}
+function r48VariableSafe(value){
+    if(typeof value!=="string"||!plainDisplayValue(value)||actorNames[value]||
+       authoredSpeakerNames[value]||r48ActorIdentities[value]||!isJapanese(value)||
+       /[\/:\[\]<>%]/.test(value)||/^(?:[\u3400-\u9fff々]{1,10})$/.test(value))return false;
+    // Only prose with kana, punctuation or a known UI term. Ambiguous
+    // kanji-only identities and executable/path-like values are excluded.
+    if(!/[ぁ-ゖァ-ヶー\uff66-\uff9d。！？]/.test(value))return false;
+    try{
+        var player=typeof $gameActors!=="undefined"&&$gameActors&&typeof $gameActors.actor==="function"?$gameActors.actor(1):null;
+        if(player&&typeof player.name==="function"&&player.name()===value)return false;
+    }catch(_){return false;}
+    return true;
+}
+function r48VariableEntry(raw){
+    if(typeof raw!=="string"||inputFormActive()||externalTables()||cte.enabled||remNative.detected)return null;
+    var m=/^(?:\\|\x1b)v\[(\d{1,6})\]$/i.exec(raw);
+    if(!m||typeof $gameVariables==="undefined"||!$gameVariables||typeof $gameVariables.value!=="function")return null;
+    try{var v=$gameVariables.value(Number(m[1]));return r48VariableSafe(v)?v:null;}catch(_){return null;}
+}
+function r48JapaneseText(raw){return typeof raw==="string"&&(isJapanese(raw)||r48VariableEntry(raw)!==null);}
+function r48JapaneseWait(win,message,raw,choices){
+    // A timeout belongs to this exact message and choice generation. It
+    // cannot be restarted by an update tick or a late connection change.
+    var key=JSON.stringify([message._iaFirstGeneration||0,raw,choices]),now=Date.now(),g=win._iaFirstGate;
+    if(!g||g.r48Key!==key)g=win._iaFirstGate={r48Key:key,started:now,checked:0,missing:true,released:false};
+    if(g.released)return false;
+    if(now-g.started>=(state.connected?2500:600)){
+        g.released=true;r48Stats.gateReleased++;return false;
+    }
+    if(g.checked&&now-g.checked<60)return g.missing;
+    g.checked=now;
+    var missing=!!(raw&&firstViewMissing(win,raw,false));
+    for(var j=0;j<choices.length;j++)if(firstViewMissing(win,choices[j],true))missing=true;
+    g.missing=missing;if(!missing)g.released=true;
+    return missing;
+}
+function r48ScanLiveMap(data){
+    if(!data||!Array.isArray(data.events))return;
+    addPrefetch(data.displayName,true);
+    var eventIndex=0,pageIndex=0;
+    function slice(){
+        if(prefetchedMap!==data)return;
+        var start=Date.now(),count=0;
+        while(eventIndex<data.events.length&&count++<12&&Date.now()-start<5){
+            var event=data.events[eventIndex],pages=event&&event.pages;
+            if(!Array.isArray(pages)||pageIndex>=pages.length){eventIndex++;pageIndex=0;continue;}
+            var page=pages[pageIndex++];if(page)scanCommands(page.list,true);
+        }
+        r48Stats.liveMapSlices++;nextPrefetch();
+        if(eventIndex<data.events.length)setTimeout(slice,0);
+    }
+    setTimeout(slice,0);
+}

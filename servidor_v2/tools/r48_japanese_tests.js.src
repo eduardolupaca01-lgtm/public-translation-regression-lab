@@ -1,0 +1,41 @@
+async function testR48JapaneseContracts(){
+    const f=fixture(0,{mz:true,disconnected:true,testHooks:true,configure(c){
+        const p=c.Window_Message.prototype;
+        p.updateWait=function(){return false;};
+        p.canStart=function(){return c.$gameMessage.hasText();};
+    }});
+    await wait(25);
+    const c=f.context,api=c.window.__IA_TRADUCTORA_TEST__;
+    assert.ok(api,"R48 test hooks loaded");
+    assert.equal(api.r48Name("匠",false),null,"single kanji not globally replaced");
+    assert.equal(api.r48Name("匠",true),"Takumi","explicitly supplied authored name");
+    api.r48Learn("匠（しょう）");
+    assert.equal(api.r48Name("匠",false),"Shou","game-supplied reading wins");
+    api.r48Learn("匠（たくみ）");
+    assert.equal(api.r48Name("匠",false),null,"conflicting readings never guessed");
+    assert.equal(api.r48Name("山田（やまだ） 太郎（たろう）",true),"Yamada Tarou");
+    assert.equal(api.r48Name("カタカナ・ナマエ",true),"Katakana Namae");
+    assert.equal(api.r48Name("未確認",true),null);
+    assert.equal(api.r48Name("\\N[1]",true),null);
+    const bm={fontFace:"rmmz-numberfont"};
+    const measure=api.r48GlyphCall(bm,["Canción, niño, ¿sí?"],function(text){return [this.fontFace,text];});
+    const paint=api.r48GlyphCall(bm,["Canción, niño, ¿sí?"],function(text){return [this.fontFace,text];});
+    assert.deepEqual(Array.from(measure),["Verdana, Arial, sans-serif","Canción, niño, ¿sí?"]);
+    assert.deepEqual(Array.from(paint),Array.from(measure));
+    assert.equal(bm.fontFace,"rmmz-numberfont","font is restored");
+    assert.equal(api.r48GlyphCall(bm,["123"],function(){return this.fontFace;}),"rmmz-numberfont");
+    const values={8:"今日はいい天気です。",9:"匠",10:"res:/private.png",11:17,12:"\\V[8]"};
+    c.$gameVariables={value:id=>values[id]};
+    assert.equal(api.r48VariableEntry("\\V[8]"),values[8]);
+    for(const id of [9,10,11,12])assert.equal(api.r48VariableEntry("\\V["+id+"]"),null);
+    assert.equal(values[8],"今日はいい天気です。","variable remains original");
+    const m=f.$gameMessage,w=new c.Window_Message();
+    m._texts=["明日の朝は図書館へ行きましょう。"];
+    assert.equal(w.updateWait(),true);
+    w._iaFirstGate.started-=1000;
+    assert.equal(w.updateWait(),false,"Japanese offline deadline releases");
+    assert.equal(w.updateWait(),false,"same generation does not restart deadline");
+    m.clear();m._texts=["駅でお会いしましょう。"];
+    assert.equal(w.updateWait(),true,"new message gets its own deadline");
+    console.log("R48_JAPANESE_NAME_GLYPH_VARIABLE_AND_GATE_PASS");
+}
