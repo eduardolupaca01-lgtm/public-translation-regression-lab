@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Real Ruffle AVM1 loader with only static secondary dialogue.
+A delayed cold model reproduces the RA07 race; validate the first served
+movie AND actual glyph pixels against an independently rendered reference.
+No proprietary game asset or dialogue.
+"""
+import argparse,os,subprocess,sys,tempfile,threading,time,zlib
+from pathlib import Path
+from PIL import ImageGrab
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'worker'),str(ROOT/'tests'),str(ROOT/'tools')]
+from flash_ra_runtime import Session,BridgeServer,prepare
+from flash_ra_static import decoded_labels,private_movie
+from test_flash_ra05 import transition_fixture,SOURCE,TARGET
+from test_flash_ra05_timeline import signature,window_rect
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);a=p.parse_args()
+    compiler=next((a.native/'mtasc').rglob('mtasc'));std=next(x for x in (a.native/'mtasc').rglob('std') if x.is_dir())
+    ruffle=next((a.native/'ruffle-linux').rglob('ruffle'))
+    with tempfile.TemporaryDirectory(prefix='flash-static-child-') as d:
+        root=Path(d);game=root/'game';game.mkdir();(game/'parts').mkdir()
+        (root/'ParentMovie.as').write_text("""class ParentMovie {
+ static function main(mc:MovieClip):Void {
+  var target:MovieClip=mc.createEmptyMovieClip("lesson",3);
+  target._lockroot=true;
+  var loader:MovieClipLoader=new MovieClipLoader();
+  var listener:Object={onLoadInit:function(t:MovieClip){trace("FLASH_STATIC_CHILD_LOADED");},
+   onLoadError:function(){trace("FLASH_STATIC_CHILD_FAILED");}};
+  loader.addListener(listener);mc.loader=loader;mc.listener=listener;
+  loader.loadClip("parts/lesson",target);
+ }
+}""")
+        main=game/'main.swf'
+        subprocess.run([str(compiler),'-cp',str(std),'-cp',str(root),'-swf',str(main),'-header','800:600:30','-version','8','-main',str(root/'ParentMovie.as')],check=True,timeout=60)
+        original=main.read_bytes()
+        raw=transition_fixture(False,only=3)
+        child=b'CWS'+raw[3:8]+zlib.compress(raw[8:])
+        (game/'parts'/'lesson').write_bytes(child)
+        reference,n=private_movie(child,TARGET.get);assert n==2
+        reference_path=root/'reference.swf';reference_path.write_bytes(reference)
+        xdg=root/'xdg';xdg.mkdir(mode=0o700)
+        env={**os.environ,'LIBGL_ALWAYS_SOFTWARE':'1','WINIT_UNIX_BACKEND':'x11','RUST_LOG':'info','XDG_RUNTIME_DIR':str(xdg)}
+        env.pop('WAYLAND_DISPLAY',None)
+        common=[str(ruffle),'--graphics','gl','--storage','memory','--no-gui','--width','800','--height','600','--tcp-connections','deny','--open-url-mode','deny','--filesystem-access-mode','deny']
+        def stop(proc):
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+        def pixels(name):
+            rect=window_rect(name)
+            return signature(ImageGrab.grab(bbox=rect,xdisplay=os.environ['DISPLAY'])) if rect else None
+        with (root/'reference.log').open('wb') as log:
+            proc=subprocess.Popen(common+[str(reference_path)],stdout=log,stderr=subprocess.STDOUT,env=env)
+            try:
+                expected=None;last=None;stable=0;end=time.monotonic()+20
+                while time.monotonic()<end:
+                    sig=pixels('reference.swf')
+                    if sig and sig==last:stable+=1
+                    else:stable=0
+                    last=sig
+                    if stable>=2:expected=sig;break
+                    if proc.poll() is not None:break
+                    time.sleep(.25)
+                if expected is None:raise AssertionError('FLASH_STATIC_REFERENCE_NOT_RENDERED')
+            finally:stop(proc)
+        class Delayed:
+            def translate(self,lang,source):
+                # Each label intentionally takes longer than RA07's child wait.
+                time.sleep(2.1);return TARGET[source]
+        session=Session(game,{'backend':'AVM1','original_sha256':'a'*64},lambda _:Delayed(),lambda *a:None)
+        class ObservedBridge(BridgeServer):
+            def __init__(self,*args):
+                self.first=None;super().__init__(*args)
+            def asset_movie(self,rel,raw):
+                result=super().asset_movie(rel,raw)
+                if rel=='parts/lesson' and self.first is None:
+                    self.first=(decoded_labels(result),self.session.status.get('asset_static_last_pending'))
+                return result
+        server=ObservedBridge(session,game,'main.swf',(a.native/'package/adapter-avm1.swf').read_bytes(),'b'*64)
+        t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
+        # Force the legacy no-static shortcut condition before child census
+        # completes. A correct adapter waits for static preparation or opt-out.
+        with session.lock:session.status['static_candidates']=0
+        def delayed_inventory():
+            if not session.stop.wait(2.5):prepare(session,game,'main.swf',server)
+        inv=threading.Thread(target=delayed_inventory,daemon=True);inv.start()
+        base=f'http://127.0.0.1:{server.server_port}';private=base+'/'+('b'*64)
+        cmd=common+['--base',private+'/game/','-Pbase='+base,'-Pticket='+('b'*64),'-Pentry=main.swf','-Pw=800','-Ph=600','-Pfps=30',private+'/adapter.swf']
+        logpath=root/'renderer.log'
+        try:
+            with logpath.open('wb') as log:
+                proc=subprocess.Popen(cmd,stdout=log,stderr=subprocess.STDOUT,env=env)
+                try:
+                    deadline=time.monotonic()+35;stable=0
+                    while time.monotonic()<deadline:
+                        trace=logpath.read_bytes()[-65536:]
+                        if server.first is not None and server.first!=({k:TARGET[v] for k,v in SOURCE.items()},0):
+                            raise AssertionError('FLASH_FIRST_STATIC_CHILD_DELIVERY_INCOMPLETE')
+                        sig=pixels('adapter.swf')
+                        if sig==expected:stable+=1
+                        else:stable=0
+                        if stable>=3 and b'FLASH_STATIC_CHILD_LOADED' in trace and server.first is not None:
+                            assert main.read_bytes()==original and (game/'parts'/'lesson').read_bytes()==child
+                            print('FLASH_STATIC_CHILD_FIRST_DELIVERY_AND_NATIVE_GLYPH_PIXELS_PASS')
+                            return
+                        if proc.poll() is not None or b'FLASH_STATIC_CHILD_FAILED' in trace:break
+                        time.sleep(.25)
+                    print('FLASH_STATIC_CHILD_COUNTERS',session.report()['status'])
+                    raise AssertionError('FLASH_STATIC_CHILD_PIXELS_NOT_OBSERVED')
+                finally:stop(proc)
+        finally:
+            session.stop.set();inv.join(timeout=5);server.shutdown();server.server_close();session.close()
+if __name__=='__main__':main()

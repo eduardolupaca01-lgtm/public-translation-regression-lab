@@ -1,0 +1,46 @@
+{
+  "worker/flash_ra_runtime.py": {
+    "before": "cfcb902b7c86a4b88d6e711948e7a15882f0835351a4a12165dc92501028f52d",
+    "after": "afbf537e783825b396b0c60c78ef898cc65e000ca812ba55b568952482669b5f"
+  },
+  "flash_ra/as2/FlashRA1.as": {
+    "before": "1d3c7ebdc43d66f35f79cfb56e55665abd6d19599112c442b8ec00f07ed242ee",
+    "after": "05721ca0d31ba012568e6fbceeefd0f226a046e46adfa86fb87adeb249ed6e2c"
+  },
+  "flash_ra/haxe/FlashRA.hx": {
+    "before": "e3b70ae52aec9ccb92bc8e8e71b85fc6c11a71bb56ddebd30ad491dec97a8a37",
+    "after": "7c212589cb2971946950d3decfbd6123359d31b800917fa8d9fb940d8b734162"
+  },
+  "flash_ra/detect.go": {
+    "before": "2035a55ca4a0ee27cc714b7a6eea5a617a1067fc2dcf333bf2295403284e391e",
+    "after": "6d2afab27a948d3161173702a990f68824a2b59b5e6fece9ba2d52e2e31211bd"
+  },
+  "flash_ra/install.go": {
+    "before": "27796c4b9d6157b7030dc2d6a91fe47e306036c1b227e3e11bebd5c3d3eed510",
+    "after": "a43bb44cfadd187ceca5f3e5bc4b1f677ac1d01410312d86ecd8aa242e0a243e"
+  },
+  "flash_ra/launch_status.go": {
+    "before": "7c61fc8580b2321ce8ef8a5e691d29b164f0bed109ff7860059626742759c50e",
+    "after": "5039848876cbd89c94c423df1243a42df9440e66655025a7195c54a467782932"
+  },
+  "cmd/servidor/flash_ra.go": {
+    "before": "26a20ee8e2bec6f3bc5f7b191633c0e7fc64f86101a39c1517b7744da5279f9d",
+    "after": "7167d3e27e3e180552988ca4835df5b04e0a308e034f1a02f1caf173a517d9e8"
+  },
+  "cmd/servidor/ui_flash_windows.go": {
+    "before": "9b4b8199a3b794ff17be12cf6ea54cb8229f4b452599a072177bf9b1e876b8b2",
+    "after": "b1aa5fa00b6f9a5c7f8f91f3a65ad0ec0b44c5c69cf9f642be845e014d0013bf"
+  },
+  "tools/probe_flash_ra01_package.py": {
+    "before": "e752b02db641b8f6e2d12afcabaa373b2f7f3cf94d0db00b2b5f8fc2901b4f3b",
+    "after": "f46555d2c85353370b2edea22cc82d1fbf2500e116faf96d059afdbeb5a9d287"
+  },
+  "tests/test_flash_ra08.py": {
+    "before": null,
+    "after": "a19b694cf962c4fc5cb00163a0c1d5d435b36764063de69c594a11701849ed22"
+  },
+  "tools/test_flash_ra08_static_child.py": {
+    "before": null,
+    "after": "8744b91736ece529da5407fb6b798ac67e660ebe145734017deb67e2c0a080f1"
+  }
+}
