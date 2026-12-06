@@ -1,0 +1,38 @@
+def r49_rpg_numeric_surface(lang, original, output):
+    """Normalize only demonstrably equal explicit RPG counts and ordinals.
+    No numeric gate is weakened and the original cache key stays unchanged."""
+    if lang!="ja" or not isinstance(output,str) or re.search(r"[0-9０-９]",output):
+        return output
+    digits=re.findall(r"[0-9０-９]+",original)
+    if len(digits)!=1:
+        return output
+    number=int(unicodedata.normalize("NFKC",digits[0]))
+    ordinal={
+        "primer":1,"primero":1,"primera":1,"segundo":2,"segunda":2,
+        "tercer":3,"tercero":3,"tercera":3,"cuarto":4,"cuarta":4,
+        "quinto":5,"quinta":5,"sexto":6,"sexta":6,"séptimo":7,"séptima":7,
+        "octavo":8,"octava":8,"noveno":9,"novena":9,"décimo":10,"décima":10
+    }
+    if re.search(r"[0-9０-９]+\s*戦目",original):
+        pattern=r"\b("+"|".join(sorted(ordinal,key=len,reverse=True))+r")\s+(batalla|combate|ronda)\b"
+        hits=list(re.finditer(pattern,output,re.I))
+        if len(hits)!=1 or ordinal[hits[0].group(1).lower()]!=number:
+            return output
+        hit=hits[0]
+        other=output[:hit.start()]+" "+output[hit.end():]
+        words=set(re.findall(r"[a-záéíóúüñ]+",other.lower()))
+        if words.intersection(set(ordinal)|(set(_ES_CARDINALS)-{"un","una","uno"})):
+            return output
+        return output[:hit.start()]+hit.group(2)+" "+str(number)+output[hit.end():]
+    if number==2 and re.search(r"[2２]\s*人",original):
+        hits=list(re.finditer(r"\ba\s+(los dos|ambos|ambas)\b",output,re.I))
+        if len(hits)!=1:return output
+        hit=hits[0]
+        other=output[:hit.start()]+" "+output[hit.end():]
+        words=set(re.findall(r"[a-záéíóúüñ]+",other.lower()))
+        if words.intersection(set(ordinal)|(set(_ES_CARDINALS)-{"un","una","uno"})|{"ambos","ambas"}):
+            return output
+        replacement="a las 2" if hit.group(1).lower()=="ambas" else "a los 2"
+        return output[:hit.start()]+replacement+output[hit.end():]
+    return output
+

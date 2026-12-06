@@ -1,0 +1,260 @@
+// R49: native, Japanese-only presentation recovery. Do not alter game data.
+var r49Stats={contextPages:0,helpGroups:0,helpRepaints:0,battleTemplates:0,battleProse:0,roleLabels:0};
+var r49Roles={
+    "盗賊":["bandido","bandidos"],"山賊":["bandido","bandidos"],
+    "兵士":["soldado","soldados"],"騎士":["caballero","caballeros"],
+    "衛兵":["guardia","guardias"],"門番":["guardia","guardias"],
+    "メイド":["criada","criadas"],"店員":["dependiente","dependientes"],
+    "商人":["comerciante","comerciantes"],"村人":["aldeano","aldeanos"],
+    "冒険者":["aventurero","aventureros"],"旅人":["viajero","viajeros"],
+    "医者":["médico","médicos"],"少年":["chico","chicos"],
+    "少女":["chica","chicas"],"女性":["mujer","mujeres"],"男性":["hombre","hombres"]
+};
+function r49Capital(s){return s.charAt(0).toUpperCase()+s.slice(1);}
+function r49RoleLabel(raw){
+    if(typeof raw!=="string"||raw.length>100||/[\r\n\\\x1b<>{}\[\]]/.test(raw))return null;
+    var exact=r49Roles[raw];if(exact)return r49Capital(exact[0]);
+    var m=/^(下っ端|若い|年老いた)?(.+?)(?:[ \u3000]*([A-ZＡ-Ｚ]))?$/.exec(raw);
+    if(m&&Object.prototype.hasOwnProperty.call(r49Roles,m[2])){
+        var role=r49Roles[m[2]][0],suffix=m[3]||"";
+        var modifier=m[1]==="下っ端"?" raso":m[1]==="若い"?" joven":m[1]==="年老いた"?" de edad avanzada":"";
+        // Do not invent agreement for a gendered title.
+        if(modifier===" raso"&&/a$/.test(role))modifier=" rasa";
+        return r49Capital(role)+modifier+(suffix?" "+(typeof suffix.normalize==="function"?suffix.normalize("NFKC"):suffix):"");
+    }
+    m=/^(.+?)(二人|2人|２人)$/.exec(raw);
+    if(m&&Object.prototype.hasOwnProperty.call(r49Roles,m[1]))
+        return (/^[2２]/.test(m[2])?"2":"Dos")+" "+r49Roles[m[1]][1];
+    m=/^([ぁ-ゖァ-ヶー]{2,30})と呼ばれている(.+)$/.exec(raw);
+    if(m&&Object.prototype.hasOwnProperty.call(r49Roles,m[2])){
+        var nickname=romanizeKana(m[1]);
+        if(nickname)return r49Capital(r49Roles[m[2]][0])+" («"+nickname+"»)";
+    }
+    return null;
+}
+function r49ContextPlan(raw){
+    // A newline inside an unfinished Japanese sentence is not an isolated
+    // semantic unit. Only group ordinary prose, never controls or labels.
+    if(typeof raw!=="string"||raw.length>900||raw.indexOf("\n")<0||
+       /[\r\\\x1b<>{}\[\]%]/.test(raw)||speakerHeader(raw)||
+       protectedParts(raw).some(function(p){return p.locked&&p.value!=="\n";}))return null;
+    var rows=raw.split("\n");
+    if(rows.length<2||rows.length>4||rows.some(function(row){
+        return !row||row!==row.trim()||!isJapanese(row)||actorNames[row]||row.length>300;
+    }))return null;
+    var groups=[],parts=[rows[0]];
+    for(var i=1;i<rows.length;i++){
+        if(/[。！？!?…」』）)]$/.test(rows[i-1])){
+            groups.push({rows:parts,text:parts.join("")});parts=[];
+        }
+        parts.push(rows[i]);
+    }
+    groups.push({rows:parts,text:parts.join("")});
+    return groups.some(function(g){return g.rows.length>1;})?groups:null;
+}
+function r49Reflow(value,count){
+    if(typeof value!=="string"||!value.trim()||/[\r\n\\\x1b<>{}\[\]]/.test(value))return null;
+    if(count===1)return [value];
+    var words=value.trim().split(/\s+/);
+    if(words.length<count)return null;
+    var rows=[],start=0;
+    for(var i=0;i<count;i++){
+        var end=Math.floor(words.length*(i+1)/count);
+        rows.push(words.slice(start,end).join(" "));start=end;
+    }
+    return rows.every(Boolean)?rows:null;
+}
+function r49GroupReady(group){
+    // Prefer an entire, validated contextual sentence. Fall back to
+    // already approved individual fragments only when every one exists.
+    var complete=cachedPart("ja",group.text);
+    if(complete!==null&&validTranslation("ja",group.text,complete,true)){
+        var reflow=r49Reflow(complete,group.rows.length);if(reflow)return reflow;
+    }
+    var rows=group.rows.map(function(row){return cachedPart("ja",row);});
+    return rows.every(function(v,i){return typeof v==="string"&&validTranslation("ja",group.rows[i],v,true);})?rows:null;
+}
+function r49JoinContext(raw,groups){
+    if(groups.some(function(g){return g===null;}))return null;
+    var lines=[];groups.forEach(function(g){lines=lines.concat(g);});
+    var whole=lines.join("\n");
+    if(!validTranslation("ja",raw,whole,true)||!acceptCache("ja",raw,whole,true,true))return null;
+    r49Stats.contextPages++;return cache.get("ja\u0000"+raw);
+}
+function r49ContextReady(raw,plan){
+    return r49JoinContext(raw,plan.map(r49GroupReady));
+}
+function r49ContextTranslate(raw,plan,priority){
+    return Promise.all(plan.map(function(group){
+        var old=r49GroupReady(group);if(old!==null)return Promise.resolve(old);
+        // The context key has no line break; the original page is only
+        // persisted after the normal number/control/line validator passes.
+        return translatePreservingControls("ja",group.text,true,priority).then(function(value){
+            if(value!==null&&validTranslation("ja",group.text,value,true))
+                return r49Reflow(value,group.rows.length);
+            return null;
+        });
+    })).then(function(groups){return r49JoinContext(raw,groups);});
+}
+function r49ChoiceHelpMarkers(){
+    if(typeof $plugins==="undefined"||!Array.isArray($plugins))return [];
+    var p=$plugins.filter(function(v){return v&&v.status&&v.name==="MPP_ChoiceEX";})[0];
+    if(!p||!p.parameters)return [];
+    try{
+        var markers=JSON.parse(p.parameters["Choice Help Commands"]||"[]");
+        return Array.isArray(markers)?markers.filter(function(v){return typeof v==="string"&&v.length>0&&v.length<=100;}).slice(0,32):[];
+    }catch(_){return [];}
+}
+function r49ChoiceHelpRows(list,index){
+    if(!Array.isArray(list)||!list[index]||list[index].code!==108||
+       !Array.isArray(list[index].parameters)||r49ChoiceHelpMarkers().indexOf(list[index].parameters[0])<0)return null;
+    var rows=[],size=0;
+    for(var i=index+1;i<list.length&&list[i]&&list[i].code===408;i++){
+        var value=list[i].parameters&&list[i].parameters[0];
+        if(typeof value!=="string"||rows.length>=16||(size+=value.length)>1800)return null;
+        rows.push(value);
+    }
+    return rows.length&&rows.some(isJapanese)?rows:null;
+}
+function r49RememberChoiceHelp(list,index,priority){
+    var rows=r49ChoiceHelpRows(list,index);if(!rows)return;
+    var raw=rows.join("\n");
+    r22Remember(raw,priority,"message");
+    if(!r49ContextPlan(raw))rows.forEach(function(row){r22Remember(row,priority,"message");});
+    r49Stats.helpGroups++;
+}
+function r49HelpState(win){
+    try{
+        if(!pluginEnabled(/^MPP_ChoiceEX$/)||inputFormActive()||
+           typeof $gameMessage==="undefined"||!$gameMessage||
+           typeof $gameMessage.isChoiceHelp!=="function"||!$gameMessage.isChoiceHelp()||
+           typeof $gameMessage.isChoiceInMessage!=="function"||$gameMessage.isChoiceInMessage())return null;
+        var choice=win._choiceWindow||win._choiceListWindow;
+        if(!choice||!choice.active||!choice.contents||choice.contents===win.contents||typeof choice.index!=="function")return null;
+        var index=choice.index();
+        if(!integer(index)||index<0||choice._helpIndex!==index)return null;
+        return {choice:choice,index:index};
+    }catch(_){return null;}
+}
+function r49HelpActive(win,ticket){
+    if(!ticket||!ticket.r49Help)return false;
+    var current=r49HelpState(win);
+    return !!current&&current.choice===ticket.r49Help.choice&&current.index===ticket.r49Help.index;
+}
+function r49BattleName(raw){
+    if(!r42Identity(raw))return null;
+    var player=null;
+    try{player=typeof $gameActors!=="undefined"&&$gameActors&&$gameActors.actor(1);}catch(_){}
+    if(player&&typeof player.name==="function"&&player.name()===raw)return raw;
+    // A runtime/player-created name is not an authored pronunciation.
+    var tables=[typeof $dataActors!=="undefined"?$dataActors:null,typeof $dataEnemies!=="undefined"?$dataEnemies:null];
+    var base=raw,suffix="",m=/^(.+?)( [A-Z])$/.exec(raw);
+    if(m){base=m[1];suffix=m[2];}
+    if(!tables.some(function(rows){return Array.isArray(rows)&&rows.some(function(row){return row&&row.name===base;});}))return raw;
+    literalSpeakerLabel(base);
+    return (r49RoleLabel(base)||r48NameReading(base)||base)+suffix;
+}
+function r49BattleTemplate(raw){
+    if(typeof raw!=="string"||raw.length>1800||!isJapanese(raw))return null;
+    var exact={"会心の一撃！！":"¡Golpe crítico!","会心の一撃！":"¡Golpe crítico!","痛恨の一撃！！":"¡Golpe crítico recibido!"};
+    if(Object.prototype.hasOwnProperty.call(exact,raw))return exact[raw];
+    var m=/^(.+?)(?:の攻撃|の反撃)[！!]+$/.exec(raw),name,out=null;
+    if(m&&(name=r49BattleName(m[1]))!==null)
+        out=name+(raw.indexOf("の反撃")>=0?" contraataca.":" ataca.");
+    if(out===null){
+        m=/^(.+?)は\s*([0-9０-９]+)\s*のダメージを受けた[！!]+$/.exec(raw);
+        if(m&&(name=r49BattleName(m[1]))!==null)out=name+" recibió "+m[2]+" de daño.";
+    }
+    if(out===null){
+        m=/^(.+?)に\s*([0-9０-９]+)\s*のダメージを与えた[！!]+$/.exec(raw);
+        if(m&&(name=r49BattleName(m[1]))!==null)out="Infligió "+m[2]+" de daño a "+name+".";
+    }
+    if(out===null){
+        m=/^(.+?)は攻撃をかわした[！!]+$/.exec(raw);
+        if(m&&(name=r49BattleName(m[1]))!==null)out=name+" esquivó el ataque.";
+    }
+    if(out!==null&&numbersIn(raw)===numbersIn(out)&&csvControlSignature(raw)===csvControlSignature(out)){
+        r49Stats.battleTemplates++;return out;
+    }
+    return null;
+}
+function r49BattleProject(raw,win,request){
+    if(!r42Safe(raw)||inputFormActive()||identityDrawDepth||win._iaOwnSurface||win._iaNameSurface||cte.enabled)return raw;
+    var known=r49BattleTemplate(raw);if(known!==null)return known;
+    // Do not send a player's chosen name or bare identity to the model.
+    try{
+        var player=typeof $gameActors!=="undefined"&&$gameActors&&$gameActors.actor(1);
+        var name=player&&typeof player.name==="function"?player.name():null;
+        if(name&&raw.indexOf(name)>=0)return raw;
+    }catch(_){return raw;}
+    if(!hasJapaneseProse(raw)||r42Identity(raw))return raw;
+    var ready=readyText("ja",raw);
+    if(ready!==null&&validTranslation("ja",raw,ready,true)){r49Stats.battleProse++;return ready;}
+    if(!request)return raw;
+    // Native battle history remains original; repaint only a still-present
+    // line in the same native window/bitmap and scene, never advance turns.
+    if(!Array.isArray(win._lines)||win._lines.indexOf(raw)<0||!win.contents||
+       typeof win.refresh!=="function"||!state.connected){
+        firstViewRequest("ja",raw);return raw;
+    }
+    var queue=win._iaR49BattlePending||(win._iaR49BattlePending=new Map());
+    if(queue.has(raw)||queue.size>=8||rejectedKeys.get("ja\u0000"+raw)>Date.now())return raw;
+    var scene=typeof SceneManager!=="undefined"?SceneManager._scene:null,bitmap=win.contents;
+    queue.set(raw,true);
+    Promise.resolve(requestVisible("ja",raw)).then(function(value){
+        queue.delete(raw);
+        if(typeof value==="string"&&validTranslation("ja",raw,value,true)&&
+           !inputFormActive()&&typeof SceneManager!=="undefined"&&scene&&SceneManager._scene===scene&&
+           win.contents===bitmap&&Array.isArray(win._lines)&&win._lines.indexOf(raw)>=0)
+            scheduleNativeDisplayRefresh(win,bitmap);
+    },function(){queue.delete(raw);state.errors++;});
+    return raw;
+}
+function r49InstallNativeHooks(){
+    // The actual authored command establishes name identity even when
+    // the background inventory has not yet reached this map.
+    if(isMZ&&typeof Game_Interpreter!=="undefined"){
+        var p=Game_Interpreter.prototype,command=p.command101;
+        if(typeof command==="function"&&!command._iaR49){
+            var wrapped=function(){
+                try{
+                    var entry=typeof this.currentCommand==="function"?this.currentCommand():this._list&&this._list[this._index];
+                    if(entry&&entry.code===101&&Array.isArray(entry.parameters))literalSpeakerLabel(entry.parameters[4]);
+                }catch(_){}
+                return command.apply(this,arguments);
+            };
+            wrapped._iaR49=true;p.command101=wrapped;
+        }
+    }
+    if(typeof Window_TitleCommand==="undefined"||!Window_TitleCommand.prototype)return;
+    var title=Window_TitleCommand.prototype,commandName=title.commandName,update=title.update;
+    if(typeof commandName!=="function"||commandName._iaR49)return;
+    var label=function(index,raw,request){
+        if(typeof raw!=="string"||!isJapanese(raw)||actorNames[raw]||inputFormActive())return raw;
+        var value=readyText("ja",raw);
+        if(value!==null&&validTranslation("ja",raw,value,true))return value;
+        if(request)firstViewRequest("ja",raw);
+        return raw;
+    };
+    var projected=function(index){
+        var raw=commandName.apply(this,arguments),shown=label(index,raw,true);
+        if(integer(index)&&index>=0&&index<32){
+            var painted=this._iaR49TitleLabels||(this._iaR49TitleLabels=Object.create(null));painted[index]=shown;
+        }
+        return shown;
+    };
+    projected._iaR49=true;title.commandName=projected;
+    if(typeof update==="function")title.update=function(){
+        var out=update.apply(this,arguments);
+        if(this.visible===false||this.openness===0||inputFormActive()||typeof this.redrawItem!=="function"||
+           (this._iaR49TitleTick=(this._iaR49TitleTick||0)+1)%12!==0)return out;
+        var painted=this._iaR49TitleLabels;
+        if(painted)Object.keys(painted).slice(0,32).forEach(function(k){
+            var i=Number(k);
+            if(!this._list||!this._list[i])return;
+            var raw=commandName.call(this,i),shown=label(i,raw,false);
+            if(shown!==painted[k]){painted[k]=shown;this.redrawItem(i);}
+        },this);
+        return out;
+    };
+}
