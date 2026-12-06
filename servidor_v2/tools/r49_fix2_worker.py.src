@@ -1,0 +1,71 @@
+# RPG-only recovery: the final native quality gate and the original key
+# remain unchanged. Never invent an omitted number or accept a wrong one.
+def r49_fix2_person_surface(lang, original, output):
+    if lang!="ja" or not isinstance(output,str) or re.search(r"[0-9０-９]",output):
+        return output
+    digits=re.findall(r"[0-9０-９]+",original)
+    if len(digits)!=1 or int(unicodedata.normalize("NFKC",digits[0]))!=2:
+        return output
+    # A recipient count is not a clock time or an object count.
+    if not re.search(r"(?<![0-9０-９])[2２]人(?:に|へ)",original):
+        return output
+    if re.search(r"[\r\n\\\x1b<>{}\[\]%]",original+output):
+        return output
+    # Explicit human-count alternatives; do not accept bare "a las dos".
+    patterns=(
+        (r"\b(?:a|para)\s+(?P<n>dos)\s+(?:de\s+(?:ellos|ellas)|destinatarios?|destinatarias?|individuos?|individuas?|personas?|hombres?|mujeres?|amigos?|amigas?)\b",None),
+        (r"\b(?:a|para)\s+(?:los|las)\s+(?P<n>dos)\s+(?:personas?|destinatarios?|destinatarias?|hombres?|mujeres?|amigos?|amigas?)\b",None),
+        (r"\b(?:a|para)\s+(?P<n>ambos|ambas)\b",{"ambos":"los 2","ambas":"las 2"}),
+        (r"\b(?:a|para)\s+los\s+(?P<n>dos)\b",None),
+    )
+    matches=[]
+    for pattern,pronouns in patterns:
+        for m in re.finditer(pattern,output,re.I):
+            a,b=m.span("n")
+            matches.append((a,b,pronouns.get(m["n"].lower()) if pronouns else "2"))
+    # Multiple patterns can identify the very same span, but distinct
+    # quantities, compound numerals, and conflicting readings are rejected.
+    matches=list(dict.fromkeys(matches))
+    if len(matches)!=1:return output
+    a,b,replacement=matches[0]
+    rest=output[:a]+" "+output[b:]
+    if re.search(r"\b(?:cien|ciento|mil|mill[oó]n(?:es)?|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|treinta|ambos|ambas)\b",rest,re.I):
+        return output
+    if set(re.findall(r"[a-záéíóúüñ]+",rest.lower())).intersection(set(_ES_CARDINALS)-{"un","una","uno"}):
+        return output
+    return output[:a]+replacement+output[b:]
+
+
+def r49_fix2_counter_variants(original):
+    """Alternate written forms of an unambiguous human count.
+    Only retry a rejected, ordinary Japanese sentence with one digit count.
+    No substitutions in scripts, identifiers, controls, ranges or decimals.
+    The same original source is used for the final quality/cache check."""
+    if not isinstance(original,str) or not 3<=len(original)<=240 or re.search(r"[\r\n\\\x1b<>{}\[\]%]",original):
+        return []
+    numbers=re.findall(r"[0-9０-９]+",original)
+    if len(numbers)!=1:return []
+    m=re.search(r"(?<![0-9０-９.,，．+\-－])([0-9０-９]+)人(?=に|へ|が|は|を|と|で|の)",original)
+    if not m:return []
+    number=int(unicodedata.normalize("NFKC",m[1]))
+    kanji={1:"一",2:"二",3:"三",4:"四",5:"五",6:"六",7:"七",8:"八",9:"九",10:"十"}.get(number)
+    if kanji is None:return []
+    # Japanese "2名", "二人" and "二名" are equivalent person
+    # counts. For a standalone recipient, explicit 人 removes the
+    # pronoun ambiguity in the model without modifying the other words.
+    forms=[str(number)+"名",kanji+"人",kanji+"名"]
+    if original[m.end():].startswith(("に","へ","が","は","を","と","で")):
+        forms.extend([kanji+"人の人",str(number)+"人の人"])
+    if number==2:forms.append("ふたり")
+    if number==1:forms.append("ひとり")
+    return list(dict.fromkeys(original[:m.start()]+v+original[m.end():] for v in forms if v!=m[0]))[:6]
+
+def r49_fix2_rpg_numeric_surface(lang, original, output):
+    output=r49_fix2_person_surface(lang,original,output)
+    return r49_rpg_numeric_surface(lang,original,output)
+
+def r49_fix2_offline_neural(engine):
+    neural=NeuralOPUS(engine,pilot_threads=2)
+    neural.r49_rpg_japanese=True
+    return neural
+

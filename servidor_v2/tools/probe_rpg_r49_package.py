@@ -1,6 +1,7 @@
 """Exercise the actually packaged RPG worker on an authored, isolated MZ game.
 No commercial content, text output, credentials or raw paths in the receipt."""
 import argparse,hashlib,json,os,re,sqlite3,subprocess,sys,tempfile,time,unicodedata
+from contextlib import closing
 from pathlib import Path
 from urllib.request import Request,urlopen
 def check(condition,code):
@@ -45,22 +46,24 @@ def request(desc,route,payload=None):
 def digits(s):return sorted(int(unicodedata.normalize("NFKC",x)) for x in re.findall(r"[0-9０-９]+",s))
 def validate(original,result):
     return isinstance(result,str) and result.strip() and not re.search(r"[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff\uff66-\uff9d]",result) and digits(original)==digits(result)
-def run(a):
-    with tempfile.TemporaryDirectory(prefix="r49-mz-") as tmp:
+def run(a,mode):
+    with tempfile.TemporaryDirectory(prefix="r49-"+mode+"-") as tmp:
         root=Path(tmp)/"fixture";root.mkdir()
-        (root/"js"/"plugins").mkdir(parents=True);(root/"data").mkdir()
+        content=root
+        (content/"js"/"plugins").mkdir(parents=True);(content/"data").mkdir()
         (root/"Game.exe").write_bytes(b"MZ\x00\x00")
-        for name in ("rmmz_core","rmmz_managers","rmmz_objects","rmmz_scenes","rmmz_windows"):
-            (root/"js"/(name+".js")).write_text("// synthetic fixture; not executed",encoding="utf8")
-        registry=root/"js"/"plugins.js";registry.write_bytes(b"var $plugins = [];")
-        system=root/"data"/"System.json";system.write_text('{"locale":"ja_JP","startMapId":1}',encoding="utf8")
+        names=("rmmz_core","rmmz_managers","rmmz_objects","rmmz_scenes","rmmz_windows") if mode=="mz" else ("rpg_core","rpg_managers","rpg_objects","rpg_scenes","rpg_windows")
+        for name in names:
+            (content/"js"/(name+".js")).write_text("// synthetic fixture; not executed",encoding="utf8")
+        registry=content/"js"/"plugins.js";registry.write_bytes(b"var $plugins = [];")
+        system=content/"data"/"System.json";system.write_text('{"locale":"ja_JP","startMapId":1}',encoding="utf8")
         original={p:p.read_bytes() for p in [registry,system,root/"Game.exe"]}
         out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
-        check("RPG-MVMZ-R49-JA-20261206" in out,"R49_INSTALL_IDENTITY")
+        check("RPG-MVMZ-R49-JA-FIX2-20261206" in out,"R49_INSTALL_IDENTITY")
         plugin=root/"js"/"plugins"/"IATraductora.js"
         owner=json.loads((root/"IA Traductora"/"owner-v1.json").read_text("utf8"))
         check(hashlib.sha256(plugin.read_bytes()).hexdigest()==owner["plugin_sha256"],"R49_INSTALLED_PLUGIN_SHA")
-        check(b'RPG-MVMZ-R49-JA-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
+        check(b'RPG-MVMZ-R49-JA-FIX2-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
         worker=root/"IA Traductora"/".local"/"Rpg"/"engine"/"IATraductora.exe"
         check(hashlib.sha256(worker.read_bytes()).hexdigest()==owner["worker_sha256"],"R49_INSTALLED_WORKER_SHA")
         texts=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。"]
@@ -74,10 +77,13 @@ def run(a):
             check(len(cold)==len(texts),"R49_COLD_BATCH_LENGTH")
             values=[v.get("translated") for v in cold]
             for i,(src,value) in enumerate(zip(texts,values)):
+                # These are neutral, authored fixtures, never user game text.
+                print("R49_FIX2_PACKAGED_CASE "+json.dumps({"case":i+1,"result":cold[i]},ensure_ascii=True),flush=True)
                 check(validate(src,value),"R49_REAL_OPUS_CASE_"+str(i+1))
+                if i==1:check(re.search(r"regal|obsequi|present|don",value,re.I),"R49_REAL_OPUS_GIFT_CONTEXT")
         finally:stop(parent,process)
         db=root/"IA Traductora"/".local"/"Rpg"/"cache"/"translation-memory-v2.sqlite3"
-        with sqlite3.connect("file:"+db.as_posix()+"?mode=ro",uri=True) as c:
+        with closing(sqlite3.connect(db.resolve(strict=True).as_uri()+"?mode=ro",uri=True)) as c:
             check(c.execute("PRAGMA quick_check").fetchone()==("ok",),"R49_CACHE_INTEGRITY")
             check(c.execute("SELECT COUNT(*) FROM translations").fetchone()[0]>=len(texts),"R49_CACHE_MISSING")
         parent,process,desc=launch(worker,root)
@@ -89,9 +95,12 @@ def run(a):
         invoke([a.audit,"--game",root/"Game.exe","--recover"])
         for p,b in original.items():check(p.read_bytes()==b,"R49_RESTORE_ORIGINAL_MISMATCH")
         receipt={"schema":"r49-packaged-rpg-probe-v1","cases":len(texts),"cold_batch_ms":elapsed,"persisted":True,"warm_reused":True,"restored":True,"native_game_certified":False}
-        a.report.write_text(json.dumps(receipt,sort_keys=True)+"\n",encoding="utf8")
-        print("R49_PACKAGED_RPG_ACTUAL_OPUS_CACHE_RESTORE_PASS")
+        receipt["mode"]=mode
+        print("R49_PACKAGED_RPG_ACTUAL_OPUS_CACHE_RESTORE_PASS "+mode)
+        return receipt
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--audit",type=Path,required=True);p.add_argument("--package",type=Path,required=True);p.add_argument("--report",type=Path,required=True)
-    run(p.parse_args())
+    a=p.parse_args()
+    receipts=[run(a,mode) for mode in ("mv","mz")]
+    a.report.write_text(json.dumps({"schema":"r49-fix2-rpg-package-v1","branches":receipts},sort_keys=True)+"\n",encoding="utf8")
