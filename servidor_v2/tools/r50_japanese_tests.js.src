@@ -1,0 +1,58 @@
+async function testR50JapaneseCoverage(){
+    const root=path.join("/tmp","servidor-r50-neutral"),data=path.join(root,"data"),folder=path.join(root,"IA Traductora",".local","Rpg","cache");
+    const journal=path.join(folder,"translations-ja-en-es-v2.jsonl");
+    const first="2周目やチャレンジを楽しみたい時おすすめ。",second="補正なし。";
+    const bad="今日はいい天気です。";
+    const records=[{schema:"ia-traductora-cache-v2",source:"ja",original:bad,translated:"Me encanta la tos fea.",composed:false},
+        {schema:"ia-traductora-cache-v2",source:"ja",original:second,translated:"No hay compensación.",composed:false}];
+    const state={files:{[journal]:records.map(x=>JSON.stringify(x)).join("\n")+"\n"},dirs:{[folder]:true,[data]:true}};
+    state.files[path.join(data,"System.json")]=JSON.stringify({locale:"ja_JP",startMapId:1});
+    const plugins=[{name:"MPP_ChoiceEX",status:true,parameters:{"Choice Help Commands":"[\"ChoiceHelp\"]"}}];
+    const f=fixture(10,{root,mz:true,fsState:state,plugins,batch:true,testHooks:true,nativePaint:true,responses:{[bad]:"Hoy hace buen tiempo."},configure(c){
+        c.Game_Message.prototype.setChoiceHelpTexts=function(v){this._helpTexts=v;};
+        c.Game_Message.prototype.helpTexts=function(){return this._helpTexts||[];};
+        c.Game_Message.prototype.isChoiceHelp=function(){return true;};
+        c.Game_Message.prototype.isChoiceInMessage=function(){return false;};
+        c.Game_Message.prototype.isChoice=function(){return true;};
+        c.Game_Message.prototype.setTexts=function(v){this._texts=v.slice();};
+        c.Window_Message.prototype.forceClear=function(){this._textState=null;};
+        function Choice(w){this._messageWindow=w;this.active=true;this.contents=new c.Bitmap(200,100);this._helpIndex=0;this.selected=0;this.calls=0;}
+        Choice.prototype.index=function(){return this.selected;};
+        Choice.prototype.updateHelp=function(){this.calls++;this._messageWindow.forceClear();c.$gameMessage.setTexts(c.$gameMessage.helpTexts()[this.index()]);this._messageWindow.startMessage();};
+        c.Window_ChoiceList=Choice;c.window.Window_ChoiceList=Choice;
+    }});
+    await wait(40);
+    const c=f.context,qa=c.window.__IA_TRADUCTORA_TEST__;
+    assert.equal(qa.r50Role("下っ端兵士たち"),"Soldados rasos");
+    assert.equal(qa.r50Role("山賊サモナーおじさん"),"Bandido invocador adulto");
+    assert.equal(qa.r50Name("ミカ＆ソフィア"),"Mika y Sofia");
+    assert.equal(qa.r50Name("未確認＆ミカ"),null);
+    assert.equal(qa.r50Semantic(bad,"Me encanta la tos fea."),"UNSUPPORTED_COUGH");
+    assert.equal(qa.r50Semantic("咳が出る。","Tengo tos."),null);
+    assert.equal(qa.r50Semantic("今日はいい天気です。","Es un pastelito."),"UNSUPPORTED_PASTRY");
+    assert.equal(qa.r50Semantic("ケーキを食べる。","Como un pastel."),null);
+    assert.equal(qa.r50Semantic("2周目のプレイです。","Es la semana 2."),"PLAYTHROUGH_WEEK");
+    assert.equal(qa.r50Fixed(second),"Sin modificadores.");
+    assert.equal(qa.r50Fixed("味方の防御力が上昇する。"),"Aumenta la defensa del aliado.");
+    assert.equal(qa.r50Fixed("この文章は特別な例です。"),null);
+    assert.equal(qa.r49Ready(bad),null,"suspect old journal record must not be presented");
+    assert.equal(qa.r49Ready(second),"Sin modificadores.","known old incorrect label must be replaced");
+    c.SceneManager._scene=new c.Scene_Map();
+    const m=f.$gameMessage,win=new c.Window_Message(),choice=new c.Window_ChoiceList(win);
+    win._choiceWindow=choice;win.choiceActive=true;
+    const help=[[first,second],["敵の防御力が低下する。"]],saved=JSON.stringify(help);
+    m.setChoiceHelpTexts(help);
+    const oldChoices=["進む","戻る"];m.setChoices(oldChoices);
+    choice.updateHelp();
+    assert.equal(choice.calls,1);assert.equal(win.originalStarts,1);
+    assert.ok(win._textState.text.includes("partida 2")&&win._textState.text.includes("Sin modificadores."));
+    assert.equal(JSON.stringify(help),saved,"help catalog not mutated");
+    assert.equal(m.allText(),first+"\n"+second,"actual MPP source remains original");
+    assert.deepEqual(m._choices,oldChoices);
+    choice.selected=1;choice._helpIndex=1;choice.updateHelp();
+    assert.equal(win.originalStarts,2,"one native start for each selection");
+    assert.equal(choice.index(),1);
+    assert.ok(win._textState.text.includes("Disminuye la defensa del enemigo"));
+    assert.equal(JSON.stringify(help),saved);
+    console.log("R50_JAPANESE_CONTEXT_CACHE_ROLES_NATIVE_HELP_PASS");
+}

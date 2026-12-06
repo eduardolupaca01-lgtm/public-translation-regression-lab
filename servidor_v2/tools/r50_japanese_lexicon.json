@@ -1,0 +1,90 @@
+{
+  "terms": {
+    "補正なし": "Sin modificadores",
+    "補正なし。": "Sin modificadores.",
+    "難易度": "Dificultad",
+    "攻撃力": "Ataque",
+    "防御力": "Defensa",
+    "体力": "Vitalidad",
+    "周回": "Recorrido",
+    "召喚士": "Invocador",
+    "サモナー": "Invocador",
+    "泥棒": "Ladrón"
+  },
+  "subjects": {
+    "敵": "del enemigo",
+    "味方": "del aliado"
+  },
+  "stats": {
+    "攻撃力": "ataque",
+    "体力": "vitalidad",
+    "防御力": "defensa",
+    "素早さ": "velocidad",
+    "魔力": "poder mágico"
+  },
+  "changes": {
+    "上昇": "Aumenta",
+    "低下": "Disminuye",
+    "変化": "Cambia"
+  },
+  "conditions": {
+    "気軽にプレイしたい時": "si prefieres jugar sin complicaciones",
+    "歯ごたえのある難易度を楽しみたい時": "si buscas una dificultad desafiante",
+    "チャレンジを楽しみたい時": "si buscas un reto",
+    "ゆっくり進めたい時": "si prefieres avanzar con calma"
+  },
+  "roles": {
+    "盗賊": [
+      "bandido",
+      "bandidos"
+    ],
+    "山賊": [
+      "bandido",
+      "bandidos"
+    ],
+    "泥棒": [
+      "ladrón",
+      "ladrones"
+    ],
+    "兵士": [
+      "soldado",
+      "soldados"
+    ],
+    "騎士": [
+      "caballero",
+      "caballeros"
+    ],
+    "衛兵": [
+      "guardia",
+      "guardias"
+    ],
+    "門番": [
+      "guardia",
+      "guardias"
+    ],
+    "商人": [
+      "comerciante",
+      "comerciantes"
+    ],
+    "冒険者": [
+      "aventurero",
+      "aventureros"
+    ],
+    "旅人": [
+      "viajero",
+      "viajeros"
+    ],
+    "召喚士": [
+      "invocador",
+      "invocadores"
+    ],
+    "サモナー": [
+      "invocador",
+      "invocadores"
+    ],
+    "メイド": [
+      "criada",
+      "criadas"
+    ]
+  }
+}

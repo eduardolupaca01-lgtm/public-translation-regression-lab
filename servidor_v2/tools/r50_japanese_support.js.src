@@ -1,0 +1,107 @@
+// R50: common Japanese RPG terminology, contextual counters and native labels.
+// Generated vocabulary is scoped to exact authored display fields.
+var r50Lexicon=__R50_LEXICON__;
+var r50Stats={role:0,compound:0,help:0,semanticRejected:0};
+function r50Has(map,k){return Object.prototype.hasOwnProperty.call(map,k);}
+function r50RoleLabel(raw){
+    if(typeof raw!=="string"||raw.length>100||/[\r\n\\\x1b<>{}\[\]]/.test(raw))return null;
+    var m=/^(下っ端|若い|年老いた)?(盗賊|山賊|泥棒|兵士|騎士|衛兵|門番|商人|冒険者|旅人|召喚士|サモナー|メイド)(サモナー|召喚士)?(おじさん|おばさん|たち|達)?(?:[ \u3000]*([A-ZＡ-Ｚ]))?$/.exec(raw);
+    if(!m||!r50Has(r50Lexicon.roles,m[2]))return null;
+    var plural=m[4]==="たち"||m[4]==="達",female=m[2]==="メイド";
+    var value=r50Lexicon.roles[m[2]][plural?1:0];
+    if(m[3])value+=plural?" invocadores":female?" invocadora":" invocador";
+    if(m[1]==="下っ端")value+=plural?(female?" rasas":" rasos"):(female?" rasa":" raso");
+    else if(m[1]==="若い")value+=plural?" jóvenes":" joven";
+    else if(m[1]==="年老いた")value+=plural?" mayores":" mayor";
+    if(m[4]==="おじさん")value+=" adulto";
+    if(m[4]==="おばさん")value+=" adulta";
+    if(m[5])value+=" "+(typeof m[5].normalize==="function"?m[5].normalize("NFKC"):m[5]);
+    return r49Capital(value);
+}
+function r50AuthoredName(raw){
+    if(typeof raw!=="string"||(!authoredSpeakerNames[raw]&&!r48ActorIdentities[raw]))return null;
+    var role=r50RoleLabel(raw);if(role!==null){r50Stats.role++;return role;}
+    if(!/[&＆]/.test(raw)||raw.length>100)return null;
+    var parts=raw.split(/[&＆]/).map(function(v){return v.trim();});
+    if(parts.length<2||parts.length>4||parts.some(function(p){return !p||p.length>40||/[\r\n\\\x1b<>{}\[\]]/.test(p);}))return null;
+    var player=null;
+    try{player=typeof $gameActors!=="undefined"&&$gameActors&&typeof $gameActors.actor==="function"?$gameActors.actor(1):null;}catch(_){return null;}
+    if(player&&typeof player.name==="function"&&parts.indexOf(player.name())>=0)return null;
+    var values=parts.map(function(part){
+        literalSpeakerLabel(part);
+        return r50RoleLabel(part)||r48NameReading(part);
+    });
+    if(values.some(function(v){return typeof v!=="string"||!v||isJapanese(v);}))return null;
+    r50Stats.compound++;return values.join(" y ");
+}
+function r50Playthrough(raw){
+    return typeof raw==="string"&&/[0-9０-９]+[周週]目/.test(raw)&&/(?:プレイ|ゲーム|難易度|攻略|クリア|周回|戦闘|冒険)/.test(raw);
+}
+function r50Fixed(raw){
+    if(typeof raw!=="string"||!raw||raw.length>240)return null;
+    if(r50Has(r50Lexicon.terms,raw))return r50Lexicon.terms[raw];
+    // Small typed grammar for ordinary stat notices. It never replaces a
+    // phrase inside unrelated prose, and never evaluates game commands.
+    var m=/^(敵|味方)の(攻撃力|体力|防御力|素早さ|魔力)(?:と(攻撃力|体力|防御力|素早さ|魔力))?が(上昇|低下|変化)する(。)?$/.exec(raw);
+    if(m){
+        var change=r50Lexicon.changes[m[4]],a=r50Lexicon.stats[m[2]],b=m[3]?r50Lexicon.stats[m[3]]:null;
+        if(b)change=change==="Aumenta"?"Aumentan":change==="Disminuye"?"Disminuyen":"Cambian";
+        var term=function(v){return (/^(?:vitalidad|defensa|velocidad)$/.test(v)?"la ":"el ")+v;};
+        return change+" "+term(a)+(b?" y "+term(b):"")+" "+r50Lexicon.subjects[m[1]]+(m[5]?".":"");
+    }
+    // Complete conventional recommendation, with a known condition and an
+    // explicit RPG replay count. No generic free-text substitutions.
+    m=/^([0-9０-９]{1,2})[周週]目や(.+?)(?:はこの難易度が)?おすすめ(。)?$/.exec(raw);
+    if(m&&r50Has(r50Lexicon.conditions,m[2])){
+        var number=m[1].replace(/[０-９]/g,function(c){return String(c.charCodeAt(0)-65296);});
+        return "Recomendado para la partida "+number+" o "+r50Lexicon.conditions[m[2]]+(m[3]?".":"");
+    }
+    return null;
+}
+function r50SemanticReason(original,out){
+    if(typeof original!=="string"||typeof out!=="string")return null;
+    if(r50Playthrough(original)&&/\bsemanas?\b/i.test(out)&&!/(?:週間|一週間|毎週|曜日)/.test(original))return "PLAYTHROUGH_WEEK";
+    // Conservative semantic contradiction checks: concrete generated nouns
+    // with no plausible source marker. These are NOT a full semantic judge.
+    if(/\b(?:tos|toser|tosi[oó]|tose)\b/i.test(out)&&!/(?:咳|せき|セキ|むせ|ムセ|風邪|喉|のど|喘息|コホ|ゴホ)/.test(original))return "UNSUPPORTED_COUGH";
+    if(/\b(?:pastelitos?|pasteles?|tartas?)\b/i.test(out)&&!/(?:菓|ケーキ|スイーツ|タルト|饅頭|パン|デザート|クッキー|甘|おやつ|(?:^|[^ァ-ヶ])パイ(?:$|[^ァ-ヶ]))/.test(original))return "UNSUPPORTED_PASTRY";
+    return null;
+}
+function r50PrioritizeHelp(rows,active){
+    if(!Array.isArray(rows)||!rows.length||rows.length>16||rows.some(function(v){return typeof v!=="string"||v.length>1800;}))return;
+    var text=rows.join("\n");
+    if(text.length>1800||!isJapanese(text)||externalLocalizationReference(text)||csvExecutableSyntax(text))return;
+    addPrefetch(text,!!active,"ja");
+    rows.forEach(function(row){if(isJapanese(row))addPrefetch(row,!!active,"ja");});
+    if(active&&readyText("ja",text)===null)firstViewRequest("ja",text);
+    r50Stats.help++;
+}
+function r50InstallChoiceHelp(){
+    if(!pluginEnabled(/^MPP_ChoiceEX$/))return;
+    if(typeof Game_Message!=="undefined"&&Game_Message.prototype){
+        var p=Game_Message.prototype,original=p.setChoiceHelpTexts;
+        if(typeof original==="function"&&!original._iaR50){
+            var set=function(texts){
+                var out=original.apply(this,arguments);
+                try{if(Array.isArray(texts))texts.slice(0,24).forEach(function(row){r50PrioritizeHelp(row,false);});nextPrefetch();}catch(_){}
+                return out;
+            };
+            set._iaR50=true;p.setChoiceHelpTexts=set;
+        }
+    }
+    if(typeof Window_ChoiceList!=="undefined"&&Window_ChoiceList.prototype){
+        var proto=Window_ChoiceList.prototype,update=proto.updateHelp;
+        if(typeof update==="function"&&!update._iaR50){
+            var wrap=function(){
+                try{
+                    if(this.active&&typeof this.index==="function"&&typeof $gameMessage!=="undefined"&&$gameMessage&&typeof $gameMessage.helpTexts==="function"){
+                        var index=this.index(),rows=$gameMessage.helpTexts();
+                        if(integer(index)&&index>=0&&Array.isArray(rows))r50PrioritizeHelp(rows[index],true);
+                    }
+                }catch(_){}
+                return update.apply(this,arguments);
+            };
+            wrap._iaR50=true;proto.updateHelp=wrap;
+        }
+    }
+}

@@ -59,14 +59,14 @@ def run(a,mode):
         system=content/"data"/"System.json";system.write_text('{"locale":"ja_JP","startMapId":1}',encoding="utf8")
         original={p:p.read_bytes() for p in [registry,system,root/"Game.exe"]}
         out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
-        check("RPG-MVMZ-R49-JA-FIX2-20261206" in out,"R49_INSTALL_IDENTITY")
+        check("RPG-MVMZ-R50-JA-20261206" in out,"R49_INSTALL_IDENTITY")
         plugin=root/"js"/"plugins"/"IATraductora.js"
         owner=json.loads((root/"IA Traductora"/"owner-v1.json").read_text("utf8"))
         check(hashlib.sha256(plugin.read_bytes()).hexdigest()==owner["plugin_sha256"],"R49_INSTALLED_PLUGIN_SHA")
-        check(b'RPG-MVMZ-R49-JA-FIX2-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
+        check(b'RPG-MVMZ-R50-JA-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
         worker=root/"IA Traductora"/".local"/"Rpg"/"engine"/"IATraductora.exe"
         check(hashlib.sha256(worker.read_bytes()).hexdigest()==owner["worker_sha256"],"R49_INSTALLED_WORKER_SHA")
-        texts=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。"]
+        texts=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。","2周目は難易度が上がります。","1週目のゲームです。"]
         payload={"source":"ja","target":"es","texts":texts}
         parent,process,desc=launch(worker,root)
         try:
@@ -81,6 +81,8 @@ def run(a,mode):
                 print("R49_FIX2_PACKAGED_CASE "+json.dumps({"case":i+1,"result":cold[i]},ensure_ascii=True),flush=True)
                 check(validate(src,value),"R49_REAL_OPUS_CASE_"+str(i+1))
                 if i==1:check(re.search(r"regal|obsequi|present|don",value,re.I),"R49_REAL_OPUS_GIFT_CONTEXT")
+                if i>=3:check(not re.search(r"\bsemanas?\b",value,re.I),"R50_PLAYTHROUGH_CONTEXT")
+                if i==3:check(re.search(r"dificult|desaf|nivel",value,re.I),"R50_DIFFICULTY_CONTEXT")
         finally:stop(parent,process)
         db=root/"IA Traductora"/".local"/"Rpg"/"cache"/"translation-memory-v2.sqlite3"
         with closing(sqlite3.connect(db.resolve(strict=True).as_uri()+"?mode=ro",uri=True)) as c:

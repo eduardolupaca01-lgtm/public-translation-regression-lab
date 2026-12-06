@@ -1,0 +1,88 @@
+# RPG-only lexical/context recovery. Other engine instances do not opt in.
+R50_LEXICON=__R50_LEXICON__
+
+def r50_playthrough(original):
+    return isinstance(original,str) and bool(re.search(r"[0-9０-９]+[周週]目",original)) and bool(re.search(r"プレイ|ゲーム|難易度|攻略|クリア|周回|戦闘|冒険",original))
+
+def r50_fixed(original):
+    if not isinstance(original,str) or not 0<len(original)<=240:return None
+    if original in R50_LEXICON["terms"]:return R50_LEXICON["terms"][original]
+    m=re.fullmatch(r"(敵|味方)の(攻撃力|体力|防御力|素早さ|魔力)(?:と(攻撃力|体力|防御力|素早さ|魔力))?が(上昇|低下|変化)する(。)?",original)
+    if m:
+        change=R50_LEXICON["changes"][m[4]]
+        a=R50_LEXICON["stats"][m[2]]
+        b=R50_LEXICON["stats"][m[3]] if m[3] else None
+        if b:change={"Aumenta":"Aumentan","Disminuye":"Disminuyen","Cambia":"Cambian"}[change]
+        def term(v):return ("la " if v in ("vitalidad","defensa","velocidad") else "el ")+v
+        return change+" "+term(a)+(" y "+term(b) if b else "")+" "+R50_LEXICON["subjects"][m[1]]+("." if m[5] else "")
+    m=re.fullmatch(r"([0-9０-９]{1,2})[周週]目や(.+?)(?:はこの難易度が)?おすすめ(。)?",original)
+    if m and m[2] in R50_LEXICON["conditions"]:
+        return "Recomendado para la partida "+unicodedata.normalize("NFKC",m[1])+" o "+R50_LEXICON["conditions"][m[2]]+("." if m[3] else "")
+    return None
+
+def r50_semantic_reason(original,out):
+    if not isinstance(original,str) or not isinstance(out,str):return None
+    if r50_playthrough(original) and re.search(r"\bsemanas?\b",out,re.I) and not re.search(r"週間|一週間|毎週|曜日",original):
+        return "IA_QUALITY_RPG_PLAYTHROUGH_WEEK"
+    if re.search(r"\b(?:tos|toser|tosi[oó]|tose)\b",out,re.I) and not re.search(r"咳|せき|セキ|むせ|ムセ|風邪|喉|のど|喘息|コホ|ゴホ",original):
+        return "IA_QUALITY_RPG_UNSUPPORTED_COUGH"
+    if re.search(r"\b(?:pastelitos?|pasteles?|tartas?)\b",out,re.I) and not re.search(r"菓|ケーキ|スイーツ|タルト|饅頭|パン|デザート|クッキー|甘|おやつ|(?:^|[^ァ-ヶ])パイ(?:$|[^ァ-ヶ])",original):
+        return "IA_QUALITY_RPG_UNSUPPORTED_PASTRY"
+    return None
+
+def r50_quality_reason(lang,original,out):
+    reason=native_quality_reason(lang,original,out)
+    if reason or lang!="ja":return reason
+    fixed=r50_fixed(original)
+    if fixed is not None and out!=fixed:return "IA_QUALITY_RPG_KNOWN_TERM"
+    return r50_semantic_reason(original,out)
+
+def r50_surface(lang,original,out):
+    if lang!="ja" or not isinstance(out,str):return out
+    fixed=r50_fixed(original)
+    if fixed is not None:return fixed
+    if not r50_playthrough(original) or re.search(r"[0-9０-９]",out):return out
+    counts=re.findall(r"[0-9０-９]+",original)
+    if len(counts)!=1:return out
+    count=int(unicodedata.normalize("NFKC",counts[0]))
+    ords={"primer":1,"primero":1,"primera":1,"segundo":2,"segunda":2,
+          "tercer":3,"tercero":3,"tercera":3,"cuarto":4,"cuarta":4,
+          "quinto":5,"quinta":5,"sexto":6,"sexta":6,"séptimo":7,"séptima":7,
+          "octavo":8,"octava":8,"noveno":9,"novena":9,"décimo":10,"décima":10}
+    pattern=r"\b(?P<ordinal>"+"|".join(sorted(ords,key=len,reverse=True))+r")\s+(?P<unit>partida|vuelta|recorrido|ronda|juego|vez|intento)\b"
+    matches=list(re.finditer(pattern,out,re.I))
+    if len(matches)!=1 or ords[matches[0]["ordinal"].lower()]!=count:return out
+    m=matches[0];rest=out[:m.start()]+" "+out[m.end():]
+    if set(re.findall(r"[a-záéíóúüñ]+",rest.lower())).intersection(set(ords)|(set(_ES_CARDINALS)-{"un","una","uno"})):
+        return out
+    unit=m["unit"]
+    if unit.lower()=="vez":unit="partida"
+    return out[:m.start()]+unit+" "+str(count)+out[m.end():]
+
+def r50_variants(original):
+    variants=r49_fix2_counter_variants(original)
+    if not isinstance(original,str) or not 3<=len(original)<=240 or re.search(r"[\r\n\\\x1b<>{}\[\]%]",original):
+        return variants
+    if r50_playthrough(original) and len(re.findall(r"[0-9０-９]+",original))==1:
+        m=re.search(r"([0-9０-９]+)[周週]目",original)
+        number=unicodedata.normalize("NFKC",m[1])
+        forms=[number+"周目",number+"回目のプレイ","第"+number+"回のプレイ"]
+        variants.extend(original[:m.start()]+v+original[m.end():] for v in forms)
+    # For rejected expressive text, remove only excessive repetition, not
+    # words, native controls, quantities or the original cache identity.
+    short=re.sub(r"([ぁ-ゖァ-ヶ])\1{2,}",r"\1\1",original)
+    if short!=original:variants.append(short)
+    return [v for v in dict.fromkeys(variants) if v!=original][:8]
+
+def r50_decoration_parts(raw):
+    if not isinstance(raw,str) or len(raw)>240 or re.search(r"[\r\n\\\x1b<>{}\[\]%]",raw):return None
+    pieces=re.split(r"([♡♥❤☆★♪♫♬]+)",raw)
+    if not 3<=len(pieces)<=13:return None
+    prose=[p.strip() for p in pieces[::2] if p.strip()]
+    if not prose or any(not re.search(r"[ぁ-ゖァ-ヶ\u3400-\u9fff]",p) for p in prose):return None
+    return pieces
+
+def r50_offline_memory(game):
+    memory=TranslationMemory(game);memory.r50_rpg=True
+    return memory
+

@@ -6,29 +6,29 @@ from types import SimpleNamespace
 BASE=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("ia_r49_fix2_real",BASE/"worker"/"IATraductora.py")
 ia=importlib.util.module_from_spec(spec);spec.loader.exec_module(ia)
-CASES=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。"]
+CASES=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。","2周目は難易度が上がります。","1週目のゲームです。"]
 def diagnostic(neural,original):
     model,source,target=neural._ready("ja")
-    variants=[original]+ia.r49_fix2_counter_variants(original)
+    variants=[original]+ia.r50_variants(original)
     for phrase in variants:
         tokens=ia.encode_source(source,phrase,neural.source_end_tokens["ja"])
         result=model.translate_batch([tokens],beam_size=6,num_hypotheses=5,disable_unk=True,
                  max_decoding_length=ia.decoding_budget("ja",len(tokens)))[0]
         for hyp in result.hypotheses:
             out=unicodedata.normalize("NFC",target.decode(hyp)).strip()
-            recovered=ia.r49_fix2_rpg_numeric_surface("ja",original,ia.recover_numeric_surface("ja",original,out))
+            recovered=ia.r50_surface("ja",original,ia.r49_fix2_rpg_numeric_surface("ja",original,ia.recover_numeric_surface("ja",original,out)))
             print("R49_FIX2_AUTHORED_MODEL_DIAGNOSTIC "+json.dumps({
                 "variant":phrase,"candidate":out[:220],"recovered":recovered[:220],
-                "reason":ia.native_quality_reason("ja",original,recovered)},ensure_ascii=True),flush=True)
+                "reason":ia.r50_quality_reason("ja",original,recovered)},ensure_ascii=True),flush=True)
 def main():
     p=argparse.ArgumentParser();p.add_argument("--engine",type=Path,required=True);a=p.parse_args()
     n=ia.NeuralOPUS(a.engine);n.r49_rpg_japanese=True
     values=n.translate_many("ja",CASES)
     failed=[]
     for i,(src,out) in enumerate(zip(CASES,values)):
-        reason=ia.native_quality_reason("ja",src,out)
+        reason=ia.r50_quality_reason("ja",src,out)
         # The exact formerly failing case must remain part of the gate.
-        if reason or (i==1 and not re.search(r"regal|obsequi|present|don",out or "",re.I)):
+        if reason or (i==1 and not re.search(r"regal|obsequi|present|don",out or "",re.I)) or (i==3 and not re.search(r"dificult|desaf|nivel",out or "",re.I)):
             failed.append((i,src))
         print("R49_FIX2_AUTHORED_CASE "+json.dumps({"case":i+1,"translation":out,
              "quality":reason},ensure_ascii=True),flush=True)
