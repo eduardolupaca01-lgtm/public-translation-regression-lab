@@ -1,0 +1,97 @@
+"""Exercise the actually packaged RPG worker on an authored, isolated MZ game.
+No commercial content, text output, credentials or raw paths in the receipt."""
+import argparse,hashlib,json,os,re,sqlite3,subprocess,sys,tempfile,time,unicodedata
+from pathlib import Path
+from urllib.request import Request,urlopen
+def check(condition,code):
+    if not condition:raise RuntimeError(code)
+def invoke(args):
+    p=subprocess.run([str(a) for a in args],capture_output=True,timeout=180)
+    check(p.returncode==0,"R49_PACKAGE_COMMAND_FAILED")
+    return p.stdout.decode("utf8","replace")
+def launch(worker,root):
+    parent=subprocess.Popen([sys.executable,"-c","import time; time.sleep(360)"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    process=None
+    try:
+        process=subprocess.Popen([str(worker),"--game-root",str(root),"--parent-pid",str(parent.pid)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        bridge=root/"data"/"IATraductora"/"bridge.json"
+        end=time.monotonic()+90
+        while time.monotonic()<end:
+            if process.poll() is not None:raise RuntimeError("R49_WORKER_EARLY_EXIT")
+            if bridge.is_file():
+                try:
+                    item=json.loads(bridge.read_text("utf8"))
+                    if item.get("schema")=="ia-traductora-bridge-v1" and re.fullmatch("[a-f0-9]{64}",item.get("token","")) and 0<item.get("port",0)<65536:
+                        return parent,process,item
+                except (OSError,ValueError,TypeError):pass
+            time.sleep(.15)
+        raise RuntimeError("R49_BRIDGE_TIMEOUT")
+    except BaseException:
+        stop(parent,process);raise
+def stop(parent,process):
+    if parent.poll() is None:parent.terminate()
+    parent.wait(timeout=15)
+    if process is not None:
+        try:process.wait(timeout=40)
+        except subprocess.TimeoutExpired:
+            process.kill();process.wait(timeout=15)
+            raise RuntimeError("R49_WORKER_CLEANUP_FAILED")
+def request(desc,route,payload=None):
+    data=None if payload is None else json.dumps(payload,ensure_ascii=False).encode()
+    headers={"X-IA-Token":desc["token"]}
+    if data is not None:headers["Content-Type"]="application/json"
+    req=Request("http://127.0.0.1:%d%s"%(desc["port"],route),data=data,headers=headers)
+    with urlopen(req,timeout=120) as response:return json.loads(response.read())
+def digits(s):return sorted(int(unicodedata.normalize("NFKC",x)) for x in re.findall(r"[0-9０-９]+",s))
+def validate(original,result):
+    return isinstance(result,str) and result.strip() and not re.search(r"[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff\uff66-\uff9d]",result) and digits(original)==digits(result)
+def run(a):
+    with tempfile.TemporaryDirectory(prefix="r49-mz-") as tmp:
+        root=Path(tmp)/"fixture";root.mkdir()
+        (root/"js"/"plugins").mkdir(parents=True);(root/"data").mkdir()
+        (root/"Game.exe").write_bytes(b"MZ\x00\x00")
+        for name in ("rmmz_core","rmmz_managers","rmmz_objects","rmmz_scenes","rmmz_windows"):
+            (root/"js"/(name+".js")).write_text("// synthetic fixture; not executed",encoding="utf8")
+        registry=root/"js"/"plugins.js";registry.write_bytes(b"var $plugins = [];")
+        system=root/"data"/"System.json";system.write_text('{"locale":"ja_JP","startMapId":1}',encoding="utf8")
+        original={p:p.read_bytes() for p in [registry,system,root/"Game.exe"]}
+        out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
+        check("RPG-MVMZ-R49-JA-20261206" in out,"R49_INSTALL_IDENTITY")
+        plugin=root/"js"/"plugins"/"IATraductora.js"
+        owner=json.loads((root/"IA Traductora"/"owner-v1.json").read_text("utf8"))
+        check(hashlib.sha256(plugin.read_bytes()).hexdigest()==owner["plugin_sha256"],"R49_INSTALLED_PLUGIN_SHA")
+        check(b'RPG-MVMZ-R49-JA-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
+        worker=root/"IA Traductora"/".local"/"Rpg"/"engine"/"IATraductora.exe"
+        check(hashlib.sha256(worker.read_bytes()).hexdigest()==owner["worker_sha256"],"R49_INSTALLED_WORKER_SHA")
+        texts=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。"]
+        payload={"source":"ja","target":"es","texts":texts}
+        parent,process,desc=launch(worker,root)
+        try:
+            check(request(desc,"/status")["active"],"R49_WORKER_NOT_ACTIVE")
+            start=time.monotonic()
+            cold=request(desc,"/translate_batch",payload)["results"]
+            elapsed=round((time.monotonic()-start)*1000)
+            check(len(cold)==len(texts),"R49_COLD_BATCH_LENGTH")
+            values=[v.get("translated") for v in cold]
+            for i,(src,value) in enumerate(zip(texts,values)):
+                check(validate(src,value),"R49_REAL_OPUS_CASE_"+str(i+1))
+        finally:stop(parent,process)
+        db=root/"IA Traductora"/".local"/"Rpg"/"cache"/"translation-memory-v2.sqlite3"
+        with sqlite3.connect("file:"+db.as_posix()+"?mode=ro",uri=True) as c:
+            check(c.execute("PRAGMA quick_check").fetchone()==("ok",),"R49_CACHE_INTEGRITY")
+            check(c.execute("SELECT COUNT(*) FROM translations").fetchone()[0]>=len(texts),"R49_CACHE_MISSING")
+        parent,process,desc=launch(worker,root)
+        try:
+            warm=request(desc,"/translate_batch",payload)["results"]
+            check([v.get("translated") for v in warm]==values,"R49_CACHE_RESTART_MISMATCH")
+            check(request(desc,"/status")["translated"]==0,"R49_WARM_REINFERENCE")
+        finally:stop(parent,process)
+        invoke([a.audit,"--game",root/"Game.exe","--recover"])
+        for p,b in original.items():check(p.read_bytes()==b,"R49_RESTORE_ORIGINAL_MISMATCH")
+        receipt={"schema":"r49-packaged-rpg-probe-v1","cases":len(texts),"cold_batch_ms":elapsed,"persisted":True,"warm_reused":True,"restored":True,"native_game_certified":False}
+        a.report.write_text(json.dumps(receipt,sort_keys=True)+"\n",encoding="utf8")
+        print("R49_PACKAGED_RPG_ACTUAL_OPUS_CACHE_RESTORE_PASS")
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("--audit",type=Path,required=True);p.add_argument("--package",type=Path,required=True);p.add_argument("--report",type=Path,required=True)
+    run(p.parse_args())

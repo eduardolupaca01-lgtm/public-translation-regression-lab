@@ -324,11 +324,17 @@ jobs:
         run: |
           python servidor_v2/tools/probe_srpg_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R49-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "srpg-ra01-opus-cache.json")
           if ($LASTEXITCODE -ne 0) { throw "SRPG_REAL_OPUS_CACHE_FAILED" }
+      - name: Actual installed MZ worker, Japanese numeric context, cold and warm OPUS
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_rpg_r49_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R49-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r49-real-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "R49_PACKAGED_RPG_OPUS_FAILED" }
       - name: Upload sanitized QA receipts only
         uses: actions/upload-artifact@v4
         with:
           name: RPG-R49-JA-seven-engine-evidence-not-game-certification
           path: |
+            ${{ runner.temp }}/rpg-r49-real-opus.json
             ${{ runner.temp }}/srpg-ra01-opus-cache.json
             ${{ runner.temp }}/flash-ra09-avm2-native-opus.json
             ${{ runner.temp }}/flash-ra09-avm1-native-opus.json

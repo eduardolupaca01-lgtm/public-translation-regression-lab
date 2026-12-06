@@ -47,7 +47,7 @@ async function testR49JapaneseNativeCoverage(){
     assert.equal(log.drawn[0],"Sofia ataca.");
     assert.ok(log.drawn[1].includes("46 de daño"));
     assert.equal(qa.r49Battle("不明の攻撃！"),null,"unknown identities must not be guessed");
-    assert.equal(qa.r49ContextPlan("こんにちは。\\nありがとう。"),null);
+    assert.equal(qa.r49ContextPlan("こんにちは。\nありがとう。"),null);
     assert.equal(qa.r49ContextPlan("\\C[2]敵の力が上がり、\nさらに強くなる。"),null);
     const plan=qa.r49ContextPlan(lines.join("\n"));
     assert.equal(plan.length,1);assert.equal(plan[0].text,contextText);
@@ -56,10 +56,51 @@ async function testR49JapaneseNativeCoverage(){
     assert.equal(Array.from(reflow).join(" "),"El enemigo gana fuerza y velocidad.");
     new c.Scene_Title().start();
     const deadline=Date.now()+8000;
-    while(Date.now()<deadline&&(!qa.done()||!qa.has("ja",contextText)))await wait(25);
-    assert.ok(qa.has("ja",contextText),"choice-help context must enter the real queue");
+    while(Date.now()<deadline&&(!qa.done()||!qa.has("ja",lines.join("\n"))||!f.posts.some(p=>p.text===contextText)||!qa.r49Ready(lines.join("\n"))))await wait(25);
+    assert.ok(qa.has("ja",lines.join("\n")),"original choice-help page must enter the inventory");
+    assert.ok(f.posts.some(p=>p.text===contextText),"the grouped Japanese sentence must reach the worker");
     assert.ok(!f.posts.some(p=>p.text==="内部設定を変える"),"ordinary comments are not translated");
     const page=qa.r49Ready(lines.join("\n"));
     assert.ok(page&&page.includes("6")&&page.split("\n").length===2&&!/[ぁ-ゖァ-ヶ\u3400-\u9fff]/.test(page),"full page assembled from a validated contextual sentence");
     console.log("R49_JAPANESE_ROLE_TITLE_CONTEXT_HELP_BATTLE_PASS");
+}
+
+async function testR49ChoiceHelpLateSameSelection(){
+    const original="次の道を進んでください。",spanish="Avanza por el siguiente camino.";
+    const plugins=[{name:"MPP_ChoiceEX",status:true,parameters:{"Choice Help Commands":"[\"ChoiceHelp\"]"}}];
+    const f=fixture(90,{mz:true,nativePaint:true,plugins,responses:{[original]:spanish},configure(c){
+        c.Game_Message.prototype.isChoiceHelp=function(){return true;};
+        c.Game_Message.prototype.isChoiceInMessage=function(){return false;};
+        c.Game_Message.prototype.isChoice=function(){return true;};
+    }});
+    await wait(30);
+    const c=f.context,m=f.$gameMessage,win=new c.Window_Message();
+    c.SceneManager._scene=new c.Scene_Map();
+    const choice={active:true,_helpIndex:0,contents:new c.Bitmap(200,100),index(){return this._helpIndex;}};
+    win._choiceWindow=choice;win.choiceActive=true;
+    m._texts=[original];m.setChoices(["進む","戻る"]);
+    const values=m._choices.slice();
+    win.startMessage();win.finishPage();win.pause=false;
+    const deadline=Date.now()+3000;
+    while(Date.now()<deadline&&!win.contents.ops.some(op=>op.text==="Avanza")){await wait(30);win.update();}
+    assert.equal(win.contents.ops.filter(op=>op.text!=="FACE").map(op=>op.text).join(" "),spanish);
+    assert.equal(win.originalStarts,1,"choice-help repaint cannot start a message again");
+    assert.deepEqual(m._choices,values,"choice labels and indexes remain original");
+    assert.equal(m.allText(),original);
+    // A different selection cannot receive the old translation ticket.
+    const second=fixture(90,{mz:true,nativePaint:true,plugins,responses:{[original]:spanish},configure(d){
+        d.Game_Message.prototype.isChoiceHelp=function(){return true;};
+        d.Game_Message.prototype.isChoiceInMessage=function(){return false;};
+        d.Game_Message.prototype.isChoice=function(){return true;};
+    }});
+    await wait(30);
+    const d=second.context,w=new d.Window_Message();
+    d.SceneManager._scene=new d.Scene_Map();
+    w._choiceWindow={active:true,_helpIndex:0,contents:new d.Bitmap(200,100),index(){return this._helpIndex;}};
+    w.choiceActive=true;second.$gameMessage._texts=[original];w.startMessage();w.finishPage();
+    w._choiceWindow._helpIndex=1;
+    await wait(180);w.update();
+    assert.ok(!w.contents.ops.some(op=>op.text==="Avanza"),"obsolete selection never repaints");
+    assert.equal(w.originalStarts,1);
+    console.log("R49_NATIVE_CHOICE_HELP_LATE_REPAINT_AND_SELECTION_GUARD_PASS");
 }

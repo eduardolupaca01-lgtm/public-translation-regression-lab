@@ -13,7 +13,7 @@ var r49Roles={
 function r49Capital(s){return s.charAt(0).toUpperCase()+s.slice(1);}
 function r49RoleLabel(raw){
     if(typeof raw!=="string"||raw.length>100||/[\r\n\\\x1b<>{}\[\]]/.test(raw))return null;
-    var exact=r49Roles[raw];if(exact)return r49Capital(exact[0]);
+    if(Object.prototype.hasOwnProperty.call(r49Roles,raw))return r49Capital(r49Roles[raw][0]);
     var m=/^(下っ端|若い|年老いた)?(.+?)(?:[ \u3000]*([A-ZＡ-Ｚ]))?$/.exec(raw);
     if(m&&Object.prototype.hasOwnProperty.call(r49Roles,m[2])){
         var role=r49Roles[m[2]][0],suffix=m[3]||"";

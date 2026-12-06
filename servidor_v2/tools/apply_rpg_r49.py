@@ -66,8 +66,8 @@ def apply(root=ROOT):
     main=once(main,'packageBuildID="RPG-MVMZ-R48-MULTIENGINE-20261206"','packageBuildID="RPG-MVMZ-R49-MULTIENGINE-20261206"')
     tests=(root/TEST).read_text("utf8")
     tests=once(tests,'includes("RPG-MVMZ-R48-JA-20261206"),"F10 reports the actual R48 plugin build"','includes("RPG-MVMZ-R49-JA-20261206"),"F10 reports the actual R49 plugin build"')
-    tests=once(tests,'    await testR48JapaneseContracts();\n    await testR30LateRoundscapeHooksAndVerticalText();','    await testR49JapaneseNativeCoverage();\n    await testR48JapaneseContracts();\n    await testR30LateRoundscapeHooksAndVerticalText();')
-    tests=once(tests,"(async()=>{\n    if(process.argv.slice(2).join(' ')==='--r48-japanese')",(root/"tools/r49_japanese_tests.js.src").read_text("utf8")+"\n(async()=>{\n    if(process.argv.slice(2).join(' ')==='--r49-japanese'){await testR49JapaneseNativeCoverage();return;}\n    if(process.argv.slice(2).join(' ')==='--r48-japanese')")
+    tests=once(tests,'    await testR48JapaneseContracts();\n    await testR30LateRoundscapeHooksAndVerticalText();','    await testR49JapaneseNativeCoverage();\n    await testR49ChoiceHelpLateSameSelection();\n    await testR48JapaneseContracts();\n    await testR30LateRoundscapeHooksAndVerticalText();')
+    tests=once(tests,"(async()=>{\n    if(process.argv.slice(2).join(' ')==='--r48-japanese')",(root/"tools/r49_japanese_tests.js.src").read_text("utf8")+"\n(async()=>{\n    if(process.argv.slice(2).join(' ')==='--r49-japanese'){await testR49JapaneseNativeCoverage();await testR49ChoiceHelpLateSameSelection();return;}\n    if(process.argv.slice(2).join(' ')==='--r48-japanese')")
     updates={PLUGIN:patch_plugin(plugin.decode("utf8"),(root/"tools/r49_japanese_support.js.src").read_text("utf8")),
              WORKER:patch_worker((root/WORKER).read_text("utf8"),(root/"tools/r49_worker_numeric.py.src").read_text("utf8")),
              MAIN:main,TEST:tests}
