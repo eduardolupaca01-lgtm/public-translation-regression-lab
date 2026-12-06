@@ -41,6 +41,6 @@
   },
   "tools/test_flash_ra08_static_child.py": {
     "before": null,
-    "after": "8744b91736ece529da5407fb6b798ac67e660ebe145734017deb67e2c0a080f1"
+    "after": "da68107541267cb6aba06f6f16b52a5c99381156133365e087c56dbbdf5b95e9"
   }
 }
