@@ -1,0 +1,54 @@
+"""Raw SWF media aliases: same strict validation, no arbitrary patches."""
+import io,os,struct,tempfile,threading,unittest,urllib.request,urllib.error,zlib,zipfile
+from pathlib import Path
+from test_flash_ra import fixture,Neural
+from test_flash_ra02 import zws
+from test_flash_ra05 import transition_fixture,SOURCE,TARGET
+from flash_ra_static import decoded_labels
+from flash_ra_runtime import Session,BridgeServer,prepare,extensionless_movie,FlashError
+
+class RA09AliasTests(unittest.TestCase):
+    def test_valid_movies_and_missing_distinct_from_policy(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'main.swf').write_bytes(fixture(False));(root/'assets').mkdir()
+            raw=transition_fixture(False)
+            cws=b'CWS'+raw[3:8]+zlib.compress(raw[8:])
+            assets={'assets/pictures.swc':cws,'assets/sounds.swc':fixture(False),
+                    'update.patch':zws(fixture(True))}
+            for n,b in assets.items():(root/n).write_bytes(b)
+            b=io.BytesIO()
+            with zipfile.ZipFile(b,'w') as z:z.writestr('library.swf',raw)
+            bad={'zip.swc':b.getvalue(),'fake.patch':b'MZ'+b'\0'*64,
+                 'broken.swc':cws[:-1],'oversize.patch':b'CWS\x0f'+struct.pack('<I',65<<20)+b'x'*16,
+                 'trailing.patch':raw+b'extra','unknown.xyz':raw}
+            for n,v in bad.items():(root/n).write_bytes(v)
+            (root/'config').mkdir();(root/'config'/'secret.swc').write_bytes(raw)
+            s=Session(root,{'backend':'AVM1','original_sha256':'a'*64},lambda _:Neural(),lambda *a:None)
+            for source,target in TARGET.items():s.memory.put('en',source,target)
+            server=BridgeServer(s,root,'main.swf',fixture(False),'b'*64)
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            base=f'http://127.0.0.1:{server.server_port}/'+('b'*64)+'/game/'
+            def fetch(n):
+                with urllib.request.urlopen(base+n,timeout=15) as response:
+                    self.assertEqual(response.headers.get_content_type(),'application/x-shockwave-flash')
+                    return response.read()
+            try:
+                self.assertEqual(decoded_labels(fetch('assets/pictures.swc')),{k:TARGET[v] for k,v in SOURCE.items()})
+                self.assertEqual(fetch('assets/sounds.swc'),assets['assets/sounds.swc'])
+                self.assertEqual(fetch('update.patch?version=2'),assets['update.patch'])
+                for n in bad:
+                    with self.subTest(n=n),self.assertRaises(urllib.error.HTTPError):fetch(n)
+                with self.assertRaises(urllib.error.HTTPError):fetch('config/secret.swc')
+                missing=s.status.get('asset_missing',0)
+                with self.assertRaises(urllib.error.HTTPError):fetch('missing.patch')
+                self.assertEqual(s.status['asset_missing'],missing+1)
+                self.assertEqual(s.status['asset_movie_alias_served'],3)
+                self.assertEqual(s.status['asset_swc_served'],2)
+                self.assertEqual(s.status['asset_patch_served'],1)
+                self.assertGreaterEqual(s.status['asset_movie_alias_failed'],6)
+                prepare(s,root,'main.swf',server)
+                self.assertEqual(s.status['inventory_movie_alias'],3)
+                self.assertEqual(s.status['startup_static_ready'],2)
+                for n,b in assets.items():self.assertEqual((root/n).read_bytes(),b)
+            finally:server.shutdown();server.server_close();s.close()
+if __name__=='__main__':unittest.main()
