@@ -41,6 +41,7 @@ def plugin_patch(s,helper):
     s=once(s,'        r42Stats:r42Stats,r42NoticePlan:r42NoticePlan,','        r48Stats:r48Stats,r48Name:function(raw,authored){if(authored)literalSpeakerLabel(raw);return r48NameReading(raw);},\n        r48Learn:learnReadings,r48GlyphCall:r48GlyphCall,r48VariableEntry:r48VariableEntry,\n        r42Stats:r42Stats,r42NoticePlan:r42NoticePlan,')
     return s
 def test_patch(s,extra):
+    s=once(s,'assert.ok(overlay.textContent.includes("RPG-MVMZ-R42-20261127"));','assert.ok(overlay.textContent.includes("RPG-MVMZ-R48-JA-20261206"),"F10 reports the actual R48 plugin build");assert.ok(!overlay.textContent.includes("RPG-MVMZ-R42-20261127"),"F10 must not report the retired plugin build");')
     a=s.index("async function testR3P2KnownLinesNotHiddenByOnePendingLine(){")
     b=s.index("\nasync function ",a+1)
     part=s[a:b]

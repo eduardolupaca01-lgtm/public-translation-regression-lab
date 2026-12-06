@@ -9,3 +9,7 @@ R48 removes intentionally mixed Japanese-page rendering, adds bounded generation
 The seventh game uses Phaser and DOM rendering, includes selected MV logic classes, and has www/data/mv/System.json rather than a normal MV plugin host. It is recognized separately but remains installation-blocked pending a dedicated adapter. Never install an MV plugin into that layout or claim full compatibility from detection alone.
 
 The targeted synthetic regressions do not certify the original games or every custom plugin. Unsupported controls and slow model responses may still leave an entire original page visible until a safe repaint or later presentation. Full package delivery remains encrypted and gated by existing seven-engine regressions.
+
+## Fix1 — release identity regression (run 47703550764)
+
+The full Windows regression stopped in `testR20CteLargeInventoryAndPhysicalF10` because F10 correctly displayed R48 but the historical test still required R42. The overlay now explicitly requires the exact R48 plugin ID and rejects the retired R42 ID. The historical base, production plugin logic, safety checks and model pins are unchanged. The complete MV/MZ test suite also runs in both contract matrix jobs before the costly package build; the original full packaging gate remains mandatory. This fixes the observed assertion, not evidence of successful real-game rendering or a completed package.
