@@ -72,25 +72,7 @@ function canonicalRatio(raw){
   (_,lead,num)=>lead+String(("一二三四五六七八九十".indexOf(num)+1)*10)+"%");
 }
 function canonicalDisplay(raw){return normDigits(canonicalRatio(canonicalSerial(raw)));}
-function escapeRegExp(s){return s.replace(/[.*+?^\x24{}()|[\]\\]/g,"\\function displayPlan(raw){
- if(!safe(raw)||/[〔〕]/.test(raw))return null;
- let body=raw,prefix="",suffix="";
- for(let i=0;i<3&&outerPair(body);i++){
-  const inner=body.slice(1,-1),trim=inner.trim();
-  if(!safe(trim))break;
-  const start=inner.indexOf(trim);
-  prefix+=body[0]+inner.slice(0,start);
-  suffix=inner.slice(start+trim.length)+body[body.length-1]+suffix;
-  body=trim;
- }
- return {raw,source:canonicalSerial(body),prefix,suffix,canonical:canonicalSerial(raw)};
-}
-function displayResult(plan,value){
- if(!plan||!valid(plan.source,value))return null;
- const translated=plan.prefix+value.trim()+plan.suffix;
- return valid(plan.canonical,translated)?translated:null;
-}
-");}
+function escapeRegExp(s){return s.replace(/[.*+?^$(){}|[\]\\]/g,c=>"\\"+c);}
 function nameMask(raw,name){
  if(typeof name!=="string"||!name||!raw.includes(name))return {text:raw,alias:"",name:"",count:0};
  // Protect the exact player input, never send it to the neural worker.
