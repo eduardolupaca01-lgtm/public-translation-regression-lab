@@ -1,0 +1,22 @@
+# RPG-only deterministic card vocabulary and typed counters.
+R56_TERMS=__LEX__
+R50_LEXICON["terms"].update(R56_TERMS)
+def r56_fixed(raw):
+    if not isinstance(raw,str) or len(raw)>450:return None
+    if raw in R56_TERMS:return R56_TERMS[raw]
+    m=re.fullmatch(r"(手札|山札|捨て札|捨札)([ \u3000]*)([（(])([0-9０-９]{1,6})([）)])",raw)
+    if m and (m[3],m[5]) in (("(",")"),("（","）")):
+        return R56_TERMS[m[1]]+m[2]+m[3]+unicodedata.normalize("NFKC",m[4])+m[5]
+    m=re.fullmatch(r"(?:本作は)?「([A-Za-z])」キーで文章をスキップ(。)?",raw)
+    if m:return "Pulsa 「"+m[1]+"」 para saltar el texto"+("." if m[2] else "")
+    m=re.fullmatch(r"([0-9０-９]{1,6})ダメージ",raw)
+    if m:return unicodedata.normalize("NFKC",m[1])+" de daño"
+    m=re.fullmatch(r"カードの威力が([0-9０-９]{1,4})アップ(。)?",raw)
+    if m:return "El poder de la carta aumenta en "+unicodedata.normalize("NFKC",m[1])+("." if m[2] else "")
+    return None
+def r56_semantic(raw,out):
+    if not isinstance(raw,str) or not isinstance(out,str) or not re.search(r"カード|デッキ|ドロー|手札|山札|捨て札|捨札",raw):return None
+    if "山札" in raw and not re.search(r"[山峰岳]",raw.replace("山札","")) and re.search(r"\bmonta(?:ña|ñas)\b",out,re.I):return "IA_QUALITY_RPG_CARD_DECK"
+    if re.search(r"手札|山札|捨て札|捨札",raw) and not re.search(r"札束|紙幣|切符|チケット|ラベル|名札|値札",raw) and re.search(r"\b(?:billetes?|etiquetas?)\b",out,re.I):return "IA_QUALITY_RPG_CARD_TERM"
+    if re.search(r"捨て札|捨札",raw) and not re.search(r"子犬|仔犬|犬|子猫|猫",raw) and re.search(r"\bcachorritos?\b",out,re.I):return "IA_QUALITY_RPG_CARD_DISCARD"
+    return None

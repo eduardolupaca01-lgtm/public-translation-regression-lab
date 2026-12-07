@@ -1,0 +1,35 @@
+async function testR56JapaneseCardsAndReadings(){
+    const f=fixture(0,{mz:true,testHooks:true,plugins:[{name:"PANDA_RubyText",status:true,parameters:{}}]});
+    await wait(40);
+    const c=f.context,qa=c.window.__IA_TRADUCTORA_TEST__;
+    assert.equal(qa.r56Fixed("手札 (6)"),"Mano (6)");
+    assert.equal(qa.r56Fixed("山札 (14)"),"Mazo (14)");
+    assert.equal(qa.r56Fixed("捨て札 (0)"),"Descarte (0)");
+    assert.equal(qa.r56Fixed("山札 (14"),null);
+    assert.equal(qa.r56Fixed("ファイア"),"Fuego");
+    assert.equal(qa.r56Fixed("体育教師"),"Profesor de educación física");
+    assert.equal(qa.r56Fixed("\\acバトルチュートリアル"),"\\acTutorial de combate");
+    assert.equal(qa.r56Fixed("1ターンに選べるカードは\\c[17]２枚\\c[0]まで。"),"Puedes elegir hasta \\c[17]2 cartas\\c[0] por cada 1 turno.");
+    assert.equal(qa.r56Fixed("\\v[181]ダメージ\\c[16]レア：\\c[27]★"),"\\v[181] de daño \\c[16]Rareza: \\c[27]★");
+    assert.equal(qa.r56Fixed("【１枚目選択中】"),"【Seleccionando carta 1】");
+    assert.equal(qa.r56Fixed("\\V[1]"),null);
+    assert.equal(qa.r56Semantic("山札のカードを引く。","Saca un billete de la montaña."),true);
+    assert.equal(qa.r56Semantic("山札のカードを引く。","Roba una carta del mazo."),false);
+    assert.equal(qa.r56Semantic("山の景色です。","Paisaje de montaña."),false);
+    const reading=qa.r56Learn("{春香|はるか}と{明|あきら}");
+    assert.equal(reading.body,"春香と明");
+    assert.equal(qa.r48Name("春香",true),"Haruka");
+    assert.equal(qa.r56RubyPlan("{actor|script()}"),null);
+    assert.equal(qa.r56RubyPlan("{春香|はるか}{x}"),null);
+    assert.equal(qa.r48Name("未知",true),null);
+    qa.r56Learn("{春香|はるな}");
+    assert.equal(qa.r48Name("春香",true),null,"conflicting authored readings are not guessed");
+    const ops=[],ctx={save(){},restore(){},beginPath(){},rect(){},clip(){},clearRect(...v){ops.push(["clear",...v]);},strokeText(...v){ops.push(["stroke",...v]);},fillText(...v){ops.push(["text",...v]);},measureText(v){return {width:v.length*6};},getImageData(){return {}},putImageData(){}};
+    const bitmap={width:83,height:60,context:ctx,_baseTexture:{update(){ops.push(["update"]);}}};
+    assert.equal(qa.r56TitlePaint(bitmap,{w:83,text:"Nueva partida"}),true);
+    assert.equal(ops.filter(v=>v[0]==="clear").length,2);
+    assert.equal(ops.filter(v=>v[0]==="update").length,1);
+    assert.equal(qa.r56TitlePaint(bitmap,{w:83,text:"Nueva partida"}),false);
+    assert.equal(qa.r56TitlePaint({width:83,height:59,context:ctx},{w:83,text:"Nueva partida"}),false);
+    console.log("R56_TYPED_CARDS_RUBY_READINGS_AND_TWO_FRAME_TITLE_PASS");
+}
