@@ -1,0 +1,50 @@
+async function testR61NativePageCoalescing(){
+    // Neutral authored fixture: native command101 really calls add once
+    // per 401 line. A 1.7-second model reply used to miss the 1.2s gate.
+    const raw="ミナ：\n「明日はルナと\n図書館に行きます」";
+    const flat="明日はルナと図書館に行きます";
+    const prepared="明日は Runa と図書館に行きます";
+    const typed="IA_RPG_NAMES_V2:"+JSON.stringify([prepared,["Runa"]]);
+    const f=fixture(1700,{mz:true,testHooks:true,batch:true,namedRpg:true,namedRpgV2:true,
+        nativePaint:true,nativeWait:true,responses:{[typed]:"Mañana iré a la biblioteca con Runa."},configure(c){
+        c.$dataSystem={locale:"ja_JP"};c.$dataActors=[null,{id:1,name:"ミナ"}];
+        function Interpreter(){this.calls=0;this._index=0;}
+        Interpreter.prototype.setup=function(list){this._list=list;this._index=0;this.calls++;};
+        Interpreter.prototype.command101=function(){
+            this.calls++;
+            while(this._list[this._index+1]&&this._list[this._index+1].code===401){
+                this._index++;c.$gameMessage.add(this._list[this._index].parameters[0]);
+            }
+            return true;
+        };
+        c.Game_Interpreter=Interpreter;
+        c.Window_Message.prototype.canStart=function(){return c.$gameMessage.hasText()&&!this._textState;};
+    }});
+    await wait(45);
+    const c=f.context,q=c.window.__IA_TRADUCTORA_TEST__;
+    q.r57Header("ルナ：\n「こんにちは」",true);
+    const commands=[{code:101,parameters:["",0,0,2,""]},...raw.split("\n").map(v=>({code:401,parameters:[v]}))];
+    const original=JSON.stringify(commands),i=new c.Game_Interpreter();
+    i.setup(commands);assert.equal(i.command101(),true);assert.equal(i.calls,2);
+    c.SceneManager._scene=new c.Scene_Map();const win=new c.Window_Message();
+    assert.equal(q.r61WaitBudget(raw,[]),4500);
+    assert.equal(q.r61WaitBudget("こんにちは",[]),1200);
+    assert.equal(q.r61WaitBudget(raw,["選択"]),1200);
+    assert.equal(q.r60Wire(flat),typed);
+    assert.equal(win.updateWait(),true);
+    await wait(1250);
+    assert.equal(win.updateWait(),true,"a slow but active complete Japanese page remains eligible for first paint");
+    const end=Date.now()+2600;
+    while(win.updateWait()&&Date.now()<end)await wait(25);
+    assert.ok(Date.now()<end,"complete page resolves within the native deadline");
+    win.startMessage();
+    assert.equal(win._textState.text,"Mina：\n「Mañana iré a\nla biblioteca con Runa.」");
+    assert.equal(win.originalStarts,1);
+    assert.equal(c.$gameMessage._texts.join("\n"),raw);
+    assert.equal(JSON.stringify(commands),original);
+    assert.equal(f.posts.filter(p=>p.text===typed).length,1);
+    assert.ok(!f.posts.some(p=>p.text==="ミナ："||p.text.includes("図書館に行きます")&&p.text!==typed),"native rows are not sent independently");
+    assert.equal(q.r61Stats.rows,3);assert.equal(q.r61Stats.pages,1);
+    assert.equal(q.r61Stats.firstPaint,1);
+    console.log("R61_NATIVE_101_COMPLETE_PAGE_SLOW_FIRST_PAINT_PASS");
+}

@@ -82,5 +82,21 @@ def main():
         print("R60_REAL_NAMED "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
         if reason or not re.search(meaning,out or "",re.I):raise RuntimeError("R60_REAL_NAMED_"+str(i+1))
     if len(outputs)!=len(named):raise RuntimeError("R60_REAL_NAMED_COUNT")
+    sample="明日は Nora と図書館に行きます。"
+    recovered=ia.r61_alias_neural(n,sample,["Nora"])
+    wire=ia.R60_NAMES_WIRE+json.dumps([sample,["Nora"]],ensure_ascii=False,separators=(",",":"))
+    reason=ia.r50_quality_reason("ja",wire,recovered)
+    print("R61_REAL_ALIAS "+json.dumps({"translation":recovered,"quality":reason},ensure_ascii=True),flush=True)
+    if reason or not re.search(r"biblioteca",recovered or "",re.I):raise RuntimeError("R61_REAL_ALIAS")
+    named_samples=[("新しい友人は Nora という親切な学生です。",["Nora"],r"estudiante|alumn[oa]"),
+                   (" Nora は携帯電話で音楽を聴きます。",["Nora"],r"m[uú]sica"),
+                   ("明日は Nora と二人で駅に行きます。",["Nora"],r"estaci[oó]n")]
+    wires=[ia.R60_NAMES_WIRE+json.dumps([src,names],ensure_ascii=False,separators=(",",":")) for src,names,_ in named_samples]
+    answers=n.translate_many("ja",wires)
+    for i,(wire,out,(_,_,meaning)) in enumerate(zip(wires,answers,named_samples)):
+        reason=ia.r50_quality_reason("ja",wire,out)
+        print("R61_REAL_CONTEXT "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
+        if reason or not re.search(meaning,out or "",re.I):raise RuntimeError("R61_REAL_CONTEXT_"+str(i+1))
+    if len(answers)!=len(named_samples):raise RuntimeError("R61_REAL_CONTEXT_COUNT")
     print("R49_FIX2_REAL_PINNED_OPUS_PREFLIGHT_PASS",flush=True)
 if __name__=="__main__":main()

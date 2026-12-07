@@ -59,11 +59,11 @@ def run(a,mode):
         system=content/"data"/"System.json";system.write_text('{"locale":"ja_JP","startMapId":1}',encoding="utf8")
         original={p:p.read_bytes() for p in [registry,system,root/"Game.exe"]}
         out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
-        check("RPG-MVMZ-R54-JA-FIX6-20261207" in out,"R49_INSTALL_IDENTITY")
+        check("RPG-MVMZ-R54-JA-FIX7-20261207" in out,"R49_INSTALL_IDENTITY")
         plugin=root/"js"/"plugins"/"IATraductora.js"
         owner=json.loads((root/"IA Traductora"/"owner-v1.json").read_text("utf8"))
         check(hashlib.sha256(plugin.read_bytes()).hexdigest()==owner["plugin_sha256"],"R49_INSTALLED_PLUGIN_SHA")
-        check(b'RPG-MVMZ-R54-JA-FIX6-20261207' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
+        check(b'RPG-MVMZ-R54-JA-FIX7-20261207' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
         worker=root/"IA Traductora"/".local"/"Rpg"/"engine"/"IATraductora.exe"
         check(hashlib.sha256(worker.read_bytes()).hexdigest()==owner["worker_sha256"],"R49_INSTALLED_WORKER_SHA")
         texts=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。","2周目は難易度が上がります。","1週目のゲームです。"]
@@ -74,13 +74,13 @@ def run(a,mode):
         def batch(desc):
             return [row for payload in payloads for row in request(desc,"/translate_batch",payload)["results"]]
         named_text="明日は Luna と図書館に行きます。"
-        named_wire="IA_RPG_NAMES_V1:"+json.dumps([named_text,["Luna"]],ensure_ascii=False,separators=(",",":"))
+        named_wire="IA_RPG_NAMES_V2:"+json.dumps([named_text,["Luna"]],ensure_ascii=False,separators=(",",":"))
         named_payload={"source":"ja","target":"es","text":named_wire}
         parent,process,desc=launch(worker,root)
         try:
             status=request(desc,"/status")
             check(status["active"],"R49_WORKER_NOT_ACTIVE")
-            check(status.get("named_rpg") is True,"R60_PACKAGED_NAMED_CAPABILITY")
+            check(status.get("named_rpg") is True and status.get("named_rpg_v2") is True,"R61_PACKAGED_NAMED_V2_CAPABILITY")
             named_value=request(desc,"/translate",named_payload).get("translated")
             check(validate(named_text,named_value) and re.search(r"(?<!\w)Luna(?!\w)",named_value,re.I) and re.search(r"biblioteca",named_value,re.I),"R60_PACKAGED_NAMED_TRANSLATION")
             start=time.monotonic()
