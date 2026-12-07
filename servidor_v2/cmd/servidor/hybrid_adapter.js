@@ -3,7 +3,7 @@
  */
 (function(){
 "use strict";
-const BUILD="RPG-HYBRID-R51-FIX2-20261206";
+const BUILD="RPG-HYBRID-R51-FIX3-20261206";
 const FIXED=Object.freeze({"ニューゲーム":"Nueva partida","はじめから":"Nueva partida","つづきから":"Continuar","コンティニュー":"Continuar","ロード":"Cargar","セーブ":"Guardar","設定":"Ajustes","オプション":"Opciones","戻る":"Volver","閉じる":"Cerrar","はい":"Sí","いいえ":"No","ギャラリー":"Galería","難易度":"Dificultad","補正なし。":"Sin modificadores.","戦闘開始":"Iniciar combate","攻撃":"Atacar","防御":"Defender","逃げる":"Huir"});
 const JA=/[ぁ-ゖァ-ヺ\u3400-\u9fff\uff66-\uff9d]/;
 const ornaments=s=>(String(s).match(/[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?/g)||[]).join("\0");
@@ -56,8 +56,28 @@ function role(raw){
 function createEngine(env){
  const root=env.root,cache=new Map(),waiting=new Map(),state=new WeakMap(),outSet=new Set(),rejected=new Map();
  let busy=false,timer=null,shown=0,failed=0,connected=false,stopped=false,scanTimer=null;
- const jobs=[],queued=new WeakSet();let observer=null;
+ const jobs=[],queued=new WeakSet(),initialKeys=new Set(),initialRejected=new Set();let observer=null;
  function status(){return {build:BUILD,connected,shown,failed,pending:waiting.size};}
+ function initialProgress(){
+  let ready=0,failed=0;
+  initialKeys.forEach(k=>{if(cache.has(k))ready++;else if(initialRejected.has(k))failed++;});
+  return {total:initialKeys.size,ready,failed,complete:ready+failed===initialKeys.size};
+ }
+ function prime(texts){
+  if(stopped||!Array.isArray(texts))return;
+  for(const raw of texts){
+   if(initialKeys.size>=24)break;
+   if(!safe(raw)||(env.privateText&&env.privateText(raw)))continue;
+   for(const part of raw.split(/\r\n|\n|\r/)){
+    if(initialKeys.size>=24)break;
+    const key=part.trim();
+    if(!safe(key)||(env.privateText&&env.privateText(key)))continue;
+    if(!initialKeys.has(key))initialKeys.add(key);
+    if(!cache.has(key)&&!initialRejected.has(key)&&!waiting.has(key)&&waiting.size<256&&!(rejected.get(key)>env.now()))waiting.set(key,[]);
+   }
+  }
+  if(waiting.size)schedule();
+ }
  function schedule(delay=30){if(stopped||timer!==null)return;timer=env.setTimeout(()=>{timer=null;pump();},delay);}
  function alive(n){return root.contains(n)&&n.parentElement&&!n.parentElement.closest(blocked);}
  function apply(n,entry,value){
@@ -96,7 +116,7 @@ function createEngine(env){
  function pump(){
   if(stopped||busy||!waiting.size)return;
   if(env.ready&&!env.ready()){schedule(500);return;}
-  const keys=Array.from(waiting.keys()).slice(0,3);busy=true;
+  const keys=Array.from(waiting.keys()).sort((a,b)=>Number(waiting.get(b).length>0)-Number(waiting.get(a).length>0)).slice(0,3);busy=true;
   Promise.resolve(env.translate(keys)).then(results=>{
    connected=true;keys.forEach((key,i)=>{
     const listeners=waiting.get(key)||[];waiting.delete(key);
@@ -104,7 +124,7 @@ function createEngine(env){
     if(valid(key,value)){
      cache.set(key,value);if(cache.size>8192)cache.delete(cache.keys().next().value);
      listeners.forEach(fn=>fn());
-    }else{failed++;rejected.set(key,env.now()+60000);if(rejected.size>4096)rejected.delete(rejected.keys().next().value);}
+    }else{failed++;if(initialKeys.has(key))initialRejected.add(key);rejected.set(key,env.now()+60000);if(rejected.size>4096)rejected.delete(rejected.keys().next().value);}
    });
   },()=>{
    connected=false;
@@ -130,7 +150,7 @@ function createEngine(env){
  }
  function retryVisible(){if(stopped)return;/* Retry untranslated live nodes only, bounded by the scanner. */enqueue(root);}
  function stop(){stopped=true;if(observer)observer.disconnect();waiting.clear();}
- return {start,stop,retryVisible,status,inspect};
+ return {start,stop,retryVisible,status,inspect,prime,initialProgress};
 }
 // The default NW.js application origin is chrome-extension://, not file://.
 // Admit only the installed local NW app, never an http(s) or foreign origin.
@@ -151,6 +171,66 @@ function localOrigin(loc,native,chromeAPI,expectedIndex,fs,path,url){
     (!chromeAPI.runtime.id||current.hostname===chromeAPI.runtime.id);
  }catch(_){return false;}
 }
+// The hybrid title exposes a native action dispatcher, shared by its
+// mouse and keyboard menu. Do not gate the boot scene or the name form.
+function initialStoryTexts(data,id){
+ if(!data||typeof id!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(id))return [];
+ const doc=data["data/story_"+id+".json"];
+ if(!doc||!Array.isArray(doc.nodes))return [];
+ const out=[];
+ for(let i=0;i<Math.min(doc.nodes.length,160)&&out.length<24;i++){
+  const row=doc.nodes[i];
+  if(row&&row.op==="say"&&typeof row.text==="string"&&safe(row.text))out.push(row.text);
+  // Never scan scripts, gallery entries, save values, jump labels, assets
+  // or later story branches for this initial preparation.
+  if(row&&(row.op==="choice"||row.op==="goto"||row.op==="branch"||row.op==="end"))break;
+ }
+ return out;
+}
+function installTitleGate(title,env){
+ if(!title||typeof title.act!=="function"||typeof title.el!=="function"||title.act._iaHybridGate)return null;
+ const original=title.act;
+ let pending=null;
+ function sameTitle(g){
+  try{return title.visible===true&&title.el()===g.node&&g.node.classList.contains("go")&&!env.overlayOpen();}
+  catch(_){return false;}
+ }
+ function view(){
+  if(!pending)return null;
+  const progress=env.progress();
+  return {remaining:Math.max(0,Math.ceil((pending.deadline-env.now())/1000)),
+          ready:progress.ready||0,total:progress.total||0,failed:progress.failed||0};
+ }
+ function clear(){pending=null;env.changed();}
+ function finish(){
+  const g=pending;if(!g)return;
+  pending=null;env.changed();
+  if(!sameTitle(g))return;
+  return original.apply(g.owner,g.args);
+ }
+ function tick(){
+  if(!pending)return;
+  if(!sameTitle(pending)){clear();return;}
+  if(env.ready()||env.failed()||env.now()>=pending.deadline)return finish();
+ }
+ function wrapped(action){
+  if(this!==title)return original.apply(this,arguments);
+  if(action!=="new"){if(pending)clear();return original.apply(this,arguments);}
+  // The first input may just dismiss the title entrance animation. Keep
+  // that native behavior; only a valid New Game selection starts a gate.
+  let node;
+  try{node=title.el();if(!node||!sameTitle({node}))return original.apply(this,arguments);}
+  catch(_){return original.apply(this,arguments);}
+  if(pending)return finish(); // the original RPG protocol: select again to skip
+  try{env.prepare();}catch(_){}
+  if(env.ready()||env.failed())return original.apply(this,arguments);
+  pending={owner:this,args:Array.prototype.slice.call(arguments),node,deadline:env.now()+25000};
+  env.changed();
+ }
+ wrapped._iaHybridGate=true;title.act=wrapped;
+ return {tick,view,finish,clear,dispose(){pending=null;if(title.act===wrapped)title.act=original;}};
+}
+
 function createStartupUI(doc,now){
  const badge=doc.createElement("div"),panel=doc.createElement("div");
  badge.id="ia-hybrid-badge";panel.id="ia-hybrid-startup";
@@ -159,32 +239,36 @@ function createStartupUI(doc,now){
  badge.style.cssText="position:fixed;left:10px;top:8px;z-index:2147483647;padding:5px 9px;background:#182331f2;color:#fff;font:14px Arial,sans-serif;pointer-events:none;border:1px solid #6c8eaa;border-radius:4px;max-width:92vw;box-sizing:border-box";
  panel.style.cssText="position:fixed;left:10px;top:42px;z-index:2147483647;padding:12px 16px;background:#182331f5;color:#fff;font:15px/1.5 Arial,sans-serif;pointer-events:none;border:1px solid #6c8eaa;border-radius:6px;max-width:92vw;box-sizing:border-box;white-space:pre-line";
  doc.body.appendChild(badge);doc.body.appendChild(panel);
- const deadline=now()+25000;let detail=false,readyAt=0;
+ let detail=false;
  function paint(status){
-  const active=!!status.active,problem=status.error||"";
-  const remaining=Math.max(0,Math.ceil((deadline-now())/1000));
-  if(active&&!readyAt)readyAt=now();
-  const summary=problem?"Error de arranque":active?"OPUS activo":remaining?"Preparando":"Sin conexión";
+  const active=!!status.active,problem=status.error||"",gate=status.gate;
+  const summary=problem?"Error de arranque":active?"OPUS activo":"Conectando";
   badge.textContent="IA Traductora · "+summary+" · F10";
   if(detail)badge.textContent+=" | "+BUILD+" | ES "+(status.shown||0)+" | Pend. "+(status.pending||0)+" | "+(problem||status.phase||"");
-  panel.hidden=!(detail||(!problem&&remaining>0&&(!readyAt||now()-readyAt<1800))||(problem&&remaining>0));
-  panel.textContent=problem?"IA Traductora\n"+problem+"\nF10: diagnóstico":active?"IA Traductora · OPUS conectado\nTextos aplicados: "+(status.shown||0):"IA Traductora · Preparando traducción japonesa\n"+remaining+" s · "+(status.phase||"Iniciando");
+  // The 25-second panel belongs only to the deferred New Game action.
+  // F10 may open a distinct manual diagnostic; no countdown at boot.
+  panel.hidden=!(gate||detail);
+  if(gate){
+   panel.textContent="IA Traductora · Preparando textos iniciales\n"+gate.remaining+" s · "+gate.ready+"/"+gate.total+" textos listos\nPulsa Nueva partida otra vez para continuar";
+  }else if(detail){
+   panel.textContent=problem?"IA Traductora\n"+problem+"\nF10: cerrar diagnóstico":"IA Traductora · "+summary+"\nTextos aplicados: "+(status.shown||0)+" · Pendientes: "+(status.pending||0);
+  }else panel.textContent="";
   if(detail)panel.textContent+="\nMotor: "+(status.phase||"")+" · Fallos: "+(status.failed||0);
  }
  return {badge,panel,paint,toggle(){detail=!detail;}};
 }
-if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine,localOrigin,createStartupUI};return;}
+if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine,localOrigin,createStartupUI,installTitleGate,initialStoryTexts};return;}
 if(typeof window==="undefined"||typeof document==="undefined"||
    (location.protocol!=="file:"&&location.protocol!=="chrome-extension:"))return;
-if(window.top!==window||window.__iaHybridR51Fix2Boot)return;
-window.__iaHybridR51Fix2Boot=true;
+if(window.top!==window||window.__iaHybridR51Fix3Boot)return;
+window.__iaHybridR51Fix3Boot=true;
 function boot(){
  const ui=document.getElementById("uiLayer");
  if(!ui||!document.body)return;
  const display=createStartupUI(document,Date.now);
- let phase="Cargando adaptador",failure="",active=false,eng=null,local=null,diag=null,fs=null,path=null;
+ let phase="Cargando adaptador",failure="",active=false,eng=null,titleGate=null,local=null,diag=null,fs=null,path=null;
  let child=null,descriptor=null,started=false,stopped=false,checking=false,lastStatus=0,lastScan=0;
- function status(){const s=eng?eng.status():{};return {...s,active,error:failure,phase};}
+ function status(){const s=eng?eng.status():{};return {...s,active,error:failure,phase,gate:titleGate?titleGate.view():null};}
  function paint(){display.paint(status());}
  function trace(code){
   phase=code;
@@ -202,6 +286,7 @@ function boot(){
  paint();
  window.addEventListener("keydown",e=>{
   if(e.code==="F10"&&!e.repeat&&!(e.target&&typeof e.target.closest==="function"&&e.target.closest("input,textarea,[contenteditable]"))){display.toggle();paint();}
+  if(e.code==="Escape"&&titleGate&&titleGate.view()&&!e.repeat){e.preventDefault();e.stopImmediatePropagation();titleGate.finish();}
  });
  const native=typeof nw!=="undefined"?nw:window.nw;
  if(!native||typeof native.require!=="function"){fail("IA_HYBRID_NW_NO_DISPONIBLE");return;}
@@ -267,8 +352,22 @@ function boot(){
  }
  function translate(keys){return request("/translate_batch",{source:"ja",target:"es",texts:keys},30000).then(v=>v.results);}
  eng=createEngine({root:ui,Observer:MutationObserver,setTimeout:window.setTimeout.bind(window),now:Date.now,translate,privateText,ready:()=>!failure&&!!(descriptor=descriptor||readBridge())});
+ function prepareInitial(){
+  const id=typeof START_STORY==="string"?START_STORY:null;
+  eng.prime(initialStoryTexts(window.GAME_DATA,id));
+ }
+ function installGate(){
+  if(titleGate||!window.TITLE)return;
+  titleGate=installTitleGate(window.TITLE,{
+   now:Date.now,prepare:prepareInitial,progress:()=>eng.initialProgress(),
+   ready:()=>{const p=eng.initialProgress();return active&&p.complete;},
+   failed:()=>!!failure,
+   overlayOpen:()=>!!(window.OVL&&window.OVL.openId),changed:paint
+  });
+ }
  function heartbeat(){
   if(stopped)return;
+  installGate();if(titleGate)titleGate.tick();
   descriptor=readBridge();
   if(descriptor&&!checking&&Date.now()-lastStatus>=1500&&!failure){
    checking=true;lastStatus=Date.now();
@@ -280,9 +379,9 @@ function boot(){
   if(Date.now()-lastScan>=1500){lastScan=Date.now();eng.retryVisible();}
   paint();
  }
- launch();eng.start();heartbeat();
+ launch();eng.start();prepareInitial();installGate();heartbeat();
  const tick=setInterval(heartbeat,250);
- window.addEventListener("beforeunload",()=>{stopped=true;clearInterval(tick);eng.stop();});
+ window.addEventListener("beforeunload",()=>{stopped=true;clearInterval(tick);if(titleGate)titleGate.dispose();eng.stop();});
 }
 if(document.body&&document.getElementById("uiLayer"))boot();
 else document.addEventListener("DOMContentLoaded",boot,{once:true});

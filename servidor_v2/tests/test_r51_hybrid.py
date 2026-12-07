@@ -10,13 +10,13 @@ class Hybrid(unittest.TestCase):
             root=Path(tmp).resolve()
             before=b'<div id="uiLayer"></div><script src="js/boot.js?v=1.00"></script>'
             adapter=b"synthetic fixture"
-            after=before.replace(b'<script',b'<script src="js/ia-hybrid-r51.js?v=51.2"></script>\n<script',1)
+            after=before.replace(b'<script',b'<script src="js/ia-hybrid-r51.js?v=51.3"></script>\n<script',1)
             side=root/"IA Traductora";engine=side/".local"/"Rpg"/"engine";engine.mkdir(parents=True)
             sha=lambda b:hashlib.sha256(b).hexdigest()
             files={"package.json":b'{"main":"www/index.html"}',"nw.dll":b"fixture","www/index.html":after,"www/data/mv/System.json":b"\xef\xbb\xbf{}","www/js/ia-hybrid-r51.js":adapter}
             for p in ("js/lib/phaser.min.js","js/lib/mv/Game_Message.js","js/lib/mv/Game_Interpreter.js","js/mv/bridge.js","data/bundle.js","js/core/ui.js","js/core/storage.js","js/boot.js"):files["www/"+p]=b"fixture"
             files["IA Traductora/install/hybrid/index.original.html"]=before
-            files["IA Traductora/install/hybrid/receipt.json"]=json.dumps(dict(schema="ia-rpg-hybrid-v1",build="RPG-HYBRID-R51-FIX2-20261206",before_sha256=sha(before),after_sha256=sha(after),adapter_sha256=sha(adapter),worker_sha256="a"*64)).encode()
+            files["IA Traductora/install/hybrid/receipt.json"]=json.dumps(dict(schema="ia-rpg-hybrid-v1",build="RPG-HYBRID-R51-FIX3-20261206",before_sha256=sha(before),after_sha256=sha(after),adapter_sha256=sha(adapter),worker_sha256="a"*64)).encode()
             files["IA Traductora/owner-v1.json"]=json.dumps(dict(schema="ia-traductora-owner-v1",worker_sha256="a"*64)).encode()
             for p,b in files.items():
                 f=root/p;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)

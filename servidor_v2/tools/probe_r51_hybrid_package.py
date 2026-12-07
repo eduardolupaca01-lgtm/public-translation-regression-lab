@@ -32,7 +32,7 @@ def main(a):
         for rel,b in files.items():
             p=root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
         out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
-        check("RPG-HYBRID-R51-FIX2-20261206" in out,"R51_HYBRID_IDENTITY")
+        check("RPG-HYBRID-R51-FIX3-20261206" in out,"R51_HYBRID_IDENTITY")
         side=root/"IA Traductora";worker=side/".local"/"Rpg"/"engine"/"IATraductora.exe"
         receipt=json.loads((side/"install"/"hybrid"/"receipt.json").read_text("utf8"))
         sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
