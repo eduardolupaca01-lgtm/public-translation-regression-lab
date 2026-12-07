@@ -1,5 +1,5 @@
 package main
-import("os";"path/filepath";"testing";"bytes")
+import("os";"path/filepath";"testing";"bytes";"encoding/json")
 func TestR51HybridInstallRestore(t *testing.T){
  root:=t.TempDir()
  original:=[]byte(`<html><body><div id="uiLayer"></div><script src="js/lib/phaser.min.js"></script><script src="js/lib/mv/Game_Message.js"></script><script src="js/lib/mv/Game_Interpreter.js"></script><script src="data/bundle.js"></script><script src="js/core/ui.js"></script><script src="js/core/storage.js"></script><script src="js/mv/bridge.js"></script><script src="js/boot.js?v=1.00"></script></body></html>`)
@@ -16,6 +16,29 @@ func TestR51HybridInstallRestore(t *testing.T){
  if e=RecoverGame(exe);e!=nil{t.Fatal(e)}
  b,e=os.ReadFile(index);if e!=nil||!bytes.Equal(b,original){t.Fatal("restore",e)}
  if e=RecoverGame(exe);e!=nil{t.Fatal(e)}
+ if e=Install(exe,pkg);e!=nil{t.Fatal(e)}
+ // Simulate a previously installed R51 with an old worker and original
+ // no-query script tag. The real production allowlist remains exact.
+ legacy:=[]byte("authored historical adapter fixture")
+ allow:=hybridPriorAdapterAllowed;hybridPriorAdapterAllowed=func(s string)bool{return s==hash(legacy)};defer func(){hybridPriorAdapterAllowed=allow}()
+ oldIndex,e:=hybridPatchFor(original,hybridLegacyBuild);if e!=nil{t.Fatal(e)}
+ _,adapter,_,receipt:=hybridPaths(root)
+ if e=os.WriteFile(index,oldIndex,0600);e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(adapter,legacy,0600);e!=nil{t.Fatal(e)}
+ previousWorker:=[]byte("older verified fixture worker");if e=os.WriteFile(hybridWorker(root),previousWorker,0600);e!=nil{t.Fatal(e)}
+ ownerFile:=filepath.Join(root,brandFolder,"owner-v1.json");owner,e:=iaReadOwner(ownerFile);if e!=nil{t.Fatal(e)}
+ owner.WorkerSHA=hash(previousWorker);marker,_:=json.Marshal(owner);if e=os.WriteFile(ownerFile,marker,0600);e!=nil{t.Fatal(e)}
+ prior:=hybridReceipt{"ia-rpg-hybrid-v1",hybridLegacyBuild,hash(original),hash(oldIndex),hash(legacy),hash(previousWorker)}
+ raw,_:=json.Marshal(prior);if e=os.WriteFile(receipt,raw,0600);e!=nil{t.Fatal(e)}
+ cache:=filepath.Join(root,brandFolder,".local","Rpg","cache");if e=os.MkdirAll(cache,0700);e!=nil{t.Fatal(e)}
+ cached:=filepath.Join(cache,"translation-memory-v2.sqlite3");if e=os.WriteFile(cached,[]byte("preserve cache"),0600);e!=nil{t.Fatal(e)}
+ if e=Install(exe,pkg);e!=nil{t.Fatal("old R51 migration",e)}
+ if _,e=installedPackageIdentity(exe,pkg);e!=nil{t.Fatal(e)}
+ if hashMustRead(cached)!=hash([]byte("preserve cache")){t.Fatal("cache changed")}
+ if hashMustRead(hybridWorker(root))!=pkg.manifest.Files["IATraductora.exe"]{t.Fatal("worker not upgraded")}
+ if _,e=os.Lstat(hybridTransitionPath(root));!os.IsNotExist(e){t.Fatal("upgrade journal remained",e)}
+ if e=RecoverGame(exe);e!=nil{t.Fatal(e)}
+ if hashMustRead(index)!=hash(original){t.Fatal("legacy restore")}
  if e=Install(exe,pkg);e!=nil{t.Fatal(e)}
  if e=os.WriteFile(index,append(append([]byte{},original...),[]byte("changed")...),0600);e!=nil{t.Fatal(e)}
  if e=RecoverGame(exe);e==nil{t.Fatal("foreign index overwritten")}

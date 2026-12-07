@@ -14,9 +14,11 @@ import (
 )
 
 const hybridKind="Phaser/MV híbrido experimental"
-const hybridBuild="RPG-HYBRID-R51-20261206"
+const hybridBuild="RPG-HYBRID-R51-FIX2-20261206"
+const hybridLegacyBuild="RPG-HYBRID-R51-20261206"
 const hybridPending="IA_RPG_HIBRIDO_PHASER_MV_ADAPTADOR_PENDIENTE"
-const hybridTag="<script src=\"js/ia-hybrid-r51.js\"></script>\n"
+const hybridTag="<script src=\"js/ia-hybrid-r51.js?v=51.2\"></script>\n"
+const hybridLegacyTag="<script src=\"js/ia-hybrid-r51.js\"></script>\n"
 //go:embed hybrid_adapter.js
 var hybridAdapter []byte
 var hybridBoot=regexp.MustCompile(`(?i)<script\s+src=["']js/boot\.js(?:\?v=[0-9.]+)?["']\s*>\s*</script>`)
@@ -49,10 +51,12 @@ func hybridTarget(exe string)(string,error){
  if e!=nil||len(hybridBoot.FindAllIndex(b,-1))!=1||!hybridUI.Match(b){return "",hybridErr("ARRANQUE_NO_ADMITIDO")}
  return root,nil
 }
-func hybridPatchIndex(b []byte)([]byte,error){
+func hybridPatchIndex(b []byte)([]byte,error){return hybridPatchFor(b,hybridBuild)}
+func hybridPatchFor(b []byte,build string)([]byte,error){
+ tag:=hybridTag;if build==hybridLegacyBuild{tag=hybridLegacyTag}else if build!=hybridBuild{return nil,hybridErr("VERSION_NO_VERIFICADA")}
  if bytes.Contains(bytes.ToLower(b),[]byte("ia-hybrid-r51.js"))||len(hybridBoot.FindAllIndex(b,-1))!=1{return nil,hybridErr("ARRANQUE_AJENO")}
  at:=hybridBoot.FindIndex(b)[0]
- return bytes.Join([][]byte{b[:at],[]byte(hybridTag),b[at:]},nil),nil
+ return bytes.Join([][]byte{b[:at],[]byte(tag),b[at:]},nil),nil
 }
 func hybridPaths(root string)(string,string,string,string){
  return filepath.Join(root,"www","index.html"),filepath.Join(root,"www","js","ia-hybrid-r51.js"),
@@ -61,13 +65,14 @@ func hybridPaths(root string)(string,string,string,string){
 }
 func hybridState(root string)(hybridReceipt,[]byte,[]byte,error){
  index,adapter,backup,receipt:=hybridPaths(root);var r hybridReceipt
- raw,e:=hybridRead(receipt,4096);if e!=nil||json.Unmarshal(raw,&r)!=nil||r.Schema!="ia-rpg-hybrid-v1"||r.Build!=hybridBuild{return r,nil,nil,hybridErr("RECIBO_INVALIDO")}
+ raw,e:=hybridRead(receipt,4096);if e!=nil||json.Unmarshal(raw,&r)!=nil||!hybridReceiptValid(r){return r,nil,nil,hybridErr("RECIBO_INVALIDO")}
  before,e:=hybridRead(backup,1<<20);if e!=nil||hash(before)!=r.Before{return r,nil,nil,hybridErr("RESPALDO_CAMBIADO")}
- after,e:=hybridPatchIndex(before);if e!=nil||hash(after)!=r.After{return r,nil,nil,hybridErr("RECIBO_INVALIDO")}
- source,e:=hybridRead(adapter,512<<10);if e!=nil||hash(source)!=r.Adapter||r.Adapter!=hash(hybridAdapter){return r,nil,nil,hybridErr("ADAPTADOR_CAMBIADO")}
+ after,e:=hybridPatchFor(before,r.Build);if e!=nil||hash(after)!=r.After{return r,nil,nil,hybridErr("RECIBO_INVALIDO")}
+ source,e:=hybridRead(adapter,512<<10);if e!=nil||hash(source)!=r.Adapter{return r,nil,nil,hybridErr("ADAPTADOR_CAMBIADO")}
  current,e:=hybridRead(index,1<<20);if e!=nil||(hash(current)!=r.Before&&hash(current)!=r.After){return r,nil,nil,hybridErr("INDEX_CAMBIADO")}
  owner,e:=iaReadOwner(filepath.Join(root,brandFolder,"owner-v1.json"))
- if e!=nil||owner.WorkerSHA!=r.Worker{return r,nil,nil,hybridErr("PROPIEDAD_NO_VERIFICADA")}
+ if e!=nil||owner.Product!="SERVIDOR-IA-TRADUCTORA"||owner.WorkerSHA!=r.Worker{return r,nil,nil,hybridErr("PROPIEDAD_NO_VERIFICADA")}
+ if e=hybridHash(hybridWorker(root),r.Worker);e!=nil{return r,nil,nil,e}
  return r,before,current,nil
 }
 func hybridLock(root string)(func(),error){
@@ -81,11 +86,16 @@ func hybridInstall(exe string,pkg *packageReader)error{
  index,adapter,backup,receipt:=hybridPaths(root)
  if present,e:=iaPathIsPresent(receipt);e!=nil{return e}else if present{
   unlock,e:=hybridLock(root);if e!=nil{return e};defer unlock()
+  if e=hybridNoSession(root);e!=nil{return e}
+  if transition,present,e:=hybridReadTransition(root);e!=nil{return e}else if present{return hybridApplyTransition(root,pkg,transition)}
   r,before,current,e:=hybridState(root);if e!=nil{return e}
-  if r.Worker!=pkg.manifest.Files["IATraductora.exe"]||iaCheckEngine(filepath.Join(root,brandFolder),pkg)!=nil{return hybridErr("VERSION_DISTINTA_REVISAR")}
+  if e=hybridVerifyModels(root,pkg);e!=nil{return e}
+  if r.Build!=hybridBuild||r.Worker!=pkg.manifest.Files["IATraductora.exe"]{
+   return hybridStartTransition(root,pkg,r,before)
+  }
   if hash(current)==r.After{return nil}
   after,e:=hybridPatchIndex(before);if e!=nil{return e}
-  if e=writeAtomic(index,after);e!=nil{return e}
+  if e=xpReplaceBytes(filepath.Dir(receipt),index,after,r.After,r.Before);e!=nil{return e}
   if hashMustRead(index)!=r.After{return hybridErr("PUBLICACION_NO_VERIFICADA")};return nil
  }
  // Do not reuse an unknown adapter or backup, even if a previous attempt
@@ -120,16 +130,19 @@ func hybridInstall(exe string,pkg *packageReader)error{
 func hybridIdentity(exe string,pkg *packageReader)(string,error){
  root,e:=hybridTarget(exe);if e!=nil{return "",e}
  r,_,current,e:=hybridState(root);if e!=nil{return "",e}
- if hash(current)!=r.After||r.Worker!=pkg.manifest.Files["IATraductora.exe"]||iaCheckEngine(filepath.Join(root,brandFolder),pkg)!=nil{return "",hybridErr("VERSION_NO_VERIFICADA")}
+ if _,present,e:=hybridReadTransition(root);present||e!=nil{return "",hybridErr("ACTUALIZACION_PENDIENTE")}
+ if r.Build!=hybridBuild||hash(current)!=r.After||r.Worker!=pkg.manifest.Files["IATraductora.exe"]||hybridVerifyModels(root,pkg)!=nil{return "",hybridErr("VERSION_NO_VERIFICADA")}
  return hybridBuild+" SHA256="+r.Adapter,nil
 }
 func hybridRecover(exe string)error{
  root,e:=hybridTarget(exe);if e!=nil{return e}
  unlock,e:=hybridLock(root);if e!=nil{return e};defer unlock()
+ if e=hybridNoSession(root);e!=nil{return e}
+ if _,present,e:=hybridReadTransition(root);present||e!=nil{return hybridErr("ACTUALIZACION_PENDIENTE")}
  r,before,current,e:=hybridState(root);if e!=nil{return e}
  if hash(current)==r.Before{return nil}
  index,_,_,_:=hybridPaths(root)
- if e=writeAtomic(index,before);e!=nil{return e}
+ if e=xpReplaceBytes(filepath.Dir(hybridJournal(root)),index,before,r.Before,r.After);e!=nil{return e}
  if hashMustRead(index)!=r.Before{return hybridErr("RESTAURACION_NO_VERIFICADA")}
  return nil
 }

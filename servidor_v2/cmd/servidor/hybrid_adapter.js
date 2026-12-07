@@ -3,7 +3,7 @@
  */
 (function(){
 "use strict";
-const BUILD="RPG-HYBRID-R51-20261206";
+const BUILD="RPG-HYBRID-R51-FIX2-20261206";
 const FIXED=Object.freeze({"ニューゲーム":"Nueva partida","はじめから":"Nueva partida","つづきから":"Continuar","コンティニュー":"Continuar","ロード":"Cargar","セーブ":"Guardar","設定":"Ajustes","オプション":"Opciones","戻る":"Volver","閉じる":"Cerrar","はい":"Sí","いいえ":"No","ギャラリー":"Galería","難易度":"Dificultad","補正なし。":"Sin modificadores.","戦闘開始":"Iniciar combate","攻撃":"Atacar","防御":"Defender","逃げる":"Huir"});
 const JA=/[ぁ-ゖァ-ヺ\u3400-\u9fff\uff66-\uff9d]/;
 const ornaments=s=>(String(s).match(/[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?/g)||[]).join("\0");
@@ -132,51 +132,158 @@ function createEngine(env){
  function stop(){stopped=true;if(observer)observer.disconnect();waiting.clear();}
  return {start,stop,retryVisible,status,inspect};
 }
-if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine};return;}
-if(typeof window==="undefined"||!window.nw||typeof nw.require!=="function"||location.protocol!=="file:")return;
-const fs=nw.require("fs"),path=nw.require("path"),crypto=nw.require("crypto"),cp=nw.require("child_process"),http=nw.require("http"),url=nw.require("url");
-const root=path.dirname(process.execPath),side=path.join(root,"IA Traductora"),local=path.join(side,".local","Rpg"),worker=path.join(local,"engine","IATraductora.exe");
-let child=null,descriptor=null,started=false;
-const session=crypto.randomBytes(16).toString("hex"),bridge=path.join(local,"hybrid-"+session+".json");
-function ordinary(p,limit){const st=fs.lstatSync(p);return st.isFile()&&!st.isSymbolicLink()&&st.size>0&&st.size<=limit&&fs.realpathSync(p).toLowerCase()===path.resolve(p).toLowerCase();}
-function record(p,limit){if(!ordinary(p,limit))throw Error("IA_HYBRID_FILE");return JSON.parse(fs.readFileSync(p,"utf8"));}
-function digest(p){return new Promise((resolve,reject)=>{const h=crypto.createHash("sha256"),s=fs.createReadStream(p);s.on("data",b=>h.update(b));s.on("end",()=>resolve(h.digest("hex")));s.on("error",reject);});}
-async function launch(){
- if(started)return;started=true;
+// The default NW.js application origin is chrome-extension://, not file://.
+// Admit only the installed local NW app, never an http(s) or foreign origin.
+function localOrigin(loc,native,chromeAPI,expectedIndex,fs,path,url){
+ if(!loc||!native||!native.App||!native.App.manifest)return false;
+ const main=String(native.App.manifest.main||"").replace(/^\.\//,"");
+ if(main!=="www/index.html")return false;
  try{
-  if(fs.realpathSync(url.fileURLToPath(location.href)).toLowerCase()!==fs.realpathSync(path.join(root,"www","index.html")).toLowerCase())throw Error("IA_HYBRID_ROOT");
-  const receipt=record(path.join(side,"install","hybrid","receipt.json"),4096),owner=record(path.join(side,"owner-v1.json"),4096);
-  if(receipt.schema!=="ia-rpg-hybrid-v1"||receipt.build!==BUILD||receipt.worker_sha256!==owner.worker_sha256||!/^[a-f0-9]{64}$/.test(receipt.worker_sha256)||!ordinary(worker,450*1024*1024)||await digest(worker)!==receipt.worker_sha256)throw Error("IA_HYBRID_OWNER");
-  child=cp.spawn(worker,["--game-root",root,"--parent-pid",String(process.pid),"--rpg-hybrid-session",session],{cwd:root,windowsHide:true,stdio:"ignore"});
-  child.on("error",()=>{descriptor=null;});child.on("exit",()=>{descriptor=null;});
- }catch(_){descriptor=null;}
+  if(loc.protocol==="file:"){
+   const here=fs.realpathSync(url.fileURLToPath(loc.href));
+   const expected=fs.realpathSync(expectedIndex);
+   return process.platform==="win32"?here.toLowerCase()===expected.toLowerCase():here===expected;
+  }
+  if(loc.protocol!=="chrome-extension:"||!chromeAPI||!chromeAPI.runtime||typeof chromeAPI.runtime.getURL!=="function")return false;
+  const current=new URL(loc.href),expected=new URL(chromeAPI.runtime.getURL(main));
+  return current.protocol==="chrome-extension:"&&current.host===expected.host&&
+    current.pathname==="/www/index.html"&&current.pathname===expected.pathname&&
+    (!chromeAPI.runtime.id||current.hostname===chromeAPI.runtime.id);
+ }catch(_){return false;}
 }
-function readBridge(){try{const d=record(bridge,4096);if(d.schema==="ia-traductora-bridge-v1"&&d.session===session&&d.parent_pid===process.pid&&Number.isInteger(d.port)&&d.port>0&&d.port<65536&&/^[a-f0-9]{64}$/.test(d.token))return d;}catch(_){}return null;}
-function privateText(raw){
- try{const name=typeof HERO_NAME==="function"?HERO_NAME():(typeof ST!=="undefined"&&ST&&ST.name);return typeof name==="string"&&!!name.trim()&&raw.includes(name);}
- catch(_){return false;}
+function createStartupUI(doc,now){
+ const badge=doc.createElement("div"),panel=doc.createElement("div");
+ badge.id="ia-hybrid-badge";panel.id="ia-hybrid-startup";
+ for(const el of [badge,panel]){el.setAttribute("data-ia-hybrid","1");el.setAttribute("role","status");}
+ // Outside the transformed and clipped game stage; never intercept input.
+ badge.style.cssText="position:fixed;left:10px;top:8px;z-index:2147483647;padding:5px 9px;background:#182331f2;color:#fff;font:14px Arial,sans-serif;pointer-events:none;border:1px solid #6c8eaa;border-radius:4px;max-width:92vw;box-sizing:border-box";
+ panel.style.cssText="position:fixed;left:10px;top:42px;z-index:2147483647;padding:12px 16px;background:#182331f5;color:#fff;font:15px/1.5 Arial,sans-serif;pointer-events:none;border:1px solid #6c8eaa;border-radius:6px;max-width:92vw;box-sizing:border-box;white-space:pre-line";
+ doc.body.appendChild(badge);doc.body.appendChild(panel);
+ const deadline=now()+25000;let detail=false,readyAt=0;
+ function paint(status){
+  const active=!!status.active,problem=status.error||"";
+  const remaining=Math.max(0,Math.ceil((deadline-now())/1000));
+  if(active&&!readyAt)readyAt=now();
+  const summary=problem?"Error de arranque":active?"OPUS activo":remaining?"Preparando":"Sin conexión";
+  badge.textContent="IA Traductora · "+summary+" · F10";
+  if(detail)badge.textContent+=" | "+BUILD+" | ES "+(status.shown||0)+" | Pend. "+(status.pending||0)+" | "+(problem||status.phase||"");
+  panel.hidden=!(detail||(!problem&&remaining>0&&(!readyAt||now()-readyAt<1800))||(problem&&remaining>0));
+  panel.textContent=problem?"IA Traductora\n"+problem+"\nF10: diagnóstico":active?"IA Traductora · OPUS conectado\nTextos aplicados: "+(status.shown||0):"IA Traductora · Preparando traducción japonesa\n"+remaining+" s · "+(status.phase||"Iniciando");
+  if(detail)panel.textContent+="\nMotor: "+(status.phase||"")+" · Fallos: "+(status.failed||0);
+ }
+ return {badge,panel,paint,toggle(){detail=!detail;}};
 }
-function translate(keys){
- descriptor=descriptor||readBridge();
- if(!descriptor)return Promise.reject(Error("IA_HYBRID_WAIT"));
- return new Promise((resolve,reject)=>{
-  const payload=Buffer.from(JSON.stringify({source:"ja",target:"es",texts:keys}),"utf8");
-  const req=http.request({host:"127.0.0.1",port:descriptor.port,path:"/translate_batch",method:"POST",headers:{"X-IA-Token":descriptor.token,"Content-Type":"application/json","Content-Length":payload.length}},res=>{
-   let size=0,parts=[];res.on("data",b=>{size+=b.length;if(size>65536){req.destroy();reject(Error("IA_HYBRID_RESPONSE"));}else parts.push(b);});res.on("end",()=>{try{if(res.statusCode!==200)throw Error("IA_HYBRID_HTTP");resolve(JSON.parse(Buffer.concat(parts).toString("utf8")).results);}catch(e){reject(e);}});
-  });
-  req.setTimeout(12000,()=>req.destroy(Error("IA_HYBRID_TIMEOUT")));req.on("error",reject);req.end(payload);
+if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine,localOrigin,createStartupUI};return;}
+if(typeof window==="undefined"||typeof document==="undefined"||
+   (location.protocol!=="file:"&&location.protocol!=="chrome-extension:"))return;
+if(window.top!==window||window.__iaHybridR51Fix2Boot)return;
+window.__iaHybridR51Fix2Boot=true;
+function boot(){
+ const ui=document.getElementById("uiLayer");
+ if(!ui||!document.body)return;
+ const display=createStartupUI(document,Date.now);
+ let phase="Cargando adaptador",failure="",active=false,eng=null,local=null,diag=null,fs=null,path=null;
+ let child=null,descriptor=null,started=false,stopped=false,checking=false,lastStatus=0,lastScan=0;
+ function status(){const s=eng?eng.status():{};return {...s,active,error:failure,phase};}
+ function paint(){display.paint(status());}
+ function trace(code){
+  phase=code;
+  // Sanitized diagnostics only: no game text, credentials, paths or stack.
+  if(fs&&path&&local){
+   try{
+    const dest=path.join(local,"hybrid-startup.json"),tmp=path.join(local,".ia-hybrid-startup-"+String(nativeProcess.pid)+".tmp");
+    if(fs.existsSync(dest)&&(!fs.lstatSync(dest).isFile()||fs.lstatSync(dest).isSymbolicLink()))return;
+    fs.writeFileSync(tmp,JSON.stringify({schema:"ia-hybrid-startup-v2",build:BUILD,stage:code,protocol:location.protocol})+"\n",{encoding:"utf8",flag:"wx"});
+    try{fs.renameSync(tmp,dest);}finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
+   }catch(_){}
+  }
+ }
+ function fail(code){failure=code;active=false;trace(code);paint();}
+ paint();
+ window.addEventListener("keydown",e=>{
+  if(e.code==="F10"&&!e.repeat&&!(e.target&&typeof e.target.closest==="function"&&e.target.closest("input,textarea,[contenteditable]"))){display.toggle();paint();}
  });
+ const native=typeof nw!=="undefined"?nw:window.nw;
+ if(!native||typeof native.require!=="function"){fail("IA_HYBRID_NW_NO_DISPONIBLE");return;}
+ const nativeProcess=typeof process!=="undefined"?process:native.process;
+ let root,side,worker,crypto,cp,http,url,NodeBuffer,session,bridge;
+ try{
+  fs=native.require("fs");path=native.require("path");crypto=native.require("crypto");cp=native.require("child_process");http=native.require("http");url=native.require("url");NodeBuffer=native.require("buffer").Buffer;
+  if(!nativeProcess||!nativeProcess.versions||!nativeProcess.versions.nw)throw Error("IA_HYBRID_NW_NO_DISPONIBLE");
+  root=fs.realpathSync(path.dirname(nativeProcess.execPath));
+  side=path.join(root,"IA Traductora");local=path.join(side,".local","Rpg");
+  if(!localOrigin(location,native,typeof chrome!=="undefined"?chrome:null,path.join(root,"www","index.html"),fs,path,url))throw Error("IA_HYBRID_ORIGEN_NO_VERIFICADO");
+  // The manifest read from disk must identify the same local application.
+  const meta=JSON.parse(fs.readFileSync(path.join(root,"package.json"),"utf8"));
+  if(String(meta.main||"").replace(/^\.\//,"")!=="www/index.html"||meta.name!==native.App.manifest.name)throw Error("IA_HYBRID_MANIFEST_NO_VERIFICADO");
+  for(const p of [side,path.join(side,".local"),local]){
+   const st=fs.lstatSync(p);
+   if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(p).toLowerCase()!==path.resolve(p).toLowerCase())throw Error("IA_HYBRID_RUTA_NO_VERIFICADA");
+  }
+  worker=path.join(local,"engine","IATraductora.exe");
+  session=crypto.randomBytes(16).toString("hex");bridge=path.join(local,"hybrid-"+session+".json");diag=path.join(local,"hybrid-"+session+".startup.json");
+  trace("IA_HYBRID_ORIGEN_LISTO");
+ }catch(e){
+  // Do not write a diagnostic until the local app and sidecar are verified.
+  local=null;
+  fail(typeof e.message==="string"&&/^IA_HYBRID_[A-Z0-9_]+$/.test(e.message)?e.message:"IA_HYBRID_INICIALIZACION_FALLIDA");return;
+ }
+ function ordinary(p,limit){const st=fs.lstatSync(p);return st.isFile()&&!st.isSymbolicLink()&&st.size>0&&st.size<=limit&&fs.realpathSync(p).toLowerCase()===path.resolve(p).toLowerCase();}
+ function record(p,limit){if(!ordinary(p,limit))throw Error("IA_HYBRID_FILE");return JSON.parse(fs.readFileSync(p,"utf8"));}
+ function digest(p){return new Promise((resolve,reject)=>{const h=crypto.createHash("sha256"),s=fs.createReadStream(p);s.on("data",b=>h.update(b));s.on("end",()=>resolve(h.digest("hex")));s.on("error",reject);});}
+ function workerCode(){try{const d=record(diag,4096);if(typeof d.code==="string"&&/^IA_[A-Z0-9_]{1,90}$/.test(d.code))return d.code;}catch(_){}return "";}
+ async function launch(){
+  if(started)return;started=true;
+  try{
+   if(fs.existsSync(path.join(side,"install","hybrid","adapter-update-v2.json")))throw Error("IA_HYBRID_ACTUALIZACION_PENDIENTE");
+   const receipt=record(path.join(side,"install","hybrid","receipt.json"),4096),owner=record(path.join(side,"owner-v1.json"),4096);
+   if(receipt.schema!=="ia-rpg-hybrid-v1"||receipt.build!==BUILD||owner.schema!=="ia-traductora-owner-v1"||receipt.worker_sha256!==owner.worker_sha256||!/^[a-f0-9]{64}$/.test(receipt.worker_sha256)||!ordinary(worker,450*1024*1024)||await digest(worker)!==receipt.worker_sha256)throw Error("IA_HYBRID_OWNER");
+   trace("IA_HYBRID_MOTOR_VERIFICADO");
+   if(stopped)return;
+   child=cp.spawn(worker,["--game-root",root,"--parent-pid",String(nativeProcess.pid),"--rpg-hybrid-session",session,"--diagnostic-file",diag],{cwd:root,windowsHide:true,stdio:"ignore"});
+   trace("IA_HYBRID_MOTOR_INICIADO");
+   child.on("error",()=>{descriptor=null;fail("IA_HYBRID_NO_SE_PUDO_INICIAR_MOTOR");});
+   child.on("exit",()=>{descriptor=null;if(!stopped)fail(workerCode()||"IA_HYBRID_MOTOR_FINALIZADO");});
+  }catch(e){fail(typeof e.message==="string"&&/^IA_HYBRID_[A-Z0-9_]+$/.test(e.message)?e.message:"IA_HYBRID_VERIFICACION_FALLIDA");}
+ }
+ function readBridge(){try{const d=record(bridge,4096);if(d.schema==="ia-traductora-bridge-v1"&&d.session===session&&d.parent_pid===nativeProcess.pid&&Number.isInteger(d.port)&&d.port>0&&d.port<65536&&/^[a-f0-9]{64}$/.test(d.token))return d;}catch(_){}return null;}
+ function privateText(raw){
+  try{const name=typeof HERO_NAME==="function"?HERO_NAME():(typeof ST!=="undefined"&&ST&&ST.name);return typeof name==="string"&&!!name.trim()&&raw.includes(name);}
+  catch(_){return false;}
+ }
+ function request(endpoint,body,timeout){
+  descriptor=descriptor||readBridge();
+  if(!descriptor)return Promise.reject(Error("IA_HYBRID_WAIT"));
+  const d=descriptor;
+  return new Promise((resolve,reject)=>{
+   const payload=body===undefined?null:NodeBuffer.from(JSON.stringify(body),"utf8");
+   const headers={"X-IA-Token":d.token};if(payload){headers["Content-Type"]="application/json";headers["Content-Length"]=payload.length;}
+   const req=http.request({host:"127.0.0.1",port:d.port,path:endpoint,method:payload?"POST":"GET",headers},res=>{
+    let size=0,parts=[];res.on("data",b=>{size+=b.length;if(size>65536){req.destroy();reject(Error("IA_HYBRID_RESPONSE"));}else parts.push(b);});
+    res.on("end",()=>{try{if(res.statusCode!==200)throw Error("IA_HYBRID_HTTP");resolve(JSON.parse(NodeBuffer.concat(parts).toString("utf8")));}catch(e){reject(e);}});
+   });
+   req.setTimeout(timeout,()=>req.destroy(Error("IA_HYBRID_TIMEOUT")));req.on("error",reject);req.end(payload||undefined);
+  });
+ }
+ function translate(keys){return request("/translate_batch",{source:"ja",target:"es",texts:keys},30000).then(v=>v.results);}
+ eng=createEngine({root:ui,Observer:MutationObserver,setTimeout:window.setTimeout.bind(window),now:Date.now,translate,privateText,ready:()=>!failure&&!!(descriptor=descriptor||readBridge())});
+ function heartbeat(){
+  if(stopped)return;
+  descriptor=readBridge();
+  if(descriptor&&!checking&&Date.now()-lastStatus>=1500&&!failure){
+   checking=true;lastStatus=Date.now();
+   request("/status",undefined,2500).then(s=>{
+    if(s.schema!=="ia-traductora-bridge-v1"||s.active!==true)throw Error("IA_HYBRID_STATUS");
+    if(!active)trace("IA_HYBRID_OPUS_ACTIVO");active=true;
+   }).catch(()=>{active=false;}).finally(()=>{checking=false;paint();});
+  }else if(!descriptor)active=false;
+  if(Date.now()-lastScan>=1500){lastScan=Date.now();eng.retryVisible();}
+  paint();
+ }
+ launch();eng.start();heartbeat();
+ const tick=setInterval(heartbeat,250);
+ window.addEventListener("beforeunload",()=>{stopped=true;clearInterval(tick);eng.stop();});
 }
-const ui=document.getElementById("uiLayer");
-if(!ui)return;
-const badge=document.createElement("div");badge.setAttribute("data-ia-hybrid","1");
-badge.style.cssText="position:absolute;right:10px;top:8px;z-index:99999;padding:4px 8px;background:#182331df;color:#fff;font:14px Arial,sans-serif;pointer-events:none;border-radius:4px";
-badge.textContent="IA Traductora · F10";ui.appendChild(badge);
-let detail=false;
-const eng=createEngine({root:ui,Observer:MutationObserver,setTimeout:window.setTimeout.bind(window),now:Date.now,translate,privateText,ready:()=>!!(descriptor=descriptor||readBridge())});
-window.addEventListener("keydown",e=>{if(e.code==="F10"&&!e.repeat&&!(e.target&&typeof e.target.closest==="function"&&e.target.closest("input,textarea,[contenteditable]"))){detail=!detail;paint();}});
-function paint(){const s=eng.status();badge.textContent=detail?BUILD+" | "+(s.connected?"OPUS activo":"Conectando")+" | ES "+s.shown+" | Pend. "+s.pending+" | Fallos "+s.failed:"IA Traductora · F10";}
-launch();eng.start();
-const tick=setInterval(()=>{descriptor=readBridge();eng.retryVisible();paint();},1600);
-window.addEventListener("beforeunload",()=>{clearInterval(tick);eng.stop();});
+if(document.body&&document.getElementById("uiLayer"))boot();
+else document.addEventListener("DOMContentLoaded",boot,{once:true});
 })();

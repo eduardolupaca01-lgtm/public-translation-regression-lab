@@ -23,7 +23,7 @@ def apply(root=ROOT):
         return raw.decode("utf8").replace("\r\n","\n")
     main="cmd/servidor/main.go";recover="cmd/servidor/recovery.go";halva="cmd/servidor/halva.go";ui="cmd/servidor/ui_windows.go";worker="worker/IATraductora.py"
     m=source(main)
-    m=once(m,'packageBuildID="RPG-MVMZ-R50-FIX2-MULTIENGINE-20261206"','packageBuildID="RPG-MVMZ-R51-MULTIENGINE-20261206"')
+    m=once(m,'packageBuildID="RPG-MVMZ-R50-FIX2-MULTIENGINE-20261206"','packageBuildID="RPG-MVMZ-R51-FIX2-MULTIENGINE-20261206"')
     m=once(m,'  if err.Error()==rpgxpLooseRouteCode{return xpInstallLab(gameEXE,pkg)}','  if err.Error()==hybridPending{return hybridInstall(gameEXE,pkg)}\n  if err.Error()==rpgxpLooseRouteCode{return xpInstallLab(gameEXE,pkg)}')
     m=once(m,'  if err.Error()==rpgxpLooseRouteCode{return xpInstalledIdentity(gameEXE,pkg)}','  if err.Error()==hybridPending{return hybridIdentity(gameEXE,pkg)}\n  if err.Error()==rpgxpLooseRouteCode{return xpInstalledIdentity(gameEXE,pkg)}')
     rec=once(source(recover),'  if err.Error()==rpgxpLooseRouteCode{return xpRecoverLab(gameEXE)}','  if err.Error()==hybridPending{return hybridRecover(gameEXE)}\n  if err.Error()==rpgxpLooseRouteCode{return xpRecoverLab(gameEXE)}')
@@ -51,8 +51,10 @@ def apply(root=ROOT):
             if args.game_root is None or args.parent_pid<=0 or args.web_port!=8765 or any(v for k,v in vars(args).items() if k not in allowed):
                 raise ValueError("IA_RPG_HIBRIDO_ARGUMENTOS_INVALIDOS")
             engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
+            write_startup_code(args.diagnostic_file,"IA_RPG_HIBRIDO_VALIDANDO")
             service=Service(args.game_root,engine,hybrid_session=args.rpg_hybrid_session)
             service.hybrid_parent=args.parent_pid
+            write_startup_code(args.diagnostic_file,"IA_RPG_HIBRIDO_MODELOS_LISTOS")
             run(service,args.parent_pid,args.diagnostic_file)
             return
         if args.mv_json_pilot or args.mv_json_direct:
@@ -60,7 +62,7 @@ def apply(root=ROOT):
     w=once(w,'    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
            '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|RPG_HIBRIDO)_[A-Z0-9_]{1,64}",str(error)):return str(error)')
     updates={main:m,recover:rec,halva:h,ui:u,worker:w}
-    extra={"cmd/servidor/rpg_hybrid_r51.go","cmd/servidor/hybrid_adapter.js","cmd/servidor/rpg_hybrid_r51_test.go","tools/r51_hybrid_worker.py.src","tools/apply_rpg_r51_hybrid.py","tests/test_r51_hybrid.js","tests/test_r51_hybrid.py","tools/probe_r51_hybrid_package.py","docs/RPG_R51_HYBRID.md"}
+    extra={"cmd/servidor/rpg_hybrid_r51.go","cmd/servidor/rpg_hybrid_upgrade.go","cmd/servidor/hybrid_adapter.js","cmd/servidor/rpg_hybrid_r51_test.go","tools/r51_hybrid_worker.py.src","tools/apply_rpg_r51_hybrid.py","tests/test_r51_hybrid.js","tests/test_r51_hybrid.py","tools/probe_r51_hybrid_package.py","tests/test_r51_nw_boot.js","tools/probe_r51_nw_runtime.py","docs/RPG_R51_HYBRID.md"}
     for p in extra:
         if not (root/p).is_file():raise RuntimeError("R51_MISSING:"+p)
     for p,s in updates.items():(root/p).write_bytes(s.encode("utf8"))
