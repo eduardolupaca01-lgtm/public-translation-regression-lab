@@ -15,6 +15,8 @@ function regularUnder(base,file,max){
 }
 function inputFormActive(){return false;}
 function remNativeActive(){return false;}
+function pluginEnabled(pattern){return pattern.test("MOG_TitleCommands");}
+function r48JapaneseLocale(){return true;}
 function Sprite_Picture(name,bitmap){this._pictureName=name;this.bitmap=bitmap;this.visible=true;this.refreshes=0;}
 Sprite_Picture.prototype.updateBitmap=function(){return "native";};
 Sprite_Picture.prototype._refresh=function(){this.refreshes++;};
@@ -50,12 +52,28 @@ PROBE=r"""
   {kind:"icons",sha:digest,entries:{ic06:"Biblioteca"}},
   {kind:"icons",sha:"0".repeat(64),entries:{ic07:"Ayuntamiento"}},panelGroup
  ]}]};
+ // Generated transparent two-state title image. Exercise the installed
+ // loadTitle2 wrapper and its verified local file/profile, not game assets.
+ const titleDir=path.join(content,"img","titles2");fs.mkdirSync(titleDir,{recursive:true});
+ const titleCanvas=document.createElement("canvas");titleCanvas.width=83;titleCanvas.height=60;
+ const titleCtx=titleCanvas.getContext("2d");titleCtx.font="bold 16px Arial";titleCtx.fillStyle="#555";
+ titleCtx.fillText("開始",12,20);titleCtx.fillText("開始",12,50);
+ const titleOriginal=titleCtx.getImageData(0,0,83,60).data.slice();
+ const titleBytes=Buffer.from(titleCanvas.toDataURL("image/png").split(",")[1],"base64");
+ const titleFile=path.join(titleDir,"Command_0.png_");fs.writeFileSync(titleFile,titleBytes);
+ const titleBitmap={width:83,height:60,context:titleCtx,isReady:()=>true,_baseTexture:{updates:0,update(){this.updates++;}}};
+ const unknownTitle={width:83,height:60,context:titleCtx,isReady:()=>true,_baseTexture:{updates:0,update(){this.updates++;}}};
+ window.ImageManager={loadTitle2(name){return name==="Command_0"?titleBitmap:unknownTitle;}};
+ r56Profile={system:sha(originalSystem),actors:"0".repeat(64),titles:{Command_0:{sha:sha(titleBytes),w:83,text:"Nueva partida"}}};
+ r56InstallTitle();
+ const titleResult=ImageManager.loadTitle2("Command_0");
+ ImageManager.loadTitle2("Unknown");
  r54InstallPictures();
  const gs=new Sprite_Picture("ic06",good.bitmap),bs=new Sprite_Picture("ic07",bad.bitmap),os=new Sprite_Picture("ic999",other.bitmap),hs=new Sprite_Picture("UIerozukan025",panelBitmap);
  const deadline=Date.now()+10000;
  const timer=setInterval(()=>{
   gs.updateBitmap();bs.updateBitmap();os.updateBitmap();hs.updateBitmap();
-  if((r54Stats.painted===2&&r54Stats.deniedGroups===1)||Date.now()>deadline){
+  if((r54Stats.painted===2&&r54Stats.deniedGroups===1&&r56Stats.titles===1)||Date.now()>deadline){
    clearInterval(timer);
    for(let i=0;i<8;i++)gs.updateBitmap();
    const after=good.ctx.getImageData(0,0,223,61).data;
@@ -73,7 +91,11 @@ PROBE=r"""
     const hit=panelRects.findIndex(r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h);
     if(hit<0)panelOutside=false;else regionHits.add(hit);
    }
-   const receipt={helpRegions:regionHits.size,helpOutsideSame:panelOutside,helpFileUnchanged:sha(fs.readFileSync(panelFile))===sha(panelBytes),helpOneUpdate:panelBitmap._baseTexture.updates===1&&hs.refreshes===1,schema:"r54-canvas-v1",nw:process.versions.nw,painted:r54Stats.painted,verified:r54Stats.verifiedGroups,denied:r54Stats.deniedGroups,
+   const titleAfter=titleCtx.getImageData(0,0,83,60).data;
+   const split=83*30*4,frames=[false,false];
+   for(let i=0;i<titleAfter.length;i++){if(titleAfter[i]!==titleOriginal[i])frames[i<split?0:1]=true;}
+   const receipt={titleFrames:frames.every(Boolean),titleOnce:r56Stats.titles===1&&titleBitmap._baseTexture.updates===1&&unknownTitle._baseTexture.updates===0,
+    titleFileUnchanged:sha(fs.readFileSync(titleFile))===sha(titleBytes),titleNativeIdentity:titleResult===titleBitmap,helpRegions:regionHits.size,helpOutsideSame:panelOutside,helpFileUnchanged:sha(fs.readFileSync(panelFile))===sha(panelBytes),helpOneUpdate:panelBitmap._baseTexture.updates===1&&hs.refreshes===1,schema:"r54-canvas-v1",nw:process.versions.nw,painted:r54Stats.painted,verified:r54Stats.verifiedGroups,denied:r54Stats.deniedGroups,
     insideChanged,outsideSame,wrongHashUntouched:equal(bad),unknownUntouched:equal(other),
     filesUnchanged:[good,bad,other].every(f=>sha(fs.readFileSync(f.file))===sha(f.bytes)),
     oneTextureUpdate:good.bitmap._baseTexture.updates===1&&gs.refreshes===1,originalCall:gs.updateBitmap()==="native"};
@@ -111,7 +133,7 @@ def run(a):
             result=json.loads(report.read_text("utf8"))
             print("R54_CANVAS_RECEIPT "+json.dumps(result,ensure_ascii=True),flush=True)
             check(result.get("nw")=="0.114.0" and result.get("painted")==2 and result.get("verified")==2 and result.get("denied")==1 and result.get("helpRegions")==16,"R54_CANVAS_COUNTS")
-            for name in ("insideChanged","outsideSame","wrongHashUntouched","unknownUntouched","filesUnchanged","oneTextureUpdate","originalCall","helpOutsideSame","helpFileUnchanged","helpOneUpdate"):
+            for name in ("insideChanged","outsideSame","wrongHashUntouched","unknownUntouched","filesUnchanged","oneTextureUpdate","originalCall","helpOutsideSame","helpFileUnchanged","helpOneUpdate","titleFrames","titleOnce","titleFileUnchanged","titleNativeIdentity"):
                 check(result.get(name) is True,"R54_CANVAS_"+name)
             proc.wait(timeout=20)
         finally:

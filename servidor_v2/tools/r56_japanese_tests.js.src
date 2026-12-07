@@ -8,6 +8,9 @@ async function testR56JapaneseCardsAndReadings(){
     assert.equal(qa.r56Fixed("山札 (14"),null);
     assert.equal(qa.r56Fixed("ファイア"),"Fuego");
     assert.equal(qa.r56Fixed("体育教師"),"Profesor de educación física");
+    assert.equal(qa.r54Role("担任教師A"),"Profesor tutor A");
+    qa.r56Learn("{海野|うみの}　{亮|りょう}");
+    assert.equal(qa.r48Name("海野　亮",true),"Umino Ryo");
     assert.equal(qa.r56Fixed("\\acバトルチュートリアル"),"\\acTutorial de combate");
     assert.equal(qa.r56Fixed("1ターンに選べるカードは\\c[17]２枚\\c[0]まで。"),"Puedes elegir hasta \\c[17]2 cartas\\c[0] por cada 1 turno.");
     assert.equal(qa.r56Fixed("\\v[181]ダメージ\\c[16]レア：\\c[27]★"),"\\v[181] de daño \\c[16]Rareza: \\c[27]★");

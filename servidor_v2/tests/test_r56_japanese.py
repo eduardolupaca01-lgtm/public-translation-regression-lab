@@ -10,6 +10,7 @@ class RPGTerms(unittest.TestCase):
             self.assertEqual(ia.r50_surface("ja",raw,"incorrecto"),out)
             self.assertIsNone(ia.r50_quality_reason("ja",raw,out))
             self.assertIsNotNone(ia.r50_quality_reason("ja",raw,"incorrecto"))
+        self.assertEqual(ia.r50_fixed("担任教師A"),"Profesor tutor A")
         self.assertIsNone(ia.r56_fixed("山札 (14"))
         self.assertIsNone(ia.r56_fixed("\\V[1]"))
         self.assertEqual(ia.r50_surface("en","山札","Text"),"Text")

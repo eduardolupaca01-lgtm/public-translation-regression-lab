@@ -1,6 +1,7 @@
 # RPG-only deterministic card vocabulary and typed counters.
 R56_TERMS=__LEX__
 R50_LEXICON["terms"].update(R56_TERMS)
+R54_ROLE_NOUNS.update({"体育教師":["profesor de educación física","profesores de educación física"],"体育の先生":["profesor de educación física","profesores de educación física"],"担任":["profesor tutor","profesores tutores"],"担任教師":["profesor tutor","profesores tutores"],"校長":["director","directores"],"学園長":["director de la academia","directores de la academia"],"教頭":["subdirector","subdirectores"],"教師":["profesor","profesores"],"教員":["docente","docentes"],"部員":["miembro del club","miembros del club"]})
 def r56_fixed(raw):
     if not isinstance(raw,str) or len(raw)>450:return None
     if raw in R56_TERMS:return R56_TERMS[raw]

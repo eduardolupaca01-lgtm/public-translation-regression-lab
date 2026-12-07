@@ -1,5 +1,7 @@
 // R56: typed RPG display terminology, phonetic readings, and verified title sprites.
 var r56Lex=__LEX__,r56Stats={fixed:0,ruby:0,titles:0,denied:0};
+var r56RoleNouns={"体育教師":["profesor de educación física","profesores de educación física"],"体育の先生":["profesor de educación física","profesores de educación física"],"担任":["profesor tutor","profesores tutores"],"担任教師":["profesor tutor","profesores tutores"],"校長":["director","directores"],"学園長":["director de la academia","directores de la academia"],"教頭":["subdirector","subdirectores"],"教師":["profesor","profesores"],"教員":["docente","docentes"],"部員":["miembro del club","miembros del club"]};
+Object.keys(r56RoleNouns).forEach(function(k){r54Lex.nouns[k]=r56RoleNouns[k];});
 function r56Digits(v){return v.replace(/[０-９]/g,function(c){return String(c.charCodeAt(0)-65296);});}
 function r56Fixed(raw){
     if(typeof raw!=="string"||raw.length>450)return null;
@@ -48,6 +50,34 @@ function r56LearnRuby(raw){
         }else if(authoredKanaReadings[key]!==value)authoredKanaReadings[key]=null;
     });
     r56Stats.ruby++;return plan;
+}
+// Index phonetic readings from ordinary authored event messages before
+// the translation queue reaches them. Never read executable fields as text.
+var r56ReadingScan=false;
+function r56ReadRubyCatalog(){
+    if(r56ReadingScan||!pluginEnabled(/^PANDA_RubyText$/))return;
+    r56ReadingScan=true;
+    var dir=path.join(content,"data");
+    r54ReadAsset(dir,path.join(dir,"CommonEvents.json"),8*1024*1024).then(function(raw){
+        if(!raw)return;
+        var data;
+        try{data=JSON.parse(raw.toString("utf8").replace(/^\uFEFF/,""));}catch(_){return;}
+        if(!Array.isArray(data)||data.length>10000)return;
+        var row=0,at=0,examined=0;
+        function slice(){
+            var start=Date.now(),count=0;
+            while(row<data.length&&examined<100000&&count++<256&&Date.now()-start<6){
+                var list=data[row]&&data[row].list;
+                if(!Array.isArray(list)||at>=list.length){row++;at=0;continue;}
+                var command=list[at++];examined++;
+                if(!command||command.code!==401||!Array.isArray(command.parameters))continue;
+                var body=command.parameters[0];
+                if(typeof body==="string"&&body.indexOf("{")>=0)r56LearnRuby(body);
+            }
+            if(row<data.length&&examined<100000)setTimeout(slice,0);
+        }
+        slice();
+    }).catch(function(){state.errors++;});
 }
 // A fixed protagonist is admitted only by independently verified original
 // database files. Other actor 1 values and name-entry windows stay protected.
@@ -104,7 +134,7 @@ function r56TitlePaint(bitmap,item){
     }catch(_){ctx.putImageData(old,0,0);return false;}
 }
 function r56InstallTitle(){
-    r56ResolveProfile();
+    r56ResolveProfile();r56ReadRubyCatalog();
     if(!pluginEnabled(/^MOG_TitleCommands$/)||typeof ImageManager==="undefined"||typeof ImageManager.loadTitle2!=="function"||ImageManager.loadTitle2._iaR56)return;
     var original=ImageManager.loadTitle2;
     var wrapped=function(name){
