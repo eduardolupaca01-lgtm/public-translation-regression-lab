@@ -66,5 +66,13 @@ def main():
         if reason or (i==0 and ("1/3" not in (out or "") or not re.search(r"objetivo|meta",out or "",re.I))) or (i==1 and not re.search(r"repar|arregl",out or "",re.I)):
             diagnostic(n,src)
             raise RuntimeError("R54_FIX1_REAL_CASE_"+str(i+1))
+    typed=["朝1","名声49以下","直前から","生徒A"]
+    expected=["Mañana 1","Fama 49 o menos","Desde el último punto","Estudiante A"]
+    actual=n.translate_many("ja",typed)
+    for i,(src,out,want) in enumerate(zip(typed,actual,expected)):
+        reason=ia.r50_quality_reason("ja",src,out)
+        print("R57_REAL_TYPED_UI "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
+        if out!=want or reason:raise RuntimeError("R57_REAL_TYPED_UI_"+str(i+1))
+    if len(actual)!=len(typed):raise RuntimeError("R57_REAL_TYPED_UI_COUNT")
     print("R49_FIX2_REAL_PINNED_OPUS_PREFLIGHT_PASS",flush=True)
 if __name__=="__main__":main()

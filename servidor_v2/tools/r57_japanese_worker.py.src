@@ -1,6 +1,7 @@
 # Generic, exact RPG interface terms; not game-specific narrative.
 R57_TERMS=__TERMS__
 R50_LEXICON["terms"].update(R57_TERMS)
+R54_ROLE_NOUNS.update({"生徒":["estudiante","estudiantes"],"学生":["estudiante","estudiantes"],"大学生":["universitario","universitarios"],"研究者":["investigador","investigadores"],"女研究者":["investigadora","investigadoras"],"受付係":["recepcionista","recepcionistas"],"配信者":["creador de contenido","creadores de contenido"],"案内人":["guía","guías"],"警備員":["guardia","guardias"],"警察官":["policía","policías"],"通行人":["transeúnte","transeúntes"],"店長":["encargado","encargados"],"医師":["médico","médicos"],"看護師":["enfermero","enfermeros"],"助手":["asistente","asistentes"]})
 _R57_PHASES={"朝":"Mañana","昼":"Mediodía","夕":"Tarde","夜":"Noche"}
 _R57_STATS={"好感度":"Afinidad","名声":"Fama","耐久力":"Durabilidad","レベル":"Nivel","HP":"HP","MP":"MP","TP":"TP","所持金":"Dinero","経験値":"Experiencia"}
 def r57_phase(raw):

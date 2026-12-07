@@ -38,6 +38,8 @@ def apply(root=ROOT):
         'function r56Fixed(raw){\n    var extended=r57Fixed(raw);if(extended!==null)return extended;\n    if(typeof raw!=="string"||raw.length>450)return null;')
     p=once(p,'if(/^[ぁ-ゖァ-ヶー]{1,30}$/.test(name))return romanizeKana(name);\n        return null;',
         'if(/^[ぁ-ゖァ-ヶー]{1,30}$/.test(name))return romanizeKana(name);\n        return r57FallbackName(name);')
+    p=once(p,'    if(identity){var common=r54Role(name);if(common!==null)return common;}',
+        '    if(identity||r57InlineNames[name]){var common=r54Role(name);if(common!==null)return common;}')
     p=once(p,'function speakerHeader(text){\n    if(typeof text!=="string"||text.length<5)return null;',
         'function speakerHeader(text){\n    if(typeof text!=="string"||text.length<5)return null;\n    var inline=r57InlineHeader(text,false);if(inline)return inline;')
     p=once(p,'            // Same exact group and component fragments used by native rendering.',
@@ -95,7 +97,7 @@ def apply(root=ROOT):
     upgrade=once(source(u),'owner.PluginSHA!="8f842739aad8d2bffefa769199a26cb020338b9eb73b991e1a3df55d9bd6595e")',
         'owner.PluginSHA!="8f842739aad8d2bffefa769199a26cb020338b9eb73b991e1a3df55d9bd6595e"&&owner.PluginSHA!="'+OLD_SHA+'")')
     updates={PLUGIN:p,WORKER:w,MAIN:main,TEST:t,u:upgrade}
-    extra={"tools/apply_rpg_r54_fix3.py","tools/r57_rpg_display.json","tools/r57_japanese_display.js.src","tools/r57_japanese_worker.py.src","tools/r57_japanese_tests.js.src","tests/test_r57_japanese.py","tools/probe_rpg_r49_package.py","tools/probe_r54_picture_canvas.py","docs/RPG_R54_JAPANESE.md"}
+    extra={"tools/apply_rpg_r54_fix3.py","tools/r57_rpg_display.json","tools/r57_japanese_display.js.src","tools/r57_japanese_worker.py.src","tools/r57_japanese_tests.js.src","tests/test_r57_japanese.py","tools/probe_r49_fix2_real_model.py","tools/probe_rpg_r49_package.py","tools/probe_r54_picture_canvas.py","docs/RPG_R54_JAPANESE.md"}
     for path in extra:
         if not (root/path).is_file():raise RuntimeError("R57_SOURCE_MISSING:"+path)
     for path,value in updates.items():(root/path).write_bytes(value.encode("utf8"))

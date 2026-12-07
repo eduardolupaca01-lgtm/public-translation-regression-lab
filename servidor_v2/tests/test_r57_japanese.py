@@ -14,6 +14,8 @@ class RPGDisplay(unittest.TestCase):
         self.assertEqual(ia.r50_fixed(src),dst)
         self.assertIsNone(ia.r50_quality_reason("ja",src,dst))
         self.assertIsNone(ia.r57_fixed("『朝1』『夜2』の三回だ。"))
+        self.assertEqual(ia.r50_fixed("生徒A"),"Estudiante A")
+        self.assertEqual(ia.r50_fixed("研究者達"),"Investigadores")
         self.assertIsNone(ia.r57_fixed("\\V[7]"))
         self.assertIsNone(ia.r57_fixed("HP10以下+1"))
         self.assertEqual(ia.r50_surface("en","朝1","Text"),"Text")

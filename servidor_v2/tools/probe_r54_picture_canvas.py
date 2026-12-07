@@ -47,10 +47,18 @@ PROBE=r"""
  const panelOriginal=panelCtx.getImageData(0,0,1280,720).data.slice();
  const panelGroup={kind:"help",sha:sha("UIerozukan025\0"+sha(panelBytes)+"\n"),entries:{UIerozukan025:"Ayuda"}};
  const panelRects=r54PictureRects(panelGroup,"UIerozukan025",1280,720);
+ const phaseCanvas=document.createElement("canvas");phaseCanvas.width=180;phaseCanvas.height=64;
+ const phaseCtx=phaseCanvas.getContext("2d");phaseCtx.fillStyle="#326d57";phaseCtx.fillRect(0,0,180,64);
+ phaseCtx.fillStyle="#ffffff";phaseCtx.font="bold 22px Arial";phaseCtx.fillText("朝1",69,40);
+ const phaseOriginal=phaseCtx.getImageData(0,0,180,64).data.slice();
+ const phaseBytes=Buffer.from(phaseCanvas.toDataURL("image/png").split(",")[1],"base64");
+ const phaseFile=path.join(folder,"朝1.png");fs.writeFileSync(phaseFile,phaseBytes);
+ const phaseBitmap={width:180,height:64,context:phaseCtx,isReady:()=>true,_baseTexture:{updates:0,update(){this.updates++;}}};
+ const phaseGroup={kind:"phase",sha:sha("朝1\0"+sha(phaseBytes)+"\n"),entries:{"朝1":"Mañana 1"}};
  const digest=sha("ic06\0"+sha(good.bytes)+"\n");
  r54Profiles={profiles:[{systemSHA:sha(originalSystem),suffix:".png",groups:[
   {kind:"icons",sha:digest,entries:{ic06:"Biblioteca"}},
-  {kind:"icons",sha:"0".repeat(64),entries:{ic07:"Ayuntamiento"}},panelGroup
+  {kind:"icons",sha:"0".repeat(64),entries:{ic07:"Ayuntamiento"}},panelGroup,phaseGroup
  ]}]};
  // Generated transparent two-state title image. Exercise the installed
  // loadTitle2 wrapper and its verified local file/profile, not game assets.
@@ -69,11 +77,11 @@ PROBE=r"""
  const titleResult=ImageManager.loadTitle2("Command_0");
  ImageManager.loadTitle2("Unknown");
  r54InstallPictures();
- const gs=new Sprite_Picture("ic06",good.bitmap),bs=new Sprite_Picture("ic07",bad.bitmap),os=new Sprite_Picture("ic999",other.bitmap),hs=new Sprite_Picture("UIerozukan025",panelBitmap);
+ const gs=new Sprite_Picture("ic06",good.bitmap),bs=new Sprite_Picture("ic07",bad.bitmap),os=new Sprite_Picture("ic999",other.bitmap),hs=new Sprite_Picture("UIerozukan025",panelBitmap),ps=new Sprite_Picture("朝1",phaseBitmap);
  const deadline=Date.now()+10000;
  const timer=setInterval(()=>{
-  gs.updateBitmap();bs.updateBitmap();os.updateBitmap();hs.updateBitmap();
-  if((r54Stats.painted===2&&r54Stats.deniedGroups===1&&r56Stats.titles===1)||Date.now()>deadline){
+  gs.updateBitmap();bs.updateBitmap();os.updateBitmap();hs.updateBitmap();ps.updateBitmap();
+  if((r54Stats.painted===3&&r54Stats.deniedGroups===1&&r56Stats.titles===1)||Date.now()>deadline){
    clearInterval(timer);
    for(let i=0;i<8;i++)gs.updateBitmap();
    const after=good.ctx.getImageData(0,0,223,61).data;
@@ -94,7 +102,13 @@ PROBE=r"""
    const titleAfter=titleCtx.getImageData(0,0,83,60).data;
    const split=83*30*4,frames=[false,false];
    for(let i=0;i<titleAfter.length;i++){if(titleAfter[i]!==titleOriginal[i])frames[i<split?0:1]=true;}
-   const receipt={titleFrames:frames.every(Boolean),titleOnce:r56Stats.titles===1&&titleBitmap._baseTexture.updates===1&&unknownTitle._baseTexture.updates===0,
+   const phaseAfter=phaseCtx.getImageData(0,0,180,64).data;let phaseInside=false,phaseOutside=true;
+   for(let y=0;y<64;y++)for(let x=0;x<180;x++){
+    const i=(y*180+x)*4;
+    const diff=phaseAfter[i]!==phaseOriginal[i]||phaseAfter[i+1]!==phaseOriginal[i+1]||phaseAfter[i+2]!==phaseOriginal[i+2]||phaseAfter[i+3]!==phaseOriginal[i+3];
+    if(x>=43&&x<137&&y>=15&&y<49)phaseInside=phaseInside||diff;else if(diff)phaseOutside=false;
+   }
+   const receipt={phaseInside,phaseOutside,phaseFileUnchanged:sha(fs.readFileSync(phaseFile))===sha(phaseBytes),phaseOneUpdate:phaseBitmap._baseTexture.updates===1&&ps.refreshes===1,titleFrames:frames.every(Boolean),titleOnce:r56Stats.titles===1&&titleBitmap._baseTexture.updates===1&&unknownTitle._baseTexture.updates===0,
     titleFileUnchanged:sha(fs.readFileSync(titleFile))===sha(titleBytes),titleNativeIdentity:titleResult===titleBitmap,helpRegions:regionHits.size,helpOutsideSame:panelOutside,helpFileUnchanged:sha(fs.readFileSync(panelFile))===sha(panelBytes),helpOneUpdate:panelBitmap._baseTexture.updates===1&&hs.refreshes===1,schema:"r54-canvas-v1",nw:process.versions.nw,painted:r54Stats.painted,verified:r54Stats.verifiedGroups,denied:r54Stats.deniedGroups,
     insideChanged,outsideSame,wrongHashUntouched:equal(bad),unknownUntouched:equal(other),
     filesUnchanged:[good,bad,other].every(f=>sha(fs.readFileSync(f.file))===sha(f.bytes)),
@@ -132,8 +146,8 @@ def run(a):
             check(report.is_file(),"R54_CANVAS_NO_RECEIPT")
             result=json.loads(report.read_text("utf8"))
             print("R54_CANVAS_RECEIPT "+json.dumps(result,ensure_ascii=True),flush=True)
-            check(result.get("nw")=="0.114.0" and result.get("painted")==2 and result.get("verified")==2 and result.get("denied")==1 and result.get("helpRegions")==16,"R54_CANVAS_COUNTS")
-            for name in ("insideChanged","outsideSame","wrongHashUntouched","unknownUntouched","filesUnchanged","oneTextureUpdate","originalCall","helpOutsideSame","helpFileUnchanged","helpOneUpdate","titleFrames","titleOnce","titleFileUnchanged","titleNativeIdentity"):
+            check(result.get("nw")=="0.114.0" and result.get("painted")==3 and result.get("verified")==3 and result.get("denied")==1 and result.get("helpRegions")==16,"R54_CANVAS_COUNTS")
+            for name in ("insideChanged","outsideSame","wrongHashUntouched","unknownUntouched","filesUnchanged","oneTextureUpdate","originalCall","helpOutsideSame","helpFileUnchanged","helpOneUpdate","titleFrames","titleOnce","titleFileUnchanged","titleNativeIdentity","phaseInside","phaseOutside","phaseFileUnchanged","phaseOneUpdate"):
                 check(result.get(name) is True,"R54_CANVAS_"+name)
             proc.wait(timeout=20)
         finally:

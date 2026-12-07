@@ -1,5 +1,6 @@
 // R57: strictly typed local display formats, no executable/event changes.
-var r57Terms=__TERMS__,r57Readings=__READINGS__;
+var r57Terms=__TERMS__,r57Readings=__READINGS__,r57Nouns={"生徒":["estudiante","estudiantes"],"学生":["estudiante","estudiantes"],"大学生":["universitario","universitarios"],"研究者":["investigador","investigadores"],"女研究者":["investigadora","investigadoras"],"受付係":["recepcionista","recepcionistas"],"配信者":["creador de contenido","creadores de contenido"],"案内人":["guía","guías"],"警備員":["guardia","guardias"],"警察官":["policía","policías"],"通行人":["transeúnte","transeúntes"],"店長":["encargado","encargados"],"医師":["médico","médicos"],"看護師":["enfermero","enfermeros"],"助手":["asistente","asistentes"]};
+Object.keys(r57Nouns).forEach(function(k){r54Lex.nouns[k]=r57Nouns[k];});
 var r57Stats={inline:0,keyword:0,context:0,notices:0,provisionalNames:0};
 var r57InlineNames=Object.create(null),r57NameSeen=Object.create(null);
 function r57Has(obj,k){return Object.prototype.hasOwnProperty.call(obj,k);}
@@ -31,7 +32,9 @@ function r57Fixed(raw){
 function r57FallbackName(raw){
     // Provisional common-name readings only in already authored identity
     // fields, never used as replacements in arbitrary narrative or input.
-    if(!r57Has(r57Readings,raw)||inputFormActive())return null;
+    if(inputFormActive())return null;
+    if(/^[A-ZＡ-Ｚ]子$/.test(raw))return r56Digits(raw).normalize("NFKC").charAt(0)+"-ko";
+    if(!r57Has(r57Readings,raw))return null;
     if(!r57NameSeen[raw]){r57NameSeen[raw]=true;r57Stats.provisionalNames++;}
     return r57Readings[raw];
 }
@@ -129,8 +132,8 @@ function r57NoticeRemember(cmd,priority){
     if(!cmd||cmd.code!==357||!Array.isArray(cmd.parameters))return;
     var p=cmd.parameters,args=p[3];if(!args||typeof args!=="object")return;
     var values=[];
-    if(p[0]==="SoR_GabWindow_MZ_Left"&&p[1]==="PushGab"&&typeof args.arg1==="string")values=args.arg1.split("|").slice(0,2);
-    if(p[0]==="TorigoyaMZ_NotifyMessage"&&/^(?:notify|notifyWithVariableIcon)$/.test(p[1])&&typeof args.message==="string")values=[args.message];
+    if(pluginEnabled(/^SoR_GabWindow_MZ_Left$/)&&p[0]==="SoR_GabWindow_MZ_Left"&&p[1]==="PushGab"&&typeof args.arg1==="string")values=args.arg1.split("|").slice(0,2);
+    if(pluginEnabled(/^TorigoyaMZ_NotifyMessage$/)&&p[0]==="TorigoyaMZ_NotifyMessage"&&/^(?:notify|notifyWithVariableIcon)$/.test(p[1])&&typeof args.message==="string")values=[args.message];
     values.forEach(function(v){if(r42Safe(v)&&isJapanese(v)){r22Remember(v,priority,"message");r57Stats.notices++;}});
 }
 function r57NoticeProject(win,raw,request){
