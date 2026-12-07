@@ -14,10 +14,10 @@ import (
 )
 
 const hybridKind="Phaser/MV híbrido experimental"
-const hybridBuild="RPG-HYBRID-R51-FIX3-20261206"
+const hybridBuild="RPG-HYBRID-R51-FIX4-20261206"
 const hybridLegacyBuild="RPG-HYBRID-R51-20261206"
 const hybridPending="IA_RPG_HIBRIDO_PHASER_MV_ADAPTADOR_PENDIENTE"
-const hybridTag="<script src=\"js/ia-hybrid-r51.js?v=51.3\"></script>\n"
+const hybridTag="<script src=\"js/ia-hybrid-r51.js?v=51.4\"></script>\n"
 const hybridLegacyTag="<script src=\"js/ia-hybrid-r51.js\"></script>\n"
 //go:embed hybrid_adapter.js
 var hybridAdapter []byte

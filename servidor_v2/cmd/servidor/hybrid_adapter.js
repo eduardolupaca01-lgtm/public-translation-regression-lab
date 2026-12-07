@@ -3,7 +3,7 @@
  */
 (function(){
 "use strict";
-const BUILD="RPG-HYBRID-R51-FIX3-20261206";
+const BUILD="RPG-HYBRID-R51-FIX4-20261206";
 const FIXED=Object.freeze({"ニューゲーム":"Nueva partida","はじめから":"Nueva partida","つづきから":"Continuar","コンティニュー":"Continuar","ロード":"Cargar","セーブ":"Guardar","設定":"Ajustes","オプション":"Opciones","戻る":"Volver","閉じる":"Cerrar","はい":"Sí","いいえ":"No","ギャラリー":"Galería","難易度":"Dificultad","補正なし。":"Sin modificadores.","戦闘開始":"Iniciar combate","攻撃":"Atacar","防御":"Defender","逃げる":"Huir"});
 const JA=/[ぁ-ゖァ-ヺ\u3400-\u9fff\uff66-\uff9d]/;
 const ornaments=s=>(String(s).match(/[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?/g)||[]).join("\0");
@@ -154,21 +154,27 @@ function createEngine(env){
 }
 // The default NW.js application origin is chrome-extension://, not file://.
 // Admit only the installed local NW app, never an http(s) or foreign origin.
+function sameLocalIndex(href,expectedIndex,fs,url){
+ try{
+  const here=fs.realpathSync(url.fileURLToPath(href)),expected=fs.realpathSync(expectedIndex);
+  return process.platform==="win32"?here.toLowerCase()===expected.toLowerCase():here===expected;
+ }catch(_){return false;}
+}
 function localOrigin(loc,native,chromeAPI,expectedIndex,fs,path,url){
  if(!loc||!native||!native.App||!native.App.manifest)return false;
  const main=String(native.App.manifest.main||"").replace(/^\.\//,"");
- if(main!=="www/index.html")return false;
+ // NW 0.114.0's native manifest may expose the exact disk main as a
+ // file URL even while its renderer uses the own extension origin.
+ // Verified by the genuine-runtime diagnostic in run 47748553870.
+ // Do not accept arbitrary files, remote URLs or a foreign extension.
+ if(main!=="www/index.html"&&!(main.startsWith("file:")&&sameLocalIndex(main,expectedIndex,fs,url)))return false;
  try{
-  if(loc.protocol==="file:"){
-   const here=fs.realpathSync(url.fileURLToPath(loc.href));
-   const expected=fs.realpathSync(expectedIndex);
-   return process.platform==="win32"?here.toLowerCase()===expected.toLowerCase():here===expected;
-  }
+  if(loc.protocol==="file:")return sameLocalIndex(loc.href,expectedIndex,fs,url);
   if(loc.protocol!=="chrome-extension:"||!chromeAPI||!chromeAPI.runtime||typeof chromeAPI.runtime.getURL!=="function")return false;
-  const current=new URL(loc.href),expected=new URL(chromeAPI.runtime.getURL(main));
-  return current.protocol==="chrome-extension:"&&current.host===expected.host&&
-    current.pathname==="/www/index.html"&&current.pathname===expected.pathname&&
-    (!chromeAPI.runtime.id||current.hostname===chromeAPI.runtime.id);
+  const current=new URL(loc.href),expected=new URL(chromeAPI.runtime.getURL("www/index.html"));
+  return current.protocol==="chrome-extension:"&&expected.protocol==="chrome-extension:"&&
+    current.host===expected.host&&current.pathname==="/www/index.html"&&current.pathname===expected.pathname&&
+    !current.username&&!current.password&&(!chromeAPI.runtime.id||current.hostname===chromeAPI.runtime.id);
  }catch(_){return false;}
 }
 // The hybrid title exposes a native action dispatcher, shared by its
@@ -243,6 +249,8 @@ function createStartupUI(doc,now){
  function paint(status){
   const active=!!status.active,problem=status.error||"",gate=status.gate;
   const summary=problem?"Error de arranque":active?"OPUS activo":"Conectando";
+  badge.setAttribute("data-ia-stage",status.phase||"");
+  badge.setAttribute("data-ia-error",problem);
   badge.textContent="IA Traductora · "+summary+" · F10";
   if(detail)badge.textContent+=" | "+BUILD+" | ES "+(status.shown||0)+" | Pend. "+(status.pending||0)+" | "+(problem||status.phase||"");
   // The 25-second panel belongs only to the deferred New Game action.
@@ -260,8 +268,8 @@ function createStartupUI(doc,now){
 if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine,localOrigin,createStartupUI,installTitleGate,initialStoryTexts};return;}
 if(typeof window==="undefined"||typeof document==="undefined"||
    (location.protocol!=="file:"&&location.protocol!=="chrome-extension:"))return;
-if(window.top!==window||window.__iaHybridR51Fix3Boot)return;
-window.__iaHybridR51Fix3Boot=true;
+if(window.top!==window||window.__iaHybridR51Fix4Boot)return;
+window.__iaHybridR51Fix4Boot=true;
 function boot(){
  const ui=document.getElementById("uiLayer");
  if(!ui||!document.body)return;

@@ -4,6 +4,7 @@ Verify the pinned versioned distribution checksum before executing it.
 """
 import argparse,hashlib,json,os,re,secrets,shutil,subprocess,tempfile,time,zipfile
 from pathlib import Path,PurePosixPath
+from contextlib import contextmanager
 from urllib.request import urlopen,Request
 from urllib.error import HTTPError,URLError
 from probe_rpg_r49_package import check,invoke
@@ -23,8 +24,9 @@ BOOT=r"""
  const node=document.getElementById("qaText"),second=document.getElementById("qaCount");
  const initialBadge=document.getElementById("ia-hybrid-badge");
  const initialPanel=document.getElementById("ia-hybrid-startup");
+ const nativeMain=String(nw.App.manifest.main||"");
  const initial={badge:!!initialBadge,menuWithoutPanel:!!initialPanel&&initialPanel.hidden&&!initialPanel.textContent.includes("25 s"),
-                protocol:location.protocol,nw:process.versions.nw};
+                protocol:location.protocol,nw:process.versions.nw,manifestMainForm:nativeMain.startsWith("file:")?"file":nativeMain==="www/index.html"?"relative":"other"};
  const deadline=Date.now()+90000;
  document.getElementById("qaButton").onclick=()=>TITLE.act("new");
  document.getElementById("qaButton").click();
@@ -37,11 +39,15 @@ BOOT=r"""
   const visible=badge&&badge.parentElement===document.body&&getComputedStyle(badge).display!=="none"&&badge.getBoundingClientRect().left<=20&&badge.getBoundingClientRect().top<=20;
   const translated=/buenos\s+d[ií]as|buen\s+d[ií]a|hola/i.test(node.textContent)&&/regal|obsequi|present|don/i.test(second.textContent)&&/\b2\b/.test(second.textContent)&&!/[ぁ-ゖァ-ヶ\u3400-\u9fff]/.test(node.textContent+second.textContent);
   const ready=badge&&badge.textContent.includes("OPUS activo");
-  if((visible&&ready&&translated&&TITLE.calls===1&&panel&&panel.hidden)||Date.now()>deadline){
+  const error=badge&&badge.getAttribute("data-ia-error")||"";
+  const stage=badge&&badge.getAttribute("data-ia-stage")||"";
+  if((visible&&ready&&translated&&TITLE.calls===1&&panel&&panel.hidden)||error||Date.now()>deadline){
    clearInterval(timer);
    const result={...initial,visible:!!visible,ready:!!ready,translated,input:document.getElementById("qaInput").value==="テスト",callback:TITLE.calls===1,preparationClosed:!!panel&&panel.hidden,
-     badgeState:badge?badge.textContent.slice(0,160):"missing"};
-   fs.writeFileSync(file,JSON.stringify(result),"utf8");
+     badgeState:badge?badge.textContent.slice(0,160):"missing",
+     errorCode:/^IA_[A-Z0-9_]{1,90}$/.test(error)?error:"",
+     stageCode:/^IA_[A-Z0-9_]{1,90}$/.test(stage)?stage:""};
+   const tmp=file+".tmp";fs.writeFileSync(tmp,JSON.stringify(result),"utf8");fs.renameSync(tmp,file);
    nw.App.quit();
   }
  },100);
@@ -88,9 +94,28 @@ def get_runtime(tmp,archive):
     root=dest/("nwjs-v"+VERSION+"-win-x64")
     check((root/"nw.exe").is_file() and (root/"nw.dll").is_file(),"R51_NW_FILES")
     return root,actual
+@contextmanager
+def qa_directory(prefix):
+    # A private, ephemeral CI fixture. Chromium can retain a Crashpad
+    # mapping after the browser exits on Windows. Keep all functional and
+    # worker shutdown assertions; retry only cleanup of this test directory.
+    tmp=Path(tempfile.mkdtemp(prefix=prefix,dir=os.environ.get("RUNNER_TEMP")))
+    try:yield tmp
+    finally:
+        for attempt in range(8):
+            try:
+                shutil.rmtree(tmp)
+                break
+            except FileNotFoundError:break
+            except PermissionError:
+                time.sleep(.25*(attempt+1))
+        else:
+            # The hosted runner is discarded. Do not delete anything outside
+            # this generated fixture, or mask an earlier assertion failure.
+            print("R51_NW_EPHEMERAL_QA_CLEANUP_DEFERRED",flush=True)
 def run(a):
-    with tempfile.TemporaryDirectory(prefix="r51-nw-") as temp:
-        tmp=Path(temp);root,runtime_sha=get_runtime(tmp,a.runtime_archive)
+    with qa_directory("r51-nw-") as tmp, qa_directory("r51-nw-profile-") as profile:
+        root,runtime_sha=get_runtime(tmp,a.runtime_archive)
         index='<html lang="ja"><meta charset="utf-8"><body><div id="uiLayer" style="position:absolute;inset:0;overflow:hidden"><div id="qaText">おはようございます。</div><div id="qaCount">2人に贈り物を渡します。</div><div id="title" class="go"><button data-act="new" id="qaButton">ニューゲーム</button></div><input id="qaInput" value="テスト"></div>'
         index+="".join('<script src="'+v+'?v=1.00"></script>' for v in SCRIPTS)+"</body></html>"
         files={"package.json":json.dumps({"name":"ia-r51-qa-"+secrets.token_hex(6),"main":"www/index.html","window":{"width":800,"height":600},"chromium-args":"--disable-gpu"}).encode(),
@@ -101,9 +126,9 @@ def run(a):
         for rel,b in files.items():
             p=root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
         out=invoke([a.audit,"--game",root/"nw.exe","--package",a.package])
-        check("RPG-HYBRID-R51-FIX3-20261206" in out,"R51_NW_INSTALL_ID")
+        check("RPG-HYBRID-R51-FIX4-20261206" in out,"R51_NW_INSTALL_ID")
         report=root/"qa-nw-result.json";local=root/"IA Traductora"/".local"/"Rpg"
-        proc=subprocess.Popen([str(root/"nw.exe"),"--user-data-dir="+str(tmp/"profile")],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        proc=subprocess.Popen([str(root/"nw.exe"),"--user-data-dir="+str(profile),"--disable-breakpad","--disable-crash-reporter"],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             end=time.monotonic()+120
             while time.monotonic()<end and not report.is_file():
@@ -115,6 +140,9 @@ def run(a):
                 raise RuntimeError("R51_NW_NO_BROWSER_RECEIPT")
             result=json.loads(report.read_text("utf8"))
             print("R51_NW_BROWSER_RECEIPT "+json.dumps(result,ensure_ascii=True),flush=True)
+            diagnostic=local/"hybrid-startup.json"
+            if diagnostic.is_file():print("R51_NW_STARTUP_DIAGNOSTIC "+diagnostic.read_text("utf8")[:400],flush=True)
+            check(not result.get("errorCode"),"R51_NW_STARTUP_"+str(result.get("errorCode","")))
             check(result.get("protocol") in ("chrome-extension:","file:") and result.get("nw")==VERSION,"R51_NW_ACTUAL_ORIGIN")
             for field in ("badge","menuWithoutPanel","panelOnNew","callbackDeferred","preparationClosed","visible","ready","translated","input","callback"):
                 check(result.get(field) is True,"R51_NW_"+field.upper())
@@ -133,7 +161,7 @@ def run(a):
         for rel,b in files.items():check((root/rel).read_bytes()==b,"R51_NW_ORIGINAL_CHANGED")
         result["runtime_sha256"]=runtime_sha;result["native_game_certified"]=False
         a.report.write_text(json.dumps(result,sort_keys=True)+"\n",encoding="utf8")
-        print("R51_FIX3_GENUINE_NW_MENU_GATE_VISIBLE_OPUS_RESTORE_PASS")
+        print("R51_FIX4_GENUINE_NW_MENU_GATE_VISIBLE_OPUS_RESTORE_PASS")
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--prepare-runtime",type=Path)

@@ -9,6 +9,16 @@ for(const value of ["chrome-extension://other/www/index.html","chrome-extension:
  assert.equal(localOrigin(loc(value),native,chrome,"ignored",fs,path,url),false);
 const existing=path.join(__dirname,"test_r51_nw_boot.js");
 assert.ok(localOrigin(loc(url.pathToFileURL(existing).href),native,chrome,existing,fs,path,url));
+// The real NW diagnostic returned a file URL in the native manifest.
+// Check it against the actual installed entry point, not a string alias.
+const absoluteNative={App:{manifest:{main:url.pathToFileURL(existing).href,name:"neutral-fixture"}}};
+assert.ok(localOrigin(loc("chrome-extension://abcdefghijk/www/index.html"),absoluteNative,chrome,existing,fs,path,url));
+assert.ok(localOrigin(loc(url.pathToFileURL(existing).href),absoluteNative,chrome,existing,fs,path,url));
+assert.equal(localOrigin(loc("chrome-extension://other/www/index.html"),absoluteNative,chrome,existing,fs,path,url),false);
+assert.equal(localOrigin(loc("https://example.com/www/index.html"),absoluteNative,chrome,existing,fs,path,url),false);
+assert.equal(localOrigin(loc("chrome-extension://abcdefghijk/www/other.html"),absoluteNative,chrome,existing,fs,path,url),false);
+assert.equal(localOrigin(loc("chrome-extension://abcdefghijk/www/index.html"),absoluteNative,chrome,path.join(__dirname,"test_r51_hybrid.js"),fs,path,url),false);
+assert.equal(localOrigin(loc("chrome-extension://abcdefghijk/www/index.html"),{App:{manifest:{main:"https://example.com/www/index.html"}}},chrome,existing,fs,path,url),false);
 let now=1000;const elements=[];
 const doc={body:{appendChild:e=>elements.push(e)},createElement:()=>({style:{},setAttribute(){},hidden:false,textContent:""})};
 const d=createStartupUI(doc,()=>now);
@@ -55,4 +65,4 @@ vm.runInNewContext(source,{window:w,document:browserDoc,location:loc("chrome-ext
 assert.equal(appended.length,2,"actual entrypoint did not create indicator and startup panel");
 assert.ok(appended[0].textContent.includes("Error de arranque"));
 assert.equal(appended[1].hidden,true,"error is shown in badge; F10 exposes detail, not an unsolicited preparation panel");
-console.log("R51_FIX3_NW_ORIGIN_TITLE_GATE_25S_PASS");
+console.log("R51_FIX4_NW_FILE_MANIFEST_EXTENSION_ORIGIN_TITLE_GATE_PASS");

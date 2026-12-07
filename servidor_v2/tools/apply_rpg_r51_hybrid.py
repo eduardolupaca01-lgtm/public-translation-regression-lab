@@ -23,7 +23,7 @@ def apply(root=ROOT):
         return raw.decode("utf8").replace("\r\n","\n")
     main="cmd/servidor/main.go";recover="cmd/servidor/recovery.go";halva="cmd/servidor/halva.go";ui="cmd/servidor/ui_windows.go";worker="worker/IATraductora.py"
     m=source(main)
-    m=once(m,'packageBuildID="RPG-MVMZ-R50-FIX2-MULTIENGINE-20261206"','packageBuildID="RPG-MVMZ-R51-FIX3-MULTIENGINE-20261206"')
+    m=once(m,'packageBuildID="RPG-MVMZ-R50-FIX2-MULTIENGINE-20261206"','packageBuildID="RPG-MVMZ-R51-FIX4-MULTIENGINE-20261206"')
     m=once(m,'  if err.Error()==rpgxpLooseRouteCode{return xpInstallLab(gameEXE,pkg)}','  if err.Error()==hybridPending{return hybridInstall(gameEXE,pkg)}\n  if err.Error()==rpgxpLooseRouteCode{return xpInstallLab(gameEXE,pkg)}')
     m=once(m,'  if err.Error()==rpgxpLooseRouteCode{return xpInstalledIdentity(gameEXE,pkg)}','  if err.Error()==hybridPending{return hybridIdentity(gameEXE,pkg)}\n  if err.Error()==rpgxpLooseRouteCode{return xpInstalledIdentity(gameEXE,pkg)}')
     rec=once(source(recover),'  if err.Error()==rpgxpLooseRouteCode{return xpRecoverLab(gameEXE)}','  if err.Error()==hybridPending{return hybridRecover(gameEXE)}\n  if err.Error()==rpgxpLooseRouteCode{return xpRecoverLab(gameEXE)}')
