@@ -1,0 +1,204 @@
+{
+  "terms": {
+    "新しく始める": "Nueva partida",
+    "最初から": "Nueva partida",
+    "はじめから": "Nueva partida",
+    "初めから": "Nueva partida",
+    "続きから": "Continuar",
+    "つづきから": "Continuar",
+    "ロード": "Cargar",
+    "セーブ": "Guardar",
+    "装備": "Equipo",
+    "ヘルプ": "Ayuda",
+    "スキル": "Habilidades",
+    "アイテム": "Objetos",
+    "ステータス": "Estado",
+    "並び替え": "Reordenar",
+    "武器": "Armas",
+    "防具": "Armaduras",
+    "最強装備": "Mejor equipo",
+    "全て外す": "Quitar todo",
+    "戦う": "Luchar",
+    "逃げる": "Huir",
+    "攻撃": "Atacar",
+    "防御": "Defender",
+    "現在の目標": "Objetivo actual",
+    "名声": "Fama",
+    "施設": "Instalaciones",
+    "船室": "Camarotes",
+    "技術": "Tecnología",
+    "開拓地": "Colonia",
+    "世界地図": "Mapamundi",
+    "新発見": "Descubrimientos",
+    "人物": "Personajes",
+    "図鑑": "Enciclopedia",
+    "王宮": "Palacio real",
+    "宿屋": "Posada",
+    "酒場": "Taberna",
+    "広場": "Plaza",
+    "港": "Puerto",
+    "修理": "Reparar",
+    "探索": "Exploración",
+    "探検": "Exploración",
+    "報告": "Informe",
+    "移動先決定": "Confirmar destino"
+  },
+  "nouns": {
+    "乗組員": [
+      "tripulante",
+      "tripulantes"
+    ],
+    "船員": [
+      "marinero",
+      "marineros"
+    ],
+    "港湾管理人": [
+      "administrador del puerto",
+      "administradores del puerto"
+    ],
+    "港の管理人": [
+      "administrador del puerto",
+      "administradores del puerto"
+    ],
+    "港長": [
+      "jefe del puerto",
+      "jefes del puerto"
+    ],
+    "船長": [
+      "capitán",
+      "capitanes"
+    ],
+    "艦長": [
+      "capitán",
+      "capitanes"
+    ],
+    "提督": [
+      "almirante",
+      "almirantes"
+    ],
+    "海賊": [
+      "pirata",
+      "piratas"
+    ],
+    "漁師": [
+      "pescador",
+      "pescadores"
+    ],
+    "大臣": [
+      "ministro",
+      "ministros"
+    ],
+    "貴族": [
+      "noble",
+      "nobles"
+    ],
+    "村人": [
+      "aldeano",
+      "aldeanos"
+    ],
+    "町人": [
+      "habitante",
+      "habitantes"
+    ],
+    "執事": [
+      "mayordomo",
+      "mayordomos"
+    ],
+    "職人": [
+      "artesano",
+      "artesanos"
+    ],
+    "料理人": [
+      "cocinero",
+      "cocineros"
+    ],
+    "学者": [
+      "erudito",
+      "eruditos"
+    ],
+    "司書": [
+      "bibliotecario",
+      "bibliotecarios"
+    ],
+    "船大工": [
+      "carpintero naval",
+      "carpinteros navales"
+    ],
+    "店主": [
+      "dueño de la tienda",
+      "dueños de la tienda"
+    ],
+    "店員": [
+      "dependiente",
+      "dependientes"
+    ],
+    "神官": [
+      "sacerdote",
+      "sacerdotes"
+    ],
+    "受付": [
+      "recepcionista",
+      "recepcionistas"
+    ],
+    "看守": [
+      "guardia",
+      "guardias"
+    ],
+    "女職員": [
+      "empleada",
+      "empleadas"
+    ],
+    "職員": [
+      "empleado",
+      "empleados"
+    ],
+    "男": [
+      "hombre",
+      "hombres"
+    ],
+    "男性": [
+      "hombre",
+      "hombres"
+    ],
+    "女": [
+      "mujer",
+      "mujeres"
+    ],
+    "女性": [
+      "mujer",
+      "mujeres"
+    ],
+    "王": [
+      "rey",
+      "reyes"
+    ],
+    "女王": [
+      "reina",
+      "reinas"
+    ],
+    "兵士": [
+      "soldado",
+      "soldados"
+    ],
+    "衛兵": [
+      "guardia",
+      "guardias"
+    ],
+    "門番": [
+      "guardia de la puerta",
+      "guardias de la puerta"
+    ],
+    "商人": [
+      "comerciante",
+      "comerciantes"
+    ],
+    "冒険者": [
+      "aventurero",
+      "aventureros"
+    ],
+    "旅人": [
+      "viajero",
+      "viajeros"
+    ]
+  }
+}
