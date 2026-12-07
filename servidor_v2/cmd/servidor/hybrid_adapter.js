@@ -9,7 +9,7 @@ const JA=/[ぁ-ゖァ-ヺ\u3400-\u9fff\uff66-\uff9d]/;
 const ornaments=s=>(String(s).match(/[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?/g)||[]).join("\0");
 const digits=s=>(String(s).replace(/[０-９]/g,c=>String(c.charCodeAt(0)-65296)).match(/[0-9]+/g)||[]).map(x=>x.replace(/^0+(?=\d)/,"")).sort().join(",");
 const blocked="script,style,noscript,textarea,input,select,option,[contenteditable]:not([contenteditable='false']),[data-ia-hybrid],[data-ia-skip],[aria-hidden='true']";
-const speaker="#msgName,.speaker-name,.character-name,.actorName,.unitName,.name";
+const speaker="#msgName,.speaker-name,.character-name,.actorName,.unitName,.stName,.gcName,.name";
 function safe(s){return typeof s==="string"&&s.length>=1&&s.length<=1800&&JA.test(s)&&!/[\\\x00-\x08\x0b\x0c\x0e-\x1f<>{}\[\]%]/.test(s)&&!/(?:https?:|file:|data:|(?:^|\/)[^ ]+\.(?:png|jpg|ogg|mp3|js|json|webp)\b)/i.test(s);}
 function valid(src,value){return typeof value==="string"&&!!value.trim()&&!JA.test(value)&&value.length<=Math.max(120,src.length*5+80)&&!/[\\\x00-\x08\x0b\x0c\x0e-\x1f<>{}\[\]%\ufffd]/.test(value)&&digits(src)===digits(value)&&ornaments(src)===ornaments(value);}
 function kana(raw){
@@ -38,12 +38,27 @@ function kana(raw){
  if(groups.some(g=>g.some(v=>!v)))return null;
  return groups.map(g=>g.join(" ")).join(" y ");
 }
+function role(raw){
+ const roles={"盗賊":["bandido","bandidos"],"山賊":["bandido","bandidos"],"泥棒":["ladrón","ladrones"],"兵士":["soldado","soldados"],"騎士":["caballero","caballeros"],"衛兵":["guardia","guardias"],"門番":["guardia","guardias"],"商人":["comerciante","comerciantes"],"冒険者":["aventurero","aventureros"],"旅人":["viajero","viajeros"],"召喚士":["invocador","invocadores"],"サモナー":["invocador","invocadores"],"メイド":["criada","criadas"]};
+ const m=/^(下っ端|若い|年老いた)?(盗賊|山賊|泥棒|兵士|騎士|衛兵|門番|商人|冒険者|旅人|召喚士|サモナー|メイド)(サモナー|召喚士)?(おじさん|おばさん|たち|達)?(?:[ \u3000]*([A-ZＡ-Ｚ]))?$/.exec(raw);
+ if(!m||!roles[m[2]])return null;
+ const plural=m[4]==="たち"||m[4]==="達",female=m[2]==="メイド";
+ let v=roles[m[2]][plural?1:0];
+ if(m[3])v+=plural?" invocadores":female?" invocadora":" invocador";
+ if(m[1]==="下っ端")v+=plural?(female?" rasas":" rasos"):(female?" rasa":" raso");
+ if(m[1]==="若い")v+=plural?" jóvenes":" joven";
+ if(m[1]==="年老いた")v+=plural?" mayores":" mayor";
+ if(m[4]==="おじさん")v+=" adulto";
+ if(m[4]==="おばさん")v+=" adulta";
+ if(m[5])v+=" "+m[5].normalize("NFKC");
+ return v[0].toUpperCase()+v.slice(1);
+}
 function createEngine(env){
  const root=env.root,cache=new Map(),waiting=new Map(),state=new WeakMap(),outSet=new Set(),rejected=new Map();
  let busy=false,timer=null,shown=0,failed=0,connected=false,stopped=false,scanTimer=null;
  const jobs=[],queued=new WeakSet();let observer=null;
  function status(){return {build:BUILD,connected,shown,failed,pending:waiting.size};}
- function schedule(){if(stopped||timer!==null)return;timer=env.setTimeout(()=>{timer=null;pump();},30);}
+ function schedule(delay=30){if(stopped||timer!==null)return;timer=env.setTimeout(()=>{timer=null;pump();},delay);}
  function alive(n){return root.contains(n)&&n.parentElement&&!n.parentElement.closest(blocked);}
  function apply(n,entry,value){
   if(!alive(n)||state.get(n)!==entry||n.nodeValue!==entry.raw)return;
@@ -52,34 +67,35 @@ function createEngine(env){
  function inspect(n){
   if(!alive(n))return;
   let raw=n.nodeValue,old=state.get(n);if(typeof raw!=="string")return;
-  if(old&&(raw===old.raw||raw===old.shown))return;
-  if(outSet.has(raw)||!raw.trim())return;
+  if(old&&raw===old.shown)return;
+  if(outSet.has(raw)||!raw.trim()||(env.privateText&&env.privateText(raw)))return;
   const p=n.parentElement,trim=raw.trim(),lead=raw.slice(0,raw.indexOf(trim)),tail=raw.slice(raw.indexOf(trim)+trim.length);
   if(!safe(trim))return;
-  const entry={raw,shown:null};state.set(n,entry);
-  if(p.closest(speaker)){const v=kana(trim);if(v)apply(n,entry,lead+v+tail);return;}
+  const entry=old&&old.raw===raw?old:{raw,shown:null};state.set(n,entry);
+  if(p.closest(speaker)){const v=role(trim)||kana(trim);if(v)apply(n,entry,lead+v+tail);return;}
   if(Object.prototype.hasOwnProperty.call(FIXED,trim)){apply(n,entry,lead+FIXED[trim]+tail);return;}
   // A text node is atomic. All its newline-separated visible strings
   // must be translated before applying; never modify HTML or callbacks.
   const parts=trim.split(/(\r\n|\n|\r)/);
   const units=parts.filter(safe);
   if(!units.length||units.some(s=>s.length>1800)||parts.some(s=>JA.test(s)&&!safe(s))||parts.length>17)return;
-  const complete=()=>{
+  const complete=entry.complete||(entry.complete=()=>{
    if(units.some(u=>!cache.has(u)))return;
    const v=parts.map(p=>cache.has(p)?cache.get(p):p).join("");
    apply(n,entry,lead+v+tail);
-  };
+  });
   let wanted=false;
   units.forEach(u=>{
    if(cache.has(u))return;
    if(rejected.get(u)>env.now()||waiting.size>=256&&!waiting.has(u))return;
    let listeners=waiting.get(u);if(!listeners){listeners=[];waiting.set(u,listeners);}
-   if(listeners.length<24)listeners.push(complete);wanted=true;
+   if(listeners.length<24&&!listeners.includes(complete))listeners.push(complete);wanted=true;
   });
   complete();if(wanted)schedule();
  }
  function pump(){
   if(stopped||busy||!waiting.size)return;
+  if(env.ready&&!env.ready()){schedule(500);return;}
   const keys=Array.from(waiting.keys()).slice(0,3);busy=true;
   Promise.resolve(env.translate(keys)).then(results=>{
    connected=true;keys.forEach((key,i)=>{
@@ -93,7 +109,7 @@ function createEngine(env){
   },()=>{
    connected=false;
    // Release failed requests and permit retry on the next observation.
-   keys.forEach(key=>{waiting.delete(key);failed++;});
+   keys.forEach(key=>{waiting.delete(key);rejected.set(key,env.now()+3000);failed++;});
   }).finally(()=>{busy=false;if(waiting.size)schedule();});
  }
  function enqueue(n){if(!n||queued.has(n)||jobs.length>=512)return;queued.add(n);jobs.push(n);if(scanTimer===null)scanTimer=env.setTimeout(scan,0);}
@@ -116,7 +132,7 @@ function createEngine(env){
  function stop(){stopped=true;if(observer)observer.disconnect();waiting.clear();}
  return {start,stop,retryVisible,status,inspect};
 }
-if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,createEngine};return;}
+if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine};return;}
 if(typeof window==="undefined"||!window.nw||typeof nw.require!=="function"||location.protocol!=="file:")return;
 const fs=nw.require("fs"),path=nw.require("path"),crypto=nw.require("crypto"),cp=nw.require("child_process"),http=nw.require("http"),url=nw.require("url");
 const root=path.dirname(process.execPath),side=path.join(root,"IA Traductora"),local=path.join(side,".local","Rpg"),worker=path.join(local,"engine","IATraductora.exe");
@@ -136,6 +152,10 @@ async function launch(){
  }catch(_){descriptor=null;}
 }
 function readBridge(){try{const d=record(bridge,4096);if(d.schema==="ia-traductora-bridge-v1"&&d.session===session&&d.parent_pid===process.pid&&Number.isInteger(d.port)&&d.port>0&&d.port<65536&&/^[a-f0-9]{64}$/.test(d.token))return d;}catch(_){}return null;}
+function privateText(raw){
+ try{const name=typeof HERO_NAME==="function"?HERO_NAME():(typeof ST!=="undefined"&&ST&&ST.name);return typeof name==="string"&&!!name.trim()&&raw.includes(name);}
+ catch(_){return false;}
+}
 function translate(keys){
  descriptor=descriptor||readBridge();
  if(!descriptor)return Promise.reject(Error("IA_HYBRID_WAIT"));
@@ -153,8 +173,8 @@ const badge=document.createElement("div");badge.setAttribute("data-ia-hybrid","1
 badge.style.cssText="position:absolute;right:10px;top:8px;z-index:99999;padding:4px 8px;background:#182331df;color:#fff;font:14px Arial,sans-serif;pointer-events:none;border-radius:4px";
 badge.textContent="IA Traductora · F10";ui.appendChild(badge);
 let detail=false;
-const eng=createEngine({root:ui,Observer:MutationObserver,setTimeout:window.setTimeout.bind(window),now:Date.now,translate});
-window.addEventListener("keydown",e=>{if(e.code==="F10"&&!e.repeat&&!e.target.closest?.("input,textarea,[contenteditable]")){detail=!detail;paint();}});
+const eng=createEngine({root:ui,Observer:MutationObserver,setTimeout:window.setTimeout.bind(window),now:Date.now,translate,privateText,ready:()=>!!(descriptor=descriptor||readBridge())});
+window.addEventListener("keydown",e=>{if(e.code==="F10"&&!e.repeat&&!(e.target&&typeof e.target.closest==="function"&&e.target.closest("input,textarea,[contenteditable]"))){detail=!detail;paint();}});
 function paint(){const s=eng.status();badge.textContent=detail?BUILD+" | "+(s.connected?"OPUS activo":"Conectando")+" | ES "+s.shown+" | Pend. "+s.pending+" | Fallos "+s.failed:"IA Traductora · F10";}
 launch();eng.start();
 const tick=setInterval(()=>{descriptor=readBridge();eng.retryVisible();paint();},1600);

@@ -30,6 +30,7 @@ class Hybrid(unittest.TestCase):
                 descriptor=ia.publish(service,24123)
                 self.assertEqual(descriptor.name,"hybrid-"+session+".json")
                 self.assertEqual(json.loads(descriptor.read_text())["session"],session)
+                self.assertFalse((root/"www"/"data"/"IATraductora").exists(),"hybrid descriptor belongs only to sidecar")
                 service.close()
             (root/"www/index.html").write_bytes(before)
             with self.assertRaises(ValueError):ia.hybrid_game_root(root,engine,session)

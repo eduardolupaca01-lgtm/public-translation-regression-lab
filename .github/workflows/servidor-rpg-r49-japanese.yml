@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Compose and verify R50 Fix2
+      - name: Compose and verify R51 hybrid
         run: |
           python servidor_v2/tools/apply_rpg_r51_hybrid.py
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_COMPOSE" }
@@ -440,12 +440,18 @@ jobs:
         run: |
           python servidor_v2/tools/probe_rpg_r49_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R51-HYBRID-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r49-real-opus.json")
           if ($LASTEXITCODE -ne 0) { throw "R49_PACKAGED_RPG_OPUS_FAILED" }
+      - name: Actual installed hybrid worker and Japanese OPUS cold warm recovery
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r51_hybrid_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R51-HYBRID-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-hybrid-real-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "R51_HYBRID_PACKAGED_OPUS_FAILED" }
       - name: Upload sanitized QA receipts only
         uses: actions/upload-artifact@v4
         with:
           name: RPG-R51-HYBRID-seven-engine-evidence-not-game-certification
           path: |
             ${{ runner.temp }}/rpg-r49-real-opus.json
+            ${{ runner.temp }}/rpg-r51-hybrid-real-opus.json
             ${{ runner.temp }}/srpg-ra01-opus-cache.json
             ${{ runner.temp }}/flash-ra09-avm2-native-opus.json
             ${{ runner.temp }}/flash-ra09-avm1-native-opus.json

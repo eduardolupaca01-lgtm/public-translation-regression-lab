@@ -39,7 +39,8 @@ def apply(root=ROOT):
     w=once(w,'class Service:',(root/"tools/r51_hybrid_worker.py.src").read_text("utf8")+'\nclass Service:')
     w=once(w,'*,halva_content=None,web_mode=False,rpgxp_mode=False):','*,halva_content=None,web_mode=False,rpgxp_mode=False,hybrid_session=None):')
     w=once(w,'        if rpgxp_mode:\n            if self.halva or web_mode:', '        self.hybrid_session=hybrid_session\n        self.hybrid_parent=0\n        if hybrid_session is not None:\n            if self.halva or web_mode or rpgxp_mode:raise ValueError("IA_RPG_HIBRIDO_ARGUMENTOS_INVALIDOS")\n            self.game,self.content=hybrid_game_root(game,engine,hybrid_session)\n        elif rpgxp_mode:\n            if self.halva or web_mode:')
-    w=once(w,'    dest=folder/"bridge.json"\n    if dest.is_symlink():','    hybrid=getattr(service,"hybrid_session",None)\n    if hybrid:folder=service.game/"IA Traductora"/".local"/"Rpg"\n    dest=folder/("hybrid-"+hybrid+".json" if hybrid else "bridge.json")\n    if dest.is_symlink():')
+    w=once(w,'    folder.mkdir(exist_ok=True,mode=0o700)\n    if folder.is_symlink() or not folder.resolve().is_relative_to(service.game):','    hybrid=getattr(service,"hybrid_session",None)\n    if hybrid:folder=service.game/"IA Traductora"/".local"/"Rpg"\n    folder.mkdir(exist_ok=True,mode=0o700)\n    if folder.is_symlink() or not folder.resolve().is_relative_to(service.game):')
+    w=once(w,'    dest=folder/"bridge.json"\n    if dest.is_symlink():','    dest=folder/("hybrid-"+hybrid+".json" if hybrid else "bridge.json")\n    if dest.is_symlink():')
     w=once(w,'    tmp=folder/(".ia-"+secrets.token_hex(12)+".tmp")','    if hybrid:item.update(session=hybrid,parent_pid=service.hybrid_parent)\n    tmp=folder/(".ia-"+secrets.token_hex(12)+".tmp")')
     w=once(w,'    if service.vxace or xp:\n        # VX Ace','    if service.vxace or xp or getattr(service,"hybrid_session",None):\n        # VX Ace') if '    if service.vxace or xp:\n        # VX Ace' in w else once(w,'    if service.vxace or xp:\n        # ThreadingHTTPServer','    if service.vxace or xp or getattr(service,"hybrid_session",None):\n        # ThreadingHTTPServer')
     w=once(w,'    p.add_argument("--game-root",type=Path)','    p.add_argument("--game-root",type=Path)\n    p.add_argument("--rpg-hybrid-session")')
@@ -56,7 +57,7 @@ def apply(root=ROOT):
         if args.mv_json_pilot or args.mv_json_direct:
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")''')
     updates={main:m,recover:rec,halva:h,ui:u,worker:w}
-    extra={"cmd/servidor/rpg_hybrid_r51.go","cmd/servidor/hybrid_adapter.js","cmd/servidor/rpg_hybrid_r51_test.go","tools/r51_hybrid_worker.py.src","tools/apply_rpg_r51_hybrid.py","tests/test_r51_hybrid.js","tests/test_r51_hybrid.py","docs/RPG_R51_HYBRID.md"}
+    extra={"cmd/servidor/rpg_hybrid_r51.go","cmd/servidor/hybrid_adapter.js","cmd/servidor/rpg_hybrid_r51_test.go","tools/r51_hybrid_worker.py.src","tools/apply_rpg_r51_hybrid.py","tests/test_r51_hybrid.js","tests/test_r51_hybrid.py","tools/probe_r51_hybrid_package.py","docs/RPG_R51_HYBRID.md"}
     for p in extra:
         if not (root/p).is_file():raise RuntimeError("R51_MISSING:"+p)
     for p,s in updates.items():(root/p).write_bytes(s.encode("utf8"))

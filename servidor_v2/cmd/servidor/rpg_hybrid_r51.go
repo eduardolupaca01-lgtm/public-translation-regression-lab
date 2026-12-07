@@ -98,10 +98,19 @@ func hybridInstall(exe string,pkg *packageReader)error{
  unlock,e:=hybridLock(root);if e!=nil{return e};defer unlock()
  if hashMustRead(index)!=hash(before){return hybridErr("INDEX_CAMBIADO")}
  r:=hybridReceipt{"ia-rpg-hybrid-v1",hybridBuild,hash(before),hash(after),hash(hybridAdapter),pkg.manifest.Files["IATraductora.exe"]}
- if e=createNew(backup,before);e!=nil{return e}
- if e=createNew(adapter,hybridAdapter);e!=nil{return e}
+ backed,wrote,committed:=false,false,false
+ defer func(){
+  // Only rollback newly-created, exact owned files before a receipt
+  // exists. Never remove a foreign file or a completed journal.
+  if !committed{
+   if wrote&&hashMustRead(adapter)==r.Adapter{_ =os.Remove(adapter)}
+   if backed&&hashMustRead(backup)==r.Before{_ =os.Remove(backup)}
+  }
+ }()
+ if e=createNew(backup,before);e!=nil{return e};backed=true
+ if e=createNew(adapter,hybridAdapter);e!=nil{return e};wrote=true
  raw,_:=json.MarshalIndent(r,"","  ")
- if e=createNew(receipt,raw);e!=nil{return e}
+ if e=createNew(receipt,raw);e!=nil{return e};committed=true
  // The durable receipt and original exist before the only game file edit.
  if hashMustRead(index)!=r.Before{return hybridErr("INDEX_CAMBIADO")}
  if e=writeAtomic(index,after);e!=nil{return e}
