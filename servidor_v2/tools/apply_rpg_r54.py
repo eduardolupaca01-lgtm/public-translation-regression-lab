@@ -52,7 +52,24 @@ def apply(root=ROOT):
         shared[role]=forms[0][0].upper()+forms[0][1:]
         for suffix in ("達","たち"):shared[role+suffix]=forms[1][0].upper()+forms[1][1:]
     w=source(WORKER)
-    w=once(w,'def r50_playthrough(original):','R50_LEXICON["terms"].update('+repr(shared)+')\n\ndef r50_playthrough(original):')
+    grammar='''
+R54_ROLE_NOUNS=__R54_NOUNS__
+def r54_role_label(raw):
+    if not isinstance(raw,str) or len(raw)>100 or re.search(r"[\r\n\\\x1b<>{}\[\]]",raw):return None
+    m=re.fullmatch(r"(若い|年老いた|謎の)?(.+?)(達|たち)?(?:[ \u3000]*([A-ZＡ-Ｚ]))?",raw)
+    if not m or m[2] not in R54_ROLE_NOUNS:return None
+    value=R54_ROLE_NOUNS[m[2]][bool(m[3])]
+    if m[1]=="若い":value+=" jóvenes" if m[3] else " joven"
+    if m[1]=="年老いた":value+=" mayores" if m[3] else " mayor"
+    if m[1]=="謎の":
+        female=m[2].startswith(("女","女性"))
+        value+=(" misteriosas" if female else " misteriosos") if m[3] else (" misteriosa" if female else " misterioso")
+    if m[4]:value+=" "+unicodedata.normalize("NFKC",m[4])
+    return value[0].upper()+value[1:]
+'''.replace("__R54_NOUNS__",repr(lex["nouns"]))
+    w=once(w,'def r50_playthrough(original):','R50_LEXICON["terms"].update('+repr(shared)+')\n'+grammar+'\ndef r50_playthrough(original):')
+    w=once(w,'    if original in R50_LEXICON["terms"]:return R50_LEXICON["terms"][original]',
+        '    if original in R50_LEXICON["terms"]:return R50_LEXICON["terms"][original]\n    role=r54_role_label(original)\n    if role is not None:return role')
     main=once(once(source(MAIN),'installerBuildID="'+OLD+'"','installerBuildID="'+BUILD+'"'),
         'packageBuildID="RPG-MVMZ-R51-FIX6-DETECTOR1-MULTIENGINE-20261207"','packageBuildID="RPG-MVMZ-R54-MULTIENGINE-20261207"')
     t=source(TEST)
@@ -70,8 +87,14 @@ def apply(root=ROOT):
     u=once(u,' if owner.WorkerSHA!=t.To.Worker{\n  old,e:=hybridRead(ownerFile,4096);',
         ' if owner.WorkerSHA!=t.To.Worker||owner.PluginSHA!=pkg.manifest.Files["IATraductora.js"]{\n  old,e:=hybridRead(ownerFile,4096);')
     u=once(u,'  owner.WorkerSHA=t.To.Worker;next,_:=json.MarshalIndent(owner,"","  ")','  owner.WorkerSHA=t.To.Worker;owner.PluginSHA=pkg.manifest.Files["IATraductora.js"];next,_:=json.MarshalIndent(owner,"","  ")')
-    updates={PLUGIN:p,MAIN:main,WORKER:w,TEST:t,upgrade:u}
-    extra={"tools/apply_rpg_r54.py","tools/r54_rpg_lexicon.json","tools/r54_picture_profiles.json","tools/r54_picture_support.js.src","tools/r54_picture_tests.js.src","tests/test_r54_worker.py","tools/probe_rpg_r49_package.py","docs/RPG_R54_JAPANESE.md"}
+    ht="cmd/servidor/rpg_hybrid_r51_test.go"
+    htcode=source(ht)
+    htcode=once(htcode,'owner.WorkerSHA=hash(previousWorker);marker,_:=json.Marshal(owner);',
+        'owner.WorkerSHA=hash(previousWorker);owner.PluginSHA="'+OLD_SHA+'";marker,_:=json.Marshal(owner);')
+    htcode=once(htcode,' if hashMustRead(hybridWorker(root))!=pkg.manifest.Files["IATraductora.exe"]{t.Fatal("worker not upgraded")}',
+        ' if hashMustRead(hybridWorker(root))!=pkg.manifest.Files["IATraductora.exe"]{t.Fatal("worker not upgraded")}\n if current,e:=iaReadOwner(ownerFile);e!=nil||current.PluginSHA!=pkg.manifest.Files["IATraductora.js"]{t.Fatal("prior package plugin marker not upgraded",e)}')
+    updates={PLUGIN:p,MAIN:main,WORKER:w,TEST:t,upgrade:u,ht:htcode}
+    extra={"tools/apply_rpg_r54.py","tools/r54_rpg_lexicon.json","tools/r54_picture_profiles.json","tools/r54_picture_support.js.src","tools/r54_picture_tests.js.src","tests/test_r54_worker.py","tools/probe_r54_picture_canvas.py","tools/probe_rpg_r49_package.py","docs/RPG_R54_JAPANESE.md"}
     for file in extra:
         if not (root/file).is_file():raise RuntimeError("R54_SOURCE_MISSING:"+file)
     for file,value in updates.items():(root/file).write_bytes(value.encode("utf8"))

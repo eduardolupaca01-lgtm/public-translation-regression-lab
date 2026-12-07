@@ -88,6 +88,11 @@ jobs:
           } finally { Pop-Location }
           python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --out (Join-Path $env:RUNNER_TEMP "r51-early-package.exe")
           if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_PACKAGE" }
+      - name: Early genuine NW.js installed R54 picture canvas and exact-region restoration
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r54_picture_canvas.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") --package (Join-Path $env:RUNNER_TEMP "r51-early-package.exe") --report (Join-Path $env:RUNNER_TEMP "r54-early-canvas.json")
+          if ($LASTEXITCODE -ne 0) { throw "R54_EARLY_CANVAS_FAILED" }
       - name: Early actual NW.js menu, activation, visible Spanish and original restoration
         shell: pwsh
         run: |
@@ -446,6 +451,11 @@ jobs:
         run: |
           python servidor_v2/tools/probe_r51_nw_runtime.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-nw-visible.json")
           if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_GENUINE_NW_FAILED" }
+      - name: Genuine NW.js final installed R54 picture canvas, immutable resources and restore
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r54_picture_canvas.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r54-real-canvas.json")
+          if ($LASTEXITCODE -ne 0) { throw "R54_FINAL_CANVAS_FAILED" }
       - name: Upload sanitized QA receipts only
         uses: actions/upload-artifact@v4
         with:
@@ -454,6 +464,7 @@ jobs:
             ${{ runner.temp }}/rpg-r49-real-opus.json
             ${{ runner.temp }}/rpg-r51-hybrid-real-opus.json
             ${{ runner.temp }}/rpg-r51-nw-visible.json
+            ${{ runner.temp }}/rpg-r54-real-canvas.json
             ${{ runner.temp }}/srpg-ra01-opus-cache.json
             ${{ runner.temp }}/flash-ra09-avm2-native-opus.json
             ${{ runner.temp }}/flash-ra09-avm1-native-opus.json

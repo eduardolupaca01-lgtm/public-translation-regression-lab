@@ -11,6 +11,8 @@ class R54Shared(unittest.TestCase):
             self.assertIsNone(ia.r50_quality_reason("ja",src,want))
             self.assertIsNotNone(ia.r50_quality_reason("ja",src,"Texto anterior"))
         self.assertEqual(ia.r50_surface("en","新しく始める","Text"),"Text")
+        self.assertEqual(ia.r50_fixed("海賊A"),"Pirata A")
+        self.assertEqual(ia.r50_fixed("謎の女性"),"Mujer misteriosa")
         self.assertIsNone(ia.r50_fixed("未確認の名前"))
         self.assertIsNone(ia.r50_fixed("\\V[1]"))
 if __name__=="__main__":unittest.main()

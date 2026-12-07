@@ -7,7 +7,7 @@
       "groups": [
         {
           "kind": "icons",
-          "sha": "87f84947465e9e6bdbcf8334e8d12fcf89a030e5873fe33c4fe9ebb414f5b354",
+          "sha": "b97039a025e7b2b74e110ac486a04330bb56317b4380dd53e8ca13c763781d9f",
           "entries": {
             "ic01": "Tecnología",
             "ic02": "Tecnología",
@@ -118,7 +118,13 @@
             "ic0122": "Descubrimientos",
             "ic0123": "Personajes",
             "ic0124": "Barco pirata",
-            "ic0125": "Librería antigua"
+            "ic0125": "Librería antigua",
+            "ic03": "Contenido adulto",
+            "ic012": "Burdel",
+            "ic023": "Desbloquear todas las escenas",
+            "ic027": "Personajes femeninos",
+            "ic051": "Cancelar desbloqueo",
+            "ic052": "Escenas eróticas"
           }
         },
         {

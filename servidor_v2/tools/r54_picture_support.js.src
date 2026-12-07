@@ -11,7 +11,7 @@ function r54Role(raw){
     var word=r54Lex.nouns[m[2]][m[3]?1:0];
     if(m[1]==="若い")word+=m[3]?" jóvenes":" joven";
     if(m[1]==="年老いた")word+=m[3]?" mayores":" mayor";
-    if(m[1]==="謎の")word+=m[3]?" misteriosos":" misterioso";
+    if(m[1]==="謎の"){var female=/^(?:女|女性)/.test(m[2]);word+=m[3]?(female?" misteriosas":" misteriosos"):(female?" misteriosa":" misterioso");}
     if(m[4])word+=" "+(typeof m[4].normalize==="function"?m[4].normalize("NFKC"):m[4]);
     return word.charAt(0).toUpperCase()+word.slice(1);
 }
@@ -21,10 +21,11 @@ function r54PictureRects(group,name,w,h){
     function rect(x,y,width,height,text,bg,color,size){return {x:x,y:y,w:width,h:height,text:text,bg:bg,color:color||"#151515",size:size||24};}
     if(group.kind==="icons"){
         var n=Number(name.slice(3)),disabled=[2,53,60,62,64,66,68,70,86].indexOf(n)>=0;
-        var green=[1,2,17,123].indexOf(n)>=0,pink=[5,24].indexOf(n)>=0,white=[18,19,20,21,22,26].indexOf(n)>=0;
+        var green=[1,2,17,123].indexOf(n)>=0,pink=[5,24,27,52].indexOf(n)>=0,white=[3,18,19,20,21,22,26].indexOf(n)>=0;
         if(w===223&&h===61)return [rect(50,13,123,35,label,disabled?"#444c3b":green?"#cbe79b":pink?"#f4bdd2":white?"#f2f5f6":"#91d9ed",disabled?"#d0d4cd":"#121212",26)];
         if(w===142&&h===37)return [rect(32,8,78,22,label,disabled?"#4e4c45":"#f4f4ee",disabled?"#d0d4cd":"#111111",17)];
         if(w===142&&h===32)return [rect(5,4,132,24,label,"#e9d5a0","#17120c",18)];
+        if((n===23||n===51)&&w===284&&h===95)return [rect(52,29,180,37,label,n===23?"#f4b1ca":"#9adcf4","#111111",19)];
         if(n===29&&w===556&&h===103)return [rect(175,30,206,43,label,"#633722","#fff5df",24)];
     }
     if(group.kind==="towns"&&w===1280&&h===720)return [rect(493,35,300,44,label,"#eff3f2","#111111",36)];
@@ -37,7 +38,7 @@ function r54PictureRects(group,name,w,h){
             rect(81,104,66,19,"Fama","#ffffff","#111111",17),
             rect(81,139,72,19,"Exp.","#ffffff","#111111",17),
             rect(1109,114,82,19,"Instalaciones","#e6d0a4","#111111",14),
-            rect(1102,517,98,28,"Puerto","#ebdaba","#111111",22)];
+            rect(1102,514,98,31,"Puerto","#ebdaba","#111111",22)];
         if(name==="UI014"&&w===1280&&h===720)return [
             rect(86,95,66,21,"Fama","#ffffff","#111111",17),
             rect(86,131,72,20,"Exp.","#ffffff","#111111",17)];
