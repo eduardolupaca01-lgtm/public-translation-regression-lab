@@ -1,0 +1,53 @@
+async function testR59JapaneseRecovery(){
+    const body="（私は25歳の大学3年生\n明日も勉強します）";
+    const raw="ミナ：\n"+body,flat="私は25歳の大学3年生明日も勉強します",spaced="私は25歳の大学3年生 明日も勉強します";
+    const exact="Mina：\n（Tengo 25 años y curso el 3.º año de universidad.\nMañana también estudiaré.）";
+    function options(responses,extra){
+        return Object.assign({mz:true,testHooks:true,batch:true,nativePaint:true,responses:responses,configure(c){
+            c.$dataSystem={locale:"ja_JP"};c.$dataActors=[null,{id:1,name:"ミナ"}];
+            function Interpreter(){this.calls=0;}
+            Interpreter.prototype.setup=function(list){this._list=list;this._index=0;this.calls++;};
+            Interpreter.prototype.command101=function(){this.calls++;return true;};
+            c.Game_Interpreter=Interpreter;
+        }},extra||{});
+    }
+    const f=fixture(0,options({[flat]:flat,[spaced]:"Tengo 25 años y curso el 3.º año de universidad. Mañana también estudiaré."}));
+    await wait(45);
+    const c=f.context,q=c.window.__IA_TRADUCTORA_TEST__;
+    q.r57Header(raw,true);
+    assert.equal(q.r59Cache(raw,exact),true);
+    assert.equal(q.r49Ready(raw),exact,"validated complete page wins over missing contextual key");
+    assert.equal(f.posts.filter(p=>p.text===flat||p.text===spaced).length,0);
+    c.SceneManager._scene=new c.Scene_Map();
+    f.$gameMessage._texts=raw.split("\n");
+    const win=new c.Window_Message();win.startMessage();
+    assert.equal(win._textState.text,exact);
+    assert.equal(f.$gameMessage._texts.join("\n"),raw,"native source remains available to message skip and backlog plugins");
+    assert.equal(win.originalStarts,1);
+    const second=fixture(0,options({[flat]:flat,[spaced]:"Tengo 25 años y curso el 3.º año de universidad. Mañana también estudiaré."}));
+    await wait(45);
+    const c2=second.context,q2=c2.window.__IA_TRADUCTORA_TEST__;
+    q2.r57Header(raw,true);
+    const commands=[{code:101,parameters:["",0,0,2,""]},...raw.split("\n").map(x=>({code:401,parameters:[x]}))];
+    const saved=JSON.stringify(commands),i=new c2.Game_Interpreter();
+    i.setup(commands);i.command101();
+    const deadline=Date.now()+4500;
+    while(Date.now()<deadline&&!q2.r49Ready(raw))await wait(25);
+    const shown=q2.r49Ready(raw);
+    assert.ok(shown&&shown.startsWith("Mina：\n（")&&shown.endsWith("）")&&shown.includes("25 años")&&shown.includes("3.º"),"fallback recovers full page with both numbers");
+    assert.equal(shown.split("\n").length,3);
+    assert.equal(second.posts.filter(p=>p.text===flat).length,1);
+    assert.equal(second.posts.filter(p=>p.text===spaced).length,1);
+    assert.equal(q2.r59Stats.recovered,1);
+    assert.equal(JSON.stringify(commands),saved);assert.equal(i.calls,2);
+    assert.equal(q2.r59Pending(),0);
+    c2.SceneManager._scene=new c2.Scene_Map();second.$gameMessage._texts=raw.split("\n");
+    const w2=new c2.Window_Message();w2.startMessage();
+    assert.equal(w2._textState.text,shown);assert.equal(w2.originalStarts,1);
+    assert.equal(second.$gameMessage._texts.join("\n"),raw);
+    let settled=0;
+    q2.r59ProtectWire(function(){throw new RangeError("synthetic cache fault");},function(){settled++;});
+    assert.equal(settled,1);assert.equal(q2.r59Stats.faults,1);
+    assert.equal(q2.r59Stats.last,"WIRE_ACCEPT:RANGEERROR");
+    console.log("R59_EXACT_CACHE_ALTERNATE_NATIVE_SOURCE_ASYNC_FAILURE_PASS");
+}
