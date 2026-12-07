@@ -43,6 +43,7 @@ def apply(root=ROOT):
     w=once(w,'    dest=folder/"bridge.json"\n    if dest.is_symlink():','    dest=folder/("hybrid-"+hybrid+".json" if hybrid else "bridge.json")\n    if dest.is_symlink():')
     w=once(w,'    tmp=folder/(".ia-"+secrets.token_hex(12)+".tmp")','    if hybrid:item.update(session=hybrid,parent_pid=service.hybrid_parent)\n    tmp=folder/(".ia-"+secrets.token_hex(12)+".tmp")')
     w=once(w,'    if service.vxace or xp:\n        # VX Ace','    if service.vxace or xp or getattr(service,"hybrid_session",None):\n        # VX Ace') if '    if service.vxace or xp:\n        # VX Ace' in w else once(w,'    if service.vxace or xp:\n        # ThreadingHTTPServer','    if service.vxace or xp or getattr(service,"hybrid_session",None):\n        # ThreadingHTTPServer')
+    w=once(w,'        timeout=10 if (getattr(service,"vxace",False) or getattr(service,"rpgxp",False)) else None','        timeout=10 if (getattr(service,"vxace",False) or getattr(service,"rpgxp",False) or getattr(service,"hybrid_session",None)) else None')
     w=once(w,'    p.add_argument("--game-root",type=Path)','    p.add_argument("--game-root",type=Path)\n    p.add_argument("--rpg-hybrid-session")')
     w=once(w,'        if args.mv_json_pilot or args.mv_json_direct:\n            write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")','''        if args.rpg_hybrid_session is not None:
             # Exclusive explicit route. The game itself is never executed by the worker.
@@ -56,6 +57,8 @@ def apply(root=ROOT):
             return
         if args.mv_json_pilot or args.mv_json_direct:
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")''')
+    w=once(w,'    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
+           '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|RPG_HIBRIDO)_[A-Z0-9_]{1,64}",str(error)):return str(error)')
     updates={main:m,recover:rec,halva:h,ui:u,worker:w}
     extra={"cmd/servidor/rpg_hybrid_r51.go","cmd/servidor/hybrid_adapter.js","cmd/servidor/rpg_hybrid_r51_test.go","tools/r51_hybrid_worker.py.src","tools/apply_rpg_r51_hybrid.py","tests/test_r51_hybrid.js","tests/test_r51_hybrid.py","tools/probe_r51_hybrid_package.py","docs/RPG_R51_HYBRID.md"}
     for p in extra:

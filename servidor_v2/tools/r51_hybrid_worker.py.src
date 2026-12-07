@@ -19,7 +19,7 @@ def hybrid_game_root(game,engine,session):
     for rel in ("js/lib/phaser.min.js","js/lib/mv/Game_Message.js","js/lib/mv/Game_Interpreter.js","js/mv/bridge.js","data/bundle.js","js/core/ui.js","js/core/storage.js","js/boot.js"):
         data(content/rel,16*1024*1024)
     if not _ipc_regular(root/"nw.dll",1024*1024*1024):raise ValueError("IA_RPG_HIBRIDO_RECURSOS_INCOMPLETOS")
-    json.loads(data(content/"data"/"mv"/"System.json",2*1024*1024).decode("utf8-sig"))
+    json.loads(data(content/"data"/"mv"/"System.json",2*1024*1024).decode("utf-8-sig"))
     side=_ipc_directory(root/"IA Traductora",root)
     journal=side/"install"/"hybrid"
     receipt=json.loads(data(journal/"receipt.json",4096).decode("utf8"))
