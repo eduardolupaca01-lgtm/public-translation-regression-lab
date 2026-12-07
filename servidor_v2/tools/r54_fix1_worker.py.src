@@ -1,0 +1,67 @@
+# R54 Fix1: RPG-only exact fractional and zero equivalents.
+# Original cache key and all preexisting structural validation remain.
+_R55_FRACTION=re.compile(r"(?<![0-9０-９])([0-9０-９]{1,2})\s*分の\s*([0-9０-９]{1,2})(?![0-9０-９])")
+_R55_SLASH=re.compile(r"(?<![0-9０-９])([0-9０-９]{1,2})\s*/\s*([0-9０-９]{1,2})(?![0-9０-９])")
+_R55_ORDINALS={2:("mitad",),3:("tercio","tercera parte"),4:("cuarto","cuarta parte"),5:("quinto","quinta parte"),
+               6:("sexto","sexta parte"),7:("séptimo","séptima parte"),8:("octavo","octava parte"),
+               9:("noveno","novena parte"),10:("décimo","décima parte"),11:("onceavo","onceava parte"),12:("doceavo","doceava parte")}
+_R55_NUMWORDS={1:"(?:un|uno|una)",2:"dos",3:"tres",4:"cuatro",5:"cinco",6:"seis",7:"siete",8:"ocho",9:"nueve",10:"diez",11:"once",12:"doce"}
+def r55_fraction_pairs(raw,spanish=False):
+    if not isinstance(raw,str):return []
+    raw=normalize_ja_digits(raw)
+    values=[]
+    for a,b in (_R55_SLASH if spanish else _R55_FRACTION).findall(raw):
+        n,d=(int(a),int(b)) if spanish else (int(b),int(a))
+        if 1<=n<d<=12:values.append((n,d))
+    return sorted(values)
+def r55_fraction_surface(original,out):
+    pairs=r55_fraction_pairs(original)
+    if len(pairs)!=1 or not isinstance(out,str):return out
+    n,d=pairs[0]
+    if len(re.findall(r"[0-9０-９]+",original))!=2:return out
+    canonical=str(n)+"/"+str(d)
+    # Normalizing a validated exact arithmetic ratio never changes a
+    # number. Extra, missing or reversed numeric values remain rejected.
+    if r55_fraction_pairs(out,True)==pairs:return out
+    if re.search(r"[0-9０-９]",out):
+        pattern=r"(?<!\d)"+str(n)+r"\s+de\s+cada\s+"+str(d)+r"(?!\d)"
+        if len(re.findall(r"[0-9０-９]+",out))!=2:return out
+    else:
+        expressions=[_R55_NUMWORDS[n]+r"\s+de\s+cada\s+"+_R55_NUMWORDS[d]]
+        if n==1:
+            for label in _R55_ORDINALS.get(d,()):
+                expressions.append(r"(?:(?:un|una|la|el)\s+)?"+re.escape(label))
+        pattern=r"(?:"+"|".join(expressions)+r")"
+    hits=list(re.finditer(r"(?<!\w)"+pattern+r"(?!\w)",out,re.I))
+    if len(hits)!=1:return out
+    m=hits[0]
+    # Do not reinterpret an ordinal with an explicit different numerator
+    # (e.g. dos tercios), compound number, or another amount.
+    prefix=out[:m.start()]
+    if re.search(r"\b(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|treinta|cien|ciento|mil)\s*$",prefix,re.I):
+        return out
+    return prefix+canonical+out[m.end():]
+def r55_numeric_surface(lang,original,out):
+    if lang!="ja" or not isinstance(out,str):return out
+    out=r55_fraction_surface(original,out)
+    if re.findall(r"[0-9０-９]+",normalize_ja_digits(original))==["0"] and re.search(r"(?<!\d)[0０](?:に(?:な|達|減)|まで(?:下|減)|を(?:下|切))",original) and not re.search(r"[0-9０-９]",out):
+        hits=list(re.finditer(r"\bcero\b",out,re.I))
+        if len(hits)==1:
+            hit=hits[0];out=out[:hit.start()]+"0"+out[hit.end():]
+    return out
+def r55_quality(lang,original,out):
+    if lang!="ja" or not isinstance(out,str):return None
+    pairs=r55_fraction_pairs(original)
+    if pairs and pairs!=r55_fraction_pairs(out,True):return "IA_QUALITY_RPG_FRACTION_CHANGED"
+    return None
+def r55_variants(original):
+    if not isinstance(original,str) or not 6<=len(original)<=400 or re.search(r"[\r\n\\\x1b<>{}\[\]〔〕%]",original):return []
+    out=[]
+    pairs=r55_fraction_pairs(original)
+    if len(pairs)==1 and len(re.findall(r"[0-9０-９]+",original))==2:
+        n,d=pairs[0]
+        out.append(_R55_FRACTION.sub(str(n)+"/"+str(d),original,count=1))
+    # Only an alternate punctuation boundary, never a guessed word.
+    if len(original)>=12 and re.search(r"[ぁ-ゖァ-ヶ\u3400-\u9fff]$",original):
+        out.append(original+"。")
+    return list(dict.fromkeys(v for v in out if v!=original))

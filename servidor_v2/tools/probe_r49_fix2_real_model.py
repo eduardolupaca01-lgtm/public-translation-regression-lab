@@ -57,5 +57,14 @@ def main():
         if reason or not re.search(r"libr|biblioteca",out or "",re.I) or ia.r51_ornament_signature(out)!=ia.r51_ornament_signature(sample):
             diagnostic(n,sample)
             raise RuntimeError("R50_FIX2_REAL_DIALOGUE_"+label)
+    # New neutral fixtures: explicit fraction, zero and a joined clause.
+    samples=["目標の３分の１に達しました。","耐久力が0になると修理が必要です。","任務を終えても旅は続きます"]
+    values=n.translate_many("ja",samples)
+    for i,(src,out) in enumerate(zip(samples,values)):
+        reason=ia.r50_quality_reason("ja",src,out)
+        print("R54_FIX1_AUTHORED_DIALOGUE "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
+        if reason or (i==0 and ("1/3" not in (out or "") or not re.search(r"objetivo|meta",out or "",re.I))) or (i==1 and not re.search(r"repar|arregl",out or "",re.I)):
+            diagnostic(n,src)
+            raise RuntimeError("R54_FIX1_REAL_CASE_"+str(i+1))
     print("R49_FIX2_REAL_PINNED_OPUS_PREFLIGHT_PASS",flush=True)
 if __name__=="__main__":main()

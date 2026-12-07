@@ -1,0 +1,41 @@
+async function testR54Fix1HelpAndLivePages(){
+    const first=["任務を終えても","旅は続きます"],whole=first.join("\n"),joined=first.join("");
+    const later="明日は図書館へ行きます。";
+    const commands=[{code:101,parameters:["",0,0,2,""]},
+        ...first.map(v=>({code:401,parameters:[v]})),{code:101,parameters:["",0,0,2,""]},{code:401,parameters:[later]},
+        {code:102,parameters:[["進む","戻る"]]},{code:101,parameters:["",0,0,2,""]},{code:401,parameters:["分岐の後の文章です。"]}];
+    const f=fixture(5,{mz:true,batch:true,testHooks:true,nativePaint:true,responses:{[joined]:"Aunque termine la misión, el viaje continúa.",[later]:"Mañana iré a la biblioteca."},configure(c){
+        c.$dataSystem={locale:"ja_JP"};
+        function Interpreter(){this.calls=0;}
+        Interpreter.prototype.setup=function(list){this._list=list;this._index=0;this.calls++;};
+        Interpreter.prototype.command101=function(){this.calls++;return true;};
+        c.Game_Interpreter=Interpreter;
+    }});
+    await wait(50);
+    const c=f.context,qa=c.window.__IA_TRADUCTORA_TEST__;
+    const help={kind:"help",entries:{UIerozukan025:"Ayuda"}};
+    const rects=qa.r54Rects(help,"UIerozukan025",1280,720);
+    assert.equal(rects.length,16);
+    assert.equal(rects[0].text,"Ayuda");
+    assert.ok(rects.some(r=>r.text==="Reparación"));
+    assert.equal(qa.r54Rects(help,"UIerozukan025",1279,720),null);
+    assert.ok(qa.r54Rects({kind:"misc",entries:{UI01:""}},"UI01",1280,720).some(r=>r.text==="Enciclopedia"));
+    assert.equal(qa.r55PlainPage(whole),true);
+    assert.equal(qa.r55PlainPage("\\V[1]\n旅は続きます"),false);
+    assert.equal(qa.r55FractionValid("目標の３分の１","1/3 del objetivo"),true);
+    assert.equal(qa.r55FractionValid("目標の３分の１","3/1 del objetivo"),false);
+    assert.equal(qa.r55FractionValid("目標の３分の１","1/2 del objetivo"),false);
+    assert.deepEqual(Array.from(qa.r55Pages(commands,0,6)),[whole,later]);
+    const saved=JSON.stringify(commands),it=new c.Game_Interpreter();
+    it.setup(commands);it.command101();
+    assert.equal(it.calls,2);assert.equal(JSON.stringify(commands),saved);
+    assert.ok(qa.has("ja",whole)&&qa.has("ja",later),"actual event setup must inventory active pages");
+    assert.ok(qa.r55Stats.urgentPages>=2,"live native pages must be promoted");
+    const deadline=Date.now()+4000;
+    while(Date.now()<deadline&&!qa.r49Ready(whole))await wait(25);
+    const rendered=qa.r49Ready(whole);
+    assert.ok(rendered&&rendered.split("\n").length===2&&rendered.includes("misión")&&rendered.includes("viaje"),"contextual page translation");
+    assert.ok(!f.posts.some(v=>v.text==="分岐の後の文章です。"),"do not prefetch after the active choice");
+    assert.equal(JSON.stringify(commands),saved);
+    console.log("R54_FIX1_HELP_16_REGIONS_ACTIVE_EVENT_CONTEXT_FRACTION_PASS");
+}

@@ -5,7 +5,7 @@ import argparse,hashlib,json,re,secrets,subprocess,time
 from pathlib import Path
 from probe_r51_nw_runtime import get_runtime,qa_directory
 from probe_rpg_r49_package import check,invoke
-BUILD="RPG-MVMZ-R54-JA-20261207"
+BUILD="RPG-MVMZ-R54-JA-FIX1-20261207"
 BOOT=r"""
 const fs=nw.require("fs"),path=nw.require("path"),crypto=nw.require("crypto");
 var content=path.dirname(process.execPath),state={errors:0};
@@ -37,17 +37,25 @@ PROBE=r"""
   return {file,bytes,canvas,ctx,bitmap,prior:ctx.getImageData(0,0,223,61).data.slice()};
  }
  const good=make("ic06"),bad=make("ic07"),other=make("ic999");
+ const panelCanvas=document.createElement("canvas");panelCanvas.width=1280;panelCanvas.height=720;
+ const panelCtx=panelCanvas.getContext("2d");panelCtx.fillStyle="#694426";panelCtx.fillRect(0,0,1280,720);
+ const panelBytes=Buffer.from(panelCanvas.toDataURL("image/png").split(",")[1],"base64");
+ const panelFile=path.join(folder,"UIerozukan025.png");fs.writeFileSync(panelFile,panelBytes);
+ const panelBitmap={width:1280,height:720,context:panelCtx,isReady:()=>true,_baseTexture:{updates:0,update(){this.updates++;}}};
+ const panelOriginal=panelCtx.getImageData(0,0,1280,720).data.slice();
+ const panelGroup={kind:"help",sha:sha("UIerozukan025\0"+sha(panelBytes)+"\n"),entries:{UIerozukan025:"Ayuda"}};
+ const panelRects=r54PictureRects(panelGroup,"UIerozukan025",1280,720);
  const digest=sha("ic06\0"+sha(good.bytes)+"\n");
  r54Profiles={profiles:[{systemSHA:sha(originalSystem),suffix:".png",groups:[
   {kind:"icons",sha:digest,entries:{ic06:"Biblioteca"}},
-  {kind:"icons",sha:"0".repeat(64),entries:{ic07:"Ayuntamiento"}}
+  {kind:"icons",sha:"0".repeat(64),entries:{ic07:"Ayuntamiento"}},panelGroup
  ]}]};
  r54InstallPictures();
- const gs=new Sprite_Picture("ic06",good.bitmap),bs=new Sprite_Picture("ic07",bad.bitmap),os=new Sprite_Picture("ic999",other.bitmap);
+ const gs=new Sprite_Picture("ic06",good.bitmap),bs=new Sprite_Picture("ic07",bad.bitmap),os=new Sprite_Picture("ic999",other.bitmap),hs=new Sprite_Picture("UIerozukan025",panelBitmap);
  const deadline=Date.now()+10000;
  const timer=setInterval(()=>{
-  gs.updateBitmap();bs.updateBitmap();os.updateBitmap();
-  if((r54Stats.painted===1&&r54Stats.deniedGroups===1)||Date.now()>deadline){
+  gs.updateBitmap();bs.updateBitmap();os.updateBitmap();hs.updateBitmap();
+  if((r54Stats.painted===2&&r54Stats.deniedGroups===1)||Date.now()>deadline){
    clearInterval(timer);
    for(let i=0;i<8;i++)gs.updateBitmap();
    const after=good.ctx.getImageData(0,0,223,61).data;
@@ -58,7 +66,14 @@ PROBE=r"""
     else if(different)outsideSame=false;
    }
    const equal=(fixture)=>Array.from(fixture.ctx.getImageData(0,0,223,61).data).every((v,i)=>v===fixture.prior[i]);
-   const receipt={schema:"r54-canvas-v1",nw:process.versions.nw,painted:r54Stats.painted,verified:r54Stats.verifiedGroups,denied:r54Stats.deniedGroups,
+   const pafter=panelCtx.getImageData(0,0,1280,720).data,regionHits=new Set();let panelOutside=true;
+   for(let y=0;y<720;y++)for(let x=0;x<1280;x++){
+    const i=(y*1280+x)*4;
+    if(pafter[i]===panelOriginal[i]&&pafter[i+1]===panelOriginal[i+1]&&pafter[i+2]===panelOriginal[i+2]&&pafter[i+3]===panelOriginal[i+3])continue;
+    const hit=panelRects.findIndex(r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h);
+    if(hit<0)panelOutside=false;else regionHits.add(hit);
+   }
+   const receipt={helpRegions:regionHits.size,helpOutsideSame:panelOutside,helpFileUnchanged:sha(fs.readFileSync(panelFile))===sha(panelBytes),helpOneUpdate:panelBitmap._baseTexture.updates===1&&hs.refreshes===1,schema:"r54-canvas-v1",nw:process.versions.nw,painted:r54Stats.painted,verified:r54Stats.verifiedGroups,denied:r54Stats.deniedGroups,
     insideChanged,outsideSame,wrongHashUntouched:equal(bad),unknownUntouched:equal(other),
     filesUnchanged:[good,bad,other].every(f=>sha(fs.readFileSync(f.file))===sha(f.bytes)),
     oneTextureUpdate:good.bitmap._baseTexture.updates===1&&gs.refreshes===1,originalCall:gs.updateBitmap()==="native"};
@@ -95,8 +110,8 @@ def run(a):
             check(report.is_file(),"R54_CANVAS_NO_RECEIPT")
             result=json.loads(report.read_text("utf8"))
             print("R54_CANVAS_RECEIPT "+json.dumps(result,ensure_ascii=True),flush=True)
-            check(result.get("nw")=="0.114.0" and result.get("painted")==1 and result.get("verified")==1 and result.get("denied")==1,"R54_CANVAS_COUNTS")
-            for name in ("insideChanged","outsideSame","wrongHashUntouched","unknownUntouched","filesUnchanged","oneTextureUpdate","originalCall"):
+            check(result.get("nw")=="0.114.0" and result.get("painted")==2 and result.get("verified")==2 and result.get("denied")==1 and result.get("helpRegions")==16,"R54_CANVAS_COUNTS")
+            for name in ("insideChanged","outsideSame","wrongHashUntouched","unknownUntouched","filesUnchanged","oneTextureUpdate","originalCall","helpOutsideSame","helpFileUnchanged","helpOneUpdate"):
                 check(result.get(name) is True,"R54_CANVAS_"+name)
             proc.wait(timeout=20)
         finally:

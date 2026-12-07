@@ -1,0 +1,122 @@
+// R54 Fix1: reviewed help panel, current-event lookahead, safe page fit.
+// The extra graphic profile matches an exact local System.json and image hash.
+var r55Stats={urgentPages:0,revived:0,lateFit:0};
+r54Profiles.profiles.forEach(function(profile){
+    if(profile.systemSHA==="225cf9d216f3c996491b22ad3aba37a0c8da47e25404613d2d9bf19139fe35cd"&&profile.suffix===".png_"){
+        profile.groups.push({kind:"help",sha:"02035288421bee2fb62870dff9e051cf6a93cf5beda6a2db92a53bd4fae51300",entries:{UIerozukan025:"Ayuda"}});
+    }
+});
+function r55HelpRects(group,name,w,h){
+    if(group.kind!=="help"||name!=="UIerozukan025"||w!==1280||h!==720||!r54Own(group.entries,name))return null;
+    var labels=[
+        ["Objetivo del juego","Descubrimientos","Habilidades"],
+        ["Ciudad","Escenas para adultos","Informe de exploración"],
+        ["Instalaciones","Exploración","Fama"],
+        ["Tecnología","Experiencia","Reparación"],
+        ["Camarotes","Puntos y plazas libres","Viajar a otro puerto"]
+    ],xs=[200,564,924],ys=[158,255,358,455,553];
+    var rects=[{x:563,y:33,w:182,h:61,text:"Ayuda",bg:"#542719",color:"#ffffff",size:43}];
+    labels.forEach(function(row,j){row.forEach(function(label,i){
+        rects.push({x:xs[i],y:ys[j],w:165,h:34,text:label,bg:"#eaeae5",color:"#171717",size:23});
+    });});
+    return rects;
+}
+function r55PlainPage(raw){
+    if(typeof raw!=="string"||raw.length>900||!raw.trim()||actorNames[raw]||
+       externalLocalizationReference(raw)||csvExecutableSyntax(raw)||
+       /[\r\\\x1b<>{}\[\]]/.test(raw))return false;
+    var lines=raw.split("\n");
+    return lines.length<=4&&lines.every(function(line){
+        return line.trim()&&line.length<=300&&isJapanese(line)&&!actorNames[line]&&
+            protectedParts(line).every(function(part){return !part.locked;});
+    });
+}
+function r55Fractions(raw,spanish){
+    var out=[],re=spanish?/(?:^|[^0-9０-９])([0-9０-９]{1,2})\s*\/\s*([0-9０-９]{1,2})(?![0-9０-９])/g:
+        /(?:^|[^0-9０-９])([0-9０-９]{1,2})\s*分の\s*([0-9０-９]{1,2})(?![0-9０-９])/g,m;
+    function number(v){return Number(v.replace(/[０-９]/g,function(c){return String(c.charCodeAt(0)-65296);}));}
+    while((m=re.exec(raw))!==null){
+        var numerator=number(spanish?m[1]:m[2]),denominator=number(spanish?m[2]:m[1]);
+        if(numerator>=1&&denominator>=2&&denominator<=12&&numerator<denominator)out.push(numerator+"/"+denominator);
+    }
+    return out.sort();
+}
+function r55FractionValid(raw,out){
+    var expected=r55Fractions(raw,false);
+    if(!expected.length)return true;
+    return expected.join("|")===r55Fractions(out,true).join("|");
+}
+// Give a small queue of actually visited native event pages precedence over
+// a very large static inventory. Never execute a command or modify its list.
+var r55Urgent=[],r55Revived=new WeakSet(),r55Seen=new WeakMap();
+function r55CollectPages(list,index,max){
+    var pages=[],limit=Math.min(Array.isArray(list)?list.length:0,Math.max(0,index)+112);
+    if(!Array.isArray(list)||!integer(index)||index<0)return pages;
+    for(var i=index;i<limit&&pages.length<max;i++){
+        var c=list[i];if(!c||!Array.isArray(c.parameters))continue;
+        if(c.code===101){
+            var rows=[],j=i+1;
+            while(j<limit&&list[j]&&list[j].code===401&&rows.length<4){
+                var row=list[j].parameters&&list[j].parameters[0];
+                if(typeof row!=="string")break;
+                rows.push(row);j++;
+            }
+            if(rows.length&&!(list[j]&&list[j].code===401)){
+                var raw=rows.join("\n");
+                if(raw.length<=1800&&hasJapaneseProse(raw)&&languageFor(raw)==="ja"&&!actorNames[raw]&&!csvExecutableSyntax(raw))pages.push(raw);
+            }
+            i=j-1;
+        }
+        // After at least one page, do not run ahead into another branch,
+        // choice, common event, teleport or a script-driven scene.
+        else if(pages.length&&[102,111,112,113,115,117,119,201,355,411,412,413].indexOf(c.code)>=0)break;
+    }
+    return pages;
+}
+function r55PrepareEvent(interpreter,index){
+    if(!interpreter||!Array.isArray(interpreter._list)||!integer(index)||index<0||
+       inputFormActive()||externalTables()||cte.enabled||remNative.detected)return;
+    var list=interpreter._list,last=r55Seen.get(interpreter);
+    if(last&&last.list===list&&last.index===index)return;
+    r55Seen.set(interpreter,{list:list,index:index});
+    var pages=r55CollectPages(list,index,6);
+    if(!pages.length)return;
+    r55Urgent=[];
+    pages.forEach(function(raw){
+        if(readyText("ja",raw)!==null)return;
+        addPrefetch(raw,true,"ja");
+        var key="ja\u0000"+raw,item=discovered.get(key),retry=rejectedKeys.get(key);
+        if(!item)return;
+        if(item.status==="rejected"&&retry!==Infinity&&(!retry||retry<=Date.now())&&!r55Revived.has(item)){
+            r55Revived.add(item);scanStats.rejected=Math.max(0,scanStats.rejected-1);
+            item.status="queued";item.priority=true;r55Stats.revived++;
+        }
+        if(item.status==="queued"&&r55Urgent.indexOf(item)<0){r55Urgent.push(item);r55Stats.urgentPages++;}
+    });
+    nextPrefetch();
+}
+function r55TakeUrgent(){
+    while(r55Urgent.length){
+        var item=r55Urgent.shift();if(item&&item.status==="queued")return item;
+    }
+    return null;
+}
+function r55InstallEventLookahead(){
+    if(typeof Game_Interpreter==="undefined"||!Game_Interpreter.prototype)return;
+    var p=Game_Interpreter.prototype,setup=p.setup,command=p.command101;
+    if(typeof setup==="function"&&!setup._iaR55){
+        var a=function(){
+            var out=setup.apply(this,arguments);
+            try{r55PrepareEvent(this,integer(this._index)?this._index:0);}catch(_){state.errors++;}
+            return out;
+        };
+        a._iaR55=true;p.setup=a;
+    }
+    if(typeof command==="function"&&!command._iaR55){
+        var b=function(){
+            try{r55PrepareEvent(this,integer(this._index)?this._index:0);}catch(_){state.errors++;}
+            return command.apply(this,arguments);
+        };
+        b._iaR55=true;p.command101=b;
+    }
+}
