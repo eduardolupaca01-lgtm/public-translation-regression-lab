@@ -28,6 +28,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_COMPOSE" }
           python servidor_v2/tools/apply_rpg_r51_hybrid.py
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_RECEIPT" }
+      - name: Verify nested model source recovery before download
+        run: python -m unittest discover -s servidor_v2/tests -p test_rpg_model_source.py -v
       - name: Retrieve approved R51 Fix5 encrypted package and verify original model pins
         shell: pwsh
         env:
@@ -39,8 +41,9 @@ jobs:
           gh run download 47754129730 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R51-FIX5-HYBRID-EXPERIMENTAL --dir $location | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
           $name="Servidor-RPG-R51-FIX5-HYBRID-experimental"
-          $archive=Join-Path $location ($name+".7z")
-          if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_MISSING" }
+          $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
+          if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
+          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED"
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
           $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
@@ -224,6 +227,8 @@ jobs:
         run: node tests/test_r51_nw_boot.js
       - name: Native Japanese dialogue punctuation, role labels, cursor and stale text
         run: node tests/test_r51_native_dialogue.js
+      - name: Verified model source root, nested artifact and extraction contracts
+        run: python -m unittest discover -s tests -p test_rpg_model_source.py -v
       - name: Shared RPG Japanese percentage, ratio and balanced dialogue recovery
         run: python -m unittest discover -s tests -p test_r53_shared_rpg.py -v
       - name: RPG hybrid protected player names and prepaint replay stability
@@ -330,8 +335,9 @@ jobs:
           gh run download 47754129730 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R51-FIX5-HYBRID-EXPERIMENTAL --dir $location | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
           $name="Servidor-RPG-R51-FIX5-HYBRID-experimental"
-          $archive=Join-Path $location ($name+".7z")
-          if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_MISSING" }
+          $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
+          if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
+          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED"
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
           $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"

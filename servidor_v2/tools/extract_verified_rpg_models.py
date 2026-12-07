@@ -2,7 +2,7 @@
 """Extract only hash-pinned model data from an approved Servidor package.
 No prior executable is launched, no game files are read, no model is published.
 """
-import argparse, hashlib, json, os, re, shutil, struct, tempfile, zipfile
+import argparse, hashlib, json, os, re, shutil, stat, struct, tempfile, zipfile
 from pathlib import Path
 MAGIC=b"SERVIDOR2ZIPSHA1"
 REQUIRED={"models/"+lang+"/"+name for lang in ("opus_ja_es","opus_en_es") for name in (
@@ -12,6 +12,25 @@ def require(value,code):
     if not value:raise RuntimeError(code)
 def sha(file):
     with file.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+APPROVED_ARCHIVE="Servidor-RPG-R51-FIX5-HYBRID-experimental.7z"
+def ordinary(st,kind):
+    return kind(st.st_mode) and not getattr(st,"st_file_attributes",0)&0x400
+def locate_archive(download):
+    # upload-artifact preserves paths relative to the least common
+    # ancestor when the package and docs are in different directories.
+    # Accept exactly one named archive at any ordinary nested path.
+    require(ordinary(download.lstat(),stat.S_ISDIR),"RPG_APPROVED_DOWNLOAD_ROOT")
+    matches=[]
+    for root,dirs,files in os.walk(download,followlinks=False):
+        parent=Path(root)
+        dirs[:]=[name for name in dirs if ordinary((parent/name).lstat(),stat.S_ISDIR)]
+        for name in files:
+            if name!=APPROVED_ARCHIVE:continue
+            path=parent/name;st=path.lstat()
+            require(ordinary(st,stat.S_ISREG) and st.st_size>0,"RPG_APPROVED_ARCHIVE_INVALID")
+            matches.append(path)
+    require(len(matches)==1,"RPG_APPROVED_ARCHIVE_MISSING" if not matches else "RPG_APPROVED_ARCHIVE_AMBIGUOUS")
+    return matches[0].resolve(strict=True)
 def extract(package,dest,pin):
     require(pin.get("schema")=="rpg-model-pins-v1" and set(pin["files"])==REQUIRED,"RPG_MODEL_PIN_SET")
     require(package.is_file() and not package.is_symlink() and package.stat().st_size>56,"RPG_SOURCE_PACKAGE_INVALID")
@@ -57,6 +76,13 @@ def extract(package,dest,pin):
     print("RPG_APPROVED_SOURCE_16_MODEL_ASSETS_VERIFIED",flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser()
-    p.add_argument("--package",type=Path,required=True);p.add_argument("--engine",type=Path,required=True)
-    a=p.parse_args();pin=json.loads(Path(__file__).with_name("rpg_model_pins.json").read_text("utf8"))
-    extract(a.package,a.engine,pin)
+    p.add_argument("--locate-archive",type=Path)
+    p.add_argument("--package",type=Path);p.add_argument("--engine",type=Path)
+    a=p.parse_args()
+    if a.locate_archive is not None:
+        if a.package is not None or a.engine is not None:p.error("choose one mode")
+        print(locate_archive(a.locate_archive))
+    else:
+        if a.package is None or a.engine is None:p.error("--package and --engine are required")
+        pin=json.loads(Path(__file__).with_name("rpg_model_pins.json").read_text("utf8"))
+        extract(a.package,a.engine,pin)
