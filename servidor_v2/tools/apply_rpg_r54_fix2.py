@@ -37,7 +37,8 @@ def apply(root=ROOT):
     p=once(p,'    var r54=!identity&&!actorNames[text]?r54Term(text):null;', '    var r56=!identity&&!actorNames[text]?r56Fixed(text):null;if(r56!==null)return r56;\n    var r54=!identity&&!actorNames[text]?r54Term(text):null;')
     p=once(p,'    if(source==="ja"&&!r55FractionValid(original,result))return false;', '    if(source==="ja"&&(r56Semantic(original,result)||!r55FractionValid(original,result)))return false;')
     p=once(p,'function learnReadings(text){\n    if(typeof text!=="string")return;', 'function learnReadings(text){\n    if(typeof text!=="string")return;\n    r56LearnRuby(text);')
-    p=once(p,'if(player&&typeof player.name==="function"&&player.name()===raw)return raw;', 'if(player&&typeof player.name==="function"&&player.name()===raw&&!r56FixedPlayer(raw))return raw;')
+    p=once(p,'        if(player&&typeof player.name==="function"&&player.name()===raw)return raw;\n    }catch(_){return raw;}',
+        '        if(player&&typeof player.name==="function"&&player.name()===raw&&!r56FixedPlayer(raw))return raw;\n    }catch(_){return raw;}')
     p=once(p,'if(id===1||!def||def.name!==raw||!r48ActorIdentities[raw])return null;', 'if(id===1&&!r56FixedPlayer(raw)||!def||def.name!==raw||!r48ActorIdentities[raw])return null;')
     p=once(p,'    var role=r49RoleLabel(raw);if(role!==null){r49Stats.roleLabels++;return role;}', '    var role=r49RoleLabel(raw);if(role!==null){r49Stats.roleLabels++;return role;}\n    if(/^(?:体育教師|体育の先生|担任|担任教師|校長|学園長|教頭|教師|教員|野球部|部員)$/.test(raw))return r56Fixed(raw);')
     p=once(p,'    r49InstallNativeHooks();r50InstallChoiceHelp();r51InstallBattlePictureLog();','    r49InstallNativeHooks();r50InstallChoiceHelp();r51InstallBattlePictureLog();r56InstallTitle();')
@@ -49,6 +50,12 @@ def apply(root=ROOT):
     # Typed exact card UI on any native window or bitmap. It is synchronous,
     # with no cache wait or mutation of the card/item itself.
     p=once(p,'    if(identity)return isMZ?text:nameInSpanish(text,true)||text;\n    var source=languageFor(text);','    if(identity)return isMZ?text:nameInSpanish(text,true)||text;\n    var local=!actorNames[text]?r56Fixed(text):null;if(local!==null)return local;\n    var source=languageFor(text);')
+    p=once(p,'            var args=Array.prototype.slice.call(arguments),raw=typeof args[0]==="string"?args[0]:null;\n            if(raw&&!identityDrawDepth&&statusPresentationScope()){',
+        '            var args=Array.prototype.slice.call(arguments),raw=typeof args[0]==="string"?args[0]:null;\n            var r56=raw&&!identityDrawDepth&&!actorNames[raw]&&!externalTables()&&!cte.enabled&&!/[\\\\\\x1b]/.test(raw)?r56Fixed(raw):null;\n            if(r56!==null){args[0]=r56;return callBitmapDraw(this,args);}\n            if(raw&&!identityDrawDepth&&statusPresentationScope()){')
+    p=once(p,'            var bitmap=this,args=Array.prototype.slice.call(arguments),label=null;\n            if(!identityDrawDepth&&statusPresentationScope())',
+        '            var bitmap=this,args=Array.prototype.slice.call(arguments),label=null;\n            var r56=typeof text==="string"&&!identityDrawDepth&&!actorNames[text]&&!externalTables()&&!cte.enabled&&!/[\\\\\\x1b]/.test(text)?r56Fixed(text):null;\n            if(r56!==null){args[0]=r56;return withQuestGlyphs(bitmap,r56,function(){return measure.apply(bitmap,args);});}\n            if(!identityDrawDepth&&statusPresentationScope())')
+    p=once(p,'function r42NativeSurface(win,raw,request){\n    if(r42BattleScope(win)){',
+        'function r42NativeSurface(win,raw,request){\n    if(!inputFormActive()&&!identityDrawDepth&&!actorNames[raw]&&!externalTables()&&!cte.enabled){var label=r56Fixed(raw);if(label!==null)return label;}\n    if(r42BattleScope(win)){')
     p=once(p,'        r55Stats:r55Stats,r55Pages:r55CollectPages,','        r56Fixed:r56Fixed,r56Semantic:r56Semantic,r56RubyPlan:r56RubyPlan,r56Learn:r56LearnRuby,r56TitlePaint:r56TitlePaint,r56Stats:r56Stats,\n        r55Stats:r55Stats,r55Pages:r55CollectPages,')
     w=source(WORKER)
     extra=(root/"tools/r56_japanese_worker.py.src").read_text("utf8").replace("__LEX__",repr(lex))

@@ -16,6 +16,9 @@ async function testR56JapaneseCardsAndReadings(){
     assert.equal(qa.r56Semantic("山札のカードを引く。","Saca un billete de la montaña."),true);
     assert.equal(qa.r56Semantic("山札のカードを引く。","Roba una carta del mazo."),false);
     assert.equal(qa.r56Semantic("山の景色です。","Paisaje de montaña."),false);
+    const surface=new c.Bitmap(400,80);
+    surface.drawText("山札 (14)",0,0,150,30,"center");
+    assert.equal(surface.ops[surface.ops.length-1].text,"Mazo (14)");
     const reading=qa.r56Learn("{春香|はるか}と{明|あきら}");
     assert.equal(reading.body,"春香と明");
     assert.equal(qa.r48Name("春香",true),"Haruka");
