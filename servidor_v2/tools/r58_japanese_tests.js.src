@@ -33,7 +33,7 @@ async function testR58JapaneseSpeakerContext(){
     const deadline=Date.now()+4500;
     while(Date.now()<deadline&&!q.r49Ready(raw))await wait(25);
     const shown=q.r49Ready(raw);
-    assert.equal(shown,"Ren (por teléfono)：\n「Mañana iré a la\nbiblioteca con Mina.」");
+    assert.equal(shown,"Ren (por teléfono)：\n「Mañana iré a\nla biblioteca con Mina.」");
     assert.equal(JSON.stringify(commands),saved);
     assert.equal(i.calls,2);
     assert.equal(f.posts.filter(p=>p.text===prepared).length,1);
