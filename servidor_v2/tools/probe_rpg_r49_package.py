@@ -59,11 +59,11 @@ def run(a,mode):
         system=content/"data"/"System.json";system.write_text('{"locale":"ja_JP","startMapId":1}',encoding="utf8")
         original={p:p.read_bytes() for p in [registry,system,root/"Game.exe"]}
         out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
-        check("RPG-MVMZ-R54-JA-FIX5-20261207" in out,"R49_INSTALL_IDENTITY")
+        check("RPG-MVMZ-R54-JA-FIX6-20261207" in out,"R49_INSTALL_IDENTITY")
         plugin=root/"js"/"plugins"/"IATraductora.js"
         owner=json.loads((root/"IA Traductora"/"owner-v1.json").read_text("utf8"))
         check(hashlib.sha256(plugin.read_bytes()).hexdigest()==owner["plugin_sha256"],"R49_INSTALLED_PLUGIN_SHA")
-        check(b'RPG-MVMZ-R54-JA-FIX5-20261207' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
+        check(b'RPG-MVMZ-R54-JA-FIX6-20261207' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
         worker=root/"IA Traductora"/".local"/"Rpg"/"engine"/"IATraductora.exe"
         check(hashlib.sha256(worker.read_bytes()).hexdigest()==owner["worker_sha256"],"R49_INSTALLED_WORKER_SHA")
         texts=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。","2周目は難易度が上がります。","1週目のゲームです。"]

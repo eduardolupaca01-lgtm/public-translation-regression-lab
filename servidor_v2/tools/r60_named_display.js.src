@@ -1,0 +1,13 @@
+// R54 Fix6: negotiate typed name requests with the matching RPG worker.
+// Identity constraints are transmitted separately from neural prose.
+var r60Stats={named:0,accepted:0,legacy:0};
+function r60WireText(source,prepared){
+    if(source!=="ja"||!state.namedRpg||!r58Enabled()||!prepared||!prepared.needed.length||
+       prepared.needed.length>8||prepared.text.length>1200||
+       /[\r\n\x00-\x1f\\<>{}\[\]]/.test(prepared.text)||
+       !isJapanese(prepared.text)||prepared.needed.some(function(n){
+           return typeof n!=="string"||!/^[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ .'\-]{0,63}$/.test(n);
+       }))return prepared.text;
+    var wire="IA_RPG_NAMES_V1:"+JSON.stringify([prepared.text,prepared.needed]);
+    return wire.length<=1800?wire:prepared.text;
+}

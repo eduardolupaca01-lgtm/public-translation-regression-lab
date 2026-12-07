@@ -1,4 +1,4 @@
-name: RPG R54 Fix5 - Japanese native color markup, inline names and notification coverage
+name: RPG R54 Fix6 - Japanese native color markup, inline names and notification coverage
 on:
   push:
     branches:
@@ -24,9 +24,9 @@ jobs:
           python-version: '3.11'
       - name: Compose and verify R51 hybrid
         run: |
-          python servidor_v2/tools/apply_rpg_r54_fix5.py
+          python servidor_v2/tools/apply_rpg_r54_fix6.py
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_COMPOSE" }
-          python servidor_v2/tools/apply_rpg_r54_fix5.py
+          python servidor_v2/tools/apply_rpg_r54_fix6.py
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_RECEIPT" }
       - name: Verify nested model source recovery before download
         run: python -m unittest discover -s servidor_v2/tests -p test_rpg_model_source.py -v
@@ -115,9 +115,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Compose seven-engine source
-        run: python tools/apply_rpg_r54_fix5.py
+        run: python tools/apply_rpg_r54_fix6.py
       - name: Reverify seven-engine source receipt
-        run: python tools/apply_rpg_r54_fix5.py
+        run: python tools/apply_rpg_r54_fix6.py
       - name: Install Flash glyph build dependency
         run: python -m pip install fonttools==4.58.5
       - name: Build verified Flash glyph data
@@ -260,6 +260,10 @@ jobs:
         run: python -m unittest discover -s tests -p test_r58_japanese.py -v
       - name: R59 complete cache replay, bounded alternative and native message source
         run: node tests/test_mv_dialogue.js --r54-fix5
+      - name: R60 typed Japanese names worker and cache quality
+        run: python -m unittest discover -s tests -p test_r60_japanese.py -v
+      - name: R60 negotiated Japanese identity and native first paint
+        run: node tests/test_mv_dialogue.js --r54-fix6
       - name: Full RPG MV/MZ regression suite before packaging
         run: node tests/test_mv_dialogue.js
       - name: Custom Phaser MV diagnostic without installation
@@ -277,9 +281,9 @@ jobs:
       - if: runner.os == 'Windows'
         run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp|TestSRPGNavigationIndependent'
       - if: runner.os == 'Windows'
-        run: go build -trimpath -o Servidor-RPG-R54-FIX5-JA-bootstrap.exe ./cmd/servidor
+        run: go build -trimpath -o Servidor-RPG-R54-FIX6-JA-bootstrap.exe ./cmd/servidor
   real-package-integration:
-    name: Windows seven-engine package with RPG R54 Fix5 and Japanese display recovery
+    name: Windows seven-engine package with RPG R54 Fix6 and Japanese display recovery
     needs: [contracts, real-japanese-preflight]
     runs-on: windows-2022
     timeout-minutes: 75
@@ -298,9 +302,9 @@ jobs:
       - name: Apply and verify the same tested Fix11 sources
         shell: pwsh
         run: |
-          python servidor_v2/tools/apply_rpg_r54_fix5.py
+          python servidor_v2/tools/apply_rpg_r54_fix6.py
           if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_SOURCE_OVERLAY_FAILED" }
-          python servidor_v2/tools/apply_rpg_r54_fix5.py
+          python servidor_v2/tools/apply_rpg_r54_fix6.py
           if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_SOURCE_RECEIPT_FAILED" }
           python -m pip install fonttools==4.58.5
           if ($LASTEXITCODE -ne 0) { throw "FLASH_FONT_BUILD_DEPENDENCY" }
@@ -417,7 +421,7 @@ jobs:
       - name: Build full seven-engine Servidor experimental EXE
         shell: pwsh
         run: |
-          $out=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe"
+          $out=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe"
           $boot=Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe"
           $ra=Join-Path $env:RUNNER_TEMP "ra08-native\archives"
           python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --out $out
@@ -425,7 +429,7 @@ jobs:
       - name: Inspect the actual compiled Unity archive policy before the audit
         shell: pwsh
         run: |
-          $env:FLASH_RA02_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe"
+          $env:FLASH_RA02_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe"
           Push-Location servidor_v2
           try {
             go test ./cmd/servidor -run TestFlashRA02PackagedAdapterGate -count=1 -v
@@ -434,50 +438,50 @@ jobs:
       - name: Audit experimental package and exact certification denial
         shell: pwsh
         run: |
-          $out=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe"
+          $out=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe"
           python servidor_v2/tools/verify_unity_ra07_audit.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package $out --experimental --report (Join-Path $env:RUNNER_TEMP "ra08-fix11-package-audit.json")
           if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_AUDIT" }
       - name: Real installed adapter files, boot patcher and packaged OPUS cold/warm
         shell: pwsh
         run: |
-          python servidor_v2/tools/probe_unity_ra07_package.py --require-native-adapter --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe") --parent-fixture (Join-Path $env:RUNNER_TEMP "ra07-parent.exe") --report (Join-Path $env:RUNNER_TEMP "ra08-fix11-opus-lab.json")
+          python servidor_v2/tools/probe_unity_ra07_package.py --require-native-adapter --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe") --parent-fixture (Join-Path $env:RUNNER_TEMP "ra07-parent.exe") --report (Join-Path $env:RUNNER_TEMP "ra08-fix11-opus-lab.json")
           if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_PACKAGED_OPUS_LAB_FAILED" }
       - name: Actual installed Flash player, packaged OPUS and persistent memory
         shell: pwsh
         run: |
-          python servidor_v2/tools/probe_flash_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe") --fixture (Join-Path $env:RUNNER_TEMP "flash-native\fixture.swf") --report (Join-Path $env:RUNNER_TEMP "flash-ra09-avm2-native-opus.json")
+          python servidor_v2/tools/probe_flash_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe") --fixture (Join-Path $env:RUNNER_TEMP "flash-native\fixture.swf") --report (Join-Path $env:RUNNER_TEMP "flash-ra09-avm2-native-opus.json")
           if ($LASTEXITCODE -ne 0) { throw "FLASH_ACTUAL_PACKAGE_FAILED" }
-          python servidor_v2/tools/probe_flash_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe") --fixture (Join-Path $env:RUNNER_TEMP "flash-native\fixture-avm1.swf") --backend AVM1 --report (Join-Path $env:RUNNER_TEMP "flash-ra09-avm1-native-opus.json")
+          python servidor_v2/tools/probe_flash_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe") --fixture (Join-Path $env:RUNNER_TEMP "flash-native\fixture-avm1.swf") --backend AVM1 --report (Join-Path $env:RUNNER_TEMP "flash-ra09-avm1-native-opus.json")
           if ($LASTEXITCODE -ne 0) { throw "FLASH_AVM1_ACTUAL_PACKAGE_FAILED" }
       - name: Installed SRPG actual OPUS cache and independent restore
         shell: pwsh
         run: |
-          python servidor_v2/tools/probe_srpg_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "srpg-ra01-opus-cache.json")
+          python servidor_v2/tools/probe_srpg_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "srpg-ra01-opus-cache.json")
           if ($LASTEXITCODE -ne 0) { throw "SRPG_REAL_OPUS_CACHE_FAILED" }
       - name: Actual installed MV and MZ workers, Japanese numeric context, cold and warm OPUS
         shell: pwsh
         run: |
-          python servidor_v2/tools/probe_rpg_r49_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r49-real-opus.json")
+          python servidor_v2/tools/probe_rpg_r49_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r49-real-opus.json")
           if ($LASTEXITCODE -ne 0) { throw "R49_PACKAGED_RPG_OPUS_FAILED" }
       - name: Actual installed hybrid worker and Japanese OPUS cold warm recovery
         shell: pwsh
         run: |
-          python servidor_v2/tools/probe_r51_hybrid_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-hybrid-real-opus.json")
+          python servidor_v2/tools/probe_r51_hybrid_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-hybrid-real-opus.json")
           if ($LASTEXITCODE -ne 0) { throw "R51_HYBRID_PACKAGED_OPUS_FAILED" }
       - name: Genuine NW.js 0.114.0 title menu, New Game preparation and visible Japanese OPUS
         shell: pwsh
         run: |
-          python servidor_v2/tools/probe_r51_nw_runtime.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-nw-visible.json")
+          python servidor_v2/tools/probe_r51_nw_runtime.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-nw-visible.json")
           if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_GENUINE_NW_FAILED" }
       - name: Genuine NW.js final installed R54 picture canvas, immutable resources and restore
         shell: pwsh
         run: |
-          python servidor_v2/tools/probe_r54_picture_canvas.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r54-real-canvas.json")
+          python servidor_v2/tools/probe_r54_picture_canvas.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r54-real-canvas.json")
           if ($LASTEXITCODE -ne 0) { throw "R54_FINAL_CANVAS_FAILED" }
       - name: Upload sanitized QA receipts only
         uses: actions/upload-artifact@v4
         with:
-          name: RPG-R54-FIX5-JA-seven-engine-evidence-not-game-certification
+          name: RPG-R54-FIX6-JA-seven-engine-evidence-not-game-certification
           path: |
             ${{ runner.temp }}/rpg-r49-real-opus.json
             ${{ runner.temp }}/rpg-r51-hybrid-real-opus.json
@@ -499,9 +503,9 @@ jobs:
           RA08_DELIVERY_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:RA08_DELIVERY_PASSWORD)) { throw "RA08_DELIVERY_PASSWORD_MISSING" }
-          $exe=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.exe"
-          $zip=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-experimental.7z"
-          $receipt=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX5-JA-SHA256.txt"
+          $exe=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.exe"
+          $zip=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-experimental.7z"
+          $receipt=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R54-FIX6-JA-SHA256.txt"
           if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Test-Path -LiteralPath $zip)) { throw "RA08_DELIVERY_INPUT_INVALID" }
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
@@ -511,17 +515,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "RA08_DELIVERY_ARCHIVE_TEST_FAILED" }
           $exeSha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $zipSha=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          @("$exeSha  Servidor-RPG-R54-FIX5-JA-experimental.exe", "$zipSha  Servidor-RPG-R54-FIX5-JA-experimental.7z") | Set-Content -LiteralPath $receipt -Encoding ascii
+          @("$exeSha  Servidor-RPG-R54-FIX6-JA-experimental.exe", "$zipSha  Servidor-RPG-R54-FIX6-JA-experimental.7z") | Set-Content -LiteralPath $receipt -Encoding ascii
           "RA08_FIX11_ENCRYPTED_DELIVERY_VERIFIED: existing password, no change." >> $env:GITHUB_STEP_SUMMARY
           "ready=true" >> $env:GITHUB_OUTPUT
       - name: Downloadable encrypted RPG R49 Japanese seven-engine experimental package
         if: steps.delivery.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: Servidor-RPG-R54-FIX5-JA-EXPERIMENTAL
+          name: Servidor-RPG-R54-FIX6-JA-EXPERIMENTAL
           path: |
-            ${{ runner.temp }}/Servidor-RPG-R54-FIX5-JA-experimental.7z
-            ${{ runner.temp }}/Servidor-RPG-R54-FIX5-JA-SHA256.txt
+            ${{ runner.temp }}/Servidor-RPG-R54-FIX6-JA-experimental.7z
+            ${{ runner.temp }}/Servidor-RPG-R54-FIX6-JA-SHA256.txt
             servidor_v2/docs/FLASH_RA09_EXPERIMENTAL.md
             servidor_v2/docs/GODOT_R46_FIX48.md
             servidor_v2/docs/RPG_R48_JAPANESE.md

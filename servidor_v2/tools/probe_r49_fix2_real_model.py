@@ -74,5 +74,13 @@ def main():
         print("R57_REAL_TYPED_UI "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
         if out!=want or reason:raise RuntimeError("R57_REAL_TYPED_UI_"+str(i+1))
     if len(actual)!=len(typed):raise RuntimeError("R57_REAL_TYPED_UI_COUNT")
+    named=[("明日は Luna と図書館に行きます。",["Luna"],r"biblioteca"),("私は Mina 、25歳の大学3年生です。",["Mina"],r"universidad")]
+    wires=[ia.R60_NAMES_WIRE+json.dumps([src,names],ensure_ascii=False,separators=(",",":")) for src,names,_ in named]
+    outputs=n.translate_many("ja",wires)
+    for i,(wire,out,(_,_,meaning)) in enumerate(zip(wires,outputs,named)):
+        reason=ia.r50_quality_reason("ja",wire,out)
+        print("R60_REAL_NAMED "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
+        if reason or not re.search(meaning,out or "",re.I):raise RuntimeError("R60_REAL_NAMED_"+str(i+1))
+    if len(outputs)!=len(named):raise RuntimeError("R60_REAL_NAMED_COUNT")
     print("R49_FIX2_REAL_PINNED_OPUS_PREFLIGHT_PASS",flush=True)
 if __name__=="__main__":main()
