@@ -1,0 +1,117 @@
+// R54 Fix4: typed speaker identity and contextual native quote pages.
+// No game variables, source events, actor records, saves or drawing layers are written.
+var r58People=Object.create(null),r58Stats={headers:0,context:0,nameProtection:0};
+var r58Channels={"電話":"por teléfono","通話":"por teléfono","通信":"por comunicación","無線":"por radio","回想":"recuerdo","心の声":"pensamiento","心内":"pensamiento","モノローグ":"monólogo","ナレーション":"narración","独り言":"para sí","メール":"por correo","メッセージ":"por mensaje","念話":"telepatía","放送":"por megafonía","声":"voz"};
+// Common surname readings are provisional, and usable only with authored
+// identity evidence. Explicit game readings and owner choices always win.
+var r58Surnames={"佐藤":"Sato","鈴木":"Suzuki","高橋":"Takahashi","田中":"Tanaka","伊藤":"Ito","渡辺":"Watanabe","山本":"Yamamoto","中村":"Nakamura","小林":"Kobayashi","加藤":"Kato","吉田":"Yoshida","山田":"Yamada","佐々木":"Sasaki","松本":"Matsumoto","井上":"Inoue","木村":"Kimura","林":"Hayashi","清水":"Shimizu","斎藤":"Saito","神崎":"Kanzaki"};
+function r58Enabled(){return !externalTables()&&!cte.enabled&&!remNative.detected;}
+function r58HeaderParts(raw){
+    if(typeof raw!=="string"||raw.length>1800||csvExecutableSyntax(raw))return null;
+    var m=/^([\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff々ー・A-ZＡ-Ｚ]{1,24}(?:[ \u3000]+[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff々ー・A-ZＡ-Ｚ]{1,24})?)(?:[ \u3000]*[（(]([^（）()\r\n]{1,12})[）)])?([ \u3000]*[：:][ \u3000]*)(?:\n([\s\S]+))?$/.exec(raw);
+    if(!m||m[1].length>35||!isJapanese(m[1])||(m[2]&&!r57Has(r58Channels,m[2]))||
+       (m[4]!==undefined&&(!m[4].trim()||!isJapanese(m[4]))))return null;
+    var label=raw.slice(0,raw.indexOf("\n")<0?raw.length:raw.indexOf("\n"));
+    var name=label.slice(0,label.length-m[3].length);
+    return {name:name,base:m[1],channel:m[2]||"",separator:m[3]+(m[4]===undefined?"":"\n"),body:m[4]};
+}
+function r58ReadPerson(raw){
+    if(!raw||inputFormActive()||roleLabel(raw)!==null||r50RoleLabel(raw)!==null)return null;
+    var reading=r48NameReading(raw);
+    if(reading&&isJapanese(reading))return null;
+    if(!reading&&r57Has(r58Surnames,raw)&&!r57Has(authoredKanaReadings,raw))reading=r58Surnames[raw];
+    // Conventional macron-free rendering of explicit katakana long vowels.
+    // Never change an owner-approved or game-supplied spelling.
+    if(reading&&/^[ァ-ヶー]+$/.test(raw)&&raw.indexOf("ー")>=0&&
+       !r57Has(knownNames,raw)&&!r57Has(authoredKanaReadings,raw))
+        reading=reading.replace(/([aeiou])\1/gi,"$1");
+    return reading||null;
+}
+function r58LearnHeader(h){
+    if(Object.keys(r57InlineNames).length>=2048&&!r57InlineNames[h.name])return false;
+    [h.name,h.base].forEach(function(v){r57InlineNames[v]=true;literalSpeakerLabel(v);protectMZName(v);});
+    if(Object.keys(r58People).length<512||r58People[h.base])r58People[h.base]=true;
+    r57Stats.inline++;r58Stats.headers++;
+    return true;
+}
+function r58NameLabel(raw){
+    if(!r58Enabled()||inputFormActive()||typeof raw!=="string"||!r57InlineNames[raw])return null;
+    var h=r58HeaderParts(raw+"：");
+    if(!h)return null;
+    var base=roleLabel(h.base)||r50RoleLabel(h.base)||r58ReadPerson(h.base)||h.base;
+    return h.channel?base+" ("+r58Channels[h.channel]+")":base;
+}
+function r58HeaderLabel(raw){
+    if(!r58Enabled()||inputFormActive())return null;
+    var h=r58HeaderParts(raw);
+    if(!h||h.body!==undefined||!r57InlineNames[h.name])return null;
+    return (nameInSpanish(h.name)||h.name)+h.separator;
+}
+function r58NameLookup(text){
+    var lookup=Object.create(null),typed=Object.create(null);
+    Object.keys(knownNames).forEach(function(k){if(k.length>=2)lookup[k]=knownNames[k];});
+    if(r58Enabled()&&!inputFormActive()){
+        Object.keys(r58People).forEach(function(k){
+            if(k.length<2||!/^[ァ-ヶー]+$|^[\u3400-\u9fff々]{2,12}$/.test(k))return;
+            var v=r58ReadPerson(k);if(!v)return;
+            if(!r57Has(lookup,k)){lookup[k]=v;typed[k]=true;}
+            if(!/^[ァ-ヶー]+$/.test(k)||text.indexOf(k)<0)return;
+            Object.keys(r58Surnames).forEach(function(surname){
+                var full=surname+k;if(text.indexOf(full)<0||r57Has(lookup,full))return;
+                var s=ownerNames[surname]&&knownNames[surname]||authoredKanaReadings[surname]||knownNames[surname]||
+                    (!r57Has(authoredKanaReadings,surname)?r58Surnames[surname]:null);
+                if(s){lookup[full]=s+" "+v;typed[full]=true;}
+            });
+        });
+    }
+    return {lookup:lookup,typed:typed};
+}
+function r58NameBoundary(k,at,text){
+    var before=text.charAt(at-1),after=text.charAt(at+k.length);
+    if(/^[ァ-ヶー]+$/.test(k))return !/[ァ-ヶー]/.test(before)&&!/[ァ-ヶー]/.test(after);
+    return !/[\u3400-\u9fff々]/.test(before)&&!/[ァ-ヶー\u3400-\u9fff々]/.test(after);
+}
+function r58EnvelopePlan(raw){
+    if(!r58Enabled()||typeof raw!=="string"||raw.length>900||csvExecutableSyntax(raw)||
+       /[\r\\\x1b<>{}\[\]%]/.test(raw)||speakerHeader(raw))return null;
+    var rows=raw.split("\n");if(rows.length<2||rows.length>4)return null;
+    var open=rows[0].charAt(0),close=rows[rows.length-1].slice(-1),pairs={"「":"」","『":"』","（":"）","(" : ")"};
+    if(!r57Has(pairs,open)||pairs[open]!==close)return null;
+    rows[0]=rows[0].slice(1);rows[rows.length-1]=rows[rows.length-1].slice(0,-1);
+    if(rows.some(function(row){return !row.trim()||row!==row.trim()||row.length>300||
+       !isJapanese(row)||/[「」『』（）()【】［］《》〈〉〔〕♡♥❤☆★♪♫♬]/.test(row)||actorNames[row];}))return null;
+    var flat=rows.join("");
+    return {raw:raw,flat:flat,count:rows.length,open:open,close:close};
+}
+function r58EnvelopeJoin(plan,value){
+    if(typeof value!=="string"||!validTranslation("ja",plan.flat,value,true))return null;
+    var rows=r49Reflow(value,plan.count);if(!rows)return null;
+    rows[0]=plan.open+rows[0];rows[rows.length-1]+=plan.close;
+    var out=rows.join("\n");
+    if(!acceptCache("ja",plan.raw,out,true,true))return null;
+    r58Stats.context++;return out;
+}
+function r58EnvelopeReady(plan){
+    var flat=cachedPart("ja",plan.flat);
+    return flat===null?null:r58EnvelopeJoin(plan,flat);
+}
+function r58EnvelopeTranslate(plan,priority){
+    return translatePreservingControls("ja",plan.flat,true,priority).then(function(value){
+        var out=r58EnvelopeJoin(plan,value);
+        if(out===null){
+            var until=rejectedKeys.get("ja\u0000"+plan.flat);
+            if(until)rejectedKeys.set("ja\u0000"+plan.raw,until);
+        }
+        return out;
+    });
+}
+function r58ContextPage(raw){
+    var h=speakerHeader(raw);
+    return !!r58EnvelopePlan(h?h.body:raw);
+}
+function r58StaticActor(raw){
+    // Only display an unchanged database actor whose identity is also used
+    // in a typed speaker header. No custom player name is rewritten.
+    return r58Enabled()&&!inputFormActive()&&r48JapaneseLocale()&&!!r58People[raw]&&
+        !!r48ActorIdentities[raw]&&!!r58ReadPerson(raw);
+}
