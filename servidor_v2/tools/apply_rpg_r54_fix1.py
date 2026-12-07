@@ -36,6 +36,8 @@ def apply(root=ROOT):
     p=once(p,'    if(group.kind==="icons"){\n        var n=Number(name.slice(3))','    if(group.kind==="help")return r55HelpRects(group,name,w,h);\n    if(group.kind==="icons"){\n        var n=Number(name.slice(3))')
     p=once(p,'            rect(81,139,72,19,"Exp.","#ffffff","#111111",17),',
         '            rect(81,139,72,19,"Exp.","#ffffff","#111111",17),\n            rect(87,186,76,18,"Enciclopedia","#d5bf96","#17120c",12),')
+    p=once(p,'    return priorityQueueAt<priorityQueue.length||prefetchQueueAt<prefetchQueue.length;',
+        '    return r55Urgent.some(function(item){return item.status==="queued";})||priorityQueueAt<priorityQueue.length||prefetchQueueAt<prefetchQueue.length;')
     p=once(p,'function takePriorityPrefetch(){\n    while(priorityQueueAt<priorityQueue.length){',
         'function takePriorityPrefetch(){\n    var urgent=r55TakeUrgent();if(urgent)return urgent;\n    while(priorityQueueAt<priorityQueue.length){')
     p=once(p,'hookAuthoredMZ();r54InstallPictures();hookRemNative();',

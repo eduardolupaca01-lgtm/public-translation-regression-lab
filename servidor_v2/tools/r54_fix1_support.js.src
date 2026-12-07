@@ -107,6 +107,7 @@ function r55InstallEventLookahead(){
     if(typeof setup==="function"&&!setup._iaR55){
         var a=function(){
             var out=setup.apply(this,arguments);
+            r55Seen.delete(this);
             try{r55PrepareEvent(this,integer(this._index)?this._index:0);}catch(_){state.errors++;}
             return out;
         };

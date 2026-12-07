@@ -30,7 +30,7 @@ def r55_fraction_surface(original,out):
         expressions=[_R55_NUMWORDS[n]+r"\s+de\s+cada\s+"+_R55_NUMWORDS[d]]
         if n==1:
             for label in _R55_ORDINALS.get(d,()):
-                expressions.append(r"(?:(?:un|una|la|el)\s+)?"+re.escape(label))
+                expressions.append(r"(?:un|una|la|el)\s+"+re.escape(label))
         pattern=r"(?:"+"|".join(expressions)+r")"
     hits=list(re.finditer(r"(?<!\w)"+pattern+r"(?!\w)",out,re.I))
     if len(hits)!=1:return out
