@@ -1,10 +1,10 @@
 async function testR60NamedWorkerContract(){
     const raw="ミナ：\n「明日はルナと\n図書館に行きます」",flat="明日はルナと図書館に行きます";
-    const prepared="明日は Luna と図書館に行きます";
-    const typed="IA_RPG_NAMES_V1:"+JSON.stringify([prepared,["Luna"]]);
+    const prepared="明日は Runa と図書館に行きます";
+    const typed="IA_RPG_NAMES_V1:"+JSON.stringify([prepared,["Runa"]]);
     const f=fixture(0,{mz:true,testHooks:true,batch:true,namedRpg:true,nativePaint:true,responses:{
-        [prepared]:"Mañana iré con Luluna a la biblioteca.",
-        [typed]:"Mañana iré a la biblioteca con Luna."
+        [prepared]:"Mañana iré con Ruruna a la biblioteca.",
+        [typed]:"Mañana iré a la biblioteca con Runa."
     },configure(c){
         c.$dataSystem={locale:"ja_JP"};c.$dataActors=[null,{id:1,name:"ミナ"}];
         function Interpreter(){this.calls=0;}
@@ -16,13 +16,13 @@ async function testR60NamedWorkerContract(){
     const c=f.context,q=c.window.__IA_TRADUCTORA_TEST__;
     q.r57Header("ルナ：\n「こんにちは」",true);q.r57Header(raw,true);
     assert.equal(q.r60Wire(flat),typed);
-    assert.equal(q.r59Cache(flat,"Mañana iré con Luluna a la biblioteca."),false);
+    assert.equal(q.r59Cache(flat,"Mañana iré con Ruruna a la biblioteca."),false);
     const commands=[{code:101,parameters:["",0,0,2,""]},...raw.split("\n").map(v=>({code:401,parameters:[v]}))];
     const original=JSON.stringify(commands),i=new c.Game_Interpreter();i.setup(commands);i.command101();
     const end=Date.now()+4500;
     while(Date.now()<end&&!q.r49Ready(raw))await wait(25);
     const rendered=q.r49Ready(raw);
-    assert.equal(rendered,"Mina：\n「Mañana iré a\nla biblioteca con Luna.」");
+    assert.equal(rendered,"Mina：\n「Mañana iré a\nla biblioteca con Runa.」");
     assert.equal(f.posts.filter(p=>p.text===typed).length,1);
     assert.equal(f.posts.filter(p=>p.text===prepared).length,0,"legacy poisoned worker key must not be requested");
     assert.equal(JSON.stringify(commands),original);assert.equal(i.calls,2);
