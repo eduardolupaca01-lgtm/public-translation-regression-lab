@@ -34,5 +34,15 @@ def main():
              "quality":reason},ensure_ascii=True),flush=True)
     for i,src in failed:diagnostic(n,src)
     if failed:raise RuntimeError("R49_FIX2_REAL_OPUS_CASES_"+",".join(str(i+1) for i,_ in failed))
+    # Separate authored, neutral prose exercises both Unicode variants
+    # and a number without exceeding the six-item worker batch limit.
+    decorated=["おはようございます❤　今日はいい天気ですね❤","120センチの旗♥が風で揺れます♥"]
+    values=n.translate_many("ja",decorated)
+    for i,(src,out) in enumerate(zip(decorated,values)):
+        reason=ia.r50_quality_reason("ja",src,out)
+        print("R50_FIX1_AUTHORED_ORNAMENT "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
+        if reason or ia.r51_ornament_signature(src)!=ia.r51_ornament_signature(out):
+            diagnostic(n,src)
+            raise RuntimeError("R50_FIX1_REAL_ORNAMENT_"+str(i+1))
     print("R49_FIX2_REAL_PINNED_OPUS_PREFLIGHT_PASS",flush=True)
 if __name__=="__main__":main()

@@ -1,0 +1,124 @@
+// R50 Fix1: only ordinary Japanese ornamented prose and the verified
+// BattlePictureLog display contract. No game data or event mutation.
+var r51Stats={inventory:0,painted:0,late:0,ornamentRejected:0};
+var r51BattleLines=new Set();
+function r51OrnamentSignature(raw){
+    return (String(raw).match(/[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?/g)||[]).join("\u0001");
+}
+function r51PlainOrnamented(raw){
+    return typeof raw==="string"&&raw.length<=300&&raw.length>=3&&
+        isJapanese(raw)&&/[♡♥❤☆★♪♫♬]/.test(raw)&&
+        !/[\r\n\\\x1b<>{}\[\]%]/.test(raw);
+}
+function r51OrnamentsValid(raw,shown){
+    var rows=raw.split("\n"),values=shown.split("\n");
+    if(rows.length!==values.length)return false;
+    for(var i=0;i<rows.length;i++){
+        if(r51PlainOrnamented(rows[i])&&r51OrnamentSignature(rows[i])!==r51OrnamentSignature(values[i]))return false;
+    }
+    return true;
+}
+function r51BattleSafe(raw){
+    if(!r42Safe(raw)||!hasJapaneseProse(raw)||r42Identity(raw))return false;
+    try{
+        var a=typeof $gameActors!=="undefined"&&$gameActors&&typeof $gameActors.actor==="function"?$gameActors.actor(1):null;
+        var name=a&&typeof a.name==="function"?a.name():null;
+        return !(name&&raw.indexOf(name)>=0);
+    }catch(_){return false;}
+}
+function r51BattlePictureRows(list,index){
+    if(!pluginEnabled(/^BattlePictureLog$/)||!Array.isArray(list)||!list[index]||list[index].code!==108||
+       !Array.isArray(list[index].parameters)||typeof list[index].parameters[0]!=="string"||
+       list[index].parameters[0].trim()!=="<BattlePictureLog>")return null;
+    var rows=[],total=0,i=index+1;
+    for(;i<list.length&&list[i]&&list[i].code===408;i++){
+        var value=list[i].parameters&&list[i].parameters[0];
+        if(typeof value!=="string"||rows.length>=16||(total+=value.length)>1800)return null;
+        if(value.trim())rows.push(value.trim());
+    }
+    // This plugin only consumes a marked comment immediately before Show
+    // Picture. Arbitrary notes, paths and non-display comments stay private.
+    if(!list[i]||list[i].code!==231||!rows.length)return null;
+    return rows;
+}
+function r51RememberBattleLine(raw,priority){
+    if(!r51BattleSafe(raw))return;
+    if(r51BattleLines.size<4096)r51BattleLines.add(raw);
+    r22Remember(raw,!!priority,"message");
+}
+function r51RememberBattlePicture(list,index,priority){
+    var rows=r51BattlePictureRows(list,index);
+    if(!rows)return;
+    rows.forEach(function(row){r51RememberBattleLine(row,priority);});
+    r51Stats.inventory++;
+}
+function r51BattleCurrent(win,ticket,index){
+    return !!ticket&&typeof SceneManager!=="undefined"&&SceneManager._scene===ticket.scene&&
+        !!ticket.scene&&win.contents===ticket.bitmap&&win._lines===ticket.lines&&
+        win._lines[index]===ticket.raw&&win.visible!==false&&win.openness!==0&&!inputFormActive();
+}
+function r51RequestBattleLine(win,index,raw){
+    if(!state.connected||!win.contents||typeof SceneManager==="undefined"||!SceneManager._scene){
+        firstViewRequest("ja",raw);return;
+    }
+    var queue=win._iaR49BattlePending||(win._iaR49BattlePending=new Map());
+    var existing=queue.get(raw);
+    if(existing){
+        if(existing.r51&&existing.lines===win._lines&&existing.bitmap===win.contents&&existing.indexes.indexOf(index)<0&&existing.indexes.length<8)
+            existing.indexes.push(index);
+        return;
+    }
+    if(queue.size>=8||rejectedKeys.get("ja\u0000"+raw)>Date.now())return;
+    var ticket={r51:true,raw:raw,scene:SceneManager._scene,bitmap:win.contents,lines:win._lines,indexes:[index]};
+    queue.set(raw,ticket);
+    Promise.resolve(requestVisible("ja",raw)).then(function(value){
+        if(queue.get(raw)===ticket)queue.delete(raw);
+        if(typeof value!=="string"||!validTranslation("ja",raw,value,true))return;
+        setTimeout(function(){
+            ticket.indexes.forEach(function(row){
+                if(r51BattleCurrent(win,ticket,row)){
+                    // Repaint the original indexed line only. Do not call
+                    // addText, refresh, wait or any event/interpreter action.
+                    try{win.drawLineText(row);r51Stats.late++;}catch(_){state.errors++;}
+                }
+            });
+        },0);
+    },function(){if(queue.get(raw)===ticket)queue.delete(raw);state.errors++;});
+}
+function r51InstallBattlePictureLog(){
+    if(!pluginEnabled(/^BattlePictureLog$/)||typeof Window_BattleLog==="undefined")return;
+    var p=Window_BattleLog.prototype;
+    if(!p||typeof p.addBattlePictureLogText!=="function"||typeof p.drawLineText!=="function"||
+       typeof p.createTextState!=="function"||p.drawLineText._iaR51)return;
+    var add=p.addBattlePictureLogText,draw=p.drawLineText,create=p.createTextState;
+    p.addBattlePictureLogText=function(raw){
+        try{r51RememberBattleLine(raw,true);}catch(_){}
+        return add.apply(this,arguments);
+    };
+    p.createTextState=function(raw){
+        var ticket=this._iaR51Paint;
+        if(ticket&&ticket.raw===raw&&typeof ticket.shown==="string"&&ticket.shown!==raw){
+            var args=Array.prototype.slice.call(arguments);args[0]=ticket.shown;
+            // Preserve the plugin's native style/width/coordinates and
+            // let its original text-state creation process the controls.
+            return create.apply(this,args);
+        }
+        return create.apply(this,arguments);
+    };
+    var wrapped=function(index){
+        var previous=this._iaR51Paint,ticket=null;
+        try{
+            var raw=Array.isArray(this._lines)&&integer(index)?this._lines[index]:null;
+            if(!inputFormActive()&&!identityDrawDepth&&!this._iaOwnSurface&&!this._iaNameSurface&&
+               !cte.enabled&&r51BattleLines.has(raw)&&r51BattleSafe(raw)){
+                var shown=readyText("ja",raw);
+                if(shown!==null&&validTranslation("ja",raw,shown,true)){
+                    ticket={raw:raw,shown:shown};r51Stats.painted++;
+                }else r51RequestBattleLine(this,index,raw);
+            }
+        }catch(_){state.errors++;}
+        this._iaR51Paint=ticket;
+        try{return draw.apply(this,arguments);}finally{this._iaR51Paint=previous;}
+    };
+    wrapped._iaR51=true;p.drawLineText=wrapped;
+}

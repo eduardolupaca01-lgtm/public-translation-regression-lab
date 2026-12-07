@@ -59,20 +59,23 @@ def run(a,mode):
         system=content/"data"/"System.json";system.write_text('{"locale":"ja_JP","startMapId":1}',encoding="utf8")
         original={p:p.read_bytes() for p in [registry,system,root/"Game.exe"]}
         out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
-        check("RPG-MVMZ-R50-JA-20261206" in out,"R49_INSTALL_IDENTITY")
+        check("RPG-MVMZ-R50-JA-FIX1-20261206" in out,"R49_INSTALL_IDENTITY")
         plugin=root/"js"/"plugins"/"IATraductora.js"
         owner=json.loads((root/"IA Traductora"/"owner-v1.json").read_text("utf8"))
         check(hashlib.sha256(plugin.read_bytes()).hexdigest()==owner["plugin_sha256"],"R49_INSTALLED_PLUGIN_SHA")
-        check(b'RPG-MVMZ-R50-JA-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
+        check(b'RPG-MVMZ-R50-JA-FIX1-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
         worker=root/"IA Traductora"/".local"/"Rpg"/"engine"/"IATraductora.exe"
         check(hashlib.sha256(worker.read_bytes()).hexdigest()==owner["worker_sha256"],"R49_INSTALLED_WORKER_SHA")
         texts=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。","2周目は難易度が上がります。","1週目のゲームです。"]
-        payload={"source":"ja","target":"es","texts":texts}
+        texts.extend(["おはようございます❤　今日はいい天気ですね❤","120センチの旗♥が風で揺れます♥"])
+        payloads=[{"source":"ja","target":"es","texts":texts[i:i+6]} for i in range(0,len(texts),6)]
+        def batch(desc):
+            return [row for payload in payloads for row in request(desc,"/translate_batch",payload)["results"]]
         parent,process,desc=launch(worker,root)
         try:
             check(request(desc,"/status")["active"],"R49_WORKER_NOT_ACTIVE")
             start=time.monotonic()
-            cold=request(desc,"/translate_batch",payload)["results"]
+            cold=batch(desc)
             elapsed=round((time.monotonic()-start)*1000)
             check(len(cold)==len(texts),"R49_COLD_BATCH_LENGTH")
             values=[v.get("translated") for v in cold]
@@ -81,7 +84,8 @@ def run(a,mode):
                 print("R49_FIX2_PACKAGED_CASE "+json.dumps({"case":i+1,"result":cold[i]},ensure_ascii=True),flush=True)
                 check(validate(src,value),"R49_REAL_OPUS_CASE_"+str(i+1))
                 if i==1:check(re.search(r"regal|obsequi|present|don",value,re.I),"R49_REAL_OPUS_GIFT_CONTEXT")
-                if i>=3:check(not re.search(r"\bsemanas?\b",value,re.I),"R50_PLAYTHROUGH_CONTEXT")
+                if i in (3,4):check(not re.search(r"\bsemanas?\b",value,re.I),"R50_PLAYTHROUGH_CONTEXT")
+                if i>=5:check(re.findall(r"[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?",src)==re.findall(r"[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?",value),"R50_FIX1_PACKAGED_ORNAMENTS")
                 if i==3:check(re.search(r"(?:m[aá]s\s+(?:dif[ií]cil|complicad[oa]|exigente)|(?:dificultad|nivel|desaf[ií]o).{0,70}(?:aument|sub|increment|mayor|m[aá]s\s+alt)|(?:aument|sub|increment|mayor|m[aá]s\s+alt).{0,70}(?:dificultad|nivel|desaf[ií]o))",value,re.I),"R50_DIFFICULTY_CONTEXT")
         finally:stop(parent,process)
         db=root/"IA Traductora"/".local"/"Rpg"/"cache"/"translation-memory-v2.sqlite3"
@@ -90,7 +94,7 @@ def run(a,mode):
             check(c.execute("SELECT COUNT(*) FROM translations").fetchone()[0]>=len(texts),"R49_CACHE_MISSING")
         parent,process,desc=launch(worker,root)
         try:
-            warm=request(desc,"/translate_batch",payload)["results"]
+            warm=batch(desc)
             check([v.get("translated") for v in warm]==values,"R49_CACHE_RESTART_MISMATCH")
             check(request(desc,"/status")["translated"]==0,"R49_WARM_REINFERENCE")
         finally:stop(parent,process)
