@@ -36,10 +36,16 @@ def apply(root=ROOT):
         '    var header58=r58HeaderLabel(text);if(header58!==null)return header58;\n    var name63=!identity?r63NameCall(text):null;if(name63!==null)return name63;')
     p=once(p,'    var header=r62MvHeader(raw,true);if(!header||!header.body.trim())return null;',
         '    var header=r62MvHeader(raw,true)||r63UnadornedPlan(raw);if(!header||!header.body.trim())return null;')
+    p=once(p,'hideLate(this);this._iaSourceMessage=null;',
+        'hideLate(this);this._iaSourceMessage=null;this._iaR63FitScope=null;')
     p=once(p,'if(source==="ja"&&r58ContextPage(text))projection={message:$gameMessage,raw:rawText,text:old,used:false,r59Native:true};',
-        'if(source==="ja"&&(r58ContextPage(text)||r63VisualPlan(old)))projection={message:$gameMessage,raw:rawText,text:old,used:false,r59Native:true};')
+        'if(source==="ja"&&r63VisualPlan(old))this._iaR63FitScope={r59Native:true,text:old};\n                        if(source==="ja"&&r58ContextPage(text))projection={message:$gameMessage,raw:rawText,text:old,used:false,r59Native:true};')
+    p=once(p,'finally{tsvProjection=previousProjection;bindNativeMessageBitmap(this);}',
+        'finally{tsvProjection=previousProjection;this._iaR63FitScope=null;bindNativeMessageBitmap(this);}')
     p=once(p,'try{return newPage.apply(this,arguments);}finally{bindNativeMessageBitmap(this);}',
-        'try{var out=newPage.apply(this,arguments);r63FitNative(this,arguments[0],tsvProjection);return out;}finally{bindNativeMessageBitmap(this);}')
+        'try{var out=newPage.apply(this,arguments);r63FitNative(this,arguments[0],tsvProjection&&tsvProjection.r59Native?tsvProjection:this._iaR63FitScope);return out;}finally{bindNativeMessageBitmap(this);}')
+    p=once(p,'        "MV: "+r62Stats.pages+" · NPC: "+(r62Stats.npc+r62Stats.npcLate)+" · Estado: "+r62Stats.status+" · Actor: "+r62Stats.actor,',
+        '        "MV: "+r62Stats.pages+" · NPC: "+(r62Stats.npc+r62Stats.npcLate)+" · Estado: "+r62Stats.status+" · Actor: "+r62Stats.actor,\n        "Ajuste MV: "+r63Stats.fit+" · Sin cabida: "+r63Stats.fitDenied+" · Vocativos: "+r63Stats.names,')
     p=once(p,'        r62Plan:r62PagePlan,','        r63NameCall:r63NameCall,r63FitRows:r63FitRows,r63Stats:r63Stats,\n        r62Plan:r62PagePlan,')
     w=source(WORKER)
     w=once(w,'def r55_numeric_surface(lang,original,out):',source("tools/r63_japanese_worker.py.src")+'\ndef r55_numeric_surface(lang,original,out):')
