@@ -1,0 +1,89 @@
+// R63: name-only speech and bounded native MV visual layout.
+// These helpers never edit saved actor identities, event commands, or the journal.
+var r63Stats={names:0,plain:0,fit:0,fitDenied:0};
+function r63NameCall(raw){
+    if(!r58Enabled()||inputFormActive()||typeof raw!=="string"||raw.length>80||
+       !/[…‥！？!?]/.test(raw)||!isJapanese(raw)||/[\r\n\\\x1b<>{}\[\]]/.test(raw))return null;
+    var prepared=prepareNamedDialogue(raw,"ja");
+    if(prepared.needed.length!==1)return null;
+    var name=prepared.needed[0],at=prepared.text.indexOf(name);
+    if(at<0||prepared.text.indexOf(name,at+name.length)>=0)return null;
+    var before=prepared.text.slice(0,at),after=prepared.text.slice(at+name.length);
+    // A bare authored name with expressive punctuation is a complete
+    // utterance. Do not submit punctuation-only remnants to OPUS.
+    if(!/^[ \t\u3000…‥！？!?。、「『（]*$/.test(before)||
+       !/^[ \t\u3000…‥！？!?。、」』）]*$/.test(after))return null;
+    r63Stats.names++;
+    return before.replace(/[ \t\u3000]/g,"")+name+after.replace(/[ \t\u3000]/g,"");
+}
+function r63UnadornedPlan(raw){
+    if(!r58Enabled()||typeof raw!=="string"||raw.indexOf("\n")<0||
+       /[\r\\\x1b<>{}\[\]%]/.test(raw)||speakerHeader(raw)||
+       r49ContextPlan(raw)||r58EnvelopePlan(raw))return null;
+    var rows=raw.split("\n");
+    if(rows.length<2||rows.length>4||rows.some(function(row){
+        return !row.trim()||!isJapanese(row)||actorNames[row.trim()];
+    }))return null;
+    // Only the layout cases missed by both previous contextual planners.
+    if(!rows.some(function(row){return row!==row.trim()||/^[「『（(【［]/.test(row.trim());}))return null;
+    return {tag:"",body:raw};
+}
+function r63VisualPlan(raw){
+    if(isMZ||!r58Enabled()||inputFormActive()||typeof raw!=="string"||
+       raw.length>1800||!raw.trim())return null;
+    var parsed=nativeRenderParts(raw);
+    if(!parsed||parsed.alignment||parsed.parts.some(function(p){return p.icon!==undefined||p.color!==null;}))return null;
+    if(/[\r\\\x1b<>{}\[\]\t\f]/.test(parsed.flat)||isJapanese(parsed.flat))return null;
+    var rows=parsed.flat.split("\n");
+    return rows.length<=4&&rows.every(function(row){return !!row.trim();})?parsed:null;
+}
+function r63FitRows(text,width,count,measure){
+    if(typeof text!=="string"||!text.trim()||!isFinite(width)||width<=0||count<1||count>4||
+       /[\r\\\x1b<>{}\[\]\t\f]/.test(text))return null;
+    var source=text.split("\n");
+    if(source.length>count)return null;
+    function fits(row){var w=Number(measure(row));return isFinite(w)&&w>=0&&w<=width;}
+    if(source.every(fits))return source;
+    var words=text.trim().split(/\s+/),rows=[],row="";
+    if(words.length>500)return null;
+    for(var i=0;i<words.length;i++){
+        var candidate=row?row+" "+words[i]:words[i];
+        if(fits(candidate))row=candidate;
+        else{
+            if(!row||!fits(words[i]))return null;
+            rows.push(row);row=words[i];
+            if(rows.length>=count)return null;
+        }
+    }
+    if(row)rows.push(row);
+    return rows.length<=count&&rows.join(" ").replace(/\s+/g," ").trim()===text.replace(/\s+/g," ").trim()?rows:null;
+}
+function r63FitNative(win,ts,scope){
+    if(!scope||!scope.r59Native||!ts||ts.index!==0||typeof ts.text!=="string")return;
+    var parsed=r63VisualPlan(scope.text),b=win.contents;
+    if(!parsed||!b||typeof b.measureTextWidth!=="function"||
+       plainCompare(ts.text)!==plainCompare(parsed.flat)||
+       /[\r\\\x1b<>{}\[\]\t\f]/.test(ts.text)||isJapanese(ts.text))return;
+    var left=typeof ts.left==="number"?ts.left:ts.x,top=ts.y,rows=ts.text.split("\n"),size=Number(b.fontSize);
+    var width=b.width-left-Math.max(4,Math.ceil(Number(b.outlineWidth)||0)+2);
+    if(!isFinite(left)||left<0||!isFinite(top)||top<0||!isFinite(ts.height)||ts.height<8||
+       !isFinite(size)||size<16||size>96||rows.length>4||top+rows.length*ts.height>b.height||width<32)return;
+    var original=ts.text,fit=null;
+    try{
+        var measure=function(v){return b.measureTextWidth(v);};
+        if(rows.every(function(v){return measure(v)<=width;}))return;
+        var minimum=Math.max(16,Math.ceil(size*.8));
+        // Keep original row capacity and preserve every word. The native
+        // newPage already reset the font; the next newPage will do so again.
+        for(var n=size;n>=minimum;n--){
+            b.fontSize=n;
+            fit=r63FitRows(original,width,rows.length,measure);
+            if(fit)break;
+        }
+        if(fit){ts.text=fit.join("\n");r63Stats.fit++;return;}
+        b.fontSize=size;r63Stats.fitDenied++;
+    }catch(error){
+        b.fontSize=size;ts.text=original;r63Stats.fitDenied++;
+        r59Fault("MV_FIRST_FIT",error);
+    }
+}

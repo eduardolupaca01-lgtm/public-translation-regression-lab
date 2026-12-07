@@ -5,7 +5,7 @@ import argparse,hashlib,json,re,secrets,subprocess,time
 from pathlib import Path
 from probe_r51_nw_runtime import get_runtime,qa_directory
 from probe_rpg_r49_package import check,invoke
-BUILD="RPG-MVMZ-R54-JA-FIX8-20261207"
+BUILD="RPG-MVMZ-R54-JA-FIX9-20261207"
 BOOT=r"""
 const fs=nw.require("fs"),path=nw.require("path"),crypto=nw.require("crypto");
 var content=path.dirname(process.execPath),state={errors:0};

@@ -1,0 +1,19 @@
+# RPG-only recovery of an exact Japanese half-year quantity and informal
+# copula spellings. Preserve the source key; no guessed numeric values.
+def r63_half_year_surface(lang,original,out):
+    if lang!="ja" or not isinstance(original,str) or not isinstance(out,str):return out
+    if original.count("半年")!=1 or re.search(r"[0-9０-９]",original):return out
+    if re.findall(r"\d+(?:[.,]\d+)*",out)!=["6"]:return out
+    hits=list(re.finditer(r"(?<![\d.,])6\s+meses\b",out,re.I))
+    if len(hits)!=1:return out
+    h=hits[0]
+    return out[:h.start()]+"seis"+out[h.start()+1:]
+def r63_colloquial_variants(original):
+    if not isinstance(original,str) or not 4<=len(original)<=400 or re.search(r"[\r\n\\\x1b<>{}\[\]%]",original):return []
+    # A complete informal copula followed by a question/ending. Do not
+    # normalize a lexical occurrence of the katakana inside another word.
+    normalized=re.sub(r"(?:って(?:事|こと))(?:っス|ッス|っす)(?=か(?:[！？!?…‥。]|$)|[！？!?…‥。]|$)",
+                      "ということです",original)
+    normalized=re.sub(r"(?:っス|ッス|っす)(?=か(?:[！？!?…‥。]|$)|[！？!?…‥。]|$)",
+                      "です",normalized)
+    return [normalized] if normalized!=original else []

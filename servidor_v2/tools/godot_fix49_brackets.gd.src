@@ -1,0 +1,28 @@
+# Literal Japanese text, not arbitrary BBCode, resource paths or templates.
+func _ja_literal_bracket(s: String) -> bool:
+    if s.length()<2 or s.length()>160 or not _plain(s.strip_edges()):
+        return false
+    for c in ["[","]","{","}","\\","\r","\n","\t","<",">","=","/",":","%"]:
+        if s.contains(c):
+            return false
+    for i in range(s.length()):
+        var cp=s.unicode_at(i)
+        if (cp>=0x3040 and cp<=0x30ff) or (cp>=0x3400 and cp<=0x9fff):
+            return true
+    return false
+
+func _ja_envelope(s: String) -> Dictionary:
+    var pairs={"「":"」","『":"』","【":"】","［":"］","（":"）","〈":"〉","《":"》"}
+    if s.length()<4 or s.length()>162:
+        return {}
+    var opening=s.substr(0,1)
+    if not pairs.has(opening) or not s.ends_with(String(pairs[opening])):
+        return {}
+    var core=s.substr(1,s.length()-2)
+    if not _ja_literal_bracket(core):
+        return {}
+    var parts: Array=[{"literal":opening}]
+    if not _piece(parts,core):
+        return {}
+    parts.append({"literal":pairs[opening]})
+    return {"parts":parts,"parsed":s,"ja_literal":true}
