@@ -73,9 +73,16 @@ def run(a,mode):
         payloads=[{"source":"ja","target":"es","texts":texts[i:i+6]} for i in range(0,len(texts),6)]
         def batch(desc):
             return [row for payload in payloads for row in request(desc,"/translate_batch",payload)["results"]]
+        named_text="明日は Luna と図書館に行きます。"
+        named_wire="IA_RPG_NAMES_V1:"+json.dumps([named_text,["Luna"]],ensure_ascii=False,separators=(",",":"))
+        named_payload={"source":"ja","target":"es","text":named_wire}
         parent,process,desc=launch(worker,root)
         try:
-            check(request(desc,"/status")["active"],"R49_WORKER_NOT_ACTIVE")
+            status=request(desc,"/status")
+            check(status["active"],"R49_WORKER_NOT_ACTIVE")
+            check(status.get("named_rpg") is True,"R60_PACKAGED_NAMED_CAPABILITY")
+            named_value=request(desc,"/translate",named_payload).get("translated")
+            check(validate(named_text,named_value) and re.search(r"(?<!\w)Luna(?!\w)",named_value,re.I) and re.search(r"biblioteca",named_value,re.I),"R60_PACKAGED_NAMED_TRANSLATION")
             start=time.monotonic()
             cold=batch(desc)
             elapsed=round((time.monotonic()-start)*1000)
@@ -98,9 +105,11 @@ def run(a,mode):
         with closing(sqlite3.connect(db.resolve(strict=True).as_uri()+"?mode=ro",uri=True)) as c:
             check(c.execute("PRAGMA quick_check").fetchone()==("ok",),"R49_CACHE_INTEGRITY")
             check(c.execute("SELECT COUNT(*) FROM translations").fetchone()[0]>=len(texts),"R49_CACHE_MISSING")
+            check(c.execute("SELECT translated FROM translations WHERE source=? AND original=?",("ja",named_wire)).fetchone()==(named_value,),"R60_PACKAGED_TYPED_KEY_NOT_PERSISTED")
         parent,process,desc=launch(worker,root)
         try:
             warm=batch(desc)
+            check(request(desc,"/translate",named_payload).get("translated")==named_value,"R60_PACKAGED_NAMED_WARM_MISMATCH")
             check([v.get("translated") for v in warm]==values,"R49_CACHE_RESTART_MISMATCH")
             check(request(desc,"/status")["translated"]==0,"R49_WARM_REINFERENCE")
         finally:stop(parent,process)

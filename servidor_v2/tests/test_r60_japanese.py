@@ -37,4 +37,23 @@ class TypedNames(unittest.TestCase):
         text="明日は Luna と図書館に行きます。";k=wire(text,["Luna"]);f=Fake()
         self.assertEqual(ia.r60_named_neural(f,k,ia.r60_decode(k)),"Mañana iré a la biblioteca con Luna.")
         self.assertEqual(f.calls[0][1],{text:["Luna"]})
+    def test_old_sqlite_bad_key_never_reused(self):
+        import hashlib,tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"IA Traductora"/".local"/"Rpg").mkdir(parents=True)
+            memory=ia.TranslationMemory(root)
+            raw="明日は Luna と図書館に行きます。"
+            typed=wire(raw,["Luna"])
+            old="Mañana iré con Lunana a la biblioteca."
+            good="Mañana iré a la biblioteca con Luna."
+            key=lambda value:hashlib.sha256(("ja\0"+value).encode()).hexdigest()
+            try:
+                self.assertTrue(memory.put(key(raw),"ja",raw,old))
+                memory.r50_rpg=True
+                self.assertIsNone(memory.get(key(typed),"ja",typed))
+                self.assertFalse(memory.put(key(typed),"ja",typed,old))
+                self.assertTrue(memory.put(key(typed),"ja",typed,good))
+                self.assertEqual(memory.get(key(typed),"ja",typed),good)
+                self.assertEqual(memory.get(key(raw),"ja",raw),old)
+            finally:memory.close()
 if __name__=="__main__":unittest.main()
