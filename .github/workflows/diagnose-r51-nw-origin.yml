@@ -1,0 +1,26 @@
+name: R51 actual NW startup diagnosis (no game or models)
+on:
+  push:
+    branches:
+      - diagnostic/r51-nw-origin-fix3-20261206
+    paths:
+      - 'servidor_v2/tools/diagnose_r51_nw_origin.py'
+      - '.github/workflows/diagnose-r51-nw-origin.yml'
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Capture actual NW.js origin and unchanged adapter failure code
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/diagnose_r51_nw_origin.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip")
+          if ($LASTEXITCODE -ne 0) { throw "R51_ORIGIN_DIAGNOSIS_FAILED" }
