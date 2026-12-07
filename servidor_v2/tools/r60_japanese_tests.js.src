@@ -17,6 +17,7 @@ async function testR60NamedWorkerContract(){
     q.r57Header("ルナ：\n「こんにちは」",true);q.r57Header(raw,true);
     assert.equal(q.r60Wire(flat),typed);
     assert.equal(q.r59Cache(flat,"Mañana iré con Ruruna a la biblioteca."),false);
+    assert.equal(q.r59Cache(flat,"¡Runa!"),false,"old name-only UI cache must not prevent typed recovery");
     const commands=[{code:101,parameters:["",0,0,2,""]},...raw.split("\n").map(v=>({code:401,parameters:[v]}))];
     const original=JSON.stringify(commands),i=new c.Game_Interpreter();i.setup(commands);i.command101();
     const end=Date.now()+4500;

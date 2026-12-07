@@ -11,3 +11,12 @@ function r60WireText(source,prepared){
     var wire="IA_RPG_NAMES_V1:"+JSON.stringify([prepared.text,prepared.needed]);
     return wire.length<=1800?wire:prepared.text;
 }
+
+function r60NamedCoverage(prepared,out){
+    if(!prepared||!prepared.needed.length)return true;
+    if(!containsNames(out,prepared.needed))return false;
+    var names=prepared.needed.slice().sort(function(a,b){return b.length-a.length;}).map(function(n){return n.replace(/[.*+?^$()|[\]\\]/g,"\\$&");});
+    var rx=new RegExp("(^|[^A-Za-zÀ-ÖØ-öø-ÿ])(?:"+names.join("|")+")(?=$|[^A-Za-zÀ-ÖØ-öø-ÿ])","gi");
+    var source=prepared.text.replace(rx,"$1"),rest=String(out).replace(rx,"$1");
+    return (source.match(/[ぁ-ゖァ-ヶ\u3400-\u9fff]/g)||[]).length<3||/[A-Za-zÀ-ÖØ-öø-ÿ]{2,}/.test(rest);
+}

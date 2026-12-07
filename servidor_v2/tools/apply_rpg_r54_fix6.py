@@ -40,6 +40,8 @@ def apply(root=ROOT):
     p=once(p,'                        state.received++;resolve(cache.get(key));','                        if(wireText!==prepared.text)r60Stats.accepted++;\n                        state.received++;resolve(cache.get(key));')
     p=once(p,'/^(?:はい|ええ|うん|いや|まあ|ああ|悪い|ごめん|すまない|なるほど|よし|そうか|了解|大丈夫)[、。！？…]*$/.test(plan.rows[0])',
         '/^(?:はい|ええ|うん|いや|まあ|ああ|悪い|ごめん|すまない|なるほど|よし|そうか|了解|大丈夫)[、。！？…]*$/.test(plan.rows[0])||/(?:でしょ|でしょう|だろ|だろう|です|ます|だよ|だね|だった)$/.test(plan.rows[0])')
+    p=once(p,'        if(!containsNames(result,prepareNamedDialogue(visibleOriginal,source).needed))return false;',
+        '        if(!r60NamedCoverage(prepareNamedDialogue(visibleOriginal,source),result))return false;')
     p=once(p,'        r59Stats:r59Stats,','        r60Wire:function(raw){return r60WireText("ja",prepareNamedDialogue(raw,"ja"));},r60Stats:r60Stats,\n        r59Stats:r59Stats,')
     w=source(WORKER)
     w=once(w,'def r55_numeric_surface(lang,original,out):',source("tools/r60_named_worker.py.src")+'\ndef r55_numeric_surface(lang,original,out):')
