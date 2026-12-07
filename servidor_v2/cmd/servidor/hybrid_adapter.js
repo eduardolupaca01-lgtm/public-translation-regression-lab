@@ -3,7 +3,7 @@
  */
 (function(){
 "use strict";
-const BUILD="RPG-HYBRID-R51-FIX4-20261206";
+const BUILD="RPG-HYBRID-R51-FIX5-20261206";
 const FIXED=Object.freeze({"ニューゲーム":"Nueva partida","はじめから":"Nueva partida","つづきから":"Continuar","コンティニュー":"Continuar","ロード":"Cargar","セーブ":"Guardar","設定":"Ajustes","オプション":"Opciones","戻る":"Volver","閉じる":"Cerrar","はい":"Sí","いいえ":"No","ギャラリー":"Galería","難易度":"Dificultad","補正なし。":"Sin modificadores.","戦闘開始":"Iniciar combate","攻撃":"Atacar","防御":"Defender","逃げる":"Huir"});
 const JA=/[ぁ-ゖァ-ヺ\u3400-\u9fff\uff66-\uff9d]/;
 const ornaments=s=>(String(s).match(/[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?/g)||[]).join("\0");
@@ -38,7 +38,104 @@ function kana(raw){
  if(groups.some(g=>g.some(v=>!v)))return null;
  return groups.map(g=>g.join(" ")).join(" y ");
 }
+// Translate complete Japanese prose inside balanced display punctuation.
+const DISPLAY_PAIRS=Object.freeze({"「":"」","『":"』","（":"）","【":"】","《":"》","〈":"〉"});
+const SERIAL_DIGITS="〇一二三四五六七八九";
+function canonicalSerial(raw){
+ return raw.replace(/(^|[^〇零一二三四五六七八九十百千万0-9０-９])([〇零一二三四五六七八九]{2,8})(?=番|号)/g,
+  (all,lead,value)=>/[〇零]/.test(value)?lead+Array.from(value,c=>c==="零"?"0":String(SERIAL_DIGITS.indexOf(c))).join(""):all);
+}
+function outerPair(text){
+ const end=DISPLAY_PAIRS[text[0]];
+ if(!end||text[text.length-1]!==end)return false;
+ const stack=[];
+ for(let i=0;i<text.length;i++){
+  const c=text[i];
+  if(Object.prototype.hasOwnProperty.call(DISPLAY_PAIRS,c))stack.push(DISPLAY_PAIRS[c]);
+  else if(Object.values(DISPLAY_PAIRS).includes(c)){
+   if(stack.pop()!==c)return false;
+   if(!stack.length&&i!==text.length-1)return false;
+  }
+ }
+ return !stack.length;
+}
+function displayPlan(raw){
+ if(!safe(raw)||/[〔〕]/.test(raw))return null;
+ let body=raw,prefix="",suffix="";
+ for(let i=0;i<3&&outerPair(body);i++){
+  const inner=body.slice(1,-1),trim=inner.trim();
+  if(!safe(trim))break;
+  const start=inner.indexOf(trim);
+  prefix+=body[0]+inner.slice(0,start);
+  suffix=inner.slice(start+trim.length)+body[body.length-1]+suffix;
+  body=trim;
+ }
+ return {raw,source:canonicalSerial(body),prefix,suffix,canonical:canonicalSerial(raw)};
+}
+function displayResult(plan,value){
+ if(!plan||!valid(plan.source,value))return null;
+ const translated=plan.prefix+value.trim()+plan.suffix;
+ return valid(plan.canonical,translated)?translated:null;
+}
+// Descriptive roles, not a dictionary that guesses kanji personal names.
+const ROLE_NOUNS=Object.freeze({
+ "看守":["guardia","guardias"],"女職員":["empleada","empleadas"],"職員":["empleado","empleados"],
+ "女兵":["soldado","soldados"],"兵":["soldado","soldados"],"男":["hombre","hombres"],"女":["mujer","mujeres"],
+ "魔女":["bruja","brujas"],"客":["cliente","clientes"],"行商人":["mercader","mercaderes"],
+ "私兵":["soldado privado","soldados privados"],"近衛兵":["guardia real","guardias reales"],
+ "村人":["aldeano","aldeanos"],"店員":["dependiente","dependientes"],"神官":["sacerdote","sacerdotes"],
+ "衛兵":["guardia","guardias"],"兵士":["soldado","soldados"],"商人":["comerciante","comerciantes"]
+});
+const ROLE_LOCATIONS=Object.freeze({"町":"de la ciudad","村":"del pueblo","門":"de la puerta","王国":"del reino",
+ "砦":"del fuerte","関所":"del puesto de control","聖堂":"de la catedral","宿場":"de la posada",
+ "反乱軍":"del ejército rebelde","近衛":"de la guardia real","離宮":"del palacio"});
+function descriptiveRole(raw){
+ const m=/^(若い|年老いた|年かさの|別の)?(?:(町|村|門|王国|砦|関所|聖堂|宿場|反乱軍|近衛|離宮)の)?(看守|女職員|職員|女兵|兵士|兵|男|女|魔女|客|行商人|私兵|近衛兵|村人|店員|神官|衛兵|商人)(たち|達)?$/.exec(raw);
+ if(!m)return null;
+ const plural=!!m[4],female=/^(女|魔女)/.test(m[3]);
+ let value=ROLE_NOUNS[m[3]][plural?1:0];
+ if(m[1]==="若い")value+=plural?" jóvenes":" joven";
+ else if(m[1]==="年老いた"||m[1]==="年かさの")value+=plural?" mayores":" mayor";
+ else if(m[1]==="別の")value=(plural?(female?"Otras ":"Otros "):(female?"Otra ":"Otro "))+value;
+ if(m[2])value+=" "+ROLE_LOCATIONS[m[2]];
+ return value[0].toUpperCase()+value.slice(1);
+}
+function installNativeMessage(ui,doc,engine,upcoming){
+ if(!ui||typeof ui.msg!=="function"||ui.msg._iaR51Native)return null;
+ const original=ui.msg;
+ function projected(who,text){
+  const value=original.apply(this,arguments);
+  if(text!=null){
+   try{
+    // The native call owns portraits, colors, cursor and original state.
+    // Project only still-attached text nodes, never replay UI.msg.
+    for(const id of ["msgName","msgText"]){
+     const el=doc.getElementById(id);
+     if(el)for(const node of Array.from(el.childNodes||[])){
+      if(node.nodeType===3)engine.inspect(node);
+     }
+    }
+    if(upcoming)engine.warm(upcoming());
+   }catch(_){}
+  }
+  return value;
+ }
+ projected._iaR51Native=true;ui.msg=projected;
+ return {dispose(){if(ui.msg===projected)ui.msg=original;}};
+}
+function upcomingStoryTexts(story){
+ if(!story||!story.active||!story.data||!Array.isArray(story.data.nodes)||!Number.isInteger(story.idx))return [];
+ const out=[];
+ for(let i=Math.max(0,story.idx+1);i<Math.min(story.data.nodes.length,story.idx+35)&&out.length<8;i++){
+  const row=story.data.nodes[i];
+  if(row&&(row.op==="choice"||row.op==="goto"||row.op==="branch"||row.op==="end"))break;
+  if(row&&row.op==="say"&&typeof row.text==="string"&&displayPlan(row.text))out.push(row.text);
+ }
+ return out;
+}
+
 function role(raw){
+ const descriptive=descriptiveRole(raw);if(descriptive)return descriptive;
  const roles={"盗賊":["bandido","bandidos"],"山賊":["bandido","bandidos"],"泥棒":["ladrón","ladrones"],"兵士":["soldado","soldados"],"騎士":["caballero","caballeros"],"衛兵":["guardia","guardias"],"門番":["guardia","guardias"],"商人":["comerciante","comerciantes"],"冒険者":["aventurero","aventureros"],"旅人":["viajero","viajeros"],"召喚士":["invocador","invocadores"],"サモナー":["invocador","invocadores"],"メイド":["criada","criadas"]};
  const m=/^(下っ端|若い|年老いた)?(盗賊|山賊|泥棒|兵士|騎士|衛兵|門番|商人|冒険者|旅人|召喚士|サモナー|メイド)(サモナー|召喚士)?(おじさん|おばさん|たち|達)?(?:[ \u3000]*([A-ZＡ-Ｚ]))?$/.exec(raw);
  if(!m||!roles[m[2]])return null;
@@ -56,23 +153,26 @@ function role(raw){
 function createEngine(env){
  const root=env.root,cache=new Map(),waiting=new Map(),state=new WeakMap(),outSet=new Set(),rejected=new Map();
  let busy=false,timer=null,shown=0,failed=0,connected=false,stopped=false,scanTimer=null;
+ let dialogues=0,names=0,workerRejected=0,invalid=0,transport=0;const reasons=Object.create(null);
  const jobs=[],queued=new WeakSet(),initialKeys=new Set(),initialRejected=new Set();let observer=null;
- function status(){return {build:BUILD,connected,shown,failed,pending:waiting.size};}
+ function status(){return {build:BUILD,connected,shown,failed,pending:waiting.size,dialogues,names,workerRejected,invalid,transport,reasons:{...reasons}};}
  function initialProgress(){
   let ready=0,failed=0;
   initialKeys.forEach(k=>{if(cache.has(k))ready++;else if(initialRejected.has(k))failed++;});
   return {total:initialKeys.size,ready,failed,complete:ready+failed===initialKeys.size};
  }
- function prime(texts){
-  if(stopped||!Array.isArray(texts))return;
+ function prime(texts){queueWarm(texts,true);}
+ function warm(texts){queueWarm(texts,false);}
+ function queueWarm(texts,initial){
+  if(stopped||!Array.isArray(texts))return;let count=0;
   for(const raw of texts){
-   if(initialKeys.size>=24)break;
+   if((initial&&initialKeys.size>=24)||count>=24)break;
    if(!safe(raw)||(env.privateText&&env.privateText(raw)))continue;
    for(const part of raw.split(/\r\n|\n|\r/)){
-    if(initialKeys.size>=24)break;
+    if((initial&&initialKeys.size>=24)||count>=24)break;
     const key=part.trim();
-    if(!safe(key)||(env.privateText&&env.privateText(key)))continue;
-    if(!initialKeys.has(key))initialKeys.add(key);
+    if(!displayPlan(key)||(env.privateText&&env.privateText(key)))continue;
+    count++;if(initial&&!initialKeys.has(key))initialKeys.add(key);
     if(!cache.has(key)&&!initialRejected.has(key)&&!waiting.has(key)&&waiting.size<256&&!(rejected.get(key)>env.now()))waiting.set(key,[]);
    }
   }
@@ -83,6 +183,7 @@ function createEngine(env){
  function apply(n,entry,value){
   if(!alive(n)||state.get(n)!==entry||n.nodeValue!==entry.raw)return;
   n.nodeValue=value;entry.shown=value;outSet.add(value);if(outSet.size>8192)outSet.delete(outSet.values().next().value);shown++;
+  if(n.parentElement.closest("#msgText"))dialogues++;else if(n.parentElement.closest(speaker))names++;
  }
  function inspect(n){
   if(!alive(n))return;
@@ -97,8 +198,8 @@ function createEngine(env){
   // A text node is atomic. All its newline-separated visible strings
   // must be translated before applying; never modify HTML or callbacks.
   const parts=trim.split(/(\r\n|\n|\r)/);
-  const units=parts.filter(safe);
-  if(!units.length||units.some(s=>s.length>1800)||parts.some(s=>JA.test(s)&&!safe(s))||parts.length>17)return;
+  const units=parts.filter(s=>displayPlan(s)!==null);
+  if(!units.length||units.some(s=>s.length>1800)||parts.some(s=>JA.test(s)&&!displayPlan(s))||parts.length>17)return;
   const complete=entry.complete||(entry.complete=()=>{
    if(units.some(u=>!cache.has(u)))return;
    const v=parts.map(p=>cache.has(p)?cache.get(p):p).join("");
@@ -117,19 +218,21 @@ function createEngine(env){
   if(stopped||busy||!waiting.size)return;
   if(env.ready&&!env.ready()){schedule(500);return;}
   const keys=Array.from(waiting.keys()).sort((a,b)=>Number(waiting.get(b).length>0)-Number(waiting.get(a).length>0)).slice(0,3);busy=true;
-  Promise.resolve(env.translate(keys)).then(results=>{
+  const plans=keys.map(displayPlan);
+  Promise.resolve().then(()=>env.translate(plans.map(p=>p.source))).then(results=>{
    connected=true;keys.forEach((key,i)=>{
     const listeners=waiting.get(key)||[];waiting.delete(key);
-    const value=results&&results[i]&&results[i].translated;
-    if(valid(key,value)){
+    const row=results&&results[i],value=displayResult(plans[i],row&&row.translated);
+    if(value!==null){
      cache.set(key,value);if(cache.size>8192)cache.delete(cache.keys().next().value);
      listeners.forEach(fn=>fn());
-    }else{failed++;if(initialKeys.has(key))initialRejected.add(key);rejected.set(key,env.now()+60000);if(rejected.size>4096)rejected.delete(rejected.keys().next().value);}
+    }else{failed++;if(row&&typeof row.error==="string"&&/^IA_[A-Z0-9_]{1,90}$/.test(row.error)){workerRejected++;reasons[row.error]=(reasons[row.error]||0)+1;}else invalid++;
+     if(initialKeys.has(key))initialRejected.add(key);rejected.set(key,env.now()+60000);if(rejected.size>4096)rejected.delete(rejected.keys().next().value);}
    });
   },()=>{
    connected=false;
    // Release failed requests and permit retry on the next observation.
-   keys.forEach(key=>{waiting.delete(key);rejected.set(key,env.now()+3000);failed++;});
+   keys.forEach(key=>{waiting.delete(key);rejected.set(key,env.now()+3000);failed++;transport++;});
   }).finally(()=>{busy=false;if(waiting.size)schedule();});
  }
  function enqueue(n){if(!n||queued.has(n)||jobs.length>=512)return;queued.add(n);jobs.push(n);if(scanTimer===null)scanTimer=env.setTimeout(scan,0);}
@@ -150,7 +253,7 @@ function createEngine(env){
  }
  function retryVisible(){if(stopped)return;/* Retry untranslated live nodes only, bounded by the scanner. */enqueue(root);}
  function stop(){stopped=true;if(observer)observer.disconnect();waiting.clear();}
- return {start,stop,retryVisible,status,inspect,prime,initialProgress};
+ return {start,stop,retryVisible,status,inspect,prime,warm,initialProgress};
 }
 // The default NW.js application origin is chrome-extension://, not file://.
 // Admit only the installed local NW app, never an http(s) or foreign origin.
@@ -186,7 +289,7 @@ function initialStoryTexts(data,id){
  const out=[];
  for(let i=0;i<Math.min(doc.nodes.length,160)&&out.length<24;i++){
   const row=doc.nodes[i];
-  if(row&&row.op==="say"&&typeof row.text==="string"&&safe(row.text))out.push(row.text);
+  if(row&&row.op==="say"&&typeof row.text==="string"&&displayPlan(row.text))out.push(row.text);
   // Never scan scripts, gallery entries, save values, jump labels, assets
   // or later story branches for this initial preparation.
   if(row&&(row.op==="choice"||row.op==="goto"||row.op==="branch"||row.op==="end"))break;
@@ -251,8 +354,7 @@ function createStartupUI(doc,now){
   const summary=problem?"Error de arranque":active?"OPUS activo":"Conectando";
   badge.setAttribute("data-ia-stage",status.phase||"");
   badge.setAttribute("data-ia-error",problem);
-  badge.textContent="IA Traductora · "+summary+" · F10";
-  if(detail)badge.textContent+=" | "+BUILD+" | ES "+(status.shown||0)+" | Pend. "+(status.pending||0)+" | "+(problem||status.phase||"");
+  badge.textContent="IA Traductora · F10";
   // The 25-second panel belongs only to the deferred New Game action.
   // F10 may open a distinct manual diagnostic; no countdown at boot.
   panel.hidden=!(gate||detail);
@@ -261,20 +363,20 @@ function createStartupUI(doc,now){
   }else if(detail){
    panel.textContent=problem?"IA Traductora\n"+problem+"\nF10: cerrar diagnóstico":"IA Traductora · "+summary+"\nTextos aplicados: "+(status.shown||0)+" · Pendientes: "+(status.pending||0);
   }else panel.textContent="";
-  if(detail)panel.textContent+="\nMotor: "+(status.phase||"")+" · Fallos: "+(status.failed||0);
+  if(detail)panel.textContent+="\n"+BUILD+" · "+summary+"\nDiálogos: "+(status.dialogues||0)+" · Nombres: "+(status.names||0)+"\nMotor: "+(status.phase||"")+"\nRechazos: "+(status.workerRejected||0)+" · Formato: "+(status.invalid||0)+" · Conexión: "+(status.transport||0)+"\n"+Object.entries(status.reasons||{}).slice(0,5).map(([k,v])=>k+": "+v).join("\n");
  }
  return {badge,panel,paint,toggle(){detail=!detail;}};
 }
-if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine,localOrigin,createStartupUI,installTitleGate,initialStoryTexts};return;}
+if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine,localOrigin,createStartupUI,installTitleGate,initialStoryTexts,displayPlan,displayResult,canonicalSerial,installNativeMessage,upcomingStoryTexts};return;}
 if(typeof window==="undefined"||typeof document==="undefined"||
    (location.protocol!=="file:"&&location.protocol!=="chrome-extension:"))return;
-if(window.top!==window||window.__iaHybridR51Fix4Boot)return;
-window.__iaHybridR51Fix4Boot=true;
+if(window.top!==window||window.__iaHybridR51Fix5Boot)return;
+window.__iaHybridR51Fix5Boot=true;
 function boot(){
  const ui=document.getElementById("uiLayer");
  if(!ui||!document.body)return;
  const display=createStartupUI(document,Date.now);
- let phase="Cargando adaptador",failure="",active=false,eng=null,titleGate=null,local=null,diag=null,fs=null,path=null;
+ let phase="Cargando adaptador",failure="",active=false,eng=null,titleGate=null,nativeMessage=null,local=null,diag=null,fs=null,path=null;
  let child=null,descriptor=null,started=false,stopped=false,checking=false,lastStatus=0,lastScan=0;
  function status(){const s=eng?eng.status():{};return {...s,active,error:failure,phase,gate:titleGate?titleGate.view():null};}
  function paint(){display.paint(status());}
@@ -375,6 +477,7 @@ function boot(){
  }
  function heartbeat(){
   if(stopped)return;
+  if(!nativeMessage&&window.UI)nativeMessage=installNativeMessage(window.UI,document,eng,()=>upcomingStoryTexts(window.STORY));
   installGate();if(titleGate)titleGate.tick();
   descriptor=readBridge();
   if(descriptor&&!checking&&Date.now()-lastStatus>=1500&&!failure){
@@ -389,7 +492,7 @@ function boot(){
  }
  launch();eng.start();prepareInitial();installGate();heartbeat();
  const tick=setInterval(heartbeat,250);
- window.addEventListener("beforeunload",()=>{stopped=true;clearInterval(tick);if(titleGate)titleGate.dispose();eng.stop();});
+ window.addEventListener("beforeunload",()=>{stopped=true;clearInterval(tick);if(titleGate)titleGate.dispose();if(nativeMessage)nativeMessage.dispose();eng.stop();});
 }
 if(document.body&&document.getElementById("uiLayer"))boot();
 else document.addEventListener("DOMContentLoaded",boot,{once:true});

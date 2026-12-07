@@ -63,6 +63,6 @@ const browserDoc={body:{appendChild:e=>appended.push(e)},getElementById:id=>id==
 const w={addEventListener(){}};w.top=w;
 vm.runInNewContext(source,{window:w,document:browserDoc,location:loc("chrome-extension://abcdefghijk/www/index.html"),URL,Date});
 assert.equal(appended.length,2,"actual entrypoint did not create indicator and startup panel");
-assert.ok(appended[0].textContent.includes("Error de arranque"));
-assert.equal(appended[1].hidden,true,"error is shown in badge; F10 exposes detail, not an unsolicited preparation panel");
+assert.equal(appended[0].textContent,"IA Traductora · F10");
+assert.equal(appended[1].hidden,true,"F10 exposes detail, not an unsolicited preparation panel");
 console.log("R51_FIX4_NW_FILE_MANIFEST_EXTENSION_ORIGIN_TITLE_GATE_PASS");
