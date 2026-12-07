@@ -290,6 +290,14 @@ jobs:
         with:
           node-version: '22'
       - uses: dtolnay/rust-toolchain@stable
+      - uses: microsoft/setup-msbuild@v2
+      - name: Verify native Windows build tools before expensive compilation
+        shell: pwsh
+        run: |
+          $msbuild=(Get-Command msbuild.exe -CommandType Application -ErrorAction Stop).Source
+          & $msbuild -version -nologo
+          if ($LASTEXITCODE -ne 0) { throw "SRPG_MSBUILD_PREFLIGHT_FAILED" }
+          Write-Host "SRPG_MSBUILD_PREFLIGHT_PASS"
       - name: Build pinned Flash runtime and independent AVM1 and AVM2 adapters
         shell: pwsh
         run: |
