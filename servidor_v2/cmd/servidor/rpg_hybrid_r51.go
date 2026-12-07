@@ -44,8 +44,7 @@ func hybridRead(p string,limit int64)([]byte,error){
 func hybridTarget(exe string)(string,error){
  abs,e:=filepath.Abs(exe);if e!=nil||!ordinary(abs)||!vxaceCloneOrdinaryPath(abs){return "",hybridErr("EXE_INVALIDO")}
  root:=filepath.Dir(abs)
- name:=strings.TrimSuffix(filepath.Base(abs),filepath.Ext(abs))
- if !strings.EqualFold(filepath.Ext(abs),".exe")||(!strings.EqualFold(name,filepath.Base(root))&&!strings.EqualFold(name,"Game")&&!strings.EqualFold(name,"nw")){return "",hybridErr("SELECCIONA_EXE_PRINCIPAL")}
+ if !strings.EqualFold(filepath.Ext(abs),".exe"){return "",hybridErr("SELECCIONA_EXE_PRINCIPAL")}
  if !r48HybridRPG(root)||engineAt(root)!=""||engineAt(filepath.Join(root,"www"))!=""{return "",hybridErr("PERFIL_NO_ADMITIDO")}
  for _,p:=range []string{"nw.dll","www/js/core/ui.js","www/js/core/storage.js","www/js/boot.js"}{
   f:=filepath.Join(root,filepath.FromSlash(p))
@@ -53,6 +52,7 @@ func hybridTarget(exe string)(string,error){
  }
  b,e:=hybridRead(filepath.Join(root,"www","index.html"),1<<20)
  if e!=nil||len(hybridBoot.FindAllIndex(b,-1))!=1||!hybridUI.Match(b){return "",hybridErr("ARRANQUE_NO_ADMITIDO")}
+ if !hybridMainLauncher(abs,root){return "",hybridErr("SELECCIONA_EXE_PRINCIPAL")}
  return root,nil
 }
 func hybridPatchIndex(b []byte)([]byte,error){return hybridPatchFor(b,hybridBuild)}

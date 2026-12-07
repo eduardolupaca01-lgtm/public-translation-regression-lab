@@ -1,4 +1,4 @@
-name: RPG R51 Fix6 - shared Japanese recovery and native prepaint stability
+name: RPG R51 Fix6 Detector1 - NW launcher identity and native Japanese coverage
 on:
   push:
     branches:
@@ -217,7 +217,7 @@ jobs:
         run: python -m unittest discover -s tests -p test_r50_fix2.py -v
       - name: Ordinary Japanese native dialogue cold warm and stale guards
         run: node tests/test_mv_dialogue.js --r50-fix2
-      - name: RPG hybrid install restore and unchanged game resources
+      - name: RPG hybrid launcher identity, renamed install restore and unchanged game resources
         run: go test -count=1 -v ./cmd/servidor -run '^TestR51Hybrid'
       - name: RPG hybrid authenticated worker profile
         run: python -m unittest discover -s tests -p test_r51_hybrid.py -v
@@ -252,7 +252,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: go build -trimpath -o Servidor-RPG-R51-FIX6-HYBRID-bootstrap.exe ./cmd/servidor
   real-package-integration:
-    name: Windows seven-engine package with RPG R51 Fix6 and actual native Japanese coverage
+    name: Windows seven-engine package with RPG R51 Fix6 Detector1
     needs: [contracts, real-japanese-preflight]
     runs-on: windows-2022
     timeout-minutes: 75

@@ -139,6 +139,10 @@ def qa_directory(prefix):
 def run(a):
     with qa_directory("r51-nw-") as tmp, qa_directory("r51-nw-profile-") as profile:
         root,runtime_sha=get_runtime(tmp,a.runtime_archive)
+        # Exercise the real launcher under a name unrelated to its folder.
+        launcher=root/"Juego japonés de prueba.exe"
+        (root/"nw.exe").rename(launcher)
+        with launcher.open("rb") as stream:launcher_sha=hashlib.file_digest(stream,"sha256").hexdigest()
         index='<html lang="ja"><meta charset="utf-8"><body><div id="uiLayer" style="position:absolute;inset:0;overflow:hidden"><div id="msgWin" class="hide"><div id="msgName"></div><div id="msgText"></div></div><div id="title" class="go"><button data-act="new" id="qaButton">ニューゲーム</button></div><input id="qaInput" value="テスト"></div>'
         index+="".join('<script src="'+v+'?v=1.00"></script>' for v in SCRIPTS)+"</body></html>"
         files={"package.json":json.dumps({"name":"ia-r51-qa-"+secrets.token_hex(6),"main":"www/index.html","window":{"width":800,"height":600},"chromium-args":"--disable-gpu"}).encode(),
@@ -149,10 +153,11 @@ def run(a):
         files["www/data/bundle.js"]=('window.GAME_DATA={"data/story_intro.json":{"nodes":[{"op":"say","text":"「おはようございます。」"},{"op":"say","text":"（2人に贈り物を渡します。）"},{"op":"say","text":"「一〇四番の部屋へ行きます。」"}]}};const START_STORY="intro";').encode("utf8")
         for rel,b in files.items():
             p=root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
-        out=invoke([a.audit,"--game",root/"nw.exe","--package",a.package])
+        out=invoke([a.audit,"--game",launcher,"--package",a.package])
+        print("R51_RENAMED_GENUINE_NW_INSTALL_PASS",flush=True)
         check("RPG-HYBRID-R51-FIX6-20261207" in out,"R51_NW_INSTALL_ID")
         report=root/"qa-nw-result.json";local=root/"IA Traductora"/".local"/"Rpg"
-        proc=subprocess.Popen([str(root/"nw.exe"),"--user-data-dir="+str(profile),"--disable-breakpad","--disable-crash-reporter"],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        proc=subprocess.Popen([str(launcher),"--user-data-dir="+str(profile),"--disable-breakpad","--disable-crash-reporter"],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             end=time.monotonic()+120
             while time.monotonic()<end and not report.is_file():
@@ -181,7 +186,9 @@ def run(a):
             if not any(re.fullmatch(r"hybrid-[a-f0-9]{32}\.json",p.name) for p in local.glob("hybrid-*.json")):break
             time.sleep(.2)
         check(not any(re.fullmatch(r"hybrid-[a-f0-9]{32}\.json",p.name) for p in local.glob("hybrid-*.json")),"R51_NW_WORKER_STILL_ACTIVE")
-        invoke([a.audit,"--game",root/"nw.exe","--recover"])
+        invoke([a.audit,"--game",launcher,"--recover"])
+        with launcher.open("rb") as stream:check(hashlib.file_digest(stream,"sha256").hexdigest()==launcher_sha,"R51_NW_LAUNCHER_CHANGED")
+        result["renamed_launcher"]=True
         for rel,b in files.items():check((root/rel).read_bytes()==b,"R51_NW_ORIGINAL_CHANGED")
         result["runtime_sha256"]=runtime_sha;result["native_game_certified"]=False
         a.report.write_text(json.dumps(result,sort_keys=True)+"\n",encoding="utf8")

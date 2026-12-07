@@ -1,5 +1,5 @@
 """Installed hybrid worker, neutral fixtures only; no game executable is run."""
-import argparse,hashlib,json,re,secrets,sqlite3,subprocess,sys,tempfile,time
+import argparse,hashlib,json,re,secrets,sqlite3,struct,subprocess,sys,tempfile,time
 from pathlib import Path
 from contextlib import closing
 from probe_rpg_r49_package import check,invoke,request,stop,validate
@@ -23,15 +23,26 @@ def launch(worker,root):
         raise RuntimeError("R51_HYBRID_BRIDGE_TIMEOUT")
     except BaseException:
         stop(parent,process);raise
+def fixture_pe(dll=False):
+    # Matches the authored structural Go fixture; never executed.
+    raw=bytearray(1024);raw[:2]=b"MZ";struct.pack_into("<I",raw,60,0x80)
+    raw[0x80:0x84]=b"PE\0\0"
+    struct.pack_into("<HH",raw,0x84,0x8664,1)
+    struct.pack_into("<HH",raw,0x94,0xf0,0x2022 if dll else 0x22)
+    struct.pack_into("<H",raw,0x98,0x20b)
+    struct.pack_into("<I",raw,0x98+16,0x1000)
+    struct.pack_into("<I",raw,0x98+56,0x2000)
+    if not dll:raw[512:519]=b"nw.dll\0"
+    return bytes(raw)
 def main(a):
     with tempfile.TemporaryDirectory(prefix="r51-hybrid-") as temp:
         root=Path(temp)/"fixture";root.mkdir()
         index="<html><body><div id=\"uiLayer\"></div>"+ "".join('<script src="'+v+'?v=1.00"></script>' for v in SCRIPTS)+"</body></html>"
-        files={"Game.exe":b"MZ","nw.dll":b"fixture","package.json":b'{"main":"www/index.html"}',"www/index.html":index.encode(),"www/data/mv/System.json":b"{}"}
+        files={"Juego de prueba.exe":fixture_pe(),"nw.dll":fixture_pe(True),"package.json":b'{"main":"www/index.html"}',"www/index.html":index.encode(),"www/data/mv/System.json":b"{}"}
         for rel in SCRIPTS:files["www/"+rel]=b"fixture"
         for rel,b in files.items():
             p=root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
-        out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
+        out=invoke([a.audit,"--game",root/"Juego de prueba.exe","--package",a.package])
         check("RPG-HYBRID-R51-FIX6-20261207" in out,"R51_HYBRID_IDENTITY")
         side=root/"IA Traductora";worker=side/".local"/"Rpg"/"engine"/"IATraductora.exe"
         receipt=json.loads((side/"install"/"hybrid"/"receipt.json").read_text("utf8"))
@@ -61,7 +72,7 @@ def main(a):
             check(request(desc,"/status")["translated"]==0,"R51_HYBRID_REINFERENCE")
         finally:stop(parent,process)
         check(not bridge.exists(),"R51_HYBRID_DESCRIPTOR_LEFT")
-        invoke([a.audit,"--game",root/"Game.exe","--recover"])
+        invoke([a.audit,"--game",root/"Juego de prueba.exe","--recover"])
         for rel,b in files.items():check((root/rel).read_bytes()==b,"R51_HYBRID_ORIGINAL_CHANGED")
         check(not (root/"www/data/IATraductora").exists(),"R51_HYBRID_PRIVATE_DATA_PATH")
         check(db.is_file(),"R51_HYBRID_CACHE_LOST")
