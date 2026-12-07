@@ -1,0 +1,27 @@
+"use strict";
+const assert=require("node:assert/strict"),{safe,valid,kana,createEngine}=require("../cmd/servidor/hybrid_adapter.js");
+assert.equal(kana("ソフィア"),"Sofia");assert.equal(kana("ミカ＆ソフィア"),"Mika y Sofia");assert.equal(kana("未知"),null);
+assert.ok(valid("120センチの旗♥","Bandera de 120 centímetros♥"));
+assert.ok(!valid("120センチの旗♥","Bandera de 121 centímetros♥"));
+assert.ok(!valid("120センチの旗♥","Bandera de 120 centímetros"));
+assert.ok(!safe("\\V[1]こんにちは"));assert.ok(!safe("画像.png"));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{
+ let calls=[],release;
+ const root={contains:n=>n.present!==false};
+ const parent={closest:s=>null};
+ const node={nodeType:3,parentElement:parent,nodeValue:"こんにちは。",present:true};
+ const stale={nodeType:3,parentElement:parent,nodeValue:"明日は晴れます。",present:true};
+ const player={nodeType:3,parentElement:{closest:s=>s.includes("msgName")?true:null},nodeValue:"ソフィア",present:true};
+ const input={nodeType:3,parentElement:{closest:s=>s.includes("input")?true:null},nodeValue:"こんにちは。",present:true};
+ const e=createEngine({root,setTimeout,now:Date.now,translate:keys=>{calls.push(keys);return new Promise(r=>release=r);}});
+ e.inspect(node);e.inspect(stale);e.inspect(player);e.inspect(input);
+ assert.equal(player.nodeValue,"Sofia");assert.equal(input.nodeValue,"こんにちは。");
+ await wait(70);assert.ok(release);stale.nodeValue="新しい画面";
+ release(calls[0].map(k=>({translated:k==="こんにちは。"?"Hola.":"Mañana hará sol."})));
+ await wait(30);assert.equal(node.nodeValue,"Hola.");assert.equal(stale.nodeValue,"新しい画面");
+ assert.equal(e.status().shown,2);
+ const warm={nodeType:3,parentElement:parent,nodeValue:"こんにちは。",present:true};
+ e.inspect(warm);assert.equal(warm.nodeValue,"Hola.");e.stop();
+ console.log("R51_HYBRID_DOM_STALE_CACHE_NAME_CONTROL_PASS");
+})().catch(e=>{console.error(e);process.exitCode=1});
