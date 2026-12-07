@@ -1,6 +1,7 @@
 """Official Godot 4.6 editor, actual GDScript parser and native Label catalogue.
 Neutral fixtures, no commercial game or model weights."""
-import hashlib,os,re,shutil,subprocess,tempfile,zipfile
+import hashlib,os,re,shutil,subprocess,tempfile,time,zipfile
+from contextlib import contextmanager
 from pathlib import Path
 BASE=Path(__file__).resolve().parents[1]
 VERSION="4.6.3"
@@ -62,8 +63,28 @@ def get_editor(folder):
     if not subprocess.check_output([str(exe),"--version"],text=True).strip().startswith(VERSION+".stable"):
         raise RuntimeError("GODOT_FIX49_EDITOR_VERSION")
     return exe
+@contextmanager
+def qa_directory():
+    # A Windows editor/Crashpad file handle can outlive a completed
+    # process. Cleanup is separate from the strict native assertions.
+    folder=Path(tempfile.mkdtemp(prefix="godot49-",dir=os.environ.get("RUNNER_TEMP")))
+    try:
+        yield folder
+    finally:
+        for attempt in range(8):
+            try:
+                shutil.rmtree(folder)
+                break
+            except FileNotFoundError:
+                break
+            except PermissionError:
+                time.sleep(.25*(attempt+1))
+        else:
+            # The hosted runner is discarded. Only this owned temporary
+            # fixture may remain; never suppress a failed runtime assertion.
+            print("GODOT_FIX49_EPHEMERAL_CLEANUP_DEFERRED",flush=True)
 def main():
-    with tempfile.TemporaryDirectory(prefix="godot49-") as tmp:
+    with qa_directory() as tmp:
         folder=Path(tmp);exe=get_editor(folder)
         (folder/"project.godot").write_text('config_version=5\n[application]\nconfig/name="Japanese bracket QA"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n',encoding="utf8")
         (folder/"probe.gd").write_text(SCRIPT,encoding="utf8")
