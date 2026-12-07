@@ -44,5 +44,18 @@ def main():
         if reason or ia.r51_ornament_signature(src)!=ia.r51_ornament_signature(out):
             diagnostic(n,src)
             raise RuntimeError("R50_FIX1_REAL_ORNAMENT_"+str(i+1))
+    # Authored neutral sample matches the structural envelope of an
+    # ordinary Japanese message; additionally exercise body-only inference.
+    sample="あら❤　図書館で新しい本を見つけてしまいました❤"
+    plan=ia.r52_interjection_plan(sample)
+    full=n.translate_many("ja",[sample])[0]
+    body=n.translate_many("ja",[plan[2]])[0]
+    combined=ia.r52_join_interjection(sample,plan,body)
+    for label,out in (("whole",full),("body_envelope",combined)):
+        reason=ia.r50_quality_reason("ja",sample,out)
+        print("R50_FIX2_AUTHORED_DIALOGUE "+json.dumps({"route":label,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
+        if reason or not re.search(r"libr|biblioteca",out or "",re.I) or ia.r51_ornament_signature(out)!=ia.r51_ornament_signature(sample):
+            diagnostic(n,sample)
+            raise RuntimeError("R50_FIX2_REAL_DIALOGUE_"+label)
     print("R49_FIX2_REAL_PINNED_OPUS_PREFLIGHT_PASS",flush=True)
 if __name__=="__main__":main()

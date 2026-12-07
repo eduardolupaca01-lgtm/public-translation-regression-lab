@@ -1,0 +1,41 @@
+# R50 Fix2: an exact conventional interjection is a display envelope,
+# not a separate neural sentence. No game-specific dialogue is encoded.
+_R52_INTERJECTIONS={"あら":"Vaya","あっ":"Ah","まあ":"Vaya","おや":"Vaya",
+                    "えっ":"¿Eh?","わあ":"Guau","おお":"Oh","ああ":"Ah"}
+_R52_ENVELOPE=re.compile(r"^(あら|あっ|まあ|おや|えっ|わあ|おお|ああ)([♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?)([ \t\u3000\u00a0]+)(.+?)([♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?)$")
+def r52_interjection_plan(original):
+    if not isinstance(original,str) or not 8<=len(original)<=300 or re.search(r"[\r\n\\\x1b<>{}\[\]%]",original):
+        return None
+    m=_R52_ENVELOPE.fullmatch(original)
+    if not m:return None
+    body=m[4].strip()
+    if len(body)<6 or not re.search(r"[ぁ-ゖァ-ヶ\u3400-\u9fff]",body):return None
+    return (_R52_INTERJECTIONS[m[1]],m[2],body,m[5])
+
+def r52_join_interjection(original,plan,translated):
+    if plan is None or not isinstance(translated,str):return None
+    lead,opening,body,closing=plan
+    if r50_quality_reason("ja",body,translated) is not None:return None
+    if r51_ornament_signature(body)!=r51_ornament_signature(translated):return None
+    out=lead+opening+" "+translated.strip()+closing
+    if r50_quality_reason("ja",original,out) is not None:return None
+    if r51_ornament_signature(original)!=r51_ornament_signature(out):return None
+    return out
+
+def r52_context_variants(original):
+    """Alternate spacing/punctuation only, not replacement of source words."""
+    variants=r50_variants(original)
+    plan=r51_ornament_plan(original)
+    if plan is None:return variants
+    plain,marks=plan
+    normalized=re.sub(r"[\u3000\u00a0]+"," ",plain).strip()
+    if normalized!=original and normalized not in variants:variants.append(normalized)
+    envelope=r52_interjection_plan(original)
+    if envelope is not None:
+        m=_R52_ENVELOPE.fullmatch(original)
+        body=re.sub(r"[\u3000\u00a0]+"," ",envelope[2]).strip()
+        # Keep the complete utterance and make the opening pause explicit.
+        punct=m[1]+"、"+body
+        if punct not in variants:variants.append(punct)
+    return variants[:10]
+

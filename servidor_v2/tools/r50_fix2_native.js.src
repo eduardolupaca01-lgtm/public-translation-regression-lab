@@ -1,0 +1,6 @@
+// Aggregate stage diagnostics only: no game dialogue, paths or tokens.
+var r52Stats={workerRejected:0,bridgeRejected:0,transport:0,lateFit:0,lateUnavailable:0};
+function r52PlainMessage(raw){
+    return r51PlainOrnamented(raw)&&protectedParts(raw).length===1&&
+        !externalLocalizationReference(raw)&&!csvExecutableSyntax(raw)&&!actorNames[raw];
+}

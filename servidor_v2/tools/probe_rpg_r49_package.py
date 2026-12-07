@@ -59,15 +59,15 @@ def run(a,mode):
         system=content/"data"/"System.json";system.write_text('{"locale":"ja_JP","startMapId":1}',encoding="utf8")
         original={p:p.read_bytes() for p in [registry,system,root/"Game.exe"]}
         out=invoke([a.audit,"--game",root/"Game.exe","--package",a.package])
-        check("RPG-MVMZ-R50-JA-FIX1-20261206" in out,"R49_INSTALL_IDENTITY")
+        check("RPG-MVMZ-R50-JA-FIX2-20261206" in out,"R49_INSTALL_IDENTITY")
         plugin=root/"js"/"plugins"/"IATraductora.js"
         owner=json.loads((root/"IA Traductora"/"owner-v1.json").read_text("utf8"))
         check(hashlib.sha256(plugin.read_bytes()).hexdigest()==owner["plugin_sha256"],"R49_INSTALLED_PLUGIN_SHA")
-        check(b'RPG-MVMZ-R50-JA-FIX1-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
+        check(b'RPG-MVMZ-R50-JA-FIX2-20261206' in plugin.read_bytes(),"R49_INSTALLED_PLUGIN_BUILD")
         worker=root/"IA Traductora"/".local"/"Rpg"/"engine"/"IATraductora.exe"
         check(hashlib.sha256(worker.read_bytes()).hexdigest()==owner["worker_sha256"],"R49_INSTALLED_WORKER_SHA")
         texts=["6戦目から敵が強くなる。","2人に贈り物を渡します。","おはようございます。","2周目は難易度が上がります。","1週目のゲームです。"]
-        texts.extend(["おはようございます❤　今日はいい天気ですね❤","120センチの旗♥が風で揺れます♥"])
+        texts.extend(["おはようございます❤　今日はいい天気ですね❤","120センチの旗♥が風で揺れます♥","あら❤　図書館で新しい本を見つけてしまいました❤"])
         payloads=[{"source":"ja","target":"es","texts":texts[i:i+6]} for i in range(0,len(texts),6)]
         def batch(desc):
             return [row for payload in payloads for row in request(desc,"/translate_batch",payload)["results"]]
@@ -86,6 +86,7 @@ def run(a,mode):
                 if i==1:check(re.search(r"regal|obsequi|present|don",value,re.I),"R49_REAL_OPUS_GIFT_CONTEXT")
                 if i in (3,4):check(not re.search(r"\bsemanas?\b",value,re.I),"R50_PLAYTHROUGH_CONTEXT")
                 if i>=5:check(re.findall(r"[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?",src)==re.findall(r"[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?",value),"R50_FIX1_PACKAGED_ORNAMENTS")
+                if i==7:check(re.search(r"libr|biblioteca",value,re.I),"R50_FIX2_PACKAGED_DIALOGUE")
                 if i==3:check(re.search(r"(?:m[aá]s\s+(?:dif[ií]cil|complicad[oa]|exigente)|(?:dificultad|nivel|desaf[ií]o).{0,70}(?:aument|sub|increment|mayor|m[aá]s\s+alt)|(?:aument|sub|increment|mayor|m[aá]s\s+alt).{0,70}(?:dificultad|nivel|desaf[ií]o))",value,re.I),"R50_DIFFICULTY_CONTEXT")
         finally:stop(parent,process)
         db=root/"IA Traductora"/".local"/"Rpg"/"cache"/"translation-memory-v2.sqlite3"
