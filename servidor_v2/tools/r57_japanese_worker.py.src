@@ -1,0 +1,25 @@
+# Generic, exact RPG interface terms; not game-specific narrative.
+R57_TERMS=__TERMS__
+R50_LEXICON["terms"].update(R57_TERMS)
+_R57_PHASES={"朝":"Mañana","昼":"Mediodía","夕":"Tarde","夜":"Noche"}
+_R57_STATS={"好感度":"Afinidad","名声":"Fama","耐久力":"Durabilidad","レベル":"Nivel","HP":"HP","MP":"MP","TP":"TP","所持金":"Dinero","経験値":"Experiencia"}
+def r57_phase(raw):
+    m=re.fullmatch(r"(朝|昼|夕|夜)([0-9０-９]{1,3})",raw)
+    return _R57_PHASES[m[1]]+" "+unicodedata.normalize("NFKC",m[2]) if m else None
+def r57_fixed(raw):
+    if not isinstance(raw,str) or len(raw)>900:return None
+    if raw in R57_TERMS:return R57_TERMS[raw]
+    phase=r57_phase(raw)
+    if phase:return phase
+    m=re.fullmatch(r"((?:『[朝昼夕夜][0-9０-９]{1,3}』){2,8})の([二三四五六七八])回(?:だ|です)(。)?",raw)
+    if m:
+        parts=re.findall(r"『([^』]+)』",m[1])
+        n="二三四五六七八".index(m[2])+2
+        if len(parts)!=n:return None
+        return "".join("『"+r57_phase(v)+"』" for v in parts)+" son "+["dos","tres","cuatro","cinco","seis","siete","ocho"][n-2]+" etapas"+("." if m[3] else "")
+    m=re.fullmatch(r"(好感度|名声|耐久力|レベル|HP|MP|TP|所持金|経験値)[ \u3000]*([0-9０-９]{1,9})(以上|以下|未満|超)",raw)
+    if m:
+        value=unicodedata.normalize("NFKC",m[2])
+        bound=("menor que "+value if m[3]=="未満" else "mayor que "+value if m[3]=="超" else value+(" o más" if m[3]=="以上" else " o menos"))
+        return _R57_STATS[m[1]]+" "+bound
+    return None
