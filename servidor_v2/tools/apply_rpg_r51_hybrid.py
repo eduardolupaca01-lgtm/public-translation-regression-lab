@@ -23,7 +23,7 @@ def apply(root=ROOT):
         return raw.decode("utf8").replace("\r\n","\n")
     main="cmd/servidor/main.go";recover="cmd/servidor/recovery.go";halva="cmd/servidor/halva.go";ui="cmd/servidor/ui_windows.go";worker="worker/IATraductora.py"
     m=source(main)
-    m=once(m,'packageBuildID="RPG-MVMZ-R50-FIX2-MULTIENGINE-20261206"','packageBuildID="RPG-MVMZ-R51-FIX5-MULTIENGINE-20261206"')
+    m=once(m,'packageBuildID="RPG-MVMZ-R50-FIX2-MULTIENGINE-20261206"','packageBuildID="RPG-MVMZ-R51-FIX6-MULTIENGINE-20261207"')
     m=once(m,'  if err.Error()==rpgxpLooseRouteCode{return xpInstallLab(gameEXE,pkg)}','  if err.Error()==hybridPending{return hybridInstall(gameEXE,pkg)}\n  if err.Error()==rpgxpLooseRouteCode{return xpInstallLab(gameEXE,pkg)}')
     m=once(m,'  if err.Error()==rpgxpLooseRouteCode{return xpInstalledIdentity(gameEXE,pkg)}','  if err.Error()==hybridPending{return hybridIdentity(gameEXE,pkg)}\n  if err.Error()==rpgxpLooseRouteCode{return xpInstalledIdentity(gameEXE,pkg)}')
     rec=once(source(recover),'  if err.Error()==rpgxpLooseRouteCode{return xpRecoverLab(gameEXE)}','  if err.Error()==hybridPending{return hybridRecover(gameEXE)}\n  if err.Error()==rpgxpLooseRouteCode{return xpRecoverLab(gameEXE)}')
@@ -36,6 +36,34 @@ def apply(root=ROOT):
         if yes!=6{return}
     }''')
     w=source(worker)
+    w=once(w,'def normalize_ja_digits(text):',(root/"tools/r53_shared_rpg_japanese.py.src").read_text("utf8")+'\ndef normalize_ja_digits(text):')
+    w=once(w,'    if reason or lang!="ja":return reason\n    if not r51_ornaments_valid(original,out):','    if reason or lang!="ja":return reason\n    reason=r53_quality(lang,original,out)\n    if reason:return reason\n    if not r51_ornaments_valid(original,out):')
+    w=once(w,'                        output=r51_restore_ornaments(lang,original,output)','                        output=r53_percent_surface(lang,original,output)\n                        output=r51_restore_ornaments(lang,original,output)')
+    anchor='            # Opening interjections separated by an authored decoration'
+    w=once(w,anchor,'''            # Recover balanced Japanese display punctuation and explicit
+            # simple ratios; the original cache key and native QA stay.
+            if lang=="ja" and r50_profile:
+                for i,answer in enumerate(answers):
+                    if answer is not None:continue
+                    original=texts[i]
+                    plan=r53_recovery_plan(original)
+                    if plan is None:continue
+                    tokens=encode_source(source,plan[0],eos)
+                    if not tokens:continue
+                    for beam in (4,1):
+                        try:
+                            options=dict(kwargs,beam_size=beam,num_hypotheses=beam,disable_unk=True,
+                                         max_decoding_length=decoding_budget(lang,len(tokens)))
+                            candidates=model.translate_batch([tokens],**options)
+                            if len(candidates)!=1:continue
+                            body=choose(plan[0],candidates[0])
+                            joined=r53_restore(original,plan,body)
+                            if joined is not None:
+                                answers[i]=joined
+                                break
+                        except (RuntimeError,ValueError,TypeError):
+                            continue
+'''+anchor)
     w=once(w,'class Service:',(root/"tools/r51_hybrid_worker.py.src").read_text("utf8")+'\nclass Service:')
     w=once(w,'*,halva_content=None,web_mode=False,rpgxp_mode=False):','*,halva_content=None,web_mode=False,rpgxp_mode=False,hybrid_session=None):')
     w=once(w,'        if rpgxp_mode:\n            if self.halva or web_mode:', '        self.hybrid_session=hybrid_session\n        self.hybrid_parent=0\n        if hybrid_session is not None:\n            if self.halva or web_mode or rpgxp_mode:raise ValueError("IA_RPG_HIBRIDO_ARGUMENTOS_INVALIDOS")\n            self.game,self.content=hybrid_game_root(game,engine,hybrid_session)\n        elif rpgxp_mode:\n            if self.halva or web_mode:')
@@ -62,7 +90,7 @@ def apply(root=ROOT):
     w=once(w,'    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
            '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|RPG_HIBRIDO)_[A-Z0-9_]{1,64}",str(error)):return str(error)')
     updates={main:m,recover:rec,halva:h,ui:u,worker:w}
-    extra={"cmd/servidor/rpg_hybrid_r51.go","cmd/servidor/rpg_hybrid_upgrade.go","cmd/servidor/hybrid_adapter.js","cmd/servidor/rpg_hybrid_r51_test.go","tools/r51_hybrid_worker.py.src","tools/apply_rpg_r51_hybrid.py","tests/test_r51_hybrid.js","tests/test_r51_hybrid.py","tools/probe_r51_hybrid_package.py","tests/test_r51_nw_boot.js","tests/test_r51_native_dialogue.js","tools/probe_r51_nw_runtime.py","docs/RPG_R51_HYBRID.md"}
+    extra={"cmd/servidor/rpg_hybrid_r51.go","cmd/servidor/rpg_hybrid_upgrade.go","cmd/servidor/hybrid_adapter.js","cmd/servidor/rpg_hybrid_r51_test.go","tools/r51_hybrid_worker.py.src","tools/r53_shared_rpg_japanese.py.src","tests/test_r53_shared_rpg.py","tests/test_r51_fix6_surfaces.js","tools/apply_rpg_r51_hybrid.py","tests/test_r51_hybrid.js","tests/test_r51_hybrid.py","tools/probe_r51_hybrid_package.py","tests/test_r51_nw_boot.js","tests/test_r51_native_dialogue.js","tools/probe_r51_nw_runtime.py","docs/RPG_R51_HYBRID.md"}
     for p in extra:
         if not (root/p).is_file():raise RuntimeError("R51_MISSING:"+p)
     for p,s in updates.items():(root/p).write_bytes(s.encode("utf8"))

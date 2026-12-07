@@ -22,7 +22,7 @@ type hybridTransition struct{
 }
 func hybridReceiptValid(r hybridReceipt)bool{
  if r.Schema!="ia-rpg-hybrid-v1"||!hybridSHA.MatchString(r.Before)||!hybridSHA.MatchString(r.After)||!hybridSHA.MatchString(r.Worker){return false}
- return (r.Build==hybridLegacyBuild&&hybridPriorAdapterAllowed(r.Adapter))||(r.Build==hybridFix4Build&&(r.Adapter=="1dd2334a4c229555f93d9a5a0259ec9cc6af208058c421689d7217229d0ddd66"||r.Adapter=="49f64c23741736425588fe2cfd9e45a6d4c46f3843e55328f27c31927a1e722f"))||(r.Build==hybridBuild&&r.Adapter==hash(hybridAdapter))
+ return (r.Build==hybridLegacyBuild&&hybridPriorAdapterAllowed(r.Adapter))||(r.Build==hybridFix4Build&&(r.Adapter=="1dd2334a4c229555f93d9a5a0259ec9cc6af208058c421689d7217229d0ddd66"||r.Adapter=="49f64c23741736425588fe2cfd9e45a6d4c46f3843e55328f27c31927a1e722f"))||(r.Build==hybridFix5Build&&(r.Adapter=="cf4579799a3b1ac528b75c97ee2efd6b288b59a3f621bde3fa17705b4fcc5a74"||r.Adapter=="a466a2c84ffe28f12d98b7a8cb210d5570f16b80a2171b25ab17a68a49d0dd2b"))||(r.Build==hybridBuild&&r.Adapter==hash(hybridAdapter))
 }
 func hybridWorker(root string)string{return filepath.Join(root,brandFolder,".local","Rpg","engine","IATraductora.exe")}
 func hybridJournal(root string)string{return filepath.Join(root,brandFolder,"install","hybrid","receipt.json")}

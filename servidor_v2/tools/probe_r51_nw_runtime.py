@@ -32,8 +32,8 @@ BOOT=r"""
  const gatePanel=document.getElementById("ia-hybrid-startup");
  initial.panelOnNew=!!gatePanel&&!gatePanel.hidden&&gatePanel.textContent.includes("25 s");
  initial.callbackDeferred=TITLE.calls===0;
- const samples=[["看守","「おはようございます。」","Guardia"],["若い女職員","（2人に贈り物を渡します。）","Empleada joven"],["ベン","「一〇四番の部屋へ行きます。」","Ben"]];
- let step=0,originals=true,cursor=true;
+ const samples=[["看守","「おはようございます。」","Guardia"],["若い女職員","（2人に贈り物を渡します。）","Empleada joven"],["ベン","「一〇四番の部屋へ行きます。」","Ben"],["看守","「こんにちは、Niko。」","Guardia"],["看守","目標の七割に達しました。","Guardia"],["看守","成功率は48%です。","Guardia"]];
+ let step=0,originals=true,cursor=true,redrawStarted=false,redraws=0,stable=true;
  const timer=setInterval(()=>{
   const badge=document.getElementById("ia-hybrid-badge"),panel=document.getElementById("ia-hybrid-startup");
   const visible=badge&&badge.parentElement===document.body&&getComputedStyle(badge).display!=="none"&&badge.getBoundingClientRect().left<=20&&badge.getBoundingClientRect().top<=20;
@@ -43,20 +43,32 @@ BOOT=r"""
   if(TITLE.calls===1&&step<samples.length){
    const s=samples[step];
    const semantic=step===0?/buenos\s+d[ií]as|buen\s+d[ií]a|hola/i.test(line):
-    step===1?/regal|obsequi|present|don/i.test(line)&&/\b2\b/.test(line):/\b104\b/.test(line);
-   if(semantic&&!/[ぁ-ゖァ-ヶ\u3400-\u9fff]/.test(line)&&line.startsWith(s[1][0])&&line.endsWith(s[1].slice(-1))&&name.textContent===s[2]){
+    step===1?/regal|obsequi|present|don/i.test(line)&&/\b2\b/.test(line):step===2?/\b104\b/.test(line):step===3?/Niko/.test(line)&&/hola|buen/i.test(line):step===4?/70\s*%/.test(line):/48\s*%/.test(line);
+   if(semantic&&!/[ぁ-ゖァ-ヶ\u3400-\u9fff]/.test(line)&&(step>=4||line.startsWith(s[1][0])&&line.endsWith(s[1].slice(-1)))&&name.textContent===s[2]){
     originals=originals&&UI.last[0]===s[0]&&UI.last[1]===s[1];
     cursor=cursor&&!!body.querySelector(".cur")&&body.querySelector(".cur").textContent==="▼";
     step++;
     if(step<samples.length)UI.msg(samples[step][0],samples[step][1]);
    }
   }
-  const translated=step===samples.length;
+  if(step===samples.length&&!redrawStarted){
+   redrawStarted=true;
+   const repeat=()=>{
+    body.replaceChild(document.createTextNode(samples[samples.length-1][1]),body.firstChild);
+    requestAnimationFrame(()=>{
+     stable=stable&&/48\s*%/.test(body.firstChild.nodeValue)&&!/[ぁ-ゖァ-ヶ\u3400-\u9fff]/.test(body.firstChild.nodeValue);
+     redraws++;
+     if(redraws<4)repeat();
+    });
+   };
+   repeat();
+  }
+  const translated=step===samples.length&&redraws===4&&stable;
   if((visible&&ready&&translated&&TITLE.calls===1&&panel&&panel.hidden)||error||Date.now()>deadline){
    clearInterval(timer);
-   const result={...initial,visible:!!visible,ready,translated,dialogueCases:step,originals,cursor,
+   const result={...initial,visible:!!visible,ready,translated,dialogueCases:step,originals,cursor,redraws,stable,
     simpleBadge:badge&&badge.textContent==="IA Traductora · F10",input:document.getElementById("qaInput").value==="テスト",
-    callback:TITLE.calls===1&&UI.calls===3,preparationClosed:!!panel&&panel.hidden,
+    callback:TITLE.calls===1&&UI.calls===samples.length,preparationClosed:!!panel&&panel.hidden,
     errorCode:/^IA_[A-Z0-9_]{1,90}$/.test(error)?error:"",stageCode:/^IA_[A-Z0-9_]{1,90}$/.test(stage)?stage:""};
    const tmp=file+".tmp";fs.writeFileSync(tmp,JSON.stringify(result),"utf8");fs.renameSync(tmp,file);
    nw.App.quit();
@@ -133,12 +145,12 @@ def run(a):
                "www/index.html":index.encode(),"www/data/mv/System.json":b"{}"}
         for rel in SCRIPTS:files["www/"+rel]=BOOT.encode("utf8") if rel=="js/boot.js" else b"// authored neutral fixture"
         files["www/js/mv/bridge.js"]=('window.OVL={openId:null}; window.TITLE={visible:true,calls:0,el:function(){return document.getElementById("title");},act:function(a){if(a==="new"){this.calls++;UI.msg("看守","「おはようございます。」");}}};').encode("utf8")
-        files["www/js/core/ui.js"]=('window.UI={calls:0,last:null,msg:function(who,text){this.calls++;this.last=[who,text];document.getElementById("msgName").textContent=who;const p=document.getElementById("msgText");p.textContent=text;const cur=document.createElement("span");cur.className="cur";cur.textContent="▼";p.appendChild(cur);}};').encode("utf8")
+        files["www/js/core/ui.js"]=('window.HERO_NAME=function(){return "Niko";};window.UI={calls:0,last:null,msg:function(who,text){this.calls++;this.last=[who,text];document.getElementById("msgName").textContent=who;const p=document.getElementById("msgText");p.textContent=text;const cur=document.createElement("span");cur.className="cur";cur.textContent="▼";p.appendChild(cur);}};').encode("utf8")
         files["www/data/bundle.js"]=('window.GAME_DATA={"data/story_intro.json":{"nodes":[{"op":"say","text":"「おはようございます。」"},{"op":"say","text":"（2人に贈り物を渡します。）"},{"op":"say","text":"「一〇四番の部屋へ行きます。」"}]}};const START_STORY="intro";').encode("utf8")
         for rel,b in files.items():
             p=root/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
         out=invoke([a.audit,"--game",root/"nw.exe","--package",a.package])
-        check("RPG-HYBRID-R51-FIX5-20261206" in out,"R51_NW_INSTALL_ID")
+        check("RPG-HYBRID-R51-FIX6-20261207" in out,"R51_NW_INSTALL_ID")
         report=root/"qa-nw-result.json";local=root/"IA Traductora"/".local"/"Rpg"
         proc=subprocess.Popen([str(root/"nw.exe"),"--user-data-dir="+str(profile),"--disable-breakpad","--disable-crash-reporter"],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
@@ -156,7 +168,7 @@ def run(a):
             if diagnostic.is_file():print("R51_NW_STARTUP_DIAGNOSTIC "+diagnostic.read_text("utf8")[:400],flush=True)
             check(not result.get("errorCode"),"R51_NW_STARTUP_"+str(result.get("errorCode","")))
             check(result.get("protocol") in ("chrome-extension:","file:") and result.get("nw")==VERSION,"R51_NW_ACTUAL_ORIGIN")
-            for field in ("badge","menuWithoutPanel","panelOnNew","callbackDeferred","preparationClosed","visible","ready","translated","input","callback","simpleBadge","originals","cursor"):
+            for field in ("badge","menuWithoutPanel","panelOnNew","callbackDeferred","preparationClosed","visible","ready","translated","input","callback","simpleBadge","originals","cursor","stable"):
                 check(result.get(field) is True,"R51_NW_"+field.upper())
             proc.wait(timeout=30)
         finally:
@@ -173,7 +185,7 @@ def run(a):
         for rel,b in files.items():check((root/rel).read_bytes()==b,"R51_NW_ORIGINAL_CHANGED")
         result["runtime_sha256"]=runtime_sha;result["native_game_certified"]=False
         a.report.write_text(json.dumps(result,sort_keys=True)+"\n",encoding="utf8")
-        print("R51_FIX5_GENUINE_NW_NATIVE_QUOTED_DIALOGUE_ROLE_PASS")
+        print("R51_FIX6_GENUINE_NW_CONTEXT_PERCENT_AND_PREPAINT_PASS")
 if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("--prepare-runtime",type=Path)

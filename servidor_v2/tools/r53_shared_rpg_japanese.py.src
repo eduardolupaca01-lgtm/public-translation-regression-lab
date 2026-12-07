@@ -1,0 +1,89 @@
+# RPG-only recovery, preserving original source keys and native controls.
+_R53_PAIRS={"「":"」","『":"』","（":"）","【":"】","《":"》","〈":"〉","(":")"}
+_R53_RATIO=re.compile(r"(?<![〇零一二三四五六七八九十百千万0-9０-９])([一二三四五六七八九十])割(?![分厘毛半一二三四五六七八九十0-9０-９りるれらっく合])")
+_R53_TENS={"treinta":30,"cuarenta":40,"cincuenta":50,"sesenta":60,"setenta":70,"ochenta":80,"noventa":90}
+_R53_RATIO_WORDS={10:"diez",20:"veinte",30:"treinta",40:"cuarenta",50:"cincuenta",60:"sesenta",70:"setenta",80:"ochenta",90:"noventa",100:"cien"}
+_R53_PERCENT=re.compile(r"([+-]?[0-9０-９]+(?:[.,][0-9０-９]+)?)\s*[%％]")
+def r53_percents(text):
+    if not isinstance(text,str):return None
+    text=normalize_ja_digits(text).replace("−","-")
+    found=_R53_PERCENT.findall(text)
+    if len(found)!=text.count("%")+text.count("％"):return None
+    return sorted(v.replace(",",".") for v in found)
+
+def r53_percent_surface(lang,original,out):
+    if lang!="ja" or not isinstance(out,str):return out
+    expected=r53_percents(original)
+    if not expected:return out
+    # Exact numerical equivalents only; never turn a %1 placeholder
+    # or an omitted/different amount into an accepted percentage.
+    converted=re.sub(r"([+-]?\d+(?:[.,]\d+)?)\s+por\s+ciento\b",r"\1%",out,flags=re.I)
+    if r53_percents(converted)==expected:return converted
+    if len(expected)!=1 or re.search(r"[0-9０-９%％]",out):return out
+    words=dict(_ES_CARDINALS);words["cien"]=100
+    for tens,n in _R53_TENS.items():
+        words[tens]=n
+        for unit,num in _ES_CARDINALS.items():
+            if 1<=num<=9:words[tens+" y "+unit]=n+num
+    pattern=r"(?<!\w)("+ "|".join(re.escape(x) for x in sorted(words,key=len,reverse=True))+r")\s+por\s+ciento\b"
+    hits=list(re.finditer(pattern,out,re.I))
+    if len(hits)!=1:return out
+    hit=hits[0]
+    if str(words[hit[1].lower()])!=expected[0]:return out
+    if re.search(r"\b(?:ciento|doscientos|mil|mill[oó]n|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa)\s+(?:y\s+)?$",out[:hit.start()],re.I):return out
+    return out[:hit.start()]+expected[0]+"%"+out[hit.end():]
+
+def r53_ratio_number(raw):
+    if not isinstance(raw,str) or re.search(r"[0-9０-９%％]",raw):return None
+    hits=list(_R53_RATIO.finditer(raw))
+    if len(hits)!=1:return None
+    return ("一二三四五六七八九十".index(hits[0][1])+1)*10
+
+def r53_quality(lang,original,out):
+    if lang!="ja" or not isinstance(out,str):return None
+    expected=r53_percents(original)
+    if expected and r53_percents(out)!=expected:return "IA_QUALITY_RPG_PERCENT_CHANGED"
+    ratio=r53_ratio_number(original)
+    if ratio is not None:
+        word=_R53_RATIO_WORDS[ratio]
+        if not re.search(r"\b"+word+r"\s+por\s+ciento\b",out,re.I):
+            return "IA_QUALITY_RPG_RATIO_CHANGED"
+    return None
+
+def r53_outer_pair(text):
+    if not text or text[0] not in _R53_PAIRS or text[-1]!=_R53_PAIRS[text[0]]:return False
+    stack=[]
+    for i,ch in enumerate(text):
+        if ch in _R53_PAIRS:stack.append(_R53_PAIRS[ch])
+        elif ch in _R53_PAIRS.values():
+            if not stack or stack.pop()!=ch:return False
+            if not stack and i!=len(text)-1:return False
+    return not stack
+
+def r53_recovery_plan(raw):
+    if not isinstance(raw,str) or not 3<=len(raw)<=400 or re.search(r"[\r\n\\\x1b<>{}\[\]〔〕]",raw) or r53_percents(raw) is None:return None
+    body=raw.strip();prefix=raw[:len(raw)-len(raw.lstrip())];suffix=raw[len(raw.rstrip()):]
+    for _ in range(3):
+        if not r53_outer_pair(body):break
+        inner=body[1:-1]
+        if not inner.strip():break
+        prefix+=body[0]+inner[:len(inner)-len(inner.lstrip())]
+        suffix=inner[len(inner.rstrip()):]+body[-1]+suffix
+        body=inner.strip()
+    ratio=r53_ratio_number(body)
+    source=_R53_RATIO.sub(lambda m:str(ratio)+"%",body) if ratio is not None else body
+    if not re.search(r"[ぁ-ゖァ-ヶ\u3400-\u9fff]",source) or (not prefix and not suffix and ratio is None):return None
+    return source,prefix,suffix,ratio
+
+def r53_restore(original,plan,translated):
+    if not isinstance(translated,str):return None
+    source,prefix,suffix,ratio=plan
+    if r50_quality_reason("ja",source,translated) is not None:return None
+    if ratio is not None:
+        # Legacy clients require unchanged explicit digits. Preserve the
+        # exact equivalent using Spanish words for a kanji-only source.
+        translated,count=re.subn(r"(?<!\d)"+str(ratio)+r"\s*%",_R53_RATIO_WORDS[ratio]+" por ciento",translated)
+        if count!=1:return None
+    result=prefix+translated.strip()+suffix
+    return result if r50_quality_reason("ja",original,result) is None else None
+

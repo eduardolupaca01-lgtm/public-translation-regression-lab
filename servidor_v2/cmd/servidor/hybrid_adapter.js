@@ -3,15 +3,22 @@
  */
 (function(){
 "use strict";
-const BUILD="RPG-HYBRID-R51-FIX5-20261206";
-const FIXED=Object.freeze({"ニューゲーム":"Nueva partida","はじめから":"Nueva partida","つづきから":"Continuar","コンティニュー":"Continuar","ロード":"Cargar","セーブ":"Guardar","設定":"Ajustes","オプション":"Opciones","戻る":"Volver","閉じる":"Cerrar","はい":"Sí","いいえ":"No","ギャラリー":"Galería","難易度":"Dificultad","補正なし。":"Sin modificadores.","戦闘開始":"Iniciar combate","攻撃":"Atacar","防御":"Defender","逃げる":"Huir"});
+const BUILD="RPG-HYBRID-R51-FIX6-20261207";
+const FIXED=Object.freeze({"とくぎ":"Habilidades","戦技":"Técnicas","魔法":"Magia","ファイア":"Fuego","持ち物":"Inventario","どうぐ":"Objetos","たたかう":"Luchar","にげる":"Huir","回復":"Recuperación","所持金":"Dinero","装備":"Equipo","状態異常":"Estados alterados","成功率":"Probabilidad de éxito","ニューゲーム":"Nueva partida","はじめから":"Nueva partida","つづきから":"Continuar","コンティニュー":"Continuar","ロード":"Cargar","セーブ":"Guardar","設定":"Ajustes","オプション":"Opciones","戻る":"Volver","閉じる":"Cerrar","はい":"Sí","いいえ":"No","ギャラリー":"Galería","難易度":"Dificultad","補正なし。":"Sin modificadores.","戦闘開始":"Iniciar combate","攻撃":"Atacar","防御":"Defender","逃げる":"Huir"});
 const JA=/[ぁ-ゖァ-ヺ\u3400-\u9fff\uff66-\uff9d]/;
 const ornaments=s=>(String(s).match(/[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?/g)||[]).join("\0");
 const digits=s=>(String(s).replace(/[０-９]/g,c=>String(c.charCodeAt(0)-65296)).match(/[0-9]+/g)||[]).map(x=>x.replace(/^0+(?=\d)/,"")).sort().join(",");
 const blocked="script,style,noscript,textarea,input,select,option,[contenteditable]:not([contenteditable='false']),[data-ia-hybrid],[data-ia-skip],[aria-hidden='true']";
-const speaker="#msgName,.speaker-name,.character-name,.actorName,.unitName,.stName,.gcName,.name";
-function safe(s){return typeof s==="string"&&s.length>=1&&s.length<=1800&&JA.test(s)&&!/[\\\x00-\x08\x0b\x0c\x0e-\x1f<>{}\[\]%]/.test(s)&&!/(?:https?:|file:|data:|(?:^|\/)[^ ]+\.(?:png|jpg|ogg|mp3|js|json|webp)\b)/i.test(s);}
-function valid(src,value){return typeof value==="string"&&!!value.trim()&&!JA.test(value)&&value.length<=Math.max(120,src.length*5+80)&&!/[\\\x00-\x08\x0b\x0c\x0e-\x1f<>{}\[\]%\ufffd]/.test(value)&&digits(src)===digits(value)&&ornaments(src)===ornaments(value);}
+const speaker="#msgName,.speaker-name,.character-name,.actorName,.unitName,.stName,.gcName,.name > .n,#btWho .nm b,#btEnemyName,#btCoach b,#btTags b";
+const normDigits=s=>String(s).replace(/[０-９]/g,c=>String(c.charCodeAt(0)-65296)).replace(/％/g,"%").replace(/−/g,"-");
+function percentValues(s){
+ const text=normDigits(s),hits=Array.from(text.matchAll(/([+-]?\d+(?:[.,]\d+)?)\s*%/g));
+ if(hits.length!==(text.match(/%/g)||[]).length)return null;
+ return hits.map(m=>m[1].replace(",",".")).sort().join(",");
+}
+function statTokens(s){return (String(s).match(/\b(?:HP|MP|TP)\b/g)||[]).sort().join(",");}
+function safe(s){return typeof s==="string"&&s.length>=1&&s.length<=1800&&JA.test(s)&&!/[\\\x00-\x08\x0b\x0c\x0e-\x1f<>{}\[\]]/.test(s)&&percentValues(s)!==null&&!/(?:https?:|file:|data:|(?:^|\/)[^ ]+\.(?:png|jpg|ogg|mp3|js|json|webp)\b)/i.test(s);}
+function valid(src,value){return typeof value==="string"&&!!value.trim()&&!JA.test(value)&&value.length<=Math.max(120,src.length*5+80)&&!/[\\\x00-\x08\x0b\x0c\x0e-\x1f<>{}\[\]\ufffd]/.test(value)&&digits(src)===digits(value)&&ornaments(src)===ornaments(value)&&percentValues(src)!==null&&percentValues(src)===percentValues(value)&&statTokens(src)===statTokens(value);}
 function kana(raw){
  if(typeof raw!=="string"||raw.length>100||!raw)return null;
  const normalized=raw.normalize("NFKC");
@@ -59,7 +66,13 @@ function outerPair(text){
  }
  return !stack.length;
 }
-function displayPlan(raw){
+// Normalize only simple tenths, not compound fractions or ordinary verbs.
+function canonicalRatio(raw){
+ return raw.replace(/(^|[^〇零一二三四五六七八九十百千万0-9０-９])([一二三四五六七八九十])割(?![分厘毛半一二三四五六七八九十0-9０-９りるれらっく合])/g,
+  (_,lead,num)=>lead+String(("一二三四五六七八九十".indexOf(num)+1)*10)+"%");
+}
+function canonicalDisplay(raw){return normDigits(canonicalRatio(canonicalSerial(raw)));}
+function escapeRegExp(s){return s.replace(/[.*+?^\x24{}()|[\]\\]/g,"\\function displayPlan(raw){
  if(!safe(raw)||/[〔〕]/.test(raw))return null;
  let body=raw,prefix="",suffix="";
  for(let i=0;i<3&&outerPair(body);i++){
@@ -76,6 +89,63 @@ function displayResult(plan,value){
  if(!plan||!valid(plan.source,value))return null;
  const translated=plan.prefix+value.trim()+plan.suffix;
  return valid(plan.canonical,translated)?translated:null;
+}
+");}
+function nameMask(raw,name){
+ if(typeof name!=="string"||!name||!raw.includes(name))return {text:raw,alias:"",name:"",count:0};
+ // Protect the exact player input, never send it to the neural worker.
+ if(name.length>64||name.length<2||/[\r\n\\<>{}\[\]〔〕%％\x00-\x1f]/.test(name)||raw.trim()===name)return null;
+ const alias=["Daniel","Gabriel","Lucas","Mateo"].find(x=>!raw.toLowerCase().includes(x.toLowerCase())&&x.toLowerCase()!==name.toLowerCase());
+ if(!alias)return null;
+ let count=0;
+ const latin=/^[\p{L}\p{N} .'-]+$/u.test(name)&&!JA.test(name);
+ const matcher=latin?new RegExp("(?<![A-Za-zÀ-ÿ0-9])"+escapeRegExp(name)+"(?![A-Za-zÀ-ÿ0-9])","g"):new RegExp(escapeRegExp(name),"g");
+ const text=raw.replace(matcher,()=>{count++;return alias;});
+ if(!count||count>8||text.includes(name))return null;
+ return {text,alias,name,count};
+}
+function displayPlan(raw,name){
+ if(!safe(raw)||/[〔〕]/.test(raw))return null;
+ const masked=nameMask(raw,name);
+ if(!masked||!JA.test(masked.text))return null;
+ let body=masked.text,prefix="",suffix="";
+ for(let i=0;i<3&&outerPair(body);i++){
+  const inner=body.slice(1,-1),trim=inner.trim();
+  if(!safe(trim))break;
+  const start=inner.indexOf(trim);
+  prefix+=body[0]+inner.slice(0,start);
+  suffix=inner.slice(start+trim.length)+body[body.length-1]+suffix;
+  body=trim;
+ }
+ return {raw,source:canonicalDisplay(body),prefix,suffix,canonical:canonicalDisplay(masked.text),mask:masked};
+}
+function displayResult(plan,value){
+ if(!plan||!valid(plan.source,value))return null;
+ let translated=plan.prefix+value.trim()+plan.suffix;
+ if(!valid(plan.canonical,translated))return null;
+ if(plan.mask&&plan.mask.count){
+  const re=new RegExp("(?<![A-Za-zÀ-ÿ0-9])"+escapeRegExp(plan.mask.alias)+"(?![A-Za-zÀ-ÿ0-9])","gi");
+  const found=translated.match(re)||[];
+  if(found.length!==plan.mask.count)return null;
+  translated=translated.replace(re,()=>plan.mask.name);
+ }
+ return translated;
+}
+function fixedLabel(raw){
+ if(Object.prototype.hasOwnProperty.call(FIXED,raw))return FIXED[raw];
+ const path=/^(\s*(?:▶\s*)?)(「[^「」\r\n]+」(?:\s*→\s*「[^「」\r\n]+」)+)(\s*)$/.exec(raw);
+ if(!path)return null;
+ let known=true;
+ const text=path[2].replace(/「([^「」]+)」/g,(whole,label)=>{
+  if(!Object.prototype.hasOwnProperty.call(FIXED,label)){known=false;return whole;}
+  return "「"+FIXED[label]+"」";
+ });
+ return known?path[1]+text+path[3]:null;
+}
+function displayParts(raw){
+ if(/^\s*(?:▶\s*)?「[^「」\r\n]+」(?:\s*→\s*「[^「」\r\n]+」)+\s*$/.test(raw))
+  return raw.split(/(\s*→\s*|^\s*▶\s*)/);
+ return raw.split(/(\r\n|\n|\r)/);
 }
 // Descriptive roles, not a dictionary that guesses kanji personal names.
 const ROLE_NOUNS=Object.freeze({
@@ -129,7 +199,7 @@ function upcomingStoryTexts(story){
  for(let i=Math.max(0,story.idx+1);i<Math.min(story.data.nodes.length,story.idx+35)&&out.length<8;i++){
   const row=story.data.nodes[i];
   if(row&&(row.op==="choice"||row.op==="goto"||row.op==="branch"||row.op==="end"))break;
-  if(row&&row.op==="say"&&typeof row.text==="string"&&displayPlan(row.text))out.push(row.text);
+  if(row&&row.op==="say"&&typeof row.text==="string"&&safe(row.text)&&!/[〔〕]/.test(row.text.replace(/〔名前〕/g,"")))out.push(row.text);
  }
  return out;
 }
@@ -153,9 +223,16 @@ function role(raw){
 function createEngine(env){
  const root=env.root,cache=new Map(),waiting=new Map(),state=new WeakMap(),outSet=new Set(),rejected=new Map();
  let busy=false,timer=null,shown=0,failed=0,connected=false,stopped=false,scanTimer=null;
- let dialogues=0,names=0,workerRejected=0,invalid=0,transport=0;const reasons=Object.create(null);
+ let dialogues=0,names=0,workerRejected=0,invalid=0,transport=0,warmPaints=0,nameMasked=0,protectedSkipped=0;const reasons=Object.create(null);
  const jobs=[],queued=new WeakSet(),initialKeys=new Set(),initialRejected=new Set();let observer=null;
- function status(){return {build:BUILD,connected,shown,failed,pending:waiting.size,dialogues,names,workerRejected,invalid,transport,reasons:{...reasons}};}
+ function status(){return {build:BUILD,connected,shown,failed,pending:waiting.size,dialogues,names,workerRejected,invalid,transport,warmPaints,nameMasked,protectedSkipped,reasons:{...reasons}};}
+ function player(){try{return env.playerName?env.playerName():null;}catch(_){return null;}}
+ function planOf(raw){
+  const name=player(),plan=displayPlan(raw,name);
+  if(!plan)return null;
+  if(env.privateText&&env.privateText(raw)&&!plan.mask.count)return null;
+  return plan;
+ }
  function initialProgress(){
   let ready=0,failed=0;
   initialKeys.forEach(k=>{if(cache.has(k))ready++;else if(initialRejected.has(k))failed++;});
@@ -165,95 +242,128 @@ function createEngine(env){
  function warm(texts){queueWarm(texts,false);}
  function queueWarm(texts,initial){
   if(stopped||!Array.isArray(texts))return;let count=0;
-  for(const raw of texts){
+  for(let raw of texts){
    if((initial&&initialKeys.size>=24)||count>=24)break;
-   if(!safe(raw)||(env.privateText&&env.privateText(raw)))continue;
-   for(const part of raw.split(/\r\n|\n|\r/)){
+   if(typeof raw!=="string")continue;
+   if(raw.includes("〔名前〕")){const name=player();if(typeof name!=="string"||!name)continue;raw=raw.replace(/〔名前〕/g,()=>name);}
+   if(!safe(raw))continue;
+   for(const part of displayParts(raw)){
     if((initial&&initialKeys.size>=24)||count>=24)break;
-    const key=part.trim();
-    if(!displayPlan(key)||(env.privateText&&env.privateText(key)))continue;
+    const key=part.trim(),plan=planOf(key);
+    if(!plan)continue;
     count++;if(initial&&!initialKeys.has(key))initialKeys.add(key);
-    if(!cache.has(key)&&!initialRejected.has(key)&&!waiting.has(key)&&waiting.size<256&&!(rejected.get(key)>env.now()))waiting.set(key,[]);
+    const fixed=fixedLabel(key);
+    if(fixed!==null){cache.set(key,fixed);continue;}
+    if(!cache.has(key)&&!initialRejected.has(key)&&!waiting.has(key)&&waiting.size<256&&!(rejected.get(key)>env.now()))waiting.set(key,{plan,listeners:[]});
    }
   }
   if(waiting.size)schedule();
  }
  function schedule(delay=30){if(stopped||timer!==null)return;timer=env.setTimeout(()=>{timer=null;pump();},delay);}
- function alive(n){return root.contains(n)&&n.parentElement&&!n.parentElement.closest(blocked);}
- function apply(n,entry,value){
-  if(!alive(n)||state.get(n)!==entry||n.nodeValue!==entry.raw)return;
+ function alive(n){return !stopped&&root.contains(n)&&n.parentElement&&!n.parentElement.closest(blocked);}
+ function apply(n,entry,value,warmOnly){
+  if(!alive(n)||state.get(n)!==entry||n.nodeValue!==entry.raw||value===entry.raw)return;
   n.nodeValue=value;entry.shown=value;outSet.add(value);if(outSet.size>8192)outSet.delete(outSet.values().next().value);shown++;
-  if(n.parentElement.closest("#msgText"))dialogues++;else if(n.parentElement.closest(speaker))names++;
+  if(warmOnly)warmPaints++;
+  if(n.parentElement.closest("#msgText")||n.parentElement.closest("#btLog,#btCoach p"))dialogues++;else if(n.parentElement.closest(speaker))names++;
  }
- function inspect(n){
+ function inspect(n,warmOnly=false){
   if(!alive(n))return;
-  let raw=n.nodeValue,old=state.get(n);if(typeof raw!=="string")return;
+  const raw=n.nodeValue,old=state.get(n);if(typeof raw!=="string")return;
   if(old&&raw===old.shown)return;
-  if(outSet.has(raw)||!raw.trim()||(env.privateText&&env.privateText(raw)))return;
+  if(outSet.has(raw)||!raw.trim())return;
   const p=n.parentElement,trim=raw.trim(),lead=raw.slice(0,raw.indexOf(trim)),tail=raw.slice(raw.indexOf(trim)+trim.length);
   if(!safe(trim))return;
   const entry=old&&old.raw===raw?old:{raw,shown:null};state.set(n,entry);
-  if(p.closest(speaker)){const v=role(trim)||kana(trim);if(v)apply(n,entry,lead+v+tail);return;}
-  if(Object.prototype.hasOwnProperty.call(FIXED,trim)){apply(n,entry,lead+FIXED[trim]+tail);return;}
-  // A text node is atomic. All its newline-separated visible strings
-  // must be translated before applying; never modify HTML or callbacks.
-  const parts=trim.split(/(\r\n|\n|\r)/);
-  const units=parts.filter(s=>displayPlan(s)!==null);
-  if(!units.length||units.some(s=>s.length>1800)||parts.some(s=>JA.test(s)&&!displayPlan(s))||parts.length>17)return;
+  const name=player();
+  if(name&&trim===name)return;
+  if(env.privateText&&env.privateText(raw)&&!planOf(trim)){if(!warmOnly)protectedSkipped++;return;}
+  if(p.closest(speaker)){const v=role(trim)||kana(trim);if(v)apply(n,entry,lead+v+tail,warmOnly);return;}
+  const fixed=fixedLabel(trim);
+  if(fixed!==null){apply(n,entry,lead+fixed+tail,warmOnly);return;}
+  const parts=displayParts(trim),units=parts.filter(v=>JA.test(v));
+  if(!units.length||parts.length>25)return;
+  const plans=units.map(v=>planOf(v));
+  if(plans.some(v=>!v)){if(!warmOnly)protectedSkipped++;return;}
   const complete=entry.complete||(entry.complete=()=>{
    if(units.some(u=>!cache.has(u)))return;
    const v=parts.map(p=>cache.has(p)?cache.get(p):p).join("");
-   apply(n,entry,lead+v+tail);
+   apply(n,entry,lead+v+tail,false);
   });
+  if(units.every(u=>cache.has(u))){
+   apply(n,entry,lead+parts.map(p=>cache.has(p)?cache.get(p):p).join("")+tail,warmOnly);return;
+  }
+  if(warmOnly)return;
   let wanted=false;
-  units.forEach(u=>{
+  units.forEach((u,i)=>{
    if(cache.has(u))return;
+   const fixed=fixedLabel(u);if(fixed!==null){cache.set(u,fixed);return;}
    if(rejected.get(u)>env.now()||waiting.size>=256&&!waiting.has(u))return;
-   let listeners=waiting.get(u);if(!listeners){listeners=[];waiting.set(u,listeners);}
-   if(listeners.length<24&&!listeners.includes(complete))listeners.push(complete);wanted=true;
+   let task=waiting.get(u);
+   if(!task){task={plan:plans[i],listeners:[]};waiting.set(u,task);if(task.plan.mask.count)nameMasked++;}
+   if(task.listeners.length<24&&!task.listeners.includes(complete))task.listeners.push(complete);wanted=true;
   });
   complete();if(wanted)schedule();
  }
  function pump(){
   if(stopped||busy||!waiting.size)return;
   if(env.ready&&!env.ready()){schedule(500);return;}
-  const keys=Array.from(waiting.keys()).sort((a,b)=>Number(waiting.get(b).length>0)-Number(waiting.get(a).length>0)).slice(0,3);busy=true;
-  const plans=keys.map(displayPlan);
+  const keys=Array.from(waiting.keys()).sort((a,b)=>Number(waiting.get(b).listeners.length>0)-Number(waiting.get(a).listeners.length>0)).slice(0,3);busy=true;
+  const tasks=keys.map(k=>waiting.get(k)),plans=tasks.map(t=>t.plan);
   Promise.resolve().then(()=>env.translate(plans.map(p=>p.source))).then(results=>{
+   if(stopped)return;
    connected=true;keys.forEach((key,i)=>{
-    const listeners=waiting.get(key)||[];waiting.delete(key);
+    const task=tasks[i];if(waiting.get(key)!==task)return;
+    waiting.delete(key);
     const row=results&&results[i],value=displayResult(plans[i],row&&row.translated);
     if(value!==null){
      cache.set(key,value);if(cache.size>8192)cache.delete(cache.keys().next().value);
-     listeners.forEach(fn=>fn());
+     initialRejected.delete(key);
+     task.listeners.forEach(fn=>{try{fn();}catch(_){}});
     }else{failed++;if(row&&typeof row.error==="string"&&/^IA_[A-Z0-9_]{1,90}$/.test(row.error)){workerRejected++;reasons[row.error]=(reasons[row.error]||0)+1;}else invalid++;
      if(initialKeys.has(key))initialRejected.add(key);rejected.set(key,env.now()+60000);if(rejected.size>4096)rejected.delete(rejected.keys().next().value);}
    });
   },()=>{
    connected=false;
-   // Release failed requests and permit retry on the next observation.
-   keys.forEach(key=>{waiting.delete(key);rejected.set(key,env.now()+3000);failed++;transport++;});
+   keys.forEach((key,i)=>{if(waiting.get(key)===tasks[i]){waiting.delete(key);rejected.set(key,env.now()+3000);failed++;transport++;}});
   }).finally(()=>{busy=false;if(waiting.size)schedule();});
  }
- function enqueue(n){if(!n||queued.has(n)||jobs.length>=512)return;queued.add(n);jobs.push(n);if(scanTimer===null)scanTimer=env.setTimeout(scan,0);}
+ function enqueue(n){if(!n||queued.has(n)||jobs.length>=512||stopped)return;queued.add(n);jobs.push(n);if(scanTimer===null)scanTimer=env.setTimeout(scan,0);}
  function scan(){
   scanTimer=null;let count=0,start=env.now();
-  while(jobs.length&&count++<100&&env.now()-start<8){
+  while(!stopped&&jobs.length&&count++<100&&env.now()-start<8){
    const n=jobs.shift();queued.delete(n);
    if(n.nodeType===3)inspect(n);
    else if(n.nodeType===1&&root.contains(n)&&!n.closest(blocked)){
     for(let c=n.firstChild;c;c=c.nextSibling)enqueue(c);
    }
   }
-  if(jobs.length&&scanTimer===null)scanTimer=env.setTimeout(scan,10);
+  if(!stopped&&jobs.length&&scanTimer===null)scanTimer=env.setTimeout(scan,10);
+ }
+ // Cache-only projection at the observer microtask, before the next
+ // browser paint. Never wait on neural work inside a render callback.
+ function warmTree(nodes){
+  const stack=Array.from(nodes||[]).reverse();let count=0,start=env.now();
+  while(stack.length&&count++<384&&env.now()-start<7){
+   const n=stack.pop();if(!n||!root.contains(n))continue;
+   if(n.nodeType===3){inspect(n,true);if((!state.get(n)||state.get(n).shown!==n.nodeValue)&&JA.test(n.nodeValue||""))enqueue(n);}
+   else if(n.nodeType===1&&!n.closest(blocked)){
+    for(let c=n.lastChild;c;c=c.previousSibling)stack.push(c);
+   }
+  }
+  stack.forEach(enqueue);
  }
  function start(){
-  observer=new env.Observer(records=>{records.forEach(r=>{if(r.type==="characterData")enqueue(r.target);else Array.from(r.addedNodes||[]).forEach(enqueue);});});
+  observer=new env.Observer(records=>{
+   const changed=[];
+   records.forEach(r=>{if(r.type==="characterData")changed.push(r.target);else Array.from(r.addedNodes||[]).forEach(n=>changed.push(n));});
+   warmTree(changed);
+  });
   observer.observe(root,{subtree:true,childList:true,characterData:true});enqueue(root);
  }
- function retryVisible(){if(stopped)return;/* Retry untranslated live nodes only, bounded by the scanner. */enqueue(root);}
- function stop(){stopped=true;if(observer)observer.disconnect();waiting.clear();}
- return {start,stop,retryVisible,status,inspect,prime,warm,initialProgress};
+ function retryVisible(){if(stopped)return;enqueue(root);}
+ function stop(){stopped=true;if(observer)observer.disconnect();waiting.clear();jobs.length=0;}
+ return {start,stop,retryVisible,status,inspect,prime,warm,initialProgress,warmTree};
 }
 // The default NW.js application origin is chrome-extension://, not file://.
 // Admit only the installed local NW app, never an http(s) or foreign origin.
@@ -289,7 +399,7 @@ function initialStoryTexts(data,id){
  const out=[];
  for(let i=0;i<Math.min(doc.nodes.length,160)&&out.length<24;i++){
   const row=doc.nodes[i];
-  if(row&&row.op==="say"&&typeof row.text==="string"&&displayPlan(row.text))out.push(row.text);
+  if(row&&row.op==="say"&&typeof row.text==="string"&&safe(row.text)&&!/[〔〕]/.test(row.text.replace(/〔名前〕/g,"")))out.push(row.text);
   // Never scan scripts, gallery entries, save values, jump labels, assets
   // or later story branches for this initial preparation.
   if(row&&(row.op==="choice"||row.op==="goto"||row.op==="branch"||row.op==="end"))break;
@@ -363,15 +473,15 @@ function createStartupUI(doc,now){
   }else if(detail){
    panel.textContent=problem?"IA Traductora\n"+problem+"\nF10: cerrar diagnóstico":"IA Traductora · "+summary+"\nTextos aplicados: "+(status.shown||0)+" · Pendientes: "+(status.pending||0);
   }else panel.textContent="";
-  if(detail)panel.textContent+="\n"+BUILD+" · "+summary+"\nDiálogos: "+(status.dialogues||0)+" · Nombres: "+(status.names||0)+"\nMotor: "+(status.phase||"")+"\nRechazos: "+(status.workerRejected||0)+" · Formato: "+(status.invalid||0)+" · Conexión: "+(status.transport||0)+"\n"+Object.entries(status.reasons||{}).slice(0,5).map(([k,v])=>k+": "+v).join("\n");
+  if(detail)panel.textContent+="\n"+BUILD+" · "+summary+"\nDiálogos: "+(status.dialogues||0)+" · Nombres: "+(status.names||0)+"\nMotor: "+(status.phase||"")+"\nRechazos: "+(status.workerRejected||0)+" · Formato: "+(status.invalid||0)+" · Conexión: "+(status.transport||0)+"\nRedibujos en caché: "+(status.warmPaints||0)+" · Nombres protegidos: "+(status.nameMasked||0)+" · Excluidos: "+(status.protectedSkipped||0)+"\n"+Object.entries(status.reasons||{}).slice(0,5).map(([k,v])=>k+": "+v).join("\n");
  }
  return {badge,panel,paint,toggle(){detail=!detail;}};
 }
-if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine,localOrigin,createStartupUI,installTitleGate,initialStoryTexts,displayPlan,displayResult,canonicalSerial,installNativeMessage,upcomingStoryTexts};return;}
+if(typeof module!=="undefined"&&module.exports&&typeof window==="undefined"){module.exports={safe,valid,kana,role,createEngine,localOrigin,createStartupUI,installTitleGate,initialStoryTexts,displayPlan,displayResult,canonicalSerial,canonicalRatio,nameMask,fixedLabel,installNativeMessage,upcomingStoryTexts};return;}
 if(typeof window==="undefined"||typeof document==="undefined"||
    (location.protocol!=="file:"&&location.protocol!=="chrome-extension:"))return;
-if(window.top!==window||window.__iaHybridR51Fix5Boot)return;
-window.__iaHybridR51Fix5Boot=true;
+if(window.top!==window||window.__iaHybridR51Fix6Boot)return;
+window.__iaHybridR51Fix6Boot=true;
 function boot(){
  const ui=document.getElementById("uiLayer");
  if(!ui||!document.body)return;
@@ -442,10 +552,8 @@ function boot(){
   }catch(e){fail(typeof e.message==="string"&&/^IA_HYBRID_[A-Z0-9_]+$/.test(e.message)?e.message:"IA_HYBRID_VERIFICACION_FALLIDA");}
  }
  function readBridge(){try{const d=record(bridge,4096);if(d.schema==="ia-traductora-bridge-v1"&&d.session===session&&d.parent_pid===nativeProcess.pid&&Number.isInteger(d.port)&&d.port>0&&d.port<65536&&/^[a-f0-9]{64}$/.test(d.token))return d;}catch(_){}return null;}
- function privateText(raw){
-  try{const name=typeof HERO_NAME==="function"?HERO_NAME():(typeof ST!=="undefined"&&ST&&ST.name);return typeof name==="string"&&!!name.trim()&&raw.includes(name);}
-  catch(_){return false;}
- }
+ function playerName(){try{return typeof HERO_NAME==="function"?HERO_NAME():(typeof ST!=="undefined"&&ST&&ST.name);}catch(_){return null;}}
+ function privateText(raw){const name=playerName();return typeof name==="string"&&!!name.trim()&&raw.includes(name); }
  function request(endpoint,body,timeout){
   descriptor=descriptor||readBridge();
   if(!descriptor)return Promise.reject(Error("IA_HYBRID_WAIT"));
@@ -461,7 +569,7 @@ function boot(){
   });
  }
  function translate(keys){return request("/translate_batch",{source:"ja",target:"es",texts:keys},30000).then(v=>v.results);}
- eng=createEngine({root:ui,Observer:MutationObserver,setTimeout:window.setTimeout.bind(window),now:Date.now,translate,privateText,ready:()=>!failure&&!!(descriptor=descriptor||readBridge())});
+ eng=createEngine({root:ui,Observer:MutationObserver,setTimeout:window.setTimeout.bind(window),now:Date.now,translate,privateText,playerName,ready:()=>!failure&&!!(descriptor=descriptor||readBridge())});
  function prepareInitial(){
   const id=typeof START_STORY==="string"?START_STORY:null;
   eng.prime(initialStoryTexts(window.GAME_DATA,id));

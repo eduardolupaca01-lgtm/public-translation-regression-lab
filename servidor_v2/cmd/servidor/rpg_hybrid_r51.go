@@ -14,12 +14,14 @@ import (
 )
 
 const hybridKind="Phaser/MV híbrido experimental"
-const hybridBuild="RPG-HYBRID-R51-FIX5-20261206"
+const hybridBuild="RPG-HYBRID-R51-FIX6-20261207"
 const hybridLegacyBuild="RPG-HYBRID-R51-20261206"
 const hybridFix4Build="RPG-HYBRID-R51-FIX4-20261206"
+const hybridFix5Build="RPG-HYBRID-R51-FIX5-20261206"
+const hybridFix5Tag="<script src=\"js/ia-hybrid-r51.js?v=51.5\"></script>\n"
 const hybridFix4Tag="<script src=\"js/ia-hybrid-r51.js?v=51.4\"></script>\n"
 const hybridPending="IA_RPG_HIBRIDO_PHASER_MV_ADAPTADOR_PENDIENTE"
-const hybridTag="<script src=\"js/ia-hybrid-r51.js?v=51.5\"></script>\n"
+const hybridTag="<script src=\"js/ia-hybrid-r51.js?v=51.6\"></script>\n"
 const hybridLegacyTag="<script src=\"js/ia-hybrid-r51.js\"></script>\n"
 //go:embed hybrid_adapter.js
 var hybridAdapter []byte
@@ -55,7 +57,7 @@ func hybridTarget(exe string)(string,error){
 }
 func hybridPatchIndex(b []byte)([]byte,error){return hybridPatchFor(b,hybridBuild)}
 func hybridPatchFor(b []byte,build string)([]byte,error){
- tag:=hybridTag;if build==hybridLegacyBuild{tag=hybridLegacyTag}else if build==hybridFix4Build{tag=hybridFix4Tag}else if build!=hybridBuild{return nil,hybridErr("VERSION_NO_VERIFICADA")}
+ tag:=hybridTag;if build==hybridLegacyBuild{tag=hybridLegacyTag}else if build==hybridFix4Build{tag=hybridFix4Tag}else if build==hybridFix5Build{tag=hybridFix5Tag}else if build!=hybridBuild{return nil,hybridErr("VERSION_NO_VERIFICADA")}
  if bytes.Contains(bytes.ToLower(b),[]byte("ia-hybrid-r51.js"))||len(hybridBoot.FindAllIndex(b,-1))!=1{return nil,hybridErr("ARRANQUE_AJENO")}
  at:=hybridBoot.FindIndex(b)[0]
  return bytes.Join([][]byte{b[:at],[]byte(tag),b[at:]},nil),nil
