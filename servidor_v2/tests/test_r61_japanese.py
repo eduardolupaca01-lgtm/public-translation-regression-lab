@@ -39,4 +39,19 @@ class AliasRecovery(unittest.TestCase):
         self.assertIsNone(ia.r61_restore_aliases(alias+" lee su libro.",slots))
         self.assertEqual(ia.r61_restore_aliases(alias+" lee el libro de "+alias+".",slots),
                          "Nora lee el libro de Nora.")
+    def test_alternative_alias_profile_and_case(self):
+        text="明日は Nora と図書館に行きます。"
+        source,slots=ia.r61_alias_plan(text,["Nora"],1)
+        alias=slots[0][0]
+        self.assertIn(" "+alias+" ",source)
+        self.assertIsNone(ia.r61_restore_aliases("Voy con "+alias.lower()+".",slots))
+        class Fake:
+            def __init__(self):self.calls=[]
+            def _translate_many_base(self,lang,values,required=None):
+                self.calls.append(values[0])
+                if "田中" in values[0]:return [None]
+                return ["Mañana iré a la biblioteca con "+required[values[0]][0]+"."]
+        f=Fake()
+        self.assertEqual(ia.r61_alias_neural(f,text,["Nora"]),"Mañana iré a la biblioteca con Nora.")
+        self.assertEqual(len(f.calls),2)
 if __name__=="__main__":unittest.main()

@@ -87,7 +87,13 @@ def main():
     wire=ia.R60_NAMES_WIRE+json.dumps([sample,["Nora"]],ensure_ascii=False,separators=(",",":"))
     reason=ia.r50_quality_reason("ja",wire,recovered)
     print("R61_REAL_ALIAS "+json.dumps({"translation":recovered,"quality":reason},ensure_ascii=True),flush=True)
-    if reason or not re.search(r"biblioteca",recovered or "",re.I):raise RuntimeError("R61_REAL_ALIAS")
+    if reason or not re.search(r"biblioteca",recovered or "",re.I):
+        for profile in (0,1):
+            alias=ia.r61_alias_plan(sample,["Nora"],profile)
+            if alias:
+                print("R61_ALIAS_DIAGNOSTIC_PROFILE "+str(profile),flush=True)
+                diagnostic(n,alias[0])
+        raise RuntimeError("R61_REAL_ALIAS")
     named_samples=[("新しい友人は Nora という親切な学生です。",["Nora"],r"estudiante|alumn[oa]"),
                    (" Nora は携帯電話で音楽を聴きます。",["Nora"],r"m[uú]sica"),
                    ("明日は Nora と二人で駅に行きます。",["Nora"],r"estaci[oó]n")]
