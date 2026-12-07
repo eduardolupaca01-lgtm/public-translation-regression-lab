@@ -1,0 +1,54 @@
+async function testR62JapaneseSurfaces(){
+    const raw="\\n<アキ>「食事は2倍にします。\n　明日も準備します";
+    const flat="食事は2倍にします。明日も準備します";
+    const out="Prepararé 2 veces la cantidad de comida. También haré los preparativos mañana.";
+    const npc="受付はこちらですよ～♡",npcShown="La recepción está por aquí～♡";
+    const f=fixture(0,{testHooks:true,batch:true,nativePaint:true,plugins:[
+        {name:"Lunatlazur_ActorNameWindow",status:true,parameters:{}},
+        {name:"KMS_MapActiveMessage",status:true,parameters:{}},
+        {name:"CBR_eroStatus_main",status:true,parameters:{}}
+    ],responses:{[flat]:out},configure(c){
+        c.$dataSystem={locale:"ja_JP"};c.$dataActors=[null,{id:1,name:"アキ"}];
+        c.Window_Base.prototype.convertEscapeCharacters=function(text){return text;};
+        function Window_MapActiveMessage(){this._duration=20;}
+        Window_MapActiveMessage.prototype=Object.create(c.Window_Base.prototype);
+        Window_MapActiveMessage.prototype.constructor=Window_MapActiveMessage;
+        Window_MapActiveMessage.prototype.isDisplaying=function(){return this._duration>0;};
+        c.Window_MapActiveMessage=Window_MapActiveMessage;
+        function Window_EroStatus(){
+            this.contents=new c.Bitmap(400,100);
+            this.contents.context={measureText(t){return {width:t.length*10};}};
+        }
+        Window_EroStatus.prototype.update=function(){
+            const raw="案内所";
+            this.measured=this.contents.context.measureText(raw).width;
+            this.contents.drawText(raw,0,0,this.measured,24);
+        };
+        c.Window_EroStatus=Window_EroStatus;
+    }});
+    await wait(50);
+    const c=f.context,q=c.window.__IA_TRADUCTORA_TEST__;
+    assert.equal(q.r62Plan(raw).flat,flat);
+    assert.equal(q.r62Plan("\\N<\\N[1]>『公園』は開園します").flat,"公園』は開園します");
+    assert.equal(q.r62Plan("\\n<アキ>\\V[4]を確認します"),null);
+    assert.equal(q.r59Cache(flat,out),true);
+    const translated=q.r49Ready(raw);
+    assert.ok(translated&&translated.startsWith("\\n<アキ>「")&&translated.includes("\n　")&&translated.includes("2 veces"));
+    assert.equal(q.r58Valid(raw,translated),true);
+    assert.equal(q.r58Valid(raw,translated.replace("2 veces","3 veces")),false);
+    assert.equal(q.r62NpcBodies([{code:108,parameters:["<ActiveMessage:"+npc+">"]},{code:0,parameters:[]}],0)[0],npc);
+    assert.equal(q.r62NpcBodies([{code:108,parameters:["<ActiveMessageRange:4>"]}],0).length,0);
+    const win=new c.Window_MapActiveMessage();
+    assert.equal(win.convertEscapeCharacters(npc),npcShown);
+    assert.equal(win._duration,20);
+    assert.equal(q.r59Cache("案内所","Puesto de información"),true);
+    const status=new c.Window_EroStatus(),oldMeasure=status.contents.context.measureText,oldDraw=status.contents.drawText;
+    status.update();
+    assert.equal(status.measured,"Puesto de información".length*10);
+    assert.equal(status.contents.lastText,"Puesto de información");
+    assert.equal(status.contents.context.measureText,oldMeasure);
+    assert.equal(status.contents.drawText,oldDraw);
+    assert.equal(q.r62MatchProfile("invalid","invalid"),null);
+    assert.equal(q.r62MatchProfile("f8396e77b482afcf3f09f37af85ff5bacda792f4ac45c1c063c2fa9148b0fe7d","1f1ab203d9bb85baf32a2bfc6d1b08846d5f9e88e9fb0a5d28ec23c4e22dd985").reading,"Zofia");
+    console.log("R62_MV_PAGE_NPC_STATUS_PROFILE_PASS");
+}

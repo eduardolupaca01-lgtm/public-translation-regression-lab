@@ -104,5 +104,12 @@ def main():
         print("R61_REAL_CONTEXT "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
         if reason or not re.search(meaning,out or "",re.I):raise RuntimeError("R61_REAL_CONTEXT_"+str(i+1))
     if len(answers)!=len(named_samples):raise RuntimeError("R61_REAL_CONTEXT_COUNT")
+    counts=[("2倍の量を用意します。",["2"]),("開館まで6カ月です。",["6"])]
+    results=n.translate_many("ja",[v[0] for v in counts])
+    for i,(out,(src,digits)) in enumerate(zip(results,counts)):
+        reason=ia.r50_quality_reason("ja",src,out)
+        print("R62_REAL_COUNTER "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
+        if reason or re.findall(r"[0-9]+",out or "")!=digits:raise RuntimeError("R62_REAL_COUNTER_"+str(i+1))
+    if len(results)!=len(counts):raise RuntimeError("R62_REAL_COUNTER_COUNT")
     print("R49_FIX2_REAL_PINNED_OPUS_PREFLIGHT_PASS",flush=True)
 if __name__=="__main__":main()
