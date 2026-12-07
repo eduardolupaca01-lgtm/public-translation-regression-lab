@@ -52,7 +52,7 @@ def apply(root=ROOT):
         shared[role]=forms[0][0].upper()+forms[0][1:]
         for suffix in ("達","たち"):shared[role+suffix]=forms[1][0].upper()+forms[1][1:]
     w=source(WORKER)
-    grammar='''
+    grammar=r'''
 R54_ROLE_NOUNS=__R54_NOUNS__
 def r54_role_label(raw):
     if not isinstance(raw,str) or len(raw)>100 or re.search(r"[\r\n\\\x1b<>{}\[\]]",raw):return None
@@ -93,6 +93,8 @@ def r54_role_label(raw):
         'owner.WorkerSHA=hash(previousWorker);owner.PluginSHA="'+OLD_SHA+'";marker,_:=json.Marshal(owner);')
     htcode=once(htcode,' if hashMustRead(hybridWorker(root))!=pkg.manifest.Files["IATraductora.exe"]{t.Fatal("worker not upgraded")}',
         ' if hashMustRead(hybridWorker(root))!=pkg.manifest.Files["IATraductora.exe"]{t.Fatal("worker not upgraded")}\n if current,e:=iaReadOwner(ownerFile);e!=nil||current.PluginSHA!=pkg.manifest.Files["IATraductora.js"]{t.Fatal("prior package plugin marker not upgraded",e)}')
+    # Fail at source composition rather than wasting a model/package job.
+    compile(w,WORKER,"exec")
     updates={PLUGIN:p,MAIN:main,WORKER:w,TEST:t,upgrade:u,ht:htcode}
     extra={"tools/apply_rpg_r54.py","tools/r54_rpg_lexicon.json","tools/r54_picture_profiles.json","tools/r54_picture_support.js.src","tools/r54_picture_tests.js.src","tests/test_r54_worker.py","tools/probe_r54_picture_canvas.py","tools/probe_rpg_r49_package.py","docs/RPG_R54_JAPANESE.md"}
     for file in extra:
