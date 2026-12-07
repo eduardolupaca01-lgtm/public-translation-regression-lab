@@ -39,7 +39,10 @@ def apply(root=ROOT):
         '    if(source==="ja"&&!externalTables()&&!cte.enabled){\n        var plan62=r62PagePlan(text);if(plan62){var ready62=r62PageReady(plan62);if(ready62!==null)return ready62;}\n        var keyword=r57KeywordCanonical(text);')
     p=once(p,'    if(source==="ja"&&!externalTables()&&!cte.enabled){\n        var envelope58=!skipPlan?r58EnvelopePlan(text):null;',
         '    if(source==="ja"&&!externalTables()&&!cte.enabled){\n        var plan62=!skipPlan?r62PagePlan(text):null;if(plan62)return r62TranslatePage(plan62,priority).then(function(v){return v!==null?v:translatePreservingControls(source,text,true,priority);});\n        var envelope58=!skipPlan?r58EnvelopePlan(text):null;')
-    p=once(p,r'\\n[cr]?<[^\\<>\r\n]{1,75}>',r'\\n[cr]?<(?:\\n\[\d{1,5}\]|[^\\<>\r\n]{1,75})>')
+    nested_old=r'\\n[cr]?<[^\\<>\r\n]{1,75}>'
+    nested_new=r'\\n[cr]?<(?:\\n\[\d{1,5}\]|[^\\<>\r\n]{1,75})>'
+    if p.count(nested_old)!=4:raise RuntimeError("R62_NESTED_NAME_ANCHORS")
+    p=p.replace(nested_old,nested_new)
     p=once(p,'        if(knownNames[name])return knownNames[name];\n        var explicit=',
         '        var r62=r62ActorReading(name);if(r62!==null)return r62;\n        if(knownNames[name])return knownNames[name];\n        var explicit=')
     p=once(p,'    if(Object.prototype.hasOwnProperty.call(knownNames,name))return knownNames[name];\n    var typed58=',
