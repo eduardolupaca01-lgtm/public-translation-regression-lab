@@ -28,68 +28,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_COMPOSE" }
           python servidor_v2/tools/apply_rpg_r51_hybrid.py
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_RECEIPT" }
-      - name: Retrieve pinned Servidor model source
+      - name: Retrieve approved R51 Fix5 encrypted package and verify original model pins
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
         run: |
-          $location=Join-Path $env:RUNNER_TEMP "ia-v2-old-verified-source"
+          $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
           New-Item -ItemType Directory -Force -Path $location | Out-Null
-          gh run download 45117163135 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-RPG-MV-WIN10-V95-CIFRADO --dir $location | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_CI_ORIGINAL_VERIFIED_MODELS_UNAVAILABLE" }
-          $archives=@(Get-ChildItem -LiteralPath $location -Filter '*.7z' -File)
-          if ($archives.Count -ne 1) { throw "IA_CI_ORIGINAL_ARCHIVE_AMBIGUOUS" }
-          $sha=(Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($sha -ne "74848905ad3313c08f8af7781c73234338de293e3a08fc2b06fb89b7b3971c57") { throw "IA_CI_ORIGINAL_ARCHIVE_PIN_INVALID" }
+          gh run download 47754129730 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R51-FIX5-HYBRID-EXPERIMENTAL --dir $location | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
+          $name="Servidor-RPG-R51-FIX5-HYBRID-experimental"
+          $archive=Join-Path $location ($name+".7z")
+          if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_MISSING" }
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source"
+          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
           New-Item -ItemType Directory -Force -Path $destination | Out-Null
-          & $seven x "-p$env:IA_PASSWORD" "-o$destination" -y $archives[0].FullName | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_MODELOS_ORIGINALES_NO_DESCIFRADOS" }
-          if (!(Test-Path -LiteralPath (Join-Path $destination "Servidor.exe") -PathType Leaf)) { throw "IA_FUENTE_ORIGINAL_AUSENTE" }
-      - name: Extract only verified model assets in isolated fixture
-        shell: pwsh
-        run: |
-          $old=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source\Servidor.exe"
-          $game=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-source-日本語"
-          $js=Join-Path $game "www\js"
-          $data=Join-Path $game "www\data"
-          New-Item -ItemType Directory -Force -Path (Join-Path $js "plugins"),$data | Out-Null
-          [IO.File]::WriteAllBytes((Join-Path $game 'Game.exe'),[byte[]]@(77,90,0,0))
-          'var $plugins = [];' | Set-Content -LiteralPath (Join-Path $js 'plugins.js') -Encoding UTF8
-          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_core.js') -Encoding UTF8
-          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_managers.js') -Encoding UTF8
-          '{}' | Set-Content -LiteralPath (Join-Path $data 'System.json') -Encoding UTF8
-          $env:TX771_PORTABLE_GAME_EXE=Join-Path $game "Game.exe"
-          $env:TX541_RPG_DIAGNOSTIC_FILE=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-diagnostic.txt"
-          $output=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-output.txt"
-          $errors=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-errors.txt"
-          $p=Start-Process -FilePath $old -ArgumentList "--rpg-onefile-portable-smoke" -Wait -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors -ErrorAction Stop
-          if ($null -eq $p -or $p.ExitCode -ne 0) { throw "IA_FUENTE_VERIFICADA_NO_EXTRAE_MODELOS_HOLD" }
-          $engine=Join-Path $game "Tenshixgame-IA\.local\TENSHIXGAME-RPG\engine\engine"
-          $owner=Join-Path $game "Tenshixgame-IA\portable-owner-v1.json"
-          $worker=Join-Path $engine "TenshixgameAI.exe"
-          if (!(Test-Path -LiteralPath $worker -PathType Leaf) -or !(Test-Path -LiteralPath $owner -PathType Leaf)) { throw "IA_MODELO_ORIGINAL_Y_PROPIEDAD_NO_VERIFICABLE" }
-          $ownerData=Get-Content -LiteralPath $owner -Raw | ConvertFrom-Json
-          $sha=(Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($ownerData.worker_sha256 -ne $sha -or $ownerData.schema -ne "tenshixgame-rpg-portable-owner-v1") { throw "IA_FIRMA_DEL_MODELO_ORIGINAL_INVALIDA" }
-          if (!(Test-Path -LiteralPath (Join-Path $engine "bundle_manifest.json"))) { throw "IA_MODELOS_ORIGINALES_SIN_MANIFIESTO" }
-          $dest=Join-Path $env:RUNNER_TEMP "ia-v2-models"
-          New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          foreach($name in @("opus_ja_es","opus_en_es")) {
-            Copy-Item -LiteralPath (Join-Path $engine "models\$name") -Destination (Join-Path $dest $name) -Recurse -ErrorAction Stop
-            $model=Join-Path $dest "$name\model.bin"
-            if (!(Test-Path $model) -or (Get-Item $model).Length -lt 50000000) { throw "IA_MODELO_OPUS_PESO_INVALIDO" }
-            if (!(Test-Path -LiteralPath (Join-Path $dest "$name\OPUS_LICENSE.txt"))) { throw "IA_LICENCIA_OPUS_FALTANTE" }
-          }
+          & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archive ($name+".exe") | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_ARCHIVE_DECRYPT" }
+          $old=Join-Path $destination ($name+".exe")
+          python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
+          if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
+          Remove-Item -LiteralPath $old -Force
       - name: Real pinned neural counter recovery before packaging
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check ctranslate2==4.6.0 sentencepiece==0.2.1
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_DEPENDENCIES" }
-          python servidor_v2/tools/probe_r49_fix2_real_model.py --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-source-日本語\Tenshixgame-IA\.local\TENSHIXGAME-RPG\engine\engine")
+          python servidor_v2/tools/probe_r49_fix2_real_model.py --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
           if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_NEURAL_PREFLIGHT" }
       - uses: actions/setup-go@v5
         with:
@@ -116,7 +83,7 @@ jobs:
             go build -trimpath -o (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") ./cmd/servidor
             if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_AUDIT" }
           } finally { Pop-Location }
-          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --out (Join-Path $env:RUNNER_TEMP "r51-early-package.exe")
+          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --out (Join-Path $env:RUNNER_TEMP "r51-early-package.exe")
           if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_PACKAGE" }
       - name: Early actual NW.js menu, activation, visible Spanish and original restoration
         shell: pwsh
@@ -352,63 +319,29 @@ jobs:
           cargo build --release --manifest-path servidor_v2/vxace-helper/Cargo.toml --bins
           if ($LASTEXITCODE -ne 0) { throw "RA07_VXACE_BUILD_FAILED" }
           servidor_v2/tools/build_webhost.ps1 -Output (Join-Path $env:RUNNER_TEMP "ia-webhost")
-      - name: Retrieve pinned Servidor model source
+      - name: Retrieve approved R51 Fix5 encrypted package and verify original model pins
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
         run: |
-          $location=Join-Path $env:RUNNER_TEMP "ia-v2-old-verified-source"
+          $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
           New-Item -ItemType Directory -Force -Path $location | Out-Null
-          gh run download 45117163135 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name SERVIDOR-RPG-MV-WIN10-V95-CIFRADO --dir $location | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_CI_ORIGINAL_VERIFIED_MODELS_UNAVAILABLE" }
-          $archives=@(Get-ChildItem -LiteralPath $location -Filter '*.7z' -File)
-          if ($archives.Count -ne 1) { throw "IA_CI_ORIGINAL_ARCHIVE_AMBIGUOUS" }
-          $sha=(Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($sha -ne "74848905ad3313c08f8af7781c73234338de293e3a08fc2b06fb89b7b3971c57") { throw "IA_CI_ORIGINAL_ARCHIVE_PIN_INVALID" }
+          gh run download 47754129730 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R51-FIX5-HYBRID-EXPERIMENTAL --dir $location | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
+          $name="Servidor-RPG-R51-FIX5-HYBRID-experimental"
+          $archive=Join-Path $location ($name+".7z")
+          if (!(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_MISSING" }
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source"
+          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
           New-Item -ItemType Directory -Force -Path $destination | Out-Null
-          & $seven x "-p$env:IA_PASSWORD" "-o$destination" -y $archives[0].FullName | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_MODELOS_ORIGINALES_NO_DESCIFRADOS" }
-          if (!(Test-Path -LiteralPath (Join-Path $destination "Servidor.exe") -PathType Leaf)) { throw "IA_FUENTE_ORIGINAL_AUSENTE" }
-      - name: Extract only verified model assets in isolated fixture
-        shell: pwsh
-        run: |
-          $old=Join-Path $env:RUNNER_TEMP "ia-v2-decoded-source\Servidor.exe"
-          $game=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-source-日本語"
-          $js=Join-Path $game "www\js"
-          $data=Join-Path $game "www\data"
-          New-Item -ItemType Directory -Force -Path (Join-Path $js "plugins"),$data | Out-Null
-          [IO.File]::WriteAllBytes((Join-Path $game 'Game.exe'),[byte[]]@(77,90,0,0))
-          'var $plugins = [];' | Set-Content -LiteralPath (Join-Path $js 'plugins.js') -Encoding UTF8
-          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_core.js') -Encoding UTF8
-          '// MV synthetic fixture - not executed' | Set-Content -LiteralPath (Join-Path $js 'rpg_managers.js') -Encoding UTF8
-          '{}' | Set-Content -LiteralPath (Join-Path $data 'System.json') -Encoding UTF8
-          $env:TX771_PORTABLE_GAME_EXE=Join-Path $game "Game.exe"
-          $env:TX541_RPG_DIAGNOSTIC_FILE=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-diagnostic.txt"
-          $output=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-output.txt"
-          $errors=Join-Path $env:RUNNER_TEMP "ia-v2-old-private-errors.txt"
-          $p=Start-Process -FilePath $old -ArgumentList "--rpg-onefile-portable-smoke" -Wait -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors -ErrorAction Stop
-          if ($null -eq $p -or $p.ExitCode -ne 0) { throw "IA_FUENTE_VERIFICADA_NO_EXTRAE_MODELOS_HOLD" }
-          $engine=Join-Path $game "Tenshixgame-IA\.local\TENSHIXGAME-RPG\engine\engine"
-          $owner=Join-Path $game "Tenshixgame-IA\portable-owner-v1.json"
-          $worker=Join-Path $engine "TenshixgameAI.exe"
-          if (!(Test-Path -LiteralPath $worker -PathType Leaf) -or !(Test-Path -LiteralPath $owner -PathType Leaf)) { throw "IA_MODELO_ORIGINAL_Y_PROPIEDAD_NO_VERIFICABLE" }
-          $ownerData=Get-Content -LiteralPath $owner -Raw | ConvertFrom-Json
-          $sha=(Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($ownerData.worker_sha256 -ne $sha -or $ownerData.schema -ne "tenshixgame-rpg-portable-owner-v1") { throw "IA_FIRMA_DEL_MODELO_ORIGINAL_INVALIDA" }
-          if (!(Test-Path -LiteralPath (Join-Path $engine "bundle_manifest.json"))) { throw "IA_MODELOS_ORIGINALES_SIN_MANIFIESTO" }
-          $dest=Join-Path $env:RUNNER_TEMP "ia-v2-models"
-          New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          foreach($name in @("opus_ja_es","opus_en_es")) {
-            Copy-Item -LiteralPath (Join-Path $engine "models\$name") -Destination (Join-Path $dest $name) -Recurse -ErrorAction Stop
-            $model=Join-Path $dest "$name\model.bin"
-            if (!(Test-Path $model) -or (Get-Item $model).Length -lt 50000000) { throw "IA_MODELO_OPUS_PESO_INVALIDO" }
-            if (!(Test-Path -LiteralPath (Join-Path $dest "$name\OPUS_LICENSE.txt"))) { throw "IA_LICENCIA_OPUS_FALTANTE" }
-          }
-      - uses: microsoft/setup-msbuild@v2
+          & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archive ($name+".exe") | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_ARCHIVE_DECRYPT" }
+          $old=Join-Path $destination ($name+".exe")
+          python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
+          if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
+          Remove-Item -LiteralPath $old -Force
       - name: Build hash-pinned SRPG project codec and standalone launcher
         shell: pwsh
         run: |
@@ -446,7 +379,7 @@ jobs:
           $out=Join-Path $env:RUNNER_TEMP "Servidor-RPG-R51-FIX6-HYBRID-experimental.exe"
           $boot=Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe"
           $ra=Join-Path $env:RUNNER_TEMP "ra08-native\archives"
-          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --out $out
+          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out -PathType Leaf)) { throw "RA08_FIX11_PACKAGE_BUILD" }
       - name: Inspect the actual compiled Unity archive policy before the audit
         shell: pwsh
