@@ -18,6 +18,19 @@ class CounterRecovery(unittest.TestCase):
             self.assertEqual(ia.r62_counter_surface("ja",raw,out),out)
         self.assertEqual(ia.r62_counter_surface("ja","2回行きます。","Iré el doble."),"Iré el doble.")
         self.assertEqual(ia.r62_counter_surface("ja","6カ月です。","Treinta y seis meses."),"Treinta y seis meses.")
+    def test_singular_plural_exact_and_boundaries(self):
+        cases=[
+            ("1回行きます。","Iré una vez.","Iré 1 vez."),
+            ("2回行きます。","Iré dos veces.","Iré 2 veces."),
+            ("1カ月です。","Falta un mes.","Falta 1 mes."),
+            ("2回行きます。","Iré una vez.","Iré una vez."),
+            ("1回行きます。","Iré una vece.","Iré una vece."),
+            ("1回行きます。","Iré una vecería.","Iré una vecería."),
+            ("1回行きます。","Iré una vez en 20 días.","Iré una vez en 20 días."),
+        ]
+        for raw,value,want in cases:
+            with self.subTest(raw=raw,value=value):
+                self.assertEqual(ia.r62_counter_surface("ja",raw,value),want)
     def test_generic_reception(self):
         self.assertEqual(ia.r62_fixed("受付はこちらですよ～♡"),"La recepción está por aquí～♡")
         self.assertIsNone(ia.r62_fixed("受付はこちらですか？"))

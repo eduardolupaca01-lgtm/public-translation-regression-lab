@@ -13,7 +13,7 @@ def r62_counter_surface(lang,original,out):
     # utterance; do not equate repetitions or degrees to a multiplier.
     multiple=all(unit=="倍" for _,unit in pairs)
     words="|".join(sorted(_ES_CARDINALS,key=len,reverse=True))
-    rx=re.compile(r"(?<!\w)(?P<n>\d{1,3}|"+words+r")\s+(?P<u>veces?|mes(?:es)?)\b"+
+    rx=re.compile(r"(?<!\w)(?P<n>\d{1,3}|"+words+r")\s+(?P<u>vez|veces|mes(?:es)?)\b"+
         (r"|(?<!\w)(?P<m>doble|triple|cuádruple)\b" if multiple else ""),re.I)
     hits=list(rx.finditer(out))
     if len(hits)!=len(pairs):return out
