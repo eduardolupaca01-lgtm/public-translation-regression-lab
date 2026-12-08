@@ -17,9 +17,9 @@ def fixture(root):
     cues=[{"start":.4,"end":1.4,"rect":[.30,.88,.70,.98],"source":"Welcome home","target":"Bienvenido a casa."},{"start":1.9,"end":2.9,"rect":[.25,.88,.75,.98],"source":"See you tomorrow","target":"Hasta mañana."}]
     rec={"sha256":digest,"container":"clip.webm","stamp":stamp(clip),"duration":4.01,"width":960,"height":540,"cues":cues}
     args=argparse.Namespace(root=str(root),limit=3,all=False,match="",backend="temporal",fps=4,top=.86,lang="en",escalate=None)
-    def record(*a):
+    def fixture_record(*a):
         return rec,{"origin":"fixture","recognized":2,"translated":2,"rejected":0,"uncertain":0}
-    with patch("natural.Fresh.record",record):code=run(args)
+    with patch("natural.Fresh.record",fixture_record):code=run(args)
     report=json.loads((root/SIDE/"report-r3.json").read_text("utf8"))
     assert code==0,report
     record=load(root)["clip.webm"];v=record[0]
@@ -35,8 +35,12 @@ def fixture(root):
             assert im.shape==(v["roi"][3],v["roi"][2],4)
             alpha=im[:,:,3];assert 0<np.count_nonzero(alpha)<.35*alpha.size
             assert np.all(im[:,:,:3][alpha==0]==0)
-    # Reuse catalog without OCR, and do not modify the source.
-    with patch("natural.Fresh.record",record):assert run(args)==0
+    # Reuse the R3 patch catalog, not R1. Fail if rendering is attempted again.
+    with patch("natural.Fresh.record",fixture_record), patch("natural.process_clip",side_effect=AssertionError("Cache hit should not reconstruct")):
+        code=run(args)
+    cached=json.loads((root/SIDE/"report-r3.json").read_text("utf8"))
+    assert code==0 and cached["videos"]["clip.webm"]["status"]=="cached",cached
+    assert load(root)["clip.webm"]==record
     assert not (root/R1).exists() and not (game/"ia_servidor_video_r1").exists()
     assert sha(clip)==digest
     return clip,digest,record
@@ -59,6 +63,14 @@ class Contracts(unittest.TestCase):
     def test_no_large_hole(self):
         im=np.zeros((100,200,3),np.uint8);mask=np.zeros(im.shape[:2],np.uint8);mask[20:80,30:170]=1
         with self.assertRaises(ValueError):repair(im,mask,[])
+    def test_reject_r1_without_touching_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/"game").mkdir();old=root/R1;old.mkdir()
+            p=old/"subtitles.json";p.write_bytes(b"independent original")
+            with self.assertRaisesRegex(ValueError,"PRUEBA LIMPIA"):
+                run(argparse.Namespace(root=str(root)))
+            self.assertEqual(p.read_bytes(),b"independent original")
+            self.assertFalse((root/SIDE).exists())
     def test_real_pipeline(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);clip,digest,record=fixture(root)
