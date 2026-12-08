@@ -29,8 +29,12 @@ function r64ColoredNarration(raw){
        csvExecutableSyntax(raw)||speakerHeader(raw))return null;
     var rows=raw.split("\n");
     if(rows.length<2||rows.length>4||rows.some(function(v){return !v.trim()||!isJapanese(v)||v.length>300;}))return null;
+    // Preserve the exact native notice vocabulary and ordinary Latin color markers.
+    if(rows.some(function(v){return standardNotice(v)!==null;}))return null;
     var stripped=raw.replace(/\\[cC]\[(?:[0-9]|[12]\d|3[01])\]/g,"");
-    if(stripped===raw||/[\r\\\x1b<>{}\[\]%]/.test(stripped)||!r57ColorPlan(rows.join("")))return null;
+    if(stripped===raw||/[\r\\\x1b<>{}\[\]%]/.test(stripped))return null;
+    var color=r57ColorPlan(rows.join(""));
+    if(!color||!color.spans.some(function(v){return isJapanese(v.text);}))return null;
     return {tag:"",body:raw};
 }
 function r64ContextGroup(group,priority){

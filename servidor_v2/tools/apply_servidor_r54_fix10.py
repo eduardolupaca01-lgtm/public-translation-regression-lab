@@ -88,6 +88,10 @@ def apply(root=ROOT):
     return false
 
 func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null):''')
+        gd=once(gd,'            elif rejected_sources.has(key):\n                target+=key\n            else:\n                _enqueue(key,true)\n                ready=false',
+            '            elif rejected_sources.has(key):\n                target+=key\n                if _r64_has_japanese(source):ready=false\n            else:\n                _enqueue(key,true)\n                ready=false')
+        gd=once(gd,'            elif rejected_sources.has(key):\n                target+=key\n            else:\n                _enqueue(key,true)\n                complete=false',
+            '            elif rejected_sources.has(key):\n                target+=key\n                if _r64_has_japanese(source):complete=false\n            else:\n                _enqueue(key,true)\n                complete=false')
         updates[v]=gd
     g="cmd/servidor/godot_prepare47.go"
     go=source(g)

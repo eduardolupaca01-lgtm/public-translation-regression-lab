@@ -33,11 +33,16 @@ func _initialize():
         if not bridge._plan(raw,true).is_empty():
             printerr("GODOT_FIX49_UNSAFE_ADMITTED");bridge.free();quit(1);return
     var incomplete="「明日は休みです。\n図書館へ行く」"
-    bridge.rejected_sources["「明日は休みです。"]=true
+    bridge.cache_ready["「明日は休みです。"]="「Mañana no hay clases."
     bridge.rejected_sources["図書館へ行く」"]=true
     bridge._consider(incomplete,false,true,true)
     if bridge.proposed.has(incomplete):
         printerr("GODOT_FIX50_PARTIAL_PAGE");bridge.free();quit(1);return
+    bridge.rejected_sources.erase("図書館へ行く」")
+    bridge.cache_ready["図書館へ行く」"]="Iré a la biblioteca」"
+    bridge._consider(incomplete,false,true,true)
+    if bridge.proposed.get(incomplete,"")!="「Mañana no hay clases.\nIré a la biblioteca」":
+        printerr("GODOT_FIX50_COMPLETE_PAGE");bridge.free();quit(1);return
     var cat=Translation.new()
     cat.locale=TranslationServer.get_locale()
     cat.add_message("["+source+"]",bridge.proposed["["+source+"]"])

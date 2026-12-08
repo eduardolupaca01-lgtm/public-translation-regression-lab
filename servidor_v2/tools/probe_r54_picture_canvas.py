@@ -47,6 +47,20 @@ PROBE=r"""
  const panelOriginal=panelCtx.getImageData(0,0,1280,720).data.slice();
  const panelGroup={kind:"help",sha:sha("UIerozukan025\0"+sha(panelBytes)+"\n"),entries:{UIerozukan025:"Ayuda"}};
  const panelRects=r54PictureRects(panelGroup,"UIerozukan025",1280,720);
+ const statusCanvas=document.createElement("canvas");statusCanvas.width=1152;statusCanvas.height=720;
+ const statusCtx=statusCanvas.getContext("2d");statusCtx.fillStyle="#654321";statusCtx.fillRect(0,0,1152,720);
+ const statusBefore=statusCtx.getImageData(0,0,1152,720).data.slice();
+ const statusBitmap={width:1152,height:720,context:statusCtx,_baseTexture:{updates:0,update(){this.updates++;}}};
+ const statusRects=r64PictureRects(1152,720);
+ const statusPaint=r54Paint(statusBitmap,statusRects);
+ const statusAfter=statusCtx.getImageData(0,0,1152,720).data;
+ const statusRegions=new Set();let statusOutside=true;
+ for(let y=0;y<720;y++)for(let x=0;x<1152;x++){
+    const i=(y*1152+x)*4;
+    if(statusBefore[i]===statusAfter[i]&&statusBefore[i+1]===statusAfter[i+1]&&statusBefore[i+2]===statusAfter[i+2]&&statusBefore[i+3]===statusAfter[i+3])continue;
+    const hit=statusRects.findIndex(r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h);
+    if(hit<0)statusOutside=false;else statusRegions.add(hit);
+ }
  const phaseCanvas=document.createElement("canvas");phaseCanvas.width=180;phaseCanvas.height=64;
  const phaseCtx=phaseCanvas.getContext("2d");phaseCtx.fillStyle="#326d57";phaseCtx.fillRect(0,0,180,64);
  phaseCtx.fillStyle="#ffffff";phaseCtx.font="bold 22px Arial";phaseCtx.fillText("朝1",69,40);
@@ -108,7 +122,7 @@ PROBE=r"""
     const diff=phaseAfter[i]!==phaseOriginal[i]||phaseAfter[i+1]!==phaseOriginal[i+1]||phaseAfter[i+2]!==phaseOriginal[i+2]||phaseAfter[i+3]!==phaseOriginal[i+3];
     if(x>=43&&x<137&&y>=15&&y<49)phaseInside=phaseInside||diff;else if(diff)phaseOutside=false;
    }
-   const receipt={phaseInside,phaseOutside,phaseFileUnchanged:sha(fs.readFileSync(phaseFile))===sha(phaseBytes),phaseOneUpdate:phaseBitmap._baseTexture.updates===1&&ps.refreshes===1,titleFrames:frames.every(Boolean),titleOnce:r56Stats.titles===1&&titleBitmap._baseTexture.updates===1&&unknownTitle._baseTexture.updates===0,
+   const receipt={statusPaint,statusOutside,statusRegions:statusRegions.size,statusOneUpdate:statusBitmap._baseTexture.updates===1,phaseInside,phaseOutside,phaseFileUnchanged:sha(fs.readFileSync(phaseFile))===sha(phaseBytes),phaseOneUpdate:phaseBitmap._baseTexture.updates===1&&ps.refreshes===1,titleFrames:frames.every(Boolean),titleOnce:r56Stats.titles===1&&titleBitmap._baseTexture.updates===1&&unknownTitle._baseTexture.updates===0,
     titleFileUnchanged:sha(fs.readFileSync(titleFile))===sha(titleBytes),titleNativeIdentity:titleResult===titleBitmap,helpRegions:regionHits.size,helpOutsideSame:panelOutside,helpFileUnchanged:sha(fs.readFileSync(panelFile))===sha(panelBytes),helpOneUpdate:panelBitmap._baseTexture.updates===1&&hs.refreshes===1,schema:"r54-canvas-v1",nw:process.versions.nw,painted:r54Stats.painted,verified:r54Stats.verifiedGroups,denied:r54Stats.deniedGroups,
     insideChanged,outsideSame,wrongHashUntouched:equal(bad),unknownUntouched:equal(other),
     filesUnchanged:[good,bad,other].every(f=>sha(fs.readFileSync(f.file))===sha(f.bytes)),
@@ -149,6 +163,7 @@ def run(a):
             check(result.get("nw")=="0.114.0" and result.get("painted")==3 and result.get("verified")==3 and result.get("denied")==1 and result.get("helpRegions")==16,"R54_CANVAS_COUNTS")
             for name in ("insideChanged","outsideSame","wrongHashUntouched","unknownUntouched","filesUnchanged","oneTextureUpdate","originalCall","helpOutsideSame","helpFileUnchanged","helpOneUpdate","titleFrames","titleOnce","titleFileUnchanged","titleNativeIdentity","phaseInside","phaseOutside","phaseFileUnchanged","phaseOneUpdate"):
                 check(result.get(name) is True,"R54_CANVAS_"+name)
+            check(result.get("statusPaint") is True and result.get("statusOutside") is True and result.get("statusRegions")==15 and result.get("statusOneUpdate") is True,"R64_STATUS_CANVAS_REGIONS")
             proc.wait(timeout=20)
         finally:
             if proc.poll() is None:

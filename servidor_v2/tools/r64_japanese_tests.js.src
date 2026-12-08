@@ -16,6 +16,7 @@ async function testR64JapaneseCoverage(){
     assert.equal(q.r58Valid("開館まであと半年です。","Ya han pasado seis meses desde la apertura."),false);
     const raw="友人が門を開き\n\\c[18]ミナ\\c[0]と公園へ行きます。";
     assert.ok(q.r62Plan(raw),"color in a page without a speaker tag");
+    assert.equal(q.r62Plan("この物語はフィクションであり、\nこれは架空の人物です。\nまた、本作では\\C[6]ＡＢＣ\\C[0]要素が含まれております。予めご了承下さい。"),null,"standard notice must keep its existing line-level repair");
     const win=new c.Window_Custom();
     assert.equal(win.convertEscapeCharacters("\\V[8]"),"Título");
     assert.deepEqual(Array.from(win._lines),["\\V[8]"]);
