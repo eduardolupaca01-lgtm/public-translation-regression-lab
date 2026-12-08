@@ -1,0 +1,106 @@
+name: R3 Video Folder - Direct export
+on:
+  push:
+    branches: [experimental/renpy-video-r3-folder]
+    paths:
+      - 'servidor_v2/renpy_video_folder/**'
+      - '.github/workflows/servidor-renpy-video-folder.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Neutral fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install -r servidor_v2/renpy_video_folder/requirements-folder.txt
+      - name: Real OCR, recursive folder, direct lossless export, resume and lock
+        working-directory: servidor_v2/renpy_video_folder
+        run: python -m unittest -v test_folder.py
+  real-windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Windows FFmpeg and local dependencies
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation" }
+            "C:\ProgramData\chocolatey\bin" >> $env:GITHUB_PATH
+          }
+          python -m pip install -r servidor_v2/renpy_video_folder/requirements-folder.txt
+          if ($LASTEXITCODE -ne 0) { throw "Dependencies" }
+      - name: Recover approved existing model assets for private CI inference only
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $location=Join-Path $env:RUNNER_TEMP "r3-folder-model-source"
+          New-Item -ItemType Directory -Force -Path $location | Out-Null
+          gh run download 47754129730 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R51-FIX5-HYBRID-EXPERIMENTAL --dir $location | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Approved model source unavailable" }
+          $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
+          if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1) { throw "Approved archive" }
+          $decoded=Join-Path $env:RUNNER_TEMP "r3-folder-decoded"
+          New-Item -ItemType Directory -Force -Path $decoded | Out-Null
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $name="Servidor-RPG-R51-FIX5-HYBRID-experimental.exe"
+          & $seven e "-p$env:IA_PASSWORD" "-o$decoded" -y $archive $name | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Approved archive extraction" }
+          $root=Join-Path $env:RUNNER_TEMP "r3-folder-model-fixture"
+          $side=Join-Path $root "IA Traductora RenPy"
+          $engine=Join-Path $side "engine"
+          python servidor_v2/tools/extract_verified_rpg_models.py --package (Join-Path $decoded $name) --engine $engine
+          if ($LASTEXITCODE -ne 0) { throw "Model pin validation" }
+          Remove-Item -LiteralPath (Join-Path $decoded $name) -Force
+          python -c "import json,sys,pathlib; p=json.load(open('servidor_v2/tools/rpg_model_pins.json')); pathlib.Path(sys.argv[1]).write_text(json.dumps({'schema':'ia-servidor-renpy-v1','engine_sha256':{k:v['sha256'] for k,v in p['files'].items()}}),encoding='utf8')" (Join-Path $side "owner-v1.json")
+          if ($LASTEXITCODE -ne 0) { throw "Fixture receipt" }
+      - name: Actual RapidOCR and verified OPUS through recursive export
+        shell: pwsh
+        run: |
+          python servidor_v2/renpy_video_folder/test_folder.py --models (Join-Path $env:RUNNER_TEMP "r3-folder-model-fixture")
+          if ($LASTEXITCODE -ne 0) { throw "R3 direct Windows" }
+  candidate:
+    needs: [contracts, real-windows]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stage standalone R3 Folder package (no game or model weights)
+        shell: pwsh
+        run: |
+          $stage=Join-Path $env:RUNNER_TEMP "R3-Video-Folder"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item servidor_v2/renpy_video_folder/* $stage
+          foreach ($name in @("natural.py","neural.py","sttn_runner.py")) {
+            Copy-Item (Join-Path "servidor_v2/renpy_video_r3" $name) $stage
+          }
+          Copy-Item servidor_v2/renpy_video/prepare.py $stage
+          New-Item -ItemType Directory -Path (Join-Path $stage "worker") | Out-Null
+          Copy-Item servidor_v2/worker/IATraductora.py (Join-Path $stage "worker")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-R3-VIDEO-FOLDER-EXPERIMENTAL
+          path: ${{ runner.temp }}/R3-Video-Folder/
+          if-no-files-found: error

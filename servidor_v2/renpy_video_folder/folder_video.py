@@ -1,6 +1,6 @@
 """R3 Folder: recursively detect, translate and export actual video files."""
 from __future__ import annotations
-import argparse,collections,hashlib,json,os,shutil,sys,tempfile,time
+import argparse,collections,hashlib,json,os,shutil,sys,tempfile,time,contextlib
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 if not (HERE/"prepare.py").is_file():
@@ -17,6 +17,29 @@ def directory(p):
     if p.exists() and not plain_dir(p):raise ValueError("Carpeta insegura: "+str(p))
     p.mkdir(exist_ok=True,parents=True)
     return p
+def safe_dest(base,rel):
+    if rel.is_absolute() or any(x in (".","..") for x in rel.parts):raise ValueError("Ruta de salida invalida")
+    p=base
+    for part in rel.parts[:-1]:p=directory(p/part)
+    target=p/rel.name
+    if target.exists() and not plain_file(target):raise ValueError("Salida insegura")
+    if target.is_symlink() or not target.resolve().is_relative_to(base.resolve()):raise ValueError("Salida insegura")
+    return target
+def acquire_lock(p):
+    # OS releases this lock on process exit even when the window is closed.
+    if p.exists() and not plain_file(p):raise ValueError("Bloqueo inseguro")
+    f=p.open("a+b")
+    try:
+        if os.name=="nt":
+            import msvcrt
+            if p.stat().st_size==0:f.write(b"0");f.flush()
+            f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except OSError:
+        f.close();raise ValueError("Otra sesion esta procesando esta carpeta")
+    return f
 def inventory(root):
     result=[];issues=[]
     def err(e):issues.append(str(e))
@@ -69,16 +92,15 @@ def run(args,translate_factory=None,ocr_factory=None):
     if not ffmpeg or not ffprobe:raise ValueError("FFmpeg/FFprobe deben estar en PATH")
     items,issues=inventory(root);print(f"Encontrados {len(items)} archivos multimedia en todas las subcarpetas.",flush=True)
     directory(out);translated=directory(out/"Traducidos");review=directory(out/"Revision");cache=directory(out/"cache_r3");srt=directory(out/"SRT")
-    lock=out/"prepare.lock"
-    try:
-        with lock.open("x") as f:f.write(str(os.getpid()))
-    except FileExistsError:raise ValueError("Hay otra sesion o un bloqueo anterior en "+str(out)+". No borres un bloqueo activo.")
+    lock=acquire_lock(out/"prepare.lock")
     report_path=out/"informe.json";policy={"version":VERSION,"lang":args.lang,"fps":args.fps,"top":args.top,"backend":args.backend,"white":True}
     ph=hashlib.sha256(json.dumps(policy,sort_keys=True).encode()).hexdigest()
     report={"schema":VERSION,"source":str(root),"total":len(items),"policy":policy,"issues":issues,"videos":{}}
     def publish():
         report["counts"]=dict(collections.Counter(v["status"] for v in report["videos"].values()))
-        report["processed"]=len(report["videos"]);atomic(report_path,report)
+        report["processed"]=len(report["videos"])
+        report["with_text_detected"]=sum(v.get("recognized",0)>0 for v in report["videos"].values())
+        atomic(report_path,report)
     try:
         previous={}
         if plain_file(report_path):
@@ -89,6 +111,7 @@ def run(args,translate_factory=None,ocr_factory=None):
         report["videos"]={n:v for n,v in previous.items() if n in names and v.get("policy")==ph}
         selected=[p for p in items if not args.match or args.match.casefold() in p.relative_to(root).as_posix().casefold()]
         if args.limit:selected=selected[:args.limit]
+        if not selected:print("No hay archivos multimedia que coincidan.",flush=True)
         report["selected"]=len(selected);publish()
         ocr=None;translator=None;mem={};mp=None;model=None
         if args.backend=="neural":model=Lama(HERE/"models")
@@ -98,8 +121,8 @@ def run(args,translate_factory=None,ocr_factory=None):
             print(f"[{i}/{len(selected)}] {name}",flush=True)
             try:
                 digest=sha(p);row["source_sha256"]=digest;old=previous.get(name,{})
-                dest=translated/rel
-                if not args.scan_only and old.get("status")=="translated" and old.get("policy")==ph and old.get("source_sha256")==digest and plain_file(dest) and sha(dest)==old.get("output_sha256"):
+                dest=safe_dest(translated,rel)
+                if old.get("status")=="translated" and old.get("policy")==ph and old.get("source_sha256")==digest and plain_file(dest) and sha(dest)==old.get("output_sha256"):
                     row=old;print("  Ya traducido, sin repetir.",flush=True);continue
                 info=probe(p,ffprobe)
                 if not video_stream(info):row["status"]="audio_only";continue
@@ -128,10 +151,9 @@ def run(args,translate_factory=None,ocr_factory=None):
                     else:cues.append(clean_text(c,target))
                 atomic(mp,mem);row.update(translated_cues=len(cues),rejected=rejected)
                 if cues:
-                    sp=srt/(str(rel)+".srt");directory(sp.parent);export_srt(sp,cues)
+                    sp=safe_dest(srt,Path(str(rel)+".srt"));export_srt(sp,cues)
                 if rejected or data["uncertain"] or not cues:
                     row.update(status="review",reason="OCR o traduccion incompletos; no se publica como traducido");continue
-                directory(dest.parent)
                 with tempfile.TemporaryDirectory(prefix="r3-folder-",dir=out,ignore_cleanup_errors=True) as tmp:
                     work=Path(tmp);temp=work/("render"+p.suffix.lower())
                     stats=render(p,temp,cues,ffmpeg,ffprobe,work,model,args.fps)
@@ -149,12 +171,12 @@ def run(args,translate_factory=None,ocr_factory=None):
                 row["seconds"]=round(time.monotonic()-tick,2)
                 report["videos"][name]=row;publish()
                 if row["status"] in ("review","error","interrupted"):
-                    rp=review/(str(rel)+".json");directory(rp.parent);atomic(rp,row)
+                    rp=safe_dest(review,Path(str(rel)+".json"));atomic(rp,row)
                 print(f"  Estado: {row['status']}",flush=True)
         publish()
         print(json.dumps(report["counts"],ensure_ascii=False),flush=True);print("Resultados:",out,flush=True)
         return 2 if issues or any(v["status"] in ("error","review","interrupted") for v in report["videos"].values()) else 0
-    finally:lock.unlink(missing_ok=True)
+    finally:lock.close()
 def main():
     p=argparse.ArgumentParser();p.add_argument("folder");p.add_argument("--limit",type=int,default=0);p.add_argument("--match",default="");p.add_argument("--lang",choices=["en","ja"],default="en");p.add_argument("--fps",type=int,choices=[4,6,8,12],default=6);p.add_argument("--top",type=float,default=.80);p.add_argument("--models");p.add_argument("--backend",choices=["fast","neural"],default="fast");p.add_argument("--scan-only",action="store_true")
     args=p.parse_args()
