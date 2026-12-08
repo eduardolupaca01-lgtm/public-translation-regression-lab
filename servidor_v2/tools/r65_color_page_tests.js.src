@@ -56,3 +56,46 @@ async function testR65ContextColorNames(){
     assert.equal(g.posts.filter(p=>p.text===second).length,1);
     console.log("R65_AUTHORED_NAME_COLOR_ROW_AND_SPACED_CACHE_NATIVE_PASS");
 }
+
+// No sleep before first paint: the native plugin has installed its hooks,
+// but the asynchronous mock filesystem cannot have completed its scan yet.
+async function testR65QuestFontsBeforeInventory(){
+    const data=path.join("/tmp","servidor-qa-juego-日本語","www","data");
+    function makeState(){
+        return {files:{[path.join(data,"System.json")]:JSON.stringify({startMapId:1})},
+            dirs:{[data]:true}};
+    }
+    const plugins=[{name:"YEP_QuestJournal",status:true,parameters:{
+        "Quest Data Window":JSON.stringify({"Font Face":"Handwritten","Quest Data Format":"From: %3"}),
+        "Quest Title Window":JSON.stringify({"Font Face":"Journal Title"}),
+        "Quest List Window":"{malformed"
+    }}];
+    const before=JSON.stringify(plugins);
+    const f=fixture(1,{fsState:makeState(),plugins,disconnected:true,testHooks:true});
+    const q=f.context.window.__IA_TRADUCTORA_TEST__;
+    assert.ok(q&&!q.done(),"first paint happens before database inventory completes");
+    const bitmap=new f.context.Bitmap(500,100);
+    bitmap.fontFace="Handwritten";
+    bitmap.drawText("Barón",0,0,400,40);
+    assert.equal(bitmap.ops[0].font,"Georgia, serif","first draw must have the accent-safe face");
+    bitmap.measureTextWidth("Barón");
+    assert.equal(bitmap.measuredFont,"Georgia, serif","first measurement must match first draw");
+    assert.equal(bitmap.fontFace,"Handwritten","original font is restored after measurement");
+    bitmap.drawText("ABC",0,40,400,40);
+    assert.equal(bitmap.ops[1].font,"Handwritten","ordinary text keeps its configured face");
+    bitmap.fontFace="Journal Title";
+    bitmap.drawText("¿Misión?",0,0,400,40);
+    assert.equal(bitmap.ops[2].font,"Georgia, serif");
+    assert.equal(bitmap.fontFace,"Journal Title");
+    bitmap.fontFace="Unrelated";
+    bitmap.drawText("Barón",0,0,400,40);
+    assert.equal(bitmap.ops[3].font,"Unrelated","unconfigured fonts stay unchanged");
+    const disabled=fixture(1,{fsState:makeState(),plugins:[{...plugins[0],status:false}],disconnected:true,testHooks:true});
+    const other=new disabled.context.Bitmap(500,100);
+    other.fontFace="Handwritten";
+    other.drawText("Barón",0,0,400,40);
+    assert.equal(other.ops[0].font,"Handwritten","disabled journal must not activate font substitution");
+    assert.equal(JSON.stringify(plugins),before,"original plugin parameters are unchanged");
+    assert.equal(f.posts.length+disabled.posts.length,0,"font setup does not request the model");
+    console.log("R65_QUEST_FONT_FIRST_DRAW_BEFORE_ASYNC_INVENTORY_PASS");
+}

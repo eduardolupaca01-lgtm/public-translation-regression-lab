@@ -104,3 +104,24 @@ function r65TranslateColorPage(plan,priority){
     });
     r65ColorJobs.set(key,job);return job;
 }
+
+// Quest font metadata is already present in the in-memory plugin list.
+// Prime only the five authored presentation fields before installing the
+// bitmap hooks; the asynchronous quest/database inventory still runs
+// normally and may discover the same configured fonts later.
+function r65PrimeQuestFonts(){
+    if(typeof $plugins==="undefined"||!Array.isArray($plugins))return;
+    var keys=["---Main Menu---","Quest Category Window","Quest List Window","Quest Title Window","Quest Data Window"];
+    $plugins.forEach(function(plugin){
+        if(!plugin||!plugin.status||plugin.name!=="YEP_QuestJournal"||!plugin.parameters)return;
+        keys.forEach(function(key){
+            var raw=plugin.parameters[key];
+            if(typeof raw!=="string"||raw.length>65536)return;
+            try{
+                var field=JSON.parse(raw),font=field&&field["Font Face"];
+                if(typeof font==="string"&&/^[A-Za-z0-9_ -]{1,80}$/.test(font))
+                    questFontFaces[font.toLowerCase()]=true;
+            }catch(_){}
+        });
+    });
+}

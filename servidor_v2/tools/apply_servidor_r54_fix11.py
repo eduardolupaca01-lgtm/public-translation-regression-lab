@@ -41,6 +41,7 @@ def apply(root=ROOT):
 }''','function r62PageReady(plan){return r65PageReady(plan);}')
     p=once(p,'function r62TranslatePage(plan,priority){\n    return translatePreservingControls',
         'function r62TranslatePage(plan,priority){\n    if(r57ColorPlan(plan.flat))return r65TranslateColorPage(plan,priority);\n    return translatePreservingControls')
+    p=once(p,'function hookNativeSurface(){','function hookNativeSurface(){\n    r65PrimeQuestFonts();')
     p=once(p,'        r64Fixed:r64Fixed,','        r65ColorRows:r65ColorRows,r65Stats:r65Stats,\n        r64Fixed:r64Fixed,')
     p=once(p,'        "Ventanas MV: "+r64Stats.menu+" · Gráfico: "+r64Stats.picture+" · Contexto adicional: "+r64Stats.context,',
         '        "Ventanas MV: "+r64Stats.menu+" · Gráfico: "+r64Stats.picture+" · Contexto adicional: "+r64Stats.context,\n        "Color JA: "+r65Stats.colorLayout+" · Contexto recuperado: "+r65Stats.spacedReplay+" · Identidad: "+r65Stats.identity,')
@@ -49,9 +50,9 @@ def apply(root=ROOT):
     t=source(TEST)
     t=once(t,'includes("'+OLD+'"),"F10 reports the actual R54 Fix10 plugin build"','includes("'+BUILD+'"),"F10 reports the actual R54 Fix11 plugin build"')
     t=once(t,'    await testR64JapaneseCoverage();\n    await testR63JapaneseCoverage();',
-        '    await testR65ContextColorNames();\n    await testR64JapaneseCoverage();\n    await testR63JapaneseCoverage();')
+        '    await testR65QuestFontsBeforeInventory();\n    await testR65ContextColorNames();\n    await testR64JapaneseCoverage();\n    await testR63JapaneseCoverage();')
     t=once(t,"(async()=>{\n    if(process.argv.slice(2).join(' ')==='--r54-fix10'){",
-        source("tools/r65_color_page_tests.js.src")+"\n(async()=>{\n    if(process.argv.slice(2).join(' ')==='--r54-fix11'){await testR65ContextColorNames();return;}\n    if(process.argv.slice(2).join(' ')==='--r54-fix10'){")
+        source("tools/r65_color_page_tests.js.src")+"\n(async()=>{\n    if(process.argv.slice(2).join(' ')==='--r54-fix11'){await testR65QuestFontsBeforeInventory();await testR65ContextColorNames();return;}\n    if(process.argv.slice(2).join(' ')==='--r54-fix10'){")
     u="cmd/servidor/rpg_hybrid_upgrade.go"
     upgrade=once(source(u),'owner.PluginSHA!="edf92f1799ceb13c5dddb1a2c32d7064aece177562fced62567f5f972785d0ee")',
         'owner.PluginSHA!="edf92f1799ceb13c5dddb1a2c32d7064aece177562fced62567f5f972785d0ee"&&owner.PluginSHA!="'+OLD_SHA+'")')
