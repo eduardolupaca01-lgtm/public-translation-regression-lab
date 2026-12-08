@@ -111,6 +111,8 @@ def main():
         print("R62_REAL_COUNTER "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
         if reason or re.findall(r"[0-9]+",out or "")!=digits:raise RuntimeError("R62_REAL_COUNTER_"+str(i+1))
     if len(results)!=len(counts):raise RuntimeError("R62_REAL_COUNTER_COUNT")
+    import sys
+    sys.path.insert(0,str(BASE/"worker"))
     import godot_japanese as gj
     def quality(lang,src,out):return gj.reason(ia.native_quality_reason,lang,src,out,{"ミナ":"Mina"})
     fixture="「おはようございます。図書館に行きます♥」"
