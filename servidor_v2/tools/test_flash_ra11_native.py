@@ -6,7 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'worker'),str(ROOT/'tests')]
 from flash_ra_runtime import Session,BridgeServer
 from test_flash_ra05 import transition_fixture,SOURCE,TARGET
-from PIL import ImageGrab
+from PIL import Image,ImageChops,ImageDraw,ImageGrab
 from test_flash_ra05_timeline import signature,window_rect
 
 FIT_SOURCE="""import flash.display.Sprite;
@@ -33,19 +33,49 @@ class FitFixture extends Sprite {
  }
 }
 """
+def label_signature(im):
+    """Observe the fixture's actual label region, not the adapter HUD.
+    The fixture places its only colored symbol at (100,120), inside a
+    240x60 rectangle in an 800x600 stage. The upper-right HUD is outside.
+    Normalize only the visible client area of this Ruffle window.
+    """
+    im=im.convert('RGB')
+    scale=min(im.width/800,im.height/600)
+    left=(im.width-800*scale)/2;top=(im.height-600*scale)/2
+    box=(round(left+75*scale),round(top+95*scale),round(left+350*scale),round(top+210*scale))
+    return signature(im.crop(box))
+
+def observer_negative_controls():
+    blank=Image.new('RGB',(800,600))
+    assert label_signature(blank) is None
+    # A correctly colored but unrelated HUD must never qualify.
+    wrong=blank.copy();ImageDraw.Draw(wrong).rectangle((400,45,650,100),fill=(31,237,137))
+    assert label_signature(wrong) is None
+    solid=blank.copy();ImageDraw.Draw(solid).rectangle((100,120,200,140),fill=(31,237,137))
+    assert label_signature(solid) is None
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--native',type=Path,required=True);a=p.parse_args()
     ruffle=next((a.native/'ruffle-linux').rglob('ruffle'));haxe=next((a.native/'haxe').rglob('haxe'))
     adapter=(a.native/'package/adapter.swf').read_bytes()
+    observer_negative_controls()
     with tempfile.TemporaryDirectory(prefix='ra11-native-') as d:
         base=Path(d);(base/'FitFixture.hx').write_text(FIT_SOURCE)
         subprocess.run([str(haxe),'-cp',str(base),'-main','FitFixture','--swf',str(base/'fit.swf'),'--swf-version','11','-D','swf-header=800:600:30:111111'],check=True,timeout=60)
-        class Model:
-            def translate(self,lang,text):
-                if text=='Open the door, please.':return 'Abre la puerta, por favor.'
-                if text in TARGET:return TARGET[text]
-                raise AssertionError('unexpected input')
         for static in (False,True):
+            # Keep the real inference request pending until the independent
+            # observer has obtained two stable, nonempty original frames.
+            # This models a cold asynchronous translation deterministically.
+            gate=threading.Event()
+            requested=threading.Event()
+            class Model:
+                def translate(self,lang,text):
+                    if text=='Open the door, please.':return 'Abre la puerta, por favor.'
+                    if text in TARGET:
+                        requested.set()
+                        if not gate.wait(35):raise AssertionError('RA11_BASELINE_NOT_CAPTURED')
+                        return TARGET[text]
+                    raise AssertionError('unexpected input')
             root=base/('static' if static else 'dynamic');root.mkdir()
             original=transition_fixture(True,only=3) if static else (base/'fit.swf').read_bytes()
             (root/'main.swf').write_bytes(original)
@@ -62,18 +92,44 @@ def main():
             try:
                 with log.open('wb') as sink:
                     proc=subprocess.Popen(cmd,stdout=sink,stderr=subprocess.STDOUT,env=env)
-                    deadline=time.monotonic()+45
+                    deadline=time.monotonic()+55
                     passed=False;original_pixels=None;translated_pixels=None
+                    original_last=None;original_stable=0;translated_last=None;translated_stable=0
+                    window_seen=False;sample_count=0;baseline_released=False;last_sig=None
                     while time.monotonic()<deadline:
                         trace=log.read_bytes()[-65536:];v=s.report()['presentation']
                         if static:
                             rect=window_rect('adapter.swf')
-                            sig=signature(ImageGrab.grab(bbox=rect,xdisplay=os.environ['DISPLAY'])) if rect else None
-                            if v.get('static_applied',0)==0 and sig:original_pixels=sig
-                            if v.get('static_applied',0)>0 and v.get('static_active',0)>0 and sig:translated_pixels=sig
-                            if original_pixels and translated_pixels and original_pixels!=translated_pixels:
-                                assert s.status.get('static_replacements',0)==0
-                                passed=True;break
+                            window_seen=window_seen or rect is not None
+                            sig=label_signature(ImageGrab.grab(bbox=rect,xdisplay=os.environ['DISPLAY'])) if rect else None
+                            last_sig=sig
+                            if sig is not None:sample_count+=1
+                            if not baseline_released:
+                                # Hold translation until the original label
+                                # is visibly present and the live request
+                                # has actually reached the model.
+                                if sig is not None and requested.is_set() and v.get('game_loaded') and v.get('static_applied',0)==0:
+                                    if sig==original_last:original_stable+=1
+                                    else:original_last=sig;original_stable=1
+                                    if original_stable>=2:
+                                        original_pixels=sig;baseline_released=True
+                                        print('RA11_BASELINE_PIXELS',original_pixels,flush=True)
+                                        gate.set()
+                                else:original_last=None;original_stable=0
+                            elif sig is not None and sig!=original_pixels and v.get('static_applied',0)>0 and v.get('static_active',0)>0:
+                                if sig==translated_last:translated_stable+=1
+                                else:translated_last=sig;translated_stable=1
+                                if translated_stable>=2:
+                                    translated_pixels=sig
+                                    # The first visit must use live translation,
+                                    # not a pretranslated SWF or a second load.
+                                    assert s.status.get('static_replacements',0)==0
+                                    assert s.status.get('movie_requests',0)==1
+                                    assert s.memory.get('en',SOURCE[3])==TARGET[SOURCE[3]]
+                                    assert translated_pixels!=original_pixels
+                                    print('RA11_TRANSLATED_PIXELS',translated_pixels,flush=True)
+                                    passed=True;break
+                            else:translated_last=None;translated_stable=0
                         else:
                             if b'RA11_NATIVE_FIT_FAIL' in trace:break
                             if b'RA11_NATIVE_FIT_PASS' in trace and v.get('applied',0)>=1:
@@ -81,12 +137,14 @@ def main():
                         if proc.poll() is not None:break
                         time.sleep(.1)
                     if not passed:
+                        print('RA11_PIXEL_OBSERVER',{'window_seen':window_seen,'samples':sample_count,'model_requested':requested.is_set(),'baseline_released':baseline_released,'original':original_pixels,'last':last_sig,'translated_stable':translated_stable},flush=True)
                         print('RA11_NATIVE_COUNTERS',s.report())
                         print(log.read_text(errors='replace').replace('b'*64,'[TICKET]').replace(str(root),'[FIXTURE]').replace(str(a.native),'[BUILD]')[-5000:])
                         raise AssertionError('RA11_STATIC_NATIVE_PIXELS' if static else 'RA11_NATIVE_FIT')
                     assert (root/'main.swf').read_bytes()==original
                     print('RA11_NATIVE_STATIC_FIRST_VISIT_PASS' if static else 'RA11_NATIVE_TRANSFORMED_FIELD_PASS')
             finally:
+                gate.set()
                 if proc is not None and proc.poll() is None:
                     proc.terminate()
                     try:proc.wait(timeout=5)
