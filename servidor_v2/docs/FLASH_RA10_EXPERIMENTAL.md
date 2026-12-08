@@ -1,0 +1,8 @@
+# Flash RA10 experimental — AVM2 continuous inventory and media delivery
+
+Based on approved seven-engine run 47968385142 (commit f7be039cc8cbd81547ef0e241a31d84fee12a58b). Flash-only overlay; OPUS model pins, runtime version, RPG and other engine sources are unchanged.
+
+- The inventory producer is no longer stopped by the 20-second timer. Both deferred static and dynamic candidates are retried until admitted, stopped, or an explicit bounded inventory ceiling is reached. Visible fields take precedence, followed by loaded scene labels and then speculative inventory. Existing session and memory identities remain unchanged.
+- AVM2 discovers newly added display fields, revisits the display list more often, removes detached slots and applies exact cached text without a cold stability delay. Input and interactive HTML safeguards remain. Loaded static glyph definitions are immutable in the player: completed memory benefits later loads/restarts; no claim of live replacement of immutable labels or image text.
+- Locally authenticated .dat and .flv files with valid FLV headers are streamed in bounded chunks, with single HTTP byte-range support; original bytes remain intact. Unrecognized large files retain existing rejection. Total concurrency is bounded; overload is explicit rather than a silent reset. Diagnostics distinguish range delivery, interrupted transfers and overload. Header validation does not certify codecs.
+- Tests use neutral synthetic text and synthetic media bytes, not user game resources. Existing native AVM1/AVM2, OPUS and full package gates remain mandatory. Real AVM2 playback, ActionScript initialization and video decoding remain experimental; the pinned Ruffle runtime is unchanged.
