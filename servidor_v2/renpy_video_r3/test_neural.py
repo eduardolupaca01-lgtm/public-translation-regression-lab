@@ -21,7 +21,7 @@ def test_fresh():
         subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=0x20364a:s=960x540:r=24:d=3","-vf",vf,"-c:v","libvpx-vp9","-lossless","1",str(clip)],check=True,timeout=90)
         before=sha(clip)
         with patch("natural.Translator",FixtureTranslator):
-            code=run(argparse.Namespace(root=str(root),limit=3,all=False,match="",reuse_r1=False,backend="temporal",fps=4,top=.86,lang="en"))
+            code=run(argparse.Namespace(root=str(root),limit=3,all=False,match="",backend="auto",escalate=None,fps=4,top=.86,lang="en"))
         report=json.loads((root/SIDE/"report-r3.json").read_text("utf8"))
         row=report["videos"]["clip.webm"]
         assert row.get("origin")=="R3" and row.get("translated",0)>0,report
@@ -38,6 +38,7 @@ def test_lama():
     assert model.calls>0 and out.shape==im.shape
     assert np.array_equal(out[mask==0],im[mask==0])
     assert np.mean(np.abs(out[mask>0].astype(float)-im[mask>0].astype(float)))>10
+    assert np.mean(np.abs(out[mask>0].astype(float)-np.array([70,100,140])))<55,"LaMa output scale or channel order wrong"
     print("R3_LAMA_REAL_INFERENCE_PASS",model.provider,model.calls,flush=True)
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--mode",choices=["fresh","lama"],required=True);a=p.parse_args()

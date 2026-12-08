@@ -2,11 +2,12 @@ import argparse,hashlib,json,os,shutil,subprocess,tempfile,time,unittest
 from pathlib import Path
 import cv2,numpy as np
 from natural import repair,glyph_core,grow,run,SCHEMA,SIDE,HOOK,R1
-from prepare import atomic,sha,stamp,install as install_r1
+from prepare import atomic,sha,stamp
+from unittest.mock import patch
 from projection_r3 import load,select
 
 def fixture(root):
-    game=root/"game";game.mkdir();side=root/R1;side.mkdir()
+    game=root/"game";game.mkdir();base=root/"IA Traductora RenPy";base.mkdir();(base/"owner-v1.json").write_text("{}")
     clip=game/"clip.webm"
     # Two real hardcoded subtitles, separated by clean frames.
     vf=("drawtext=fontcolor=white:bordercolor=black:borderw=2:fontsize=32:text='Welcome home':x=(w-tw)/2:y=h-th-18:enable='gte(t,0.4)*lt(t,1.4)',"
@@ -14,9 +15,11 @@ def fixture(root):
     subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=c=0x20364a:s=960x540:r=24:d=4","-f","lavfi","-i","sine=frequency=440:sample_rate=44100:duration=4","-vf",vf,"-c:v","libvpx-vp9","-lossless","1","-c:a","libvorbis","-shortest",str(clip)],check=True,timeout=90)
     digest=sha(clip)
     cues=[{"start":.4,"end":1.4,"rect":[.30,.88,.70,.98],"source":"Welcome home","target":"Bienvenido a casa."},{"start":1.9,"end":2.9,"rect":[.25,.88,.75,.98],"source":"See you tomorrow","target":"Hasta mañana."}]
-    atomic(side/"subtitles.json",{"schema":"ia-renpy-video-r1","videos":{"clip.webm":{"sha256":digest,"container":"clip.webm","stamp":stamp(clip),"duration":4.01,"width":960,"height":540,"cues":cues}}})
-    install_r1(root,game,side)
-    code=run(argparse.Namespace(root=str(root),limit=3,all=False,match="",reuse_r1=True,backend="temporal",fps=4,top=.86,lang="en"))
+    rec={"sha256":digest,"container":"clip.webm","stamp":stamp(clip),"duration":4.01,"width":960,"height":540,"cues":cues}
+    args=argparse.Namespace(root=str(root),limit=3,all=False,match="",backend="temporal",fps=4,top=.86,lang="en",escalate=None)
+    def record(*a):
+        return rec,{"origin":"fixture","recognized":2,"translated":2,"rejected":0,"uncertain":0}
+    with patch("natural.Fresh.record",record):code=run(args)
     report=json.loads((root/SIDE/"report-r3.json").read_text("utf8"))
     assert code==0,report
     record=load(root)["clip.webm"];v=record[0]
@@ -33,7 +36,8 @@ def fixture(root):
             alpha=im[:,:,3];assert 0<np.count_nonzero(alpha)<.35*alpha.size
             assert np.all(im[:,:,:3][alpha==0]==0)
     # Reuse catalog without OCR, and do not modify the source.
-    assert run(argparse.Namespace(root=str(root),limit=3,all=False,match="",reuse_r1=True,backend="temporal",fps=4,top=.86,lang="en"))==0
+    with patch("natural.Fresh.record",record):assert run(args)==0
+    assert not (root/R1).exists() and not (game/"ia_servidor_video_r1").exists()
     assert sha(clip)==digest
     return clip,digest,record
 
@@ -81,20 +85,19 @@ label start:
         import sys, time, os, traceback, json
         try:
             mod=sys.modules["_ia_renpy_video_r3"]
-            r1=sys.modules["_ia_renpy_video_r1"]
             assert getattr(renpy.display.video.Movie.render,"_ia_video_r3",False)
             deadline=time.monotonic()+25
             while time.monotonic()<deadline and not (len(mod.STATS["starts"])==2 and mod.STATS["gap"]>0):
                 renpy.pause(.12,hard=True)
             assert len(mod.STATS["starts"])==2,repr(mod.STATS)
             assert mod.STATS["gap"]>0 and mod.STATS["errors"]==0,repr(mod.STATS)
-            assert r1.STATS["painted"]==0,"R1 black band was activated"
+            assert "_ia_renpy_video_r1" not in sys.modules,"Unexpected R1 module"
             paints=mod.STATS["painted"]
             renpy.hide("qa_movie")
             renpy.pause(.4,hard=True)
             assert mod.STATS["painted"]==paints,"Stale patch"
             with open(os.path.join(config.basedir,"native-r3-ok.json"),"w") as f:
-                json.dump({"painted":paints,"starts":sorted(mod.STATS["starts"]),"gaps":mod.STATS["gap"],"r1_painted":r1.STATS["painted"]},f)
+                json.dump({"painted":paints,"starts":sorted(mod.STATS["starts"]),"gaps":mod.STATS["gap"]},f)
         except Exception:
             with open(os.path.join(config.basedir,"native-r3-error.txt"),"w") as f:
                 f.write(traceback.format_exc())

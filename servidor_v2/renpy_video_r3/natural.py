@@ -10,7 +10,7 @@ if not Path(__file__).with_name("prepare.py").is_file():
     sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"renpy_video"))
 from prepare import inventory,read_json,plain_dir,plain_file,atomic,metadata,stamp,safe_rel,OCR,Translator,recognize,export_srt
 from neural import Lama,ResearchVideo,SHA as LAMA_SHA
-SCHEMA="ia-renpy-video-r3-neural2"
+SCHEMA="ia-renpy-video-r3-clean3"
 SIDE="IA Traductora RenPy Video R3"
 HOOK="ia_servidor_video_r3"
 R1="IA Traductora RenPy Video"
@@ -48,14 +48,15 @@ def consensus(frames,indices,box):
     chosen=np.unique(np.linspace(indices[0],indices[-1],min(12,len(indices)),dtype=int))
     hits=np.stack([glyph_core(frames[i],box) for i in chosen])
     return (hits.mean(axis=0)>=.55).astype(np.uint8)
-def repair(im,mask,donors,neural=None):
+def repair(im,mask,donors,neural=None,measure=False):
     """Copy only trustworthy exposed pixels; use Telea for small residual strokes."""
     out=im.copy();left=mask.astype(bool);total=int(left.sum());recovered=0
     if not total:return out,0,0
     gray=cv2.cvtColor(im,cv2.COLOR_BGR2GRAY);h,w=gray.shape
     yy,xx=np.mgrid[:h,:w].astype(np.float32)
     clean=cv2.inpaint(gray,mask,3,cv2.INPAINT_TELEA)
-    for other,omask in donors:
+    for donor in donors:
+        other,omask=donor[:2];static_only=len(donor)>2 and donor[2]
         if not left.any():break
         og=cv2.cvtColor(other,cv2.COLOR_BGR2GRAY)
         both=(mask==0)&(omask==0)
@@ -68,6 +69,7 @@ def repair(im,mask,donors,neural=None):
             loc=cv2.blur(delta.astype(np.float32)*both,(41,41))/np.maximum(den,.01)
             valid=(omask==0)&(den>.08)&(loc<=7)
         else:
+            if static_only:continue
             oc=cv2.inpaint(og,omask,3,cv2.INPAINT_TELEA)
             if np.median(delta[both])>35:continue
             def flow(a,b):
@@ -90,6 +92,7 @@ def repair(im,mask,donors,neural=None):
         take=left&valid
         out[take]=warped[take];recovered+=int(take.sum());left[take]=False
     remaining=int(left.sum())
+    if measure:return out,recovered,remaining
     if remaining:
         lm=left.astype(np.uint8)
         # Reject large holes instead of painting an entire subtitle rectangle.
@@ -122,13 +125,13 @@ def valid_cues(rec):
     last=0;out=[]
     for c in rec["cues"]:
         a,b=float(c["start"]),float(c["end"]);t=c["target"]
-        if not (last<=a<b<=float(rec["duration"])+.001 and isinstance(t,str) and 0<len(t)<=1600 and not any(x in t for x in "{}[]\\\x00")):raise ValueError("Cue R1 invalido")
+        if not (last<=a<b<=float(rec["duration"])+.001 and isinstance(t,str) and 0<len(t)<=1600 and not any(x in t for x in "{}[]\\\x00")):raise ValueError("Cue OCR invalido")
         rect_px(c["rect"],int(rec["width"]),int(rec["height"]))
         out.append(c);last=b
     return out
-def process_clip(file,rec,dest,work,ffmpeg,ffprobe,backend='temporal',model=None):
+def process_clip(file,rec,dest,work,ffmpeg,ffprobe,backend='temporal',model=None,escalation=None):
     w,h,duration=metadata(file,ffprobe)
-    if (w,h)!=(rec["width"],rec["height"]) or abs(duration-rec["duration"])>.25 or w>4096 or h>2160:raise ValueError("Geometria R1 distinta")
+    if (w,h)!=(rec["width"],rec["height"]) or abs(duration-rec["duration"])>.25 or w>4096 or h>2160:raise ValueError("Geometria OCR distinta")
     cues=valid_cues(rec);pad=max(8,round(h*.012))
     boxes=[rect_px(c["rect"],w,h,pad) for c in cues]
     x=min(b[0] for b in boxes)//2*2;y=min(b[1] for b in boxes)//2*2
@@ -137,7 +140,7 @@ def process_clip(file,rec,dest,work,ffmpeg,ffprobe,backend='temporal',model=None
     if rw<16 or rh<16 or rh>h*.42:raise ValueError("Zona de subtitulos no compatible")
     roi=[x,y,rw,rh];times,frames=decode_crop(file,roi,work,ffmpeg,ffprobe,duration)
     rad=max(2,min(5,round(h*.0035)))
-    output=[];reviews=[];temporal=spatial=0;calls_before=getattr(model,'calls',0)
+    output=[];reviews=[];decisions=[];temporal=spatial=0;calls_before=getattr(model,'calls',0);extra_before=getattr(escalation,'calls',0)
     local=[(max(0,b[0]-x),max(0,b[1]-y),min(rw,b[2]-x),min(rh,b[3]-y)) for b in boxes]
     @lru_cache(maxsize=32)
     def donor_mask(i):
@@ -164,22 +167,42 @@ def process_clip(file,rec,dest,work,ffmpeg,ffprobe,backend='temporal',model=None
                     mask=grow(core|stable,rad)
                     if mask.sum()>.35*mask.size:raise ValueError("Mascara demasiado grande")
                     return mask
-                if backend in ("propainter","diffueraser"):
-                    seq=model.sequence(frames,first,last,mask_for)
+                def donors_for(i,mask):
+                    candidates=[]
+                    for t in (times[i]-.20,times[i]+.20,times[i]-.55,times[i]+.55,times[first]-.12,times[last-1]+.12):
+                        k=min(len(times)-1,bisect.bisect_left(times,t))
+                        if k!=i and k not in candidates:candidates.append(k)
+                    for k in (first-1,first-3,last,last+2,0,len(times)-1):
+                        if 0<=k<len(times) and k!=i and k not in candidates:candidates.append(k)
+                    candidates.sort(key=lambda k:(int((donor_mask(k)&mask).sum()),abs(times[k]-times[i])))
+                    return [(frames[k],donor_mask(k),abs(times[k]-times[i])>.85) for k in candidates[:4]]
+                actual=backend;used=model;coverage=None;motion=None
+                if backend=="auto":
+                    # Estimate the recoverable area with the real donor path, no neural inference.
+                    fractions=[];motions=[]
+                    for i in np.unique(np.linspace(first,last-1,min(3,last-first),dtype=int)):
+                        im=frames[i];mask=mask_for(i)
+                        _,a,b=repair(im,mask,donors_for(i,mask),measure=True)
+                        fractions.append(a/max(1,a+b))
+                        prev=frames[max(0,i-2)]
+                        known=mask==0
+                        motions.append(float(np.mean(np.abs(im[known].astype(np.float32)-prev[known].astype(np.float32)))) if known.any() else 255.)
+                    coverage=float(np.mean(fractions));motion=float(np.mean(motions))
+                    # Provisional thresholds; report rather than claim verified quality.
+                    if escalation is not None and coverage<.90 and motion>=3.5:
+                        actual=escalation.kind;used=escalation
+                decisions.append({"cue":j,"route":actual,"estimated_recovery":coverage,"motion_mae":motion})
+                if actual in ("sttn","propainter","diffueraser","clear"):
+                    seq=used.sequence(frames,first,last,mask_for)
                 else:seq=((i,None) for i in range(first,last))
                 for i,pred in seq:
                     im=frames[i];mask=mask_for(i)
                     if pred is not None:
                         restored=im.copy();restored[mask>0]=pred[mask>0];a,b=0,int(mask.sum())
-                    elif backend=="lama":
-                        restored=model.fill(im,mask);a,b=0,int(mask.sum())
+                    elif actual=="lama":
+                        restored=used.fill(im,mask);a,b=0,int(mask.sum())
                     else:
-                        candidates=[]
-                        for t in (times[i]-.20,times[i]+.20,times[i]-.55,times[i]+.55,times[first]-.08,times[last-1]+.08):
-                            k=min(len(times)-1,bisect.bisect_left(times,t))
-                            if k!=i and k not in candidates and abs(times[k]-times[i])<=.85:candidates.append(k)
-                        candidates.sort(key=lambda k:(int((donor_mask(k)&mask).sum()),abs(times[k]-times[i])))
-                        restored,a,b=repair(im,mask,[(frames[k],donor_mask(k)) for k in candidates[:4]],model if backend=="auto" else None)
+                        restored,a,b=repair(im,mask,donors_for(i,mask),used if actual=="auto" else None)
                     rgba=np.zeros((rh,rw,4),np.uint8);rgba[:,:,:3][mask>0]=restored[mask>0];rgba[:,:,3]=mask*255
                     ok,png=cv2.imencode(".png",rgba,[cv2.IMWRITE_PNG_COMPRESSION,3])
                     if not ok:raise ValueError("PNG")
@@ -193,7 +216,7 @@ def process_clip(file,rec,dest,work,ffmpeg,ffprobe,backend='temporal',model=None
     finally:
         donor_mask.cache_clear()
         del frames
-    return {"width":w,"height":h,"roi":roi,"times":times,"cues":output}, {"accepted":len(output),"review":reviews,"temporal_pixels":temporal,"spatial_or_neural_pixels":spatial,"backend":backend,"neural_calls":getattr(model,"calls",0)-calls_before}
+    return {"width":w,"height":h,"roi":roi,"times":times,"cues":output}, {"accepted":len(output),"review":reviews,"temporal_pixels":temporal,"spatial_or_neural_pixels":spatial,"backend":backend,"neural_calls":getattr(model,"calls",0)-calls_before,"external_calls":getattr(escalation,"calls",0)-extra_before,"decisions":decisions}
 def install(root,game,side):
     hook=folder(game/HOOK)
     code=Path(__file__).with_name("projection_r3.py").read_bytes()
@@ -234,7 +257,7 @@ class Fresh:
     def __init__(self,root,side,args,ffmpeg,ffprobe):
         self.root=root;self.side=side;self.args=args;self.ffmpeg=ffmpeg;self.ffprobe=ffprobe
         self.ocr=None;self.translate=None;self.mem=None
-        self.policy={"version":"r3-ocr-v2","fps":args.fps,"top":args.top,"lang":args.lang,"white":True}
+        self.policy={"version":"r3-ocr-v3","fps":args.fps,"top":args.top,"lang":args.lang,"white":True}
         self.ph=hashlib.sha256(json.dumps(self.policy,sort_keys=True).encode()).hexdigest()[:20]
         self.cache=folder(side/"ocr");self.srt=folder(side/"srt")
     def record(self,m,file,digest):
@@ -262,19 +285,23 @@ class Fresh:
 def run(args):
     root=Path(args.root).resolve();game=root/"game";r1=root/R1
     if not plain_dir(game):raise ValueError("Selecciona la carpeta principal del juego")
-    if (r1/"prepare.lock").exists() or any((root/"IA Traductora RenPy").glob("session-*.json")):raise ValueError("Cierra R1 y el juego; no borres un bloqueo activo")
-    if not plain_file(root/"IA Traductora RenPy"/"owner-v1.json") and not args.reuse_r1:raise ValueError("Instala primero la IA Traductora RenPy normal")
+    if r1.exists() or (game/"ia_servidor_video_r1").exists():raise ValueError("PRUEBA LIMPIA: selecciona otra copia sin R1; no se lee ni modifica R1")
+    if any((root/"IA Traductora RenPy").glob("session-*.json")):raise ValueError("Cierra solo el juego seleccionado")
+    if not plain_file(root/"IA Traductora RenPy"/"owner-v1.json"):raise ValueError("Instala primero la IA Traductora RenPy normal en esta copia")
     ffmpeg=shutil.which("ffmpeg");ffprobe=shutil.which("ffprobe")
     if not ffmpeg or not ffprobe:raise ValueError("Faltan FFmpeg/FFprobe")
     side=folder(root/SIDE);hook=folder(game/HOOK);patches=folder(hook/"patches")
-    prior_r1={}
-    if args.reuse_r1 and plain_file(r1/"subtitles.json"):
-        data=read_json(r1/"subtitles.json")
-        if data.get("schema")=="ia-renpy-video-r1":prior_r1=data["videos"]
-    if args.backend in ("propainter","diffueraser"):
-        if not args.research_only or not args.model_repo or not args.model_python:raise ValueError("Modelo externo: requiere --research-only, --model-repo y --model-python; consulta licencias")
-        model=ResearchVideo(args.backend,args.model_repo,args.model_python,ffmpeg,args.fp16)
-    elif args.backend in ("auto","lama"):model=Lama(Path(__file__).resolve().parent/"models")
+    external=("sttn","propainter","diffueraser","clear")
+    escalation=None
+    def make_external(kind):
+        if not args.research_only or not args.model_repo or not args.model_python or not args.model_manifest:raise ValueError("Motor externo: requiere --research-only, --model-repo, --model-python y --model-manifest")
+        return ResearchVideo(kind,args.model_repo,args.model_python,ffmpeg,args.fp16,args.model_manifest,args.clear_base)
+    if args.backend in external:model=make_external(args.backend)
+    elif args.backend in ("auto","lama"):
+        model=Lama(Path(__file__).resolve().parent/"models")
+        if getattr(args,"escalate",None):
+            if args.backend!="auto":raise ValueError("--escalate requiere --backend auto")
+            escalation=make_external(args.escalate)
     else:model=None
     lock=side/"prepare.lock"
     with lock.open("x") as f:f.write(str(os.getpid()))
@@ -285,7 +312,7 @@ def run(args):
         selected=candidates if args.all else candidates[:args.limit]
         if not selected:raise ValueError("No hay videos que coincidan")
         fresh=Fresh(root,side,args,ffmpeg,ffprobe)
-        manifest={"schema":SCHEMA,"videos":{}};report={"schema":SCHEMA,"backend":args.backend,"ocr_policy":fresh.policy,"available":len(candidates),"selected":len(selected),"inventory_issues":issues,"videos":{}}
+        manifest={"schema":SCHEMA,"videos":{}};report={"schema":SCHEMA,"backend":args.backend,"clean_trial":True,"escalation":getattr(args,"escalate",None),"ocr_policy":fresh.policy,"available":len(candidates),"selected":len(selected),"inventory_issues":issues,"videos":{}}
         prior=side/"natural.json"
         if prior.exists():
             old=read_json(prior)
@@ -301,20 +328,17 @@ def run(args):
                         streams=json.loads(subprocess.check_output([ffprobe,"-v","error","-show_entries","stream=codec_type","-of","json",str(file)],timeout=40))
                         if not any(s.get("codec_type")=="video" for s in streams["streams"]):
                             report["videos"][name]={"status":"audio_only_excluded"};continue
-                    rec=prior_r1.get(name)
-                    if rec and rec.get("sha256")==digest and rec.get("stamp")==m.fingerprint and rec.get("container")==m.source.relative_to(game).as_posix():
-                        valid_cues(rec);ocrstats={"origin":"R1_verified","translated":len(rec["cues"])}
-                    else:rec,ocrstats=fresh.record(m,file,digest)
+                    rec,ocrstats=fresh.record(m,file,digest)
                     if not rec["cues"]:
                         manifest["videos"].pop(name,None)
                         report["videos"][name]={"status":"review" if ocrstats.get("uncertain") or ocrstats.get("rejected") else "no_text_detected",**ocrstats};continue
                     key=hashlib.sha256(json.dumps([SCHEMA,args.backend,LAMA_SHA,rec],sort_keys=True).encode()).hexdigest()
                     existing=manifest["videos"].get(name,{})
-                    if args.backend not in ("propainter","diffueraser") and existing.get("key")==key and not existing.get("review") and re.fullmatch("[a-f0-9]{24}-[a-f0-9]{12}",str(existing.get("folder",""))) and existing.get("cues") and all(plain_file(patches/existing["folder"]/f"{i:06d}.png") for c in existing["cues"] for i in range(c["first"],c["last"])):
+                    if args.backend not in external and escalation is None and existing.get("key")==key and not existing.get("review") and re.fullmatch("[a-f0-9]{24}-[a-f0-9]{12}",str(existing.get("folder",""))) and existing.get("cues") and all(plain_file(patches/existing["folder"]/f"{i:06d}.png") for c in existing["cues"] for i in range(c["first"],c["last"])):
                         report["videos"][name]={"status":"cached","accepted":len(existing["cues"]),**ocrstats};continue
                     ident=key[:24]+"-"+uuid.uuid4().hex[:12];tempdest=folder(patches/ident)
                     print("  Reconstruyendo letras con "+args.backend+"...",flush=True)
-                    data,stats=process_clip(file,rec,tempdest,work,ffmpeg,ffprobe,args.backend,model)
+                    data,stats=process_clip(file,rec,tempdest,work,ffmpeg,ffprobe,args.backend,model,escalation)
                     if data["cues"]:
                         manifest["videos"][name]={**data,"key":key,"folder":ident,"review":stats["review"],"container":rec["container"],"stamp":rec["stamp"],"sha256":digest}
                         tempdest=None
@@ -332,9 +356,9 @@ def run(args):
     finally:lock.unlink(missing_ok=True)
 def main():
     p=argparse.ArgumentParser();p.add_argument("root");p.add_argument("--limit",type=int,default=3);p.add_argument("--all",action="store_true");p.add_argument("--match",default="")
-    p.add_argument("--backend",choices=["auto","lama","temporal","propainter","diffueraser"],default="auto")
+    p.add_argument("--backend",choices=["auto","lama","temporal","sttn","propainter","diffueraser","clear"],default="auto")
     p.add_argument("--fps",type=int,choices=range(2,13),default=4);p.add_argument("--top",type=float,default=.86);p.add_argument("--lang",choices=["en","ja"],default="en")
-    p.add_argument("--reuse-r1",action="store_true");p.add_argument("--model-repo");p.add_argument("--model-python");p.add_argument("--research-only",action="store_true");p.add_argument("--fp16",action="store_true")
+    p.add_argument("--escalate",choices=["sttn","propainter","diffueraser","clear"]);p.add_argument("--model-repo");p.add_argument("--model-python");p.add_argument("--model-manifest");p.add_argument("--clear-base");p.add_argument("--research-only",action="store_true");p.add_argument("--fp16",action="store_true")
     a=p.parse_args()
     if a.limit<1 or not .60<=a.top<=.95:p.error("limit/top invalido")
     try:return run(a)

@@ -1,5 +1,5 @@
 """Local neural inpainting. LaMa pinned ONNX; optional upstream research runners."""
-import hashlib,math,os,subprocess,tempfile,urllib.request
+import hashlib,math,os,subprocess,tempfile,urllib.request,json,re
 from pathlib import Path
 import cv2,numpy as np
 URL="https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
@@ -69,16 +69,27 @@ class Lama:
         return out
 class ResearchVideo:
     """Use separately installed, trusted upstream environment. No weights bundled."""
-    def __init__(self,kind,repo,python,ffmpeg,fp16=False):
+    def __init__(self,kind,repo,python,ffmpeg,fp16=False,manifest=None,clear_base=None):
         self.kind=kind;self.repo=Path(repo).resolve();self.python=Path(python).resolve();self.ffmpeg=ffmpeg;self.fp16=fp16;self.calls=0
-        self.script=self.repo/("inference_propainter.py" if kind=="propainter" else "run_diffueraser.py")
+        self.script=self.repo/{"sttn":"model/sttn.py","propainter":"inference_propainter.py","diffueraser":"run_diffueraser.py","clear":"inference.py"}[kind]
         if not self.script.is_file() or not self.python.is_file():raise ValueError("Instala primero el repositorio y entorno oficial del modelo")
-        if kind=="propainter":
-            for name in ("ProPainter.pth","recurrent_flow_completion.pth","raft-things.pth"):
-                if not (self.repo/"weights"/name).is_file():raise ValueError("Falta peso oficial: "+name)
-        else:
+        config=json.loads(Path(manifest).read_text("utf8"))
+        if config.get("backend")!=kind or not isinstance(config.get("files"),dict) or not config["files"]:raise ValueError("Manifiesto del modelo invalido")
+        self.verified={}
+        for name,expected in config["files"].items():
+            path=(self.repo/name).resolve()
+            if not path.is_relative_to(self.repo) or not path.is_file() or not re.fullmatch("[a-f0-9]{64}",str(expected)) or digest(path)!=expected:raise ValueError("Huella externa incorrecta: "+name)
+            self.verified[name]=expected
+        required={"sttn":["model/sttn.py","checkpoints/sttn.pth"],"propainter":["inference_propainter.py","weights/ProPainter.pth","weights/recurrent_flow_completion.pth","weights/raft-things.pth"],"diffueraser":["run_diffueraser.py"],"clear":["inference.py","checkpoints/CLEAR-mask-free-subtitle-removal.pt"]}[kind]
+        if not set(required)<=self.verified.keys():raise ValueError("Faltan huellas de archivos requeridos")
+        if kind=="diffueraser":
             for name in ("stable-diffusion-v1-5","sd-vae-ft-mse","diffuEraser","propainter"):
-                if not (self.repo/"weights"/name).is_dir():raise ValueError("Falta modelo oficial: "+name)
+                if not (self.repo/"weights"/name).is_dir() or not any(k.startswith("weights/"+name+"/") for k in self.verified):raise ValueError("Falta modelo/huella: "+name)
+        if kind=="clear":
+            if not clear_base:raise ValueError("CLEAR requiere --clear-base relativo al repositorio")
+            self.clear_base=(self.repo/clear_base).resolve()
+            if not self.clear_base.is_relative_to(self.repo) or not self.clear_base.is_dir() or not any(k.startswith(Path(clear_base).as_posix().rstrip("/")+"/") for k in self.verified):raise ValueError("Falta modelo base verificado de CLEAR")
+        print("Modelo externo:",kind,"; archivos comprobados:",len(self.verified),flush=True)
     def window(self,images,masks):
         h,w=masks[0].shape
         with tempfile.TemporaryDirectory(prefix="ia-r3-model-") as tmp:
@@ -86,7 +97,18 @@ class ResearchVideo:
             frames.mkdir();holes.mkdir();output.mkdir()
             for i,(im,mask) in enumerate(zip(images,masks)):
                 if not cv2.imwrite(str(frames/f"{i:04d}.png"),im) or not cv2.imwrite(str(holes/f"{i:04d}.png"),mask*255):raise ValueError("No se pudo exportar ventana")
-            if self.kind=="propainter":
+            if self.kind=="sttn":
+                runner=Path(__file__).with_name("sttn_runner.py").resolve()
+                subprocess.run([str(self.python),str(runner),str(self.repo),str(frames),str(holes),str(output)],cwd=self.repo,check=True,timeout=1800)
+                result=[cv2.imread(str(output/f"{i:04d}.png")) for i in range(len(images))]
+            elif self.kind=="clear":
+                subprocess.run([self.ffmpeg,"-nostdin","-v","error","-framerate","24","-i",str(frames/"%04d.png"),"-c:v","libx264","-crf","0","-pix_fmt","yuv420p",str(p/"input.mp4")],check=True,timeout=120)
+                cmd=[str(self.python),str(self.script),"--model_base_path",str(self.clear_base),"--lora_checkpoint",str(self.repo/"checkpoints/CLEAR-mask-free-subtitle-removal.pt"),"--input_video",str(p/"input.mp4"),"--output_dir",str(output),"--num_steps","5","--cfg_scale","1","--use_sliding_window"]
+                subprocess.run(cmd,cwd=self.repo,check=True,timeout=3600)
+                raw=subprocess.check_output([self.ffmpeg,"-nostdin","-v","error","-i",str(output/"input_cleaned.mp4"),"-map","0:v:0","-an","-vf",f"scale={w}:{h}","-fps_mode","passthrough","-pix_fmt","bgr24","-f","rawvideo","pipe:1"],timeout=180)
+                if len(raw)!=len(images)*w*h*3:raise ValueError("CLEAR: numero de fotogramas distinto")
+                result=list(np.frombuffer(raw,np.uint8).reshape(len(images),h,w,3))
+            elif self.kind=="propainter":
                 cmd=[str(self.python),str(self.script),"--video",str(frames),"--mask",str(holes),"--output",str(output),"--mask_dilation","0","--neighbor_length","8","--subvideo_length","40","--save_frames"]
                 if self.fp16:cmd.append("--fp16")
                 subprocess.run(cmd,cwd=self.repo,check=True,timeout=1800)
@@ -107,8 +129,10 @@ class ResearchVideo:
             return result
     def sequence(self,frames,first,last,mask_for):
         # Bounded windows with temporal context. Only the central frames are retained.
-        for a in range(first,last,32):
-            b=min(last,a+32);lo=max(0,a-8);hi=min(len(frames),b+8)
+        step=8 if self.kind=="sttn" else 32
+        context=3 if self.kind=="sttn" else 8
+        for a in range(first,last,step):
+            b=min(last,a+step);lo=max(0,a-context);hi=min(len(frames),b+context)
             if hi-lo<2:raise ValueError("Modelo temporal necesita dos fotogramas")
             masks=[mask_for(i) for i in range(lo,hi)]
             outputs=self.window([frames[i] for i in range(lo,hi)],masks)

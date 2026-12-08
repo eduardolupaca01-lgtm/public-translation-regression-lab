@@ -2,7 +2,7 @@
 import bisect,json,math,re,stat,sys
 from pathlib import Path
 from collections import OrderedDict
-SCHEMA="ia-renpy-video-r3-neural2"
+SCHEMA="ia-renpy-video-r3-clean3"
 SIDE="IA Traductora RenPy Video R3"
 HOOK="ia_servidor_video_r3"
 STATS={"painted":0,"gap":0,"starts":set(),"errors":0}
@@ -109,7 +109,5 @@ def install(engine):
         except Exception:
             STATS["errors"]+=1
             return native
-    # R3 boot priority 998 runs before R1 at 999. R1 sees its own marker
-    # and does not wrap this render; removing R3 restores unmodified R1.
-    render._ia_video_r3=True;render._ia_video_r1=True;cls.render=render
+    render._ia_video_r3=True;cls.render=render
     return True
