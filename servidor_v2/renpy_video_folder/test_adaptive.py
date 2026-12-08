@@ -2,6 +2,7 @@
 import argparse,tempfile,unittest
 from pathlib import Path
 import cv2,numpy as np
+from folder_video import HERE  # configure source/package import paths
 from direct_core import local_repair
 from neural import Lama
 
