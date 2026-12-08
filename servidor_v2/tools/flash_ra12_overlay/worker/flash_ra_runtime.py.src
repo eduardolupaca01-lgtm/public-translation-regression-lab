@@ -6,6 +6,9 @@ import collections,contextlib,hashlib,hmac,json,mimetypes,os,queue,re,secrets,si
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path,PurePosixPath
 from urllib.parse import urlsplit,unquote,quote,parse_qs,urlencode
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
+from decimal import Decimal,InvalidOperation
 from flash_ra_format import inspect,natural,swf_bytes,rect,MAX_INPUT,container_payload
 from flash_ra_static import candidates as static_candidates,private_movie,movie_header,LargePlan,LIMIT as STATIC_LIMIT
 from flash_ra_locale import native_spanish,MAX_JSON
@@ -17,6 +20,8 @@ LEGACY_LAUNCHER='Jugar Flash con IA.exe'
 TELEMETRY={'observed','applied','excluded','stale','clipped','fonts','failures','max_capture_ms','fields','walk','cache_fast_apply','hud_layout_changes','hud_view_w','hud_view_h','fit_recovered','static_observed','static_applied','static_active','static_unsupported','static_clipped','projection_initialized','caption_applied','caption_active','caption_rejected'}
 INVENTORY_LIMIT=12000
 MAIN_FULL_THRESHOLD=256
+CAPTION_XML_LIMIT=512*1024
+CAPTION_SOURCE_LIMIT=4096
 BACKGROUND_LIMIT=28000
 MEDIA_LIMIT=MAX_INPUT
 MOVIE_ALIASES={'','.swc','.patch'} # raw SWF aliases only, never ZIP SWC or arbitrary patches
@@ -131,6 +136,69 @@ def translate_complete(neural,quality,lang,text):
     if not result.strip() or len(result)>16000:fail('TRANSLATION_REJECTED')
     return result
 
+def caption_xml_entries(raw):
+    """Recognize only bounded UTF-8 timed caption resources. Offsets refer
+    to the exact original text-node bytes, never scene logic or metadata."""
+    if not isinstance(raw,bytes) or not raw or len(raw)>CAPTION_XML_LIMIT:return []
+    if re.search(br'<!\s*(?:DOCTYPE|ENTITY|\[CDATA\[)',raw,re.I):return []
+    try:
+        raw.decode('utf-8-sig','strict')
+        root=ET.fromstring(raw)
+        if root.tag!='data':return []
+        ordered=[]
+        for child in root:
+            if child.tag!='caption':continue
+            nodes=child.findall('text')
+            if not nodes:continue
+            if len(nodes)!=1:return []
+            node=nodes[0]
+            if node.attrib or len(node) or node.text is None:return []
+            typ=child.findtext('type','')
+            if not re.fullmatch(r'caption_[A-Za-z0-9_]{1,32}',typ):return []
+            nums=[]
+            for name in ('startTime','endTime','DR','x','y'):
+                values=child.findall(name)
+                if len(values)!=1 or values[0].attrib or len(values[0]) or not re.fullmatch(r'-?\d{1,12}(?:\.\d{1,12})?',values[0].text or ''):return []
+                nums.append(Decimal(values[0].text))
+            if nums[0]<0 or nums[1]<nums[0]:return []
+            ordered.append(node)
+        if not ordered:return []
+        # Every literal text span must correspond to exactly one direct
+        # typed caption. Reject mixed unrelated text structures instead of
+        # rewriting an ambiguous file or serializing the XML tree.
+        if len(ordered)!=sum(1 for n in root.iter('text')):return []
+        matches=list(re.finditer(br'<text>([^<]*)</text>',raw))
+        if len(matches)!=len(ordered):return []
+        out=[]
+        for match,node in zip(matches,ordered):
+            decoded=ET.fromstring(b'<text>'+match.group(1)+b'</text>').text
+            if decoded!=node.text:return []
+            source=decoded
+            if not source or len(source)>512 or any(c in source for c in '\r\n<>'):continue
+            lang=natural(source) or natural(source,'en')
+            if lang:out.append((match.start(1),match.end(1),source,lang))
+        return out
+    except (ET.ParseError,UnicodeError,ValueError,InvalidOperation):return []
+
+def caption_xml_copy(raw,entries,lookup):
+    changes=[];outputs=set();pending=0
+    for start,end,source,lang in entries:
+        out=lookup(source)
+        if out is None:pending+=1;continue
+        if not isinstance(out,str) or not out.strip() or out==source or len(out)>512:continue
+        if any(c in out for c in '\r\n') or any(ord(c)<32 or 0xd800<=ord(c)<=0xdfff or ord(c) in (0xfffe,0xffff) for c in out):continue
+        changes.append((start,end,xml_escape(out).encode('utf8')));outputs.add(out)
+    if not changes:return raw,0,pending,outputs
+    parts=[];at=0
+    for start,end,encoded in changes:
+        parts.extend((raw[at:start],encoded));at=end
+    parts.append(raw[at:])
+    result=b''.join(parts)
+    if len(result)>2*CAPTION_XML_LIMIT:return raw,0,pending,set()
+    try:ET.fromstring(result)
+    except ET.ParseError:return raw,0,pending,set()
+    return result,len(changes),pending,outputs
+
 def simple_batch_source(source):
     # Exactly the same single segment that translate_complete would send.
     # Multi-sentence, multiline and decorated sources keep the old path.
@@ -152,7 +220,7 @@ class Session:
         self.memory=Memory(root,receipt['original_sha256']);self.lock=threading.RLock();self.stop=threading.Event()
         self.jobs=queue.PriorityQueue(4096);self.order=0;self.queued={};self.inflight=set();self.complete={};self.visible=set();self.deliveries=[]
         self.status={'phase':'iniciando OPUS local','ready':0,'pending':0,'memory':0,'rejected':0,'prepared':0,'inventory_complete':False,'inventory_partial':True}
-        self.telemetry={};self.static_outputs=set();self.startup_static=set();self.static_styles={};self.static_inventory_done=False;self.main_static=set();self.main_static_scan_done=False;self.last_activity=time.monotonic();self.ready=threading.Event()
+        self.telemetry={};self.static_outputs=set();self.startup_static=set();self.static_styles={};self.static_inventory_done=False;self.main_static=set();self.main_static_scan_done=False;self.caption_sources={};self.caption_outputs=set();self.caption_scan_done=False;self.last_activity=time.monotonic();self.ready=threading.Event()
         self.thread=threading.Thread(target=self.work,name='flash-local-opus',daemon=True);self.thread.start()
     def publish(self,mode,source,out):
         self.complete[(mode,source)]=out
@@ -163,7 +231,12 @@ class Session:
         key=(mode,source);priority=0 if visible else 1 if scene else 2 if urgent else 3
         with self.lock:
             # Translated static labels are already presented in Spanish. Do not feed them back into OPUS.
-            if visible and source in self.static_outputs:
+            if visible and source in self.caption_outputs and source not in self.caption_sources:
+                if key not in self.visible:
+                    self.visible.add(key);self.publish(mode,source,source)
+                    self.status['xml_caption_fields_seen']=self.status.get('xml_caption_fields_seen',0)+1
+                return True
+            if visible and source in self.static_outputs and source not in self.caption_sources:
                 if key not in self.visible:
                     self.visible.add(key);self.publish(mode,source,'')
                     self.status['localized_fields_seen']=self.status.get('localized_fields_seen',0)+1
@@ -176,6 +249,7 @@ class Session:
                     self.deliveries.append({'id':len(self.deliveries)+1,'language':mode,'source':source,'output':self.complete[key]})
                 return True
             lang=natural(source,mode)
+            if not lang and mode=='auto':lang=self.caption_sources.get(source)
             if not lang:
                 if visible:self.visible.add(key)
                 self.publish(mode,source,'');return True
@@ -208,8 +282,21 @@ class Session:
         with self.lock:
             for source in sources:
                 if len(self.main_static)>=INVENTORY_LIMIT and source not in self.main_static:
-                    self.status['inventory_limit_reached']=1;break
+                    self.status['main_static_limit_reached']=1;self.status['inventory_limit_reached']=1;break
                 self.main_static.add(source)
+    def register_caption_sources(self,entries):
+        accepted=[]
+        with self.lock:
+            for _,_,source,lang in entries:
+                if source not in self.caption_sources and len(self.caption_sources)>=CAPTION_SOURCE_LIMIT:
+                    self.status['caption_limit_reached']=1;continue
+                self.caption_sources[source]=lang;accepted.append(source)
+        return list(dict.fromkeys(accepted))
+    def register_caption_outputs(self,outputs):
+        with self.lock:
+            for out in outputs:
+                if len(self.caption_outputs)>=CAPTION_SOURCE_LIMIT:break
+                if out not in self.caption_sources:self.caption_outputs.add(out)
     def startup_status(self):
         # Called with the session lock held. The bounded set contains exact
         # sources, not an arbitrary scan of the SQLite database each poll.
@@ -228,8 +315,11 @@ class Session:
         # Identity output is resolved but is not a translated label.
         main_rejected+=sum(self.complete.get(('auto',s))==s for s in self.main_static)
         self.status.update(main_static_scan_done=self.main_static_scan_done,main_static_total=len(self.main_static),main_static_ready=main_ready,main_static_rejected=main_rejected,main_static_pending=len(self.main_static)-main_ready-main_rejected,main_full_threshold=MAIN_FULL_THRESHOLD)
+        caption_ready=sum(bool(self.complete.get(('auto',s))) and self.complete.get(('auto',s))!=s for s in self.caption_sources)
+        caption_done=sum(('auto',s) in self.complete for s in self.caption_sources)
+        self.status.update(caption_scan_done=self.caption_scan_done,caption_total=len(self.caption_sources),caption_ready=caption_ready,caption_rejected=caption_done-caption_ready,caption_pending=len(self.caption_sources)-caption_done)
     def static_lookup(self,source):
-        lang=natural(source)
+        lang=natural(source) or self.caption_sources.get(source)
         if not lang:return None
         with self.lock:
             if ('auto',source) in self.complete:return self.complete[('auto',source)]
@@ -328,7 +418,11 @@ class Session:
             rows=[]
             for row in self.deliveries[after:after+64]:
                 hint=self.static_styles.get(row['source'])
-                rows.append(dict(row,static_style=hint) if hint else row)
+                item=dict(row)
+                if hint:item['static_style']=hint
+                if row['source'] in self.caption_sources:item['caption_source']=True
+                elif row['source'] in self.caption_outputs:item['native_caption']=True
+                rows.append(item)
             return {'status':dict(self.status),'results':rows,'retry':retry}
     def report(self):
         with self.lock:
@@ -446,6 +540,38 @@ def prepare(session,game,original,server=None):
             if not alive():break
             submit(text,True)
         if alive():collect_dynamic(inspect(raw)['texts'])
+    caption_backlog={}
+    def scan_caption_xml():
+        files=0;total=0
+        try:
+            for folder,dirs,names in os.walk(game,followlinks=False):
+                dirs[:]=sorted(x for x in dirs if allowed_asset_path(x) and not (Path(folder)/x).is_symlink())
+                if len(Path(folder).relative_to(game).parts)>6:dirs[:]=[];continue
+                for name in sorted(names):
+                    if not alive():return
+                    p=Path(folder)/name
+                    if p.suffix.lower()!='.xml' or not allowed_asset_path(p.relative_to(game).as_posix()):continue
+                    try:
+                        ordinary(p);size=p.stat().st_size
+                        if not 0<size<=CAPTION_XML_LIMIT:continue
+                        if files>=512 or total+size>32*1024*1024:
+                            with session.lock:session.status['caption_limit_reached']=1
+                            return
+                        files+=1;total+=size
+                        entries=caption_xml_entries(bounded(p,CAPTION_XML_LIMIT))
+                        if not entries:continue
+                        with session.lock:
+                            session.status['caption_xml_files']=session.status.get('caption_xml_files',0)+1
+                            session.status['caption_xml_entries']=session.status.get('caption_xml_entries',0)+len(entries)
+                        for source in session.register_caption_sources(entries):
+                            if source in seen or source in caption_backlog:continue
+                            if session.submit(source,urgent=True):
+                                seen.add(source)
+                                with session.lock:session.status['prepared']+=1
+                            else:caption_backlog[source]=None
+                    except (OSError,ValueError,FlashError):continue
+        finally:
+            with session.lock:session.caption_scan_done=True;session.status['caption_backlog']=len(caption_backlog)
     def scan_main():
         main=game/original
         if main.stat().st_size<=STATIC_LIMIT:
@@ -471,15 +597,24 @@ def prepare(session,game,original,server=None):
                 with session.lock:session.status['large_static_index_failed']=1
     def scan():
         nonlocal total,files
+        scan_caption_xml()
         try:scan_main()
         finally:
             with session.lock:session.main_static_scan_done=True
+        for source in list(caption_backlog):
+            if not retry(source,True):
+                with session.lock:session.status['caption_limit_reached']=1
+                break
+            caption_backlog.pop(source)
+            with session.lock:session.status['caption_backlog']=len(caption_backlog)
         # Drain the root's deferred labels before speculative sibling inventory.
         # Keep retrying while the player shows the optional preparation screen.
         root_backlog=dict.fromkeys(deferred_static)
         with session.lock:session.status['main_static_backlog']=len(root_backlog)
         for source in list(root_backlog):
-            if not retry(source,True):break
+            if not retry(source,True):
+                with session.lock:session.status['main_static_limit_reached']=1
+                break
             root_backlog.pop(source)
             with session.lock:session.status['main_static_backlog']=len(root_backlog)
         deferred_static[:]=list(root_backlog)
@@ -534,7 +669,7 @@ def prepare(session,game,original,server=None):
         with session.lock:session.status['inventory_error']='FLASH_INVENTORY_PARTIAL'
     finally:
         with session.lock:
-            session.static_inventory_done=True;session.main_static_scan_done=True
+            session.static_inventory_done=True;session.main_static_scan_done=True;session.caption_scan_done=True
             session.status['inventory_complete']=alive() and not limited and not session.status.get('inventory_static_backlog',0) and not session.status.get('inventory_dynamic_backlog',0)
 
 class BridgeServer(ThreadingHTTPServer):
@@ -681,6 +816,26 @@ class BridgeServer(ThreadingHTTPServer):
                 self.asset_cache[rel]=copy;self.asset_cache_bytes+=len(copy)
             with self.session.lock:self.session.status['static_asset_replacements']=self.session.status.get('static_asset_replacements',0)+count
             return copy
+    def xml_caption_asset(self,raw):
+        entries=caption_xml_entries(raw)
+        if not entries:return raw
+        sources=self.session.register_caption_sources(entries)
+        # Explicit resource requests take precedence; never freeze navigation
+        # for a full model pass. Cold partial delivery is reported honestly.
+        for source in sources:
+            if self.session.static_lookup(source) is None:self.session.submit(source,urgent=True,scene=True)
+        deadline=time.monotonic()+1.5
+        while not self.session.stop.is_set() and time.monotonic()<deadline:
+            if all(self.session.static_lookup(source) is not None for source in sources):break
+            self.session.stop.wait(.05)
+        snapshot={source:self.session.static_lookup(source) for source in sources}
+        out,count,pending,outputs=caption_xml_copy(raw,entries,snapshot.get)
+        self.session.register_caption_outputs(outputs)
+        with self.session.lock:
+            s=self.session.status
+            for key,value in (('caption_xml_requests',1),('caption_xml_replacements',count),('caption_xml_pending_at_load',pending),('caption_xml_entries_served',len(entries))):
+                s[key]=s.get(key,0)+value
+        return out
     def json_asset(self,rel,raw):
         if len(raw)>MAX_JSON:return raw
         with self.asset_lock:
@@ -884,6 +1039,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.maybe_send_flv(p,extension):return
             raw=bounded(p,64*1024*1024)
             if extension=='.json':raw=self.server.json_asset(rel,raw)
+            elif extension=='.xml':raw=self.server.xml_caption_asset(raw)
             kind='application/x-shockwave-flash' if extension=='.swf' else mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
             if extension=='.json':kind='application/json'
             with self.server.session.lock:

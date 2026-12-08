@@ -81,6 +81,8 @@ class FlashRA extends Sprite {
  var captionSource:String="";
  var captionApplied:Int=0;
  var captionRejected:Int=0;
+ var xmlNative:Map<String,Bool>=new Map();
+ var xmlSource:Map<String,Bool>=new Map();
  var walk:Array<DisplayObject>=[];
  var children:DisplayObjectContainer;
  var childCursor:Int=0;
@@ -178,7 +180,7 @@ class FlashRA extends Sprite {
   if(ready&&state.inventory_complete==true&&state.pending==0&&waiting.length==0&&!busy&&flash.Lib.getTimer()-lastActive>=2000)preparation=false;
   if(dismissed)preparation=false;
   hud.visible=detailed||preparation;copy.visible=detailed;cont.visible=preparation;
-  var hudText=(preparation&&!loadStarted&&fullPreparation?"Preparando SWF principal: "+Std.string(state.main_static_ready==null?0:state.main_static_ready)+" / "+Std.string(state.main_static_total==null?0:state.main_static_total)+" | Continuar es opcional\n":preparation?"Preparacion inicial: "+Std.int(Math.max(0,remaining))+" s (opcional)\n":"")+diagnostic();
+  var hudText=(preparation&&!loadStarted&&fullPreparation?"Preparando SWF principal: "+Std.string(state.main_static_ready==null?0:state.main_static_ready)+" / "+Std.string(state.main_static_total==null?0:state.main_static_total)+" | XML: "+Std.string(state.caption_ready==null?0:state.caption_ready)+" / "+Std.string(state.caption_total==null?0:state.caption_total)+"\n":preparation?"Preparacion inicial: "+Std.int(Math.max(0,remaining))+" s (opcional)\n":"")+diagnostic();
   if(label.text!=hudText)label.text=hudText;
   // Keep status above content added by a game directly to the stage.
   if(parent!=null&&parent.numChildren>0)try{parent.setChildIndex(this,parent.numChildren-1);}catch(e:Dynamic){}
@@ -219,11 +221,12 @@ class FlashRA extends Sprite {
    if(fullPreparation){
     // A large immutable root must not be frozen at the first 25 seconds.
     // The user can explicitly skip, and model/scan failure remains escapable.
-    if(state.main_static_scan_done==true){
+    if(state.main_static_scan_done==true&&state.caption_scan_done==true){
      var total:Float=state.main_static_total==null?0:state.main_static_total;
      var threshold:Float=state.main_full_threshold==null?256:state.main_full_threshold;
-     if(total>=threshold&&state.inventory_limit_reached!=1)startAllowed=state.main_static_pending==0;
+     if(total>=threshold&&state.main_static_limit_reached!=1)startAllowed=state.main_static_pending==0;
      else startAllowed=oldReady||state.main_static_pending==0;
+     if(state.caption_total>0&&state.caption_limit_reached!=1)startAllowed=startAllowed&&state.caption_pending==0;
     }else startAllowed=now-started>=90000||state.phase=="FLASH_MODEL_START_FAILED";
     if(state.phase=="FLASH_MODEL_START_FAILED")startAllowed=true;
    }
@@ -422,13 +425,17 @@ class FlashRA extends Sprite {
   var box=localBox(t);var fitKey=k+"\n"+box.width+"x"+box.height;if(s.blocked==fitKey)return;
   if(cache.exists(k)){
    var translated=cache.get(k);
-   if(translated==""||translated==current)return;
+   if(translated=="")return;
+   if(translated==current){
+    if(xmlNative.exists(k)&&t.embedFonts&&captionsEnabled){if(!showCaption(s,translated))s.blocked=fitKey;}
+    return;
+   }
    if(t.text!=s.source||t.type==TextFieldType.INPUT){stale++;return;}
    // Do not destroy interactive HTML (links/images). Static style wrappers are retained via TextFormat.
    if(~/<(?:a|img)\b/i.match(t.htmlText)){if(!s.scanned){excluded++;s.scanned=true;}return;}
    // Embedded-font dialogue often also drives game progression. Do not
    // rewrite it; render the whole translated message in a passive subtitle.
-   if(s.embed&&captionsEnabled){if(showCaption(s,translated))return;s.blocked=fitKey;return;}
+   if((s.embed||xmlSource.exists(k))&&captionsEnabled){if(showCaption(s,translated))return;s.blocked=fitKey;return;}
    var originalHtml=t.htmlText;var oldDefault=t.defaultTextFormat;
    var format=t.getTextFormat();if(format.size==null)format.size=oldDefault.size;
    if(format.size==null)format.size=14;
@@ -437,15 +444,25 @@ class FlashRA extends Sprite {
     var has=false;for(f in Font.enumerateFonts(false))if(f.fontName==format.font&&f.hasGlyphs(translated))has=true;
     if(!has){useFallback=true;format.font="_sans";}
    }
-   // Stage bounds, text bounds and scaled fields are measured in their
-   // own coordinate system; leave the author's geometry and input alone.
-   if(useFallback)t.embedFonts=false;
-   t.text=translated;t.setTextFormat(format);
-   var firstFit=fits(t,box.width,box.height);
-   if(!firstFit&&!fitNative(t,format,box.width,box.height)){
-    t.embedFonts=s.embed;t.defaultTextFormat=oldDefault;t.htmlText=originalHtml;s.fallback=false;clipped++;
+   // Measure in an independent field before touching the author's text.
+   // RA12's first native caption run caught HTML state changing on rollback.
+   // A failed fit must not write even temporarily to the game object.
+   var probe=new TextField();
+   probe.width=box.width;probe.height=box.height;
+   probe.multiline=t.multiline;probe.wordWrap=t.wordWrap;
+   probe.embedFonts=t.embedFonts&&!useFallback;probe.defaultTextFormat=format;
+   probe.text=translated;probe.setTextFormat(format);
+   var firstFit=fits(probe,box.width,box.height);
+   if(!firstFit&&!fitNative(probe,format,box.width,box.height)){
+    clipped++;
     if(showCaption(s,translated))return;
     s.blocked=fitKey;return;
+   }
+   if(useFallback)t.embedFonts=false;
+   t.text=translated;t.setTextFormat(probe.getTextFormat());
+   if(!fits(t,box.width,box.height)){
+    t.embedFonts=s.embed;t.defaultTextFormat=oldDefault;t.htmlText=originalHtml;s.fallback=false;clipped++;
+    if(showCaption(s,translated))return;s.blocked=fitKey;return;
    }
    if(useFallback){s.fallback=true;fonts++;}
    if(!firstFit)fitRecovered++;
@@ -462,7 +479,7 @@ class FlashRA extends Sprite {
     var result:Dynamic=Json.parse(Std.string(active.data));state=result.status;
     if(result.retry!=null){var retry:Array<String>=result.retry;for(s in retry)waitingSet.remove(requestLang+"\n"+s);if(retry.length>0){for(s in fields)s.sent="";for(s in staticFields)s.sent="";}}
     var rows:Array<Dynamic>=result.results;
-    for(r in rows)if(Std.isOfType(r.source,String)&&Std.isOfType(r.output,String)){var key=Std.string(r.language==null?sourceLang:r.language)+"\n"+r.source;cache.set(key,r.output);if(r.static_style!=null)staticStyles.set(key,r.static_style);if(r.id!=null)after=Std.int(Math.max(after,r.id));}
+    for(r in rows)if(Std.isOfType(r.source,String)&&Std.isOfType(r.output,String)){var key=Std.string(r.language==null?sourceLang:r.language)+"\n"+r.source;cache.set(key,r.output);if(r.static_style!=null)staticStyles.set(key,r.static_style);if(r.native_caption==true)xmlNative.set(key,true);if(r.caption_source==true)xmlSource.set(key,true);if(r.id!=null)after=Std.int(Math.max(after,r.id));}
    }catch(e:Dynamic){failures++;state.phase="FLASH_RESPONSE_INVALID";}
   });
   var fail=function(_:Dynamic){if(request!=active)return;busy=false;failures++;state.phase="FLASH_BRIDGE_UNREACHABLE";for(s in batch)waitingSet.remove(requestLang+"\n"+s);for(s in fields)s.sent="";for(s in staticFields)s.sent="";};
