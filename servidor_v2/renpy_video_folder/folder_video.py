@@ -178,7 +178,6 @@ def run(args,translate_factory=None,ocr_factory=None):
                     work=Path(tmp);temp=work/("render"+p.suffix.lower())
                     stats=render(p,temp,cues,ffmpeg,ffprobe,work,model,args.fps,aggressive=args.backend=="neural")
                     if model is not None:stats.update(model.report())
-                    if device=="gpu" and model is not None:model._drop()
                     if sha(p)!=digest:raise ValueError("Original cambio durante el proceso")
                     if dest.exists():raise ValueError("Salida ya existe; no se sobrescribe")
                     output_digest=sha(temp);os.replace(temp,dest)
@@ -190,6 +189,10 @@ def run(args,translate_factory=None,ocr_factory=None):
                 row.update(status="error",reason=f"{type(e).__name__}: {e}"[:500])
                 print("  Motivo:",row["reason"],flush=True)
             finally:
+                if device=="gpu":
+                    ocr=None
+                    if model is not None:model._drop()
+                    import gc;gc.collect()
                 row["seconds"]=round(time.monotonic()-tick,2)
                 report["videos"][name]=row;publish()
                 if row["status"] in ("review","error","interrupted"):

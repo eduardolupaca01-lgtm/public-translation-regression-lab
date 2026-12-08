@@ -11,3 +11,5 @@ DirectML: onnxruntime-directml 1.22.0 en Windows Python 3.11, opciones secuencia
 Los originales y resultados Fix 4 se conservan. Para reanudar Fix 5, misma carpeta original e idioma; resultados verificados se reutilizan. No copiar cache antigua. Pruebas de regresion de rutas, exportacion, OPUS real y reconocimiento japones sintetico. No se publican modelos OPUS o recursos de juegos. La licencia de cada modelo sigue aplicando.
 
 Referencias: https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html ; https://rapidai.github.io/RapidOCRDocs/main/en/model_list/ .
+
+Opcion 5: diagnostico de velocidad sobre el mismo bloque sintetico de LaMa, sin leer videos ni escribir resultados. El informe diagnostico-gpu.json indica si se comprobaron nodos DML y solo calcula speedup si DirectML se ejecuto sin fallback. No extrapolar directamente a toda la biblioteca.

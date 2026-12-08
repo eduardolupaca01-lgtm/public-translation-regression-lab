@@ -1,7 +1,7 @@
-name: R3 Video Folder - Direct export
+name: R3 Video Folder Fix 5 - GPU Hybrid Japanese
 on:
   push:
-    branches: [experimental/renpy-video-r3-folder]
+    branches: [experimental/renpy-video-r3-folder-gpu-fix5]
     paths:
       - 'servidor_v2/renpy_video_folder/**'
       - '.github/workflows/servidor-renpy-video-folder.yml'
@@ -23,18 +23,27 @@ jobs:
       - name: Neutral fixture dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-cjk
           python -m pip install -r servidor_v2/renpy_video_folder/requirements-folder.txt
       - name: Launcher path handling and diagnostic output
         working-directory: servidor_v2/renpy_video_folder
         run: python -m unittest -v test_launcher.py
       - name: Real OCR, recursive folder, direct lossless export, resume and lock
         working-directory: servidor_v2/renpy_video_folder
-        run: python -m unittest -v test_folder.py test_adaptive.py
+        run: python -m unittest -v test_folder.py test_adaptive.py test_device.py
       - name: Real LaMa fallback for previously rejected large hole
         working-directory: servidor_v2/renpy_video_folder
         run: python test_adaptive.py --real
+      - name: Genuine Japanese OCR on synthetic Japanese clip
+        working-directory: servidor_v2/renpy_video_folder
+        run: python test_japanese.py --generate --fixture "${{ runner.temp }}/japanese-fixture.webm"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R3-Fix5-neutral-japanese-fixture
+          path: ${{ runner.temp }}/japanese-fixture.webm
+          if-no-files-found: error
   real-windows:
+    needs: contracts
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -89,8 +98,35 @@ jobs:
         run: |
           python servidor_v2/renpy_video_folder/test_folder.py --models (Join-Path $env:RUNNER_TEMP "r3-folder-model-fixture")
           if ($LASTEXITCODE -ne 0) { throw "R3 direct Windows" }
+      - uses: actions/download-artifact@v4
+        with:
+          name: R3-Fix5-neutral-japanese-fixture
+          path: ${{ runner.temp }}/ja-fixture
+      - name: Japanese real OCR and verified Japanese OPUS through direct export
+        shell: pwsh
+        run: |
+          python servidor_v2/renpy_video_folder/test_japanese.py --fixture (Join-Path $env:RUNNER_TEMP "ja-fixture\japanese-fixture.webm") --models (Join-Path $env:RUNNER_TEMP "r3-folder-model-fixture")
+          if ($LASTEXITCODE -ne 0) { throw "Japanese real export" }
+  directml-runtime:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install DirectML distribution in an independent environment
+        run: python -m pip install -r servidor_v2/renpy_video_folder/requirements-directml.txt
+      - name: DirectML provider routing and fallback contracts
+        working-directory: servidor_v2/renpy_video_folder
+        run: python -m unittest -v test_device.py test_launcher.py
+      - name: Real pinned LaMa CPU fallback using the DirectML runtime distribution
+        working-directory: servidor_v2/renpy_video_folder
+        run: python test_device.py --real --dml-build
   candidate:
-    needs: [contracts, real-windows]
+    needs: [contracts, real-windows, directml-runtime]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +146,6 @@ jobs:
           Copy-Item servidor_v2/worker/IATraductora.py (Join-Path $stage "worker")
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-R3-VIDEO-FOLDER-EXPERIMENTAL
+          name: Servidor-R3-VIDEO-FOLDER-FIX5-GPU-JA
           path: ${{ runner.temp }}/R3-Video-Folder/
           if-no-files-found: error

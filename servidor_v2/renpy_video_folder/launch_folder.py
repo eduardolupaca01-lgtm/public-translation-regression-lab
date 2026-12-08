@@ -37,6 +37,7 @@ def validate_folder(value):
     return p
 
 def command(python,folder,option,lang="en",device="cpu"):
+    if option=="5":return [str(python),"-u",str(HERE/"gpu_probe.py"),"--device",device]
     extra={"1":["--limit","1"],"2":["--scan-only"],"3":[],"4":["--limit","1","--backend","neural"]}
     return [str(python),"-u",str(HERE/"folder_video.py"),str(folder),*extra[option],"--lang",lang,"--device",device]
 
@@ -119,15 +120,16 @@ def main():
                 if code:raise RuntimeError("Instalacion de dependencias fallo. Codigo "+str(code))
                 marker.write_text(digest,encoding="ascii")
             else:logline(log,"Dependencias ya instaladas.")
-            print("\n1 - Traducir SOLO 1 video (automatico: LaMa si hace falta)\n2 - Escanear todos los videos\n3 - Traducir todos los videos y subcarpetas (automatico)\n4 - Traducir SOLO 1 video con LaMa de forma mas intensiva\n0 - Salir",flush=True)
+            print("\n1 - Traducir SOLO 1 video (automatico: LaMa si hace falta)\n2 - Escanear todos los videos\n3 - Traducir todos los videos y subcarpetas (automatico)\n4 - Traducir SOLO 1 video con LaMa de forma mas intensiva\n5 - Diagnostico de velocidad CPU/GPU (sin procesar videos)\n0 - Salir",flush=True)
             while True:
                 option=input("Elige una opcion: ").strip()
-                if option in ("0","1","2","3","4"):break
-                print("Elige 0, 1, 2, 3 o 4.",flush=True)
+                if option in ("0","1","2","3","4","5"):break
+                print("Elige 0, 1, 2, 3, 4 o 5.",flush=True)
             if option=="0":return 0
             code=run_logged(command(python,folder,option,lang,device),log)
             logline(log,"Codigo de salida: "+str(code))
-            logline(log,"Resultados: "+str(folder.with_name(folder.name+"_R3_FIX5_"+lang.upper()+"_ES")))
+            if option=="5":logline(log,"Diagnostico: "+str(HERE/"diagnostico-gpu.json"))
+            else:logline(log,"Resultados: "+str(folder.with_name(folder.name+"_R3_FIX5_"+lang.upper()+"_ES")))
             return code
         except KeyboardInterrupt:
             logline(log,"Cancelado por el usuario.");return 130

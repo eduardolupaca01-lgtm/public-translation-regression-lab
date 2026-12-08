@@ -15,6 +15,7 @@ class Launcher(unittest.TestCase):
             self.assertEqual(command(sys.executable,p,"2")[4:],["--scan-only","--lang","en","--device","cpu"])
             self.assertEqual(command(sys.executable,p,"3")[4:],["--lang","en","--device","cpu"])
             self.assertEqual(command(sys.executable,p,"4","ja","hybrid")[4:],["--limit","1","--backend","neural","--lang","ja","--device","hybrid"])
+            self.assertEqual(command(sys.executable,p,"5","ja","hybrid")[3:],["--device","hybrid"])
     def test_cancel_and_file(self):
         self.assertIsNone(validate_folder(""))
         with tempfile.TemporaryDirectory() as tmp:
