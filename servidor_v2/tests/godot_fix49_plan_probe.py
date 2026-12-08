@@ -32,6 +32,12 @@ func _initialize():
     for raw in ["[res://日本語.txt]","[id_日本語=1]","[日本語%name]","[日本語","[unknown]日本語[/unknown]"]:
         if not bridge._plan(raw,true).is_empty():
             printerr("GODOT_FIX49_UNSAFE_ADMITTED");bridge.free();quit(1);return
+    var incomplete="「明日は休みです。\n図書館へ行く」"
+    bridge.rejected_sources["「明日は休みです。"]=true
+    bridge.rejected_sources["図書館へ行く」"]=true
+    bridge._consider(incomplete,false,true,true)
+    if bridge.proposed.has(incomplete):
+        printerr("GODOT_FIX50_PARTIAL_PAGE");bridge.free();quit(1);return
     var cat=Translation.new()
     cat.locale=TranslationServer.get_locale()
     cat.add_message("["+source+"]",bridge.proposed["["+source+"]"])

@@ -111,5 +111,12 @@ def main():
         print("R62_REAL_COUNTER "+json.dumps({"case":i+1,"translation":out,"quality":reason},ensure_ascii=True),flush=True)
         if reason or re.findall(r"[0-9]+",out or "")!=digits:raise RuntimeError("R62_REAL_COUNTER_"+str(i+1))
     if len(results)!=len(counts):raise RuntimeError("R62_REAL_COUNTER_COUNT")
+    import godot_japanese as gj
+    def quality(lang,src,out):return gj.reason(ia.native_quality_reason,lang,src,out,{"ミナ":"Mina"})
+    fixture="「おはようございます。図書館に行きます♥」"
+    value=gj.recover(n,fixture,{"ミナ":"Mina"},quality)
+    print("R64_REAL_GODOT_DECORATED "+json.dumps({"translation":value,"quality":quality("ja",fixture,value)},ensure_ascii=True),flush=True)
+    if not value or quality("ja",fixture,value) or "♥" not in value or not re.search(r"biblioteca",value,re.I):raise RuntimeError("R64_REAL_GODOT_DECORATED")
+    if ia.r64_fixed("開館まであと半年になろうとしていた")!="Faltaba aproximadamente medio año para la apertura.":raise RuntimeError("R64_REAL_TIME")
     print("R49_FIX2_REAL_PINNED_OPUS_PREFLIGHT_PASS",flush=True)
 if __name__=="__main__":main()
