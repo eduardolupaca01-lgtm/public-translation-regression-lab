@@ -13,3 +13,6 @@ Los originales y resultados Fix 4 se conservan. Para reanudar Fix 5, misma carpe
 Referencias: https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html ; https://rapidai.github.io/RapidOCRDocs/main/en/model_list/ .
 
 Opcion 5: diagnostico de velocidad sobre el mismo bloque sintetico de LaMa, sin leer videos ni escribir resultados. El informe diagnostico-gpu.json indica si se comprobaron nodos DML y solo calcula speedup si DirectML se ejecuto sin fallback. No extrapolar directamente a toda la biblioteca.
+
+### Fix 5.1 — consola Unicode
+El motor directo configura stdout/stderr con backslashreplace antes de imprimir rutas o iniciar el OCR, incluso si se ejecuta sin el lanzador. Los nombres reales, JSON y SRT siguen intactos. La prueba japonesa completa se ejecuta bajo CP1252 estricto y exige exportacion real, rutas japonesas conservadas y audio/video verificados. No se modifica la logica de DirectML ni se omiten pruebas.

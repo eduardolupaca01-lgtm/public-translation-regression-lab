@@ -87,7 +87,18 @@ def find_models(root,explicit):
     return r
 def clean_text(c,target):
     return {**c,"target":target}
+def configure_console():
+    """Do not let CP1252/CP850 terminals abort processing of Unicode paths.
+    Only the display representation changes; real paths and UTF-8 JSON/SRT
+    retain every character. Also protects callers bypassing the CMD launcher.
+    """
+    for stream in (sys.stdout,sys.stderr):
+        reconfigure=getattr(stream,"reconfigure",None)
+        if callable(reconfigure):
+            reconfigure(errors="backslashreplace")
+
 def run(args,translate_factory=None,ocr_factory=None):
+    configure_console()
     root=Path(args.folder).expanduser().resolve()
     if not plain_dir(root) or is_output(root.name):raise ValueError("Selecciona una carpeta de videos originales")
     out=output_root(root,args.lang)
@@ -203,6 +214,7 @@ def run(args,translate_factory=None,ocr_factory=None):
         return 2 if issues or any(v["status"] in ("error","review","interrupted") for v in report["videos"].values()) else 0
     finally:lock.close()
 def main():
+    configure_console()
     p=argparse.ArgumentParser();p.add_argument("folder");p.add_argument("--limit",type=int,default=0);p.add_argument("--match",default="");p.add_argument("--lang",choices=["en","ja"],default="en");p.add_argument("--fps",type=int,choices=[4,6,8,12],default=6);p.add_argument("--top",type=float,default=.80);p.add_argument("--models");p.add_argument("--backend",choices=["fast","neural"],default="fast");p.add_argument("--scan-only",action="store_true");p.add_argument("--device",choices=["cpu","hybrid","gpu"],default="cpu")
     args=p.parse_args()
     if args.limit<0 or not 0<=args.top<=.95:p.error("limit/top invalidos")

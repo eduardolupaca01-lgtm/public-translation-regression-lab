@@ -1,6 +1,8 @@
 """Genuine Japanese subtitle fixture with CPU OCR and pinned OPUS in Windows."""
 import argparse,json,re,shutil,subprocess,tempfile
 from pathlib import Path
+from contextlib import redirect_stdout
+from folder_video import configure_console
 from PIL import Image,ImageDraw,ImageFont
 from folder_video import run,output_root
 from prepare import sha
@@ -28,7 +30,17 @@ def check(fixture,models=None):
         p=root/"会話"/"挨拶.webm";p.parent.mkdir();shutil.copyfile(fixture,p)
         original=sha(p)
         args=argparse.Namespace(folder=str(root),limit=1,match="",lang="ja",fps=6,top=.80,models=models,backend="fast",scan_only=False,device="cpu")
-        code=run(args,None if models else FakeTranslation)
+        # Force the exact legacy-console condition that aborted Windows CI,
+        # even on a Linux host. Do not change the real Unicode path.
+        legacy_log=Path(tmp)/"legacy-console.txt"
+        try:
+            with legacy_log.open("w",encoding="cp1252",errors="strict") as legacy:
+                with redirect_stdout(legacy):
+                    code=run(args,None if models else FakeTranslation)
+        finally:
+            configure_console()
+            if legacy_log.is_file():print(legacy_log.read_text("cp1252"),end="",flush=True)
+        assert r"\u4f1a\u8a71" in legacy_log.read_text("cp1252"),"Unicode path was not safely escaped for legacy console"
         out=output_root(root,"ja");report=json.loads((out/"informe.json").read_text("utf8"));row=report["videos"]["会話/挨拶.webm"]
         assert code==0 and row["status"]=="translated",report
         assert row["recognized"]==1 and row["translated_cues"]==1,report
@@ -36,6 +48,7 @@ def check(fixture,models=None):
         assert sha(p)==original and (out/"Traducidos"/"会話"/"挨拶.webm").is_file()
         srt=(out/"SRT"/"会話"/"挨拶.webm.srt").read_text("utf8")
         assert re.search(r"buen|días|hola",srt,re.I) and not re.search(r"[\u3040-\u30ff\u4e00-\u9fff]",srt),srt
+        assert report["source"]==str(root.resolve())
         assert not root.with_name("Videos_R3_ES").exists()
         print("R3_FIX5_JAPANESE_REAL_OCR_"+("OPUS_REAL" if models else "FIXTURE_TRANSLATION")+"_PASS",row,flush=True)
 if __name__=="__main__":

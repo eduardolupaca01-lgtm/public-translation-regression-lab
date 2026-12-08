@@ -91,7 +91,7 @@ def main():
         sys.stdout.reconfigure(errors="backslashreplace")
     with (HERE/"R3-ultimo-inicio.log").open("w",encoding="utf8") as log:
         try:
-            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 5 GPU Hybrid")
+            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 5.1 GPU Hybrid")
             folder=validate_folder(choose_folder())
             if folder is None:
                 logline(log,"Seleccion cancelada.");return 0
