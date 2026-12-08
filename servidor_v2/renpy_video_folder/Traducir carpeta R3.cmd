@@ -2,16 +2,12 @@
 setlocal DisableDelayedExpansion
 pushd "%~dp0"
 if errorlevel 1 goto foldererror
-echo R3 VIDEO FOLDER - Fix 4
+echo R3 VIDEO FOLDER - Fix 5 GPU Hybrid
 echo Selecciona la carpeta en la ventana del Explorador.
 if not exist "launch_folder.py" goto missing
-if exist ".venv\Scripts\python.exe" goto existing
 py -3.11 -X utf8 -u launch_folder.py
 set "RESULT=%ERRORLEVEL%"
 goto finish
-:existing
-".venv\Scripts\python.exe" -X utf8 -u launch_folder.py
-set "RESULT=%ERRORLEVEL%"
 goto finish
 :missing
 echo ERROR: Falta launch_folder.py. Descomprime todo el paquete.

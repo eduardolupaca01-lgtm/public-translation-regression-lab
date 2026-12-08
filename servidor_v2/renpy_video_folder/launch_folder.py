@@ -32,13 +32,13 @@ def validate_folder(value):
     p=Path(value).expanduser().resolve()
     if not p.is_dir() or p.parent==p:
         raise ValueError("Selecciona una carpeta existente, no un archivo ni la raiz del disco")
-    if p.name.casefold().endswith("_r3_es"):
+    if p.name.casefold().endswith(("_r3_es","_r3_fix5_en_es","_r3_fix5_ja_es")):
         raise ValueError("Selecciona la carpeta original, no la carpeta de resultados")
     return p
 
-def command(python,folder,option):
+def command(python,folder,option,lang="en",device="cpu"):
     extra={"1":["--limit","1"],"2":["--scan-only"],"3":[],"4":["--limit","1","--backend","neural"]}
-    return [str(python),"-u",str(HERE/"folder_video.py"),str(folder),*extra[option]]
+    return [str(python),"-u",str(HERE/"folder_video.py"),str(folder),*extra[option],"--lang",lang,"--device",device]
 
 def console_write(text):
     """A legacy console must never terminate the worker for Unicode output."""
@@ -79,23 +79,34 @@ def run_logged(argv,log):
             # Never delete the worker's lock or terminate unrelated processes.
             return proc.wait()
 
+def choose(prompt,choices):
+    while True:
+        v=input(prompt).strip()
+        if v in choices:return choices[v]
+        print("Seleccion invalida.",flush=True)
+
 def main():
     if hasattr(sys.stdout,"reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
     with (HERE/"R3-ultimo-inicio.log").open("w",encoding="utf8") as log:
         try:
-            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 4")
+            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 5 GPU Hybrid")
             folder=validate_folder(choose_folder())
             if folder is None:
                 logline(log,"Seleccion cancelada.");return 0
             logline(log,"Carpeta: "+str(folder))
             if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
                 raise RuntimeError("FFmpeg y FFprobe deben estar en PATH; abre una terminal nueva")
-            req=HERE/"requirements-folder.txt"
+            print("\nIdioma original:\n1 - Ingles\n2 - Japones",flush=True)
+            lang=choose("Idioma (1/2): ",{"1":"en","2":"ja"})
+            print("\nDispositivo:\n1 - CPU (no ocupa GPU)\n2 - Hibrido AMD (OCR CPU, LaMa DirectML)\n3 - GPU AMD (OCR y LaMa DirectML si son compatibles)",flush=True)
+            device=choose("Dispositivo (1/2/3): ",{"1":"cpu","2":"hybrid","3":"gpu"})
+            if os.name!="nt" and device!="cpu":raise RuntimeError("DirectML requiere Windows")
+            req=HERE/("requirements-folder.txt" if device=="cpu" else "requirements-directml.txt")
             script=HERE/"folder_video.py"
             if not req.is_file() or not script.is_file():
                 raise RuntimeError("Faltan archivos. Descomprime el ZIP completo")
-            venv=HERE/".venv";python=venv/"Scripts"/"python.exe" if os.name=="nt" else venv/"bin"/"python"
+            venv=HERE/(".venv-cpu-fix5" if device=="cpu" else ".venv-dml-fix5");python=venv/"Scripts"/"python.exe" if os.name=="nt" else venv/"bin"/"python"
             if not python.is_file():
                 logline(log,"Creando entorno Python 3.11...")
                 code=run_logged([sys.executable,"-m","venv",venv],log)
@@ -114,9 +125,9 @@ def main():
                 if option in ("0","1","2","3","4"):break
                 print("Elige 0, 1, 2, 3 o 4.",flush=True)
             if option=="0":return 0
-            code=run_logged(command(python,folder,option),log)
+            code=run_logged(command(python,folder,option,lang,device),log)
             logline(log,"Codigo de salida: "+str(code))
-            logline(log,"Resultados: "+str(folder.with_name(folder.name+"_R3_ES")))
+            logline(log,"Resultados: "+str(folder.with_name(folder.name+"_R3_FIX5_"+lang.upper()+"_ES")))
             return code
         except KeyboardInterrupt:
             logline(log,"Cancelado por el usuario.");return 130

@@ -8,9 +8,9 @@ if not (HERE/"prepare.py").is_file():
     sys.path.insert(0,str(HERE.parent/"renpy_video"))
 from prepare import plain_dir,plain_file,sha,atomic,read_json,recognize,Translator,export_srt
 from natural import FastOCR
-from neural import Lama
+from device_backend import FolderLama,FolderOCR,device_report
 from direct_core import render,probe,video_stream
-VERSION="r3-folder-v1"
+VERSION="r3-folder-fix5-v1"
 VIDEO={".webm",".mp4",".mkv",".mov",".avi",".ogv",".ogg",".mpg",".mpeg",".m4v",".wmv",".flv",".ts",".m2ts",".3gp"}
 EXPORT={".webm",".mp4",".mkv",".mov"}
 def directory(p):
@@ -40,12 +40,16 @@ def acquire_lock(p):
     except OSError:
         f.close();raise ValueError("Otra sesion esta procesando esta carpeta")
     return f
+def is_output(name):
+    return name.casefold().endswith(("_r3_es","_r3_fix5_en_es","_r3_fix5_ja_es"))
+def output_root(root,lang):
+    return root.with_name(root.name+"_R3_FIX5_"+lang.upper()+"_ES")
 def inventory(root):
     result=[];issues=[]
     def err(e):issues.append(str(e))
     for folder,dirs,names in os.walk(root,topdown=True,followlinks=False,onerror=err):
         parent=Path(folder)
-        dirs[:]=sorted(d for d in dirs if plain_dir(parent/d) and not d.casefold().endswith("_r3_es"))
+        dirs[:]=sorted(d for d in dirs if plain_dir(parent/d) and not is_output(d))
         for n in sorted(names):
             p=parent/n
             if p.suffix.lower() in VIDEO:
@@ -85,8 +89,11 @@ def clean_text(c,target):
     return {**c,"target":target}
 def run(args,translate_factory=None,ocr_factory=None):
     root=Path(args.folder).expanduser().resolve()
-    if not plain_dir(root) or root.name.casefold().endswith("_r3_es"):raise ValueError("Selecciona una carpeta de videos originales")
-    out=root.with_name(root.name+"_R3_ES")
+    if not plain_dir(root) or is_output(root.name):raise ValueError("Selecciona una carpeta de videos originales")
+    out=output_root(root,args.lang)
+    device=getattr(args,"device","cpu")
+    runtime=device_report()
+    print("Modo:",device,"; proveedores ONNX:",runtime["available_providers"],flush=True)
     if out.resolve().is_relative_to(root) or root.is_relative_to(out.resolve()):raise ValueError("Salida insegura")
     ffmpeg=shutil.which("ffmpeg");ffprobe=shutil.which("ffprobe")
     if not ffmpeg or not ffprobe:raise ValueError("FFmpeg/FFprobe deben estar en PATH")
@@ -95,7 +102,7 @@ def run(args,translate_factory=None,ocr_factory=None):
     lock=acquire_lock(out/"prepare.lock")
     report_path=out/"informe.json";policy={"version":VERSION,"lang":args.lang,"fps":args.fps,"top":args.top,"backend":args.backend,"white":True}
     ph=hashlib.sha256(json.dumps(policy,sort_keys=True).encode()).hexdigest()
-    report={"schema":VERSION,"source":str(root),"total":len(items),"policy":policy,"issues":issues,"videos":{}}
+    report={"schema":VERSION,"source":str(root),"total":len(items),"policy":policy,"requested_device":device,"runtime":runtime,"issues":issues,"videos":{}}
     def publish():
         report["counts"]=dict(collections.Counter(v["status"] for v in report["videos"].values()))
         report["processed"]=len(report["videos"])
@@ -115,7 +122,7 @@ def run(args,translate_factory=None,ocr_factory=None):
         report["selected"]=len(selected);publish()
         ocr=None;translator=None;mem={};mp=None;model=None
         # Lazy construction: no download or inference unless a hole needs LaMa.
-        if not args.scan_only:model=Lama(HERE/"models")
+        if not args.scan_only:model=FolderLama(HERE/"models",device)
         ocr_policy={**policy,"backend":"fast"}
         ocr_ph=hashlib.sha256(json.dumps(ocr_policy,sort_keys=True).encode()).hexdigest()
         for i,p in enumerate(selected,1):
@@ -137,8 +144,13 @@ def run(args,translate_factory=None,ocr_factory=None):
                 elif plain_file(legacy):
                     data=read_json(legacy);atomic(ck,data)
                 else:
-                    if ocr is None:ocr=ocr_factory(args.lang) if ocr_factory else FastOCR(args.lang)
+                    if ocr is None:ocr=ocr_factory(args.lang) if ocr_factory else FolderOCR(args.lang,device)
                     data=recognize(p,ffmpeg,ffprobe,ocr,args.fps,args.top);atomic(ck,data)
+                    if hasattr(ocr,"report"):row.update(ocr.report())
+                    # RX 560 has 4 GB: release GPU OCR before starting LaMa.
+                    if device=="gpu":
+                        ocr=None
+                        import gc;gc.collect()
                 row.update(recognized=len(data["cues"]),uncertain=data["uncertain"],samples=data["samples"])
                 if not data["cues"]:
                     row["status"]="review" if data["uncertain"] else "no_text_detected";continue
@@ -165,6 +177,8 @@ def run(args,translate_factory=None,ocr_factory=None):
                 with tempfile.TemporaryDirectory(prefix="r3-folder-",dir=out,ignore_cleanup_errors=True) as tmp:
                     work=Path(tmp);temp=work/("render"+p.suffix.lower())
                     stats=render(p,temp,cues,ffmpeg,ffprobe,work,model,args.fps,aggressive=args.backend=="neural")
+                    if model is not None:stats.update(model.report())
+                    if device=="gpu" and model is not None:model._drop()
                     if sha(p)!=digest:raise ValueError("Original cambio durante el proceso")
                     if dest.exists():raise ValueError("Salida ya existe; no se sobrescribe")
                     output_digest=sha(temp);os.replace(temp,dest)
@@ -186,7 +200,7 @@ def run(args,translate_factory=None,ocr_factory=None):
         return 2 if issues or any(v["status"] in ("error","review","interrupted") for v in report["videos"].values()) else 0
     finally:lock.close()
 def main():
-    p=argparse.ArgumentParser();p.add_argument("folder");p.add_argument("--limit",type=int,default=0);p.add_argument("--match",default="");p.add_argument("--lang",choices=["en","ja"],default="en");p.add_argument("--fps",type=int,choices=[4,6,8,12],default=6);p.add_argument("--top",type=float,default=.80);p.add_argument("--models");p.add_argument("--backend",choices=["fast","neural"],default="fast");p.add_argument("--scan-only",action="store_true")
+    p=argparse.ArgumentParser();p.add_argument("folder");p.add_argument("--limit",type=int,default=0);p.add_argument("--match",default="");p.add_argument("--lang",choices=["en","ja"],default="en");p.add_argument("--fps",type=int,choices=[4,6,8,12],default=6);p.add_argument("--top",type=float,default=.80);p.add_argument("--models");p.add_argument("--backend",choices=["fast","neural"],default="fast");p.add_argument("--scan-only",action="store_true");p.add_argument("--device",choices=["cpu","hybrid","gpu"],default="cpu")
     args=p.parse_args()
     if args.limit<0 or not 0<=args.top<=.95:p.error("limit/top invalidos")
     try:return run(args)

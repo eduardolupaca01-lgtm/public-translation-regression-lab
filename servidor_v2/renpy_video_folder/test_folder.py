@@ -1,7 +1,7 @@
 """Neutral recursive fixture, real OCR and optional approved OPUS; no game data."""
 import argparse,json,os,re,shutil,subprocess,tempfile,unittest
 from pathlib import Path
-from folder_video import run,inventory,acquire_lock,HERE
+from folder_video import run,inventory,acquire_lock,HERE,output_root
 from prepare import sha,atomic
 from direct_core import probe,geometry
 class FakeTranslation:
@@ -23,7 +23,7 @@ def end_to_end(model_root=None):
         one=root/"Cinematic Dialouge"/"A"/"Deep"/"same.webm";two=root/"B"/"Deep"/"same.webm";none=root/"animations"/"no_text.webm"
         fixture(one);two.parent.mkdir(parents=True);shutil.copyfile(one,two);fixture(none,False)
         before={p:sha(p) for p in (one,two,none)}
-        out=root.with_name("gui_R3_ES")
+        out=output_root(root,"en")
         factory=None if model_root else FakeTranslation
         # Scan all first; no translator needed, no video output.
         assert run(args(root,model_root,scan_only=True),factory)==0
