@@ -19,6 +19,8 @@ class Launcher(unittest.TestCase):
             self.assertEqual(command(sys.executable,p,"6","ja","hybrid")[4:],["--lang","ja","--device","hybrid","--preview-seconds","30"])
             self.assertEqual(command(sys.executable,p,"7","ja","hybrid")[-2:],["--preview-seconds","0"])
             self.assertEqual(command(sys.executable,p,"8","ja","hybrid")[-2:],["--seconds","30"])
+            self.assertTrue(command(sys.executable,p,"9","ja","hybrid")[2].endswith("fresh_preview.py"))
+            self.assertEqual(command(sys.executable,p,"9","ja","hybrid")[4:],["--lang","ja","--device","hybrid","--seconds","30"])
     def test_cancel_and_file(self):
         self.assertIsNone(validate_folder(""))
         with tempfile.TemporaryDirectory() as tmp:

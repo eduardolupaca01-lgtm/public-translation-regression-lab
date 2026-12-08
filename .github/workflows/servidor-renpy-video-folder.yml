@@ -30,13 +30,15 @@ jobs:
         run: python -m unittest -v test_launcher.py
       - name: Real OCR, recursive folder, direct lossless export, resume and lock
         working-directory: servidor_v2/renpy_video_folder
-        run: python -m unittest -v test_folder.py test_adaptive.py test_device.py test_recovery.py
+        run: python -m unittest -v test_folder.py test_adaptive.py test_device.py test_recovery.py test_fresh.py
       - name: Real LaMa fallback for previously rejected large hole
         working-directory: servidor_v2/renpy_video_folder
         run: python test_adaptive.py --real
       - name: Genuine Japanese OCR on synthetic Japanese clip
         working-directory: servidor_v2/renpy_video_folder
-        run: python test_japanese.py --generate --fixture "${{ runner.temp }}/japanese-fixture.webm"
+        run: |
+          python test_japanese.py --generate --fixture "${{ runner.temp }}/japanese-fixture.webm"
+          python test_fresh.py --fixture "${{ runner.temp }}/japanese-fixture.webm"
       - uses: actions/upload-artifact@v4
         with:
           name: R3-Fix5-neutral-japanese-fixture
@@ -92,7 +94,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Fixture receipt" }
       - name: Windows launcher path handling and diagnostic output
         working-directory: servidor_v2/renpy_video_folder
-        run: python -m unittest -v test_launcher.py test_adaptive.py test_recovery.py
+        run: python -m unittest -v test_launcher.py test_adaptive.py test_recovery.py test_fresh.py
       - name: Actual RapidOCR and verified OPUS through recursive export
         shell: pwsh
         run: |
@@ -107,6 +109,11 @@ jobs:
         run: |
           python servidor_v2/renpy_video_folder/test_japanese.py --fixture (Join-Path $env:RUNNER_TEMP "ja-fixture\japanese-fixture.webm") --models (Join-Path $env:RUNNER_TEMP "r3-folder-model-fixture")
           if ($LASTEXITCODE -ne 0) { throw "Japanese real export" }
+      - name: Fresh Japanese OCR to real OPUS and playable video without prior results
+        shell: pwsh
+        run: |
+          python servidor_v2/renpy_video_folder/test_fresh.py --fixture (Join-Path $env:RUNNER_TEMP "ja-fixture\japanese-fixture.webm") --models (Join-Path $env:RUNNER_TEMP "r3-folder-model-fixture")
+          if ($LASTEXITCODE -ne 0) { throw "Fresh Japanese video" }
   directml-runtime:
     runs-on: windows-2022
     timeout-minutes: 20
@@ -146,6 +153,6 @@ jobs:
           Copy-Item servidor_v2/worker/IATraductora.py (Join-Path $stage "worker")
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-R3-VIDEO-FOLDER-FIX52-RECOVERY-GPU-JA
+          name: Servidor-R3-VIDEO-FOLDER-FIX53-FRESH-GPU-JA
           path: ${{ runner.temp }}/R3-Video-Folder/
           if-no-files-found: error

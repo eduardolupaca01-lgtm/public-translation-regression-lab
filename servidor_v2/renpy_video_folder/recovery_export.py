@@ -200,8 +200,9 @@ def render_recovery(source,dest,cues,ffmpeg,ffprobe,cache,neural=None,preview_se
     plan=[(a,min(n,a+block_size)) for a in range(0,n,block_size)]
     digest=source_digest or sha(source)
     # The cache key includes all inputs that affect pixels; do not reuse across languages.
-    key=hashlib.sha256(json.dumps([SCHEMA,digest,cues,n,w,h,y,str(fps),block_size,
-            bool(aggressive),getattr(neural,"mode","none"),wide,"fresh-mask-v1" if wide else "legacy"],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    inputs=[SCHEMA,digest,cues,n,w,h,y,str(fps),block_size,bool(aggressive),getattr(neural,"mode","none")]
+    if wide:inputs+=["fresh-mask-v1"]
+    key=hashlib.sha256(json.dumps(inputs,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     base=directory(cache/key);rows=[];patched=0
     print(f"Reconstruccion: {n} fotogramas; {len(plan)} bloques limitados; perfil {'color amplio' if wide else 'recuperacion'}",flush=True)
     if wide:

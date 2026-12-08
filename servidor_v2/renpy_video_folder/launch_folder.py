@@ -32,13 +32,14 @@ def validate_folder(value):
     p=Path(value).expanduser().resolve()
     if not p.is_dir() or p.parent==p:
         raise ValueError("Selecciona una carpeta existente, no un archivo ni la raiz del disco")
-    if p.name.casefold().endswith(("_r3_es","_r3_fix5_en_es","_r3_fix5_ja_es")):
+    if p.name.casefold().endswith(("_r3_es","_r3_fix5_en_es","_r3_fix5_ja_es","_r3_fix53_en_es","_r3_fix53_ja_es")):
         raise ValueError("Selecciona la carpeta original, no la carpeta de resultados")
     return p
 
 def command(python,folder,option,lang="en",device="cpu"):
     if option=="5":return [str(python),"-u",str(HERE/"gpu_probe.py"),"--device",device]
     if option in ("6","7"):return [str(python),"-u",str(HERE/"recovery_export.py"),str(folder),"--lang",lang,"--device",device,"--preview-seconds","30" if option=="6" else "0"]
+    if option=="9":return [str(python),"-u",str(HERE/"fresh_preview.py"),str(folder),"--lang",lang,"--device",device,"--seconds","30"]
     if option=="8":return [str(python),"-u",str(HERE/"wide_ocr.py"),str(folder),"--lang",lang,"--device",device,"--seconds","30"]
     extra={"1":["--limit","1"],"2":["--scan-only"],"3":[],"4":["--limit","1","--backend","neural"]}
     return [str(python),"-u",str(HERE/"folder_video.py"),str(folder),*extra[option],"--lang",lang,"--device",device]
@@ -93,7 +94,7 @@ def main():
         sys.stdout.reconfigure(errors="backslashreplace")
     with (HERE/"R3-ultimo-inicio.log").open("w",encoding="utf8") as log:
         try:
-            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 5.2 Recovery GPU Hybrid")
+            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 5.3 Fresh Video GPU Hybrid")
             folder=validate_folder(choose_folder())
             if folder is None:
                 logline(log,"Seleccion cancelada.");return 0
@@ -122,15 +123,16 @@ def main():
                 if code:raise RuntimeError("Instalacion de dependencias fallo. Codigo "+str(code))
                 marker.write_text(digest,encoding="ascii")
             else:logline(log,"Dependencias ya instaladas.")
-            print("\n1 - Traducir SOLO 1 video (automatico: LaMa si hace falta)\n2 - Escanear todos los videos\n3 - Traducir todos los videos y subcarpetas (automatico)\n4 - Traducir SOLO 1 video con LaMa de forma mas intensiva\n5 - Diagnostico de velocidad CPU/GPU (sin procesar videos)\n6 - Recuperar MUESTRA 30 s desde OCR y traducciones guardados\n7 - Recuperar VIDEO COMPLETO PARCIAL desde cache, por bloques\n8 - Diagnostico OCR ampliado y traduccion SRT de 30 s (colores/pantalla completa)\n0 - Salir",flush=True)
+            print("\n1 - Traducir SOLO 1 video (automatico: LaMa si hace falta)\n2 - Escanear todos los videos\n3 - Traducir todos los videos y subcarpetas (automatico)\n4 - Traducir SOLO 1 video con LaMa de forma mas intensiva\n5 - Diagnostico de velocidad CPU/GPU (sin procesar videos)\n6 - Recuperar MUESTRA 30 s desde OCR y traducciones guardados\n7 - Recuperar VIDEO COMPLETO PARCIAL desde cache, por bloques\n8 - Diagnostico OCR/SRT (NO genera video)\n9 - PRUEBA NUEVA: traducir y exportar VIDEO de 30 s desde cero\n0 - Salir",flush=True)
             while True:
                 option=input("Elige una opcion: ").strip()
-                if option in ("0","1","2","3","4","5","6","7","8"):break
-                print("Elige una opcion entre 0 y 8.",flush=True)
+                if option in ("0","1","2","3","4","5","6","7","8","9"):break
+                print("Elige una opcion entre 0 y 9.",flush=True)
             if option=="0":return 0
             code=run_logged(command(python,folder,option,lang,device),log)
             logline(log,"Codigo de salida: "+str(code))
             if option=="5":logline(log,"Diagnostico: "+str(HERE/"diagnostico-gpu.json"))
+            elif option=="9":logline(log,"Resultados de prueba nueva: "+str(folder.with_name(folder.name+"_R3_FIX53_"+lang.upper()+"_ES")))
             else:logline(log,"Resultados: "+str(folder.with_name(folder.name+"_R3_FIX5_"+lang.upper()+"_ES")))
             return code
         except KeyboardInterrupt:
