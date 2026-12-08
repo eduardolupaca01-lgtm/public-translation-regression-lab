@@ -172,8 +172,12 @@ class OCR:
     def __init__(self,backend,lang,white):
         self.backend=backend;self.lang=lang;self.white=white
         if backend=="rapid":
-            from rapidocr import RapidOCR
-            params={"Rec.lang_type":"japan" if lang=="ja" else "en","Rec.ocr_version":"PP-OCRv4","Rec.model_type":"mobile"}
+            from rapidocr import RapidOCR,LangRec,LangDet,OCRVersion,ModelType,EngineType
+            # v3.10.0 still requires enum instances for version/model fields.
+            params={"Det.engine_type":EngineType.ONNXRUNTIME,"Rec.engine_type":EngineType.ONNXRUNTIME,
+                    "Det.lang_type":LangDet.CH,"Det.ocr_version":OCRVersion.PPOCRV4,"Det.model_type":ModelType.MOBILE,
+                    "Rec.lang_type":LangRec.JAPAN if lang=="ja" else LangRec.EN,
+                    "Rec.ocr_version":OCRVersion.PPOCRV4,"Rec.model_type":ModelType.MOBILE}
             self.engine=RapidOCR(params=params)
         else:
             if not shutil.which("tesseract"):raise ValueError("Falta Tesseract")
@@ -258,26 +262,32 @@ class Translator:
         name="opus_ja_es" if lang=="ja" else "opus_en_es"
         required={"model.bin","config.json","source.spm","target.spm"}
         prefix="models/"+name+"/"
-        entries={k:v for k,v in models.items() if k.startswith(prefix)}
-        if not required.issubset({k[len(prefix):] for k in entries}):raise ValueError("Modelo OPUS no verificado")
+        entries={k:v for k,v in models.items() if isinstance(k,str) and k.startswith(("models/opus_ja_es/","models/opus_en_es/"))}
+        for langdir in ("opus_ja_es","opus_en_es"):
+            modelprefix="models/"+langdir+"/"
+            if not required.issubset({k[len(modelprefix):] for k in entries if k.startswith(modelprefix)}):raise ValueError("Modelo OPUS no verificado")
         for k,v in entries.items():
             if not safe_rel(k) or not isinstance(v,str) or not re.fullmatch("[a-f0-9]{64}",v):raise ValueError("Manifiesto inválido")
             path=engine/k
             if not plain_file(path) or sha(path)!=v:raise ValueError("Huella OPUS distinta")
         # The shared NeuralOPUS constructor checks both model directories.
-        self.identity=hashlib.sha256(json.dumps(entries,sort_keys=True).encode()).hexdigest()
+        self.identity=hashlib.sha256(json.dumps({k:v for k,v in entries.items() if k.startswith(prefix)},sort_keys=True).encode()).hexdigest()
         for folder in (Path(__file__).resolve().parent/"worker",Path(__file__).resolve().parent.parent/"worker"):
             if (folder/"IATraductora.py").is_file():sys.path.insert(0,str(folder));break
         from IATraductora import NeuralOPUS,native_quality_reason
         self.model=NeuralOPUS(engine,pilot_threads=min(2,max(1,(os.cpu_count() or 2)//2)))
         self.quality=native_quality_reason;self.lang=lang
+    def valid(self,text,out):
+        return (isinstance(out,str) and bool(out) and out!=text and not JP.search(out)
+                and len(out)<=1600 and not any(c in out for c in "{}[]\\\x00")
+                and not self.quality(self.lang,text,out))
     def __call__(self,text):
         if not LETTERS.search(text) or (self.lang=="en" and JP.search(text)):return None
         try:
-            out=normalize(self.model.translate(self.lang,text))
-            if not out or out==text or JP.search(out) or self.quality(self.lang,text,out):return None
-            if len(out)>1600 or any(c in out for c in "{}[]\\\x00"):return None
-            return out
+            raw=self.model.translate(self.lang,text)
+            if not isinstance(raw,str):return None
+            out=normalize(raw)
+            return out if self.valid(text,out) else None
         except (ValueError,RuntimeError,TypeError):return None
 def srt_time(v):
     n=round(v*1000);h,n=divmod(n,3600000);m,n=divmod(n,60000);s,ms=divmod(n,1000)
@@ -314,16 +324,30 @@ def install(root,game,side):
 def prepare(args):
     root=Path(args.root).resolve();game=root/"game";side=root/SIDECAR
     if not plain_dir(game):raise ValueError("Carpeta game no encontrada")
+    items,issues=inventory(game)
+    ffmpeg=shutil.which("ffmpeg");ffprobe=shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:raise ValueError("FFmpeg y FFprobe deben estar en PATH")
+    # Ogg is also a common audio container, not automatically a movie.
+    audio=0;filtered=[]
+    for m in items:
+        if Path(m.name).suffix.lower()==".ogg":
+            try:
+                with tempfile.TemporaryDirectory(prefix="ia-video-probe-") as tmp:
+                    file=Path(tmp)/"clip.ogg";m.extract(file)
+                    stream=json.loads(subprocess.check_output([ffprobe,"-v","error","-show_entries","stream=codec_type","-of","json",str(file)],timeout=40))
+                    if not any(v.get("codec_type")=="video" for v in stream["streams"]):
+                        audio+=1;continue
+            except (ValueError,OSError,subprocess.SubprocessError,KeyError):
+                issues.append({"name":m.name,"reason":"OGG_PROBE_FAILED"});continue
+        filtered.append(m)
+    items=filtered
+    if args.inventory:
+        print(json.dumps({"videos":len(items),"audio_only_excluded":audio,"issues":issues},ensure_ascii=False));return
     installed=root/"IA Traductora RenPy"
     if not plain_dir(installed) or not plain_file(installed/"owner-v1.json"):raise ValueError("Instala antes la IA Traductora Ren'Py")
     if any(installed.glob("session-*.json")):raise ValueError("Cierra el juego antes de preparar")
     if side.exists() and not plain_dir(side):raise ValueError("Carpeta de salida insegura")
     side.mkdir(exist_ok=True)
-    items,issues=inventory(game)
-    if args.inventory:
-        print(json.dumps({"videos":len(items),"issues":issues},ensure_ascii=False));return
-    ffmpeg=shutil.which("ffmpeg");ffprobe=shutil.which("ffprobe")
-    if not ffmpeg or not ffprobe:raise ValueError("FFmpeg y FFprobe deben estar en PATH")
     for d in ("ocr","srt"):
         dest=side/d
         if dest.exists() and not plain_dir(dest):raise ValueError("Caché insegura")
@@ -337,7 +361,7 @@ def prepare(args):
         mempath=side/("translations-"+translate.identity+".json")
         mem=read_json(mempath) if mempath.exists() else {}
         if not isinstance(mem,dict):raise ValueError("Memoria inválida")
-        report={"schema":SCHEMA,"policy":policy,"total":len(items),"issues":issues,"videos":{}}
+        report={"schema":SCHEMA,"policy":policy,"total":len(items),"audio_only_excluded":audio,"issues":issues,"videos":{}}
         manifest={"schema":SCHEMA,"videos":{}}
         old=side/"subtitles.json"
         if old.exists():
@@ -358,7 +382,7 @@ def prepare(args):
                     cues=[];missing=0
                     for c in data["cues"]:
                         text=c["source"];target=mem.get(text)
-                        if not isinstance(target,str) or not target or JP.search(target) or any(x in target for x in "{}[]\\\x00"):
+                        if not translate.valid(text,target):
                             target=translate(text)
                             if target is not None:mem[text]=target
                         if target is None:missing+=1;continue

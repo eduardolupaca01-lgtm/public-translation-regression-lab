@@ -13,3 +13,6 @@ Procesa automáticamente todos los vídeos de la carpeta game, incluidos RPA 2.0
 No es todavía un nuevo Servidor.exe ni una certificación de 288 vídeos traducidos. El adaptador experimental se restringe a 8.5.3 y a Movie displayable sin máscaras; movie_cutscene fullscreen, archivos con prefijos RPA no verificados, pistas separadas de subtítulos y otros motores requieren pruebas/rutas adicionales. La banda opaca modifica visualmente solo la región inferior, no los bytes del vídeo. No realiza inpainting. No hay envío de contenido del usuario a la nube ni publicación de recursos comerciales en CI.
 
 Referencias de implementación: Ren'Py 8.5.3, https://www.renpy.org/doc/html/movie.html y audio.html; RapidOCR 3.10.0 y su documentación de modelos; FFmpeg. El worker compartido permanece sin cambios. Las pruebas públicas usan exclusivamente clips sintéticos neutrales.
+
+### Revisión del piloto
+La primera ejecución de OCR real pasó FFmpeg/Tesseract, pero RapidOCR rechazó parámetros de versión escritos como strings. Se usan los Enum definidos en su versión v3.10.0. Se excluyen los Ogg exclusivamente de audio mediante FFprobe, se validan ambos modelos antes de abrir OPUS y se revalidan resultados de memoria. El modo inventario no instala archivos.
