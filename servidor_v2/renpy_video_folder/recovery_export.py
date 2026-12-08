@@ -16,8 +16,9 @@ from direct_core import (probe,geometry,video_stream,text_layer,local_repair,
     combine_patch,glyph_core,consensus,white_core,grow,check_cfr)
 SCHEMA="r3-fix5-recovery-v1"
 
-def ticks(path,ffprobe):
-    raw=subprocess.check_output([ffprobe,"-v","error","-select_streams","v:0",
+def ticks(path,ffprobe,seconds=None):
+    limit=[] if seconds is None else ["-read_intervals",f"%+{seconds+2:.6f}"]
+    raw=subprocess.check_output([ffprobe,"-v","error",*limit,"-select_streams","v:0",
         "-show_frames","-show_entries","frame=best_effort_timestamp_time","-of","json",str(path)],timeout=3600)
     return [float(x["best_effort_timestamp_time"]) for x in json.loads(raw)["frames"]]
 
@@ -158,42 +159,55 @@ def audio_hash(p,ffmpeg,info):
     if not any(s["codec_type"]=="audio" for s in info["streams"]):return ""
     return subprocess.check_output([ffmpeg,"-nostdin","-v","error","-i",str(p),"-map","0:a","-c","copy","-f","streamhash","-hash","sha256","-"],timeout=3600).decode().strip()
 
-def verify_output(source,dest,info,ts,w,h,fps,sar,y,ffmpeg,ffprobe,preview):
+def verify_output(source,dest,info,ts,w,h,fps,sar,y,ffmpeg,ffprobe,preview,alpha_concat=None):
     final=probe(dest,ffprobe);ow,oh,of,osar,_=geometry(final);ots=ticks(dest,ffprobe)
     if (ow,oh,of,osar)!=(w,h,fps,sar):raise ValueError("Salida cambio resolucion, FPS o proporcion")
     if len(ts)!=len(ots) or max(abs(a-b) for a,b in zip(ts,ots))>.002:raise ValueError("Salida cambio PTS o fotogramas")
-    if frame_hash(source,y,ffmpeg,len(ts))!=frame_hash(dest,y,ffmpeg,len(ts)):raise ValueError("Pixeles fuera de region modificados")
+    if alpha_concat is not None:
+        from fresh_render import verify_locality
+        locality=verify_locality(source,dest,alpha_concat,w,h,len(ts),ffmpeg)
+    else:
+        if frame_hash(source,y,ffmpeg,len(ts))!=frame_hash(dest,y,ffmpeg,len(ts)):raise ValueError("Pixeles fuera de region modificados")
+        locality={"above_roi_identical":True}
     if not preview:
         if audio_hash(source,ffmpeg,info)!=audio_hash(dest,ffmpeg,final):raise ValueError("Audio no identico")
         if abs(float(info["format"]["duration"])-float(final["format"]["duration"]))>max(.030,1/float(fps)):raise ValueError("Duracion modificada")
     return {"width":w,"height":h,"fps":str(fps),"sar":str(sar),"frames":len(ts),
-            "above_roi_identical":True,"audio_packets_identical":True if not preview else None,
+            **locality,"audio_packets_identical":True if not preview else None,
             "audio_preview_trimmed":bool(preview),"edit_region":[0,y,w,h-y],
             "max_pts_drift_ms":round(max(abs(a-b) for a,b in zip(ts,ots))*1000,4)}
 
 def render_recovery(source,dest,cues,ffmpeg,ffprobe,cache,neural=None,preview_seconds=0,
-                    source_digest=None,aggressive=False,max_block_bytes=384*1024**2):
-    info=probe(source,ffprobe);w,h,fps,sar,v=geometry(info);all_ts=ticks(source,ffprobe)
+                    source_digest=None,aggressive=False,max_block_bytes=384*1024**2,wide=False):
+    info=probe(source,ffprobe);w,h,fps,sar,v=geometry(info)
+    all_ts=ticks(source,ffprobe,preview_seconds if wide and preview_seconds else None)
     validate_clock(all_ts,fps)
     if any(s["codec_type"] not in ("video","audio") for s in info["streams"]):raise ValueError("Pistas adicionales: revision")
     if not cues:raise ValueError("No hay traducciones aceptadas para recuperar")
     times=np.asarray(all_ts,dtype=np.float64)-all_ts[0]
     n=len(times) if not preview_seconds else min(len(times),bisect.bisect_left(times,preview_seconds))
     if n<1:raise ValueError("Muestra vacia")
-    preview=n<len(times)
+    preview=n<len(times) or (wide and bool(preview_seconds) and float(info["format"]["duration"])>preview_seconds+1/float(fps))
+    if wide and preview and n<max(1,math.floor(preview_seconds*float(fps))-1):
+        raise ValueError("No se obtuvieron todos los PTS de la muestra")
     cues=[c for c in cues if c["start"]<n/float(fps) and c["end"]>0]
     if not cues:raise ValueError("No hay subtitulos aceptados en la muestra")
     y=max(0,(math.floor(min(c["rect"][1] for c in cues)*h)-8-max(18,round(h*.055)))//2*2)
+    if wide:y=0
     rh=h-y
-    if rh>h*.56:raise ValueError("Region amplia no verificada")
+    if not wide and rh>h*.56:raise ValueError("Region amplia no verificada")
     block_size=max(1,min(round(float(fps)*12),max_block_bytes//(w*rh*7)))
     plan=[(a,min(n,a+block_size)) for a in range(0,n,block_size)]
     digest=source_digest or sha(source)
     # The cache key includes all inputs that affect pixels; do not reuse across languages.
     key=hashlib.sha256(json.dumps([SCHEMA,digest,cues,n,w,h,y,str(fps),block_size,
-            bool(aggressive),getattr(neural,"mode","none")],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+            bool(aggressive),getattr(neural,"mode","none"),wide,"fresh-mask-v1" if wide else "legacy"],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     base=directory(cache/key);rows=[];patched=0
-    print(f"Recuperacion: {n} fotogramas; {len(plan)} bloques limitados; sin repetir OCR",flush=True)
+    print(f"Reconstruccion: {n} fotogramas; {len(plan)} bloques limitados; perfil {'color amplio' if wide else 'recuperacion'}",flush=True)
+    if wide:
+        from fresh_render import make_wide_block
+        builder=make_wide_block
+    else:builder=make_block
     decoder=[ffmpeg,"-nostdin","-v","error","-threads","2","-i",str(source),"-map","0:v:0","-an",
         "-vf",f"crop={w}:{rh}:0:{y}","-fps_mode","passthrough","-frames:v",str(n),
         "-pix_fmt","bgr24","-f","rawvideo","pipe:1"]
@@ -213,7 +227,7 @@ def render_recovery(source,dest,cues,ffmpeg,ffprobe,cache,neural=None,preview_se
                     if shutil.disk_usage(base).free<(b-a)*w*rh*4+512*1024**2:raise ValueError("Espacio temporal insuficiente")
                     with tempfile.TemporaryDirectory(prefix="r3-patch-",dir=base,ignore_cleanup_errors=True) as tmp:
                         work=Path(tmp);local=[c for c in cues if c["start"]<times[b-1]+1/float(fps) and c["end"]>times[a]]
-                        raw,stats=make_block(frames,times[a:b].tolist(),local,w,h,y,work,neural,fps,aggressive)
+                        raw,stats=builder(frames,times[a:b].tolist(),local,w,h,y,work,neural,fps,aggressive)
                         stage=work/"patch.mkv"
                         subprocess.run([ffmpeg,"-nostdin","-v","error","-f","rawvideo","-pixel_format","rgba",
                             "-video_size",f"{w}x{rh}","-framerate",str(fps),"-i",str(raw),
@@ -247,7 +261,7 @@ def render_recovery(source,dest,cues,ffmpeg,ffprobe,cache,neural=None,preview_se
     if preview:cmd+=["-frames:v",str(n),"-t",f"{n/float(fps)+all_ts[0]:.9f}"]
     print("Exportacion y verificacion final de la copia parcial...",flush=True)
     subprocess.run(cmd+[str(dest)],check=True,timeout=14400)
-    result=verify_output(source,dest,info,all_ts[:n],w,h,fps,sar,y,ffmpeg,ffprobe,preview)
+    result=verify_output(source,dest,info,all_ts[:n],w,h,fps,sar,y,ffmpeg,ffprobe,preview,concat if wide else None)
     return {**result,"patched_frames":patched,"blocks":rows,"preview":preview,"cache_key":key,
             "partial":True,"neural":neural.report() if hasattr(neural,"report") else {}}
 
