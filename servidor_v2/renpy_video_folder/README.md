@@ -13,3 +13,6 @@ CI usa material sintetico neutral, incluyendo OCR real, OPUS local fijado, audio
 
 ### Fix 3
 El registro se escribe primero en UTF-8. Una consola antigua CP1252 que no pueda representar caracteres japoneses los muestra escapados sin interrumpir la traduccion; el archivo de diagnostico conserva el texto completo. Se prueba la salida con una consola CP1252 estricta y un subproceso real que recibe una ruta Unicode.
+
+### Fix 4 — reconstruccion adaptativa
+Las opciones 1 y 3 conservan el metodo temporal rapido y el limite anterior de Telea. Si un hueco no supera ese limite, se activa el modelo LaMa real de forma perezosa, solo sobre pixeles pendientes. La opcion 4 usa el modelo con un umbral mas exigente; puede ser considerablemente mas lenta. No se relajan los limites de mascara, sincronizacion ni verificacion de audio/pixeles. Si la inferencia falla, el video sigue sin publicarse y el procesamiento continua con otros archivos. La cache OCR es comun a las cuatro opciones; se mantiene la clave anterior del modo rapido para recuperar el OCR de intentos previos. Se informa de los fotogramas que realmente necesitan LaMa. Los modelos se descargan una sola vez por instalacion, salvo que ya existan con la huella correcta. No es una certificacion del video comercial real.

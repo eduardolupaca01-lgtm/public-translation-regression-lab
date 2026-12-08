@@ -84,7 +84,7 @@ def main():
         sys.stdout.reconfigure(errors="backslashreplace")
     with (HERE/"R3-ultimo-inicio.log").open("w",encoding="utf8") as log:
         try:
-            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 3")
+            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 4")
             folder=validate_folder(choose_folder())
             if folder is None:
                 logline(log,"Seleccion cancelada.");return 0
@@ -108,7 +108,7 @@ def main():
                 if code:raise RuntimeError("Instalacion de dependencias fallo. Codigo "+str(code))
                 marker.write_text(digest,encoding="ascii")
             else:logline(log,"Dependencias ya instaladas.")
-            print("\n1 - Traducir SOLO 1 video (prueba rapida)\n2 - Escanear todos los videos\n3 - Traducir todos los videos y subcarpetas\n4 - Traducir SOLO 1 video con LaMa opcional\n0 - Salir",flush=True)
+            print("\n1 - Traducir SOLO 1 video (automatico: LaMa si hace falta)\n2 - Escanear todos los videos\n3 - Traducir todos los videos y subcarpetas (automatico)\n4 - Traducir SOLO 1 video con LaMa de forma mas intensiva\n0 - Salir",flush=True)
             while True:
                 option=input("Elige una opcion: ").strip()
                 if option in ("0","1","2","3","4"):break

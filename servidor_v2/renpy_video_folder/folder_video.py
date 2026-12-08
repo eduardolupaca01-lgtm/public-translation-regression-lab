@@ -114,7 +114,10 @@ def run(args,translate_factory=None,ocr_factory=None):
         if not selected:print("No hay archivos multimedia que coincidan.",flush=True)
         report["selected"]=len(selected);publish()
         ocr=None;translator=None;mem={};mp=None;model=None
-        if args.backend=="neural":model=Lama(HERE/"models")
+        # Lazy construction: no download or inference unless a hole needs LaMa.
+        if not args.scan_only:model=Lama(HERE/"models")
+        ocr_policy={**policy,"backend":"fast"}
+        ocr_ph=hashlib.sha256(json.dumps(ocr_policy,sort_keys=True).encode()).hexdigest()
         for i,p in enumerate(selected,1):
             rel=p.relative_to(root);name=rel.as_posix();tick=time.monotonic()
             row={"policy":ph,"status":"error"};temp=None
@@ -126,8 +129,13 @@ def run(args,translate_factory=None,ocr_factory=None):
                     row=old;print("  Ya traducido, sin repetir.",flush=True);continue
                 info=probe(p,ffprobe)
                 if not video_stream(info):row["status"]="audio_only";continue
-                ck=cache/(digest+"-"+ph[:16]+".json")
-                if ck.exists():data=read_json(ck)
+                # Same recognition settings in modes 1, 2, 3 and 4.
+                # Preserve previous fast OCR keys, including the failed first trial.
+                ck=cache/(digest+"-"+ocr_ph[:16]+".json")
+                legacy=cache/(digest+"-"+ph[:16]+".json")
+                if plain_file(ck):data=read_json(ck)
+                elif plain_file(legacy):
+                    data=read_json(legacy);atomic(ck,data)
                 else:
                     if ocr is None:ocr=ocr_factory(args.lang) if ocr_factory else FastOCR(args.lang)
                     data=recognize(p,ffmpeg,ffprobe,ocr,args.fps,args.top);atomic(ck,data)
@@ -156,7 +164,7 @@ def run(args,translate_factory=None,ocr_factory=None):
                     row.update(status="review",reason="OCR o traduccion incompletos; no se publica como traducido");continue
                 with tempfile.TemporaryDirectory(prefix="r3-folder-",dir=out,ignore_cleanup_errors=True) as tmp:
                     work=Path(tmp);temp=work/("render"+p.suffix.lower())
-                    stats=render(p,temp,cues,ffmpeg,ffprobe,work,model,args.fps)
+                    stats=render(p,temp,cues,ffmpeg,ffprobe,work,model,args.fps,aggressive=args.backend=="neural")
                     if sha(p)!=digest:raise ValueError("Original cambio durante el proceso")
                     if dest.exists():raise ValueError("Salida ya existe; no se sobrescribe")
                     output_digest=sha(temp);os.replace(temp,dest)

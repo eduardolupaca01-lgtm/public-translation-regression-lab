@@ -73,7 +73,7 @@ def text_layer(c,w,rh,y,h):
         draw.multiline_text((x-bb[0],t-bb[1]),text,font=font,fill=(255,255,255,255),stroke_width=stroke,stroke_fill=(0,0,0,255),spacing=spacing,align="center")
         return np.array(layer)
     raise ValueError("Texto espanol no cabe sin ocultar mas imagen")
-def local_repair(im,mask,donors,gray,clean,grid,neural=None):
+def local_repair(im,mask,donors,gray,clean,grid,neural=None,aggressive=False):
     """Adapt the tested direct sample: local static evidence first, then bidirectional flow."""
     out=im.copy();left=mask.astype(bool);total=int(left.sum());recovered=0
     xx,yy=grid;h,w=gray.shape
@@ -106,9 +106,18 @@ def local_repair(im,mask,donors,gray,clean,grid,neural=None):
     remaining=int(left.sum())
     if remaining:
         lm=left.astype(np.uint8);dist=cv2.distanceTransform(lm,cv2.DIST_L2,5).max()
-        if neural is not None and (dist>5 or remaining>.20*total):filled=neural.fill(out,lm)
+        hard=dist>15 or remaining>.20*mask.size
+        # Fast/automatic mode keeps the old conservative Telea threshold.
+        # Only an otherwise rejected hole escalates to the real neural model.
+        needs_neural=hard or (aggressive and (dist>5 or remaining>.20*total))
+        if needs_neural:
+            if neural is None:raise ValueError("Zona oculta grande: requiere revision o LaMa")
+            if getattr(neural,"calls",0)==0:
+                print("  Zona dificil: activando LaMa solo para los pixeles no recuperados.",flush=True)
+            filled=neural.fill(out,lm)
+            if filled.shape!=out.shape or filled.dtype!=out.dtype or not np.array_equal(filled[lm==0],out[lm==0]):
+                raise ValueError("LaMa devolvio una reconstruccion invalida")
         else:
-            if dist>15 or remaining>.20*mask.size:raise ValueError("Zona oculta grande: requiere revision o LaMa")
             filled=cv2.inpaint(out,lm,4,cv2.INPAINT_TELEA)
         out[left]=filled[left]
     if not np.array_equal(out[mask==0],im[mask==0]):raise ValueError("Edicion fuera de mascara")
@@ -128,7 +137,7 @@ def verify(source,out,info,ts,w,h,fps,sar,y,ffmpeg,ffprobe):
     a=float(info["format"]["duration"]);b=float(final["format"]["duration"])
     if abs(a-b)>max(.030,1/float(fps)):raise ValueError("Duracion modificada")
     return {"width":w,"height":h,"fps":str(fps),"sar":str(sar),"frames":len(ts),"audio_packets_identical":True,"above_roi_identical":True,"edit_region":[0,y,w,h-y],"duration":b,"max_pts_drift_ms":round(max_drift*1000,4)}
-def render(source,dest,cues,ffmpeg,ffprobe,work,neural=None,sample_fps=6):
+def render(source,dest,cues,ffmpeg,ffprobe,work,neural=None,sample_fps=6,aggressive=False):
     """CFR 8-bit yuv420p, WebM/MKV/MP4/MOV. Never overwrite a source."""
     info=probe(source,ffprobe);w,h,fps,sar,v=geometry(info);ts=ticks(source,ffprobe);check_cfr(ts,fps)
     if any(s["codec_type"] not in ("video","audio") for s in info["streams"]):raise ValueError("Pistas adicionales: revision para no perder datos")
@@ -175,7 +184,7 @@ def render(source,dest,cues,ffmpeg,ffprobe,work,neural=None,sample_fps=6):
         clean=cv2.inpaint(g,m,3,cv2.INPAINT_TELEA) if m.any() else g
         return g,m,donor,clean
     yy,xx=np.mgrid[:rh,:w].astype(np.float32);grid=(xx,yy)
-    totals={"temporal_pixels":0,"local_or_neural_pixels":0,"patched_frames":0,"dialogs":len(cues),"neural_calls":0}
+    totals={"temporal_pixels":0,"local_or_neural_pixels":0,"patched_frames":0,"dialogs":len(cues),"neural_calls":0,"neural_frames":0}
     start_calls=getattr(neural,"calls",0);raw=work/"overlay.rgba"
     empty=np.zeros((rh,w,4),np.uint8).tobytes()
     try:
@@ -197,7 +206,12 @@ def render(source,dest,cues,ffmpeg,ffprobe,work,neural=None,sample_fps=6):
                     for k in candidates[:4]:
                         og,om,donor,oc=gray_mask(k)
                         donors.append((frames[k],donor,og,oc,abs(times[k]-t)>.85))
-                    restored,a,b=local_repair(frames[i],m,donors,g,clean,grid,neural)
+                    before=getattr(neural,"calls",0)
+                    restored,a,b=local_repair(frames[i],m,donors,g,clean,grid,neural,aggressive)
+                    if getattr(neural,"calls",0)>before:
+                        totals["neural_frames"]+=1
+                        if totals["neural_frames"]==1 or totals["neural_frames"]%8==0:
+                            print(f"  LaMa: {totals['neural_frames']} fotogramas dificiles completados (actual {i+1}/{len(times)})",flush=True)
                     f.write(combine_patch(restored,m,layers[j]).tobytes())
                     totals["temporal_pixels"]+=a;totals["local_or_neural_pixels"]+=b;totals["patched_frames"]+=1
                 if (i+1)%max(1,round(float(fps)))==0 or i==len(times)-1:
