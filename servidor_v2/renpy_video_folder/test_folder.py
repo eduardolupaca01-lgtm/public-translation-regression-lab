@@ -42,7 +42,7 @@ def end_to_end(model_root=None):
             if p==none:continue
             dest=out/"Traducidos"/p.relative_to(root)
             assert dest.is_file() and row["width"]==960 and row["height"]==540 and row["fps"]=="24" and row["frames"]==72,row
-            assert row["audio_packets_identical"] and row["above_roi_identical"] and row["dialogs"]==1,row
+            assert row["audio_packets_identical"] and row["above_roi_identical"] and row["dialogs"]==1 and row["max_pts_drift_ms"]<=2,row
             text=(out/"SRT"/(str(p.relative_to(root))+".srt")).read_text("utf8")
             assert re.search(r"gracias|agradec|ayuda",text,re.I),text
             assert sha(dest)==row["output_sha256"]

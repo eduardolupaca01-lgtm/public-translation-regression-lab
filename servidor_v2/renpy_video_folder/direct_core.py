@@ -120,12 +120,14 @@ def combine_patch(restored,mask,text):
 def verify(source,out,info,ts,w,h,fps,sar,y,ffmpeg,ffprobe):
     final=probe(out,ffprobe);ow,oh,of,osar,_=geometry(final);ots=ticks(out,ffprobe)
     if (ow,oh,of,osar)!=(w,h,fps,sar):raise ValueError("Salida cambio resolucion, FPS o proporcion")
-    if len(ts)!=len(ots) or any(abs(a-b)>.002 for a,b in zip(ts,ots)):raise ValueError("Salida cambio numero de frames o PTS")
+    if len(ts)!=len(ots):raise ValueError(f"Salida cambio numero de frames: {len(ts)} -> {len(ots)}")
+    max_drift=max(abs(a-b) for a,b in zip(ts,ots))
+    if max_drift>.002:raise ValueError(f"Salida cambio PTS: {max_drift*1000:.3f} ms")
     if packet_audio(source,ffmpeg,info)!=packet_audio(out,ffmpeg,final):raise ValueError("Pista de audio modificada")
     if above_hash(source,y,ffmpeg)!=above_hash(out,y,ffmpeg):raise ValueError("Pixeles sobre la region editada cambiaron")
     a=float(info["format"]["duration"]);b=float(final["format"]["duration"])
     if abs(a-b)>max(.030,1/float(fps)):raise ValueError("Duracion modificada")
-    return {"width":w,"height":h,"fps":str(fps),"sar":str(sar),"frames":len(ts),"audio_packets_identical":True,"above_roi_identical":True,"edit_region":[0,y,w,h-y],"duration":b}
+    return {"width":w,"height":h,"fps":str(fps),"sar":str(sar),"frames":len(ts),"audio_packets_identical":True,"above_roi_identical":True,"edit_region":[0,y,w,h-y],"duration":b,"max_pts_drift_ms":round(max_drift*1000,4)}
 def render(source,dest,cues,ffmpeg,ffprobe,work,neural=None,sample_fps=6):
     """CFR 8-bit yuv420p, WebM/MKV/MP4/MOV. Never overwrite a source."""
     info=probe(source,ffprobe);w,h,fps,sar,v=geometry(info);ts=ticks(source,ffprobe);check_cfr(ts,fps)
@@ -209,8 +211,14 @@ def render(source,dest,cues,ffmpeg,ffprobe,work,neural=None,sample_fps=6):
     if fmt==".webm":enc=["-c:v","libvpx-vp9","-lossless","1","-row-mt","1","-deadline","good","-cpu-used","6"]
     elif fmt in (".mp4",".mov",".mkv"):enc=["-c:v","libx264","-qp","0","-preset","fast"]
     else:raise ValueError("Exportacion no validada para "+fmt)
-    filt=f"[0:v][1:v]overlay=0:{y}:format=yuv420:repeatlast=0,setsar={sar.numerator}/{sar.denominator}[v]"
-    cmd=[ffmpeg,"-nostdin","-v","error","-threads","2","-i",str(source),"-f","rawvideo","-pixel_format","rgba","-video_size",f"{w}x{rh}","-framerate",str(fps),"-i",str(raw),"-filter_complex_threads","1","-filter_complex",filt,"-map","[v]","-map","0:a?","-fps_mode","passthrough",*enc,"-threads","4","-pix_fmt","yuv420p","-c:a","copy","-map_metadata","0"]
+    # Align the raw patch clock to the native first video timestamp.
+    # CFR quantization checked to +/-1.6 ms; a 2 ms lead makes framesync
+    # choose the matching patch even when WebM rounds its timestamp down.
+    filt=f"[1:v]settb=AVTB,setpts=N*1000000*{fps.denominator}/{fps.numerator}+{round(ts[0]*1000000)}-2000[p];[0:v][p]overlay=0:{y}:format=yuv420:repeatlast=0,setsar={sar.numerator}/{sar.denominator}[v]"
+    tb=Fraction(v["time_base"])
+    if not 0<tb<=1:raise ValueError("Time base no compatible")
+    encoder_tb=f"{tb.numerator}:{tb.denominator}"
+    cmd=[ffmpeg,"-nostdin","-v","error","-copyts","-threads","2","-i",str(source),"-f","rawvideo","-pixel_format","rgba","-video_size",f"{w}x{rh}","-framerate",str(fps),"-i",str(raw),"-filter_complex_threads","1","-filter_complex",filt,"-map","[v]","-map","0:a?","-fps_mode","passthrough","-enc_time_base",encoder_tb,"-avoid_negative_ts","disabled",*enc,"-threads","4","-pix_fmt","yuv420p","-c:a","copy","-map_metadata","0"]
     for key,opt in (("color_range","-color_range"),("color_space","-colorspace"),("color_transfer","-color_trc"),("color_primaries","-color_primaries")):
         if v.get(key) and v[key] not in ("unknown","unspecified","reserved"):cmd.extend([opt,v[key]])
     print("  Exportando sin perdida; comprobando audio y geometria...",flush=True)
