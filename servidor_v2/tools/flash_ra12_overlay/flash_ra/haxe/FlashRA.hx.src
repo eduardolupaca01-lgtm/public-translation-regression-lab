@@ -1,0 +1,489 @@
+import flash.display.Sprite;
+import flash.display.Loader;
+import flash.display.DisplayObject;
+import flash.display.DisplayObjectContainer;
+import flash.events.Event;
+import flash.events.KeyboardEvent;
+import flash.events.MouseEvent;
+import flash.events.IOErrorEvent;
+import flash.events.SecurityErrorEvent;
+import flash.text.TextField;
+import flash.text.TextFieldType;
+import flash.text.TextFormat;
+import flash.text.Font;
+import flash.text.StaticText;
+import flash.geom.Rectangle;
+import flash.geom.PerspectiveProjection;
+import flash.net.URLLoader;
+import flash.net.URLRequest;
+import flash.net.URLRequestMethod;
+import flash.system.LoaderContext;
+import flash.system.ApplicationDomain;
+import flash.system.System;
+
+import haxe.Json;
+
+private class Slot {
+ public var field:TextField;
+ public var source:String="";
+ public var output:String="";
+ public var stable:Int=0;
+ public var sent:String="";
+ public var style:TextFormat;
+ public var embed:Bool=false;
+ public var oldWrap:Bool=false;
+ public var fallback:Bool=false;
+ public var scanned:Bool=false;
+ public var blocked:String="";
+ public var detachedSince:Int=-1;
+ public var captionDone:String="";
+ public function new(f:TextField){field=f;}
+}
+
+private class StaticSlot {
+ public var field:StaticText;
+ public var sent:String="";
+ public var blocked:String="";
+ public var replacement:TextField;
+ public var owner:DisplayObjectContainer;
+ public var bounds:Rectangle;
+ public var alpha:Float=1;
+ public var source:String="";
+ public function new(f:StaticText){field=f;}
+}
+
+// Independent Servidor adapter. Does not rewrite ActionScript, saves or input fields.
+class FlashRA extends Sprite {
+ var loader:Loader;
+ var hud:Sprite;
+ var label:TextField;
+ var badge:Sprite;
+ var cont:Sprite;
+ var copy:Sprite;
+ var fields:Array<Slot>=[];
+ var staticFields:Array<StaticSlot>=[];
+ var staticRegistry:flash.utils.Dictionary=new flash.utils.Dictionary(true);
+ var ownFields:flash.utils.Dictionary=new flash.utils.Dictionary(true);
+ var staticStyles:Map<String,Dynamic>=new Map();
+ var staticCursor:Int=0;
+ var activeStatic:Array<StaticSlot>=[];
+ var staticObserved:Int=0;
+ var staticApplied:Int=0;
+ var staticUnsupported:Int=0;
+ var staticClipped:Int=0;
+ var fitRecovered:Int=0;
+ var projectionInitialized:Int=0;
+ var fullPreparation:Bool=false;
+ var captionsEnabled:Bool=true;
+ var captionPanel:Sprite;
+ var captionText:TextField;
+ var captionOwner:Slot;
+ var captionSource:String="";
+ var captionApplied:Int=0;
+ var captionRejected:Int=0;
+ var xmlNative:Map<String,Bool>=new Map();
+ var xmlSource:Map<String,Bool>=new Map();
+ var walk:Array<DisplayObject>=[];
+ var children:DisplayObjectContainer;
+ var childCursor:Int=0;
+ var cursor:Int=0;
+ var walkIndex:Int=0;
+ var nextDiscover:Int=0;
+ var nextPoll:Int=0;
+ var pollStart:Int=0;
+ var busy:Bool=false;
+ var request:URLLoader;
+ var inFlight:Array<String>=[];
+ var inFlightLang:String="auto";
+ var after:Int=0;
+ var registry:flash.utils.Dictionary=new flash.utils.Dictionary(true);
+ var base:String;
+ var ticket:String;
+ var widthGame:Float=960;
+ var heightGame:Float=640;
+ var started:Int;
+ var ready:Bool=false;
+ var loadStarted:Bool=false;
+ var entry:String;
+ var detailed:Bool=false;
+ var dismissed:Bool=false;
+ var preparation:Bool=true;
+ var sourceLang:String="auto";
+ var observed:Int=0;
+ var applied:Int=0;
+ var excluded:Int=0;
+ var stale:Int=0;
+ var clipped:Int=0;
+ var fonts:Int=0;
+ var failures:Int=0;
+ var maxPass:Int=0;
+ var state:Dynamic={phase:"iniciando",ready:0,pending:0,memory:0,rejected:0,prepared:0,inventory_complete:false};
+ var cache:Map<String,String>=new Map();
+ var waiting:Array<String>=[];
+ var waitingSet:Map<String,Bool>=new Map();
+ var lastActive:Int;
+
+ public static function main(){flash.Lib.current.addChild(new FlashRA());}
+ public function new(){super(); addEventListener(Event.ADDED_TO_STAGE,init);}
+ function init(e:Event):Void {
+  removeEventListener(Event.ADDED_TO_STAGE,init);
+  var p=flash.Lib.current.loaderInfo.parameters;
+  base=Std.string(p.base); ticket=Std.string(p.ticket);
+  // Only the private same-origin loopback bridge is accepted.
+  if(!~/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.match(base)||!~/^[a-f0-9]{64}$/.match(ticket))return;
+  var fps=Std.parseFloat(Std.string(p.fps));if(fps>=1&&fps<=240)stage.frameRate=fps;
+  var w=Std.parseFloat(Std.string(p.w)),h=Std.parseFloat(Std.string(p.h));
+  if(w>=100&&w<=8192)widthGame=w;if(h>=100&&h<=8192)heightGame=h;
+  stage.scaleMode=flash.display.StageScaleMode.SHOW_ALL;stage.align=flash.display.StageAlign.TOP_LEFT;
+  started=flash.Lib.getTimer();lastActive=started;
+  loader=new Loader();addChild(loader);
+  loader.contentLoaderInfo.addEventListener(Event.COMPLETE,function(_){ready=true;state.phase="descubriendo";walk=[stage];nextDiscover=0;});
+  loader.contentLoaderInfo.addEventListener(IOErrorEvent.IO_ERROR,function(_){state.phase="FLASH_GAME_LOAD_FAILED";failures++;});
+  loader.contentLoaderInfo.addEventListener(SecurityErrorEvent.SECURITY_ERROR,function(_){state.phase="FLASH_GAME_SANDBOX_DENIED";failures++;});
+  entry=Std.string(p.entry);fullPreparation=Std.string(p.fullPreparation)=="1";
+  makeHud();stage.addEventListener(KeyboardEvent.KEY_DOWN,function(e){if(e.keyCode==121){detailed=!detailed;drawHud();}else if(e.keyCode==120){captionsEnabled=!captionsEnabled;clearCaption();for(s in fields){s.captionDone="";s.blocked="";}}});
+  stage.addEventListener(Event.RESIZE,function(_){layout();});
+  stage.addEventListener(Event.ADDED,onDisplayAdded,true);
+  addEventListener(Event.ENTER_FRAME,tick);layout();
+ }
+ function startGame():Void {
+  if(loadStarted)return;loadStarted=true;
+  var ctx=new LoaderContext(false,new ApplicationDomain(null));
+  try{loader.load(new URLRequest(base+"/"+ticket+"/game/"+entry),ctx);}catch(e:Dynamic){state.phase="FLASH_GAME_LOAD_FAILED";failures++;}
+ }
+ function text(s:String,w:Float,h:Float):TextField {var t=new TextField();t.defaultTextFormat=new TextFormat("_sans",14,0xffffff);t.width=w;t.height=h;t.multiline=true;t.wordWrap=true;t.selectable=false;t.text=s;return t;}
+ function button(s:String,w:Float,fn:Void->Void):Sprite {var b=new Sprite();b.graphics.beginFill(0x303c48,.96);b.graphics.drawRoundRect(0,0,w,25,4);b.graphics.endFill();var t=text(s,w,24);t.mouseEnabled=false;b.addChild(t);b.buttonMode=true;b.addEventListener(MouseEvent.CLICK,function(e){e.stopPropagation();fn();});return b;}
+ function makeHud():Void {
+  captionPanel=new Sprite();captionPanel.mouseEnabled=false;captionPanel.mouseChildren=false;captionPanel.visible=false;addChild(captionPanel);
+  captionText=new TextField();captionText.selectable=false;captionText.mouseEnabled=false;captionText.embedFonts=false;captionPanel.addChild(captionText);
+  untyped ownFields[captionText]=true;
+  hud=new Sprite();addChild(hud);hud.graphics.beginFill(0x101923,.90);hud.graphics.drawRoundRect(0,0,440,239,6);hud.graphics.endFill();
+  label=text("",426,135);label.x=7;label.y=6;hud.addChild(label);
+  cont=button("Continuar sin esperar",425,function(){dismissed=true;preparation=false;drawHud();});cont.x=7;cont.y=140;hud.addChild(cont);
+  copy=button("Copiar diagnostico",425,function(){try{System.setClipboard(diagnostic());}catch(e:Dynamic){failures++;}});copy.x=7;copy.y=171;hud.addChild(copy);
+  var langs=["auto","en","ja"];var captions=["Automatico","Ingles","Japones"];
+  for(i in 0...3){var mode=langs[i];var b=button(captions[i],138,function(){sourceLang=mode;clearCaption();for(s in fields){s.sent="";s.captionDone="";s.blocked="";}for(s in staticFields){s.sent="";s.blocked="";releaseStatic(s);}waiting=[];waitingSet=new Map();});b.x=7+143*i;b.y=204;hud.addChild(b);}
+  badge=button("IA Traductora | F10",170,function(){detailed=!detailed;drawHud();});badge.mouseEnabled=false;badge.mouseChildren=false;addChild(badge);
+ }
+ function layout():Void {
+  // Resize the wrapper viewport, not the game's frame rate or logic.
+  if(stage==null||hud==null)return;
+  // The adapter header now has the original RECT and FPS. Do not double-scale the loaded game.
+  var hs=Math.min(1,Math.max(.5,stage.stageWidth/470));hud.scaleX=hs;hud.scaleY=hs;
+  hud.x=Math.max(0,stage.stageWidth-448*hs);hud.y=39;badge.x=Math.max(0,stage.stageWidth-175);badge.y=5;
+ }
+ function diagnostic():String{return "[FLASH_RA12 AVM2] "+Std.string(state.phase)+"\nListos: "+state.ready+" | Pendientes: "+state.pending+" | Memoria: "+state.memory+"\nCapturados: "+observed+" | Aplicados: "+applied+" | Excluidos: "+excluded+"\nFuentes: "+fonts+" | No caben: "+clipped+" | Descartes tardios: "+stale+"\nFallos: "+failures+" | Maximo captura ms: "+maxPass+"\nPreparados: "+state.prepared+"  | Estaticos: "+staticApplied+" / "+staticObserved+"  | Subtitulos: "+captionApplied+" | F9: alternar | F10: panel";}
+ function drawHud():Void {
+  if(hud==null)return;
+  var remaining=25-Math.floor((flash.Lib.getTimer()-started)/1000);
+  if(loadStarted&&remaining<=0)preparation=false;
+  if(ready&&state.inventory_complete==true&&state.pending==0&&waiting.length==0&&!busy&&flash.Lib.getTimer()-lastActive>=2000)preparation=false;
+  if(dismissed)preparation=false;
+  hud.visible=detailed||preparation;copy.visible=detailed;cont.visible=preparation;
+  var hudText=(preparation&&!loadStarted&&fullPreparation?"Preparando SWF principal: "+Std.string(state.main_static_ready==null?0:state.main_static_ready)+" / "+Std.string(state.main_static_total==null?0:state.main_static_total)+" | XML: "+Std.string(state.caption_ready==null?0:state.caption_ready)+" / "+Std.string(state.caption_total==null?0:state.caption_total)+"\n":preparation?"Preparacion inicial: "+Std.int(Math.max(0,remaining))+" s (opcional)\n":"")+diagnostic();
+  if(label.text!=hudText)label.text=hudText;
+  // Keep status above content added by a game directly to the stage.
+  if(parent!=null&&parent.numChildren>0)try{parent.setChildIndex(this,parent.numChildren-1);}catch(e:Dynamic){}
+ }
+ function onDisplayAdded(e:Event):Void {
+  var obj=e.target;
+  if(Std.isOfType(obj,DisplayObject)){
+   var o:DisplayObject=cast obj;
+   // A loaded movie is a child rather than the top-level root. Set a
+   // missing root projection before its ADDED_TO_STAGE callback; never
+   // overwrite a projection supplied by the game.
+   if(o.parent==loader)try {
+    if(o.transform.perspectiveProjection==null){
+     var projection=new PerspectiveProjection();
+     projection.projectionCenter=new flash.geom.Point(widthGame/2,heightGame/2);
+     o.transform.perspectiveProjection=projection;projectionInitialized++;
+    }
+   }catch(e:Dynamic){}
+  }
+  if(!ready)return;
+  if(Std.isOfType(obj,TextField))enroll(cast obj);
+  if(Std.isOfType(obj,StaticText))enrollStatic(cast obj);
+  nextDiscover=0;
+ }
+ function enroll(t:TextField):Void {
+  if(untyped ownFields[t]!=null)return;
+  var node:DisplayObject=t;
+  while(node!=null){if(node==hud||node==badge)return;node=node.parent;}
+  if(untyped registry[t]!=null)return;
+  if(fields.length<8192){var s=new Slot(t);fields.push(s);untyped registry[t]=s;}
+ }
+ function isVisible(t:TextField):Bool {var o:DisplayObject=t;var n=0;while(o!=null&&n++<100){if(!o.visible||o.alpha<=.01)return false;o=o.parent;}return t.stage!=null;}
+ function tick(e:Event):Void {
+  var now=flash.Lib.getTimer();
+  if(!loadStarted){
+   var oldReady=now-started>=25000||(state.startup_static_scan_done==true&&state.startup_static_pending==0)||(state.inventory_complete==true&&state.pending==0);
+   var startAllowed=oldReady;
+   if(fullPreparation){
+    // A large immutable root must not be frozen at the first 25 seconds.
+    // The user can explicitly skip, and model/scan failure remains escapable.
+    if(state.main_static_scan_done==true&&state.caption_scan_done==true){
+     var total:Float=state.main_static_total==null?0:state.main_static_total;
+     var threshold:Float=state.main_full_threshold==null?256:state.main_full_threshold;
+     if(total>=threshold&&state.main_static_limit_reached!=1)startAllowed=state.main_static_pending==0;
+     else startAllowed=oldReady||state.main_static_pending==0;
+     if(state.caption_total>0&&state.caption_limit_reached!=1)startAllowed=startAllowed&&state.caption_pending==0;
+    }else startAllowed=now-started>=90000||state.phase=="FLASH_MODEL_START_FAILED";
+    if(state.phase=="FLASH_MODEL_START_FAILED")startAllowed=true;
+   }
+   if(dismissed||startAllowed)startGame();
+  }
+  if(captionOwner!=null){
+   var ct=captionOwner.field;
+   if(!captionsEnabled||ct.stage==null||ct.type==TextFieldType.INPUT||ct.displayAsPassword||ct.text!=captionSource||!isVisible(ct)){
+    captionOwner.captionDone="";clearCaption();
+   }
+  }
+  // Restore our static presentation immediately when the timeline changes.
+  for(s in activeStatic.copy())try{maintainStatic(s);}catch(e:Dynamic){releaseStatic(s);}
+  if(ready&&now>=nextPoll){
+   var start=now;
+   // Discover bounded slices. New frames/scenes are revisited without a global scan.
+   if(children==null&&walkIndex>=walk.length&&now>=nextDiscover){walk=[stage];walkIndex=0;nextDiscover=now+250;}
+   var nodes=0;
+   while((children!=null||walkIndex<walk.length)&&nodes++<80&&flash.Lib.getTimer()-start<2){
+    try{
+     if(children!=null){
+      if(childCursor>=children.numChildren||walk.length>=32000){children=null;continue;}
+      walk.push(children.getChildAt(childCursor++));continue;
+     }
+     var o=walk[walkIndex++];if(o==hud||o==badge)continue;
+     if(Std.isOfType(o,TextField))enroll(cast o);
+     if(Std.isOfType(o,StaticText))enrollStatic(cast o);
+     if(Std.isOfType(o,DisplayObjectContainer)){children=cast o;childCursor=0;}
+    }catch(e:Dynamic){children=null;}
+   }
+   var count=0;
+   while(fields.length>0&&count++<64&&flash.Lib.getTimer()-start<3){
+    if(cursor>=fields.length)cursor=0;var s=fields[cursor++];
+    if(s.field.stage==null){
+     if(s.detachedSince<0)s.detachedSince=now;
+     if(now-s.detachedSince>2000){untyped __delete__(registry,s.field);fields.remove(s);cursor--;}
+     continue;
+    }
+    s.detachedSince=-1;
+    try{visit(s,now);}catch(e:Dynamic){failures++;}
+   }
+   var staticCount=0;var staticStart=flash.Lib.getTimer();
+   while(staticFields.length>0&&staticCount++<64&&flash.Lib.getTimer()-staticStart<3){
+    if(staticCursor>=staticFields.length)staticCursor=0;var ss=staticFields[staticCursor++];
+    if(ss.field.stage==null){releaseStatic(ss);untyped __delete__(staticRegistry,ss.field);staticFields.remove(ss);staticCursor--;continue;}
+    try{visitStatic(ss);}catch(e:Dynamic){releaseStatic(ss);failures++;}
+   }
+   maxPass=Std.int(Math.max(maxPass,flash.Lib.getTimer()-start));nextPoll=now+50;
+  }
+  if(busy&&now-pollStart>12000){var expired=request;request=null;try{expired.close();}catch(e:Dynamic){}for(s in inFlight)waitingSet.remove(inFlightLang+"\n"+s);for(s in fields)s.sent="";for(s in staticFields)s.sent="";busy=false;state.phase="FLASH_BRIDGE_TIMEOUT";failures++;}
+  if(!busy&&now>=pollStart+250)poll();
+  drawHud();
+ }
+ function localBox(t:TextField):Rectangle {
+  // textWidth/textHeight are local pixels, whereas width/height include
+  // display transforms. Never compare those two coordinate systems.
+  return t.getBounds(t);
+ }
+ function fits(t:TextField,w:Float,h:Float):Bool {
+  return t.textWidth>0&&t.textHeight>0&&t.textWidth<=w+1&&t.textHeight<=h+1;
+ }
+ function fontSize(f:TextFormat,defaultSize:Float):Float {
+  var size=Std.parseFloat(Std.string(f.size));
+  return Math.isNaN(size)||size<=0?defaultSize:size;
+ }
+ function fitNative(t:TextField,style:TextFormat,w:Float,h:Float):Bool {
+  var size=fontSize(style,14);
+  if(size<=0||w<4||h<4)return false;
+  t.setTextFormat(style);
+  if(fits(t,w,h))return true;
+  // Recompute measured layout at every step. Keep a readable floor and
+  // retain the full translated string; never truncate or stretch the box.
+  var floor=Math.min(size,Math.max(8,size*.42));
+  var ratio=Math.min(w/Math.max(1,t.textWidth),h/Math.max(1,t.textHeight));
+  var next=Math.max(floor,Math.min(size-1,Math.floor(size*ratio*.97)));
+  for(i in 0...18){
+   var f=t.getTextFormat();f.size=Std.int(Math.max(1,next));
+   t.setTextFormat(f);
+   if(fits(t,w,h))return true;
+   if(next<=floor)break;
+   next=Math.max(floor,next-Math.max(1,Math.ceil(size*.045)));
+  }
+  return false;
+ }
+ function enrollStatic(t:StaticText):Void {
+  if(untyped staticRegistry[t]!=null||staticFields.length>=8192)return;
+  var s=new StaticSlot(t);staticFields.push(s);untyped staticRegistry[t]=s;
+  t.addEventListener(Event.REMOVED_FROM_STAGE,function(_){releaseStatic(s);});
+ }
+ function visibleObject(t:DisplayObject,ignoreAlpha:Bool=false):Bool {
+  var o:DisplayObject=t;var n=0;
+  while(o!=null&&n++<100){if(!o.visible||(!(ignoreAlpha&&o==t)&&o.alpha<=.01))return false;o=o.parent;}
+  return t.stage!=null;
+ }
+ function releaseStatic(s:StaticSlot):Void {
+  var r=s.replacement;if(r==null)return;
+  s.replacement=null;activeStatic.remove(s);
+  try{if(r.parent!=null)r.parent.removeChild(r);}catch(e:Dynamic){}
+  try{if(s.field.alpha==0)s.field.alpha=s.alpha;}catch(e:Dynamic){}
+  s.owner=null;s.bounds=null;
+ }
+ function maintainStatic(s:StaticSlot):Void {
+  var o=s.field;var r=s.replacement;
+  if(r==null)return;
+  if(o.stage==null||o.parent!=s.owner||r.parent!=s.owner||o.alpha!=0||!visibleObject(o,true)||o.text!=s.source||!o.getBounds(s.owner).equals(s.bounds)){
+   releaseStatic(s);return;
+  }
+  // Preserve the relative z-order even if the timeline inserts a child.
+  var index=s.owner.getChildIndex(o);var ri=s.owner.getChildIndex(r);
+  if(ri!=index+1){releaseStatic(s);}
+ }
+ function visitStatic(s:StaticSlot):Void {
+  var o=s.field;
+  if(s.replacement!=null||!visibleObject(o)||o.parent==null)return;
+  var current=o.text;if(current==null||current.length<2||current.length>4800)return;
+  var k=sourceLang+"\n"+current;
+  if(s.blocked==k)return;
+  if(!cache.exists(k)){
+   if(s.sent!=k&&waiting.length<256){
+    s.sent=k;
+    if(!waitingSet.exists(k)){waiting.push(current);waitingSet.set(k,true);staticObserved++;lastActive=flash.Lib.getTimer();}
+   }
+   return;
+  }
+  var translated=cache.get(k);
+  if(translated==null||translated==""||translated==current)return;
+  var hint=staticStyles.get(k);var parent=o.parent;
+  // A StaticText has no writable text property. Only a verified simple
+  // symbol with known style, no mask/filter/rotation and a fixed native
+  // region may use a sibling replacement. Never draw both at once.
+  var matrix=o.transform.matrix;
+  if(hint==null||matrix==null||Math.abs(matrix.b)>.001||Math.abs(matrix.c)>.001||matrix.a<=0||matrix.d<=0||o.mask!=null||o.filters.length>0||o.alpha<.99||o.transform.matrix3D!=null||!(Std.isOfType(parent,Sprite))||activeStatic.length>=128){
+   s.blocked=k;staticUnsupported++;return;
+  }
+  var bounds=o.getBounds(parent);
+  if(bounds.width<4||bounds.height<4||bounds.width>8192||bounds.height>8192){s.blocked=k;staticUnsupported++;return;}
+  var size:Float=Std.parseFloat(Std.string(hint.size))*matrix.d;
+  if(Math.isNaN(size)||size<=0){s.blocked=k;staticUnsupported++;return;}
+  var fmt=new TextFormat("_sans",Std.int(Math.max(1,size)),Std.int(hint.color));
+  fmt.align=hint.align==2?flash.text.TextFormatAlign.CENTER:hint.align==1?flash.text.TextFormatAlign.RIGHT:flash.text.TextFormatAlign.LEFT;
+  var r=new TextField();r.selectable=false;r.mouseEnabled=false;r.embedFonts=false;r.x=bounds.x;r.y=bounds.y;
+  r.width=bounds.width;r.height=bounds.height;r.multiline=hint.lines>1||bounds.height>=size*2;r.wordWrap=r.multiline;
+  r.defaultTextFormat=fmt;r.text=translated;
+  if(!fitNative(r,fmt,bounds.width,bounds.height)){s.blocked=k;staticClipped++;return;}
+  r.transform.colorTransform=o.transform.colorTransform;
+  // Add only after fit succeeds, then suppress the original. Keep its
+  // object identity; restore it and remove our field at scene exit.
+  s.source=current;s.owner=parent;s.bounds=bounds;s.alpha=o.alpha;s.replacement=r;activeStatic.push(s);
+  untyped ownFields[r]=true;
+  try{parent.addChildAt(r,parent.getChildIndex(o)+1);o.alpha=0;staticApplied++;}
+  catch(e:Dynamic){releaseStatic(s);s.blocked=k;staticUnsupported++;}
+ }
+ function clearCaption():Void {
+  captionOwner=null;captionSource="";
+  if(captionPanel!=null){captionPanel.visible=false;captionText.text="";captionPanel.graphics.clear();}
+ }
+ function showCaption(s:Slot,translated:String):Bool {
+  if(!captionsEnabled||captionPanel==null||translated==null||translated.length<2||translated.length>4800)return false;
+  var w=Math.min(stage.stageWidth-32,920.0);
+  var h=Math.min(stage.stageHeight*.36,260.0);
+  if(w<120||h<40)return false;
+  // A separate passive Spanish subtitle leaves the original field and game
+  // display list untouched, including authored text, font, visibility and alpha.
+  var fmt=new TextFormat("_sans",Std.int(Math.max(16,Math.min(24,stage.stageHeight*.04))),0xffffff);
+  fmt.align=flash.text.TextFormatAlign.CENTER;
+  captionText.defaultTextFormat=fmt;captionText.multiline=true;captionText.wordWrap=true;
+  captionText.x=8;captionText.y=6;captionText.width=w-16;captionText.height=h-12;
+  captionText.text=translated;
+  if(!fitNative(captionText,fmt,w-16,h-12)){
+   captionRejected++;clearCaption();return false;
+  }
+  var used=Math.min(h,Math.max(38,captionText.textHeight+18));
+  captionText.height=used-10;
+  captionPanel.graphics.clear();
+  captionPanel.graphics.beginFill(0x101923,.94);captionPanel.graphics.drawRoundRect(0,0,w,used,8);captionPanel.graphics.endFill();
+  captionPanel.x=(stage.stageWidth-w)/2;captionPanel.y=stage.stageHeight-used-10;
+  captionOwner=s;captionSource=s.source;captionPanel.visible=true;
+  s.captionDone=sourceLang+"\n"+s.source;captionApplied++;
+  return true;
+ }
+ function visit(s:Slot,now:Int):Void {
+  var t=s.field;
+  if(t.stage==null)return;
+  if(t.type==TextFieldType.INPUT||t.displayAsPassword){if(!s.scanned){excluded++;s.scanned=true;}return;}
+  if(!isVisible(t)){s.captionDone="";return;}
+  var current=t.text;
+  if(current==s.output&&s.output!="")return;
+  if(current!=s.source){
+   if(s.fallback){t.embedFonts=s.embed;s.fallback=false;}
+   s.source=current;s.blocked="";s.output="";s.captionDone="";s.sent="";s.stable=now;s.style=t.getTextFormat();s.embed=t.embedFonts;s.oldWrap=t.wordWrap;s.scanned=false;
+  }
+  // Stability window suppresses most per-glyph updates; never freezes the game.
+  if(current.length<2||current.length>4800)return;
+  var k=sourceLang+"\n"+current;
+  if(s.captionDone==k)return;
+  var box=localBox(t);var fitKey=k+"\n"+box.width+"x"+box.height;if(s.blocked==fitKey)return;
+  if(cache.exists(k)){
+   var translated=cache.get(k);
+   if(translated=="")return;
+   if(translated==current){
+    if(xmlNative.exists(k)&&t.embedFonts&&captionsEnabled){if(!showCaption(s,translated))s.blocked=fitKey;}
+    return;
+   }
+   if(t.text!=s.source||t.type==TextFieldType.INPUT){stale++;return;}
+   // Do not destroy interactive HTML (links/images). Static style wrappers are retained via TextFormat.
+   if(~/<(?:a|img)\b/i.match(t.htmlText)){if(!s.scanned){excluded++;s.scanned=true;}return;}
+   // Embedded-font dialogue often also drives game progression. Do not
+   // rewrite it; render the whole translated message in a passive subtitle.
+   if((s.embed||xmlSource.exists(k))&&captionsEnabled){if(showCaption(s,translated))return;s.blocked=fitKey;return;}
+   var originalHtml=t.htmlText;var oldDefault=t.defaultTextFormat;
+   var format=t.getTextFormat();if(format.size==null)format.size=oldDefault.size;
+   if(format.size==null)format.size=14;
+   var useFallback=false;
+   if(t.embedFonts){
+    var has=false;for(f in Font.enumerateFonts(false))if(f.fontName==format.font&&f.hasGlyphs(translated))has=true;
+    if(!has){useFallback=true;format.font="_sans";}
+   }
+   // Measure in an independent field before touching the author's text.
+   // RA12's first native caption run caught HTML state changing on rollback.
+   // A failed fit must not write even temporarily to the game object.
+   var probe=new TextField();
+   probe.width=box.width;probe.height=box.height;
+   probe.multiline=t.multiline;probe.wordWrap=t.wordWrap;
+   probe.embedFonts=t.embedFonts&&!useFallback;probe.defaultTextFormat=format;
+   probe.text=translated;probe.setTextFormat(format);
+   var firstFit=fits(probe,box.width,box.height);
+   if(!firstFit&&!fitNative(probe,format,box.width,box.height)){
+    clipped++;
+    if(showCaption(s,translated))return;
+    s.blocked=fitKey;return;
+   }
+   if(useFallback)t.embedFonts=false;
+   t.text=translated;t.setTextFormat(probe.getTextFormat());
+   if(!fits(t,box.width,box.height)){
+    t.embedFonts=s.embed;t.defaultTextFormat=oldDefault;t.htmlText=originalHtml;s.fallback=false;clipped++;
+    if(showCaption(s,translated))return;s.blocked=fitKey;return;
+   }
+   if(useFallback){s.fallback=true;fonts++;}
+   if(!firstFit)fitRecovered++;
+   s.output=translated;applied++;
+  }else if(now-s.stable>=200&&s.sent!=k&&waiting.length<256){s.sent=k;if(!waitingSet.exists(k)){waiting.push(current);waitingSet.set(k,true);observed++;lastActive=now;}}
+ }
+ function poll():Void {
+  busy=true;pollStart=flash.Lib.getTimer();request=new URLLoader();
+  var batch=waiting.splice(0,16);inFlight=batch;inFlightLang=sourceLang;var active=request;var requestLang=sourceLang;
+  var req=new URLRequest(base+"/"+ticket+"/api");req.method=URLRequestMethod.POST;req.contentType="application/json";
+  req.data=Json.stringify({version:1,after:after,language:sourceLang,texts:batch,telemetry:{game_loaded:ready,fields:fields.length,walk:walkIndex,observed:observed,applied:applied,excluded:excluded,stale:stale,clipped:clipped,fonts:fonts,failures:failures,max_capture_ms:maxPass,fit_recovered:fitRecovered,static_observed:staticObserved,static_applied:staticApplied,static_active:activeStatic.length,static_unsupported:staticUnsupported,static_clipped:staticClipped,projection_initialized:projectionInitialized,caption_applied:captionApplied,caption_active:captionOwner==null?0:1,caption_rejected:captionRejected}});
+  request.addEventListener(Event.COMPLETE,function(_){
+   if(request!=active)return;busy=false;try{
+    var result:Dynamic=Json.parse(Std.string(active.data));state=result.status;
+    if(result.retry!=null){var retry:Array<String>=result.retry;for(s in retry)waitingSet.remove(requestLang+"\n"+s);if(retry.length>0){for(s in fields)s.sent="";for(s in staticFields)s.sent="";}}
+    var rows:Array<Dynamic>=result.results;
+    for(r in rows)if(Std.isOfType(r.source,String)&&Std.isOfType(r.output,String)){var key=Std.string(r.language==null?sourceLang:r.language)+"\n"+r.source;cache.set(key,r.output);if(r.static_style!=null)staticStyles.set(key,r.static_style);if(r.native_caption==true)xmlNative.set(key,true);if(r.caption_source==true)xmlSource.set(key,true);if(r.id!=null)after=Std.int(Math.max(after,r.id));}
+   }catch(e:Dynamic){failures++;state.phase="FLASH_RESPONSE_INVALID";}
+  });
+  var fail=function(_:Dynamic){if(request!=active)return;busy=false;failures++;state.phase="FLASH_BRIDGE_UNREACHABLE";for(s in batch)waitingSet.remove(requestLang+"\n"+s);for(s in fields)s.sent="";for(s in staticFields)s.sent="";};
+  request.addEventListener(IOErrorEvent.IO_ERROR,fail);request.addEventListener(SecurityErrorEvent.SECURITY_ERROR,fail);
+  try{request.load(req);}catch(e:Dynamic){fail(e);}
+ }
+}

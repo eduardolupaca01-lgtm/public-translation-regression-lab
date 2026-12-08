@@ -1,0 +1,1212 @@
+"""Servidor FLASH RA12: authenticated loopback, AVM1/AVM2 adapters, local OPUS.
+Only the new Flash entry point uses this module. No changes to other engines.
+"""
+from __future__ import annotations
+import collections,contextlib,hashlib,hmac,json,mimetypes,os,queue,re,secrets,signal,socket,sqlite3,stat,struct,subprocess,sys,threading,time
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from pathlib import Path,PurePosixPath
+from urllib.parse import urlsplit,unquote,quote,parse_qs,urlencode
+import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
+from decimal import Decimal,InvalidOperation
+from flash_ra_format import inspect,natural,swf_bytes,rect,MAX_INPUT,container_payload
+from flash_ra_static import candidates as static_candidates,private_movie,movie_header,LargePlan,LIMIT as STATIC_LIMIT
+from flash_ra_locale import native_spanish,MAX_JSON
+SCHEMA='servidor-flash-ra01-v1' # Receipt schema remains readable; RA02 asset set is verified separately.
+POLICY='flash-ra01-sentences-v1'
+DATA='IA Traductora/Flash'
+LAUNCHER='Flash IA.exe'
+LEGACY_LAUNCHER='Jugar Flash con IA.exe'
+TELEMETRY={'observed','applied','excluded','stale','clipped','fonts','failures','max_capture_ms','fields','walk','cache_fast_apply','hud_layout_changes','hud_view_w','hud_view_h','fit_recovered','static_observed','static_applied','static_active','static_unsupported','static_clipped','projection_initialized','caption_applied','caption_active','caption_rejected'}
+INVENTORY_LIMIT=12000
+MAIN_FULL_THRESHOLD=256
+CAPTION_XML_LIMIT=512*1024
+CAPTION_SOURCE_LIMIT=4096
+BACKGROUND_LIMIT=28000
+MEDIA_LIMIT=MAX_INPUT
+MOVIE_ALIASES={'','.swc','.patch'} # raw SWF aliases only, never ZIP SWC or arbitrary patches
+ASSETS={'.swf','.xml','.json','.txt','.png','.jpg','.jpeg','.gif','.webp','.mp3','.ogg','.wav','.flv','.mp4','.bin','.dat','.css','.fnt'}
+class FlashError(RuntimeError):pass
+
+def fail(code):raise FlashError('FLASH_'+code)
+
+def ordinary(p:Path,*,directory=False):
+    p=p.absolute()
+    for x in (p,*p.parents):
+        try:s=x.lstat()
+        except OSError:fail('FILE_MISSING')
+        if stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&0x400:fail('LINK_REFUSED')
+        if x==p:
+            if directory and not stat.S_ISDIR(s.st_mode):fail('FILE_TYPE')
+            if not directory and (not stat.S_ISREG(s.st_mode) or s.st_nlink!=1):fail('FILE_TYPE')
+        elif not stat.S_ISDIR(s.st_mode):fail('PATH')
+    return p
+
+def sha(p):
+    ordinary(p);h=hashlib.sha256()
+    with p.open('rb') as f:
+        for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+    return h.hexdigest()
+
+def bounded(p,limit):
+    ordinary(p)
+    if p.stat().st_size>limit:fail('SIZE_LIMIT')
+    with p.open('rb') as f:r=f.read(limit+1)
+    if len(r)>limit:fail('SIZE_LIMIT')
+    return r
+
+def atomic(p:Path,value):
+    ordinary(p.parent,directory=True)
+    if p.exists():ordinary(p)
+    tmp=p.with_name('.flash-'+secrets.token_hex(8)+'.tmp')
+    try:
+        with tmp.open('xb') as f:f.write(json.dumps(value,ensure_ascii=True,separators=(',',':')).encode());f.flush();os.fsync(f.fileno())
+        os.replace(tmp,p)
+    finally:
+        if tmp.exists():tmp.unlink()
+
+def safe_rel(s):
+    return isinstance(s,str) and 0<len(s)<240 and not any(x in s for x in ('\\',':','\0')) and not s.startswith('/') and all(x not in ('','.','..') and not x.endswith((' ','.')) for x in s.split('/'))
+
+def verify(game:Path,engine:Path):
+    ordinary(game,directory=True);root=game/DATA;ordinary(root,directory=True)
+    r=json.loads(bounded(root/'installation.json',256*1024))
+    if r.get('schema')!=SCHEMA or r.get('backend') not in ('AVM1','AVM2') or not isinstance(r.get('files'),dict):fail('OWNER_INVALID')
+    original=r.get('original','')
+    if not safe_rel(original) or '/' in original:fail('ORIGINAL_PATH')
+    if sha(game/original)!=r.get('original_sha256'):fail('ORIGINAL_CHANGED')
+    names=[n for n in (LAUNCHER,LEGACY_LAUNCHER) if n in r['files']]
+    if len(names)!=1:fail('OWNER_INVALID')
+    launcher=names[0]
+    required={'engine/IATraductora.exe','runtime/ruffle.exe','adapter.swf','adapter-avm1.swf','runtime/LICENSE.md',launcher}
+    for lang in ('opus_ja_es','opus_en_es'):
+        for name in ('model.bin','source.spm','target.spm','config.json','shared_vocabulary.json','source_vocabulary.json','target_vocabulary.json','OPUS_LICENSE.txt'):required.add('engine/models/'+lang+'/'+name)
+    if set(r['files'])!=required:fail('DEPLOYMENT_FILES')
+    if engine.absolute()!= (root/'engine').absolute():fail('ENGINE_PATH')
+    for rel,h in r['files'].items():
+        if not safe_rel(rel) or not re.fullmatch('[0-9a-f]{64}',h or ''):fail('OWNER_INVALID')
+        p=game/rel if rel==launcher else root/rel
+        if sha(p)!=h:fail('FILE_HASH')
+    return root,r
+
+class Memory:
+    def __init__(self,root:Path,game_sha:str):
+        self.game_sha=game_sha;self.lock=threading.RLock();p=root/'memory.sqlite3'
+        for suffix in ('','-wal','-shm'):
+            q=Path(str(p)+suffix)
+            if q.exists():ordinary(q)
+        self.db=sqlite3.connect(p,timeout=5,check_same_thread=False)
+        self.db.execute('PRAGMA journal_mode=WAL');self.db.execute('PRAGMA synchronous=FULL')
+        self.db.execute('CREATE TABLE IF NOT EXISTS translations (k TEXT PRIMARY KEY, game TEXT, policy TEXT, lang TEXT, source TEXT, output TEXT)');self.db.commit()
+    def key(self,lang,s):return hashlib.sha256((self.game_sha+'\0'+POLICY+'\0'+lang+'\0'+s).encode()).hexdigest()
+    def get(self,lang,s):
+        with self.lock:r=self.db.execute('SELECT output FROM translations WHERE k=? AND game=? AND policy=? AND lang=? AND source=?',(self.key(lang,s),self.game_sha,POLICY,lang,s)).fetchone()
+        return r[0] if r else None
+    def put(self,lang,s,out):
+        with self.lock:self.db.execute('INSERT OR REPLACE INTO translations VALUES (?,?,?,?,?,?)',(self.key(lang,s),self.game_sha,POLICY,lang,s,out));self.db.commit()
+    def close(self):
+        with self.lock:self.db.close()
+
+def translate_complete(neural,quality,lang,text):
+    # Preserve sentence boundaries, whitespace and literal edge controls.
+    parts=re.split(r'(?<=[.!?。！？])([ \t\r\n]+)|([\r\n]+)',text)
+    output=[]
+    for part in parts:
+        if not part:continue
+        if part.isspace():output.append(part);continue
+        left=part[:len(part)-len(part.lstrip())];right=part[len(part.rstrip()):];core=part.strip()
+        pieces=[]
+        while len(core)>450:
+            at=core.rfind(' ',0,450)
+            if at<1:fail('TEXT_SEGMENT_LIMIT')
+            pieces.append(core[:at]);core=core[at:];spaces=core[:len(core)-len(core.lstrip())];pieces.append(spaces);core=core.lstrip()
+        if core:pieces.append(core)
+        translated=[]
+        for segment in pieces:
+            if segment.isspace():translated.append(segment);continue
+            prefix='';suffix=''
+            while segment and segment[0] in '<([「『':prefix+=segment[0];segment=segment[1:]
+            while segment and segment[-1] in '>)]」』':suffix=segment[-1]+suffix;segment=segment[:-1]
+            if not segment.strip():translated.append(prefix+segment+suffix);continue
+            out=neural.translate(lang,segment)
+            if not isinstance(out,str) or not out.strip() or len(out)>12000 or quality(lang,segment,out):fail('TRANSLATION_REJECTED')
+            translated.append(prefix+out+suffix)
+        output.append(left+''.join(translated)+right)
+    result=''.join(output)
+    if not result.strip() or len(result)>16000:fail('TRANSLATION_REJECTED')
+    return result
+
+def caption_xml_entries(raw):
+    """Recognize only bounded UTF-8 timed caption resources. Offsets refer
+    to the exact original text-node bytes, never scene logic or metadata."""
+    if not isinstance(raw,bytes) or not raw or len(raw)>CAPTION_XML_LIMIT:return []
+    if re.search(br'<!\s*(?:DOCTYPE|ENTITY|\[CDATA\[)',raw,re.I):return []
+    try:
+        raw.decode('utf-8-sig','strict')
+        root=ET.fromstring(raw)
+        if root.tag!='data':return []
+        ordered=[]
+        for child in root:
+            if child.tag!='caption':continue
+            nodes=child.findall('text')
+            if not nodes:continue
+            if len(nodes)!=1:return []
+            node=nodes[0]
+            if node.attrib or len(node) or node.text is None:return []
+            typ=child.findtext('type','')
+            if not re.fullmatch(r'caption_[A-Za-z0-9_]{1,32}',typ):return []
+            nums=[]
+            for name in ('startTime','endTime','DR','x','y'):
+                values=child.findall(name)
+                if len(values)!=1 or values[0].attrib or len(values[0]) or not re.fullmatch(r'-?\d{1,12}(?:\.\d{1,12})?',values[0].text or ''):return []
+                nums.append(Decimal(values[0].text))
+            if nums[0]<0 or nums[1]<nums[0]:return []
+            ordered.append(node)
+        if not ordered:return []
+        # Every literal text span must correspond to exactly one direct
+        # typed caption. Reject mixed unrelated text structures instead of
+        # rewriting an ambiguous file or serializing the XML tree.
+        if len(ordered)!=sum(1 for n in root.iter('text')):return []
+        matches=list(re.finditer(br'<text>([^<]*)</text>',raw))
+        if len(matches)!=len(ordered):return []
+        out=[]
+        for match,node in zip(matches,ordered):
+            decoded=ET.fromstring(b'<text>'+match.group(1)+b'</text>').text
+            if decoded!=node.text:return []
+            source=decoded
+            if not source or len(source)>512 or any(c in source for c in '\r\n<>'):continue
+            lang=natural(source) or natural(source,'en')
+            if lang:out.append((match.start(1),match.end(1),source,lang))
+        return out
+    except (ET.ParseError,UnicodeError,ValueError,InvalidOperation):return []
+
+def caption_xml_copy(raw,entries,lookup):
+    changes=[];outputs=set();pending=0
+    for start,end,source,lang in entries:
+        out=lookup(source)
+        if out is None:pending+=1;continue
+        if not isinstance(out,str) or not out.strip() or out==source or len(out)>512:continue
+        if any(c in out for c in '\r\n') or any(ord(c)<32 or 0xd800<=ord(c)<=0xdfff or ord(c) in (0xfffe,0xffff) for c in out):continue
+        changes.append((start,end,xml_escape(out).encode('utf8')));outputs.add(out)
+    if not changes:return raw,0,pending,outputs
+    parts=[];at=0
+    for start,end,encoded in changes:
+        parts.extend((raw[at:start],encoded));at=end
+    parts.append(raw[at:])
+    result=b''.join(parts)
+    if len(result)>2*CAPTION_XML_LIMIT:return raw,0,pending,set()
+    try:ET.fromstring(result)
+    except ET.ParseError:return raw,0,pending,set()
+    return result,len(changes),pending,outputs
+
+def simple_batch_source(source):
+    # Exactly the same single segment that translate_complete would send.
+    # Multi-sentence, multiline and decorated sources keep the old path.
+    return (0<len(source)<=450 and source==source.strip()
+            and '\n' not in source and '\r' not in source
+            and not re.search(r'[.!?。！？][ \t]',source)
+            and source[0] not in '<([「『' and source[-1] not in '>)]」』')
+
+def translate_batch_checked(neural,quality,lang,sources):
+    if not sources or len(sources)>6 or not all(simple_batch_source(s) for s in sources):
+        raise ValueError('FLASH_BATCH_SCOPE')
+    values=neural.translate_many(lang,sources)
+    if not isinstance(values,list) or len(values)!=len(sources):raise ValueError('FLASH_BATCH_RESPONSE')
+    return [out if isinstance(out,str) and out.strip() and len(out)<=12000 and not quality(lang,source,out) else '' for source,out in zip(sources,values)]
+
+class Session:
+    def __init__(self,root,receipt,neural_factory,quality):
+        self.root=root;self.receipt=receipt;self.quality=quality;self.neural_factory=neural_factory
+        self.memory=Memory(root,receipt['original_sha256']);self.lock=threading.RLock();self.stop=threading.Event()
+        self.jobs=queue.PriorityQueue(4096);self.order=0;self.queued={};self.inflight=set();self.complete={};self.visible=set();self.deliveries=[]
+        self.status={'phase':'iniciando OPUS local','ready':0,'pending':0,'memory':0,'rejected':0,'prepared':0,'inventory_complete':False,'inventory_partial':True}
+        self.telemetry={};self.static_outputs=set();self.startup_static=set();self.static_styles={};self.static_inventory_done=False;self.main_static=set();self.main_static_scan_done=False;self.caption_sources={};self.caption_outputs=set();self.caption_scan_done=False;self.last_activity=time.monotonic();self.ready=threading.Event()
+        self.thread=threading.Thread(target=self.work,name='flash-local-opus',daemon=True);self.thread.start()
+    def publish(self,mode,source,out):
+        self.complete[(mode,source)]=out
+        # Only results requested by visible fields are sent to the renderer.
+        if (mode,source) in self.visible:self.deliveries.append({'id':len(self.deliveries)+1,'language':mode,'source':source,'output':out})
+    def submit(self,source,mode='auto',visible=False,urgent=False,scene=False):
+        if mode not in ('auto','en','ja') or not isinstance(source,str) or len(source)>4800:fail('REQUEST_INVALID')
+        key=(mode,source);priority=0 if visible else 1 if scene else 2 if urgent else 3
+        with self.lock:
+            # Translated static labels are already presented in Spanish. Do not feed them back into OPUS.
+            if visible and source in self.caption_outputs and source not in self.caption_sources:
+                if key not in self.visible:
+                    self.visible.add(key);self.publish(mode,source,source)
+                    self.status['xml_caption_fields_seen']=self.status.get('xml_caption_fields_seen',0)+1
+                return True
+            if visible and source in self.static_outputs and source not in self.caption_sources:
+                if key not in self.visible:
+                    self.visible.add(key);self.publish(mode,source,'')
+                    self.status['localized_fields_seen']=self.status.get('localized_fields_seen',0)+1
+                return True
+            # Cache hits and promotion are handled before queue admission limits.
+            if visible and key not in self.visible and len(self.visible)>=16000:return False
+            if key in self.complete:
+                if visible and key not in self.visible:
+                    self.visible.add(key)
+                    self.deliveries.append({'id':len(self.deliveries)+1,'language':mode,'source':source,'output':self.complete[key]})
+                return True
+            lang=natural(source,mode)
+            if not lang and mode=='auto':lang=self.caption_sources.get(source)
+            if not lang:
+                if visible:self.visible.add(key)
+                self.publish(mode,source,'');return True
+            if key in self.queued:
+                if priority<self.queued[key][0] and key not in self.inflight:
+                    previous=self.queued[key];self.order+=1;self.queued[key]=(priority,self.order,lang)
+                    try:self.jobs.put_nowait((priority,self.order,key,lang))
+                    except queue.Full:self.queued[key]=previous;return False
+                if visible:self.visible.add(key)
+                return True
+            mem=self.memory.get(lang,source)
+            if mem and not self.quality(lang,source,mem):
+                if visible:self.visible.add(key)
+                self.status['memory']+=1;self.publish(mode,source,mem);return True
+            if not visible and (len(self.complete)+len(self.queued)>=BACKGROUND_LIMIT or len(self.queued)>=(2048 if scene else 1024 if urgent else 512)):return False
+            self.order+=1;self.queued[key]=(priority,self.order,lang)
+            try:self.jobs.put_nowait((priority,self.order,key,lang))
+            except queue.Full:self.queued.pop(key,None);return False
+            if visible:self.visible.add(key)
+            self.status['pending']=len(self.queued)
+            return True
+    def register_startup_static(self,source):
+        # Priority inventory of real static glyph text only. Do not confuse
+        # this with visible dynamic TextFields or infer gameplay success.
+        with self.lock:
+            if len(self.startup_static)>=12000 and source not in self.startup_static:return False
+            self.startup_static.add(source)
+        return True
+    def register_main_static(self,sources):
+        with self.lock:
+            for source in sources:
+                if len(self.main_static)>=INVENTORY_LIMIT and source not in self.main_static:
+                    self.status['main_static_limit_reached']=1;self.status['inventory_limit_reached']=1;break
+                self.main_static.add(source)
+    def register_caption_sources(self,entries):
+        accepted=[]
+        with self.lock:
+            for _,_,source,lang in entries:
+                if source not in self.caption_sources and len(self.caption_sources)>=CAPTION_SOURCE_LIMIT:
+                    self.status['caption_limit_reached']=1;continue
+                self.caption_sources[source]=lang;accepted.append(source)
+        return list(dict.fromkeys(accepted))
+    def register_caption_outputs(self,outputs):
+        with self.lock:
+            for out in outputs:
+                if len(self.caption_outputs)>=CAPTION_SOURCE_LIMIT:break
+                if out not in self.caption_sources:self.caption_outputs.add(out)
+    def startup_status(self):
+        # Called with the session lock held. The bounded set contains exact
+        # sources, not an arbitrary scan of the SQLite database each poll.
+        ready=rejected=0
+        for source in self.startup_static:
+            out=self.complete.get(('auto',source))
+            if out and out!=source:ready+=1
+            elif ('auto',source) in self.complete:rejected+=1
+        pending=len(self.startup_static)-ready-rejected
+        self.status.update(startup_static_scan_done=self.static_inventory_done,
+                           startup_static_total=len(self.startup_static),
+                           startup_static_ready=ready,startup_static_pending=pending,
+                           startup_static_rejected=rejected)
+        main_ready=sum(bool(self.complete.get(('auto',s))) and self.complete.get(('auto',s))!=s for s in self.main_static)
+        main_rejected=sum(('auto',s) in self.complete and not self.complete[('auto',s)] for s in self.main_static)
+        # Identity output is resolved but is not a translated label.
+        main_rejected+=sum(self.complete.get(('auto',s))==s for s in self.main_static)
+        self.status.update(main_static_scan_done=self.main_static_scan_done,main_static_total=len(self.main_static),main_static_ready=main_ready,main_static_rejected=main_rejected,main_static_pending=len(self.main_static)-main_ready-main_rejected,main_full_threshold=MAIN_FULL_THRESHOLD)
+        caption_ready=sum(bool(self.complete.get(('auto',s))) and self.complete.get(('auto',s))!=s for s in self.caption_sources)
+        caption_done=sum(('auto',s) in self.complete for s in self.caption_sources)
+        self.status.update(caption_scan_done=self.caption_scan_done,caption_total=len(self.caption_sources),caption_ready=caption_ready,caption_rejected=caption_done-caption_ready,caption_pending=len(self.caption_sources)-caption_done)
+    def static_lookup(self,source):
+        lang=natural(source) or self.caption_sources.get(source)
+        if not lang:return None
+        with self.lock:
+            if ('auto',source) in self.complete:return self.complete[('auto',source)]
+        out=self.memory.get(lang,source)
+        return out if out and not self.quality(lang,source,out) else None
+    def register_static_styles(self,labels):
+        # Only a complete, single-style, opaque label with an unambiguous
+        # exact source qualifies for live native-region replacement.
+        # A mixed-style or conflicting label is never approximated.
+        if self.receipt.get('backend')!='AVM2':return
+        with self.lock:
+            for info in labels.values():
+                if isinstance(info,dict):
+                    for group in info.get('groups',[]):
+                        source=group.get('source','')
+                        if source and (source in self.static_styles or len(self.static_styles)<12000):
+                            self.static_styles[source]=None
+                    continue
+                source,_,bounds,style,align,_,_,_=info
+                if source not in self.static_styles and len(self.static_styles)>=12000:continue
+                _,rgba,height=style
+                w=(bounds[1]-bounds[0])/20;h=(bounds[3]-bounds[2])/20
+                hint={'color':int.from_bytes(rgba[:3],'big'),'size':height/20,'align':align,'lines':source.count('\n')+1,'width':w,'height':h}
+                if len(rgba)!=4 or rgba[3]!=255 or not 7<=hint['size']<=200 or not 4<=w<=8192 or not 4<=h<=8192:hint=None
+                if source in self.static_styles and self.static_styles[source]!=hint:hint=None
+                self.static_styles[source]=hint
+    def register_localized(self,outputs):
+        with self.lock:
+            for out in outputs:
+                if len(self.static_outputs)>=16000:break
+                self.static_outputs.add(out)
+    def playback_lookup(self,source):
+        out=self.static_lookup(source)
+        if out and out!=source:
+            with self.lock:
+                if len(self.static_outputs)<16000:self.static_outputs.add(out)
+        return out
+    def work(self):
+        try:
+            self.neural=self.neural_factory(self.root/'engine');self.ready.set()
+            with self.lock:self.status['phase']='conectada'
+        except Exception:
+            with self.lock:self.status['phase']='FLASH_MODEL_START_FAILED'
+            self.ready.set();return
+        while not self.stop.is_set():
+            try:priority,index,key,lang=self.jobs.get(timeout=.2)
+            except queue.Empty:continue
+            batch=[(priority,index,key,lang)]
+            with self.lock:
+                if self.queued.get(key)!=(priority,index,lang):continue
+                self.inflight.add(key)
+                # Visible text has priority and never waits to fill a batch.
+                # Group only already queued independent, same-language jobs.
+                if priority>0 and callable(getattr(self.neural,'translate_many',None)) and simple_batch_source(key[1]):
+                    for _ in range(32):
+                        if len(batch)>=6:break
+                        try:item=self.jobs.get_nowait()
+                        except queue.Empty:break
+                        p,i,k,l=item
+                        if self.queued.get(k)!=(p,i,l) or k in self.inflight:continue
+                        if p!=priority or l!=lang or not simple_batch_source(k[1]):
+                            self.jobs.put_nowait(item);break
+                        self.inflight.add(k);batch.append(item)
+            outputs=None
+            if len(batch)>1:
+                try:
+                    outputs=translate_batch_checked(self.neural,self.quality,lang,[item[2][1] for item in batch])
+                    with self.lock:
+                        self.status['neural_batch_calls']=self.status.get('neural_batch_calls',0)+1
+                        self.status['neural_batch_items']=self.status.get('neural_batch_items',0)+len(batch)
+                except Exception:outputs=None
+            for pos,(_,_,k,l) in enumerate(batch):
+                mode,source=k
+                try:
+                    output=outputs[pos] if outputs is not None else translate_complete(self.neural,self.quality,l,source)
+                    if not output:fail('TRANSLATION_REJECTED')
+                    self.memory.put(l,source,output)
+                    with self.lock:self.status['ready']+=1
+                except Exception:
+                    output=''
+                    with self.lock:self.status['rejected']+=1
+                with self.lock:
+                    self.inflight.discard(k);self.queued.pop(k,None);self.status['pending']=len(self.queued);self.publish(mode,source,output)
+    def respond(self,value):
+        if not isinstance(value,dict) or value.get('version')!=1 or set(value)-{'version','language','texts','telemetry','after'}:fail('REQUEST_INVALID')
+        mode=value.get('language','auto');texts=value.get('texts',[]);after=value.get('after',0)
+        if mode not in ('auto','en','ja') or not isinstance(texts,list) or len(texts)>16 or type(after)!=int or after<0:fail('REQUEST_INVALID')
+        retry=[s for s in texts if not self.submit(s,mode,True)]
+        t=value.get('telemetry',{})
+        if not isinstance(t,dict):fail('REQUEST_INVALID')
+        clean={k:v for k,v in t.items() if k in TELEMETRY and type(v)==int and 0<=v<=1000000000}
+        if type(t.get('game_loaded'))==bool:clean['game_loaded']=t['game_loaded']
+        with self.lock:
+            self.last_activity=time.monotonic();self.telemetry=clean
+            self.startup_status()
+            rows=[]
+            for row in self.deliveries[after:after+64]:
+                hint=self.static_styles.get(row['source'])
+                item=dict(row)
+                if hint:item['static_style']=hint
+                if row['source'] in self.caption_sources:item['caption_source']=True
+                elif row['source'] in self.caption_outputs:item['native_caption']=True
+                rows.append(item)
+            return {'status':dict(self.status),'results':rows,'retry':retry}
+    def report(self):
+        with self.lock:
+            self.startup_status()
+            return {'schema':SCHEMA,'pid':os.getpid(),'time':int(time.time()),'status':dict(self.status),'presentation':dict(self.telemetry)}
+    def close(self):
+        self.stop.set();self.thread.join(timeout=5)
+        if not self.thread.is_alive():self.memory.close()
+
+def allowed_asset_path(rel):
+    # Keep the existing private-folder exclusions and reject Windows device
+    # names even on Linux, before touching any extensionless file.
+    if not safe_rel(rel):return False
+    for part in rel.split('/'):
+        if part.startswith('.') or part.lower() in {'ia traductora','saves','save','cache','config'}:return False
+        if re.fullmatch(r'(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?',part,re.I):return False
+    return True
+
+def extensionless_movie(p):
+    """Admit a real bounded SWF, never arbitrary alias or extensionless bytes.
+    Check the signature, declared size and entire compressed/tag structure.
+    A disguised executable, broken stream or unrelated file is not an asset.
+    """
+    ordinary(p)
+    with p.open('rb') as f:
+        header=f.read(8)
+        if len(header)!=8 or header[:3] not in (b'FWS',b'CWS',b'ZWS'):fail('EXTENSIONLESS_NOT_SWF')
+        declared=struct.unpack_from('<I',header,4)[0]
+        if not 12<=declared<=STATIC_LIMIT:fail('SIZE_LIMIT')
+        size=os.fstat(f.fileno()).st_size
+        if not 12<=size<=STATIC_LIMIT:fail('SIZE_LIMIT')
+        raw=header+f.read(STATIC_LIMIT-8+1)
+    if len(raw)!=size or len(raw)>STATIC_LIMIT:fail('SIZE_LIMIT')
+    try:
+        info=inspect(raw,inventory=False)
+        if info['container']!='SWF':fail('EXTENSIONLESS_NOT_SWF')
+    except (ValueError,IndexError,struct.error,OverflowError):
+        fail('EXTENSIONLESS_NOT_SWF')
+    return raw
+
+def candidates_from_file(p):
+    extension=p.suffix.lower()
+    raw=extensionless_movie(p) if extension in MOVIE_ALIASES else bounded(p,MAX_INPUT)
+    if extension in MOVIE_ALIASES or extension=='.swf':
+        payload,_=container_payload(raw)
+        if struct.unpack_from('<I',payload,4)[0]>STATIC_LIMIT:return []
+        return list(dict.fromkeys(static_candidates(raw)+inspect(raw)['texts']))
+    if p.suffix.lower()=='.json':
+        value=json.loads(raw.decode('utf-8-sig'));out=[];todo=[(value,0)]
+        while todo and len(out)<2000:
+            v,depth=todo.pop()
+            if depth>20:continue
+            if isinstance(v,dict):
+                for k,x in v.items():
+                    if k.lower() in {'text','dialogue','caption','question','choice','label'} and isinstance(x,str) and natural(x):out.append(x)
+                    elif isinstance(x,(list,dict)):todo.append((x,depth+1))
+            elif isinstance(v,list):todo.extend((x,depth+1) for x in v[:4000])
+        return out
+    return []
+
+def prepare(session,game,original,server=None):
+    # Static movie symbols cannot be refreshed by the dynamic TextField
+    # adapter. Admit them before speculative bytecode/JSON strings, including
+    # resources without suffixes. A loader-only root is not evidence that
+    # the whole game has no static text.
+    seen=set();total=0;files=0;limited=False
+    deferred_dynamic=[];deferred_static=[];dynamic_seen=set()
+    def alive():return not session.stop.is_set() and session.status.get('phase')!='FLASH_MODEL_START_FAILED'
+    def limit():
+        nonlocal limited
+        limited=True
+        with session.lock:session.status['inventory_limit_reached']=1
+    def retry(source,static):
+        if source in seen:return True
+        while alive():
+            if len(seen)>=INVENTORY_LIMIT:
+                limit();return False
+            if session.submit(source,urgent=static):
+                seen.add(source)
+                with session.lock:session.status['prepared']+=1
+                return True
+            with session.lock:
+                full=len(session.complete)+len(session.queued)>=BACKGROUND_LIMIT
+            if full:
+                limit();return False
+            session.stop.wait(.05)
+        return False
+    def submit(text,static=False):
+        if static and not session.register_startup_static(text):
+            limit();return
+        if text in seen:return
+        if len(seen)>=INVENTORY_LIMIT:
+            limit();return
+        if session.submit(text,urgent=static):
+            seen.add(text)
+            with session.lock:session.status['prepared']+=1
+        else:
+            if static:deferred_static.append(text)
+            with session.lock:session.status['inventory_deferred']=session.status.get('inventory_deferred',0)+1
+    def collect_dynamic(texts):
+        for text in texts:
+            if len(deferred_dynamic)>=INVENTORY_LIMIT:
+                limit();break
+            if text not in dynamic_seen:
+                dynamic_seen.add(text);deferred_dynamic.append(text)
+    def collect_movie(raw,main=False):
+        payload,_=container_payload(raw)
+        if struct.unpack_from('<I',payload,4)[0]>STATIC_LIMIT:return
+        labels=static_candidates(raw)
+        if main:session.register_main_static(labels)
+        with session.lock:
+            if main:session.status['static_candidates']=len(labels)
+            else:session.status['startup_asset_static_candidates']=session.status.get('startup_asset_static_candidates',0)+len(labels)
+        for text in labels:
+            if not alive():break
+            submit(text,True)
+        if alive():collect_dynamic(inspect(raw)['texts'])
+    caption_backlog={}
+    def scan_caption_xml():
+        files=0;total=0
+        try:
+            for folder,dirs,names in os.walk(game,followlinks=False):
+                dirs[:]=sorted(x for x in dirs if allowed_asset_path(x) and not (Path(folder)/x).is_symlink())
+                if len(Path(folder).relative_to(game).parts)>6:dirs[:]=[];continue
+                for name in sorted(names):
+                    if not alive():return
+                    p=Path(folder)/name
+                    if p.suffix.lower()!='.xml' or not allowed_asset_path(p.relative_to(game).as_posix()):continue
+                    try:
+                        ordinary(p);size=p.stat().st_size
+                        if not 0<size<=CAPTION_XML_LIMIT:continue
+                        if files>=512 or total+size>32*1024*1024:
+                            with session.lock:session.status['caption_limit_reached']=1
+                            return
+                        files+=1;total+=size
+                        entries=caption_xml_entries(bounded(p,CAPTION_XML_LIMIT))
+                        if not entries:continue
+                        with session.lock:
+                            session.status['caption_xml_files']=session.status.get('caption_xml_files',0)+1
+                            session.status['caption_xml_entries']=session.status.get('caption_xml_entries',0)+len(entries)
+                        for source in session.register_caption_sources(entries):
+                            if source in seen or source in caption_backlog:continue
+                            if session.submit(source,urgent=True):
+                                seen.add(source)
+                                with session.lock:session.status['prepared']+=1
+                            else:caption_backlog[source]=None
+                    except (OSError,ValueError,FlashError):continue
+        finally:
+            with session.lock:session.caption_scan_done=True;session.status['caption_backlog']=len(caption_backlog)
+    def scan_main():
+        main=game/original
+        if main.stat().st_size<=STATIC_LIMIT:
+            raw=bounded(main,STATIC_LIMIT);payload,_=container_payload(raw)
+            if struct.unpack_from('<I',payload,4)[0]<=STATIC_LIMIT:collect_movie(raw,True)
+            else:
+                with session.lock:session.status['inventory_large_deferred']=1
+        else:
+            with session.lock:session.status['inventory_large_deferred']=1
+        if server is not None and server.large_static and alive():
+            try:
+                plan=LargePlan(server.main_path,server.main_offset,server.main_size,session.root)
+                with server.movie_lock:server.large_plan=plan
+                labels=plan.candidates()
+                session.register_main_static(labels)
+                session.register_static_styles(plan.labels)
+                with session.lock:
+                    session.status['static_candidates']=len(labels);session.status['inventory_large_deferred']=0;session.status['large_static_indexed']=1
+                for text in labels:
+                    if not alive():return
+                    submit(text,True)
+            except (ValueError,OSError,FlashError,struct.error,MemoryError):
+                with session.lock:session.status['large_static_index_failed']=1
+    def scan():
+        nonlocal total,files
+        scan_caption_xml()
+        try:scan_main()
+        finally:
+            with session.lock:session.main_static_scan_done=True
+        for source in list(caption_backlog):
+            if not retry(source,True):
+                with session.lock:session.status['caption_limit_reached']=1
+                break
+            caption_backlog.pop(source)
+            with session.lock:session.status['caption_backlog']=len(caption_backlog)
+        # Drain the root's deferred labels before speculative sibling inventory.
+        # Keep retrying while the player shows the optional preparation screen.
+        root_backlog=dict.fromkeys(deferred_static)
+        with session.lock:session.status['main_static_backlog']=len(root_backlog)
+        for source in list(root_backlog):
+            if not retry(source,True):
+                with session.lock:session.status['main_static_limit_reached']=1
+                break
+            root_backlog.pop(source)
+            with session.lock:session.status['main_static_backlog']=len(root_backlog)
+        deferred_static[:]=list(root_backlog)
+        main=game/original
+        # First pass: actual SWF movie resources; JSON and speculative strings
+        # are collected but not submitted until known static labels are queued.
+        for folder,dirs,names in os.walk(game,followlinks=False):
+            dirs[:]=sorted(x for x in dirs if allowed_asset_path(x) and not (Path(folder)/x).is_symlink())
+            if len(Path(folder).relative_to(game).parts)>6:dirs[:]=[];continue
+            for name in sorted(names):
+                p=Path(folder)/name;extension=p.suffix.lower()
+                if p==main or extension not in MOVIE_ALIASES|{'.swf','.json'} or not allowed_asset_path(p.relative_to(game).as_posix()):continue
+                if not alive():return
+                if files>=1024 or total>4*1024*1024*1024 or len(seen)>=INVENTORY_LIMIT:
+                    limit();return
+                try:
+                    ordinary(p);size=p.stat().st_size;total+=size;files+=1
+                    if size>STATIC_LIMIT:
+                        if extension=='.swf':
+                            with session.lock:session.status['inventory_large_asset_deferred']=session.status.get('inventory_large_asset_deferred',0)+1
+                        continue
+                    if extension=='.json':
+                        collect_dynamic(candidates_from_file(p));continue
+                    raw=extensionless_movie(p) if extension in MOVIE_ALIASES else bounded(p,STATIC_LIMIT)
+                    if extension in ('.swc','.patch'):
+                        with session.lock:session.status['inventory_movie_alias']=session.status.get('inventory_movie_alias',0)+1
+                    if not extension:
+                        with session.lock:session.status['inventory_extensionless']=session.status.get('inventory_extensionless',0)+1
+                    collect_movie(raw)
+                except (OSError,ValueError,FlashError,struct.error):continue
+    try:
+        try:scan()
+        finally:
+            # Until this flag becomes true, the adapters cannot use an empty
+            # root inventory as permission to skip initial preparation.
+            with session.lock:session.static_inventory_done=True
+        # Discovery and inference have independent lifetimes. Never discard
+        # either class of deferred candidate after the optional startup HUD.
+        static_backlog=dict.fromkeys(deferred_static)
+        dynamic_backlog=dict.fromkeys(deferred_dynamic)
+        with session.lock:
+            session.status['inventory_scan_done']=True
+            session.status['inventory_static_backlog']=len(static_backlog)
+            session.status['inventory_dynamic_backlog']=len(dynamic_backlog)
+        for backlog,static,key in ((static_backlog,True,'inventory_static_backlog'),(dynamic_backlog,False,'inventory_dynamic_backlog')):
+            for source in list(backlog):
+                if not retry(source,static):break
+                backlog.pop(source)
+                with session.lock:session.status[key]=len(backlog)
+    except (OSError,ValueError,FlashError,struct.error):
+        limit()
+        with session.lock:session.status['inventory_error']='FLASH_INVENTORY_PARTIAL'
+    finally:
+        with session.lock:
+            session.static_inventory_done=True;session.main_static_scan_done=True;session.caption_scan_done=True
+            session.status['inventory_complete']=alive() and not limited and not session.status.get('inventory_static_backlog',0) and not session.status.get('inventory_dynamic_backlog',0)
+
+class BridgeServer(ThreadingHTTPServer):
+    # Large movie transfers must not block live control requests.
+    daemon_threads=True
+    block_on_close=False
+    allow_reuse_address=False
+    def __init__(self,session,game,original,adapter,ticket,port=0):
+        self.session=session;self.game=game;self.original=original;self.adapter=adapter;self.ticket=ticket
+        self.entry=Path(original).stem+'.swf'
+        self.slots=threading.BoundedSemaphore(32)
+        self.media_slots=threading.BoundedSemaphore(6)
+        self.large_asset_slots=threading.BoundedSemaphore(2)
+        self.localized_json={}
+        self.movie_lock=threading.Lock();self.asset_lock=threading.Lock();self.asset_cache=collections.OrderedDict();self.asset_cache_bytes=0;self.main=None;self.main_path=game/original
+        ordinary(self.main_path);size=self.main_path.stat().st_size
+        if not 12<=size<=MAX_INPUT:fail('SIZE_LIMIT')
+        # Projector trailer identifies the validated SWF byte span. No executable
+        # code is served or executed. Keep the original CWS/ZWS compression.
+        with self.main_path.open('rb') as stream:
+            magic=stream.read(3);self.main_offset=0;self.main_size=size
+            if magic[:2]==b'MZ':
+                stream.seek(-8,2);trailer=stream.read(8)
+                if trailer[:4]==b'\x56\x34\x12\xfa':
+                    self.main_size=struct.unpack_from('<I',trailer,4)[0]
+                    if not 12<=self.main_size<=size-72:fail('PROJECTOR_LENGTH')
+                    self.main_offset=size-8-self.main_size
+                else:
+                    self.main,_=container_payload(bounded(self.main_path,MAX_INPUT))
+                    self.main_size=len(self.main)
+            stream.seek(self.main_offset);prefix=self.main[:65536] if self.main is not None else stream.read(min(65536,self.main_size))
+        head=movie_header(prefix)
+        self.avm1=session.receipt.get('backend')=='AVM1'
+        self.static_allowed=session.receipt.get('backend') in ('AVM1','AVM2') and struct.unpack_from('<I',head,4)[0]<=STATIC_LIMIT
+        self.large_static=session.receipt.get('backend') in ('AVM1','AVM2') and not self.static_allowed and self.main is None
+        self.large_plan=None;self.large_render=None;self.large_attempted=False
+        if len(adapter)>=12:
+            a=swf_bytes(adapter);_,_,pos=rect(a);_,_,moviepos=rect(head)
+            a=bytearray(a[:8]+head[8:moviepos+2]+a[pos+2:])
+            struct.pack_into('<I',a,4,len(a));self.adapter=bytes(a)
+        with session.lock:
+            session.status['movie_bytes']=self.main_size
+            session.status['movie_uncompressed_bytes']=struct.unpack_from('<I',head,4)[0]
+        super().__init__(('127.0.0.1',port),Handler);self.timeout=.5
+    def process_request(self,request,address):
+        if not self.slots.acquire(timeout=.2):
+            with self.session.lock:self.session.status['bridge_overload']=self.session.status.get('bridge_overload',0)+1
+            with contextlib.suppress(OSError):
+                request.settimeout(.2)
+                request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nRetry-After: 1\r\nConnection: close\r\n\r\n')
+            self.shutdown_request(request);return
+        try:super().process_request(request,address)
+        except BaseException:self.slots.release();raise
+    def process_request_thread(self,request,address):
+        try:super().process_request_thread(request,address)
+        finally:self.slots.release()
+    def movie_copy(self):
+        with self.session.lock:
+            self.session.startup_status()
+            if 'main_static_at_load_pending' not in self.session.status:
+                for key in ('total','ready','pending','rejected'):
+                    self.session.status['main_static_at_load_'+key]=self.session.status.get('main_static_'+key,0)
+        if self.large_static:
+            with self.movie_lock:
+                if self.large_plan is not None and not self.large_attempted:
+                    self.large_attempted=True
+                    try:
+                        self.large_render,count=self.large_plan.render(self.session.playback_lookup,self.session.root)
+                        with self.session.lock:self.session.status['static_replacements']=count
+                    except (ValueError,OSError,FlashError,struct.error,MemoryError):
+                        with self.session.lock:self.session.status['static_copy_failed']=1
+                if self.large_render is not None:return self.large_render
+            return None
+        if not self.static_allowed:return self.main
+        with self.movie_lock:
+            if self.main is None or not getattr(self,'main_prepared',False):
+                if self.main is not None:raw=self.main
+                else:
+                    with self.main_path.open('rb') as f:
+                        f.seek(self.main_offset);raw=f.read(self.main_size)
+                try:
+                    self.main,count=private_movie(raw,self.session.playback_lookup,self.session.register_static_styles)
+                    with self.session.lock:self.session.status['static_replacements']=count
+                except (ValueError,OSError,FlashError,struct.error):
+                    self.main=raw
+                    with self.session.lock:self.session.status['static_copy_failed']=1
+                self.main_prepared=True
+            return self.main
+    def request_asset_labels(self,labels):
+        # Loaded resources take precedence over speculative inventory, without
+        # claiming they were observed as visible TextFields.
+        waiting=[];admitted=0;deferred=0
+        for source in labels[:1024]:
+            if self.session.stop.is_set():break
+            if self.session.static_lookup(source) is not None:continue
+            if self.session.submit(source,urgent=True,scene=True):admitted+=1;waiting.append(source)
+            else:deferred+=1
+        with self.session.lock:
+            s=self.session.status
+            s['asset_static_candidates']=s.get('asset_static_candidates',0)+len(labels)
+            s['asset_candidates_queued']=s.get('asset_candidates_queued',0)+admitted
+            s['asset_candidates_deferred']=s.get('asset_candidates_deferred',0)+deferred+max(0,len(labels)-1024)
+        # Avoid blocking navigation while waiting for every speculative label.
+        deadline=time.monotonic()+1.5
+        while waiting and time.monotonic()<deadline and not self.session.stop.is_set():
+            with self.session.lock:waiting=[s for s in waiting if ('auto',s) not in self.session.complete]
+            if waiting:self.session.stop.wait(.05)
+        # A partly translated resource must not become a permanently stale
+        # session cache. A later request can use newly available translations.
+        return len(labels)<=1024 and all(self.session.static_lookup(source) is not None for source in labels)
+    def asset_movie(self,rel,raw):
+        # Only validated SWF assets under the game's own directory reach here.
+        # Each private copy is stable for the session; cache memory is bounded.
+        if self.session.receipt.get('backend') not in ('AVM1','AVM2') or len(raw)>STATIC_LIMIT:return raw
+        with self.asset_lock:
+            if rel in self.asset_cache:
+                self.asset_cache.move_to_end(rel);return self.asset_cache[rel]
+            try:
+                labels=static_candidates(raw)
+                complete=self.request_asset_labels(labels)
+                # Freeze exact translation values at response time. Record
+                # the real ready/pending counts, not final session totals.
+                snapshot={source:self.session.static_lookup(source) for source in labels}
+                ready=sum(bool(out) and out!=source for source,out in snapshot.items())
+                missing=sum(out is None for out in snapshot.values())
+                rejected=len(snapshot)-ready-missing
+                with self.session.lock:
+                    status=self.session.status
+                    status['asset_static_ready_at_load']=status.get('asset_static_ready_at_load',0)+ready
+                    status['asset_static_pending_at_load']=status.get('asset_static_pending_at_load',0)+missing
+                    status['asset_static_rejected_at_load']=status.get('asset_static_rejected_at_load',0)+rejected
+                    status['asset_static_last_ready']=ready
+                    status['asset_static_last_pending']=missing
+                    status['asset_static_last_rejected']=rejected
+                if not labels:return raw # media-only library: preserve exact original compressed bytes
+                copy,count=private_movie(raw,snapshot.get,self.session.register_static_styles)
+                if count:self.session.register_localized([out for source,out in snapshot.items() if out and out!=source])
+                complete=complete and not missing
+            except (ValueError,OSError,FlashError,struct.error):return raw
+            if not count:return raw
+            if complete and len(copy)<=STATIC_LIMIT:
+                while self.asset_cache and self.asset_cache_bytes+len(copy)>STATIC_LIMIT:
+                    _,old=self.asset_cache.popitem(last=False);self.asset_cache_bytes-=len(old)
+                self.asset_cache[rel]=copy;self.asset_cache_bytes+=len(copy)
+            with self.session.lock:self.session.status['static_asset_replacements']=self.session.status.get('static_asset_replacements',0)+count
+            return copy
+    def xml_caption_asset(self,raw):
+        entries=caption_xml_entries(raw)
+        if not entries:return raw
+        sources=self.session.register_caption_sources(entries)
+        # Explicit resource requests take precedence; never freeze navigation
+        # for a full model pass. Cold partial delivery is reported honestly.
+        for source in sources:
+            if self.session.static_lookup(source) is None:self.session.submit(source,urgent=True,scene=True)
+        deadline=time.monotonic()+1.5
+        while not self.session.stop.is_set() and time.monotonic()<deadline:
+            if all(self.session.static_lookup(source) is not None for source in sources):break
+            self.session.stop.wait(.05)
+        snapshot={source:self.session.static_lookup(source) for source in sources}
+        out,count,pending,outputs=caption_xml_copy(raw,entries,snapshot.get)
+        self.session.register_caption_outputs(outputs)
+        with self.session.lock:
+            s=self.session.status
+            for key,value in (('caption_xml_requests',1),('caption_xml_replacements',count),('caption_xml_pending_at_load',pending),('caption_xml_entries_served',len(entries))):
+                s[key]=s.get(key,0)+value
+        return out
+    def json_asset(self,rel,raw):
+        if len(raw)>MAX_JSON:return raw
+        with self.asset_lock:
+            if rel in self.localized_json:return self.localized_json[rel]
+            localized,outputs=native_spanish(raw)
+            if not outputs:return raw
+            if len(self.localized_json)>=16:return raw
+            self.localized_json[rel]=localized
+            self.session.register_localized(outputs)
+            with self.session.lock:
+                status=self.session.status
+                status['native_es_resources']=status.get('native_es_resources',0)+1
+                status['native_es_fields']=status.get('native_es_fields',0)+len(outputs)
+            return localized
+    def server_bind(self):
+        # Never take over a Windows port already held by another process.
+        if os.name=='nt':self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        super().server_bind()
+
+class Handler(BaseHTTPRequestHandler):
+    server_version='ServidorFlash/2'
+    def log_message(self,*args):pass
+    def setup(self):super().setup();self.connection.settimeout(3)
+    def route(self):
+        if self.headers.get('Host')!=f'127.0.0.1:{self.server.server_port}':fail('HOST_DENIED')
+        origin=self.headers.get('Origin')
+        if origin and origin!=f'http://127.0.0.1:{self.server.server_port}':fail('ORIGIN_DENIED')
+        parts=urlsplit(self.path)
+        if parts.fragment or len(parts.query)>1024:fail('PATH_DENIED')
+        p=unquote(parts.path).split('/')
+        if len(p)<3 or not hmac.compare_digest(p[1],self.server.ticket):fail('AUTH_DENIED')
+        route='/'.join(p[2:])
+        # Some players resolve relative paths against the adapter's root URL
+        # rather than against the child movie. Accept both private paths,
+        # but never treat an API or adapter request as an asset.
+        if parts.query and (self.command!='GET' or route in ('api','api-avm1','adapter.swf')):fail('PATH_DENIED')
+        return route
+    def send(self,status,data,kind='application/json'):
+        self.headers_for(status,len(data),kind)
+        with contextlib.suppress(OSError):self.wfile.write(data)
+    def headers_for(self,status,length,kind):
+        self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(length));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers()
+    def send_movie(self):
+        movie=self.server.movie_copy()
+        if isinstance(movie,tuple):
+            with self.server.movie_lock:
+                stream,size=movie;stream.seek(0);self.headers_for(200,size,'application/x-shockwave-flash')
+                with contextlib.suppress(OSError):
+                    while True:
+                        chunk=stream.read(1024*1024)
+                        if not chunk:break
+                        self.wfile.write(chunk)
+            return
+        if movie is not None:return self.send(200,movie,'application/x-shockwave-flash')
+        ordinary(self.server.main_path)
+        self.headers_for(200,self.server.main_size,'application/x-shockwave-flash')
+        with contextlib.suppress(OSError),self.server.main_path.open('rb') as f:
+            f.seek(self.server.main_offset);remaining=self.server.main_size
+            while remaining:
+                b=f.read(min(1024*1024,remaining))
+                if not b:break
+                self.wfile.write(b);remaining-=len(b)
+    def send_external_swf(self,p,rel):
+        ordinary(p);size=p.stat().st_size
+        if not 12<=size<=MAX_INPUT:fail('SIZE_LIMIT')
+        with p.open('rb') as f:
+            prefix=f.read(min(65536,size))
+        head=movie_header(prefix)
+        decoded=struct.unpack_from('<I',head,4)[0]
+        if size<=STATIC_LIMIT and decoded<=STATIC_LIMIT:
+            raw=self.server.asset_movie(rel,bounded(p,STATIC_LIMIT))
+            with self.server.session.lock:
+                s=self.server.session.status
+                s['asset_served']=s.get('asset_served',0)+1;s['asset_swf_served']=s.get('asset_swf_served',0)+1
+            return self.send(200,raw,'application/x-shockwave-flash')
+        # Large sibling movies use a bounded disk spool on demand, as the main
+        # movie does. Audio/bitmap-only movies simply stream their original bytes.
+        plan=None;render=None;count=0;slot=self.server.large_asset_slots.acquire(False)
+        try:
+            if slot:
+                try:
+                    plan=LargePlan(p,0,size,self.server.session.root)
+                    self.server.session.register_static_styles(plan.labels)
+                    self.server.request_asset_labels(plan.candidates())
+                    render,count=plan.render(self.server.session.playback_lookup,self.server.session.root)
+                except (ValueError,OSError,FlashError,struct.error,MemoryError):
+                    with self.server.session.lock:
+                        s=self.server.session.status;s['asset_large_index_failed']=s.get('asset_large_index_failed',0)+1
+            else:
+                with self.server.session.lock:
+                    s=self.server.session.status;s['asset_large_index_deferred']=s.get('asset_large_index_deferred',0)+1
+            with self.server.session.lock:
+                s=self.server.session.status;s['asset_served']=s.get('asset_served',0)+1;s['asset_swf_served']=s.get('asset_swf_served',0)+1
+                s['asset_large_served']=s.get('asset_large_served',0)+1;s['static_asset_replacements']=s.get('static_asset_replacements',0)+count
+            if render is not None:
+                stream,n=render;stream.seek(0);self.headers_for(200,n,'application/x-shockwave-flash')
+                with contextlib.suppress(OSError):
+                    while True:
+                        chunk=stream.read(1024*1024)
+                        if not chunk:break
+                        self.wfile.write(chunk)
+            else:
+                ordinary(p);self.headers_for(200,size,'application/x-shockwave-flash')
+                with contextlib.suppress(OSError),p.open('rb') as f:
+                    remaining=size
+                    while remaining:
+                        chunk=f.read(min(1024*1024,remaining))
+                        if not chunk:break
+                        self.wfile.write(chunk);remaining-=len(chunk)
+        finally:
+            if render is not None:render[0].close()
+            if plan is not None:plan.close()
+            if slot:self.server.large_asset_slots.release()
+    def maybe_send_flv(self,p,extension):
+        # Header-validated local media only; no arbitrary large .dat bypass.
+        # This is transport validation, not video codec certification.
+        if extension not in ('.dat','.flv'):return False
+        ordinary(p)
+        with p.open('rb') as f:
+            size=os.fstat(f.fileno()).st_size
+            header=f.read(9)
+            if len(header)!=9 or header[:4]!=b'FLV\x01' or header[4]&~5:return False
+            offset=struct.unpack('>I',header[5:9])[0]
+            if not 9<=offset<=min(size-4,65536):return False
+            f.seek(offset)
+            if f.read(4)!=b'\0'*4:return False
+            if size>MEDIA_LIMIT:fail('SIZE_LIMIT')
+            start,end=0,size-1;status=200
+            range_header=self.headers.get('Range')
+            if range_header:
+                match=re.fullmatch(r'bytes=(\d{0,18})-(\d{0,18})',range_header)
+                if match and (match[1] or match[2]):
+                    if match[1]:
+                        start=int(match[1]);end=min(end,int(match[2])) if match[2] else end
+                    else:
+                        length=int(match[2]);start=max(0,size-length) if length else size
+                if not match or not (match[1] or match[2]) or not 0<=start<=end<size:
+                    self.send_response(416);self.send_header('Content-Range','bytes */'+str(size));self.send_header('Content-Length','0');self.end_headers();return True
+                status=206
+            if not self.server.media_slots.acquire(False):
+                with self.server.session.lock:
+                    s=self.server.session.status;s['media_overload']=s.get('media_overload',0)+1
+                self.send_response(503);self.send_header('Retry-After','1');self.send_header('Content-Length','0');self.end_headers();return True
+            try:
+                self.connection.settimeout(20)
+                self.send_response(status);self.send_header('Content-Type','video/x-flv')
+                self.send_header('Content-Length',str(end-start+1));self.send_header('Accept-Ranges','bytes')
+                self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff')
+                if status==206:self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+                self.end_headers()
+                with self.server.session.lock:
+                    s=self.server.session.status;s['asset_served']=s.get('asset_served',0)+1;s['media_requests']=s.get('media_requests',0)+1
+                    if status==206:s['media_range_requests']=s.get('media_range_requests',0)+1
+                remaining=end-start+1;f.seek(start)
+                try:
+                    while remaining:
+                        data=f.read(min(1024*1024,remaining))
+                        if not data:break
+                        self.wfile.write(data);remaining-=len(data)
+                except OSError:pass
+                finally:
+                    with self.server.session.lock:
+                        s=self.server.session.status;key='media_interrupted' if remaining else 'media_complete'
+                        s[key]=s.get(key,0)+1
+            finally:self.server.media_slots.release()
+        return True
+    def do_GET(self):
+        extension='other';kind='application/octet-stream';asset=False;extensionless=False;movie_alias=False
+        try:
+            path=self.route()
+            if path=='adapter.swf':return self.send(200,self.server.adapter,'application/x-shockwave-flash')
+            if path in ('api','api-avm1'):fail('PATH_DENIED')
+            alias=not path.startswith('game/')
+            rel=path if alias else path[5:]
+            if not allowed_asset_path(rel):fail('PATH_DENIED')
+            extension=Path(rel).suffix.lower()
+            extensionless=not extension
+            movie_alias=extension in MOVIE_ALIASES
+            if not movie_alias and extension not in ASSETS:fail('PATH_DENIED')
+            asset=True
+            with self.server.session.lock:
+                status=self.server.session.status
+                status['asset_requests']=status.get('asset_requests',0)+1
+                if alias:status['asset_alias_requests']=status.get('asset_alias_requests',0)+1
+            if rel==self.server.entry:
+                with self.server.session.lock:
+                    status=self.server.session.status
+                    status['movie_requests']=status.get('movie_requests',0)+1
+                return self.send_movie()
+            p=self.server.game/rel
+            if movie_alias:
+                raw=extensionless_movie(p)
+                translated=self.server.asset_movie(rel,raw)
+                with self.server.session.lock:
+                    status=self.server.session.status
+                    key='asset_extensionless_served' if extensionless else ('asset_swc_served' if extension=='.swc' else 'asset_patch_served')
+                    for name in ('asset_served','asset_swf_served',key):status[name]=status.get(name,0)+1
+                    if not extensionless:status['asset_movie_alias_served']=status.get('asset_movie_alias_served',0)+1
+                return self.send(200,translated,'application/x-shockwave-flash')
+            if extension=='.swf':return self.send_external_swf(p,rel)
+            if self.maybe_send_flv(p,extension):return
+            raw=bounded(p,64*1024*1024)
+            if extension=='.json':raw=self.server.json_asset(rel,raw)
+            elif extension=='.xml':raw=self.server.xml_caption_asset(raw)
+            kind='application/x-shockwave-flash' if extension=='.swf' else mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
+            if extension=='.json':kind='application/json'
+            with self.server.session.lock:
+                status=self.server.session.status
+                status['asset_served']=status.get('asset_served',0)+1
+                if extension=='.json':status['asset_json_served']=status.get('asset_json_served',0)+1
+                if extension=='.swf':status['asset_swf_served']=status.get('asset_swf_served',0)+1
+            self.send(200,raw,kind)
+        except Exception as e:
+            code=str(e)
+            with self.server.session.lock:
+                status=self.server.session.status
+                status['asset_failures']=status.get('asset_failures',0)+1
+                if code=='FLASH_FILE_MISSING':key='asset_missing'
+                elif code=='FLASH_SIZE_LIMIT':key='asset_size_denied'
+                elif code in ('FLASH_HOST_DENIED','FLASH_ORIGIN_DENIED','FLASH_AUTH_DENIED','FLASH_PATH_DENIED','FLASH_LINK_REFUSED','FLASH_FILE_TYPE','FLASH_EXTENSIONLESS_NOT_SWF'):key='asset_policy_denied'
+                else:key='asset_other_error'
+                status[key]=status.get(key,0)+1
+                if extensionless:status['asset_extensionless_denied']=status.get('asset_extensionless_denied',0)+1
+                elif movie_alias:status['asset_movie_alias_failed']=status.get('asset_movie_alias_failed',0)+1
+                if asset and extension=='.json':status['asset_json_failed']=status.get('asset_json_failed',0)+1
+            with contextlib.suppress(OSError):self.send(404,b'{}')
+    def do_POST(self):
+        try:
+            route=self.route()
+            if route not in ('api','api-avm1') or self.headers.get('Transfer-Encoding'):fail('REQUEST_INVALID')
+            n=int(self.headers.get('Content-Length','0'))
+            if not 1<=n<=128*1024:fail('REQUEST_SIZE')
+            raw=self.rfile.read(n)
+            if len(raw)!=n:fail('REQUEST_SIZE')
+            content_type=self.headers.get('Content-Type','').split(';')[0]
+            if route=='api':
+                if content_type!='application/json':fail('REQUEST_INVALID')
+                value=json.loads(raw)
+            else:
+                if content_type!='application/x-www-form-urlencoded':fail('REQUEST_INVALID')
+                q=parse_qs(raw.decode('utf8','strict'),keep_blank_values=True,max_num_fields=80)
+                allowed={'version','language','after','count','game_loaded'}|TELEMETRY|{'t'+str(i) for i in range(16)}
+                if set(q)-allowed or any(len(v)!=1 for v in q.values()):fail('REQUEST_INVALID')
+                count=int(q.get('count',['0'])[0])
+                if not 0<=count<=16:fail('REQUEST_INVALID')
+                telemetry={k:int(q[k][0]) for k in TELEMETRY if k in q}
+                telemetry['game_loaded']=q.get('game_loaded',['false'])[0]=='true'
+                value={'version':int(q.get('version',['0'])[0]),'language':q.get('language',['auto'])[0],
+                       'after':int(q.get('after',['0'])[0]),'texts':[q['t'+str(i)][0] for i in range(count)],'telemetry':telemetry}
+            reply=self.server.session.respond(value)
+            if route=='api':
+                self.send(200,json.dumps(reply,ensure_ascii=True,separators=(',',':')).encode())
+            else:
+                out={k:str(v).lower() if type(v)==bool else str(v) for k,v in reply['status'].items()}
+                out['count']=str(len(reply['results']))
+                out['retry_count']=str(len(reply['retry']))
+                for i,source in enumerate(reply['retry']):out['retry'+str(i)]=source
+                for i,row in enumerate(reply['results']):
+                    for short,key in [('s','source'),('o','output'),('l','language'),('i','id')]:out[short+str(i)]=row[key]
+                self.send(200,urlencode(out).encode('ascii'),'application/x-www-form-urlencoded')
+        except Exception:self.send(400,b'{"error":"FLASH_REQUEST_INVALID"}')
+
+def renderer_diagnostics(pipe,session):
+    # Keep only numerical categories. Do not store or publish raw player logs,
+    # URLs, dialogue, filesystem paths or authentication material.
+    try:
+        while True:
+            raw=pipe.readline(8192)
+            if not raw:break
+            line=raw.decode('utf-8','replace').lower()
+            keys=[]
+            if 'error' in line:keys.append('player_errors')
+            if 'unimplemented' in line or 'not implemented' in line or 'unsupported' in line:keys.append('player_unsupported')
+            if 'stage3d' in line or 'context3d' in line:keys.append('player_stage3d')
+            if 'bitmapdata' in line or 'bitmap_data' in line:keys.append('player_bitmap')
+            if 'loader' in line and ('error' in line or 'unsupported' in line):keys.append('player_loader')
+            if 'netstream' in line and ('stub' in line or 'unsupported' in line):keys.append('player_netstream_stub')
+            if 'no decoded frame' in line:keys.append('player_video_no_frame')
+            if '__setperspectiveprojection_' in line:keys.append('player_perspective_error')
+            code=re.search(r'error #(\d{3,5})\b',line)
+            if code:keys.append('player_as_errors')
+            if keys:
+                with session.lock:
+                    for key in keys:session.status[key]=min(1000000,session.status.get(key,0)+1)
+                    if code:session.status['player_as_error_last']=int(code.group(1))
+    finally:pipe.close()
+
+def run_flash(game,engine,neural_factory,quality):
+    game=Path(game).absolute();root=game/DATA
+    if not root.is_dir():fail('NOT_INSTALLED')
+    ordinary(root,directory=True)
+    # Lock only our own installation. Never terminate a process from a stale PID.
+    lockfile=root/'session.lock'
+    if lockfile.exists():ordinary(lockfile)
+    with lockfile.open('a+b') as lock:
+        try:
+            if os.name=='nt':
+                import msvcrt
+                lock.seek(0);lock.write(b'0');lock.flush();lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:fail('SESSION_ALREADY_RUNNING')
+        s=None;p=None;server=None;server_thread=None;preparation_thread=None;log_thread=None
+        try:
+            atomic(root/'status.json',{'schema':SCHEMA,'pid':os.getpid(),'time':int(time.time()),'status':{'phase':'verificando instalacion'}})
+            root,r=verify(game,engine)
+            s=Session(root,r,neural_factory,quality)
+            # Ruffle 0.8.0 keys SharedObject by host+path, not TCP port. Keep
+            # the private path stable and let the OS pick a fresh exclusive port.
+            # This avoids TIME_WAIT conflicts without hijacking another listener.
+            connection=root/'local-bridge.json';ticket=secrets.token_hex(32)
+            if connection.exists():
+                saved=json.loads(bounded(connection,1024));ticket=saved.get('ticket','')
+                if not re.fullmatch('[a-f0-9]{64}',ticket):fail('BRIDGE_DESCRIPTOR')
+            try:server=BridgeServer(s,game,r['original'],bounded(root/('adapter-avm1.swf' if r['backend']=='AVM1' else 'adapter.swf'),1024*1024),ticket,0)
+            except OSError:fail('BRIDGE_BIND_FAILED')
+            atomic(connection,{'ticket':ticket,'port':server.server_port})
+            server_thread=threading.Thread(target=server.serve_forever,daemon=True);server_thread.start()
+            preparation_thread=threading.Thread(target=prepare,args=(s,game,r['original'],server),daemon=True);preparation_thread.start()
+            for d in ('saves','config','cache'):
+                (root/d).mkdir(exist_ok=True);ordinary(root/d,directory=True)
+            base=f'http://127.0.0.1:{server.server_port}';profile=r['profile']
+            args=[str(root/'runtime/ruffle.exe'),'--no-gui','--width',str(int(profile['width'])),'--height',str(int(profile['height'])),
+                  '--save-directory',str(root/'saves'),'--config',str(root/'config'),'--cache-directory',str(root/'cache'),
+                  '--open-url-mode','deny','--tcp-connections','deny','--filesystem-access-mode','deny',
+                  '--base',base+'/'+ticket+'/game/',
+                  '-Pbase='+base,'-Pticket='+ticket,'-Pentry='+quote(server.entry),'-Pw='+str(profile['width']),'-Ph='+str(profile['height']),'-Pfps='+str(profile['fps']),'-PfullPreparation=1',
+                  base+'/'+ticket+'/adapter.swf']
+            # Explicit root-only compatibility test: no claim of dynamic translation.
+            direct=os.environ.get('IA_FLASH_DIRECT_ROOT')=='1'
+            if direct:
+                deadline=time.monotonic()+25
+                while time.monotonic()<deadline:
+                    with s.lock:done=s.status.get('inventory_complete') and not s.status.get('pending')
+                    if done:break
+                    time.sleep(.1)
+                args=[arg for arg in args if not arg.startswith('-P')];args[-1]=base+'/'+ticket+'/game/'+quote(server.entry)
+                with s.lock:s.status['compatibility_only']=1
+            env={**os.environ,'RUST_LOG':'warn'}
+            p=subprocess.Popen(args,cwd=game,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
+            log_thread=threading.Thread(target=renderer_diagnostics,args=(p.stdout,s),daemon=True);log_thread.start()
+            while p.poll() is None:
+                atomic(root/'status.json',s.report());time.sleep(1)
+            if log_thread:log_thread.join(timeout=2)
+            if p.returncode not in (0,None):
+                with s.lock:s.status['phase']='FLASH_PLAYER_EXITED_ERROR'
+            else:
+                with s.lock:
+                    if direct:s.status['phase']='FLASH_DIRECT_ROOT_NO_DYNAMIC_TRANSLATION'
+                    elif not s.telemetry.get('game_loaded'):s.status['phase']='FLASH_GAME_NOT_LOADED'
+                    elif not s.telemetry.get('applied') and not s.telemetry.get('static_applied') and not s.telemetry.get('caption_applied'):
+                        s.status['phase']='FLASH_STATIC_COPY_VISIBILITY_UNVERIFIED' if s.status.get('static_replacements') or s.status.get('static_asset_replacements') else 'FLASH_LOADED_NO_VISIBLE_TRANSLATION'
+                    else:s.status['phase']='stopped'
+            atomic(root/'status.json',s.report())
+        except Exception as e:
+            code=str(e) if re.fullmatch('FLASH_[A-Z0-9_]{1,80}',str(e)) else 'FLASH_STARTUP_FAILED'
+            atomic(root/'status.json',{'schema':SCHEMA,'pid':os.getpid(),'time':int(time.time()),'status':{'phase':code}})
+            raise FlashError(code) from None
+        finally:
+            if server:
+                if server_thread and server_thread.is_alive():server.shutdown()
+                server.server_close()
+            if s:s.stop.set()
+            if preparation_thread:preparation_thread.join(timeout=5)
+            if server and (not preparation_thread or not preparation_thread.is_alive()):
+                with server.movie_lock:
+                    if server.large_render:server.large_render[0].close()
+                    if server.large_plan:server.large_plan.close()
+            if s:s.close()
+            if p is not None and p.poll() is None:
+                p.terminate()
+                try:p.wait(timeout=5)
+                except subprocess.TimeoutExpired:p.kill();p.wait(timeout=5)
