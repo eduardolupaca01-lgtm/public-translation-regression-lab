@@ -39,7 +39,8 @@ class Lama:
         providers=[p for p in ("CUDAExecutionProvider","DmlExecutionProvider","CPUExecutionProvider") if p in ort.get_available_providers()]
         if "DmlExecutionProvider" in providers:
             opts.enable_mem_pattern=False;opts.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
-        self.session=ort.InferenceSession(str(weights(self.folder)),sess_options=opts,providers=providers)
+        try:self.session=ort.InferenceSession(str(weights(self.folder)),sess_options=opts,providers=providers)
+        except Exception as e:raise ValueError("LaMa: no se pudo cargar ONNX: "+str(e)[:240]) from e
         if {x.name for x in self.session.get_inputs()}!={"image","mask"}:raise ValueError("LaMa: entradas inesperadas")
         self.provider=self.session.get_providers()[0]
         print("LaMa activo:",self.provider,flush=True)
@@ -59,7 +60,8 @@ class Lama:
                 rgb=cv2.copyMakeBorder(rgb,0,512-ch,0,512-cw,cv2.BORDER_REFLECT_101)
                 mm=cv2.copyMakeBorder(m,0,512-ch,0,512-cw,cv2.BORDER_REFLECT_101)
                 inp=rgb.astype(np.float32)/255;inp[mm>0]=0
-                result=self.session.run(None,{"image":np.ascontiguousarray(inp.transpose(2,0,1)[None]),"mask":np.ascontiguousarray(mm[None,None].astype(np.float32))})[0]
+                try:result=self.session.run(None,{"image":np.ascontiguousarray(inp.transpose(2,0,1)[None]),"mask":np.ascontiguousarray(mm[None,None].astype(np.float32))})[0]
+                except Exception as e:raise ValueError("LaMa: inferencia fallo: "+str(e)[:240]) from e
                 if result.shape!=(1,3,512,512) or not np.isfinite(result).all():raise ValueError("LaMa: salida invalida")
                 filled=np.clip(result[0].transpose(1,2,0),0,255).astype(np.uint8)[:,:,::-1]
                 target=out[y:y2,x:x2];part=filled[y-a:y2-a,x-b:x2-b];keep=mask[y:y2,x:x2]>0

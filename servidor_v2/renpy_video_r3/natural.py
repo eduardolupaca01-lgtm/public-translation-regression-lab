@@ -216,6 +216,20 @@ def install(root,game,side):
             if not plain_file(p) or p.read_bytes()!=data:raise ValueError("Modulo R3 distinto: no se sobrescribe")
         else:
             with p.open("xb") as f:f.write(data)
+class FastOCR:
+    """Exact binary input cache: no fuzzy text or frame skipping."""
+    def __init__(self,lang):
+        self.ocr=OCR("rapid",lang,True);self.cache=collections.OrderedDict()
+    def __call__(self,frame):
+        low=frame.min(axis=2);high=frame.max(axis=2)
+        mask=(low>=205)&((high-low)<40)
+        if not mask.any():return None
+        key=(mask.shape,hashlib.blake2b(np.packbits(mask).tobytes(),digest_size=16).digest())
+        if key in self.cache:
+            self.cache.move_to_end(key);return self.cache[key]
+        hit=self.ocr(frame);self.cache[key]=hit
+        if len(self.cache)>64:self.cache.popitem(last=False)
+        return hit
 class Fresh:
     def __init__(self,root,side,args,ffmpeg,ffprobe):
         self.root=root;self.side=side;self.args=args;self.ffmpeg=ffmpeg;self.ffprobe=ffprobe
@@ -227,7 +241,7 @@ class Fresh:
         path=self.cache/(digest+"-"+self.ph+".json")
         if path.exists():data=read_json(path)
         else:
-            if self.ocr is None:self.ocr=OCR("rapid",self.args.lang,True)
+            if self.ocr is None:self.ocr=FastOCR(self.args.lang)
             data=recognize(file,self.ffmpeg,self.ffprobe,self.ocr,self.args.fps,self.args.top)
             atomic(path,data)
         if data["cues"] and self.translate is None:

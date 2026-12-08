@@ -17,3 +17,5 @@ Complemento independiente: no necesita ejecutar R1. Requiere la IA Traductora Re
 
 ## Límites
 R3 conserva tiempos nativos de los parches PNG; la detección OCR muestreada puede omitir subtítulos muy breves o fuera del recorte. Los modelos reconstruyen píxeles ocultos y pueden equivocarse. Los clips/cues rechazados quedan originales. Solo Ren'Py 8.5.3 Movie sin máscaras; no movie_cutscene. Clips de más de 180 s o geometría/PTS no admitidos quedan para revisión. PNG por fotograma puede ocupar espacio y afectar fluidez. Las pruebas CI usan material sintético neutral, no el juego. No es un nuevo Servidor.exe.
+
+CI exige pruebas de OCR real en modo nuevo (traducción de referencia, no OPUS real), inferencia real LaMa CPU y render nativo 8.5.3. Los modelos externos requieren ensayos GPU por separado. La caché exacta de máscaras OCR evita repetir entradas idénticas sin fusionar frases distintas.
