@@ -1,0 +1,106 @@
+// R65: one authored identity spelling, and row-aware color recovery.
+// Preserve exact source line count and ordered control codes; no native
+// commands, events, actor records, saves or original resources are edited.
+var r65Stats={identity:0,colorLayout:0,spacedReplay:0};
+function r65CanonicalName(raw){
+    if(!r58Enabled()||inputFormActive()||!r58People[raw])return null;
+    return r58ReadPerson(raw)||null;
+}
+function r65ColorSignature(row){
+    return (row.match(/(?:\\|\x1b)[cC]\[(?:[0-9]|[12]\d|3[01])\]/g)||[]).join("\u0002");
+}
+function r65ColorRows(plan,value){
+    var count=plan.cores.length;
+    if(!/[\\\x1b]/.test(value))return r62Reflow(value,count);
+    var expected=plan.cores.map(r65ColorSignature),basic=r62Reflow(value,count);
+    function correct(rows){return rows&&rows.every(function(row,i){return r65ColorSignature(row)===expected[i];});}
+    if(correct(basic))return basic;
+    if(value.length>1800||count<2||count>4)return null;
+    var words=[],word="",color=false,re=/\\[cC]\[(?:[0-9]|[12]\d|3[01])\]|[\s\S]/g,m;
+    while((m=re.exec(value))!==null){
+        var v=m[0];
+        if(v.length>1){word+=v;color=!/\\[cC]\[0\]/i.test(v);continue;}
+        if(/\s/.test(v)&&!color){if(word){words.push(word);word="";}}else word+=v;
+    }
+    if(word)words.push(word);
+    if(color||words.length<count||words.length>180)return null;
+    var n=words.length,prefix=[0],marks=words.map(r65ColorSignature);
+    for(var i=0;i<n;i++)prefix.push(prefix[i]+words[i].replace(/\\[cC]\[\d+\]/g,"").length);
+    var average=(prefix[n]+n-count)/count,dp=[{cost:0,rows:[]}];
+    // Bounded word partition, with the source color signature as a hard
+    // per-row constraint. Never move a color across a native newline.
+    for(var row=0;row<count;row++){
+        var next=[];
+        for(var a=0;a<n;a++){
+            if(!dp[a])continue;
+            var sig="";
+            for(var b=a+1;b<=n-(count-row-1);b++){
+                if(marks[b-1])sig+=(sig?"\u0002":"")+marks[b-1];
+                if(sig!==expected[row]){
+                    if(expected[row].indexOf(sig)!==0)break;
+                    continue;
+                }
+                var width=prefix[b]-prefix[a]+b-a-1,cost=dp[a].cost+Math.pow(width-average,2);
+                if(!next[b]||cost<next[b].cost)next[b]={cost:cost,rows:dp[a].rows.concat([words.slice(a,b).join(" ")])};
+            }
+        }
+        dp=next;
+    }
+    var rows=dp[n]&&dp[n].rows;
+    if(correct(rows)){r65Stats.colorLayout++;return rows;}
+    return null;
+}
+function r65ColorCandidates(plan){
+    var values=[plan.flat],spaced=plan.cores.join(" ");
+    if(spaced!==plan.flat)values.push(spaced);
+    return values;
+}
+function r65ColorReady(raw){
+    var exact=r59ExactPage(raw);if(exact!==null)return exact;
+    var color=r57ColorPlan(raw);if(!color)return null;
+    var whole=cachedPart("ja",color.plain);
+    if(whole===null)return null;
+    return r57ColorJoin(color,whole,color.spans.map(function(s){
+        return isJapanese(s.text)?cachedPart("ja",s.text.trim()):s.text;
+    }));
+}
+function r65PageReady(plan){
+    var exact=r59ExactPage(plan.raw);if(exact!==null)return exact;
+    if(!r57ColorPlan(plan.flat)){
+        var flat=readyText("ja",plan.flat);return flat===null?null:r62JoinPage(plan,flat);
+    }
+    // Try every complete contextual key before the ordinary independent
+    // line/chunk fallback in readyText. Do not compose a flat fragment
+    // before checking a cached complete spaced sentence.
+    var variants=r65ColorCandidates(plan);
+    for(var i=0;i<variants.length;i++){
+        var value=r65ColorReady(variants[i]);
+        if(value===null)continue;
+        var out=r62JoinPage(plan,value);
+        if(out!==null){if(i)r65Stats.spacedReplay++;return out;}
+    }
+    return null;
+}
+var r65ColorJobs=new Map();
+function r65TranslateColorPage(plan,priority){
+    var old=r65PageReady(plan);if(old!==null)return Promise.resolve(old);
+    var key=plan.raw,job=r65ColorJobs.get(key);
+    if(job)return job;
+    if(r65ColorJobs.size>=96)return Promise.resolve(null);
+    var variants=r65ColorCandidates(plan);
+    function attempt(i){
+        if(i>=variants.length)return Promise.resolve(null);
+        var color=r57ColorPlan(variants[i]);
+        if(!color)return attempt(i+1);
+        return r57ColorTranslate(color,priority).then(function(value){
+            var out=r62JoinPage(plan,value);
+            return out!==null?out:attempt(i+1);
+        });
+    }
+    job=Promise.resolve().then(function(){return attempt(0);}).then(function(value){
+        r65ColorJobs.delete(key);return value;
+    },function(error){
+        r65ColorJobs.delete(key);r59Fault("COLOR_PAGE",error);return null;
+    });
+    r65ColorJobs.set(key,job);return job;
+}

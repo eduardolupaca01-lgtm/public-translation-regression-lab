@@ -1,0 +1,58 @@
+async function testR65ContextColorNames(){
+    const raw="友人が道を教えてくれたが\n町の案内人である\\c[18]ミリー\\c[0]も来てくれて…\n共に図書館へ向かう。";
+    const plain="友人が道を教えてくれたが 町の案内人であるミリーも来てくれて… 共に図書館へ向かう。";
+    const spanish="Un amigo nos indicó el camino, pero con la ayuda de la guía del pueblo, Miri, nos dirigimos juntos a la biblioteca.";
+    const f=fixture(0,{testHooks:true,batch:true,nativePaint:true,plugins:[{name:"Lunatlazur_ActorNameWindow",status:true,parameters:{}}],configure(c){
+        c.$dataSystem={locale:"ja_JP"};
+    }});
+    await wait(50);
+    const c=f.context,q=c.window.__IA_TRADUCTORA_TEST__;
+    q.r62Plan("\\n<ミリー>「おはようございます");
+    const plan=q.r62Plan(raw);
+    assert.ok(plan);
+    assert.equal(q.r58Prepare("ミリー").needed[0],"Miri");
+    assert.equal(q.r49Ready("ミリー"),"Miri","isolated colored name must equal the protected contextual spelling");
+    assert.equal(q.r59Cache(plain,spanish),true);
+    const output=q.r49Ready(raw);
+    assert.ok(output&&q.r58Valid(raw,output),"full spaced cached prose must be reusable");
+    assert.equal(output.split("\n").length,3);
+    assert.ok(!output.split("\n")[0].includes("\\c[")&&!output.split("\n")[2].includes("\\c["));
+    assert.ok(output.split("\n")[1].includes("\\c[18]Miri\\c[0]"));
+    assert.equal(output.replace(/\\c\[\d+\]/g,"").replace(/\s+/g," "),spanish);
+    assert.ok(q.r65Stats.colorLayout>0&&q.r65Stats.spacedReplay>0);
+    assert.equal(q.r65ColorRows(plan,"\\c[18]Miri\\c[0]"),null,"never drop rows or controls to force a result");
+    c.SceneManager._scene=new c.Scene_Map();
+    f.$gameMessage._texts=raw.split("\n");
+    const win=new c.Window_Message();
+    win.startMessage();
+    assert.equal(win.originalStarts,1);
+    assert.equal(f.$gameMessage._texts.join("\n"),raw);
+    assert.equal(win._textState.text,output.replace(/\\c\[/gi,"\x1bC["));
+    // Cold inference: an initially rejected contextual key must not hide
+    // a second complete, spaced response. No fabricated fragment result.
+    const replies={};
+    const g=fixture(5,{testHooks:true,batch:true,namedRpg:true,namedRpgV2:true,nativePaint:true,responses:replies,plugins:[{name:"Lunatlazur_ActorNameWindow",status:true,parameters:{}}],configure(c){
+        c.$dataSystem={locale:"ja_JP"};
+        function Interpreter(){this._index=0;this.calls=0;}
+        Interpreter.prototype.setup=function(list){this._list=list;this._index=0;this.calls++;};
+        Interpreter.prototype.command101=function(){this.calls++;return true;};
+        c.Game_Interpreter=Interpreter;
+    }});
+    await wait(50);
+    const cg=g.context,qg=cg.window.__IA_TRADUCTORA_TEST__;
+    qg.r62Plan("\\n<ミリー>「おはようございます");
+    const pg=qg.r62Plan(raw),flat=qg.r57ColorPlan(pg.flat).plain;
+    const first=qg.r60Wire(flat),second=qg.r60Wire(plain);
+    assert.notEqual(first,second);
+    replies[first]=flat;replies[second]=spanish;
+    const commands=[{code:101,parameters:["",0,0,2]},...raw.split("\n").map(v=>({code:401,parameters:[v]}))];
+    const saved=JSON.stringify(commands),i=new cg.Game_Interpreter();i.setup(commands);i.command101();
+    const deadline=Date.now()+4500;
+    while(Date.now()<deadline&&!qg.r49Ready(raw))await wait(25);
+    const recovered=qg.r49Ready(raw);
+    assert.equal(recovered,output,"cold and warm complete page must agree");
+    assert.equal(JSON.stringify(commands),saved);
+    assert.equal(i.calls,2);
+    assert.equal(g.posts.filter(p=>p.text===second).length,1);
+    console.log("R65_AUTHORED_NAME_COLOR_ROW_AND_SPACED_CACHE_NATIVE_PASS");
+}
