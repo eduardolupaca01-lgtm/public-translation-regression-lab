@@ -25,6 +25,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
           python -m pip install -r servidor_v2/renpy_video_folder/requirements-folder.txt
+      - name: Launcher path handling and diagnostic output
+        working-directory: servidor_v2/renpy_video_folder
+        run: python -m unittest -v test_launcher.py
       - name: Real OCR, recursive folder, direct lossless export, resume and lock
         working-directory: servidor_v2/renpy_video_folder
         run: python -m unittest -v test_folder.py
@@ -75,6 +78,9 @@ jobs:
           Remove-Item -LiteralPath (Join-Path $decoded $name) -Force
           python -c "import json,sys,pathlib; p=json.load(open('servidor_v2/tools/rpg_model_pins.json')); pathlib.Path(sys.argv[1]).write_text(json.dumps({'schema':'ia-servidor-renpy-v1','engine_sha256':{k:v['sha256'] for k,v in p['files'].items()}}),encoding='utf8')" (Join-Path $side "owner-v1.json")
           if ($LASTEXITCODE -ne 0) { throw "Fixture receipt" }
+      - name: Windows launcher path handling and diagnostic output
+        working-directory: servidor_v2/renpy_video_folder
+        run: python -m unittest -v test_launcher.py
       - name: Actual RapidOCR and verified OPUS through recursive export
         shell: pwsh
         run: |

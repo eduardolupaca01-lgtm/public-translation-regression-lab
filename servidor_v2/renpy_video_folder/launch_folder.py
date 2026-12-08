@@ -1,0 +1,113 @@
+"""Windows launcher: choose a directory without interpolating user paths in CMD."""
+from __future__ import annotations
+import codecs
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import traceback
+from pathlib import Path
+
+HERE=Path(__file__).resolve().parent
+
+def choose_folder():
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root=tk.Tk()
+        try:
+            root.withdraw()
+            root.attributes("-topmost",True)
+            root.update()
+            return filedialog.askdirectory(parent=root,title="R3 - Selecciona la carpeta de videos (gui)",mustexist=True)
+        finally:
+            root.destroy()
+    except Exception as exc:
+        print("Selector grafico no disponible:",exc,flush=True)
+        return input("Escribe solo la ruta de la carpeta (Enter cancela): ").strip().strip('"')
+
+def validate_folder(value):
+    if not value:return None
+    p=Path(value).expanduser().resolve()
+    if not p.is_dir() or p.parent==p:
+        raise ValueError("Selecciona una carpeta existente, no un archivo ni la raiz del disco")
+    if p.name.casefold().endswith("_r3_es"):
+        raise ValueError("Selecciona la carpeta original, no la carpeta de resultados")
+    return p
+
+def command(python,folder,option):
+    extra={"1":["--limit","1"],"2":["--scan-only"],"3":[],"4":["--limit","1","--backend","neural"]}
+    return [str(python),"-u",str(HERE/"folder_video.py"),str(folder),*extra[option]]
+
+def logline(log,message):
+    print(message,flush=True)
+    log.write(message+"\n");log.flush()
+
+def run_logged(argv,log):
+    env=os.environ.copy()
+    env.update(PYTHONUTF8="1",PYTHONIOENCODING="utf-8",PYTHONUNBUFFERED="1")
+    with subprocess.Popen([str(v) for v in argv],cwd=HERE,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc:
+        decoder=codecs.getincrementaldecoder("utf-8")("replace")
+        try:
+            while True:
+                data=proc.stdout.read1(4096)
+                if not data:break
+                s=decoder.decode(data)
+                sys.stdout.write(s);sys.stdout.flush()
+                log.write(s);log.flush()
+            s=decoder.decode(b"",final=True)
+            if s:
+                sys.stdout.write(s);sys.stdout.flush();log.write(s);log.flush()
+            return proc.wait()
+        except KeyboardInterrupt:
+            logline(log,"Cancelacion solicitada. Se espera el cierre del proceso actual.")
+            # The subprocess shares the console and receives Ctrl+C itself.
+            # Never delete the worker's lock or terminate unrelated processes.
+            return proc.wait()
+
+def main():
+    if hasattr(sys.stdout,"reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    with (HERE/"R3-ultimo-inicio.log").open("w",encoding="utf8") as log:
+        try:
+            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 2")
+            folder=validate_folder(choose_folder())
+            if folder is None:
+                logline(log,"Seleccion cancelada.");return 0
+            logline(log,"Carpeta: "+str(folder))
+            if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+                raise RuntimeError("FFmpeg y FFprobe deben estar en PATH; abre una terminal nueva")
+            req=HERE/"requirements-folder.txt"
+            script=HERE/"folder_video.py"
+            if not req.is_file() or not script.is_file():
+                raise RuntimeError("Faltan archivos. Descomprime el ZIP completo")
+            venv=HERE/".venv";python=venv/"Scripts"/"python.exe" if os.name=="nt" else venv/"bin"/"python"
+            if not python.is_file():
+                logline(log,"Creando entorno Python 3.11...")
+                code=run_logged([sys.executable,"-m","venv",venv],log)
+                if code or not python.is_file():raise RuntimeError("No se pudo crear el entorno")
+            marker=venv/"r3-folder-requirements.sha256"
+            digest=hashlib.sha256(req.read_bytes()).hexdigest()
+            if not marker.is_file() or marker.read_text("ascii").strip()!=digest:
+                logline(log,"Instalando o comprobando dependencias...")
+                code=run_logged([python,"-m","pip","install","-r",req],log)
+                if code:raise RuntimeError("Instalacion de dependencias fallo. Codigo "+str(code))
+                marker.write_text(digest,encoding="ascii")
+            else:logline(log,"Dependencias ya instaladas.")
+            print("\n1 - Traducir SOLO 1 video (prueba rapida)\n2 - Escanear todos los videos\n3 - Traducir todos los videos y subcarpetas\n4 - Traducir SOLO 1 video con LaMa opcional\n0 - Salir",flush=True)
+            while True:
+                option=input("Elige una opcion: ").strip()
+                if option in ("0","1","2","3","4"):break
+                print("Elige 0, 1, 2, 3 o 4.",flush=True)
+            if option=="0":return 0
+            code=run_logged(command(python,folder,option),log)
+            logline(log,"Codigo de salida: "+str(code))
+            logline(log,"Resultados: "+str(folder.with_name(folder.name+"_R3_ES")))
+            return code
+        except KeyboardInterrupt:
+            logline(log,"Cancelado por el usuario.");return 130
+        except Exception:
+            logline(log,traceback.format_exc());return 1
+
+if __name__=="__main__":raise SystemExit(main())
