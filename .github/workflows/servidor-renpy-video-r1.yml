@@ -1,0 +1,68 @@
+name: Servidor RenPy Video R1 experimental
+on:
+  push:
+    branches: [experimental/renpy-video-r1]
+    paths:
+      - 'servidor_v2/renpy_video/**'
+      - '.github/workflows/servidor-renpy-video-r1.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Read-only archive, timing, and stale source contracts
+        working-directory: servidor_v2/renpy_video
+        run: python -m unittest -v test_video_r1.py
+  real-ocr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install neutral fixture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg tesseract-ocr fonts-dejavu-core
+          python -m pip install -r servidor_v2/renpy_video/requirements.txt
+      - name: Real FFmpeg and Tesseract
+        working-directory: servidor_v2/renpy_video
+        run: python probe_ocr.py --backend tesseract
+      - name: Real FFmpeg and RapidOCR
+        working-directory: servidor_v2/renpy_video
+        run: python probe_ocr.py --backend rapid
+  candidate:
+    needs: [contracts, real-ocr]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stage independent pilot without game files or model weights
+        shell: pwsh
+        run: |
+          $stage=Join-Path $env:RUNNER_TEMP "Servidor-RenPy-Video-R1"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item servidor_v2/renpy_video/* $stage -Recurse
+          New-Item -ItemType Directory -Path (Join-Path $stage "worker") | Out-Null
+          Copy-Item servidor_v2/worker/IATraductora.py (Join-Path $stage "worker")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-RenPy-Video-R1-EXPERIMENTAL
+          path: ${{ runner.temp }}/Servidor-RenPy-Video-R1/
+          if-no-files-found: error
