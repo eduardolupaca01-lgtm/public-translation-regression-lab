@@ -1,0 +1,9 @@
+# Flash RA11 experimental — native AVM2 text and media diagnostics
+
+Base: verified RA10 implementation (f2cc34cfb3bf63cba9d85b211d42fa41b971938c). Only Flash components are changed. All media transfers remain exact and bounded.
+
+- Dynamic text metrics and bounds are compared in local coordinates; fitting uses measured font size, guarded device fallback, readable minimum and rollback rather than truncating. The status badge no longer consumes game mouse clicks; F10 remains.
+- The wrapper observes read-only StaticText objects. A live replacement is allowed only for an exact, single-style, unambiguous label from validated SWF inventory with opaque color and a simple unmasked 2D region. Its original object remains in place; the translated field occupies its native parent region, original alpha is suppressed, and cleanup restores it at scene changes. This changes the runtime display list for these selected symbols, not original SWF bytes or ActionScript. Complex/mixed/unsupported objects remain unmodified. Native first-visit pixel checks and transformed-field tests are required; never claim general game compatibility.
+- A missing loaded-root perspective is initialized at ADDED, before addedToStage, without overwriting a game-provided projection. This is a guarded wrapper compatibility attempt, not a full 3D emulation fix.
+- Missing media remains a genuine 404: no substitute animation, fabricated file, forced progression or change to the game's automatic/manual state. Separate numeric diagnostics cover NetStream stubs, undecoded frames and perspective errors. The installed Ruffle version is unchanged. Direct-root compatibility mode remains available and is not a dynamic translation mode.
+- Existing seven-engine and real OPUS package gates remain. Only synthetic fixture files are included in the repository.
