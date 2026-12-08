@@ -114,8 +114,8 @@ def _rapid_session_patch():
 
 class FolderOCR(FastOCR):
     """Use the same normalization/cache as R3 with Japanese PP-OCRv4."""
-    def __init__(self,lang,mode="cpu"):
-        self.lang=lang;self.mode=mode;self.cache=collections.OrderedDict()
+    def __init__(self,lang,mode="cpu",style="white"):
+        self.lang=lang;self.mode=mode;self.style=style;self.cache=collections.OrderedDict()
         self.providers={};self.fallback=None;self._build(mode=="gpu")
     def _build(self,gpu):
         import onnxruntime as ort
@@ -144,14 +144,34 @@ class FolderOCR(FastOCR):
                 p=sess.get_providers()[0]
                 if self.providers.get(attr)!=p:
                     self.providers[attr]=p;print("OCR",attr,"proveedor de sesion:",p,flush=True)
+    def _recognize(self,frame):
+        if self.style=="white":return super().__call__(frame)
+        # Real RGB input, not a white-only threshold. Preserve exact frame
+        # identity, and use the white profile only when recognition is weak.
+        import hashlib,re
+        key=(frame.shape,hashlib.blake2b(frame.tobytes(),digest_size=16).digest())
+        if key in self.cache:
+            self.cache.move_to_end(key);return self.cache[key]
+        self.ocr.white=False
+        try:
+            a=self.ocr(frame)
+            has_lang=lambda v: bool(v and (self.lang!="ja" or re.search(r"[\u3040-\u30ff\u3400-\u9fff]",v.text)))
+            if has_lang(a) and a.score>=.86:hit=a
+            else:
+                self.ocr.white=True;b=self.ocr(frame)
+                hit=max((v for v in (a,b) if v is not None),key=lambda v:(has_lang(v),v.score),default=None)
+        finally:self.ocr.white=True
+        self.cache[key]=hit
+        if len(self.cache)>64:self.cache.popitem(last=False)
+        return hit
     def __call__(self,frame):
-        try:result=super().__call__(frame)
+        try:result=self._recognize(frame)
         except Exception as e:
             if not self.dml:raise
             self.fallback=str(e)[:180]
             print("OCR DirectML fallo; continuando con CPU:",self.fallback,flush=True)
             self.ocr=None;gc.collect();self._build(False)
-            result=super().__call__(frame)
+            result=self._recognize(frame)
         self._inspect()
         return result
     def report(self):

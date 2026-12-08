@@ -30,7 +30,7 @@ jobs:
         run: python -m unittest -v test_launcher.py
       - name: Real OCR, recursive folder, direct lossless export, resume and lock
         working-directory: servidor_v2/renpy_video_folder
-        run: python -m unittest -v test_folder.py test_adaptive.py test_device.py
+        run: python -m unittest -v test_folder.py test_adaptive.py test_device.py test_recovery.py
       - name: Real LaMa fallback for previously rejected large hole
         working-directory: servidor_v2/renpy_video_folder
         run: python test_adaptive.py --real
@@ -92,7 +92,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Fixture receipt" }
       - name: Windows launcher path handling and diagnostic output
         working-directory: servidor_v2/renpy_video_folder
-        run: python -m unittest -v test_launcher.py test_adaptive.py
+        run: python -m unittest -v test_launcher.py test_adaptive.py test_recovery.py
       - name: Actual RapidOCR and verified OPUS through recursive export
         shell: pwsh
         run: |
@@ -146,6 +146,6 @@ jobs:
           Copy-Item servidor_v2/worker/IATraductora.py (Join-Path $stage "worker")
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-R3-VIDEO-FOLDER-FIX5-GPU-JA
+          name: Servidor-R3-VIDEO-FOLDER-FIX52-RECOVERY-GPU-JA
           path: ${{ runner.temp }}/R3-Video-Folder/
           if-no-files-found: error
