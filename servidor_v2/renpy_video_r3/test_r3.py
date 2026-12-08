@@ -16,7 +16,7 @@ def fixture(root):
     cues=[{"start":.4,"end":1.4,"rect":[.30,.88,.70,.98],"source":"Welcome home","target":"Bienvenido a casa."},{"start":1.9,"end":2.9,"rect":[.25,.88,.75,.98],"source":"See you tomorrow","target":"Hasta mañana."}]
     atomic(side/"subtitles.json",{"schema":"ia-renpy-video-r1","videos":{"clip.webm":{"sha256":digest,"container":"clip.webm","stamp":stamp(clip),"duration":4.01,"width":960,"height":540,"cues":cues}}})
     install_r1(root,game,side)
-    code=run(argparse.Namespace(root=str(root),limit=3,all=False,match=""))
+    code=run(argparse.Namespace(root=str(root),limit=3,all=False,match="",reuse_r1=True,backend="temporal",fps=4,top=.86,lang="en"))
     report=json.loads((root/SIDE/"report-r3.json").read_text("utf8"))
     assert code==0,report
     record=load(root)["clip.webm"];v=record[0]
@@ -33,7 +33,7 @@ def fixture(root):
             alpha=im[:,:,3];assert 0<np.count_nonzero(alpha)<.35*alpha.size
             assert np.all(im[:,:,:3][alpha==0]==0)
     # Reuse catalog without OCR, and do not modify the source.
-    assert run(argparse.Namespace(root=str(root),limit=3,all=False,match=""))==0
+    assert run(argparse.Namespace(root=str(root),limit=3,all=False,match="",reuse_r1=True,backend="temporal",fps=4,top=.86,lang="en"))==0
     assert sha(clip)==digest
     return clip,digest,record
 

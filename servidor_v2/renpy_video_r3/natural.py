@@ -8,8 +8,9 @@ import cv2
 import numpy as np
 if not Path(__file__).with_name("prepare.py").is_file():
     sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"renpy_video"))
-from prepare import inventory,read_json,plain_dir,plain_file,atomic,metadata,stamp,safe_rel
-SCHEMA="ia-renpy-video-r3-pilot1"
+from prepare import inventory,read_json,plain_dir,plain_file,atomic,metadata,stamp,safe_rel,OCR,Translator,recognize,export_srt
+from neural import Lama,ResearchVideo,SHA as LAMA_SHA
+SCHEMA="ia-renpy-video-r3-neural2"
 SIDE="IA Traductora RenPy Video R3"
 HOOK="ia_servidor_video_r3"
 R1="IA Traductora RenPy Video"
@@ -47,7 +48,7 @@ def consensus(frames,indices,box):
     chosen=np.unique(np.linspace(indices[0],indices[-1],min(12,len(indices)),dtype=int))
     hits=np.stack([glyph_core(frames[i],box) for i in chosen])
     return (hits.mean(axis=0)>=.55).astype(np.uint8)
-def repair(im,mask,donors):
+def repair(im,mask,donors,neural=None):
     """Copy only trustworthy exposed pixels; use Telea for small residual strokes."""
     out=im.copy();left=mask.astype(bool);total=int(left.sum());recovered=0
     if not total:return out,0,0
@@ -63,9 +64,9 @@ def repair(im,mask,donors):
         # Fast exact-position route for nearly static shots.
         if np.median(delta[both])<=2 and np.quantile(delta[both],.90)<=7:
             warped=other
-            den=cv2.blur(both.astype(np.float32),(15,15))
-            loc=cv2.blur(delta.astype(np.float32)*both,(15,15))/np.maximum(den,.01)
-            valid=(omask==0)&(den>.20)&(loc<=7)
+            den=cv2.blur(both.astype(np.float32),(41,41))
+            loc=cv2.blur(delta.astype(np.float32)*both,(41,41))/np.maximum(den,.01)
+            valid=(omask==0)&(den>.08)&(loc<=7)
         else:
             oc=cv2.inpaint(og,omask,3,cv2.INPAINT_TELEA)
             if np.median(delta[both])>35:continue
@@ -92,9 +93,13 @@ def repair(im,mask,donors):
     if remaining:
         lm=left.astype(np.uint8)
         # Reject large holes instead of painting an entire subtitle rectangle.
-        if cv2.distanceTransform(lm,cv2.DIST_L2,5).max()>9 or remaining>.20*mask.size:
-            raise ValueError("Hueco demasiado grande para el backend ligero")
-        filled=cv2.inpaint(out,lm,4,cv2.INPAINT_TELEA);out[left]=filled[left]
+        if neural is not None and remaining>=12:
+            filled=neural.fill(out,lm)
+        else:
+            if cv2.distanceTransform(lm,cv2.DIST_L2,5).max()>9 or remaining>.20*mask.size:
+                raise ValueError("Hueco demasiado grande para el backend ligero")
+            filled=cv2.inpaint(out,lm,4,cv2.INPAINT_TELEA)
+        out[left]=filled[left]
     assert np.array_equal(out[mask==0],im[mask==0])
     return out,recovered,remaining
 def decode_crop(file,roi,work,ffmpeg,ffprobe,duration):
@@ -121,7 +126,7 @@ def valid_cues(rec):
         rect_px(c["rect"],int(rec["width"]),int(rec["height"]))
         out.append(c);last=b
     return out
-def process_clip(file,rec,dest,work,ffmpeg,ffprobe):
+def process_clip(file,rec,dest,work,ffmpeg,ffprobe,backend='temporal',model=None):
     w,h,duration=metadata(file,ffprobe)
     if (w,h)!=(rec["width"],rec["height"]) or abs(duration-rec["duration"])>.25 or w>4096 or h>2160:raise ValueError("Geometria R1 distinta")
     cues=valid_cues(rec);pad=max(8,round(h*.012))
@@ -132,7 +137,7 @@ def process_clip(file,rec,dest,work,ffmpeg,ffprobe):
     if rw<16 or rh<16 or rh>h*.42:raise ValueError("Zona de subtitulos no compatible")
     roi=[x,y,rw,rh];times,frames=decode_crop(file,roi,work,ffmpeg,ffprobe,duration)
     rad=max(2,min(5,round(h*.0035)))
-    output=[];reviews=[];temporal=spatial=0
+    output=[];reviews=[];temporal=spatial=0;calls_before=getattr(model,'calls',0)
     local=[(max(0,b[0]-x),max(0,b[1]-y),min(rw,b[2]-x),min(rh,b[3]-y)) for b in boxes]
     @lru_cache(maxsize=32)
     def donor_mask(i):
@@ -153,17 +158,28 @@ def process_clip(file,rec,dest,work,ffmpeg,ffprobe):
                 reviews.append({"cue":j,"reason":"UNSTABLE_GLYPHS"});continue
             first,last=ids[0],ids[-1]+1;written=[];ct=cs=0
             try:
-                for i in range(first,last):
-                    im=frames[i];core=glyph_core(im,box)&allowed
-                    # Stable core covers holes from compression; dilation includes outline.
+                def mask_for(i):
+                    if not first<=i<last:return donor_mask(i)
+                    core=glyph_core(frames[i],box)&allowed
                     mask=grow(core|stable,rad)
                     if mask.sum()>.35*mask.size:raise ValueError("Mascara demasiado grande")
-                    candidates=[]
-                    for t in (times[i]-.20,times[i]+.20,times[i]-.55,times[i]+.55,times[first]-.08,times[last-1]+.08):
-                        k=min(len(times)-1,bisect.bisect_left(times,t))
-                        if k!=i and k not in candidates and abs(times[k]-times[i])<=.85:candidates.append(k)
-                    candidates.sort(key=lambda k:(int((donor_mask(k)&mask).sum()),abs(times[k]-times[i])))
-                    restored,a,b=repair(im,mask,[(frames[k],donor_mask(k)) for k in candidates[:4]])
+                    return mask
+                if backend in ("propainter","diffueraser"):
+                    seq=model.sequence(frames,first,last,mask_for)
+                else:seq=((i,None) for i in range(first,last))
+                for i,pred in seq:
+                    im=frames[i];mask=mask_for(i)
+                    if pred is not None:
+                        restored=im.copy();restored[mask>0]=pred[mask>0];a,b=0,int(mask.sum())
+                    elif backend=="lama":
+                        restored=model.fill(im,mask);a,b=0,int(mask.sum())
+                    else:
+                        candidates=[]
+                        for t in (times[i]-.20,times[i]+.20,times[i]-.55,times[i]+.55,times[first]-.08,times[last-1]+.08):
+                            k=min(len(times)-1,bisect.bisect_left(times,t))
+                            if k!=i and k not in candidates and abs(times[k]-times[i])<=.85:candidates.append(k)
+                        candidates.sort(key=lambda k:(int((donor_mask(k)&mask).sum()),abs(times[k]-times[i])))
+                        restored,a,b=repair(im,mask,[(frames[k],donor_mask(k)) for k in candidates[:4]],model if backend=="auto" else None)
                     rgba=np.zeros((rh,rw,4),np.uint8);rgba[:,:,:3][mask>0]=restored[mask>0];rgba[:,:,3]=mask*255
                     ok,png=cv2.imencode(".png",rgba,[cv2.IMWRITE_PNG_COMPRESSION,3])
                     if not ok:raise ValueError("PNG")
@@ -171,13 +187,13 @@ def process_clip(file,rec,dest,work,ffmpeg,ffprobe):
                 end=min(float(c["end"]),times[last] if last<len(times) else duration)
                 output.append({"start":times[first],"end":end,"first":first,"last":last,"rect":c["rect"],"target":c["target"]})
                 temporal+=ct;spatial+=cs
-            except (ValueError,cv2.error,OSError) as e:
+            except (ValueError,cv2.error,OSError,RuntimeError,subprocess.SubprocessError) as e:
                 for p in written:p.unlink(missing_ok=True)
                 reviews.append({"cue":j,"reason":str(e)[:160]})
     finally:
         donor_mask.cache_clear()
         del frames
-    return {"width":w,"height":h,"roi":roi,"times":times,"cues":output}, {"accepted":len(output),"review":reviews,"temporal_pixels":temporal,"spatial_pixels":spatial}
+    return {"width":w,"height":h,"roi":roi,"times":times,"cues":output}, {"accepted":len(output),"review":reviews,"temporal_pixels":temporal,"spatial_or_neural_pixels":spatial,"backend":backend,"neural_calls":getattr(model,"calls",0)-calls_before}
 def install(root,game,side):
     hook=folder(game/HOOK)
     code=Path(__file__).with_name("projection_r3.py").read_bytes()
@@ -200,61 +216,113 @@ def install(root,game,side):
             if not plain_file(p) or p.read_bytes()!=data:raise ValueError("Modulo R3 distinto: no se sobrescribe")
         else:
             with p.open("xb") as f:f.write(data)
+class Fresh:
+    def __init__(self,root,side,args,ffmpeg,ffprobe):
+        self.root=root;self.side=side;self.args=args;self.ffmpeg=ffmpeg;self.ffprobe=ffprobe
+        self.ocr=None;self.translate=None;self.mem=None
+        self.policy={"version":"r3-ocr-v2","fps":args.fps,"top":args.top,"lang":args.lang,"white":True}
+        self.ph=hashlib.sha256(json.dumps(self.policy,sort_keys=True).encode()).hexdigest()[:20]
+        self.cache=folder(side/"ocr");self.srt=folder(side/"srt")
+    def record(self,m,file,digest):
+        path=self.cache/(digest+"-"+self.ph+".json")
+        if path.exists():data=read_json(path)
+        else:
+            if self.ocr is None:self.ocr=OCR("rapid",self.args.lang,True)
+            data=recognize(file,self.ffmpeg,self.ffprobe,self.ocr,self.args.fps,self.args.top)
+            atomic(path,data)
+        if data["cues"] and self.translate is None:
+            self.translate=Translator(self.root,self.args.lang)
+            self.mempath=self.side/("translations-"+self.translate.identity+".json")
+            self.mem=read_json(self.mempath) if self.mempath.exists() else {}
+        cues=[];rejected=0
+        for c in data["cues"]:
+            source=c["source"];target=self.mem.get(source)
+            if not self.translate.valid(source,target):
+                target=self.translate(source)
+                if target is not None:self.mem[source]=target
+            if target is None:rejected+=1;continue
+            cues.append({**c,"target":target})
+        if self.mem is not None:atomic(self.mempath,self.mem)
+        if cues:export_srt(self.srt/(digest+".srt"),cues)
+        return {"sha256":digest,"container":m.source.relative_to(self.root/"game").as_posix(),"stamp":m.fingerprint,"duration":data["duration"],"width":data["width"],"height":data["height"],"cues":cues},{"recognized":len(data["cues"]),"translated":len(cues),"uncertain":data["uncertain"],"rejected":rejected,"samples":data["samples"],"origin":"R3"}
 def run(args):
     root=Path(args.root).resolve();game=root/"game";r1=root/R1
-    if not plain_dir(game) or not plain_dir(r1):raise ValueError("Selecciona el juego con resultados R1")
-    if (r1/"prepare.lock").exists() or any((root/"IA Traductora RenPy").glob("session-*.json")):raise ValueError("Cierra R1 y el juego")
-    source=read_json(r1/"subtitles.json")
-    if source.get("schema")!="ia-renpy-video-r1":raise ValueError("Catalogo R1 incompatible")
+    if not plain_dir(game):raise ValueError("Selecciona la carpeta principal del juego")
+    if (r1/"prepare.lock").exists() or any((root/"IA Traductora RenPy").glob("session-*.json")):raise ValueError("Cierra R1 y el juego; no borres un bloqueo activo")
+    if not plain_file(root/"IA Traductora RenPy"/"owner-v1.json") and not args.reuse_r1:raise ValueError("Instala primero la IA Traductora RenPy normal")
     ffmpeg=shutil.which("ffmpeg");ffprobe=shutil.which("ffprobe")
     if not ffmpeg or not ffprobe:raise ValueError("Faltan FFmpeg/FFprobe")
     side=folder(root/SIDE);hook=folder(game/HOOK);patches=folder(hook/"patches")
+    prior_r1={}
+    if args.reuse_r1 and plain_file(r1/"subtitles.json"):
+        data=read_json(r1/"subtitles.json")
+        if data.get("schema")=="ia-renpy-video-r1":prior_r1=data["videos"]
+    if args.backend in ("propainter","diffueraser"):
+        if not args.research_only or not args.model_repo or not args.model_python:raise ValueError("Modelo externo: requiere --research-only, --model-repo y --model-python; consulta licencias")
+        model=ResearchVideo(args.backend,args.model_repo,args.model_python,ffmpeg,args.fp16)
+    elif args.backend in ("auto","lama"):model=Lama(Path(__file__).resolve().parent/"models")
+    else:model=None
     lock=side/"prepare.lock"
     with lock.open("x") as f:f.write(str(os.getpid()))
     try:
         items,issues=inventory(game);by_name={m.name:m for m in items}
-        candidates=[(n,v) for n,v in source["videos"].items() if n in by_name and v.get("cues") and (not args.match or args.match.casefold() in n.casefold())]
-        candidates.sort(key=lambda p:("cinematic dialouge" not in p[0].casefold(),p[0].casefold()))
+        candidates=[m for m in items if not args.match or args.match.casefold() in m.name.casefold()]
+        candidates.sort(key=lambda m:("cinematic dialouge" not in m.name.casefold(),m.name.casefold()))
         selected=candidates if args.all else candidates[:args.limit]
-        if not selected:raise ValueError("No hay clips traducidos por R1 que coincidan")
-        manifest={"schema":SCHEMA,"videos":{}};report={"schema":SCHEMA,"available":len(candidates),"selected":len(selected),"inventory_issues":issues,"videos":{}}
+        if not selected:raise ValueError("No hay videos que coincidan")
+        fresh=Fresh(root,side,args,ffmpeg,ffprobe)
+        manifest={"schema":SCHEMA,"videos":{}};report={"schema":SCHEMA,"backend":args.backend,"ocr_policy":fresh.policy,"available":len(candidates),"selected":len(selected),"inventory_issues":issues,"videos":{}}
         prior=side/"natural.json"
         if prior.exists():
             old=read_json(prior)
-            if old.get("schema")!=SCHEMA:raise ValueError("Catalogo R3 incompatible")
-            manifest["videos"]={n:v for n,v in old["videos"].items() if n in by_name and n in source["videos"] and v.get("stamp")==by_name[n].fingerprint and re.fullmatch("[a-f0-9]{24}-[a-f0-9]{12}",str(v.get("folder","")))}
-        for index,(name,rec) in enumerate(selected,1):
-            m=by_name[name];tempdest=None
+            if old.get("schema")==SCHEMA:
+                manifest["videos"]={n:v for n,v in old["videos"].items() if n in by_name and v.get("stamp")==by_name[n].fingerprint and re.fullmatch("[a-f0-9]{24}-[a-f0-9]{12}",str(v.get("folder","")))}
+        for index,m in enumerate(selected,1):
+            name=m.name;tempdest=None;ocrstats={}
+            print(f"[{index}/{len(selected)}] Analizando {name}",flush=True)
             try:
-                if m.fingerprint!=rec["stamp"] or m.source.relative_to(game).as_posix()!=rec["container"]:raise ValueError("Origen cambiado desde R1")
-                key=hashlib.sha256(json.dumps([SCHEMA,rec],sort_keys=True).encode()).hexdigest()
-                existing=manifest["videos"].get(name,{})
-                if existing.get("key")==key and not existing.get("review") and re.fullmatch("[a-f0-9]{24}-[a-f0-9]{12}",str(existing.get("folder",""))) and existing.get("cues") and all(plain_file(patches/existing["folder"]/f"{i:06d}.png") for c in existing["cues"] for i in range(c["first"],c["last"])):
-                    report["videos"][name]={"status":"cached","accepted":len(existing["cues"])};continue
                 with tempfile.TemporaryDirectory(prefix="ia-video-r3-") as tmp:
-                    work=Path(tmp);file=work/("clip"+Path(name).suffix)
-                    if m.extract(file)!=rec["sha256"]:raise ValueError("Huella de video distinta")
+                    work=Path(tmp);file=work/("clip"+Path(name).suffix);digest=m.extract(file)
+                    if Path(name).suffix.lower()==".ogg":
+                        streams=json.loads(subprocess.check_output([ffprobe,"-v","error","-show_entries","stream=codec_type","-of","json",str(file)],timeout=40))
+                        if not any(s.get("codec_type")=="video" for s in streams["streams"]):
+                            report["videos"][name]={"status":"audio_only_excluded"};continue
+                    rec=prior_r1.get(name)
+                    if rec and rec.get("sha256")==digest and rec.get("stamp")==m.fingerprint and rec.get("container")==m.source.relative_to(game).as_posix():
+                        valid_cues(rec);ocrstats={"origin":"R1_verified","translated":len(rec["cues"])}
+                    else:rec,ocrstats=fresh.record(m,file,digest)
+                    if not rec["cues"]:
+                        manifest["videos"].pop(name,None)
+                        report["videos"][name]={"status":"review" if ocrstats.get("uncertain") or ocrstats.get("rejected") else "no_text_detected",**ocrstats};continue
+                    key=hashlib.sha256(json.dumps([SCHEMA,args.backend,LAMA_SHA,rec],sort_keys=True).encode()).hexdigest()
+                    existing=manifest["videos"].get(name,{})
+                    if args.backend not in ("propainter","diffueraser") and existing.get("key")==key and not existing.get("review") and re.fullmatch("[a-f0-9]{24}-[a-f0-9]{12}",str(existing.get("folder",""))) and existing.get("cues") and all(plain_file(patches/existing["folder"]/f"{i:06d}.png") for c in existing["cues"] for i in range(c["first"],c["last"])):
+                        report["videos"][name]={"status":"cached","accepted":len(existing["cues"]),**ocrstats};continue
                     ident=key[:24]+"-"+uuid.uuid4().hex[:12];tempdest=folder(patches/ident)
-                    data,stats=process_clip(file,rec,tempdest,work,ffmpeg,ffprobe)
+                    print("  Reconstruyendo letras con "+args.backend+"...",flush=True)
+                    data,stats=process_clip(file,rec,tempdest,work,ffmpeg,ffprobe,args.backend,model)
                     if data["cues"]:
-                        manifest["videos"][name]={**data,"key":key,"folder":ident,"review":stats["review"],"container":rec["container"],"stamp":rec["stamp"],"sha256":rec["sha256"]}
+                        manifest["videos"][name]={**data,"key":key,"folder":ident,"review":stats["review"],"container":rec["container"],"stamp":rec["stamp"],"sha256":digest}
                         tempdest=None
                     else:manifest["videos"].pop(name,None)
-                    report["videos"][name]={"status":"natural" if data["cues"] and not stats["review"] else "review",**stats}
-            except (ValueError,KeyError,TypeError,OSError,RuntimeError,cv2.error,subprocess.SubprocessError) as e:
-                manifest["videos"].pop(name,None);report["videos"][name]={"status":"error","reason":str(e)[:300]}
+                    report["videos"][name]={"status":"natural" if data["cues"] and not stats["review"] and not ocrstats.get("uncertain") and not ocrstats.get("rejected") else "review",**ocrstats,**stats}
+            except (ValueError,KeyError,TypeError,OSError,RuntimeError,cv2.error,subprocess.SubprocessError,ImportError) as e:
+                manifest["videos"].pop(name,None);report["videos"][name]={"status":"error","reason":str(e)[:300],**ocrstats}
             finally:
                 if tempdest is not None:shutil.rmtree(tempdest)
                 atomic(side/"natural.json",manifest);atomic(side/"report-r3.json",report)
-                print(f"[{index}/{len(selected)}] {report['videos'][name]['status']} {name}",flush=True)
+                print(f"[{index}/{len(selected)}] {report['videos'].get(name,{}).get('status','interrupted')} {name}",flush=True)
         if manifest["videos"]:install(root,game,side)
-        print(json.dumps({"selected":len(selected),"states":collections.Counter(v["status"] for v in report["videos"].values()),"installed":bool(manifest["videos"])},ensure_ascii=False),flush=True)
+        print(json.dumps({"selected":len(selected),"states":collections.Counter(v["status"] for v in report["videos"].values()),"installed":bool(manifest["videos"]),"neural_calls":getattr(model,"calls",0)},ensure_ascii=False),flush=True)
         return 2 if any(v["status"] in ("review","error") for v in report["videos"].values()) else 0
     finally:lock.unlink(missing_ok=True)
 def main():
     p=argparse.ArgumentParser();p.add_argument("root");p.add_argument("--limit",type=int,default=3);p.add_argument("--all",action="store_true");p.add_argument("--match",default="")
+    p.add_argument("--backend",choices=["auto","lama","temporal","propainter","diffueraser"],default="auto")
+    p.add_argument("--fps",type=int,choices=range(2,13),default=4);p.add_argument("--top",type=float,default=.86);p.add_argument("--lang",choices=["en","ja"],default="en")
+    p.add_argument("--reuse-r1",action="store_true");p.add_argument("--model-repo");p.add_argument("--model-python");p.add_argument("--research-only",action="store_true");p.add_argument("--fp16",action="store_true")
     a=p.parse_args()
-    if a.limit<1:p.error("limit debe ser positivo")
+    if a.limit<1 or not .60<=a.top<=.95:p.error("limit/top invalido")
     try:return run(a)
-    except (ValueError,OSError,KeyError,TypeError,RuntimeError) as e:print("R3 ERROR:",e,file=sys.stderr);return 1
+    except (ValueError,OSError,KeyError,TypeError,RuntimeError,ImportError) as e:print("R3 ERROR:",e,file=sys.stderr);return 1
 if __name__=="__main__":raise SystemExit(main())

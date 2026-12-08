@@ -2,7 +2,7 @@
 import bisect,json,math,re,stat,sys
 from pathlib import Path
 from collections import OrderedDict
-SCHEMA="ia-renpy-video-r3-pilot1"
+SCHEMA="ia-renpy-video-r3-neural2"
 SIDE="IA Traductora RenPy Video R3"
 HOOK="ia_servidor_video_r3"
 STATS={"painted":0,"gap":0,"starts":set(),"errors":0}
