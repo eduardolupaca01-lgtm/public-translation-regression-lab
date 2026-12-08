@@ -16,3 +16,5 @@ Referencias de implementación: Ren'Py 8.5.3, https://www.renpy.org/doc/html/mov
 
 ### Revisión del piloto
 La primera ejecución de OCR real pasó FFmpeg/Tesseract, pero RapidOCR rechazó parámetros de versión escritos como strings. Se usan los Enum definidos en su versión v3.10.0. Se excluyen los Ogg exclusivamente de audio mediante FFprobe, se validan ambos modelos antes de abrir OPUS y se revalidan resultados de memoria. El modo inventario no instala archivos.
+
+El paquete del piloto se publica solo si pasan las pruebas de inventario, OCR real y presentación Movie en el SDK oficial 8.5.3. El ensayo nativo usa texto español de referencia y el helper Text del cliente existente, no inferencia del juego comercial. No es una certificación de calidad semántica ni de cobertura de todos los vídeos.

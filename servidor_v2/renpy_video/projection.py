@@ -3,6 +3,7 @@ import bisect,json,math,os,re,stat,sys
 from pathlib import Path
 SCHEMA="ia-renpy-video-r1"
 SIDECAR="IA Traductora RenPy Video"
+STATS={"painted":0,"gap":0,"starts":set(),"errors":0}
 def safe_rel(s):
     return isinstance(s,str) and 0<len(s)<=1024 and not any(x in s for x in ("\\",":","\x00")) and all(x not in ("",".","..") for x in s.split("/"))
 def ordinary(p):
@@ -60,7 +61,9 @@ def install(engine):
             playing=engine.audio.music.get_playing(channel);record=catalog.get(playing)
             if record is None:return native
             pos=engine.audio.music.get_pos(channel);cue=cue_at(record,pos)
-            if cue is None:return native
+            if cue is None:
+                if pos is not None:STATS['gap']+=1
+                return native
             w,h=native.get_size()
             if w<120 or h<80:return native
             # Match verified video aspect; avoid covering a fallback or cropped sprite.
@@ -94,7 +97,11 @@ def install(engine):
             if tw>w or th>band:return native
             out=render_api.Render(w,h);out.blit(native,(0,0));out.blit(br,(0,y1))
             out.blit(tr,((w-tw)//2,y1+(band-th)//2))
+            STATS['painted']+=1
+            if len(STATS['starts'])<512:STATS['starts'].add(cue[0])
             return out
-        except Exception:return native
+        except Exception:
+            STATS['errors']+=1
+            return native
     render._ia_video_r1=True;cls.render=render
     return True

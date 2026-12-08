@@ -46,8 +46,35 @@ jobs:
       - name: Real FFmpeg and RapidOCR
         working-directory: servidor_v2/renpy_video
         run: python probe_ocr.py --backend rapid
+  native-renpy:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Official SDK 8.5.3 pinned and FFmpeg
+        shell: pwsh
+        run: |
+          $zip=Join-Path $env:RUNNER_TEMP "renpy-853.zip"
+          curl.exe --fail -L --retry 2 --max-time 300 "https://www.renpy.org/dl/8.5.3/renpy-8.5.3-sdk.zip" -o $zip
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() -ne "ff57648f9c04f27e381c48af6d8e3ee3cdec296bed4d3831f47f09b0a71b505e") { throw "SDK SHA mismatch" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation" }
+            "C:\ProgramData\chocolatey\bin" >> $env:GITHUB_PATH
+          }
+      - name: Genuine native Movie, caption interval and original hash
+        shell: pwsh
+        run: |
+          python servidor_v2/renpy_video/probe_native.py --sdk-root (Join-Path $env:RUNNER_TEMP "renpy-8.5.3-sdk") --client servidor_v2/cmd/servidor/renpy_assets/client.py
+          if ($LASTEXITCODE -ne 0) { throw "Native RenPy video" }
   candidate:
-    needs: [contracts, real-ocr]
+    needs: [contracts, real-ocr, native-renpy]
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
