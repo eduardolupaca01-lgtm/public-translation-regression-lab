@@ -30,7 +30,7 @@ def glyph_core(im,box):
     crop=im[y:y2,x:x2];out=np.zeros(im.shape[:2],np.uint8)
     if not crop.size:return out
     core=white_core(crop);gray=cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY)
-    n,labels,stats,_=cv2.connectedComponentsWithStats(core,8)
+    n,labels,stats,_=cv2.connectedComponentsWithStats(core,connectivity=8)
     dark=cv2.dilate((gray<110).astype(np.uint8),np.ones((7,7),np.uint8))
     good=np.zeros(core.shape,np.uint8);height=y2-y
     for i in range(1,n):
@@ -62,7 +62,10 @@ def repair(im,mask,donors):
         delta=np.abs(gray.astype(np.int16)-og.astype(np.int16))
         # Fast exact-position route for nearly static shots.
         if np.median(delta[both])<=2 and np.quantile(delta[both],.90)<=7:
-            warped=other;valid=(omask==0)&(cv2.blur(delta.astype(np.float32),(9,9))<=12)
+            warped=other
+            den=cv2.blur(both.astype(np.float32),(15,15))
+            loc=cv2.blur(delta.astype(np.float32)*both,(15,15))/np.maximum(den,.01)
+            valid=(omask==0)&(den>.20)&(loc<=7)
         else:
             oc=cv2.inpaint(og,omask,3,cv2.INPAINT_TELEA)
             if np.median(delta[both])>35:continue
@@ -89,7 +92,7 @@ def repair(im,mask,donors):
     if remaining:
         lm=left.astype(np.uint8)
         # Reject large holes instead of painting an entire subtitle rectangle.
-        if cv2.distanceTransform(lm,cv2.DIST_L2,5).max()>9 or remaining>.12*mask.size:
+        if cv2.distanceTransform(lm,cv2.DIST_L2,5).max()>9 or remaining>.20*mask.size:
             raise ValueError("Hueco demasiado grande para el backend ligero")
         filled=cv2.inpaint(out,lm,4,cv2.INPAINT_TELEA);out[left]=filled[left]
     assert np.array_equal(out[mask==0],im[mask==0])
@@ -154,7 +157,7 @@ def process_clip(file,rec,dest,work,ffmpeg,ffprobe):
                     im=frames[i];core=glyph_core(im,box)&allowed
                     # Stable core covers holes from compression; dilation includes outline.
                     mask=grow(core|stable,rad)
-                    if mask.sum()>.20*mask.size:raise ValueError("Mascara demasiado grande")
+                    if mask.sum()>.35*mask.size:raise ValueError("Mascara demasiado grande")
                     candidates=[]
                     for t in (times[i]-.20,times[i]+.20,times[i]-.55,times[i]+.55,times[first]-.08,times[last-1]+.08):
                         k=min(len(times)-1,bisect.bisect_left(times,t))
@@ -219,14 +222,14 @@ def run(args):
         if prior.exists():
             old=read_json(prior)
             if old.get("schema")!=SCHEMA:raise ValueError("Catalogo R3 incompatible")
-            manifest["videos"]=old["videos"]
+            manifest["videos"]={n:v for n,v in old["videos"].items() if n in by_name and n in source["videos"] and v.get("stamp")==by_name[n].fingerprint and re.fullmatch("[a-f0-9]{24}-[a-f0-9]{12}",str(v.get("folder","")))}
         for index,(name,rec) in enumerate(selected,1):
             m=by_name[name];tempdest=None
             try:
                 if m.fingerprint!=rec["stamp"] or m.source.relative_to(game).as_posix()!=rec["container"]:raise ValueError("Origen cambiado desde R1")
                 key=hashlib.sha256(json.dumps([SCHEMA,rec],sort_keys=True).encode()).hexdigest()
                 existing=manifest["videos"].get(name,{})
-                if existing.get("key")==key and existing.get("cues") and all(plain_file(patches/existing["folder"]/f"{i:06d}.png") for c in existing["cues"] for i in range(c["first"],c["last"])):
+                if existing.get("key")==key and not existing.get("review") and re.fullmatch("[a-f0-9]{24}-[a-f0-9]{12}",str(existing.get("folder",""))) and existing.get("cues") and all(plain_file(patches/existing["folder"]/f"{i:06d}.png") for c in existing["cues"] for i in range(c["first"],c["last"])):
                     report["videos"][name]={"status":"cached","accepted":len(existing["cues"])};continue
                 with tempfile.TemporaryDirectory(prefix="ia-video-r3-") as tmp:
                     work=Path(tmp);file=work/("clip"+Path(name).suffix)
@@ -234,7 +237,7 @@ def run(args):
                     ident=key[:24]+"-"+uuid.uuid4().hex[:12];tempdest=folder(patches/ident)
                     data,stats=process_clip(file,rec,tempdest,work,ffmpeg,ffprobe)
                     if data["cues"]:
-                        manifest["videos"][name]={**data,"key":key,"folder":ident,"container":rec["container"],"stamp":rec["stamp"],"sha256":rec["sha256"]}
+                        manifest["videos"][name]={**data,"key":key,"folder":ident,"review":stats["review"],"container":rec["container"],"stamp":rec["stamp"],"sha256":rec["sha256"]}
                         tempdest=None
                     else:manifest["videos"].pop(name,None)
                     report["videos"][name]={"status":"natural" if data["cues"] and not stats["review"] else "review",**stats}

@@ -1,0 +1,79 @@
+name: Servidor RenPy Video R3 Natural Temporal pilot
+on:
+  push:
+    branches: [experimental/renpy-video-r3]
+    paths:
+      - 'servidor_v2/renpy_video_r3/**'
+      - '.github/workflows/servidor-renpy-video-r3.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install local fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install -r servidor_v2/renpy_video_r3/requirements-r3.txt
+      - name: Temporal recovery, alpha locality, real WebM, cache and stale source
+        working-directory: servidor_v2/renpy_video_r3
+        run: python -m unittest -v test_r3.py
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Official SDK 8.5.3 pinned and FFmpeg
+        shell: pwsh
+        run: |
+          $zip=Join-Path $env:RUNNER_TEMP "renpy-853.zip"
+          curl.exe --fail -L --retry 2 --max-time 300 "https://www.renpy.org/dl/8.5.3/renpy-8.5.3-sdk.zip" -o $zip
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() -ne "ff57648f9c04f27e381c48af6d8e3ee3cdec296bed4d3831f47f09b0a71b505e") { throw "SDK SHA mismatch" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation" }
+            "C:\ProgramData\chocolatey\bin" >> $env:GITHUB_PATH
+          }
+          python -m pip install -r servidor_v2/renpy_video_r3/requirements-r3.txt
+          if ($LASTEXITCODE -ne 0) { throw "Python dependencies" }
+      - name: Native Movie alpha patch, R1 suppression, gaps and source integrity
+        shell: pwsh
+        run: |
+          python servidor_v2/renpy_video_r3/test_r3.py --sdk-root (Join-Path $env:RUNNER_TEMP "renpy-8.5.3-sdk") --client servidor_v2/cmd/servidor/renpy_assets/client.py
+          if ($LASTEXITCODE -ne 0) { throw "Native R3 video" }
+  candidate:
+    needs: [contracts, native]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Stage R3 independent pilot
+        shell: pwsh
+        run: |
+          $stage=Join-Path $env:RUNNER_TEMP "Servidor-RenPy-Video-R3"
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          foreach ($name in @("natural.py","projection_r3.py","Preparar R3.cmd","requirements-r3.txt","README.md")) {
+            Copy-Item (Join-Path "servidor_v2/renpy_video_r3" $name) $stage
+          }
+          Copy-Item servidor_v2/renpy_video/prepare.py $stage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-RenPy-Video-R3-NATURAL-PILOT
+          path: ${{ runner.temp }}/Servidor-RenPy-Video-R3/
+          if-no-files-found: error
