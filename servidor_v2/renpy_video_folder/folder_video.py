@@ -1,0 +1,165 @@
+"""R3 Folder: recursively detect, translate and export actual video files."""
+from __future__ import annotations
+import argparse,collections,hashlib,json,os,shutil,sys,tempfile,time
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+if not (HERE/"prepare.py").is_file():
+    sys.path.insert(0,str(HERE.parent/"renpy_video_r3"))
+    sys.path.insert(0,str(HERE.parent/"renpy_video"))
+from prepare import plain_dir,plain_file,sha,atomic,read_json,recognize,Translator,export_srt
+from natural import FastOCR
+from neural import Lama
+from direct_core import render,probe,video_stream
+VERSION="r3-folder-v1"
+VIDEO={".webm",".mp4",".mkv",".mov",".avi",".ogv",".ogg",".mpg",".mpeg",".m4v",".wmv",".flv",".ts",".m2ts",".3gp"}
+EXPORT={".webm",".mp4",".mkv",".mov"}
+def directory(p):
+    if p.exists() and not plain_dir(p):raise ValueError("Carpeta insegura: "+str(p))
+    p.mkdir(exist_ok=True,parents=True)
+    return p
+def inventory(root):
+    result=[];issues=[]
+    def err(e):issues.append(str(e))
+    for folder,dirs,names in os.walk(root,topdown=True,followlinks=False,onerror=err):
+        parent=Path(folder)
+        dirs[:]=sorted(d for d in dirs if plain_dir(parent/d) and not d.casefold().endswith("_r3_es"))
+        for n in sorted(names):
+            p=parent/n
+            if p.suffix.lower() in VIDEO:
+                if plain_file(p):result.append(p)
+                else:issues.append("No se sigue enlace: "+str(p.relative_to(root)))
+    return sorted(result,key=lambda p:("cinematic dialouge" not in p.as_posix().casefold(),p.relative_to(root).as_posix().casefold())),issues
+def model_root(p):
+    p=Path(p).resolve()
+    if p.name=="IA Traductora RenPy":p=p.parent
+    return p if plain_file(p/"IA Traductora RenPy"/"owner-v1.json") else None
+def find_models(root,explicit):
+    if explicit:
+        p=model_root(explicit)
+        if not p:raise ValueError("Selecciona la carpeta del juego con IA Traductora normal instalada")
+        return p
+    for p in [root,*root.parents]:
+        r=model_root(p)
+        if r:return r
+    settings=HERE/"model-location.json"
+    if plain_file(settings):
+        r=model_root(read_json(settings)["root"])
+        if r:return r
+    # Bounded search of adjacent folders, never scan the entire disk.
+    for parent in (root.parent,root.parent.parent):
+        try:
+            for p in sorted(parent.iterdir(),key=lambda p:p.name.casefold())[:120]:
+                if plain_dir(p):
+                    r=model_root(p)
+                    if r:return r
+        except OSError:pass
+    print("Primera vez: selecciona una instalacion normal de IA Traductora para usar sus modelos OPUS (solo lectura).",flush=True)
+    r=model_root(input("Carpeta del juego o IA Traductora RenPy: ").strip().strip('"'))
+    if not r:raise ValueError("No se encontro el modelo OPUS")
+    atomic(settings,{"root":str(r)})
+    return r
+def clean_text(c,target):
+    return {**c,"target":target}
+def run(args,translate_factory=None,ocr_factory=None):
+    root=Path(args.folder).expanduser().resolve()
+    if not plain_dir(root) or root.name.casefold().endswith("_r3_es"):raise ValueError("Selecciona una carpeta de videos originales")
+    out=root.with_name(root.name+"_R3_ES")
+    if out.resolve().is_relative_to(root) or root.is_relative_to(out.resolve()):raise ValueError("Salida insegura")
+    ffmpeg=shutil.which("ffmpeg");ffprobe=shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:raise ValueError("FFmpeg/FFprobe deben estar en PATH")
+    items,issues=inventory(root);print(f"Encontrados {len(items)} archivos multimedia en todas las subcarpetas.",flush=True)
+    directory(out);translated=directory(out/"Traducidos");review=directory(out/"Revision");cache=directory(out/"cache_r3");srt=directory(out/"SRT")
+    lock=out/"prepare.lock"
+    try:
+        with lock.open("x") as f:f.write(str(os.getpid()))
+    except FileExistsError:raise ValueError("Hay otra sesion o un bloqueo anterior en "+str(out)+". No borres un bloqueo activo.")
+    report_path=out/"informe.json";policy={"version":VERSION,"lang":args.lang,"fps":args.fps,"top":args.top,"backend":args.backend,"white":True}
+    ph=hashlib.sha256(json.dumps(policy,sort_keys=True).encode()).hexdigest()
+    report={"schema":VERSION,"source":str(root),"total":len(items),"policy":policy,"issues":issues,"videos":{}}
+    def publish():
+        report["counts"]=dict(collections.Counter(v["status"] for v in report["videos"].values()))
+        report["processed"]=len(report["videos"]);atomic(report_path,report)
+    try:
+        previous={}
+        if plain_file(report_path):
+            old=read_json(report_path)
+            if old.get("schema")==VERSION and old.get("source")==str(root):previous=old.get("videos",{})
+        # Preserve entries from other selections, not stale files removed from source.
+        names={p.relative_to(root).as_posix() for p in items}
+        report["videos"]={n:v for n,v in previous.items() if n in names and v.get("policy")==ph}
+        selected=[p for p in items if not args.match or args.match.casefold() in p.relative_to(root).as_posix().casefold()]
+        if args.limit:selected=selected[:args.limit]
+        report["selected"]=len(selected);publish()
+        ocr=None;translator=None;mem={};mp=None;model=None
+        if args.backend=="neural":model=Lama(HERE/"models")
+        for i,p in enumerate(selected,1):
+            rel=p.relative_to(root);name=rel.as_posix();tick=time.monotonic()
+            row={"policy":ph,"status":"error"};temp=None
+            print(f"[{i}/{len(selected)}] {name}",flush=True)
+            try:
+                digest=sha(p);row["source_sha256"]=digest;old=previous.get(name,{})
+                dest=translated/rel
+                if not args.scan_only and old.get("status")=="translated" and old.get("policy")==ph and old.get("source_sha256")==digest and plain_file(dest) and sha(dest)==old.get("output_sha256"):
+                    row=old;print("  Ya traducido, sin repetir.",flush=True);continue
+                info=probe(p,ffprobe)
+                if not video_stream(info):row["status"]="audio_only";continue
+                ck=cache/(digest+"-"+ph[:16]+".json")
+                if ck.exists():data=read_json(ck)
+                else:
+                    if ocr is None:ocr=ocr_factory(args.lang) if ocr_factory else FastOCR(args.lang)
+                    data=recognize(p,ffmpeg,ffprobe,ocr,args.fps,args.top);atomic(ck,data)
+                row.update(recognized=len(data["cues"]),uncertain=data["uncertain"],samples=data["samples"])
+                if not data["cues"]:
+                    row["status"]="review" if data["uncertain"] else "no_text_detected";continue
+                if args.scan_only:row["status"]="text_detected";continue
+                if p.suffix.lower() not in EXPORT:row.update(status="review",reason="Formato detectado; exportacion no validada");continue
+                if dest.exists():raise ValueError("Existe salida previa no verificada; no se sobrescribe")
+                if translator is None:
+                    translator=translate_factory() if translate_factory else Translator(find_models(root,args.models),args.lang)
+                    mp=cache/("translations-"+translator.identity+".json")
+                    if plain_file(mp):mem=read_json(mp)
+                cues=[];rejected=0
+                for c in data["cues"]:
+                    src=c["source"];target=mem.get(src)
+                    if not translator.valid(src,target):
+                        target=translator(src)
+                        if target is not None:mem[src]=target
+                    if target is None:rejected+=1
+                    else:cues.append(clean_text(c,target))
+                atomic(mp,mem);row.update(translated_cues=len(cues),rejected=rejected)
+                if cues:
+                    sp=srt/(str(rel)+".srt");directory(sp.parent);export_srt(sp,cues)
+                if rejected or data["uncertain"] or not cues:
+                    row.update(status="review",reason="OCR o traduccion incompletos; no se publica como traducido");continue
+                directory(dest.parent)
+                with tempfile.TemporaryDirectory(prefix="r3-folder-",dir=out,ignore_cleanup_errors=True) as tmp:
+                    work=Path(tmp);temp=work/("render"+p.suffix.lower())
+                    stats=render(p,temp,cues,ffmpeg,ffprobe,work,model,args.fps)
+                    if sha(p)!=digest:raise ValueError("Original cambio durante el proceso")
+                    if dest.exists():raise ValueError("Salida ya existe; no se sobrescribe")
+                    output_digest=sha(temp);os.replace(temp,dest)
+                    row.update(status="translated",output_sha256=output_digest,output=dest.relative_to(out).as_posix(),**stats)
+            except KeyboardInterrupt:
+                row.update(status="interrupted",reason="Cancelado por usuario")
+                raise
+            except Exception as e:
+                row.update(status="error",reason=f"{type(e).__name__}: {e}"[:500])
+                print("  Motivo:",row["reason"],flush=True)
+            finally:
+                row["seconds"]=round(time.monotonic()-tick,2)
+                report["videos"][name]=row;publish()
+                if row["status"] in ("review","error","interrupted"):
+                    rp=review/(str(rel)+".json");directory(rp.parent);atomic(rp,row)
+                print(f"  Estado: {row['status']}",flush=True)
+        publish()
+        print(json.dumps(report["counts"],ensure_ascii=False),flush=True);print("Resultados:",out,flush=True)
+        return 2 if issues or any(v["status"] in ("error","review","interrupted") for v in report["videos"].values()) else 0
+    finally:lock.unlink(missing_ok=True)
+def main():
+    p=argparse.ArgumentParser();p.add_argument("folder");p.add_argument("--limit",type=int,default=0);p.add_argument("--match",default="");p.add_argument("--lang",choices=["en","ja"],default="en");p.add_argument("--fps",type=int,choices=[4,6,8,12],default=6);p.add_argument("--top",type=float,default=.80);p.add_argument("--models");p.add_argument("--backend",choices=["fast","neural"],default="fast");p.add_argument("--scan-only",action="store_true")
+    args=p.parse_args()
+    if args.limit<0 or not 0<=args.top<=.95:p.error("limit/top invalidos")
+    try:return run(args)
+    except KeyboardInterrupt:print("Cancelado. Los videos completos y la cache se conservan.",flush=True);return 130
+    except Exception as e:print("R3 FOLDER ERROR:",e,file=sys.stderr);return 1
+if __name__=="__main__":raise SystemExit(main())
