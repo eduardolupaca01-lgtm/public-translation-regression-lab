@@ -40,9 +40,23 @@ def command(python,folder,option):
     extra={"1":["--limit","1"],"2":["--scan-only"],"3":[],"4":["--limit","1","--backend","neural"]}
     return [str(python),"-u",str(HERE/"folder_video.py"),str(folder),*extra[option]]
 
+def console_write(text):
+    """A legacy console must never terminate the worker for Unicode output."""
+    stream=sys.stdout
+    try:
+        stream.write(text)
+    except UnicodeEncodeError:
+        encoding=getattr(stream,"encoding",None) or "ascii"
+        # Escape only glyphs the console cannot represent. The log remains UTF-8.
+        stream.write(text.encode(encoding,"backslashreplace").decode(encoding))
+    stream.flush()
+
+def emit(log,text):
+    log.write(text);log.flush()
+    console_write(text)
+
 def logline(log,message):
-    print(message,flush=True)
-    log.write(message+"\n");log.flush()
+    emit(log,message+"\n")
 
 def run_logged(argv,log):
     env=os.environ.copy()
@@ -54,11 +68,10 @@ def run_logged(argv,log):
                 data=proc.stdout.read1(4096)
                 if not data:break
                 s=decoder.decode(data)
-                sys.stdout.write(s);sys.stdout.flush()
-                log.write(s);log.flush()
+                emit(log,s)
             s=decoder.decode(b"",final=True)
             if s:
-                sys.stdout.write(s);sys.stdout.flush();log.write(s);log.flush()
+                emit(log,s)
             return proc.wait()
         except KeyboardInterrupt:
             logline(log,"Cancelacion solicitada. Se espera el cierre del proceso actual.")
@@ -68,10 +81,10 @@ def run_logged(argv,log):
 
 def main():
     if hasattr(sys.stdout,"reconfigure"):
-        sys.stdout.reconfigure(errors="replace")
+        sys.stdout.reconfigure(errors="backslashreplace")
     with (HERE/"R3-ultimo-inicio.log").open("w",encoding="utf8") as log:
         try:
-            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 2")
+            logline(log,"R3 VIDEO FOLDER - Selector grafico Fix 3")
             folder=validate_folder(choose_folder())
             if folder is None:
                 logline(log,"Seleccion cancelada.");return 0

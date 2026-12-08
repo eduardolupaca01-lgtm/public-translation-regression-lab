@@ -2,15 +2,15 @@
 setlocal DisableDelayedExpansion
 pushd "%~dp0"
 if errorlevel 1 goto foldererror
-echo R3 VIDEO FOLDER - Fix 2
+echo R3 VIDEO FOLDER - Fix 3
 echo Selecciona la carpeta en la ventana del Explorador.
 if not exist "launch_folder.py" goto missing
 if exist ".venv\Scripts\python.exe" goto existing
-py -3.11 -u launch_folder.py
+py -3.11 -X utf8 -u launch_folder.py
 set "RESULT=%ERRORLEVEL%"
 goto finish
 :existing
-".venv\Scripts\python.exe" -u launch_folder.py
+".venv\Scripts\python.exe" -X utf8 -u launch_folder.py
 set "RESULT=%ERRORLEVEL%"
 goto finish
 :missing

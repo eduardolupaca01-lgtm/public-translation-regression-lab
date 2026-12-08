@@ -1,6 +1,7 @@
 import io,sys,tempfile,unittest
+from contextlib import redirect_stdout
 from pathlib import Path
-from launch_folder import command,validate_folder,run_logged
+from launch_folder import command,validate_folder,run_logged,logline
 
 class Launcher(unittest.TestCase):
     def test_argument_paths(self):
@@ -25,5 +26,30 @@ class Launcher(unittest.TestCase):
         code=run_logged([sys.executable,"-c","import sys; print(sys.argv[1]); sys.exit(7)",sample],log)
         self.assertEqual(code,7)
         self.assertIn(sample,log.getvalue())
+
+    def test_legacy_cp1252_preserves_unicode_and_exit_code(self):
+        # Reproduce the exact Windows CI failure even on UTF-8 Linux.
+        raw=io.BytesIO()
+        console=io.TextIOWrapper(raw,encoding="cp1252",errors="strict",write_through=True)
+        log=io.StringIO()
+        sample="gui (prueba) & ! 日本語 — español"
+        try:
+            with redirect_stdout(console):
+                logline(log,"Carpeta: "+sample)
+                code=run_logged([sys.executable,"-c","import sys; print(sys.argv[1]); sys.exit(7)",sample],log)
+            self.assertEqual(code,7)
+            self.assertEqual(log.getvalue().count(sample),2)
+            self.assertIn(b"\\u65e5",raw.getvalue())
+            self.assertIn("español".encode("cp1252"),raw.getvalue())
+        finally:console.detach()
+
+    def test_real_subprocess_with_unicode_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"gui (prueba) & ! 日本語"
+            p.mkdir()
+            log=io.StringIO()
+            code=run_logged([sys.executable,"-c","import pathlib,sys; p=pathlib.Path(sys.argv[1]); assert p.is_dir(); print(p.name)",str(p)],log)
+            self.assertEqual(code,0)
+            self.assertIn(p.name,log.getvalue())
 
 if __name__=="__main__":unittest.main()

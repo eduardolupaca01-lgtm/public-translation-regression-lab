@@ -10,3 +10,6 @@ Recuperacion temporal localizada, flujo bidireccional, Telea para trazos residua
 
 ## Verificacion
 CI usa material sintetico neutral, incluyendo OCR real, OPUS local fijado, audio copiado, archivos anidados de mismo nombre, reanudacion y ausencia de cambios del original. La prueba directa anterior usaba tiempos y traducciones revisados manualmente; esta ruta automatica tiene que validarse en clips reales. No se publican recursos de juegos ni pesos OPUS.
+
+### Fix 3
+El registro se escribe primero en UTF-8. Una consola antigua CP1252 que no pueda representar caracteres japoneses los muestra escapados sin interrumpir la traduccion; el archivo de diagnostico conserva el texto completo. Se prueba la salida con una consola CP1252 estricta y un subproceso real que recibe una ruta Unicode.
