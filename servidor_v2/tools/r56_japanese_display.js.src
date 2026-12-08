@@ -1,0 +1,159 @@
+// R56: typed RPG display terminology, phonetic readings, and verified title sprites.
+var r56Lex=__LEX__,r56Stats={fixed:0,ruby:0,titles:0,denied:0};
+var r56RoleNouns={"体育教師":["profesor de educación física","profesores de educación física"],"体育の先生":["profesor de educación física","profesores de educación física"],"担任":["profesor tutor","profesores tutores"],"担任教師":["profesor tutor","profesores tutores"],"校長":["director","directores"],"学園長":["director de la academia","directores de la academia"],"教頭":["subdirector","subdirectores"],"教師":["profesor","profesores"],"教員":["docente","docentes"],"部員":["miembro del club","miembros del club"]};
+Object.keys(r56RoleNouns).forEach(function(k){r54Lex.nouns[k]=r56RoleNouns[k];});
+function r56Digits(v){return v.replace(/[０-９]/g,function(c){return String(c.charCodeAt(0)-65296);});}
+function r56Fixed(raw){
+    if(typeof raw!=="string"||raw.length>450)return null;
+    if(Object.prototype.hasOwnProperty.call(r56Lex,raw))return r56Lex[raw];
+    var m=/^(手札|山札|捨て札|捨札)([ \u3000]*)([（(])([0-9０-９]{1,6})([）)])$/.exec(raw);
+    if(m&&((m[3]==="("&&m[5]===")")||(m[3]==="（"&&m[5]==="）")))return r56Lex[m[1]]+m[2]+m[3]+r56Digits(m[4])+m[5];
+    m=/^((?:\\|\x1b)(?:AC|AL|AR)(?![A-Za-z])[ \t]*)(.+)$/i.exec(raw);
+    if(m){var body=r56Fixed(m[2]);return body===null?null:m[1]+body;}
+    m=/^([0-9０-９]{1,3})ターンに選べるカードは((?:\\c\[\d{1,3}\])?)([0-9０-９]{1,3})枚((?:\\c\[\d{1,3}\])?)まで(。)?$/i.exec(raw);
+    if(m&&!!m[2]===!!m[4])return "Puedes elegir hasta "+m[2]+r56Digits(m[3])+" cartas"+m[4]+" por cada "+r56Digits(m[1])+" turno"+(r56Digits(m[1])==="1"?"":"s")+(m[5]?".":"");
+    m=/^(?:本作は)?「([A-Za-z])」キーで文章をスキップ(。)?$/.exec(raw);
+    if(m)return "Pulsa 「"+m[1]+"」 para saltar el texto"+(m[2]?".":"");
+    m=/^(【)([0-9０-９]{1,3})枚目選択中(】)$/.exec(raw);
+    if(m)return m[1]+"Seleccionando carta "+r56Digits(m[2])+m[3];
+    m=/^([0-9０-９]{1,6}|\\v\[\d{1,6}\])ダメージ((?:\\c\[\d{1,3}\])?レア[：:](?:\\c\[\d{1,3}\])?[★☆]{1,5})?$/i.exec(raw);
+    if(m)return r56Digits(m[1])+" de daño"+(m[2]?" "+m[2].replace(/レア[：:]/,"Rareza: "):"");
+    m=/^カードの威力が([0-9０-９]{1,4})アップ(。)?$/.exec(raw);
+    if(m)return "El poder de la carta aumenta en "+r56Digits(m[1])+(m[2]?".":"");
+    return null;
+}
+function r56Semantic(raw,out){
+    if(typeof raw!=="string"||typeof out!=="string")return false;
+    // Only strong contradictions in an explicitly card-related field.
+    if(!/(?:カード|デッキ|ドロー|手札|山札|捨て札|捨札)/.test(raw))return false;
+    if(/山札/.test(raw)&&!/[山峰岳]/.test(raw.replace(/山札/g,""))&&/\bmonta(?:ña|ñas)\b/i.test(out))return true;
+    if(/(?:手札|山札|捨て札|捨札)/.test(raw)&&!/(?:札束|紙幣|切符|チケット|ラベル|名札|値札)/.test(raw)&&/\b(?:billetes?|etiquetas?)\b/i.test(out))return true;
+    return /(?:捨て札|捨札)/.test(raw)&&!/(?:子犬|仔犬|犬|子猫|猫)/.test(raw)&&/\bcachorritos?\b/i.test(out);
+}
+// Only the documented PANDA_RubyText dialect; never parse arbitrary braces.
+function r56RubyPlan(raw){
+    if(!pluginEnabled(/^PANDA_RubyText$/)||typeof raw!=="string"||raw.length>1800||csvExecutableSyntax(raw))return null;
+    var pairs=[],body=raw.replace(/\{([\u3400-\u9fff々]{1,24})\|([ぁ-ゖァ-ヶー]{1,32})\}/g,function(_,base,kana){
+        pairs.push([base,kana]);return base;
+    });
+    if(!pairs.length||pairs.length>32||/[{}]/.test(body))return null;
+    return {body:body,pairs:pairs};
+}
+function r56LearnRuby(raw){
+    var plan=r56RubyPlan(raw);if(!plan)return null;
+    plan.pairs.forEach(function(pair){
+        var key=pair[0],value=romanizeKana(pair[1]);if(!value)return;
+        // Hepburn without macrons is easier to render in legacy fonts.
+        if(/ょう|ょう$/.test(pair[1]))value=value.replace(/you/g,"yo");
+        if(!Object.prototype.hasOwnProperty.call(authoredKanaReadings,key)){
+            if(Object.keys(authoredKanaReadings).length<2048)authoredKanaReadings[key]=value;
+        }else if(authoredKanaReadings[key]!==value)authoredKanaReadings[key]=null;
+    });
+    r56Stats.ruby++;return plan;
+}
+// Index phonetic readings from ordinary authored event messages before
+// the translation queue reaches them. Never read executable fields as text.
+var r56ReadingScan=false;
+function r56ReadRubyCatalog(){
+    if(r56ReadingScan||!pluginEnabled(/^PANDA_RubyText$/))return;
+    r56ReadingScan=true;
+    var dir=path.join(content,"data");
+    r54ReadAsset(dir,path.join(dir,"CommonEvents.json"),8*1024*1024).then(function(raw){
+        if(!raw)return;
+        var data;
+        try{data=JSON.parse(raw.toString("utf8").replace(/^\uFEFF/,""));}catch(_){return;}
+        if(!Array.isArray(data)||data.length>10000)return;
+        var row=0,at=0,examined=0;
+        function slice(){
+            var start=Date.now(),count=0;
+            while(row<data.length&&examined<100000&&count++<256&&Date.now()-start<6){
+                var list=data[row]&&data[row].list;
+                if(!Array.isArray(list)||at>=list.length){row++;at=0;continue;}
+                var command=list[at++];examined++;
+                if(!command||command.code!==401||!Array.isArray(command.parameters))continue;
+                var body=command.parameters[0];
+                if(typeof body==="string"&&body.indexOf("{")>=0)r56LearnRuby(body);
+            }
+            if(row<data.length&&examined<100000)setTimeout(slice,0);
+        }
+        slice();
+    }).catch(function(){state.errors++;});
+}
+// A fixed protagonist is admitted only by independently verified original
+// database files. Other actor 1 values and name-entry windows stay protected.
+var r56StaticActor=false,r56ProfilePromise=null,r56TitleChecks=Object.create(null),r56TitlePainted=new WeakSet();
+var r56Profile={system:"78fff1f8047adc87d112e4cddb368dd3027e409c55643e9107c1e7534ae1dd3c",actors:"413bf98351e29fd2cccc778c622c99d602930a4b0409835fffb3f6282e329063",titles:{
+ "Command_0":{sha:"a12fe5a9d5d0b029913f6a6988e560af65858e0716ea193ec18a12dc9674fbeb",w:83,text:"Nueva partida"},
+ "Command_1":{sha:"1305657e031a5828abfd1e3463bd90c84d0be59e92efdda29fc6fc5fda84828c",w:85,text:"Continuar"},
+ "Command_2":{sha:"b01a074db97c444f49a14bb33e945a2de1c0f57b2b18186895b62ebe5dd4b4d3",w:98,text:"Opciones"}}};
+function r56Hash(bytes){return crypto.createHash("sha256").update(bytes).digest("hex");}
+function r56ResolveProfile(){
+    if(r56ProfilePromise)return r56ProfilePromise;
+    var dir=path.join(content,"data");
+    r56ProfilePromise=r54ReadAsset(dir,path.join(dir,"System.json"),4*1024*1024).then(function(bytes){
+        if(!bytes||r56Hash(bytes)!==r56Profile.system)return false;
+        return r54ReadAsset(dir,path.join(dir,"Actors.json"),4*1024*1024).then(function(actors){
+            r56StaticActor=!!actors&&r56Hash(actors)===r56Profile.actors;
+            return true;
+        });
+    }).catch(function(){return false;});
+    return r56ProfilePromise;
+}
+function r56FixedPlayer(raw){
+    if(!r56StaticActor||inputFormActive()||!r48JapaneseLocale())return false;
+    try{return !!($dataActors&&$dataActors[1]&&$dataActors[1].name===raw&&/^[ぁ-ゖァ-ヶー]{2,30}$/.test(raw));}catch(_){return false;}
+}
+function r56TitlePaint(bitmap,item){
+    if(!bitmap||!item||bitmap.width!==item.w||bitmap.height!==60||r56TitlePainted.has(bitmap))return false;
+    var ctx=bitmap.context;if(!ctx||typeof ctx.strokeText!=="function"||typeof ctx.clearRect!=="function")return false;
+    var old=ctx.getImageData(0,0,bitmap.width,bitmap.height);
+    try{
+        ctx.save();
+        try{
+            ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";ctx.textAlign="center";ctx.textBaseline="middle";
+            ctx.shadowBlur=0;ctx.shadowOffsetX=0;ctx.shadowOffsetY=0;ctx.lineJoin="round";ctx.lineWidth=3;
+            for(var frame=0;frame<2;frame++){
+                ctx.save();
+                try{
+                    ctx.beginPath();ctx.rect(0,30*frame,bitmap.width,30);ctx.clip();
+                    ctx.clearRect(0,30*frame,bitmap.width,30);
+                    var fit=r54Fit(ctx,item.text,bitmap.width-4,26,20);
+                    ctx.font="bold "+fit.size+"px Arial, sans-serif";ctx.strokeStyle="#ffffff";
+                    ctx.fillStyle=frame===0?"#b04b9a":"#555555";
+                    fit.lines.forEach(function(line,i){
+                        var y=frame*30+15+(i-(fit.lines.length-1)/2)*fit.size;
+                        ctx.strokeText(line,bitmap.width/2,y,bitmap.width-5);
+                        ctx.fillText(line,bitmap.width/2,y,bitmap.width-5);
+                    });
+                }finally{ctx.restore();}
+            }
+        }finally{ctx.restore();}
+        if(bitmap._baseTexture&&typeof bitmap._baseTexture.update==="function")bitmap._baseTexture.update();
+        if(typeof bitmap._setDirty==="function")bitmap._setDirty();
+        r56TitlePainted.add(bitmap);r56Stats.titles++;return true;
+    }catch(_){ctx.putImageData(old,0,0);return false;}
+}
+function r56InstallTitle(){
+    r56ResolveProfile();r56ReadRubyCatalog();
+    if(!pluginEnabled(/^MOG_TitleCommands$/)||typeof ImageManager==="undefined"||typeof ImageManager.loadTitle2!=="function"||ImageManager.loadTitle2._iaR56)return;
+    var original=ImageManager.loadTitle2;
+    var wrapped=function(name){
+        var bitmap=original.apply(this,arguments),item=r56Profile.titles[name];
+        if(!item||!bitmap||!Object.prototype.hasOwnProperty.call(r56Profile.titles,name))return bitmap;
+        if(!r56TitleChecks[name]){
+            r56TitleChecks[name]=r56ResolveProfile().then(function(ok){
+                if(!ok)return false;
+                var dir=path.join(content,"img","titles2");
+                return r54ReadAsset(dir,path.join(dir,name+".png_"),1024*1024).then(function(bytes){return !!bytes&&r56Hash(bytes)===item.sha;});
+            }).catch(function(){return false;});
+        }
+        r56TitleChecks[name].then(function(ok){
+            if(!ok){r56Stats.denied++;return;}
+            var paint=function(){if(!inputFormActive())r56TitlePaint(bitmap,item);};
+            if(typeof bitmap.isReady==="function"&&bitmap.isReady())paint();
+            else if(typeof bitmap.addLoadListener==="function")bitmap.addLoadListener(paint);
+        }).catch(function(){state.errors++;});
+        return bitmap;
+    };
+    wrapped._iaR56=true;ImageManager.loadTitle2=wrapped;
+}

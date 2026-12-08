@@ -1,0 +1,39 @@
+async function testR63JapaneseCoverage(){
+    const f=fixture(0,{testHooks:true,batch:true,nativePaint:true,nativeWidth:430,plugins:[
+        {name:"Lunatlazur_ActorNameWindow",status:true,parameters:{}}
+    ],configure(c){
+        c.$dataSystem={locale:"ja_JP"};c.$dataActors=[null,{id:1,name:"ミナ"}];
+        c.Bitmap.prototype.measureTextWidth=function(t){return String(t).length*this.fontSize/2;};
+    }});
+    await wait(50);
+    const q=f.context.window.__IA_TRADUCTORA_TEST__;
+    q.r57Header("ミナ：\n「こんにちは」",true);
+    assert.equal(q.r63NameCall("…ミナ？"),"…Mina？");
+    assert.equal(q.r63NameCall("…ミナに会う？"),null);
+    assert.equal(q.r63NameCall("…未知の言葉？"),null);
+    const page="\\n<ミナ>「…ミナ？";
+    assert.equal(q.r49Ready(page),"\\n<ミナ>「…Mina？");
+    const raw="「明日は公園に行き\n　友人と話します";
+    const plan=q.r62Plan(raw);
+    assert.ok(plan&&plan.flat==="明日は公園に行き友人と話します");
+    assert.equal(q.r59Cache(plan.flat,"Mañana iré al parque y hablaré con un amigo."),true);
+    const result=q.r49Ready(raw);
+    assert.ok(result&&result.startsWith("「")&&result.includes("\n　")&&result.includes("amigo"));
+    const c=f.context;
+    c.SceneManager._scene=new c.Scene_Map();
+    f.$gameMessage._texts=raw.split("\n");
+    const win=new c.Window_Message();win.startMessage();
+    const visible=win._textState.text,available=win.contents.width-168-4;
+    assert.equal(visible.replace(/\s+/g," ").trim(),result.replace(/\s+/g," ").trim(),"native layout retains every word");
+    assert.ok(visible.split("\n").every(v=>win.contents.measureTextWidth(v)<=available),"actual native text state fits its width");
+    assert.equal(win.originalStarts,1);assert.equal(win._textState.index,0);
+    assert.equal(f.$gameMessage._texts.join("\n"),raw,"contextual source remains original");
+    assert.ok(q.r63Stats.fit>=1);
+    assert.equal(q.r63FitRows("Uno dos tres cuatro cinco\nseis siete",22,2,v=>v.length).join(" ").replace(/\s+/g," "),
+                 "Uno dos tres cuatro cinco seis siete");
+    assert.ok(q.r63FitRows("Uno dos tres cuatro cinco\nseis siete",22,2,v=>v.length).every(v=>v.length<=22));
+    assert.equal(q.r63FitRows("Una palabra extremadamente larga",10,1,v=>v.length),null);
+    assert.equal(q.r63FitRows("Texto \\V[1]",80,1,v=>v.length),null);
+    assert.ok(!f.posts.some(p=>p.text==="…ミナ？"),"name-only speech does not need neural inference");
+    console.log("R63_NAME_ONLY_UNADORNED_CONTEXT_AND_PIXEL_LAYOUT_PASS");
+}

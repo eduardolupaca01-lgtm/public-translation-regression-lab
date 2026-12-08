@@ -1,0 +1,64 @@
+async function testR50Fix1BattlePictureAndOrnaments(){
+    const root=path.join("/tmp","servidor-r50-fix1"),data=path.join(root,"data");
+    const folder=path.join(root,"IA Traductora",".local","Rpg","cache"),journal=path.join(folder,"translations-ja-en-es-v2.jsonl");
+    const warm="120センチの旗♥が風で揺れます♥",warmEs="La bandera de 120 centímetros♥ ondea al viento♥";
+    const cold="あっ❤　宝箱を見つけました❤",coldEs="Ah❤ Encontré un cofre❤";
+    const obsolete="新しい道を見つけました☆",obsoleteEs="Encontré un nuevo camino☆";
+    const ignored="内部の設定を変更する。";
+    const state={files:{},dirs:{[data]:true,[folder]:true}};
+    state.files[journal]=JSON.stringify({schema:"ia-traductora-cache-v2",source:"ja",original:warm,translated:warmEs,composed:false})+"\n";
+    state.files[path.join(data,"System.json")]=JSON.stringify({locale:"ja_JP",startMapId:1});
+    const marked=(text)=>[{code:108,parameters:["<BattlePictureLog>"]},{code:408,parameters:[text]},{code:231,parameters:[1,"Fixture"]}];
+    const eventList=marked(warm).concat([{code:108,parameters:["ordinary note"]},{code:408,parameters:[ignored]},{code:231,parameters:[1,"Fixture"]}]);
+    state.files[path.join(data,"Map001.json")]=JSON.stringify({events:[null,{pages:[{list:eventList}]}]});
+    const f=fixture(60,{root,mz:true,fsState:state,plugins:[{name:"BattlePictureLog",status:true,parameters:{}}],batch:true,testHooks:true,nativePaint:true,
+        responses:{[cold]:coldEs,[obsolete]:obsoleteEs},configure(c){
+        // Independent mock of the public native surface contract: styled
+        // logs call createTextState/processAllText, never drawTextEx.
+        function Window_BattleLog(){this._lines=[];this._styles=[];this.contents=new c.Bitmap(640,160);this.drawn=[];this.waits=0;this.visible=true;}
+        Window_BattleLog.prototype=Object.create(c.Window_Base.prototype);
+        Window_BattleLog.prototype.constructor=Window_BattleLog;
+        Window_BattleLog.prototype.createTextState=function(raw,x,y,w){return {text:raw,x:x,y:y,width:w};};
+        Window_BattleLog.prototype.processAllText=function(t){this.drawn.push({text:t.text,color:this.contents.textColor,x:t.x,y:t.y,width:t.width});};
+        Window_BattleLog.prototype.drawLineText=function(i){
+            const old=this.contents.textColor;this.contents.textColor=this._styles[i].textColor;
+            try{return this.processAllText(this.createTextState(this._lines[i],3,i*32,600));}
+            finally{this.contents.textColor=old;}
+        };
+        Window_BattleLog.prototype.refresh=function(){this._lines.forEach((_,i)=>this.drawLineText(i));};
+        Window_BattleLog.prototype.addBattlePictureLogText=function(raw,style){this._lines.push(raw);this._styles.push(style);this.refresh();this.waits++;};
+        c.Window_BattleLog=Window_BattleLog;c.window.Window_BattleLog=Window_BattleLog;
+    }});
+    await wait(40);
+    const c=f.context,qa=c.window.__IA_TRADUCTORA_TEST__;
+    assert.ok(qa.r51OrnamentsValid(warm,warmEs));
+    assert.equal(qa.r51OrnamentsValid(warm,warmEs.replace(/♥/g,"")),false);
+    assert.equal(qa.r51OrnamentsValid(cold,coldEs.replace(/❤/g,"♥")),false);
+    assert.deepEqual(Array.from(qa.r51BattleRows(marked(warm),0)),[warm]);
+    assert.equal(qa.r51BattleRows([{code:108,parameters:["<BattlePictureLog>"]},{code:408,parameters:[warm]},{code:0,parameters:[]}],0),null);
+    assert.equal(qa.r51BattleRows(eventList,3),null);
+    new c.Scene_Title().start();
+    const end=Date.now()+5000;
+    while(Date.now()<end&&!qa.done())await wait(25);
+    assert.ok(qa.has("ja",warm),"styled comment inventory missing");
+    assert.equal(qa.has("ja",ignored),false,"unrelated comment included");
+    c.SceneManager._scene=new c.Scene_Map();
+    const log=new c.Window_BattleLog(),style={textColor:"#ff44aa",outlineWidth:3};
+    log.addBattlePictureLogText(warm,style);
+    assert.equal(log.drawn[log.drawn.length-1].text,warmEs,"direct styled text state must use warm cache");
+    assert.equal(log.drawn[log.drawn.length-1].color,style.textColor);
+    assert.equal(log._lines[0],warm);assert.equal(log._styles[0],style);
+    assert.equal(log.waits,1);
+    log.addBattlePictureLogText(cold,style);
+    const deadline=Date.now()+3000;
+    while(Date.now()<deadline&&!log.drawn.some(v=>v.text===coldEs))await wait(25);
+    assert.ok(log.drawn.some(v=>v.text===coldEs),"cold styled line was not repainted");
+    assert.deepEqual(log._lines,[warm,cold]);assert.equal(log.waits,2,"translation must not repeat wait or addText");
+    assert.equal(log._styles[1],style);assert.ok(log.drawn.some(v=>v.text===coldEs&&v.y===32&&v.color===style.textColor));
+    log.addBattlePictureLogText(obsolete,style);
+    log._lines[2]="Replaced";const count=log.drawn.length;
+    await wait(250);
+    assert.equal(log.drawn.length,count,"obsolete line must not repaint");
+    assert.equal(log.waits,3);
+    console.log("R50_FIX1_STYLED_BATTLE_LOG_AND_ORNAMENT_CONTRACT_PASS");
+}

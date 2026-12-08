@@ -1,0 +1,174 @@
+// R64: display-only recovery for colored narration, variable windows and
+// the exact verified raster status panel. No game asset or event is changed.
+var r64Stats={menu:0,menuLate:0,picture:0,context:0,fit:0};
+var r64PictureState=0;
+function r64TimeReason(raw,out){
+    return typeof raw==="string"&&typeof out==="string"&&/まであと半年/.test(raw)&&
+        /\b(?:han pasado|hab[ií]an pasado|hace\s+(?:seis|6)\s+meses|desde que se abri[oó])\b/i.test(out);
+}
+function r64Fixed(raw){
+    if(!r58Enabled()||inputFormActive()||typeof raw!=="string"||actorNames[raw])return null;
+    var terms={"称号":"Título","今日の晩ごはん":"Cena de hoy","はじまりの姫騎士":"Princesa caballera novel"};
+    if(r57Has(terms,raw))return terms[raw];
+    var m=/^([0-9０-９]{1,9})(回|人)$/.exec(raw);
+    if(m){var n=r56Digits(m[1]);return n+" "+(m[2]==="回"?(Number(n)===1?"vez":"veces"):(Number(n)===1?"persona":"personas"));}
+    m=/^(開業|開館|開園|開店|開催|出発|完成)まであと半年(?:になろうとしていた|だった|です|だ)?[。]?$/.exec(raw);
+    if(m){
+        var noun={"開業":"la inauguración","開館":"la apertura","開園":"la apertura","開店":"la apertura","開催":"la celebración","出発":"la partida","完成":"la finalización"}[m[1]];
+        return (/になろうとしていた|だった/.test(raw)?"Faltaba aproximadamente medio año para ":"Falta medio año para ")+noun+".";
+    }
+    m=/^([～〜])姫騎士([ァ-ヶー]{2,20})のエッチ感想コーナー([～〜])$/.exec(raw);
+    if(m&&authoredSpeakerNames[m[2]]){
+        var name=r48NameReading(m[2]);if(name&&!isJapanese(name))
+            return m[1]+"Opiniones íntimas de la princesa caballera "+name+m[3];
+    }
+    return null;
+}
+function r64ColoredNarration(raw){
+    if(!r58Enabled()||typeof raw!=="string"||raw.length>900||raw.indexOf("\n")<0||
+       csvExecutableSyntax(raw)||speakerHeader(raw))return null;
+    var rows=raw.split("\n");
+    if(rows.length<2||rows.length>4||rows.some(function(v){return !v.trim()||!isJapanese(v)||v.length>300;}))return null;
+    // Preserve the exact native notice vocabulary and ordinary Latin color markers.
+    if(rows.some(function(v){return standardNotice(v)!==null;}))return null;
+    var stripped=raw.replace(/\\[cC]\[(?:[0-9]|[12]\d|3[01])\]/g,"");
+    if(stripped===raw||/[\r\\\x1b<>{}\[\]%]/.test(stripped))return null;
+    var color=r57ColorPlan(rows.join(""));
+    if(!color||!color.spans.some(function(v){return isJapanese(v.text);}))return null;
+    return {tag:"",body:raw};
+}
+function r64ContextGroup(group,priority){
+    var existing=r49GroupReady(group);if(existing!==null)return Promise.resolve(existing);
+    var variants=[group.text],spaced=group.rows.join(" ");
+    if(spaced!==group.text)variants.push(spaced);
+    var punct=group.rows.map(function(row,i){
+        return i+1<group.rows.length&&/(?:採用し|として|ながら|れるが|するが|したが|けれど)$/.test(row)?row+"、":row;
+    }).join("");
+    if(variants.indexOf(punct)<0)variants.push(punct);
+    function attempt(i){
+        if(i>=variants.length)return Promise.resolve(null);
+        return translatePreservingControls("ja",variants[i],true,priority).then(function(value){
+            if(typeof value==="string"&&validTranslation("ja",group.text,value,true)){
+                var rows=r49Reflow(value,group.rows.length);
+                if(rows){if(i)r64Stats.context++;return rows;}
+            }
+            return attempt(i+1);
+        });
+    }
+    return attempt(0);
+}
+function r64MenuSafe(win,raw){
+    return !isMZ&&r58Enabled()&&!inputFormActive()&&pluginEnabled(/^GraphicalDesignMode$/)&&
+        hasNativeClass(win,/^Window_Custom$/)&&Array.isArray(win._lines)&&
+        typeof raw==="string"&&raw.length<=900&&!csvExecutableSyntax(raw)&&
+        !/[\\\x1b<>{}\[\]]/.test(raw.replace(/(?:\\|\x1b)(?:[vV]\[\d{1,5}\]|[cC]\[\d{1,2}\])/g,""));
+}
+function r64MenuProject(win,raw,resolved){
+    if(!r64MenuSafe(win,raw)||typeof resolved!=="string"||!isJapanese(resolved)||
+       !r42Safe(resolved)||resolved.length>900)return resolved;
+    var canonical=resolved.replace(/\x1b/g,"\\");
+    var value=readyText("ja",canonical);
+    if(value!==null&&validTranslation("ja",canonical,value,true)){
+        r64Stats.menu++;
+        try{
+            var b=win.contents,width=typeof win.contentsWidth==="function"?win.contentsWidth():b&&b.width;
+            if(b&&typeof b.measureTextWidth==="function"&&isFinite(width)&&width>20){
+                var plain=value.replace(/\\[cC]\[\d+\]/g,""),size=Number(b.fontSize);
+                if(!/[\n\\\x1b]/.test(plain)&&isFinite(size)&&size>=14){
+                    r24GlyphDepth++;identityDrawDepth++;
+                    try{
+                        var minimum=Math.max(12,Math.ceil(size*.65));
+                        for(var n=size;n>=minimum;n--){
+                            b.fontSize=n;
+                            if(b.measureTextWidth(plain)<=width-4){if(n<size)r64Stats.fit++;break;}
+                        }
+                        if(n<minimum)b.fontSize=minimum;
+                    }finally{identityDrawDepth--;r24GlyphDepth--;}
+                }
+            }
+        }catch(error){r59Fault("CUSTOM_MENU_FIT",error);}
+        return value.replace(/\\([cC]\[\d+\])/g,"\x1b$1");
+    }
+    if(!win._iaR64Pending)win._iaR64Pending=new Set();
+    if(win._iaR64Pending.size<64&&!win._iaR64Pending.has(canonical)){
+        win._iaR64Pending.add(canonical);firstViewRequest("ja",canonical);
+    }
+    return resolved;
+}
+function r64InstallMenu(){
+    if(isMZ||!pluginEnabled(/^GraphicalDesignMode$/)||typeof Scene_Base==="undefined")return;
+    var p=Scene_Base.prototype,old=p.updateCustomWindow;
+    if(typeof old!=="function"||old._iaR64)return;
+    var wrapper=function(){
+        var out=old.apply(this,arguments);
+        if(inputFormActive()||!r58Enabled()||!Array.isArray(this._customWindows))return out;
+        this._customWindows.slice(0,64).forEach(function(win){
+            if(!win||!win._iaR64Pending||!win._iaR64Pending.size||win.visible===false||typeof win.refresh!=="function")return;
+            try{
+                if(Array.from(win._iaR64Pending).some(function(v){return readyText("ja",v)!==null;})){
+                    win._iaR64Pending.clear();win.refresh();r64Stats.menuLate++;
+                }
+            }catch(error){r59Fault("CUSTOM_MENU_REFRESH",error);}
+        });
+        return out;
+    };
+    wrapper._iaR64=true;p.updateCustomWindow=wrapper;
+}
+function r64PictureRects(w,h){
+    if(w!==1152||h!==720)return null;
+    function rect(x,y,w,h,text,color,size){
+        return {x:x,y:y,w:w,h:h,text:text,bg:"#34282e",color:color||"#ffffff",size:size||25};
+    }
+    return [
+        rect(270,85,604,39,"Estadísticas privadas de Silvia ♥","#ff919d",27),
+        rect(140,164,445,42,"P. ¿Cuáles son tus medidas?"),
+        rect(140,274,445,41,"P. Sobre el pene"),
+        rect(140,398,445,40,"P. Sobre tener hijos"),
+        rect(140,515,445,41,"P. ¿Qué pareja deseas?"),
+        rect(656,166,267,40,"Relaciones sexuales"),
+        rect(656,211,267,40,"Derrotas"),
+        rect(656,254,267,40,"Servicios"),
+        rect(656,297,267,40,"Parejas"),
+        rect(656,340,267,40,"Encuentros con monstruos"),
+        rect(656,383,267,40,"Acoso sexual"),
+        rect(656,427,267,40,"Eyaculaciones internas"),
+        rect(656,470,267,40,"Partos"),
+        rect(656,513,267,40,"Relaciones anales"),
+        rect(656,559,305,42,"Ingresos por prostitución","#ff919d",25)
+    ];
+}
+function r64VerifyStatusPicture(){
+    if(r64PictureState!==0)return;
+    r64PictureState=1;
+    Promise.all([r54ReadAsset(content,path.join(content,"data","System.json"),4*1024*1024),
+        r54ReadAsset(content,path.join(content,"img","pictures","menu.rpgmvp"),4*1024*1024)]).then(function(values){
+        r64PictureState=values[0]&&values[1]&&
+            r56Hash(values[0])==="2565dae908bbf02c00b68b459a2de29819f7072e0e9722c0b936c56ab9125b27"&&
+            r56Hash(values[1])==="8161936a26d62fe04f2734833760769e900442bebbea1b7fa224fad79f040c5e"?2:3;
+    }).catch(function(){r64PictureState=3;});
+}
+function r64InstallStatusPicture(){
+    if(!r62StatusEnabled()||typeof Window_EroStatus==="undefined")return;
+    var p=Window_EroStatus.prototype,old=p.drawPicture;
+    if(typeof old!=="function"||old._iaR64)return;
+    r64VerifyStatusPicture();
+    var wrapper=function(dir,name,sx,sy,x,y,w,h,zoom,hue){
+        var out=old.apply(this,arguments);
+        if(r64PictureState===2&&dir==="pictures"&&name==="menu"&&sx===0&&sy===0&&x===0&&y===0&&zoom===1&&hue===0&&this.contents){
+            var rects=r64PictureRects(this.contents.width,this.contents.height);
+            try{if(rects&&r54Paint(this.contents,rects)){r64Stats.picture++;this._iaR64PictureReady=true;}}
+            catch(error){r59Fault("STATUS_IMAGE_PAINT",error);}
+        }else if(r64PictureState===1&&dir==="pictures"&&name==="menu")this._iaR64PicturePending=true;
+        return out;
+    };
+    wrapper._iaR64=true;p.drawPicture=wrapper;
+    var update=p.update;
+    if(typeof update==="function"){
+        p.update=function(){
+            if(this._iaR64PicturePending&&r64PictureState===2&&this._CBR_complete&&r62SafeStatusPage(r62StatusPage())){
+                this._iaR64PicturePending=false;this._CBR_complete=false;
+            }
+            return update.apply(this,arguments);
+        };
+    }
+}

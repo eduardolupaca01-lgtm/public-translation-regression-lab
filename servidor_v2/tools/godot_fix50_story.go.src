@@ -1,0 +1,42 @@
+// A typed quoted dialogue record format. Read-only: no @ directive,
+// comment, compiled script, or other executable content is interpreted.
+var godotVNName=regexp.MustCompile("^[ぁ-ゖァ-ヶー・]{2,30}$")
+var godotVNHeader=regexp.MustCompile("^([^:：\\r\\n]{1,30})[:：][ \\t]*(.*)$")
+func godotQuotedVN(text string)([]string,[]string,bool){
+    if !utf8.ValidString(text)||len(text)>8<<20||strings.ContainsAny(text,"\x00\r"){return nil,nil,false}
+    var values,names,record []string
+    seen:=map[string]bool{};open:=false;records:=0
+    finish:=func()bool{
+        if len(record)==0||len(record)>32{return false}
+        if m:=godotVNHeader.FindStringSubmatch(record[0]);len(m)==3{
+            name:=strings.TrimSpace(m[1])
+            if godotVNName.MatchString(name){
+                if !seen[name]{seen[name]=true;names=append(names,name)}
+                values=append(values,name)
+            }else if godotPrepareEligible(name)&&!strings.ContainsAny(name,"?？"){
+                values=append(values,name)
+            }
+            record[0]=m[2]
+        }
+        for _,line:=range record{
+            line=strings.TrimSpace(line)
+            if line!=""{values=append(values,line)}
+        }
+        records++;record=nil;return true
+    }
+    for _,line:=range strings.Split(text,"\n"){
+        trimmed:=strings.TrimSpace(line)
+        if !open{
+            if trimmed==""||strings.HasPrefix(trimmed,"#")||strings.HasPrefix(trimmed,"@"){continue}
+            if !strings.HasPrefix(trimmed,"\""){return nil,nil,false}
+            trimmed=trimmed[1:];open=true
+        }
+        end:=strings.HasSuffix(trimmed,"\"")
+        if end{trimmed=strings.TrimSuffix(trimmed,"\"")}
+        if strings.Contains(trimmed,"\"")||len(trimmed)>16384{return nil,nil,false}
+        record=append(record,trimmed)
+        if end{if !finish(){return nil,nil,false};open=false}
+    }
+    if open||records<2||len(names)==0||len(names)>512{return nil,nil,false}
+    return values,names,true
+}

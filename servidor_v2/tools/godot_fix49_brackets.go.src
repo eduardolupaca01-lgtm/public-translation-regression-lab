@@ -1,0 +1,17 @@
+// Same bounded literal admission as the modern runtime. The worker sees
+// only display prose, never square-bracket syntax or executable expressions.
+var godotJapaneseLiteralChars=regexp.MustCompile("[\\x{3040}-\\x{30ff}\\x{3400}-\\x{9fff}]")
+func godotJapaneseLiteral(s string) bool {
+    n:=utf8.RuneCountInString(s)
+    return n>=2&&n<=160&&godotPrepareEligible(strings.TrimSpace(s))&&godotJapaneseLiteralChars.MatchString(s)&&!strings.ContainsAny(s,"[]{}\\\r\n\t<>=/:%")
+}
+func godotJapaneseEnvelope(s string)(string,bool){
+    if !utf8.ValidString(s){return "",false}
+    rows:=[]rune(s);if len(rows)<4||len(rows)>162{return "",false}
+    pairs:=map[rune]rune{'「':'」','『':'』','【':'】','［':'］','（':'）','〈':'〉','《':'》'}
+    close,ok:=pairs[rows[0]]
+    if !ok||rows[len(rows)-1]!=close{return "",false}
+    core:=string(rows[1:len(rows)-1])
+    if !godotJapaneseLiteral(core){return "",false}
+    return strings.TrimSpace(core),true
+}

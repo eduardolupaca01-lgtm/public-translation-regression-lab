@@ -1,0 +1,21 @@
+# Only a demonstrably equivalent, two-unit age/course conversion.
+# Scoped to the RPG worker's existing numeric recovery chain.
+def r58_age_course_surface(lang, original, out):
+    if lang!="ja" or not isinstance(original,str) or not isinstance(out,str):return out
+    m=re.search(r"([0-9０-９]{1,3})歳(?:で|の|、|。)?(?:大学|大学の)([0-9０-９]{1,2})年",original)
+    if not m or len(re.findall(r"[0-9０-９]+",original))!=2:return out
+    age,course=map(lambda x:int(unicodedata.normalize("NFKC",x)),m.groups())
+    if not 1<=course<=10:return out
+    ords={"primer":1,"primero":1,"primera":1,"segundo":2,"segunda":2,"tercer":3,"tercero":3,"tercera":3,"cuarto":4,"cuarta":4,"quinto":5,"quinta":5,"sexto":6,"sexta":6,"séptimo":7,"séptima":7,"octavo":8,"octava":8,"noveno":9,"novena":9,"décimo":10,"décima":10}
+    age_hits=list(re.finditer(r"\b(?P<n>"+_ES_NUMBER_WORD+r"|[0-9]+)\s+años\b",out,re.I))
+    course_hits=list(re.finditer(r"\b(?P<n>"+"|".join(sorted(ords,key=len,reverse=True))+r"|[0-9]+)(?:\.?[ºª])?\s+(?:año|curso)\b",out,re.I))
+    if len(age_hits)!=1 or len(course_hits)!=1 or not re.search(r"\b(?:universidad|universitario|universitaria)\b",out,re.I):return out
+    a,b=age_hits[0],course_hits[0]
+    def nval(v,words):return int(v) if v.isdigit() else words.get(v.lower(),-1)
+    if nval(a["n"],_ES_CARDINALS)!=age or nval(b["n"],ords)!=course:return out
+    edits=[(a.start("n"),a.end("n"),str(age)),(b.start("n"),b.end("n"),str(course)+".º" if not b["n"].isdigit() else str(course))]
+    rest=out
+    for start,end,_ in sorted(edits,reverse=True):rest=rest[:start]+" "+rest[end:]
+    if re.search(r"[0-9０-９]",rest) or re.search(r"\b(?:treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|ciento|cien|mil)\s+(?:y\s+)?$",out[:a.start("n")],re.I):return out
+    for start,end,value in sorted(edits,reverse=True):out=out[:start]+value+out[end:]
+    return out

@@ -1,0 +1,72 @@
+# Japanese RPG display ornaments are not executable controls or separate
+# grammatical clauses. Preserve their exact ordered Unicode signature.
+_R51_MARK=re.compile(r"[♡♥❤☆★♪♫♬][\ufe0e\ufe0f]?")
+def r51_ornament_signature(text):
+    return tuple(_R51_MARK.findall(text)) if isinstance(text,str) else ()
+
+def r51_ornament_plan(raw):
+    if not isinstance(raw,str) or not 3<=len(raw)<=300 or re.search(r"[\r\n\\\x1b<>{}\[\]%]",raw):
+        return None
+    if not re.search(r"[ぁ-ゖァ-ヶ\u3400-\u9fff]",raw) or not _R51_MARK.search(raw):return None
+    parts=[];marks=[];last=0;offset=0
+    for hit in _R51_MARK.finditer(raw):
+        part=raw[last:hit.start()]
+        parts.append(part);offset+=len(part)
+        marks.append((offset,hit.group()))
+        last=hit.end()
+    parts.append(raw[last:])
+    plain="".join(parts)
+    if not plain.strip() or len(marks)>12:return None
+    return plain,marks
+
+def r51_ornaments_valid(raw,out):
+    if not isinstance(raw,str) or not isinstance(out,str):return True
+    originals=raw.split("\n");values=out.split("\n")
+    if len(originals)!=len(values):return True # native caller owns line layout
+    return all(r51_ornament_plan(src) is None or r51_ornament_signature(src)==r51_ornament_signature(value)
+               for src,value in zip(originals,values))
+
+def r51_restore_ornaments(lang,original,output):
+    if lang!="ja" or not isinstance(output,str):return output
+    plan=r51_ornament_plan(original)
+    if plan is None:return output
+    plain,marks=plan
+    expected=tuple(mark for _,mark in marks)
+    if r51_ornament_signature(output)==expected:return output
+    if re.search(r"[\r\n\\\x1b<>{}\[\]%]",output):return output
+    # If the model returned the same number of ornaments in a different
+    # Unicode form, restore the originals at those existing positions.
+    hits=list(_R51_MARK.finditer(output))
+    base=_R51_MARK.sub("",output)
+    if r50_quality_reason("ja",plain.strip(),base.strip()) is not None:return output
+    if len(hits)==len(expected):
+        iterator=iter(expected)
+        return _R51_MARK.sub(lambda _:next(iterator),output)
+    if len(hits)>len(expected):return output
+    # For a missing display ornament, reuse the complete translated sentence
+    # rather than translating tiny fragments independently. Interior marks
+    # use a safe word boundary near the proportional original position.
+    # Never split a Spanish word, number, token or native control.
+    base=base.strip()
+    boundaries=[m.start() for m in re.finditer(r"\s+",base) if 0<m.start()<len(base)]
+    left=len(plain)-len(plain.lstrip());right=len(plain.rstrip())
+    if right<=left:return output
+    positions=[];previous=0
+    for offset,mark in marks:
+        if offset<=left:pos=0
+        elif offset>=right:pos=len(base)
+        else:
+            eligible=[p for p in boundaries if p>=previous]
+            if not eligible:return output
+            wanted=(offset-left)*len(base)/(right-left)
+            pos=min(eligible,key=lambda p:(abs(p-wanted),p))
+        if pos<previous:return output
+        previous=pos;positions.append((pos,mark))
+    chunks=[];last=0
+    for pos,mark in positions:
+        chunks.append(base[last:pos]);chunks.append(mark);last=pos
+    chunks.append(base[last:])
+    recovered="".join(chunks)
+    if r50_quality_reason("ja",original,recovered) is not None:return output
+    return recovered
+

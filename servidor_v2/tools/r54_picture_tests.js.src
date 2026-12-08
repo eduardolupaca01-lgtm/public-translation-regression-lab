@@ -1,0 +1,56 @@
+async function testR54PictureAndJapaneseRoles(){
+    const root=path.join("/tmp","r54-japanese-fixture"),data=path.join(root,"data"),folder=path.join(root,"img","pictures");
+    const state={files:{},dirs:{[data]:true,[folder]:true}};
+    state.files[path.join(data,"System.json")]=JSON.stringify({locale:"ja_JP",startMapId:1});
+    const a=Buffer.from("authored neutral fixture A"),b=Buffer.from("authored neutral fixture B");
+    state.files[path.join(folder,"Example01.png_")]=a;
+    state.files[path.join(folder,"Example02.png_")]=b;
+    const h=x=>crypto.createHash("sha256").update(x).digest("hex");
+    const group={kind:"icons",entries:{Example01:"Palacio",Example02:"Ayuda"},sha:h("Example01\0"+h(a)+"\nExample02\0"+h(b)+"\n")};
+    const f=fixture(0,{root,mz:true,fsState:state,testHooks:true,configure(c){
+        function Window_TitleCommand(){this._list=[{name:"新しく始める",symbol:"newGame",enabled:true},{name:"続きから",symbol:"continue",enabled:false}];}
+        Window_TitleCommand.prototype.commandName=function(i){return this._list[i].name;};
+        Window_TitleCommand.prototype.update=function(){};
+        c.Window_TitleCommand=Window_TitleCommand;c.window.Window_TitleCommand=Window_TitleCommand;
+    }});
+    await wait(35);
+    const c=f.context,qa=c.window.__IA_TRADUCTORA_TEST__,title=new c.Window_TitleCommand();
+    assert.equal(title.commandName(0),"Nueva partida");
+    assert.equal(title.commandName(1),"Continuar");
+    assert.equal(title._list[0].name,"新しく始める");
+    assert.equal(title._list[1].enabled,false);
+    assert.equal(qa.r54Role("乗組員達"),"Tripulantes");
+    assert.equal(qa.r54Role("港湾管理人"),"Administrador del puerto");
+    assert.equal(qa.r54Role("海賊A"),"Pirata A");
+    assert.equal(qa.r54Role("若い女職員"),"Empleada joven");
+    assert.equal(qa.r54Role("未確認"),null);
+    assert.equal(qa.r54Role("\\N[1]"),null);
+    assert.equal(await qa.r54VerifyGroup(group,folder,".png_"),true);
+    state.files[path.join(folder,"Example02.png_")]=Buffer.from("different");
+    assert.equal(await qa.r54VerifyGroup(group,folder,".png_"),false);
+    assert.equal(await qa.r54VerifyGroup({entries:{"../outside":"bad"},sha:group.sha},folder,".png_"),false);
+    assert.equal(await qa.r54VerifyGroup(group,folder,".exe"),false);
+    const catalog={kind:"icons",entries:{ic06:"Palacio real"}};
+    assert.equal(qa.r54Rects(catalog,"ic06",1280,720),null);
+    assert.equal(qa.r54Rects(catalog,"ic07",223,61),null);
+    const rects=qa.r54Rects(catalog,"ic06",223,61);
+    assert.equal(rects.length,1);
+    const ops=[];
+    const ctx={save(){},restore(){},beginPath(){},rect(...v){ops.push(["rect",...v]);},clip(){},getImageData(...v){return v;},
+        putImageData(...v){ops.push(["rollback",...v]);},fillRect(...v){ops.push(["fill",...v]);},fillText(...v){ops.push(["text",...v]);},measureText(v){return {width:v.length*8};}};
+    const bitmap={width:223,height:61,context:ctx,_baseTexture:{update(){ops.push(["texture"]);}}};
+    assert.equal(qa.r54Paint(bitmap,rects),true);
+    assert.deepEqual(ops.find(v=>v[0]==="fill"),["fill",50,13,123,35]);
+    assert.equal(ops.find(v=>v[0]==="text")[1],"Palacio real");
+    ctx.fillText=function(){throw Error("fixture paint failure");};
+    assert.equal(qa.r54Paint(bitmap,rects),false);
+    assert.ok(ops.some(v=>v[0]==="rollback"));
+    const values={1:17,2:"明日は図書館へ行きます。",3:"res:/data.png",4:"匠"};
+    c.$gameVariables={value:id=>values[id]};
+    assert.equal(qa.r54VariablePicture("\\C[2]\\V[1]"),null);
+    assert.equal(qa.r54VariablePicture("\\C[2]\\V[2]").body,values[2]);
+    assert.equal(qa.r54VariablePicture("\\V[3]"),null);
+    assert.equal(qa.r54VariablePicture("\\V[4]"),null);
+    assert.equal(values[2],"明日は図書館へ行きます。");
+    console.log("R54_JAPANESE_TITLE_ROLE_VERIFIED_PICTURE_AND_VARIABLE_PASS");
+}

@@ -1,0 +1,45 @@
+# Exact RPG multiplier and duration equivalence. Only fully typed numeric
+# utterances are eligible; unrelated numbers and compound number suffixes
+# must not be normalized into a false match.
+_R62_COUNT=re.compile(r"(?<!\d)(\d{1,3})(倍|回|度(?=くらい|ほど|だけ|も|は|外|試|行)|[カかヶケヵ]月|月間)")
+def r62_counter_surface(lang,original,out):
+    if lang!="ja" or not isinstance(original,str) or not isinstance(out,str):return out
+    src=normalize_ja_digits(original)
+    pairs=_R62_COUNT.findall(src)
+    if not pairs or len(pairs)!=len(re.findall(r"\d+",src)):return out
+    def kind(unit):return "month" if unit.endswith("月") or unit=="月間" else "times"
+    expected=sorted((int(v),kind(u)) for v,u in pairs)
+    # Multiple lexicalized counts are allowed only for a pure multiplier
+    # utterance; do not equate repetitions or degrees to a multiplier.
+    multiple=all(unit=="倍" for _,unit in pairs)
+    words="|".join(sorted(_ES_CARDINALS,key=len,reverse=True))
+    rx=re.compile(r"(?<!\w)(?P<n>\d{1,3}|"+words+r")\s+(?P<u>vez|veces|mes(?:es)?)\b"+
+        (r"|(?<!\w)(?P<m>doble|triple|cuádruple)\b" if multiple else ""),re.I)
+    hits=list(rx.finditer(out))
+    if len(hits)!=len(pairs):return out
+    actual=[];edits=[]
+    for hit in hits:
+        # A suffix of a compound quantity is never an exact number.
+        if re.search(r"\b(?:treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|ciento|mil|"+words+r")\s+(?:y\s+)?$",out[:hit.start()],re.I):return out
+        m=hit.groupdict().get("m")
+        if m:
+            n={"doble":2,"triple":3,"cuádruple":4}[m.lower()]
+            actual.append((n,"times"))
+            # Preserve the model's lexical expression. A compact factor
+            # annotation supplies the required explicit quantity without
+            # changing the meaning of "doble de" or "trabaja el doble".
+            edits.append((hit.end(),hit.end()," "+str(n)+"×"))
+        else:
+            v=hit["n"];n=int(v) if v.isdigit() else _ES_CARDINALS[v.lower()]
+            actual.append((n,"month" if hit["u"].lower().startswith("mes") else "times"))
+            if not v.isdigit():edits.append((hit.start("n"),hit.end("n"),str(n)))
+    if sorted(actual)!=expected:return out
+    rest=out
+    for hit in reversed(hits):rest=rest[:hit.start()]+" "+rest[hit.end():]
+    if re.search(r"\d",rest):return out
+    for start,end,value in sorted(edits,reverse=True):out=out[:start]+value+out[end:]
+    return out
+def r62_fixed(raw):
+    if raw=="ステーキ":return "Bistec"
+    m=re.fullmatch(r"受付はこちら(?:です(?:よ)?|になります)?([～〜ー]*)([♡♥]?)",raw) if isinstance(raw,str) else None
+    return "La recepción está por aquí"+m[1]+m[2] if m else None

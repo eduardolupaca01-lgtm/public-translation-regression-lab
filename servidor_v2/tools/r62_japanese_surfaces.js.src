@@ -1,0 +1,263 @@
+// R62: MV authored speaker envelope, fixed-actor profiles, KMS balloons and CBR bitmap presentation.
+// Never execute a game script or modify original events, actors, variables, plugin files or saves.
+var r62Stats={pages:0,npc:0,npcLate:0,status:0,actor:0};
+function r62MvHeader(raw,learn){
+    if(isMZ||!r58Enabled()||!pluginEnabled(/^Lunatlazur_ActorNameWindow$/)||typeof raw!=="string")return null;
+    var m=/^(\\[nN]<(\\[nN]\[\d{1,5}\]|[^\\<>\r\n]{1,75})>)/.exec(raw);
+    if(!m)return null;
+    var name=m[2];
+    if(learn&&isJapanese(name)&&!/[\\<>[\]{}]/.test(name)){
+        literalSpeakerLabel(name);protectMZName(name);
+        if(Object.keys(r58People).length<512||r58People[name])r58People[name]=true;
+    }
+    return {tag:m[1],body:raw.slice(m[1].length)};
+}
+function r62PagePlan(raw){
+    if(typeof raw!=="string"||raw.length>900||csvExecutableSyntax(raw))return null;
+    var header=r62MvHeader(raw,true);if(!header||!header.body.trim())return null;
+    var rows=header.body.split("\n");if(rows.length>4)return null;
+    var parts=[],cores=[];
+    for(var i=0;i<rows.length;i++){
+        var row=rows[i],left=(row.match(/^[ \t\u3000]*/)||[""])[0],
+            right=(row.match(/[ \t\u3000]*$/)||[""])[0];
+        if(!row.trim()||row.length>300)return null;
+        var core=row.slice(left.length,row.length-right.length);
+        var pre=(core.match(/^[「『（(【［《〈〔]+/)||[""])[0];
+        var post=(core.match(/[」』）)】］》〉〕]+$/)||[""])[0];
+        if(pre.length+post.length>=core.length)return null;
+        core=core.slice(pre.length,core.length-post.length);
+        if(!isJapanese(core))return null;
+        var plain=core.replace(/\\[cC]\[(?:[0-9]|[12]\d|3[01])\]/g,"");
+        if(/[\\\x1b<>{}\[\]%\r]/.test(plain))return null;
+        parts.push({left:(i===0?header.tag:"")+left+pre,right:post+right});
+        cores.push(core);
+    }
+    var flat=cores.join("");
+    if(/[\\\x1b]/.test(flat)&&!r57ColorPlan(flat))return null;
+    return {raw:raw,flat:flat,parts:parts,cores:cores};
+}
+function r62Reflow(value,count){
+    if(!/[\\\x1b]/.test(value))return r49Reflow(value,count);
+    if(count===1)return [value];
+    var words=[],cur="",color=false,re=/\\[cC]\[(?:[0-9]|[12]\d|3[01])\]|[\s\S]/g,m;
+    while((m=re.exec(value))!==null){
+        var v=m[0];
+        if(v.length>1){cur+=v;color=!/\\[cC]\[0\]/i.test(v);continue;}
+        if(/\s/.test(v)&&!color){if(cur){words.push(cur);cur="";}}else cur+=v;
+    }
+    if(cur)words.push(cur);
+    if(color||words.length<count)return null;
+    var out=[],at=0;
+    for(var j=0;j<count;j++){
+        var end=Math.floor(words.length*(j+1)/count);
+        out.push(words.slice(at,end).join(" "));at=end;
+    }
+    return out;
+}
+function r62JoinPage(plan,value){
+    if(typeof value!=="string"||!validTranslation("ja",plan.flat,value,true))return null;
+    var rows=r62Reflow(value,plan.parts.length);if(!rows)return null;
+    var whole=rows.map(function(v,i){return plan.parts[i].left+v+plan.parts[i].right;}).join("\n");
+    if(!acceptCache("ja",plan.raw,whole,true,true))return null;
+    r62Stats.pages++;return whole;
+}
+function r62PageReady(plan){
+    var exact=r59ExactPage(plan.raw);if(exact!==null)return exact;
+    var flat=readyText("ja",plan.flat);return flat===null?null:r62JoinPage(plan,flat);
+}
+function r62TranslatePage(plan,priority){
+    return translatePreservingControls("ja",plan.flat,false,priority).then(function(value){
+        var out=r62JoinPage(plan,value);if(out!==null)return out;
+        var spaced=plan.cores.join(" ");
+        if(spaced===plan.flat||/[\\\x1b]/.test(spaced))return null;
+        return translatePreservingControls("ja",spaced,true,priority).then(function(v){return r62JoinPage(plan,v);});
+    });
+}
+function r62Fixed(raw){
+    if(typeof raw!=="string")return null;
+    if(raw==="ステーキ")return "Bistec";
+    var m=/^受付はこちら(?:です(?:よ)?|になります)?([～〜ー]*)([♡♥]?)$/.exec(raw);
+    return m?"La recepción está por aquí"+m[1]+m[2]:null;
+}
+// Original data digests only. These two inspected actor-1 profiles contain
+// no native name-entry or rename commands. Live unequal names and input
+// windows remain protected. The third inspected title uses name entry.
+var r62Profiles=[
+ {system:"2565dae908bbf02c00b68b459a2de29819f7072e0e9722c0b936c56ab9125b27",actors:"6a92a2e7d7b0edc3dd166f98801c730fba1e27530b4f1046b6dc8d0de210bace",name:"シルヴィア",reading:"Silvia"},
+ {system:"f8396e77b482afcf3f09f37af85ff5bacda792f4ac45c1c063c2fa9148b0fe7d",actors:"1f1ab203d9bb85baf32a2bfc6d1b08846d5f9e88e9fb0a5d28ec23c4e22dd985",name:"ゾフィア",reading:"Zofia"}
+],r62ActorProfile=null,r62ActorCheck=null;
+function r62MatchProfile(system,actors){
+    return r62Profiles.filter(function(v){return v.system===system&&v.actors===actors;})[0]||null;
+}
+function r62ResolveActorProfile(){
+    if(r62ActorCheck)return r62ActorCheck;
+    var dir=path.join(content,"data");
+    r62ActorCheck=Promise.all([r54ReadAsset(dir,path.join(dir,"System.json"),4*1024*1024),
+        r54ReadAsset(dir,path.join(dir,"Actors.json"),4*1024*1024)]).then(function(bytes){
+        if(!bytes[0]||!bytes[1])return false;
+        r62ActorProfile=r62MatchProfile(r56Hash(bytes[0]),r56Hash(bytes[1]));
+        if(r62ActorProfile){
+            literalSpeakerLabel(r62ActorProfile.name);
+            r48ActorIdentities[r62ActorProfile.name]=true;r62Stats.actor++;
+        }
+        return !!r62ActorProfile;
+    }).catch(function(){return false;});
+    return r62ActorCheck;
+}
+function r62FixedActor(raw){
+    if(!r62ActorProfile||raw!==r62ActorProfile.name||inputFormActive()||!r48JapaneseLocale())return false;
+    try{return !!($dataActors&&$dataActors[1]&&$dataActors[1].name===raw);}catch(_){return false;}
+}
+function r62ActorReading(raw){
+    if(!r62FixedActor(raw))return null;
+    if(ownerNames[raw]&&knownNames[raw])return knownNames[raw];
+    if(r57Has(authoredKanaReadings,raw))return authoredKanaReadings[raw]||null;
+    return r62ActorProfile.reading;
+}
+function r62NpcSafe(raw){
+    return r58Enabled()&&pluginEnabled(/^KMS_MapActiveMessage$/)&&r42Safe(raw)&&isJapanese(raw)&&
+        raw.length<=500&&!/[\\\x1b<>{}\[\]\r]/.test(raw);
+}
+function r62NpcBodies(list,index){
+    if(!Array.isArray(list)||index!==0||!pluginEnabled(/^KMS_MapActiveMessage$/))return [];
+    var rows=[];
+    for(var i=0;i<Math.min(list.length,64);i++){
+        var cmd=list[i];
+        if(!cmd||[108,408].indexOf(cmd.code)<0||!cmd.parameters||typeof cmd.parameters[0]!=="string")break;
+        rows.push(cmd.parameters[0]);
+    }
+    var out=[],re=/<(?:アクティブメッセージ|ActiveMessage)\s*[:\s]\s*([^<>]+)>/gi,m,raw=rows.join("\n");
+    while((m=re.exec(raw))!==null)if(r62NpcSafe(m[1]))out.push(m[1]);
+    return out;
+}
+function r62RememberNpc(list,index,priority){
+    r62NpcBodies(list,index).forEach(function(raw){r22Remember(raw,priority,"message");});
+}
+function r62NpcConvert(win,raw,original,args){
+    if(!hasNativeClass(win,/^Window_MapActiveMessage$/)||!r62NpcSafe(raw)||inputFormActive())return null;
+    var ready=readyText("ja",raw),next=Array.prototype.slice.call(args),ticket={};
+    win._iaR62Npc=ticket;
+    if(ready!==null&&validTranslation("ja",raw,ready,true)){next[0]=ready;r62Stats.npc++;}
+    var converted=original.apply(win,next);
+    if(next[0]===raw){
+        var message=win._message,event=win._event,page=win._targetPageIndex,
+            scene=typeof SceneManager!=="undefined"?SceneManager._scene:null;
+        addPrefetch(raw,true,"ja");
+        if(state.connected)Promise.resolve().then(function(){
+            var current=win._textState;
+            if(!current||current.text!==converted||win._iaR62Npc!==ticket)return null;
+            return requestVisible("ja",raw).then(function(value){
+                if(typeof value!=="string"||!validTranslation("ja",raw,value,true)||
+                   win._iaR62Npc!==ticket||win._textState!==current||win._message!==message||
+                   win._event!==event||win._targetPageIndex!==page||
+                   (typeof SceneManager!=="undefined"&&SceneManager._scene!==scene)||
+                   !win.isDisplaying||!win.isDisplaying()||current.index<current.text.length||
+                   typeof win.newPage!=="function")return;
+                var translated=Array.prototype.slice.call(args);translated[0]=value;
+                var fresh={index:0,text:original.apply(win,translated)};
+                // The native newPage draws the entire balloon. Do not call
+                // display/initializeMessage, consume a queued message, or reset duration.
+                win._allTextWidth=0;win._textState=fresh;win.newPage(fresh);
+                if(typeof win.updatePosition==="function")win.updatePosition();
+                if(typeof win.refreshBalloon==="function")win.refreshBalloon();
+                r62Stats.npcLate++;
+            });
+        }).catch(function(error){r59Fault("NPC_DISPLAY",error);});
+    }
+    return {value:converted};
+}
+var r62StatusVars=new Set();
+function r62StatusEnabled(){return !isMZ&&r58Enabled()&&pluginEnabled(/^CBR_eroStatus_main$/);}
+function r62StatusRemember(raw,priority){
+    if(typeof raw!=="string"||raw.length>1800)return;
+    var m,re=/\\[vV]\[(\d{1,5})\]/g;
+    while((m=re.exec(raw))!==null&&r62StatusVars.size<512)r62StatusVars.add(Number(m[1]));
+    protectedParts(raw).forEach(function(part){
+        var body=part.value.trim();
+        if(!part.locked&&r42Safe(body)&&isJapanese(body)&&!/[\\\x1b<>{}\[\]]/.test(body))r22Remember(body,priority,"message");
+    });
+}
+function r62StatusParams(){
+    if(!r62StatusEnabled()||typeof $plugins==="undefined")return;
+    $plugins.forEach(function(p){
+        if(!p||!p.status||!/^CBR_eroStatus_\d+$/.test(p.name)||!p.parameters)return;
+        Object.keys(p.parameters).filter(function(k){return /^txtSubject_\d+$/.test(k);}).slice(0,512).forEach(function(k){r62StatusRemember(p.parameters[k],false);});
+    });
+}
+function r62StatusLiteral(cmd,priority){
+    if(!r62StatusEnabled()||!cmd||cmd.code!==122||!Array.isArray(cmd.parameters))return;
+    var a=cmd.parameters;
+    if(a.length!==5||a[0]!==a[1]||a[2]!==0||a[3]!==4||!r62StatusVars.has(a[0])||typeof a[4]!=="string")return;
+    // Only a complete literal assignment to an already registered display
+    // variable. Do not evaluate expressions, escapes or concatenations.
+    var m=/^(['"])([^\\\r\n]{1,900})\1$/.exec(a[4]);
+    if(m&&m[2].indexOf(m[1])<0&&r42Safe(m[2])&&isJapanese(m[2]))r62StatusRemember(m[2],priority);
+}
+function r62StatusPage(){
+    try{
+        var n=CBR_eroStatusState.num[CBR_eroStatusState.now],
+            i=CBR_eroStatusState.numOrigin.indexOf(n);
+        return i>=0?CBR_eroStatus[i]:null;
+    }catch(_){return null;}
+}
+function r62SafeStatusPage(p){
+    return !!p&&Array.isArray(p.p)&&Array.isArray(p.t)&&p.p.length<=512&&p.t.length<=512&&
+        p.p.concat(p.t).every(function(row){
+            return !row||![row.name,row.subject].some(function(v){return typeof v==="string"&&/\\</.test(v);});
+        });
+}
+function r62StatusValue(raw,missing,priority){
+    if(typeof raw!=="string"||!r42Safe(raw)||!isJapanese(raw)||/[\\\x1b<>{}\[\]\r]/.test(raw))return raw;
+    var ready=readyText("ja",raw);
+    if(ready!==null&&validTranslation("ja",raw,ready,true))return ready;
+    if(missing.size<128){missing.add(raw);if(priority)firstViewRequest("ja",raw);else addPrefetch(raw,false,"ja");}
+    return raw;
+}
+function r62InstallStatus(){
+    r62StatusParams();
+    if(!r62StatusEnabled()||typeof Window_EroStatus==="undefined"||!Window_EroStatus.prototype)return;
+    var proto=Window_EroStatus.prototype,original=proto.update;
+    if(typeof original!=="function"||original._iaR62)return;
+    var wrapper=function(){
+        if(inputFormActive())return original.apply(this,arguments);
+        var b=this.contents,ctx=b&&b.context,page=r62StatusPage(),prior=this._iaR62Status;
+        if(prior&&prior.page!==page)this._iaR62Status=prior=null;
+        if(prior&&this._CBR_complete&&r62SafeStatusPage(page)&&prior.redraws<4&&
+           (prior.tick=(prior.tick||0)+1)%12===0){
+            var changed=Array.from(prior.missing).some(function(raw){return readyText("ja",raw)!==null;});
+            if(changed){prior.redraws++;this._CBR_complete=false;}
+        }
+        if(!b||!ctx||typeof ctx.measureText!=="function"||typeof b.drawText!=="function")return original.apply(this,arguments);
+        var measure=ctx.measureText,draw=b.drawText,measureOwn=r57Has(ctx,"measureText"),drawOwn=r57Has(b,"drawText"),
+            missing=new Set(),values=new Map(),painted=false;
+        function projected(raw){
+            if(values.has(raw))return values.get(raw);
+            var v=r62StatusValue(raw,missing,true);values.set(raw,v);return v;
+        }
+        function measured(raw){var a=Array.prototype.slice.call(arguments);a[0]=projected(raw);return measure.apply(ctx,a);}
+        function drawn(raw){
+            var a=Array.prototype.slice.call(arguments);a[0]=projected(raw);painted=true;
+            if(a[0]!==raw)r62Stats.status++;
+            // Native CBR measurement and paint share the very same value.
+            r24GlyphDepth++;
+            try{return draw.apply(b,a);}finally{r24GlyphDepth--;}
+        }
+        function restore(){
+            if(measureOwn)ctx.measureText=measure;else delete ctx.measureText;
+            if(drawOwn)b.drawText=draw;else delete b.drawText;
+        }
+        try{ctx.measureText=measured;b.drawText=drawn;}
+        catch(_){try{restore();}catch(__){}return original.apply(this,arguments);}
+        if(ctx.measureText!==measured||b.drawText!==drawn){restore();return original.apply(this,arguments);}
+        var out;
+        try{out=original.apply(this,arguments);}finally{restore();}
+        if(painted){
+            var now=r62StatusPage();
+            if(now&&missing.size){
+                this._iaR62Status={page:now,missing:missing,tick:0,redraws:prior&&prior.page===now?prior.redraws:0};
+            }else this._iaR62Status=null;
+        }
+        return out;
+    };
+    wrapper._iaR62=true;proto.update=wrapper;
+}

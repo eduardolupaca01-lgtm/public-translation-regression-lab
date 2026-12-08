@@ -1,0 +1,89 @@
+// R54 Fix5: bounded whole-page recovery, exact cache replay and safe asynchronous failure.
+// Never reexecute a native event or persist an original game dialogue in diagnostics.
+var r59Pages=new Map(),r59Stats={recovered:0,alternates:0,faults:0,last:"NONE"};
+function r59Fault(stage,error){
+    r59Stats.faults++;
+    r59Stats.last=stage+":"+iaTestErrorName(error);
+    // Write at most 32 sanitized observations per session to the existing
+    // verified cache directory. This is not a global exception handler.
+    try{
+        if(r59Stats.faults>32||!diskReady||!safeCachePath())return;
+        var file=path.join(cacheDir,"rpg-recovery-diagnostics.jsonl"),exists=false;
+        try{
+            var st=fs.lstatSync(file);exists=true;
+            if(!st.isFile()||st.isSymbolicLink()||st.size>=65536)return;
+        }catch(e){if(!e||e.code!=="ENOENT")return;}
+        if(exists&&!regularUnder(cacheDir,file,65536))return;
+        fs.appendFile(file,JSON.stringify({schema:"ia-rpg-recovery-v1",build:BUILD_ID,time:Date.now(),stage:stage,error:iaTestErrorName(error)})+"\n",{encoding:"utf8",mode:0o600},function(){});
+    }catch(_){}
+}
+function r59ExactPage(raw){
+    var key="ja\u0000"+raw;
+    var out=approvedKeys.has(key)?approvedKeys.get(key):cache.get(key);
+    return typeof out==="string"&&validTranslation("ja",raw,out,true)?out:null;
+}
+function r59Variants(plan){
+    var values=[plan.flat],spaced=plan.rows.join(" ");
+    if(spaced!==plan.flat)values.push(spaced);
+    // A numerical self-description or an independently authored discourse
+    // marker can be a new clause even when the layout has no punctuation.
+    // Keep the alternative restricted to these clear boundaries.
+    if(plan.rows.length===2&&(
+       /^(?:[0-9０-９]{1,3})歳/.test(plan.rows[1])||
+       /^(?:はい|ええ|うん|いや|まあ|ああ|悪い|ごめん|すまない|なるほど|よし|そうか|了解|大丈夫)[、。！？…]*$/.test(plan.rows[0]))){
+        var marked=plan.rows[0]+(/[、。！？…]$/.test(plan.rows[0])?"":"、")+plan.rows[1];
+        if(values.indexOf(marked)<0)values.push(marked);
+    }
+    // Avoid asking the same model question twice when name substitution
+    // normalizes the alternative whitespace to an identical payload.
+    var seen=Object.create(null);
+    return values.filter(function(v){
+        var k=prepareNamedDialogue(v,"ja").text;
+        if(r57Has(seen,k))return false;seen[k]=true;return true;
+    });
+}
+function r59EnvelopeReady(plan){
+    var old=r59ExactPage(plan.raw);if(old!==null)return old;
+    var candidates=r59Variants(plan);
+    for(var i=0;i<candidates.length;i++){
+        var value=cachedPart("ja",candidates[i]);
+        if(value!==null){
+            var out=r58EnvelopeJoin(plan,value);
+            if(out!==null)return out;
+        }
+    }
+    return null;
+}
+function r59EnvelopeTranslate(plan,priority){
+    var old=r59EnvelopeReady(plan);if(old!==null)return Promise.resolve(old);
+    var key="ja\u0000"+plan.raw,existing=r59Pages.get(key);
+    if(existing)return existing;
+    if(r59Pages.size>=96){rejectedKeys.set(key,Date.now()+500);return Promise.resolve(null);}
+    var candidates=r59Variants(plan);
+    function next(i){
+        if(i>=candidates.length){
+            var permanent=candidates.every(function(v){return rejectedKeys.get("ja\u0000"+v)===Infinity;});
+            rejectedKeys.set(key,permanent?Infinity:Date.now()+15000);
+            return null;
+        }
+        if(!state.connected){rejectedKeys.set(key,Date.now()+500);return null;}
+        if(i)r59Stats.alternates++;
+        return Promise.resolve().then(function(){
+            return translatePreservingControls("ja",candidates[i],true,priority);
+        }).then(function(value){
+            var out=r58EnvelopeJoin(plan,value);
+            if(out!==null){if(i)r59Stats.recovered++;return out;}
+            return next(i+1);
+        },function(error){r59Fault("PAGE_REQUEST",error);return next(i+1);});
+    }
+    var request=Promise.resolve().then(function(){return next(0);}).then(function(out){
+        r59Pages.delete(key);return out;
+    },function(error){
+        r59Pages.delete(key);rejectedKeys.set(key,Date.now()+15000);
+        r59Fault("PAGE_COMPOSE",error);return null;
+    });
+    r59Pages.set(key,request);return request;
+}
+function r59ProtectWire(callback,fail){
+    try{callback();}catch(error){r59Fault("WIRE_ACCEPT",error);fail();}
+}

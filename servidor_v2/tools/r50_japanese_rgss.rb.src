@@ -1,0 +1,26 @@
+    # Only exact descriptive role labels; never guess a kanji name.
+    def r50_role_label(raw)
+      return nil unless raw.is_a?(String) && raw.size<=300
+      roles={
+        '盗賊'=>['bandido','bandidos'],'山賊'=>['bandido','bandidos'],
+        '泥棒'=>['ladrón','ladrones'],'兵士'=>['soldado','soldados'],
+        '騎士'=>['caballero','caballeros'],'衛兵'=>['guardia','guardias'],
+        '召喚士'=>['invocador','invocadores'],'サモナー'=>['invocador','invocadores'],
+        'メイド'=>['criada','criadas']
+      }
+      m=/\A(下っ端|若い|年老いた)?(盗賊|山賊|泥棒|兵士|騎士|衛兵|召喚士|サモナー|メイド)(サモナー|召喚士)?(おじさん|おばさん|たち|達)?(?: *([A-Z]))?\z/.match(raw)
+      return nil unless m && roles.has_key?(m[2])
+      plural=['たち','達'].include?(m[4])
+      female=m[2]=='メイド'
+      value=roles[m[2]][plural ? 1 : 0].dup
+      value+=(plural ? ' invocadores' : (female ? ' invocadora' : ' invocador')) if m[3]
+      value+=(plural ? (female ? ' rasas' : ' rasos') : (female ? ' rasa' : ' raso')) if m[1]=='下っ端'
+      value+=(plural ? ' jóvenes' : ' joven') if m[1]=='若い'
+      value+=(plural ? ' mayores' : ' mayor') if m[1]=='年老いた'
+      value+=' adulto' if m[4]=='おじさん'
+      value+=' adulta' if m[4]=='おばさん'
+      value+=' '+m[5] if m[5]
+      value[0,1].upcase+value[1,value.length-1]
+    rescue StandardError
+      nil
+    end

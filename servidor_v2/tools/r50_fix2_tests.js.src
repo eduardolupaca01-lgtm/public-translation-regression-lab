@@ -1,0 +1,35 @@
+async function testR50Fix2OrdinaryMessage(){
+    const raw="あら❤　図書館で新しい本を見つけてしまいました❤";
+    const es="Vaya❤ Encontré un libro nuevo en la biblioteca.❤";
+    const next="明日は晴れます。";
+    const f=fixture(100,{mz:true,nativePaint:true,testHooks:true,responses:{[raw]:es},configure(c){
+        c.Window_Message.prototype.canStart=function(){return c.$gameMessage.hasText();};
+    }});
+    await wait(30);
+    const c=f.context,qa=c.window.__IA_TRADUCTORA_TEST__,m=f.$gameMessage;
+    assert.equal(qa.r52PlainMessage(raw),true);
+    assert.equal(qa.r52PlainMessage("\\V[1]❤　こんにちは❤"),false);
+    c.SceneManager._scene=new c.Scene_Map();
+    const win=new c.Window_Message();
+    m._texts=[raw];win.startMessage();win.finishPage();
+    const deadline=Date.now()+3000;
+    while(Date.now()<deadline&&!win.contents.ops.some(op=>op.text.includes("Vaya"))){await wait(25);win.update();}
+    assert.ok(win.contents.ops.some(op=>op.text.includes("Vaya")),"ordinary decorated message must repaint on the same native page");
+    assert.equal(win.originalStarts,1);
+    assert.equal(m.allText(),raw,"original event message unchanged");
+    assert.ok(win.contents.ops.some(op=>op.text==="FACE"),"face retained");
+    assert.ok(win.contents.ops.some(op=>op.text.includes("biblioteca.")),"complete clause rendered");
+    const second=new c.Window_Message();
+    m._texts=[raw];second.startMessage();
+    assert.equal(second._textState.text,es,"warm message immediately uses validated translation");
+    assert.equal(second.originalStarts,1);
+    const stale=fixture(120,{mz:true,nativePaint:true,testHooks:true,responses:{[raw]:es}});
+    await wait(30);
+    const d=stale.context,w=new d.Window_Message(),sm=stale.$gameMessage;
+    d.SceneManager._scene=new d.Scene_Map();sm._texts=[raw];w.startMessage();w.finishPage();
+    sm._texts=[next];w.startMessage();w.finishPage();
+    await wait(250);w.update();
+    assert.ok(!w.contents.ops.some(op=>op.text.includes("Vaya")),"obsolete dialogue must never repaint the next message");
+    assert.equal(w.originalStarts,2);
+    console.log("R50_FIX2_ORDINARY_JAPANESE_MESSAGE_COLD_WARM_AND_STALE_PASS");
+}

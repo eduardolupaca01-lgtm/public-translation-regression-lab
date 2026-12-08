@@ -1,0 +1,19 @@
+# Scoped semantic recovery, before neural caching.
+def r64_time_reason(raw,out):
+    if not isinstance(raw,str) or not isinstance(out,str) or "まであと半年" not in raw:return None
+    if re.search(r"\b(?:han pasado|hab[ií]an pasado|hace\s+(?:seis|6)\s+meses|desde que se abri[oó])\b",out,re.I):
+        return "IA_QUALITY_RPG_REMAINING_TIME_INVERTED"
+    return None
+def r64_fixed(raw):
+    if not isinstance(raw,str):return None
+    terms={"称号":"Título","今日の晩ごはん":"Cena de hoy","はじまりの姫騎士":"Princesa caballera novel"}
+    if raw in terms:return terms[raw]
+    m=re.fullmatch(r"([0-9０-９]{1,9})(回|人)",raw)
+    if m:
+        n=normalize_ja_digits(m[1])
+        return n+" "+(("vez" if int(n)==1 else "veces") if m[2]=="回" else ("persona" if int(n)==1 else "personas"))
+    m=re.fullmatch(r"(開業|開館|開園|開店|開催|出発|完成)まであと半年(?:になろうとしていた|だった|です|だ)?[。]?",raw)
+    if m:
+        noun={"開業":"la inauguración","開館":"la apertura","開園":"la apertura","開店":"la apertura","開催":"la celebración","出発":"la partida","完成":"la finalización"}[m[1]]
+        return ("Faltaba aproximadamente medio año para " if re.search("になろうとしていた|だった",raw) else "Falta medio año para ")+noun+"."
+    return None

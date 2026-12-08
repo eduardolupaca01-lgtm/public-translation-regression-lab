@@ -1,0 +1,24 @@
+// R61: coalesce native 101/401 messages before issuing foreground requests.
+// Only the Japanese native RPG path opts in; external localization adapters stay unchanged.
+var r61Stats={rows:0,pages:0,firstPaint:0,timeouts:0},r61Depth=0,r61Captured=null;
+function r61CaptureRow(message,source){
+    if(!r61Depth||source!=="ja"||!r58Enabled()||inputFormActive()||
+       typeof $gameMessage==="undefined"||$gameMessage!==message)return false;
+    r61Captured=message;r61Stats.rows++;return true;
+}
+function r61DispatchPage(){
+    var message=r61Captured;r61Captured=null;
+    if(!message||typeof $gameMessage==="undefined"||message!==$gameMessage||inputFormActive())return;
+    try{
+        var raw=message.allText();
+        if(typeof raw!=="string"||!raw||displaySource(raw,"message")!=="ja")return;
+        r61Stats.pages++;firstViewRequest("ja",raw);
+    }catch(error){r59Fault("PAGE_CAPTURE",error);}
+}
+function r61WaitBudget(raw,choices){
+    // Cold complete prose needs a little more time than an isolated label.
+    // No extra wait for input, choices, external tables, controls or offline.
+    if(!state.connected)return 300;
+    return r58Enabled()&&(!choices||!choices.length)&&typeof raw==="string"&&
+        (r58ContextPage(raw)||r49ContextPlan(raw))?4500:1200;
+}

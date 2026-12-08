@@ -1,0 +1,46 @@
+# Explicit hybrid route; never classify arbitrary HTML as RPG.
+def hybrid_game_root(game,engine,session):
+    if not re.fullmatch(r"[a-f0-9]{32}",session or ""):raise ValueError("IA_RPG_HIBRIDO_SESION_INVALIDA")
+    candidate=Path(game).absolute()
+    for part in (candidate,*candidate.parents):
+        st=part.lstat()
+        if not stat.S_ISDIR(st.st_mode) or getattr(st,"st_file_attributes",0)&0x400:raise ValueError("IA_RPG_HIBRIDO_RUTA_INVALIDA")
+    root=candidate.resolve(strict=True)
+    def data(p,limit):
+        if not _ipc_regular(p,limit) or not p.resolve(strict=True).is_relative_to(root):
+            raise ValueError("IA_RPG_HIBRIDO_RECURSO_INVALIDO")
+        for parent in p.parents:
+            if parent==root:break
+            _ipc_directory(parent,root)
+        return p.read_bytes()
+    meta=json.loads(data(root/"package.json",65536).decode("utf8"))
+    if meta.get("main","").removeprefix("./")!="www/index.html":raise ValueError("IA_RPG_HIBRIDO_PERFIL_NO_ADMITIDO")
+    content=_ipc_directory(root/"www",root)
+    for rel in ("js/lib/phaser.min.js","js/lib/mv/Game_Message.js","js/lib/mv/Game_Interpreter.js","js/mv/bridge.js","data/bundle.js","js/core/ui.js","js/core/storage.js","js/boot.js"):
+        data(content/rel,16*1024*1024)
+    if not _ipc_regular(root/"nw.dll",1024*1024*1024):raise ValueError("IA_RPG_HIBRIDO_RECURSOS_INCOMPLETOS")
+    json.loads(data(content/"data"/"mv"/"System.json",2*1024*1024).decode("utf-8-sig"))
+    side=_ipc_directory(root/"IA Traductora",root)
+    journal=side/"install"/"hybrid"
+    if (journal/"adapter-update-v2.json").exists():raise ValueError("IA_RPG_HIBRIDO_ACTUALIZACION_PENDIENTE")
+    receipt=json.loads(data(journal/"receipt.json",4096).decode("utf8"))
+    owner=json.loads(data(side/"owner-v1.json",4096).decode("utf8"))
+    if receipt.get("schema")!="ia-rpg-hybrid-v1" or receipt.get("build")!="RPG-HYBRID-R51-FIX6-20261207" or owner.get("schema")!="ia-traductora-owner-v1" or receipt.get("worker_sha256")!=owner.get("worker_sha256"):
+        raise ValueError("IA_RPG_HIBRIDO_PROPIEDAD_NO_VERIFICADA")
+    before=data(journal/"index.original.html",1<<20)
+    boot=list(re.finditer(rb"(?i)<script\s+src=[\"']js/boot\.js(?:\?v=[0-9.]+)?[\"']\s*>\s*</script>",before))
+    if len(boot)!=1 or b"ia-hybrid-r51.js" in before.lower():raise ValueError("IA_RPG_HIBRIDO_ARRANQUE_INVALIDO")
+    at=boot[0].start()
+    expected=before[:at]+b'<script src="js/ia-hybrid-r51.js?v=51.6"></script>\n'+before[at:]
+    current=data(content/"index.html",1<<20)
+    adapter=data(content/"js"/"ia-hybrid-r51.js",512<<10)
+    sha=lambda b:hashlib.sha256(b).hexdigest()
+    if current!=expected or sha(before)!=receipt.get("before_sha256") or sha(current)!=receipt.get("after_sha256") or sha(adapter)!=receipt.get("adapter_sha256"):
+        raise ValueError("IA_RPG_HIBRIDO_INDEX_CAMBIADO")
+    expected_engine=side/".local"/"Rpg"/"engine"
+    if Path(engine).resolve(strict=True)!=expected_engine.resolve(strict=True):raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
+    if getattr(sys,"frozen",False):
+        with open(sys.executable,"rb") as f:
+            if hashlib.file_digest(f,"sha256").hexdigest()!=receipt.get("worker_sha256"):raise ValueError("IA_RPG_HIBRIDO_MOTOR_CAMBIADO")
+    return root,content
+

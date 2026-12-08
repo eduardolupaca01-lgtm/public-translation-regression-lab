@@ -1,0 +1,47 @@
+async function testR58JapaneseSpeakerContext(){
+    const body="「明日はミナと\n図書館に行きます」",raw="レン（電話）：\n"+body;
+    const flat="明日はミナと図書館に行きます",prepared="明日は Mina と図書館に行きます";
+    const f=fixture(0,{mz:true,testHooks:true,batch:true,nativePaint:true,responses:{
+        [prepared]:"Mañana iré a la biblioteca con Mina."
+    },configure(c){
+        c.$dataSystem={locale:"ja_JP"};
+        c.$dataActors=[null,{id:1,name:"ミナ"}];
+        function Interpreter(){this.calls=0;}
+        Interpreter.prototype.setup=function(list){this._list=list;this._index=0;this.calls++;};
+        Interpreter.prototype.command101=function(){this.calls++;return true;};
+        c.Game_Interpreter=Interpreter;
+    }});
+    await wait(45);
+    const c=f.context,q=c.window.__IA_TRADUCTORA_TEST__;
+    assert.equal(q.r57Header(raw,false),null);
+    q.r57Header("ミナ：\n「おはよう」",true);
+    q.r57Header(raw,true);
+    assert.equal(q.r58HeaderLabel("レン（電話）："),"Ren (por teléfono)：");
+    assert.equal(q.r58HeaderLabel("ミナ："),"Mina：");
+    assert.equal(q.r58HeaderLabel("説明："),null);
+    assert.equal(q.r57Header("ミナ（未知）：\n「おはよう」",true),null);
+    assert.equal(q.r58Prepare(flat).text,prepared);
+    assert.equal(q.r58Prepare("レンジを使う").text,"レンジを使う","do not replace a name inside a different katakana word");
+    assert.equal(q.r58Envelope(body).flat,flat);
+    assert.equal(q.r58Envelope("「扉を開く\n\\V[3]を確認」"),null,"controls retain old verified path");
+    assert.equal(q.r58Envelope("（扉を開く\n明日は休み」"),null,"mismatched delimiters");
+    assert.equal(q.r58Valid(raw,"Llamada telefónica:\n「Mañana iré\ncon Mina.」"),false,"wrong speaker cache cannot be replayed");
+    const commands=[{code:101,parameters:["",0,0,2,""]},
+        ...raw.split("\n").map(x=>({code:401,parameters:[x]}))];
+    const saved=JSON.stringify(commands);
+    const i=new c.Game_Interpreter();i.setup(commands);i.command101();
+    const deadline=Date.now()+4500;
+    while(Date.now()<deadline&&!q.r49Ready(raw))await wait(25);
+    const shown=q.r49Ready(raw);
+    assert.equal(shown,"Ren (por teléfono)：\n「Mañana iré a\nla biblioteca con Mina.」");
+    assert.equal(JSON.stringify(commands),saved);
+    assert.equal(i.calls,2);
+    assert.equal(f.posts.filter(p=>p.text===prepared).length,1);
+    assert.ok(!f.posts.some(p=>p.text==="レン（電話）："||p.text==="図書館に行きます"),"no independent speaker/unfinished lines");
+    c.SceneManager._scene=new c.Scene_Map();
+    f.$gameMessage._texts=raw.split("\n");
+    const win=new c.Window_Message();win.startMessage();
+    assert.equal(win._textState.text,shown);
+    assert.equal(win.originalStarts,1);
+    console.log("R58_TYPED_SPEAKER_CONTEXT_NATIVE_PAGE_PASS");
+}

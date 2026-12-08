@@ -1,0 +1,28 @@
+async function testR64JapaneseCoverage(){
+    const f=fixture(0,{testHooks:true,batch:true,nativePaint:true,plugins:[{name:"GraphicalDesignMode",status:true,parameters:{}}],configure(c){
+        c.$dataSystem={locale:"ja_JP"};
+        c.Window_Base.prototype.convertEscapeCharacters=function(t){return t.replace(/\\V\[8\]/g,"称号");};
+        function Window_Custom(){this._lines=["\\V[8]"];this.contents=new c.Bitmap(300,60);}
+        Window_Custom.prototype=Object.create(c.Window_Base.prototype);
+        Window_Custom.prototype.constructor=Window_Custom;
+        Window_Custom.prototype.contentsWidth=function(){return 300;};
+        c.Window_Custom=Window_Custom;
+    }});
+    await wait(50);
+    const c=f.context,q=c.window.__IA_TRADUCTORA_TEST__;
+    assert.equal(q.r64Fixed("今日の晩ごはん"),"Cena de hoy");
+    assert.equal(q.r64Fixed("1回"),"1 vez");
+    assert.equal(q.r64Fixed("3人"),"3 personas");
+    assert.equal(q.r58Valid("開館まであと半年です。","Ya han pasado seis meses desde la apertura."),false);
+    const raw="友人が門を開き\n\\c[18]ミナ\\c[0]と公園へ行きます。";
+    assert.ok(q.r62Plan(raw),"color in a page without a speaker tag");
+    assert.equal(q.r62Plan("この物語はフィクションであり、\nこれは架空の人物です。\nまた、本作では\\C[6]ＡＢＣ\\C[0]要素が含まれております。予めご了承下さい。"),null,"standard notice must keep its existing line-level repair");
+    const win=new c.Window_Custom();
+    assert.equal(win.convertEscapeCharacters("\\V[8]"),"Título");
+    assert.deepEqual(Array.from(win._lines),["\\V[8]"]);
+    const rects=q.r64PictureRects(1152,720);
+    assert.equal(rects.length,15);
+    assert.equal(q.r64PictureRects(1151,720),null);
+    assert.ok(rects.every(r=>r.x>=0&&r.y>=0&&r.x+r.w<=1152&&r.y+r.h<=720));
+    console.log("R64_COLOR_NARRATIVE_CUSTOM_VARIABLE_AND_GRAPHIC_PROFILE_PASS");
+}

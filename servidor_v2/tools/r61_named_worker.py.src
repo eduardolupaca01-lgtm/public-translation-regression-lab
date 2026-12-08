@@ -1,0 +1,61 @@
+# Use grammatical Japanese surname aliases only as a fallback for names
+# that fail the existing identity-constrained OPUS inference. An alias
+# cannot enter the game cache; every occurrence is restored exactly.
+_R61_ALIASES=(("田中","Tanaka"),("鈴木","Suzuki"),("高橋","Takahashi"),
+              ("山田","Yamada"),("小林","Kobayashi"),("中村","Nakamura"),
+              ("松本","Matsumoto"),("木村","Kimura"),("井上","Inoue"),
+              ("加藤","Kato"),("吉田","Yoshida"),("山本","Yamamoto"))
+# Common neutral surname spellings are another bounded grammatical
+# route. Case-sensitive restoration prevents replacing ordinary
+# lowercase nouns such as "luna". Never infer gender from a name.
+_R61_LATIN_ALIASES=tuple((v,v) for v in ("Luna","Vega","Silva","Vargas","Mora","Duran","Nava","Rivas","Arias","Lara","Solis","Rojas"))
+def r61_alias_plan(text,names,profile=0):
+    if not isinstance(text,str) or not names or len(names)>8:return None
+    available=[(jp,es) for jp,es in (_R61_ALIASES if profile==0 else _R61_LATIN_ALIASES) if jp not in text and not r60_pattern([es]).search(text)
+               and not any(r60_pattern([es]).search(name) for name in names)]
+    if len(available)<len(names):return None
+    by_fold={}
+    counts={}
+    for name,(jp,es) in zip(names,available):
+        by_fold[name.casefold()]=(jp,es,name)
+        counts[es]=0
+    def replace(match):
+        jp,es,name=by_fold[match.group().casefold()]
+        counts[es]+=1
+        return jp
+    source=r60_pattern(names).sub(replace,text)
+    slots=[]
+    for jp,es,name in by_fold.values():
+        if not counts[es]:return None
+        # Remove only whitespace adjacent to a Japanese alias when it
+        # separates Japanese prose. Latin aliases keep word boundaries.
+        if profile==0:source=re.sub(r"(?<=[ぁ-ゖァ-ヶ\u3400-\u9fff])\s+"+jp,jp,source)
+        if profile==0:source=re.sub(jp+r"\s+(?=[ぁ-ゖァ-ヶ\u3400-\u9fff])",jp,source)
+        slots.append((es,name,counts[es]))
+    # Normalize two equivalent colloquial orthographies on the fallback
+    # path, never on the original cache identity or the first inference.
+    source=source.replace("っていう","という").replace("めちゃかわな","とてもかわいい")
+    return source.strip(),slots
+def r61_restore_aliases(out,slots):
+    if not isinstance(out,str) or not out.strip() or not slots:return None
+    for alias,name,count in slots:
+        hits=r60_pattern([alias]).findall(out)
+        if len(hits)!=count or any(v!=alias for v in hits):return None
+        # A pre-existing output occurrence would make attribution ambiguous.
+        if r60_pattern([name]).search(out):return None
+    lookup={alias.casefold():name for alias,name,_ in slots}
+    result=r60_pattern([alias for alias,_,_ in slots]).sub(lambda m:lookup[m.group().casefold()],out)
+    if any(r60_pattern([alias]).search(result) for alias,_,_ in slots):return None
+    return result
+def r61_alias_neural(neural,text,names):
+    for profile in (0,1):
+        plan=r61_alias_plan(text,names,profile)
+        if plan is None:continue
+        source,slots=plan
+        try:
+            result=neural._translate_many_base("ja",[source],{source:[alias for alias,_,_ in slots]})[0]
+        except (RuntimeError,ValueError,TypeError):continue
+        restored=r61_restore_aliases(result,slots)
+        if restored is not None and r50_quality_reason("ja",text,restored) is None and r60_names_reason(text,names,restored) is None:
+            return restored
+    return None

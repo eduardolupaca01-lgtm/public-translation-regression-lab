@@ -1,0 +1,106 @@
+async function testR49JapaneseNativeCoverage(){
+    const root=path.join("/tmp","servidor-r49-japanese"),data=path.join(root,"data");
+    const state={files:{},dirs:{[data]:true}};
+    const lines=["敵の力が上がり、","6戦目からさらに強くなる。"];
+    const contextText=lines.join("");
+    const caption="次の扉を開けてください。";
+    const responses={[contextText]:"El enemigo gana fuerza y será más fuerte desde la batalla 6.",[caption]:"Abre la siguiente puerta, por favor."};
+    const plugins=[{name:"MPP_ChoiceEX",status:true,parameters:{"Choice Help Commands":JSON.stringify(["ChoiceHelp"])}}];
+    state.files[path.join(data,"System.json")]=JSON.stringify({startMapId:1,locale:"ja_JP"});
+    state.files[path.join(data,"Map001.json")]=JSON.stringify({events:[null,{pages:[{list:[
+        {code:108,parameters:["ChoiceHelp"]},{code:408,parameters:[lines[0]]},{code:408,parameters:[lines[1]]},
+        {code:108,parameters:["internal note"]},{code:408,parameters:["内部設定を変える"]},
+        {code:101,parameters:["",0,0,2,"若い兵士"]},{code:401,parameters:["こんにちは。"]}
+    ]}]}]});
+    const f=fixture(15,{root,mz:true,fsState:state,plugins,responses,batch:true,testHooks:true,nativePaint:true,configure(c){
+        c.$dataActors=[null,{name:"主人公"},{name:"ソフィア"}];
+        c.$dataEnemies=[null,{name:"訓練兵"}];
+        function Window_TitleCommand(){this._list=[{name:"ギャラリー",symbol:"gallery",enabled:true}];this.drawn=[];}
+        Window_TitleCommand.prototype.commandName=function(i){return this._list[i].name;};
+        Window_TitleCommand.prototype.update=function(){};
+        Window_TitleCommand.prototype.redrawItem=function(i){this.drawn.push(this.commandName(i));};
+        c.Window_TitleCommand=Window_TitleCommand;c.window.Window_TitleCommand=Window_TitleCommand;
+        function Window_BattleLog(){this._lines=[];this.drawn=[];}
+        Window_BattleLog.prototype=Object.create(c.Window_Base.prototype);
+        Window_BattleLog.prototype.constructor=Window_BattleLog;
+        Window_BattleLog.prototype.drawTextEx=function(v){this.drawn.push(v);};
+        Window_BattleLog.prototype.addText=function(v){this._lines.push(v);this.drawTextEx(v);};
+        c.Window_BattleLog=Window_BattleLog;c.window.Window_BattleLog=Window_BattleLog;
+    }});
+    const c=f.context,qa=c.window.__IA_TRADUCTORA_TEST__;
+    assert.equal(qa.r48Name("ソフィア",true),"Sofia");
+    assert.equal(qa.r48Name("ティファ",true),"Tifa");
+    assert.equal(qa.r48Name("未確認",true),null);
+    assert.equal(qa.r49Role("若い兵士"),"Soldado joven");
+    assert.equal(qa.r49Role("下っ端盗賊A"),"Bandido raso A");
+    assert.equal(qa.r49Role("騎士二人"),"Dos caballeros");
+    assert.equal(qa.r49Role("未知の名前"),null);
+    assert.equal(qa.r49Role("\\N[2]"),null);
+    const title=new c.Window_TitleCommand();
+    assert.equal(title.commandName(0),"Galería");
+    assert.equal(title._list[0].name,"ギャラリー");
+    assert.equal(title._list[0].symbol,"gallery");
+    const log=new c.Window_BattleLog();
+    const raw=["ソフィアの攻撃！","訓練兵に 46 のダメージを与えた！"];
+    raw.forEach(v=>log.addText(v));
+    assert.deepEqual(log._lines,raw,"original combat data is unchanged");
+    assert.equal(log.drawn[0],"Sofia ataca.");
+    assert.ok(log.drawn[1].includes("46 de daño"));
+    assert.equal(qa.r49Battle("不明の攻撃！"),null,"unknown identities must not be guessed");
+    assert.equal(qa.r49ContextPlan("こんにちは。\nありがとう。"),null);
+    assert.equal(qa.r49ContextPlan("\\C[2]敵の力が上がり、\nさらに強くなる。"),null);
+    const plan=qa.r49ContextPlan(lines.join("\n"));
+    assert.equal(plan.length,1);assert.equal(plan[0].text,contextText);
+    assert.equal(qa.r49Reflow("Una",2),null,"never lose or invent content");
+    const reflow=qa.r49Reflow("El enemigo gana fuerza y velocidad.",2);
+    assert.equal(Array.from(reflow).join(" "),"El enemigo gana fuerza y velocidad.");
+    new c.Scene_Title().start();
+    const deadline=Date.now()+8000;
+    while(Date.now()<deadline&&(!qa.done()||!qa.has("ja",lines.join("\n"))||!f.posts.some(p=>p.text===contextText)||!qa.r49Ready(lines.join("\n"))))await wait(25);
+    assert.ok(qa.has("ja",lines.join("\n")),"original choice-help page must enter the inventory");
+    assert.ok(f.posts.some(p=>p.text===contextText),"the grouped Japanese sentence must reach the worker");
+    assert.ok(!f.posts.some(p=>p.text==="内部設定を変える"),"ordinary comments are not translated");
+    const page=qa.r49Ready(lines.join("\n"));
+    assert.ok(page&&page.includes("6")&&page.split("\n").length===2&&!/[ぁ-ゖァ-ヶ\u3400-\u9fff]/.test(page),"full page assembled from a validated contextual sentence");
+    console.log("R49_JAPANESE_ROLE_TITLE_CONTEXT_HELP_BATTLE_PASS");
+}
+
+async function testR49ChoiceHelpLateSameSelection(){
+    const original="次の道を進んでください。",spanish="Avanza por el siguiente camino.";
+    const plugins=[{name:"MPP_ChoiceEX",status:true,parameters:{"Choice Help Commands":"[\"ChoiceHelp\"]"}}];
+    const f=fixture(90,{mz:true,nativePaint:true,plugins,responses:{[original]:spanish},configure(c){
+        c.Game_Message.prototype.isChoiceHelp=function(){return true;};
+        c.Game_Message.prototype.isChoiceInMessage=function(){return false;};
+        c.Game_Message.prototype.isChoice=function(){return true;};
+    }});
+    await wait(30);
+    const c=f.context,m=f.$gameMessage,win=new c.Window_Message();
+    c.SceneManager._scene=new c.Scene_Map();
+    const choice={active:true,_helpIndex:0,contents:new c.Bitmap(200,100),index(){return this._helpIndex;}};
+    win._choiceWindow=choice;win.choiceActive=true;
+    m._texts=[original];m.setChoices(["進む","戻る"]);
+    const values=m._choices.slice();
+    win.startMessage();win.finishPage();win.pause=false;
+    const deadline=Date.now()+3000;
+    while(Date.now()<deadline&&!win.contents.ops.some(op=>op.text==="Avanza")){await wait(30);win.update();}
+    assert.equal(win.contents.ops.filter(op=>op.text!=="FACE").map(op=>op.text).join(" "),spanish);
+    assert.equal(win.originalStarts,1,"choice-help repaint cannot start a message again");
+    assert.deepEqual(m._choices,values,"choice labels and indexes remain original");
+    assert.equal(m.allText(),original);
+    // A different selection cannot receive the old translation ticket.
+    const second=fixture(90,{mz:true,nativePaint:true,plugins,responses:{[original]:spanish},configure(d){
+        d.Game_Message.prototype.isChoiceHelp=function(){return true;};
+        d.Game_Message.prototype.isChoiceInMessage=function(){return false;};
+        d.Game_Message.prototype.isChoice=function(){return true;};
+    }});
+    await wait(30);
+    const d=second.context,w=new d.Window_Message();
+    d.SceneManager._scene=new d.Scene_Map();
+    w._choiceWindow={active:true,_helpIndex:0,contents:new d.Bitmap(200,100),index(){return this._helpIndex;}};
+    w.choiceActive=true;second.$gameMessage._texts=[original];w.startMessage();w.finishPage();
+    w._choiceWindow._helpIndex=1;
+    await wait(180);w.update();
+    assert.ok(!w.contents.ops.some(op=>op.text==="Avanza"),"obsolete selection never repaints");
+    assert.equal(w.originalStarts,1);
+    console.log("R49_NATIVE_CHOICE_HELP_LATE_REPAINT_AND_SELECTION_GUARD_PASS");
+}

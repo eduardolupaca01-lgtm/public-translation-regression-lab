@@ -1,0 +1,97 @@
+# A versioned internal request is decoded before inference. It provides a
+# different SQLite key from the old unconstrained Latin-in-Japanese payload.
+# All ordinary requests and non-RPG profiles keep their existing behavior.
+R60_NAMES_WIRE="IA_RPG_NAMES_V1:"
+_R60_LATIN=r"[A-Za-zÀ-ÖØ-öø-ÿ]"
+_R60_NAME=re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ .'\-]{0,63}\Z")
+def r60_pattern(names):
+    return re.compile(r"(?<!"+_R60_LATIN+r")(?:"+
+        "|".join(re.escape(v) for v in sorted(names,key=len,reverse=True))+r")(?!"+_R60_LATIN+r")",re.I)
+def r60_decode(wire):
+    if not isinstance(wire,str) or not wire.startswith(R60_NAMES_WIRE) or len(wire)>1800:return None
+    try: data=json.loads(wire[len(R60_NAMES_WIRE):])
+    except (ValueError,TypeError):return None
+    if not isinstance(data,list) or len(data)!=2:return None
+    text,names=data
+    if not isinstance(text,str) or not 1<=len(text)<=1200 or re.search(r"[\r\n\x00-\x1f\\<>{}\[\]]",text):return None
+    if not re.search(r"[ぁ-ゖァ-ヶ\u3400-\u9fff]",text):return None
+    if not isinstance(names,list) or not 1<=len(names)<=8 or any(not isinstance(v,str) or v!=v.strip() or not _R60_NAME.fullmatch(v) for v in names):return None
+    if len(set(v.casefold() for v in names))!=len(names):return None
+    if any(not r60_pattern([v]).search(text) for v in names):return None
+    return text,names
+def r60_names_reason(text,names,out):
+    if not isinstance(out,str):return "IA_QUALITY_RPG_NAMED_EMPTY"
+    if any(not r60_pattern([name]).search(out) for name in names):return "IA_QUALITY_RPG_NAMED_IDENTITY"
+    # A name-only response is not a translation of a prose clause.
+    source=r60_pattern(names).sub("",text)
+    rest=r60_pattern(names).sub("",out)
+    if len(re.findall(r"[ぁ-ゖァ-ヶ\u3400-\u9fff]",source))>=3 and not re.search(r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}",rest):
+        return "IA_QUALITY_RPG_NAMED_PROSE_MISSING"
+    return None
+def r60_intro(text,names):
+    # Explicit first-person identity + age + university year, not a
+    # narrative dictionary. Reject extra clauses or unknown quantities.
+    if len(names)!=1:return None
+    normalized=normalize_ja_digits(text)
+    m=re.fullmatch(r"\s*(?:俺|僕|私|わたし|あたし)は\s*"+re.escape(names[0])+
+                   r"\s*[、。]?\s*(\d{1,3})歳(?:で|の|、|。)?\s*大学(?:の)?(\d{1,2})年(?:生)?(?:だ|です)?[。]?\s*",normalized)
+    if not m:return None
+    age,course=map(int,m.groups())
+    if not 1<=age<=120 or not 1<=course<=12:return None
+    return f"Soy {names[0]}. Tengo {age} años y curso el {course}.º año de universidad."
+def r60_marker_plan(text,names,label="人物"):
+    names_by_fold={v.casefold():v for v in names}
+    slots=[]
+    occupied={int(v) for v in re.findall(r"[0-9０-９]+",normalize_ja_digits(text))}
+    def replace(match):
+        value=970001+len(slots)
+        while value in occupied:value+=32
+        occupied.add(value)
+        slots.append((str(value),names_by_fold[match.group().casefold()]))
+        return " "+label+str(value)+" "
+    marker=r60_pattern(names).sub(replace,text)
+    if not slots or len(slots)>8 or len(marker)>1800:return None
+    return re.sub(r"[ \t]+"," ",marker).strip(),slots
+def r60_restore_markers(out,slots):
+    if not isinstance(out,str) or not out.strip():return None
+    for number,name in slots:
+        # A numeric identifier is accepted only once, and only as a
+        # separate number. Remove an adjacent generic identity noun when
+        # the model emitted it; preserve Spanish prepositional meaning.
+        count=len(re.findall(r"(?<!\d)"+number+r"(?!\d)",out))
+        if count!=1:return None
+        noun=r"(?:persona|personaje|individuo|sujeto|nombre)"
+        rx=re.compile(r"(?<!\w)(?:(del|al|de la|a la|de el|a el|el|la|un|una)\s+)?"+
+                      noun+r"\s+(?:(?:n[uú]mero|n[.º°]+)\s*)?"+number+r"(?!\d)",re.I)
+        hit=rx.search(out)
+        if hit:
+            prep=(hit.group(1) or "").lower()
+            prefix="de " if prep in ("del","de la","de el") else "a " if prep in ("al","a la","a el") else ""
+            out=out[:hit.start()]+prefix+name+out[hit.end():]
+        else:
+            out=re.sub(r"(?<!\d)"+number+r"(?!\d)",lambda _:name,out,count=1)
+    if any(re.search(r"(?<!\d)"+number+r"(?!\d)",out) for number,_ in slots):return None
+    return out
+def r60_named_neural(neural,wire,plan):
+    text,names=plan
+    def accepted(out):
+        return isinstance(out,str) and r50_quality_reason("ja",wire,out) is None
+    exact=r60_intro(text,names)
+    if exact is not None and accepted(exact):return exact
+    # Preserve names during N-best candidate selection, rather than
+    # accepting the first structurally valid but misnamed candidate.
+    try:
+        direct=neural._translate_many_base("ja",[text],{text:names})[0]
+        if accepted(direct):return direct
+    except (RuntimeError,ValueError,TypeError):pass
+    # A different source key plus an exact numeric identity mapping gives
+    # OPUS a second chance without guessing the corrupted name spelling.
+    for label in ("人物",""):
+        marker=r60_marker_plan(text,names,label)
+        if marker is None:continue
+        source,slots=marker
+        try:out=neural._translate_many_base("ja",[source])[0]
+        except (RuntimeError,ValueError,TypeError):continue
+        out=r60_restore_markers(out,slots)
+        if accepted(out):return out
+    return None

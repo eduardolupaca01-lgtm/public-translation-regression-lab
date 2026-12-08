@@ -1,0 +1,72 @@
+{
+  "schema": "rpg-model-pins-v1",
+  "source_run": 47754129730,
+  "source_commit": "a766400452ebdd7f47c85a4c848ce8d720dc757f",
+  "package_sha256": "d6089243d8edf91e7c897f8f9b5ea941728249e989cffc5b38b32b94c58e3321",
+  "files": {
+    "models/opus_en_es/OPUS_LICENSE.txt": {
+      "sha256": "87f574f2e110ea1fec2789b9e3a78946868c3c843aa31e86e25b017369f0b506",
+      "size": 361
+    },
+    "models/opus_en_es/config.json": {
+      "sha256": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+      "size": 223
+    },
+    "models/opus_en_es/model.bin": {
+      "sha256": "30c5c2de08329c61860777fbe471e2dd413f64adbde543b2848b5ac3b5d6f865",
+      "size": 79567635
+    },
+    "models/opus_en_es/shared_vocabulary.json": {
+      "sha256": "040e48c9d00734f48506e052695837720bd1f6aa01c70636cde83038362baf19",
+      "size": 1276136
+    },
+    "models/opus_en_es/source.spm": {
+      "sha256": "4dd547c24816a335e7b0b2e63376a8f1b3cbfc671eda5ab808dd44fdadaa8791",
+      "size": 801636
+    },
+    "models/opus_en_es/source_vocabulary.json": {
+      "sha256": "040e48c9d00734f48506e052695837720bd1f6aa01c70636cde83038362baf19",
+      "size": 1276136
+    },
+    "models/opus_en_es/target.spm": {
+      "sha256": "e236ee6d866b635c0142114f8647f39831f9d92534aa2aad75c942f6a78ad0e3",
+      "size": 825924
+    },
+    "models/opus_en_es/target_vocabulary.json": {
+      "sha256": "040e48c9d00734f48506e052695837720bd1f6aa01c70636cde83038362baf19",
+      "size": 1276136
+    },
+    "models/opus_ja_es/OPUS_LICENSE.txt": {
+      "sha256": "62154868a6b63c7a008aa4b38846e1b1429ce718ee261aa51e41e4c7dd1ef68b",
+      "size": 188
+    },
+    "models/opus_ja_es/config.json": {
+      "sha256": "95dabd564e6abdb470e95f9106766647d8dc59e1bc2a1517d292c0cee5ca5812",
+      "size": 231
+    },
+    "models/opus_ja_es/model.bin": {
+      "sha256": "968836b13a5722f0750c73118ab5bd875f4920cca8d4076f772dbf8503ad328f",
+      "size": 81110197
+    },
+    "models/opus_ja_es/shared_vocabulary.json": {
+      "sha256": "75b25f3c02ae7f8e41d7e280385becec477b0f669990233e5b74e2588df6e174",
+      "size": 1346764
+    },
+    "models/opus_ja_es/source.spm": {
+      "sha256": "15b2cf3eb78a63770f22f84c4530d75fd8c35709fcb7155df2ec6a38952f79e2",
+      "size": 787910
+    },
+    "models/opus_ja_es/source_vocabulary.json": {
+      "sha256": "75b25f3c02ae7f8e41d7e280385becec477b0f669990233e5b74e2588df6e174",
+      "size": 1346764
+    },
+    "models/opus_ja_es/target.spm": {
+      "sha256": "981ffc3205f62084cd5b0d6db0f110c2cfa17a3d8822d6708582998308f298f4",
+      "size": 829324
+    },
+    "models/opus_ja_es/target_vocabulary.json": {
+      "sha256": "75b25f3c02ae7f8e41d7e280385becec477b0f669990233e5b74e2588df6e174",
+      "size": 1346764
+    }
+  }
+}
