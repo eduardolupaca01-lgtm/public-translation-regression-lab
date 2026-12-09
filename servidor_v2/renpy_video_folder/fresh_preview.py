@@ -1,17 +1,17 @@
 """One-command fresh video preview; no previous OCR/SRT/cache required."""
 from __future__ import annotations
-import argparse,gc,math,os,shutil,tempfile,time,uuid
+import argparse,gc,math,os,shutil,tempfile,time,uuid,subprocess
 from pathlib import Path
 from folder_video import HERE,configure_console,inventory,directory,find_models,is_output
 from prepare import plain_dir,sha,atomic,Translator,export_srt
 from direct_core import probe,geometry
 from device_backend import FolderOCR,FolderLama
-from wide_ocr import scan
-from recovery_export import render_recovery
-SCHEMA="r3-fix53-fresh-preview-v1"
+from tracked_ocr import LineOCR,scan_tracks
+from recovery_export import render_recovery,ticks,audio_hash
+SCHEMA="r3-fix54-tracked-preview-v1"
 
 def fresh_root(root,lang):
-    return root.with_name(root.name+"_R3_FIX53_"+lang.upper()+"_ES")
+    return root.with_name(root.name+"_R3_FIX54_"+lang.upper()+"_ES")
 
 def translate_new(data,translator):
     answers={};cues=[];rejected=[]
@@ -26,6 +26,21 @@ def translate_new(data,translator):
             rejected.append({"id":i,"reason":"Intervalo/caja invalida"});continue
         cues.append({**c,"target":target,"id":i})
     return cues,rejected
+
+def compatible_copy(master,dest,ffmpeg,ffprobe):
+    """Windows-compatible H264 High 8-bit 4:2:0. Keep lossless master separately."""
+    info=probe(master,ffprobe);w,h,fps,sar,v=geometry(info);tb=v["time_base"].replace("/",":")
+    cmd=[ffmpeg,"-nostdin","-v","error","-copyts","-i",str(master),"-map","0:v:0","-map","0:a?",
+         "-c:v","libx264","-profile:v","high","-preset","fast","-crf","17","-pix_fmt","yuv420p",
+         "-fps_mode","passthrough","-enc_time_base",tb,"-avoid_negative_ts","disabled",
+         "-c:a","copy","-movflags","+faststart",str(dest)]
+    subprocess.run(cmd,check=True,timeout=1800)
+    result=probe(dest,ffprobe);ow,oh,of,osar,ov=geometry(result)
+    ts=ticks(master,ffprobe);ots=ticks(dest,ffprobe)
+    if (ow,oh,of,osar)!=(w,h,fps,sar) or ov.get("profile")!="High" or len(ts)!=len(ots) or max(abs(a-b) for a,b in zip(ts,ots))>.002:
+        raise ValueError("Copia compatible cambio geometria o tiempo")
+    if audio_hash(master,ffmpeg,info)!=audio_hash(dest,ffmpeg,result):raise ValueError("Audio de copia compatible modificado")
+    return {"profile":ov["profile"],"crf":17,"lossless":False,"audio_identical_to_master":True,"frames":len(ts)}
 
 def run(args,translate_factory=None):
     configure_console()
@@ -50,9 +65,9 @@ def run(args,translate_factory=None):
     print("PRUEBA NUEVA: "+str(source),flush=True)
     print(f"Solo los primeros {secs:.2f} segundos; sin leer OCR/SRT anteriores.",flush=True)
     try:
-        print("1/3 OCR nuevo en color, pantalla completa",flush=True)
-        ocr=FolderOCR(args.lang,args.device,style="adaptive")
-        data=scan(source,ffmpeg,ffprobe,ocr,seconds=secs,fps=args.fps,top=0)
+        print("1/3 OCR por lineas y posiciones, pantalla completa",flush=True)
+        ocr=LineOCR(args.lang,args.device,style="adaptive")
+        data=scan_tracks(source,ffmpeg,ffprobe,ocr,seconds=secs,fps=args.fps)
         report.update(ocr=ocr.report(),recognized=len(data["cues"]),uncertain=data["uncertain"],samples=data["samples"])
         atomic(trial/"ocr-nuevo.json",data)
         del ocr;gc.collect()
@@ -72,16 +87,28 @@ def run(args,translate_factory=None):
             with tempfile.TemporaryDirectory(prefix="r3-fresh-",dir=trial,ignore_cleanup_errors=True) as tmp:
                 work=Path(tmp);stage=work/("stage"+source.suffix.lower());blocks=directory(work/"bloques")
                 stats=render_recovery(source,stage,cues,ffmpeg,ffprobe,blocks,model,preview_seconds=args.seconds,
-                    source_digest=digest,wide=True)
+                    source_digest=digest,wide=True,tracked=True)
                 if sha(source)!=digest:raise ValueError("Original cambio durante la prueba")
-                os.replace(stage,dest)
+                if source.suffix.lower() in (".mp4",".mov",".mkv"):
+                    # Verify the lossless master first; the viewing copy is not bit exact.
+                    playback=work/"playback.mp4"
+                    compat=compatible_copy(stage,playback,ffmpeg,ffprobe)
+                    master=trial/("video_muestra_master"+source.suffix.lower())
+                    os.replace(stage,master)
+                    name="video_muestra.mp4";dest=trial/name
+                    os.replace(playback,dest)
+                    report.update(master=master.name,master_sha256=sha(master),
+                                  playback=compat,locality_applies_to="master")
+                else:
+                    os.replace(stage,dest)
+                    report["locality_applies_to"]="output"
             report.update(status="sample_exported_for_review",output=name,output_sha256=sha(dest),
                           rendered_ids=sorted({v["id"] for b in stats["blocks"] for v in b.get("rendered",[])}),
                           **stats)
             report["rendered_cues"]=len(report["rendered_ids"])
             atomic(report_path,report)
             print("VIDEO DE PRUEBA:",dest,flush=True)
-            print("Reconocidos:",report["recognized"],"Traducidos:",len(cues),"Con parche:",report["rendered_cues"],flush=True)
+            print("Trayectorias reconocidas:",report["recognized"],"Traducidas:",len(cues),"Completas:",report["rendered_cues"],flush=True)
             print("Muestra experimental: las regiones dudosas conservan el original. Revisar visualmente.",flush=True)
             return 0
         finally:model._drop()

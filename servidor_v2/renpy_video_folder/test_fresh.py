@@ -39,7 +39,7 @@ def check(src,lang,models=None,seconds=2,old=False):
         else:assert "Bienvenido" in srt,srt
         if old:assert (legacy/"informe.json").read_text("utf8")=="SENTINEL-NOT-JSON"
         else:assert not legacy.exists()
-        print("R3_FIX53_FRESH_VIDEO_PASS",lang,"OPUS_REAL" if models else "REFERENCE_TRANSLATION",report["rendered_cues"],report["frames"],flush=True)
+        print("R3_FIX54_TRACKED_VIDEO_PASS",lang,"OPUS_REAL" if models else "REFERENCE_TRANSLATION",report["rendered_cues"],report["frames"],flush=True)
 
 class Fresh(unittest.TestCase):
     def test_center_color_preview_without_old_results(self):

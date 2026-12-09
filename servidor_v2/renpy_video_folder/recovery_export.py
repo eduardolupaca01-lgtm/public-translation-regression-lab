@@ -178,7 +178,7 @@ def verify_output(source,dest,info,ts,w,h,fps,sar,y,ffmpeg,ffprobe,preview,alpha
             "max_pts_drift_ms":round(max(abs(a-b) for a,b in zip(ts,ots))*1000,4)}
 
 def render_recovery(source,dest,cues,ffmpeg,ffprobe,cache,neural=None,preview_seconds=0,
-                    source_digest=None,aggressive=False,max_block_bytes=384*1024**2,wide=False):
+                    source_digest=None,aggressive=False,max_block_bytes=384*1024**2,wide=False,tracked=False,strict_tracks=False):
     info=probe(source,ffprobe);w,h,fps,sar,v=geometry(info)
     all_ts=ticks(source,ffprobe,preview_seconds if wide and preview_seconds else None)
     validate_clock(all_ts,fps)
@@ -201,11 +201,14 @@ def render_recovery(source,dest,cues,ffmpeg,ffprobe,cache,neural=None,preview_se
     digest=source_digest or sha(source)
     # The cache key includes all inputs that affect pixels; do not reuse across languages.
     inputs=[SCHEMA,digest,cues,n,w,h,y,str(fps),block_size,bool(aggressive),getattr(neural,"mode","none")]
-    if wide:inputs+=["fresh-mask-v1"]
+    if wide:inputs+=["tracked-v1" if tracked else "fresh-mask-v1"]
     key=hashlib.sha256(json.dumps(inputs,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     base=directory(cache/key);rows=[];patched=0
     print(f"Reconstruccion: {n} fotogramas; {len(plan)} bloques limitados; perfil {'color amplio' if wide else 'recuperacion'}",flush=True)
-    if wide:
+    if tracked:
+        from tracked_render import make_tracked_block
+        builder=make_tracked_block
+    elif wide:
         from fresh_render import make_wide_block
         builder=make_wide_block
     else:builder=make_block
@@ -246,6 +249,20 @@ def render_recovery(source,dest,cues,ffmpeg,ffprobe,cache,neural=None,preview_se
         finally:
             proc.stdout.close()
             if proc.poll() is None:proc.kill();proc.wait()
+    rejected_tracks=[]
+    if tracked:
+        from tracked_render import complete_tracks
+        accepted,rejected_tracks=complete_tracks(cues,times[:n].tolist(),rows)
+        if rejected_tracks:
+            if not accepted:raise ValueError("Ninguna trayectoria completa supero el control; no se superpone texto")
+            if strict_tracks:raise ValueError("Trayectorias inconsistentes durante la segunda validacion")
+            print(f"  {len(rejected_tracks)} trayectorias incompletas: se conservan originales en todo su intervalo.",flush=True)
+            # Rebuild without rejected tracks, including earlier blocks that had passed.
+            result=render_recovery(source,dest,accepted,ffmpeg,ffprobe,cache,neural,preview_seconds,
+                source_digest,aggressive,max_block_bytes,wide=True,tracked=True,strict_tracks=True)
+            result["rejected_track_ids"]=rejected_tracks
+            result["tracking_review"]=[v for row in rows for v in row.get("review",[])]
+            return result
     if patched==0:raise ValueError("Ningun fotograma supero el control de reconstruccion; consultar bloques")
     concat=base/"patches.txt"
     concat.write_text("ffconcat version 1.0\n"+"".join(f"file 'patch-{i:06d}.mkv'\n" for i in range(len(plan))),encoding="ascii")
@@ -264,7 +281,7 @@ def render_recovery(source,dest,cues,ffmpeg,ffprobe,cache,neural=None,preview_se
     subprocess.run(cmd+[str(dest)],check=True,timeout=14400)
     result=verify_output(source,dest,info,all_ts[:n],w,h,fps,sar,y,ffmpeg,ffprobe,preview,concat if wide else None)
     return {**result,"patched_frames":patched,"blocks":rows,"preview":preview,"cache_key":key,
-            "partial":True,"neural":neural.report() if hasattr(neural,"report") else {}}
+            "partial":True,"rejected_track_ids":rejected_tracks,"complete_track_validation":bool(tracked),"neural":neural.report() if hasattr(neural,"report") else {}}
 
 def recover(args,translate_factory=None):
     configure_console()

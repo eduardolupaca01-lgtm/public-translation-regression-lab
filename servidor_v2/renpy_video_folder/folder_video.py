@@ -41,7 +41,7 @@ def acquire_lock(p):
         f.close();raise ValueError("Otra sesion esta procesando esta carpeta")
     return f
 def is_output(name):
-    return name.casefold().endswith(("_r3_es","_r3_fix5_en_es","_r3_fix5_ja_es","_r3_fix53_en_es","_r3_fix53_ja_es"))
+    return name.casefold().endswith(("_r3_es","_r3_fix5_en_es","_r3_fix5_ja_es","_r3_fix53_en_es","_r3_fix53_ja_es","_r3_fix54_en_es","_r3_fix54_ja_es"))
 def output_root(root,lang):
     return root.with_name(root.name+"_R3_FIX5_"+lang.upper()+"_ES")
 def inventory(root):

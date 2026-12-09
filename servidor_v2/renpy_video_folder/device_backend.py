@@ -101,6 +101,7 @@ def _rapid_session_patch():
     # constraints. Patch only this isolated process, only DML-configured sessions.
     import onnxruntime as ort
     from rapidocr.inference_engine.onnxruntime.main import OrtInferSession
+    from rapidocr.inference_engine.onnxruntime.provider_config import ProviderConfig
     old=OrtInferSession._init_sess_opts
     if getattr(old,"_r3_dml",False):return
     def configured(cfg):
@@ -111,6 +112,10 @@ def _rapid_session_patch():
         return opts
     configured._r3_dml=True
     OrtInferSession._init_sess_opts=staticmethod(configured)
+    original=ProviderConfig.dml_ep_cfg
+    def plain_dml(self):
+        return dict(original(self))
+    ProviderConfig.dml_ep_cfg=plain_dml
 
 class FolderOCR(FastOCR):
     """Use the same normalization/cache as R3 with Japanese PP-OCRv4."""
