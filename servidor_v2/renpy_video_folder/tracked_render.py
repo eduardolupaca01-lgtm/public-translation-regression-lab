@@ -34,7 +34,7 @@ def locate(frame,c,t):
     if search.shape[0]<th or search.shape[1]<tw:raise ValueError("Texto fuera de imagen")
     score=cv2.matchTemplate(search.astype(np.float32),m.astype(np.float32),cv2.TM_CCOEFF_NORMED)
     yy,xx=np.mgrid[:score.shape[0],:score.shape[1]]
-    penalty=.06*((xx+x0*0+sx-x0)**2/max(1,dx*dx)+(yy+sy-y0)**2/max(1,dy*dy))
+    penalty=.06*((xx+sx-x0)**2/max(1,dx*dx)+(yy+sy-y0)**2/max(1,dy*dy))
     _,_,_,(px,py)=cv2.minMaxLoc(score-penalty.astype(np.float32))
     score_value=float(score[py,px]);x,y=sx+px,sy+py
     current=bright_color(frame[y:y+th,x:x+tw])
@@ -42,7 +42,7 @@ def locate(frame,c,t):
     if not math.isfinite(score_value) or score_value<.53 or coverage<.79:
         raise ValueError("Seguimiento no confirmado en fotograma")
     # Include antialiased edges and whole connected glyphs that meet the matched template.
-    n,labels,stats,_=cv2.connectedComponentsWithStats(current,8)
+    n,labels,stats,_=cv2.connectedComponentsWithStats(current,connectivity=8)
     support=grow(m,2);core=m.copy()
     for i in range(1,n):
         comp=labels==i

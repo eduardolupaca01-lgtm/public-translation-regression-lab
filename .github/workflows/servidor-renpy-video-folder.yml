@@ -30,7 +30,7 @@ jobs:
         run: python -m unittest -v test_launcher.py
       - name: Real OCR, recursive folder, direct lossless export, resume and lock
         working-directory: servidor_v2/renpy_video_folder
-        run: python -m unittest -v test_folder.py test_adaptive.py test_device.py test_recovery.py test_fresh.py
+        run: python -m unittest -v test_folder.py test_adaptive.py test_device.py test_recovery.py test_fresh.py test_tracking.py
       - name: Real LaMa fallback for previously rejected large hole
         working-directory: servidor_v2/renpy_video_folder
         run: python test_adaptive.py --real
@@ -94,7 +94,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Fixture receipt" }
       - name: Windows launcher path handling and diagnostic output
         working-directory: servidor_v2/renpy_video_folder
-        run: python -m unittest -v test_launcher.py test_adaptive.py test_recovery.py test_fresh.py
+        run: python -m unittest -v test_launcher.py test_adaptive.py test_recovery.py test_fresh.py test_tracking.py
       - name: Actual RapidOCR and verified OPUS through recursive export
         shell: pwsh
         run: |
