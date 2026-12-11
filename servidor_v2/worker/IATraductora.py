@@ -467,7 +467,7 @@ def translate_siglus_batch(neural,memory,items):
                 if lang is None:
                     segments.append({"translated":run,"glue":""})
                     continue
-                key=hashlib.sha256((SIGLUS_CACHE_SCHEMA+"\\0"+lang+"\\0"+run).encode("utf-8")).hexdigest()
+                key=hashlib.sha256((SIGLUS_CACHE_SCHEMA+"\0"+lang+"\0"+run).encode("utf-8")).hexdigest()
                 cached=memory.get(key,lang,run)
                 if cached is not None:
                     segments.append({"translated":cached,"glue":""})
