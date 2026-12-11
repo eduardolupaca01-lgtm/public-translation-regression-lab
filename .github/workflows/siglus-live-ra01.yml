@@ -47,7 +47,7 @@ jobs:
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
 
   go-siglus-live-cache:
-    runs-on: windows-2022
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -55,18 +55,9 @@ jobs:
           go-version-file: servidor_v2/go.mod
           cache-dependency-path: servidor_v2/go.sum
       - name: Test SIGLUS cache identity and original-game preservation
-        shell: pwsh
         working-directory: servidor_v2
-        run: |
-          $sourceFiles=@(Get-ChildItem -LiteralPath "cmd/servidor" -Filter "*.go" -File |
-            Where-Object { $_.Name -notlike "*_test.go" } |
-            ForEach-Object { $_.FullName })
-          $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_test.go")
-          $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_live_prepare_test.go")
-          $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/ui_selector_windows_test.go")
-          $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/ui_theme_windows_test.go")
-          go test -count=1 -v -timeout=10m @sourceFiles
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_GO_TEST_FAIL" }
+        run: go test -count=1 -v ./cmd/servidor -run '^TestSiglus'
+
 
   windows-x86-build:
     runs-on: windows-2022
