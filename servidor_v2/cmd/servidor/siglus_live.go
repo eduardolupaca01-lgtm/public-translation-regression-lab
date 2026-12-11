@@ -13,6 +13,7 @@ import (
 type siglusLiveStartupState struct {
 	hookInstalled bool
 	workerStarted bool
+	workerReady   bool
 }
 
 func (s *siglusLiveStartupState) Observe(line string) error {
@@ -22,16 +23,20 @@ func (s *siglusLiveStartupState) Observe(line string) error {
 		return errors.New("IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED")
 	case strings.Contains(line, "SIGLUS_LIVE_WORKER_START_FAILED"):
 		return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_STARTED")
+	case strings.Contains(line, "SIGLUS_LIVE_WORKER_NOT_READY"):
+		return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_READY")
 	case strings.Contains(line, "SIGLUS_LIVE_HOOK_INSTALLED"):
 		s.hookInstalled = true
 	case strings.Contains(line, "SIGLUS_LIVE_WORKER_STARTED"):
 		s.workerStarted = true
+	case strings.Contains(line, "SIGLUS_LIVE_WORKER_READY"):
+		s.workerReady = true
 	}
 	return nil
 }
 
 func (s siglusLiveStartupState) Ready() bool {
-	return s.hookInstalled && s.workerStarted
+	return s.hookInstalled && s.workerStarted && s.workerReady
 }
 
 // siglusRunLiveProbe launches the original game through the native x86 hook.
