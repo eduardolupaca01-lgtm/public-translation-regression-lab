@@ -70,6 +70,60 @@ int Check(bool condition, const char* name) {
 
 } // namespace
 
+
+std::vector<std::uint8_t> RewriteSteamFixture() {
+    std::vector<std::uint8_t> bytes(0x2000, 0x90);
+    const std::uint8_t prologue[] = {
+        0xcc, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x8f, 0xde,
+        0x9b, 0x00, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00
+    };
+    const std::uint8_t glyph_count[] = {
+        0x8b, 0x8e, 0xb0, 0x01, 0x00, 0x00, 0xb8, 0x71, 0xf8,
+        0x42, 0x8a, 0x2b, 0x8e, 0xac, 0x01, 0x00, 0x00
+    };
+    const std::uint8_t pen_advance[] = {
+        0x8b, 0x96, 0xec, 0x00, 0x00, 0x00,
+        0x03, 0x96, 0xe4, 0x00, 0x00, 0x00
+    };
+    const std::uint8_t bracket_check[] = {
+        0x81, 0xf9, 0x0c, 0x30, 0x00, 0x00, 0x74, 0x10,
+        0x81, 0xf9, 0x0e, 0x30, 0x00, 0x00, 0x74, 0x08,
+        0x81, 0xf9, 0x08, 0xff, 0x00, 0x00
+    };
+    const std::uint8_t line[] = {
+        0xff, 0x75, 0x0c, 0xff, 0x75, 0x08
+    };
+    const std::uint8_t name[] = {
+        0x6a, 0x00, 0xff, 0x75, 0x08, 0x89, 0x86,
+        0xf0, 0x00, 0x00, 0x00
+    };
+    const std::uint8_t backlog[] = {
+        0x6a, 0x00, 0x51, 0x8d, 0x4e, 0x4c
+    };
+
+    Put(bytes, 0x100, prologue);
+    Put(bytes, 0x180, glyph_count);
+    Put(bytes, 0x1b0, pen_advance);
+    Put(bytes, 0x300, bracket_check);
+
+    auto put_call = [&](std::size_t offset, const std::uint8_t* prefix,
+                        std::size_t prefix_size) {
+        Put(bytes, offset, prefix, prefix_size);
+        const std::size_t call_offset = offset + prefix_size;
+        bytes[call_offset] = 0xe8;
+        const std::int32_t relative =
+            static_cast<std::int32_t>(0x101) -
+            static_cast<std::int32_t>(call_offset + 5);
+        std::memcpy(bytes.data() + call_offset + 1, &relative, sizeof(relative));
+    };
+
+    put_call(0x900, line, sizeof(line));
+    put_call(0xa00, name, sizeof(name));
+    put_call(0xb00, backlog, sizeof(backlog));
+    put_call(0xc00, backlog, sizeof(backlog));
+    return bytes;
+}
+
 int main() {
     int failures = 0;
     auto bytes = Fixture();
@@ -138,6 +192,22 @@ int main() {
     failures += Check(!no_line_scan.ok &&
                       std::string(no_line_scan.reason) == "mwnd_print_call_missing",
                       "unknown_callers_do_not_enable_hook");
+
+
+    auto rewrite_steam = RewriteSteamFixture();
+    std::vector<CodeRange> rewrite_steam_ranges{{0, rewrite_steam.data(), rewrite_steam.size()}};
+    const auto rewrite_steam_scan = FindAddMsg(rewrite_steam_ranges);
+    failures += Check(rewrite_steam_scan.ok &&
+                      rewrite_steam_scan.add_msg_rva == 0x101,
+                      "rewrite_steam_engine_signature");
+    failures += Check(rewrite_steam_scan.callers.size() == 4,
+                      "rewrite_steam_four_callers");
+    failures += Check(rewrite_steam_scan.callers.size() == 4 &&
+                      ia::siglus_live::RoleForReturn(rewrite_steam_scan, 0x90b) == TextRole::line &&
+                      ia::siglus_live::RoleForReturn(rewrite_steam_scan, 0xa10) == TextRole::name &&
+                      ia::siglus_live::RoleForReturn(rewrite_steam_scan, 0xb0b) == TextRole::backlog &&
+                      ia::siglus_live::RoleForReturn(rewrite_steam_scan, 0xc0b) == TextRole::backlog,
+                      "rewrite_steam_dialogue_name_backlog_callers");
 
     return failures == 0 ? 0 : 1;
 }
