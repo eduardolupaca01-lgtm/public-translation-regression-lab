@@ -36,6 +36,7 @@ static_assert(sizeof(MsvcWString32) == 24,
 struct CaptureEvent {
     std::uint32_t sequence = 0;
     std::uint32_t callsite_rva = 0;
+    std::uint32_t dropped_before = 0;
     std::uint16_t length = 0;
     std::uint8_t role = 0;
     std::uint8_t truncated = 0;
@@ -160,6 +161,7 @@ void WriteCapture(const CaptureEvent& event) {
     const auto role = static_cast<ia::siglus_live::TextRole>(event.role);
     std::ostringstream row;
     row << "{\"type\":\"text\",\"seq\":" << event.sequence
+        << ",\"dropped_before\":" << event.dropped_before
         << ",\"caller_rva\":\"0x" << std::hex << std::setw(8)
         << std::setfill('0') << event.callsite_rva << std::dec << "\""
         << ",\"role\":\"" << ia::siglus_live::RoleName(role) << "\""
@@ -178,7 +180,9 @@ void QueueCapture(const CaptureEvent& event) {
         ReleaseSRWLockExclusive(&g_queue_lock);
         return;
     }
-    g_queue[g_queue_head] = event;
+    CaptureEvent queued = event;
+    queued.dropped_before = static_cast<std::uint32_t>(InterlockedExchange(&g_dropped, 0));
+    g_queue[g_queue_head] = queued;
     g_queue_head = (g_queue_head + 1) % kQueueCapacity;
     ++g_queue_count;
     ReleaseSRWLockExclusive(&g_queue_lock);
