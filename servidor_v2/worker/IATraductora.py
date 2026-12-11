@@ -219,6 +219,26 @@ _SIGLUS_SENTENCE_BOUNDARY_RE=re.compile(r"[。！？.!?]+[」』】）\]\)]*")
 _SIGLUS_WHITESPACE_RE=re.compile(r"[ \t\r\n]+")
 
 
+def _protect_siglus_placeholders(text):
+    if "ZXQPH" in text:
+        raise ValueError("IA_SIGLUS_PLACEHOLDER_COLLISION")
+    placeholders=[]
+    def replace(match):
+        token=f"ZXQPH{len(placeholders):04d}XQZ"
+        placeholders.append((token,match.group(0)))
+        return token
+    return _SIGLUS_PLACEHOLDER_RE.sub(replace,text),placeholders
+
+
+def _restore_siglus_placeholders(text,placeholders):
+    for token,_ in placeholders:
+        if text.count(token)!=1:
+            raise ValueError("IA_SIGLUS_PLACEHOLDER_MISMATCH")
+    for token,value in placeholders:
+        text=text.replace(token,value)
+    return text
+
+
 def _siglus_language(text):
     visible=_SIGLUS_PLACEHOLDER_RE.sub("",text)
     if _SIGLUS_KANA_RE.search(visible):
