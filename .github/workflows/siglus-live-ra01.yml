@@ -21,6 +21,10 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror servidor_v2/siglus_live/signature_test.cpp -o siglus-live-signature-test
       - name: Run fail-closed signature regression
         run: ./siglus-live-signature-test
+      - name: Check live worker protocol and Python syntax
+        run: |
+          python -m py_compile servidor_v2/worker/IATraductora.py servidor_v2/worker/siglus_live_protocol.py
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
 
   windows-x86-build:
     runs-on: windows-2022
