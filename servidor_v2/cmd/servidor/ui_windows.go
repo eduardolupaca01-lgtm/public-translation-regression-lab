@@ -171,6 +171,9 @@ type iaUI struct{
     webInfo,webInput,webBrowse,webInstall,webLogs,webStatus uintptr
     webFile,webLogText,webOutput string
     webResult,webResultGame string
+    flashInfo,flashInput,flashBrowse,flashInstall,flashCheck,flashLogs,flashStatus,flashRestore uintptr
+    flashFile,flashLogText,flashResult string
+    flashActive bool
     webPending []string
     cloneAllowed bool
     jsonPilot bool
