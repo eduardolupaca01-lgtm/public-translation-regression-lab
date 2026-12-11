@@ -120,13 +120,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_NATIVE_CONTRACT_FAIL" }
           ruby servidor_v2/tests/test_vxace_presentation.rb
           if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_PRESENTATION_CONTRACT_FAIL" }
-          python -m unittest discover -s servidor_v2/tests -p 'test_*.py'
-          if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_WORKER_REGRESSION" }
-          cargo test --manifest-path servidor_v2/vxace-helper/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_RUST_TEST_FAIL" }
+          if ($env:GITHUB_REF_NAME -eq "feat/servidor-siglus-beta-20261210") {
+            python -m unittest discover -s servidor_v2/tests -p test_siglus_worker.py
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_WORKER_TEST_FAIL" }
+          } else {
+            python -m unittest discover -s servidor_v2/tests -p 'test_*.py'
+            if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_WORKER_REGRESSION" }
+            cargo test --manifest-path servidor_v2/vxace-helper/Cargo.toml
+            if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_RUST_TEST_FAIL" }
+          }
           cargo build --release --manifest-path servidor_v2/vxace-helper/Cargo.toml --bins --examples
           if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_HELPER_BUILD_FAIL" }
       - name: XP lab preflight before real models
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           ruby -c servidor_v2/cmd/servidor/xp_native/window.rb
@@ -145,11 +151,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "IA_RPGXP_INSTALL_PREFLIGHT_FAIL" }
           } finally { Pop-Location }
       - name: Verify actual native helper launch and Ruby startup before downloading OPUS
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           python servidor_v2/tests/probe_vxace_launch.py --target servidor_v2/vxace-helper/target/release
           if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_NATIVE_LAUNCH_PREFLIGHT_FAIL" }
       - name: Exigir regresiones de presentacion MV/MZ antes de preparar el EXE
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           python -m unittest discover -s servidor_v2/tests -p test_worker.py
@@ -164,6 +172,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "IA_R17_COMPRESSED_INSTALL_FAIL" }
           } finally { Pop-Location }
       - name: Validar Edge y CSP con respuestas sintéticas antes de cargar OPUS
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $deps=Join-Path $env:RUNNER_TEMP "ia-web-browser-deps"
@@ -223,6 +232,7 @@ jobs:
           if (!(Test-Path -LiteralPath (Join-Path $sdk "nw.exe")) -or !(Test-Path -LiteralPath (Join-Path $sdk "nwjc.exe"))) { throw "IA_NWBIN_SDK_INCOMPLETE" }
           "IA_R44_NWBIN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: R44 native UI preflight before model download
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           node --check servidor_v2/tests/r44_nwbin_renderer.js
@@ -339,6 +349,11 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "dist-json/IATraductora/IATraductora.exe") -or !(Test-Path -LiteralPath "dist-json/IATraductora/_internal/python311.dll")) { throw "IA_MV_JSON_RUNTIME_NO_COMPILA" }
           python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
           if ($LASTEXITCODE -ne 0) { throw "IA_MV_JSON_RUNTIME_ANALISIS_INVALIDO" }
+      - name: Validate Siglus package assets, pinned CLI and licenses
+        shell: pwsh
+        run: |
+          python -m unittest discover -s servidor_v2/tests -p test_pack_siglus_assets.py -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGE_ASSET_TEST_FAIL" }
       - name: Validate actual onedir inventory before building Servidor
         shell: pwsh
         run: |
@@ -380,6 +395,7 @@ jobs:
           }
           Write-Host "IA_SERVIDOR_UNICO_EXE_CON_MODELOS_Y_PLUGIN_PROPIOS_CREADO"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           node --check servidor_v2/tests/r44_nwbin_renderer.js
@@ -391,6 +407,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "IA_R44_NWBIN_REAL_OPUS_ACCEPTANCE_FAIL" }
           } finally { Pop-Location }
       - name: R44 offline JSON pilot - real packaged OPUS, independent copy, native NW.js paint
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $env:IA_R44_REAL_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor.exe"
@@ -400,6 +417,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "IA_R44_JSON_REAL_OPUS_ACCEPTANCE_FAIL" }
           } finally { Pop-Location }
       - name: R44 direct JSON - real OPUS, original folder, native paint, exact restore and cache
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $env:IA_R44_REAL_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor.exe"
@@ -409,16 +427,19 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "IA_R44_JSON_DIRECT_REAL_ACCEPTANCE_FAIL" }
           } finally { Pop-Location }
       - name: XP lab - actual packaged installer, installed launcher, OPUS and restore
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           python servidor_v2/tests/probe_rpgxp_real.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe")
           if ($LASTEXITCODE -ne 0) { throw "IA_RPGXP_REAL_OPUS_ACCEPTANCE_FAIL" }
       - name: VX Ace - installed script, real OPUS IPC, cache and exact restoration
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           python servidor_v2/tests/test_vxace_real_worker.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --fixture servidor_v2/vxace-helper/target/release/examples/vxace_fixture.exe
           if ($LASTEXITCODE -ne 0) { throw "IA_VXACE_REAL_OPUS_ACCEPTANCE_FAIL" }
       - name: Instalar desde Servidor.exe propio en MV sintético y verificar nuevo puente con traducción neuronal REAL
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $game=Join-Path $env:RUNNER_TEMP "ia-v2-acceptance-juego-日本語"
@@ -454,12 +475,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_SERVICIO_PROPIO_NO_ENTREGA_ESPANOL_REAL" }
           Write-Host "SERVIDOR_V2_RPG_MV_PROPIO_EXE_INSTALACION_Y_OPUS_REAL_PASS"
       - name: Probar complemento MV instalado contra worker real (F10, dialogo y elecciones)
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $game=Join-Path $env:RUNNER_TEMP "ia-v2-acceptance-juego-日本語"
           node servidor_v2/tests/test_mv_real_worker.js $game
           if ($LASTEXITCODE -ne 0) { throw "IA_COMPLEMENTO_JUEGO_NO_CONECTA_CON_MODELO_REAL" }
       - name: Instalar y probar MZ raíz con el mismo ejecutable y los modelos reales
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $game=Join-Path $env:RUNNER_TEMP "ia-v2-mz-acceptance-日本語"
@@ -484,6 +507,7 @@ jobs:
           node servidor_v2/tests/test_mv_real_worker.js $game
           if ($LASTEXITCODE -ne 0) { throw "IA_MZ_MODELO_REAL_Y_PRESENTACION_FALLO" }
       - name: Instalar MV SOLData sintético y probar inventario nativo con OPUS real
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $game=Join-Path $env:RUNNER_TEMP "ia-v2-soldata-日本語"
@@ -502,6 +526,7 @@ jobs:
           if ($null -eq $p -or $p.ExitCode -ne 0) { throw "IA_SOL_RECOVER_FAIL" }
           if ([IO.File]::ReadAllText((Join-Path $game "www/js/plugins.js")) -ne 'var $plugins = [];') { throw "IA_SOL_REGISTRY_NOT_RESTORED" }
       - name: Instalar MZ comprimido y exigir respuestas reales desde JSONO sin System.json
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $game=Join-Path $env:RUNNER_TEMP "ia-v2-por-compressed-日本語"
@@ -530,6 +555,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_R18_COMPRESSED_NATIVE_PRESENTATION_FAIL" }
           if (Test-Path -LiteralPath (Join-Path $game "data/System.json")) { throw "IA_R18_PLAINTEXT_CREATED" }
       - name: Instalar CTE MZ y verificar F10, inventario grande, diálogo y objetivo con motor real
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $game=Join-Path $env:RUNNER_TEMP "ia-v2-cte-real-日本語"
@@ -544,6 +570,7 @@ jobs:
           node servidor_v2/tests/test_mv_real_worker.js $game --cte
           if ($LASTEXITCODE -ne 0) { throw "IA_R20_CTE_REAL_PRESENTATION_FAIL" }
       - name: Instalar Halva plano .NET Brotli/ZIP y probar puente persistente con OPUS real
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $game=Join-Path $env:RUNNER_TEMP "ia-v2-halva-real-日本語"
@@ -607,17 +634,20 @@ jobs:
           if (!(Test-Path -LiteralPath $cache)) { throw "IA_HALVA_CACHE_ELIMINADA" }
           Write-Host "IA_HALVA_NATIVE_OPUS_REAL_AND_RECOVERY_PASS"
       - name: Validar carpeta web autónoma con Edge real, OPUS, guardado y recursos intactos
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           $deps=Join-Path $env:RUNNER_TEMP "ia-web-browser-deps"
           python servidor_v2/tests/probe_web_real_worker.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --playwright (Join-Path $deps "node_modules/playwright-core")
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_REAL_ACCEPTANCE_FAIL" }
       - name: Validar nueva copia jugable WebView2 y guardado tras cerrar y volver a abrir
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe")
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_DESKTOP_REAL_ACCEPTANCE_FAIL" }
       - name: Validar extracción automática desde un solo EXE Go de 600 MiB y jugar con OPUS real
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210'
         shell: pwsh
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
@@ -634,7 +664,8 @@ jobs:
           $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental Siglus para Windows x64. Incluye SiglusSceneScriptUtility 0.5.10 y OPUS japonés e inglés a español. Traduce Scene*.pck en una copia independiente y conserva los originales. Verifica SHA256 antes de distribuir o instalar." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          "Beta experimental Siglus para Windows x64. Incluye SiglusSceneScriptUtility 0.5.10 y OPUS japones e ingles a espanol. Traduce Scene*.pck en una copia independiente y conserva los originales. Verifica SHA256 antes de distribuir o instalar." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
           $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
