@@ -24,7 +24,7 @@ The selected, closed game folder must contain the Siglus engine executable and a
 
 ## Limits and long games
 
-- The 10,000-character guard is per individual extracted DAT string, not for the whole game.
+- The 100,000-character guard is per individual extracted DAT string, not for the whole game.
 - Each long DAT string is split into chunks of up to 160 characters, preferring sentence and word boundaries.
 - OPUS receives batches of at most six chunks.
 - The Go coordinator processes one CSV map file at a time instead of loading all scene maps into memory.
