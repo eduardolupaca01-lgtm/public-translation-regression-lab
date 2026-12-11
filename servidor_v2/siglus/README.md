@@ -8,11 +8,11 @@ The Siglus beta is a separate engine workflow in IA Traductora. It uses the exis
 - Discovers every root-level Scene*.pck package, including Scene.pck and SceneEN.pck.
 - Processes each scene package independently and preserves its original filename.
 - Uses the engine executable as the encryption-key source for extraction and text-map operations.
-- Offers automatic constant-profile detection when a package contains embedded original sources. If automatic detection is unavailable, the user selects a profile from 0 to 11. The reference table identifies profile 4 for original Rewrite and profile 8 for Rewrite Trial; Rewrite+ still needs a real-package profile confirmation.
+- Offers automatic constant-profile detection using the selected engine executable as the encryption-key source. If automatic detection is unavailable, the user selects a profile from 0 to 11. The upstream reference table identifies profile 4 for original Rewrite and profile 8 for Rewrite Trial; Rewrite+ still needs confirmation against its actual SceneEN.pck.
 
 ## Required input completeness
 
-The selected, closed game folder must contain the Siglus engine executable and at least one root-level `Scene*.pck` scene archive. An overlay/mod archive containing only `Gameexe*.dat` and `.g00` graphics is not sufficient to translate dialogue; the beta refuses to proceed if scene archives are missing.
+The selected, closed game folder must contain the Siglus engine executable and at least one root-level `Scene*.pck` scene archive. The supplied Rewrite+ Salvation Project archive is a mod/overlay package: it contains `GameexeEN.dat` and resource assets, but not the base game's `SceneEN.pck`. It cannot be translated by itself. Apply the mod to the full base-game installation first, then select that complete game folder. The beta detects this overlay-only case and explains the missing base scene instead of starting a doomed translation.
 
 ## Automatic translation
 
@@ -42,7 +42,7 @@ The selected, closed game folder must contain the Siglus engine executable and a
 
 ## Current beta scope
 
-The first beta translates dialogue and speaker names from scene DAT files. It does not yet translate Gameexe*.dat, menus/configuration, image assets, audio, video, or other kind-3 text. These require separate format-aware handling.
+The first beta translates dialogue and speaker names from scene DAT files. It does not yet translate `Gameexe*.dat`, menus/configuration, image assets, audio, video, or other kind-3 text. In particular, the supplied mod's `GameexeEN.dat` is not translated in this beta; only dialogue and speaker-name strings inside the base game's scene archive are in scope. These other resources require separate format-aware handling.
 
 ## Build and attribution
 

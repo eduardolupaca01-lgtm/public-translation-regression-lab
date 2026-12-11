@@ -106,7 +106,9 @@ func iaSiglusSelect(ui *iaUI) {
 	if err != nil {
 		code := iaSafeInstallCode(err.Error())
 		iaSiglusLog(ui, "["+code+"]")
-		if code == "IA_SIGLUS_SCENE_PCK_NO_ENCONTRADO" {
+		if code == "IA_SIGLUS_OVERLAY_REQUIRES_BASE_GAME" {
+			iaSet(ui.siglusStatus, "El paquete seleccionado es un mod/overlay y no incluye SceneEN.pck. Selecciona la carpeta completa del juego base con SiglusEngine y SceneEN.pck.")
+		} else if code == "IA_SIGLUS_SCENE_PCK_NO_ENCONTRADO" {
 			iaSet(ui.siglusStatus, "Faltan Scene*.pck. Selecciona la instalación completa del juego, no solo un paquete de recursos.")
 		} else {
 			iaSet(ui.siglusStatus, "No se reconoce un juego Siglus compatible con Scene*.pck.")

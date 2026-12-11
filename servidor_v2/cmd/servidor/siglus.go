@@ -333,6 +333,23 @@ func siglusDetectEngine(engineEXE string) (siglusDetection, error) {
 		scenes = append(scenes, scene)
 	}
 	if len(scenes) == 0 {
+		gameexe := filepath.Join(root, "GameexeEN.dat")
+		if !ordinary(gameexe) {
+			gameexe = filepath.Join(root, "Gameexe.dat")
+		}
+		hasGameexe := ordinary(gameexe) && vxaceCloneOrdinaryPath(gameexe)
+		hasResourceOverlay := false
+		for _, name := range []string{"g00", "mov"} {
+			candidate := filepath.Join(root, name)
+			info, statErr := os.Lstat(candidate)
+			if statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+				hasResourceOverlay = true
+				break
+			}
+		}
+		if hasGameexe && hasResourceOverlay {
+			return result, errors.New("IA_SIGLUS_OVERLAY_REQUIRES_BASE_GAME")
+		}
 		return result, errors.New("IA_SIGLUS_SCENE_PCK_NO_ENCONTRADO")
 	}
 	sort.Slice(scenes, func(i, j int) bool {
@@ -857,9 +874,9 @@ func siglusCacheRoot(detection siglusDetection) (string, error) {
 	return root, nil
 }
 
-func siglusDetectProfile(ctx context.Context, cli, workDir, scenePCK string) (int, error) {
+func siglusDetectProfile(ctx context.Context, cli, workDir, scenePCK, engineEXE string) (int, error) {
 	report := filepath.Join(workDir, "profile-"+filepath.Base(scenePCK)+".json")
-	_, _ = siglusRunTool(ctx, cli, workDir, "test", "--report-json", report, scenePCK)
+	_, _ = siglusRunTool(ctx, cli, workDir, "test", "--report-json", report, scenePCK, "--angou", engineEXE)
 	raw, err := os.ReadFile(report)
 	if err != nil || len(raw) > 2*1024*1024 {
 		return 0, errors.New("IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE")
@@ -967,7 +984,7 @@ func siglusTranslateGame(engineEXE string, profile int, pkg *packageReader, prog
 			if progress != nil {
 				progress("Detectando el perfil del motor en " + filepath.Base(scene) + ".")
 			}
-			detected, detectErr := siglusDetectProfile(ctx, cli, work, filepath.Join(stage, filepath.Base(scene)))
+			detected, detectErr := siglusDetectProfile(ctx, cli, work, filepath.Join(stage, filepath.Base(scene)), engineCopy)
 			if detectErr != nil {
 				continue
 			}
