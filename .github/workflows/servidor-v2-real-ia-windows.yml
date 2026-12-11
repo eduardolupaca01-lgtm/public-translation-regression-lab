@@ -433,7 +433,12 @@ jobs:
           $env:IA_SIGLUS_REAL_PACKAGE=$out
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^TestSiglusLiveRealPackageAssets
+            go test ./cmd/servidor -run '^TestSiglusLiveRealPackageAssets$' -count=1 -v -timeout=10m
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
+          } finally { Pop-Location }
+          Write-Host "IA_SIGLUS_REAL_PACKAGE_OPUS_WORKER_CLI_AND_X86_LIVE_ASSETS_PASS"
+      - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
+        if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
         run: |
           node --check servidor_v2/tests/r44_nwbin_renderer.js
