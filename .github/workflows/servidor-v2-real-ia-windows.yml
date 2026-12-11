@@ -723,10 +723,7 @@ jobs:
           path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
           retention-days: 7
           if-no-files-found: error
- -count=1 -v -timeout=10m
-            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
-          } finally { Pop-Location }
-          Write-Host "IA_SERVIDOR_UNICO_EXE_CON_MODELOS_Y_PLUGIN_PROPIOS_CREADO"
+
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
