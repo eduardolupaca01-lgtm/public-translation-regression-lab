@@ -44,7 +44,7 @@ func siglusLivePaths(detection siglusDetection) siglusLiveInstallPaths {
 		Root: detection.Root, Sidecar: sidecar,
 		Receipt: filepath.Join(sidecar, siglusLiveReceiptName),
 		Launcher: filepath.Join(detection.Root, siglusLiveLauncherName),
-		Hook: filepath.Join(detection.Root, siglusLiveHookName),
+		Hook: filepath.Join(sidecar, siglusLiveHookName),
 		License: filepath.Join(sidecar, siglusLiveLicenseName),
 	}
 }

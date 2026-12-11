@@ -279,11 +279,21 @@ int wmain(int argc, wchar_t** argv) {
         std::wcerr << L"SIGLUS_LIVE_LAUNCHER_PATH_INVALID\n";
         return 2;
     }
-    const std::wstring dll_path = directory + L"siglus-live-hook.dll";
+    const std::wstring adapter_parent = directory + L"IA Traductora";
+    const std::wstring adapter_directory = adapter_parent + L"\\SIGLUS";
+    const std::wstring dll_path = adapter_directory + L"\\siglus-live-hook.dll";
+    const DWORD parent_attributes = GetFileAttributesW(adapter_parent.c_str());
+    const DWORD directory_attributes = GetFileAttributesW(adapter_directory.c_str());
     const DWORD dll_attributes = GetFileAttributesW(dll_path.c_str());
-    if (dll_attributes == INVALID_FILE_ATTRIBUTES ||
+    if (parent_attributes == INVALID_FILE_ATTRIBUTES ||
+        (parent_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+        (parent_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        directory_attributes == INVALID_FILE_ATTRIBUTES ||
+        (directory_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+        (directory_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        dll_attributes == INVALID_FILE_ATTRIBUTES ||
         (dll_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
-        std::wcerr << L"SIGLUS_LIVE_HOOK_DLL_MISSING\n";
+        std::wcerr << L"SIGLUS_LIVE_HOOK_DLL_MISSING_OR_UNSAFE\n";
         return 2;
     }
 
