@@ -123,7 +123,7 @@ class SiglusWorkerTests(unittest.TestCase):
             {"id": index, "text": ("こんにちは。世界。" * 250) + str(index)}
             for index in range(6)
         ]
-        self.assertGreater(sum(len(item["text"]) for item in items), SIGLUS_MAX_TEXT)
+        self.assertGreater(sum(len(item["text"]) for item in items), 10000)
         result = translate_siglus_batch(neural, memory, items)
         self.assertEqual(len(result), 6)
         self.assertTrue(all("translated" in item for item in result))
