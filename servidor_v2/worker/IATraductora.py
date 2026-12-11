@@ -630,7 +630,7 @@ def _run_siglus_batch(cache_root,engine):
 
 
 def _run_siglus_live(pipe_name, cache_root, engine):
-    if os.name != "nt" or not isinstance(pipe_name, str) or not pipe_name.startswith(r"\\.\pipe\\"):
+    if os.name != "nt" or not isinstance(pipe_name, str) or not pipe_name.startswith("\\\\.\\pipe\\"):
         raise ValueError("IA_SIGLUS_LIVE_PIPE_INVALIDO")
     if cache_root.is_symlink() or not cache_root.is_dir():
         raise ValueError("IA_SIGLUS_CACHE_ROOT_INVALIDO")
