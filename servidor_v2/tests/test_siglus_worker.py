@@ -11,6 +11,7 @@ from IATraductora import (
     translate_siglus_batch,
     TranslationMemory,
     _siglus_exception_code,
+    _siglus_safe_trace,
 )
 
 
@@ -179,6 +180,20 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertEqual(code, "IA_SIGLUS_MODEL_LOAD_VOCABULARY_RUNTIMEERROR")
         self.assertNotIn("private", code)
         self.assertNotIn("こんにちは", code)
+
+    def test_siglus_trace_exposes_only_function_names_and_line_numbers(self):
+        def synthetic_failure():
+            raise RuntimeError(r"private path C:\\private\\model dialogue こんにちは")
+        try:
+            synthetic_failure()
+        except RuntimeError as error:
+            trace = _siglus_safe_trace(error)
+        else:
+            self.fail("synthetic exception did not run")
+        self.assertIn("SYNTHETIC_FAILURE_L", trace)
+        self.assertNotIn("private", trace)
+        self.assertNotIn("こんにちは", trace)
+        self.assertNotIn("C:", trace)
 
     def test_translation_memory_is_reused(self):
         neural = FakeNeural()

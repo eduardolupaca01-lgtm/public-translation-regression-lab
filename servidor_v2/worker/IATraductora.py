@@ -410,6 +410,23 @@ def _split_siglus_text(text,limit=SIGLUS_CHUNK_CHARS):
         chunks.append((group,group_glue))
     return chunks
 
+def _siglus_safe_trace(error):
+    """Expose only exception class, function names and line numbers."""
+    exception_name=type(error).__name__.upper()
+    if not re.fullmatch(r"[A-Z0-9_]{1,32}",exception_name):
+        exception_name="UNKNOWN"
+    frames=[]
+    current=error.__traceback__
+    while current is not None:
+        name=current.tb_frame.f_code.co_name.upper()
+        if re.fullmatch(r"[A-Z0-9_]{1,48}",name):
+            frames.append(f"{name}_L{current.tb_lineno}")
+        current=current.tb_next
+    if not frames:
+        frames=["NO_FRAME"]
+    return "IA_SIGLUS_TRACE_"+exception_name+"_"+"_".join(frames[-6:])
+
+
 def _siglus_exception_code(stage,error):
     """Return a safe diagnostic category without logging paths or dialogue."""
     name=type(error).__name__.upper()
@@ -571,7 +588,10 @@ def _run_siglus_batch(cache_root,engine):
             try:
                 result=translate_siglus_batch(neural,memory,request["items"])
             except Exception as exc:
-                sys.stderr.write("IA_SIGLUS_BATCH_"+safe_startup_code(exc)+"\n")
+                # Never print exception text, paths or extracted dialogue.
+                # Function names and line numbers isolate frozen-runtime faults.
+                detail="IA_SIGLUS_BATCH_"+safe_startup_code(exc)+"_"+_siglus_safe_trace(exc)
+                sys.stderr.write(detail+"\\n")
                 sys.stderr.flush()
                 raise
             sys.stdout.write(json.dumps({"results":result},ensure_ascii=False,separators=(",",":"))+"\n")
