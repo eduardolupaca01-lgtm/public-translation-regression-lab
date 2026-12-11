@@ -56,3 +56,43 @@ func TestWinProcSelectorCancelKeepsWindowAlive(t *testing.T){
         t.Fatal("cancelling picker must keep previously selected executable")
     }
 }
+
+func TestSiglusHasDedicatedMenuButtonBeforeAddButton(t *testing.T) {
+    siglusIndex, addIndex, siglusCount := -1, -1, 0
+    for index, label := range iaEngineMenuLabels {
+        switch label {
+        case "SIGLUS":
+            siglusIndex = index
+            siglusCount++
+        case "+":
+            addIndex = index
+        }
+    }
+    if siglusCount != 1 || siglusIndex < 0 || addIndex < 0 || siglusIndex >= addIndex {
+        t.Fatalf("SIGLUS must have exactly one dedicated menu button before +: %#v", iaEngineMenuLabels)
+    }
+}
+
+func TestSiglusProfileAcceptsAutoAndSupportedProfiles(t *testing.T) {
+    cases := []struct {
+        input string
+        want  int
+    }{
+        {"AUTO", -1},
+        {"auto", -1},
+        {"  AUTO  ", -1},
+        {"0", 0},
+        {"11", 11},
+    }
+    for _, test := range cases {
+        got, err := iaParseSiglusProfile(test.input)
+        if err != nil || got != test.want {
+            t.Fatalf("profile %q: got %d, err %v; want %d", test.input, got, err, test.want)
+        }
+    }
+    for _, input := range []string{"", "-1", "12", "manual"} {
+        if _, err := iaParseSiglusProfile(input); err == nil || err.Error() != "IA_SIGLUS_PERFIL_INVALIDO" {
+            t.Fatalf("profile %q must be rejected, got %v", input, err)
+        }
+    }
+}

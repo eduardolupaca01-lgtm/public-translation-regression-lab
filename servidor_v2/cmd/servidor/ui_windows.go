@@ -196,6 +196,10 @@ type iaUI struct{
     busy bool
 }
 var iaCurrentUI iaUI
+
+// Each engine owns its own page and command route; SIGLUS is not a Ren'Py alias.
+var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","SIGLUS","+"}
+
 func iaUTF16(s string)*uint16{return syscall.StringToUTF16Ptr(s)}
 func iaControl(parent uintptr,klass,title string,style uint32,x,y,width,height,id int)uintptr{
     if klass=="BUTTON"{style|=0x0000000B} // BS_OWNERDRAW
@@ -836,7 +840,7 @@ func runUI(){
     ui:=&iaCurrentUI;ui.hwnd=hwnd
     ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R47",0,30,20,360,55,0)
     ui.sectionLabel=iaControl(hwnd,"STATIC","RPG",0,233,123,250,40,0)
-    for i,label:=range []string{"REN'PY","RPG","WEB","GODOT","UNITY","SIGLUS","+"}{
+    for i,label:=range iaEngineMenuLabels{
         style:=uint32(0)
         if label=="+"{style|=iaWSDisabled}
         control:=iaControl(hwnd,"BUTTON",label,style,20,127+i*70,169,54,300+i)

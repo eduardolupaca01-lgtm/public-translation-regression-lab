@@ -12,6 +12,8 @@ from IATraductora import (
     TranslationMemory,
     _siglus_exception_code,
     _siglus_safe_trace,
+    _siglus_decode_protocol_line,
+    _siglus_encode_protocol_response,
 )
 
 
@@ -194,6 +196,32 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertNotIn("private", trace)
         self.assertNotIn("こんにちは", trace)
         self.assertNotIn("C:", trace)
+
+    def test_siglus_worker_protocol_uses_utf8_bytes_for_japanese_and_mixed_text(self):
+        import json
+        request = {"items": [{"id": 1, "text": "こんにちは。Thank you 😀"}]}
+        raw = json.dumps(request, ensure_ascii=False).encode("utf-8")
+        decoded = _siglus_decode_protocol_line(raw)
+        self.assertEqual(json.loads(decoded), request)
+
+        response = _siglus_encode_protocol_response(
+            [{"id": 1, "translated": "Hola. Gracias 😀"}]
+        )
+        self.assertTrue(response.endswith(b"\n"))
+        self.assertEqual(
+            json.loads(response),
+            {"results": [{"id": 1, "translated": "Hola. Gracias 😀"}]},
+        )
+
+    def test_siglus_worker_protocol_rejects_invalid_utf8(self):
+        with self.assertRaisesRegex(ValueError, "IA_SIGLUS_PROTOCOLO_UTF8_INVALIDO"):
+            _siglus_decode_protocol_line(b"\xff")
+
+    def test_siglus_rejects_unpaired_surrogates_with_a_safe_code(self):
+        with self.assertRaisesRegex(ValueError, "IA_SIGLUS_TEXTO_UNICODE_INVALIDO"):
+            translate_siglus_batch(
+                FakeNeural(), FakeMemory(), [{"id": 12, "text": "\ud800"}]
+            )
 
     def test_translation_memory_is_reused(self):
         neural = FakeNeural()

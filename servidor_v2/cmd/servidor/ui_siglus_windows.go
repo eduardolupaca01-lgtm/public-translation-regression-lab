@@ -14,7 +14,7 @@ import (
 
 func iaCreateSiglusControls(ui *iaUI) {
 	h := ui.hwnd
-	ui.siglusInfo = iaControl(h, "STATIC", "1. Selecciona SiglusEngine.exe de una copia del juego:", 0, 230, 187, 780, 34, 0)
+	ui.siglusInfo = iaControl(h, "STATIC", "1. Selecciona SiglusEngine.exe de una copia cerrada del juego SIGLUS:", 0, 230, 187, 780, 34, 0)
 	ui.siglusInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
 	ui.siglusBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdSiglusBrowse)
 	ui.siglusProfileLabel = iaControl(h, "STATIC", "Perfil (AUTO / 0-11):", 0, 750, 270, 140, 28, 0)
@@ -22,7 +22,7 @@ func iaCreateSiglusControls(ui *iaUI) {
 	ui.siglusInstall = iaControl(h, "BUTTON", "CREAR COPIA TRADUCIDA (BETA)", 0, 230, 302, 326, 59, iaCmdSiglusInstall)
 	ui.siglusOpen = iaControl(h, "BUTTON", "ABRIR COPIA TRADUCIDA", 0, 566, 302, 446, 59, iaCmdSiglusOpen)
 	ui.siglusLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
-	ui.siglusStatus = iaControl(h, "STATIC", "Selecciona una copia cerrada. El original se conservará.", 0, 230, 664, 773, 39, 0)
+	ui.siglusStatus = iaControl(h, "STATIC", "Selecciona una copia cerrada de SIGLUS. El original se conservará.", 0, 230, 664, 773, 39, 0)
 	iaSiglusLog(ui, "[IA_SIGLUS_BETA] SiglusSceneScriptUtility 0.5.10 + OPUS japonés/inglés. Scene*.pck, diálogos y nombres; copia independiente.")
 }
 
@@ -122,26 +122,30 @@ func iaSiglusSelect(ui *iaUI) {
 	iaRefreshSiglus(ui)
 }
 
+func iaParseSiglusProfile(profileText string) (int, error) {
+    profileText = strings.TrimSpace(profileText)
+    if strings.EqualFold(profileText, "AUTO") {
+        return -1, nil
+    }
+    value, err := strconv.Atoi(profileText)
+    if err != nil || value < 0 || value > 11 {
+        return 0, errors.New("IA_SIGLUS_PERFIL_INVALIDO")
+    }
+    return value, nil
+}
+
 func iaSiglusReadProfile(ui *iaUI) (int, error) {
-	if ui.siglusProfile == 0 {
-		return 0, errors.New("IA_SIGLUS_PERFIL_INVALIDO")
-	}
-	buffer := make([]uint16, 32)
-	count, _, _ := iaUser32.NewProc("GetWindowTextW").Call(
-		ui.siglusProfile,
-		uintptr(unsafe.Pointer(&buffer[0])),
-		uintptr(len(buffer)),
-	)
-	runtime.KeepAlive(buffer)
-	profileText := strings.TrimSpace(syscall.UTF16ToString(buffer[:int(count)]))
-	if strings.EqualFold(profileText, "AUTO") {
-		return -1, nil
-	}
-	value, err := strconv.Atoi(profileText)
-	if err != nil || value < 0 || value > 11 {
-		return 0, errors.New("IA_SIGLUS_PERFIL_INVALIDO")
-	}
-	return value, nil
+    if ui.siglusProfile == 0 {
+        return 0, errors.New("IA_SIGLUS_PERFIL_INVALIDO")
+    }
+    buffer := make([]uint16, 32)
+    count, _, _ := iaUser32.NewProc("GetWindowTextW").Call(
+        ui.siglusProfile,
+        uintptr(unsafe.Pointer(&buffer[0])),
+        uintptr(len(buffer)),
+    )
+    runtime.KeepAlive(buffer)
+    return iaParseSiglusProfile(syscall.UTF16ToString(buffer[:int(count)]))
 }
 
 func iaStartSiglus(ui *iaUI) {

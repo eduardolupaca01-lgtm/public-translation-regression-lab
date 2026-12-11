@@ -454,6 +454,21 @@ def _siglus_exception_code(stage,error):
     return f"IA_SIGLUS_{stage}_{detail}_{name}"
 
 
+def _siglus_decode_protocol_line(raw_line):
+    """Decode worker IPC as UTF-8 bytes, independent of Windows console code pages."""
+    if isinstance(raw_line,bytes):
+        try:
+            return raw_line.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("IA_SIGLUS_PROTOCOLO_UTF8_INVALIDO") from None
+    return raw_line
+
+
+def _siglus_encode_protocol_response(results):
+    """Serialize one response as UTF-8 bytes for the parent process."""
+    return (json.dumps({"results":results},ensure_ascii=False,separators=(",",":"))+"\n").encode("utf-8")
+
+
 def translate_siglus_batch(neural,memory,items):
     if not isinstance(items,list) or not 1<=len(items)<=6:
         raise ValueError("IA_SIGLUS_BATCH_INVALIDO")
@@ -466,6 +481,10 @@ def translate_siglus_batch(neural,memory,items):
         text=item.get("text")
         if ident in seen_ids or not isinstance(text,str) or not 0<len(text)<=SIGLUS_MAX_TEXT:
             raise ValueError("IA_SIGLUS_TEXTO_INVALIDO")
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("IA_SIGLUS_TEXTO_UNICODE_INVALIDO") from None
         seen_ids.add(ident)
         normalized.append((ident,text))
 
@@ -579,7 +598,13 @@ def _run_siglus_batch(cache_root,engine):
         sys.stderr.flush()
         raise
     try:
-        for line in sys.stdin:
+        # A frozen Windows executable may inherit an ANSI console encoding.
+        # Read and write the protocol through binary streams so Japanese text
+        # always crosses the process boundary as strict UTF-8.
+        input_stream=getattr(sys.stdin,"buffer",sys.stdin)
+        output_stream=getattr(sys.stdout,"buffer",None)
+        for raw_line in input_stream:
+            line=_siglus_decode_protocol_line(raw_line)
             if not line.strip():
                 continue
             request=json.loads(line)
@@ -588,14 +613,18 @@ def _run_siglus_batch(cache_root,engine):
             try:
                 result=translate_siglus_batch(neural,memory,request["items"])
             except Exception as exc:
-                # Never print exception text, paths or extracted dialogue.
-                # Function names and line numbers isolate frozen-runtime faults.
+                # Only safe codes and frame locations leave this worker.
                 detail="IA_SIGLUS_BATCH_"+safe_startup_code(exc)+"_"+_siglus_safe_trace(exc)
-                sys.stderr.write(detail+"\\n")
+                sys.stderr.write(detail+"\n")
                 sys.stderr.flush()
                 raise
-            sys.stdout.write(json.dumps({"results":result},ensure_ascii=False,separators=(",",":"))+"\n")
-            sys.stdout.flush()
+            payload=_siglus_encode_protocol_response(result)
+            if output_stream is None:
+                sys.stdout.write(payload.decode("utf-8"))
+                sys.stdout.flush()
+            else:
+                output_stream.write(payload)
+                output_stream.flush()
     finally:
         memory.close()
 
