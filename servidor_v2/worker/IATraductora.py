@@ -211,10 +211,10 @@ class TranslationMemory:
         with self.lock:self.db.close()
 
 
-# Siglus is a whole-game workflow: the 10,000-character guard is per extracted
+# Siglus is a whole-game workflow: the 100,000-character guard is per extracted
 # DAT string, never for the game. Each string is split at sentence/word
 # boundaries into small independent OPUS inputs and cached individually.
-SIGLUS_MAX_TEXT=10000
+SIGLUS_MAX_TEXT=100000
 SIGLUS_CHUNK_CHARS=160
 SIGLUS_CACHE_SCHEMA='siglus-v1'
 _SIGLUS_PLACEHOLDER_RE=re.compile(
