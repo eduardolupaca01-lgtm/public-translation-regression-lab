@@ -26,6 +26,18 @@ jobs:
           python -m py_compile servidor_v2/worker/IATraductora.py servidor_v2/worker/siglus_live_protocol.py servidor_v2/worker/siglus_live_runtime.py
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
 
+  go-siglus-live-prewarm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: servidor_v2/go.mod
+          cache-dependency-path: servidor_v2/go.sum
+      - name: Test Siglus read-only prewarm and game-scoped cache
+        working-directory: servidor_v2
+        run: go test ./cmd/servidor -run '^TestSiglus' -count=1
+
   windows-x86-build:
     runs-on: windows-2022
     steps:
