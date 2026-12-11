@@ -364,6 +364,7 @@ func iaSiglusOpen(ui *iaUI) {
 		if warmErr != nil {
 			code := iaSafeInstallCode(warmErr.Error())
 			if code == "IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE" ||
+				code == "IA_SIGLUS_PERFIL_TOOL_FALLO" ||
 				code == "IA_SIGLUS_PERFILES_DE_ESCENA_INCOMPATIBLES" {
 				iaSiglusLog(ui, "[IA_SIGLUS_LIVE_PREWARM_SKIPPED] No se pudo exportar el catálogo de escenas con el perfil automático. Se continúa con traducción LIVE bajo demanda.")
 			} else {
