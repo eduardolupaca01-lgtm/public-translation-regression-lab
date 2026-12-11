@@ -629,6 +629,33 @@ def _run_siglus_batch(cache_root,engine):
         memory.close()
 
 
+def _run_siglus_live(pipe_name, cache_root, engine):
+    if os.name != "nt" or not isinstance(pipe_name, str) or not pipe_name.startswith(r"\\.\pipe\\"):
+        raise ValueError("IA_SIGLUS_LIVE_PIPE_INVALIDO")
+    if cache_root.is_symlink() or not cache_root.is_dir():
+        raise ValueError("IA_SIGLUS_CACHE_ROOT_INVALIDO")
+    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    threads = min(2, max(1, (os.cpu_count() or 2) // 2))
+    neural = NeuralOPUS(engine, pilot_threads=threads)
+    neural.siglus_diagnostics = True
+    memory = TranslationMemory(cache_root, "SiglusBeta")
+
+    def translate_one(source):
+        rows = translate_siglus_batch(
+            neural, memory, [{"id": 1, "text": source}]
+        )
+        if not rows or rows[0].get("error"):
+            return None
+        translated = rows[0].get("translated")
+        return translated if translated and translated != source else None
+
+    try:
+        from siglus_live_protocol import run_named_pipe_client
+        run_named_pipe_client(pipe_name, translate_one, connect_timeout=30.0)
+    finally:
+        memory.close()
+
+
 def decoding_budget(language: str, source_tokens: int) -> int:
     if language == "en":
         return min(144, max(32, source_tokens*3+16))
@@ -1729,6 +1756,8 @@ def main():
     p.add_argument("--mv-json-direct",action="store_true")
     p.add_argument("--check-models",action="store_true")
     p.add_argument("--siglus-batch",action="store_true")
+    p.add_argument("--siglus-live",action="store_true")
+    p.add_argument("--siglus-live-pipe")
     p.add_argument("--siglus-cache-root",type=Path)
     p.add_argument("--diagnostic-file",type=Path)
     args=p.parse_args()
@@ -1736,6 +1765,23 @@ def main():
         if args.mv_json_pilot or args.mv_json_direct:
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
+        if args.siglus_live:
+            if (args.siglus_live_pipe is None or args.siglus_cache_root is None or
+                args.siglus_batch or args.unity_ra_exe is not None or
+                args.unity_ra_session is not None or args.game_root is not None or
+                args.halva_content is not None or args.web_root is not None or
+                args.renpy_root is not None or args.renpy_session is not None or
+                args.godot_root is not None or args.godot_session is not None or
+                args.godot_legacy_launch is not None or args.godot_prepare is not None or
+                args.parent_pid != 0 or args.rpgxp_lab or args.mv_json_pilot or
+                args.mv_json_direct or args.check_models or args.web_no_browser or
+                args.diagnostic_file is not None or args.siglus_cache_root.is_symlink() or
+                not args.siglus_cache_root.is_dir()):
+                raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
+            _run_siglus_live(args.siglus_live_pipe, args.siglus_cache_root, engine)
+            return
+        if args.siglus_live_pipe is not None:
+            raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
         if args.siglus_batch:
             if (args.siglus_cache_root is None or args.unity_ra_exe is not None or
                 args.unity_ra_session is not None or args.game_root is not None or
@@ -1886,7 +1932,7 @@ def main():
     except Exception as exc:
         code=safe_startup_code(exc)
         write_startup_code(args.diagnostic_file,code)
-        if args.siglus_batch:
+        if args.siglus_batch or args.siglus_live:
             # Emit only a stable diagnostic code; never print paths, model
             # configuration, or extracted game dialogue to the console pipe.
             sys.stderr.write(code+"\n")
