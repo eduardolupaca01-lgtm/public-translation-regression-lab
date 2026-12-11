@@ -19,6 +19,7 @@ func iaCreateSiglusControls(ui *iaUI) {
 	ui.siglusBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdSiglusBrowse)
 	ui.siglusInstall = iaControl(h, "BUTTON", "PREPARAR IA (BETA)", 0, 230, 302, 326, 59, iaCmdSiglusInstall)
 	ui.siglusOpen = iaControl(h, "BUTTON", "ABRIR JUEGO CON IA", 0, 566, 302, 446, 59, iaCmdSiglusOpen)
+	ui.siglusRestore = iaControl(h, "BUTTON", "RESTAURAR IA", 0, 843, 368, 169, 36, iaCmdSiglusRestore)
 	ui.siglusLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
 	ui.siglusStatus = iaControl(h, "STATIC", "Selecciona una copia cerrada de SIGLUS. El original se conservará.", 0, 230, 664, 773, 39, 0)
 	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] Adaptador nativo x86 + OPUS JA/EN + memoria persistente. El juego original se abre en su propia carpeta; no se crea una copia ni se reescriben los PCK.")
@@ -79,6 +80,13 @@ func iaRefreshSiglus(ui *iaUI) {
 			value = 1
 		}
 		iaEnableWindow.Call(ui.siglusOpen, value)
+	}
+	if ui.siglusRestore != 0 {
+		value := uintptr(0)
+		if active && ui.siglusFile != "" && siglusLiveInstallExists(ui.siglusFile) {
+			value = 1
+		}
+		iaEnableWindow.Call(ui.siglusRestore, value)
 	}
 }
 
@@ -221,6 +229,13 @@ func iaSiglusFinish(ui *iaUI) {
 			return
 		}
 	}
+	if result == "IA_SIGLUS_LIVE_RESTORED" {
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_RESTORED] Se retiró el launcher y el adaptador. El juego original, Scene*.pck, partidas y memoria permanecen intactos.")
+		iaSet(ui.siglusStatus, "SIGLUS restaurado. La memoria de traducción se conserva.")
+		iaSiglusDrain(ui)
+		iaRefreshSiglus(ui)
+		return
+	}
 	if result == "IA_SIGLUS_LIVE_GAME_CLOSED" {
 		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_CLOSED] El juego se cerró. La memoria persistente se conserva.")
 		iaSet(ui.siglusStatus, "Sesión LIVE finalizada. La memoria de traducción se conserva.")
@@ -236,6 +251,48 @@ func iaSiglusFinish(ui *iaUI) {
 		iaSet(ui.siglusStatus, "La beta LIVE no pudo terminar. El juego original permanece intacto; revisa el diagnóstico.")
 	}
 	iaRefreshSiglus(ui)
+}
+
+func iaSiglusRestore(ui *iaUI) {
+	if !ui.siglusActive || ui.busy || ui.siglusFile == "" {
+		return
+	}
+	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
+		ui.hwnd,
+		uintptr(unsafe.Pointer(iaUTF16("Se retirarán SIGLUS IA.exe y los archivos propios del adaptador. El EXE original, Scene*.pck, partidas y memoria de traducción se conservarán. Cierra el juego antes de continuar. ¿Restaurar?"))),
+		uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Restaurar SIGLUS"))),
+		0x24|0x100,
+	)
+	if yes != 6 {
+		return
+	}
+	ui.busy = true
+	ui.mu.Lock()
+	ui.siglusResult = ""
+	ui.siglusResultGame = ""
+	ui.siglusProgress = "Verificando y retirando los archivos propios de SIGLUS LIVE..."
+	ui.mu.Unlock()
+	iaRefreshSiglus(ui)
+	iaSiglusDrain(ui)
+	engine := ui.siglusFile
+	go func() {
+		result := "IA_SIGLUS_LIVE_RESTORE_FAIL"
+		defer func() {
+			if recover() != nil {
+				result = "IA_SIGLUS_LIVE_RESTORE_FAIL"
+			}
+			ui.mu.Lock()
+			ui.siglusResult = result
+			ui.siglusResultGame = ""
+			ui.mu.Unlock()
+			iaPostMessage.Call(ui.hwnd, iaWMSiglusDone, 0, 0)
+		}()
+		if err := siglusRestoreLive(engine); err != nil {
+			result = iaSafeInstallCode(err.Error())
+			return
+		}
+		result = "IA_SIGLUS_LIVE_RESTORED"
+	}()
 }
 
 func iaSiglusOpen(ui *iaUI) {
