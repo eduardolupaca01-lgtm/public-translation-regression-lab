@@ -12,10 +12,10 @@ import (
 
 var siglusLiveWarmBudget = 25 * time.Second
 
-// siglusWarmLiveCache prepares only the persistent translation memory used by
-// the live adapter. It extracts and reads original Scene*.pck files into a
-// disposable user-cache workspace; it never applies, repacks or publishes a
-// PCK and never writes to the selected game directory.
+// siglusWarmLiveCache installs the owned LIVE sidecar beside the original
+// game and prepares only its persistent translation memory. It extracts and
+// reads original Scene*.pck files into a disposable sidecar workspace; it
+// never applies, repacks or publishes a PCK or replaces the game's EXE.
 func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(string)) (
 	cacheRoot string, translated, rejected int, timedOut bool, err error,
 ) {
@@ -23,18 +23,22 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 	if err != nil {
 		return "", 0, 0, false, err
 	}
-	worker, cli, err := siglusEnsureRuntime(pkg)
+	if err = siglusInstallLive(engineEXE, pkg); err != nil {
+		return "", 0, 0, false, err
+	}
+	worker, cli, _, _, cacheRoot, err := siglusVerifyLiveInstallation(engineEXE, pkg)
 	if err != nil {
 		return "", 0, 0, false, err
 	}
-	cacheRoot, err = siglusCacheRoot(detection)
-	if err != nil {
-		return "", 0, 0, false, err
+	workParent := filepath.Join(siglusLiveSidecar(detection.Root), ".local")
+	if err = os.MkdirAll(workParent, 0700); err != nil ||
+		vxaceCloneCheckAncestors(workParent) != nil {
+		return cacheRoot, 0, 0, false, errors.New("IA_SIGLUS_LIVE_PREWARM_WORK_FAIL")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), siglusLiveWarmBudget)
 	defer cancel()
-	work, err := os.MkdirTemp(cacheRoot, ".siglus-live-prewarm-")
+	work, err := os.MkdirTemp(workParent, ".siglus-live-prewarm-")
 	if err != nil {
 		return cacheRoot, 0, 0, false, errors.New("IA_SIGLUS_LIVE_PREWARM_WORK_FAIL")
 	}
