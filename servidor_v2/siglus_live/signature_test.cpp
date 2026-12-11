@@ -96,7 +96,7 @@ int main() {
     std::vector<CodeRange> no_pen_ranges{{0, no_pen.data(), no_pen.size()}};
     const auto no_pen_scan = FindAddMsg(no_pen_ranges);
     failures += Check(!no_pen_scan.ok &&
-                      std::string(no_pen_scan.reason) == "pen_advance_missing_or_ambiguous",
+                      std::string(no_pen_scan.reason) == "pen_advance_missing",
                       "missing_layout_invariant_fails_closed");
 
     auto bad_relation = bytes;
