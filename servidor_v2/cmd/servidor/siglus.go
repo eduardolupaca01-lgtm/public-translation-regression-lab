@@ -1086,6 +1086,10 @@ func siglusTranslateGame(engineEXE string, profile int, pkg *packageReader, prog
 	report.WriteString("Original game files were not modified.\n")
 	report.WriteString("Translation memory is stored outside the game in the user cache.\n")
 
+	// Keep extraction maps and temporary engine workspaces out of the published copy.
+	if err = os.RemoveAll(work); err != nil {
+		return "", translatedTotal, rejectedTotal, errors.New("IA_SIGLUS_WORK_NO_ELIMINADO")
+	}
 	if err = createNew(filepath.Join(stage, siglusBetaInfoFilename), []byte(report.String())); err != nil {
 		return "", translatedTotal, rejectedTotal, errors.New("IA_SIGLUS_INFORME_NO_CREADO")
 	}

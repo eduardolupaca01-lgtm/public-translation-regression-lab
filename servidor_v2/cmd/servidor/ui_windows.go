@@ -165,6 +165,9 @@ type iaUI struct{
     siglusActive bool
     siglusInfo,siglusInput,siglusBrowse,siglusProfileLabel,siglusProfile,siglusInstall,siglusOpen,siglusLogs,siglusStatus uintptr
     siglusFile,siglusLogText,siglusProgress,siglusResult,siglusResultGame string
+    srpgActive bool
+    srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
+    srpgFile,srpgLogText,srpgResult string
     webBtn uintptr
     rpgBtn uintptr
     webActive bool
