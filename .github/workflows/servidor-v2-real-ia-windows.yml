@@ -5,7 +5,7 @@ on:
       - feature/servidor-r44-mv-nwbin
       - feature/servidor-multimotor-clean-20261202
       - feat/servidor-siglus-beta-20261210
-      - feature/servidor-siglus-r1-20261211
+
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/rpgxp/**"
@@ -52,7 +52,7 @@ on:
     branches:
       - feature/servidor-r44-mv-nwbin
       - feat/servidor-siglus-beta-20261210
-      - feature/servidor-siglus-r1-20261211
+
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/cmd/servidor/**"
