@@ -172,12 +172,14 @@ func iaColorControl(device,window uintptr)uintptr{
         iaSetTextColor.Call(device,iaRGB(255,255,255))
         return iaThemeBrushHeader
     }
-    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus{
+    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.godotStatus||window==ui.unityRAStatus||window==ui.flashStatus||window==ui.srpgStatus||window==ui.siglusStatus{
         iaSetTextColor.Call(device,iaRGB(6,53,128))
         return iaThemeBrushStatus
     }
     if window==ui.input||window==ui.logs||window==ui.webInput||window==ui.webLogs||
-        window==ui.renpyInput||window==ui.renpyLogs{
+        window==ui.renpyInput||window==ui.renpyLogs||window==ui.godotInput||window==ui.godotLogs||
+        window==ui.unityRAInput||window==ui.unityRALogs||window==ui.flashInput||window==ui.flashLogs||
+        window==ui.srpgInput||window==ui.srpgLogs||window==ui.siglusInput||window==ui.siglusLogs{
         iaSetTextColor.Call(device,iaRGB(19,42,75))
         return iaThemeBrushWhite
     }

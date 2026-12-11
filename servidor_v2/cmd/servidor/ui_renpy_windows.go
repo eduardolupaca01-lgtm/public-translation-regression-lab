@@ -32,7 +32,6 @@ func iaRefreshRenpy(ui *iaUI){
   iaEnableWindow.Call(h,v);iaInvalidateRect.Call(h,0,1)
  }
 }
-func iaSwitchRenpy(ui *iaUI){iaSwitchProgram(ui,0)}
 func iaRefreshEngineMenu(ui *iaUI) {
     show:=func(handle uintptr,visible bool){
         if handle==0{return}
