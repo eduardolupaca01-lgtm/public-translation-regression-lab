@@ -269,7 +269,7 @@ func siglusEnsureRuntime(pkg *packageReader) (worker, cli string, err error) {
 			if verifyErr := siglusVerifyRuntime(target, fingerprint, hashes); verifyErr != nil {
 				return "", "", verifyErr
 			}
-			return filepath.Join(target, "engine", "IATraductora.exe"),
+			return filepath.Join(target, "engine", "IATraductoraSiglus.exe"),
 				filepath.Join(target, "engine", "siglus-ssu.exe"), nil
 		}
 		return "", "", errors.New("IA_SIGLUS_RUNTIME_PUBLICACION_FALLO")
