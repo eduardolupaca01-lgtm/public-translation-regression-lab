@@ -270,8 +270,9 @@ func iaSiglusFinish(ui *iaUI) {
 	iaSiglusLog(ui, "["+code+"]")
 	if code == "IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE" {
 		iaSet(ui.siglusStatus, "No se pudo identificar el perfil de las escenas. El original permanece intacto.")
-	} else if code == "IA_SIGLUS_LIVE_WORKER_NOT_STARTED" {
-		iaSet(ui.siglusStatus, "El juego se abrió sin el trabajador OPUS. Revisa el diagnóstico; la traducción LIVE no quedó activa.")
+	} else if code == "IA_SIGLUS_LIVE_WORKER_NOT_STARTED" ||
+		code == "IA_SIGLUS_LIVE_WORKER_NOT_READY" {
+		iaSet(ui.siglusStatus, "No se pudo confirmar la conexión del trabajador OPUS. El juego no se inició; revisa el diagnóstico y vuelve a intentarlo.")
 	} else {
 		iaSet(ui.siglusStatus, "La beta LIVE no pudo terminar. El juego original permanece intacto; revisa el diagnóstico.")
 	}
