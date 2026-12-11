@@ -64,6 +64,16 @@ const(
     iaCmdSiglusBrowse=123
     iaCmdSiglusInstall=124
     iaCmdSiglusOpen=125
+    iaCmdMenuRenpy=300
+    iaCmdMenuRPG=301
+    iaCmdMenuWEB=302
+    iaCmdMenuGodot=303
+    iaCmdMenuUnity=304
+    iaCmdMenuFlash=305
+    iaCmdMenuSRPG=306
+    iaCmdMenuSiglus=307
+    iaCmdMenuMore=308
+    iaCmdMenuLess=309
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -146,6 +156,9 @@ type iaUI struct{
     cloneBtn uintptr
     jsonBtn uintptr
     unityRABtn uintptr
+    flashBtn,srpgBtn uintptr
+    moreEnginesBtn,moreEnginesTailBtn,lessEnginesBtn uintptr
+    enginesExpanded bool
     unityRAActive bool
     unityRAInfo,unityRAInput,unityRABrowse,unityRAInstall,unityRACheck,unityRALogs,unityRAStatus,unityRARecover uintptr
     unityRAFile,unityRALogText string
@@ -197,8 +210,20 @@ type iaUI struct{
 }
 var iaCurrentUI iaUI
 
-// Each engine owns its own page and command route; SIGLUS is not a Ren'Py alias.
-var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","SIGLUS","+"}
+// The first five engines stay visible. The + control expands the independent
+// Flash, SRPG and SIGLUS pages; it never routes to RPG or to another engine.
+var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS"}
+
+func iaEngineMenuEntries(expanded bool) []string {
+    count:=5
+    if expanded { count=len(iaEngineMenuLabels) }
+    return append([]string(nil),iaEngineMenuLabels[:count]...)
+}
+
+func iaEngineSectionName(section int) string {
+    if section<0||section>=len(iaEngineMenuLabels){return ""}
+    return iaEngineMenuLabels[section]
+}
 
 func iaUTF16(s string)*uint16{return syscall.StringToUTF16Ptr(s)}
 func iaControl(parent uintptr,klass,title string,style uint32,x,y,width,height,id int)uintptr{
@@ -385,7 +410,7 @@ func iaChooseFile(owner uintptr,filter []uint16,caption string)(selected string,
 // Keep action availability independent from control captions. In particular,
  // a recognized offline-only layout must never dispatch the normal installer.
 func iaRPGActionAllowed(ui *iaUI,command int)bool{
-    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.gameFile==""{return false}
+    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.flashActive||ui.srpgActive||ui.siglusActive||ui.gameFile==""{return false}
     if ui.jsonPilot{
         switch command{
         case iaCmdInstall,iaCmdJSONCopy:return !ui.jsonRecovery
@@ -598,8 +623,32 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         return iaColorControl(wparam,lparam)
     case iaWMCommand:
         switch int(wparam&0xFFFF){
-        case 300:
+        case iaCmdMenuRenpy:
             if lparam==ui.renpyBtn{iaSwitchRenpy(ui)}
+        case iaCmdMenuRPG:
+            if lparam==ui.rpgBtn{iaSwitchSection(ui,false)}
+        case iaCmdMenuWEB:
+            if lparam==ui.webBtn{iaSwitchSection(ui,true)}
+        case iaCmdMenuGodot:
+            if lparam==ui.godotBtn{iaSwitchProgram(ui,3)}
+        case iaCmdMenuUnity:
+            if lparam==ui.unityRABtn{iaSwitchProgram(ui,4)}
+        case iaCmdMenuFlash:
+            if lparam==ui.flashBtn{iaSwitchProgram(ui,5)}
+        case iaCmdMenuSRPG:
+            if lparam==ui.srpgBtn{iaSwitchProgram(ui,6)}
+        case iaCmdMenuSiglus:
+            if lparam==ui.siglusBtn{iaSwitchProgram(ui,7)}
+        case iaCmdMenuMore:
+            if (lparam==ui.moreEnginesBtn||lparam==ui.moreEnginesTailBtn)&&!ui.busy {
+                ui.enginesExpanded=true
+                iaRefreshEngineMenu(ui)
+            }
+        case iaCmdMenuLess:
+            if lparam==ui.lessEnginesBtn&&!ui.busy {
+                ui.enginesExpanded=false
+                iaRefreshEngineMenu(ui)
+            }
         case iaCmdRenpyBrowse:
             if lparam==ui.renpyBrowse&&ui.renpyActive&&!ui.busy{iaRenpySelect(ui)}
         case iaCmdRenpyInstall:
@@ -608,16 +657,6 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.renpyRecover{iaStartRenpy(ui,true)}
         case iaCmdRenpyStatus:
             if lparam==ui.renpyCheck&&ui.renpyActive&&!ui.busy{iaRenpyStatus(ui)}
-        case 304:
-            if lparam==ui.unityRABtn{iaSwitchProgram(ui,4)}
-        case 305:
-            if lparam==ui.siglusBtn{iaSwitchProgram(ui,5)}
-        case iaCmdSiglusBrowse:
-            if lparam==ui.siglusBrowse&&ui.siglusActive&&!ui.busy{iaSiglusSelect(ui)}
-        case iaCmdSiglusInstall:
-            if lparam==ui.siglusInstall{iaStartSiglus(ui)}
-        case iaCmdSiglusOpen:
-            if lparam==ui.siglusOpen{iaSiglusOpen(ui)}
         case iaCmdUnityRABrowse:
             if lparam==ui.unityRABrowse{iaUnityRASelect(ui)}
         case iaCmdUnityRAStatus:
@@ -626,8 +665,6 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.unityRAInstall{iaUnityRAAction(ui,false)}
         case iaCmdUnityRARecover:
             if lparam==ui.unityRARecover{iaUnityRAAction(ui,true)}
-        case 303:
-            if lparam==ui.godotBtn{iaSwitchProgram(ui,3)}
         case iaCmdGodotBrowse:
             if lparam==ui.godotBrowse&&ui.godotActive&&!ui.busy{iaGodotSelect(ui)}
         case iaCmdGodotInstall:
@@ -640,16 +677,34 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.godotPlay{iaGodotPlay(ui)}
         case iaCmdGodotPrepare:
             if lparam==ui.godotPrepBtn{iaGodotPrepare(ui)}
-        case 301:
-            if lparam==ui.rpgBtn{iaSwitchSection(ui,false)}
-        case 302:
-            if lparam==ui.webBtn{iaSwitchSection(ui,true)}
+        case iaCmdFlashBrowse:
+            if lparam==ui.flashBrowse&&ui.flashActive&&!ui.busy{iaFlashSelect(ui)}
+        case iaCmdFlashInstall:
+            if lparam==ui.flashInstall{iaFlashAction(ui,"install")}
+        case iaCmdFlashStatus:
+            if lparam==ui.flashCheck&&ui.flashActive&&!ui.busy{iaFlashAction(ui,"status")}
+        case iaCmdFlashRestore:
+            if lparam==ui.flashRestore{iaFlashAction(ui,"restore")}
+        case iaCmdSRPGBrowse:
+            if lparam==ui.srpgBrowse&&ui.srpgActive&&!ui.busy{iaSRPGSelect(ui)}
+        case iaCmdSRPGInstall:
+            if lparam==ui.srpgInstall{iaSRPGAction(ui,"install")}
+        case iaCmdSRPGStatus:
+            if lparam==ui.srpgCheck&&ui.srpgActive&&!ui.busy{iaSRPGAction(ui,"status")}
+        case iaCmdSRPGRestore:
+            if lparam==ui.srpgRestore{iaSRPGAction(ui,"restore")}
+        case iaCmdSiglusBrowse:
+            if lparam==ui.siglusBrowse&&ui.siglusActive&&!ui.busy{iaSiglusSelect(ui)}
+        case iaCmdSiglusInstall:
+            if lparam==ui.siglusInstall{iaStartSiglus(ui)}
+        case iaCmdSiglusOpen:
+            if lparam==ui.siglusOpen{iaSiglusOpen(ui)}
         case iaCmdWebBrowse:
             if lparam==ui.webBrowse&&ui.webActive&&!ui.busy{iaWebSelect(ui)}
         case iaCmdWebInstall:
             if lparam==ui.webInstall&&iaWebActionAllowed(ui){iaWebInstallAction()}
         case iaCmdBrowse:
-            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.siglusActive{return 0}
+            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.flashActive || ui.srpgActive || ui.siglusActive{return 0}
             file,err:=iaSelectFile(hwnd)
             if err!=nil{
                 iaLog("[IA_SELECTOR_ERROR] "+err.Error())
@@ -708,11 +763,11 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
                 iaLog("[IA_SELECTOR_CANCELADO] Puedes volver a pulsar EXE.")
             }
         case iaCmdInstall:
-            if lparam==ui.install&&!ui.webActive {iaStartInstall()}
+            if lparam==ui.install&&iaRPGActionAllowed(ui,iaCmdInstall){iaStartInstall()}
         case iaCmdRecover:
-            if lparam==ui.recoverBtn&&!ui.webActive {iaStartRecover()}
+            if lparam==ui.recoverBtn&&iaRPGActionAllowed(ui,iaCmdRecover){iaStartRecover()}
         case iaCmdClone:
-            if lparam==ui.cloneBtn&&!ui.webActive {iaStartClone()}
+            if lparam==ui.cloneBtn&&iaRPGActionAllowed(ui,iaCmdClone){iaStartClone()}
         case iaCmdJSONCopy:
             if lparam==ui.jsonBtn&&iaRPGActionAllowed(ui,iaCmdJSONCopy){iaJSONPilotAction(false)}
         case iaCmdCopy:
@@ -723,10 +778,18 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
                     if err:=iaCopyDiagnostics(hwnd,ui.godotLogText);err!=nil{iaGodotLog(ui,"IA_GODOT_COPIAR_ERROR")}else{iaSet(ui.godotStatus,"Diagnóstico Godot copiado.")}
                 }else if ui.renpyActive{
                     if err:=iaCopyDiagnostics(hwnd,ui.renpyLogText);err!=nil{iaRenpyLog(ui,"[IA_RENPY_COPIAR_ERROR]")}else{iaSet(ui.renpyStatus,"Diagnóstico Ren'Py copiado.")}
+                }else if ui.flashActive{
+                    if err:=iaCopyDiagnostics(hwnd,ui.flashLogText);err!=nil{
+                        iaFlashLog(ui,"[FLASH_COPY_DIAGNOSTIC_ERROR]")
+                    }else{iaSet(ui.flashStatus,"Diagnóstico Flash copiado.")}
+                }else if ui.srpgActive{
+                    if err:=iaCopyDiagnostics(hwnd,ui.srpgLogText);err!=nil{
+                        iaSRPGLog(ui,"[SRPG_COPY_DIAGNOSTIC_ERROR]")
+                    }else{iaSet(ui.srpgStatus,"Diagnóstico SRPG copiado.")}
                 }else if ui.siglusActive{
                     if err:=iaCopyDiagnostics(hwnd,ui.siglusLogText);err!=nil{
                         iaSiglusLog(ui,"[IA_SIGLUS_COPIAR_DIAGNOSTICO_ERROR]")
-                    }else{iaSet(ui.siglusStatus,"Diagnóstico Siglus copiado.")}
+                    }else{iaSet(ui.siglusStatus,"Diagnóstico SIGLUS copiado.")}
                 }else if ui.webActive{
                     if err:=iaCopyDiagnostics(hwnd,ui.webLogText);err!=nil{
                         iaWebLog(ui,"[IA_WEB_COPIAR_ERROR] "+iaSafeInstallCode(err.Error()))
@@ -747,6 +810,10 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         if wparam==0x5245{iaRenpyTick(ui);return 0}
     case iaWMUnityRADone:
         iaUnityRAFinish(ui);return 0
+    case iaWMFlashDone:
+        iaFlashFinish(ui);return 0
+    case iaWMSRPGDone:
+        iaSRPGFinish(ui);return 0
     case iaWMGodotProgress:
         ui.mu.Lock();s:=ui.godotProgress;ui.mu.Unlock();if ui.busy&&ui.godotActive&&s!=""{iaSet(ui.godotStatus,s)};return 0
     case iaWMSiglusProgress:
@@ -822,6 +889,23 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
     result,_,_:=iaDefWindowProc.Call(hwnd,uintptr(message),wparam,lparam)
     return result
 }
+func iaCreateEngineMenu(ui *iaUI) {
+    h:=ui.hwnd
+    row:=func(index int) int { return 127+index*70 }
+    ui.renpyBtn=iaControl(h,"BUTTON","REN'PY",0,20,row(0),169,54,iaCmdMenuRenpy)
+    ui.rpgBtn=iaControl(h,"BUTTON","RPG",0,20,row(1),169,54,iaCmdMenuRPG)
+    ui.webBtn=iaControl(h,"BUTTON","WEB",0,20,row(2),169,54,iaCmdMenuWEB)
+    ui.godotBtn=iaControl(h,"BUTTON","GODOT",0,20,row(3),169,54,iaCmdMenuGodot)
+    ui.unityRABtn=iaControl(h,"BUTTON","UNITY",0,20,row(4),169,54,iaCmdMenuUnity)
+    ui.flashBtn=iaControl(h,"BUTTON","FLASH",0,20,row(5),169,54,iaCmdMenuFlash)
+    ui.srpgBtn=iaControl(h,"BUTTON","SRPG",0,20,row(6),169,54,iaCmdMenuSRPG)
+    ui.siglusBtn=iaControl(h,"BUTTON","SIGLUS",0,20,row(7),169,54,iaCmdMenuSiglus)
+    ui.moreEnginesBtn=iaControl(h,"BUTTON","+",0,20,row(5),169,54,iaCmdMenuMore)
+    ui.moreEnginesTailBtn=iaControl(h,"BUTTON","+",0,20,row(8),169,54,iaCmdMenuMore)
+    ui.lessEnginesBtn=iaControl(h,"BUTTON","−",0,20,row(8),169,54,iaCmdMenuLess)
+    iaRefreshEngineMenu(ui)
+}
+
 func runUI(){
     runtime.LockOSThread()
     defer runtime.UnlockOSThread()
@@ -840,17 +924,7 @@ func runUI(){
     ui:=&iaCurrentUI;ui.hwnd=hwnd
     ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R47",0,30,20,360,55,0)
     ui.sectionLabel=iaControl(hwnd,"STATIC","RPG",0,233,123,250,40,0)
-    for i,label:=range iaEngineMenuLabels{
-        style:=uint32(0)
-        if label=="+"{style|=iaWSDisabled}
-        control:=iaControl(hwnd,"BUTTON",label,style,20,127+i*70,169,54,300+i)
-        if label=="WEB"{ui.webBtn=control}
-        if label=="RPG"{ui.rpgBtn=control}
-        if label=="REN'PY"{ui.renpyBtn=control}
-        if label=="GODOT"{ui.godotBtn=control}
-        if label=="UNITY"{ui.unityRABtn=control}
-        if label=="SIGLUS"{ui.siglusBtn=control}
-    }
+    iaCreateEngineMenu(ui)
     ui.infoLabel=iaControl(hwnd,"STATIC","1. Selecciona el archivo EXE del juego (una copia cerrada):",0,230,187,780,34,0)
     ui.input=iaControl(hwnd,"EDIT","",iaWSBorder|iaESReadOnly,230,227,597,44,0)
     ui.browse=iaControl(hwnd,"BUTTON","EXE",0,843,226,169,46,iaCmdBrowse)
@@ -874,9 +948,12 @@ func runUI(){
     iaCreateRenpyControls(ui)
     iaCreateGodotControls(ui)
     iaCreateUnityRAControls(ui)
+    iaCreateFlashControls(ui)
+    iaCreateSRPGControls(ui)
     iaCreateSiglusControls(ui)
+    iaRefreshEngineMenu(ui)
     iaSwitchSection(ui,false)
-    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, RenPy, WEB, Godot, Unity RA y Siglus experimental. OPUS japonés e inglés local.")
+    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash, SRPG y SIGLUS. Cada motor tiene su página independiente.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
     var msg iaMsg
     for {
@@ -884,7 +961,7 @@ func runUI(){
         if int32(success)<=0{break}
         // F10 is local to this UI message loop. No global hotkey,
         // hooks, process injection, or interception inside a game.
-        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.siglusActive{
+        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive{
             if msg.LParam&(1<<30)==0{
                 iaUser32.NewProc("MessageBoxW").Call(hwnd,uintptr(unsafe.Pointer(iaUTF16(ui.jsonSummary))),uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Estado JSON"))),0x40)
             }

@@ -57,19 +57,25 @@ func TestWinProcSelectorCancelKeepsWindowAlive(t *testing.T){
     }
 }
 
-func TestSiglusHasDedicatedMenuButtonBeforeAddButton(t *testing.T) {
-    siglusIndex, addIndex, siglusCount := -1, -1, 0
-    for index, label := range iaEngineMenuLabels {
-        switch label {
-        case "SIGLUS":
-            siglusIndex = index
-            siglusCount++
-        case "+":
-            addIndex = index
+func TestExpandedEngineMenuPreservesEveryMotor(t *testing.T) {
+    want := []string{"REN'PY", "RPG", "WEB", "GODOT", "UNITY", "FLASH", "SRPG", "SIGLUS"}
+    got := iaEngineMenuEntries(true)
+    if len(got) != len(want) {
+        t.Fatalf("expanded menu has %d engines; want %d: %#v", len(got), len(want), got)
+    }
+    for i := range want {
+        if got[i] != want[i] {
+            t.Fatalf("expanded menu engine %d = %q; want %q", i, got[i], want[i])
         }
     }
-    if siglusCount != 1 || siglusIndex < 0 || addIndex < 0 || siglusIndex >= addIndex {
-        t.Fatalf("SIGLUS must have exactly one dedicated menu button before +: %#v", iaEngineMenuLabels)
+    collapsed := iaEngineMenuEntries(false)
+    if len(collapsed) != 5 {
+        t.Fatalf("collapsed menu must show the original five engines, got %#v", collapsed)
+    }
+    for i := 0; i < 5; i++ {
+        if collapsed[i] != want[i] {
+            t.Fatalf("collapsed menu engine %d = %q; want %q", i, collapsed[i], want[i])
+        }
     }
 }
 
