@@ -37,6 +37,7 @@ type PreparationPlan struct{
  Skipped int `json:"skipped"`
  Limited bool `json:"limited"`
  Units []PreparationUnit `json:"units"`
+ OmittedReasons map[string]int `json:"omitted_reasons"`
 }
 
 func preparationPriority(u Unit)int{
@@ -53,13 +54,14 @@ func validPreparationText(s string)bool{
  return true
 }
 func BuildPreparationPlan(inv Inventory,gameSHA string)(PreparationPlan,error){
- p:=PreparationPlan{Schema:"unity-ra-preparation-v1",GameSHA:gameSHA,InventoryState:inv.State,StartupSeconds:PreparationSeconds,Candidates:len(inv.Units),Units:[]PreparationUnit{}}
+ p:=PreparationPlan{Schema:"unity-ra-preparation-v1",GameSHA:gameSHA,InventoryState:inv.State,StartupSeconds:PreparationSeconds,Candidates:len(inv.Units),Units:[]PreparationUnit{},OmittedReasons:map[string]int{}}
  if !validDigest(gameSHA)||(inv.State!="surveyed"&&inv.State!="partial")||len(inv.Units)>maxScanUnits{return p,errors.New("PREPARATION_INVENTORY_INVALID")}
  entries:=make([]PreparationUnit,0,len(inv.Units))
  // An undetermined Latin or Han string is not automatically English or
  // Japanese. The future native adapter can supply its real locale.
  for _,u:=range inv.Units{
-  if (u.Locale!="en"&&u.Locale!="ja")||!validNodeName(u.Resource)||len(u.Resource)>2048||u.Context==""||len(u.Context)>4096||strings.ContainsRune(u.Context,0)||!validDigest(u.SHA256)||!validPreparationText(u.Text){p.Skipped++;continue}
+  if u.Locale!="en"&&u.Locale!="ja"{p.Skipped++;p.OmittedReasons["language"]++;continue}
+  if !validNodeName(u.Resource)||len(u.Resource)>2048||u.Context==""||len(u.Context)>4096||strings.ContainsRune(u.Context,0)||!validDigest(u.SHA256)||!validPreparationText(u.Text){p.Skipped++;p.OmittedReasons["text_or_identity"]++;continue}
   es:=u.Spanish;if es!=""&&!validPreparationText(es){es=""}
   entries=append(entries,PreparationUnit{u.Resource,u.Context,u.Locale,u.Text,es,u.SHA256,preparationPriority(u)})
  }
@@ -76,10 +78,10 @@ func BuildPreparationPlan(inv Inventory,gameSHA string)(PreparationPlan,error){
   if index,ok:=seen[k];ok{
    // Conflicting authored translations are not silently preferred.
    if p.Units[index].Spanish!=u.Spanish{p.Units[index].Spanish=""}
-   p.Skipped++;continue
+   p.Skipped++;p.OmittedReasons["duplicate"]++;continue
   }
   raw,e:=json.Marshal(u);if e!=nil{return p,e}
-  if len(p.Units)>=maxPlanUnits||len(raw)+1>budget{p.Limited=true;p.Skipped++;continue}
+  if len(p.Units)>=maxPlanUnits||len(raw)+1>budget{p.Limited=true;p.Skipped++;p.OmittedReasons["budget"]++;continue}
   budget-=len(raw)+1;seen[k]=len(p.Units);p.Units=append(p.Units,u)
  }
  return p,nil
