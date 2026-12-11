@@ -936,7 +936,12 @@ func siglusCacheRoot(detection siglusDetection) (string, error) {
 
 func siglusDetectProfile(ctx context.Context, cli, workDir, scenePCK string) (int, error) {
 	report := filepath.Join(workDir, "profile-"+filepath.Base(scenePCK)+".json")
-	_, _ = siglusRunTool(ctx, cli, workDir, "test", "--report-json", report, scenePCK)
+	if _, runErr := siglusRunTool(ctx, cli, workDir, "test", "--report-json", report, scenePCK); runErr != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, errors.New("IA_SIGLUS_PERFIL_TOOL_FALLO")
+	}
 	raw, err := os.ReadFile(report)
 	if err != nil || len(raw) > 2*1024*1024 {
 		return 0, errors.New("IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE")
