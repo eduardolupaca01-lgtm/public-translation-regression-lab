@@ -396,6 +396,33 @@ def _split_siglus_text(text,limit=SIGLUS_CHUNK_CHARS):
         chunks.append((group,group_glue))
     return chunks
 
+def _siglus_exception_code(stage,error):
+    """Return a safe diagnostic category without logging paths or dialogue."""
+    name=type(error).__name__.upper()
+    if not re.fullmatch(r"[A-Z0-9_]{1,32}",name):
+        name="UNKNOWN"
+    raw=str(error).lower()
+    if any(term in raw for term in ("out of memory","bad_alloc","allocation","alloc")):
+        detail="MEMORY"
+    elif any(term in raw for term in ("vocabulary","vocab")):
+        detail="VOCABULARY"
+    elif any(term in raw for term in ("sentencepiece","tokenizer","token")):
+        detail="TOKENIZER"
+    elif any(term in raw for term in ("dll","shared library","library")):
+        detail="NATIVE_LIBRARY"
+    elif any(term in raw for term in ("compute type","device","cpu feature")):
+        detail="DEVICE"
+    elif any(term in raw for term in ("openmp","thread","parallel")):
+        detail="THREADING"
+    elif any(term in raw for term in ("model","archive","binary")):
+        detail="MODEL"
+    elif any(term in raw for term in ("file","path","directory","open")):
+        detail="FILE_IO"
+    else:
+        detail="UNCLASSIFIED"
+    return f"IA_SIGLUS_{stage}_{detail}_{name}"
+
+
 def translate_siglus_batch(neural,memory,items):
     if not isinstance(items,list) or not 1<=len(items)<=6:
         raise ValueError("IA_SIGLUS_BATCH_INVALIDO")
@@ -455,7 +482,12 @@ def translate_siglus_batch(neural,memory,items):
     for lang,pieces in pending_by_lang.items():
         for offset in range(0,len(pieces),6):
             batch=pieces[offset:offset+6]
-            generated=neural.translate_many(lang,[piece["prepared"] for piece in batch])
+            try:
+                generated=neural.translate_many(lang,[piece["prepared"] for piece in batch])
+            except Exception as exc:
+                if getattr(neural,"siglus_diagnostics",False) and not str(exc).startswith("IA_SIGLUS_"):
+                    raise RuntimeError(_siglus_exception_code("PIPELINE",exc)) from None
+                raise
             if len(generated)!=len(batch):
                 raise RuntimeError("IA_SIGLUS_BATCH_RESPUESTA_INVALIDA")
             for piece,candidate in zip(batch,generated):
@@ -506,6 +538,7 @@ def _run_siglus_batch(cache_root,engine):
     threads=min(2,max(1,(os.cpu_count() or 2)//2))
     try:
         neural=NeuralOPUS(engine,pilot_threads=threads)
+        neural.siglus_diagnostics=True
     except Exception as exc:
         sys.stderr.write("IA_SIGLUS_NEURAL_INIT_"+safe_startup_code(exc)+"\n")
         sys.stderr.flush()
@@ -620,7 +653,12 @@ class NeuralOPUS:
             options = {"device":"cpu","compute_type":"int8","inter_threads":1,"files":content}
             threads=getattr(self,"pilot_threads",None)
             if threads is not None:options["intra_threads"]=threads
-            model = self.ct2.Translator("IA_OPUS_" + lang, **options)
+            try:
+                model = self.ct2.Translator("IA_OPUS_" + lang, **options)
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("MODEL_LOAD",exc)) from None
+                raise
             self.models[lang] = (model, source, target)
         return self.models[lang]
 
@@ -658,7 +696,12 @@ class NeuralOPUS:
         with self.lock:
             model, source, target = self._ready(lang)
             eos=self.source_end_tokens[lang]
-            encoded=[encode_source(source,text,eos) for text in texts]
+            try:
+                encoded=[encode_source(source,text,eos) for text in texts]
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("TOKENIZE",exc)) from None
+                raise
             if any(not tokens for tokens in encoded):
                 raise ValueError("IA_TEXTO_VACIO")
             # Use genuine CT2 batching, preserving the N-best quality
@@ -668,12 +711,22 @@ class NeuralOPUS:
                     "repetition_penalty":1.12,"no_repeat_ngram_size":3,
                     "max_decoding_length":max(decoding_budget(lang,len(t)) for t in encoded),
                     "batch_type":"tokens","max_batch_size":512}
-            results=model.translate_batch(encoded,**kwargs)
+            try:
+                results=model.translate_batch(encoded,**kwargs)
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("INFERENCE",exc)) from None
+                raise
             if len(results)!=len(texts):
                 raise RuntimeError("IA_LOTE_RESPUESTA_INVALIDA")
             def choose(original,result):
                 for hypothesis in result.hypotheses:
-                    output=unicodedata.normalize("NFC",target.decode(hypothesis)).strip()
+                    try:
+                        output=unicodedata.normalize("NFC",target.decode(hypothesis)).strip()
+                    except Exception as exc:
+                        if getattr(self,"siglus_diagnostics",False):
+                            raise RuntimeError(_siglus_exception_code("DECODE",exc)) from None
+                        raise
                     output=recover_numeric_surface(lang,original,output)
                     if native_quality_reason(lang,original,output) is None:
                         return output

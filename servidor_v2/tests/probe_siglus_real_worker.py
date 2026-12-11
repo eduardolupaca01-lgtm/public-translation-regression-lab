@@ -23,12 +23,16 @@ def fail(code: str, detail: str = "") -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--worker", type=Path, required=True)
+    worker_group = parser.add_mutually_exclusive_group(required=True)
+    worker_group.add_argument("--worker", type=Path)
+    worker_group.add_argument("--source-worker", type=Path)
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     args = parser.parse_args()
 
-    worker = args.worker.resolve()
+    source_mode = args.source_worker is not None
+    worker = (args.source_worker if source_mode else args.worker).resolve()
+    worker_command = [sys.executable, str(worker)] if source_mode else [str(worker)]
     models = args.models.resolve()
     cache = args.cache.resolve()
     if not worker.is_file() or worker.is_symlink():
@@ -63,8 +67,7 @@ def main() -> int:
     env["OMP_WAIT_POLICY"] = "PASSIVE"
     try:
         completed = subprocess.run(
-            [
-                str(worker),
+            worker_command + [
                 "--siglus-batch",
                 "--siglus-cache-root",
                 str(cache),

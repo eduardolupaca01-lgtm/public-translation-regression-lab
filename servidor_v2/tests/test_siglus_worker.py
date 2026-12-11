@@ -10,6 +10,7 @@ from IATraductora import (
     _split_siglus_text,
     translate_siglus_batch,
     TranslationMemory,
+    _siglus_exception_code,
 )
 
 
@@ -158,6 +159,13 @@ class SiglusWorkerTests(unittest.TestCase):
             database = root / "IA Traductora" / ".local" / "SiglusBeta" / "cache" / "translation-memory-v2.sqlite3"
             self.assertTrue(database.is_file())
             self.assertGreater(database.stat().st_size, 0)
+
+    def test_siglus_diagnostics_expose_stage_without_sensitive_details(self):
+        error = RuntimeError(r"failed to open vocabulary at C:\private\model with dialogue こんにちは")
+        code = _siglus_exception_code("MODEL_LOAD", error)
+        self.assertEqual(code, "IA_SIGLUS_MODEL_LOAD_VOCABULARY_RUNTIMEERROR")
+        self.assertNotIn("private", code)
+        self.assertNotIn("こんにちは", code)
 
     def test_translation_memory_is_reused(self):
         neural = FakeNeural()

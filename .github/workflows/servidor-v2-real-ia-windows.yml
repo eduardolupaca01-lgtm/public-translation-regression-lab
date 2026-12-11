@@ -319,14 +319,26 @@ jobs:
             throw "IA_MOTOR_PROPIO_NO_COMPILA"
           }
           Write-Host "IA_WORKER_BINARIO_NUEVO_NO_EJECUTA_GUI_ANTIGUA"
-      - name: Build dedicated console-mode Siglus worker for UTF-8 JSONL translation IPC
+      - name: Build and verify dedicated Siglus worker with isolated current CT2 runtime
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath dist-siglus --workpath build-siglus --specpath spec-siglus --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          $venv=Join-Path $env:RUNNER_TEMP "siglus-ct2-venv"
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
+          $python=Join-Path $venv "Scripts/python.exe"
+          & $python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.8.3 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CT2_DEPENDENCIES_FAIL" }
+          try {
+            & $python servidor_v2/tests/probe_siglus_real_worker.py --source-worker servidor_v2/worker/IATraductora.py --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --cache (Join-Path $env:RUNNER_TEMP "ia-siglus-source-worker-cache")
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_SOURCE_OPUS_WORKER_ACCEPTANCE_FAIL" }
+          } finally {
+            Remove-Item -LiteralPath "servidor_v2/worker/models" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          & $python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath dist-siglus --workpath build-siglus --specpath spec-siglus --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "dist-siglus/IATraductoraSiglus.exe")) {
             throw "IA_SIGLUS_CONSOLE_WORKER_BUILD_FAIL"
           }
-          python servidor_v2/tests/probe_siglus_real_worker.py --worker dist-siglus/IATraductoraSiglus.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --cache (Join-Path $env:RUNNER_TEMP "ia-siglus-real-worker-cache")
+          & $python servidor_v2/tests/probe_siglus_real_worker.py --worker dist-siglus/IATraductoraSiglus.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --cache (Join-Path $env:RUNNER_TEMP "ia-siglus-real-worker-cache")
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_OPUS_WORKER_ACCEPTANCE_FAIL" }
           Write-Host "IA_SIGLUS_CONSOLE_WORKER_REAL_OPUS_JA_ES_EN_ES_PASS"
       - name: Empaquetar motor JSON independiente en modo onedir sin segundo proceso
