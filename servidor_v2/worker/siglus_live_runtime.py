@@ -76,9 +76,10 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
         neural = neural_factory(engine)
         neural.siglus_diagnostics = True
 
-        # Load the Japanese model before the native adapter is released.
-        # English remains lazy-loaded to avoid doubling the initial memory peak.
-        neural._ready("ja")
+        # Do not load OPUS on the game's startup path. The 25-second
+        # prewarm phase has already populated persistent memory; any cache
+        # miss is translated on this sidecar thread after the game resumes.
+        # Both Japanese and English models therefore remain lazy-loaded here.
         memory = memory_factory(cache_root)
         warmed = write_cache_snapshot(memory, live_root, nonce, quality)
         _write_status(live_root, nonce, "ready", warmed=warmed)
