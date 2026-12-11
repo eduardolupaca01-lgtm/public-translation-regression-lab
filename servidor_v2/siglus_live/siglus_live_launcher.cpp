@@ -364,17 +364,31 @@ int wmain(int argc, wchar_t** argv) {
     const bool worker_is_ready = worker_started_ok && worker_ready &&
         WaitForSingleObject(worker_ready, 0) == WAIT_OBJECT_0;
     if (!injected) {
-        std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED; starting the original game without the probe.\n";
+        std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED; original game was not started.\n";
     } else if (!hook_installed) {
-        std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED; starting the original game unchanged.\n";
+        std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED; original game was not started.\n";
     } else if (!worker_started_ok) {
-        std::wcerr << L"SIGLUS_LIVE_WORKER_START_FAILED; hook is diagnostic-only.\n";
-        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\n" << std::flush;
-    } else if (worker_is_ready) {
-        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_STARTED\nSIGLUS_LIVE_WORKER_READY; warm cache loaded.\n" << std::flush;
-    } else {
-        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_STARTED\nSIGLUS_LIVE_WORKER_WARMING; cache misses will queue in the background.\n" << std::flush;
+        std::wcerr << L"SIGLUS_LIVE_WORKER_START_FAILED; original game was not started.\n";
+    } else if (!worker_is_ready) {
+        std::wcerr << L"SIGLUS_LIVE_WORKER_NOT_READY; private translation pipe was not confirmed; original game was not started.\n";
     }
+
+    if (!injected || !hook_installed || !worker_started_ok || !worker_is_ready) {
+        if (worker_started) CloseHandle(worker_started);
+        if (worker_ready) CloseHandle(worker_ready);
+        if (installed) CloseHandle(installed);
+        if (ready) CloseHandle(ready);
+        TerminateProcess(process_info.hProcess, 2);
+        WaitForSingleObject(process_info.hProcess, 5000);
+        CloseHandle(process_info.hThread);
+        CloseHandle(process_info.hProcess);
+        return 2;
+    }
+
+    std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\n"
+                  L"SIGLUS_LIVE_WORKER_STARTED\n"
+                  L"SIGLUS_LIVE_WORKER_READY; private pipe connected and cache snapshot checked.\n"
+               << std::flush;
 
     if (worker_started) CloseHandle(worker_started);
     if (worker_ready) CloseHandle(worker_ready);
