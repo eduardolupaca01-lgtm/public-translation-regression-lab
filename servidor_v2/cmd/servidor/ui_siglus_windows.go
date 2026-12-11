@@ -205,7 +205,7 @@ func iaSiglusFinish(ui *iaUI) {
 			if parts[4] == "true" {
 				iaSiglusLog(ui, "[IA_SIGLUS_LIVE_PARTIAL] Se alcanzó el límite de 25 segundos. Se conserva la memoria parcial; el worker LIVE completará traducciones bajo demanda.")
 			}
-			iaSiglusLog(ui, "[IA_SIGLUS_ORIGINAL_INTACTO] No se creó una copia ni se modificó el juego: "+filepath.Dir(final))
+			iaSiglusLog(ui, "[IA_SIGLUS_SIDECAR_INSTALADO] SIGLUS IA.exe y el adaptador se instalaron junto al juego. El EXE original y los Scene*.pck permanecen intactos: "+filepath.Dir(final))
 			ui.mu.Lock()
 			ui.siglusProgress = "IA preparada. Abre el mismo juego con traducción dinámica."
 			ui.mu.Unlock()
@@ -214,7 +214,7 @@ func iaSiglusFinish(ui *iaUI) {
 			iaRefreshSiglus(ui)
 			iaUser32.NewProc("MessageBoxW").Call(
 				ui.hwnd,
-				uintptr(unsafe.Pointer(iaUTF16("La IA está preparada para el juego original.\n\nNo se creó otra carpeta de juego y no se modificaron los Scene*.pck.\n\nPulsa ABRIR JUEGO CON IA para iniciar el mismo juego con el adaptador dinámico."))),
+				uintptr(unsafe.Pointer(iaUTF16("La IA está preparada en la misma instalación.\n\nSe añadió SIGLUS IA.exe y el adaptador LIVE en IA Traductora/SIGLUS. El EXE original y los Scene*.pck no se modificaron.\n\nPulsa ABRIR JUEGO CON IA para iniciar el juego original."))),
 				uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Siglus LIVE beta"))),
 				0x40,
 			)
@@ -282,17 +282,7 @@ func iaSiglusOpen(ui *iaUI) {
 			return
 		}
 		defer pkg.Close()
-		detection, err := siglusDetectEngine(engine)
-		if err != nil {
-			result = iaSafeInstallCode(err.Error())
-			return
-		}
-		cacheRoot, err := siglusCacheRoot(detection)
-		if err != nil {
-			result = iaSafeInstallCode(err.Error())
-			return
-		}
-		if err = siglusRunLiveProbe(engine, cacheRoot, pkg, func(line string) {
+		if err = siglusRunLiveProbe(engine, pkg, func(line string) {
 			iaSiglusLog(ui, line)
 		}); err != nil {
 			result = iaSafeInstallCode(err.Error())
