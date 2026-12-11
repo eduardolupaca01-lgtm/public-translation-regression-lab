@@ -14,7 +14,7 @@ const iaSiglusProfileAuto = -1
 
 func iaCreateSiglusControls(ui *iaUI) {
 	h := ui.hwnd
-	ui.siglusInfo = iaControl(h, "STATIC", "1. Selecciona SiglusEngine.exe de una copia cerrada del juego SIGLUS:", 0, 230, 187, 780, 34, 0)
+	ui.siglusInfo = iaControl(h, "STATIC", "1. Selecciona SiglusEngine.exe de la instalación completa y cerrada del juego SIGLUS:", 0, 230, 187, 780, 34, 0)
 	ui.siglusInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
 	ui.siglusBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdSiglusBrowse)
 	ui.siglusInstall = iaControl(h, "BUTTON", "PREPARAR IA (BETA)", 0, 230, 302, 326, 59, iaCmdSiglusInstall)
@@ -94,7 +94,7 @@ func iaSiglusSelect(ui *iaUI) {
 	if ui.busy || !ui.siglusActive {
 		return
 	}
-	selected, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona SiglusEngine.exe de una copia cerrada")
+	selected, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona SiglusEngine.exe de la instalación completa y cerrada")
 	if err != nil {
 		iaSiglusLog(ui, "[IA_SIGLUS_SELECTOR_ERROR] No se pudo abrir el selector.")
 		iaSet(ui.siglusStatus, "No se pudo abrir el selector de archivos.")
@@ -263,6 +263,8 @@ func iaSiglusFinish(ui *iaUI) {
 	iaSiglusLog(ui, "["+code+"]")
 	if code == "IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE" {
 		iaSet(ui.siglusStatus, "No se pudo identificar el perfil de las escenas. El original permanece intacto.")
+	} else if code == "IA_SIGLUS_LIVE_WORKER_NOT_STARTED" {
+		iaSet(ui.siglusStatus, "El juego se abrió sin el trabajador OPUS. Revisa el diagnóstico; la traducción LIVE no quedó activa.")
 	} else {
 		iaSet(ui.siglusStatus, "La beta LIVE no pudo terminar. El juego original permanece intacto; revisa el diagnóstico.")
 	}

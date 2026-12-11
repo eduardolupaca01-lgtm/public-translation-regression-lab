@@ -300,6 +300,17 @@ void SignalLauncherWorkerReady() {
     }
 }
 
+void SignalLauncherWorkerStarted() {
+    wchar_t event_name[96]{};
+    swprintf_s(event_name, L"Local\\IA_SIGLUS_LIVE_WORKER_STARTED_%lu",
+               static_cast<unsigned long>(GetCurrentProcessId()));
+    HANDLE started = OpenEventW(EVENT_MODIFY_STATE, FALSE, event_name);
+    if (started) {
+        SetEvent(started);
+        CloseHandle(started);
+    }
+}
+
 struct ReplacementString {
     MsvcWString32 value{};
     wchar_t* allocated = nullptr;
@@ -401,10 +412,11 @@ DWORD WINAPI InstallThread(void*) {
     CloseHandle(writer);
 
     if (g_live.Start()) {
-        const bool ready = g_live.WaitReady(25000);
+        SignalLauncherWorkerStarted();
+        const bool ready = g_live.WaitReady(8000);
         if (ready) SignalLauncherWorkerReady();
         WriteStatus(ready ? "worker_ready" : "worker_warming",
-                    ready ? "warm_cache_loaded" : "preparation_timeout_background_continues",
+                    ready ? "warm_cache_loaded" : "background_worker_continues",
                     g_scan.add_msg_rva, g_scan.callers.size());
     } else {
         WriteStatus("capture_only", "live_worker_not_configured_or_start_failed",

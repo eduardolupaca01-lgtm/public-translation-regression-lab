@@ -42,9 +42,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Check live worker protocol, full-line cache and Python syntax
+      - name: Check live worker protocol, runtime import, cache and Python syntax
         run: |
           python -m py_compile servidor_v2/worker/IATraductora.py servidor_v2/worker/siglus_live_protocol.py servidor_v2/worker/siglus_live_runtime.py
+          python servidor_v2/worker/IATraductora.py --siglus-live-selftest
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
 

@@ -343,6 +343,10 @@ int wmain(int argc, wchar_t** argv) {
     swprintf_s(worker_ready_name, L"Local\\IA_SIGLUS_LIVE_WORKER_READY_%lu",
                static_cast<unsigned long>(process_info.dwProcessId));
     HANDLE worker_ready = CreateEventW(nullptr, TRUE, FALSE, worker_ready_name);
+    wchar_t worker_started_name[96]{};
+    swprintf_s(worker_started_name, L"Local\\IA_SIGLUS_LIVE_WORKER_STARTED_%lu",
+               static_cast<unsigned long>(process_info.dwProcessId));
+    HANDLE worker_started = CreateEventW(nullptr, TRUE, FALSE, worker_started_name);
 
     std::wcout << L"SIGLUS_LIVE_PREPARING_UP_TO_25_SECONDS\n" << std::flush;
     const bool injected = InjectProbeDll(
@@ -350,23 +354,29 @@ int wmain(int argc, wchar_t** argv) {
 
     bool initialized = false;
     if (injected && ready) {
-        initialized = WaitForSingleObject(ready, 30000) == WAIT_OBJECT_0;
+        initialized = WaitForSingleObject(ready, 12000) == WAIT_OBJECT_0;
     }
     const bool hook_installed = initialized && installed &&
         WaitForSingleObject(installed, 0) == WAIT_OBJECT_0;
 
-    const bool worker_is_ready = hook_installed && worker_ready &&
+    const bool worker_started_ok = hook_installed && worker_started &&
+        WaitForSingleObject(worker_started, 0) == WAIT_OBJECT_0;
+    const bool worker_is_ready = worker_started_ok && worker_ready &&
         WaitForSingleObject(worker_ready, 0) == WAIT_OBJECT_0;
     if (!injected) {
         std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED; starting the original game without the probe.\\n";
     } else if (!hook_installed) {
         std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED; starting the original game unchanged.\\n";
+    } else if (!worker_started_ok) {
+        std::wcerr << L"SIGLUS_LIVE_WORKER_START_FAILED; hook is diagnostic-only.\\n";
+        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\n" << std::flush;
     } else if (worker_is_ready) {
-        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_READY; warm cache loaded.\n" << std::flush;
+        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_STARTED\nSIGLUS_LIVE_WORKER_READY; warm cache loaded.\n" << std::flush;
     } else {
-        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_WARMING; cache misses will queue in the background.\n" << std::flush;
+        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_STARTED\nSIGLUS_LIVE_WORKER_WARMING; cache misses will queue in the background.\n" << std::flush;
     }
 
+    if (worker_started) CloseHandle(worker_started);
     if (worker_ready) CloseHandle(worker_ready);
     if (installed) CloseHandle(installed);
     if (ready) CloseHandle(ready);

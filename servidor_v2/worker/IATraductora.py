@@ -1760,6 +1760,7 @@ def main():
     p.add_argument("--check-models",action="store_true")
     p.add_argument("--siglus-batch",action="store_true")
     p.add_argument("--siglus-live",action="store_true")
+    p.add_argument("--siglus-live-selftest",action="store_true")
     p.add_argument("--siglus-live-pipe")
     p.add_argument("--siglus-live-root",type=Path)
     p.add_argument("--siglus-live-nonce")
@@ -1767,6 +1768,22 @@ def main():
     p.add_argument("--diagnostic-file",type=Path)
     args=p.parse_args()
     try:
+        if args.siglus_live_selftest:
+            if (args.siglus_live or args.siglus_live_pipe is not None or
+                args.siglus_live_root is not None or args.siglus_live_nonce is not None or
+                args.siglus_cache_root is not None or args.siglus_batch):
+                raise ValueError("IA_SIGLUS_LIVE_SELFTEST_ARGUMENTOS_INVALIDOS")
+            from siglus_live_protocol import encode_cache_snapshot, decode_cache_snapshot
+            from siglus_live_runtime import run_siglus_live
+            nonce="0123456789abcdef0123456789abcdef"
+            fixture=[("こんにちは。","Hola."),("Thank you.","Gracias.")]
+            if decode_cache_snapshot(encode_cache_snapshot(nonce,fixture),nonce)!=fixture:
+                raise RuntimeError("IA_SIGLUS_LIVE_SELFTEST_CACHE_FAIL")
+            if not callable(run_siglus_live):
+                raise RuntimeError("IA_SIGLUS_LIVE_SELFTEST_RUNTIME_FAIL")
+            sys.stdout.write("IA_SIGLUS_LIVE_RUNTIME_MODULES_OK\\n")
+            sys.stdout.flush()
+            return
         if args.mv_json_pilot or args.mv_json_direct:
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent

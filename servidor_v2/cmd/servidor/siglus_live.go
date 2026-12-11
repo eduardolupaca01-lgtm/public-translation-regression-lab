@@ -44,6 +44,8 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	var wg sync.WaitGroup
 	hookInstalled := false
 	hookRejected := false
+	workerStarted := false
+	workerFailed := false
 
 	readOutput := func(reader io.Reader) {
 		defer wg.Done()
@@ -57,6 +59,12 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 			mu.Lock()
 			if strings.Contains(line, "SIGLUS_LIVE_HOOK_INSTALLED") {
 				hookInstalled = true
+			}
+			if strings.Contains(line, "SIGLUS_LIVE_WORKER_STARTED") {
+				workerStarted = true
+			}
+			if strings.Contains(line, "SIGLUS_LIVE_WORKER_START_FAILED") {
+				workerFailed = true
 			}
 			if strings.Contains(line, "SIGLUS_LIVE_INJECTION_FAILED") ||
 				strings.Contains(line, "SIGLUS_LIVE_HOOK_NOT_INSTALLED") {
@@ -77,9 +85,13 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 
 	mu.Lock()
 	installed, rejected := hookInstalled, hookRejected
+	started, startFailed := workerStarted, workerFailed
 	mu.Unlock()
 	if rejected || !installed {
 		return errors.New("IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED")
+	}
+	if startFailed || !started {
+		return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_STARTED")
 	}
 	if waitErr != nil {
 		return errors.New("IA_SIGLUS_LIVE_GAME_EXIT_ERROR")
