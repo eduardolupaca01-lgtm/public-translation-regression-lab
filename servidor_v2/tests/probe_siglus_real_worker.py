@@ -79,7 +79,10 @@ def main() -> int:
     except subprocess.TimeoutExpired:
         return fail("IA_SIGLUS_REAL_WORKER_TIMEOUT")
     if completed.returncode != 0:
-        detail = completed.stderr.decode("utf-8", "replace")[-3000:]
+        stderr = completed.stderr.decode("utf-8", "replace")[-3000:]
+        stdout = completed.stdout.decode("utf-8", "replace")[-1500:]
+        status = f"exit={completed.returncode} ntstatus=0x{completed.returncode & 0xFFFFFFFF:08X}"
+        detail = " | ".join(part for part in (status, stderr, stdout) if part)
         return fail("IA_SIGLUS_REAL_WORKER_EXIT", detail)
 
     try:
