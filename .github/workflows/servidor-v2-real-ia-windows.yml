@@ -103,7 +103,12 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.2'
-      - name: Siglus beta preflight - Go package, PE detection, SceneEN and multi-pack regression
+      - name: Siglus beta preflight - Python language, chunking and placeholder regression
+        shell: pwsh
+        run: |
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_WORKER_UNIT_TEST_FAIL" }
+      - name: Siglus beta preflight - Go package, PE, SceneEN, overlay and multi-pack regression
         shell: pwsh
         run: |
           Push-Location servidor_v2
