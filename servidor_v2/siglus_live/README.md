@@ -111,10 +111,15 @@ the probe and hook together and pass the worker and game-root cache path:
     .\SIGLUS-LIVE-PROBE.exe "C:\Games\Example\SiglusEngine_SteamEN.exe" --worker "C:\Games\Example\IA Traductora\SIGLUS\engine\IATraductoraSiglus.exe" --cache-root "C:\Games\Example"
 
 The launcher reports whether injection, hook installation and worker startup
-succeeded. The server returns control after the hook and worker handshake;
-a background monitor reports when the game closes. Its diagnostic JSONL is
-written under %TEMP%; it contains structural status and call-site information,
-not raw dialogue text.
+succeeded. The server returns control only after the hook is installed and the
+private worker pipe has connected and checked its cache snapshot. A worker
+process that was merely created but has not connected is not reported as an
+active translation session. In that case the suspended game process is
+terminated instead of opening an untranslated game by mistake. The OPUS models
+remain lazy-loaded on the sidecar thread; a cache miss is queued without
+blocking the game thread. A background monitor reports when the game closes.
+Its diagnostic JSONL is written under %TEMP%; it contains structural status
+and call-site information, not raw dialogue text.
 
 ## Safety boundary
 
