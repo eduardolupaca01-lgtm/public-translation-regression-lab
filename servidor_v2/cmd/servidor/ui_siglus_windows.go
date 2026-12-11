@@ -243,7 +243,11 @@ func iaSiglusFinish(ui *iaUI) {
 	}
 	code := iaSafeInstallCode(result)
 	iaSiglusLog(ui, "["+code+"]")
-	iaSet(ui.siglusStatus, "La beta no pudo terminar. El original permanece intacto; revisa el diagnóstico.")
+	if code == "IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE" {
+		iaSet(ui.siglusStatus, "AUTO no pudo detectar el perfil: Scene*.pck no contiene fuentes originales. Introduce un perfil manual de 0 a 11 y vuelve a probar.")
+	} else {
+		iaSet(ui.siglusStatus, "La beta no pudo terminar. El original permanece intacto; revisa el diagnóstico.")
+	}
 	iaRefreshSiglus(ui)
 }
 

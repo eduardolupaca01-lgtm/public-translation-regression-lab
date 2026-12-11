@@ -610,7 +610,7 @@ func siglusCSVUnescape(input string) (string, bool) {
 			} else if r >= 0xDC00 && r <= 0xDFFF {
 				return "", false
 			} else {
-				output.WriteString(input[i : i+6])
+				output.WriteRune(r)
 				i += 6
 			}
 		default:
@@ -874,9 +874,9 @@ func siglusCacheRoot(detection siglusDetection) (string, error) {
 	return root, nil
 }
 
-func siglusDetectProfile(ctx context.Context, cli, workDir, scenePCK, engineEXE string) (int, error) {
+func siglusDetectProfile(ctx context.Context, cli, workDir, scenePCK string) (int, error) {
 	report := filepath.Join(workDir, "profile-"+filepath.Base(scenePCK)+".json")
-	_, _ = siglusRunTool(ctx, cli, workDir, "test", "--report-json", report, scenePCK, "--angou", engineEXE)
+	_, _ = siglusRunTool(ctx, cli, workDir, "test", "--report-json", report, scenePCK)
 	raw, err := os.ReadFile(report)
 	if err != nil || len(raw) > 2*1024*1024 {
 		return 0, errors.New("IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE")
@@ -984,7 +984,7 @@ func siglusTranslateGame(engineEXE string, profile int, pkg *packageReader, prog
 			if progress != nil {
 				progress("Detectando el perfil del motor en " + filepath.Base(scene) + ".")
 			}
-			detected, detectErr := siglusDetectProfile(ctx, cli, work, filepath.Join(stage, filepath.Base(scene)), engineCopy)
+			detected, detectErr := siglusDetectProfile(ctx, cli, work, filepath.Join(stage, filepath.Base(scene)))
 			if detectErr != nil {
 				continue
 			}

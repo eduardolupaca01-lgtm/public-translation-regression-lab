@@ -8,11 +8,11 @@ The Siglus beta is a separate engine workflow in IA Traductora. It uses the exis
 - Discovers every root-level Scene*.pck package, including Scene.pck and SceneEN.pck.
 - Processes each scene package independently and preserves its original filename.
 - Uses the engine executable as the encryption-key source for extraction and text-map operations.
-- Offers automatic constant-profile detection using the selected engine executable as the encryption-key source. If automatic detection is unavailable, the user selects a profile from 0 to 11. The upstream reference table identifies profile 4 for original Rewrite and profile 8 for Rewrite Trial; Rewrite+ still needs confirmation against its actual SceneEN.pck.
+- Offers automatic constant-profile detection when the scene PCK embeds original source data. If those sources are absent, the user selects a profile from 0 to 11. The upstream reference table identifies profile 4 for original Rewrite and profile 8 for Rewrite Trial; Rewrite+ still needs confirmation against its actual SceneEN.pck.
 
 ## Required input completeness
 
-The selected, closed game folder must contain the Siglus engine executable and at least one root-level `Scene*.pck` scene archive. The supplied Rewrite+ Salvation Project archive is a mod/overlay package: it contains `GameexeEN.dat` and resource assets, but not the base game's `SceneEN.pck`. It cannot be translated by itself. Apply the mod to the full base-game installation first, then select that complete game folder. The beta detects this overlay-only case and explains the missing base scene instead of starting a doomed translation.
+The selected, closed game folder must contain the Siglus engine executable and at least one root-level `Scene*.pck` scene archive. The supplied Rewrite+ Salvation Project README describes an overlay/mod applied to an existing game installation and instructs users to back up `SceneEN.pck` and `GameexeEN.dat` before extracting it. A patch-only folder without a root-level `Scene*.pck` cannot be used for dialogue translation. Apply the mod to the full Rewrite+ installation first, then select that complete game folder. If the selected folder contains mod resources but no scene archive, the beta identifies it as an overlay and stops with a clear message.
 
 ## Automatic translation
 

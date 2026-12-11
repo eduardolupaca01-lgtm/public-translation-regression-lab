@@ -23,6 +23,15 @@ func TestSiglusCSVUnescapeAndEscape(t *testing.T) {
 	}
 }
 
+func TestSiglusCSVUnescapeBMPJapanese(t *testing.T) {
+	got, ok := siglusCSVUnescape("\\u3053\\u3093\\u306b\\u3061\\u306f")
+	if !ok || got != "こんにちは" {
+		t.Fatalf("BMP Japanese escapes were not decoded: %q, %v", got, ok)
+	}
+	if !siglusContainsTranslatableText(got) {
+		t.Fatal("decoded Japanese text was not recognized as translatable")
+	}
+}
 func TestSiglusCSVUnescapeSurrogatePair(t *testing.T) {
 	got, ok := siglusCSVUnescape(`\uD83D\uDE00`)
 	if !ok || got != "😀" {
