@@ -331,7 +331,7 @@ void CaptureAddMsg(void* self, void* /*edx*/,
                 static_cast<ia::siglus_live::TextRole>(event.role),
                 event.text, event.length, translated)) {
             ReplacementString replacement;
-            if (replacement.Initialize(translated)) {
+            if (g_original && replacement.Initialize(translated)) {
                 event.translated = 1;
                 QueueCapture(event);
                 if (g_original) {
