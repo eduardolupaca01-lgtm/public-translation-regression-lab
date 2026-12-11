@@ -27,7 +27,7 @@ jobs:
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
 
   go-siglus-live-prewarm:
-    runs-on: ubuntu-24.04
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
