@@ -362,7 +362,7 @@ func TestReadPackageRejectsX64SiglusLiveHook(t *testing.T) {
 }
 
 
-func TestSiglusLiveStartupHandshakeRequiresHookAndWorker(t *testing.T) {
+func TestSiglusLiveStartupHandshakeRequiresHookAndReadyWorker(t *testing.T) {
 	var state siglusLiveStartupState
 	if err := state.Observe("SIGLUS_LIVE_HOOK_INSTALLED"); err != nil {
 		t.Fatal(err)
@@ -373,12 +373,20 @@ func TestSiglusLiveStartupHandshakeRequiresHookAndWorker(t *testing.T) {
 	if err := state.Observe("SIGLUS_LIVE_WORKER_STARTED"); err != nil {
 		t.Fatal(err)
 	}
-	if !state.Ready() {
-		t.Fatal("hook and worker startup must complete the handshake")
+	if state.Ready() {
+		t.Fatal("a created worker process is not ready until its private pipe connects")
 	}
-	// A warming model is still a running worker; cache misses remain queued.
 	if err := state.Observe("SIGLUS_LIVE_WORKER_WARMING"); err != nil {
 		t.Fatal(err)
+	}
+	if state.Ready() {
+		t.Fatal("a warming worker must not be reported as an active translation session")
+	}
+	if err := state.Observe("SIGLUS_LIVE_WORKER_READY; cache snapshot checked"); err != nil {
+		t.Fatal(err)
+	}
+	if !state.Ready() {
+		t.Fatal("hook plus a connected, ready worker must complete the handshake")
 	}
 }
 
@@ -390,6 +398,7 @@ func TestSiglusLiveStartupHandshakeRejectsDiagnosticOnlyLaunch(t *testing.T) {
 		{"SIGLUS_LIVE_INJECTION_FAILED", "IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED"},
 		{"SIGLUS_LIVE_HOOK_NOT_INSTALLED", "IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED"},
 		{"SIGLUS_LIVE_WORKER_START_FAILED", "IA_SIGLUS_LIVE_WORKER_NOT_STARTED"},
+		{"SIGLUS_LIVE_WORKER_NOT_READY", "IA_SIGLUS_LIVE_WORKER_NOT_READY"},
 	}
 	for _, test := range cases {
 		var state siglusLiveStartupState
