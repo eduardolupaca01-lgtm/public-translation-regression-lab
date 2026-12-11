@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from IATraductora import (
     _siglus_language,
     _split_siglus_text,
     translate_siglus_batch,
+    TranslationMemory,
 )
 
 
@@ -146,6 +148,16 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertEqual(joined, source)
         self.assertEqual(sum(chunk.count("%s") for chunk, _ in chunks), 1)
         self.assertEqual(sum(chunk.count("{player}") for chunk, _ in chunks), 1)
+
+    def test_translation_memory_creates_nested_siglus_cache(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "siglus-cache-root"
+            root.mkdir()
+            memory = TranslationMemory(root, "SiglusBeta")
+            memory.close()
+            database = root / "IA Traductora" / ".local" / "SiglusBeta" / "cache" / "translation-memory-v2.sqlite3"
+            self.assertTrue(database.is_file())
+            self.assertGreater(database.stat().st_size, 0)
 
     def test_translation_memory_is_reused(self):
         neural = FakeNeural()
