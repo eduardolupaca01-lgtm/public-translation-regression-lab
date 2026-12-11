@@ -35,8 +35,8 @@ const(
     iaWMRenpyDone=0x8004
     iaWMGodotDone=0x8005
     iaWMGodotProgress=0x8006
-    iaWMSiglusProgress=0x8007
-    iaWMSiglusDone=0x8008
+    iaWMSiglusProgress=0x800B
+    iaWMSiglusDone=0x800C
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -61,9 +61,9 @@ const(
     iaCmdGodotStatus=116
     iaCmdGodotPlay=117
     iaCmdGodotPrepare=118
-    iaCmdSiglusBrowse=119
-    iaCmdSiglusInstall=120
-    iaCmdSiglusOpen=121
+    iaCmdSiglusBrowse=123
+    iaCmdSiglusInstall=124
+    iaCmdSiglusOpen=125
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")

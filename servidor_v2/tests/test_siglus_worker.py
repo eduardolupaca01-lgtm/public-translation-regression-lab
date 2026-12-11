@@ -83,6 +83,19 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertGreaterEqual(neural.calls["ja"], 1)
         self.assertGreaterEqual(neural.calls["en"], 1)
 
+    def test_mixed_scripts_without_sentence_punctuation_use_both_models(self):
+        neural = FakeNeural()
+        source = "こんにちは Thank you for your help."
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 5, "text": source}]
+        )
+        self.assertEqual(
+            result,
+            [{"id": 5, "translated": "Hola Gracias por tu ayuda."}],
+        )
+        self.assertGreaterEqual(neural.calls["ja"], 1)
+        self.assertGreaterEqual(neural.calls["en"], 1)
+
     def test_long_japanese_entry_is_chunked_not_rejected(self):
         neural = FakeNeural()
         source = "こんにちは。世界。" * 450

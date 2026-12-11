@@ -269,6 +269,40 @@ def _split_siglus_long_piece(text,limit):
     return chunks
 
 
+def _split_siglus_language_runs(text):
+    """Separate Japanese and English runs at whitespace without losing it."""
+    pieces=[]
+    current=""
+    current_lang=None
+    pending=""
+    for token in re.split(r"([ \t\r\n]+)",text):
+        if not token:
+            continue
+        if token.isspace():
+            pending=token
+            continue
+        lang=_siglus_language(token)
+        if current and current_lang is not None and lang is not None and lang!=current_lang:
+            pieces.append((current,pending))
+            current=token
+            current_lang=lang
+        else:
+            if current:
+                current+=pending
+            current+=token
+            if current_lang is None and lang is not None:
+                current_lang=lang
+            elif lang is not None and current_lang is not None and lang!=current_lang:
+                current_lang=_siglus_language(current)
+        pending=""
+    if current:
+        pieces.append((current,pending))
+    elif pieces and pending:
+        previous,glue=pieces[-1]
+        pieces[-1]=(previous,glue+pending)
+    return pieces
+
+
 def _split_siglus_text(text,limit=SIGLUS_CHUNK_CHARS):
     if not text:
         return []
@@ -287,6 +321,16 @@ def _split_siglus_text(text,limit=SIGLUS_CHUNK_CHARS):
         units.append((text[start:],""))
     if not units:
         return [(text,"")]
+    expanded=[]
+    for unit,glue in units:
+        pieces=_split_siglus_language_runs(unit)
+        if pieces:
+            last,last_glue=pieces[-1]
+            pieces[-1]=(last,last_glue+glue)
+            expanded.extend(pieces)
+        else:
+            expanded.append((unit,glue))
+    units=expanded
 
     chunks=[]
     group=""

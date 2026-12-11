@@ -104,7 +104,11 @@ jobs:
         run: |
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^TestSiglus' -count=1 -v -timeout=10m
+            $sourceFiles=@(Get-ChildItem -LiteralPath "cmd/servidor" -Filter "*.go" -File |
+              Where-Object { $_.Name -notlike "*_test.go" -and $_.Name -notlike "*_other.go" } |
+              ForEach-Object { $_.FullName })
+            $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_test.go")
+            go test -count=1 -v -timeout=10m @sourceFiles
             if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_GO_TEST_FAIL" }
           } finally { Pop-Location }
       - name: Exigir regresiones VX Ace y compilar helper antes de cargar pesos
