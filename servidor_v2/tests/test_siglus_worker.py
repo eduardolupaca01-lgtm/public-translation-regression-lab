@@ -100,20 +100,20 @@ class SiglusWorkerTests(unittest.TestCase):
 
     def test_long_japanese_entry_is_chunked_not_rejected(self):
         neural = FakeNeural()
-        source = "こんにちは。世界。" * 450
+        source = "こんにちは。世界。" * 1200
         result = translate_siglus_batch(
             neural, FakeMemory(), [{"id": 1, "text": source}]
         )
-        self.assertEqual(result[0]["translated"], "Hola。mundo。" * 450)
+        self.assertEqual(result[0]["translated"], "Hola。mundo。" * 1200)
         self.assertLessEqual(neural.max_input, 160)
 
     def test_long_english_entry_is_chunked_not_rejected(self):
         neural = FakeNeural()
-        source = "Thank you for your help. " * 250
+        source = "Thank you for your help. " * 500
         result = translate_siglus_batch(
             neural, FakeMemory(), [{"id": 2, "text": source}]
         )
-        self.assertEqual(result[0]["translated"], "Gracias por tu ayuda. " * 250)
+        self.assertEqual(result[0]["translated"], "Gracias por tu ayuda. " * 500)
         self.assertLessEqual(neural.max_input, 160)
 
     def test_total_batch_can_exceed_ten_thousand_characters(self):
@@ -128,7 +128,7 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertEqual(len(result), 6)
         self.assertTrue(all("translated" in item for item in result))
 
-    def test_single_entry_limit_is_ten_thousand_characters(self):
+    def test_single_entry_limit_is_one_hundred_thousand_characters(self):
         neural = FakeNeural()
         source = "こんにちは。世界。" * 1100
         self.assertLessEqual(len(source), SIGLUS_MAX_TEXT)
