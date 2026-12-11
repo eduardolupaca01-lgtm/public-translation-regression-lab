@@ -1,4 +1,5 @@
 #include "signature.h"
+#include "pipe_bridge.h"
 
 #include <windows.h>
 #include <intrin.h>
@@ -40,6 +41,7 @@ struct CaptureEvent {
     std::uint16_t length = 0;
     std::uint8_t role = 0;
     std::uint8_t truncated = 0;
+    std::uint8_t translated = 0;
     wchar_t text[kMaxTextChars + 1]{};
 };
 
@@ -48,6 +50,7 @@ using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
 AddMsgFunction g_original = nullptr;
+ia::siglus_live::LiveBridge g_live;
 HANDLE g_log_file = INVALID_HANDLE_VALUE;
 SRWLOCK g_file_lock = SRWLOCK_INIT;
 SRWLOCK g_queue_lock = SRWLOCK_INIT;
@@ -162,6 +165,7 @@ void WriteCapture(const CaptureEvent& event) {
     std::ostringstream row;
     row << "{\"type\":\"text\",\"seq\":" << event.sequence
         << ",\"dropped_before\":" << event.dropped_before
+        << ",\"translated\":" << (event.translated ? "true" : "false")
         << ",\"caller_rva\":\"0x" << std::hex << std::setw(8)
         << std::setfill('0') << event.callsite_rva << std::dec << "\""
         << ",\"role\":\"" << ia::siglus_live::RoleName(role) << "\""
@@ -275,6 +279,37 @@ void SignalLauncherReady() {
     }
 }
 
+struct ReplacementString {
+    MsvcWString32 value{};
+    wchar_t* allocated = nullptr;
+
+    bool Initialize(const std::wstring& source) {
+        if (source.empty() || source.size() > kMaxTextChars ||
+            source.find(L'\0') != std::wstring::npos) return false;
+        value.size = static_cast<std::uint32_t>(source.size());
+        if (source.size() <= 7) {
+            value.capacity = 7;
+            std::memcpy(value.storage.local, source.data(),
+                        source.size() * sizeof(wchar_t));
+            value.storage.local[source.size()] = L'\0';
+            return true;
+        }
+        value.capacity = value.size;
+        allocated = static_cast<wchar_t*>(HeapAlloc(
+            GetProcessHeap(), HEAP_ZERO_MEMORY,
+            (source.size() + 1) * sizeof(wchar_t)));
+        if (!allocated) return false;
+        std::memcpy(allocated, source.data(), source.size() * sizeof(wchar_t));
+        allocated[source.size()] = L'\0';
+        value.storage.heap = allocated;
+        return true;
+    }
+
+    ~ReplacementString() {
+        if (allocated) HeapFree(GetProcessHeap(), 0, allocated);
+    }
+};
+
 void CaptureAddMsg(void* self, void* /*edx*/,
                    const void* source, void* overflow) {
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
@@ -288,6 +323,22 @@ void CaptureAddMsg(void* self, void* /*edx*/,
             event.callsite_rva = return_rva;
             event.role = static_cast<std::uint8_t>(
                 ia::siglus_live::RoleForReturn(g_scan, return_rva));
+        }
+
+        std::wstring translated;
+        if (g_live.Translate(
+                event.sequence,
+                static_cast<ia::siglus_live::TextRole>(event.role),
+                event.text, event.length, translated)) {
+            ReplacementString replacement;
+            if (replacement.Initialize(translated)) {
+                event.translated = 1;
+                QueueCapture(event);
+                if (g_original) {
+                    g_original(self, &replacement.value, overflow);
+                    return;
+                }
+            }
         }
         QueueCapture(event);
     }
@@ -325,6 +376,14 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
     CloseHandle(writer);
+
+    if (g_live.Start()) {
+        WriteStatus("worker_started", "awaiting_named_pipe",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+    } else {
+        WriteStatus("capture_only", "live_worker_not_configured_or_start_failed",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+    }
 
     const auto init = MH_Initialize();
     if (init != MH_OK) {
