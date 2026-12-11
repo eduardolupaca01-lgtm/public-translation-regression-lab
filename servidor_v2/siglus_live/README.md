@@ -50,11 +50,17 @@ worker uses the existing OPUS Japanese/English models and the SiglusBeta
 translation-memory namespace. The binary protocol is length-prefixed UTF-8;
 it does not depend on console text encoding.
 
-The native hook never waits for OPUS inference. Its background worker loads
-the Japanese model and publishes a bounded warm-cache snapshot before the
-private pipe is accepted. The launcher gives this preparation stage up to 25
+The native hook never waits for OPUS inference. The Go prewarm helper reads
+the original Scene*.pck files into a disposable cache workspace, exports text
+maps and fills the existing SiglusBeta SQLite memory for up to 25 seconds.
+It uses extraction and map-export operations only: it never applies a map,
+repacks a PCK or writes to the game folder. The native worker loads the Japanese
+model and publishes a bounded, nonce-bound warm-cache snapshot before the
+private pipe is accepted. The launcher gives model/cache preparation up to 25
 seconds before releasing the game's main thread. If preparation takes longer,
-the game still starts and the worker continues in the background.
+the game still starts and the worker continues in the background. The Go
+prewarm helper is implemented; the existing SIGLUS UI action is not yet wired
+to invoke the live launcher.
 
 At runtime, a cache hit is substituted immediately. A cache miss is queued
 outside the game thread and the original text is shown on that first occurrence;
