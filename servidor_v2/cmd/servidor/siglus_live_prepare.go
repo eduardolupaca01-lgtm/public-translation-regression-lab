@@ -56,7 +56,9 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 			if ctx.Err() != nil {
 				return cacheRoot, translated, rejected, true, nil
 			}
-			continue
+			// Never guess a profile or silently skip a Scene*.pck. The live
+			// adapter can still translate on demand without modifying the PCK.
+			return cacheRoot, translated, rejected, false, profileErr
 		}
 		if selectedProfile == -1 {
 			selectedProfile = profile
