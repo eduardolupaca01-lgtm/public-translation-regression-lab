@@ -165,21 +165,31 @@ class TranslationMemory:
         directory=root/"cache"
         if root.is_symlink() or directory.is_symlink():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
-        directory.mkdir(mode=0o700,exist_ok=True)
+        try:
+            directory.mkdir(mode=0o700,exist_ok=True)
+        except OSError as exc:
+            raise RuntimeError("IA_SIGLUS_CACHE_DIR_CREATE_FAIL") from exc
         if directory.is_symlink() or not directory.is_dir():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
         filename=directory/"translation-memory-v2.sqlite3"
         if filename.is_symlink() or (filename.exists() and not filename.is_file()):
             raise RuntimeError("IA_CACHE_ARCHIVO_AJENO")
-        self.db=sqlite3.connect(str(filename),timeout=7,check_same_thread=False)
+        try:
+            self.db=sqlite3.connect(str(filename),timeout=7,check_same_thread=False)
+        except (OSError,sqlite3.Error) as exc:
+            raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_OPEN_FAIL") from exc
         self.lock=threading.RLock()
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("CREATE TABLE IF NOT EXISTS translations ("
-            "key_sha256 TEXT PRIMARY KEY, schema_version INTEGER NOT NULL,"
-            "source TEXT NOT NULL, original TEXT NOT NULL,"
-            "translated TEXT NOT NULL, created_unix INTEGER NOT NULL)")
-        self.db.commit()
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA synchronous=FULL")
+            self.db.execute("CREATE TABLE IF NOT EXISTS translations ("
+                "key_sha256 TEXT PRIMARY KEY, schema_version INTEGER NOT NULL,"
+                "source TEXT NOT NULL, original TEXT NOT NULL,"
+                "translated TEXT NOT NULL, created_unix INTEGER NOT NULL)")
+            self.db.commit()
+        except (OSError,sqlite3.Error) as exc:
+            self.db.close()
+            raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_SCHEMA_FAIL") from exc
     def get(self,key,lang,text):
         with self.lock:
             row=self.db.execute(
@@ -503,7 +513,14 @@ def _run_siglus_batch(cache_root,engine):
     try:
         memory=TranslationMemory(cache_root,"SiglusBeta")
     except Exception as exc:
-        sys.stderr.write("IA_SIGLUS_CACHE_INIT_"+safe_startup_code(exc)+"\n")
+        errno=getattr(exc,"errno",None)
+        winerror=getattr(exc,"winerror",None)
+        detail=f"IA_SIGLUS_CACHE_INIT_{safe_startup_code(exc)}_TYPE_{type(exc).__name__}"
+        if errno is not None:
+            detail+=f"_ERRNO_{errno}"
+        if winerror is not None:
+            detail+=f"_WINERROR_{winerror}"
+        sys.stderr.write(detail+"\\n")
         sys.stderr.flush()
         raise
     try:
