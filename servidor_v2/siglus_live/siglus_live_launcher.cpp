@@ -8,6 +8,11 @@
 
 namespace {
 
+struct EnvironmentBackup {
+    bool existed = false;
+    std::wstring value;
+};
+
 std::wstring QuoteArgument(const std::wstring& value) {
     if (value.empty()) return L"\"\"";
     if (value.find_first_of(L" \t\n\v\"") == std::wstring::npos) return value;
@@ -36,6 +41,17 @@ std::wstring DirectoryOf(const std::wstring& path) {
     const auto slash = path.find_last_of(L"\\/");
     if (slash == std::wstring::npos) return {};
     return path.substr(0, slash);
+}
+
+bool FullPath(const std::wstring& input, std::wstring& output) {
+    DWORD needed = GetFullPathNameW(input.c_str(), 0, nullptr, nullptr);
+    if (needed == 0 || needed > 32767) return false;
+    std::vector<wchar_t> buffer(needed + 1);
+    const DWORD written = GetFullPathNameW(
+        input.c_str(), static_cast<DWORD>(buffer.size()), buffer.data(), nullptr);
+    if (written == 0 || written >= buffer.size()) return false;
+    output.assign(buffer.data(), written);
+    return true;
 }
 
 bool Is32BitPe(const std::wstring& filename) {
@@ -156,17 +172,75 @@ std::wstring TempLogPath(DWORD process_id) {
     return std::wstring(temp) + filename;
 }
 
+EnvironmentBackup SaveEnvironment(const wchar_t* name) {
+    EnvironmentBackup result;
+    DWORD size = GetEnvironmentVariableW(name, nullptr, 0);
+    if (size == 0) return result;
+    std::vector<wchar_t> buffer(size);
+    const DWORD copied = GetEnvironmentVariableW(
+        name, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (copied == 0 || copied >= buffer.size()) return result;
+    result.existed = true;
+    result.value.assign(buffer.data(), copied);
+    return result;
+}
+
+void RestoreEnvironment(const wchar_t* name, const EnvironmentBackup& saved) {
+    SetEnvironmentVariableW(name, saved.existed ? saved.value.c_str() : nullptr);
+}
+
+bool IsOrdinaryCacheDirectory(const std::wstring& path) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+           (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
     if (argc < 2) {
-        std::wcerr << L"Usage: SIGLUS-LIVE-PROBE.exe <SiglusEngine.exe> [game arguments...]\n";
+        std::wcerr << L"Usage: SIGLUS-LIVE-PROBE.exe <SiglusEngine.exe> "
+                      L"[--worker IATraductoraSiglus.exe --cache-root <folder>] "
+                      L"[-- game arguments...]\n";
         return 64;
     }
 
-    const std::wstring engine = argv[1];
-    if (!Is32BitPe(engine)) {
+    std::wstring engine;
+    if (!FullPath(argv[1], engine) || !Is32BitPe(engine)) {
         std::wcerr << L"SIGLUS_LIVE_ENGINE_MUST_BE_X86_PE\n";
+        return 2;
+    }
+
+    std::wstring worker;
+    std::wstring cache_root;
+    std::vector<std::wstring> game_arguments;
+    bool after_separator = false;
+
+    for (int i = 2; i < argc; ++i) {
+        if (!after_separator && std::wcscmp(argv[i], L"--") == 0) {
+            after_separator = true;
+            continue;
+        }
+        if (after_separator) {
+            game_arguments.emplace_back(argv[i]);
+        } else if (std::wcscmp(argv[i], L"--worker") == 0 && i + 1 < argc) {
+            if (!FullPath(argv[++i], worker)) return 64;
+        } else if (std::wcscmp(argv[i], L"--cache-root") == 0 && i + 1 < argc) {
+            if (!FullPath(argv[++i], cache_root)) return 64;
+        } else {
+            std::wcerr << L"SIGLUS_LIVE_ARGUMENT_INVALID\n";
+            return 64;
+        }
+    }
+
+    if (worker.empty() != cache_root.empty()) {
+        std::wcerr << L"SIGLUS_LIVE_WORKER_AND_CACHE_REQUIRED_TOGETHER\n";
+        return 64;
+    }
+    if (!worker.empty() &&
+        (!Is32BitPe(worker) || !IsOrdinaryCacheDirectory(cache_root))) {
+        std::wcerr << L"SIGLUS_LIVE_WORKER_OR_CACHE_INVALID\n";
         return 2;
     }
 
@@ -176,30 +250,42 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
     }
     const std::wstring dll_path = directory + L"siglus-live-hook.dll";
-    const DWORD attributes = GetFileAttributesW(dll_path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES ||
-        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    const DWORD dll_attributes = GetFileAttributesW(dll_path.c_str());
+    if (dll_attributes == INVALID_FILE_ATTRIBUTES ||
+        (dll_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
         std::wcerr << L"SIGLUS_LIVE_HOOK_DLL_MISSING\n";
         return 2;
     }
 
     std::wstring command_line = QuoteArgument(engine);
-    for (int i = 2; i < argc; ++i) {
+    for (const auto& argument : game_arguments) {
         command_line += L" ";
-        command_line += QuoteArgument(argv[i]);
+        command_line += QuoteArgument(argument);
     }
     std::vector<wchar_t> mutable_command(command_line.begin(), command_line.end());
     mutable_command.push_back(L'\0');
 
+    const EnvironmentBackup old_worker = SaveEnvironment(L"IA_SIGLUS_LIVE_WORKER");
+    const EnvironmentBackup old_cache = SaveEnvironment(L"IA_SIGLUS_LIVE_CACHE");
+    SetEnvironmentVariableW(
+        L"IA_SIGLUS_LIVE_WORKER", worker.empty() ? nullptr : worker.c_str());
+    SetEnvironmentVariableW(
+        L"IA_SIGLUS_LIVE_CACHE", cache_root.empty() ? nullptr : cache_root.c_str());
+
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process_info{};
-
     const std::wstring working_directory = DirectoryOf(engine);
-    if (!CreateProcessW(engine.c_str(), mutable_command.data(), nullptr, nullptr,
-                        FALSE, CREATE_SUSPENDED, nullptr,
-                        working_directory.empty() ? nullptr : working_directory.c_str(),
-                        &startup, &process_info)) {
+    const BOOL created = CreateProcessW(
+        engine.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+        CREATE_SUSPENDED, nullptr,
+        working_directory.empty() ? nullptr : working_directory.c_str(),
+        &startup, &process_info);
+
+    RestoreEnvironment(L"IA_SIGLUS_LIVE_WORKER", old_worker);
+    RestoreEnvironment(L"IA_SIGLUS_LIVE_CACHE", old_cache);
+
+    if (!created) {
         std::wcerr << L"SIGLUS_LIVE_CREATE_PROCESS_FAILED: "
                    << GetLastError() << L"\n";
         return 2;
