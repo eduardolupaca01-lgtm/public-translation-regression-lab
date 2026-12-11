@@ -84,7 +84,7 @@ func readPackage(filename string)(*packageReader,error){
  zr,err:=zip.NewReader(io.NewSectionReader(f,stat.Size()-56-size,size),size)
  if err!=nil{return nil,errors.New("IA_PAQUETE_ZIP_INVALIDO")}
  files:=map[string]*zip.File{};var sum int64
- ordinaryCount,offlineCount,raCount:=0,0,0
+ ordinaryCount,offlineCount,raCount,siglusCount:=0,0,0,0
  offlineNames:=map[string]mvJSONRuntimePathEntry{}
  for _,item:=range zr.File{
   if !safeFile(item.Name)||item.FileInfo().IsDir()||item.Mode()&os.ModeSymlink!=0||
@@ -93,6 +93,12 @@ func readPackage(filename string)(*packageReader,error){
   if strings.HasPrefix(strings.ToLower(item.Name),"json-runtime/"){
    if !item.Mode().IsRegular()||!mvJSONRuntimeName(item.Name)||!mvJSONRuntimeSizeValid(item.Name,item.UncompressedSize64)||!mvJSONRuntimeAddPath(offlineNames,item.Name){return nil,mvJSONError("RUNTIME_PAQUETE_INVALIDO")}
    offlineCount++
+  }else if strings.HasPrefix(strings.ToLower(item.Name),"siglus/"){
+   if (item.Name!="siglus/IATraductoraSiglus.exe"&&item.Name!="siglus/siglus-ssu.exe"&&item.Name!="siglus/LICENSE.txt"&&item.Name!="siglus/NOTICE.txt")||
+      !item.Mode().IsRegular()||item.UncompressedSize64==0||item.UncompressedSize64>128<<20{
+    return nil,errors.New("IA_SIGLUS_PAQUETE_INVALIDO")
+   }
+   siglusCount++
   }else if strings.HasPrefix(strings.ToLower(item.Name),"unity-ra/"){
    id:=strings.TrimSuffix(strings.TrimPrefix(item.Name,"unity-ra/"),".zip")
    pin,e:=unityra.InstallProfileByID(id)
@@ -100,7 +106,7 @@ func readPackage(filename string)(*packageReader,error){
    raCount++
   }else{ordinaryCount++}
   sum+=int64(item.UncompressedSize64)
-  if sum>maxArchive||ordinaryCount>66||offlineCount>1024||raCount>8{return nil,errors.New("IA_PAQUETE_EXPANSION")}
+  if sum>maxArchive||ordinaryCount>66||offlineCount>1024||raCount>8||siglusCount>4{return nil,errors.New("IA_PAQUETE_EXPANSION")}
   files[item.Name]=item
  }
  mf:=files["manifest.json"]
@@ -116,6 +122,30 @@ func readPackage(filename string)(*packageReader,error){
   if strings.HasPrefix(filename,"unity-ra/"){
    pin,e:=unityra.InstallProfileByID(strings.TrimSuffix(strings.TrimPrefix(filename,"unity-ra/"),".zip"))
    if e!=nil||sha!=pin.ArchiveSHA256{return nil,errors.New("IA_UNITY_RA_SHA_NO_CERTIFICADO")}
+  }
+ }
+ if siglusCount!=0{
+  if siglusCount!=4{return nil,errors.New("IA_SIGLUS_PAQUETE_INCOMPLETO")}
+  for _,name:=range []string{"siglus/IATraductoraSiglus.exe","siglus/siglus-ssu.exe","siglus/LICENSE.txt","siglus/NOTICE.txt"}{
+   if files[name]==nil||len(manifest.Files[name])!=64{return nil,errors.New("IA_SIGLUS_PAQUETE_INCOMPLETO")}
+  }
+  notice,e:=readZip(files["siglus/NOTICE.txt"],16*1024)
+  if e!=nil||!bytes.Contains(notice,[]byte("SiglusSceneScriptUtility 0.5.10"))||
+     !bytes.Contains(notice,[]byte("3aaf4ae98c9e269cc4bcf04d8b3860c425a06bdf")){
+   return nil,errors.New("IA_SIGLUS_NOTICE_NO_VERIFICADO")
+  }
+  noticeHash:=sha256.Sum256(notice)
+  if hex.EncodeToString(noticeHash[:])!=manifest.Files["siglus/NOTICE.txt"]{
+   return nil,errors.New("IA_SIGLUS_NOTICE_SHA_INVALIDO")
+  }
+  license,e:=readZip(files["siglus/LICENSE.txt"],64*1024)
+  if e!=nil||!bytes.Contains(license,[]byte("UNICODE LICENSE V3"))||
+     !bytes.Contains(license,[]byte("Unicode, Inc.")){
+   return nil,errors.New("IA_SIGLUS_LICENCIA_NO_VERIFICADA")
+  }
+  licenseHash:=sha256.Sum256(license)
+  if hex.EncodeToString(licenseHash[:])!=manifest.Files["siglus/LICENSE.txt"]{
+   return nil,errors.New("IA_SIGLUS_LICENCIA_SHA_INVALIDO")
   }
  }
  for _,name:=range []string{"IATraductora.exe","IATraductora.js","models/opus_ja_es/model.bin",

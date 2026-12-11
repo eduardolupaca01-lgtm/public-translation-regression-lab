@@ -1,0 +1,162 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
+from IATraductora import (
+    SIGLUS_MAX_TEXT,
+    _siglus_language,
+    _split_siglus_text,
+    translate_siglus_batch,
+)
+
+
+class FakeMemory:
+    def __init__(self):
+        self.rows = {}
+
+    def get(self, key, lang, text):
+        return self.rows.get((key, lang, text))
+
+    def put(self, key, lang, text, output):
+        self.rows[(key, lang, text)] = output
+        return True
+
+
+class FakeNeural:
+    def __init__(self):
+        self.calls = {"ja": 0, "en": 0}
+        self.max_input = 0
+
+    def translate_many(self, lang, texts):
+        if lang not in self.calls:
+            raise AssertionError(f"unexpected language: {lang}")
+        self.calls[lang] += 1
+        self.max_input = max(self.max_input, *(len(text) for text in texts))
+        if len(texts) > 6:
+            raise AssertionError("OPUS batches must contain at most six chunks")
+        if lang == "ja":
+            return [text.replace("こんにちは", "Hola").replace("世界", "mundo") for text in texts]
+        return [
+            text.replace("Thank you for your help.", "Gracias por tu ayuda.")
+                .replace("Hello world.", "Hola mundo.")
+            for text in texts
+        ]
+
+
+class SiglusWorkerTests(unittest.TestCase):
+    def test_language_is_detected_per_chunk(self):
+        self.assertEqual(_siglus_language("こんにちは。"), "ja")
+        self.assertEqual(_siglus_language("Thank you for your help."), "en")
+        self.assertEqual(_siglus_language("こんにちは。Thank you for your help."), "ja")
+
+    def test_japanese_placeholders_and_escape_sequences_are_preserved(self):
+        neural = FakeNeural()
+        source = r"こんにちは%s\n{player}"
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 7, "text": source}]
+        )
+        self.assertEqual(result, [{"id": 7, "translated": r"Hola%s\n{player}"}])
+        self.assertEqual(neural.calls["ja"], 1)
+        self.assertEqual(neural.calls["en"], 0)
+
+    def test_english_uses_english_to_spanish_model(self):
+        neural = FakeNeural()
+        source = "Thank you for your help."
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 3, "text": source}]
+        )
+        self.assertEqual(result, [{"id": 3, "translated": "Gracias por tu ayuda."}])
+        self.assertEqual(neural.calls["en"], 1)
+        self.assertEqual(neural.calls["ja"], 0)
+
+    def test_mixed_text_routes_each_fragment_to_its_model(self):
+        neural = FakeNeural()
+        source = "こんにちは。Thank you for your help."
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 4, "text": source}]
+        )
+        self.assertEqual(
+            result,
+            [{"id": 4, "translated": "Hola。Gracias por tu ayuda."}],
+        )
+        self.assertGreaterEqual(neural.calls["ja"], 1)
+        self.assertGreaterEqual(neural.calls["en"], 1)
+
+    def test_long_japanese_entry_is_chunked_not_rejected(self):
+        neural = FakeNeural()
+        source = "こんにちは。世界。" * 450
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 1, "text": source}]
+        )
+        self.assertEqual(result[0]["translated"], "Hola。mundo。" * 450)
+        self.assertGreater(neural.calls["ja"], 1)
+        self.assertLessEqual(neural.max_input, 160)
+
+    def test_long_english_entry_is_chunked_not_rejected(self):
+        neural = FakeNeural()
+        source = "Thank you for your help. " * 250
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 2, "text": source}]
+        )
+        self.assertEqual(result[0]["translated"], "Gracias por tu ayuda. " * 250)
+        self.assertGreater(neural.calls["en"], 1)
+        self.assertLessEqual(neural.max_input, 400)
+
+    def test_total_batch_can_exceed_ten_thousand_characters(self):
+        neural = FakeNeural()
+        memory = FakeMemory()
+        items = [
+            {"id": index, "text": ("こんにちは。世界。" * 250) + str(index)}
+            for index in range(6)
+        ]
+        self.assertGreater(sum(len(item["text"]) for item in items), SIGLUS_MAX_TEXT)
+        result = translate_siglus_batch(neural, memory, items)
+        self.assertEqual(len(result), 6)
+        self.assertTrue(all("translated" in item for item in result))
+
+    def test_single_entry_limit_is_ten_thousand_characters(self):
+        neural = FakeNeural()
+        source = "こんにちは。世界。" * 650
+        self.assertLessEqual(len(source), SIGLUS_MAX_TEXT)
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 9, "text": source}]
+        )
+        self.assertIn("translated", result[0])
+        with self.assertRaisesRegex(ValueError, "IA_SIGLUS_TEXTO_INVALIDO"):
+            translate_siglus_batch(
+                neural, FakeMemory(), [{"id": 10, "text": "あ" * (SIGLUS_MAX_TEXT + 1)}]
+            )
+
+    def test_chunker_never_splits_placeholder_tokens(self):
+        source = "こんにちは" + "あ" * 395 + "%s" + "い" * 395 + "{player}"
+        chunks = _split_siglus_text(source)
+        joined = "".join(chunk + glue for chunk, glue in chunks)
+        self.assertEqual(joined, source)
+        self.assertEqual(sum(chunk.count("%s") for chunk, _ in chunks), 1)
+        self.assertEqual(sum(chunk.count("{player}") for chunk, _ in chunks), 1)
+
+    def test_translation_memory_is_reused(self):
+        neural = FakeNeural()
+        memory = FakeMemory()
+        first = translate_siglus_batch(
+            neural, memory, [{"id": 1, "text": "こんにちは"}]
+        )
+        second = translate_siglus_batch(
+            neural, memory, [{"id": 2, "text": "こんにちは"}]
+        )
+        self.assertEqual(first[0]["translated"], "Hola")
+        self.assertEqual(second[0]["translated"], "Hola")
+        self.assertEqual(neural.calls["ja"], 1)
+
+    def test_non_translatable_text_is_preserved(self):
+        neural = FakeNeural()
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 11, "text": "12345……"}]
+        )
+        self.assertEqual(result, [{"id": 11, "translated": "12345……"}])
+        self.assertEqual(neural.calls, {"ja": 0, "en": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()

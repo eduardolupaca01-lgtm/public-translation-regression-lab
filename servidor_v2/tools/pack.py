@@ -97,13 +97,29 @@ def unity_ra_assets(folder:Path,out:Path,experimental=False):
  if set(assets)!={"unity-ra/"+ident+".zip" for ident in allowed}:raise RuntimeError("IA_UNITY_RA_PAQUETES_INCOMPLETOS")
  return assets
 
-def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False):
+def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,siglus_worker=None,siglus_cli=None,siglus_license=None):
  if experimental_unity_ra and (require_unity_ra or unity_ra_dir is None or read_catalog()):raise RuntimeError("IA_UNITY_RA_EXPERIMENTAL_MODE_CONFLICT")
  if not executable.is_file() or not worker.is_file() or not plugin.is_file():
   raise RuntimeError("IA_ARCHIVOS_DE_COMPILACION_INCOMPLETOS")
  if out.resolve() in {executable.resolve(),worker.resolve(),plugin.resolve()}:
   raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
  files={"IATraductora.exe":worker,"IATraductora.js":plugin}
+ if len([x for x in (siglus_worker,siglus_cli,siglus_license) if x is not None]) not in (0,3):
+  raise ValueError("IA_SIGLUS_PAQUETE_INCOMPLETO")
+ if siglus_worker is not None:
+  for source,limit in ((siglus_worker,128*1024*1024),(siglus_cli,128*1024*1024),(siglus_license,64*1024)):
+   if source.is_symlink() or not source.is_file() or not 0<source.stat().st_size<=limit or source.resolve()==out.resolve():
+    raise ValueError("IA_SIGLUS_ASSET_INVALIDO")
+  raw=siglus_license.read_text(encoding="utf-8")
+  if "UNICODE LICENSE V3" not in raw or "Unicode, Inc." not in raw:
+   raise ValueError("IA_SIGLUS_LICENCIA_NO_VERIFICADA")
+  notice=Path(__file__).resolve().parents[1]/"siglus"/"NOTICE.txt"
+  if not notice.is_file() or notice.is_symlink() or not 0<notice.stat().st_size<=16*1024:
+   raise ValueError("IA_SIGLUS_NOTICE_NO_VERIFICADO")
+  files["siglus/IATraductoraSiglus.exe"]=siglus_worker
+  files["siglus/siglus-ssu.exe"]=siglus_cli
+  files["siglus/LICENSE.txt"]=siglus_license
+  files["siglus/NOTICE.txt"]=notice
  if unity_ra_dir is not None:
   files.update(unity_ra_assets(unity_ra_dir,out,experimental_unity_ra))
  if json_runtime_dir is not None:
@@ -190,5 +206,8 @@ if __name__=="__main__":
  a.add_argument('--unity-ra-dir',type=Path)
  a.add_argument('--require-unity-ra',action='store_true')
  a.add_argument('--experimental-unity-ra',action='store_true')
+ a.add_argument('--siglus-worker',type=Path)
+ a.add_argument('--siglus-cli',type=Path)
+ a.add_argument('--siglus-license',type=Path)
  args=a.parse_args()
- build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra)
+ build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra,siglus_worker=args.siglus_worker,siglus_cli=args.siglus_cli,siglus_license=args.siglus_license)

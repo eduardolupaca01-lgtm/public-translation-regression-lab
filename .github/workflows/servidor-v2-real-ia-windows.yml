@@ -4,6 +4,7 @@ on:
     branches:
       - feature/servidor-r44-mv-nwbin
       - feature/servidor-multimotor-clean-20261202
+      - feat/servidor-siglus-beta-20261210
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/rpgxp/**"
@@ -39,9 +40,14 @@ on:
       - "servidor_v2/tests/test_mv_dialogue.js"
       - "servidor_v2/tests/test_mv_real_worker.js"
       - "servidor_v2/tests/soldata_fixture.js"
+      - "servidor_v2/siglus/**"
+      - "servidor_v2/tests/test_siglus*.py"
+      - "servidor_v2/tests/test_pack_siglus_assets.py"
+      - "servidor_v2/tests/probe_siglus_real_worker.py"
   pull_request:
     branches:
       - feature/servidor-r44-mv-nwbin
+      - feat/servidor-siglus-beta-20261210
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/cmd/servidor/**"
@@ -49,6 +55,10 @@ on:
       - "servidor_v2/tests/test_pack_vxace_assets.py"
       - "servidor_v2/worker/IATraductora.py"
       - "servidor_v2/plugin/IATraductora.js"
+      - "servidor_v2/siglus/**"
+      - "servidor_v2/tests/test_siglus*.py"
+      - "servidor_v2/tests/test_pack_siglus_assets.py"
+      - "servidor_v2/tests/probe_siglus_real_worker.py"
   workflow_dispatch:
 
 concurrency:
@@ -87,6 +97,14 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.2'
+      - name: Siglus beta preflight - Go package, PE detection, SceneEN and multi-pack regression
+        shell: pwsh
+        run: |
+          Push-Location servidor_v2
+          try {
+            go test ./cmd/servidor -run '^TestSiglus' -count=1 -v -timeout=10m
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_GO_TEST_FAIL" }
+          } finally { Pop-Location }
       - name: Exigir regresiones VX Ace y compilar helper antes de cargar pesos
         shell: pwsh
         run: |
@@ -152,6 +170,31 @@ jobs:
         run: |
           servidor_v2/tools/build_webhost.ps1 -Output (Join-Path $env:RUNNER_TEMP "ia-webhost")
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_DESKTOP_BUILD_FAIL" }
+      - name: Build pinned SiglusSceneScriptUtility 0.5.10 as a standalone Windows CLI
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.9.18
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_UV_INSTALL_FAIL" }
+          $uv=(Get-Command uv.exe -ErrorAction Stop).Source
+          & $uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PYTHON312_INSTALL_FAIL" }
+          $venv=Join-Path $env:RUNNER_TEMP "siglus-python312"
+          & $uv venv --python 3.12 $venv
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
+          $python=Join-Path $venv "Scripts/python.exe"
+          & $uv pip install --python $python siglus-ssu==0.5.10 pyinstaller==6.16.0
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_DEPENDENCIES_FAIL" }
+          $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
+          $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
+          $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
+          & $python -m PyInstaller --noconfirm --clean --onefile --console --name siglus-ssu --distpath $dist --workpath $work --specpath $spec --collect-all siglus_ssu --collect-submodules siglus_ssu servidor_v2/siglus/run_siglus.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CLI_BUILD_FAIL" }
+          $cli=Join-Path $dist "siglus-ssu.exe"
+          if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw "IA_SIGLUS_CLI_MISSING" }
+          $version=& $cli --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "0\.5\.10") { throw "IA_SIGLUS_CLI_VERSION_FAIL" }
+          "IA_SIGLUS_CLI=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "IA_SIGLUS_CLI_0_5_10_STANDALONE_READY"
       - name: Obtain official SDK and verify published SHA256
         shell: pwsh
         run: |
@@ -273,6 +316,16 @@ jobs:
             throw "IA_MOTOR_PROPIO_NO_COMPILA"
           }
           Write-Host "IA_WORKER_BINARIO_NUEVO_NO_EJECUTA_GUI_ANTIGUA"
+      - name: Build dedicated console-mode Siglus worker for UTF-8 JSONL translation IPC
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath dist-siglus --workpath build-siglus --specpath spec-siglus --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "dist-siglus/IATraductoraSiglus.exe")) {
+            throw "IA_SIGLUS_CONSOLE_WORKER_BUILD_FAIL"
+          }
+          python servidor_v2/tests/probe_siglus_real_worker.py --worker dist-siglus/IATraductoraSiglus.exe --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --cache (Join-Path $env:RUNNER_TEMP "ia-siglus-real-worker-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_OPUS_WORKER_ACCEPTANCE_FAIL" }
+          Write-Host "IA_SIGLUS_CONSOLE_WORKER_REAL_OPUS_JA_ES_EN_ES_PASS"
       - name: Empaquetar motor JSON independiente en modo onedir sin segundo proceso
         shell: pwsh
         run: |
@@ -315,7 +368,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "IA_SERVIDOR_EXE_NO_COMPILA" }
           } finally { Pop-Location }
           $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
-          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --out $out
+          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --siglus-worker dist-siglus/IATraductoraSiglus.exe --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out)) {
             throw "IA_SERVIDOR_PROPIO_PAQUETE_INVALIDO"
           }
@@ -563,30 +616,30 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted multi-engine candidate; no game resources or runtime SDK.
-      # Publish only after the real-model and original-preservation gates.
-      - name: Cifrar candidato Servidor multmotor
+      # Encrypted experimental Siglus beta; no game resources are bundled.
+      # Publish only after the real-model and source-preservation gates.
+      - name: Cifrar candidato beta experimental Siglus
         shell: pwsh
         run: |
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-MULTIMOTOR-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-MULTIMOTOR-Staging"
+          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Cifrado"
+          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Servidor multmotor para Windows x64. Incluye RPG Maker, RenPy, WEB y Godot. Los motores comparten los modelos OPUS locales. Verifica SHA256 antes de distribuir o instalar." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Multimotor-Windows-x64.7z"
+          "Beta experimental Siglus para Windows x64. Incluye SiglusSceneScriptUtility 0.5.10 y OPUS japonés e inglés a español. Traduce Scene*.pck en una copia independiente y conserva los originales. Verifica SHA256 antes de distribuir o instalar." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_MULTIMOTOR_CIFRADO_FALLO" }
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
           & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_MULTIMOTOR_CIFRADO_NO_VERIFICA" }
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_NO_VERIFICA" }
           $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Multimotor-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato Servidor multmotor cifrado
+          "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
+      - name: Entregar candidato beta experimental Siglus cifrado
         uses: actions/upload-artifact@v6
         with:
-          name: SERVIDOR-MULTIMOTOR-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-SERVIDOR-MULTIMOTOR-Cifrado/
+          name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
+          path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
           retention-days: 7
           if-no-files-found: error

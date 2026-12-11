@@ -1,0 +1,53 @@
+# Siglus experimental beta
+
+The Siglus beta is a separate engine workflow in IA Traductora. It uses the existing local OPUS models, a dedicated console-mode JSONL worker for reliable stdin/stdout IPC, and the pinned SiglusSceneScriptUtility 0.5.10 CLI.
+
+## Engine and scene-package detection
+
+- Detects SiglusEngine executables, including names such as SiglusEngine_SteamEN.exe.
+- Discovers every root-level Scene*.pck package, including Scene.pck and SceneEN.pck.
+- Processes each scene package independently and preserves its original filename.
+- Uses the engine executable as the encryption-key source for extraction and text-map operations.
+- Offers automatic constant-profile detection when a package contains embedded original sources. If automatic detection is unavailable, the user selects a profile from 0 to 11. The reference table identifies profile 4 for original Rewrite and profile 8 for Rewrite Trial; Rewrite+ still needs a real-package profile confirmation.
+
+## Required input completeness
+
+The selected, closed game folder must contain the Siglus engine executable and at least one root-level `Scene*.pck` scene archive. An overlay/mod archive containing only `Gameexe*.dat` and `.g00` graphics is not sufficient to translate dialogue; the beta refuses to proceed if scene archives are missing.
+
+## Automatic translation
+
+- Japanese text is routed to OPUS Japanese-to-Spanish.
+- English text is routed to OPUS English-to-Spanish.
+- Mixed-language dialogue is classified per chunk, so Japanese and English fragments can use their respective models.
+- Only text-map kinds 1 (dialogue) and 2 (speaker name) are translated in this first beta.
+- Format placeholders, escape sequences, tags, line breaks and variables are protected and restored after translation.
+
+## Limits and long games
+
+- The 10,000-character guard is per individual extracted DAT string, not for the whole game.
+- Each long DAT string is split into chunks of up to 160 characters, preferring sentence and word boundaries.
+- OPUS receives batches of at most six chunks.
+- The Go coordinator processes one CSV map file at a time instead of loading all scene maps into memory.
+- Translation memory is stored in the user's local cache outside the game, keyed by the original engine and Scene*.pck hashes. If a run is interrupted, a retry can reuse completed translations.
+- There is no fixed total-character or total-scene limit in the Siglus translation loop. Disk space, the six-hour safety timeout, per-file CSV size, and the 32 GiB copy safety cap remain operational limits.
+
+## Safety and output
+
+- The source game folder is read-only throughout the workflow.
+- The beta creates a complete sibling copy named <Game>-Siglus-ES-Beta.
+- Every translated Scene*.pck is rebuilt and then re-extracted. The re-extracted DAT count must match the source extraction before the package is accepted.
+- The original package is preserved inside the translated copy as Scene*.pck.siglus-original.
+- A report records profile, translation/rejection totals, DAT counts, and SHA256 hashes.
+- The beta does not patch the game executable or inject code into the game.
+
+## Current beta scope
+
+The first beta translates dialogue and speaker names from scene DAT files. It does not yet translate Gameexe*.dat, menus/configuration, image assets, audio, video, or other kind-3 text. These require separate format-aware handling.
+
+## Build and attribution
+
+The Windows workflow builds the pinned CLI using Python 3.12 and PyInstaller, packages it with its upstream license and notice, and verifies the package manifest hashes. No game files are bundled.
+
+Upstream: https://github.com/Jirehlov/SiglusSceneScriptUtility
+
+Pinned upstream commit: 3aaf4ae98c9e269cc4bcf04d8b3860c425a06bdf.

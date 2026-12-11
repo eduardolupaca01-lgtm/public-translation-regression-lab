@@ -158,8 +158,10 @@ def native_quality_reason(lang,original,output):
 
 class TranslationMemory:
     """Game-local, crash-durable SQLite; never touches original game data."""
-    def __init__(self,game):
-        root=game/"IA Traductora"/".local"/"Rpg"
+    def __init__(self,game,namespace="Rpg"):
+        if namespace not in ("Rpg","SiglusBeta"):
+            raise ValueError("IA_CACHE_NAMESPACE_INVALIDO")
+        root=game/"IA Traductora"/".local"/namespace
         directory=root/"cache"
         if root.is_symlink() or directory.is_symlink():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
@@ -197,6 +199,251 @@ class TranslationMemory:
         return True
     def close(self):
         with self.lock:self.db.close()
+
+
+# Siglus is a whole-game workflow: the 10,000-character guard is per extracted
+# DAT string, never for the game. Each string is split at sentence/word
+# boundaries into small independent OPUS inputs and cached individually.
+SIGLUS_MAX_TEXT=10000
+SIGLUS_CHUNK_CHARS=160
+SIGLUS_CACHE_SCHEMA='siglus-v1'
+_SIGLUS_PLACEHOLDER_RE=re.compile(
+    r"\r\n|\r|\n|\t|\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|"
+    r"\\.|%[0-9]*\$?[+#0\- ]*(?:[0-9]+)?(?:\.[0-9]+)?[hlLzjt]*[diuoxXfFeEgGaAcspn%]|"
+    r"\{[^{}\r\n]{1,80}\}|<[^<>\r\n]{1,80}>"
+)
+_SIGLUS_KANA_RE=re.compile(r"[\u3040-\u30ff\uff66-\uff9f]")
+_SIGLUS_HAN_RE=re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_SIGLUS_LATIN_RE=re.compile(r"[A-Za-z]")
+_SIGLUS_SENTENCE_BOUNDARY_RE=re.compile(r"[。！？.!?]+[」』】）\]\)]*")
+_SIGLUS_WHITESPACE_RE=re.compile(r"[ \t\r\n]+")
+
+
+def _siglus_language(text):
+    visible=_SIGLUS_PLACEHOLDER_RE.sub("",text)
+    if _SIGLUS_KANA_RE.search(visible):
+        return "ja"
+    han=len(_SIGLUS_HAN_RE.findall(visible))
+    latin=len(_SIGLUS_LATIN_RE.findall(visible))
+    if han and (not latin or han>=latin):
+        return "ja"
+    if latin:
+        return "en"
+    return None
+
+
+def _split_siglus_long_piece(text,limit):
+    chunks=[]
+    start=0
+    while start<len(text):
+        if len(text)-start<=limit:
+            chunks.append((text[start:],""))
+            break
+        ceiling=start+limit
+        floor=start+max(1,limit//2)
+        whitespace=None
+        for match in _SIGLUS_WHITESPACE_RE.finditer(text,floor,ceiling):
+            whitespace=match
+        if whitespace is not None:
+            cut=whitespace.start()
+            glue=whitespace.group(0)
+        else:
+            cut=ceiling
+            glue=""
+        for match in _SIGLUS_PLACEHOLDER_RE.finditer(
+            text,start,min(len(text),ceiling+128)
+        ):
+            if match.start()<cut<match.end():
+                if match.start()>start:
+                    cut=match.start()
+                    glue=""
+                else:
+                    cut=match.end()
+                    glue=""
+                break
+        if cut<=start:
+            cut=ceiling
+            glue=""
+        chunks.append((text[start:cut],glue))
+        start=cut+len(glue)
+    return chunks
+
+
+def _split_siglus_text(text,limit=SIGLUS_CHUNK_CHARS):
+    if not text:
+        return []
+    units=[]
+    start=0
+    atomic_spans=list(_SIGLUS_PLACEHOLDER_RE.finditer(text))
+    for match in _SIGLUS_SENTENCE_BOUNDARY_RE.finditer(text):
+        if any(span.start() <= match.start() < span.end() for span in atomic_spans):
+            continue
+        end=match.end()
+        whitespace=_SIGLUS_WHITESPACE_RE.match(text,end)
+        glue=whitespace.group(0) if whitespace else ""
+        units.append((text[start:end],glue))
+        start=end+len(glue)
+    if start<len(text):
+        units.append((text[start:],""))
+    if not units:
+        return [(text,"")]
+
+    chunks=[]
+    group=""
+    group_lang=None
+    group_glue=""
+    for unit,glue in units:
+        if len(unit)>limit:
+            if group:
+                chunks.append((group,group_glue))
+                group=""
+                group_glue=""
+                group_lang=None
+            long_chunks=_split_siglus_long_piece(unit,limit)
+            for index,(piece,piece_glue) in enumerate(long_chunks):
+                if index==len(long_chunks)-1:
+                    piece_glue+=glue
+                chunks.append((piece,piece_glue))
+            continue
+        lang=_siglus_language(unit)
+        if not group:
+            group=unit
+            group_lang=lang
+            group_glue=glue
+        elif lang==group_lang and len(group)+len(group_glue)+len(unit)<=limit:
+            group=group+group_glue+unit
+            group_glue=glue
+        else:
+            chunks.append((group,group_glue))
+            group=unit
+            group_lang=lang
+            group_glue=glue
+    if group:
+        chunks.append((group,group_glue))
+    return chunks
+
+def translate_siglus_batch(neural,memory,items):
+    if not isinstance(items,list) or not 1<=len(items)<=6:
+        raise ValueError("IA_SIGLUS_BATCH_INVALIDO")
+    normalized=[]
+    seen_ids=set()
+    for item in items:
+        if not isinstance(item,dict) or not isinstance(item.get("id"),int):
+            raise ValueError("IA_SIGLUS_ITEM_INVALIDO")
+        ident=item["id"]
+        text=item.get("text")
+        if ident in seen_ids or not isinstance(text,str) or not 0<len(text)<=SIGLUS_MAX_TEXT:
+            raise ValueError("IA_SIGLUS_TEXTO_INVALIDO")
+        seen_ids.add(ident)
+        normalized.append((ident,text))
+
+    segments_by_id={}
+    item_errors={}
+    pending_by_lang={"ja":[],"en":[]}
+    pending_lookup={}
+
+    for ident,source in normalized:
+        segments=[]
+        for chunk,glue in _split_siglus_text(source):
+            lang=_siglus_language(chunk)
+            if lang is None:
+                segments.append({"translated":chunk,"glue":glue})
+                continue
+            key=hashlib.sha256((SIGLUS_CACHE_SCHEMA+"\0"+lang+"\0"+chunk).encode("utf-8")).hexdigest()
+            cached=memory.get(key,lang,chunk)
+            if cached is not None:
+                segments.append({"translated":cached,"glue":glue})
+                continue
+            lookup=(lang,key)
+            piece=pending_lookup.get(lookup)
+            if piece is None:
+                try:
+                    prepared,placeholders=_protect_siglus_placeholders(chunk)
+                except ValueError as exc:
+                    item_errors[ident]=str(exc)
+                    break
+                piece={
+                    "key":key,
+                    "lang":lang,
+                    "source":chunk,
+                    "prepared":prepared,
+                    "placeholders":placeholders,
+                    "translated":None,
+                    "error":None,
+                }
+                pending_lookup[lookup]=piece
+                pending_by_lang[lang].append(piece)
+            segments.append({"piece":piece,"glue":glue})
+        segments_by_id[ident]=segments
+
+    # CT2's native batch contract is six items. A long DAT string may create
+    # many chunks; stream them in bounded batches without a game-wide cap.
+    for lang,pieces in pending_by_lang.items():
+        for offset in range(0,len(pieces),6):
+            batch=pieces[offset:offset+6]
+            generated=neural.translate_many(lang,[piece["prepared"] for piece in batch])
+            if len(generated)!=len(batch):
+                raise RuntimeError("IA_SIGLUS_BATCH_RESPUESTA_INVALIDA")
+            for piece,candidate in zip(batch,generated):
+                if candidate is None:
+                    piece["error"]="IA_QUALITY_ALL_CANDIDATES_REJECTED"
+                    continue
+                try:
+                    translated=_restore_siglus_placeholders(candidate,piece["placeholders"])
+                except ValueError as exc:
+                    piece["error"]=str(exc)
+                    continue
+                reason=native_quality_reason(lang,piece["source"],translated)
+                if reason:
+                    piece["error"]=reason
+                    continue
+                if not memory.put(piece["key"],lang,piece["source"],translated):
+                    piece["error"]="IA_SIGLUS_CACHE_RECHAZADA"
+                    continue
+                piece["translated"]=translated
+
+    output=[]
+    for ident,_ in normalized:
+        if ident in item_errors:
+            output.append({"id":ident,"error":item_errors[ident]})
+            continue
+        segments=segments_by_id.get(ident,[])
+        failed=next((segment["piece"]["error"] for segment in segments
+                     if "piece" in segment and segment["piece"]["error"]),None)
+        if failed:
+            output.append({"id":ident,"error":failed})
+            continue
+        translated="".join(
+            (segment["piece"]["translated"] if "piece" in segment else segment["translated"])
+            +segment["glue"]
+            for segment in segments
+        )
+        if not translated:
+            output.append({"id":ident,"error":"IA_SIGLUS_SIN_RESULTADO"})
+        else:
+            output.append({"id":ident,"translated":translated})
+    return output
+
+
+def _run_siglus_batch(cache_root,engine):
+    if cache_root.is_symlink() or not cache_root.is_dir():
+        raise ValueError("IA_SIGLUS_CACHE_ROOT_INVALIDO")
+    os.environ.setdefault("OMP_WAIT_POLICY","PASSIVE")
+    threads=min(2,max(1,(os.cpu_count() or 2)//2))
+    neural=NeuralOPUS(engine,pilot_threads=threads)
+    memory=TranslationMemory(cache_root,"SiglusBeta")
+    try:
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            request=json.loads(line)
+            if not isinstance(request,dict) or set(request)!={"items"}:
+                raise ValueError("IA_SIGLUS_PROTOCOLO_INVALIDO")
+            result=translate_siglus_batch(neural,memory,request["items"])
+            sys.stdout.write(json.dumps({"results":result},ensure_ascii=False,separators=(",",":"))+"\n")
+            sys.stdout.flush()
+    finally:
+        memory.close()
 
 
 def decoding_budget(language: str, source_tokens: int) -> int:
@@ -1278,12 +1525,30 @@ def main():
     p.add_argument("--mv-json-pilot",action="store_true")
     p.add_argument("--mv-json-direct",action="store_true")
     p.add_argument("--check-models",action="store_true")
+    p.add_argument("--siglus-batch",action="store_true")
+    p.add_argument("--siglus-cache-root",type=Path)
     p.add_argument("--diagnostic-file",type=Path)
     args=p.parse_args()
     try:
         if args.mv_json_pilot or args.mv_json_direct:
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
+        if args.siglus_batch:
+            if (args.siglus_cache_root is None or args.unity_ra_exe is not None or
+                args.unity_ra_session is not None or args.game_root is not None or
+                args.halva_content is not None or args.web_root is not None or
+                args.renpy_root is not None or args.renpy_session is not None or
+                args.godot_root is not None or args.godot_session is not None or
+                args.godot_legacy_launch is not None or args.godot_prepare is not None or
+                args.parent_pid!=0 or args.rpgxp_lab or args.mv_json_pilot or
+                args.mv_json_direct or args.check_models or args.web_no_browser or
+                args.diagnostic_file is not None or args.siglus_cache_root.is_symlink() or
+                not args.siglus_cache_root.is_dir()):
+                raise ValueError("IA_SIGLUS_ARGUMENTOS_INVALIDOS")
+            _run_siglus_batch(args.siglus_cache_root,engine)
+            return
+        if args.siglus_cache_root is not None:
+            raise ValueError("IA_SIGLUS_ARGUMENTOS_INVALIDOS")
         if args.unity_ra_exe is not None or args.unity_ra_session is not None:
             if (args.unity_ra_exe is None or not args.unity_ra_session or args.parent_pid<=0 or
                 args.game_root is not None or args.web_root is not None or args.halva_content is not None or

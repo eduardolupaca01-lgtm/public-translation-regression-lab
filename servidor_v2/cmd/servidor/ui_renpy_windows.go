@@ -34,17 +34,18 @@ func iaRefreshRenpy(ui *iaUI){
 }
 func iaSwitchRenpy(ui *iaUI){iaSwitchProgram(ui,0)}
 func iaSwitchProgram(ui *iaUI,section int){
- if ui.busy||section<0||section>4{return};ui.renpyActive=section==0;ui.webActive=section==2;ui.godotActive=section==3;ui.unityRAActive=section==4
+ if ui.busy||section<0||section>5{return};ui.renpyActive=section==0;ui.webActive=section==2;ui.godotActive=section==3;ui.unityRAActive=section==4;ui.siglusActive=section==5
  show:=func(h uintptr,visible bool){if h==0{return};v:=uintptr(0);if visible{v=5};iaShowWindow.Call(h,v)}
  for _,h:=range []uintptr{ui.infoLabel,ui.input,ui.browse,ui.install,ui.cloneBtn,ui.jsonBtn,ui.logs,ui.statusLabel,ui.recoverBtn}{show(h,section==1)}
  for _,h:=range []uintptr{ui.webInfo,ui.webInput,ui.webBrowse,ui.webInstall,ui.webLogs,ui.webStatus}{show(h,section==2)}
  for _,h:=range []uintptr{ui.renpyInfo,ui.renpyInput,ui.renpyBrowse,ui.renpyInstall,ui.renpyRecover,ui.renpyCheck,ui.renpyLogs,ui.renpyStatus}{show(h,section==0)}
  for _,h:=range []uintptr{ui.godotInfo,ui.godotInput,ui.godotBrowse,ui.godotInstall,ui.godotRecover,ui.godotCheck,ui.godotLogs,ui.godotStatus}{show(h,section==3)}
 	 for _,h:=range []uintptr{ui.unityRAInfo,ui.unityRAInput,ui.unityRABrowse,ui.unityRAInstall,ui.unityRACheck,ui.unityRALogs,ui.unityRAStatus,ui.unityRARecover}{show(h,section==4)}
-	 label:=[]string{"REN'PY","RPG","WEB","GODOT","UNITY"}[section]
+	 for _,h:=range []uintptr{ui.siglusInfo,ui.siglusInput,ui.siglusBrowse,ui.siglusProfileLabel,ui.siglusProfile,ui.siglusInstall,ui.siglusOpen,ui.siglusLogs,ui.siglusStatus}{show(h,section==5)}
+ label:=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","SIGLUS"}[section]
  if ui.sectionLabel!=0{iaSet(ui.sectionLabel,label)}
- iaRefreshRPGActions(ui);iaRefreshWebActions(ui);iaRefreshRenpy(ui);iaRefreshGodot(ui);iaRefreshUnityRA(ui)
- for _,h:=range []uintptr{ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.hwnd}{if h!=0{iaInvalidateRect.Call(h,0,1)}}
+ iaRefreshRPGActions(ui);iaRefreshWebActions(ui);iaRefreshRenpy(ui);iaRefreshGodot(ui);iaRefreshUnityRA(ui);iaRefreshSiglus(ui)
+ for _,h:=range []uintptr{ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.siglusBtn,ui.hwnd}{if h!=0{iaInvalidateRect.Call(h,0,1)}}
 }
 func iaRenpySelect(ui *iaUI){
  p,e:=iaChooseFile(ui.hwnd,iaExeFilterUTF16(),"Selecciona el EXE de una COPIA cerrada de Ren'Py")
