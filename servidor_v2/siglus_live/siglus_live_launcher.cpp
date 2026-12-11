@@ -348,9 +348,9 @@ int wmain(int argc, wchar_t** argv) {
     const bool worker_is_ready = hook_installed && worker_ready &&
         WaitForSingleObject(worker_ready, 0) == WAIT_OBJECT_0;
     if (!injected) {
-        std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED; starting the original game without the probe.\n" << std::flush;
+        std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED; starting the original game without the probe.\\n";
     } else if (!hook_installed) {
-        std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED; starting the original game unchanged.\n" << std::flush;
+        std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED; starting the original game unchanged.\\n";
     } else if (worker_is_ready) {
         std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_READY; warm cache loaded.\n" << std::flush;
     } else {

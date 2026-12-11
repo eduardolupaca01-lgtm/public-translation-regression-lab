@@ -9,39 +9,8 @@ import (
 	"sync"
 )
 
-func siglusEnsureLiveRuntime(pkg *packageReader) (
-	worker, cli, launcher, hook string, err error,
-) {
-	worker, cli, err = siglusEnsureRuntime(pkg)
-	if err != nil {
-		return "", "", "", "", err
-	}
-	_, hashes, fingerprint, err := siglusRuntimeFiles(pkg)
-	if err != nil {
-		return "", "", "", "", err
-	}
-	cache, cacheErr := os.UserCacheDir()
-	if cacheErr != nil || cache == "" {
-		return "", "", "", "", errors.New("IA_SIGLUS_LIVE_RUNTIME_CACHE_INVALIDO")
-	}
-	engine := filepath.Join(cache, "IA Traductora", "Siglus", fingerprint, "engine")
-	launcher = filepath.Join(engine, "SIGLUS-LIVE-PROBE.exe")
-	hook = filepath.Join(engine, "siglus-live-hook.dll")
-	for name, filename := range map[string]string{
-		siglusPackageLiveProbe: launcher,
-		siglusPackageLiveHook:  hook,
-	} {
-		if !ordinary(filename) || vxaceCloneCheckAncestors(filepath.Dir(filename)) != nil {
-			return "", "", "", "", errors.New("IA_SIGLUS_LIVE_RUNTIME_ARCHIVO_AUSENTE")
-		}
-		got, digestErr := digestFile(filename)
-		if digestErr != nil || got != hashes[name] {
-			return "", "", "", "", errors.New("IA_SIGLUS_LIVE_RUNTIME_SHA_INVALIDO")
-		}
-	}
-	return worker, cli, launcher, hook, nil
-}
-
+// siglusRunLiveProbe launches the original game through the native x86 hook.
+// It waits until the game closes; the selected game folder is never copied.
 func siglusRunLiveProbe(engineEXE, cacheRoot string, pkg *packageReader,
 	progress func(string)) error {
 	worker, _, launcher, _, err := siglusEnsureLiveRuntime(pkg)
@@ -55,6 +24,7 @@ func siglusRunLiveProbe(engineEXE, cacheRoot string, pkg *packageReader,
 		"--cache-root", cacheRoot,
 	)
 	siglusConfigureCommand(command)
+
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		return errors.New("IA_SIGLUS_LIVE_STDOUT_FAIL")
@@ -69,8 +39,9 @@ func siglusRunLiveProbe(engineEXE, cacheRoot string, pkg *packageReader,
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	probeReady := false
-	probeRejected := false
+	hookInstalled := false
+	hookRejected := false
+
 	readOutput := func(reader io.Reader) {
 		defer wg.Done()
 		scanner := bufio.NewScanner(reader)
@@ -81,12 +52,12 @@ func siglusRunLiveProbe(engineEXE, cacheRoot string, pkg *packageReader,
 				continue
 			}
 			mu.Lock()
-			if strings.Contains(line, "SIGLUS_LIVE_PROBE_READY") {
-				probeReady = true
+			if strings.Contains(line, "SIGLUS_LIVE_HOOK_INSTALLED") {
+				hookInstalled = true
 			}
 			if strings.Contains(line, "SIGLUS_LIVE_INJECTION_FAILED") ||
-				strings.Contains(line, "SIGLUS_LIVE_PROBE_NOT_CONFIRMED") {
-				probeRejected = true
+				strings.Contains(line, "SIGLUS_LIVE_HOOK_NOT_INSTALLED") {
+				hookRejected = true
 			}
 			mu.Unlock()
 			if progress != nil {
@@ -94,20 +65,24 @@ func siglusRunLiveProbe(engineEXE, cacheRoot string, pkg *packageReader,
 			}
 		}
 	}
+
 	wg.Add(2)
 	go readOutput(stdout)
 	go readOutput(stderr)
-	waitErr := command.Wait()
 	wg.Wait()
+	waitErr := command.Wait()
 
 	mu.Lock()
-	ready, rejected := probeReady, probeRejected
+	installed, rejected := hookInstalled, hookRejected
 	mu.Unlock()
-	if rejected || !ready {
-		return errors.New("IA_SIGLUS_LIVE_PROBE_NOT_CONFIRMED")
+	if rejected || !installed {
+		return errors.New("IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED")
 	}
 	if waitErr != nil {
 		return errors.New("IA_SIGLUS_LIVE_GAME_EXIT_ERROR")
+	}
+	if progress != nil {
+		progress("SIGLUS_LIVE_GAME_CLOSED")
 	}
 	return nil
 }

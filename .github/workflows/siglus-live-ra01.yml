@@ -54,9 +54,19 @@ jobs:
         with:
           go-version-file: servidor_v2/go.mod
           cache-dependency-path: servidor_v2/go.sum
-      - name: Test real SIGLUS game-scoped cache and untouched source files
+      - name: Test SIGLUS cache identity and original-game preservation
+        shell: pwsh
         working-directory: servidor_v2
-        run: go test ./cmd/servidor -run '^TestSiglusLive' -count=1
+        run: |
+          $sourceFiles=@(Get-ChildItem -LiteralPath "cmd/servidor" -Filter "*.go" -File |
+            Where-Object { $_.Name -notlike "*_test.go" } |
+            ForEach-Object { $_.FullName })
+          $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_test.go")
+          $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_live_prepare_test.go")
+          $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/ui_selector_windows_test.go")
+          $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/ui_theme_windows_test.go")
+          go test -count=1 -v -timeout=10m @sourceFiles
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_GO_TEST_FAIL" }
 
   windows-x86-build:
     runs-on: windows-2022
