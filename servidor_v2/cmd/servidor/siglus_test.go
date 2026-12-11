@@ -280,3 +280,18 @@ func TestSiglusDetectEngineRejectsMissingScenePackage(t *testing.T) {
 		t.Fatalf("expected missing scene package error, got %v", err)
 	}
 }
+
+func TestSiglusDetectEngineRejectsModOverlayWithoutBaseScene(t *testing.T) {
+	root := t.TempDir()
+	exe := filepath.Join(root, "SiglusEngine_SteamEN.exe")
+	raw := make([]byte, 0x200)
+	copy(raw[:2], "MZ")
+	binary.LittleEndian.PutUint32(raw[60:64], 0x80)
+	copy(raw[0x80:0x86], []byte{'P', 'E', 0, 0, 0, 0})
+	if err := os.WriteFile(exe, raw, 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(root, "GameexeEN.dat"), make([]byte, 128), 0600); err != nil { t.Fatal(err) }
+	if err := os.Mkdir(filepath.Join(root, "g00"), 0700); err != nil { t.Fatal(err) }
+	if _, err := siglusDetectEngine(exe); err == nil || err.Error() != "IA_SIGLUS_OVERLAY_REQUIRES_BASE_GAME" {
+		t.Fatalf("expected overlay/base-game diagnostic, got %v", err)
+	}
+}
