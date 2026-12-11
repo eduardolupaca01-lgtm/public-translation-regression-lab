@@ -712,7 +712,7 @@ func siglusTranslateMaps(ctx context.Context, worker, cacheRoot, extracted strin
 			if !ok || !utf8.ValidString(original) || !siglusContainsTranslatableText(original) {
 				continue
 			}
-			if utf8.RuneCountInString(original) > 10000 {
+			if utf8.RuneCountInString(original) > 100000 {
 				rejected++
 				continue
 			}
@@ -1005,7 +1005,7 @@ func siglusTranslateGame(engineEXE string, profile int, pkg *packageReader, prog
 	report.WriteString("Tool: siglus-ssu " + siglusRuntimeVersion + "\n")
 	report.WriteString("Profile: " + profileArg + "\n")
 	report.WriteString("Translation: Japanese -> Spanish; English -> Spanish\n")
-	report.WriteString("Per-entry limit: 10000 characters; 160-character model chunks; no whole-game text cap.\n")
+	report.WriteString("Per-entry limit: 100000 characters; 160-character model chunks; no whole-game text cap.\n")
 
 	for sceneIndex, sourceScene := range detection.ScenePCKs {
 		sceneName := filepath.Base(sourceScene)
