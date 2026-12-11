@@ -40,6 +40,10 @@ The selected, closed game folder must contain the Siglus engine executable and a
 - A report records profile, translation/rejection totals, DAT counts, and SHA256 hashes.
 - The beta does not patch the game executable or inject code into the game.
 
+## Mod overlays and base game
+
+A mod/overlay folder containing only SiglusEngine, Gameexe*.dat and loose g00/bmp assets is not a complete dialogue source. The beta explicitly rejects it until the base game folder with Scene*.pck is selected. Overlay resources are copied with the game, but the beta does not invent missing script archives or treat graphics as dialogue.
+
 ## Current beta scope
 
 The first beta translates dialogue and speaker names from scene DAT files. It does not yet translate `Gameexe*.dat`, menus/configuration, image assets, audio, video, or other kind-3 text. In particular, the supplied mod's `GameexeEN.dat` is not translated in this beta; only dialogue and speaker-name strings inside the base game's scene archive are in scope. These other resources require separate format-aware handling.
