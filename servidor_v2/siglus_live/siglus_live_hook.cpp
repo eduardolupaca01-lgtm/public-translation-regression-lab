@@ -342,7 +342,7 @@ struct ReplacementString {
     }
 };
 
-void CaptureAddMsg(void* self, void* /*edx*/,
+void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
                    const void* source, void* overflow) {
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     CaptureEvent event{};
