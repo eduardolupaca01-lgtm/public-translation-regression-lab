@@ -1,0 +1,45 @@
+name: SIGLUS LIVE RA01 — native capture probe
+
+on:
+  push:
+    paths:
+      - "servidor_v2/siglus_live/**"
+      - ".github/workflows/siglus-live-ra01.yml"
+  pull_request:
+    paths:
+      - "servidor_v2/siglus_live/**"
+      - ".github/workflows/siglus-live-ra01.yml"
+  workflow_dispatch:
+
+jobs:
+  portable-signature-contract:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile portable signature fixture
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror servidor_v2/siglus_live/signature_test.cpp -o siglus-live-signature-test
+      - name: Run fail-closed signature regression
+        run: ./siglus-live-signature-test
+
+  windows-x86-build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Configure 32-bit native probe and pinned MinHook
+        run: cmake -S servidor_v2/siglus_live -B build/siglus-live -A Win32
+      - name: Build launcher, hook DLL and signature test
+        run: cmake --build build/siglus-live --config Release
+      - name: Run Windows x86 signature test
+        run: ctest --test-dir build/siglus-live -C Release --output-on-failure
+      - name: Publish experimental probe binaries and dependency notice
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIGLUS-LIVE-RA01-probe-x86
+          path: |
+            build/siglus-live/Release/SIGLUS-LIVE-PROBE.exe
+            build/siglus-live/Release/siglus-live-hook.dll
+            servidor_v2/siglus_live/MINHOOK-LICENSE.txt
