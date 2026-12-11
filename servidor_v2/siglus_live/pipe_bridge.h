@@ -345,7 +345,12 @@ private:
             static_cast<DWORD>(raw.size()), &read, nullptr) != FALSE &&
             read == raw.size();
         CloseHandle(file);
-        const std::string nonce_ascii(nonce_.begin(), nonce_.end());
+        std::string nonce_ascii;
+        nonce_ascii.reserve(nonce_.size());
+        for (wchar_t character : nonce_) {
+            if (character > 0x7f) return;
+            nonce_ascii.push_back(static_cast<char>(character));
+        }
         if (!ok || nonce_ascii.size() != 32 ||
             std::memcmp(raw.data(), "SIGLWC01", 8) != 0 ||
             std::memcmp(raw.data() + 8, nonce_ascii.data(), 32) != 0) return;
