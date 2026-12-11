@@ -1,4 +1,4 @@
-name: SIGLUS LIVE — native adapter and worker contracts
+name: SIGLUS LIVE — adapter, installer and package contracts
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
     paths:
       - "servidor_v2/siglus_live/**"
       - "servidor_v2/cmd/servidor/**"
+      - "servidor_v2/cmd/servidor/siglus_live_install_test.go"
       - "servidor_v2/worker/IATraductora.py"
       - "servidor_v2/worker/siglus_live*.py"
       - "servidor_v2/tests/test_siglus_live_protocol.py"
@@ -18,6 +19,7 @@ on:
     paths:
       - "servidor_v2/siglus_live/**"
       - "servidor_v2/cmd/servidor/**"
+      - "servidor_v2/cmd/servidor/siglus_live_install_test.go"
       - "servidor_v2/worker/IATraductora.py"
       - "servidor_v2/worker/siglus_live*.py"
       - "servidor_v2/tests/test_siglus_live_protocol.py"
