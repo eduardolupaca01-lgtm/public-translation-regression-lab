@@ -695,35 +695,6 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted experimental Siglus beta; no game resources are bundled.
-      # Publish only after the real-model and source-preservation gates.
-      - name: Cifrar candidato beta experimental Siglus
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
-          New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. Los textos sin cache se muestran originales la primera vez y se traducen para apariciones posteriores. La preparacion puede tardar hasta 25 segundos. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
-          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
-          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_NO_VERIFICA" }
-          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato beta experimental Siglus cifrado
-        uses: actions/upload-artifact@v6
-        with:
-          name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
-          retention-days: 7
-          if-no-files-found: error
-
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
@@ -982,38 +953,6 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted experimental Siglus beta; no game resources are bundled.
-      # Publish only after the real-model and source-preservation gates.
-      - name: Cifrar candidato beta experimental Siglus
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
-          New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. Los textos sin cache se muestran originales la primera vez y se traducen para apariciones posteriores. La preparacion puede tardar hasta 25 segundos. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
-          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
-          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_NO_VERIFICA" }
-          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato beta experimental Siglus cifrado
-        uses: actions/upload-artifact@v6
-        with:
-          name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
-          retention-days: 7
-          if-no-files-found: error
- -count=1 -v -timeout=10m
-            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
-          } finally { Pop-Location }
-          Write-Host "IA_SIGLUS_REAL_PACKAGE_OPUS_WORKER_CLI_AND_X86_LIVE_ASSETS_PASS"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
@@ -1272,38 +1211,6 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted experimental Siglus beta; no game resources are bundled.
-      # Publish only after the real-model and source-preservation gates.
-      - name: Cifrar candidato beta experimental Siglus
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
-          New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. Los textos sin cache se muestran originales la primera vez y se traducen para apariciones posteriores. La preparacion puede tardar hasta 25 segundos. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
-          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
-          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_NO_VERIFICA" }
-          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato beta experimental Siglus cifrado
-        uses: actions/upload-artifact@v6
-        with:
-          name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
-          retention-days: 7
-          if-no-files-found: error
- -count=1 -v -timeout=10m
-            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
-          } finally { Pop-Location }
-          Write-Host "IA_SERVIDOR_UNICO_EXE_CON_MODELOS_Y_PLUGIN_PROPIOS_CREADO"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
@@ -1562,38 +1469,6 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted experimental Siglus beta; no game resources are bundled.
-      # Publish only after the real-model and source-preservation gates.
-      - name: Cifrar candidato beta experimental Siglus
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
-          New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. Los textos sin cache se muestran originales la primera vez y se traducen para apariciones posteriores. La preparacion puede tardar hasta 25 segundos. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
-          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
-          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_NO_VERIFICA" }
-          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato beta experimental Siglus cifrado
-        uses: actions/upload-artifact@v6
-        with:
-          name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
-          retention-days: 7
-          if-no-files-found: error
- -count=1 -v -timeout=10m
-            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
-          } finally { Pop-Location }
-          Write-Host "IA_SIGLUS_REAL_PACKAGE_OPUS_WORKER_CLI_AND_X86_LIVE_ASSETS_PASS"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
@@ -1852,38 +1727,6 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted experimental Siglus beta; no game resources are bundled.
-      # Publish only after the real-model and source-preservation gates.
-      - name: Cifrar candidato beta experimental Siglus
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
-          New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. Los textos sin cache se muestran originales la primera vez y se traducen para apariciones posteriores. La preparacion puede tardar hasta 25 segundos. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
-          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
-          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_NO_VERIFICA" }
-          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato beta experimental Siglus cifrado
-        uses: actions/upload-artifact@v6
-        with:
-          name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
-          retention-days: 7
-          if-no-files-found: error
- -count=1 -v -timeout=10m
-            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
-          } finally { Pop-Location }
-          Write-Host "IA_SERVIDOR_UNICO_EXE_CON_MODELOS_Y_PLUGIN_PROPIOS_CREADO"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
@@ -2142,38 +1985,6 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted experimental Siglus beta; no game resources are bundled.
-      # Publish only after the real-model and source-preservation gates.
-      - name: Cifrar candidato beta experimental Siglus
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
-          New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. Los textos sin cache se muestran originales la primera vez y se traducen para apariciones posteriores. La preparacion puede tardar hasta 25 segundos. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
-          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
-          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_NO_VERIFICA" }
-          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato beta experimental Siglus cifrado
-        uses: actions/upload-artifact@v6
-        with:
-          name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
-          retention-days: 7
-          if-no-files-found: error
- -count=1 -v -timeout=10m
-            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
-          } finally { Pop-Location }
-          Write-Host "IA_SIGLUS_REAL_PACKAGE_OPUS_WORKER_CLI_AND_X86_LIVE_ASSETS_PASS"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
@@ -2432,38 +2243,6 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
-      # Encrypted experimental Siglus beta; no game resources are bundled.
-      # Publish only after the real-model and source-preservation gates.
-      - name: Cifrar candidato beta experimental Siglus
-        shell: pwsh
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Cifrado"
-          $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
-          New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. Los textos sin cache se muestran originales la primera vez y se traducen para apariciones posteriores. La preparacion puede tardar hasta 25 segundos. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
-          $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
-          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_FALLO" }
-          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_BETA_CIFRADO_NO_VERIFICA" }
-          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
-      - name: Entregar candidato beta experimental Siglus cifrado
-        uses: actions/upload-artifact@v6
-        with:
-          name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
-          path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
-          retention-days: 7
-          if-no-files-found: error
- -count=1 -v -timeout=10m
-            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
-          } finally { Pop-Location }
-          Write-Host "IA_SERVIDOR_UNICO_EXE_CON_MODELOS_Y_PLUGIN_PROPIOS_CREADO"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe'
         shell: pwsh
@@ -2722,6 +2501,34 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
+      - name: Publicar Servidor.exe beta experimental SIGLUS LIVE para probar
+        if: github.ref_name == 'feature/siglus-live-ra01-probe'
+        shell: pwsh
+        run: |
+          $exe=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "IA_SIGLUS_BETA_EXE_MISSING" }
+          $readme=Join-Path $env:RUNNER_TEMP "LEEME-SIGLUS-LIVE-BETA.txt"
+          @(
+            "SIGLUS LIVE — beta experimental para Windows x64"
+            ""
+            "Instala SIGLUS IA.exe desde el panel SIGLUS en la carpeta del juego."
+            "El juego original y los Scene*.pck no se sustituyen ni se reescriben."
+            "El adaptador nativo x86 observa msg::add_msg y sustituye diálogos, nombres inline e historial cuando existe una traducción validada."
+            "La preparación previa lee los Scene*.pck en una carpeta temporal de caché durante un máximo de 25 segundos."
+            "Los textos que no estén en caché se muestran originales en su primera aparición; se envían al trabajador OPUS en segundo plano y se sustituyen en apariciones posteriores."
+            "Las opciones de elección y la ventana de nombre independiente todavía requieren validación y cobertura."
+            "Beta experimental: probar primero con una copia de seguridad propia del juego y revisar el diagnóstico SIGLUS LIVE."
+          ) | Set-Content -LiteralPath $readme -Encoding utf8
+      - name: Subir ejecutable beta SIGLUS LIVE sin cifrar para descarga de prueba
+        if: github.ref_name == 'feature/siglus-live-ra01-probe'
+        uses: actions/upload-artifact@v6
+        with:
+          name: SIGLUS-LIVE-EXPERIMENTAL-Servidor-Windows-x64
+          path: |
+            ${{ runner.temp }}/Servidor.exe
+            ${{ runner.temp }}/LEEME-SIGLUS-LIVE-BETA.txt
+          retention-days: 7
+          if-no-files-found: error
       # Encrypted experimental Siglus beta; no game resources are bundled.
       # Publish only after the real-model and source-preservation gates.
       - name: Cifrar candidato beta experimental Siglus
