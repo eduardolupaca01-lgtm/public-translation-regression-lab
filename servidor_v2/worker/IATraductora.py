@@ -497,13 +497,13 @@ def _run_siglus_batch(cache_root,engine):
     try:
         neural=NeuralOPUS(engine,pilot_threads=threads)
     except Exception as exc:
-        sys.stderr.write("IA_SIGLUS_NEURAL_INIT_"+safe_startup_code(exc)+"\\n")
+        sys.stderr.write("IA_SIGLUS_NEURAL_INIT_"+safe_startup_code(exc)+"\n")
         sys.stderr.flush()
         raise
     try:
         memory=TranslationMemory(cache_root,"SiglusBeta")
     except Exception as exc:
-        sys.stderr.write("IA_SIGLUS_CACHE_INIT_"+safe_startup_code(exc)+"\\n")
+        sys.stderr.write("IA_SIGLUS_CACHE_INIT_"+safe_startup_code(exc)+"\n")
         sys.stderr.flush()
         raise
     try:
@@ -516,10 +516,10 @@ def _run_siglus_batch(cache_root,engine):
             try:
                 result=translate_siglus_batch(neural,memory,request["items"])
             except Exception as exc:
-                sys.stderr.write("IA_SIGLUS_BATCH_"+safe_startup_code(exc)+"\\n")
+                sys.stderr.write("IA_SIGLUS_BATCH_"+safe_startup_code(exc)+"\n")
                 sys.stderr.flush()
                 raise
-            sys.stdout.write(json.dumps({"results":result},ensure_ascii=False,separators=(",",":"))+"\\n")
+            sys.stdout.write(json.dumps({"results":result},ensure_ascii=False,separators=(",",":"))+"\n")
             sys.stdout.flush()
     finally:
         memory.close()
