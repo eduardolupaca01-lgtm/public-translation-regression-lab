@@ -86,6 +86,7 @@ func TestSiglusRuntimeFilesRequiresPinnedAssets(t *testing.T) {
 	}
 	names := []string{
 		siglusPackageWorker, siglusPackageCLI,
+		siglusPackageLiveProbe, siglusPackageLiveHook,
 		"models/opus_ja_es/model.bin", "models/opus_ja_es/config.json",
 		"models/opus_ja_es/source.spm", "models/opus_ja_es/target.spm",
 		"models/opus_ja_es/OPUS_LICENSE.txt",
@@ -118,6 +119,8 @@ func TestSiglusDetectEngineAcceptsSceneENAndMultiplePacks(t *testing.T) {
 	copy(raw[:2], "MZ")
 	binary.LittleEndian.PutUint32(raw[60:64], 0x80)
 	copy(raw[0x80:0x86], []byte{'P', 'E', 0, 0, 0, 0})
+	binary.LittleEndian.PutUint16(raw[0x84:0x86], 0x014c)
+	binary.LittleEndian.PutUint16(raw[0x98:0x9a], 0x010b)
 	if err := os.WriteFile(exe, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +254,8 @@ func TestSiglusDetectEngineIdentifiesModOverlayWithoutBaseScene(t *testing.T) {
 	copy(raw[:2], "MZ")
 	binary.LittleEndian.PutUint32(raw[60:64], 0x80)
 	copy(raw[0x80:0x86], []byte{'P', 'E', 0, 0, 0, 0})
+	binary.LittleEndian.PutUint16(raw[0x84:0x86], 0x014c)
+	binary.LittleEndian.PutUint16(raw[0x98:0x9a], 0x010b)
 	if err := os.WriteFile(exe, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +278,8 @@ func TestSiglusDetectEngineRejectsMissingScenePackage(t *testing.T) {
 	copy(raw[:2], "MZ")
 	binary.LittleEndian.PutUint32(raw[60:64], 0x80)
 	copy(raw[0x80:0x86], []byte{'P', 'E', 0, 0, 0, 0})
+	binary.LittleEndian.PutUint16(raw[0x84:0x86], 0x014c)
+	binary.LittleEndian.PutUint16(raw[0x98:0x9a], 0x010b)
 	if err := os.WriteFile(exe, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -288,6 +295,8 @@ func TestSiglusDetectEngineRejectsModOverlayWithoutBaseScene(t *testing.T) {
 	copy(raw[:2], "MZ")
 	binary.LittleEndian.PutUint32(raw[60:64], 0x80)
 	copy(raw[0x80:0x86], []byte{'P', 'E', 0, 0, 0, 0})
+	binary.LittleEndian.PutUint16(raw[0x84:0x86], 0x014c)
+	binary.LittleEndian.PutUint16(raw[0x98:0x9a], 0x010b)
 	if err := os.WriteFile(exe, raw, 0600); err != nil { t.Fatal(err) }
 	if err := os.WriteFile(filepath.Join(root, "GameexeEN.dat"), make([]byte, 128), 0600); err != nil { t.Fatal(err) }
 	if err := os.Mkdir(filepath.Join(root, "g00"), 0700); err != nil { t.Fatal(err) }
