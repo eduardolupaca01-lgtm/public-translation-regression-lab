@@ -30,15 +30,14 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 	if err != nil {
 		return "", 0, 0, false, err
 	}
-	workParent := filepath.Join(siglusLiveSidecar(detection.Root), ".local")
-	if err = os.MkdirAll(workParent, 0700); err != nil ||
-		vxaceCloneCheckAncestors(workParent) != nil {
+	if err = os.MkdirAll(cacheRoot, 0700); err != nil ||
+		vxaceCloneCheckAncestors(cacheRoot) != nil {
 		return cacheRoot, 0, 0, false, errors.New("IA_SIGLUS_LIVE_PREWARM_WORK_FAIL")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), siglusLiveWarmBudget)
 	defer cancel()
-	work, err := os.MkdirTemp(workParent, ".siglus-live-prewarm-")
+	work, err := os.MkdirTemp(cacheRoot, ".siglus-live-prewarm-")
 	if err != nil {
 		return cacheRoot, 0, 0, false, errors.New("IA_SIGLUS_LIVE_PREWARM_WORK_FAIL")
 	}
