@@ -33,6 +33,7 @@ on:
       - "servidor_v2/tests/audit_pyinstaller_warnings.py"
       - "servidor_v2/tests/test_pyinstaller_warning_audit.py"
       - "servidor_v2/vxace/**"
+      - "servidor_v2/unity_ra/**"
       - "servidor_v2/tests/test_vxace_presentation.rb"
       - "servidor_v2/cmd/servidor/**"
       - "servidor_v2/tools/pack_vxace_assets.py"
@@ -51,6 +52,7 @@ on:
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/cmd/servidor/**"
+      - "servidor_v2/unity_ra/**"
       - "servidor_v2/tools/pack.py"
       - "servidor_v2/tests/test_pack_vxace_assets.py"
       - "servidor_v2/worker/IATraductora.py"
