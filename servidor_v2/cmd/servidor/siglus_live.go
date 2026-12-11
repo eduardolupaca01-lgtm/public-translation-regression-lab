@@ -7,10 +7,37 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
+type siglusLiveStartupState struct {
+	hookInstalled bool
+	workerStarted bool
+}
+
+func (s *siglusLiveStartupState) Observe(line string) error {
+	switch {
+	case strings.Contains(line, "SIGLUS_LIVE_INJECTION_FAILED") ||
+		strings.Contains(line, "SIGLUS_LIVE_HOOK_NOT_INSTALLED"):
+		return errors.New("IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED")
+	case strings.Contains(line, "SIGLUS_LIVE_WORKER_START_FAILED"):
+		return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_STARTED")
+	case strings.Contains(line, "SIGLUS_LIVE_HOOK_INSTALLED"):
+		s.hookInstalled = true
+	case strings.Contains(line, "SIGLUS_LIVE_WORKER_STARTED"):
+		s.workerStarted = true
+	}
+	return nil
+}
+
+func (s siglusLiveStartupState) Ready() bool {
+	return s.hookInstalled && s.workerStarted
+}
+
 // siglusRunLiveProbe launches the original game through the native x86 hook.
-// It waits until the game closes; the selected game folder is never copied.
+// It returns as soon as hook + worker startup are confirmed; the game keeps
+// running independently, just like the SRPG IA launcher. The monitor goroutine
+// continues collecting diagnostics and reports when the game closes.
 func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	progress func(string)) error {
 	worker, _, launcher, _, cacheRoot, err := siglusVerifyLiveInstallation(engineEXE, pkg)
@@ -40,15 +67,11 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 		return errors.New("IA_SIGLUS_LIVE_LAUNCHER_START_FAIL")
 	}
 
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	hookInstalled := false
-	hookRejected := false
-	workerStarted := false
-	workerFailed := false
-
+	events := make(chan string, 32)
+	done := make(chan error, 1)
+	var readers sync.WaitGroup
 	readOutput := func(reader io.Reader) {
-		defer wg.Done()
+		defer readers.Done()
 		scanner := bufio.NewScanner(reader)
 		scanner.Buffer(make([]byte, 4096), 64*1024)
 		for scanner.Scan() {
@@ -56,48 +79,52 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 			if line == "" {
 				continue
 			}
-			mu.Lock()
-			if strings.Contains(line, "SIGLUS_LIVE_HOOK_INSTALLED") {
-				hookInstalled = true
-			}
-			if strings.Contains(line, "SIGLUS_LIVE_WORKER_STARTED") {
-				workerStarted = true
-			}
-			if strings.Contains(line, "SIGLUS_LIVE_WORKER_START_FAILED") {
-				workerFailed = true
-			}
-			if strings.Contains(line, "SIGLUS_LIVE_INJECTION_FAILED") ||
-				strings.Contains(line, "SIGLUS_LIVE_HOOK_NOT_INSTALLED") {
-				hookRejected = true
-			}
-			mu.Unlock()
 			if progress != nil {
 				progress(line)
 			}
+			select {
+			case events <- line:
+			default:
+			}
 		}
 	}
-
-	wg.Add(2)
+	readers.Add(2)
 	go readOutput(stdout)
 	go readOutput(stderr)
-	wg.Wait()
-	waitErr := command.Wait()
 
-	mu.Lock()
-	installed, rejected := hookInstalled, hookRejected
-	started, startFailed := workerStarted, workerFailed
-	mu.Unlock()
-	if rejected || !installed {
-		return errors.New("IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED")
+	go func() {
+		readers.Wait()
+		waitErr := command.Wait()
+		if progress != nil {
+			if waitErr != nil {
+				progress("[IA_SIGLUS_LIVE_GAME_EXIT_ERROR] El lanzador terminó con un error.")
+			} else {
+				progress("[IA_SIGLUS_LIVE_GAME_CLOSED] El juego se cerró. La memoria persistente se conserva.")
+			}
+		}
+		done <- waitErr
+	}()
+
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+	startup := siglusLiveStartupState{}
+
+	for {
+		select {
+		case line := <-events:
+			if observeErr := startup.Observe(line); observeErr != nil {
+				return observeErr
+			}
+			if startup.Ready() {
+				return nil
+			}
+		case waitErr := <-done:
+			if waitErr != nil {
+				return errors.New("IA_SIGLUS_LIVE_GAME_EXIT_ERROR")
+			}
+			return errors.New("IA_SIGLUS_LIVE_EXITED_BEFORE_READY")
+		case <-timer.C:
+			return errors.New("IA_SIGLUS_LIVE_START_TIMEOUT")
+		}
 	}
-	if startFailed || !started {
-		return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_STARTED")
-	}
-	if waitErr != nil {
-		return errors.New("IA_SIGLUS_LIVE_GAME_EXIT_ERROR")
-	}
-	if progress != nil {
-		progress("SIGLUS_LIVE_GAME_CLOSED")
-	}
-	return nil
 }

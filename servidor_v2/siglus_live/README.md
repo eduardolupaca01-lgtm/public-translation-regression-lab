@@ -102,17 +102,19 @@ The server package contains:
 
 The normal SIGLUS UI installs the sidecar, prewarms the original Scene*.pck
 text for up to 25 seconds, and starts the original game through SIGLUS IA.exe.
-After installation, the user can also double-click SIGLUS IA.exe in the game
-folder; it reads IA Traductora/SIGLUS/engine.txt to find the original engine
-and launches it with the native hook. For a manual diagnostic run before
-sidecar installation, place the probe and hook together and pass the worker
-and game-root cache path:
+Use the server's ABRIR JUEGO CON IA action after installation: it passes the
+selected original engine, verified worker and game-scoped cache path to the
+sidecar launcher. Direct double-click without arguments is not enabled in
+this beta yet. For a manual diagnostic run before sidecar installation, place
+the probe and hook together and pass the worker and game-root cache path:
 
     .\SIGLUS-LIVE-PROBE.exe "C:\Games\Example\SiglusEngine_SteamEN.exe" --worker "C:\Games\Example\IA Traductora\SIGLUS\engine\IATraductoraSiglus.exe" --cache-root "C:\Games\Example"
 
-The launcher reports whether injection, hook installation and worker warm-up
-succeeded. Its diagnostic JSONL is written under %TEMP%; it contains
-structural status and call-site information, not raw dialogue text.
+The launcher reports whether injection, hook installation and worker startup
+succeeded. The server returns control after the hook and worker handshake;
+a background monitor reports when the game closes. Its diagnostic JSONL is
+written under %TEMP%; it contains structural status and call-site information,
+not raw dialogue text.
 
 ## Safety boundary
 

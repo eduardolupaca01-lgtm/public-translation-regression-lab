@@ -252,6 +252,13 @@ func iaSiglusFinish(ui *iaUI) {
 		iaRefreshSiglus(ui)
 		return
 	}
+	if result == "IA_SIGLUS_LIVE_GAME_STARTED" {
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_STARTED] Adaptador y trabajador confirmados. El juego continúa en su propia ventana; el servidor vuelve a estar disponible.")
+		iaSet(ui.siglusStatus, "SIGLUS LIVE activo. Puedes seguir usando el servidor; al cerrar el juego se conservará la memoria.")
+		iaSiglusDrain(ui)
+		iaRefreshSiglus(ui)
+		return
+	}
 	if result == "IA_SIGLUS_LIVE_GAME_CLOSED" {
 		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_CLOSED] El juego se cerró. La memoria persistente se conserva.")
 		iaSet(ui.siglusStatus, "Sesión LIVE finalizada. La memoria de traducción se conserva.")
@@ -384,6 +391,6 @@ func iaSiglusOpen(ui *iaUI) {
 			result = iaSafeInstallCode(err.Error())
 			return
 		}
-		result = "IA_SIGLUS_LIVE_GAME_CLOSED"
+		result = "IA_SIGLUS_LIVE_GAME_STARTED"
 	}()
 }

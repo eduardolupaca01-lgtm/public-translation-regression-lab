@@ -360,3 +360,45 @@ func TestReadPackageRejectsX64SiglusLiveHook(t *testing.T) {
 		t.Fatalf("expected x64 hook rejection, got %v", err)
 	}
 }
+
+
+func TestSiglusLiveStartupHandshakeRequiresHookAndWorker(t *testing.T) {
+	var state siglusLiveStartupState
+	if err := state.Observe("SIGLUS_LIVE_HOOK_INSTALLED"); err != nil {
+		t.Fatal(err)
+	}
+	if state.Ready() {
+		t.Fatal("hook alone must not confirm a live translation worker")
+	}
+	if err := state.Observe("SIGLUS_LIVE_WORKER_STARTED"); err != nil {
+		t.Fatal(err)
+	}
+	if !state.Ready() {
+		t.Fatal("hook and worker startup must complete the handshake")
+	}
+	// A warming model is still a running worker; cache misses remain queued.
+	if err := state.Observe("SIGLUS_LIVE_WORKER_WARMING"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSiglusLiveStartupHandshakeRejectsDiagnosticOnlyLaunch(t *testing.T) {
+	cases := []struct {
+		line string
+		want string
+	}{
+		{"SIGLUS_LIVE_INJECTION_FAILED", "IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED"},
+		{"SIGLUS_LIVE_HOOK_NOT_INSTALLED", "IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED"},
+		{"SIGLUS_LIVE_WORKER_START_FAILED", "IA_SIGLUS_LIVE_WORKER_NOT_STARTED"},
+	}
+	for _, test := range cases {
+		var state siglusLiveStartupState
+		err := state.Observe(test.line)
+		if err == nil || err.Error() != test.want {
+			t.Fatalf("%q: expected %s, got %v", test.line, test.want, err)
+		}
+		if state.Ready() {
+			t.Fatalf("%q must not report a translated game session", test.line)
+		}
+	}
+}
