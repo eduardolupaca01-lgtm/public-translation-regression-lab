@@ -166,7 +166,7 @@ class TranslationMemory:
         if root.is_symlink() or directory.is_symlink():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
         try:
-            directory.mkdir(mode=0o700,exist_ok=True)
+            directory.mkdir(mode=0o700,parents=True,exist_ok=True)
         except OSError as exc:
             raise RuntimeError("IA_SIGLUS_CACHE_DIR_CREATE_FAIL") from exc
         if directory.is_symlink() or not directory.is_dir():
@@ -520,7 +520,7 @@ def _run_siglus_batch(cache_root,engine):
             detail+=f"_ERRNO_{errno}"
         if winerror is not None:
             detail+=f"_WINERROR_{winerror}"
-        sys.stderr.write(detail+"\\n")
+        sys.stderr.write(detail+"\n")
         sys.stderr.flush()
         raise
     try:
