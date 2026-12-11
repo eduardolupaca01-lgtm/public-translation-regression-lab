@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const siglusLiveWarmBudget = 25 * time.Second
+var siglusLiveWarmBudget = 25 * time.Second
 
 // siglusWarmLiveCache prepares only the persistent translation memory used by
 // the live adapter. It extracts and reads original Scene*.pck files into a

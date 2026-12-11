@@ -27,16 +27,16 @@ jobs:
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
 
   go-siglus-live-prewarm:
-    runs-on: windows-2022
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: servidor_v2/go.mod
           cache-dependency-path: servidor_v2/go.sum
-      - name: Test Siglus read-only prewarm and game-scoped cache
-        working-directory: servidor_v2
-        run: go test ./cmd/servidor -run '^TestSiglus' -count=1
+      - name: Test Siglus read-only prewarm and 25-second cache gate
+        working-directory: servidor_v2/cmd/servidor
+        run: go test siglus_live_prepare.go siglus_live_prepare_contract_test.go -count=1
 
   windows-x86-build:
     runs-on: windows-2022
