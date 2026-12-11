@@ -1,11 +1,17 @@
+import hashlib
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 WORKER = Path(__file__).resolve().parents[1] / "worker"
 sys.path.insert(0, str(WORKER))
 
-from siglus_live_protocol import (decode_request, decode_response, encode_request, encode_response, encode_cache_snapshot, decode_cache_snapshot)
+from siglus_live_protocol import (
+    decode_request, decode_response, encode_request, encode_response,
+    encode_cache_snapshot, decode_cache_snapshot, write_cache_snapshot,
+)
+from IATraductora import TranslationMemory, native_quality_reason
 
 
 class SiglusLiveProtocolTests(unittest.TestCase):
@@ -57,6 +63,51 @@ class SiglusLiveProtocolTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "SNAPSHOT_TRAILING_DATA"):
             decode_cache_snapshot(raw + b"x", "0123456789abcdef0123456789abcdef")
+
+    def test_sqlite_memory_exports_only_quality_checked_japanese_and_english(self):
+        nonce = "0123456789abcdef0123456789abcdef"
+        with tempfile.TemporaryDirectory() as temporary:
+            cache_root = Path(temporary) / "game-cache"
+            cache_root.mkdir()
+            live_parent = cache_root / "live"
+            live_parent.mkdir()
+            live_root = live_parent / nonce
+            live_root.mkdir()
+
+            memory = TranslationMemory(cache_root, "SiglusBeta")
+            try:
+                ja = ("こんにちは。", "Hola.")
+                en = ("Thank you.", "Gracias.")
+                for language, source, translated in (
+                    ("ja", ja[0], ja[1]),
+                    ("en", en[0], en[1]),
+                ):
+                    key = hashlib.sha256(
+                        (language + "\\0" + source).encode("utf-8")
+                    ).hexdigest()
+                    self.assertTrue(memory.put(key, language, source, translated))
+
+                # Simulate a stale/low-quality row left by an older worker.
+                bad_source = "おはようございます。"
+                bad_key = hashlib.sha256(b"stale-low-quality-row").hexdigest()
+                memory.db.execute(
+                    "INSERT OR REPLACE INTO translations "
+                    "(key_sha256,schema_version,source,original,translated,created_unix) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (bad_key, 2, "ja", bad_source, bad_source, 9999999999),
+                )
+                memory.db.commit()
+
+                count = write_cache_snapshot(
+                    memory, live_root, nonce, native_quality_reason
+                )
+                rows = decode_cache_snapshot(
+                    (live_root / "warm-cache.bin").read_bytes(), nonce
+                )
+                self.assertEqual(count, 2)
+                self.assertEqual(set(rows), {ja, en})
+            finally:
+                memory.close()
 
 
 if __name__ == "__main__":
