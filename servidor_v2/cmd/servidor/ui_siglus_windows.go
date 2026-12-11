@@ -3,7 +3,6 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"runtime"
 	"strconv"
@@ -12,13 +11,13 @@ import (
 	"unsafe"
 )
 
+const iaSiglusProfileAuto = -1
+
 func iaCreateSiglusControls(ui *iaUI) {
 	h := ui.hwnd
 	ui.siglusInfo = iaControl(h, "STATIC", "1. Selecciona SiglusEngine.exe de una copia cerrada del juego SIGLUS:", 0, 230, 187, 780, 34, 0)
 	ui.siglusInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
 	ui.siglusBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdSiglusBrowse)
-	ui.siglusProfileLabel = iaControl(h, "STATIC", "Perfil (AUTO / 0-11):", 0, 750, 270, 140, 28, 0)
-	ui.siglusProfile = iaControl(h, "EDIT", "AUTO", iaWSBorder, 895, 267, 117, 32, 0)
 	ui.siglusInstall = iaControl(h, "BUTTON", "CREAR COPIA TRADUCIDA (BETA)", 0, 230, 302, 326, 59, iaCmdSiglusInstall)
 	ui.siglusOpen = iaControl(h, "BUTTON", "ABRIR COPIA TRADUCIDA", 0, 566, 302, 446, 59, iaCmdSiglusOpen)
 	ui.siglusLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
@@ -59,7 +58,7 @@ func iaSiglusDrain(ui *iaUI) {
 
 func iaRefreshSiglus(ui *iaUI) {
 	active := ui.siglusActive && !ui.busy
-	for _, handle := range []uintptr{ui.siglusBrowse, ui.siglusProfile} {
+	for _, handle := range []uintptr{ui.siglusBrowse} {
 		if handle != 0 {
 			value := uintptr(0)
 			if active {
@@ -122,42 +121,12 @@ func iaSiglusSelect(ui *iaUI) {
 	iaRefreshSiglus(ui)
 }
 
-func iaParseSiglusProfile(profileText string) (int, error) {
-    profileText = strings.TrimSpace(profileText)
-    if strings.EqualFold(profileText, "AUTO") {
-        return -1, nil
-    }
-    value, err := strconv.Atoi(profileText)
-    if err != nil || value < 0 || value > 11 {
-        return 0, errors.New("IA_SIGLUS_PERFIL_INVALIDO")
-    }
-    return value, nil
-}
-
-func iaSiglusReadProfile(ui *iaUI) (int, error) {
-    if ui.siglusProfile == 0 {
-        return 0, errors.New("IA_SIGLUS_PERFIL_INVALIDO")
-    }
-    buffer := make([]uint16, 32)
-    count, _, _ := iaUser32.NewProc("GetWindowTextW").Call(
-        ui.siglusProfile,
-        uintptr(unsafe.Pointer(&buffer[0])),
-        uintptr(len(buffer)),
-    )
-    runtime.KeepAlive(buffer)
-    return iaParseSiglusProfile(syscall.UTF16ToString(buffer[:int(count)]))
-}
 
 func iaStartSiglus(ui *iaUI) {
 	if !ui.siglusActive || ui.busy || ui.siglusFile == "" {
 		return
 	}
-	profile, err := iaSiglusReadProfile(ui)
-	if err != nil {
-		iaSiglusLog(ui, "[IA_SIGLUS_PERFIL_INVALIDO] El perfil debe ser AUTO o un número entre 0 y 11.")
-		iaSet(ui.siglusStatus, "Selecciona AUTO o un perfil Siglus válido (0-11).")
-		return
-	}
+	profile := iaSiglusProfileAuto
 	question := "Se creará una copia completa del juego y se traducirán sus escenas con OPUS japonés e inglés a español. El juego original y sus Scene*.pck no se modificarán. Puede requerir espacio adicional y varios minutos. ¿Continuar?"
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
@@ -248,7 +217,7 @@ func iaSiglusFinish(ui *iaUI) {
 	code := iaSafeInstallCode(result)
 	iaSiglusLog(ui, "["+code+"]")
 	if code == "IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE" {
-		iaSet(ui.siglusStatus, "AUTO no pudo detectar el perfil: Scene*.pck no contiene fuentes originales. Introduce un perfil manual de 0 a 11 y vuelve a probar.")
+		iaSet(ui.siglusStatus, "La detección automática no pudo identificar el perfil de este juego. El original permanece intacto; copia el diagnóstico para revisar compatibilidad.")
 	} else {
 		iaSet(ui.siglusStatus, "La beta no pudo terminar. El original permanece intacto; revisa el diagnóstico.")
 	}

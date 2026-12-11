@@ -109,7 +109,6 @@ func iaNavigationCaption(id int) (string, bool) {
     case iaCmdMenuSRPG: return "SRPG", true
     case iaCmdMenuSiglus: return "SIGLUS", true
     case iaCmdMenuMore: return "+", true
-    case iaCmdMenuLess: return "−", true
     default: return "", false
     }
 }
@@ -133,7 +132,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
 
 func iaApplyControlFont(window uintptr,klass string,id int,title string){
     var font=iaThemeFontNormal
-    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuLess){
+    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore){
         font=iaThemeFontButton
     }
     if klass=="STATIC"&&font!=0{
@@ -156,15 +155,16 @@ func iaPaintWindow(hwnd uintptr){
     iaGetClientRect.Call(hwnd,uintptr(unsafe.Pointer(&bounds)))
     iaRectFill(hdc,bounds,iaThemeBrushPanel)
     iaRectFill(hdc,iaRect{Left:0,Top:0,Right:bounds.Right,Bottom:105},iaThemeBrushHeader)
-    iaRectFill(hdc,iaRect{Left:0,Top:105,Right:198,Bottom:bounds.Bottom},iaThemeBrushSide)
+    iaRectFill(hdc,iaRect{Left:0,Top:105,Right:380,Bottom:bounds.Bottom},iaThemeBrushSide)
     accent:=iaBrush(iaRGB(0,102,233))
     if accent!=0{
-        iaRectFill(hdc,iaRect{Left:198,Top:105,Right:bounds.Right,Bottom:110},accent)
+        iaRectFill(hdc,iaRect{Left:380,Top:105,Right:bounds.Right,Bottom:110},accent)
         iaDeleteObject.Call(accent)
     }
-    iaRectFill(hdc,iaRect{Left:216,Top:115,Right:bounds.Right-22,Bottom:bounds.Bottom-8},iaThemeBrushWhite)
-    iaRectFill(hdc,iaRect{Left:225,Top:660,Right:bounds.Right-36,Bottom:704},iaThemeBrushStatus)
+    iaRectFill(hdc,iaRect{Left:398,Top:115,Right:bounds.Right-22,Bottom:bounds.Bottom-8},iaThemeBrushWhite)
+    iaRectFill(hdc,iaRect{Left:395,Top:660,Right:bounds.Right-36,Bottom:704},iaThemeBrushStatus)
 }
+
 func iaColorControl(device,window uintptr)uintptr{
     ui:=&iaCurrentUI
     iaSetBkMode.Call(device,iaTransparent)
@@ -251,7 +251,7 @@ func iaDrawButton(param uintptr)bool{
         background=iaRGB(21,51,88)
         foreground=iaRGB(205,219,240)
     }
-    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuLess)){
+    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)){
         // Win32 ODS_DISABLED: visibly unavailable, not merely unclickable.
         background=iaRGB(219,227,238);foreground=iaRGB(91,106,127)
     }else if data.ItemState&1!=0{

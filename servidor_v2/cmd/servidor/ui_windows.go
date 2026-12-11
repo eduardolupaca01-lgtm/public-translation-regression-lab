@@ -23,6 +23,7 @@ const(
     iaWSBorder=0x00800000
     iaWSVScroll=0x00200000
     iaWSDisabled=0x08000000
+    iaContentOffset=170
     iaESMultiline=0x0004
     iaESReadOnly=0x0800
     iaESAutoVScroll=0x0040
@@ -73,7 +74,6 @@ const(
     iaCmdMenuSRPG=306
     iaCmdMenuSiglus=307
     iaCmdMenuMore=308
-    iaCmdMenuLess=309
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -157,8 +157,7 @@ type iaUI struct{
     jsonBtn uintptr
     unityRABtn uintptr
     flashBtn,srpgBtn uintptr
-    moreEnginesBtn,moreEnginesTailBtn,lessEnginesBtn uintptr
-    enginesExpanded bool
+    moreEnginesBtn uintptr
     unityRAActive bool
     unityRAInfo,unityRAInput,unityRABrowse,unityRAInstall,unityRACheck,unityRALogs,unityRAStatus,unityRARecover uintptr
     unityRAFile,unityRALogText string
@@ -176,7 +175,7 @@ type iaUI struct{
     renpyFile,renpyLogText,renpyResult string
     siglusBtn uintptr
     siglusActive bool
-    siglusInfo,siglusInput,siglusBrowse,siglusProfileLabel,siglusProfile,siglusInstall,siglusOpen,siglusLogs,siglusStatus uintptr
+    siglusInfo,siglusInput,siglusBrowse,siglusInstall,siglusOpen,siglusLogs,siglusStatus uintptr
     siglusFile,siglusLogText,siglusProgress,siglusResult,siglusResultGame string
     srpgActive bool
     srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
@@ -214,10 +213,27 @@ var iaCurrentUI iaUI
 // Flash, SRPG and SIGLUS pages; it never routes to RPG or to another engine.
 var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS"}
 
-func iaEngineMenuEntries(expanded bool) []string {
-    count:=5
-    if expanded { count=len(iaEngineMenuLabels) }
-    return append([]string(nil),iaEngineMenuLabels[:count]...)
+type iaEngineMenuItem struct {
+    Label string
+    X,Y,Width,Height int
+    Command int
+    Disabled bool
+}
+
+func iaEngineMenuLayout() []iaEngineMenuItem {
+    // SIGLUS occupies the first column directly beside REN'PY.
+    // All established engines remain in their original order in column two.
+    return []iaEngineMenuItem{
+        {Label:"SIGLUS",X:20,Y:127,Width:160,Height:54,Command:iaCmdMenuSiglus},
+        {Label:"REN'PY",X:200,Y:127,Width:160,Height:54,Command:iaCmdMenuRenpy},
+        {Label:"RPG",X:200,Y:197,Width:160,Height:54,Command:iaCmdMenuRPG},
+        {Label:"WEB",X:200,Y:267,Width:160,Height:54,Command:iaCmdMenuWEB},
+        {Label:"GODOT",X:200,Y:337,Width:160,Height:54,Command:iaCmdMenuGodot},
+        {Label:"UNITY",X:200,Y:407,Width:160,Height:54,Command:iaCmdMenuUnity},
+        {Label:"FLASH",X:200,Y:477,Width:160,Height:54,Command:iaCmdMenuFlash},
+        {Label:"SRPG",X:200,Y:547,Width:160,Height:54,Command:iaCmdMenuSRPG},
+        {Label:"+",X:200,Y:617,Width:160,Height:54,Command:iaCmdMenuMore,Disabled:true},
+    }
 }
 
 func iaEngineSectionName(section int) string {
@@ -227,6 +243,8 @@ func iaEngineSectionName(section int) string {
 
 func iaUTF16(s string)*uint16{return syscall.StringToUTF16Ptr(s)}
 func iaControl(parent uintptr,klass,title string,style uint32,x,y,width,height,id int)uintptr{
+    // Shift all content pages to make room for the second motor column.
+    if x>=230{x+=iaContentOffset}
     if klass=="BUTTON"{style|=0x0000000B} // BS_OWNERDRAW
     win,_,_:=iaCreateWindow.Call(0,uintptr(unsafe.Pointer(iaUTF16(klass))),
         uintptr(unsafe.Pointer(iaUTF16(title))),uintptr(style)|iaWSVisible|iaWSChild,
@@ -639,16 +657,6 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.srpgBtn{iaSwitchProgram(ui,6)}
         case iaCmdMenuSiglus:
             if lparam==ui.siglusBtn{iaSwitchProgram(ui,7)}
-        case iaCmdMenuMore:
-            if (lparam==ui.moreEnginesBtn||lparam==ui.moreEnginesTailBtn)&&!ui.busy {
-                ui.enginesExpanded=true
-                iaRefreshEngineMenu(ui)
-            }
-        case iaCmdMenuLess:
-            if lparam==ui.lessEnginesBtn&&!ui.busy {
-                ui.enginesExpanded=false
-                iaRefreshEngineMenu(ui)
-            }
         case iaCmdRenpyBrowse:
             if lparam==ui.renpyBrowse&&ui.renpyActive&&!ui.busy{iaRenpySelect(ui)}
         case iaCmdRenpyInstall:
@@ -891,18 +899,22 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
 }
 func iaCreateEngineMenu(ui *iaUI) {
     h:=ui.hwnd
-    row:=func(index int) int { return 127+index*70 }
-    ui.renpyBtn=iaControl(h,"BUTTON","REN'PY",0,20,row(0),169,54,iaCmdMenuRenpy)
-    ui.rpgBtn=iaControl(h,"BUTTON","RPG",0,20,row(1),169,54,iaCmdMenuRPG)
-    ui.webBtn=iaControl(h,"BUTTON","WEB",0,20,row(2),169,54,iaCmdMenuWEB)
-    ui.godotBtn=iaControl(h,"BUTTON","GODOT",0,20,row(3),169,54,iaCmdMenuGodot)
-    ui.unityRABtn=iaControl(h,"BUTTON","UNITY",0,20,row(4),169,54,iaCmdMenuUnity)
-    ui.flashBtn=iaControl(h,"BUTTON","FLASH",0,20,row(5),169,54,iaCmdMenuFlash)
-    ui.srpgBtn=iaControl(h,"BUTTON","SRPG",0,20,row(6),169,54,iaCmdMenuSRPG)
-    ui.siglusBtn=iaControl(h,"BUTTON","SIGLUS",0,20,row(7),169,54,iaCmdMenuSiglus)
-    ui.moreEnginesBtn=iaControl(h,"BUTTON","+",0,20,row(5),169,54,iaCmdMenuMore)
-    ui.moreEnginesTailBtn=iaControl(h,"BUTTON","+",0,20,row(8),169,54,iaCmdMenuMore)
-    ui.lessEnginesBtn=iaControl(h,"BUTTON","−",0,20,row(8),169,54,iaCmdMenuLess)
+    for _,item:=range iaEngineMenuLayout(){
+        style:=uint32(0)
+        if item.Disabled{style|=iaWSDisabled}
+        handle:=iaControl(h,"BUTTON",item.Label,style,item.X,item.Y,item.Width,item.Height,item.Command)
+        switch item.Label{
+        case "SIGLUS":ui.siglusBtn=handle
+        case "REN'PY":ui.renpyBtn=handle
+        case "RPG":ui.rpgBtn=handle
+        case "WEB":ui.webBtn=handle
+        case "GODOT":ui.godotBtn=handle
+        case "UNITY":ui.unityRABtn=handle
+        case "FLASH":ui.flashBtn=handle
+        case "SRPG":ui.srpgBtn=handle
+        case "+":ui.moreEnginesBtn=handle
+        }
+    }
     iaRefreshEngineMenu(ui)
 }
 
@@ -919,7 +931,7 @@ func runUI(){
     if reg==0{fmt.Fprintln(os.Stderr,"IA_VENTANA_NO_REGISTRADA");return}
     hwnd,_,_:=iaCreateWindow.Call(0,uintptr(unsafe.Pointer(className)),
         uintptr(unsafe.Pointer(iaUTF16("Servidor R47 — motores múltiples"))),iaWSOverlappedWindow,
-        100,60,1050,800,0,0,instance,0)
+        100,60,1240,800,0,0,instance,0)
     if hwnd==0{fmt.Fprintln(os.Stderr,"IA_NO_SE_PUEDE_ABRIR_VENTANA");return}
     ui:=&iaCurrentUI;ui.hwnd=hwnd
     ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R47",0,30,20,360,55,0)
@@ -953,7 +965,7 @@ func runUI(){
     iaCreateSiglusControls(ui)
     iaRefreshEngineMenu(ui)
     iaSwitchSection(ui,false)
-    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash, SRPG y SIGLUS. Cada motor tiene su página independiente.")
+    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG y SIGLUS. Menú de dos columnas; cada motor conserva su página independiente.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
     var msg iaMsg
     for {

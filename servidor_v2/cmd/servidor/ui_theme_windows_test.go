@@ -15,7 +15,6 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         iaCmdMenuSRPG: "SRPG",
         iaCmdMenuSiglus: "SIGLUS",
         iaCmdMenuMore: "+",
-        iaCmdMenuLess: "−",
     }
     for id, expected := range want {
         got, ok := iaNavigationCaption(id)
@@ -42,5 +41,37 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         if iaNavigationActive(iaCmdMenuRPG, &test.ui) {
             t.Fatalf("RPG must not appear active while engine button %d is selected", test.id)
         }
+    }
+}
+
+func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
+    layout := iaEngineMenuLayout()
+    if len(layout) != 9 {
+        t.Fatalf("expected eight engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
+    }
+    byName := map[string]iaEngineMenuItem{}
+    for _, item := range layout {
+        if _, exists := byName[item.Label]; exists {
+            t.Fatalf("duplicate menu label %q", item.Label)
+        }
+        byName[item.Label] = item
+    }
+    siglus, ok := byName["SIGLUS"]
+    if !ok { t.Fatal("SIGLUS is missing") }
+    renpy, ok := byName["REN'PY"]
+    if !ok { t.Fatal("REN'PY is missing") }
+    if siglus.X != 20 || renpy.X != 200 || siglus.Y != renpy.Y {
+        t.Fatalf("SIGLUS must be in the first column beside REN'PY: Siglus=%#v RenPy=%#v", siglus, renpy)
+    }
+    rightOrder := []string{"REN'PY", "RPG", "WEB", "GODOT", "UNITY", "FLASH", "SRPG", "+"}
+    for i, label := range rightOrder {
+        item, exists := byName[label]
+        if !exists { t.Fatalf("right column is missing %s", label) }
+        if item.X != 200 || item.Y != 127+i*70 {
+            t.Fatalf("%s has wrong right-column position: %#v", label, item)
+        }
+    }
+    if plus := byName["+"]; !plus.Disabled || plus.Command != iaCmdMenuMore {
+        t.Fatalf("+ must remain a disabled placeholder, got %#v", plus)
     }
 }

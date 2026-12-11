@@ -33,25 +33,15 @@ func iaRefreshRenpy(ui *iaUI){
  }
 }
 func iaRefreshEngineMenu(ui *iaUI) {
-    show:=func(handle uintptr,visible bool){
-        if handle==0{return}
-        value:=uintptr(0)
-        if visible{value=5}
-        iaShowWindow.Call(handle,value)
+    for _,handle:=range []uintptr{ui.siglusBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn}{
+        if handle==0{continue}
+        iaShowWindow.Call(handle,5)
         iaInvalidateRect.Call(handle,0,1)
     }
-    activeExtra:=ui.flashActive||ui.srpgActive||ui.siglusActive
-    show(ui.renpyBtn,true)
-    show(ui.rpgBtn,true)
-    show(ui.webBtn,true)
-    show(ui.godotBtn,true)
-    show(ui.unityRABtn,true)
-    show(ui.flashBtn,ui.enginesExpanded||ui.flashActive)
-    show(ui.srpgBtn,ui.enginesExpanded||ui.srpgActive)
-    show(ui.siglusBtn,ui.enginesExpanded||ui.siglusActive)
-    show(ui.moreEnginesBtn,!ui.enginesExpanded&&!activeExtra)
-    show(ui.moreEnginesTailBtn,!ui.enginesExpanded&&activeExtra)
-    show(ui.lessEnginesBtn,ui.enginesExpanded)
+    if ui.moreEnginesBtn!=0{
+        iaEnableWindow.Call(ui.moreEnginesBtn,0)
+        iaInvalidateRect.Call(ui.moreEnginesBtn,0,1)
+    }
 }
 
 func iaSwitchRenpy(ui *iaUI){iaSwitchProgram(ui,0)}
@@ -77,7 +67,7 @@ func iaSwitchProgram(ui *iaUI,section int){
     for _,h:=range []uintptr{ui.unityRAInfo,ui.unityRAInput,ui.unityRABrowse,ui.unityRAInstall,ui.unityRACheck,ui.unityRALogs,ui.unityRAStatus,ui.unityRARecover}{show(h,section==4)}
     for _,h:=range []uintptr{ui.flashInfo,ui.flashInput,ui.flashBrowse,ui.flashInstall,ui.flashCheck,ui.flashLogs,ui.flashStatus,ui.flashRestore}{show(h,section==5)}
     for _,h:=range []uintptr{ui.srpgInfo,ui.srpgInput,ui.srpgBrowse,ui.srpgInstall,ui.srpgCheck,ui.srpgLogs,ui.srpgStatus,ui.srpgRestore}{show(h,section==6)}
-    for _,h:=range []uintptr{ui.siglusInfo,ui.siglusInput,ui.siglusBrowse,ui.siglusProfileLabel,ui.siglusProfile,ui.siglusInstall,ui.siglusOpen,ui.siglusLogs,ui.siglusStatus}{show(h,section==7)}
+    for _,h:=range []uintptr{ui.siglusInfo,ui.siglusInput,ui.siglusBrowse,ui.siglusInstall,ui.siglusOpen,ui.siglusLogs,ui.siglusStatus}{show(h,section==7)}
     if ui.sectionLabel!=0{iaSet(ui.sectionLabel,iaEngineSectionName(section))}
     iaRefreshEngineMenu(ui)
     iaRefreshRPGActions(ui)
@@ -88,7 +78,7 @@ func iaSwitchProgram(ui *iaUI,section int){
     iaRefreshFlash(ui)
     iaRefreshSRPG(ui)
     iaRefreshSiglus(ui)
-    for _,h:=range []uintptr{ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.siglusBtn,ui.moreEnginesBtn,ui.moreEnginesTailBtn,ui.lessEnginesBtn,ui.hwnd}{
+    for _,h:=range []uintptr{ui.siglusBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn,ui.hwnd}{
         if h!=0{iaInvalidateRect.Call(h,0,1)}
     }
 }

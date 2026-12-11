@@ -57,48 +57,9 @@ func TestWinProcSelectorCancelKeepsWindowAlive(t *testing.T){
     }
 }
 
-func TestExpandedEngineMenuPreservesEveryMotor(t *testing.T) {
-    want := []string{"REN'PY", "RPG", "WEB", "GODOT", "UNITY", "FLASH", "SRPG", "SIGLUS"}
-    got := iaEngineMenuEntries(true)
-    if len(got) != len(want) {
-        t.Fatalf("expanded menu has %d engines; want %d: %#v", len(got), len(want), got)
-    }
-    for i := range want {
-        if got[i] != want[i] {
-            t.Fatalf("expanded menu engine %d = %q; want %q", i, got[i], want[i])
-        }
-    }
-    collapsed := iaEngineMenuEntries(false)
-    if len(collapsed) != 5 {
-        t.Fatalf("collapsed menu must show the original five engines, got %#v", collapsed)
-    }
-    for i := 0; i < 5; i++ {
-        if collapsed[i] != want[i] {
-            t.Fatalf("collapsed menu engine %d = %q; want %q", i, collapsed[i], want[i])
-        }
+func TestSiglusUsesInternalAutomaticProfile(t *testing.T) {
+    if iaSiglusProfileAuto != -1 {
+        t.Fatalf("Siglus must use the internal automatic profile, got %d", iaSiglusProfileAuto)
     }
 }
 
-func TestSiglusProfileAcceptsAutoAndSupportedProfiles(t *testing.T) {
-    cases := []struct {
-        input string
-        want  int
-    }{
-        {"AUTO", -1},
-        {"auto", -1},
-        {"  AUTO  ", -1},
-        {"0", 0},
-        {"11", 11},
-    }
-    for _, test := range cases {
-        got, err := iaParseSiglusProfile(test.input)
-        if err != nil || got != test.want {
-            t.Fatalf("profile %q: got %d, err %v; want %d", test.input, got, err, test.want)
-        }
-    }
-    for _, input := range []string{"", "-1", "12", "manual"} {
-        if _, err := iaParseSiglusProfile(input); err == nil || err.Error() != "IA_SIGLUS_PERFIL_INVALIDO" {
-            t.Fatalf("profile %q must be rejected, got %v", input, err)
-        }
-    }
-}
