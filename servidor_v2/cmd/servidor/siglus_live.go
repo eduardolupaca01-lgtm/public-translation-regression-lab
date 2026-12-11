@@ -11,9 +11,9 @@ import (
 
 // siglusRunLiveProbe launches the original game through the native x86 hook.
 // It waits until the game closes; the selected game folder is never copied.
-func siglusRunLiveProbe(engineEXE, cacheRoot string, pkg *packageReader,
+func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	progress func(string)) error {
-	worker, _, launcher, _, err := siglusEnsureLiveRuntime(pkg)
+	worker, _, launcher, _, cacheRoot, err := siglusVerifyLiveInstallation(engineEXE, pkg)
 	if err != nil {
 		return err
 	}
