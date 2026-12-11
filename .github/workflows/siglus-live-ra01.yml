@@ -65,7 +65,7 @@ jobs:
             $sourceFiles=@(Get-ChildItem -LiteralPath "cmd/servidor" -Filter "*.go" -File |
               Where-Object { $_.Name -notlike "*_test.go" -and $_.Name -notlike "*_other.go" } |
               ForEach-Object { $_.FullName })
-            foreach($test in @("siglus_test.go","siglus_live_prepare_test.go","siglus_live_install_test.go","ui_selector_windows_test.go","ui_theme_windows_test.go")) {
+            foreach($test in @("siglus_test.go","siglus_live_prepare_test.go","siglus_live_install_test.go","siglus_live_real_package_test.go","ui_selector_windows_test.go","ui_theme_windows_test.go")) {
               $sourceFiles += (Join-Path (Get-Location) ("cmd/servidor/"+$test))
             }
             go test -count=1 -v -timeout=10m @sourceFiles
