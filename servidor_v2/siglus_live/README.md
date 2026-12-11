@@ -13,16 +13,19 @@ separate from the existing PCK translator.
   glyph-count, pen-advance and mwnd.print caller invariants all agree.
 - Captures the UTF-16 text passed to the engine and the caller RVA.
 - Writes local JSONL diagnostics to %TEMP%\IA-SIGLUS-LIVE-<pid>.jsonl.
-- Calls the original engine function with the original arguments unchanged.
+- Calls the original engine function after capture; with the RA02 worker
+  configured, its first string argument is replaced only when a validated
+  Spanish translation is ready. Otherwise the original string is passed through.
 
 The current capture path covers dialogue, names embedded in a message and
 backlog text. The standalone speaker-name window and choice items use separate
 glyph-layout paths; those are not captured by this first hook and must be
 added before a complete in-game translation claim.
 
-The hook is observational. It does not replace text, hide glyphs, modify
-Scene*.pck, write into the game directory, or alter save data. If the
-executable is not recognized, the DLL stays passive and the game still starts.
+In capture-only mode the hook is observational. With the RA02 worker configured
+it performs a bounded replacement of recognized msg::add_msg strings; it does
+not rewrite Scene*.pck, write into the game directory, or alter save data. If
+the executable is not recognized, the DLL stays passive and the game still starts.
 
 ## Build
 
