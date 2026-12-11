@@ -95,45 +95,6 @@ bool ReadEngineString(const void* object, CaptureEvent& event) {
     return true;
 }
 
-std::string JsonEscape(const std::string& value) {
-    static const char hex[] = "0123456789abcdef";
-    std::string escaped;
-    escaped.reserve(value.size() + 16);
-    for (unsigned char c : value) {
-        switch (c) {
-            case '"': escaped += "\\\""; break;
-            case '\\': escaped += "\\\\"; break;
-            case '\b': escaped += "\\b"; break;
-            case '\f': escaped += "\\f"; break;
-            case '\n': escaped += "\\n"; break;
-            case '\r': escaped += "\\r"; break;
-            case '\t': escaped += "\\t"; break;
-            default:
-                if (c < 0x20) {
-                    escaped += "\\u00";
-                    escaped += hex[(c >> 4) & 0x0f];
-                    escaped += hex[c & 0x0f];
-                } else {
-                    escaped += static_cast<char>(c);
-                }
-        }
-    }
-    return escaped;
-}
-
-bool WideToUtf8(const wchar_t* text, std::size_t length, std::string& output) {
-    if (!text || length == 0 || length > kMaxTextChars) return false;
-    const int needed = WideCharToMultiByte(
-        CP_UTF8, WC_ERR_INVALID_CHARS, text, static_cast<int>(length),
-        nullptr, 0, nullptr, nullptr);
-    if (needed <= 0 || needed > 16384) return false;
-    output.resize(static_cast<std::size_t>(needed));
-    const int written = WideCharToMultiByte(
-        CP_UTF8, WC_ERR_INVALID_CHARS, text, static_cast<int>(length),
-        output.data(), needed, nullptr, nullptr);
-    return written == needed;
-}
-
 void WriteLine(const std::string& line) {
     if (g_log_file == INVALID_HANDLE_VALUE) return;
     AcquireSRWLockExclusive(&g_file_lock);
@@ -158,9 +119,6 @@ void WriteStatus(const char* status, const char* reason,
 }
 
 void WriteCapture(const CaptureEvent& event) {
-    std::string utf8;
-    if (!WideToUtf8(event.text, event.length, utf8)) return;
-
     const auto role = static_cast<ia::siglus_live::TextRole>(event.role);
     std::ostringstream row;
     row << "{\"type\":\"text\",\"seq\":" << event.sequence
@@ -169,8 +127,9 @@ void WriteCapture(const CaptureEvent& event) {
         << ",\"caller_rva\":\"0x" << std::hex << std::setw(8)
         << std::setfill('0') << event.callsite_rva << std::dec << "\""
         << ",\"role\":\"" << ia::siglus_live::RoleName(role) << "\""
+        << ",\"length\":" << event.length
         << ",\"truncated\":" << (event.truncated ? "true" : "false")
-        << ",\"text\":\"" << JsonEscape(utf8) << "\"}\n";
+        << "}\n";
     WriteLine(row.str());
 }
 
