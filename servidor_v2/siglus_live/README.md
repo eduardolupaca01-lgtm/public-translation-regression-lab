@@ -29,21 +29,31 @@ a game-scoped persistent translation memory and a local IPC protocol.
 
 ## Preparation and source preservation
 
-The Go preparation step has a 25-second budget. It reads the original
-Scene*.pck files into a disposable user-cache workspace, extracts DAT maps,
-and translates eligible text into the existing SQLite memory. It uses
-extraction and map-export operations only: it does not apply maps, repack PCK
-files, write into the game folder, or create a second game folder.
+The UI's preparation action installs an owned sidecar in the same game folder:
+SIGLUS IA.exe and siglus-live-hook.dll sit beside the original executable,
+while the worker, SceneScript utility and OPUS models live under
+IA Traductora/SIGLUS/engine. A receipt records hashes and the selected engine.
+The restore action removes only those owned files and leaves the game EXE,
+Scene*.pck files, saves and SQLite translation memory untouched.
 
-When the game is opened, the native worker loads the Japanese model and
-publishes a bounded snapshot before the launcher releases the game's main
-thread. This second model/cache startup gate also waits for up to 25 seconds.
-If it expires, the game still starts with the hook installed when the engine
-signature is recognized; cache misses remain queued while the worker warms.
-Therefore total first-run preparation can exceed 25 seconds.
+When the user opens the game, the UI reads the original Scene*.pck files into a
+temporary workspace under IA Traductora/SIGLUS/.local, extracts DAT maps and
+translates eligible text into the game-scoped SQLite memory. This preparation
+has a 25-second budget. It uses extraction and map-export operations only: it
+does not apply maps, repack PCK files, replace the original game executable,
+or create a second game folder. Completed batches remain in memory if the
+25-second budget expires.
 
-All original game files and save data remain in place. The runtime, models and
-SQLite memory are stored outside the game under the user's cache directory.
+The native worker loads the existing memory snapshot before the game resumes;
+OPUS models are lazy-loaded on the worker thread only when a cache miss needs
+translation. The game thread never waits for model initialization or named-pipe
+I/O. A cache hit is substituted immediately. A cache miss is shown in its
+original language on the first occurrence, translated in the background, and
+substituted on later occurrences.
+
+Runtime files and the LIVE session snapshot are stored in the game's
+IA Traductora/SIGLUS sidecar. SQLite memory is stored in the game's
+IA Traductora/.local/SiglusBeta namespace and is preserved by restore.
 
 ## Current coverage and limits
 
@@ -83,17 +93,22 @@ Use Visual Studio x86 developer tools and CMake:
     cmake --build build/siglus-live --config Release
     ctest --test-dir build/siglus-live -C Release --output-on-failure
 
-The package contains:
-- siglus-live/SIGLUS-LIVE-PROBE.exe
-- siglus-live/siglus-live-hook.dll
-- siglus/IATraductoraSiglus.exe
-- the pinned siglus-ssu.exe, notices and OPUS models.
+The server package contains:
+- siglus-live/SIGLUS-LIVE-PROBE.exe (installed as SIGLUS IA.exe beside the game);
+- siglus-live/siglus-live-hook.dll (installed beside the game);
+- siglus/IATraductoraSiglus.exe and siglus/siglus-ssu.exe (installed in the
+  sidecar engine folder);
+- the notices and Japanese/English OPUS models.
 
-The normal SIGLUS UI prepares the game's cache and launches the original game
-through the native probe. For a manual diagnostic run, place the launcher and
-hook DLL together and pass the worker and game-specific cache root:
+The normal SIGLUS UI installs the sidecar, prewarms the original Scene*.pck
+text for up to 25 seconds, and starts the original game through SIGLUS IA.exe.
+After installation, the user can also double-click SIGLUS IA.exe in the game
+folder; it reads IA Traductora/SIGLUS/engine.txt to find the original engine
+and launches it with the native hook. For a manual diagnostic run before
+sidecar installation, place the probe and hook together and pass the worker
+and game-root cache path:
 
-    .\SIGLUS-LIVE-PROBE.exe "C:\Games\Example\SiglusEngine_SteamEN.exe" --worker "C:\IA\Siglus\engine\IATraductoraSiglus.exe" --cache-root "C:\Users\User\AppData\Local\IA Traductora\SiglusBeta\<game-hash>"
+    .\SIGLUS-LIVE-PROBE.exe "C:\Games\Example\SiglusEngine_SteamEN.exe" --worker "C:\Games\Example\IA Traductora\SIGLUS\engine\IATraductoraSiglus.exe" --cache-root "C:\Games\Example"
 
 The launcher reports whether injection, hook installation and worker warm-up
 succeeded. Its diagnostic JSONL is written under %TEMP%; it contains
@@ -104,7 +119,8 @@ structural status and call-site information, not raw dialogue text.
 The native hook calls the original engine function with the original
 arguments whenever the signature is unknown, the worker is unavailable, a
 translation is rejected, or no cache hit exists. The adapter does not patch
-the game executable, modify Scene*.pck, rewrite Gameexe*.dat, change saves,
-or publish a translated copy. A synthetic test passing is not a claim that
+the original game executable, modify Scene*.pck, rewrite Gameexe*.dat, change
+saves, or publish a translated copy. It adds only the owned SIGLUS IA.exe,
+siglus-live-hook.dll and IA Traductora/SIGLUS sidecar files. A synthetic test passing is not a claim that
 every SiglusEngine build is compatible; the complete game still needs an
 authorized end-to-end test.
