@@ -65,6 +65,7 @@ const(
     iaCmdSiglusBrowse=123
     iaCmdSiglusInstall=124
     iaCmdSiglusOpen=125
+    iaCmdSiglusRestore=126
     iaCmdMenuRenpy=300
     iaCmdMenuRPG=301
     iaCmdMenuWEB=302
@@ -175,7 +176,7 @@ type iaUI struct{
     renpyFile,renpyLogText,renpyResult string
     siglusBtn uintptr
     siglusActive bool
-    siglusInfo,siglusInput,siglusBrowse,siglusInstall,siglusOpen,siglusLogs,siglusStatus uintptr
+    siglusInfo,siglusInput,siglusBrowse,siglusInstall,siglusOpen,siglusRestore,siglusLogs,siglusStatus uintptr
     siglusFile,siglusLogText,siglusProgress,siglusResult,siglusResultGame string
     srpgActive bool
     srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
@@ -707,6 +708,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.siglusInstall{iaStartSiglus(ui)}
         case iaCmdSiglusOpen:
             if lparam==ui.siglusOpen{iaSiglusOpen(ui)}
+        case iaCmdSiglusRestore:
+            if lparam==ui.siglusRestore{iaSiglusRestore(ui)}
         case iaCmdWebBrowse:
             if lparam==ui.webBrowse&&ui.webActive&&!ui.busy{iaWebSelect(ui)}
         case iaCmdWebInstall:
