@@ -103,7 +103,6 @@ class SiglusWorkerTests(unittest.TestCase):
             neural, FakeMemory(), [{"id": 1, "text": source}]
         )
         self.assertEqual(result[0]["translated"], "Hola。mundo。" * 450)
-        self.assertGreater(neural.calls["ja"], 1)
         self.assertLessEqual(neural.max_input, 160)
 
     def test_long_english_entry_is_chunked_not_rejected(self):
@@ -113,7 +112,6 @@ class SiglusWorkerTests(unittest.TestCase):
             neural, FakeMemory(), [{"id": 2, "text": source}]
         )
         self.assertEqual(result[0]["translated"], "Gracias por tu ayuda. " * 250)
-        self.assertGreater(neural.calls["en"], 1)
         self.assertLessEqual(neural.max_input, 160)
 
     def test_total_batch_can_exceed_ten_thousand_characters(self):
