@@ -119,6 +119,7 @@ jobs:
               Where-Object { $_.Name -notlike "*_test.go" -and $_.Name -notlike "*_other.go" } |
               ForEach-Object { $_.FullName })
             $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_test.go")
+            $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/ui_selector_windows_test.go")
             go test -count=1 -v -timeout=10m @sourceFiles
             if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_GO_TEST_FAIL" }
           } finally { Pop-Location }
