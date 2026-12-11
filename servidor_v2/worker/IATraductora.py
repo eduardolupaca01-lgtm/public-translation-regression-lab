@@ -1769,13 +1769,7 @@ def main():
             if (args.siglus_live_pipe is None or args.siglus_cache_root is None or
                 args.siglus_batch or args.unity_ra_exe is not None or
                 args.unity_ra_session is not None or args.game_root is not None or
-                args.halva_content is not None or args.web_root is not None or
-                args.renpy_root is not None or args.renpy_session is not None or
-                args.godot_root is not None or args.godot_session is not None or
-                args.godot_legacy_launch is not None or args.godot_prepare is not None or
-                args.parent_pid != 0 or args.rpgxp_lab or args.mv_json_pilot or
-                args.mv_json_direct or args.check_models or args.web_no_browser or
-                args.diagnostic_file is not None or args.siglus_cache_root.is_symlink() or
+                args.siglus_cache_root.is_symlink() or
                 not args.siglus_cache_root.is_dir()):
                 raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
             _run_siglus_live(args.siglus_live_pipe, args.siglus_cache_root, engine)
