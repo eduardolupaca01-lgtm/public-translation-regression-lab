@@ -29,12 +29,14 @@ class FakeMemory:
 class FakeNeural:
     def __init__(self):
         self.calls = {"ja": 0, "en": 0}
+        self.inputs = {"ja": [], "en": []}
         self.max_input = 0
 
     def translate_many(self, lang, texts):
         if lang not in self.calls:
             raise AssertionError(f"unexpected language: {lang}")
         self.calls[lang] += 1
+        self.inputs[lang].extend(texts)
         self.max_input = max(self.max_input, *(len(text) for text in texts))
         if len(texts) > 6:
             raise AssertionError("OPUS batches must contain at most six chunks")
@@ -61,6 +63,17 @@ class SiglusWorkerTests(unittest.TestCase):
         )
         self.assertEqual(result, [{"id": 7, "translated": r"Hola%s\n{player}"}])
         self.assertEqual(neural.calls["ja"], 1)
+        self.assertEqual(neural.calls["en"], 0)
+        self.assertEqual(neural.inputs["ja"], ["こんにちは"])
+
+    def test_double_backslash_escape_is_preserved_without_sending_it_to_opus(self):
+        neural = FakeNeural()
+        source = r"こんにちは%s\\n{player}"
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 8, "text": source}]
+        )
+        self.assertEqual(result, [{"id": 8, "translated": r"Hola%s\\n{player}"}])
+        self.assertEqual(neural.inputs["ja"], ["こんにちは"])
         self.assertEqual(neural.calls["en"], 0)
 
     def test_english_uses_english_to_spanish_model(self):

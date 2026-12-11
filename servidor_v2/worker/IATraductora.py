@@ -218,7 +218,7 @@ SIGLUS_MAX_TEXT=100000
 SIGLUS_CHUNK_CHARS=160
 SIGLUS_CACHE_SCHEMA='siglus-v1'
 _SIGLUS_PLACEHOLDER_RE=re.compile(
-    r"\r\n|\r|\n|\t|\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|"
+    r"\r\n|\r|\n|\t|\\\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|"
     r"\\.|%[0-9]*\$?[+#0\- ]*(?:[0-9]+)?(?:\.[0-9]+)?[hlLzjt]*[diuoxXfFeEgGaAcspn%]|"
     r"\{[^{}\r\n]{1,80}\}|<[^<>\r\n]{1,80}>"
 )
@@ -260,6 +260,20 @@ def _siglus_language(text):
     if latin:
         return "en"
     return None
+
+
+def _split_siglus_placeholders(text):
+    """Keep engine control tokens out of OPUS input and reinsert them verbatim."""
+    parts=[]
+    start=0
+    for match in _SIGLUS_PLACEHOLDER_RE.finditer(text):
+        if match.start()>start:
+            parts.append((False,text[start:match.start()]))
+        parts.append((True,match.group(0)))
+        start=match.end()
+    if start<len(text):
+        parts.append((False,text[start:]))
+    return parts or [(False,text)]
 
 
 def _split_siglus_long_piece(text,limit):
@@ -439,51 +453,50 @@ def translate_siglus_batch(neural,memory,items):
         normalized.append((ident,text))
 
     segments_by_id={}
-    item_errors={}
     pending_by_lang={"ja":[],"en":[]}
     pending_lookup={}
 
     for ident,source in normalized:
         segments=[]
         for chunk,glue in _split_siglus_text(source):
-            lang=_siglus_language(chunk)
-            if lang is None:
-                segments.append({"translated":chunk,"glue":glue})
-                continue
-            key=hashlib.sha256((SIGLUS_CACHE_SCHEMA+"\0"+lang+"\0"+chunk).encode("utf-8")).hexdigest()
-            cached=memory.get(key,lang,chunk)
-            if cached is not None:
-                segments.append({"translated":cached,"glue":glue})
-                continue
-            lookup=(lang,key)
-            piece=pending_lookup.get(lookup)
-            if piece is None:
-                try:
-                    prepared,placeholders=_protect_siglus_placeholders(chunk)
-                except ValueError as exc:
-                    item_errors[ident]=str(exc)
-                    break
-                piece={
-                    "key":key,
-                    "lang":lang,
-                    "source":chunk,
-                    "prepared":prepared,
-                    "placeholders":placeholders,
-                    "translated":None,
-                    "error":None,
-                }
-                pending_lookup[lookup]=piece
-                pending_by_lang[lang].append(piece)
-            segments.append({"piece":piece,"glue":glue})
+            for is_placeholder,run in _split_siglus_placeholders(chunk):
+                if is_placeholder:
+                    segments.append({"translated":run,"glue":""})
+                    continue
+                lang=_siglus_language(run)
+                if lang is None:
+                    segments.append({"translated":run,"glue":""})
+                    continue
+                key=hashlib.sha256((SIGLUS_CACHE_SCHEMA+"\\0"+lang+"\\0"+run).encode("utf-8")).hexdigest()
+                cached=memory.get(key,lang,run)
+                if cached is not None:
+                    segments.append({"translated":cached,"glue":""})
+                    continue
+                lookup=(lang,key)
+                piece=pending_lookup.get(lookup)
+                if piece is None:
+                    piece={
+                        "key":key,
+                        "lang":lang,
+                        "source":run,
+                        "translated":None,
+                        "error":None,
+                    }
+                    pending_lookup[lookup]=piece
+                    pending_by_lang[lang].append(piece)
+                segments.append({"piece":piece,"glue":""})
+            if segments:
+                segments[-1]["glue"]+=glue
         segments_by_id[ident]=segments
 
     # CT2's native batch contract is six items. A long DAT string may create
     # many chunks; stream them in bounded batches without a game-wide cap.
+    # Format variables, escape sequences and markup never enter the neural model.
     for lang,pieces in pending_by_lang.items():
         for offset in range(0,len(pieces),6):
             batch=pieces[offset:offset+6]
             try:
-                generated=neural.translate_many(lang,[piece["prepared"] for piece in batch])
+                generated=neural.translate_many(lang,[piece["source"] for piece in batch])
             except Exception as exc:
                 if getattr(neural,"siglus_diagnostics",False) and not str(exc).startswith("IA_SIGLUS_"):
                     raise RuntimeError(_siglus_exception_code("PIPELINE",exc)) from None
@@ -494,11 +507,7 @@ def translate_siglus_batch(neural,memory,items):
                 if candidate is None:
                     piece["error"]="IA_QUALITY_ALL_CANDIDATES_REJECTED"
                     continue
-                try:
-                    translated=_restore_siglus_placeholders(candidate,piece["placeholders"])
-                except ValueError as exc:
-                    piece["error"]=str(exc)
-                    continue
+                translated=candidate
                 reason=native_quality_reason(lang,piece["source"],translated)
                 if reason:
                     piece["error"]=reason
@@ -510,9 +519,6 @@ def translate_siglus_batch(neural,memory,items):
 
     output=[]
     for ident,_ in normalized:
-        if ident in item_errors:
-            output.append({"id":ident,"error":item_errors[ident]})
-            continue
         segments=segments_by_id.get(ident,[])
         failed=next((segment["piece"]["error"] for segment in segments
                      if "piece" in segment and segment["piece"]["error"]),None)
@@ -529,7 +535,6 @@ def translate_siglus_batch(neural,memory,items):
         else:
             output.append({"id":ident,"translated":translated})
     return output
-
 
 def _run_siglus_batch(cache_root,engine):
     if cache_root.is_symlink() or not cache_root.is_dir():
