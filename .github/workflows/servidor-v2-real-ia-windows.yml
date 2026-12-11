@@ -128,6 +128,7 @@ jobs:
               ForEach-Object { $_.FullName })
             $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_test.go")
             $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_live_prepare_test.go")
+            $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/siglus_live_install_test.go")
             $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/ui_selector_windows_test.go")
             $sourceFiles += (Join-Path (Get-Location) "cmd/servidor/ui_theme_windows_test.go")
             go test -count=1 -v -timeout=10m @sourceFiles

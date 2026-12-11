@@ -22,6 +22,7 @@ func writeSiglusLivePEFixture(t *testing.T, filename string) {
 }
 
 func TestSiglusLiveCacheIsExternalAndBoundToGameHashes(t *testing.T) {
+	withSiglusLiveCache(t)
 	game := t.TempDir()
 	engine := filepath.Join(game, "SiglusEngine.exe")
 	scene := filepath.Join(game, "Scene.pck")

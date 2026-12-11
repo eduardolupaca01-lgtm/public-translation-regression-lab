@@ -17,6 +17,9 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	if err != nil {
 		return err
 	}
+	if err = siglusEnsureGameClosed(engineEXE); err != nil {
+		return err
+	}
 	command := exec.Command(
 		launcher,
 		engineEXE,

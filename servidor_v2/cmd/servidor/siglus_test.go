@@ -86,7 +86,7 @@ func TestSiglusRuntimeFilesRequiresPinnedAssets(t *testing.T) {
 	}
 	names := []string{
 		siglusPackageWorker, siglusPackageCLI,
-		siglusPackageLiveProbe, siglusPackageLiveHook,
+		siglusPackageLiveProbe, siglusPackageLiveHook, siglusPackageLiveLicense,
 		"models/opus_ja_es/model.bin", "models/opus_ja_es/config.json",
 		"models/opus_ja_es/source.spm", "models/opus_ja_es/target.spm",
 		"models/opus_ja_es/OPUS_LICENSE.txt",

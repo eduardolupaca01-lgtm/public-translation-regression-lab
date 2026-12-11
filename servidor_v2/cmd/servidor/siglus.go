@@ -28,13 +28,16 @@ const (
 	siglusPackageCLI       = "siglus/siglus-ssu.exe"
 	siglusPackageLicense   = "siglus/LICENSE.txt"
 	siglusPackageNotice    = "siglus/NOTICE.txt"
-	siglusPackageLiveProbe = "siglus-live/SIGLUS-LIVE-PROBE.exe"
-	siglusPackageLiveHook  = "siglus-live/siglus-live-hook.dll"
+	siglusPackageLiveProbe   = "siglus-live/SIGLUS-LIVE-PROBE.exe"
+	siglusPackageLiveHook    = "siglus-live/siglus-live-hook.dll"
+	siglusPackageLiveLicense = "siglus-live/MINHOOK-LICENSE.txt"
 	siglusRuntimeSchema    = "ia-traductora-siglus-runtime-v1"
 	siglusBetaInfoFilename = "SIGLUS-BETA-INFO.txt"
 	siglusWorkPrefix       = ".siglus-beta-work-"
 	siglusRuntimeVersion   = "0.5.10"
 )
+
+var siglusUserCacheDir = os.UserCacheDir
 
 type siglusRuntimeManifest struct {
 	Schema      string
@@ -104,7 +107,8 @@ func siglusRuntimeFiles(pkg *packageReader) ([]string, map[string]string, string
 		pkg.files[siglusPackageNotice] == nil {
 		return nil, nil, "", errors.New("IA_SIGLUS_MOTOR_NO_INCLUIDO")
 	}
-	if pkg.files[siglusPackageLiveProbe] == nil || pkg.files[siglusPackageLiveHook] == nil {
+	if pkg.files[siglusPackageLiveProbe] == nil || pkg.files[siglusPackageLiveHook] == nil ||
+		pkg.files[siglusPackageLiveLicense] == nil {
 		return nil, nil, "", errors.New("IA_SIGLUS_LIVE_RUNTIME_NO_INCLUIDO")
 	}
 	required := []string{
@@ -112,6 +116,7 @@ func siglusRuntimeFiles(pkg *packageReader) ([]string, map[string]string, string
 		siglusPackageCLI,
 		siglusPackageLiveProbe,
 		siglusPackageLiveHook,
+		siglusPackageLiveLicense,
 		"models/opus_ja_es/model.bin",
 		"models/opus_ja_es/config.json",
 		"models/opus_ja_es/source.spm",
@@ -133,6 +138,7 @@ func siglusRuntimeFiles(pkg *packageReader) ([]string, map[string]string, string
 	for name, digest := range pkg.manifest.Files {
 		if name == siglusPackageWorker || name == siglusPackageCLI ||
 			name == siglusPackageLiveProbe || name == siglusPackageLiveHook ||
+			name == siglusPackageLiveLicense ||
 			strings.HasPrefix(name, "models/") {
 			if pkg.files[name] == nil || len(digest) != 64 {
 				return nil, nil, "", errors.New("IA_SIGLUS_MANIFIESTO_INVALIDO")
@@ -165,6 +171,9 @@ func siglusRuntimeRelative(name string) string {
 	}
 	if name == siglusPackageLiveHook {
 		return "siglus-live-hook.dll"
+	}
+	if name == siglusPackageLiveLicense {
+		return "MINHOOK-LICENSE.txt"
 	}
 	return name
 }
@@ -235,7 +244,7 @@ func siglusEnsureRuntime(pkg *packageReader) (worker, cli string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	cache, err := os.UserCacheDir()
+	cache, err := siglusUserCacheDir()
 	if err != nil || cache == "" {
 		return "", "", errors.New("IA_SIGLUS_RUNTIME_CACHE_NO_DISPONIBLE")
 	}
@@ -895,7 +904,7 @@ func siglusUniqueDestination(root string) (string, error) {
 }
 
 func siglusCacheRoot(detection siglusDetection) (string, error) {
-	cache, err := os.UserCacheDir()
+	cache, err := siglusUserCacheDir()
 	if err != nil || cache == "" {
 		return "", errors.New("IA_SIGLUS_CACHE_NO_DISPONIBLE")
 	}
