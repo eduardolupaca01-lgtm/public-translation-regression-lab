@@ -1,0 +1,22 @@
+name: SIGLUS workflow syntax gate
+
+on:
+  push:
+    branches:
+      - feature/siglus-live-ra01-probe
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.2"
+      - name: Validate SIGLUS and full-server workflow syntax
+        run: |
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/servidor-v2-real-ia-windows.yml .github/workflows/siglus-live-ra01.yml
