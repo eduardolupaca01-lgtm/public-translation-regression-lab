@@ -326,7 +326,7 @@ void CaptureAddMsg(void* self, void* /*edx*/,
         }
 
         std::wstring translated;
-        if (g_live.Translate(
+        if (!event.truncated && g_live.Translate(
                 event.sequence,
                 static_cast<ia::siglus_live::TextRole>(event.role),
                 event.text, event.length, translated)) {
