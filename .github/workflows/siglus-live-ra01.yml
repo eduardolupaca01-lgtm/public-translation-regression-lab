@@ -23,7 +23,7 @@ jobs:
         run: ./siglus-live-signature-test
       - name: Check live worker protocol and Python syntax
         run: |
-          python -m py_compile servidor_v2/worker/IATraductora.py servidor_v2/worker/siglus_live_protocol.py
+          python -m py_compile servidor_v2/worker/IATraductora.py servidor_v2/worker/siglus_live_protocol.py servidor_v2/worker/siglus_live_runtime.py
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
 
   windows-x86-build:

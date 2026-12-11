@@ -1,173 +1,455 @@
 #pragma once
 #include "signature.h"
+
 #include <windows.h>
+#include <bcrypt.h>
+
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstring>
+#include <deque>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
 namespace ia::siglus_live {
+
 constexpr std::uint32_t kLivePipeMaxBytes = 16 * 1024;
+constexpr std::size_t kLiveQueueCapacity = 256;
+constexpr std::size_t kLiveSnapshotMaxBytes = 8 * 1024 * 1024;
+
 struct LiveRequestHeader { DWORD sequence; DWORD bytes; };
 struct LiveResponseHeader { DWORD sequence; DWORD status; DWORD bytes; };
 static_assert(sizeof(LiveRequestHeader) == 8, "SIGLUS request ABI changed");
 static_assert(sizeof(LiveResponseHeader) == 12, "SIGLUS response ABI changed");
+
+struct LiveRequest {
+    DWORD sequence = 0;
+    int priority = 0;
+    std::wstring source;
+};
+
 class LiveBridge {
 public:
     bool Start() {
         std::wstring worker, cache;
         if (!ReadEnvironment(L"IA_SIGLUS_LIVE_WORKER", worker) ||
             !ReadEnvironment(L"IA_SIGLUS_LIVE_CACHE", cache)) return false;
-        const DWORD wa = GetFileAttributesW(worker.c_str());
-        const DWORD ca = GetFileAttributesW(cache.c_str());
-        if (wa == INVALID_FILE_ATTRIBUTES ||
-            (wa & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
-            ca == INVALID_FILE_ATTRIBUTES || (ca & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-            (ca & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
+
+        const DWORD worker_attributes = GetFileAttributesW(worker.c_str());
+        const DWORD cache_attributes = GetFileAttributesW(cache.c_str());
+        if (worker_attributes == INVALID_FILE_ATTRIBUTES ||
+            (worker_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+            cache_attributes == INVALID_FILE_ATTRIBUTES ||
+            (cache_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+            (cache_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
+
+        if (!CreateSessionRoot(cache)) return false;
+
         wchar_t suffix[64]{};
         swprintf_s(suffix, L"IA.SIGLUS.LIVE.%lu",
                    static_cast<unsigned long>(GetCurrentProcessId()));
         pipe_name_ = L"\\\\.\\pipe\\";
         pipe_name_ += suffix;
-        pipe_ = CreateNamedPipeW(pipe_name_.c_str(),
+        pipe_ = CreateNamedPipeW(
+            pipe_name_.c_str(),
             PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1, 65536, 65536, 0, nullptr);
         if (pipe_ == INVALID_HANDLE_VALUE) return false;
+
         connected_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!connected_) return false;
+
         HANDLE connector = CreateThread(nullptr, 0, ConnectThread, this, 0, nullptr);
         if (!connector) return false;
         CloseHandle(connector);
-        const std::wstring command = QuoteArgument(worker) +
-            L" --siglus-live --siglus-live-pipe " + QuoteArgument(pipe_name_) +
-            L" --siglus-cache-root " + QuoteArgument(cache);
+
+        const std::wstring command =
+            QuoteArgument(worker) + L" --siglus-live --siglus-live-pipe " +
+            QuoteArgument(pipe_name_) + L" --siglus-cache-root " +
+            QuoteArgument(cache) + L" --siglus-live-root " +
+            QuoteArgument(live_root_) + L" --siglus-live-nonce " + nonce_;
         std::vector<wchar_t> mutable_command(command.begin(), command.end());
         mutable_command.push_back(L'\0');
-        STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
         PROCESS_INFORMATION pi{};
         const std::wstring cwd = DirectoryOf(worker);
-        if (!CreateProcessW(worker.c_str(), mutable_command.data(), nullptr, nullptr,
-            FALSE, CREATE_NO_WINDOW, nullptr, cwd.empty() ? nullptr : cwd.c_str(),
-            &startup, &pi)) return false;
+        if (!CreateProcessW(
+                worker.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
+                CREATE_NO_WINDOW, nullptr, cwd.empty() ? nullptr : cwd.c_str(),
+                &startup, &pi)) return false;
         worker_process_ = pi.hProcess;
         CloseHandle(pi.hThread);
+
         enabled_ = true;
+        HANDLE io = CreateThread(nullptr, 0, IoThread, this, 0, nullptr);
+        if (!io) { enabled_ = false; return false; }
+        CloseHandle(io);
         return true;
     }
-    bool Translate(std::uint32_t sequence, TextRole role, const wchar_t* source,
-                   std::size_t source_length, std::wstring& translated) {
-        if (!enabled_ || role == TextRole::unknown || !source ||
-            source_length == 0 || source_length > 2048 ||
-            pipe_ == INVALID_HANDLE_VALUE || !connected_ ||
-            std::find(source, source + source_length, L'\0') != source + source_length)
-            return false;
-        const LONG first = InterlockedCompareExchange(&first_gate_used_, 1, 0);
-        const DWORD timeout = first == 0 ? 25000 : 1200;
-        const ULONGLONG deadline = GetTickCount64() + timeout;
-        if (WaitForSingleObject(connected_, timeout) != WAIT_OBJECT_0 ||
-            InterlockedCompareExchange(&pipe_ok_, 0, 0) == 0) return false;
-        if (worker_process_ && WaitForSingleObject(worker_process_, 0) == WAIT_OBJECT_0)
-            return false;
-        std::string utf8;
-        if (!WideToUtf8(source, source_length, utf8) ||
-            utf8.empty() || utf8.size() > kLivePipeMaxBytes) return false;
-        AcquireSRWLockExclusive(&pipe_lock_);
-        struct Unlock { SRWLOCK* p; ~Unlock(){ ReleaseSRWLockExclusive(p); } } unlock{&pipe_lock_};
-        const LiveRequestHeader request{static_cast<DWORD>(sequence),
-                                        static_cast<DWORD>(utf8.size())};
-        if (!WriteAll(&request, sizeof(request)) ||
-            !WriteAll(utf8.data(), static_cast<DWORD>(utf8.size()))) return false;
-        for (;;) {
-            if (!WaitForBytes(sizeof(LiveResponseHeader), deadline)) return false;
-            LiveResponseHeader response{};
-            if (!ReadAll(&response, sizeof(response)) ||
-                response.bytes > kLivePipeMaxBytes) return false;
-            std::vector<char> payload(response.bytes);
-            if (response.bytes &&
-                (!WaitForBytes(response.bytes, deadline) ||
-                 !ReadAll(payload.data(), response.bytes))) return false;
-            if (response.sequence < sequence) continue;
-            if (response.sequence != sequence || response.status != 0 ||
-                response.bytes == 0) return false;
-            const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                payload.data(), static_cast<int>(payload.size()), nullptr, 0);
-            if (count <= 0 || count > 2048) return false;
-            translated.resize(static_cast<std::size_t>(count));
-            if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                payload.data(), static_cast<int>(payload.size()), translated.data(),
-                count) != count) { translated.clear(); return false; }
-            if (translated.empty() || translated.find(L'\0') != std::wstring::npos ||
-                translated.size() > 2048 ||
-                translated == std::wstring(source, source_length)) {
-                translated.clear(); return false;
-            }
-            return true;
-        }
+
+    bool WaitReady(DWORD timeout_ms) {
+        if (!connected_) return false;
+        if (WaitForSingleObject(connected_, timeout_ms) != WAIT_OBJECT_0) return false;
+        return InterlockedCompareExchange(
+            const_cast<volatile LONG*>(&pipe_ok_), 0, 0) != 0;
     }
+
+    bool TryGet(const wchar_t* source, std::size_t length,
+                std::wstring& translated) {
+        if (!source || length == 0 || length > 2048) return false;
+        const std::wstring key(source, length);
+        AcquireSRWLockShared(&cache_lock_);
+        const auto found = cache_.find(key);
+        if (found != cache_.end()) translated = found->second;
+        const bool hit = found != cache_.end();
+        ReleaseSRWLockShared(&cache_lock_);
+        return hit && !translated.empty() && translated != key;
+    }
+
+    void Submit(std::uint32_t sequence, TextRole role,
+                const wchar_t* source, std::size_t length) {
+        if (!enabled_ || !source || length == 0 || length > 2048 ||
+            std::find(source, source + length, L'\0') != source + length) return;
+        const std::wstring key(source, length);
+        if (key.empty()) return;
+
+        AcquireSRWLockExclusive(&cache_lock_);
+        const bool cached = cache_.find(key) != cache_.end();
+        ReleaseSRWLockExclusive(&cache_lock_);
+        if (cached) return;
+
+        AcquireSRWLockExclusive(&queue_lock_);
+        if (queued_.find(key) != queued_.end() || queue_.size() >= kLiveQueueCapacity) {
+            ReleaseSRWLockExclusive(&queue_lock_);
+            return;
+        }
+        int priority = 3;
+        if (role == TextRole::line) priority = 0;
+        else if (role == TextRole::name) priority = 1;
+        else if (role == TextRole::backlog) priority = 2;
+        else {
+            ReleaseSRWLockExclusive(&queue_lock_);
+            return;
+        }
+        queued_.insert(key);
+        queue_.push_back({static_cast<DWORD>(sequence), priority, key});
+        std::stable_sort(queue_.begin(), queue_.end(),
+            [](const LiveRequest& a, const LiveRequest& b) {
+                if (a.priority != b.priority) return a.priority < b.priority;
+                return a.sequence < b.sequence;
+            });
+        ReleaseSRWLockExclusive(&queue_lock_);
+        WakeAllConditionVariable(&queue_changed_);
+    }
+
+    const std::wstring& LiveRoot() const { return live_root_; }
+    const std::wstring& Nonce() const { return nonce_; }
+
+    void Stop() {
+        InterlockedExchange(&stop_, 1);
+        if (pipe_ != INVALID_HANDLE_VALUE) CancelIoEx(pipe_, nullptr);
+        if (connected_) SetEvent(connected_);
+    }
+
 private:
     static bool ReadEnvironment(const wchar_t* name, std::wstring& value) {
-        std::vector<wchar_t> b(32768);
-        const DWORD n = GetEnvironmentVariableW(name, b.data(), static_cast<DWORD>(b.size()));
-        if (n == 0 || n >= b.size()) return false;
-        value.assign(b.data(), n); return !value.empty();
+        std::vector<wchar_t> buffer(32768);
+        const DWORD size = GetEnvironmentVariableW(
+            name, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (size == 0 || size >= buffer.size()) return false;
+        value.assign(buffer.data(), size);
+        return !value.empty();
     }
+
+    bool CreateSessionRoot(const std::wstring& cache) {
+        const std::wstring parent = cache + L"\\live";
+        if (!CreateDirectoryW(parent.c_str(), nullptr) &&
+            GetLastError() != ERROR_ALREADY_EXISTS) return false;
+        const DWORD parent_attributes = GetFileAttributesW(parent.c_str());
+        if (parent_attributes == INVALID_FILE_ATTRIBUTES ||
+            (parent_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+            (parent_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
+
+        std::array<unsigned char, 16> random{};
+        if (BCryptGenRandom(nullptr, random.data(),
+                static_cast<ULONG>(random.size()),
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return false;
+        static const wchar_t hex[] = L"0123456789abcdef";
+        nonce_.clear();
+        for (unsigned char byte : random) {
+            nonce_ += hex[(byte >> 4) & 0x0f];
+            nonce_ += hex[byte & 0x0f];
+        }
+        live_root_ = parent + L"\\" + nonce_;
+        if (!CreateDirectoryW(live_root_.c_str(), nullptr)) return false;
+        const DWORD root_attributes = GetFileAttributesW(live_root_.c_str());
+        return root_attributes != INVALID_FILE_ATTRIBUTES &&
+            (root_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+            (root_attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+    }
+
     static std::wstring QuoteArgument(const std::wstring& value) {
         if (value.empty()) return L"\"\"";
         if (value.find_first_of(L" \t\n\v\"") == std::wstring::npos) return value;
-        std::wstring q=L"\""; std::size_t slashes=0;
-        for (wchar_t c:value) {
-            if (c==L'\\') ++slashes;
-            else if (c==L'"') { q.append(slashes*2+1,L'\\'); q+=L'"'; slashes=0; }
-            else { q.append(slashes,L'\\'); slashes=0; q+=c; }
+        std::wstring q = L"\"";
+        std::size_t slashes = 0;
+        for (wchar_t c : value) {
+            if (c == L'\\') ++slashes;
+            else if (c == L'"') {
+                q.append(slashes * 2 + 1, L'\\');
+                q += L'"';
+                slashes = 0;
+            } else {
+                q.append(slashes, L'\\');
+                slashes = 0;
+                q += c;
+            }
         }
-        q.append(slashes*2,L'\\'); q+=L'"'; return q;
+        q.append(slashes * 2, L'\\');
+        q += L'"';
+        return q;
     }
+
     static std::wstring DirectoryOf(const std::wstring& path) {
-        const auto p=path.find_last_of(L"\\/");
-        return p==std::wstring::npos ? std::wstring{} : path.substr(0,p);
+        const auto p = path.find_last_of(L"\\/");
+        return p == std::wstring::npos ? std::wstring{} : path.substr(0, p);
     }
+
     static DWORD WINAPI ConnectThread(void* context) {
-        auto* self=static_cast<LiveBridge*>(context);
-        const BOOL ok=ConnectNamedPipe(self->pipe_,nullptr);
-        if (!ok && GetLastError()!=ERROR_PIPE_CONNECTED)
-            InterlockedExchange(&self->pipe_ok_,0);
-        else InterlockedExchange(&self->pipe_ok_,1);
-        SetEvent(self->connected_); return 0;
+        auto* self = static_cast<LiveBridge*>(context);
+        const BOOL ok = ConnectNamedPipe(self->pipe_, nullptr);
+        if (!ok && GetLastError() != ERROR_PIPE_CONNECTED)
+            InterlockedExchange(&self->pipe_ok_, 0);
+        else
+            InterlockedExchange(&self->pipe_ok_, 1);
+        SetEvent(self->connected_);
+        return 0;
     }
-    bool WideToUtf8(const wchar_t* s,std::size_t n,std::string& out) const {
-        const int need=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,s,
-            static_cast<int>(n),nullptr,0,nullptr,nullptr);
-        if (need<=0 || need>static_cast<int>(kLivePipeMaxBytes)) return false;
-        out.resize(static_cast<std::size_t>(need));
-        return WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,s,
-            static_cast<int>(n),out.data(),need,nullptr,nullptr)==need;
+
+    static DWORD WINAPI IoThread(void* context) {
+        return static_cast<LiveBridge*>(context)->RunIo();
     }
-    bool WriteAll(const void* data,DWORD size) {
-        auto* p=static_cast<const std::uint8_t*>(data);
-        while(size){DWORD n=0;if(!WriteFile(pipe_,p,size,&n,nullptr)||!n)return false;p+=n;size-=n;}
+
+    DWORD RunIo() {
+        while (InterlockedCompareExchange(&stop_, 0, 0) == 0) {
+            const DWORD connection = WaitForSingleObject(connected_, 100);
+            if (connection != WAIT_OBJECT_0) continue;
+            if (InterlockedCompareExchange(&pipe_ok_, 0, 0) == 0) break;
+            if (!snapshot_loaded_) {
+                LoadSnapshot();
+                snapshot_loaded_ = true;
+            }
+
+            LiveRequest request;
+            if (!Pop(request)) {
+                Sleep(10);
+                continue;
+            }
+
+            std::string utf8;
+            if (!WideToUtf8(request.source, utf8) ||
+                utf8.empty() || utf8.size() > kLivePipeMaxBytes) {
+                FinishRequest(request.source);
+                continue;
+            }
+            const LiveRequestHeader header{
+                request.sequence, static_cast<DWORD>(utf8.size())
+            };
+            bool ok = WriteAll(&header, sizeof(header)) &&
+                WriteAll(utf8.data(), static_cast<DWORD>(utf8.size()));
+
+            LiveResponseHeader response{};
+            if (ok) ok = WaitForBytes(sizeof(response), GetTickCount64() + 30000) &&
+                ReadAll(&response, sizeof(response)) &&
+                response.bytes <= kLivePipeMaxBytes;
+
+            std::vector<char> payload;
+            if (ok && response.bytes) {
+                payload.resize(response.bytes);
+                ok = WaitForBytes(response.bytes, GetTickCount64() + 30000) &&
+                    ReadAll(payload.data(), response.bytes);
+            }
+            if (ok && response.sequence == request.sequence &&
+                response.status == 0 && !payload.empty()) {
+                std::wstring translated;
+                if (Utf8ToWide(payload.data(), payload.size(), translated) &&
+                    !translated.empty() && translated != request.source &&
+                    translated.size() <= 2048) {
+                    AcquireSRWLockExclusive(&cache_lock_);
+                    if (cache_.size() < 10000) cache_.emplace(request.source, translated);
+                    ReleaseSRWLockExclusive(&cache_lock_);
+                }
+            }
+            FinishRequest(request.source);
+            if (!ok) {
+                InterlockedExchange(&pipe_ok_, 0);
+                break;
+            }
+        }
+        return 0;
+    }
+
+    bool Pop(LiveRequest& request) {
+        AcquireSRWLockExclusive(&queue_lock_);
+        if (queue_.empty()) {
+            ReleaseSRWLockExclusive(&queue_lock_);
+            return false;
+        }
+        request = std::move(queue_.front());
+        queue_.pop_front();
+        ReleaseSRWLockExclusive(&queue_lock_);
         return true;
     }
-    bool ReadAll(void* data,DWORD size) {
-        auto* p=static_cast<std::uint8_t*>(data);
-        while(size){DWORD n=0;if(!ReadFile(pipe_,p,size,&n,nullptr)||!n)return false;p+=n;size-=n;}
+
+    void FinishRequest(const std::wstring& source) {
+        AcquireSRWLockExclusive(&queue_lock_);
+        queued_.erase(source);
+        ReleaseSRWLockExclusive(&queue_lock_);
+    }
+
+    void LoadSnapshot() {
+        const std::wstring path = live_root_ + L"\\warm-cache.bin";
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return;
+        LARGE_INTEGER size{};
+        if (!GetFileSizeEx(file, &size) || size.QuadPart < 44 ||
+            size.QuadPart > static_cast<LONGLONG>(kLiveSnapshotMaxBytes)) {
+            CloseHandle(file);
+            return;
+        }
+        std::vector<std::uint8_t> raw(static_cast<std::size_t>(size.QuadPart));
+        DWORD read = 0;
+        const bool ok = ReadFile(file, raw.data(),
+            static_cast<DWORD>(raw.size()), &read, nullptr) != FALSE &&
+            read == raw.size();
+        CloseHandle(file);
+        const std::string nonce_ascii(nonce_.begin(), nonce_.end());
+        if (!ok || nonce_ascii.size() != 32 ||
+            std::memcmp(raw.data(), "SIGLWC01", 8) != 0 ||
+            std::memcmp(raw.data() + 8, nonce_ascii.data(), 32) != 0) return;
+
+        const DWORD count = ReadU32(raw.data() + 40);
+        if (count > 10000) return;
+        std::size_t offset = 44;
+        std::unordered_map<std::wstring, std::wstring> loaded;
+        for (DWORD i = 0; i < count; ++i) {
+            if (offset + 8 > raw.size()) return;
+            const DWORD source_bytes = ReadU32(raw.data() + offset);
+            const DWORD target_bytes = ReadU32(raw.data() + offset + 4);
+            offset += 8;
+            if (source_bytes == 0 || target_bytes == 0 ||
+                source_bytes > kLivePipeMaxBytes || target_bytes > kLivePipeMaxBytes ||
+                offset + source_bytes + target_bytes > raw.size()) return;
+            std::wstring source, translated;
+            if (!Utf8ToWide(reinterpret_cast<const char*>(raw.data() + offset),
+                            source_bytes, source)) return;
+            offset += source_bytes;
+            if (!Utf8ToWide(reinterpret_cast<const char*>(raw.data() + offset),
+                            target_bytes, translated)) return;
+            offset += target_bytes;
+            if (!source.empty() && !translated.empty() && source != translated)
+                loaded.emplace(std::move(source), std::move(translated));
+        }
+        if (offset != raw.size()) return;
+        AcquireSRWLockExclusive(&cache_lock_);
+        for (auto& item : loaded) {
+            if (cache_.size() >= 10000) break;
+            cache_.emplace(std::move(item.first), std::move(item.second));
+        }
+        ReleaseSRWLockExclusive(&cache_lock_);
+    }
+
+    static DWORD ReadU32(const std::uint8_t* p) {
+        return static_cast<DWORD>(p[0]) |
+            (static_cast<DWORD>(p[1]) << 8) |
+            (static_cast<DWORD>(p[2]) << 16) |
+            (static_cast<DWORD>(p[3]) << 24);
+    }
+
+    bool WideToUtf8(const std::wstring& source, std::string& output) const {
+        const int needed = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+            source.data(), static_cast<int>(source.size()), nullptr, 0, nullptr, nullptr);
+        if (needed <= 0 || needed > static_cast<int>(kLivePipeMaxBytes)) return false;
+        output.resize(static_cast<std::size_t>(needed));
+        return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+            source.data(), static_cast<int>(source.size()), output.data(),
+            needed, nullptr, nullptr) == needed;
+    }
+
+    bool Utf8ToWide(const char* source, std::size_t size, std::wstring& output) const {
+        if (!source || size == 0 || size > kLivePipeMaxBytes) return false;
+        const int needed = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+            source, static_cast<int>(size), nullptr, 0);
+        if (needed <= 0 || needed > 2048) return false;
+        output.resize(static_cast<std::size_t>(needed));
+        return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+            source, static_cast<int>(size), output.data(), needed) == needed;
+    }
+
+    bool WriteAll(const void* data, DWORD size) {
+        const auto* cursor = static_cast<const std::uint8_t*>(data);
+        DWORD remaining = size;
+        while (remaining) {
+            DWORD written = 0;
+            if (!WriteFile(pipe_, cursor, remaining, &written, nullptr) || written == 0)
+                return false;
+            cursor += written;
+            remaining -= written;
+        }
         return true;
     }
-    bool WaitForBytes(DWORD required,ULONGLONG deadline) const {
-        for(;;){DWORD available=0;
-            if(!PeekNamedPipe(pipe_,nullptr,0,nullptr,&available,nullptr))return false;
-            if(available>=required)return true;
-            if(GetTickCount64()>=deadline)return false;
-            if(worker_process_&&WaitForSingleObject(worker_process_,0)==WAIT_OBJECT_0)return false;
+
+    bool ReadAll(void* data, DWORD size) {
+        auto* cursor = static_cast<std::uint8_t*>(data);
+        DWORD remaining = size;
+        while (remaining) {
+            DWORD received = 0;
+            if (!ReadFile(pipe_, cursor, remaining, &received, nullptr) || received == 0)
+                return false;
+            cursor += received;
+            remaining -= received;
+        }
+        return true;
+    }
+
+    bool WaitForBytes(DWORD required, ULONGLONG deadline) const {
+        for (;;) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(pipe_, nullptr, 0, nullptr, &available, nullptr))
+                return false;
+            if (available >= required) return true;
+            if (GetTickCount64() >= deadline ||
+                InterlockedCompareExchange(const_cast<volatile LONG*>(&stop_), 0, 0) != 0) return false;
+            if (worker_process_ &&
+                WaitForSingleObject(worker_process_, 0) == WAIT_OBJECT_0) return false;
             Sleep(5);
         }
     }
+
     std::wstring pipe_name_;
-    HANDLE pipe_=INVALID_HANDLE_VALUE;
-    HANDLE connected_=nullptr;
-    HANDLE worker_process_=nullptr;
-    SRWLOCK pipe_lock_=SRWLOCK_INIT;
-    volatile LONG pipe_ok_=0;
-    volatile LONG first_gate_used_=0;
-    bool enabled_=false;
+    std::wstring live_root_;
+    std::wstring nonce_;
+    HANDLE pipe_ = INVALID_HANDLE_VALUE;
+    HANDLE connected_ = nullptr;
+    HANDLE worker_process_ = nullptr;
+    SRWLOCK queue_lock_ = SRWLOCK_INIT;
+    SRWLOCK cache_lock_ = SRWLOCK_INIT;
+    CONDITION_VARIABLE queue_changed_ = CONDITION_VARIABLE_INIT;
+    std::deque<LiveRequest> queue_;
+    std::unordered_set<std::wstring> queued_;
+    std::unordered_map<std::wstring, std::wstring> cache_;
+    volatile LONG pipe_ok_ = 0;
+    volatile LONG stop_ = 0;
+    bool enabled_ = false;
+    bool snapshot_loaded_ = false;
 };
+
 } // namespace ia::siglus_live

@@ -18,7 +18,7 @@ enable_testing()
 
 add_library(siglus-live-hook SHARED siglus_live_hook.cpp)
 target_include_directories(siglus-live-hook PRIVATE .)
-target_link_libraries(siglus-live-hook PRIVATE minhook)
+target_link_libraries(siglus-live-hook PRIVATE minhook bcrypt)
 target_compile_definitions(siglus-live-hook PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 set_target_properties(siglus-live-hook PROPERTIES OUTPUT_NAME "siglus-live-hook")
 

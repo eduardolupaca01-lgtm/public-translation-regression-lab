@@ -1,4 +1,4 @@
-# SIGLUS LIVE RA01 — read-only runtime probe
+# SIGLUS LIVE RA03 — asynchronous native runtime adapter
 
 This is the first native stage for the live SIGLUS path. It is deliberately
 separate from the existing PCK translator.
@@ -50,13 +50,19 @@ worker uses the existing OPUS Japanese/English models and the SiglusBeta
 translation-memory namespace. The binary protocol is length-prefixed UTF-8;
 it does not depend on console text encoding.
 
-The first eligible dialogue, inline-name or backlog message waits up to 25
-seconds for its OPUS result. Later messages wait up to 1.2 seconds; if a
-translation is not ready, the original string is passed through and the
-worker can populate memory for a later occurrence. This is an experimental
-first-message gate, not yet the final countdown overlay: the opening message
-can appear paused while the model loads. Do not treat it as a finished user
-experience.
+The native hook never waits for OPUS inference. Its background worker loads
+the Japanese model and publishes a bounded warm-cache snapshot before the
+private pipe is accepted. The launcher gives this preparation stage up to 25
+seconds before releasing the game's main thread. If preparation takes longer,
+the game still starts and the worker continues in the background.
+
+At runtime, a cache hit is substituted immediately. A cache miss is queued
+outside the game thread and the original text is shown on that first occurrence;
+once the worker returns a validated translation, later occurrences are
+replaced from the in-memory cache. This avoids freezing dialogue or choices,
+but it is not yet a redraw overlay for a message that has already appeared.
+The existing SiglusBeta SQLite memory is reused and the warm snapshot is
+scoped to a random per-session nonce.
 
 The probe waits for the game's process to exit, then prints the diagnostic
 log path. The DLL and launcher are x86-only because the known SiglusEngine
@@ -84,9 +90,11 @@ commit c3fcafdc10146beb5919319d0683e44e3c30d537 under its BSD-style license.
 
 ## Current limits — RA02 live dialogue bridge, not full-game coverage
 
-RA02 now connects the native hook to the dedicated OPUS worker through a local
-named pipe and can replace the string passed to the original msg::add_msg
-function when a validated translation is ready. The original function is
+RA03 connects the native hook to the dedicated OPUS worker through a private
+named pipe, but the game thread only performs an in-memory cache lookup and a
+bounded queue insertion. The IO thread owns all pipe writes, reads and OPUS
+waits. A nonce-bound snapshot seeds the in-memory cache from the existing
+SiglusBeta SQLite memory before the game is released. The original function is
 still called with its normal arguments; the PCK files, game executable and
 save data remain untouched.
 
@@ -95,9 +103,11 @@ Current scope and limits:
 - dialogue, inline names and backlog messages that pass through msg::add_msg;
 - Japanese and English OPUS-to-Spanish worker path with persistent SiglusBeta
   translation memory;
-- first eligible message waits up to 25 seconds; later messages wait up to
-  1.2 seconds and fall back to the original text if no result is ready;
-- no countdown overlay is displayed yet, so the first message can look paused;
+- up to 25 seconds of model/cache preparation before the game's main thread is
+  released; the worker continues warming if that limit expires;
+- no OPUS inference runs on the game's script thread;
+- cached messages are replaced immediately; an uncached first occurrence is
+  shown unchanged and queued for later occurrences;
 - standalone speaker-name window and choice glyphs use separate engine paths
   and are not translated yet;
 - no real game executable has been supplied to CI, so only the synthetic

@@ -1,19 +1,32 @@
-"""Length-prefixed UTF-8 protocol for the SIGLUS native live bridge."""
+"""Length-prefixed UTF-8 protocol and bounded warm-cache snapshot for SIGLUS LIVE."""
 from __future__ import annotations
-import ctypes
+
 import os
+import re
 import struct
+import tempfile
+import ctypes
 import time
+from pathlib import Path
 
 REQUEST_HEADER = struct.Struct("<II")
 RESPONSE_HEADER = struct.Struct("<III")
+SNAPSHOT_HEADER = struct.Struct("<8s32sI")
+SNAPSHOT_ENTRY = struct.Struct("<II")
 MAX_FRAME_BYTES = 16 * 1024
+MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
+MAX_SNAPSHOT_ROWS = 10000
+SNAPSHOT_MAGIC = b"SIGLWC01"
 ERROR_PIPE_BUSY = 231
 ERROR_FILE_NOT_FOUND = 2
 OPEN_EXISTING = 3
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 FILE_ATTRIBUTE_NORMAL = 0x00000080
+
+
+def _valid_nonce(nonce: str) -> bool:
+    return isinstance(nonce, str) and re.fullmatch(r"[0-9a-f]{32}", nonce) is not None
 
 
 def encode_request(sequence: int, source: str) -> bytes:
@@ -57,6 +70,123 @@ def decode_response(frame: bytes) -> tuple[int, int, str]:
         raise ValueError("SIGLUS_LIVE_RESPONSE_EMPTY")
     text = frame[RESPONSE_HEADER.size:].decode("utf-8", "strict") if size else ""
     return sequence, status, text
+
+
+def encode_cache_snapshot(nonce: str, rows: list[tuple[str, str]]) -> bytes:
+    if not _valid_nonce(nonce):
+        raise ValueError("SIGLUS_LIVE_NONCE_INVALID")
+    if len(rows) > MAX_SNAPSHOT_ROWS:
+        raise ValueError("SIGLUS_LIVE_SNAPSHOT_ROWS_INVALID")
+    encoded = []
+    seen = set()
+    total = SNAPSHOT_HEADER.size
+    for source, translated in rows:
+        if not isinstance(source, str) or not isinstance(translated, str):
+            continue
+        if not source or not translated or source == translated or source in seen:
+            continue
+        src = source.encode("utf-8", "strict")
+        dst = translated.encode("utf-8", "strict")
+        if len(src) > MAX_FRAME_BYTES or len(dst) > MAX_FRAME_BYTES:
+            continue
+        row_size = SNAPSHOT_ENTRY.size + len(src) + len(dst)
+        if total + row_size > MAX_SNAPSHOT_BYTES:
+            break
+        encoded.append(SNAPSHOT_ENTRY.pack(len(src), len(dst)) + src + dst)
+        total += row_size
+        seen.add(source)
+    return SNAPSHOT_HEADER.pack(SNAPSHOT_MAGIC, nonce.encode("ascii"), len(encoded)) + b"".join(encoded)
+
+
+def decode_cache_snapshot(raw: bytes, nonce: str) -> list[tuple[str, str]]:
+    if not _valid_nonce(nonce) or not isinstance(raw, bytes) or len(raw) < SNAPSHOT_HEADER.size or len(raw) > MAX_SNAPSHOT_BYTES:
+        raise ValueError("SIGLUS_LIVE_SNAPSHOT_INVALID")
+    magic, token, count = SNAPSHOT_HEADER.unpack_from(raw)
+    if magic != SNAPSHOT_MAGIC or token != nonce.encode("ascii") or count > MAX_SNAPSHOT_ROWS:
+        raise ValueError("SIGLUS_LIVE_SNAPSHOT_HEADER_INVALID")
+    pos = SNAPSHOT_HEADER.size
+    rows = []
+    seen = set()
+    for _ in range(count):
+        if pos + SNAPSHOT_ENTRY.size > len(raw):
+            raise ValueError("SIGLUS_LIVE_SNAPSHOT_TRUNCATED")
+        source_size, target_size = SNAPSHOT_ENTRY.unpack_from(raw, pos)
+        pos += SNAPSHOT_ENTRY.size
+        if not 1 <= source_size <= MAX_FRAME_BYTES or not 1 <= target_size <= MAX_FRAME_BYTES:
+            raise ValueError("SIGLUS_LIVE_SNAPSHOT_ROW_SIZE_INVALID")
+        end = pos + source_size + target_size
+        if end > len(raw):
+            raise ValueError("SIGLUS_LIVE_SNAPSHOT_TRUNCATED")
+        source = raw[pos:pos + source_size].decode("utf-8", "strict")
+        translated = raw[pos + source_size:end].decode("utf-8", "strict")
+        pos = end
+        if not source or not translated or source == translated or source in seen:
+            raise ValueError("SIGLUS_LIVE_SNAPSHOT_ROW_INVALID")
+        rows.append((source, translated))
+        seen.add(source)
+    if pos != len(raw):
+        raise ValueError("SIGLUS_LIVE_SNAPSHOT_TRAILING_DATA")
+    return rows
+
+
+def _ordinary_directory(path: Path) -> None:
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError("SIGLUS_LIVE_ROOT_INVALID")
+    attributes = getattr(path.stat(), "st_file_attributes", 0)
+    if attributes & 0x400:
+        raise ValueError("SIGLUS_LIVE_ROOT_REPARSE_POINT")
+
+
+def _atomic_write(path: Path, payload: bytes) -> None:
+    _ordinary_directory(path.parent)
+    if path.is_symlink():
+        raise ValueError("SIGLUS_LIVE_SNAPSHOT_PATH_INVALID")
+    fd, temporary = tempfile.mkstemp(prefix=".siglus-live-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def write_cache_snapshot(memory, live_root: Path, nonce: str, quality) -> int:
+    _ordinary_directory(live_root)
+    if not _valid_nonce(nonce):
+        raise ValueError("SIGLUS_LIVE_NONCE_INVALID")
+    rows = []
+    seen = set()
+    lock = getattr(memory, "lock", None)
+    if lock is not None:
+        lock.acquire()
+    try:
+        cursor = memory.db.execute(
+            "SELECT source, original, translated FROM translations "
+            "WHERE schema_version=? ORDER BY created_unix DESC LIMIT ?",
+            (2, MAX_SNAPSHOT_ROWS * 4),
+        )
+        for language, source, translated in cursor:
+            if language not in ("ja", "en") or source in seen:
+                continue
+            if not isinstance(source, str) or not isinstance(translated, str):
+                continue
+            if not source or not translated or source == translated:
+                continue
+            if quality(language, source, translated):
+                continue
+            rows.append((source, translated))
+            seen.add(source)
+            if len(rows) >= MAX_SNAPSHOT_ROWS:
+                break
+    finally:
+        if lock is not None:
+            lock.release()
+    raw = encode_cache_snapshot(nonce, rows)
+    _atomic_write(live_root / "warm-cache.bin", raw)
+    return len(rows)
 
 
 def _read_exact(kernel32, handle, size: int) -> bytes:

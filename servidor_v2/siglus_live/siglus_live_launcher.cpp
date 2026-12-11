@@ -301,7 +301,7 @@ int wmain(int argc, wchar_t** argv) {
 
     bool probe_ready = false;
     if (injected && ready) {
-        probe_ready = WaitForSingleObject(ready, 8000) == WAIT_OBJECT_0;
+        probe_ready = WaitForSingleObject(ready, 30000) == WAIT_OBJECT_0;
     }
 
     if (!injected) {

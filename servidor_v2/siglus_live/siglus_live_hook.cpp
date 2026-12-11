@@ -153,7 +153,7 @@ void WriteStatus(const char* status, const char* reason,
         << ",\"target_rva\":\"0x" << std::hex << std::setw(8)
         << std::setfill('0') << target_rva << std::dec << "\""
         << ",\"callers\":" << callers
-        << ",\"mode\":\"observe_only\"}\n";
+        << ",\"mode\":\"async_cache_replace\"}\n";
     WriteLine(row.str());
 }
 
@@ -326,19 +326,21 @@ void CaptureAddMsg(void* self, void* /*edx*/,
         }
 
         std::wstring translated;
-        if (!event.truncated && g_live.Translate(
-                event.sequence,
-                static_cast<ia::siglus_live::TextRole>(event.role),
-                event.text, event.length, translated)) {
+        if (!event.truncated &&
+            g_live.TryGet(event.text, event.length, translated)) {
             ReplacementString replacement;
             if (g_original && replacement.Initialize(translated)) {
                 event.translated = 1;
                 QueueCapture(event);
-                if (g_original) {
-                    g_original(self, &replacement.value, overflow);
-                    return;
-                }
+                g_original(self, &replacement.value, overflow);
+                return;
             }
+        }
+        if (!event.truncated) {
+            g_live.Submit(
+                event.sequence,
+                static_cast<ia::siglus_live::TextRole>(event.role),
+                event.text, event.length);
         }
         QueueCapture(event);
     }
@@ -378,7 +380,9 @@ DWORD WINAPI InstallThread(void*) {
     CloseHandle(writer);
 
     if (g_live.Start()) {
-        WriteStatus("worker_started", "awaiting_named_pipe",
+        const bool ready = g_live.WaitReady(25000);
+        WriteStatus(ready ? "worker_ready" : "worker_warming",
+                    ready ? "warm_cache_loaded" : "preparation_timeout_background_continues",
                     g_scan.add_msg_rva, g_scan.callers.size());
     } else {
         WriteStatus("capture_only", "live_worker_not_configured_or_start_failed",
@@ -428,6 +432,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         if (thread) CloseHandle(thread);
     } else if (reason == DLL_PROCESS_DETACH) {
         InterlockedExchange(&g_stop, 1);
+        g_live.Stop();
         WakeAllConditionVariable(&g_queue_changed);
     }
     return TRUE;
