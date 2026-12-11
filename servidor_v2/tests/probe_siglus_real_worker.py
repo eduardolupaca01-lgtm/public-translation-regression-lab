@@ -102,7 +102,12 @@ def main() -> int:
 
     outputs = {row["id"]: row.get("translated", "") for row in first}
     if any(not value for value in outputs.values()):
-        return fail("IA_SIGLUS_REAL_WORKER_TRANSLATION_REJECTED")
+        errors = {
+            row["id"]: row.get("error", "IA_SIGLUS_TRANSLATION_RESULT_MISSING")
+            for row in first if not row.get("translated")
+        }
+        safe_errors = json.dumps(errors, ensure_ascii=True, sort_keys=True)
+        return fail("IA_SIGLUS_REAL_WORKER_TRANSLATION_REJECTED", safe_errors)
     if JAPANESE.search(outputs[1]) or not SPANISH.search(outputs[1]):
         return fail("IA_SIGLUS_REAL_JA_ES_QUALITY", outputs[1])
     if "Thank you" in outputs[2] or "help" in outputs[2].lower() or not SPANISH.search(outputs[2]):
