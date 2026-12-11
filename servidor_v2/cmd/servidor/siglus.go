@@ -28,6 +28,8 @@ const (
 	siglusPackageCLI       = "siglus/siglus-ssu.exe"
 	siglusPackageLicense   = "siglus/LICENSE.txt"
 	siglusPackageNotice    = "siglus/NOTICE.txt"
+	siglusPackageLiveProbe = "siglus-live/SIGLUS-LIVE-PROBE.exe"
+	siglusPackageLiveHook  = "siglus-live/siglus-live-hook.dll"
 	siglusRuntimeSchema    = "ia-traductora-siglus-runtime-v1"
 	siglusBetaInfoFilename = "SIGLUS-BETA-INFO.txt"
 	siglusWorkPrefix       = ".siglus-beta-work-"
@@ -97,12 +99,19 @@ func (b *siglusTailBuffer) String() string {
 }
 
 func siglusRuntimeFiles(pkg *packageReader) ([]string, map[string]string, string, error) {
-	if pkg == nil || pkg.files[siglusPackageWorker] == nil || pkg.files[siglusPackageCLI] == nil || pkg.files[siglusPackageLicense] == nil || pkg.files[siglusPackageNotice] == nil {
+	if pkg == nil || pkg.files[siglusPackageWorker] == nil ||
+		pkg.files[siglusPackageCLI] == nil || pkg.files[siglusPackageLicense] == nil ||
+		pkg.files[siglusPackageNotice] == nil {
 		return nil, nil, "", errors.New("IA_SIGLUS_MOTOR_NO_INCLUIDO")
+	}
+	if pkg.files[siglusPackageLiveProbe] == nil || pkg.files[siglusPackageLiveHook] == nil {
+		return nil, nil, "", errors.New("IA_SIGLUS_LIVE_RUNTIME_NO_INCLUIDO")
 	}
 	required := []string{
 		siglusPackageWorker,
 		siglusPackageCLI,
+		siglusPackageLiveProbe,
+		siglusPackageLiveHook,
 		"models/opus_ja_es/model.bin",
 		"models/opus_ja_es/config.json",
 		"models/opus_ja_es/source.spm",
@@ -122,7 +131,9 @@ func siglusRuntimeFiles(pkg *packageReader) ([]string, map[string]string, string
 	names := make([]string, 0, len(pkg.manifest.Files))
 	hashes := make(map[string]string)
 	for name, digest := range pkg.manifest.Files {
-		if name == siglusPackageWorker || strings.HasPrefix(name, "models/") || name == siglusPackageCLI {
+		if name == siglusPackageWorker || name == siglusPackageCLI ||
+			name == siglusPackageLiveProbe || name == siglusPackageLiveHook ||
+			strings.HasPrefix(name, "models/") {
 			if pkg.files[name] == nil || len(digest) != 64 {
 				return nil, nil, "", errors.New("IA_SIGLUS_MANIFIESTO_INVALIDO")
 			}
@@ -148,6 +159,12 @@ func siglusRuntimeRelative(name string) string {
 	}
 	if name == siglusPackageWorker {
 		return "IATraductoraSiglus.exe"
+	}
+	if name == siglusPackageLiveProbe {
+		return "SIGLUS-LIVE-PROBE.exe"
+	}
+	if name == siglusPackageLiveHook {
+		return "siglus-live-hook.dll"
 	}
 	return name
 }
@@ -276,7 +293,36 @@ func siglusEnsureRuntime(pkg *packageReader) (worker, cli string, err error) {
 	}
 	published = true
 	engine := filepath.Join(target, "engine")
-	return filepath.Join(engine, "IATraductora.exe"), filepath.Join(engine, "siglus-ssu.exe"), nil
+	return filepath.Join(engine, "IATraductoraSiglus.exe"), filepath.Join(engine, "siglus-ssu.exe"), nil
+}
+
+func siglusEnsureLiveRuntime(pkg *packageReader) (
+	worker, cli, launcher, hook string, err error,
+) {
+	worker, cli, err = siglusEnsureRuntime(pkg)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	_, hashes, _, err := siglusRuntimeFiles(pkg)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	engineDir := filepath.Dir(worker)
+	launcher = filepath.Join(engineDir, "SIGLUS-LIVE-PROBE.exe")
+	hook = filepath.Join(engineDir, "siglus-live-hook.dll")
+	for name, filename := range map[string]string{
+		siglusPackageLiveProbe: launcher,
+		siglusPackageLiveHook: hook,
+	} {
+		if !ordinary(filename) || vxaceCloneCheckAncestors(engineDir) != nil {
+			return "", "", "", "", errors.New("IA_SIGLUS_LIVE_RUNTIME_ARCHIVO_AUSENTE")
+		}
+		got, digestErr := digestFile(filename)
+		if digestErr != nil || got != hashes[name] {
+			return "", "", "", "", errors.New("IA_SIGLUS_LIVE_RUNTIME_SHA_INVALIDO")
+		}
+	}
+	return worker, cli, launcher, hook, nil
 }
 
 func siglusDetectEngine(engineEXE string) (siglusDetection, error) {
@@ -304,11 +350,16 @@ func siglusDetectEngine(engineEXE string) (siglusDetection, error) {
 		_ = file.Close()
 		return result, errors.New("IA_SIGLUS_ENGINE_EXE_NO_PE")
 	}
-	pe := make([]byte, 6)
+	pe := make([]byte, 26)
 	_, readErr = file.ReadAt(pe, offset)
 	_ = file.Close()
 	if readErr != nil || string(pe[:4]) != "PE\x00\x00" {
 		return result, errors.New("IA_SIGLUS_ENGINE_EXE_NO_PE")
+	}
+	machine := uint16(pe[4]) | uint16(pe[5])<<8
+	optionalMagic := uint16(pe[24]) | uint16(pe[25])<<8
+	if machine != 0x014c || optionalMagic != 0x010b {
+		return result, errors.New("IA_SIGLUS_ENGINE_ARQUITECTURA_NO_COMPATIBLE")
 	}
 	root := filepath.Dir(absolute)
 	entries, err := os.ReadDir(root)

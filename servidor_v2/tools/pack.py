@@ -82,6 +82,19 @@ def json_runtime_assets(root:Path):
   raise ValueError("IA_MV_JSON_RUNTIME_PAQUETE_INCOMPLETO")
  return assets
 
+def is_x86_pe(path:Path):
+ try:
+  with path.open("rb") as stream:
+   dos=stream.read(64)
+   if len(dos)!=64 or dos[:2]!=b"MZ":return False
+   offset=int.from_bytes(dos[60:64],"little")
+   if not 64<=offset<=1024*1024:return False
+   stream.seek(offset)
+   header=stream.read(26)
+  return len(header)==26 and header[:4]==b"PE\0\0" and header[4:6]==b"\x4c\x01" and header[24:26]==b"\x0b\x01"
+ except OSError:
+  return False
+
 def unity_ra_assets(folder:Path,out:Path,experimental=False):
  """Only archives explicitly approved by the same compile-time catalog."""
  profiles=read_experimental_catalog() if experimental else read_catalog()
@@ -97,17 +110,18 @@ def unity_ra_assets(folder:Path,out:Path,experimental=False):
  if set(assets)!={"unity-ra/"+ident+".zip" for ident in allowed}:raise RuntimeError("IA_UNITY_RA_PAQUETES_INCOMPLETOS")
  return assets
 
-def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,siglus_worker=None,siglus_cli=None,siglus_license=None):
+def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,siglus_worker=None,siglus_cli=None,siglus_license=None,siglus_live_probe=None,siglus_live_hook=None):
  if experimental_unity_ra and (require_unity_ra or unity_ra_dir is None or read_catalog()):raise RuntimeError("IA_UNITY_RA_EXPERIMENTAL_MODE_CONFLICT")
  if not executable.is_file() or not worker.is_file() or not plugin.is_file():
   raise RuntimeError("IA_ARCHIVOS_DE_COMPILACION_INCOMPLETOS")
  if out.resolve() in {executable.resolve(),worker.resolve(),plugin.resolve()}:
   raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
  files={"IATraductora.exe":worker,"IATraductora.js":plugin}
- if len([x for x in (siglus_worker,siglus_cli,siglus_license) if x is not None]) not in (0,3):
+ siglus_assets=(siglus_worker,siglus_cli,siglus_license,siglus_live_probe,siglus_live_hook)
+ if len([x for x in siglus_assets if x is not None]) not in (0,5):
   raise ValueError("IA_SIGLUS_PAQUETE_INCOMPLETO")
  if siglus_worker is not None:
-  for source,limit in ((siglus_worker,128*1024*1024),(siglus_cli,128*1024*1024),(siglus_license,64*1024)):
+  for source,limit in ((siglus_worker,128*1024*1024),(siglus_cli,128*1024*1024),(siglus_license,64*1024),(siglus_live_probe,128*1024*1024),(siglus_live_hook,128*1024*1024)):
    if source.is_symlink() or not source.is_file() or not 0<source.stat().st_size<=limit or source.resolve()==out.resolve():
     raise ValueError("IA_SIGLUS_ASSET_INVALIDO")
   raw=siglus_license.read_text(encoding="utf-8")
@@ -116,10 +130,18 @@ def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_h
   notice=Path(__file__).resolve().parents[1]/"siglus"/"NOTICE.txt"
   if not notice.is_file() or notice.is_symlink() or not 0<notice.stat().st_size<=16*1024:
    raise ValueError("IA_SIGLUS_NOTICE_NO_VERIFICADO")
+  if not is_x86_pe(siglus_live_probe) or not is_x86_pe(siglus_live_hook):
+   raise ValueError("IA_SIGLUS_LIVE_PE_X86_INVALIDO")
   files["siglus/IATraductoraSiglus.exe"]=siglus_worker
   files["siglus/siglus-ssu.exe"]=siglus_cli
   files["siglus/LICENSE.txt"]=siglus_license
   files["siglus/NOTICE.txt"]=notice
+  live_license=Path(__file__).resolve().parents[1]/"siglus_live"/"MINHOOK-LICENSE.txt"
+  if live_license.is_symlink() or not live_license.is_file() or not 0<live_license.stat().st_size<=64*1024:
+   raise ValueError("IA_SIGLUS_LIVE_LICENSE_MISSING")
+  files["siglus-live/SIGLUS-LIVE-PROBE.exe"]=siglus_live_probe
+  files["siglus-live/siglus-live-hook.dll"]=siglus_live_hook
+  files["siglus-live/MINHOOK-LICENSE.txt"]=live_license
  if unity_ra_dir is not None:
   files.update(unity_ra_assets(unity_ra_dir,out,experimental_unity_ra))
  if json_runtime_dir is not None:
@@ -209,5 +231,7 @@ if __name__=="__main__":
  a.add_argument('--siglus-worker',type=Path)
  a.add_argument('--siglus-cli',type=Path)
  a.add_argument('--siglus-license',type=Path)
+ a.add_argument('--siglus-live-probe',type=Path)
+ a.add_argument('--siglus-live-hook',type=Path)
  args=a.parse_args()
- build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra,siglus_worker=args.siglus_worker,siglus_cli=args.siglus_cli,siglus_license=args.siglus_license)
+ build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra,siglus_worker=args.siglus_worker,siglus_cli=args.siglus_cli,siglus_license=args.siglus_license,siglus_live_probe=args.siglus_live_probe,siglus_live_hook=args.siglus_live_hook)

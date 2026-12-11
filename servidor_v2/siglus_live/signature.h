@@ -170,10 +170,13 @@ inline ScanResult FindAddMsg(const std::vector<CodeRange>& executable_ranges) {
         "81 f8-ff 08 ff 00 00");
     static const Pattern function_prologue = ParsePattern(
         "cc 55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00");
+    // ModRM register bits differ between supported SiglusEngine builds
+    // (for example 8B 8E / 2B 8E and 8B 96 / 03 96). Match the opcode
+    // shape first, then validate the paired disp32 operands below.
     static const Pattern glyph_count = ParsePattern(
-        "8b 8b ?? ?? 00 00 b8 ?? ?? ?? ?? 2b 8b ?? ?? 00 00");
+        "8b ?? ?? ?? 00 00 b8 ?? ?? ?? ?? 2b ?? ?? ?? 00 00");
     static const Pattern pen_advance = ParsePattern(
-        "8b 8b ?? ?? 00 00 03 8b ?? ?? 00 00");
+        "8b ?? ?? ?? 00 00 03 ?? ?? ?? 00 00");
 
     ScanResult result;
     const CodeRange* owner = nullptr;
@@ -213,6 +216,12 @@ inline ScanResult FindAddMsg(const std::vector<CodeRange>& executable_ranges) {
         result.reason = "glyph_count_missing";
         return result;
     }
+    const auto count_modrm = owner->data[count_offset + 1];
+    const auto count_sub_modrm = owner->data[count_offset + 12];
+    if (count_modrm != count_sub_modrm || (count_modrm & 0xc0) != 0x80) {
+        result.reason = "glyph_count_encoding_mismatch";
+        return result;
+    }
     if (ReadU16(owner->data + count_offset + 2) !=
         static_cast<std::uint16_t>(ReadU16(owner->data + count_offset + 13) + 4)) {
         result.reason = "glyph_vector_relation_mismatch";
@@ -223,6 +232,12 @@ inline ScanResult FindAddMsg(const std::vector<CodeRange>& executable_ranges) {
     if (!FindFirst(owner->data, owner->size, function_begin, bracket_offset,
                    pen_advance, pen_offset)) {
         result.reason = "pen_advance_missing";
+        return result;
+    }
+    const auto pen_modrm = owner->data[pen_offset + 1];
+    const auto pen_add_modrm = owner->data[pen_offset + 7];
+    if (pen_modrm != pen_add_modrm || (pen_modrm & 0xc0) != 0x80) {
+        result.reason = "pen_advance_encoding_mismatch";
         return result;
     }
 

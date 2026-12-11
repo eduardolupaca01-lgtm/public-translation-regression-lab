@@ -61,7 +61,8 @@ public:
         if (pipe_ == INVALID_HANDLE_VALUE) return false;
 
         connected_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!connected_) return false;
+        ready_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!connected_ || !ready_) return false;
 
         HANDLE connector = CreateThread(nullptr, 0, ConnectThread, this, 0, nullptr);
         if (!connector) return false;
@@ -94,10 +95,11 @@ public:
     }
 
     bool WaitReady(DWORD timeout_ms) {
-        if (!connected_) return false;
-        if (WaitForSingleObject(connected_, timeout_ms) != WAIT_OBJECT_0) return false;
+        if (!ready_ || WaitForSingleObject(ready_, timeout_ms) != WAIT_OBJECT_0)
+            return false;
         return InterlockedCompareExchange(
-            const_cast<volatile LONG*>(&pipe_ok_), 0, 0) != 0;
+            const_cast<volatile LONG*>(&pipe_ok_), 0, 0) != 0 &&
+            (!worker_process_ || WaitForSingleObject(worker_process_, 0) != WAIT_OBJECT_0);
     }
 
     bool TryGet(const wchar_t* source, std::size_t length,
@@ -155,6 +157,7 @@ public:
         InterlockedExchange(&stop_, 1);
         if (pipe_ != INVALID_HANDLE_VALUE) CancelIoEx(pipe_, nullptr);
         if (connected_) SetEvent(connected_);
+        if (ready_) SetEvent(ready_);
     }
 
 private:
@@ -224,10 +227,12 @@ private:
     static DWORD WINAPI ConnectThread(void* context) {
         auto* self = static_cast<LiveBridge*>(context);
         const BOOL ok = ConnectNamedPipe(self->pipe_, nullptr);
-        if (!ok && GetLastError() != ERROR_PIPE_CONNECTED)
+        if (!ok && GetLastError() != ERROR_PIPE_CONNECTED) {
             InterlockedExchange(&self->pipe_ok_, 0);
-        else
+            SetEvent(self->ready_);
+        } else {
             InterlockedExchange(&self->pipe_ok_, 1);
+        }
         SetEvent(self->connected_);
         return 0;
     }
@@ -239,11 +244,20 @@ private:
     DWORD RunIo() {
         while (InterlockedCompareExchange(&stop_, 0, 0) == 0) {
             const DWORD connection = WaitForSingleObject(connected_, 100);
-            if (connection != WAIT_OBJECT_0) continue;
+            if (connection != WAIT_OBJECT_0) {
+                if (worker_process_ &&
+                    WaitForSingleObject(worker_process_, 0) == WAIT_OBJECT_0) {
+                    InterlockedExchange(&pipe_ok_, 0);
+                    SetEvent(ready_);
+                    break;
+                }
+                continue;
+            }
             if (InterlockedCompareExchange(&pipe_ok_, 0, 0) == 0) break;
             if (!snapshot_loaded_) {
                 LoadSnapshot();
                 snapshot_loaded_ = true;
+                SetEvent(ready_);
             }
 
             LiveRequest request;
@@ -439,6 +453,7 @@ private:
     std::wstring nonce_;
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
     HANDLE connected_ = nullptr;
+    HANDLE ready_ = nullptr;
     HANDLE worker_process_ = nullptr;
     SRWLOCK queue_lock_ = SRWLOCK_INIT;
     SRWLOCK cache_lock_ = SRWLOCK_INIT;

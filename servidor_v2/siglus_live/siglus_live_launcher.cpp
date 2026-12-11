@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 
+#include <cstdint>
 #include <cwchar>
 #include <iostream>
 #include <string>
@@ -52,6 +53,35 @@ bool FullPath(const std::wstring& input, std::wstring& output) {
     if (written == 0 || written >= buffer.size()) return false;
     output.assign(buffer.data(), written);
     return true;
+}
+
+bool IsSupportedWorkerPe(const std::wstring& filename) {
+    HANDLE file = CreateFileW(filename.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+
+    IMAGE_DOS_HEADER dos{};
+    DWORD read = 0;
+    bool valid = ReadFile(file, &dos, sizeof(dos), &read, nullptr) &&
+                 read == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+                 dos.e_lfanew > 0;
+    LARGE_INTEGER position{};
+    position.QuadPart = dos.e_lfanew;
+    DWORD signature = 0;
+    IMAGE_FILE_HEADER header{};
+    if (valid) valid = SetFilePointerEx(file, position, nullptr, FILE_BEGIN) != FALSE;
+    if (valid) valid = ReadFile(file, &signature, sizeof(signature), &read, nullptr) &&
+                       read == sizeof(signature) && signature == IMAGE_NT_SIGNATURE;
+    if (valid) valid = ReadFile(file, &header, sizeof(header), &read, nullptr) != FALSE &&
+                       read == sizeof(header);
+    WORD magic = 0;
+    if (valid) valid = ReadFile(file, &magic, sizeof(magic), &read, nullptr) != FALSE &&
+                       read == sizeof(magic);
+    CloseHandle(file);
+    return valid &&
+        ((header.Machine == IMAGE_FILE_MACHINE_I386 && magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC) ||
+         (header.Machine == IMAGE_FILE_MACHINE_AMD64 && magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC));
 }
 
 bool Is32BitPe(const std::wstring& filename) {
@@ -239,7 +269,7 @@ int wmain(int argc, wchar_t** argv) {
         return 64;
     }
     if (!worker.empty() &&
-        (!Is32BitPe(worker) || !IsOrdinaryCacheDirectory(cache_root))) {
+        (!IsSupportedWorkerPe(worker) || !IsOrdinaryCacheDirectory(cache_root))) {
         std::wcerr << L"SIGLUS_LIVE_WORKER_OR_CACHE_INVALID\n";
         return 2;
     }
@@ -295,23 +325,40 @@ int wmain(int argc, wchar_t** argv) {
     swprintf_s(event_name, L"Local\\IA_SIGLUS_LIVE_READY_%lu",
                static_cast<unsigned long>(process_info.dwProcessId));
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, event_name);
+    wchar_t installed_name[96]{};
+    swprintf_s(installed_name, L"Local\\IA_SIGLUS_LIVE_INSTALLED_%lu",
+               static_cast<unsigned long>(process_info.dwProcessId));
+    HANDLE installed = CreateEventW(nullptr, TRUE, FALSE, installed_name);
+    wchar_t worker_ready_name[96]{};
+    swprintf_s(worker_ready_name, L"Local\\IA_SIGLUS_LIVE_WORKER_READY_%lu",
+               static_cast<unsigned long>(process_info.dwProcessId));
+    HANDLE worker_ready = CreateEventW(nullptr, TRUE, FALSE, worker_ready_name);
 
+    std::wcout << L"SIGLUS_LIVE_PREPARING_UP_TO_25_SECONDS\n" << std::flush;
     const bool injected = InjectProbeDll(
         process_info.hProcess, process_info.dwProcessId, dll_path);
 
-    bool probe_ready = false;
+    bool initialized = false;
     if (injected && ready) {
-        probe_ready = WaitForSingleObject(ready, 30000) == WAIT_OBJECT_0;
+        initialized = WaitForSingleObject(ready, 30000) == WAIT_OBJECT_0;
     }
+    const bool hook_installed = initialized && installed &&
+        WaitForSingleObject(installed, 0) == WAIT_OBJECT_0;
 
+    const bool worker_is_ready = hook_installed && worker_ready &&
+        WaitForSingleObject(worker_ready, 0) == WAIT_OBJECT_0;
     if (!injected) {
-        std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED; starting the original game without the probe.\n";
-    } else if (!probe_ready) {
-        std::wcerr << L"SIGLUS_LIVE_PROBE_NOT_CONFIRMED; starting the original game unchanged.\n";
+        std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED; starting the original game without the probe.\n" << std::flush;
+    } else if (!hook_installed) {
+        std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED; starting the original game unchanged.\n" << std::flush;
+    } else if (worker_is_ready) {
+        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_READY; warm cache loaded.\n" << std::flush;
     } else {
-        std::wcout << L"SIGLUS_LIVE_PROBE_READY; inspect the JSONL diagnostic after closing the game.\n";
+        std::wcout << L"SIGLUS_LIVE_HOOK_INSTALLED\nSIGLUS_LIVE_WORKER_WARMING; cache misses will queue in the background.\n" << std::flush;
     }
 
+    if (worker_ready) CloseHandle(worker_ready);
+    if (installed) CloseHandle(installed);
     if (ready) CloseHandle(ready);
     ResumeThread(process_info.hThread);
     CloseHandle(process_info.hThread);

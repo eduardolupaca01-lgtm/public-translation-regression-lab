@@ -165,7 +165,7 @@ def write_cache_snapshot(memory, live_root: Path, nonce: str, quality) -> int:
     try:
         cursor = memory.db.execute(
             "SELECT source, original, translated FROM translations "
-            "WHERE schema_version=? ORDER BY created_unix DESC LIMIT ?",
+            "WHERE schema_version=? ORDER BY created_unix DESC, rowid DESC LIMIT ?",
             (2, MAX_SNAPSHOT_ROWS * 4),
         )
         for language, source, translated in cursor:

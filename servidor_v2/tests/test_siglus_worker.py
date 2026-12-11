@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 from IATraductora import (
     SIGLUS_MAX_TEXT,
+    SIGLUS_CACHE_SCHEMA,
     _siglus_language,
     _split_siglus_text,
     translate_siglus_batch,
@@ -222,6 +223,19 @@ class SiglusWorkerTests(unittest.TestCase):
             translate_siglus_batch(
                 FakeNeural(), FakeMemory(), [{"id": 12, "text": "\ud800"}]
             )
+
+    def test_full_entry_is_cached_for_native_live_hook(self):
+        neural = FakeNeural()
+        memory = FakeMemory()
+        source = "こんにちは。"
+        result = translate_siglus_batch(
+            neural, memory, [{"id": 21, "text": source}]
+        )
+        self.assertEqual(result, [{"id": 21, "translated": "Hola。"}])
+        live_key = hashlib.sha256(
+            (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0ja\\0" + source).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(memory.get(live_key, "ja", source), "Hola。")
 
     def test_translation_memory_is_reused(self):
         neural = FakeNeural()

@@ -83,6 +83,30 @@ int main() {
                       scan.callers[0].role == TextRole::line,
                       "mwnd_print_role");
 
+    auto register_variants = bytes;
+    register_variants[0x181] = 0x8e;
+    register_variants[0x18c] = 0x8e;
+    register_variants[0x1b1] = 0x96;
+    register_variants[0x1b7] = 0x96;
+    std::vector<CodeRange> register_variant_ranges{
+        {0, register_variants.data(), register_variants.size()}
+    };
+    const auto register_variant_scan = FindAddMsg(register_variant_ranges);
+    failures += Check(register_variant_scan.ok &&
+                      register_variant_scan.add_msg_rva == 0x101,
+                      "register_variants_keep_real_siglus_layout");
+
+    auto mismatched_registers = register_variants;
+    mismatched_registers[0x18c] = 0x8f;
+    std::vector<CodeRange> mismatched_register_ranges{
+        {0, mismatched_registers.data(), mismatched_registers.size()}
+    };
+    const auto mismatched_register_scan = FindAddMsg(mismatched_register_ranges);
+    failures += Check(!mismatched_register_scan.ok &&
+                      std::string(mismatched_register_scan.reason) ==
+                          "glyph_count_encoding_mismatch",
+                      "mismatched_register_pair_fails_closed");
+
     auto duplicate = bytes;
     std::memcpy(duplicate.data() + 0x500, duplicate.data() + 0x300, 22);
     std::vector<CodeRange> duplicate_ranges{{0, duplicate.data(), duplicate.size()}};

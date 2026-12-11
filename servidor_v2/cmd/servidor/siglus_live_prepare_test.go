@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,8 +12,10 @@ func writeSiglusLivePEFixture(t *testing.T, filename string) {
 	t.Helper()
 	raw := make([]byte, 0x200)
 	copy(raw[:2], "MZ")
-	raw[60] = 0x80
-	copy(raw[0x80:0x86], []byte{'P', 'E', 0, 0, 0, 0})
+	binary.LittleEndian.PutUint32(raw[60:64], 0x80)
+	copy(raw[0x80:0x84], []byte{'P', 'E', 0, 0})
+	binary.LittleEndian.PutUint16(raw[0x84:0x86], 0x014c)
+	binary.LittleEndian.PutUint16(raw[0x98:0x9a], 0x010b)
 	if err := os.WriteFile(filename, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +26,7 @@ func TestSiglusLiveCacheIsExternalAndBoundToGameHashes(t *testing.T) {
 	engine := filepath.Join(game, "SiglusEngine.exe")
 	scene := filepath.Join(game, "Scene.pck")
 	writeSiglusLivePEFixture(t, engine)
-	if err := os.WriteFile(scene, bytesOf("original-scene", 128), 0600); err != nil {
+	if err := os.WriteFile(scene, siglusTestBytes("original-scene", 128), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -53,7 +56,7 @@ func TestSiglusLiveCacheIsExternalAndBoundToGameHashes(t *testing.T) {
 		t.Fatal("cache preparation identity check modified original game files")
 	}
 
-	if err := os.WriteFile(scene, bytesOf("changed-scene", 128), 0600); err != nil {
+	if err := os.WriteFile(scene, siglusTestBytes("changed-scene", 128), 0600); err != nil {
 		t.Fatal(err)
 	}
 	changed, err := siglusCacheRoot(detection)
@@ -66,6 +69,12 @@ func TestSiglusLiveCacheIsExternalAndBoundToGameHashes(t *testing.T) {
 }
 
 func bytesOf(value string, size int) []byte {
+	out := make([]byte, size)
+	copy(out, value)
+	return out
+}
+
+func siglusTestBytes(value string, size int) []byte {
 	out := make([]byte, size)
 	copy(out, value)
 	return out

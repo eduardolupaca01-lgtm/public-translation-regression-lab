@@ -279,6 +279,27 @@ void SignalLauncherReady() {
     }
 }
 
+void SignalLauncherInstalled() {
+    wchar_t event_name[96]{};
+    swprintf_s(event_name, L"Local\\IA_SIGLUS_LIVE_INSTALLED_%lu",
+               static_cast<unsigned long>(GetCurrentProcessId()));
+    HANDLE installed = OpenEventW(EVENT_MODIFY_STATE, FALSE, event_name);
+    if (installed) {
+        SetEvent(installed);
+        CloseHandle(installed);
+    }
+}
+void SignalLauncherWorkerReady() {
+    wchar_t event_name[96]{};
+    swprintf_s(event_name, L"Local\\IA_SIGLUS_LIVE_WORKER_READY_%lu",
+               static_cast<unsigned long>(GetCurrentProcessId()));
+    HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, event_name);
+    if (ready) {
+        SetEvent(ready);
+        CloseHandle(ready);
+    }
+}
+
 struct ReplacementString {
     MsvcWString32 value{};
     wchar_t* allocated = nullptr;
@@ -381,6 +402,7 @@ DWORD WINAPI InstallThread(void*) {
 
     if (g_live.Start()) {
         const bool ready = g_live.WaitReady(25000);
+        if (ready) SignalLauncherWorkerReady();
         WriteStatus(ready ? "worker_ready" : "worker_warming",
                     ready ? "warm_cache_loaded" : "preparation_timeout_background_continues",
                     g_scan.add_msg_rva, g_scan.callers.size());
@@ -417,8 +439,9 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
-    WriteStatus("installed", "observe_only",
+    WriteStatus("installed", "async_cache_replace",
                 g_scan.add_msg_rva, g_scan.callers.size());
+    SignalLauncherInstalled();
     SignalLauncherReady();
     return 0;
 }

@@ -569,6 +569,13 @@ def translate_siglus_batch(neural,memory,items):
         if not translated:
             output.append({"id":ident,"error":"IA_SIGLUS_SIN_RESULTADO"})
         else:
+            original = next(source for item_id, source in normalized if item_id == ident)
+            language = _siglus_language(original)
+            if language and native_quality_reason(language, original, translated) is None:
+                live_key = hashlib.sha256(
+                    (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0" + language + "\\0" + original).encode("utf-8")
+                ).hexdigest()
+                memory.put(live_key, language, original, translated)
             output.append({"id":ident,"translated":translated})
     return output
 
