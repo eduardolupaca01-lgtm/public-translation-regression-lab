@@ -77,6 +77,8 @@ volatile LONG g_displayed = 0;
 volatile LONG g_overlay_errors = 0;
 volatile LONG g_hook_installed = 0;
 volatile LONG g_text_render_hook_installed = 0;
+volatile LONG g_ui_captured = 0;
+volatile LONG g_ui_displayed = 0;
 std::wstring g_log_path;
 
 void RefreshStatusOverlay() {
@@ -99,6 +101,11 @@ void RefreshStatusOverlay() {
         static_cast<std::uint32_t>((std::max)(0L, stats.cache_hits)),
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_unknown_role_count, 0, 0))));
+    ia::siglus_live::SetStatusOverlayUiCounters(
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_ui_captured, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_ui_displayed, 0, 0))));
 }
 
 DWORD WINAPI OverlayStatsThread(void*) {
@@ -507,13 +514,19 @@ std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
         return g_text_render_original(self, context, draw_mode);
     }
 
+    event.callsite_rva = g_text_render_scan.text_render_rva;
+    event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
+
     std::wstring translated;
     if (g_live.TryGetForRender(event.text, event.length, translated)) {
         ReplacementString replacement;
         if (replacement.Initialize(translated) &&
             WriteTextObjectString(self, replacement.value)) {
             if (g_live.MarkRendered(event.text, event.length)) {
+                event.translated = 1;
+                InterlockedIncrement(&g_ui_displayed);
                 InterlockedIncrement(&g_displayed);
+                QueueCapture(event);
                 RefreshStatusOverlay();
             }
             const auto result =
@@ -529,11 +542,13 @@ std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
             return result;
         }
     } else {
-        const auto sequence = static_cast<std::uint32_t>(
+        event.sequence = static_cast<std::uint32_t>(
             InterlockedIncrement(&g_sequence));
-        if (g_live.Submit(sequence, ia::siglus_live::TextRole::ui,
+        if (g_live.Submit(event.sequence, ia::siglus_live::TextRole::ui,
                           event.text, event.length)) {
+            InterlockedIncrement(&g_ui_captured);
             InterlockedIncrement(&g_captured);
+            QueueCapture(event);
             RefreshStatusOverlay();
         }
     }
