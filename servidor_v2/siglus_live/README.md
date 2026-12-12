@@ -1,20 +1,20 @@
 # SIGLUS LIVE — integración beta en Servidor FLASH RA16
 
-SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el juego original: no crea una segunda copia, no reemplaza el ejecutable del motor y no reescribe los archivos `Scene*.pck`.
+SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el juego original: no crea una segunda copia, no reemplaza el ejecutable del motor y no reescribe los archivos \`Scene*.pck\`.
 
 ## Flujo de instalación
 
 1. En el Servidor FLASH RA16, abre la sección SIGLUS.
-2. Selecciona `SiglusEngine.exe` (o el ejecutable SIGLUS x86 de la instalación completa).
+2. Selecciona \`SiglusEngine.exe\` (o el ejecutable SIGLUS x86 de la instalación completa).
 3. Pulsa **2. INSTALAR TRADUCTOR**.
-4. El Servidor verifica los paquetes `Scene*.pck`, instala el launcher y el hook, y muestra **Se instaló correctamente**.
-5. En la carpeta original del juego, abre `SIGLUS IA.exe`.
+4. El Servidor verifica los paquetes \`Scene*.pck\`, instala el launcher y el hook, y muestra **Se instaló correctamente**.
+5. En la carpeta original del juego, abre \`SIGLUS IA.exe\`.
 
 El botón **Estado IA Traductora** solo comprueba la instalación y los archivos. No crea copias ni inicia el juego. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador; conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
 
 ## Qué hace SIGLUS IA.exe
 
-Al abrir `SIGLUS IA.exe` sin argumentos, el launcher:
+Al abrir \`SIGLUS IA.exe\` sin argumentos, el launcher:
 
 - Lee el recibo de instalación y verifica el SHA-256 del ejecutable del juego.
 - Resuelve el trabajador OPUS y la memoria persistente asociados a ese juego.
@@ -42,21 +42,21 @@ Este mecanismo es una espera limitada para el primer diálogo visible; **no es u
 
 En la carpeta del juego se instalan:
 
-- `SIGLUS IA.exe`
-- `IA Traductora/SIGLUS/siglus-live-hook.dll`
-- `IA Traductora/SIGLUS/install-v1.json`
+- \`SIGLUS IA.exe\`
+- \`IA Traductora/SIGLUS/siglus-live-hook.dll\`
+- \`IA Traductora/SIGLUS/install-v1.json\`
 - La licencia de MinHook.
 
 El trabajador OPUS y la caché aislada por juego se guardan bajo el perfil local de Windows:
 
-- `%LOCALAPPDATA%/IA Traductora/Siglus/<fingerprint>/engine/`
-- `%LOCALAPPDATA%/IA Traductora/SiglusBeta/<cache-key>/`
+- \`%LOCALAPPDATA%/IA Traductora/Siglus/<fingerprint>/engine/\`
+- \`%LOCALAPPDATA%/IA Traductora/SiglusBeta/<cache-key>/\`
 
 El recibo vincula el launcher con el ejecutable y los paquetes de escenas detectados. Si el juego cambia, se debe volver a verificar/reinstalar antes de iniciar otra sesión.
 
 ## Cobertura y límites de esta beta
 
-- Motor SIGLUS x86 y archivos de escenas `Scene*.pck`.
+- Motor SIGLUS x86 y archivos de escenas \`Scene*.pck\`.
 - Captura de diálogos, nombres y texto de backlog identificados por los call-sites certificados.
 - Trabajador OPUS japonés/español e inglés/español con memoria persistente.
 - El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
