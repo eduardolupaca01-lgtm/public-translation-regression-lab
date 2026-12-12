@@ -68,6 +68,8 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("8b 5f 28", signature)
         self.assertIn("CaptureTextRender", hook)
         self.assertIn("TextRole::ui", hook)
+        self.assertIn("else if (role != TextRole::ui)", bridge)
+        self.assertIn('case TextRole::ui: return "ui";', signature)
         self.assertIn("TryGetForRender", hook)
         self.assertIn("IsKnownTranslation", hook)
         self.assertIn("ReadTextObjectString", hook)
@@ -99,6 +101,8 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         test = (NATIVE / "text_filter_test.cpp").read_text(encoding="utf-8")
         self.assertIn('HasTranslatableText(L"\\"texto\\"", 7)', test)
         self.assertIn("quoted_prose_remains_translatable", test)
+        self.assertIn("Use something she likes", test)
+        self.assertIn("Use something she dislikes", test)
         self.assertIn("worker_rejection_does_not_hold_game_thread", (NATIVE / "panel_test.cpp").read_text(encoding="utf-8"))
         self.assertIn("pending_translation_is_still_used", (NATIVE / "panel_test.cpp").read_text(encoding="utf-8"))
 
