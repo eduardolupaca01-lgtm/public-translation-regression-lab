@@ -4,12 +4,19 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "cmd" / "servidor" / "ui_siglus_windows.go"
+INSTALL = ROOT / "cmd" / "servidor" / "siglus_live_install.go"
 NATIVE = ROOT / "siglus_live"
 
 
 class SiglusLiveInstallUiTests(unittest.TestCase):
     def test_installation_writes_progress_stages_before_completion(self):
         source = UI.read_text(encoding="utf-8")
+        install = INSTALL.read_text(encoding="utf-8")
+        self.assertIn("siglusInstallLiveWithProgress", source)
+        self.assertIn("Verificando SiglusEngine.exe", install)
+        self.assertIn("Preparando runtime OPUS", install)
+        self.assertIn("Copiando launcher, hook y licencia", install)
+        self.assertIn("Verificando archivos instalados", install)
         for marker in (
             "[IA_SIGLUS_INSTALACION_INICIADA]",
             "[IA_SIGLUS_PAQUETE]",
