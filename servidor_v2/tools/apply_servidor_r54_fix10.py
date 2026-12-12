@@ -146,8 +146,8 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
         'if set(plan)-{"speaker_names"}!={"schema","target_sha256","sources","resources","ignored","limited"}')
     gp=once(gp,'    missing={"en":[],"ja":[]}',
         '    if getattr(service,"jp_policy",False):\n        for s in sources:service._translate(s)\n        return\n    missing={"en":[],"ja":[]}')
-    gp=once(gp,'write_record(marker,{"schema":"ia-godot-prepared-v1","model":identity,',
-        'write_record(marker,{"schema":"ia-godot-prepared-v1","model":service.identity,')
+    # Preserve the verified identity from verify(); service is closed before receipt writing.
+
     compile(gp,g,"exec");updates[g]=gp
     g="worker/godot_auto_prepare.py"
     ga=source(g)
