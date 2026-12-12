@@ -59,14 +59,22 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("IA Traductora: %lu s | F10", countdown)
         self.assertNotIn("state.visible = !state.visible", countdown)
 
-    def test_first_dialogue_and_each_uncached_message_wait_for_opus(self):
+    def test_punctuation_and_control_only_messages_bypass_opus_wait(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        self.assertIn("WaitForFirstDialogueTranslation(", hook)
-        self.assertIn("WaitForLiveTranslation", hook)
-        self.assertIn("volatile LONG g_live_message_timeout_reported = 0;", hook)
+        bridge = (NATIVE / "pipe_bridge.h").read_text(encoding="utf-8")
+        countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        text_filter = (NATIVE / "text_filter.h").read_text(encoding="utf-8")
+        self.assertIn("HasTranslatableText(event.text, event.length)", hook)
+        self.assertIn("else if (translatable && !translated_ready)", hook)
+        self.assertIn("bool IsPending(", bridge)
+        self.assertIn("if (!is_pending(event.text, event.length)) return false;", countdown)
+        self.assertIn("IsTranslatableCodepoint", text_filter)
         self.assertIn("uncached_message_kept_original_after_8000ms", hook)
-        self.assertIn("WaitForLiveTranslation", hook)
-        self.assertIn("8000);", hook)
+
+    def test_quoted_prose_is_not_filtered_as_punctuation(self):
+        test = (NATIVE / "text_filter_test.cpp").read_text(encoding="utf-8")
+        self.assertIn('HasTranslatableText(L"\\"texto\\"", 7)', test)
+        self.assertIn("quoted_prose_remains_translatable", test)
 
     def test_game_font_is_loaded_privately_before_worker_start(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
