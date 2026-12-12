@@ -49,7 +49,8 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
     def test_first_dialogue_has_no_artificial_minimum_and_only_short_pending_wait(self):
         countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        self.assertIn("},\n                        500);", hook)
+        self.assertIn("                        500);", hook)
+        self.assertIn("g_live.IsPending(text, length)", hook)
         self.assertNotIn("minimum_visible_until", countdown)
         self.assertNotIn("started + 25000", countdown)
         self.assertIn("is_pending(event.text, event.length)", countdown)
