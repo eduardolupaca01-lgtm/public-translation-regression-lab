@@ -38,6 +38,21 @@ def apply(root=ROOT):
         if i>=len(patch) or patch[i]!="+++ b/"+path+"\n":raise RuntimeError("FLASH_RA01_PATCH_TARGET")
         i+=1
         source=(root/path).read_text("utf-8").splitlines(True);out=[];cursor=0
+        preintegrated={
+            "cmd/servidor/ui_windows.go":(
+                "flashActive bool","iaCmdFlashBrowse","iaCreateFlashControls(ui)","iaFlashFinish(ui)"),
+            "cmd/servidor/ui_renpy_windows.go":(
+                "ui.flashActive=section==5","iaRefreshFlash(ui)","ui.flashInfo","ui.flashBtn"),
+            "cmd/servidor/ui_theme_windows.go":(
+                "case iaCmdMenuFlash","iaIsFlashButton(id)","ui.flashStatus","iaCmdFlashRestore"),
+            "cmd/servidor/ui_theme_windows_test.go":(
+                'iaCmdMenuFlash: "FLASH"',"TestFlashNavigationIsIndependent"),
+        }.get(path,())
+        if preintegrated:
+            present="".join(source)
+            missing=[marker for marker in preintegrated if marker not in present]
+            if missing:
+                raise RuntimeError("FLASH_RA01_PREINTEGRATED_UI_MISSING:"+path+":"+missing[0])
         while i<len(patch) and patch[i].startswith("@@"):
             m=re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@.*\n",patch[i])
             if not m:raise RuntimeError("FLASH_RA01_PATCH_HUNK")
@@ -50,9 +65,9 @@ def apply(root=ROOT):
                 if line[:1] not in (" ","-","+"):raise RuntimeError("FLASH_RA01_PATCH_LINE")
             if len(before)!=oldn or len(after)!=newn:
                 raise RuntimeError("FLASH_RA01_PATCH_HUNK_COUNTS:"+path)
-            # The branch already contains the Flash UI controls, together with
-            # the newer SRPG/SIGLUS menu. Do not reapply an older UI patch over it.
-            if path=="cmd/servidor/ui_windows.go":
+            # These Flash UI changes are already integrated with the newer
+            # SRPG/SIGLUS menu. Verify their markers above and preserve them.
+            if preintegrated:
                 continue
             # Older overlays add lines above these patch hunks. Apply by exact,
             # unique context after the previous hunk, not by stale line numbers.
