@@ -1,6 +1,7 @@
 #include <windows.h>
-#include <tlhelp32.h>
 #include <bcrypt.h>
+
+#include "module_wait.h"
 
 #include <cstdint>
 #include <cstring>
@@ -111,33 +112,15 @@ bool Is32BitPe(const std::wstring& filename) {
     return valid;
 }
 
-bool FindRemoteModule(DWORD process_id, const wchar_t* module_name,
-                      std::uintptr_t& base) {
-    HANDLE snapshot = CreateToolhelp32Snapshot(
-        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, process_id);
-    if (snapshot == INVALID_HANDLE_VALUE) return false;
-
-    MODULEENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    bool found = false;
-    if (Module32FirstW(snapshot, &entry)) {
-        do {
-            if (_wcsicmp(entry.szModule, module_name) == 0) {
-                base = reinterpret_cast<std::uintptr_t>(entry.modBaseAddr);
-                found = true;
-                break;
-            }
-        } while (Module32NextW(snapshot, &entry));
-    }
-    CloseHandle(snapshot);
-    return found;
-}
-
 bool InjectProbeDll(HANDLE process, DWORD process_id,
                     const std::wstring& dll_path) {
     std::uintptr_t remote_kernel32 = 0;
-    if (!FindRemoteModule(process_id, L"kernel32.dll", remote_kernel32)) {
-        std::wcerr << L"SIGLUS_LIVE_KERNEL32_NOT_FOUND\n";
+    DWORD module_error = ERROR_SUCCESS;
+    if (!ia::siglus_live::WaitForRemoteModule(
+            process, process_id, L"kernel32.dll", remote_kernel32,
+            15000, module_error)) {
+        std::wcerr << L"SIGLUS_LIVE_KERNEL32_NOT_FOUND_AFTER_WAIT; win32="
+                   << module_error << L"\n";
         return false;
     }
 
@@ -527,7 +510,16 @@ int wmain(int argc, wchar_t** argv) {
     HANDLE worker_started = CreateEventW(nullptr, TRUE, FALSE, worker_started_name);
 
     std::wcout << L"SIGLUS_LIVE_STARTING_ORIGINAL_GAME\n" << std::flush;
-    const bool injected = InjectProbeDll(
+
+    // Keep the process suspended only until the inherited environment and
+    // readiness events exist. Windows must run its loader before Toolhelp can
+    // enumerate kernel32.dll in the target process.
+    const DWORD resume_count = ResumeThread(process_info.hThread);
+    const bool original_thread_resumed =
+        resume_count != static_cast<DWORD>(-1);
+    const DWORD resume_error =
+        original_thread_resumed ? ERROR_SUCCESS : GetLastError();
+    const bool injected = original_thread_resumed && InjectProbeDll(
         process_info.hProcess, process_info.dwProcessId, dll_path);
 
     bool initialized = false;
@@ -542,8 +534,14 @@ int wmain(int argc, wchar_t** argv) {
         WaitForSingleObject(worker_ready, 0) == WAIT_OBJECT_0;
 
     if (!injected || !hook_installed || !worker_started_ok || !worker_is_ready) {
-        if (!injected) std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED\n";
-        else if (!hook_installed) std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED\n";
+        if (!original_thread_resumed) {
+            std::wcerr << L"SIGLUS_LIVE_ORIGINAL_THREAD_RESUME_FAILED; win32="
+                       << resume_error << L"\n";
+        } else if (!injected) {
+            std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED\n";
+        } else if (!hook_installed) {
+            std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED\n";
+        }
         else if (!worker_started_ok) std::wcerr << L"SIGLUS_LIVE_WORKER_START_FAILED\n";
         else std::wcerr << L"SIGLUS_LIVE_WORKER_NOT_READY\n";
         if (worker_started) CloseHandle(worker_started);
@@ -569,7 +567,6 @@ int wmain(int argc, wchar_t** argv) {
     if (worker_ready) CloseHandle(worker_ready);
     if (installed) CloseHandle(installed);
     if (ready) CloseHandle(ready);
-    ResumeThread(process_info.hThread);
     CloseHandle(process_info.hThread);
 
     WaitForSingleObject(process_info.hProcess, INFINITE);

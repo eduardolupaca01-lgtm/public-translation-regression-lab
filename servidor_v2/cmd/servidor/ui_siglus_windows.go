@@ -148,6 +148,7 @@ func iaStartSiglus(ui *iaUI) {
 	ui.mu.Unlock()
 	iaRefreshSiglus(ui)
 	iaSiglusDrain(ui)
+	iaSiglusLog(ui, "[IA_SIGLUS_INSTALACION_INICIADA] Instalando IA Traductora...")
 	game := ui.siglusFile
 	go func() {
 		result := "IA_SIGLUS_FALLO"
@@ -160,6 +161,7 @@ func iaStartSiglus(ui *iaUI) {
 			ui.mu.Unlock()
 			iaPostMessage.Call(ui.hwnd, iaWMSiglusDone, 0, 0)
 		}()
+		iaSiglusLog(ui, "[IA_SIGLUS_PAQUETE] Abriendo y verificando el paquete del servidor...")
 		executable, runErr := os.Executable()
 		if runErr != nil {
 			result = "IA_SIGLUS_PAQUETE_NO_LEIBLE"
@@ -171,10 +173,12 @@ func iaStartSiglus(ui *iaUI) {
 			return
 		}
 		defer pkg.Close()
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALANDO] Instalando launcher, hook y trabajador OPUS...")
 		if runErr = siglusInstallLive(game, pkg); runErr != nil {
 			result = iaSafeInstallCode(runErr.Error())
 			return
 		}
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_VERIFICANDO] Verificando archivos instalados y huellas SHA-256...")
 		if _, _, _, _, _, runErr = siglusVerifyLiveInstallation(game, pkg); runErr != nil {
 			result = iaSafeInstallCode(runErr.Error())
 			return
@@ -194,14 +198,14 @@ func iaSiglusFinish(ui *iaUI) {
 	if result == "IA_SIGLUS_LIVE_INSTALLED" {
 		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] Instalación correcta. SIGLUS IA.exe, el trabajador OPUS y el adaptador quedaron preparados. El EXE original y Scene*.pck no se modificaron.")
 		ui.mu.Lock()
-		ui.siglusProgress = "Se instaló correctamente. Abre SIGLUS IA.exe en la carpeta del juego."
+		ui.siglusProgress = "Se instaló correctamente."
 		ui.mu.Unlock()
 		iaSiglusDrain(ui)
-		iaSet(ui.siglusStatus, "Se instaló correctamente. Abre SIGLUS IA.exe en la carpeta del juego.")
+		iaSet(ui.siglusStatus, "Se instaló correctamente.")
 		iaRefreshSiglus(ui)
 		iaUser32.NewProc("MessageBoxW").Call(
 			ui.hwnd,
-			uintptr(unsafe.Pointer(iaUTF16("La IA Traductora se instaló correctamente.\n\nAbre SIGLUS IA.exe en la carpeta del juego. Se abrirá el menú principal original. Cuando elijas Nueva partida, Empezar o la opción equivalente, aparecerá el contador de preparación de hasta 25 segundos.\n\nNo se creó una copia y no se modificaron el EXE original ni los Scene*.pck."))),
+			uintptr(unsafe.Pointer(iaUTF16("Se instaló correctamente."))),
 			uintptr(unsafe.Pointer(iaUTF16("IA Traductora · SIGLUS LIVE beta"))),
 			0x40,
 		)

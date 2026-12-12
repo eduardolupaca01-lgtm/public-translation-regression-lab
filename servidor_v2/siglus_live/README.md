@@ -19,7 +19,9 @@ Al abrir \`SIGLUS IA.exe\` sin argumentos, el launcher:
 - Lee el recibo de instalación y verifica el SHA-256 del ejecutable del juego.
 - Resuelve el trabajador OPUS y la memoria persistente asociados a ese juego.
 - Inicia el motor original desde su propia carpeta.
-- Inyecta el hook x86 y confirma que el trabajador OPUS está conectado antes de reanudar el juego.
+- Deja que el cargador de Windows complete la inicialización inicial y espera, con un límite de 15 segundos, a que `kernel32.dll` aparezca en el proceso.
+- Inyecta el hook x86 y confirma que el trabajador OPUS esté conectado antes de considerar lista la sesión.
+- Si el módulo no aparece o falla la conexión, registra el código Win32 y detiene la sesión en lugar de continuar sin traducción.
 - Deja que el juego muestre su menú principal normalmente.
 
 No se debe iniciar el launcher con rutas o parámetros manuales para el uso normal. El modo con argumentos se conserva únicamente para diagnóstico.
@@ -66,3 +68,10 @@ El recibo vincula el launcher con el ejecutable y los paquetes de escenas detect
 ## Validación de compilación
 
 La compilación de FLASH RA16 debe incluir los cinco recursos SIGLUS del paquete: trabajador, CLI de escenas, licencia Unicode, launcher LIVE x86 y hook LIVE x86. El workflow debe compilar y probar los dos binarios nativos x86, empaquetarlos y comprobar sus hashes antes de publicar el EXE.
+
+
+## Corrección de arranque RA01
+
+La versión anterior creaba el proceso con `CREATE_SUSPENDED` e intentaba enumerar inmediatamente `kernel32.dll`. En ese punto el cargador de Windows todavía podía no haber inicializado los módulos del proceso, provocando `SIGLUS_LIVE_KERNEL32_NOT_FOUND`.
+
+El launcher ahora prepara primero las variables y los eventos, reanuda el hilo inicial para que Windows complete la carga de módulos y espera de forma acotada a `kernel32.dll` antes de inyectar el hook. El test nativo `siglus-live-module-wait-test` reproduce el arranque suspendido y comprueba que la espera encuentra el módulo después de reanudar el proceso.

@@ -163,6 +163,10 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_siglus_worker.py' -v
       - name: Siglus package assets, CLI and license contracts
         run: python -m unittest discover -s tests -p 'test_pack_siglus_assets.py' -v
+      - name: SIGLUS LIVE launcher startup and installation UI regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_siglus_live_launcher.py' -v
+          python -m unittest discover -s tests -p 'test_siglus_live_ui.py' -v
       - name: Compile hash-verified Flash adapter and synthetic game
         run: python tools/flash_ra_build.py --out "${{ runner.temp }}/flash-native"
       - name: Native Ruffle render and editable-field preservation

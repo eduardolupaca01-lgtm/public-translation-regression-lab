@@ -30,3 +30,18 @@ set_target_properties(siglus-live-probe PROPERTIES OUTPUT_NAME "SIGLUS-LIVE-PROB
 add_executable(siglus-live-signature-test signature_test.cpp)
 target_include_directories(siglus-live-signature-test PRIVATE .)
 add_test(NAME siglus-live-signature-test COMMAND siglus-live-signature-test)
+
+add_executable(siglus-live-module-wait-test module_wait_test.cpp)
+target_compile_definitions(siglus-live-module-wait-test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_test(NAME siglus-live-module-wait-test COMMAND siglus-live-module-wait-test)
+
+if(MSVC)
+    foreach(target IN ITEMS
+        siglus-live-hook
+        siglus-live-probe
+        siglus-live-signature-test
+        siglus-live-module-wait-test
+    )
+        target_compile_options(${target} PRIVATE /utf-8)
+    endforeach()
+endif()
