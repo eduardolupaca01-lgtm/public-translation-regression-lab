@@ -24,6 +24,7 @@ set_target_properties(siglus-live-hook PROPERTIES OUTPUT_NAME "siglus-live-hook"
 
 add_executable(siglus-live-probe siglus_live_launcher.cpp)
 target_compile_definitions(siglus-live-probe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(siglus-live-probe PRIVATE bcrypt)
 set_target_properties(siglus-live-probe PROPERTIES OUTPUT_NAME "SIGLUS-LIVE-PROBE")
 
 add_executable(siglus-live-signature-test signature_test.cpp)
