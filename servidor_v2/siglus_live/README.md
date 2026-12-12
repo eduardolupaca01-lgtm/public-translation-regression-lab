@@ -131,7 +131,7 @@ To implement and validate the native choice/map text path, obtain the exact `Sig
 
 ### Asynchronous native text-object renderer (newly implemented; real-game validation pending)
 
-The user's `SiglusEngine_SteamEN.exe` was recovered from the earlier multipart game archive and inspected statically. In this build, the high-level UTF-16 text-object renderer is at RVA `0x1A8280`; it reads an MSVC x86 `std::wstring` at `this+0x28` and iterates over the complete string before drawing individual glyphs. Its lower-level `TextOutW` call is per-character, so hooking `TextOutW` itself would be too late and would only see isolated glyphs.
+The user's `SiglusEngine_SteamEN.exe` was recovered from the earlier multipart game archive and inspected statically. In this build, the high-level UTF-16 text-object renderer is at RVA `0x1A9280`; it reads an MSVC x86 `std::wstring` at `this+0x28` and iterates over the complete string before drawing individual glyphs. Its lower-level `TextOutW` call is per-character, so hooking `TextOutW` itself would be too late and would only see isolated glyphs.
 
 The native adapter now has a fail-closed signature scan for that high-level renderer. When the unique signature is present, the hook:
 - Reads the complete text object at `this+0x28`.
