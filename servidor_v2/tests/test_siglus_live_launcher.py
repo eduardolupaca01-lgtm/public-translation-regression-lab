@@ -75,6 +75,8 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         test = (NATIVE / "text_filter_test.cpp").read_text(encoding="utf-8")
         self.assertIn('HasTranslatableText(L"\\"texto\\"", 7)', test)
         self.assertIn("quoted_prose_remains_translatable", test)
+        self.assertIn("worker_rejection_does_not_hold_game_thread", (NATIVE / "panel_test.cpp").read_text(encoding="utf-8"))
+        self.assertIn("pending_translation_is_still_used", (NATIVE / "panel_test.cpp").read_text(encoding="utf-8"))
 
     def test_game_font_is_loaded_privately_before_worker_start(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
