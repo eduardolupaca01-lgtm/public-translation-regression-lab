@@ -65,6 +65,8 @@ volatile LONG g_sequence = 0;
 volatile LONG g_dropped = 0;
 volatile LONG g_stop = 0;
 volatile LONG g_first_dialogue_wait = 0;
+volatile LONG g_unknown_role_reported = 0;
+volatile LONG g_unreadable_string_reported = 0;
 std::wstring g_log_path;
 
 bool ReadMemory(const void* source, void* destination, std::size_t size) {
@@ -311,13 +313,27 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
     if (ReadEngineString(source, event)) {
         event.sequence = static_cast<std::uint32_t>(
             InterlockedIncrement(&g_sequence));
+
+        ia::siglus_live::TextRole role = ia::siglus_live::TextRole::unknown;
         if (caller >= g_image_base) {
             const auto return_rva =
                 static_cast<std::uint32_t>(caller - g_image_base);
             event.callsite_rva = return_rva;
-            event.role = static_cast<std::uint8_t>(
-                ia::siglus_live::RoleForReturn(g_scan, return_rva));
+            role = ia::siglus_live::RoleForReturn(g_scan, return_rva);
         }
+
+        // Salvation Project and other supported game builds can add call
+        // sites around msg::add_msg that are not in the original role table.
+        // They are still dialogue payloads: do not silently discard them.
+        if (role == ia::siglus_live::TextRole::unknown) {
+            role = ia::siglus_live::TextRole::line;
+            if (InterlockedCompareExchange(&g_unknown_role_reported, 1, 0) == 0) {
+                WriteStatus("role_fallback_line",
+                    "unclassified_add_msg_callsite_treated_as_dialogue",
+                    event.callsite_rva, g_scan.callers.size());
+            }
+        }
+        event.role = static_cast<std::uint8_t>(role);
 
         std::wstring translated;
         if (!event.truncated &&
@@ -330,27 +346,54 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
                 return;
             }
         }
+
         if (!event.truncated) {
-            const auto role = static_cast<ia::siglus_live::TextRole>(event.role);
-            const bool first_dialogue = role == ia::siglus_live::TextRole::line &&
+            const bool first_dialogue =
+                role == ia::siglus_live::TextRole::line &&
                 InterlockedCompareExchange(&g_first_dialogue_wait, 1, 0) == 0;
+
             g_live.Submit(event.sequence, role, event.text, event.length);
-            if (first_dialogue && ia::siglus_live::WaitForFirstDialogueTranslation(
-                event, translated, [](const wchar_t* text, std::size_t length,
-                                      std::wstring& output) {
-                    return g_live.TryGet(text, length, output);
-                })) {
-                ReplacementString replacement;
-                if (g_original && replacement.Initialize(translated)) {
-                    event.translated = 1;
-                    QueueCapture(event);
-                    g_original(self, &replacement.value, overflow);
-                    return;
+
+            if (first_dialogue) {
+                WriteStatus("first_dialogue_wait_started",
+                    "first_uncached_dialogue_waiting_for_opus_up_to_25s",
+                    event.callsite_rva, g_scan.callers.size());
+
+                const bool translated_ready =
+                    ia::siglus_live::WaitForFirstDialogueTranslation(
+                        event, translated,
+                        [](const wchar_t* text, std::size_t length,
+                           std::wstring& output) {
+                            return g_live.TryGet(text, length, output);
+                        });
+
+                WriteStatus(
+                    translated_ready ? "first_dialogue_translation_ready"
+                                      : "first_dialogue_translation_timeout",
+                    translated_ready ? "opus_translation_received"
+                                      : "dialogue_kept_original_after_25s",
+                    event.callsite_rva, g_scan.callers.size());
+
+                if (translated_ready) {
+                    ReplacementString replacement;
+                    if (g_original && replacement.Initialize(translated)) {
+                        event.translated = 1;
+                        QueueCapture(event);
+                        g_original(self, &replacement.value, overflow);
+                        return;
+                    }
                 }
             }
         }
         QueueCapture(event);
+    } else {
+        if (InterlockedCompareExchange(&g_unreadable_string_reported, 1, 0) == 0) {
+            WriteStatus("capture_string_unreadable",
+                "add_msg_argument_not_readable_as_msvc_x86_wstring",
+                0, g_scan.callers.size());
+        }
     }
+
     if (g_original) g_original(self, source, overflow);
 }
 

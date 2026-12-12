@@ -224,6 +224,8 @@ func iaSiglusFinish(ui *iaUI) {
 		iaSet(ui.siglusStatus, "Este ejecutable SIGLUS no es x86 compatible. No se modificó el juego.")
 	} else if code == "IA_SIGLUS_LIVE_ARCHIVO_AJENO_EXISTE" {
 		iaSet(ui.siglusStatus, "Ya existe un archivo con el nombre del launcher. No se sobrescribió; revisa el diagnóstico.")
+	} else if code == "IA_SIGLUS_LIVE_VERSION_DISTINTA_RESTAURAR_PRIMERO" {
+		iaSet(ui.siglusStatus, "Hay una versión anterior instalada. Pulsa Restaurar SIGLUS y después instala esta beta.")
 	} else {
 		iaSet(ui.siglusStatus, "La instalación no pudo completarse. El juego original permanece intacto; revisa el diagnóstico.")
 	}
@@ -268,8 +270,8 @@ func iaSiglusStatus(ui *iaUI) {
 		iaSiglusDrain(ui)
 		return
 	}
-	iaSiglusLog(ui, "[IA_SIGLUS_STATUS_OK] Instalación, launcher, hook y memoria local verificados.")
-	iaSet(ui.siglusStatus, "Se instaló correctamente. Abre SIGLUS IA.exe en la carpeta del juego.")
+	iaSiglusLog(ui, "[IA_SIGLUS_STATUS_FILES_OK] Archivos instalados y huellas SHA-256 verificadas. El hook y OPUS se confirman al iniciar SIGLUS IA.exe.")
+	iaSet(ui.siglusStatus, "Archivos verificados. Inicia SIGLUS IA.exe para probar el hook y OPUS.")
 	iaSiglusDrain(ui)
 }
 

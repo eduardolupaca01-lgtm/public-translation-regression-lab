@@ -17,6 +17,12 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         ):
             self.assertIn(marker, source)
 
+    def test_status_does_not_claim_runtime_hook_is_verified_before_launch(self):
+        source = UI.read_text(encoding="utf-8")
+        self.assertIn("[IA_SIGLUS_STATUS_FILES_OK]", source)
+        self.assertIn("El hook y OPUS se confirman al iniciar SIGLUS IA.exe.", source)
+        self.assertNotIn("[IA_SIGLUS_STATUS_OK] Instalación, launcher, hook y memoria local verificados.", source)
+
     def test_success_dialog_contains_only_the_success_message(self):
         source = UI.read_text(encoding="utf-8")
         self.assertIn('iaUTF16("Se instaló correctamente.")', source)

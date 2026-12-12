@@ -33,6 +33,21 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("SIGLUS_LIVE_ORIGINAL_THREAD_RESUME_FAILED", source)
         self.assertIn("SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_IN_TARGET", source)
 
+    def test_hook_falls_back_to_dialogue_and_logs_first_wait(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("role == ia::siglus_live::TextRole::unknown", hook)
+        self.assertIn("unclassified_add_msg_callsite_treated_as_dialogue", hook)
+        self.assertIn("first_dialogue_wait_started", hook)
+        self.assertIn("first_dialogue_translation_timeout", hook)
+        self.assertIn("capture_string_unreadable", hook)
+
+    def test_countdown_is_anchored_to_game_top_right_and_visible(self):
+        countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        self.assertIn("EnumWindows", countdown)
+        self.assertIn("bounds.right - width - 8", countdown)
+        self.assertIn("minimum_visible_ms = 1200", countdown)
+        self.assertIn("IA Traductora: %lu s", countdown)
+
     def test_native_module_wait_regression_is_registered(self):
         cmake = (NATIVE / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("module_wait_test.cpp", cmake)

@@ -78,3 +78,10 @@ El launcher ahora prepara primero las variables y los eventos, reanuda el hilo i
 
 
 La dirección remota de `LoadLibraryW` se calcula respecto del módulo que realmente contiene la función. Esto cubre tanto una exportación directa de `kernel32.dll` como una función reenviada a `KernelBase.dll`; no se presupone que ambos módulos compartan la misma base.
+
+
+## First-dialogue preparation and runtime diagnostics
+
+The preparation indicator is anchored to the top-right corner of the actual game client window. It appears on the first uncached dialogue line, remains visible briefly even if OPUS responds quickly, and waits up to 25 seconds for the first translation.
+
+If a game build introduces an AddMsg call site that is not in the role signature table, the hook now treats that unclassified message as dialogue instead of silently dropping it. The runtime log records whether this fallback was used, whether the first-dialogue wait started, whether OPUS returned a translation, and whether the hook could read the engine string. The log remains in the Windows temporary directory as `IA-SIGLUS-LIVE-<pid>.jsonl`; it records metadata and stable diagnostic codes, not dialogue contents.
