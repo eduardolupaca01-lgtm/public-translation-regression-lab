@@ -10,11 +10,14 @@ int main() {
         !HasTranslatableText(L"……", 2) &&
         !HasTranslatableText(L"\"...\"", 5);
     const wchar_t control_only[] = L"\\V[12] %04d {name} <ruby>";
+    const wchar_t double_slash_control[] = L"\\\\command";
     const bool controls_skipped =
-        !HasTranslatableText(control_only, sizeof(control_only) / sizeof(wchar_t) - 1);
+        !HasTranslatableText(control_only, sizeof(control_only) / sizeof(wchar_t) - 1) &&
+        !HasTranslatableText(double_slash_control,
+            sizeof(double_slash_control) / sizeof(wchar_t) - 1);
     const bool quoted_prose_kept =
         HasTranslatableText(L"\"texto\"", 7) &&
-        HasTranslatableText(L"「こんにちは。」", 7) &&
+        HasTranslatableText(L"「こんにちは。」", 8) &&
         HasTranslatableText(L"Forest", 6);
 
     std::cout << (punctuation_skipped ? "PASS " : "FAIL ")
