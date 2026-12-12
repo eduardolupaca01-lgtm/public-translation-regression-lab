@@ -58,7 +58,7 @@ El recibo vincula el launcher con el ejecutable y los paquetes de escenas detect
 - Captura de diálogos, nombres, backlog y call-sites adicionales que llegan a \`msg::add_msg\`; los no clasificados se envían como texto traducible.
 - Trabajador OPUS japonés/español e inglés/español con memoria persistente.
 - El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
-- Las opciones, menús y notificaciones solo quedan cubiertos si el motor los dibuja a través de \`msg::add_msg\`; esa cobertura todavía requiere validación en el juego real.
+- El hook adicional del renderizador de texto también cubre opciones `SELBTN` y etiquetas dinámicas de Mappie cuando pasan por la firma verificada; la precarga de tablas de escena las deja disponibles en el primer dibujo. La cobertura todavía requiere validación en el juego real.
 - No se considera validada hasta que el usuario pruebe el ejecutable con su juego real y comparta el diagnóstico.
 
 ## Validación de compilación
