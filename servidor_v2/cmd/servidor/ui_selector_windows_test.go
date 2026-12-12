@@ -56,3 +56,10 @@ func TestWinProcSelectorCancelKeepsWindowAlive(t *testing.T){
         t.Fatal("cancelling picker must keep previously selected executable")
     }
 }
+
+func TestSiglusUsesInternalAutomaticProfile(t *testing.T) {
+    if iaSiglusProfileAuto != -1 {
+        t.Fatalf("Siglus must use the internal automatic profile, got %d", iaSiglusProfileAuto)
+    }
+}
+

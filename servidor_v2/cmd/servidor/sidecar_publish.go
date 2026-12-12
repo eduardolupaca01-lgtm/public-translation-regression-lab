@@ -72,7 +72,7 @@ func iaCheckOwner(root string,pkg *packageReader)error{
 func iaSortedFiles(pkg *packageReader)[]string{
  result:=make([]string,0,len(pkg.manifest.Files))
  for name:=range pkg.manifest.Files{
-  if name!="IATraductora.js"{result=append(result,name)}
+  if name!="IATraductora.js"&&!strings.HasPrefix(name,"siglus/"){result=append(result,name)}
  }
  sort.Strings(result)
  return result

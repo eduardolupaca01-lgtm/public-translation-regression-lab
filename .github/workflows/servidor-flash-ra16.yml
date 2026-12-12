@@ -1,0 +1,691 @@
+name: FLASH RA16 + SIGLUS - two-column engine menu
+on:
+  push:
+    branches:
+      - fix/servidor-flash-ra16-mixed-glyph-20261208
+      - feature/servidor-siglus-r1-20261211
+      - fix/ra16-siglus-live-beta-20261211
+    paths:
+      - 'servidor_v2/**'
+      - '.github/workflows/servidor-flash-ra16.yml'
+  pull_request:
+    branches:
+      - fix/servidor-flash-ra15-scene-recovery-20261208
+    paths:
+      - 'servidor_v2/**'
+      - '.github/workflows/servidor-flash-ra16.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  real-japanese-preflight:
+    name: Early real pinned OPUS and genuine NW.js startup
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose and verify R51 hybrid
+        run: |
+          python servidor_v2/tools/apply_flash_ra16.py
+          if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_COMPOSE" }
+          python servidor_v2/tools/apply_flash_ra16.py
+          if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_RECEIPT" }
+      - name: Verify nested model source recovery before download
+        run: python -m unittest discover -s servidor_v2/tests -p test_rpg_model_source.py -v
+      - name: Retrieve approved R51 Fix5 encrypted package and verify original model pins
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
+          New-Item -ItemType Directory -Force -Path $location | Out-Null
+          gh run download 47754129730 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R51-FIX5-HYBRID-EXPERIMENTAL --dir $location | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
+          $name="Servidor-RPG-R51-FIX5-HYBRID-experimental"
+          $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
+          if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
+          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED"
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archive ($name+".exe") | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_ARCHIVE_DECRYPT" }
+          $old=Join-Path $destination ($name+".exe")
+          python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
+          if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
+          Remove-Item -LiteralPath $old -Force
+      - name: Real pinned neural counter recovery before packaging
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check ctranslate2==4.6.0 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_DEPENDENCIES" }
+          python servidor_v2/tools/probe_r49_fix2_real_model.py --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
+          if ($LASTEXITCODE -ne 0) { throw "R49_FIX2_NEURAL_PREFLIGHT" }
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache-dependency-path: servidor_v2/go.sum
+      - name: Early genuine NW.js 0.114.0 acquisition
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r51_nw_runtime.py --prepare-runtime (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip")
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_NW_DEPENDENCY" }
+      - name: Build isolated real RPG worker and minimal verified package (not a release)
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 fonttools==4.58.5
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_DEPS" }
+          python servidor_v2/tools/flash_ra_glyph_build.py
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_GLYPHS" }
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_WORKER" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_WORKER_WARNINGS" }
+          Push-Location servidor_v2
+          try {
+            go build -trimpath -o (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_AUDIT" }
+          } finally { Pop-Location }
+          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --out (Join-Path $env:RUNNER_TEMP "r51-early-package.exe")
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_PACKAGE" }
+      - name: Early genuine NW.js installed R54 picture canvas and exact-region restoration
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r54_picture_canvas.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") --package (Join-Path $env:RUNNER_TEMP "r51-early-package.exe") --report (Join-Path $env:RUNNER_TEMP "r54-early-canvas.json")
+          if ($LASTEXITCODE -ne 0) { throw "R54_EARLY_CANVAS_FAILED" }
+      - name: Early actual NW.js menu, activation, visible Spanish and original restoration
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r51_nw_runtime.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "r51-early-audit.exe") --package (Join-Path $env:RUNNER_TEMP "r51-early-package.exe") --report (Join-Path $env:RUNNER_TEMP "r51-early-visible.json")
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_EARLY_GENUINE_NW" }
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose eight-engine source
+        run: python tools/apply_flash_ra16.py
+      - name: Reverify eight-engine source receipt
+        run: python tools/apply_flash_ra16.py
+      - name: Install Flash glyph build dependency
+        run: python -m pip install fonttools==4.58.5
+      - name: Build verified Flash glyph data
+        run: python tools/flash_ra_glyph_build.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache-dependency-path: servidor_v2/go.sum
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Flash detector, memory and local bridge
+        run: python -m unittest discover -s tests -p 'test_flash_ra*.py' -v
+      - name: Godot full detector, extension, pack and ownership regressions (uncached)
+        run: go test -count=1 -v ./cmd/servidor -run '^TestGodot'
+      - name: Flash Go ownership contracts
+        run: go test -v ./flash_ra
+      - name: Flash Go vet
+        run: go vet ./flash_ra
+      - name: Independent SRPG Go detection, paths and ownership (uncached)
+        run: go test -count=1 -v ./srpg_ra
+      - name: Independent SRPG Go vet
+        run: go vet ./srpg_ra
+      - name: Independent SRPG Python cache and memory contracts
+        run: python -m unittest discover -s tests -p 'test_srpg_ra01.py' -v
+      - name: SRPG packed archive and typed patch contracts
+        run: python -m unittest discover -s tests -p 'test_srpg_packed.py' -v
+      - name: SRPG native in-place translation and rollback contracts
+        run: python -m unittest discover -s tests -p 'test_srpg_inplace.py' -v
+      - name: SRPG native script structure, live protocol and rollback
+        run: python -m unittest discover -s tests -p 'test_srpg_native_live.py' -v
+      - name: Siglus and two-column navigation Go contracts
+        run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy|TestSiglusUsesInternalAutomaticProfile|TestSiglus'
+      - name: Siglus worker language, placeholder and memory regressions
+        run: python -m unittest discover -s tests -p 'test_siglus_worker.py' -v
+      - name: Siglus package assets, CLI and license contracts
+        run: python -m unittest discover -s tests -p 'test_pack_siglus_assets.py' -v
+      - name: SIGLUS LIVE launcher startup and installation UI regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_siglus_live_launcher.py' -v
+          python -m unittest discover -s tests -p 'test_siglus_live_ui.py' -v
+      - name: Compile hash-verified Flash adapter and synthetic game
+        run: python tools/flash_ra_build.py --out "${{ runner.temp }}/flash-native"
+      - name: Native Ruffle render and editable-field preservation
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth x11-utils libasound2t64 libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+          python tools/test_flash_native.py --native "${{ runner.temp }}/flash-native" --backend AVM2
+          python tools/test_flash_native.py --native "${{ runner.temp }}/flash-native" --backend AVM1
+      - name: Visible multiline pixels and native relative JSON resource
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install pillow==11.3.0
+          xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra04_visible.py --native "${{ runner.temp }}/flash-native"
+          xvfb-run -a python tools/test_flash_ra04_resource.py --native "${{ runner.temp }}/flash-native"
+          xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra05_timeline.py --native "${{ runner.temp }}/flash-native"
+          xvfb-run -a python tools/test_flash_ra06_root.py --native "${{ runner.temp }}/flash-native"
+      - name: Real AVM1 Ruffle extensionless child load and dynamic translation
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python tools/test_flash_ra07_loader.py --native "${{ runner.temp }}/flash-native"
+      - name: Real AVM1 static child first delivery and glyph pixels
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra08_static_child.py --native "${{ runner.temp }}/flash-native"
+      - name: Real AVM1 movie aliases, cached rapid changes and native viewport
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x900x24" python tools/test_flash_ra09_live.py --native "${{ runner.temp }}/flash-native"
+      - name: Native AVM2 transformed text, cold multiline alias pixels and 25-second startup
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra13_native.py --native "${{ runner.temp }}/flash-native"
+      - name: Native tight AVM2 field and source timeline with no floating bar
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra13_no_bar.py --native "${{ runner.temp }}/flash-native"
+      - name: Native reused StaticText same-depth scene transitions and independent Spanish pixels
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra15_scene_reuse.py --native "${{ runner.temp }}/flash-native"
+      - name: Native partial mixed AVM2 glyphs and exact reference pixels
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1024x768x24" python tools/test_flash_ra16_mixed.py --native "${{ runner.temp }}/flash-native"
+      - name: Worker, warm memory and stage telemetry contracts
+        run: python -m unittest discover -s tests -p 'test_unity_ra*.py' -v
+      - name: Existing packaging regression
+        run: python -m unittest discover -s tests -p test_pack_vxace_assets.py -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: SRPG native renderer API contract (synthetic)
+        run: node tests/test_srpg_ra01.js
+      - name: SRPG native lifecycle and first-start preparation contract
+        run: node tests/test_srpg_native_live.js
+      - name: SRPG fully revealed native page preserves parser state
+        run: node tests/test_srpg_late_page.js
+      - name: Real Windows JScript COM file roundtrip and display contract
+        if: runner.os == 'Windows'
+        run: python tools/probe_srpg_legacy_jscript.py
+      - name: RPG Japanese atomic pages, names, glyphs, variables and deadlines
+        run: node tests/test_mv_dialogue.js --r48-japanese
+      - name: RPG R49 Japanese contextual help, names, title and battle
+        run: node tests/test_mv_dialogue.js --r49-japanese
+      - name: Strict RPG Japanese numeric recovery
+        run: python -m unittest discover -s tests -p test_r49_numeric.py -v
+      - name: RPG shared worker numeric and branch-scope contracts
+        run: python -m unittest discover -s tests -p test_r49_fix2.py -v
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.1'
+      - name: Independent XP and VX Ace Japanese presentation contracts
+        run: ruby tests/test_r49_fix2_rgss.rb
+      - name: XP existing runtime and coverage regressions
+        run: |
+          ruby tests/test_rpgxp_runtime.rb
+          ruby tests/test_rpgxp_coverage.rb
+      - name: R50 Japanese cache, counter and decorated-text recovery
+        run: python -m unittest discover -s tests -p test_r50_japanese.py -v
+      - name: R50 RGSS typed Japanese labels
+        run: ruby tests/test_r50_rgss.rb
+      - name: R50 native Japanese menu and choice-help projection
+        run: node tests/test_mv_dialogue.js --r50-japanese
+      - name: Japanese ornament context and quality recovery
+        run: python -m unittest discover -s tests -p test_r50_fix1.py -v
+      - name: Native styled battle log inventory and late paint
+        run: node tests/test_mv_dialogue.js --r50-fix1
+      - name: Japanese interjection envelope and neural fallback
+        run: python -m unittest discover -s tests -p test_r50_fix2.py -v
+      - name: Ordinary Japanese native dialogue cold warm and stale guards
+        run: node tests/test_mv_dialogue.js --r50-fix2
+      - name: RPG hybrid launcher identity, renamed install restore and unchanged game resources
+        run: go test -count=1 -v ./cmd/servidor -run '^TestR51Hybrid'
+      - name: RPG hybrid authenticated worker profile
+        run: python -m unittest discover -s tests -p test_r51_hybrid.py -v
+      - name: RPG hybrid text-node projection and stale guards
+        run: node tests/test_r51_hybrid.js
+      - name: NW origin and New Game-only 25-second preparation contracts
+        run: node tests/test_r51_nw_boot.js
+      - name: Native Japanese dialogue punctuation, role labels, cursor and stale text
+        run: node tests/test_r51_native_dialogue.js
+      - name: Verified model source root, nested artifact and extraction contracts
+        run: python -m unittest discover -s tests -p test_rpg_model_source.py -v
+      - name: Shared RPG Japanese percentage, ratio and balanced dialogue recovery
+        run: python -m unittest discover -s tests -p test_r53_shared_rpg.py -v
+      - name: RPG hybrid protected player names and prepaint replay stability
+        run: node tests/test_r51_fix6_surfaces.js
+      - name: RPG R54 shared Japanese title and descriptive role vocabulary
+        run: python -m unittest discover -s tests -p test_r54_worker.py -v
+      - name: RPG R54 native title, picture integrity, variable and canvas contracts
+        run: node tests/test_mv_dialogue.js --r54
+      - name: RPG shared Japanese fractions, zero and contextual punctuation
+        run: python -m unittest discover -s tests -p test_r54_fix1.py -v
+      - name: RPG native current-event priority and verified help panel
+        run: node tests/test_mv_dialogue.js --r54-fix1
+      - name: R56 shared Japanese card terms and cache quality
+        run: python -m unittest discover -s tests -p test_r56_japanese.py -v
+      - name: R56 typed card counters, ruby readings and title frames
+        run: node tests/test_mv_dialogue.js --r54-fix2
+      - name: R57 shared Japanese stages and exact numeric display comparisons
+        run: python -m unittest discover -s tests -p test_r57_japanese.py -v
+      - name: R57 native keyword color, inline speaker and numeric input contracts
+        run: node tests/test_mv_dialogue.js --r54-fix3
+      - name: R58 typed speaker and native contextual quoted page regression
+        run: node tests/test_mv_dialogue.js --r54-fix4
+      - name: R58 exact shared RPG age and course numeric recovery
+        run: python -m unittest discover -s tests -p test_r58_japanese.py -v
+      - name: R59 complete cache replay, bounded alternative and native message source
+        run: node tests/test_mv_dialogue.js --r54-fix5
+      - name: R60 typed Japanese names worker and cache quality
+        run: python -m unittest discover -s tests -p test_r60_japanese.py -v
+      - name: R60 negotiated Japanese identity and native first paint
+        run: node tests/test_mv_dialogue.js --r54-fix6
+      - name: R61 exact grammatical identity aliases
+        run: python -m unittest discover -s tests -p test_r61_japanese.py -v
+      - name: R61 actual native message row aggregation and slow first paint
+        run: node tests/test_mv_dialogue.js --r54-fix7
+      - name: R62 exact Japanese multiplier and duration recovery
+        run: python -m unittest discover -s tests -p test_r62_japanese.py -v
+      - name: R62 MV name envelopes and scoped NPC and status surfaces
+        run: node tests/test_mv_dialogue.js --r54-fix8
+      - name: R63 exact half-year and colloquial Japanese recovery
+        run: python -m unittest discover -s tests -p test_r63_japanese.py -v
+      - name: R63 MV name-only context and measured layout
+        run: node tests/test_mv_dialogue.js --r54-fix9
+      - name: R64 Godot authored identity and decorated clause recovery
+        run: python -m unittest discover -s tests -p test_r64_japanese.py -v
+      - name: R64 MV colored narrative, custom variables and graphic profile
+        run: node tests/test_mv_dialogue.js --r54-fix10
+      - name: R65 contextual color rows and consistent Japanese names
+        run: node tests/test_mv_dialogue.js --r54-fix11
+      - name: Full RPG MV/MZ regression suite before packaging
+        run: node tests/test_mv_dialogue.js
+      - name: Custom Phaser MV diagnostic without installation
+        run: go test -count=1 -v ./cmd/servidor -run '^TestR48Hybrid'
+      - name: Native quest refresh regression
+        run: node tests/test_mv_dialogue.js --ra07-quest-refresh
+      - run: go test -v ./unity_ra
+      - run: go test ./cmd/servidor -run TestRA07 -v
+      - run: go vet ./unity_ra
+      - run: dotnet run --project unity_ra_native/tests/Contracts.csproj -c Release
+      - run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=Mono
+      - name: Registered input protection and pending presentation contracts
+        run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=MonoReflect -p:EnableNativeHooks=true
+      - run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=IL2CPP
+      - if: runner.os == 'Windows'
+        run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy|TestSiglusUsesInternalAutomaticProfile|TestCopyDiagnosticButtonDoesNotCloseApp|TestSRPGNavigationIndependent|TestSiglus'
+      - if: runner.os == 'Windows'
+        run: go build -trimpath -o Servidor-FLASH-RA16-bootstrap.exe ./cmd/servidor
+  godot-japanese-plan:
+    name: Godot 4.6 native Japanese literal bracket plan
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose and verify updated source
+        run: python servidor_v2/tools/apply_flash_ra16.py
+      - name: Actual official Godot 4.6 GDScript and native catalogue
+        run: python servidor_v2/tests/godot_fix49_plan_probe.py
+  real-package-integration:
+    name: Windows eight-engine package with RPG R54 Fix11 and Japanese display recovery
+    needs: [contracts, real-japanese-preflight, godot-japanese-plan]
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Acquire pinned NW.js 0.114.0 before costly packaging
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r51_nw_runtime.py --prepare-runtime (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip")
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_NW_DEPENDENCY_UNAVAILABLE" }
+      - name: Apply and verify the same tested Fix11 sources
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/apply_flash_ra16.py
+          if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_SOURCE_OVERLAY_FAILED" }
+          python servidor_v2/tools/apply_flash_ra16.py
+          if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_SOURCE_RECEIPT_FAILED" }
+          python -m pip install fonttools==4.58.5
+          if ($LASTEXITCODE -ne 0) { throw "FLASH_FONT_BUILD_DEPENDENCY" }
+          python servidor_v2/tools/flash_ra_glyph_build.py
+          if ($LASTEXITCODE -ne 0) { throw "FLASH_FONT_BUILD_FAILED" }
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache-dependency-path: servidor_v2/go.sum
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: microsoft/setup-msbuild@v2
+      - name: Verify native Windows build tools before expensive compilation
+        shell: pwsh
+        run: |
+          $msbuild=(Get-Command msbuild.exe -CommandType Application -ErrorAction Stop).Source
+          & $msbuild -version -nologo
+          if ($LASTEXITCODE -ne 0) { throw "SRPG_MSBUILD_PREFLIGHT_FAILED" }
+          Write-Host "SRPG_MSBUILD_PREFLIGHT_PASS"
+      - name: Build pinned Flash runtime and independent AVM1 and AVM2 adapters
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/flash_ra_build.py --out (Join-Path $env:RUNNER_TEMP "flash-native")
+          if ($LASTEXITCODE -ne 0) { throw "FLASH_NATIVE_BUILD_FAILED" }
+      - name: Existing engine regressions and genuine Mono and IL2CPP builds
+        shell: pwsh
+        run: |
+          python -m unittest discover -s servidor_v2/tests -p test_worker.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_REGRESSION" }
+          node servidor_v2/tests/test_mv_dialogue.js
+          if ($LASTEXITCODE -ne 0) { throw "RA07_RPG_REGRESSION" }
+          Push-Location servidor_v2
+          try {
+            go test ./...
+            if ($LASTEXITCODE -ne 0) { throw "RA07_GO_REGRESSION" }
+            $native=Join-Path $env:RUNNER_TEMP "ra08-native"
+            python tools/build_unity_ra08.py --out $native
+            if ($LASTEXITCODE -ne 0) { throw "RA08_NATIVE_BUILD_FAILED" }
+            Copy-Item (Join-Path $native "experimental_profiles.json") unity_ra/experimental_profiles.json -Force
+            Copy-Item (Join-Path $native "experimental-builds") unity_ra/experimental-builds -Recurse -Force
+            $env:RA08_NATIVE_DIR=$native
+            go test ./unity_ra -run TestRA08BuiltArchives -v
+            if ($LASTEXITCODE -ne 0) { throw "RA08_NATIVE_VERIFY_FAILED" }
+            go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "RA08_HOST_BUILD_FAILED" }
+            go build -trimpath -o (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "RA08_AUDITOR_BUILD_FAILED" }
+            go build -trimpath -o (Join-Path $env:RUNNER_TEMP "ra07-parent.exe") ./tests/fixtures/unity_ra07_parent
+            if ($LASTEXITCODE -ne 0) { throw "RA07_FIXTURE_BUILD_FAILED" }
+          } finally { Pop-Location }
+          cargo build --release --manifest-path servidor_v2/vxace-helper/Cargo.toml --bins
+          if ($LASTEXITCODE -ne 0) { throw "RA07_VXACE_BUILD_FAILED" }
+          servidor_v2/tools/build_webhost.ps1 -Output (Join-Path $env:RUNNER_TEMP "ia-webhost")
+      - name: Retrieve approved R51 Fix5 encrypted package and verify original model pins
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
+          New-Item -ItemType Directory -Force -Path $location | Out-Null
+          gh run download 47754129730 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R51-FIX5-HYBRID-EXPERIMENTAL --dir $location | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
+          $name="Servidor-RPG-R51-FIX5-HYBRID-experimental"
+          $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
+          if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
+          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED"
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archive ($name+".exe") | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_ARCHIVE_DECRYPT" }
+          $old=Join-Path $destination ($name+".exe")
+          python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
+          if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
+          Remove-Item -LiteralPath $old -Force
+      - name: Build pinned SiglusSceneScriptUtility 0.5.10 standalone CLI
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.9.18
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_UV_INSTALL_FAIL" }
+          $uv=(Get-Command uv.exe -ErrorAction Stop).Source
+          & $uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PYTHON312_INSTALL_FAIL" }
+          $venv=Join-Path $env:RUNNER_TEMP "siglus-python312"
+          & $uv venv --python 3.12 $venv
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
+          $python=Join-Path $venv "Scripts/python.exe"
+          & $uv pip install --python $python siglus-ssu==0.5.10 pyinstaller==6.16.0
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_DEPENDENCIES_FAIL" }
+          $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
+          $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
+          $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
+          & $python -m PyInstaller --noconfirm --clean --onefile --console --name siglus-ssu --distpath $dist --workpath $work --specpath $spec --collect-all siglus_ssu --collect-submodules siglus_ssu servidor_v2/siglus/run_siglus.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CLI_BUILD_FAIL" }
+          $cli=Join-Path $dist "siglus-ssu.exe"
+          if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw "IA_SIGLUS_CLI_MISSING" }
+          $version=& $cli --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "0\.5\.10") { throw "IA_SIGLUS_CLI_VERSION_FAIL" }
+          "IA_SIGLUS_CLI=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "IA_SIGLUS_CLI_0_5_10_STANDALONE_READY"
+      - name: Build hash-pinned SRPG project codec and standalone launcher
+        shell: pwsh
+        run: |
+          servidor_v2/tools/build_srpg_ra02.ps1 -Output (Join-Path $env:RUNNER_TEMP "srpg-native")
+          if ($LASTEXITCODE -ne 0) { throw "SRPG_NATIVE_BUILD_FAILED" }
+      - name: Freeze the existing shared OPUS worker
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
+          python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
+      - name: Build and verify dedicated Siglus worker with isolated CT2 4.8.3 runtime
+        shell: pwsh
+        run: |
+          $venv=Join-Path $env:RUNNER_TEMP "siglus-ct2-venv"
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
+          $python=Join-Path $venv "Scripts/python.exe"
+          & $python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.8.3 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CT2_DEPENDENCIES_FAIL" }
+          $models=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models"
+          try {
+            & $python servidor_v2/tests/probe_siglus_real_worker.py --source-worker servidor_v2/worker/IATraductora.py --models $models --cache (Join-Path $env:RUNNER_TEMP "siglus-source-worker-cache")
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_SOURCE_OPUS_WORKER_ACCEPTANCE_FAIL" }
+          } finally {
+            Remove-Item -LiteralPath "servidor_v2/worker/models" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
+          $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
+          $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
+          & $python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath $dist --workpath $work --specpath $spec --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $dist "IATraductoraSiglus.exe"))) { throw "IA_SIGLUS_WORKER_BUILD_FAIL" }
+          & $python servidor_v2/tests/probe_siglus_real_worker.py --worker (Join-Path $dist "IATraductoraSiglus.exe") --models $models --cache (Join-Path $env:RUNNER_TEMP "siglus-worker-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_OPUS_WORKER_ACCEPTANCE_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_pack_siglus_assets.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACK_ASSET_TEST_FAIL" }
+          Write-Host "IA_SIGLUS_DEDICATED_WORKER_AND_OPUS_JA_EN_PASS"
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Build and test native x86 SIGLUS LIVE launcher and hook
+        shell: pwsh
+        run: |
+          $native=Join-Path $env:RUNNER_TEMP "siglus-live-native"
+          cmake -S servidor_v2/siglus_live -B $native -A Win32
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_CMAKE_CONFIGURE_FAIL" }
+          cmake --build $native --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_NATIVE_BUILD_FAIL" }
+          ctest --test-dir $native -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_NATIVE_TEST_FAIL" }
+          $probe=Join-Path $native "Release\SIGLUS-LIVE-PROBE.exe"
+          $hook=Join-Path $native "Release\siglus-live-hook.dll"
+          if (!(Test-Path -LiteralPath $probe -PathType Leaf) -or !(Test-Path -LiteralPath $hook -PathType Leaf)) { throw "IA_SIGLUS_LIVE_NATIVE_ASSETS_MISSING" }
+          "IA_SIGLUS_LIVE_PROBE=$probe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "IA_SIGLUS_LIVE_HOOK=$hook" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "IA_SIGLUS_LIVE_X86_NATIVE_ASSETS_READY"
+      - name: Bind Flash launcher to the actual worker and seal assets
+        shell: pwsh
+        run: |
+          $workerSha=(Get-FileHash -LiteralPath dist/IATraductora.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Push-Location servidor_v2
+          try {
+            go build -trimpath -ldflags "-H=windowsgui -X main.flashWorkerPin=$workerSha -X main.srpgWorkerPin=$workerSha" -o (Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "FLASH_BOOTSTRAP_BUILD" }
+            go build -trimpath -ldflags "-X main.flashWorkerPin=$workerSha -X main.srpgWorkerPin=$workerSha" -o (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") ./cmd/servidor
+            if ($LASTEXITCODE -ne 0) { throw "FLASH_AUDIT_BUILD" }
+          } finally { Pop-Location }
+          python servidor_v2/tools/flash_ra_build.py --out (Join-Path $env:RUNNER_TEMP "flash-native") --seal (Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe")
+          if ($LASTEXITCODE -ne 0) { throw "FLASH_ASSET_SEAL" }
+      - name: Build full eight-engine Servidor experimental EXE
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe"
+          $boot=Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe"
+          $ra=Join-Path $env:RUNNER_TEMP "ra08-native\archives"
+          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --siglus-worker (Join-Path $env:RUNNER_TEMP "siglus-dist\IATraductoraSiglus.exe") --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --siglus-live-probe $env:IA_SIGLUS_LIVE_PROBE --siglus-live-hook $env:IA_SIGLUS_LIVE_HOOK --out $out
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out -PathType Leaf)) { throw "RA08_FIX11_PACKAGE_BUILD" }
+      - name: Verify packaged SIGLUS LIVE x86 assets and real OPUS worker
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe"
+          $env:IA_SIGLUS_REAL_PACKAGE=$out
+          Push-Location servidor_v2
+          try {
+            go test ./cmd/servidor -run TestSiglusLiveRealPackageAssets -count=1 -v
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSETS_FAIL" }
+          } finally { Pop-Location }
+          python servidor_v2/tests/probe_siglus_packaged_worker.py --package $out --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGED_WORKER_ACCEPTANCE_FAIL" }
+      - name: Inspect the actual compiled Unity archive policy before the audit
+        shell: pwsh
+        run: |
+          $env:FLASH_RA02_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe"
+          Push-Location servidor_v2
+          try {
+            go test ./cmd/servidor -run TestFlashRA02PackagedAdapterGate -count=1 -v
+            if ($LASTEXITCODE -ne 0) { throw "FLASH_RA02_ARCHIVE_POLICY_DIAGNOSTIC" }
+          } finally { Pop-Location }
+      - name: Verify Siglus worker and Japanese/English OPUS from final packaged EXE
+        shell: pwsh
+        run: |
+          python servidor_v2/tests/probe_siglus_packaged_worker.py --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGED_WORKER_ACCEPTANCE_FAIL" }
+      - name: Audit experimental package and exact certification denial
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe"
+          python servidor_v2/tools/verify_unity_ra07_audit.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package $out --experimental --report (Join-Path $env:RUNNER_TEMP "ra08-fix11-package-audit.json")
+          if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_AUDIT" }
+      - name: Real installed adapter files, boot patcher and packaged OPUS cold/warm
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_unity_ra07_package.py --require-native-adapter --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --parent-fixture (Join-Path $env:RUNNER_TEMP "ra07-parent.exe") --report (Join-Path $env:RUNNER_TEMP "ra08-fix11-opus-lab.json")
+          if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_PACKAGED_OPUS_LAB_FAILED" }
+      - name: Actual installed Flash player, packaged OPUS and persistent memory
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_flash_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --fixture (Join-Path $env:RUNNER_TEMP "flash-native\fixture.swf") --report (Join-Path $env:RUNNER_TEMP "flash-ra16-avm2-native-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "FLASH_ACTUAL_PACKAGE_FAILED" }
+          python servidor_v2/tools/probe_flash_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --fixture (Join-Path $env:RUNNER_TEMP "flash-native\fixture-avm1.swf") --backend AVM1 --report (Join-Path $env:RUNNER_TEMP "flash-ra16-avm1-native-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "FLASH_AVM1_ACTUAL_PACKAGE_FAILED" }
+      - name: Installed SRPG actual OPUS cache and independent restore
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_srpg_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "srpg-ra01-opus-cache.json")
+          if ($LASTEXITCODE -ne 0) { throw "SRPG_REAL_OPUS_CACHE_FAILED" }
+      - name: Actual installed MV and MZ workers, Japanese numeric context, cold and warm OPUS
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_rpg_r49_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r49-real-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "R49_PACKAGED_RPG_OPUS_FAILED" }
+      - name: Actual installed hybrid worker and Japanese OPUS cold warm recovery
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r51_hybrid_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-hybrid-real-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "R51_HYBRID_PACKAGED_OPUS_FAILED" }
+      - name: Genuine NW.js 0.114.0 title menu, New Game preparation and visible Japanese OPUS
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r51_nw_runtime.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-nw-visible.json")
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_GENUINE_NW_FAILED" }
+      - name: Genuine NW.js final installed R54 picture canvas, immutable resources and restore
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r54_picture_canvas.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r54-real-canvas.json")
+          if ($LASTEXITCODE -ne 0) { throw "R54_FINAL_CANVAS_FAILED" }
+      - name: Upload sanitized QA receipts only
+        uses: actions/upload-artifact@v4
+        with:
+          name: FLASH-RA16-SIGLUS-eight-engine-evidence-not-game-certification
+          path: |
+            ${{ runner.temp }}/rpg-r49-real-opus.json
+            ${{ runner.temp }}/rpg-r51-hybrid-real-opus.json
+            ${{ runner.temp }}/rpg-r51-nw-visible.json
+            ${{ runner.temp }}/rpg-r54-real-canvas.json
+            ${{ runner.temp }}/srpg-ra01-opus-cache.json
+            ${{ runner.temp }}/flash-ra16-avm2-native-opus.json
+            ${{ runner.temp }}/flash-ra16-avm1-native-opus.json
+            ${{ runner.temp }}/ra08-fix11-package-audit.json
+            ${{ runner.temp }}/ra08-fix11-opus-lab.json
+            ${{ runner.temp }}/ra08-native/experimental_profiles.json
+            ${{ runner.temp }}/ra08-native/experimental-builds/*.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Encrypt experimental download with the established owner password
+        id: delivery
+        shell: pwsh
+        env:
+          RA08_DELIVERY_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RA08_DELIVERY_PASSWORD)) { throw "RA08_DELIVERY_PASSWORD_MISSING" }
+          $exe=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe"
+          $zip=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.7z"
+          $receipt=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-SHA256.txt"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Test-Path -LiteralPath $zip)) { throw "RA08_DELIVERY_INPUT_INVALID" }
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          & $seven a -t7z -mhe=on "-p$env:RA08_DELIVERY_PASSWORD" $zip $exe | Out-Null
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $zip -PathType Leaf)) { throw "RA08_DELIVERY_ENCRYPT_FAILED" }
+          & $seven t "-p$env:RA08_DELIVERY_PASSWORD" $zip | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RA08_DELIVERY_ARCHIVE_TEST_FAILED" }
+          $exeSha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipSha=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          @("$exeSha  Servidor-FLASH-RA16-experimental.exe", "$zipSha  Servidor-FLASH-RA16-experimental.7z") | Set-Content -LiteralPath $receipt -Encoding ascii
+          "RA08_FIX11_ENCRYPTED_DELIVERY_VERIFIED: existing password, no change." >> $env:GITHUB_STEP_SUMMARY
+          "ready=true" >> $env:GITHUB_OUTPUT
+      - name: Downloadable encrypted RPG R49 Japanese eight-engine experimental package
+        if: steps.delivery.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Servidor-FLASH-RA16-SIGLUS-EXPERIMENTAL
+          path: |
+            ${{ runner.temp }}/Servidor-FLASH-RA16-experimental.7z
+            ${{ runner.temp }}/Servidor-FLASH-RA16-SHA256.txt
+            servidor_v2/docs/FLASH_RA16_EXPERIMENTAL.md
+            servidor_v2/docs/GODOT_R46_FIX48.md
+            servidor_v2/docs/RPG_R48_JAPANESE.md
+            servidor_v2/docs/RPG_R49_JAPANESE.md
+            servidor_v2/docs/RPG_R49_FIX2_ALL_RPG.md
+            servidor_v2/docs/RPG_R50_JAPANESE.md
+            servidor_v2/docs/RPG_R50_FIX1.md
+            servidor_v2/docs/RPG_R50_FIX2.md
+            servidor_v2/docs/RPG_R51_HYBRID.md
+            servidor_v2/docs/RPG_R54_JAPANESE.md
+            servidor_v2/docs/FLASH_RA05_FONT_LICENSE.txt
+          if-no-files-found: error
+          retention-days: 7

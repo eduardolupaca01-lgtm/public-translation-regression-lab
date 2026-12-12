@@ -3,9 +3,15 @@ on:
   push:
     branches:
       - feature/servidor-unity-ra-foundation-20261203
+      - fix/ra16-siglus-live-beta-20261211
     paths:
       - 'servidor_v2/unity_ra/**'
       - 'servidor_v2/cmd/servidor/ui*'
+      - 'servidor_v2/tools/apply_ra08_live_fix*.py'
+      - 'servidor_v2/tools/apply_*.py'
+      - 'servidor_v2/tools/*.src'
+      - 'servidor_v2/tools/*.patch'
+      - 'servidor_v2/tools/*.json'
       - '.github/workflows/servidor-unity-ra-foundation.yml'
   pull_request:
     paths:
@@ -30,6 +36,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose complete multi-engine source overlays
+        run: python tools/apply_flash_ra16.py
       - run: go test -v ./unity_ra
       - run: go vet ./unity_ra
       - if: runner.os == 'Windows'

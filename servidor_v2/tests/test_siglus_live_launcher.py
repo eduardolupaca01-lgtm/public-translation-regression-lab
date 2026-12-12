@@ -1,0 +1,75 @@
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+NATIVE = ROOT / "siglus_live"
+
+
+class SiglusLiveLauncherStartupTests(unittest.TestCase):
+    def test_loader_is_resumed_before_kernel32_lookup_and_injection(self):
+        source = (NATIVE / "siglus_live_launcher.cpp").read_text(encoding="utf-8")
+        main = source[source.index("int wmain("):]
+        self.assertIn("CREATE_SUSPENDED", main)
+        resume = main.index("ResumeThread(process_info.hThread)")
+        inject = main.index("InjectProbeDll(", resume)
+        self.assertLess(resume, inject)
+        self.assertEqual(main.count("ResumeThread(process_info.hThread)"), 1)
+
+        inject_function = source[
+            source.index("bool InjectProbeDll("):
+            source.index("std::wstring SelfDirectory()")
+        ]
+        self.assertIn("WaitForRemoteModule", inject_function)
+        self.assertIn("15000, module_error", inject_function)
+        self.assertIn("SIGLUS_LIVE_KERNEL32_NOT_FOUND_AFTER_WAIT", inject_function)
+        self.assertIn("GetModuleHandleExW", inject_function)
+        self.assertIn("remote_owner + load_library_rva", inject_function)
+        self.assertNotIn('L"SIGLUS_LIVE_KERNEL32_NOT_FOUND\\n"', inject_function)
+
+    def test_server_timeout_covers_bounded_native_startup(self):
+        source = (ROOT / "cmd" / "servidor" / "siglus_live.go").read_text(encoding="utf-8")
+        self.assertIn("time.NewTimer(55 * time.Second)", source)
+        self.assertIn("SIGLUS_LIVE_ORIGINAL_THREAD_RESUME_FAILED", source)
+        self.assertIn("SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_IN_TARGET", source)
+
+    def test_hook_falls_back_to_dialogue_and_logs_first_wait(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("role == ia::siglus_live::TextRole::unknown", hook)
+        self.assertIn("unclassified_add_msg_callsite_treated_as_dialogue", hook)
+        self.assertIn("first_dialogue_wait_started", hook)
+        self.assertIn("first_dialogue_translation_timeout", hook)
+        self.assertIn("capture_string_unreadable", hook)
+
+    def test_countdown_is_anchored_and_persistent_with_f10_toggle(self):
+        countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        self.assertIn("EnumWindows", countdown)
+        self.assertIn("bounds.right", countdown)
+        self.assertIn("VK_F10", countdown)
+        self.assertIn("MAKEINTRESOURCEW(32512)", countdown)
+        self.assertIn("WS_EX_NOACTIVATE", countdown)
+        self.assertIn("IA Traductora: %lu s", countdown)
+        self.assertIn("IA Traductora | F10", countdown)
+        self.assertNotIn("DestroyWindow(overlay)", countdown)
+
+    def test_first_dialogue_and_each_uncached_message_wait_for_opus(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("WaitForFirstDialogueTranslation(", hook)
+        self.assertIn("WaitForLiveTranslation", hook)
+        self.assertIn("volatile LONG g_live_message_timeout_reported = 0;", hook)
+        self.assertIn("uncached_message_kept_original_after_2500ms", hook)
+
+    def test_game_font_is_loaded_privately_before_worker_start(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("AddFontResourceExW", hook)
+        self.assertIn("dat\\\\KosugiMaru-Regular-RSP.ttf", hook)
+        self.assertLess(hook.index("RegisterPrivateGameFont();"), hook.index("g_live.Start()"))
+
+    def test_native_module_wait_regression_is_registered(self):
+        cmake = (NATIVE / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("module_wait_test.cpp", cmake)
+        self.assertIn("siglus-live-module-wait-test", cmake)
+
+
+if __name__ == "__main__":
+    unittest.main()

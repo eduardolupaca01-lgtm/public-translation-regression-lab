@@ -1,0 +1,294 @@
+#pragma once
+
+// SIGLUS LIVE RA01: independent, fail-closed structural locator for msg::add_msg.
+// The byte shapes describe the engine's bracket handling, glyph-count and pen
+// bookkeeping. This file is a new implementation; it does not reuse third-party
+// hook code.
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace ia::siglus_live {
+
+enum class TextRole : std::uint8_t {
+    unknown = 0,
+    line = 1,
+    name = 2,
+    backlog = 3
+};
+
+struct CodeRange {
+    std::uint32_t rva;
+    const std::uint8_t* data;
+    std::size_t size;
+};
+
+struct CallSite {
+    std::uint32_t return_rva;
+    TextRole role;
+};
+
+struct ScanResult {
+    bool ok = false;
+    std::uint32_t add_msg_rva = 0;
+    const char* reason = "not_scanned";
+    std::vector<CallSite> callers;
+};
+
+struct PatternByte {
+    std::uint8_t low = 0;
+    std::uint8_t high = 0;
+    bool wildcard = false;
+};
+
+struct Pattern {
+    std::vector<PatternByte> bytes;
+};
+
+inline int HexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+inline bool ParseHexByte(const std::string& token, std::uint8_t& value) {
+    if (token.size() != 2) return false;
+    const int a = HexNibble(token[0]);
+    const int b = HexNibble(token[1]);
+    if (a < 0 || b < 0) return false;
+    value = static_cast<std::uint8_t>((a << 4) | b);
+    return true;
+}
+
+inline Pattern ParsePattern(const char* source) {
+    Pattern result;
+    std::istringstream input(source ? source : "");
+    std::string token;
+    while (input >> token) {
+        PatternByte byte;
+        if (token == "??" || token == "?") {
+            byte.wildcard = true;
+        } else {
+            const auto dash = token.find('-');
+            if (dash == std::string::npos) {
+                if (!ParseHexByte(token, byte.low)) return Pattern{};
+                byte.high = byte.low;
+            } else {
+                if (dash != 2 || token.size() != 5 ||
+                    !ParseHexByte(token.substr(0, 2), byte.low) ||
+                    !ParseHexByte(token.substr(3, 2), byte.high) ||
+                    byte.low > byte.high) {
+                    return Pattern{};
+                }
+            }
+        }
+        result.bytes.push_back(byte);
+    }
+    return result;
+}
+
+inline bool Matches(const std::uint8_t* data, std::size_t available,
+                    const Pattern& pattern) {
+    if (!data || pattern.bytes.empty() || available < pattern.bytes.size()) return false;
+    for (std::size_t i = 0; i < pattern.bytes.size(); ++i) {
+        const auto& expected = pattern.bytes[i];
+        if (!expected.wildcard &&
+            (data[i] < expected.low || data[i] > expected.high)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline std::uint16_t ReadU16(const std::uint8_t* p) {
+    return static_cast<std::uint16_t>(p[0] | (static_cast<std::uint16_t>(p[1]) << 8));
+}
+
+inline std::int32_t ReadI32(const std::uint8_t* p) {
+    std::int32_t value = 0;
+    std::memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+inline bool FindFirst(const std::uint8_t* data, std::size_t size,
+                      std::size_t begin, std::size_t end,
+                      const Pattern& pattern, std::size_t& found) {
+    if (end > size) end = size;
+    if (begin > end || pattern.bytes.empty()) return false;
+    for (std::size_t i = begin; i + pattern.bytes.size() <= end; ++i) {
+        if (Matches(data + i, size - i, pattern)) {
+            found = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool FindLast(const std::uint8_t* data, std::size_t size,
+                     std::size_t begin, std::size_t end,
+                     const Pattern& pattern, std::size_t& found) {
+    if (end > size) end = size;
+    if (begin > end || pattern.bytes.empty()) return false;
+    bool matched = false;
+    for (std::size_t i = begin; i + pattern.bytes.size() <= end; ++i) {
+        if (Matches(data + i, size - i, pattern)) {
+            found = i;
+            matched = true;
+        }
+    }
+    return matched;
+}
+
+inline bool TailMatches(const CodeRange& range, std::size_t call_offset,
+                        const Pattern& pattern) {
+    if (call_offset < pattern.bytes.size()) return false;
+    const auto start = call_offset - pattern.bytes.size();
+    return Matches(range.data + start, range.size - start, pattern);
+}
+
+inline TextRole ClassifyCallSite(const CodeRange& range, std::size_t call_offset) {
+    static const Pattern line = ParsePattern("ff 75 0c ff 75 08");
+    static const Pattern line_legacy = ParsePattern("8d 45 ?? 8b ce 50 8d 45 ?? 50");
+    static const Pattern name = ParsePattern("6a 00 ff 75 08 89 86 ?? ?? 00 00");
+    static const Pattern backlog = ParsePattern("6a 00 51 8d 4e ??");
+    if (TailMatches(range, call_offset, line) ||
+        TailMatches(range, call_offset, line_legacy)) return TextRole::line;
+    if (TailMatches(range, call_offset, name)) return TextRole::name;
+    if (TailMatches(range, call_offset, backlog)) return TextRole::backlog;
+    return TextRole::unknown;
+}
+
+inline ScanResult FindAddMsg(const std::vector<CodeRange>& executable_ranges) {
+    static const Pattern bracket_check = ParsePattern(
+        "81 f8-ff 0c 30 00 00 74 ?? "
+        "81 f8-ff 0e 30 00 00 74 ?? "
+        "81 f8-ff 08 ff 00 00");
+    static const Pattern function_prologue = ParsePattern(
+        "cc 55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00");
+    // ModRM register bits differ between supported SiglusEngine builds
+    // (for example 8B 8E / 2B 8E and 8B 96 / 03 96). Match the opcode
+    // shape first, then validate the paired disp32 operands below.
+    static const Pattern glyph_count = ParsePattern(
+        "8b ?? ?? ?? 00 00 b8 ?? ?? ?? ?? 2b ?? ?? ?? 00 00");
+    static const Pattern pen_advance = ParsePattern(
+        "8b ?? ?? ?? 00 00 03 ?? ?? ?? 00 00");
+
+    ScanResult result;
+    const CodeRange* owner = nullptr;
+    std::size_t bracket_offset = 0;
+    std::size_t bracket_count = 0;
+
+    for (const auto& range : executable_ranges) {
+        if (!range.data || range.size == 0) continue;
+        for (std::size_t i = 0; i + bracket_check.bytes.size() <= range.size; ++i) {
+            if (!Matches(range.data + i, range.size - i, bracket_check)) continue;
+            owner = &range;
+            bracket_offset = i;
+            if (++bracket_count > 1) {
+                result.reason = "ambiguous_bracket_check";
+                return result;
+            }
+        }
+    }
+    if (bracket_count == 0 || owner == nullptr) {
+        result.reason = "bracket_check_missing";
+        return result;
+    }
+
+    const std::size_t prologue_begin =
+        bracket_offset > 0x800 ? bracket_offset - 0x800 : 0;
+    std::size_t prologue_offset = 0;
+    if (!FindLast(owner->data, owner->size, prologue_begin, bracket_offset,
+                  function_prologue, prologue_offset)) {
+        result.reason = "add_msg_prologue_missing";
+        return result;
+    }
+
+    const std::size_t function_begin = prologue_offset + 1; // skip INT3 padding
+    std::size_t count_offset = 0;
+    if (!FindFirst(owner->data, owner->size, function_begin, bracket_offset,
+                   glyph_count, count_offset)) {
+        result.reason = "glyph_count_missing";
+        return result;
+    }
+    const auto count_modrm = owner->data[count_offset + 1];
+    const auto count_sub_modrm = owner->data[count_offset + 12];
+    if (count_modrm != count_sub_modrm || (count_modrm & 0xc0) != 0x80) {
+        result.reason = "glyph_count_encoding_mismatch";
+        return result;
+    }
+    if (ReadU16(owner->data + count_offset + 2) !=
+        static_cast<std::uint16_t>(ReadU16(owner->data + count_offset + 13) + 4)) {
+        result.reason = "glyph_vector_relation_mismatch";
+        return result;
+    }
+
+    std::size_t pen_offset = 0;
+    if (!FindFirst(owner->data, owner->size, function_begin, bracket_offset,
+                   pen_advance, pen_offset)) {
+        result.reason = "pen_advance_missing";
+        return result;
+    }
+    const auto pen_modrm = owner->data[pen_offset + 1];
+    const auto pen_add_modrm = owner->data[pen_offset + 7];
+    if (pen_modrm != pen_add_modrm || (pen_modrm & 0xc0) != 0x80) {
+        result.reason = "pen_advance_encoding_mismatch";
+        return result;
+    }
+
+    result.add_msg_rva = owner->rva +
+        static_cast<std::uint32_t>(function_begin);
+
+    std::size_t line_callers = 0;
+    for (const auto& range : executable_ranges) {
+        if (!range.data || range.size < 5) continue;
+        for (std::size_t i = 0; i + 5 <= range.size; ++i) {
+            if (range.data[i] != 0xe8) continue;
+            const std::uint32_t return_rva =
+                range.rva + static_cast<std::uint32_t>(i + 5);
+            const std::uint32_t target_rva = return_rva +
+                static_cast<std::uint32_t>(ReadI32(range.data + i + 1));
+            if (target_rva != result.add_msg_rva) continue;
+            if (result.callers.size() >= 16) {
+                result.reason = "too_many_add_msg_callers";
+                result.callers.clear();
+                return result;
+            }
+            const auto role = ClassifyCallSite(range, i);
+            if (role == TextRole::line) ++line_callers;
+            result.callers.push_back({return_rva, role});
+        }
+    }
+    if (result.callers.empty() || line_callers == 0) {
+        result.reason = "mwnd_print_call_missing";
+        result.callers.clear();
+        return result;
+    }
+
+    result.ok = true;
+    result.reason = "ok";
+    return result;
+}
+
+inline TextRole RoleForReturn(const ScanResult& scan, std::uint32_t return_rva) {
+    for (const auto& caller : scan.callers) {
+        if (caller.return_rva == return_rva) return caller.role;
+    }
+    return TextRole::unknown;
+}
+
+inline const char* RoleName(TextRole role) {
+    switch (role) {
+        case TextRole::line: return "line";
+        case TextRole::name: return "name";
+        case TextRole::backlog: return "backlog";
+        default: return "other";
+    }
+}
+
+} // namespace ia::siglus_live

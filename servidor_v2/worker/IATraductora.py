@@ -158,26 +158,38 @@ def native_quality_reason(lang,original,output):
 
 class TranslationMemory:
     """Game-local, crash-durable SQLite; never touches original game data."""
-    def __init__(self,game):
-        root=game/"IA Traductora"/".local"/"Rpg"
+    def __init__(self,game,namespace="Rpg"):
+        if namespace not in ("Rpg","SiglusBeta"):
+            raise ValueError("IA_CACHE_NAMESPACE_INVALIDO")
+        root=game/"IA Traductora"/".local"/namespace
         directory=root/"cache"
         if root.is_symlink() or directory.is_symlink():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
-        directory.mkdir(mode=0o700,exist_ok=True)
+        try:
+            directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+        except OSError as exc:
+            raise RuntimeError("IA_SIGLUS_CACHE_DIR_CREATE_FAIL") from exc
         if directory.is_symlink() or not directory.is_dir():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
         filename=directory/"translation-memory-v2.sqlite3"
         if filename.is_symlink() or (filename.exists() and not filename.is_file()):
             raise RuntimeError("IA_CACHE_ARCHIVO_AJENO")
-        self.db=sqlite3.connect(str(filename),timeout=7,check_same_thread=False)
+        try:
+            self.db=sqlite3.connect(str(filename),timeout=7,check_same_thread=False)
+        except (OSError,sqlite3.Error) as exc:
+            raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_OPEN_FAIL") from exc
         self.lock=threading.RLock()
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("CREATE TABLE IF NOT EXISTS translations ("
-            "key_sha256 TEXT PRIMARY KEY, schema_version INTEGER NOT NULL,"
-            "source TEXT NOT NULL, original TEXT NOT NULL,"
-            "translated TEXT NOT NULL, created_unix INTEGER NOT NULL)")
-        self.db.commit()
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA synchronous=FULL")
+            self.db.execute("CREATE TABLE IF NOT EXISTS translations ("
+                "key_sha256 TEXT PRIMARY KEY, schema_version INTEGER NOT NULL,"
+                "source TEXT NOT NULL, original TEXT NOT NULL,"
+                "translated TEXT NOT NULL, created_unix INTEGER NOT NULL)")
+            self.db.commit()
+        except (OSError,sqlite3.Error) as exc:
+            self.db.close()
+            raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_SCHEMA_FAIL") from exc
     def get(self,key,lang,text):
         with self.lock:
             row=self.db.execute(
@@ -197,6 +209,454 @@ class TranslationMemory:
         return True
     def close(self):
         with self.lock:self.db.close()
+
+
+# Siglus is a whole-game workflow: the 100,000-character guard is per extracted
+# DAT string, never for the game. Each string is split at sentence/word
+# boundaries into small independent OPUS inputs and cached individually.
+SIGLUS_MAX_TEXT=100000
+SIGLUS_CHUNK_CHARS=160
+SIGLUS_CACHE_SCHEMA='siglus-v1'
+_SIGLUS_PLACEHOLDER_RE=re.compile(
+    r"\r\n|\r|\n|\t|\\\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|"
+    r"\\.|%[0-9]*\$?[+#0\- ]*(?:[0-9]+)?(?:\.[0-9]+)?[hlLzjt]*[diuoxXfFeEgGaAcspn%]|"
+    r"\{[^{}\r\n]{1,80}\}|<[^<>\r\n]{1,80}>"
+)
+_SIGLUS_KANA_RE=re.compile(r"[\u3040-\u30ff\uff66-\uff9f]")
+_SIGLUS_HAN_RE=re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_SIGLUS_LATIN_RE=re.compile(r"[A-Za-z]")
+_SIGLUS_SENTENCE_BOUNDARY_RE=re.compile(r"[。！？.!?]+[」』】）\]\)]*")
+_SIGLUS_WHITESPACE_RE=re.compile(r"[ \t\r\n]+")
+
+
+def _protect_siglus_placeholders(text):
+    if "ZXQPH" in text:
+        raise ValueError("IA_SIGLUS_PLACEHOLDER_COLLISION")
+    placeholders=[]
+    def replace(match):
+        token=f"ZXQPH{len(placeholders):04d}XQZ"
+        placeholders.append((token,match.group(0)))
+        return token
+    return _SIGLUS_PLACEHOLDER_RE.sub(replace,text),placeholders
+
+
+def _restore_siglus_placeholders(text,placeholders):
+    for token,_ in placeholders:
+        if text.count(token)!=1:
+            raise ValueError("IA_SIGLUS_PLACEHOLDER_MISMATCH")
+    for token,value in placeholders:
+        text=text.replace(token,value)
+    return text
+
+
+def _siglus_language(text):
+    visible=_SIGLUS_PLACEHOLDER_RE.sub("",text)
+    if _SIGLUS_KANA_RE.search(visible):
+        return "ja"
+    han=len(_SIGLUS_HAN_RE.findall(visible))
+    latin=len(_SIGLUS_LATIN_RE.findall(visible))
+    if han and (not latin or han>=latin):
+        return "ja"
+    if latin:
+        return "en"
+    return None
+
+
+def _split_siglus_placeholders(text):
+    """Keep engine control tokens out of OPUS input and reinsert them verbatim."""
+    parts=[]
+    start=0
+    for match in _SIGLUS_PLACEHOLDER_RE.finditer(text):
+        if match.start()>start:
+            parts.append((False,text[start:match.start()]))
+        parts.append((True,match.group(0)))
+        start=match.end()
+    if start<len(text):
+        parts.append((False,text[start:]))
+    return parts or [(False,text)]
+
+
+def _split_siglus_long_piece(text,limit):
+    chunks=[]
+    start=0
+    while start<len(text):
+        if len(text)-start<=limit:
+            chunks.append((text[start:],""))
+            break
+        ceiling=start+limit
+        floor=start+max(1,limit//2)
+        whitespace=None
+        for match in _SIGLUS_WHITESPACE_RE.finditer(text,floor,ceiling):
+            whitespace=match
+        if whitespace is not None:
+            cut=whitespace.start()
+            glue=whitespace.group(0)
+        else:
+            cut=ceiling
+            glue=""
+        for match in _SIGLUS_PLACEHOLDER_RE.finditer(
+            text,start,min(len(text),ceiling+128)
+        ):
+            if match.start()<cut<match.end():
+                if match.start()>start:
+                    cut=match.start()
+                    glue=""
+                else:
+                    cut=match.end()
+                    glue=""
+                break
+        if cut<=start:
+            cut=ceiling
+            glue=""
+        chunks.append((text[start:cut],glue))
+        start=cut+len(glue)
+    return chunks
+
+
+def _split_siglus_language_runs(text):
+    """Separate Japanese and English runs at whitespace without losing it."""
+    pieces=[]
+    current=""
+    current_lang=None
+    pending=""
+    for token in re.split(r"([ \t\r\n]+)",text):
+        if not token:
+            continue
+        if token.isspace():
+            pending=token
+            continue
+        lang=_siglus_language(token)
+        if current and current_lang is not None and lang is not None and lang!=current_lang:
+            pieces.append((current,pending))
+            current=token
+            current_lang=lang
+        else:
+            if current:
+                current+=pending
+            current+=token
+            if current_lang is None and lang is not None:
+                current_lang=lang
+            elif lang is not None and current_lang is not None and lang!=current_lang:
+                current_lang=_siglus_language(current)
+        pending=""
+    if current:
+        pieces.append((current,pending))
+    elif pieces and pending:
+        previous,glue=pieces[-1]
+        pieces[-1]=(previous,glue+pending)
+    return pieces
+
+
+def _split_siglus_text(text,limit=SIGLUS_CHUNK_CHARS):
+    if not text:
+        return []
+    units=[]
+    start=0
+    atomic_spans=list(_SIGLUS_PLACEHOLDER_RE.finditer(text))
+    for match in _SIGLUS_SENTENCE_BOUNDARY_RE.finditer(text):
+        if any(span.start() <= match.start() < span.end() for span in atomic_spans):
+            continue
+        end=match.end()
+        whitespace=_SIGLUS_WHITESPACE_RE.match(text,end)
+        glue=whitespace.group(0) if whitespace else ""
+        units.append((text[start:end],glue))
+        start=end+len(glue)
+    if start<len(text):
+        units.append((text[start:],""))
+    if not units:
+        return [(text,"")]
+    expanded=[]
+    for unit,glue in units:
+        pieces=_split_siglus_language_runs(unit)
+        if pieces:
+            last,last_glue=pieces[-1]
+            pieces[-1]=(last,last_glue+glue)
+            expanded.extend(pieces)
+        else:
+            expanded.append((unit,glue))
+    units=expanded
+
+    chunks=[]
+    group=""
+    group_lang=None
+    group_glue=""
+    for unit,glue in units:
+        if len(unit)>limit:
+            if group:
+                chunks.append((group,group_glue))
+                group=""
+                group_glue=""
+                group_lang=None
+            long_chunks=_split_siglus_long_piece(unit,limit)
+            for index,(piece,piece_glue) in enumerate(long_chunks):
+                if index==len(long_chunks)-1:
+                    piece_glue+=glue
+                chunks.append((piece,piece_glue))
+            continue
+        lang=_siglus_language(unit)
+        if not group:
+            group=unit
+            group_lang=lang
+            group_glue=glue
+        elif lang==group_lang and len(group)+len(group_glue)+len(unit)<=limit:
+            group=group+group_glue+unit
+            group_glue=glue
+        else:
+            chunks.append((group,group_glue))
+            group=unit
+            group_lang=lang
+            group_glue=glue
+    if group:
+        chunks.append((group,group_glue))
+    return chunks
+
+def _siglus_safe_trace(error):
+    """Expose only exception class, function names and line numbers."""
+    exception_name=type(error).__name__.upper()
+    if not re.fullmatch(r"[A-Z0-9_]{1,32}",exception_name):
+        exception_name="UNKNOWN"
+    frames=[]
+    current=error.__traceback__
+    while current is not None:
+        name=current.tb_frame.f_code.co_name.upper()
+        if re.fullmatch(r"[A-Z0-9_]{1,48}",name):
+            frames.append(f"{name}_L{current.tb_lineno}")
+        current=current.tb_next
+    if not frames:
+        frames=["NO_FRAME"]
+    return "IA_SIGLUS_TRACE_"+exception_name+"_"+"_".join(frames[-6:])
+
+
+def _siglus_exception_code(stage,error):
+    """Return a safe diagnostic category without logging paths or dialogue."""
+    name=type(error).__name__.upper()
+    if not re.fullmatch(r"[A-Z0-9_]{1,32}",name):
+        name="UNKNOWN"
+    raw=str(error).lower()
+    if any(term in raw for term in ("out of memory","bad_alloc","allocation","alloc")):
+        detail="MEMORY"
+    elif any(term in raw for term in ("vocabulary","vocab")):
+        detail="VOCABULARY"
+    elif any(term in raw for term in ("sentencepiece","tokenizer","token")):
+        detail="TOKENIZER"
+    elif any(term in raw for term in ("dll","shared library","library")):
+        detail="NATIVE_LIBRARY"
+    elif any(term in raw for term in ("compute type","device","cpu feature")):
+        detail="DEVICE"
+    elif any(term in raw for term in ("openmp","thread","parallel")):
+        detail="THREADING"
+    elif any(term in raw for term in ("model","archive","binary")):
+        detail="MODEL"
+    elif any(term in raw for term in ("file","path","directory","open")):
+        detail="FILE_IO"
+    else:
+        detail="UNCLASSIFIED"
+    return f"IA_SIGLUS_{stage}_{detail}_{name}"
+
+
+def _siglus_decode_protocol_line(raw_line):
+    """Decode worker IPC as UTF-8 bytes, independent of Windows console code pages."""
+    if isinstance(raw_line,bytes):
+        try:
+            return raw_line.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError("IA_SIGLUS_PROTOCOLO_UTF8_INVALIDO") from None
+    return raw_line
+
+
+def _siglus_encode_protocol_response(results):
+    """Serialize one response as UTF-8 bytes for the parent process."""
+    return (json.dumps({"results":results},ensure_ascii=False,separators=(",",":"))+"\n").encode("utf-8")
+
+
+def translate_siglus_batch(neural,memory,items):
+    if not isinstance(items,list) or not 1<=len(items)<=6:
+        raise ValueError("IA_SIGLUS_BATCH_INVALIDO")
+    normalized=[]
+    seen_ids=set()
+    for item in items:
+        if not isinstance(item,dict) or not isinstance(item.get("id"),int):
+            raise ValueError("IA_SIGLUS_ITEM_INVALIDO")
+        ident=item["id"]
+        text=item.get("text")
+        if ident in seen_ids or not isinstance(text,str) or not 0<len(text)<=SIGLUS_MAX_TEXT:
+            raise ValueError("IA_SIGLUS_TEXTO_INVALIDO")
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("IA_SIGLUS_TEXTO_UNICODE_INVALIDO") from None
+        seen_ids.add(ident)
+        normalized.append((ident,text))
+
+    segments_by_id={}
+    pending_by_lang={"ja":[],"en":[]}
+    pending_lookup={}
+
+    for ident,source in normalized:
+        segments=[]
+        for chunk,glue in _split_siglus_text(source):
+            for is_placeholder,run in _split_siglus_placeholders(chunk):
+                if is_placeholder:
+                    segments.append({"translated":run,"glue":""})
+                    continue
+                lang=_siglus_language(run)
+                if lang is None:
+                    segments.append({"translated":run,"glue":""})
+                    continue
+                key=hashlib.sha256((SIGLUS_CACHE_SCHEMA+"\0"+lang+"\0"+run).encode("utf-8")).hexdigest()
+                cached=memory.get(key,lang,run)
+                if cached is not None:
+                    segments.append({"translated":cached,"glue":""})
+                    continue
+                lookup=(lang,key)
+                piece=pending_lookup.get(lookup)
+                if piece is None:
+                    piece={
+                        "key":key,
+                        "lang":lang,
+                        "source":run,
+                        "translated":None,
+                        "error":None,
+                    }
+                    pending_lookup[lookup]=piece
+                    pending_by_lang[lang].append(piece)
+                segments.append({"piece":piece,"glue":""})
+            if segments:
+                segments[-1]["glue"]+=glue
+        segments_by_id[ident]=segments
+
+    # CT2's native batch contract is six items. A long DAT string may create
+    # many chunks; stream them in bounded batches without a game-wide cap.
+    # Format variables, escape sequences and markup never enter the neural model.
+    for lang,pieces in pending_by_lang.items():
+        for offset in range(0,len(pieces),6):
+            batch=pieces[offset:offset+6]
+            try:
+                generated=neural.translate_many(lang,[piece["source"] for piece in batch])
+            except Exception as exc:
+                if getattr(neural,"siglus_diagnostics",False) and not str(exc).startswith("IA_SIGLUS_"):
+                    raise RuntimeError(_siglus_exception_code("PIPELINE",exc)) from None
+                raise
+            if len(generated)!=len(batch):
+                raise RuntimeError("IA_SIGLUS_BATCH_RESPUESTA_INVALIDA")
+            for piece,candidate in zip(batch,generated):
+                if candidate is None:
+                    piece["error"]="IA_QUALITY_ALL_CANDIDATES_REJECTED"
+                    continue
+                translated=candidate
+                reason=native_quality_reason(lang,piece["source"],translated)
+                if reason:
+                    piece["error"]=reason
+                    continue
+                if not memory.put(piece["key"],lang,piece["source"],translated):
+                    piece["error"]="IA_SIGLUS_CACHE_RECHAZADA"
+                    continue
+                piece["translated"]=translated
+
+    output=[]
+    for ident,_ in normalized:
+        segments=segments_by_id.get(ident,[])
+        failed=next((segment["piece"]["error"] for segment in segments
+                     if "piece" in segment and segment["piece"]["error"]),None)
+        if failed:
+            output.append({"id":ident,"error":failed})
+            continue
+        translated="".join(
+            (segment["piece"]["translated"] if "piece" in segment else segment["translated"])
+            +segment["glue"]
+            for segment in segments
+        )
+        if not translated:
+            output.append({"id":ident,"error":"IA_SIGLUS_SIN_RESULTADO"})
+        else:
+            original = next(source for item_id, source in normalized if item_id == ident)
+            language = _siglus_language(original)
+            if language and native_quality_reason(language, original, translated) is None:
+                live_key = hashlib.sha256(
+                    (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0" + language + "\\0" + original).encode("utf-8")
+                ).hexdigest()
+                memory.put(live_key, language, original, translated)
+            output.append({"id":ident,"translated":translated})
+    return output
+
+def _run_siglus_batch(cache_root,engine):
+    if cache_root.is_symlink() or not cache_root.is_dir():
+        raise ValueError("IA_SIGLUS_CACHE_ROOT_INVALIDO")
+    os.environ.setdefault("OMP_WAIT_POLICY","PASSIVE")
+    threads=min(2,max(1,(os.cpu_count() or 2)//2))
+    try:
+        neural=NeuralOPUS(engine,pilot_threads=threads)
+        neural.siglus_diagnostics=True
+    except Exception as exc:
+        sys.stderr.write("IA_SIGLUS_NEURAL_INIT_"+safe_startup_code(exc)+"\n")
+        sys.stderr.flush()
+        raise
+    try:
+        memory=TranslationMemory(cache_root,"SiglusBeta")
+    except Exception as exc:
+        errno=getattr(exc,"errno",None)
+        winerror=getattr(exc,"winerror",None)
+        detail=f"IA_SIGLUS_CACHE_INIT_{safe_startup_code(exc)}_TYPE_{type(exc).__name__}"
+        if errno is not None:
+            detail+=f"_ERRNO_{errno}"
+        if winerror is not None:
+            detail+=f"_WINERROR_{winerror}"
+        sys.stderr.write(detail+"\n")
+        sys.stderr.flush()
+        raise
+    try:
+        # A frozen Windows executable may inherit an ANSI console encoding.
+        # Read and write the protocol through binary streams so Japanese text
+        # always crosses the process boundary as strict UTF-8.
+        input_stream=getattr(sys.stdin,"buffer",sys.stdin)
+        output_stream=getattr(sys.stdout,"buffer",None)
+        for raw_line in input_stream:
+            line=_siglus_decode_protocol_line(raw_line)
+            if not line.strip():
+                continue
+            request=json.loads(line)
+            if not isinstance(request,dict) or set(request)!={"items"}:
+                raise ValueError("IA_SIGLUS_PROTOCOLO_INVALIDO")
+            try:
+                result=translate_siglus_batch(neural,memory,request["items"])
+            except Exception as exc:
+                # Only safe codes and frame locations leave this worker.
+                detail="IA_SIGLUS_BATCH_"+safe_startup_code(exc)+"_"+_siglus_safe_trace(exc)
+                sys.stderr.write(detail+"\n")
+                sys.stderr.flush()
+                raise
+            payload=_siglus_encode_protocol_response(result)
+            if output_stream is None:
+                sys.stdout.write(payload.decode("utf-8"))
+                sys.stdout.flush()
+            else:
+                output_stream.write(payload)
+                output_stream.flush()
+    finally:
+        memory.close()
+
+
+def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine):
+    if (os.name != "nt" or not isinstance(pipe_name, str) or
+        not pipe_name.startswith("\\\\.\\pipe\\") or
+        not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce)):
+        raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
+    if (cache_root.is_symlink() or not cache_root.is_dir() or
+        live_root.is_symlink() or not live_root.is_dir()):
+        raise ValueError("IA_SIGLUS_LIVE_ROOT_INVALIDO")
+    threads = min(2, max(1, (os.cpu_count() or 2) // 2))
+    from siglus_live_runtime import run_siglus_live
+    run_siglus_live(
+        pipe_name=pipe_name,
+        cache_root=cache_root,
+        live_root=live_root,
+        nonce=nonce,
+        engine=engine,
+        neural_factory=lambda folder: NeuralOPUS(folder, pilot_threads=threads),
+        memory_factory=lambda root: TranslationMemory(root, "SiglusBeta"),
+        translate_batch=translate_siglus_batch,
+        quality=native_quality_reason,
+    )
 
 
 def decoding_budget(language: str, source_tokens: int) -> int:
@@ -277,7 +737,12 @@ class NeuralOPUS:
             options = {"device":"cpu","compute_type":"int8","inter_threads":1,"files":content}
             threads=getattr(self,"pilot_threads",None)
             if threads is not None:options["intra_threads"]=threads
-            model = self.ct2.Translator("IA_OPUS_" + lang, **options)
+            try:
+                model = self.ct2.Translator("IA_OPUS_" + lang, **options)
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("MODEL_LOAD",exc)) from None
+                raise
             self.models[lang] = (model, source, target)
         return self.models[lang]
 
@@ -315,7 +780,12 @@ class NeuralOPUS:
         with self.lock:
             model, source, target = self._ready(lang)
             eos=self.source_end_tokens[lang]
-            encoded=[encode_source(source,text,eos) for text in texts]
+            try:
+                encoded=[encode_source(source,text,eos) for text in texts]
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("TOKENIZE",exc)) from None
+                raise
             if any(not tokens for tokens in encoded):
                 raise ValueError("IA_TEXTO_VACIO")
             # Use genuine CT2 batching, preserving the N-best quality
@@ -325,12 +795,22 @@ class NeuralOPUS:
                     "repetition_penalty":1.12,"no_repeat_ngram_size":3,
                     "max_decoding_length":max(decoding_budget(lang,len(t)) for t in encoded),
                     "batch_type":"tokens","max_batch_size":512}
-            results=model.translate_batch(encoded,**kwargs)
+            try:
+                results=model.translate_batch(encoded,**kwargs)
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("INFERENCE",exc)) from None
+                raise
             if len(results)!=len(texts):
                 raise RuntimeError("IA_LOTE_RESPUESTA_INVALIDA")
             def choose(original,result):
                 for hypothesis in result.hypotheses:
-                    output=unicodedata.normalize("NFC",target.decode(hypothesis)).strip()
+                    try:
+                        output=unicodedata.normalize("NFC",target.decode(hypothesis)).strip()
+                    except Exception as exc:
+                        if getattr(self,"siglus_diagnostics",False):
+                            raise RuntimeError(_siglus_exception_code("DECODE",exc)) from None
+                        raise
                     output=recover_numeric_surface(lang,original,output)
                     if native_quality_reason(lang,original,output) is None:
                         return output
@@ -1214,7 +1694,7 @@ def safe_startup_code(error):
              "IA_WEB_ARGUMENTOS_INVALIDOS","IA_WEB_RUTA_INVALIDA","IA_WEB_INDEX_INVALIDO",
              "IA_WEB_MODULO_NO_ADMITIDO","IA_WEB_RECURSOS_INCOMPLETOS","IA_WEB_PUERTO_OCUPADO"}
     if str(error) in allowed:return str(error)
-    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA)_[A-Z0-9_]{1,64}",str(error)):return str(error)
+    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS)_[A-Z0-9_]{1,64}",str(error)):return str(error)
     if isinstance(error,MemoryError):return "IA_MEMORIA_INSUFICIENTE"
     if isinstance(error,sqlite3.Error):return "IA_CACHE_PERSISTENTE_INACCESIBLE"
     if "version" in raw and ("model" in raw or "binary" in raw):
@@ -1278,12 +1758,67 @@ def main():
     p.add_argument("--mv-json-pilot",action="store_true")
     p.add_argument("--mv-json-direct",action="store_true")
     p.add_argument("--check-models",action="store_true")
+    p.add_argument("--siglus-batch",action="store_true")
+    p.add_argument("--siglus-live",action="store_true")
+    p.add_argument("--siglus-live-selftest",action="store_true")
+    p.add_argument("--siglus-live-pipe")
+    p.add_argument("--siglus-live-root",type=Path)
+    p.add_argument("--siglus-live-nonce")
+    p.add_argument("--siglus-cache-root",type=Path)
     p.add_argument("--diagnostic-file",type=Path)
     args=p.parse_args()
     try:
+        if args.siglus_live_selftest:
+            if (args.siglus_live or args.siglus_live_pipe is not None or
+                args.siglus_live_root is not None or args.siglus_live_nonce is not None or
+                args.siglus_cache_root is not None or args.siglus_batch):
+                raise ValueError("IA_SIGLUS_LIVE_SELFTEST_ARGUMENTOS_INVALIDOS")
+            from siglus_live_protocol import encode_cache_snapshot, decode_cache_snapshot
+            from siglus_live_runtime import run_siglus_live
+            nonce="0123456789abcdef0123456789abcdef"
+            fixture=[("こんにちは。","Hola."),("Thank you.","Gracias.")]
+            if decode_cache_snapshot(encode_cache_snapshot(nonce,fixture),nonce)!=fixture:
+                raise RuntimeError("IA_SIGLUS_LIVE_SELFTEST_CACHE_FAIL")
+            if not callable(run_siglus_live):
+                raise RuntimeError("IA_SIGLUS_LIVE_SELFTEST_RUNTIME_FAIL")
+            sys.stdout.write("IA_SIGLUS_LIVE_RUNTIME_MODULES_OK\\n")
+            sys.stdout.flush()
+            return
         if args.mv_json_pilot or args.mv_json_direct:
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
+        if args.siglus_live:
+            if (args.siglus_live_pipe is None or args.siglus_live_root is None or
+                args.siglus_live_nonce is None or args.siglus_cache_root is None or
+                args.siglus_batch or args.unity_ra_exe is not None or
+                args.unity_ra_session is not None or args.game_root is not None or
+                args.siglus_cache_root.is_symlink() or not args.siglus_cache_root.is_dir() or
+                args.siglus_live_root.is_symlink() or not args.siglus_live_root.is_dir()):
+                raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
+            _run_siglus_live(
+                args.siglus_live_pipe, args.siglus_cache_root,
+                args.siglus_live_root, args.siglus_live_nonce, engine
+            )
+            return
+        if (args.siglus_live_pipe is not None or args.siglus_live_root is not None or
+            args.siglus_live_nonce is not None):
+            raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
+        if args.siglus_batch:
+            if (args.siglus_cache_root is None or args.unity_ra_exe is not None or
+                args.unity_ra_session is not None or args.game_root is not None or
+                args.halva_content is not None or args.web_root is not None or
+                args.renpy_root is not None or args.renpy_session is not None or
+                args.godot_root is not None or args.godot_session is not None or
+                args.godot_legacy_launch is not None or args.godot_prepare is not None or
+                args.parent_pid!=0 or args.rpgxp_lab or args.mv_json_pilot or
+                args.mv_json_direct or args.check_models or args.web_no_browser or
+                args.diagnostic_file is not None or args.siglus_cache_root.is_symlink() or
+                not args.siglus_cache_root.is_dir()):
+                raise ValueError("IA_SIGLUS_ARGUMENTOS_INVALIDOS")
+            _run_siglus_batch(args.siglus_cache_root,engine)
+            return
+        if args.siglus_cache_root is not None:
+            raise ValueError("IA_SIGLUS_ARGUMENTOS_INVALIDOS")
         if args.unity_ra_exe is not None or args.unity_ra_session is not None:
             if (args.unity_ra_exe is None or not args.unity_ra_session or args.parent_pid<=0 or
                 args.game_root is not None or args.web_root is not None or args.halva_content is not None or
@@ -1416,7 +1951,13 @@ def main():
         write_startup_code(args.diagnostic_file,"IA_MODELOS_CARGADOS_SERVICIO_INICIANDO")
         run(service,args.parent_pid,args.diagnostic_file)
     except Exception as exc:
-        write_startup_code(args.diagnostic_file,safe_startup_code(exc))
+        code=safe_startup_code(exc)
+        write_startup_code(args.diagnostic_file,code)
+        if args.siglus_batch or args.siglus_live:
+            # Emit only a stable diagnostic code; never print paths, model
+            # configuration, or extracted game dialogue to the console pipe.
+            sys.stderr.write(code+"\n")
+            sys.stderr.flush()
         raise SystemExit(1)
 
 if __name__=="__main__":main()
