@@ -173,8 +173,10 @@ func iaStartSiglus(ui *iaUI) {
 			return
 		}
 		defer pkg.Close()
-		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALANDO] Copiando launcher, hook, licencias y trabajador OPUS...")
-		if runErr = siglusInstallLive(game, pkg); runErr != nil {
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALANDO] Instalando runtime y adaptador SIGLUS LIVE...")
+		if runErr = siglusInstallLiveWithProgress(game, pkg, func(message string) {
+			iaSiglusLog(ui, "[IA_SIGLUS_PROGRESO] "+message)
+		}); runErr != nil {
 			result = iaSafeInstallCode(runErr.Error())
 			return
 		}
