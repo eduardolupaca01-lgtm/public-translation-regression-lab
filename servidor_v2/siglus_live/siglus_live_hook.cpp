@@ -68,7 +68,38 @@ volatile LONG g_first_dialogue_wait = 0;
 volatile LONG g_unknown_role_reported = 0;
 volatile LONG g_unreadable_string_reported = 0;
 volatile LONG g_live_message_timeout_reported = 0;
+volatile LONG g_captured = 0;
+volatile LONG g_displayed = 0;
+volatile LONG g_overlay_errors = 0;
+volatile LONG g_hook_installed = 0;
 std::wstring g_log_path;
+
+void RefreshStatusOverlay() {
+    const auto stats = g_live.GetStats();
+    const LONG captured = InterlockedCompareExchange(&g_captured, 0, 0);
+    const LONG displayed = InterlockedCompareExchange(&g_displayed, 0, 0);
+    const LONG local_errors = InterlockedCompareExchange(&g_overlay_errors, 0, 0);
+    SetStatusOverlayHook(
+        InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0);
+    SetStatusOverlayWorker(stats.connected);
+    SetStatusOverlayCounters(
+        static_cast<std::uint32_t>((std::max)(0L, captured)),
+        static_cast<std::uint32_t>((std::max)(0L, displayed)),
+        stats.pending,
+        static_cast<std::uint32_t>((std::max)(0L, local_errors)) +
+            static_cast<std::uint32_t>((std::max)(0L, stats.rejected)),
+        stats.cache_entries,
+        static_cast<std::uint32_t>((std::max)(0L, stats.translated)),
+        static_cast<std::uint32_t>((std::max)(0L, stats.cache_hits)));
+}
+
+DWORD WINAPI OverlayStatsThread(void*) {
+    while (InterlockedCompareExchange(&g_stop, 0, 0) == 0) {
+        RefreshStatusOverlay();
+        Sleep(500);
+    }
+    return 0;
+}
 
 bool ReadMemory(const void* source, void* destination, std::size_t size) {
     if (!source || !destination || size == 0) return false;
@@ -312,6 +343,8 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     CaptureEvent event{};
     if (ReadEngineString(source, event)) {
+        InterlockedIncrement(&g_captured);
+        RefreshStatusOverlay();
         event.sequence = static_cast<std::uint32_t>(
             InterlockedIncrement(&g_sequence));
 
@@ -371,6 +404,8 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
                 translated_ready ? "translated_before_first_display"
                                   : "original_kept_after_25s_or_escape",
                 event.callsite_rva, g_scan.callers.size());
+            if (!translated_ready) InterlockedIncrement(&g_overlay_errors);
+            RefreshStatusOverlay();
         } else if (!event.truncated && !translated_ready) {
             g_live.Submit(event.sequence, role, event.text, event.length);
             translated_ready =
@@ -380,19 +415,24 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
                        std::wstring& output) {
                         return g_live.TryGet(text, length, output);
                     },
-                    2500);
-            if (!translated_ready &&
-                InterlockedCompareExchange(&g_live_message_timeout_reported, 1, 0) == 0) {
-                WriteStatus("live_message_translation_timeout",
-                    "uncached_message_kept_original_after_2500ms",
-                    event.callsite_rva, g_scan.callers.size());
+                    8000);
+            if (!translated_ready) {
+                InterlockedIncrement(&g_overlay_errors);
+                if (InterlockedCompareExchange(&g_live_message_timeout_reported, 1, 0) == 0) {
+                    WriteStatus("live_message_translation_timeout",
+                        "uncached_message_kept_original_after_8000ms",
+                        event.callsite_rva, g_scan.callers.size());
+                }
             }
+            RefreshStatusOverlay();
         }
 
         if (translated_ready) {
             ReplacementString replacement;
             if (g_original && replacement.Initialize(translated)) {
                 event.translated = 1;
+                InterlockedIncrement(&g_displayed);
+                RefreshStatusOverlay();
                 QueueCapture(event);
                 g_original(self, &replacement.value, overflow);
                 return;
@@ -400,6 +440,8 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
         }
         QueueCapture(event);
     } else {
+        InterlockedIncrement(&g_overlay_errors);
+        RefreshStatusOverlay();
         if (InterlockedCompareExchange(&g_unreadable_string_reported, 1, 0) == 0) {
             WriteStatus("capture_string_unreadable",
                 "add_msg_argument_not_readable_as_msvc_x86_wstring",
@@ -469,6 +511,12 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
+    StartStatusOverlay();
+    SetStatusOverlayHook(false);
+    SetStatusOverlayWorker(false);
+    HANDLE overlay_stats = CreateThread(nullptr, 0, OverlayStatsThread, nullptr, 0, nullptr);
+    if (overlay_stats) CloseHandle(overlay_stats);
+
     // The game already ships this font in dat/. Register it privately in
     // this process before the engine initializes its text renderer.
     RegisterPrivateGameFont();
@@ -537,6 +585,9 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
+    InterlockedExchange(&g_hook_installed, 1);
+    SetStatusOverlayHook(true);
+    RefreshStatusOverlay();
     SignalLauncherInstalled();
     bool worker_ready = false;
     if (worker_started) {
@@ -549,7 +600,7 @@ DWORD WINAPI InstallThread(void*) {
     }
 
     WriteStatus("installed",
-        "private_font_addmsg_live_translation_wait_and_persistent_f10_overlay",
+        "private_font_addmsg_live_translation_wait_and_f10_diagnostics_panel",
         g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherReady();
     return 0;
