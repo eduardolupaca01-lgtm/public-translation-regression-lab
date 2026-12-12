@@ -59,6 +59,23 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("IA Traductora: %lu s | F10", countdown)
         self.assertNotIn("state.visible = !state.visible", countdown)
 
+    def test_high_level_ui_text_renderer_hook_is_registered(self):
+        signature = (NATIVE / "signature.h").read_text(encoding="utf-8")
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        bridge = (NATIVE / "pipe_bridge.h").read_text(encoding="utf-8")
+        panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        self.assertIn("FindTextRender", signature)
+        self.assertIn("8b 5f 28", signature)
+        self.assertIn("CaptureTextRender", hook)
+        self.assertIn("TextRole::ui", hook)
+        self.assertIn("TryGetForRender", hook)
+        self.assertIn("IsKnownTranslation", hook)
+        self.assertIn("g_text_render_hook_installed", hook)
+        self.assertIn("this + 0x28", hook)
+        self.assertIn("bool TryGetForRender", bridge)
+        self.assertIn("translated_values_", bridge)
+        self.assertIn("Activo + UI", panel)
+
     def test_punctuation_and_control_only_messages_bypass_opus_wait(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         bridge = (NATIVE / "pipe_bridge.h").read_text(encoding="utf-8")
