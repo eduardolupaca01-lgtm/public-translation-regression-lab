@@ -53,6 +53,7 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("Pendientes:", countdown)
         self.assertIn("Errores:", countdown)
         self.assertIn("Otros:", countdown)
+        self.assertIn("std::uint32_t unclassified", countdown)
         self.assertIn("g_unknown_role_count", (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8"))
         self.assertIn("WS_EX_NOACTIVATE", countdown)
         self.assertIn("IA Traductora: %lu s | F10", countdown)
