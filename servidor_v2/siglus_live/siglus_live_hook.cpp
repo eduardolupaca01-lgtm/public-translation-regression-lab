@@ -79,10 +79,10 @@ void RefreshStatusOverlay() {
     const LONG captured = InterlockedCompareExchange(&g_captured, 0, 0);
     const LONG displayed = InterlockedCompareExchange(&g_displayed, 0, 0);
     const LONG local_errors = InterlockedCompareExchange(&g_overlay_errors, 0, 0);
-    SetStatusOverlayHook(
+    ia::siglus_live::SetStatusOverlayHook(
         InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0);
-    SetStatusOverlayWorker(stats.connected);
-    SetStatusOverlayCounters(
+    ia::siglus_live::SetStatusOverlayWorker(stats.connected);
+    ia::siglus_live::SetStatusOverlayCounters(
         static_cast<std::uint32_t>((std::max)(0L, captured)),
         static_cast<std::uint32_t>((std::max)(0L, displayed)),
         stats.pending,
@@ -511,9 +511,9 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
-    StartStatusOverlay();
-    SetStatusOverlayHook(false);
-    SetStatusOverlayWorker(false);
+    ia::siglus_live::StartStatusOverlay();
+    ia::siglus_live::SetStatusOverlayHook(false);
+    ia::siglus_live::SetStatusOverlayWorker(false);
     HANDLE overlay_stats = CreateThread(nullptr, 0, OverlayStatsThread, nullptr, 0, nullptr);
     if (overlay_stats) CloseHandle(overlay_stats);
 
@@ -586,7 +586,7 @@ DWORD WINAPI InstallThread(void*) {
     }
 
     InterlockedExchange(&g_hook_installed, 1);
-    SetStatusOverlayHook(true);
+    ia::siglus_live::SetStatusOverlayHook(true);
     RefreshStatusOverlay();
     SignalLauncherInstalled();
     bool worker_ready = false;
