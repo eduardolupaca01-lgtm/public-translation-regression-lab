@@ -132,12 +132,12 @@ func iaNavigationActive(id int, ui *iaUI) bool {
 
 func iaApplyControlFont(window uintptr,klass string,id int,title string){
     var font=iaThemeFontNormal
-    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore){
+    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore){
         font=iaThemeFontButton
     }
     if klass=="STATIC"&&font!=0{
         font=iaThemeFontBold
-        if title=="Servidor"{font=iaThemeFontTitle}
+        if title=="Servidor"||title=="Servidor FLASH RA16"{font=iaThemeFontTitle}
         if title=="RPG"||title=="REN'PY"||title=="UNITY"||title=="FLASH"||title=="SRPG"||title=="SIGLUS"{font=iaThemeFontSection}
         if title=="Listo para instalar el traductor."||title=="Listo para seleccionar un juego WEB."{font=iaThemeFontNormal}
     }
@@ -230,8 +230,9 @@ func iaDrawButton(param uintptr)bool{
     case iaCmdSRPGStatus: text="Estado IA Traductora"
     case iaCmdSRPGRestore: text="Restaurar SRPG"
     case iaCmdSiglusBrowse: text="EXE"
-    case iaCmdSiglusInstall: text="CREAR COPIA TRADUCIDA (BETA)"
-    case iaCmdSiglusOpen: text="ABRIR COPIA TRADUCIDA"
+    case iaCmdSiglusRestore: text="Restaurar SIGLUS"
+    case iaCmdSiglusInstall: text="2. INSTALAR TRADUCTOR"
+    case iaCmdSiglusStatus: text="Estado IA Traductora"
     case iaCmdWebInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdClone: text="CREAR COPIA VX ACE"
@@ -242,7 +243,7 @@ func iaDrawButton(param uintptr)bool{
     default: return false
     }}
     activeNav:=iaNavigationActive(id,&iaCurrentUI)
-    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||activeNav{
+    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||activeNav{
         background=iaRGB(0,96,225)
     }else if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover{
         background=iaRGB(221,230,244)
@@ -251,7 +252,7 @@ func iaDrawButton(param uintptr)bool{
         background=iaRGB(21,51,88)
         foreground=iaRGB(205,219,240)
     }
-    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)){
+    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)){
         // Win32 ODS_DISABLED: visibly unavailable, not merely unclickable.
         background=iaRGB(219,227,238);foreground=iaRGB(91,106,127)
     }else if data.ItemState&1!=0{
