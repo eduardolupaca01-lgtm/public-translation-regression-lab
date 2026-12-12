@@ -100,7 +100,7 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
     go=once(go,'\tSources []string `json:"sources"`','\tSources []string `json:"sources"`\n\tSpeakers []string `json:"speaker_names,omitempty"`')
     go=once(go,'\t\tfor _,line:=range strings.Split(strings.ReplaceAll(text,"\\r\\n","\\n"),"\\n"){add(line)}',
         '''        normalized:=strings.ReplaceAll(text,"\\r\\n","\\n")
-        if values,_,ok:=godotQuotedVN(normalized);ok{for _,line:=range values{add(line)}}else{
+        if values,_,ok:=godotQuotedVNFix50(normalized);ok{for _,line:=range values{add(line)}}else{
             for _,line:=range strings.Split(normalized,"\\n"){add(line)}
         }''')
     go=once(go,'\tseen:=map[string]bool{}\n\tvar readBytes uint64',
@@ -108,7 +108,7 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
     go=once(go,'\t\tresult.Resources++\n\t\tif len(local)>=godotPrepareLimit',
         '''        result.Resources++
         if ext==".txt"&&godotModern(d.Version){
-            if _,names,ok:=godotQuotedVN(strings.ReplaceAll(strings.TrimPrefix(string(raw),"\\ufeff"),"\\r\\n","\\n"));ok{
+            if _,names,ok:=godotQuotedVNFix50(strings.ReplaceAll(strings.TrimPrefix(string(raw),"\\ufeff"),"\\r\\n","\\n"));ok{
                 for _,name:=range names{if !seenSpeakers[name]&&len(result.Speakers)<512{seenSpeakers[name]=true;result.Speakers=append(result.Speakers,name)}}
             }
         }
