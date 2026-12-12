@@ -257,6 +257,8 @@ int main() {
                       std::string(missing_text_render_scan.reason) ==
                           "text_render_missing",
                       "missing_text_renderer_fails_closed");
+    failures += Check(std::string(ia::siglus_live::RoleName(TextRole::ui)) == "ui",
+                      "ui_text_role_has_distinct_protocol_name");
 
     return failures == 0 ? 0 : 1;
 }
