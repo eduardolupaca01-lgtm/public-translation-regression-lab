@@ -125,14 +125,72 @@ bool InjectProbeDll(HANDLE process, DWORD process_id,
     }
 
     HMODULE local_kernel32 = GetModuleHandleW(L"kernel32.dll");
-    if (!local_kernel32) return false;
-    const auto local_load_library = reinterpret_cast<std::uintptr_t>(
-        GetProcAddress(local_kernel32, "LoadLibraryW"));
-    if (!local_load_library) return false;
+    if (!local_kernel32) {
+        std::wcerr << L"SIGLUS_LIVE_LOCAL_KERNEL32_NOT_FOUND; win32="
+                   << GetLastError() << L"\n";
+        return false;
+    }
+    const FARPROC local_load_library =
+        GetProcAddress(local_kernel32, "LoadLibraryW");
+    if (!local_load_library) {
+        std::wcerr << L"SIGLUS_LIVE_LOCAL_LOADLIBRARY_NOT_FOUND; win32="
+                   << GetLastError() << L"\n";
+        return false;
+    }
 
-    const auto remote_load_library = reinterpret_cast<LPTHREAD_START_ROUTINE>(
-        remote_kernel32 + (local_load_library -
-            reinterpret_cast<std::uintptr_t>(local_kernel32)));
+    // LoadLibraryW can be forwarded by kernel32 to KernelBase. Resolve the
+    // module that actually owns the address instead of assuming the RVA is
+    // relative to kernel32.dll.
+    HMODULE local_load_library_owner = nullptr;
+    if (!GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(local_load_library),
+            &local_load_library_owner)) {
+        std::wcerr << L"SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_FOUND; win32="
+                   << GetLastError() << L"\n";
+        return false;
+    }
+
+    wchar_t owner_path[MAX_PATH]{};
+    const DWORD owner_path_length = GetModuleFileNameW(
+        local_load_library_owner, owner_path, MAX_PATH);
+    if (owner_path_length == 0 || owner_path_length >= MAX_PATH) {
+        std::wcerr << L"SIGLUS_LIVE_LOADLIBRARY_OWNER_PATH_INVALID; win32="
+                   << GetLastError() << L"\n";
+        return false;
+    }
+    std::wstring owner_name(owner_path, owner_path_length);
+    const auto owner_separator = owner_name.find_last_of(L"\\/");
+    if (owner_separator != std::wstring::npos) {
+        owner_name.erase(0, owner_separator + 1);
+    }
+    if (owner_name.empty()) {
+        std::wcerr << L"SIGLUS_LIVE_LOADLIBRARY_OWNER_NAME_INVALID\n";
+        return false;
+    }
+
+    std::uintptr_t remote_owner = 0;
+    if (!ia::siglus_live::WaitForRemoteModule(
+            process, process_id, owner_name.c_str(), remote_owner,
+            5000, module_error)) {
+        std::wcerr << L"SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_IN_TARGET; module="
+                   << owner_name << L"; win32=" << module_error << L"\n";
+        return false;
+    }
+
+    const std::uintptr_t local_owner_base =
+        reinterpret_cast<std::uintptr_t>(local_load_library_owner);
+    const std::uintptr_t local_load_library_address =
+        reinterpret_cast<std::uintptr_t>(local_load_library);
+    if (local_load_library_address < local_owner_base) {
+        std::wcerr << L"SIGLUS_LIVE_LOADLIBRARY_OWNER_OFFSET_INVALID\n";
+        return false;
+    }
+    const std::uintptr_t load_library_rva =
+        local_load_library_address - local_owner_base;
+    const auto remote_load_library =
+        reinterpret_cast<LPTHREAD_START_ROUTINE>(remote_owner + load_library_rva);
 
     const SIZE_T bytes = (dll_path.size() + 1) * sizeof(wchar_t);
     void* remote_path = VirtualAllocEx(process, nullptr, bytes,

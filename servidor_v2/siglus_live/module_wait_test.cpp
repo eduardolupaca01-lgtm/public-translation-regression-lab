@@ -48,16 +48,49 @@ int wmain(int argc, wchar_t** argv) {
 
     std::uintptr_t kernel32 = 0;
     DWORD module_error = ERROR_SUCCESS;
-    const bool found = ia::siglus_live::WaitForRemoteModule(
+    const bool kernel32_found = ia::siglus_live::WaitForRemoteModule(
         child.hProcess, child.dwProcessId, L"kernel32.dll",
         kernel32, 5000, module_error);
+
+    HMODULE local_kernel32 = GetModuleHandleW(L"kernel32.dll");
+    FARPROC local_load_library = local_kernel32
+        ? GetProcAddress(local_kernel32, "LoadLibraryW") : nullptr;
+    HMODULE local_owner = nullptr;
+    const bool owner_resolved = local_load_library != nullptr &&
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(local_load_library), &local_owner) != FALSE;
+    wchar_t owner_path[MAX_PATH]{};
+    const DWORD owner_length = owner_resolved
+        ? GetModuleFileNameW(local_owner, owner_path, MAX_PATH) : 0;
+    std::wstring owner_name;
+    if (owner_length > 0 && owner_length < MAX_PATH) {
+        owner_name.assign(owner_path, owner_length);
+        const auto separator = owner_name.find_last_of(L"\\/");
+        if (separator != std::wstring::npos) owner_name.erase(0, separator + 1);
+    }
+    std::uintptr_t remote_owner = 0;
+    const bool owner_found = !owner_name.empty() &&
+        ia::siglus_live::WaitForRemoteModule(
+            child.hProcess, child.dwProcessId, owner_name.c_str(),
+            remote_owner, 5000, module_error);
+    const bool owner_offset_valid = owner_resolved &&
+        reinterpret_cast<std::uintptr_t>(local_load_library) >=
+            reinterpret_cast<std::uintptr_t>(local_owner);
+    const std::uintptr_t remote_load_library = owner_offset_valid && owner_found
+        ? remote_owner +
+            (reinterpret_cast<std::uintptr_t>(local_load_library) -
+             reinterpret_cast<std::uintptr_t>(local_owner))
+        : 0;
 
     TerminateProcess(child.hProcess, 0);
     WaitForSingleObject(child.hProcess, 5000);
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
 
-    if (!found || kernel32 == 0) {
+    if (!kernel32_found || kernel32 == 0 || !owner_found ||
+        remote_owner == 0 || remote_load_library == 0) {
         std::wcerr << L"SIGLUS_LIVE_MODULE_WAIT_TEST_FAILED; win32="
                    << module_error << L"\n";
         return 5;

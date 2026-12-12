@@ -19,7 +19,11 @@ type siglusLiveStartupState struct {
 func (s *siglusLiveStartupState) Observe(line string) error {
 	switch {
 	case strings.Contains(line, "SIGLUS_LIVE_INJECTION_FAILED") ||
-		strings.Contains(line, "SIGLUS_LIVE_HOOK_NOT_INSTALLED"):
+		strings.Contains(line, "SIGLUS_LIVE_HOOK_NOT_INSTALLED") ||
+		strings.Contains(line, "SIGLUS_LIVE_ORIGINAL_THREAD_RESUME_FAILED") ||
+		strings.Contains(line, "SIGLUS_LIVE_KERNEL32_NOT_FOUND_AFTER_WAIT") ||
+		strings.Contains(line, "SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_FOUND") ||
+		strings.Contains(line, "SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_IN_TARGET"):
 		return errors.New("IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED")
 	case strings.Contains(line, "SIGLUS_LIVE_WORKER_START_FAILED"):
 		return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_STARTED")
@@ -110,7 +114,9 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 		done <- waitErr
 	}()
 
-	timer := time.NewTimer(30 * time.Second)
+	// The native launcher has bounded module lookup, remote LoadLibrary and
+	// hook/worker readiness waits; allow their combined maximum plus margin.
+	timer := time.NewTimer(55 * time.Second)
 	defer timer.Stop()
 	startup := siglusLiveStartupState{}
 
