@@ -701,6 +701,28 @@ func siglusContainsTranslatableText(input string) bool {
 	return false
 }
 
+// siglusMapRecordText admits all three documented string kinds:
+// 1 = dialogue, 2 = speaker name, 3 = other text (choices and UI labels).
+// It keeps already translated rows untouched and rejects malformed/oversized
+// entries before they can enter the OPUS batch.
+func siglusMapRecordText(row []string) (original string, eligible bool, tooLong bool) {
+	if len(row) < 4 {
+		return "", false, false
+	}
+	kind := strings.TrimSpace(row[1])
+	if (kind != "1" && kind != "2" && kind != "3") || row[2] != row[3] {
+		return "", false, false
+	}
+	original, ok := siglusCSVUnescape(row[2])
+	if !ok || !utf8.ValidString(original) || !siglusContainsTranslatableText(original) {
+		return "", false, false
+	}
+	if utf8.RuneCountInString(original) > 100000 {
+		return "", false, true
+	}
+	return original, true, false
+}
+
 func siglusTranslateMaps(ctx context.Context, worker, cacheRoot, extracted string, progress func(string)) (int, int, error) {
 	paths, err := siglusFindMapPaths(extracted)
 	if err != nil {
@@ -764,16 +786,12 @@ func siglusTranslateMaps(ctx context.Context, worker, cacheRoot, extracted strin
 		refs := make([]textRef, 0, len(records)/2)
 		for rowIndex := 1; rowIndex < len(records); rowIndex++ {
 			row := records[rowIndex]
-			kind := strings.TrimSpace(row[1])
-			if (kind != "1" && kind != "2") || row[2] != row[3] {
-				continue
-			}
-			original, ok := siglusCSVUnescape(row[2])
-			if !ok || !utf8.ValidString(original) || !siglusContainsTranslatableText(original) {
-				continue
-			}
-			if utf8.RuneCountInString(original) > 100000 {
+			original, eligible, tooLong := siglusMapRecordText(row)
+			if tooLong {
 				rejected++
+				continue
+			}
+			if !eligible {
 				continue
 			}
 			eligibleTotal++
