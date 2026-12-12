@@ -41,23 +41,29 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("first_dialogue_translation_timeout", hook)
         self.assertIn("capture_string_unreadable", hook)
 
-    def test_countdown_is_anchored_and_persistent_with_f10_toggle(self):
+    def test_f10_expands_a_live_diagnostics_panel_without_hiding_indicator(self):
         countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
         self.assertIn("EnumWindows", countdown)
         self.assertIn("bounds.right", countdown)
         self.assertIn("VK_F10", countdown)
-        self.assertIn("MAKEINTRESOURCEW(32512)", countdown)
+        self.assertIn("ToggleStatusOverlayPanel()", countdown)
+        self.assertIn("FormatStatusOverlayText", countdown)
+        self.assertIn("Capturados:", countdown)
+        self.assertIn("Mostrados:", countdown)
+        self.assertIn("Pendientes:", countdown)
+        self.assertIn("Errores:", countdown)
         self.assertIn("WS_EX_NOACTIVATE", countdown)
-        self.assertIn("IA Traductora: %lu s", countdown)
-        self.assertIn("IA Traductora | F10", countdown)
-        self.assertNotIn("DestroyWindow(overlay)", countdown)
+        self.assertIn("IA Traductora: %lu s | F10", countdown)
+        self.assertNotIn("state.visible = !state.visible", countdown)
 
     def test_first_dialogue_and_each_uncached_message_wait_for_opus(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         self.assertIn("WaitForFirstDialogueTranslation(", hook)
         self.assertIn("WaitForLiveTranslation", hook)
         self.assertIn("volatile LONG g_live_message_timeout_reported = 0;", hook)
-        self.assertIn("uncached_message_kept_original_after_2500ms", hook)
+        self.assertIn("uncached_message_kept_original_after_8000ms", hook)
+        self.assertIn("WaitForLiveTranslation", hook)
+        self.assertIn("8000);", hook)
 
     def test_game_font_is_loaded_privately_before_worker_start(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
@@ -65,10 +71,12 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("dat\\\\KosugiMaru-Regular-RSP.ttf", hook)
         self.assertLess(hook.index("RegisterPrivateGameFont();"), hook.index("g_live.Start()"))
 
-    def test_native_module_wait_regression_is_registered(self):
+    def test_native_module_wait_and_panel_regressions_are_registered(self):
         cmake = (NATIVE / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("module_wait_test.cpp", cmake)
         self.assertIn("siglus-live-module-wait-test", cmake)
+        self.assertIn("panel_test.cpp", cmake)
+        self.assertIn("siglus-live-panel-test", cmake)
 
 
 if __name__ == "__main__":
