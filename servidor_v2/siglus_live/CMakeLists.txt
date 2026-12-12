@@ -53,6 +53,10 @@ target_compile_definitions(siglus-live-translation-wait-test PRIVATE WIN32_LEAN_
 target_link_libraries(siglus-live-translation-wait-test PRIVATE user32)
 add_test(NAME siglus-live-translation-wait-test COMMAND siglus-live-translation-wait-test)
 
+add_executable(siglus-live-text-object-layout-test text_object_layout_test.cpp)
+target_include_directories(siglus-live-text-object-layout-test PRIVATE .)
+add_test(NAME siglus-live-text-object-layout-test COMMAND siglus-live-text-object-layout-test)
+
 if(MSVC)
     foreach(target IN ITEMS
         siglus-live-hook
@@ -62,6 +66,7 @@ if(MSVC)
         siglus-live-panel-test
         siglus-live-text-filter-test
         siglus-live-translation-wait-test
+        siglus-live-text-object-layout-test
     )
         target_compile_options(${target} PRIVATE /utf-8)
     endforeach()
