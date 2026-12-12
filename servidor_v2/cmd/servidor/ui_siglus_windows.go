@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"unsafe"
@@ -21,7 +22,7 @@ func iaCreateSiglusControls(ui *iaUI) {
 	ui.siglusStatus = iaControl(h, "STATIC", "Selecciona el juego SIGLUS completo para instalar la IA Traductora.", 0, 230, 664, 773, 39, 0)
 	// Match the bottom action row used by FLASH, SRPG and the other motors.
 	ui.siglusRestore = iaControl(h, "BUTTON", "Restaurar SIGLUS", 0, 501, 710, 274, 36, iaCmdSiglusRestore)
-	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] Instalación en el juego original. SIGLUS IA.exe abre el menú normal; el contador se activa al comenzar una partida.")
+	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] Instalación en el juego original. Las escenas se preparan antes de jugar; el hook usa la memoria local en la primera presentación.")
 }
 
 func iaSiglusLog(ui *iaUI, line string) {
@@ -130,7 +131,7 @@ func iaStartSiglus(ui *iaUI) {
 	if !ui.siglusActive || ui.busy || ui.siglusFile == "" {
 		return
 	}
-	question := "Se instalará SIGLUS IA.exe y el adaptador LIVE en la carpeta del juego. No se creará una copia ni se modificarán el EXE original o los Scene*.pck. La instalación solo copia y verifica los archivos; no extrae ni traduce escenas. Al abrir SIGLUS IA.exe aparecerá primero el menú normal del juego y el contador de hasta 25 segundos se mostrará al aparecer el primer diálogo sin traducción. ¿Continuar?"
+	question := "Se instalará SIGLUS IA.exe y el adaptador LIVE en la carpeta del juego. Después se leerán los Scene*.pck en un área temporal y se preparará la memoria de traducciones de diálogos, opciones y etiquetas de mapa (hasta 10 minutos). No se modifican ni recompilan el EXE original o los Scene*.pck. Esta preparación evita esperar a que cada texto aparezca durante la partida. ¿Continuar?"
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),
@@ -180,11 +181,27 @@ func iaStartSiglus(ui *iaUI) {
 			result = iaSafeInstallCode(runErr.Error())
 			return
 		}
-		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_VERIFICANDO] Verificando launcher, hook, trabajador OPUS y huellas SHA-256...")
+		iaSiglusLog(ui, "[IA_SIGLUS_PREPARACION_INICIADA] Preparando diálogos, opciones y etiquetas de mapa desde Scene*.pck...")
+		cacheRoot, translated, rejected, timedOut, warmErr := siglusWarmLiveCache(game, pkg, func(message string) {
+			iaSiglusLog(ui, "[IA_SIGLUS_PREPARACION] "+message)
+		})
+		if warmErr != nil {
+			iaSiglusLog(ui, "[IA_SIGLUS_PREPARACION_FALLO] "+iaSafeInstallCode(warmErr.Error()))
+			result = "IA_SIGLUS_LIVE_INSTALLED_PARTIAL"
+			return
+		}
+		if timedOut {
+			iaSiglusLog(ui, fmt.Sprintf("[IA_SIGLUS_PREPARACION_PARCIAL] translated=%d rejected=%d cache=%s; el progreso se conserva para reintentar.",
+				translated, rejected, filepath.Base(cacheRoot)))
+			result = "IA_SIGLUS_LIVE_INSTALLED_PARTIAL"
+			return
+		}
 		if _, _, _, _, _, runErr = siglusVerifyLiveInstallation(game, pkg); runErr != nil {
 			result = iaSafeInstallCode(runErr.Error())
 			return
 		}
+		iaSiglusLog(ui, fmt.Sprintf("[IA_SIGLUS_PREPARACION_COMPLETA] translated=%d rejected=%d cache=%s",
+			translated, rejected, filepath.Base(cacheRoot)))
 		result = "IA_SIGLUS_LIVE_INSTALLED"
 	}()
 }
@@ -197,17 +214,33 @@ func iaSiglusFinish(ui *iaUI) {
 	ui.busy = false
 	iaRefreshSiglus(ui)
 
-	if result == "IA_SIGLUS_LIVE_INSTALLED" {
-		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] Instalación correcta. Launcher, hook y trabajador OPUS instalados y verificados. Las traducciones se generarán al aparecer los textos durante el juego. El EXE original y Scene*.pck no se modificaron.")
+	if result == "IA_SIGLUS_LIVE_INSTALLED_PARTIAL" {
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED_PARTIAL] El adaptador quedó instalado; la preparación anticipada no terminó. La memoria ya guardada se conserva.")
 		ui.mu.Lock()
-		ui.siglusProgress = "Se instaló correctamente."
+		ui.siglusProgress = "Instalación correcta; preparación de escenas parcial."
 		ui.mu.Unlock()
 		iaSiglusDrain(ui)
-		iaSet(ui.siglusStatus, "Se instaló correctamente.")
+		iaSet(ui.siglusStatus, "Instalado; preparación parcial. Puedes repetir la instalación para continuar.")
 		iaRefreshSiglus(ui)
 		iaUser32.NewProc("MessageBoxW").Call(
 			ui.hwnd,
-			uintptr(unsafe.Pointer(iaUTF16("Se instaló correctamente."))),
+			uintptr(unsafe.Pointer(iaUTF16("El adaptador quedó instalado, pero no se terminó de preparar todas las escenas. Las traducciones ya guardadas se conservan. Puedes volver a pulsar INSTALAR TRADUCTOR para continuar; el EXE original y Scene*.pck no se modificaron."))),
+			uintptr(unsafe.Pointer(iaUTF16("IA Traductora · SIGLUS LIVE beta"))),
+			0x40,
+		)
+		return
+	}
+	if result == "IA_SIGLUS_LIVE_INSTALLED" {
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] Instalación y preparación anticipada completadas. Launcher, hook y trabajador OPUS verificados; el EXE original y Scene*.pck no se modificaron.")
+		ui.mu.Lock()
+		ui.siglusProgress = "Instalación y preparación completadas."
+		ui.mu.Unlock()
+		iaSiglusDrain(ui)
+		iaSet(ui.siglusStatus, "Se instaló y preparó correctamente.")
+		iaRefreshSiglus(ui)
+		iaUser32.NewProc("MessageBoxW").Call(
+			ui.hwnd,
+			uintptr(unsafe.Pointer(iaUTF16("Se instaló correctamente. Se prepararon las traducciones de diálogos, opciones y etiquetas de mapa. El EXE original y Scene*.pck no se modificaron."))),
 			uintptr(unsafe.Pointer(iaUTF16("IA Traductora · SIGLUS LIVE beta"))),
 			0x40,
 		)
