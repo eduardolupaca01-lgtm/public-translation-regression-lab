@@ -398,56 +398,56 @@ bool ReadInstalledLaunchConfig(const std::wstring& game_directory,
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc < 2) {
-        std::wcerr << L"Usage: SIGLUS-LIVE-PROBE.exe <SiglusEngine.exe> "
-                      L"[--worker IATraductoraSiglus.exe --cache-root <folder>] "
-                      L"[-- game arguments...]\n";
-        return 64;
-    }
-
-    std::wstring engine;
-    if (!FullPath(argv[1], engine) || !Is32BitPe(engine)) {
-        std::wcerr << L"SIGLUS_LIVE_ENGINE_MUST_BE_X86_PE\n";
-        return 2;
-    }
-
-    std::wstring worker;
-    std::wstring cache_root;
-    std::vector<std::wstring> game_arguments;
-    bool after_separator = false;
-
-    for (int i = 2; i < argc; ++i) {
-        if (!after_separator && std::wcscmp(argv[i], L"--") == 0) {
-            after_separator = true;
-            continue;
-        }
-        if (after_separator) {
-            game_arguments.emplace_back(argv[i]);
-        } else if (std::wcscmp(argv[i], L"--worker") == 0 && i + 1 < argc) {
-            if (!FullPath(argv[++i], worker)) return 64;
-        } else if (std::wcscmp(argv[i], L"--cache-root") == 0 && i + 1 < argc) {
-            if (!FullPath(argv[++i], cache_root)) return 64;
-        } else {
-            std::wcerr << L"SIGLUS_LIVE_ARGUMENT_INVALID\n";
-            return 64;
-        }
-    }
-
-    if (worker.empty() != cache_root.empty()) {
-        std::wcerr << L"SIGLUS_LIVE_WORKER_AND_CACHE_REQUIRED_TOGETHER\n";
-        return 64;
-    }
-    if (!worker.empty() &&
-        (!IsSupportedWorkerPe(worker) || !IsOrdinaryCacheDirectory(cache_root))) {
-        std::wcerr << L"SIGLUS_LIVE_WORKER_OR_CACHE_INVALID\n";
-        return 2;
-    }
-
+    const bool installed_mode = argc == 1;
     const std::wstring directory = SelfDirectory();
     if (directory.empty()) {
         std::wcerr << L"SIGLUS_LIVE_LAUNCHER_PATH_INVALID\n";
+        if (installed_mode) MessageBoxW(nullptr, L"No se pudo localizar la carpeta del juego.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
     }
+
+    std::wstring engine;
+    std::wstring worker;
+    std::wstring cache_root;
+    std::vector<std::wstring> game_arguments;
+    if (installed_mode) {
+        if (!ReadInstalledLaunchConfig(directory, engine, worker, cache_root)) {
+            std::wcerr << L"SIGLUS_LIVE_INSTALL_RECEIPT_OR_RUNTIME_INVALID\n";
+            MessageBoxW(nullptr,
+                L"No se pudo verificar la instalación de SIGLUS LIVE.\n\nVuelve al Servidor, pulsa Estado IA Traductora y revisa el diagnóstico. Si hace falta, reinstala el traductor.",
+                L"SIGLUS IA", MB_OK | MB_ICONERROR);
+            return 2;
+        }
+    } else {
+        if (argc < 2 || !FullPath(argv[1], engine) || !Is32BitPe(engine)) {
+            std::wcerr << L"SIGLUS_LIVE_ENGINE_MUST_BE_X86_PE\n";
+            return 2;
+        }
+        bool after_separator = false;
+        for (int i = 2; i < argc; ++i) {
+            if (!after_separator && std::wcscmp(argv[i], L"--") == 0) {
+                after_separator = true;
+                continue;
+            }
+            if (after_separator) {
+                game_arguments.emplace_back(argv[i]);
+            } else if (std::wcscmp(argv[i], L"--worker") == 0 && i + 1 < argc) {
+                if (!FullPath(argv[++i], worker)) return 64;
+            } else if (std::wcscmp(argv[i], L"--cache-root") == 0 && i + 1 < argc) {
+                if (!FullPath(argv[++i], cache_root)) return 64;
+            } else {
+                std::wcerr << L"SIGLUS_LIVE_ARGUMENT_INVALID\n";
+                return 64;
+            }
+        }
+        if (worker.empty() || cache_root.empty() ||
+            !IsSupportedWorkerPe(worker) || !IsOrdinaryCacheDirectory(cache_root)) {
+            std::wcerr << L"SIGLUS_LIVE_WORKER_OR_CACHE_INVALID\n";
+            return 2;
+        }
+    }
+
     const std::wstring adapter_parent = directory + L"IA Traductora";
     const std::wstring adapter_directory = adapter_parent + L"\\SIGLUS";
     const std::wstring dll_path = adapter_directory + L"\\siglus-live-hook.dll";
@@ -463,7 +463,15 @@ int wmain(int argc, wchar_t** argv) {
         dll_attributes == INVALID_FILE_ATTRIBUTES ||
         (dll_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
         std::wcerr << L"SIGLUS_LIVE_HOOK_DLL_MISSING_OR_UNSAFE\n";
+        if (installed_mode) MessageBoxW(nullptr,
+            L"No se encontró el adaptador SIGLUS LIVE instalado en la carpeta del juego.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
+    }
+
+    if (installed_mode) {
+        HWND console = GetConsoleWindow();
+        if (console) ShowWindow(console, SW_HIDE);
     }
 
     std::wstring command_line = QuoteArgument(engine);
@@ -476,10 +484,8 @@ int wmain(int argc, wchar_t** argv) {
 
     const EnvironmentBackup old_worker = SaveEnvironment(L"IA_SIGLUS_LIVE_WORKER");
     const EnvironmentBackup old_cache = SaveEnvironment(L"IA_SIGLUS_LIVE_CACHE");
-    SetEnvironmentVariableW(
-        L"IA_SIGLUS_LIVE_WORKER", worker.empty() ? nullptr : worker.c_str());
-    SetEnvironmentVariableW(
-        L"IA_SIGLUS_LIVE_CACHE", cache_root.empty() ? nullptr : cache_root.c_str());
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_WORKER", worker.c_str());
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_CACHE", cache_root.c_str());
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -497,6 +503,9 @@ int wmain(int argc, wchar_t** argv) {
     if (!created) {
         std::wcerr << L"SIGLUS_LIVE_CREATE_PROCESS_FAILED: "
                    << GetLastError() << L"\n";
+        if (installed_mode) MessageBoxW(nullptr,
+            L"Windows no pudo iniciar el motor SIGLUS original.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
     }
 
@@ -517,7 +526,7 @@ int wmain(int argc, wchar_t** argv) {
                static_cast<unsigned long>(process_info.dwProcessId));
     HANDLE worker_started = CreateEventW(nullptr, TRUE, FALSE, worker_started_name);
 
-    std::wcout << L"SIGLUS_LIVE_PREPARING_UP_TO_25_SECONDS\n" << std::flush;
+    std::wcout << L"SIGLUS_LIVE_STARTING_ORIGINAL_GAME\n" << std::flush;
     const bool injected = InjectProbeDll(
         process_info.hProcess, process_info.dwProcessId, dll_path);
 
@@ -527,22 +536,16 @@ int wmain(int argc, wchar_t** argv) {
     }
     const bool hook_installed = initialized && installed &&
         WaitForSingleObject(installed, 0) == WAIT_OBJECT_0;
-
     const bool worker_started_ok = hook_installed && worker_started &&
         WaitForSingleObject(worker_started, 0) == WAIT_OBJECT_0;
     const bool worker_is_ready = worker_started_ok && worker_ready &&
         WaitForSingleObject(worker_ready, 0) == WAIT_OBJECT_0;
-    if (!injected) {
-        std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED; original game was not started.\n";
-    } else if (!hook_installed) {
-        std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED; original game was not started.\n";
-    } else if (!worker_started_ok) {
-        std::wcerr << L"SIGLUS_LIVE_WORKER_START_FAILED; original game was not started.\n";
-    } else if (!worker_is_ready) {
-        std::wcerr << L"SIGLUS_LIVE_WORKER_NOT_READY; private translation pipe was not confirmed; original game was not started.\n";
-    }
 
     if (!injected || !hook_installed || !worker_started_ok || !worker_is_ready) {
+        if (!injected) std::wcerr << L"SIGLUS_LIVE_INJECTION_FAILED\n";
+        else if (!hook_installed) std::wcerr << L"SIGLUS_LIVE_HOOK_NOT_INSTALLED\n";
+        else if (!worker_started_ok) std::wcerr << L"SIGLUS_LIVE_WORKER_START_FAILED\n";
+        else std::wcerr << L"SIGLUS_LIVE_WORKER_NOT_READY\n";
         if (worker_started) CloseHandle(worker_started);
         if (worker_ready) CloseHandle(worker_ready);
         if (installed) CloseHandle(installed);
@@ -551,6 +554,9 @@ int wmain(int argc, wchar_t** argv) {
         WaitForSingleObject(process_info.hProcess, 5000);
         CloseHandle(process_info.hThread);
         CloseHandle(process_info.hProcess);
+        if (installed_mode) MessageBoxW(nullptr,
+            L"SIGLUS LIVE no pudo confirmar el hook y el trabajador OPUS. El juego no se inició para evitar una sesión sin traducción.\n\nAbre el Servidor y copia el diagnóstico de SIGLUS.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
     }
 
@@ -570,8 +576,6 @@ int wmain(int argc, wchar_t** argv) {
     DWORD exit_code = 0;
     GetExitCodeProcess(process_info.hProcess, &exit_code);
     CloseHandle(process_info.hProcess);
-
-    std::wcout << L"Diagnostic log: "
-               << TempLogPath(process_info.dwProcessId) << L"\n";
-    return injected ? static_cast<int>(exit_code) : 2;
+    std::wcout << L"Diagnostic log: " << TempLogPath(process_info.dwProcessId) << L"\n";
+    return static_cast<int>(exit_code);
 }
