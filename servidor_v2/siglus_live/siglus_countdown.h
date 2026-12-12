@@ -78,6 +78,8 @@ struct SiglusOverlaySnapshot {
     std::uint32_t translated = 0;
     std::uint32_t cache_hits = 0;
     std::uint32_t unclassified = 0;
+    std::uint32_t ui_captured = 0;
+    std::uint32_t ui_shown = 0;
 };
 
 inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
@@ -89,6 +91,8 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L"Hook: " << snapshot.hook << L"   OPUS: " << snapshot.opus << L"\n"
            << L"Capturados: " << snapshot.captured
            << L"   Mostrados: " << snapshot.shown << L"\n"
+           << L"UI: " << snapshot.ui_captured << L" capturados / "
+           << snapshot.ui_shown << L" mostrados\n"
            << L"Pendientes: " << snapshot.pending
            << L"   Errores: " << snapshot.errors << L"\n"
            << L"Memoria: " << snapshot.cache_entries
@@ -112,6 +116,8 @@ struct SiglusOverlayState {
     std::uint32_t translated = 0;
     std::uint32_t cache_hits = 0;
     std::uint32_t unclassified = 0;
+    std::uint32_t ui_captured = 0;
+    std::uint32_t ui_shown = 0;
     HWND window = nullptr;
     volatile LONG started = 0;
     bool panel_open = false;
@@ -138,6 +144,8 @@ inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
     snapshot.translated = state.translated;
     snapshot.cache_hits = state.cache_hits;
     snapshot.unclassified = state.unclassified;
+    snapshot.ui_captured = state.ui_captured;
+    snapshot.ui_shown = state.ui_shown;
     ReleaseSRWLockShared(&state.lock);
     return snapshot;
 }
@@ -205,6 +213,18 @@ inline void SetStatusOverlayCounters(std::uint32_t captured,
     state.translated = (std::min)(translated, maximum);
     state.cache_hits = (std::min)(cache_hits, maximum);
     state.unclassified = (std::min)(unclassified, maximum);
+    HWND window = state.window;
+    ReleaseSRWLockExclusive(&state.lock);
+    NotifyStatusOverlayChanged(window);
+}
+
+inline void SetStatusOverlayUiCounters(std::uint32_t captured,
+                                       std::uint32_t shown) {
+    constexpr std::uint32_t maximum = 1000000;
+    auto& state = SiglusOverlay();
+    AcquireSRWLockExclusive(&state.lock);
+    state.ui_captured = (std::min)(captured, maximum);
+    state.ui_shown = (std::min)(shown, maximum);
     HWND window = state.window;
     ReleaseSRWLockExclusive(&state.lock);
     NotifyStatusOverlayChanged(window);
@@ -299,7 +319,7 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
 
     constexpr int width = 330;
     constexpr int compact_height = 30;
-    constexpr int expanded_height = 144;
+    constexpr int expanded_height = 164;
     const RECT bounds = SiglusOverlayBounds();
     const int left = static_cast<int>(bounds.left) + 8;
     const int right = static_cast<int>(bounds.right) - width - 8;
