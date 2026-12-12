@@ -132,7 +132,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
 
 func iaApplyControlFont(window uintptr,klass string,id int,title string){
     var font=iaThemeFontNormal
-    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore){
+    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||id==iaCmdSiglusRestore||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore){
         font=iaThemeFontButton
     }
     if klass=="STATIC"&&font!=0{
@@ -229,9 +229,10 @@ func iaDrawButton(param uintptr)bool{
     case iaCmdSRPGInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdSRPGStatus: text="Estado IA Traductora"
     case iaCmdSRPGRestore: text="Restaurar SRPG"
+    case iaCmdSiglusRestore: text="Restaurar SIGLUS"
     case iaCmdSiglusBrowse: text="EXE"
-    case iaCmdSiglusInstall: text="CREAR COPIA TRADUCIDA (BETA)"
-    case iaCmdSiglusOpen: text="ABRIR COPIA TRADUCIDA"
+    case iaCmdSiglusInstall: text="2. INSTALAR TRADUCTOR"
+    case iaCmdSiglusOpen: text="Estado IA Traductora"
     case iaCmdWebInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdClone: text="CREAR COPIA VX ACE"
@@ -244,7 +245,7 @@ func iaDrawButton(param uintptr)bool{
     activeNav:=iaNavigationActive(id,&iaCurrentUI)
     if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusOpen)||activeNav{
         background=iaRGB(0,96,225)
-    }else if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover{
+    }else if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover||id==iaCmdSiglusRestore{
         background=iaRGB(221,230,244)
         foreground=iaRGB(12,45,82)
     }else{
@@ -255,7 +256,7 @@ func iaDrawButton(param uintptr)bool{
         // Win32 ODS_DISABLED: visibly unavailable, not merely unclickable.
         background=iaRGB(219,227,238);foreground=iaRGB(91,106,127)
     }else if data.ItemState&1!=0{
-        if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover{background=iaRGB(194,213,237)}else{background=iaRGB(0,72,180)}
+        if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover||id==iaCmdSiglusRestore{background=iaRGB(194,213,237)}else{background=iaRGB(0,72,180)}
     }
     brush:=iaBrush(background)
     if brush!=0{
