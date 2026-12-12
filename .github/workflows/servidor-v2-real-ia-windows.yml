@@ -753,8 +753,8 @@ jobs:
             "El juego original y los Scene*.pck no se sustituyen ni se reescriben."
             "El adaptador nativo x86 observa msg::add_msg y sustituye diálogos, nombres inline e historial cuando existe una traducción validada."
             "La preparación previa lee los Scene*.pck en una carpeta temporal de caché durante un máximo de 25 segundos."
-            "El primer diálogo narrativo sin caché espera hasta 25 segundos a OPUS antes de mostrar el original. Los mensajes posteriores sin caché esperan hasta 2,5 segundos; si no llega la traducción, se conserva el original para futuras apariciones."
-            "El indicador IA Traductora permanece arriba a la derecha; F10 lo oculta o lo vuelve a mostrar."
+            "El primer diálogo narrativo sin caché espera hasta 25 segundos a OPUS antes de mostrar el original. Los mensajes posteriores sin caché esperan hasta 8 segundos; si no llega la traducción, se conserva el original para futuras apariciones."
+            "El indicador IA Traductora permanece arriba a la derecha; F10 abre y cierra un panel de diagnóstico con estado del hook y OPUS, capturas, traducciones, cola y errores."
             "Las opciones de elección y la ventana de nombre independiente todavía requieren validación y cobertura."
             "Beta experimental: probar primero con una copia de seguridad propia del juego y revisar el diagnóstico SIGLUS LIVE."
           ) | Set-Content -LiteralPath $readme -Encoding utf8
