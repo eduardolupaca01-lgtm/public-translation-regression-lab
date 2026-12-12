@@ -172,10 +172,11 @@ inline TextRole ClassifyCallSite(const CodeRange& range, std::size_t call_offset
 
 inline TextRenderScanResult FindTextRender(
     const std::vector<CodeRange>& executable_ranges) {
-    // Rewrite+ Steam x86 text-object renderer. It reads the MSVC std::wstring
-    // stored at this+0x28 and iterates its UTF-16 contents before drawing glyphs.
-    // The security-cookie address is build-specific, so only those four bytes
-    // are wildcarded. Ambiguous or missing matches fail closed.
+    // Rewrite+ Steam x86 text-object renderer. Its first argument is a
+    // render-context object whose +0x44 field points to an MSVC std::wstring.
+    // ECX/this +0x28 is the glyph stride, not a string. The security-cookie
+    // address is build-specific, so only those four bytes are wildcarded.
+    // Ambiguous or missing matches fail closed.
     static const Pattern text_render = ParsePattern(
         "55 8b ec 81 ec ac 00 00 00 a1 ?? ?? ?? ?? 33 c5 89 45 fc "
         "80 7d 0c 00 53 56 57 8b f9 89 7d a0 8b 87 48 01 00 00 "
