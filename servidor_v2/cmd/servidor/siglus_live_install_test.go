@@ -418,3 +418,39 @@ func TestSiglusLiveStartupHandshakeRejectsDiagnosticOnlyLaunch(t *testing.T) {
 		}
 	}
 }
+
+
+func TestSiglusReadLatestLiveStatusReturnsValidatedCounters(t *testing.T) {
+	cacheRoot := t.TempDir()
+	nonce := "0123456789abcdef0123456789abcdef"
+	sessionRoot := filepath.Join(cacheRoot, "live", nonce)
+	if err := os.MkdirAll(sessionRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{
+		"schema": "ia-siglus-live-runtime-v1",
+		"nonce": nonce,
+		"phase": "ready",
+		"time": 1765480000,
+		"warmed": 19,
+		"requests": 7,
+		"translated": 5,
+		"rejected": 2,
+		"error": nil,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionRoot, "status.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	status, err := siglusReadLatestLiveStatus(cacheRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Phase != "ready" || status.Warmed != 19 || status.Requests != 7 ||
+		status.Translated != 5 || status.Rejected != 2 {
+		t.Fatalf("unexpected live status: %+v", status)
+	}
+}
