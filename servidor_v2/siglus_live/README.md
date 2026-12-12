@@ -7,7 +7,7 @@ SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el
 1. En el Servidor FLASH RA16, abre la sección SIGLUS.
 2. Selecciona \`SiglusEngine.exe\` (o el ejecutable SIGLUS x86 de la instalación completa).
 3. Pulsa **2. INSTALAR TRADUCTOR**.
-4. El Servidor verifica los paquetes \`Scene*.pck\`, instala el launcher y el hook, y muestra **Se instaló correctamente**.
+4. El Servidor verifica el juego, prepara el runtime OPUS, copia el launcher y el hook, comprueba sus huellas SHA-256 y muestra **Se instaló correctamente**. No extrae ni traduce los paquetes \`Scene*.pck\` durante la instalación.
 5. En la carpeta original del juego, abre \`SIGLUS IA.exe\`.
 
 El botón **Estado IA Traductora** solo comprueba la instalación y los archivos. No crea copias ni inicia el juego. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador; conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
@@ -59,10 +59,10 @@ El recibo vincula el launcher con el ejecutable y los paquetes de escenas detect
 ## Cobertura y límites de esta beta
 
 - Motor SIGLUS x86 y archivos de escenas \`Scene*.pck\`.
-- Captura de diálogos, nombres y texto de backlog identificados por los call-sites certificados.
+- Captura de diálogos, nombres, backlog y call-sites adicionales que llegan a \`msg::add_msg\`; los no clasificados se envían como texto traducible.
 - Trabajador OPUS japonés/español e inglés/español con memoria persistente.
 - El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
-- Las opciones de elección, menús y otros textos que no pasen por los call-sites de diálogo todavía no están cubiertos.
+- Las opciones, menús y notificaciones solo quedan cubiertos si el motor los dibuja a través de \`msg::add_msg\`; esa cobertura todavía requiere validación en el juego real.
 - No se considera validada hasta que el usuario pruebe el ejecutable con su juego real y comparta el diagnóstico.
 
 ## Validación de compilación
