@@ -130,6 +130,10 @@ jobs:
         run: |
           python servidor_v2/tools/apply_flash_ra16.py
           if ($LASTEXITCODE -ne 0) { throw "IA_MULTIENGINE_SOURCE_COMPOSITION_FAIL" }
+      - name: Install Flash glyph build dependency
+        run: python -m pip install --disable-pip-version-check fonttools==4.58.5
+      - name: Build verified Flash glyph data
+        run: python servidor_v2/tools/flash_ra_glyph_build.py
       - name: Siglus beta preflight - Python language, chunking and placeholder regression
         shell: pwsh
         run: |
