@@ -9,6 +9,7 @@
 
 using ia::siglus_live::CodeRange;
 using ia::siglus_live::FindAddMsg;
+using ia::siglus_live::FindTextRender;
 using ia::siglus_live::TextRole;
 
 namespace {
@@ -70,6 +71,20 @@ int Check(bool condition, const char* name) {
 
 } // namespace
 
+
+std::vector<std::uint8_t> TextRenderFixture() {
+    std::vector<std::uint8_t> bytes(0x1000, 0x90);
+    const std::uint8_t renderer[] = {
+        0x55, 0x8b, 0xec, 0x81, 0xec, 0xac, 0x00, 0x00, 0x00,
+        0xa1, 0x11, 0x22, 0x33, 0x44, 0x33, 0xc5, 0x89, 0x45,
+        0xfc, 0x80, 0x7d, 0x0c, 0x00, 0x53, 0x56, 0x57, 0x8b,
+        0xf9, 0x89, 0x7d, 0xa0, 0x8b, 0x87, 0x48, 0x01, 0x00,
+        0x00, 0x8b, 0x5f, 0x28, 0x89, 0x45, 0x90, 0x8b, 0x87,
+        0x4c, 0x01, 0x00, 0x00
+    };
+    Put(bytes, 0x200, renderer);
+    return bytes;
+}
 
 std::vector<std::uint8_t> RewriteSteamFixture() {
     std::vector<std::uint8_t> bytes(0x2000, 0x90);
@@ -208,6 +223,40 @@ int main() {
                       ia::siglus_live::RoleForReturn(rewrite_steam_scan, 0xb0b) == TextRole::backlog &&
                       ia::siglus_live::RoleForReturn(rewrite_steam_scan, 0xc0b) == TextRole::backlog,
                       "rewrite_steam_dialogue_name_backlog_callers");
+
+    auto text_render = TextRenderFixture();
+    std::vector<CodeRange> text_render_ranges{
+        {0, text_render.data(), text_render.size()}
+    };
+    const auto text_render_scan = FindTextRender(text_render_ranges);
+    failures += Check(text_render_scan.ok &&
+                      text_render_scan.text_render_rva == 0x200,
+                      "unique_high_level_text_renderer_signature");
+
+    auto duplicate_text_render = text_render;
+    std::memcpy(duplicate_text_render.data() + 0x500,
+                duplicate_text_render.data() + 0x200, 50);
+    std::vector<CodeRange> duplicate_text_render_ranges{
+        {0, duplicate_text_render.data(), duplicate_text_render.size()}
+    };
+    const auto ambiguous_text_render =
+        FindTextRender(duplicate_text_render_ranges);
+    failures += Check(!ambiguous_text_render.ok &&
+                      std::string(ambiguous_text_render.reason) ==
+                          "ambiguous_text_render",
+                      "ambiguous_text_renderer_fails_closed");
+
+    auto missing_text_render = text_render;
+    std::memset(missing_text_render.data() + 0x200, 0x90, 50);
+    std::vector<CodeRange> missing_text_render_ranges{
+        {0, missing_text_render.data(), missing_text_render.size()}
+    };
+    const auto missing_text_render_scan =
+        FindTextRender(missing_text_render_ranges);
+    failures += Check(!missing_text_render_scan.ok &&
+                      std::string(missing_text_render_scan.reason) ==
+                          "text_render_missing",
+                      "missing_text_renderer_fails_closed");
 
     return failures == 0 ? 0 : 1;
 }
