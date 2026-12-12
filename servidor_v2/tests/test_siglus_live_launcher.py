@@ -64,9 +64,17 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         bridge = (NATIVE / "pipe_bridge.h").read_text(encoding="utf-8")
         panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        layout = (NATIVE / "text_object_layout.h").read_text(encoding="utf-8")
         self.assertIn("FindTextRender", signature)
         self.assertIn("8b 5f 28", signature)
+        self.assertIn("render-context object whose +0x44", signature)
+        self.assertIn("kTextRenderContextStringPointerOffset = 0x44", layout)
+        self.assertIn("TextRenderStringSlot(context)", hook)
+        self.assertIn("ReadTextObjectString(context", hook)
+        self.assertIn("WriteTextObjectString(string_slot", hook)
+        self.assertNotIn("ReadTextObjectString(self", hook)
         self.assertIn("CaptureTextRender", hook)
+        self.assertIn("void(__thiscall*)", hook)
         self.assertIn("TextRole::ui", hook)
         self.assertIn("else if (role != TextRole::ui)", bridge)
         self.assertIn('case TextRole::ui: return "ui";', signature)
@@ -122,6 +130,8 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("siglus-live-text-filter-test", cmake)
         self.assertIn("translation_wait_test.cpp", cmake)
         self.assertIn("siglus-live-translation-wait-test", cmake)
+        self.assertIn("text_object_layout_test.cpp", cmake)
+        self.assertIn("siglus-live-text-object-layout-test", cmake)
 
 
 if __name__ == "__main__":
