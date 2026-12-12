@@ -100,3 +100,30 @@ El indicador compacto permanece en la esquina superior derecha. **F10** abre y c
 El hook registra también, mediante `FR_PRIVATE`, la fuente `dat/KosugiMaru-Regular-RSP.ttf` que ya viene con el juego. No instala fuentes en Windows ni copia el archivo.
 
 La captura LIVE está implementada en el punto nativo `msg::add_msg`. Los call-sites no clasificados también se envían como texto traducible para no descartarlos. El lector de mapas de escena acepta ahora los tipos 1, 2 y 3, pero las opciones, notificaciones y controles solo quedarán confirmados cuando la partida real demuestre que pasan por `msg::add_msg` y el panel muestre su captura. Los textos G00/BMP y cualquier texto incrustado en imágenes o vídeos requieren tratamiento visual separado; no se consideran traducidos por el hook de diálogos. El upstream del CLI fijado define modos independientes de G00 (`-g --x`) y OMV (`-v --x`), pero la compilación empaquetada actual no incluye todavía todas las dependencias opcionales de imagen ni valida todos los tipos G00. En cualquier caso, esas operaciones solo extraen recursos: no hacen OCR, no traducen los píxeles ni reconstruyen automáticamente los assets. Esa cadena de OCR/traducción/recomposición aún no está integrada en SIGLUS LIVE.
+
+
+## Findings from the user's original Rewrite+ SceneEN.pck (read-only analysis)
+
+The uploaded `SceneEN.pck` was inspected without writing to the game files. SHA-256: `e4c10dfa48d225d42fe62b47884d8395fe4d989457f015bc0b4a37fc16843e5e`; size: 22,702,263 bytes. Its pack header reports `scn_data_exe_angou_mod=0`. The archive contains 168 scene names and 190 embedded source entries; all 190 source entries were decoded successfully.
+
+### Choice text is a separate native command
+
+- Scene: `seen01003`; embedded source comment identifies script ID `2002`.
+- Its compiled string table contains `Use something she likes` at string index 71 and `Use something she dislikes` at index 72.
+- The recovered source uses `SELBTN` for these choices. The engine API profile defines `global.selbtn` as command code 76, with related `selbtn_ready` (126) and `selbtn_cancel` (77).
+- These strings are not being delivered through the current `msg::add_msg` hook. Type-3 extraction can find them, but that alone does not make the live UI replace them. The next native investigation must identify the `global.selbtn` dispatch or the lower-level text-rendering function in the user's exact `SiglusEngine_SteamEN.exe`.
+
+### Mappie uses both dynamic labels and image assets
+
+- The compiled map scene `sys40_mp50_01003_m00` contains repeated `Forest` and `Forest Trees` strings.
+- Its recovered source uses `@note("Forest","")`. The macro forwards to `@MpNoteSet`, which calls `farcall(sys40_mp30,41,...)`; this is a separate map-note text path, not `msg::add_msg`.
+- The Mappie source creates the help object from `mp_help00.g00`, the hint object from `mp_hint00.g00`, and the explanation objects from `mp_setu00.g00` and `mp_setu01.g00`. These are image assets, so text baked into those images requires OCR/recomposition or a separately rendered replacement, not the dialogue hook.
+- The G00 archive's `md5.txt` index lists 4,145 graphics and supplies hashes for these resources. The loose G00 payloads still need to be inspected; the uploaded multipart RAR could not yet be traversed past its first volume by the available archive reader.
+
+### OMV/KFX movie subtitles are a separate visual layer
+
+The recovered source's `$en_mov_play_wait` helper creates an OMV movie object for `$video_name` and a second KFX movie object for `$video_name + "_kfx"`. The extracted `ed00.omv` and `ed00_kfx.omv` samples contain Theora Ogg streams at 1280x720 and 1280x960 respectively; the KFX stream visibly carries subtitle text as pixels. The two quote lines in the user's screenshots have not yet been matched to a particular movie. They were not found in the decoded scene string tables or recovered source scripts, so the exact movie/asset remains unconfirmed.
+
+### Required next evidence
+
+To implement and validate the native choice/map text path, obtain the exact `SiglusEngine_SteamEN.exe` from this installation (the screenshot shows approximately 9.16 MB). To inspect the Mappie image text, provide the loose `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, and `mp_setu01.g00` files, or an extracted `g00` folder. To identify the opening quote video, provide a file listing of the loose `mov` folder or the corresponding `op00`/`op01` OMV/KFX or WMV/MPG assets. No game executable, PCK, G00 or movie asset was modified during this analysis.
