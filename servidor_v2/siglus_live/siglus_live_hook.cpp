@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -62,6 +63,7 @@ std::size_t g_queue_count = 0;
 volatile LONG g_sequence = 0;
 volatile LONG g_dropped = 0;
 volatile LONG g_stop = 0;
+volatile LONG g_first_line_wait_done = 0;
 std::wstring g_log_path;
 
 bool ReadMemory(const void* source, void* destination, std::size_t size) {
@@ -301,6 +303,53 @@ struct ReplacementString {
     }
 };
 
+bool WaitForTranslation(const CaptureEvent& event, std::wstring& translated,
+                         DWORD timeout_ms, bool show_countdown) {
+    if (timeout_ms == 0 || event.length == 0) return false;
+    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
+    HWND overlay = nullptr;
+    if (show_countdown) {
+        const int width = 360;
+        const int height = 58;
+        const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
+        overlay = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            L"STATIC", L"Preparando IA: 25s\\r\\nESC para continuar",
+            WS_POPUP | WS_BORDER | SS_CENTER | SS_CENTERIMAGE,
+            x, 28, width, height, nullptr, nullptr,
+            GetModuleHandleW(nullptr), nullptr);
+        if (overlay) {
+            ShowWindow(overlay, SW_SHOWNOACTIVATE);
+            UpdateWindow(overlay);
+        }
+    }
+
+    bool found = false;
+    while (GetTickCount64() < deadline) {
+        if (g_live.TryGet(event.text, event.length, translated)) {
+            found = true;
+            break;
+        }
+        if (show_countdown) {
+            if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) break;
+            const ULONGLONG now = GetTickCount64();
+            const DWORD remaining = static_cast<DWORD>(
+                (deadline > now ? deadline - now : 0) / 1000 + 1);
+            wchar_t label[96]{};
+            swprintf_s(label, L"Preparando IA: %lus\\r\\nESC para continuar",
+                       static_cast<unsigned long>(remaining));
+            if (overlay) {
+                SetWindowTextW(overlay, label);
+                UpdateWindow(overlay);
+            }
+        }
+        Sleep(100);
+    }
+    if (overlay) DestroyWindow(overlay);
+    if (!found) found = g_live.TryGet(event.text, event.length, translated);
+    return found;
+}
+
 void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
                    const void* source, void* overflow) {
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
@@ -317,6 +366,9 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
         }
 
         std::wstring translated;
+        const auto role = static_cast<ia::siglus_live::TextRole>(event.role);
+        const bool first_line = role == ia::siglus_live::TextRole::line &&
+            InterlockedCompareExchange(&g_first_line_wait_done, 1, 0) == 0;
         if (!event.truncated &&
             g_live.TryGet(event.text, event.length, translated)) {
             ReplacementString replacement;
@@ -327,11 +379,22 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
                 return;
             }
         }
-        if (!event.truncated) {
-            g_live.Submit(
-                event.sequence,
-                static_cast<ia::siglus_live::TextRole>(event.role),
-                event.text, event.length);
+        if (!event.truncated &&
+            (role == ia::siglus_live::TextRole::line ||
+             role == ia::siglus_live::TextRole::name ||
+             role == ia::siglus_live::TextRole::backlog)) {
+            g_live.Submit(event.sequence, role, event.text, event.length);
+            const DWORD wait_ms = first_line ? 25000 :
+                (role == ia::siglus_live::TextRole::line ? 1500 : 500);
+            if (WaitForTranslation(event, translated, wait_ms, first_line)) {
+                ReplacementString replacement;
+                if (g_original && replacement.Initialize(translated)) {
+                    event.translated = 1;
+                    QueueCapture(event);
+                    g_original(self, &replacement.value, overflow);
+                    return;
+                }
+            }
         }
         QueueCapture(event);
     }
