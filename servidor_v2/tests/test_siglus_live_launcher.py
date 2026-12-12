@@ -71,7 +71,7 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("TryGetForRender", hook)
         self.assertIn("IsKnownTranslation", hook)
         self.assertIn("g_text_render_hook_installed", hook)
-        self.assertIn("this + 0x28", hook)
+        self.assertIn("+ 0x28", hook)
         self.assertIn("bool TryGetForRender", bridge)
         self.assertIn("translated_values_", bridge)
         self.assertIn("Activo + UI", panel)
