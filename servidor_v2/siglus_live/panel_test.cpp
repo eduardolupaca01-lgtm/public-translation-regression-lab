@@ -18,6 +18,7 @@ int main() {
     snapshot.cache_entries = 140;
     snapshot.translated = 7;
     snapshot.cache_hits = 5;
+    snapshot.unclassified = 3;
 
     const std::wstring panel = FormatStatusOverlayText(snapshot);
     const bool panel_ok =
@@ -29,7 +30,8 @@ int main() {
         panel.find(L"Errores: 1") != std::wstring::npos &&
         panel.find(L"Memoria: 140") != std::wstring::npos &&
         panel.find(L"Nuevas: 7") != std::wstring::npos &&
-        panel.find(L"Desde caché: 5") != std::wstring::npos;
+        panel.find(L"Desde caché: 5") != std::wstring::npos &&
+        panel.find(L"Otros: 3") != std::wstring::npos;
 
     snapshot.panel_open = false;
     snapshot.label = L"IA Traductora | F10";
