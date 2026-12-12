@@ -23,7 +23,7 @@ def apply(root=ROOT):
     main=main_path.read_text("utf8")
     if old.get("cmd/servidor/main.go")!=sha(main_path.read_bytes()):
         raise RuntimeError("FLASH_RA16_MAIN_BASE_CHANGED")
-    r54='packageBuildID="RPG-MVMZ-R54-FIX8-MULTIENGINE-20261207"'
+    r54='packageBuildID="RPG-MVMZ-R54-FIX11-MULTIENGINE-20261207"'
     ra16_id='packageBuildID="FLASH-RA16-SIGLUS-LIVE-BETA-20261211"'
     if r54 in main:
         main=main.replace(r54,ra16_id,1)
