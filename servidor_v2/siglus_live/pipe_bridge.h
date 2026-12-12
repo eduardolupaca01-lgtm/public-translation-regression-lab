@@ -18,7 +18,7 @@ namespace ia::siglus_live {
 
 constexpr std::uint32_t kLivePipeMaxBytes = 16 * 1024;
 constexpr std::size_t kLiveQueueCapacity = 256;
-constexpr std::size_t kLiveSnapshotMaxBytes = 8 * 1024 * 1024;
+constexpr std::size_t kLiveSnapshotMaxBytes = 64 * 1024 * 1024;
 
 struct LiveRequestHeader { DWORD sequence; DWORD bytes; };
 struct LiveResponseHeader { DWORD sequence; DWORD status; DWORD bytes; };
@@ -153,7 +153,7 @@ public:
         const std::wstring key(source, length);
         AcquireSRWLockExclusive(&cache_lock_);
         bool inserted = false;
-        if (rendered_.size() < 10000) inserted = rendered_.insert(key).second;
+        if (rendered_.size() < 50000) inserted = rendered_.insert(key).second;
         ReleaseSRWLockExclusive(&cache_lock_);
         return inserted;
     }
@@ -377,7 +377,7 @@ private:
                     !translated.empty() && translated != request.source &&
                     translated.size() <= 2048) {
                     AcquireSRWLockExclusive(&cache_lock_);
-                    if (cache_.size() < 10000) {
+                    if (cache_.size() < 50000) {
                         const auto inserted = cache_.emplace(request.source, translated);
                         if (inserted.second) translated_values_.insert(translated);
                         accepted = inserted.second;
@@ -445,7 +445,7 @@ private:
             std::memcmp(raw.data() + 8, nonce_ascii.data(), 32) != 0) return;
 
         const DWORD count = ReadU32(raw.data() + 40);
-        if (count > 10000) return;
+        if (count > 50000) return;
         std::size_t offset = 44;
         std::unordered_map<std::wstring, std::wstring> loaded;
         for (DWORD i = 0; i < count; ++i) {
@@ -469,7 +469,7 @@ private:
         if (offset != raw.size()) return;
         AcquireSRWLockExclusive(&cache_lock_);
         for (const auto& item : loaded) {
-            if (cache_.size() >= 10000) break;
+            if (cache_.size() >= 50000) break;
             const auto inserted = cache_.emplace(item.first, item.second);
             if (inserted.second) translated_values_.insert(item.second);
         }
