@@ -8,6 +8,9 @@ PROBE = ROOT / "tests" / "probe_siglus_real_worker.py"
 REQUIRED = (
     "siglus/IATraductoraSiglus.exe", "siglus/siglus-ssu.exe",
     "siglus/LICENSE.txt", "siglus/NOTICE.txt",
+    "siglus-live/SIGLUS-LIVE-PROBE.exe",
+    "siglus-live/siglus-live-hook.dll",
+    "siglus-live/MINHOOK-LICENSE.txt",
     "models/opus_ja_es/model.bin", "models/opus_ja_es/config.json",
     "models/opus_ja_es/source.spm", "models/opus_ja_es/target.spm",
     "models/opus_ja_es/OPUS_LICENSE.txt",
@@ -15,6 +18,13 @@ REQUIRED = (
     "models/opus_en_es/source.spm", "models/opus_en_es/target.spm",
     "models/opus_en_es/OPUS_LICENSE.txt",
 )
+def is_x86_pe(raw: bytes) -> bool:
+    if len(raw) < 0x40 or raw[:2] != b"MZ":
+        return False
+    offset = int.from_bytes(raw[0x3C:0x40], "little")
+    return (offset + 6 <= len(raw) and raw[offset:offset + 4] == b"PE\0\0"
+            and int.from_bytes(raw[offset + 4:offset + 6], "little") == 0x14C)
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, required=True)
@@ -42,6 +52,10 @@ def main() -> int:
             if hashlib.sha256(raw).hexdigest() != hashes.get(name):
                 raise SystemExit("IA_SIGLUS_PACKAGED_ASSET_SHA_INVALID")
             payload[name] = raw
+        for name in ("siglus-live/SIGLUS-LIVE-PROBE.exe",
+                     "siglus-live/siglus-live-hook.dll"):
+            if not is_x86_pe(payload[name]):
+                raise SystemExit("IA_SIGLUS_PACKAGED_NATIVE_X86_INVALID")
         model_names = [name for name in archive.namelist()
                        if name.startswith(("models/opus_ja_es/", "models/opus_en_es/"))]
         for name in model_names:
@@ -71,7 +85,7 @@ def main() -> int:
             timeout=240, check=False)
         if result.returncode != 0:
             raise SystemExit("IA_SIGLUS_PACKAGED_REAL_OPUS_WORKER_FAIL")
-    print("IA_SIGLUS_PACKAGED_WORKER_AND_JA_EN_OPUS_PASS")
+    print("IA_SIGLUS_PACKAGED_WORKER_JA_EN_OPUS_AND_NATIVE_X86_ADAPTER_PASS")
     return 0
 if __name__ == "__main__":
     raise SystemExit(main())
