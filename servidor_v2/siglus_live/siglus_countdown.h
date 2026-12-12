@@ -167,10 +167,11 @@ inline void SetStatusOverlayText(const wchar_t* text) {
     NotifyStatusOverlayChanged(window);
 }
 
-inline void SetStatusOverlayHook(bool active) {
+inline void SetStatusOverlayHook(bool active, bool ui_text_active = false) {
     auto& state = SiglusOverlay();
     AcquireSRWLockExclusive(&state.lock);
-    state.hook = active ? L"Activo" : L"No confirmado";
+    state.hook = !active ? L"No confirmado"
+        : (ui_text_active ? L"Activo + UI" : L"Activo");
     HWND window = state.window;
     ReleaseSRWLockExclusive(&state.lock);
     NotifyStatusOverlayChanged(window);
