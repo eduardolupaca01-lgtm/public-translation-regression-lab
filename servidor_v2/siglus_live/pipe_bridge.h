@@ -31,6 +31,16 @@ struct LiveRequest {
     std::wstring source;
 };
 
+struct LiveBridgeStats {
+    DWORD cache_entries = 0;
+    DWORD pending = 0;
+    LONG requests = 0;
+    LONG translated = 0;
+    LONG cache_hits = 0;
+    LONG rejected = 0;
+    bool connected = false;
+};
+
 class LiveBridge {
 public:
     bool Start() {
@@ -111,7 +121,9 @@ public:
         if (found != cache_.end()) translated = found->second;
         const bool hit = found != cache_.end();
         ReleaseSRWLockShared(&cache_lock_);
-        return hit && !translated.empty() && translated != key;
+        const bool valid = hit && !translated.empty() && translated != key;
+        if (valid) InterlockedIncrement(&cache_hits_);
+        return valid;
     }
 
     void Submit(std::uint32_t sequence, TextRole role,
@@ -121,13 +133,18 @@ public:
         const std::wstring key(source, length);
         if (key.empty()) return;
 
-        AcquireSRWLockExclusive(&cache_lock_);
+        AcquireSRWLockShared(&cache_lock_);
         const bool cached = cache_.find(key) != cache_.end();
-        ReleaseSRWLockExclusive(&cache_lock_);
+        ReleaseSRWLockShared(&cache_lock_);
         if (cached) return;
 
         AcquireSRWLockExclusive(&queue_lock_);
-        if (queued_.find(key) != queued_.end() || queue_.size() >= kLiveQueueCapacity) {
+        if (queued_.find(key) != queued_.end()) {
+            ReleaseSRWLockExclusive(&queue_lock_);
+            return;
+        }
+        if (queue_.size() >= kLiveQueueCapacity) {
+            InterlockedIncrement(&rejected_);
             ReleaseSRWLockExclusive(&queue_lock_);
             return;
         }
@@ -136,11 +153,13 @@ public:
         else if (role == TextRole::name) priority = 1;
         else if (role == TextRole::backlog) priority = 2;
         else {
+            InterlockedIncrement(&rejected_);
             ReleaseSRWLockExclusive(&queue_lock_);
             return;
         }
         queued_.insert(key);
         queue_.push_back({static_cast<DWORD>(sequence), priority, key});
+        InterlockedIncrement(&requests_);
         std::stable_sort(queue_.begin(), queue_.end(),
             [](const LiveRequest& a, const LiveRequest& b) {
                 if (a.priority != b.priority) return a.priority < b.priority;
@@ -152,6 +171,23 @@ public:
 
     const std::wstring& LiveRoot() const { return live_root_; }
     const std::wstring& Nonce() const { return nonce_; }
+
+    LiveBridgeStats GetStats() {
+        LiveBridgeStats stats{};
+        AcquireSRWLockShared(&cache_lock_);
+        stats.cache_entries = static_cast<DWORD>(cache_.size());
+        ReleaseSRWLockShared(&cache_lock_);
+        AcquireSRWLockShared(&queue_lock_);
+        stats.pending = static_cast<DWORD>(queue_.size());
+        ReleaseSRWLockShared(&queue_lock_);
+        if (InterlockedCompareExchange(&in_flight_, 0, 0) != 0) ++stats.pending;
+        stats.requests = InterlockedCompareExchange(&requests_, 0, 0);
+        stats.translated = InterlockedCompareExchange(&translated_, 0, 0);
+        stats.cache_hits = InterlockedCompareExchange(&cache_hits_, 0, 0);
+        stats.rejected = InterlockedCompareExchange(&rejected_, 0, 0);
+        stats.connected = InterlockedCompareExchange(&pipe_ok_, 0, 0) != 0;
+        return stats;
+    }
 
     void Stop() {
         InterlockedExchange(&stop_, 1);
@@ -269,6 +305,7 @@ private:
             std::string utf8;
             if (!WideToUtf8(request.source, utf8) ||
                 utf8.empty() || utf8.size() > kLivePipeMaxBytes) {
+                InterlockedIncrement(&rejected_);
                 FinishRequest(request.source);
                 continue;
             }
@@ -289,6 +326,8 @@ private:
                 ok = WaitForBytes(response.bytes, GetTickCount64() + 30000) &&
                     ReadAll(payload.data(), response.bytes);
             }
+
+            bool accepted = false;
             if (ok && response.sequence == request.sequence &&
                 response.status == 0 && !payload.empty()) {
                 std::wstring translated;
@@ -298,8 +337,11 @@ private:
                     AcquireSRWLockExclusive(&cache_lock_);
                     if (cache_.size() < 10000) cache_.emplace(request.source, translated);
                     ReleaseSRWLockExclusive(&cache_lock_);
+                    accepted = true;
                 }
             }
+            if (accepted) InterlockedIncrement(&translated_);
+            else InterlockedIncrement(&rejected_);
             FinishRequest(request.source);
             if (!ok) {
                 InterlockedExchange(&pipe_ok_, 0);
@@ -317,6 +359,7 @@ private:
         }
         request = std::move(queue_.front());
         queue_.pop_front();
+        InterlockedExchange(&in_flight_, 1);
         ReleaseSRWLockExclusive(&queue_lock_);
         return true;
     }
@@ -324,6 +367,7 @@ private:
     void FinishRequest(const std::wstring& source) {
         AcquireSRWLockExclusive(&queue_lock_);
         queued_.erase(source);
+        InterlockedExchange(&in_flight_, 0);
         ReleaseSRWLockExclusive(&queue_lock_);
     }
 
@@ -468,6 +512,11 @@ private:
     std::unordered_map<std::wstring, std::wstring> cache_;
     volatile LONG pipe_ok_ = 0;
     volatile LONG stop_ = 0;
+    volatile LONG requests_ = 0;
+    volatile LONG translated_ = 0;
+    volatile LONG cache_hits_ = 0;
+    volatile LONG rejected_ = 0;
+    volatile LONG in_flight_ = 0;
     bool enabled_ = false;
     bool snapshot_loaded_ = false;
 };
