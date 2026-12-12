@@ -49,10 +49,13 @@ struct CaptureEvent {
 };
 
 using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
+using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
 
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
+ia::siglus_live::TextRenderScanResult g_text_render_scan;
 AddMsgFunction g_original = nullptr;
+TextRenderFunction g_text_render_original = nullptr;
 ia::siglus_live::LiveBridge g_live;
 HANDLE g_log_file = INVALID_HANDLE_VALUE;
 SRWLOCK g_file_lock = SRWLOCK_INIT;
@@ -74,6 +77,7 @@ volatile LONG g_captured = 0;
 volatile LONG g_displayed = 0;
 volatile LONG g_overlay_errors = 0;
 volatile LONG g_hook_installed = 0;
+volatile LONG g_text_render_hook_installed = 0;
 std::wstring g_log_path;
 
 void RefreshStatusOverlay() {
@@ -82,7 +86,8 @@ void RefreshStatusOverlay() {
     const LONG displayed = InterlockedCompareExchange(&g_displayed, 0, 0);
     const LONG local_errors = InterlockedCompareExchange(&g_overlay_errors, 0, 0);
     ia::siglus_live::SetStatusOverlayHook(
-        InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0);
+        InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0,
+        InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0);
     ia::siglus_live::SetStatusOverlayWorker(stats.connected);
     ia::siglus_live::SetStatusOverlayCounters(
         static_cast<std::uint32_t>((std::max)(0L, captured)),
@@ -110,6 +115,13 @@ bool ReadMemory(const void* source, void* destination, std::size_t size) {
     SIZE_T read = 0;
     return ReadProcessMemory(GetCurrentProcess(), source, destination,
                              size, &read) != FALSE && read == size;
+}
+
+bool WriteMemory(void* destination, const void* source, std::size_t size) {
+    if (!destination || !source || size == 0) return false;
+    SIZE_T written = 0;
+    return WriteProcessMemory(GetCurrentProcess(), destination, source,
+                              size, &written) != FALSE && written == size;
 }
 
 bool ReadEngineString(const void* object, CaptureEvent& event) {
@@ -462,6 +474,51 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
     if (g_original) g_original(self, source, overflow);
 }
 
+void __fastcall CaptureTextRender(void* self, void* /*edx*/,
+                                  const void* context, BOOL draw_mode) {
+    if (!g_text_render_original || !self) return;
+
+    CaptureEvent event{};
+    const auto* string_object =
+        reinterpret_cast<const std::uint8_t*>(self) + 0x28;
+    if (!ReadEngineString(string_object, event) || event.truncated ||
+        !ia::siglus_live::HasTranslatableText(event.text, event.length) ||
+        g_live.IsKnownTranslation(event.text, event.length)) {
+        g_text_render_original(self, context, draw_mode);
+        return;
+    }
+
+    std::wstring translated;
+    if (g_live.TryGetForRender(event.text, event.length, translated)) {
+        ReplacementString replacement;
+        MsvcWString32 previous{};
+        auto* string_slot = reinterpret_cast<void*>(
+            reinterpret_cast<std::uint8_t*>(self) + 0x28);
+        if (replacement.Initialize(translated) &&
+            ReadMemory(string_slot, &previous, sizeof(previous)) &&
+            WriteMemory(string_slot, &replacement.value,
+                        sizeof(replacement.value))) {
+            if (g_live.MarkRendered(event.text, event.length)) {
+                InterlockedIncrement(&g_displayed);
+                RefreshStatusOverlay();
+            }
+            g_text_render_original(self, context, draw_mode);
+            WriteMemory(string_slot, &previous, sizeof(previous));
+            return;
+        }
+    } else {
+        const auto sequence = static_cast<std::uint32_t>(
+            InterlockedIncrement(&g_sequence));
+        if (g_live.Submit(sequence, ia::siglus_live::TextRole::ui,
+                          event.text, event.length)) {
+            InterlockedIncrement(&g_captured);
+            RefreshStatusOverlay();
+        }
+    }
+
+    g_text_render_original(self, context, draw_mode);
+}
+
 bool RegisterPrivateGameFont() {
     wchar_t executable[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
@@ -522,7 +579,7 @@ DWORD WINAPI InstallThread(void*) {
     }
 
     ia::siglus_live::StartStatusOverlay();
-    ia::siglus_live::SetStatusOverlayHook(false);
+    ia::siglus_live::SetStatusOverlayHook(false, false);
     ia::siglus_live::SetStatusOverlayWorker(false);
     HANDLE overlay_stats = CreateThread(nullptr, 0, OverlayStatsThread, nullptr, 0, nullptr);
     if (overlay_stats) CloseHandle(overlay_stats);
@@ -595,8 +652,43 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
+    // This high-level text-object renderer reads an MSVC std::wstring at
+    // this+0x28 before drawing its UTF-16 characters. It covers selection
+    // buttons and Mappie labels that never reach msg::add_msg.
+    g_text_render_scan = ia::siglus_live::FindTextRender(ranges);
+    if (g_text_render_scan.ok) {
+        auto text_target = reinterpret_cast<void*>(
+            g_image_base + g_text_render_scan.text_render_rva);
+        LPVOID text_original = nullptr;
+        if (MH_CreateHook(text_target,
+                          reinterpret_cast<void*>(&CaptureTextRender),
+                          &text_original) == MH_OK) {
+            g_text_render_original =
+                reinterpret_cast<TextRenderFunction>(text_original);
+            if (MH_EnableHook(text_target) == MH_OK) {
+                InterlockedExchange(&g_text_render_hook_installed, 1);
+                WriteStatus("text_render_hook_installed",
+                    "async_selection_and_map_text_rendering_enabled",
+                    g_text_render_scan.text_render_rva, 0);
+            } else {
+                MH_RemoveHook(text_target);
+                g_text_render_original = nullptr;
+                WriteStatus("text_render_hook_failed",
+                    "minhook_text_render_enable_failed",
+                    g_text_render_scan.text_render_rva, 0);
+            }
+        } else {
+            WriteStatus("text_render_hook_failed",
+                "minhook_text_render_create_failed",
+                g_text_render_scan.text_render_rva, 0);
+        }
+    } else {
+        WriteStatus("text_render_signature_unavailable",
+            g_text_render_scan.reason, g_scan.add_msg_rva,
+            g_scan.callers.size());
+    }
+
     InterlockedExchange(&g_hook_installed, 1);
-    ia::siglus_live::SetStatusOverlayHook(true);
     RefreshStatusOverlay();
     SignalLauncherInstalled();
     bool worker_ready = false;
@@ -610,7 +702,9 @@ DWORD WINAPI InstallThread(void*) {
     }
 
     WriteStatus("installed",
-        "private_font_addmsg_live_translation_wait_and_f10_diagnostics_panel",
+        InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0
+            ? "private_font_addmsg_and_async_ui_text_render_hook_f10_panel"
+            : "private_font_addmsg_live_translation_wait_f10_panel_text_hook_unavailable",
         g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherReady();
     return 0;
