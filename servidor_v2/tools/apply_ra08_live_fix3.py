@@ -16,17 +16,66 @@ def one(s,old,new):
     return s.replace(old,new,1)
 
 def preparation(s):
-    s=one(s,' Limited bool `json:"limited"`',' Limited bool `json:"limited"`\n OmittedReasons map[string]int `json:"omitted_reasons,omitempty"`')
-    s=one(s,'Candidates:len(inv.Units),Units:[]PreparationUnit{}','Candidates:len(inv.Units),OmittedReasons:map[string]int{},Units:[]PreparationUnit{}')
-    s=one(s,'  if (u.Locale!="en"&&u.Locale!="ja")||!validNodeName(u.Resource)||len(u.Resource)>2048||u.Context==""||len(u.Context)>4096||strings.ContainsRune(u.Context,0)||!validDigest(u.SHA256)||!validPreparationText(u.Text){p.Skipped++;continue}',
-        '  if !validNodeName(u.Resource)||len(u.Resource)>2048||u.Context==""||len(u.Context)>4096||strings.ContainsRune(u.Context,0)||!validDigest(u.SHA256)||!validPreparationText(u.Text){p.Skipped++;p.OmittedReasons["text_or_identity"]++;continue}\n  locale:=preparationLocale(u)\n  if locale==""{p.Skipped++;p.OmittedReasons["language"]++;continue}')
-    s=one(s,'PreparationUnit{u.Resource,u.Context,u.Locale,u.Text','PreparationUnit{u.Resource,u.Context,locale,u.Text')
-    s=one(s,'   p.Skipped++;continue\n  }','   p.Skipped++;p.OmittedReasons["duplicate"]++;continue\n  }')
-    s=one(s,'{p.Limited=true;p.Skipped++;continue}','{p.Limited=true;p.Skipped++;p.OmittedReasons["budget"]++;continue}')
-    s=one(s,' data,e:=readPreparationFile(filepath.Join(stage,"translation-status-v1.json"),8192);',' out+=preparationOmissions(p)\n data,e:=readPreparationFile(filepath.Join(stage,"translation-status-v1.json"),8192);')
-    s=one(s,'   StartupReleased bool `json:"startup_released"`','   StartupReleased bool `json:"startup_released"`\n   Scanned int `json:"scanned"`\n   CaptureErrors int `json:"capture_errors"`\n   LanguageExcluded int `json:"language_excluded"`\n   SensitiveExcluded int `json:"sensitive_excluded"`\n   ElapsedMS int `json:"elapsed_ms"`')
-    s=one(s,'[]int{n.Observed,n.Applied,n.Excluded,n.FontRejected,n.Errors}','[]int{n.Observed,n.Applied,n.Excluded,n.FontRejected,n.Errors,n.Scanned,n.CaptureErrors,n.LanguageExcluded,n.SensitiveExcluded,n.ElapsedMS}')
-    s=one(s,' }else{out+="\\r\\n[UNITY_RA_PRESENTATION_NOT_OBSERVED]"}','  out+=fmt.Sprintf("\\r\\n[UNITY_RA_CAPTURE_LAST_REPORT] vistos: %d | captura: %d | idioma: %d | privados: %d | tiempo observado ms: %d",n.Scanned,n.CaptureErrors,n.LanguageExcluded,n.SensitiveExcluded,n.ElapsedMS)\n }else{out+="\\r\\n[UNITY_RA_PRESENTATION_NOT_OBSERVED]"}')
+    # RA08 Fix3 is composed over several earlier Unity source generations.
+    # Some branches already contain the omission counters; do not insert them twice.
+    if ' OmittedReasons map[string]int' not in s:
+        s=one(s,' Limited bool \`json:"limited"\`',' Limited bool \`json:"limited"\`\\n OmittedReasons map[string]int \`json:"omitted_reasons,omitempty"\`')
+    if 'OmittedReasons:map[string]int{}' not in s:
+        s=one(s,'Candidates:len(inv.Units),Units:[]PreparationUnit{}','Candidates:len(inv.Units),OmittedReasons:map[string]int{},Units:[]PreparationUnit{}')
+
+    combined='  if (u.Locale!="en"&&u.Locale!="ja")||!validNodeName(u.Resource)||len(u.Resource)>2048||u.Context==""||len(u.Context)>4096||strings.ContainsRune(u.Context,0)||!validDigest(u.SHA256)||!validPreparationText(u.Text){p.Skipped++;continue}'
+    inferred='  if !validNodeName(u.Resource)||len(u.Resource)>2048||u.Context==""||len(u.Context)>4096||strings.ContainsRune(u.Context,0)||!validDigest(u.SHA256)||!validPreparationText(u.Text){p.Skipped++;p.OmittedReasons["text_or_identity"]++;continue}\\n  locale:=preparationLocale(u)\\n  if locale==""{p.Skipped++;p.OmittedReasons["language"]++;continue}'
+    if combined in s:
+        s=one(s,combined,inferred)
+    elif 'locale:=preparationLocale(u)' not in s:
+        old_locale='  if u.Locale!="en"&&u.Locale!="ja"{p.Skipped++;p.OmittedReasons["language"]++;continue}'
+        old_text='  if !validNodeName(u.Resource)||len(u.Resource)>2048||u.Context==""||len(u.Context)>4096||strings.ContainsRune(u.Context,0)||!validDigest(u.SHA256)||!validPreparationText(u.Text){p.Skipped++;p.OmittedReasons["text_or_identity"]++;continue}'
+        if old_locale not in s or old_text not in s:
+            raise RuntimeError('RA08_FIX3_SOURCE_ANCHOR: preparation locale/text validation')
+        s=one(s,old_locale+'\\n'+old_text,old_text+'\\n  locale:=preparationLocale(u)\\n  if locale==""{p.Skipped++;p.OmittedReasons["language"]++;continue}')
+
+    old_unit='PreparationUnit{u.Resource,u.Context,u.Locale,u.Text'
+    new_unit='PreparationUnit{u.Resource,u.Context,locale,u.Text'
+    if old_unit in s:
+        s=one(s,old_unit,new_unit)
+    elif new_unit not in s:
+        raise RuntimeError('RA08_FIX3_SOURCE_ANCHOR: preparation locale assignment')
+
+    old_duplicate='   p.Skipped++;continue\\n  }'
+    if old_duplicate in s:
+        s=one(s,old_duplicate,'   p.Skipped++;p.OmittedReasons["duplicate"]++;continue\\n  }')
+    elif 'p.OmittedReasons["duplicate"]++' not in s:
+        raise RuntimeError('RA08_FIX3_SOURCE_ANCHOR: duplicate omission count')
+
+    old_budget='{p.Limited=true;p.Skipped++;continue}'
+    if old_budget in s:
+        s=one(s,old_budget,'{p.Limited=true;p.Skipped++;p.OmittedReasons["budget"]++;continue}')
+    elif 'p.OmittedReasons["budget"]++' not in s:
+        raise RuntimeError('RA08_FIX3_SOURCE_ANCHOR: budget omission count')
+
+    report_anchor=' data,e:=readPreparationFile(filepath.Join(stage,"translation-status-v1.json"),8192);'
+    if report_anchor in s and 'preparationOmissions(p)' not in s:
+        s=one(s,report_anchor,' out+=preparationOmissions(p)\\n'+report_anchor)
+    elif report_anchor not in s and 'preparationOmissions(p)' not in s:
+        raise RuntimeError('RA08_FIX3_SOURCE_ANCHOR: preparation omission report')
+
+    old_status='   StartupReleased bool \`json:"startup_released"\`'
+    if old_status in s and '   Scanned int \`json:"scanned"\`' not in s:
+        s=one(s,old_status,old_status+'\\n   Scanned int \`json:"scanned"\`\\n   CaptureErrors int \`json:"capture_errors"\`\\n   LanguageExcluded int \`json:"language_excluded"\`\\n   SensitiveExcluded int \`json:"sensitive_excluded"\`\\n   ElapsedMS int \`json:"elapsed_ms"\`')
+
+    old_fields='[]int{n.Observed,n.Applied,n.Excluded,n.FontRejected,n.Errors}'
+    new_fields='[]int{n.Observed,n.Applied,n.Excluded,n.FontRejected,n.Errors,n.Scanned,n.CaptureErrors,n.LanguageExcluded,n.SensitiveExcluded,n.ElapsedMS}'
+    if old_fields in s:
+        s=one(s,old_fields,new_fields)
+    elif new_fields not in s:
+        raise RuntimeError('RA08_FIX3_SOURCE_ANCHOR: presentation counters')
+
+    old_summary=' }else{out+="\\r\\n[UNITY_RA_PRESENTATION_NOT_OBSERVED]"}'
+    new_summary='  out+=fmt.Sprintf("\\r\\n[UNITY_RA_CAPTURE_LAST_REPORT] vistos: %d | captura: %d | idioma: %d | privados: %d | tiempo observado ms: %d",n.Scanned,n.CaptureErrors,n.LanguageExcluded,n.SensitiveExcluded,n.ElapsedMS)\\n }else{out+="\\r\\n[UNITY_RA_PRESENTATION_NOT_OBSERVED]"}'
+    if old_summary in s:
+        s=one(s,old_summary,new_summary)
+    elif 'UNITY_RA_CAPTURE_LAST_REPORT' not in s:
+        raise RuntimeError('RA08_FIX3_SOURCE_ANCHOR: presentation capture report')
     return s
 
 def deployment(s):
