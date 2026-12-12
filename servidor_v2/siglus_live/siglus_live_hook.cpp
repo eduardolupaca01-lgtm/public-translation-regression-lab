@@ -1,5 +1,6 @@
 #include "signature.h"
 #include "pipe_bridge.h"
+#include "siglus_countdown.h"
 
 #include <windows.h>
 #include <intrin.h>
