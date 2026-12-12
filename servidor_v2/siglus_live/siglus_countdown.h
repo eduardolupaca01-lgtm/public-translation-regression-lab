@@ -409,44 +409,35 @@ inline bool StartStatusOverlay() {
     return true;
 }
 
-template <typename Event, typename TryGet>
+template <typename Event, typename TryGet, typename IsPending>
 bool WaitForFirstDialogueTranslation(const Event& event,
                                      std::wstring& translated,
-                                     TryGet try_get) {
+                                     TryGet try_get,
+                                     IsPending is_pending,
+                                     DWORD timeout_ms) {
     if (event.length == 0) return false;
 
+    // A cache hit must never display a countdown or hold the game thread.
+    if (try_get(event.text, event.length, translated)) return true;
+    // A rejected, disconnected or non-queued request is not a reason to wait.
+    if (!is_pending(event.text, event.length)) return false;
+
     StartStatusOverlay();
-    SetStatusOverlayText(L"IA Traductora: 25 s | F10");
+    SetStatusOverlayText(L"IA Traductora: preparando | F10");
 
-    const ULONGLONG started = GetTickCount64();
-    const ULONGLONG deadline = started + 25000;
-    const ULONGLONG minimum_visible_until = started + 1200;
-    DWORD previous_remaining = 0xffffffff;
+    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
     bool found = false;
-
     while (GetTickCount64() < deadline) {
         if (try_get(event.text, event.length, translated)) {
             found = true;
             break;
         }
+        if (!is_pending(event.text, event.length)) break;
         if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) break;
-
-        const ULONGLONG now = GetTickCount64();
-        const DWORD remaining = static_cast<DWORD>(
-            (deadline > now ? deadline - now : 0) / 1000 + 1);
-        if (remaining != previous_remaining) {
-            previous_remaining = remaining;
-            wchar_t label[96]{};
-            swprintf_s(label, L"IA Traductora: %lu s | F10",
-                       static_cast<unsigned long>(remaining));
-            SetStatusOverlayText(label);
-        }
-        Sleep(50);
+        Sleep(20);
     }
 
     if (!found) found = try_get(event.text, event.length, translated);
-    while (GetTickCount64() < minimum_visible_until) Sleep(25);
-
     SetStatusOverlayText(found ? L"IA Traductora | F10"
                                : L"IA Traductora: pendiente | F10");
     return found;
