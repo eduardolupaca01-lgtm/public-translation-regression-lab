@@ -245,7 +245,12 @@ func siglusEnsureRuntime(gameRoot string, pkg *packageReader) (worker, cli strin
 		return "", "", err
 	}
 	absoluteRoot, err := filepath.Abs(gameRoot)
-	if err != nil || absoluteRoot == "" || !ordinaryDirectory(absoluteRoot) {
+	if err != nil || absoluteRoot == "" {
+		return "", "", errors.New("IA_SIGLUS_RUNTIME_GAME_ROOT_INVALIDO")
+	}
+	rootInfo, rootErr := os.Lstat(absoluteRoot)
+	if rootErr != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 ||
+		vxaceCloneCheckAncestors(absoluteRoot) != nil {
 		return "", "", errors.New("IA_SIGLUS_RUNTIME_GAME_ROOT_INVALIDO")
 	}
 	parent := filepath.Join(absoluteRoot, brandFolder, "SIGLUS", "runtime")
