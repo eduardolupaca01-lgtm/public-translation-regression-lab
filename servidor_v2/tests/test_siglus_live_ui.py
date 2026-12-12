@@ -23,18 +23,25 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("El hook y OPUS se confirman al iniciar SIGLUS IA.exe.", source)
         self.assertNotIn("[IA_SIGLUS_STATUS_OK] Instalación, launcher, hook y memoria local verificados.", source)
 
-    def test_install_action_prewarms_scene_packages_before_success(self):
+    def test_install_action_only_copies_and_verifies_without_extracting_scenes(self):
         source = UI.read_text(encoding="utf-8")
-        self.assertIn("siglusWarmLiveCache(game, pkg", source)
-        self.assertIn("[IA_SIGLUS_PREPARACION_PARCIAL]", source)
-        self.assertIn("[IA_SIGLUS_PREPARACION_COMPLETA]", source)
-        self.assertIn("La traducción LIVE seguirá atendiendo los textos restantes.", source)
+        start = source.index("func iaStartSiglus(")
+        end = source.index("\nfunc iaSiglusFinish(", start)
+        install_action = source[start:end]
+        self.assertIn("siglusInstallLive(game, pkg)", install_action)
+        self.assertIn("siglusVerifyLiveInstallation(game, pkg)", install_action)
+        self.assertNotIn("siglusWarmLiveCache", install_action)
+        self.assertNotIn("siglusDetectProfile", install_action)
+        self.assertNotIn("[IA_SIGLUS_PREPARACION_", install_action)
+        self.assertIn("no extrae ni traduce escenas", source)
 
     def test_success_dialog_contains_only_the_success_message(self):
         source = UI.read_text(encoding="utf-8")
         self.assertIn('iaUTF16("Se instaló correctamente.")', source)
         self.assertIn('ui.siglusProgress = "Se instaló correctamente."', source)
         self.assertIn('iaSet(ui.siglusStatus, "Se instaló correctamente.")', source)
+        self.assertIn("Las traducciones se generarán al aparecer los textos durante el juego.", source)
+        self.assertNotIn("memoria previa disponible de Scene*.pck", source)
         self.assertNotIn("Cuando elijas Nueva partida", source)
 
 
