@@ -751,10 +751,10 @@ jobs:
             ""
             "Instala SIGLUS IA.exe desde el panel SIGLUS en la carpeta del juego."
             "El juego original y los Scene*.pck no se sustituyen ni se reescriben."
-            "El adaptador nativo x86 observa msg::add_msg y sustituye diálogos, nombres inline e historial cuando existe una traducción validada."
-            "La preparación previa lee los Scene*.pck en una carpeta temporal de caché durante un máximo de 25 segundos."
+            "El adaptador nativo x86 observa msg::add_msg y sustituye diálogos, nombres inline, historial y call-sites adicionales cuando existe una traducción validada."
+            "La instalación solo verifica y copia los componentes; no extrae ni traduce todos los Scene*.pck."
             "El primer diálogo narrativo sin caché espera hasta 25 segundos a OPUS antes de mostrar el original. Los mensajes posteriores sin caché esperan hasta 8 segundos; si no llega la traducción, se conserva el original para futuras apariciones."
-            "El indicador IA Traductora permanece arriba a la derecha; F10 abre y cierra un panel de diagnóstico con estado del hook y OPUS, capturas, traducciones, cola y errores."
+            "El indicador IA Traductora permanece arriba a la derecha; F10 abre y cierra un panel de diagnóstico con estado del hook y OPUS, capturas, reemplazos, cola, errores, memoria y call-sites no clasificados."
             "Las opciones de elección y la ventana de nombre independiente todavía requieren validación y cobertura."
             "Beta experimental: probar primero con una copia de seguridad propia del juego y revisar el diagnóstico SIGLUS LIVE."
           ) | Set-Content -LiteralPath $readme -Encoding utf8
@@ -771,7 +771,7 @@ jobs:
           $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. El primer dialogo narrativo sin cache espera hasta 25 segundos; los mensajes posteriores esperan hasta 2,5 segundos y usan el original como fallback si OPUS no responde. El indicador IA Traductora permanece arriba a la derecha y F10 lo oculta o lo muestra. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado y adaptador nativo x86. Abre el mismo juego desde su carpeta original; no crea una copia ni modifica Scene*.pck. La instalacion solo copia y verifica los componentes; no extrae ni traduce todos los Scene*.pck. El primer dialogo narrativo sin cache espera hasta 25 segundos; los mensajes posteriores esperan hasta 8 segundos y usan el original como fallback si OPUS no responde. El indicador IA Traductora permanece arriba a la derecha; F10 abre y cierra un panel de diagnostico con estado del hook y OPUS, capturas, reemplazos, pendientes, errores, memoria y call-sites no clasificados. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
           "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
           $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
