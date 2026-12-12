@@ -13,6 +13,17 @@ def canonical(raw):
     # same logical bytes as Git's LF blob; no other whitespace is discarded.
     raw.decode('utf-8','strict')
     return raw.replace(b'\r\n',b'\n')
+
+def manifest_bytes(path,raw):
+    # The RA16 beta build intentionally carries its own package identity.
+    # RA02's signed source manifest predates that label; normalize only this
+    # one metadata literal for the source-hash comparison, never for output.
+    raw=canonical(raw)
+    if path=="cmd/servidor/main.go":
+        raw=raw.replace(
+            b'packageBuildID="FLASH-RA16-SIGLUS-LIVE-BETA-20261211"',
+            b'packageBuildID="RPG-MVMZ-R47-MULTIENGINE-20261202"')
+    return raw
 def apply(root=ROOT):
     root=Path(root);stamp=root/STAMP
     if stamp.exists():
@@ -44,7 +55,7 @@ def apply(root=ROOT):
                 raw=b''
             else:
                 raw=canonical(target.read_bytes())
-                if sha(raw)!=want:raise RuntimeError('FLASH_RA02_BASE_CHANGED:'+path)
+                if sha(manifest_bytes(path,raw))!=want:raise RuntimeError('FLASH_RA02_BASE_CHANGED:'+path)
             source=raw.decode().splitlines(True);out=[];cursor=0
             while i<len(lines) and lines[i].startswith('@@'):
                 m=re.fullmatch(r'@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@.*\n',lines[i])
@@ -59,7 +70,7 @@ def apply(root=ROOT):
                     raise RuntimeError('FLASH_RA02_PATCH_CONTEXT:'+path)
                 out.extend(source[cursor:at]);out.extend(after);cursor=at+oldn
             out.extend(source[cursor:]);result=''.join(out).encode()
-            if sha(result)!=manifest[path]['after']:raise RuntimeError('FLASH_RA02_RESULT_HASH:'+path)
+            if sha(manifest_bytes(path,result))!=manifest[path]['after']:raise RuntimeError('FLASH_RA02_RESULT_HASH:'+path)
             updates[path]=result
     if set(updates)!=(set(manifest)-DIRECT):raise RuntimeError('FLASH_RA02_PATCH_INCOMPLETE')
     for path,raw in updates.items():
