@@ -29,12 +29,13 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         start = source.index("func iaStartSiglus(")
         end = source.index("\nfunc iaSiglusFinish(", start)
         install_action = source[start:end]
-        self.assertIn("siglusInstallLive(game, pkg)", install_action)
+        self.assertIn("siglusInstallLiveWithProgress(game, pkg", install_action)
         self.assertIn("siglusVerifyLiveInstallation(game, pkg)", install_action)
         self.assertNotIn("siglusWarmLiveCache", install_action)
         self.assertNotIn("siglusDetectProfile", install_action)
         self.assertNotIn("[IA_SIGLUS_PREPARACION_", install_action)
         self.assertIn("no extrae ni traduce escenas", source)
+        self.assertIn("[IA_SIGLUS_PROGRESO]", install_action)
 
     def test_first_dialogue_wait_remains_at_game_start_not_during_install(self):
         source = UI.read_text(encoding="utf-8")
