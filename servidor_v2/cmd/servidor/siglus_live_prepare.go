@@ -10,20 +10,17 @@ import (
 	"time"
 )
 
-var siglusLiveWarmBudget = 25 * time.Second
+var siglusLiveWarmBudget = 10 * time.Minute
 
-// siglusWarmLiveCache installs the owned LIVE sidecar beside the original
-// game and prepares only its per-game user-cache translation memory. It
-// extracts and reads original Scene*.pck files into a disposable cache
-// workspace; it never applies, repacks or publishes a PCK or replaces the EXE.
+// siglusWarmLiveCache prepares the per-game translation memory for an already
+// installed LIVE sidecar. It extracts and reads original Scene*.pck files into
+// a disposable cache workspace; it never applies, repacks or publishes a PCK
+// or replaces the EXE.
 func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(string)) (
 	cacheRoot string, translated, rejected int, timedOut bool, err error,
 ) {
 	detection, err := siglusDetectEngine(engineEXE)
 	if err != nil {
-		return "", 0, 0, false, err
-	}
-	if err = siglusInstallLive(engineEXE, pkg); err != nil {
 		return "", 0, 0, false, err
 	}
 	worker, cli, _, _, cacheRoot, err := siglusVerifyLiveInstallation(engineEXE, pkg)
