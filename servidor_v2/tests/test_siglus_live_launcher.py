@@ -78,6 +78,11 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("bool MarkRendered", bridge)
         self.assertIn("translated_values_", bridge)
         self.assertIn("Activo + UI", panel)
+        self.assertIn("SetStatusOverlayUiCounters", panel)
+        self.assertIn("UI: ", panel)
+        self.assertIn("g_ui_captured", hook)
+        self.assertIn("g_ui_displayed", hook)
+        self.assertIn("QueueCapture(event)", hook)
 
     def test_punctuation_and_control_only_messages_bypass_opus_wait(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
