@@ -139,11 +139,11 @@ bool ReadTextObjectString(const void* object, CaptureEvent& event,
             source = value_copy.storage.heap;
         }
         std::memcpy(event.text, source, copied * sizeof(wchar_t));
-        event.text[copied] = L'\\0';
+        event.text[copied] = L'\0';
         event.length = static_cast<std::uint16_t>(copied);
         event.truncated = copied != value_copy.size ? 1 : 0;
         for (std::size_t i = 0; i < copied; ++i) {
-            if (event.text[i] == L'\\0') return false;
+            if (event.text[i] == L'\0') return false;
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
