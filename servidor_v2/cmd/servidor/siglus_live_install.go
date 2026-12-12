@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -36,6 +37,82 @@ type siglusLiveInstallPaths struct {
 	Launcher string
 	Hook     string
 	License  string
+}
+
+type siglusLiveRuntimeStatus struct {
+	Schema     string `json:"schema"`
+	Nonce      string `json:"nonce"`
+	Phase      string `json:"phase"`
+	Time       int64  `json:"time"`
+	Warmed     int    `json:"warmed"`
+	Requests   int    `json:"requests"`
+	Translated int    `json:"translated"`
+	Rejected   int    `json:"rejected"`
+	Error      string `json:"error"`
+}
+
+func siglusReadLatestLiveStatus(cacheRoot string) (siglusLiveRuntimeStatus, error) {
+	var latest siglusLiveRuntimeStatus
+	root := filepath.Join(cacheRoot, "live")
+	rootInfo, err := os.Lstat(root)
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 ||
+		vxaceCloneCheckAncestors(root) != nil {
+		return latest, errors.New("IA_SIGLUS_LIVE_STATUS_NO_DISPONIBLE")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return latest, errors.New("IA_SIGLUS_LIVE_STATUS_NO_DISPONIBLE")
+	}
+	var latestTime time.Time
+	found := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || len(name) != 32 {
+			continue
+		}
+		if decoded, decodeErr := hex.DecodeString(name); decodeErr != nil || len(decoded) != 16 {
+			continue
+		}
+		directory := filepath.Join(root, name)
+		info, statErr := os.Lstat(directory)
+		if statErr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		statusPath := filepath.Join(directory, "status.json")
+		statusInfo, statErr := os.Lstat(statusPath)
+		if statErr != nil || !statusInfo.Mode().IsRegular() || statusInfo.Mode()&os.ModeSymlink != 0 ||
+			statusInfo.Size() <= 0 || statusInfo.Size() > 64*1024 {
+			continue
+		}
+		if found && !statusInfo.ModTime().After(latestTime) {
+			continue
+		}
+		raw, readErr := os.ReadFile(statusPath)
+		if readErr != nil || len(raw) == 0 || len(raw) > 64*1024 {
+			continue
+		}
+		var candidate siglusLiveRuntimeStatus
+		if json.Unmarshal(raw, &candidate) != nil ||
+			candidate.Schema != "ia-siglus-live-runtime-v1" ||
+			candidate.Nonce != name ||
+			(candidate.Phase != "ready" && candidate.Phase != "stopped" && candidate.Phase != "failed") ||
+			candidate.Warmed < 0 || candidate.Warmed > 10000 ||
+			candidate.Requests < 0 || candidate.Requests > 1000000 ||
+			candidate.Translated < 0 || candidate.Translated > 1000000 ||
+			candidate.Rejected < 0 || candidate.Rejected > 1000000 {
+			continue
+		}
+		if candidate.Error != "" && !strings.HasPrefix(candidate.Error, "IA_") {
+			continue
+		}
+		latest = candidate
+		latestTime = statusInfo.ModTime()
+		found = true
+	}
+	if !found {
+		return latest, errors.New("IA_SIGLUS_LIVE_STATUS_NO_DISPONIBLE")
+	}
+	return latest, nil
 }
 
 func siglusLivePaths(detection siglusDetection) siglusLiveInstallPaths {
