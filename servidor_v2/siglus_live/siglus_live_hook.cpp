@@ -441,30 +441,31 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
         if (first_dialogue) {
             if (!translated_ready) {
                 g_live.Submit(event.sequence, role, event.text, event.length);
-                WriteStatus("first_dialogue_wait_started",
-                    "first_game_dialogue_waiting_for_prewarm_or_opus_up_to_25s",
+                WriteStatus("first_dialogue_short_wait_started",
+                    "uncached_first_dialogue_waiting_up_to_500ms",
+                    event.callsite_rva, g_scan.callers.size());
+                translated_ready =
+                    ia::siglus_live::WaitForFirstDialogueTranslation(
+                        event, translated,
+                        [](const wchar_t* text, std::size_t length,
+                           std::wstring& output) {
+                            return g_live.TryGet(text, length, output);
+                        },
+                        [](const wchar_t* text, std::size_t length) {
+                            return g_live.IsPending(text, length);
+                        },
+                        500);
+                WriteStatus(
+                    translated_ready ? "first_dialogue_translation_ready"
+                                      : "first_dialogue_deferred",
+                    translated_ready ? "translated_before_first_display"
+                                     : "original_kept_async_after_short_wait",
                     event.callsite_rva, g_scan.callers.size());
             } else {
                 WriteStatus("first_dialogue_cache_hit",
                     "prewarmed_translation_available_before_first_display",
                     event.callsite_rva, g_scan.callers.size());
             }
-
-            translated_ready =
-                ia::siglus_live::WaitForFirstDialogueTranslation(
-                    event, translated,
-                    [](const wchar_t* text, std::size_t length,
-                       std::wstring& output) {
-                        return g_live.TryGet(text, length, output);
-                    });
-
-            WriteStatus(
-                translated_ready ? "first_dialogue_translation_ready"
-                                  : "first_dialogue_translation_timeout",
-                translated_ready ? "translated_before_first_display"
-                                  : "original_kept_after_25s_or_escape",
-                event.callsite_rva, g_scan.callers.size());
-            if (!translated_ready) InterlockedIncrement(&g_overlay_errors);
             RefreshStatusOverlay();
         } else if (translatable && !translated_ready) {
             // Later messages are asynchronous: never stall the game thread.
