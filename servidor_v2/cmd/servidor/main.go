@@ -28,7 +28,7 @@ const (
  pluginName="IATraductora"
  // The JS payload now includes the read-only SOLData runtime adapter.
  installerBuildID="RPG-MVMZ-R42-20261127"
- packageBuildID="FLASH-RA16-SIGLUS-LIVE-BETA-20261211"
+ packageBuildID="RPG-MVMZ-R47-MULTIENGINE-20261202"
  maxArchive=int64(900*1024*1024)
 )
 type packageManifest struct{

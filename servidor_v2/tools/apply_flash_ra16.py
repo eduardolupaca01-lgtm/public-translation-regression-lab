@@ -16,6 +16,20 @@ def apply(root=ROOT):
         print('FLASH_RA16_SOURCE_VERIFIED');return
     previous.apply(root)
     old=json.loads((root/previous.STAMP).read_text('utf8'));updates={}
+    # Earlier RPG overlays require their historical R47 base identifier while
+    # composing. Restore the RA16 beta package identity only after that chain
+    # has completed, and include the final main.go bytes in this receipt.
+    main_path=root/"cmd/servidor/main.go"
+    main=main_path.read_text("utf8")
+    if old.get("cmd/servidor/main.go")!=sha(main_path.read_bytes()):
+        raise RuntimeError("FLASH_RA16_MAIN_BASE_CHANGED")
+    r54='packageBuildID="RPG-MVMZ-R54-FIX8-MULTIENGINE-20261207"'
+    ra16_id='packageBuildID="FLASH-RA16-SIGLUS-LIVE-BETA-20261211"'
+    if r54 in main:
+        main=main.replace(r54,ra16_id,1)
+    elif ra16_id not in main:
+        raise RuntimeError("FLASH_RA16_BUILD_ID_ANCHOR")
+    main_path.write_text(main,encoding="utf8")
     for path in PATHS:
         raw=(root/path).read_bytes()
         if old.get(path)!=sha(raw):raise RuntimeError('FLASH_RA16_BASE_CHANGED:'+path)
