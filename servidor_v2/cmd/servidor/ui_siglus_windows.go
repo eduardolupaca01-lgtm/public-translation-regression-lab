@@ -17,12 +17,12 @@ func iaCreateSiglusControls(ui *iaUI) {
 	ui.siglusInfo = iaControl(h, "STATIC", "1. Selecciona SiglusEngine.exe de la instalación completa y cerrada del juego SIGLUS:", 0, 230, 187, 780, 34, 0)
 	ui.siglusInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
 	ui.siglusBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdSiglusBrowse)
-	ui.siglusInstall = iaControl(h, "BUTTON", "PREPARAR IA (BETA)", 0, 230, 302, 326, 59, iaCmdSiglusInstall)
-	ui.siglusOpen = iaControl(h, "BUTTON", "ABRIR JUEGO CON IA", 0, 566, 302, 446, 59, iaCmdSiglusOpen)
-	ui.siglusRestore = iaControl(h, "BUTTON", "RESTAURAR IA", 0, 843, 368, 169, 36, iaCmdSiglusRestore)
+	ui.siglusInstall = iaControl(h, "BUTTON", "2. INSTALAR TRADUCTOR", 0, 230, 302, 326, 59, iaCmdSiglusInstall)
+	ui.siglusOpen = iaControl(h, "BUTTON", "Estado IA Traductora", 0, 566, 302, 446, 59, iaCmdSiglusOpen)
+	ui.siglusRestore = iaControl(h, "BUTTON", "Restaurar SIGLUS", 0, 501, 710, 274, 36, iaCmdSiglusRestore)
 	ui.siglusLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
-	ui.siglusStatus = iaControl(h, "STATIC", "Selecciona una copia cerrada de SIGLUS. El original se conservará.", 0, 230, 664, 773, 39, 0)
-	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] Adaptador nativo x86 + OPUS JA/EN + memoria persistente. El juego original se abre en su propia carpeta; no se crea una copia ni se reescriben los PCK.")
+	ui.siglusStatus = iaControl(h, "STATIC", "Selecciona SiglusEngine.exe. El instalador conservará el juego y sus Scene*.pck.", 0, 230, 664, 773, 39, 0)
+	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] Adaptador nativo x86 + OPUS JA/EN + memoria persistente. La instalación es en la carpeta del juego; no se crea una copia ni se reescriben los PCK.")
 }
 
 func iaSiglusLog(ui *iaUI, line string) {
@@ -76,7 +76,7 @@ func iaRefreshSiglus(ui *iaUI) {
 	}
 	if ui.siglusOpen != 0 {
 		value := uintptr(0)
-		if active && ui.siglusResultGame != "" {
+		if active && ui.siglusFile != "" {
 			value = 1
 		}
 		iaEnableWindow.Call(ui.siglusOpen, value)
@@ -133,7 +133,7 @@ func iaStartSiglus(ui *iaUI) {
 	if !ui.siglusActive || ui.busy || ui.siglusFile == "" {
 		return
 	}
-	question := "Se instalará SIGLUS IA.exe y el adaptador dentro de IA Traductora/SIGLUS, junto al juego. No se modificará el EXE original ni se reescribirán Scene*.pck. La lectura y preparación de escenas durante un máximo de 25 segundos se hará al pulsar ABRIR JUEGO CON IA. ¿Continuar?"
+	question := "Se instalará el traductor SIGLUS y su lanzador SIGLUS IA.exe dentro de la carpeta del juego. No se creará una copia ni se modificarán el EXE original o los Scene*.pck. Después podrás abrir SIGLUS IA.exe para iniciar el juego original con el adaptador LIVE. ¿Continuar?"
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),
@@ -147,7 +147,7 @@ func iaStartSiglus(ui *iaUI) {
 	ui.siglusResultGame = ""
 	ui.mu.Lock()
 	ui.siglusLogText = ""
-	ui.siglusProgress = "Instalando SIGLUS IA.exe en la misma carpeta del juego..."
+	ui.siglusProgress = "Instalando IA Traductora dentro de la carpeta del juego..."
 	ui.mu.Unlock()
 	iaRefreshSiglus(ui)
 	iaSiglusDrain(ui)
@@ -204,19 +204,13 @@ func iaSiglusFinish(ui *iaUI) {
 		if len(parts) == 2 {
 			final = parts[1]
 			ui.siglusResultGame = final
-			iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] SIGLUS IA.exe y siglus-live-hook.dll instalados en la carpeta del juego. El motor original y Scene*.pck no se modificaron.")
+			iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] Instalación correcta. SIGLUS IA.exe, el trabajador OPUS y el adaptador LIVE quedaron en la carpeta del juego. El motor original y Scene*.pck no se modificaron.")
 			ui.mu.Lock()
-			ui.siglusProgress = "Launcher instalado. Al abrir el juego se prepararán escenas durante un máximo de 25 segundos."
+			ui.siglusProgress = "Se instaló correctamente. Abre SIGLUS IA.exe en la carpeta del juego para iniciar el juego original."
 			ui.mu.Unlock()
 			iaSiglusDrain(ui)
-			iaSet(ui.siglusStatus, "SIGLUS IA.exe instalado. Pulsa ABRIR JUEGO CON IA para preparar y ejecutar.")
+			iaSet(ui.siglusStatus, "Se instaló correctamente. Abre SIGLUS IA.exe dentro de la carpeta del juego.")
 			iaRefreshSiglus(ui)
-			iaUser32.NewProc("MessageBoxW").Call(
-				ui.hwnd,
-				uintptr(unsafe.Pointer(iaUTF16("Se instaló SIGLUS IA.exe en la misma carpeta del juego.\\n\\nAl pulsar ABRIR JUEGO CON IA se leerán las escenas y se preparará la memoria durante un máximo de 25 segundos. Después se abrirá el juego original con el adaptador LIVE."))),
-				uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Siglus LIVE beta"))),
-				0x40,
-			)
 			return
 		}
 	}
@@ -279,6 +273,50 @@ func iaSiglusFinish(ui *iaUI) {
 	iaRefreshSiglus(ui)
 }
 
+func iaSiglusStatus(ui *iaUI) {
+	if !ui.siglusActive || ui.busy || ui.siglusFile == "" {
+		return
+	}
+	if !siglusLiveInstallExists(ui.siglusFile) {
+		iaSiglusLog(ui, "[IA_SIGLUS_NO_INSTALADO] No se encontró una instalación LIVE válida para este juego.")
+		iaSet(ui.siglusStatus, "La IA Traductora todavía no está instalada en este juego.")
+		return
+	}
+	detection, err := siglusDetectEngine(ui.siglusFile)
+	if err != nil {
+		iaSiglusLog(ui, "[IA_SIGLUS_ESTADO_ERROR] "+iaSafeInstallCode(err.Error()))
+		iaSet(ui.siglusStatus, "No se pudo verificar el estado de la instalación.")
+		return
+	}
+	cacheRoot, err := siglusCacheRoot(detection)
+	if err != nil {
+		iaSiglusLog(ui, "[IA_SIGLUS_CACHE_ERROR] "+iaSafeInstallCode(err.Error()))
+		iaSet(ui.siglusStatus, "La instalación existe, pero no se pudo leer su memoria local.")
+		return
+	}
+	status, statusErr := siglusReadLatestLiveStatus(cacheRoot)
+	if statusErr != nil {
+		iaSiglusLog(ui, "[IA_SIGLUS_INSTALADO_SESION_NO_INICIADA] SIGLUS IA.exe está instalado. Todavía no se ha abierto una sesión del juego.")
+		iaSet(ui.siglusStatus, "IA Traductora instalada. Abre SIGLUS IA.exe en la carpeta del juego.")
+		return
+	}
+	summary := "[IA_SIGLUS_LIVE_STATUS] fase="+status.Phase+
+		" · precargadas="+strconv.Itoa(status.Warmed)+
+		" · solicitudes="+strconv.Itoa(status.Requests)+
+		" · traducidas="+strconv.Itoa(status.Translated)+
+		" · rechazadas="+strconv.Itoa(status.Rejected)
+	if status.Error != "" {
+		summary += " · error="+status.Error
+	}
+	iaSiglusLog(ui, summary)
+	if status.Phase == "ready" {
+		iaSet(ui.siglusStatus, "SIGLUS LIVE conectado. Traducciones: "+strconv.Itoa(status.Translated)+". Rechazadas: "+strconv.Itoa(status.Rejected)+".")
+	} else if status.Phase == "failed" {
+		iaSet(ui.siglusStatus, "SIGLUS LIVE informó un error. Copia el diagnóstico para revisarlo.")
+	} else {
+		iaSet(ui.siglusStatus, "Último estado SIGLUS LIVE: "+status.Phase+".")
+	}
+}
 func iaSiglusRestore(ui *iaUI) {
 	if !ui.siglusActive || ui.busy || ui.siglusFile == "" {
 		return
