@@ -66,6 +66,7 @@ volatile LONG g_dropped = 0;
 volatile LONG g_stop = 0;
 volatile LONG g_first_dialogue_wait = 0;
 volatile LONG g_unknown_role_reported = 0;
+volatile LONG g_unknown_role_count = 0;
 volatile LONG g_unreadable_string_reported = 0;
 volatile LONG g_live_message_timeout_reported = 0;
 volatile LONG g_captured = 0;
@@ -90,7 +91,9 @@ void RefreshStatusOverlay() {
             static_cast<std::uint32_t>((std::max)(0L, stats.rejected)),
         stats.cache_entries,
         static_cast<std::uint32_t>((std::max)(0L, stats.translated)),
-        static_cast<std::uint32_t>((std::max)(0L, stats.cache_hits)));
+        static_cast<std::uint32_t>((std::max)(0L, stats.cache_hits)),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_unknown_role_count, 0, 0))));
 }
 
 DWORD WINAPI OverlayStatsThread(void*) {
@@ -360,6 +363,7 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
         // sites around msg::add_msg that are not in the original role table.
         // They are still dialogue payloads: do not silently discard them.
         if (role == ia::siglus_live::TextRole::unknown) {
+            InterlockedIncrement(&g_unknown_role_count);
             role = ia::siglus_live::TextRole::line;
             if (InterlockedCompareExchange(&g_unknown_role_reported, 1, 0) == 0) {
                 WriteStatus("role_fallback_line",
