@@ -77,6 +77,7 @@ struct SiglusOverlaySnapshot {
     std::uint32_t cache_entries = 0;
     std::uint32_t translated = 0;
     std::uint32_t cache_hits = 0;
+    std::uint32_t unclassified = 0;
 };
 
 inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
@@ -92,7 +93,9 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L"   Errores: " << snapshot.errors << L"\n"
            << L"Memoria: " << snapshot.cache_entries
            << L"   Nuevas: " << snapshot.translated << L"\n"
-           << L"Desde caché: " << snapshot.cache_hits << L"   F10: cerrar";
+           << L"Desde caché: " << snapshot.cache_hits
+           << L"   Otros: " << snapshot.unclassified << L"\n"
+           << L"F10: cerrar";
     return output.str();
 }
 
@@ -108,6 +111,7 @@ struct SiglusOverlayState {
     std::uint32_t cache_entries = 0;
     std::uint32_t translated = 0;
     std::uint32_t cache_hits = 0;
+    std::uint32_t unclassified = 0;
     HWND window = nullptr;
     volatile LONG started = 0;
     bool panel_open = false;
@@ -133,6 +137,7 @@ inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
     snapshot.cache_entries = state.cache_entries;
     snapshot.translated = state.translated;
     snapshot.cache_hits = state.cache_hits;
+    snapshot.unclassified = state.unclassified;
     ReleaseSRWLockShared(&state.lock);
     return snapshot;
 }
@@ -186,7 +191,8 @@ inline void SetStatusOverlayCounters(std::uint32_t captured,
                                      std::uint32_t errors,
                                      std::uint32_t cache_entries,
                                      std::uint32_t translated,
-                                     std::uint32_t cache_hits) {
+                                     std::uint32_t cache_hits,
+                                     std::uint32_t unclassified) {
     constexpr std::uint32_t maximum = 1000000;
     auto& state = SiglusOverlay();
     AcquireSRWLockExclusive(&state.lock);
@@ -197,6 +203,7 @@ inline void SetStatusOverlayCounters(std::uint32_t captured,
     state.cache_entries = (std::min)(cache_entries, maximum);
     state.translated = (std::min)(translated, maximum);
     state.cache_hits = (std::min)(cache_hits, maximum);
+    state.unclassified = (std::min)(unclassified, maximum);
     HWND window = state.window;
     ReleaseSRWLockExclusive(&state.lock);
     NotifyStatusOverlayChanged(window);
