@@ -707,7 +707,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdSiglusInstall:
             if lparam==ui.siglusInstall{iaStartSiglus(ui)}
         case iaCmdSiglusOpen:
-            if lparam==ui.siglusOpen{iaSiglusOpen(ui)}
+            if lparam==ui.siglusOpen{iaSiglusStatus(ui)}
         case iaCmdSiglusRestore:
             if lparam==ui.siglusRestore{iaSiglusRestore(ui)}
         case iaCmdWebBrowse:
