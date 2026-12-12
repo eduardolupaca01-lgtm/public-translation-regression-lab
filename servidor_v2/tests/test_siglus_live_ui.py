@@ -4,6 +4,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "cmd" / "servidor" / "ui_siglus_windows.go"
+NATIVE = ROOT / "siglus_live"
 
 
 class SiglusLiveInstallUiTests(unittest.TestCase):
@@ -34,6 +35,14 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertNotIn("siglusDetectProfile", install_action)
         self.assertNotIn("[IA_SIGLUS_PREPARACION_", install_action)
         self.assertIn("no extrae ni traduce escenas", source)
+
+    def test_first_dialogue_wait_remains_at_game_start_not_during_install(self):
+        source = UI.read_text(encoding="utf-8")
+        countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("primer diálogo sin traducción", source)
+        self.assertIn("started + 25000", countdown)
+        self.assertIn("WaitForFirstDialogueTranslation", hook)
 
     def test_success_dialog_contains_only_the_success_message(self):
         source = UI.read_text(encoding="utf-8")
