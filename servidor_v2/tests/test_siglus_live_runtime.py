@@ -42,7 +42,7 @@ class SiglusLiveRuntimeStatusTests(unittest.TestCase):
                 self.assertIsNone(translate("bad"))
 
             with patch.object(runtime.os, "name", "nt"), \
-                 patch.object(runtime, "write_cache_snapshot", return_value=4), \
+                 patch.object(runtime, "write_cache_snapshot", return_value=12345), \
                  patch.object(runtime, "run_named_pipe_client", side_effect=fake_pipe):
                 runtime.run_siglus_live(
                     pipe_name=r"\\.\pipe\ia-siglus-test",
@@ -58,7 +58,7 @@ class SiglusLiveRuntimeStatusTests(unittest.TestCase):
 
             status = json.loads((live_root / "status.json").read_text(encoding="ascii"))
             self.assertEqual(status["phase"], "stopped")
-            self.assertEqual(status["warmed"], 4)
+            self.assertEqual(status["warmed"], 12345)
             self.assertEqual(status["requests"], 2)
             self.assertEqual(status["translated"], 1)
             self.assertEqual(status["rejected"], 1)
