@@ -301,7 +301,7 @@ func siglusInstallLive(engineEXE string, pkg *packageReader) error {
 	if err = siglusEnsureGameClosed(detection.EngineEXE); err != nil {
 		return err
 	}
-	worker, _, cacheLauncher, cacheHook, err := siglusEnsureLiveRuntime(pkg)
+	worker, _, cacheLauncher, cacheHook, err := siglusEnsureLiveRuntime(detection.Root, pkg)
 	if err != nil {
 		return err
 	}
