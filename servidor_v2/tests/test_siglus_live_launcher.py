@@ -106,6 +106,17 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("if (!is_pending(event.text, event.length)) return false;", countdown)
         self.assertIn("IsTranslatableCodepoint", text_filter)
 
+    def test_later_uncached_messages_do_not_block_game_thread(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        branch_marker = "} else if (translatable && !translated_ready) {"
+        self.assertIn(branch_marker, hook)
+        later_branch = hook.split(branch_marker, 1)[1].split("\n        }", 1)[0]
+        self.assertIn("g_live.Submit(event.sequence, role, event.text, event.length);", later_branch)
+        self.assertNotIn("WaitForLiveTranslation", later_branch)
+        self.assertNotIn("Sleep(", later_branch)
+        self.assertIn("WaitForFirstDialogueTranslation", hook)
+        self.assertIn("first_dialogue_wait_started", hook)
+
     def test_quoted_prose_is_not_filtered_as_punctuation(self):
         test = (NATIVE / "text_filter_test.cpp").read_text(encoding="utf-8")
         self.assertIn('HasTranslatableText(L"\\"texto\\"", 7)', test)
