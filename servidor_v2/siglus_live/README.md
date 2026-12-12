@@ -118,7 +118,7 @@ The uploaded `SceneEN.pck` was inspected without writing to the game files. SHA-
 - The compiled map scene `sys40_mp50_01003_m00` contains repeated `Forest` and `Forest Trees` strings.
 - Its recovered source uses `@note("Forest","")`. The macro forwards to `@MpNoteSet`, which calls `farcall(sys40_mp30,41,...)`; this is a separate map-note text path, not `msg::add_msg`.
 - The Mappie source creates the help object from `mp_help00.g00`, the hint object from `mp_hint00.g00`, and the explanation objects from `mp_setu00.g00` and `mp_setu01.g00`. These are image assets, so text baked into those images requires OCR/recomposition or a separately rendered replacement, not the dialogue hook.
-- The supplied `g00/md5.txt` index lists 4,145 graphics and records these hashes: `mp_help00.g00` 4697e751f83a7d3e89cbe0c92ae91d89; `mp_hint00.g00` 2ddb13540d170b1170a47dede76bd09a; `mp_setu00.g00` cf85731c5ed700e969dac66b57e61586; `mp_setu01.g00` dd3759ded855f9d86a4931675ff18bd3. These four payloads were not found in either uploaded G00 volume or the 12 uploaded main-game RAR volumes; the index is not the image data itself. They are still needed for visual/OCR inspection.
+- The supplied `g00/md5.txt` index lists 4,145 graphics and records these hashes: `mp_help00.g00` 4697e751f83a7d3e89cbe0c92ae91d89; `mp_hint00.g00` 2ddb13540d170b1170a47dede76bd09a; `mp_setu00.g00` cf85731c5ed700e969dac66b57e61586; `mp_setu01.g00` dd3759ded855f9d86a4931675ff18bd3. The MD5 index proves the expected resource names and hashes, but the current RAR5 reader stops at a solid-volume block before it can enumerate the complete archive. Their presence or absence in the uploaded G00 volumes is therefore not yet established; the index is not the image data itself. The actual payloads are still needed for visual/OCR inspection.
 
 ### OMV/KFX movie subtitles are a separate visual layer
 
@@ -129,20 +129,21 @@ The recovered source's `$en_mov_play_wait` helper creates an OMV movie object fo
 The engine executable has already been recovered from the earlier uploaded game archive and statically checked; it does not need to be uploaded again. The remaining visual assets needed are the loose `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, and `mp_setu01.g00` files (or the missing G00 volume(s)), plus the loose `mov/op00_kfx.omv` file so the two opening quote lines can be matched to frames and tested for OCR/recomposition. The user-supplied originals remain untouched.
 
 
-### Asynchronous native text-object renderer (newly implemented; real-game validation pending)
+### Asynchronous native text-object renderer (corrected from exact executable disassembly; real-game validation pending)
 
-The user's `SiglusEngine_SteamEN.exe` was recovered from the earlier multipart game archive and inspected statically. In this build, the high-level UTF-16 text-object renderer is at RVA `0x1A9280`; it reads an MSVC x86 `std::wstring` at `this+0x28` and iterates over the complete string before drawing individual glyphs. Its lower-level `TextOutW` call is per-character, so hooking `TextOutW` itself would be too late and would only see isolated glyphs.
+The user's `SiglusEngine_SteamEN.exe` was recovered from the earlier multipart game archive and inspected statically. The unique high-level UTF-16 text renderer is at RVA `0x1A9280` (VA `0x5A9280`). Its disassembly proves that `ECX/this +0x28` is the glyph stride used in raster calculations; it is **not** a string. The first stack argument is a render-context object, and the renderer loads a pointer from `context+0x44`, then reads the MSVC x86 `std::wstring` fields at offsets `+0x00`, `+0x10`, and `+0x14` before iterating the UTF-16 characters. The unique signature matches once in the exact executable. Hooking lower-level `TextOutW` would be too late because it is called per glyph.
 
-The native adapter now has a fail-closed signature scan for that high-level renderer. When the unique signature is present, the hook:
-- Reads the complete text object at `this+0x28`.
+The native adapter now has a fail-closed signature scan for that high-level renderer. The hook reads the string through the verified pointer at `context+0x44`; it never writes to `this+0x28`. When the unique signature is present, the hook:
+- Reads the complete MSVC x86 `std::wstring` pointed to by `context+0x44`.
 - Skips punctuation/control-only strings and translations already present in the cache.
 - Submits uncached UI text with low-priority `ui` priority without blocking the game/render thread.
-- Uses a cached Spanish translation on a later render by temporarily swapping the text object's MSVC string, then restoring the original object.
+- Uses a cached Spanish translation on a later render by temporarily swapping the pointed-to string object, then restoring the original value.
 - Counts newly queued UI strings and unique UI strings rendered translated in separate F10 counters (`UI: capturados / mostrados`), apart from the aggregate dialogue counters.
 - Writes redacted `role:"ui"` diagnostic records containing sequence, length, and render RVA, but never the UI text itself.
 - Shows `Hook: Activo + UI` in F10 when the extra renderer hook is installed. If the signature is missing or ambiguous, the adapter keeps the existing `msg::add_msg` hook and reports that the UI renderer hook is unavailable; it does not guess an address.
+- Adds a native layout regression that verifies the render-context string pointer is at `+0x44`, not at the renderer object's `this+0x28` glyph-stride field.
 
-This is intended to cover dynamic text from `global.selbtn` choice buttons and Mappie note labels such as `Forest`, which bypass `msg::add_msg`. It does not translate text baked into `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, `mp_setu01.g00`, or pixels in OMV/KFX videos. The new native signature and UI hook tests must pass before packaging, and actual choice/map redraw behavior still requires validation in the user's game.
+This is intended to cover dynamic text from `global.selbtn` choice buttons and Mappie note labels such as `Forest`, which bypass `msg::add_msg`. It does not translate text baked into `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, `mp_setu01.g00`, or pixels in OMV/KFX videos. The native signature, text-object layout and UI hook tests must pass before packaging, and actual choice/map redraw behavior still requires validation in the user's game.
 
 
 The live message hook also no longer waits for OPUS on subsequent uncached dialogue messages. It queues the request and returns the original immediately; the same high-level text-object renderer can display the cached Spanish result on a later draw. The one-time first-dialogue wait remains capped at 25 seconds and can still be skipped with **ESC**. Punctuation-only/control-only messages bypass both queues.
