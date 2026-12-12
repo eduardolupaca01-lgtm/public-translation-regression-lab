@@ -42,6 +42,10 @@ target_include_directories(siglus-live-panel-test PRIVATE .)
 target_compile_definitions(siglus-live-panel-test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_test(NAME siglus-live-panel-test COMMAND siglus-live-panel-test)
 
+add_executable(siglus-live-text-filter-test text_filter_test.cpp)
+target_include_directories(siglus-live-text-filter-test PRIVATE .)
+add_test(NAME siglus-live-text-filter-test COMMAND siglus-live-text-filter-test)
+
 if(MSVC)
     foreach(target IN ITEMS
         siglus-live-hook
@@ -49,6 +53,7 @@ if(MSVC)
         siglus-live-signature-test
         siglus-live-module-wait-test
         siglus-live-panel-test
+        siglus-live-text-filter-test
     )
         target_compile_options(${target} PRIVATE /utf-8)
     endforeach()
