@@ -64,7 +64,7 @@ const(
     iaCmdGodotPrepare=118
     iaCmdSiglusBrowse=123
     iaCmdSiglusInstall=124
-    iaCmdSiglusOpen=125
+    iaCmdSiglusStatus=125
     iaCmdSiglusRestore=126
     iaCmdMenuRenpy=300
     iaCmdMenuRPG=301
@@ -176,8 +176,8 @@ type iaUI struct{
     renpyFile,renpyLogText,renpyResult string
     siglusBtn uintptr
     siglusActive bool
-    siglusInfo,siglusInput,siglusBrowse,siglusInstall,siglusOpen,siglusRestore,siglusLogs,siglusStatus uintptr
-    siglusFile,siglusLogText,siglusProgress,siglusResult,siglusResultGame string
+    siglusInfo,siglusInput,siglusBrowse,siglusInstall,siglusStatusBtn,siglusRestore,siglusLogs,siglusStatus uintptr
+    siglusFile,siglusLogText,siglusProgress,siglusResult string
     srpgActive bool
     srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
     srpgFile,srpgLogText,srpgResult string
@@ -706,8 +706,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.siglusBrowse&&ui.siglusActive&&!ui.busy{iaSiglusSelect(ui)}
         case iaCmdSiglusInstall:
             if lparam==ui.siglusInstall{iaStartSiglus(ui)}
-        case iaCmdSiglusOpen:
-            if lparam==ui.siglusOpen{iaSiglusOpen(ui)}
+        case iaCmdSiglusStatus:
+            if lparam==ui.siglusStatusBtn&&ui.siglusActive&&!ui.busy{iaSiglusStatus(ui)}
         case iaCmdSiglusRestore:
             if lparam==ui.siglusRestore{iaSiglusRestore(ui)}
         case iaCmdWebBrowse:
@@ -933,11 +933,11 @@ func runUI(){
     reg,_,_:=iaRegClass.Call(uintptr(unsafe.Pointer(&class)))
     if reg==0{fmt.Fprintln(os.Stderr,"IA_VENTANA_NO_REGISTRADA");return}
     hwnd,_,_:=iaCreateWindow.Call(0,uintptr(unsafe.Pointer(className)),
-        uintptr(unsafe.Pointer(iaUTF16("Servidor R47 — motores múltiples"))),iaWSOverlappedWindow,
+        uintptr(unsafe.Pointer(iaUTF16("Servidor FLASH RA16 — motores múltiples"))),iaWSOverlappedWindow,
         100,60,1240,800,0,0,instance,0)
     if hwnd==0{fmt.Fprintln(os.Stderr,"IA_NO_SE_PUEDE_ABRIR_VENTANA");return}
     ui:=&iaCurrentUI;ui.hwnd=hwnd
-    ui.titleLabel=iaControl(hwnd,"STATIC","Servidor R47",0,30,20,360,55,0)
+    ui.titleLabel=iaControl(hwnd,"STATIC","Servidor FLASH RA16",0,30,20,460,55,0)
     ui.sectionLabel=iaControl(hwnd,"STATIC","RPG",0,233,123,250,40,0)
     iaCreateEngineMenu(ui)
     ui.infoLabel=iaControl(hwnd,"STATIC","1. Selecciona el archivo EXE del juego (una copia cerrada):",0,230,187,780,34,0)
