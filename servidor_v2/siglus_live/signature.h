@@ -18,7 +18,8 @@ enum class TextRole : std::uint8_t {
     unknown = 0,
     line = 1,
     name = 2,
-    backlog = 3
+    backlog = 3,
+    ui = 4
 };
 
 struct CodeRange {
@@ -37,6 +38,12 @@ struct ScanResult {
     std::uint32_t add_msg_rva = 0;
     const char* reason = "not_scanned";
     std::vector<CallSite> callers;
+};
+
+struct TextRenderScanResult {
+    bool ok = false;
+    std::uint32_t text_render_rva = 0;
+    const char* reason = "not_scanned";
 };
 
 struct PatternByte {
@@ -163,6 +170,40 @@ inline TextRole ClassifyCallSite(const CodeRange& range, std::size_t call_offset
     return TextRole::unknown;
 }
 
+inline TextRenderScanResult FindTextRender(
+    const std::vector<CodeRange>& executable_ranges) {
+    // Rewrite+ Steam x86 text-object renderer. It reads the MSVC std::wstring
+    // stored at this+0x28 and iterates its UTF-16 contents before drawing glyphs.
+    // The security-cookie address is build-specific, so only those four bytes
+    // are wildcarded. Ambiguous or missing matches fail closed.
+    static const Pattern text_render = ParsePattern(
+        "55 8b ec 81 ec ac 00 00 00 a1 ?? ?? ?? ?? 33 c5 89 45 fc "
+        "80 7d 0c 00 53 56 57 8b f9 89 7d a0 8b 87 48 01 00 00 "
+        "8b 5f 28 89 45 90 8b 87 4c 01 00 00");
+
+    TextRenderScanResult result;
+    std::size_t matches = 0;
+    for (const auto& range : executable_ranges) {
+        if (!range.data || range.size == 0) continue;
+        for (std::size_t i = 0; i + text_render.bytes.size() <= range.size; ++i) {
+            if (!Matches(range.data + i, range.size - i, text_render)) continue;
+            if (++matches > 1) {
+                result.reason = "ambiguous_text_render";
+                return result;
+            }
+            result.text_render_rva =
+                range.rva + static_cast<std::uint32_t>(i);
+        }
+    }
+    if (matches == 0) {
+        result.reason = "text_render_missing";
+        return result;
+    }
+    result.ok = true;
+    result.reason = "ok";
+    return result;
+}
+
 inline ScanResult FindAddMsg(const std::vector<CodeRange>& executable_ranges) {
     static const Pattern bracket_check = ParsePattern(
         "81 f8-ff 0c 30 00 00 74 ?? "
@@ -287,6 +328,7 @@ inline const char* RoleName(TextRole role) {
         case TextRole::line: return "line";
         case TextRole::name: return "name";
         case TextRole::backlog: return "backlog";
+        case TextRole::ui: return "ui";
         default: return "other";
     }
 }
