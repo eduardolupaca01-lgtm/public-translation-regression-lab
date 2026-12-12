@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -21,7 +20,7 @@ func writeSiglusLivePEFixture(t *testing.T, filename string) {
 	}
 }
 
-func TestSiglusLiveCacheIsExternalAndBoundToGameHashes(t *testing.T) {
+func TestSiglusLiveCacheIsLocalAndBoundToGameHashes(t *testing.T) {
 	withSiglusLiveCache(t)
 	game := t.TempDir()
 	engine := filepath.Join(game, "SiglusEngine.exe")
