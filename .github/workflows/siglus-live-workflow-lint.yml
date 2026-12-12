@@ -4,6 +4,20 @@ on:
   push:
     branches:
       - feature/siglus-live-ra01-probe
+      - fix/ra16-siglus-live-integration-20261211
+    paths:
+      - ".github/workflows/servidor-flash-ra16.yml"
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - ".github/workflows/siglus-live-ra01.yml"
+      - ".github/workflows/siglus-live-workflow-lint.yml"
+  pull_request:
+    branches:
+      - fix/ra16-siglus-live-integration-20261211
+    paths:
+      - ".github/workflows/servidor-flash-ra16.yml"
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - ".github/workflows/siglus-live-ra01.yml"
+      - ".github/workflows/siglus-live-workflow-lint.yml"
   workflow_dispatch:
 
 permissions:
@@ -19,4 +33,4 @@ jobs:
           go-version: "1.23.2"
       - name: Validate SIGLUS and full-server workflow syntax
         run: |
-          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/servidor-v2-real-ia-windows.yml .github/workflows/siglus-live-ra01.yml
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/servidor-v2-real-ia-windows.yml .github/workflows/siglus-live-ra01.yml .github/workflows/servidor-flash-ra16.yml
