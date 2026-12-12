@@ -331,10 +331,23 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
             }
         }
         if (!event.truncated) {
-            g_live.Submit(
-                event.sequence,
-                static_cast<ia::siglus_live::TextRole>(event.role),
-                event.text, event.length);
+            const auto role = static_cast<ia::siglus_live::TextRole>(event.role);
+            const bool first_dialogue = role == ia::siglus_live::TextRole::line &&
+                InterlockedCompareExchange(&g_first_dialogue_wait, 1, 0) == 0;
+            g_live.Submit(event.sequence, role, event.text, event.length);
+            if (first_dialogue && ia::siglus_live::WaitForFirstDialogueTranslation(
+                event, translated, [](const wchar_t* text, std::size_t length,
+                                      std::wstring& output) {
+                    return g_live.TryGet(text, length, output);
+                })) {
+                ReplacementString replacement;
+                if (g_original && replacement.Initialize(translated)) {
+                    event.translated = 1;
+                    QueueCapture(event);
+                    g_original(self, &replacement.value, overflow);
+                    return;
+                }
+            }
         }
         QueueCapture(event);
     }
@@ -413,7 +426,7 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
-    WriteStatus("installed", "async_cache_replace",
+    WriteStatus("installed", "first_dialogue_wait_25s_then_async_cache",
                 g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherInstalled();
     SignalLauncherReady();
