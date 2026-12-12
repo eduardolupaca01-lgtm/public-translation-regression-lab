@@ -38,7 +38,7 @@ Se activa una sola vez cuando el motor presenta el primer diálogo narrativo des
 - Si la traducción llega antes, se muestra el diálogo traducido inmediatamente.
 - Si vence el tiempo o se pulsa ESC, se muestra el texto original y el trabajador continúa procesando en segundo plano.
 
-Este mecanismo es una espera limitada para el primer diálogo visible; **no es una precarga completa de todos los textos de los PCK**. Los textos nuevos posteriores se traducen bajo demanda: una primera aparición puede permanecer en inglés si la respuesta no llega a tiempo, y las apariciones posteriores pueden aprovechar la memoria persistente.
+Este mecanismo es una espera limitada para el primer diálogo visible; **no es una precarga completa de todos los textos de los PCK**. Los textos nuevos posteriores se traducen bajo demanda sin detener el hilo del juego; la primera aparición conserva el original y un redibujado posterior puede mostrar la traducción desde la memoria persistente.
 
 ## Archivos y memoria
 
