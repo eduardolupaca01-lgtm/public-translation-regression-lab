@@ -16,6 +16,8 @@ FetchContent_MakeAvailable(minhook)
 
 enable_testing()
 
+# F10 diagnostics are exercised independently from the live game process.
+
 add_library(siglus-live-hook SHARED siglus_live_hook.cpp)
 target_include_directories(siglus-live-hook PRIVATE .)
 target_link_libraries(siglus-live-hook PRIVATE minhook bcrypt)
