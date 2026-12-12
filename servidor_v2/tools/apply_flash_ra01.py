@@ -46,7 +46,7 @@ def apply(root=ROOT):
             "cmd/servidor/ui_theme_windows.go":(
                 "case iaCmdMenuFlash","iaIsFlashButton(id)","ui.flashStatus","iaCmdFlashRestore"),
             "cmd/servidor/ui_theme_windows_test.go":(
-                'iaCmdMenuFlash: "FLASH"',"TestFlashNavigationIsIndependent"),
+                'iaCmdMenuFlash: "FLASH"',"TestNavigationCaptionAndActiveState","rightOrder := []string"),
         }.get(path,())
         if preintegrated:
             present="".join(source)
