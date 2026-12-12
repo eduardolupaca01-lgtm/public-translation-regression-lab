@@ -57,10 +57,11 @@ def _write_status(root: Path, nonce: str, phase: str, *, warmed: int = 0,
 def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
                     nonce: str, engine: Path, neural_factory,
                     memory_factory, translate_batch, quality) -> None:
-    """Load OPUS and a game-scoped cache before accepting native requests.
+    """Load OPUS tokenizers and a game-scoped cache before accepting native requests.
 
-    The native hook never waits for inference. It serves validated warm-cache
-    hits immediately and submits misses to a background IPC thread.
+    The native hook serves validated warm-cache hits immediately and submits
+    misses to the local sidecar. The native F10 panel reads its live counters
+    from the bridge; this status file is the persistent diagnostic companion.
     """
     if os.name != "nt" or not _valid_nonce(nonce):
         raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
@@ -71,36 +72,52 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
         raise ValueError("IA_SIGLUS_LIVE_ROOT_MISMATCH")
     neural = None
     memory = None
+    counters = {"requests": 0, "translated": 0, "rejected": 0}
+    warmed = 0
+
+    def publish(phase: str, error: str | None = None) -> None:
+        _write_status(
+            live_root, nonce, phase, warmed=warmed,
+            requests=counters["requests"],
+            translated=counters["translated"],
+            rejected=counters["rejected"],
+            error=error,
+        )
+
     try:
         os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
         neural = neural_factory(engine)
         neural.siglus_diagnostics = True
-
-        # Do not load OPUS on the game's startup path. The 25-second
-        # prewarm phase has already populated persistent memory; any cache
-        # miss is translated on this sidecar thread after the game resumes.
-        # Both Japanese and English models therefore remain lazy-loaded here.
         memory = memory_factory(cache_root)
         warmed = write_cache_snapshot(memory, live_root, nonce, quality)
-        _write_status(live_root, nonce, "ready", warmed=warmed)
+        publish("ready")
 
         def translate_one(source: str) -> str | None:
-            rows = translate_batch(neural, memory, [{"id": 1, "text": source}])
+            counters["requests"] += 1
+            try:
+                rows = translate_batch(neural, memory, [{"id": 1, "text": source}])
+            except Exception:
+                counters["rejected"] += 1
+                publish("ready", "IA_SIGLUS_LIVE_TRANSLATION_FAILED")
+                return None
             if not rows or rows[0].get("error"):
+                counters["rejected"] += 1
+                publish("ready", "IA_SIGLUS_LIVE_TRANSLATION_REJECTED")
                 return None
             output = rows[0].get("translated")
             if not isinstance(output, str) or not output or output == source:
+                counters["rejected"] += 1
+                publish("ready", "IA_SIGLUS_LIVE_TRANSLATION_REJECTED")
                 return None
+            counters["translated"] += 1
+            publish("ready")
             return output
 
         run_named_pipe_client(pipe_name, translate_one, connect_timeout=30.0)
-        _write_status(live_root, nonce, "stopped", warmed=warmed)
-    except Exception as exc:
-        # Diagnostics intentionally contain only stable codes, never game text,
-        # model paths or raw exception messages.
-        error = "IA_SIGLUS_LIVE_WORKER_FAILED"
-        _write_status(live_root, nonce, "failed", error=error)
-        raise RuntimeError(error) from None
+        publish("stopped")
+    except Exception:
+        publish("failed", "IA_SIGLUS_LIVE_WORKER_FAILED")
+        raise RuntimeError("IA_SIGLUS_LIVE_WORKER_FAILED") from None
     finally:
         if memory is not None:
             memory.close()
