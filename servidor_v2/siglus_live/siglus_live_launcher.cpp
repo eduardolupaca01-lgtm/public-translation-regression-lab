@@ -256,7 +256,8 @@ bool FindGameEngine(const std::wstring& root, std::wstring& engine) {
     return matches == 1 && FullPath(found, engine);
 }
 
-bool ReadRuntimeFingerprint(const std::wstring& receipt_path, std::wstring& fingerprint) {
+bool ReadRuntimeFingerprint(const std::wstring& receipt_path, std::wstring& fingerprint,
+                            std::wstring& cache_key) {
     HANDLE file = CreateFileW(receipt_path.c_str(), GENERIC_READ,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
@@ -287,9 +288,25 @@ bool ReadRuntimeFingerprint(const std::wstring& receipt_path, std::wstring& fing
     for (std::size_t i = position + 1; i < end; ++i) {
         const unsigned char value = static_cast<unsigned char>(json[i]);
         if (!std::isxdigit(value)) return false;
-        fingerprint.push_back(static_cast<wchar_t>(std::towlower(value)));
+        fingerprint.push_back(static_cast<wchar_t>(std::tolower(value)));
     }
-    return fingerprint.size() == 64;
+    if (fingerprint.size() != 64) return false;
+    const std::string cache_marker = "\\"cache_key\\"";
+    std::size_t cache_position = json.find(cache_marker);
+    if (cache_position == std::string::npos) return false;
+    cache_position = json.find(':', cache_position + cache_marker.size());
+    if (cache_position == std::string::npos) return false;
+    cache_position = json.find('"', cache_position + 1);
+    if (cache_position == std::string::npos) return false;
+    const std::size_t cache_end = json.find('"', cache_position + 1);
+    if (cache_end == std::string::npos || cache_end - cache_position != 65) return false;
+    cache_key.clear();
+    for (std::size_t i = cache_position + 1; i < cache_end; ++i) {
+        const unsigned char value = static_cast<unsigned char>(json[i]);
+        if (!std::isxdigit(value)) return false;
+        cache_key.push_back(static_cast<wchar_t>(std::tolower(value)));
+    }
+    return cache_key.size() == 64;
 }
 
 bool IsOrdinaryCacheDirectory(const std::wstring& path) {
@@ -338,14 +355,15 @@ int wmain(int argc, wchar_t** argv) {
             return 2;
         }
         std::wstring fingerprint;
+        std::wstring cache_key;
         const std::wstring receipt = adapter_directory + L"\\\\install-v1.json";
-        if (!ReadRuntimeFingerprint(receipt, fingerprint)) {
+        if (!ReadRuntimeFingerprint(receipt, fingerprint, cache_key)) {
             std::wcerr << L"SIGLUS_LIVE_INSTALL_RECEIPT_INVALID_OR_NOT_ACTIVE\\n";
             return 2;
         }
         worker = adapter_directory + L"\\\\runtime\\\\" + fingerprint +
             L"\\\\engine\\\\IATraductoraSiglus.exe";
-        cache_root = adapter_directory + L"\\\\.local";
+        cache_root = adapter_directory + L"\\\\.local\\\\" + cache_key;
         if (!FullPath(worker, worker) || !FullPath(cache_root, cache_root)) {
             std::wcerr << L"SIGLUS_LIVE_LOCAL_PATH_INVALID\\n";
             return 2;
