@@ -1,0 +1,42 @@
+#include "siglus_countdown.h"
+
+#include <iostream>
+#include <string>
+
+using ia::siglus_live::FormatStatusOverlayText;
+using ia::siglus_live::SiglusOverlaySnapshot;
+
+int main() {
+    SiglusOverlaySnapshot snapshot{};
+    snapshot.panel_open = true;
+    snapshot.hook = L"Activo";
+    snapshot.opus = L"Conectado";
+    snapshot.captured = 12;
+    snapshot.shown = 9;
+    snapshot.pending = 2;
+    snapshot.errors = 1;
+    snapshot.cache_entries = 140;
+    snapshot.translated = 7;
+    snapshot.cache_hits = 5;
+
+    const std::wstring panel = FormatStatusOverlayText(snapshot);
+    const bool panel_ok =
+        panel.find(L"Hook: Activo") != std::wstring::npos &&
+        panel.find(L"OPUS: Conectado") != std::wstring::npos &&
+        panel.find(L"Capturados: 12") != std::wstring::npos &&
+        panel.find(L"Mostrados: 9") != std::wstring::npos &&
+        panel.find(L"Pendientes: 2") != std::wstring::npos &&
+        panel.find(L"Errores: 1") != std::wstring::npos &&
+        panel.find(L"Memoria: 140") != std::wstring::npos &&
+        panel.find(L"Nuevas: 7") != std::wstring::npos &&
+        panel.find(L"Desde caché: 5") != std::wstring::npos;
+
+    snapshot.panel_open = false;
+    snapshot.label = L"IA Traductora | F10";
+    const std::wstring compact = FormatStatusOverlayText(snapshot);
+    const bool compact_ok = compact == snapshot.label;
+
+    std::cout << (panel_ok ? "PASS " : "FAIL ") << "diagnostic_panel_contains_live_metrics\n";
+    std::cout << (compact_ok ? "PASS " : "FAIL ") << "compact_indicator_remains_visible\n";
+    return panel_ok && compact_ok ? 0 : 1;
+}
