@@ -90,6 +90,10 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("siglus-live-module-wait-test", cmake)
         self.assertIn("panel_test.cpp", cmake)
         self.assertIn("siglus-live-panel-test", cmake)
+        self.assertIn("text_filter_test.cpp", cmake)
+        self.assertIn("siglus-live-text-filter-test", cmake)
+        self.assertIn("translation_wait_test.cpp", cmake)
+        self.assertIn("siglus-live-translation-wait-test", cmake)
 
 
 if __name__ == "__main__":
