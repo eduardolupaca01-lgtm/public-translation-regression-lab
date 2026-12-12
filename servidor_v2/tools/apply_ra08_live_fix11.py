@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compose Fix10, apply exact-context Fix11, and verify the complete receipt."""
+"""Compose Fix10, apply exact-context Fix11, and verify the complete receipt.
+
+Patch hunks are anchored by unique context, not stale line numbers from older overlays.
+"""
 from __future__ import annotations
 import hashlib
 import json
