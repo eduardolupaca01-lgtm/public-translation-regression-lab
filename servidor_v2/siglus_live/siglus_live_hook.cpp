@@ -49,7 +49,7 @@ struct CaptureEvent {
 };
 
 using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
-using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
+using TextRenderFunction = std::uint32_t(__thiscall*)(void*, const void*, BOOL);
 
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
@@ -474,9 +474,9 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
     if (g_original) g_original(self, source, overflow);
 }
 
-void __fastcall CaptureTextRender(void* self, void* /*edx*/,
+std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
                                   const void* context, BOOL draw_mode) {
-    if (!g_text_render_original || !self) return;
+    if (!g_text_render_original || !self) return 0;
 
     CaptureEvent event{};
     const auto* string_object =
@@ -484,8 +484,7 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
     if (!ReadEngineString(string_object, event) || event.truncated ||
         !ia::siglus_live::HasTranslatableText(event.text, event.length) ||
         g_live.IsKnownTranslation(event.text, event.length)) {
-        g_text_render_original(self, context, draw_mode);
-        return;
+        return g_text_render_original(self, context, draw_mode);
     }
 
     std::wstring translated;
@@ -502,9 +501,19 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
                 InterlockedIncrement(&g_displayed);
                 RefreshStatusOverlay();
             }
-            g_text_render_original(self, context, draw_mode);
-            WriteMemory(string_slot, &previous, sizeof(previous));
-            return;
+            const auto result =
+                g_text_render_original(self, context, draw_mode);
+            const bool restored =
+                WriteMemory(string_slot, &previous, sizeof(previous));
+            if (!restored) {
+                // Keep the heap buffer alive rather than leave a dangling
+                // pointer in the engine's std::wstring object.
+                replacement.allocated = nullptr;
+                WriteStatus("text_render_restore_failed",
+                    "engine_wstring_restore_failed_after_translation",
+                    0, 0);
+            }
+            return result;
         }
     } else {
         const auto sequence = static_cast<std::uint32_t>(
@@ -516,7 +525,7 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
         }
     }
 
-    g_text_render_original(self, context, draw_mode);
+    return g_text_render_original(self, context, draw_mode);
 }
 
 bool RegisterPrivateGameFont() {
