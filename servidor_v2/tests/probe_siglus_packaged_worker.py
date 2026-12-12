@@ -73,7 +73,9 @@ def main() -> int:
                                  text=True, timeout=30, check=False)
         if version.returncode != 0 or "0.5.10" not in (version.stdout + version.stderr):
             raise SystemExit("IA_SIGLUS_PACKAGED_CLI_VERSION_INVALID")
-        models = root / "models"
+        # Keep extracted sources separate from worker.parent/"models";
+        # the real-worker probe copies them into the worker-owned model directory.
+        models = root / "source-models"
         for name, raw in payload.items():
             if name.startswith("models/"):
                 destination = models / Path(*Path(name).parts[1:])

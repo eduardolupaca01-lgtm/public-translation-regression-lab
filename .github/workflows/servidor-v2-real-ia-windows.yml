@@ -54,8 +54,11 @@ on:
       - "servidor_v2/cmd/servidor/siglus_live*.go"
       - "servidor_v2/worker/siglus_live*.py"
       - "servidor_v2/tests/test_siglus*.py"
+      - "servidor_v2/tests/probe_siglus_real_worker.py"
+      - "servidor_v2/tests/probe_siglus_packaged_worker.py"
       - "servidor_v2/tests/test_pack_siglus_assets.py"
       - "servidor_v2/tests/probe_siglus_real_worker.py"
+      - "servidor_v2/tests/probe_siglus_packaged_worker.py"
       - "servidor_v2/tools/extract_verified_rpg_models.py"
       - "servidor_v2/tests/test_rpg_model_source.py"
   pull_request:
