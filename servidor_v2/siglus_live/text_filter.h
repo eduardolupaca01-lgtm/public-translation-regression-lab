@@ -27,21 +27,21 @@ inline bool HasTranslatableText(const wchar_t* text, std::size_t length) {
 
         // Siglus control/escape tokens: \n, \V[12], \\command, etc.
         if (value == L'\\') {
-            if (i + 1 < length) {
-                ++i;
-                if (IsAsciiLetter(text[i])) {
-                    while (i + 1 < length && IsAsciiLetter(text[i + 1])) ++i;
-                    if (i + 1 < length && text[i + 1] == L'[') {
-                        std::size_t end = i + 2;
-                        while (end < length && end - (i + 2) <= 80 &&
-                               text[end] != L']' && text[end] != L'\r' &&
-                               text[end] != L'\n') {
-                            ++end;
-                        }
-                        if (end < length && text[end] == L']') i = end;
+            std::size_t token = i + 1;
+            if (token < length && text[token] == L'\\') ++token;
+            if (token < length && IsAsciiLetter(text[token])) {
+                while (token + 1 < length && IsAsciiLetter(text[token + 1])) ++token;
+                if (token + 1 < length && text[token + 1] == L'[') {
+                    std::size_t end = token + 2;
+                    while (end < length && end - (token + 2) <= 80 &&
+                           text[end] != L']' && text[end] != L'\r' &&
+                           text[end] != L'\n') {
+                        ++end;
                     }
+                    if (end < length && text[end] == L']') token = end;
                 }
             }
+            if (token < length) i = token;
             continue;
         }
 
