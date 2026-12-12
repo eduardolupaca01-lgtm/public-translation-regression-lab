@@ -2,6 +2,7 @@
 #include "pipe_bridge.h"
 #include "siglus_countdown.h"
 #include "text_filter.h"
+#include "text_object_layout.h"
 
 #include <windows.h>
 #include <intrin.h>
@@ -25,17 +26,7 @@ namespace {
 constexpr std::size_t kMaxTextChars = 2048;
 constexpr std::size_t kQueueCapacity = 128;
 
-struct MsvcWString32 {
-    union Storage {
-        wchar_t local[8];
-        const wchar_t* heap;
-    } storage;
-    std::uint32_t size;
-    std::uint32_t capacity;
-};
-
-static_assert(sizeof(MsvcWString32) == 24,
-              "Unexpected x86 MSVC std::wstring layout");
+using ia::siglus_live::MsvcWString32;
 
 struct CaptureEvent {
     std::uint32_t sequence = 0;
@@ -49,7 +40,7 @@ struct CaptureEvent {
 };
 
 using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
-using TextRenderFunction = std::uint32_t(__thiscall*)(void*, const void*, BOOL);
+using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
 
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
@@ -77,6 +68,7 @@ volatile LONG g_displayed = 0;
 volatile LONG g_overlay_errors = 0;
 volatile LONG g_hook_installed = 0;
 volatile LONG g_text_render_hook_installed = 0;
+volatile LONG g_text_render_unreadable_reported = 0;
 volatile LONG g_ui_captured = 0;
 volatile LONG g_ui_displayed = 0;
 std::wstring g_log_path;
@@ -123,13 +115,17 @@ bool ReadMemory(const void* source, void* destination, std::size_t size) {
                              size, &read) != FALSE && read == size;
 }
 
-bool ReadTextObjectString(const void* object, CaptureEvent& event,
-                          MsvcWString32& value_copy) {
-    if (!object) return false;
+bool ReadTextObjectString(const void* context, CaptureEvent& event,
+                          MsvcWString32& value_copy,
+                          MsvcWString32*& value_slot) {
+    if (!context) return false;
     __try {
-        const auto* value = reinterpret_cast<const MsvcWString32*>(
-            reinterpret_cast<const std::uint8_t*>(object) + 0x28);
-        value_copy = *value;
+        // The verified renderer receives a context object as arg1. Its
+        // +0x44 field points to the MSVC std::wstring being rendered.
+        // The renderer's this+0x28 field is glyph stride, not a string.
+        value_slot = ia::siglus_live::TextRenderStringSlot(context);
+        if (!value_slot) return false;
+        value_copy = *value_slot;
         if (value_copy.size == 0 || value_copy.size > 65536 ||
             value_copy.capacity < value_copy.size ||
             value_copy.capacity > 1'000'000) return false;
@@ -153,16 +149,16 @@ bool ReadTextObjectString(const void* object, CaptureEvent& event,
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        value_slot = nullptr;
         return false;
     }
 }
 
-bool WriteTextObjectString(void* object, const MsvcWString32& value) {
-    if (!object) return false;
+bool WriteTextObjectString(MsvcWString32* value_slot,
+                           const MsvcWString32& value) {
+    if (!value_slot) return false;
     __try {
-        auto* slot = reinterpret_cast<MsvcWString32*>(
-            reinterpret_cast<std::uint8_t*>(object) + 0x28);
-        *slot = value;
+        *value_slot = value;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -502,16 +498,27 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
     if (g_original) g_original(self, source, overflow);
 }
 
-std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
+void __fastcall CaptureTextRender(void* self, void* /*edx*/,
                                   const void* context, BOOL draw_mode) {
-    if (!g_text_render_original || !self) return 0;
+    if (!g_text_render_original || !self) return;
 
     CaptureEvent event{};
     MsvcWString32 previous{};
-    if (!ReadTextObjectString(self, event, previous) || event.truncated ||
+    MsvcWString32* string_slot = nullptr;
+    if (!ReadTextObjectString(context, event, previous, string_slot)) {
+        if (InterlockedCompareExchange(&g_text_render_unreadable_reported, 1, 0) == 0) {
+            WriteStatus("text_render_context_unreadable",
+                "context_plus_0x44_not_a_valid_msvc_wstring_pointer",
+                g_text_render_scan.text_render_rva, 0);
+        }
+        g_text_render_original(self, context, draw_mode);
+        return;
+    }
+    if (event.truncated ||
         !ia::siglus_live::HasTranslatableText(event.text, event.length) ||
         g_live.IsKnownTranslation(event.text, event.length)) {
-        return g_text_render_original(self, context, draw_mode);
+        g_text_render_original(self, context, draw_mode);
+        return;
     }
 
     event.callsite_rva = g_text_render_scan.text_render_rva;
@@ -521,7 +528,7 @@ std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
     if (g_live.TryGetForRender(event.text, event.length, translated)) {
         ReplacementString replacement;
         if (replacement.Initialize(translated) &&
-            WriteTextObjectString(self, replacement.value)) {
+            WriteTextObjectString(string_slot, replacement.value)) {
             if (g_live.MarkRendered(event.text, event.length)) {
                 event.translated = 1;
                 InterlockedIncrement(&g_ui_displayed);
@@ -529,17 +536,16 @@ std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
                 QueueCapture(event);
                 RefreshStatusOverlay();
             }
-            const auto result =
-                g_text_render_original(self, context, draw_mode);
-            if (!WriteTextObjectString(self, previous)) {
+            g_text_render_original(self, context, draw_mode);
+            if (!WriteTextObjectString(string_slot, previous)) {
                 // Do not free a heap buffer that may still be referenced by
                 // the engine if restoring its original string ever fails.
                 replacement.allocated = nullptr;
                 WriteStatus("text_render_restore_failed",
                     "engine_wstring_restore_failed_after_translation",
-                    0, 0);
+                    g_text_render_scan.text_render_rva, 0);
             }
-            return result;
+            return;
         }
     } else {
         event.sequence = static_cast<std::uint32_t>(
@@ -553,7 +559,7 @@ std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
         }
     }
 
-    return g_text_render_original(self, context, draw_mode);
+    g_text_render_original(self, context, draw_mode);
 }
 
 bool RegisterPrivateGameFont() {
