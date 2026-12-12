@@ -91,7 +91,9 @@ If a game build introduces an AddMsg call site that is not in the role signature
 
 El botón **2. INSTALAR TRADUCTOR** solo verifica el juego, prepara el runtime OPUS, copia el launcher, hook y licencia, y comprueba las huellas SHA-256. No ejecuta `siglusWarmLiveCache`, no extrae todos los `Scene*.pck` y no hace una precarga de escenas. Esto evita que el instalador permanezca ocupado traduciendo archivos durante muchos minutos.
 
-El juego conserva su menú principal normal. Cuando aparece el primer diálogo narrativo sin traducción, el hook envía ese texto a OPUS y muestra un contador de hasta 25 segundos. **ESC** permite continuar con el original. Los mensajes nuevos posteriores esperan hasta 8 segundos; si OPUS no responde a tiempo, se conserva el original y la memoria puede aprovechar la traducción cuando llegue o en una aparición posterior.
+El juego conserva su menú principal normal. Cuando aparece el primer diálogo narrativo sin traducción, el hook envía ese texto a OPUS y muestra un contador de hasta 25 segundos. **ESC** permite continuar con el original. Los mensajes nuevos posteriores esperan como máximo 8 segundos mientras la solicitud siga activa. Si el trabajador rechaza el texto o termina sin una traducción válida, el hook deja de esperar inmediatamente y conserva el original.
+
+Las cadenas formadas solo por puntuación, puntos suspensivos, espacios o controles de formato (por ejemplo, `· · ·`, `\\V[12]` o `%04d`) pasan directamente al motor: no se envían a OPUS ni bloquean el avance. El texto real entre comillas se conserva como contenido traducible; si no está en caché, su primera aparición todavía puede esperar a que OPUS termine. Esta beta aún no tiene una precarga completa de `Scene*.pck` al iniciar el juego.
 
 El indicador compacto permanece en la esquina superior derecha. **F10** abre y cierra un panel con estado del hook y OPUS, textos capturados y mostrados, cola pendiente, errores, memoria, nuevas traducciones, aciertos de caché y cantidad de call-sites no clasificados que se han tratado como texto de diálogo. El panel no muestra el contenido privado de los diálogos.
 
