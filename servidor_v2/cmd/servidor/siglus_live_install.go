@@ -501,7 +501,7 @@ func siglusVerifyLiveInstallation(engineEXE string, pkg *packageReader) (
 	if err != nil {
 		return "", "", "", "", "", err
 	}
-	worker, cli, _, _, err = siglusEnsureLiveRuntime(pkg)
+	worker, cli, _, _, err = siglusEnsureLiveRuntime(detection.Root, pkg)
 	if err != nil {
 		return "", "", "", "", "", err
 	}
