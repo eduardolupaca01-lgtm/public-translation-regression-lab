@@ -76,9 +76,9 @@ bool WaitForFirstDialogueTranslation(const Event& event,
     constexpr DWORD minimum_visible_ms = 1200;
 
     const RECT bounds = SiglusOverlayBounds();
-    const int minimum_x = bounds.left + 8;
-    const int maximum_x = (std::max)(minimum_x, bounds.right - width - 8);
-    const int x = (std::max)(minimum_x, maximum_x);
+    const int minimum_x = static_cast<int>(bounds.left) + 8;
+    const int right_limit = static_cast<int>(bounds.right) - width - 8;
+    const int x = (std::max)(minimum_x, right_limit);
     const int y = bounds.top + 8;
 
     HWND overlay = CreateWindowExW(

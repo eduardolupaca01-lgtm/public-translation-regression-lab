@@ -44,7 +44,7 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
     def test_countdown_is_anchored_to_game_top_right_and_visible(self):
         countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
         self.assertIn("EnumWindows", countdown)
-        self.assertIn("bounds.right - width - 8", countdown)
+        self.assertIn("static_cast<int>(bounds.right) - width - 8", countdown)
         self.assertIn("minimum_visible_ms = 1200", countdown)
         self.assertIn("IA Traductora: %lu s", countdown)
 
