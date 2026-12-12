@@ -172,6 +172,15 @@ public:
     const std::wstring& LiveRoot() const { return live_root_; }
     const std::wstring& Nonce() const { return nonce_; }
 
+    bool IsPending(const wchar_t* source, std::size_t length) {
+        if (!source || length == 0 || length > 2048) return false;
+        const std::wstring key(source, length);
+        AcquireSRWLockShared(&queue_lock_);
+        const bool pending = queued_.find(key) != queued_.end();
+        ReleaseSRWLockShared(&queue_lock_);
+        return pending;
+    }
+
     LiveBridgeStats GetStats() {
         LiveBridgeStats stats{};
         AcquireSRWLockShared(&cache_lock_);
