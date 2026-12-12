@@ -121,8 +121,15 @@ func TestSiglusLiveInstallVerifyAndRestoreKeepsGameOriginal(t *testing.T) {
 			t.Fatalf("verified runtime file is missing: %s", filename)
 		}
 	}
-	if strings.HasPrefix(cacheRoot, root) {
-		t.Fatalf("translation cache must stay outside the game: %s", cacheRoot)
+	relativeCache, relErr := filepath.Rel(root, cacheRoot)
+	if relErr != nil || relativeCache == ".." || strings.HasPrefix(relativeCache, ".."+string(os.PathSeparator)) {
+		t.Fatalf("translation cache must stay inside the game folder: %s", cacheRoot)
+	}
+	for _, filename := range []string{worker, cli} {
+		relative, pathErr := filepath.Rel(root, filename)
+		if pathErr != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+			t.Fatalf("SIGLUS runtime must stay inside the game folder: %s", filename)
+		}
 	}
 	if filepath.Base(launcher) != siglusLiveLauncherName ||
 		filepath.Base(hook) != siglusLiveHookName {
