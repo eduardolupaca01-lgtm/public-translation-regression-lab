@@ -1,7 +1,9 @@
 #include <windows.h>
 #include <tlhelp32.h>
+#include <bcrypt.h>
 
 #include <cstdint>
+#include <cstring>
 #include <cwchar>
 #include <iostream>
 #include <string>
@@ -224,6 +226,173 @@ bool IsOrdinaryCacheDirectory(const std::wstring& path) {
     return attributes != INVALID_FILE_ATTRIBUTES &&
            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+}
+
+bool ReadJsonString(const std::string& json, const char* key, std::string& value) {
+    const std::string marker = std::string("\"") + key + "\"";
+    std::size_t position = json.find(marker);
+    if (position == std::string::npos) return false;
+    position = json.find(':', position + marker.size());
+    if (position == std::string::npos) return false;
+    position = json.find('"', position + 1);
+    if (position == std::string::npos) return false;
+    value.clear();
+    for (std::size_t i = position + 1; i < json.size(); ++i) {
+        const char ch = json[i];
+        if (ch == '"') return true;
+        if (ch == '\\') {
+            if (++i >= json.size()) return false;
+            const char escaped = json[i];
+            if (escaped != '"' && escaped != '\\' && escaped != '/') return false;
+            value.push_back(escaped);
+        } else {
+            if (static_cast<unsigned char>(ch) < 0x20) return false;
+            value.push_back(ch);
+        }
+    }
+    return false;
+}
+
+bool IsHexDigest(const std::string& value) {
+    if (value.size() != 64) return false;
+    for (unsigned char ch : value) {
+        if (!((ch >= '0' && ch <= '9') ||
+              (ch >= 'a' && ch <= 'f') ||
+              (ch >= 'A' && ch <= 'F'))) return false;
+    }
+    return true;
+}
+
+bool IsSafeEngineName(const std::string& value) {
+    if (value.size() < 16 || value.rfind("SiglusEngine", 0) != 0 ||
+        value.find_first_of("/\\:") != std::string::npos ||
+        value.size() < 4 || _stricmp(value.c_str() + value.size() - 4, ".exe") != 0) {
+        return false;
+    }
+    for (unsigned char ch : value) {
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.')) {
+            return false;
+        }
+    }
+    return value.find("..") == std::string::npos;
+}
+
+bool ReadFileBounded(const std::wstring& filename, std::string& contents,
+                     DWORD maximum_bytes) {
+    HANDLE file = CreateFileW(filename.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0 ||
+        size.QuadPart > maximum_bytes) {
+        CloseHandle(file);
+        return false;
+    }
+    contents.resize(static_cast<std::size_t>(size.QuadPart));
+    DWORD read = 0;
+    const bool ok = ReadFile(file, contents.data(),
+        static_cast<DWORD>(contents.size()), &read, nullptr) != FALSE &&
+        read == contents.size();
+    CloseHandle(file);
+    return ok;
+}
+
+bool Sha256File(const std::wstring& filename, std::string& digest) {
+    HANDLE file = CreateFileW(filename.c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    DWORD object_length = 0, result_length = 0, hash_length = 0;
+    std::vector<unsigned char> object;
+    std::vector<unsigned char> output;
+    bool ok = BCryptOpenAlgorithmProvider(
+        &algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0;
+    if (ok) ok = BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH,
+        reinterpret_cast<PUCHAR>(&object_length), sizeof(object_length),
+        &result_length, 0) >= 0;
+    if (ok) ok = BCryptGetProperty(algorithm, BCRYPT_HASH_LENGTH,
+        reinterpret_cast<PUCHAR>(&hash_length), sizeof(hash_length),
+        &result_length, 0) >= 0 && hash_length == 32;
+    if (ok) {
+        object.resize(object_length);
+        output.resize(hash_length);
+        ok = BCryptCreateHash(algorithm, &hash, object.data(), object_length,
+            nullptr, 0, 0) >= 0;
+    }
+
+    std::vector<unsigned char> buffer(1024 * 1024);
+    while (ok) {
+        DWORD read = 0;
+        if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()),
+                      &read, nullptr)) {
+            ok = false;
+            break;
+        }
+        if (read == 0) break;
+        ok = BCryptHashData(hash, buffer.data(), read, 0) >= 0;
+    }
+    if (ok) ok = BCryptFinishHash(hash, output.data(), hash_length, 0) >= 0;
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    CloseHandle(file);
+    if (!ok) return false;
+
+    static const char hex[] = "0123456789abcdef";
+    digest.clear();
+    digest.reserve(64);
+    for (unsigned char byte : output) {
+        digest.push_back(hex[(byte >> 4) & 0x0f]);
+        digest.push_back(hex[byte & 0x0f]);
+    }
+    return digest.size() == 64;
+}
+
+bool ReadInstalledLaunchConfig(const std::wstring& game_directory,
+                               std::wstring& engine,
+                               std::wstring& worker,
+                               std::wstring& cache_root) {
+    const std::wstring receipt_path =
+        game_directory + L"IA Traductora\\SIGLUS\\install-v1.json";
+    std::string json, schema, state, engine_name, engine_sha, fingerprint, cache_key;
+    if (!ReadFileBounded(receipt_path, json, 128 * 1024) ||
+        !ReadJsonString(json, "schema", schema) ||
+        !ReadJsonString(json, "state", state) ||
+        !ReadJsonString(json, "engine_name", engine_name) ||
+        !ReadJsonString(json, "engine_sha256", engine_sha) ||
+        !ReadJsonString(json, "runtime_fingerprint", fingerprint) ||
+        !ReadJsonString(json, "cache_key", cache_key) ||
+        schema != "ia-siglus-live-install-v1" || state != "active" ||
+        !IsSafeEngineName(engine_name) || !IsHexDigest(engine_sha) ||
+        !IsHexDigest(fingerprint) || !IsHexDigest(cache_key)) {
+        return false;
+    }
+
+    const std::wstring wide_name(engine_name.begin(), engine_name.end());
+    if (!FullPath(game_directory + wide_name, engine) || !Is32BitPe(engine)) return false;
+    std::string actual_engine_sha;
+    if (!Sha256File(engine, actual_engine_sha) ||
+        _stricmp(actual_engine_sha.c_str(), engine_sha.c_str()) != 0) return false;
+
+    DWORD needed = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
+    if (needed == 0 || needed > 32767) return false;
+    std::vector<wchar_t> local_app_data(needed);
+    DWORD copied = GetEnvironmentVariableW(
+        L"LOCALAPPDATA", local_app_data.data(),
+        static_cast<DWORD>(local_app_data.size()));
+    if (copied == 0 || copied >= local_app_data.size()) return false;
+    const std::wstring local_root(local_app_data.data(), copied);
+    const std::wstring wide_fingerprint(fingerprint.begin(), fingerprint.end());
+    const std::wstring wide_cache_key(cache_key.begin(), cache_key.end());
+    const std::wstring worker_path = local_root +
+        L"\\IA Traductora\\Siglus\\" + wide_fingerprint +
+        L"\\engine\\IATraductoraSiglus.exe";
+    const std::wstring cache_path = local_root +
+        L"\\IA Traductora\\SiglusBeta\\" + wide_cache_key;
+    if (!FullPath(worker_path, worker) || !FullPath(cache_path, cache_root)) return false;
+    return IsSupportedWorkerPe(worker) && IsOrdinaryCacheDirectory(cache_root);
 }
 
 } // namespace
