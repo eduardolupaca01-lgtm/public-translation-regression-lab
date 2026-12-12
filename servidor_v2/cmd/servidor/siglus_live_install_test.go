@@ -171,6 +171,30 @@ func TestSiglusLiveInstallVerifyAndRestoreKeepsGameOriginal(t *testing.T) {
 	}
 }
 
+func TestSiglusLiveInstallReportsProgressStages(t *testing.T) {
+	withSiglusLiveCache(t)
+	_, engine, _ := siglusLiveTestGame(t)
+	pkg := siglusLiveTestPackage(t)
+	defer pkg.Close()
+	var stages []string
+	if err := siglusInstallLiveWithProgress(engine, pkg, func(stage string) {
+		stages = append(stages, stage)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(stages, "\n")
+	for _, expected := range []string{
+		"Verificando SiglusEngine.exe",
+		"Preparando runtime OPUS",
+		"Copiando launcher, hook y licencia",
+		"Verificando archivos instalados",
+	} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("missing install progress stage %q in %q", expected, joined)
+		}
+	}
+}
+
 func TestSiglusLiveInstallRejectsForeignLauncher(t *testing.T) {
 	withSiglusLiveCache(t)
 	root, engine, _ := siglusLiveTestGame(t)
