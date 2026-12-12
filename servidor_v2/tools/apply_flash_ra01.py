@@ -50,6 +50,10 @@ def apply(root=ROOT):
                 if line[:1] not in (" ","-","+"):raise RuntimeError("FLASH_RA01_PATCH_LINE")
             if len(before)!=oldn or len(after)!=newn:
                 raise RuntimeError("FLASH_RA01_PATCH_HUNK_COUNTS:"+path)
+            # The branch already contains the Flash UI controls, together with
+            # the newer SRPG/SIGLUS menu. Do not reapply an older UI patch over it.
+            if path=="cmd/servidor/ui_windows.go":
+                continue
             # Older overlays add lines above these patch hunks. Apply by exact,
             # unique context after the previous hunk, not by stale line numbers.
             matches=[index for index in range(cursor,len(source)-oldn+1)
