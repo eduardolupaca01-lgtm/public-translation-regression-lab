@@ -111,22 +111,22 @@ The uploaded `SceneEN.pck` was inspected without writing to the game files. SHA-
 - Scene: `seen01003`; embedded source comment identifies script ID `2002`.
 - Its compiled string table contains `Use something she likes` at string index 71 and `Use something she dislikes` at index 72.
 - The recovered source uses `SELBTN` for these choices. The engine API profile defines `global.selbtn` as command code 76, with related `selbtn_ready` (126) and `selbtn_cancel` (77).
-- These strings are not being delivered through the current `msg::add_msg` hook. Type-3 extraction can find them, but that alone does not make the live UI replace them. The next native investigation must identify the `global.selbtn` dispatch or the lower-level text-rendering function in the user's exact `SiglusEngine_SteamEN.exe`.
+- These strings do not enter the `msg::add_msg` hook. The current branch now adds a second high-level text-object renderer hook intended to cover `global.selbtn` UI strings. Its signature matches once in the user's exact engine; whether the real `SELBTN` widgets use this renderer still needs a live-game test with the separate F10 UI counters.
 
 ### Mappie uses both dynamic labels and image assets
 
 - The compiled map scene `sys40_mp50_01003_m00` contains repeated `Forest` and `Forest Trees` strings.
 - Its recovered source uses `@note("Forest","")`. The macro forwards to `@MpNoteSet`, which calls `farcall(sys40_mp30,41,...)`; this is a separate map-note text path, not `msg::add_msg`.
 - The Mappie source creates the help object from `mp_help00.g00`, the hint object from `mp_hint00.g00`, and the explanation objects from `mp_setu00.g00` and `mp_setu01.g00`. These are image assets, so text baked into those images requires OCR/recomposition or a separately rendered replacement, not the dialogue hook.
-- The G00 archive's `md5.txt` index lists 4,145 graphics and supplies hashes for these resources. The loose G00 payloads still need to be inspected; the uploaded multipart RAR could not yet be traversed past its first volume by the available archive reader.
+- The supplied `g00/md5.txt` index lists 4,145 graphics and records these hashes: `mp_help00.g00` 4697e751f83a7d3e89cbe0c92ae91d89; `mp_hint00.g00` 2ddb13540d170b1170a47dede76bd09a; `mp_setu00.g00` cf85731c5ed700e969dac66b57e61586; `mp_setu01.g00` dd3759ded855f9d86a4931675ff18bd3. These four payloads were not found in either uploaded G00 volume or the 12 uploaded main-game RAR volumes; the index is not the image data itself. They are still needed for visual/OCR inspection.
 
 ### OMV/KFX movie subtitles are a separate visual layer
 
-The recovered source's `$en_mov_play_wait` helper creates an OMV movie object for `$video_name` and a second KFX movie object for `$video_name + "_kfx"`. The extracted `ed00.omv` and `ed00_kfx.omv` samples contain Theora Ogg streams at 1280x720 and 1280x960 respectively; the KFX stream visibly carries subtitle text as pixels. The two quote lines in the user's screenshots have not yet been matched to a particular movie. They were not found in the decoded scene string tables or recovered source scripts, so the exact movie/asset remains unconfirmed.
+The recovered source's `$en_mov_play_wait` helper creates an OMV movie object for `$video_name` and a second KFX movie object for `$video_name + "_kfx"`. The opening scene `sys50_ef00_ev10.ss` calls `$en_mov_play_wait("op00", "op00", ...)`; the MOV archive listing contains `mov/op00.omv` (432,961,932 bytes) and `mov/op00_kfx.omv` (27,308,065 bytes). The two quote lines in the user's screenshots are absent from the decoded scene/source text and likely belong to the KFX overlay, but their frames have not yet been visually inspected. The OMV/KFX payloads have not been extracted from the solid multi-volume archive in this analysis.
 
 ### Required next evidence
 
-To implement and validate the native choice/map text path, obtain the exact `SiglusEngine_SteamEN.exe` from this installation (the screenshot shows approximately 9.16 MB). To inspect the Mappie image text, provide the loose `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, and `mp_setu01.g00` files, or an extracted `g00` folder. To identify the opening quote video, provide a file listing of the loose `mov` folder or the corresponding `op00`/`op01` OMV/KFX or WMV/MPG assets. No game executable, PCK, G00 or movie asset was modified during this analysis.
+The engine executable has already been recovered from the earlier uploaded game archive and statically checked; it does not need to be uploaded again. The remaining visual assets needed are the loose `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, and `mp_setu01.g00` files (or the missing G00 volume(s)), plus the loose `mov/op00_kfx.omv` file so the two opening quote lines can be matched to frames and tested for OCR/recomposition. The user-supplied originals remain untouched.
 
 
 ### Asynchronous native text-object renderer (newly implemented; real-game validation pending)
