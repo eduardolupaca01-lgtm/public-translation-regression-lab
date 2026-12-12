@@ -19,7 +19,7 @@ The selected, closed game folder must contain the Siglus engine executable and a
 - Japanese text is routed to OPUS Japanese-to-Spanish.
 - English text is routed to OPUS English-to-Spanish.
 - Mixed-language dialogue is classified per chunk, so Japanese and English fragments can use their respective models.
-- Only text-map kinds 1 (dialogue) and 2 (speaker name) are translated in this first beta.
+- The text-map reader accepts kinds 1 (dialogue), 2 (speaker name), and 3 (other script/UI text) for cache preparation. This does not guarantee that every kind-3 element is visible to the LIVE hook: runtime substitution still depends on the engine routing that string through `msg::add_msg`.
 - Format placeholders, escape sequences, tags, line breaks and variables are protected and restored after translation.
 
 ## Limits and long games
@@ -46,7 +46,7 @@ A mod/overlay folder containing only SiglusEngine, Gameexe*.dat and loose g00/bm
 
 ## Current beta scope
 
-The first beta translates dialogue and speaker names from scene DAT files. It does not yet translate `Gameexe*.dat`, menus/configuration, image assets, audio, video, or other kind-3 text. In particular, the supplied mod's `GameexeEN.dat` is not translated in this beta; only dialogue and speaker-name strings inside the base game's scene archive are in scope. These other resources require separate format-aware handling.
+The current LIVE beta translates text that reaches the native `msg::add_msg` hook. The scene-map parser now accepts kind-3 rows as well as dialogue and speaker names, but the installer no longer runs a full PCK prewarm. Menus, choices, notifications, `Gameexe*.dat`, G00/BMP images, audio, and video are not declared fully covered until each path is verified in the real game. Text rendered outside `msg::add_msg` needs a separate format-aware hook or asset treatment.
 
 ## Build and attribution
 
