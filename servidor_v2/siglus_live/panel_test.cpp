@@ -38,7 +38,46 @@ int main() {
     const std::wstring compact = FormatStatusOverlayText(snapshot);
     const bool compact_ok = compact == snapshot.label;
 
+    struct WaitEvent {
+        const wchar_t* text;
+        std::size_t length;
+    };
+    const WaitEvent wait_event{L"\"quoted\"", 8};
+    std::wstring ignored;
+    int rejected_lookups = 0;
+    const ULONGLONG reject_started = GetTickCount64();
+    const bool rejected_wait_result = ia::siglus_live::WaitForLiveTranslation(
+        wait_event, ignored,
+        [&](const wchar_t*, std::size_t, std::wstring&) {
+            ++rejected_lookups;
+            return false;
+        },
+        [](const wchar_t*, std::size_t) { return false; },
+        8000);
+    const ULONGLONG reject_elapsed = GetTickCount64() - reject_started;
+    const bool rejection_is_immediate =
+        !rejected_wait_result && rejected_lookups == 1 && reject_elapsed < 200;
+
+    int ready_lookups = 0;
+    std::wstring ready_text;
+    const bool pending_wait_result = ia::siglus_live::WaitForLiveTranslation(
+        wait_event, ready_text,
+        [&](const wchar_t*, std::size_t, std::wstring& output) {
+            if (++ready_lookups == 2) {
+                output = L"citado";
+                return true;
+            }
+            return false;
+        },
+        [](const wchar_t*, std::size_t) { return true; },
+        8000);
+    const bool pending_translation_is_preserved =
+        pending_wait_result && ready_text == L"citado";
+
     std::cout << (panel_ok ? "PASS " : "FAIL ") << "diagnostic_panel_contains_live_metrics\n";
     std::cout << (compact_ok ? "PASS " : "FAIL ") << "compact_indicator_remains_visible\n";
-    return panel_ok && compact_ok ? 0 : 1;
+    std::cout << (rejection_is_immediate ? "PASS " : "FAIL ") << "worker_rejection_does_not_hold_game_thread\n";
+    std::cout << (pending_translation_is_preserved ? "PASS " : "FAIL ") << "pending_translation_is_still_used\n";
+    return panel_ok && compact_ok && rejection_is_immediate &&
+        pending_translation_is_preserved ? 0 : 1;
 }
