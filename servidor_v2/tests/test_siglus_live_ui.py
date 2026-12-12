@@ -60,7 +60,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED_PARTIAL" {', source)
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED" {', source)
         self.assertIn("preparación anticipada completadas", source)
-        self.assertIn("preparación de escenas no terminó", source)
+        self.assertIn("no se terminó de preparar todas las escenas", source)
 
 
 if __name__ == "__main__":
