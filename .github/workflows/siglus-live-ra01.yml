@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/siglus-live-ra01-probe
+      - fix/ra16-siglus-live-beta-20261211
     paths:
       - "servidor_v2/siglus_live/**"
       - "servidor_v2/cmd/servidor/**"
@@ -12,10 +13,13 @@ on:
       - "servidor_v2/worker/siglus_live*.py"
       - "servidor_v2/tests/test_siglus_live_protocol.py"
       - "servidor_v2/tests/test_siglus_worker.py"
+      - "servidor_v2/tests/probe_siglus_packaged_worker.py"
+      - "servidor_v2/tests/test_pack_siglus_assets.py"
       - ".github/workflows/siglus-live-ra01.yml"
   pull_request:
     branches:
       - feature/siglus-live-ra01-probe
+      - fix/servidor-flash-ra15-scene-recovery-20261208
     paths:
       - "servidor_v2/siglus_live/**"
       - "servidor_v2/cmd/servidor/**"
@@ -48,6 +52,7 @@ jobs:
           python servidor_v2/worker/IATraductora.py --siglus-live-selftest
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
+          python -m unittest discover -s servidor_v2/tests -p 'test_pack_siglus_assets.py' -v
 
   go-siglus-live-cache:
     runs-on: windows-2022
