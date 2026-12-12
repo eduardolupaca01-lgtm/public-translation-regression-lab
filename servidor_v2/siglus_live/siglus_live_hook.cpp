@@ -72,7 +72,6 @@ volatile LONG g_first_dialogue_wait = 0;
 volatile LONG g_unknown_role_reported = 0;
 volatile LONG g_unknown_role_count = 0;
 volatile LONG g_unreadable_string_reported = 0;
-volatile LONG g_live_message_timeout_reported = 0;
 volatile LONG g_captured = 0;
 volatile LONG g_displayed = 0;
 volatile LONG g_overlay_errors = 0;
@@ -465,27 +464,10 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
             if (!translated_ready) InterlockedIncrement(&g_overlay_errors);
             RefreshStatusOverlay();
         } else if (translatable && !translated_ready) {
+            // Later messages are asynchronous: never stall the game thread.
+            // The high-level text renderer replaces the original on a later
+            // draw after OPUS stores the translation in the local cache.
             g_live.Submit(event.sequence, role, event.text, event.length);
-            translated_ready =
-                ia::siglus_live::WaitForLiveTranslation(
-                    event, translated,
-                    [](const wchar_t* text, std::size_t length,
-                       std::wstring& output) {
-                        return g_live.TryGet(text, length, output);
-                    },
-                    [](const wchar_t* text, std::size_t length) {
-                        return g_live.IsPending(text, length);
-                    },
-                    8000);
-            if (!translated_ready) {
-                InterlockedIncrement(&g_overlay_errors);
-                if (InterlockedCompareExchange(&g_live_message_timeout_reported, 1, 0) == 0) {
-                    WriteStatus("live_message_translation_timeout",
-                        "uncached_message_kept_original_after_8000ms",
-                        event.callsite_rva, g_scan.callers.size());
-                }
-            }
-            RefreshStatusOverlay();
         }
 
         if (translated_ready) {
