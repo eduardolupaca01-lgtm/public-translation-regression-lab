@@ -1,6 +1,7 @@
 #include "signature.h"
 #include "pipe_bridge.h"
 #include "siglus_countdown.h"
+#include "text_filter.h"
 
 #include <windows.h>
 #include <intrin.h>
@@ -373,13 +374,15 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
         }
         event.role = static_cast<std::uint8_t>(role);
 
+        const bool translatable = !event.truncated &&
+            ia::siglus_live::HasTranslatableText(event.text, event.length);
         const bool first_dialogue =
-            !event.truncated &&
+            translatable &&
             role == ia::siglus_live::TextRole::line &&
             InterlockedCompareExchange(&g_first_dialogue_wait, 1, 0) == 0;
 
         std::wstring translated;
-        bool translated_ready = !event.truncated &&
+        bool translated_ready = translatable &&
             g_live.TryGet(event.text, event.length, translated);
 
         if (first_dialogue) {
@@ -410,7 +413,7 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
                 event.callsite_rva, g_scan.callers.size());
             if (!translated_ready) InterlockedIncrement(&g_overlay_errors);
             RefreshStatusOverlay();
-        } else if (!event.truncated && !translated_ready) {
+        } else if (translatable && !translated_ready) {
             g_live.Submit(event.sequence, role, event.text, event.length);
             translated_ready =
                 ia::siglus_live::WaitForLiveTranslation(
@@ -418,6 +421,9 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
                     [](const wchar_t* text, std::size_t length,
                        std::wstring& output) {
                         return g_live.TryGet(text, length, output);
+                    },
+                    [](const wchar_t* text, std::size_t length) {
+                        return g_live.IsPending(text, length);
                     },
                     8000);
             if (!translated_ready) {
