@@ -72,16 +72,18 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
         raise ValueError("IA_SIGLUS_LIVE_ROOT_MISMATCH")
     neural = None
     memory = None
-    counters = {"requests": 0, "translated": 0, "rejected": 0}
+    counters = {"requests": 0, "translated": 0, "rejected": 0, "error": None}
     warmed = 0
 
     def publish(phase: str, error: str | None = None) -> None:
+        if error is not None:
+            counters["error"] = error
         _write_status(
             live_root, nonce, phase, warmed=warmed,
             requests=counters["requests"],
             translated=counters["translated"],
             rejected=counters["rejected"],
-            error=error,
+            error=counters["error"],
         )
 
     try:
@@ -110,6 +112,7 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
                 publish("ready", "IA_SIGLUS_LIVE_TRANSLATION_REJECTED")
                 return None
             counters["translated"] += 1
+            counters["error"] = None
             publish("ready")
             return output
 
