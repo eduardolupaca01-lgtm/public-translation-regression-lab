@@ -239,18 +239,18 @@ func siglusCopyPackageFile(pkg *packageReader, name, destination, want string) e
 	return nil
 }
 
-func siglusEnsureRuntime(pkg *packageReader) (worker, cli string, err error) {
+func siglusEnsureRuntime(gameRoot string, pkg *packageReader) (worker, cli string, err error) {
 	names, hashes, fingerprint, err := siglusRuntimeFiles(pkg)
 	if err != nil {
 		return "", "", err
 	}
-	cache, err := siglusUserCacheDir()
-	if err != nil || cache == "" {
-		return "", "", errors.New("IA_SIGLUS_RUNTIME_CACHE_NO_DISPONIBLE")
+	absoluteRoot, err := filepath.Abs(gameRoot)
+	if err != nil || absoluteRoot == "" || !ordinaryDirectory(absoluteRoot) {
+		return "", "", errors.New("IA_SIGLUS_RUNTIME_GAME_ROOT_INVALIDO")
 	}
-	parent := filepath.Join(cache, "IA Traductora", "Siglus")
-	if err = os.MkdirAll(parent, 0700); err != nil || vxaceCloneCheckAncestors(parent) != nil {
-		return "", "", errors.New("IA_SIGLUS_RUNTIME_CACHE_NO_SEGURO")
+	parent := filepath.Join(absoluteRoot, brandFolder, "SIGLUS", "runtime")
+	if err = siglusLiveEnsureDirectory(parent); err != nil {
+		return "", "", errors.New("IA_SIGLUS_RUNTIME_LOCAL_NO_SEGURO")
 	}
 	target := filepath.Join(parent, fingerprint)
 	if _, statErr := os.Lstat(target); statErr == nil {
@@ -305,10 +305,10 @@ func siglusEnsureRuntime(pkg *packageReader) (worker, cli string, err error) {
 	return filepath.Join(engine, "IATraductoraSiglus.exe"), filepath.Join(engine, "siglus-ssu.exe"), nil
 }
 
-func siglusEnsureLiveRuntime(pkg *packageReader) (
+func siglusEnsureLiveRuntime(gameRoot string, pkg *packageReader) (
 	worker, cli, launcher, hook string, err error,
 ) {
-	worker, cli, err = siglusEnsureRuntime(pkg)
+	worker, cli, err = siglusEnsureRuntime(gameRoot, pkg)
 	if err != nil {
 		return "", "", "", "", err
 	}
@@ -904,32 +904,12 @@ func siglusUniqueDestination(root string) (string, error) {
 }
 
 func siglusCacheRoot(detection siglusDetection) (string, error) {
-	cache, err := siglusUserCacheDir()
-	if err != nil || cache == "" {
-		return "", errors.New("IA_SIGLUS_CACHE_NO_DISPONIBLE")
+	if detection.Root == "" || detection.EngineEXE == "" {
+		return "", errors.New("IA_SIGLUS_CACHE_JUEGO_INVALIDO")
 	}
-	identity := sha256.New()
-	engineSHA, err := digestFile(detection.EngineEXE)
-	if err != nil {
-		return "", errors.New("IA_SIGLUS_CACHE_ENGINE_SHA_FALLO")
-	}
-	identity.Write([]byte(strings.ToLower(filepath.Base(detection.EngineEXE))))
-	identity.Write([]byte{0})
-	identity.Write([]byte(engineSHA))
-	for _, scene := range detection.ScenePCKs {
-		sceneSHA, hashErr := digestFile(scene)
-		if hashErr != nil {
-			return "", errors.New("IA_SIGLUS_CACHE_SCENE_SHA_FALLO")
-		}
-		identity.Write([]byte{0})
-		identity.Write([]byte(strings.ToLower(filepath.Base(scene))))
-		identity.Write([]byte{0})
-		identity.Write([]byte(sceneSHA))
-	}
-	key := hex.EncodeToString(identity.Sum(nil))
-	root := filepath.Join(cache, "IA Traductora", "SiglusBeta", key)
-	if err = os.MkdirAll(root, 0700); err != nil || vxaceCloneCheckAncestors(root) != nil {
-		return "", errors.New("IA_SIGLUS_CACHE_NO_SEGURO")
+	root := filepath.Join(detection.Root, brandFolder, "SIGLUS", ".local")
+	if err := siglusLiveEnsureDirectory(root); err != nil {
+		return "", errors.New("IA_SIGLUS_CACHE_LOCAL_NO_SEGURO")
 	}
 	return root, nil
 }
@@ -971,7 +951,7 @@ func siglusTranslateGame(engineEXE string, profile int, pkg *packageReader, prog
 	if err != nil {
 		return "", 0, 0, err
 	}
-	worker, cli, err := siglusEnsureRuntime(pkg)
+	worker, cli, err := siglusEnsureRuntime(detection.Root, pkg)
 	if err != nil {
 		return "", 0, 0, err
 	}
