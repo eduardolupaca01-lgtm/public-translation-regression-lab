@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -62,6 +63,7 @@ std::size_t g_queue_count = 0;
 volatile LONG g_sequence = 0;
 volatile LONG g_dropped = 0;
 volatile LONG g_stop = 0;
+volatile LONG g_first_dialogue_wait = 0;
 std::wstring g_log_path;
 
 bool ReadMemory(const void* source, void* destination, std::size_t size) {
