@@ -1,133 +1,68 @@
-# SIGLUS LIVE — experimental in-place adapter
+# SIGLUS LIVE — integración beta en Servidor FLASH RA16
 
-SIGLUS LIVE is an experimental runtime translator for 32-bit SiglusEngine
-games. It follows the same separation used by the FLASH/SRPG live adapters:
-a small native engine hook, a separate OPUS worker, a bounded priority queue,
-a game-scoped persistent translation memory and a local IPC protocol.
+SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el juego original: no crea una segunda copia, no reemplaza el ejecutable del motor y no reescribe los archivos `Scene*.pck`.
 
-## Runtime architecture
+## Flujo de instalación
 
-- The selected original SiglusEngine*.exe is started suspended by
-  SIGLUS-LIVE-PROBE.exe.
-- The launcher validates that the game is an x86 PE and injects the x86
-  siglus-live-hook.dll. The separate OPUS worker may be x64; it runs as a
-  normal child process and communicates over a private local named pipe.
-- The hook locates msg::add_msg from structural signatures. It enables the
-  detour only when the bracket check is unique, the function prologue and
-  glyph/pen layout agree, and the call-site inventory includes a recognized
-  dialogue-line caller.
-- The game thread only checks the in-memory translation cache and submits
-  misses to a bounded queue. OPUS inference and named-pipe I/O run on a
-  background thread. Queue priority is dialogue line, inline speaker name,
-  then backlog.
-- A cache hit is substituted immediately. A cache miss is shown in its
-  original language on its first occurrence, translated in the background,
-  and substituted on later occurrences.
-- Japanese-to-Spanish and English-to-Spanish use the existing OPUS models.
-  SQLite memory is isolated by the SHA-256 identity of the engine and all
-  Scene*.pck files. A nonce-bound snapshot is loaded into the native cache.
+1. En el Servidor FLASH RA16, abre la sección SIGLUS.
+2. Selecciona `SiglusEngine.exe` (o el ejecutable SIGLUS x86 de la instalación completa).
+3. Pulsa **2. INSTALAR TRADUCTOR**.
+4. El Servidor verifica los paquetes `Scene*.pck`, instala el launcher y el hook, y muestra **Se instaló correctamente**.
+5. En la carpeta original del juego, abre `SIGLUS IA.exe`.
 
-## Preparation and source preservation
+El botón **Estado IA Traductora** solo comprueba la instalación y los archivos. No crea copias ni inicia el juego. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador; conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
 
-The UI's preparation action installs an owned sidecar in the same game folder:
-SIGLUS IA.exe and siglus-live-hook.dll sit beside the original executable,
-while the worker, SceneScript utility and OPUS models live under
-IA Traductora/SIGLUS/engine. A receipt records hashes and the selected engine.
-The restore action removes only those owned files and leaves the game EXE,
-Scene*.pck files, saves and SQLite translation memory untouched.
+## Qué hace SIGLUS IA.exe
 
-When the user opens the game, the UI reads the original Scene*.pck files into a
-temporary workspace under IA Traductora/SIGLUS/.local, extracts DAT maps and
-translates eligible text into the game-scoped SQLite memory. This preparation
-has a 25-second budget. It uses extraction and map-export operations only: it
-does not apply maps, repack PCK files, replace the original game executable,
-or create a second game folder. Completed batches remain in memory if the
-25-second budget expires.
+Al abrir `SIGLUS IA.exe` sin argumentos, el launcher:
 
-The native worker loads the existing memory snapshot before the game resumes;
-OPUS models are lazy-loaded on the worker thread only when a cache miss needs
-translation. The game thread never waits for model initialization or named-pipe
-I/O. A cache hit is substituted immediately. A cache miss is shown in its
-original language on the first occurrence, translated in the background, and
-substituted on later occurrences.
+- Lee el recibo de instalación y verifica el SHA-256 del ejecutable del juego.
+- Resuelve el trabajador OPUS y la memoria persistente asociados a ese juego.
+- Inicia el motor original desde su propia carpeta.
+- Inyecta el hook x86 y confirma que el trabajador OPUS está conectado antes de reanudar el juego.
+- Deja que el juego muestre su menú principal normalmente.
 
-Runtime files and the LIVE session snapshot are stored in the game's
-IA Traductora/SIGLUS sidecar. SQLite memory is stored in the game's
-IA Traductora/.local/SiglusBeta namespace and is preserved by restore.
+No se debe iniciar el launcher con rutas o parámetros manuales para el uso normal. El modo con argumentos se conserva únicamente para diagnóstico.
 
-## Current coverage and limits
+## Momento del contador de 25 segundos
 
-Covered by the first adapter:
-- dialogue lines that pass through the recognized msg::add_msg path;
-- inline speaker names passed through that same function;
-- backlog text passed through that same function;
-- Japanese and English OPUS translation, quality checks, placeholders and
-  persistent memory.
+El contador **no** aparece al abrir el Servidor ni al abrir el menú principal del juego.
 
-Not yet covered:
-- standalone speaker-name windows that use a separate engine path;
-- choice glyphs and choice-window layout;
-- repainting a message that was already displayed before its translation
-  completed. The first uncached occurrence remains original; later repeats
-  can use the cache;
-- a visible in-game 25-second countdown overlay.
+Se activa una sola vez cuando el motor presenta el primer diálogo narrativo después de que el jugador elige Nueva partida, Empezar o la opción equivalente. En ese momento:
 
-The x86 signature matcher was checked against a supplied 32-bit
-SiglusEngine_SteamEN.exe sample without adding that game executable to this
-public repository. The sample's ModRM register choices differ from the
-original synthetic fixture; the matcher now validates paired disp32 operands
-rather than assuming one register encoding. The portable CI fixture includes
-both the original and alternate register encodings and fails closed on
-mismatched pairs.
+- El hook envía el primer diálogo al trabajador OPUS.
+- Aparece una ventana pequeña con una cuenta atrás de hasta 25 segundos.
+- El jugador puede pulsar **ESC** para continuar sin esperar.
+- Si la traducción llega antes, se muestra el diálogo traducido inmediatamente.
+- Si vence el tiempo o se pulsa ESC, se muestra el texto original y el trabajador continúa procesando en segundo plano.
 
-CI does not contain the user's game installation. A real in-game acceptance
-run still requires a complete authorized installation with its original
-Scene*.pck files. A mod/resource overlay containing GameexeEN.dat and
-graphics but no Scene*.pck is not sufficient for the live preparation step.
+Este mecanismo es una espera limitada para el primer diálogo visible; **no es una precarga completa de todos los textos de los PCK**. Los textos nuevos posteriores se traducen bajo demanda: una primera aparición puede permanecer en inglés si la respuesta no llega a tiempo, y las apariciones posteriores pueden aprovechar la memoria persistente.
 
-## Build and manual probe
+## Archivos y memoria
 
-Use Visual Studio x86 developer tools and CMake:
+En la carpeta del juego se instalan:
 
-    cmake -S servidor_v2/siglus_live -B build/siglus-live -A Win32
-    cmake --build build/siglus-live --config Release
-    ctest --test-dir build/siglus-live -C Release --output-on-failure
+- `SIGLUS IA.exe`
+- `IA Traductora/SIGLUS/siglus-live-hook.dll`
+- `IA Traductora/SIGLUS/install-v1.json`
+- La licencia de MinHook.
 
-The server package contains:
-- siglus-live/SIGLUS-LIVE-PROBE.exe (installed as SIGLUS IA.exe beside the game);
-- siglus-live/siglus-live-hook.dll (installed beside the game);
-- siglus/IATraductoraSiglus.exe and siglus/siglus-ssu.exe (installed in the
-  sidecar engine folder);
-- the notices and Japanese/English OPUS models.
+El trabajador OPUS y la caché aislada por juego se guardan bajo el perfil local de Windows:
 
-The normal SIGLUS UI installs the sidecar, prewarms the original Scene*.pck
-text for up to 25 seconds, and starts the original game through SIGLUS IA.exe.
-Use the server's ABRIR JUEGO CON IA action after installation: it passes the
-selected original engine, verified worker and game-scoped cache path to the
-sidecar launcher. Direct double-click without arguments is not enabled in
-this beta yet. For a manual diagnostic run before sidecar installation, place
-the probe and hook together and pass the worker and game-root cache path:
+- `%LOCALAPPDATA%/IA Traductora/Siglus/<fingerprint>/engine/`
+- `%LOCALAPPDATA%/IA Traductora/SiglusBeta/<cache-key>/`
 
-    .\SIGLUS-LIVE-PROBE.exe "C:\Games\Example\SiglusEngine_SteamEN.exe" --worker "C:\Games\Example\IA Traductora\SIGLUS\engine\IATraductoraSiglus.exe" --cache-root "C:\Games\Example"
+El recibo vincula el launcher con el ejecutable y los paquetes de escenas detectados. Si el juego cambia, se debe volver a verificar/reinstalar antes de iniciar otra sesión.
 
-The launcher reports whether injection, hook installation and worker startup
-succeeded. The server returns control only after the hook is installed and the
-private worker pipe has connected and checked its cache snapshot. A worker
-process that was merely created but has not connected is not reported as an
-active translation session. In that case the suspended game process is
-terminated instead of opening an untranslated game by mistake. The OPUS models
-remain lazy-loaded on the sidecar thread; a cache miss is queued without
-blocking the game thread. A background monitor reports when the game closes.
-Its diagnostic JSONL is written under %TEMP%; it contains structural status
-and call-site information, not raw dialogue text.
+## Cobertura y límites de esta beta
 
-## Safety boundary
+- Motor SIGLUS x86 y archivos de escenas `Scene*.pck`.
+- Captura de diálogos, nombres y texto de backlog identificados por los call-sites certificados.
+- Trabajador OPUS japonés/español e inglés/español con memoria persistente.
+- El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
+- Las opciones de elección, menús y otros textos que no pasen por los call-sites de diálogo todavía no están cubiertos.
+- No se considera validada hasta que el usuario pruebe el ejecutable con su juego real y comparta el diagnóstico.
 
-The native hook calls the original engine function with the original
-arguments whenever the signature is unknown, the worker is unavailable, a
-translation is rejected, or no cache hit exists. The adapter does not patch
-the original game executable, modify Scene*.pck, rewrite Gameexe*.dat, change
-saves, or publish a translated copy. It adds only the owned SIGLUS IA.exe,
-siglus-live-hook.dll and IA Traductora/SIGLUS sidecar files. A synthetic test passing is not a claim that
-every SiglusEngine build is compatible; the complete game still needs an
-authorized end-to-end test.
+## Validación de compilación
+
+La compilación de FLASH RA16 debe incluir los cinco recursos SIGLUS del paquete: trabajador, CLI de escenas, licencia Unicode, launcher LIVE x86 y hook LIVE x86. El workflow debe compilar y probar los dos binarios nativos x86, empaquetarlos y comprobar sus hashes antes de publicar el EXE.
