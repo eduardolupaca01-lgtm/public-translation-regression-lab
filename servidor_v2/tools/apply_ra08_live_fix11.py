@@ -45,8 +45,17 @@ def apply(root=ROOT):
                 if line[:1] in (" ","-"):before.append(line[1:])
                 if line[:1] in (" ","+"):after.append(line[1:])
                 if line[:1] not in (" ","-","+"):raise RuntimeError("RA11_PATCH_LINE")
-            if at<cursor or len(before)!=oldn or len(after)!=newn or source[at:at+oldn]!=before:
+            if len(before)!=oldn or len(after)!=newn:
+                raise RuntimeError("RA11_PATCH_HUNK_COUNTS:"+path)
+            # Hunk line numbers belong to the patch's original source revision.
+            # Later Unity/RPG overlays can add lines above a unique context block.
+            # Locate the exact context after the previous hunk instead of assuming
+            # the old absolute line number still points at the same source.
+            matches=[index for index in range(cursor,len(source)-oldn+1)
+                     if source[index:index+oldn]==before]
+            if len(matches)!=1:
                 raise RuntimeError("RA11_PATCH_CONTEXT:"+path)
+            at=matches[0]
             out.extend(source[cursor:at]);out.extend(after);cursor=at+oldn
         out.extend(source[cursor:]);updates[path]="".join(out)
     if set(updates)!=set(CHANGED_FILES):raise RuntimeError("RA11_PATCH_INCOMPLETE")
