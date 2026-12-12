@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compose accepted Unity Fix11 and the independent Flash RA01 integration."""
+"""Compose accepted Unity Fix11 and the independent Flash RA01 integration.
+
+Patch hunks are matched by unique context after preceding overlays.
+"""
 from __future__ import annotations
 import hashlib
 import json
