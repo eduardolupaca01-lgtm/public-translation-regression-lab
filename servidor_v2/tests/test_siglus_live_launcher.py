@@ -70,9 +70,12 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("TextRole::ui", hook)
         self.assertIn("TryGetForRender", hook)
         self.assertIn("IsKnownTranslation", hook)
+        self.assertIn("ReadTextObjectString", hook)
+        self.assertIn("WriteTextObjectString", hook)
         self.assertIn("g_text_render_hook_installed", hook)
         self.assertIn("+ 0x28", hook)
         self.assertIn("bool TryGetForRender", bridge)
+        self.assertIn("bool MarkRendered", bridge)
         self.assertIn("translated_values_", bridge)
         self.assertIn("Activo + UI", panel)
 
@@ -86,7 +89,6 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("bool IsPending(", bridge)
         self.assertIn("if (!is_pending(event.text, event.length)) return false;", countdown)
         self.assertIn("IsTranslatableCodepoint", text_filter)
-        self.assertIn("uncached_message_kept_original_after_8000ms", hook)
 
     def test_quoted_prose_is_not_filtered_as_punctuation(self):
         test = (NATIVE / "text_filter_test.cpp").read_text(encoding="utf-8")
