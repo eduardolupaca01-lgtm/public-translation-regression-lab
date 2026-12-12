@@ -124,6 +124,17 @@ func TestSiglusLiveInstallVerifyAndRestoreKeepsGameOriginal(t *testing.T) {
 	if strings.HasPrefix(cacheRoot, root) {
 		t.Fatalf("translation cache must stay outside the game: %s", cacheRoot)
 	}
+	detection, err := siglusDetectEngine(engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := siglusLiveReadReceipt(siglusLivePaths(detection).Receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.CacheKey == "" || receipt.CacheKey != filepath.Base(cacheRoot) {
+		t.Fatalf("launcher receipt is not bound to this game's cache: %q != %q", receipt.CacheKey, filepath.Base(cacheRoot))
+	}
 	if filepath.Base(launcher) != siglusLiveLauncherName ||
 		filepath.Base(hook) != siglusLiveHookName {
 		t.Fatalf("unexpected launcher or hook path: %s %s", launcher, hook)
