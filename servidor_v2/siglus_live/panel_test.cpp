@@ -9,7 +9,7 @@ using ia::siglus_live::SiglusOverlaySnapshot;
 int main() {
     SiglusOverlaySnapshot snapshot{};
     snapshot.panel_open = true;
-    snapshot.hook = L"Activo";
+    snapshot.hook = L"Activo + UI";
     snapshot.opus = L"Conectado";
     snapshot.captured = 12;
     snapshot.shown = 9;
@@ -22,7 +22,7 @@ int main() {
 
     const std::wstring panel = FormatStatusOverlayText(snapshot);
     const bool panel_ok =
-        panel.find(L"Hook: Activo") != std::wstring::npos &&
+        panel.find(L"Hook: Activo + UI") != std::wstring::npos &&
         panel.find(L"OPUS: Conectado") != std::wstring::npos &&
         panel.find(L"Capturados: 12") != std::wstring::npos &&
         panel.find(L"Mostrados: 9") != std::wstring::npos &&
