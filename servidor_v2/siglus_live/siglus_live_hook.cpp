@@ -335,54 +335,66 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
         }
         event.role = static_cast<std::uint8_t>(role);
 
+        const bool first_dialogue =
+            !event.truncated &&
+            role == ia::siglus_live::TextRole::line &&
+            InterlockedCompareExchange(&g_first_dialogue_wait, 1, 0) == 0;
+
         std::wstring translated;
-        if (!event.truncated &&
-            g_live.TryGet(event.text, event.length, translated)) {
+        bool translated_ready = !event.truncated &&
+            g_live.TryGet(event.text, event.length, translated);
+
+        if (first_dialogue) {
+            if (!translated_ready) {
+                g_live.Submit(event.sequence, role, event.text, event.length);
+                WriteStatus("first_dialogue_wait_started",
+                    "first_game_dialogue_waiting_for_prewarm_or_opus_up_to_25s",
+                    event.callsite_rva, g_scan.callers.size());
+            } else {
+                WriteStatus("first_dialogue_cache_hit",
+                    "prewarmed_translation_available_before_first_display",
+                    event.callsite_rva, g_scan.callers.size());
+            }
+
+            translated_ready =
+                ia::siglus_live::WaitForFirstDialogueTranslation(
+                    event, translated,
+                    [](const wchar_t* text, std::size_t length,
+                       std::wstring& output) {
+                        return g_live.TryGet(text, length, output);
+                    });
+
+            WriteStatus(
+                translated_ready ? "first_dialogue_translation_ready"
+                                  : "first_dialogue_translation_timeout",
+                translated_ready ? "translated_before_first_display"
+                                  : "original_kept_after_25s_or_escape",
+                event.callsite_rva, g_scan.callers.size());
+        } else if (!event.truncated && !translated_ready) {
+            g_live.Submit(event.sequence, role, event.text, event.length);
+            translated_ready =
+                ia::siglus_live::WaitForLiveTranslation(
+                    event, translated,
+                    [](const wchar_t* text, std::size_t length,
+                       std::wstring& output) {
+                        return g_live.TryGet(text, length, output);
+                    },
+                    2500);
+            if (!translated_ready &&
+                InterlockedCompareExchange(&g_live_message_timeout_reported, 1, 0) == 0) {
+                WriteStatus("live_message_translation_timeout",
+                    "uncached_message_kept_original_after_2500ms",
+                    event.callsite_rva, g_scan.callers.size());
+            }
+        }
+
+        if (translated_ready) {
             ReplacementString replacement;
             if (g_original && replacement.Initialize(translated)) {
                 event.translated = 1;
                 QueueCapture(event);
                 g_original(self, &replacement.value, overflow);
                 return;
-            }
-        }
-
-        if (!event.truncated) {
-            const bool first_dialogue =
-                role == ia::siglus_live::TextRole::line &&
-                InterlockedCompareExchange(&g_first_dialogue_wait, 1, 0) == 0;
-
-            g_live.Submit(event.sequence, role, event.text, event.length);
-
-            if (first_dialogue) {
-                WriteStatus("first_dialogue_wait_started",
-                    "first_uncached_dialogue_waiting_for_opus_up_to_25s",
-                    event.callsite_rva, g_scan.callers.size());
-
-                const bool translated_ready =
-                    ia::siglus_live::WaitForFirstDialogueTranslation(
-                        event, translated,
-                        [](const wchar_t* text, std::size_t length,
-                           std::wstring& output) {
-                            return g_live.TryGet(text, length, output);
-                        });
-
-                WriteStatus(
-                    translated_ready ? "first_dialogue_translation_ready"
-                                      : "first_dialogue_translation_timeout",
-                    translated_ready ? "opus_translation_received"
-                                      : "dialogue_kept_original_after_25s",
-                    event.callsite_rva, g_scan.callers.size());
-
-                if (translated_ready) {
-                    ReplacementString replacement;
-                    if (g_original && replacement.Initialize(translated)) {
-                        event.translated = 1;
-                        QueueCapture(event);
-                        g_original(self, &replacement.value, overflow);
-                        return;
-                    }
-                }
             }
         }
         QueueCapture(event);
@@ -397,11 +409,68 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
     if (g_original) g_original(self, source, overflow);
 }
 
+bool RegisterPrivateGameFont() {
+    wchar_t executable[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) {
+        WriteStatus("font_private_unavailable", "game_executable_path_unavailable", 0, 0);
+        return false;
+    }
+
+    std::wstring game_root(executable, length);
+    const auto separator = game_root.find_last_of(L"\\/");
+    if (separator == std::wstring::npos) {
+        WriteStatus("font_private_unavailable", "game_executable_directory_unavailable", 0, 0);
+        return false;
+    }
+    game_root.resize(separator + 1);
+
+    HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+    if (!gdi) gdi = LoadLibraryW(L"gdi32.dll");
+    if (!gdi) {
+        WriteStatus("font_private_unavailable", "gdi32_unavailable", 0, 0);
+        return false;
+    }
+
+    using AddFontResourceExWFunction = int (WINAPI*)(LPCWSTR, DWORD, PVOID);
+    const auto add_font = reinterpret_cast<AddFontResourceExWFunction>(
+        GetProcAddress(gdi, "AddFontResourceExW"));
+    if (!add_font) {
+        WriteStatus("font_private_unavailable", "addfontresourceexw_unavailable", 0, 0);
+        return false;
+    }
+
+    const std::vector<std::wstring> candidates = {
+        game_root + L"dat\\KosugiMaru-Regular-RSP.ttf",
+        game_root + L"dat\\KosugiMaru-Regular.ttf"
+    };
+    for (const auto& path : candidates) {
+        const DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES ||
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            continue;
+        }
+        if (add_font(path.c_str(), FR_PRIVATE, nullptr) > 0) {
+            WriteStatus("font_registered_private",
+                "kosugi_maru_rsp_loaded_from_game_dat_with_fr_private", 0, 0);
+            return true;
+        }
+    }
+
+    WriteStatus("font_private_unavailable",
+        "kosugi_maru_rsp_not_found_or_private_registration_failed", 0, 0);
+    return false;
+}
+
 DWORD WINAPI InstallThread(void*) {
     if (!OpenDiagnosticLog()) {
         SignalLauncherReady();
         return 0;
     }
+
+    // The game already ships this font in dat/. Register it privately in
+    // this process before the engine initializes its text renderer.
+    RegisterPrivateGameFont();
 
     std::vector<ia::siglus_live::CodeRange> ranges;
     if (!GetExecutableRanges(GetModuleHandleW(nullptr), ranges, g_image_base)) {
@@ -417,7 +486,7 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
-    WriteStatus("signature_verified", "awaiting_hook_install",
+    WriteStatus("signature_verified", "starting_worker_and_installing_capture_hook",
                 g_scan.add_msg_rva, g_scan.callers.size());
 
     HANDLE writer = CreateThread(nullptr, 0, WriterThread, nullptr, 0, nullptr);
@@ -429,12 +498,10 @@ DWORD WINAPI InstallThread(void*) {
     }
     CloseHandle(writer);
 
-    if (g_live.Start()) {
+    const bool worker_started = g_live.Start();
+    if (worker_started) {
         SignalLauncherWorkerStarted();
-        const bool ready = g_live.WaitReady(8000);
-        if (ready) SignalLauncherWorkerReady();
-        WriteStatus(ready ? "worker_ready" : "worker_warming",
-                    ready ? "warm_cache_loaded" : "background_worker_continues",
+        WriteStatus("worker_starting", "private_pipe_and_warm_cache_initializing",
                     g_scan.add_msg_rva, g_scan.callers.size());
     } else {
         WriteStatus("capture_only", "live_worker_not_configured_or_start_failed",
@@ -469,9 +536,20 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
-    WriteStatus("installed", "first_dialogue_wait_25s_then_async_cache",
-                g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherInstalled();
+    bool worker_ready = false;
+    if (worker_started) {
+        worker_ready = g_live.WaitReady(15000);
+        if (worker_ready) SignalLauncherWorkerReady();
+        WriteStatus(worker_ready ? "worker_ready" : "worker_warming",
+                    worker_ready ? "prewarmed_cache_loaded_and_pipe_connected"
+                                 : "worker_not_ready_within_15s",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+    }
+
+    WriteStatus("installed",
+        "private_font_addmsg_live_translation_wait_and_persistent_f10_overlay",
+        g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherReady();
     return 0;
 }

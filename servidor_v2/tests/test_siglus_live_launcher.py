@@ -41,12 +41,27 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("first_dialogue_translation_timeout", hook)
         self.assertIn("capture_string_unreadable", hook)
 
-    def test_countdown_is_anchored_to_game_top_right_and_visible(self):
+    def test_countdown_is_anchored_and_persistent_with_f10_toggle(self):
         countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
         self.assertIn("EnumWindows", countdown)
-        self.assertIn("static_cast<int>(bounds.right) - width - 8", countdown)
-        self.assertIn("minimum_visible_ms = 1200", countdown)
+        self.assertIn("bounds.right", countdown)
+        self.assertIn("VK_F10", countdown)
+        self.assertIn("WS_EX_NOACTIVATE", countdown)
         self.assertIn("IA Traductora: %lu s", countdown)
+        self.assertIn("IA Traductora | F10", countdown)
+        self.assertNotIn("DestroyWindow(overlay)", countdown)
+
+    def test_first_dialogue_and_each_uncached_message_wait_for_opus(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("WaitForFirstDialogueTranslation(", hook)
+        self.assertIn("WaitForLiveTranslation", hook)
+        self.assertIn("uncached_message_kept_original_after_2500ms", hook)
+
+    def test_game_font_is_loaded_privately_before_worker_start(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("AddFontResourceExW", hook)
+        self.assertIn("dat\\\\KosugiMaru-Regular-RSP.ttf", hook)
+        self.assertLess(hook.index("RegisterPrivateGameFont();"), hook.index("g_live.Start()"))
 
     def test_native_module_wait_regression_is_registered(self):
         cmake = (NATIVE / "CMakeLists.txt").read_text(encoding="utf-8")

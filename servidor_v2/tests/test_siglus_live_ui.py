@@ -23,6 +23,13 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("El hook y OPUS se confirman al iniciar SIGLUS IA.exe.", source)
         self.assertNotIn("[IA_SIGLUS_STATUS_OK] Instalación, launcher, hook y memoria local verificados.", source)
 
+    def test_install_action_prewarms_scene_packages_before_success(self):
+        source = UI.read_text(encoding="utf-8")
+        self.assertIn("siglusWarmLiveCache(game, pkg", source)
+        self.assertIn("[IA_SIGLUS_PREPARACION_PARCIAL]", source)
+        self.assertIn("[IA_SIGLUS_PREPARACION_COMPLETA]", source)
+        self.assertIn("La traducción LIVE seguirá atendiendo los textos restantes.", source)
+
     def test_success_dialog_contains_only_the_success_message(self):
         source = UI.read_text(encoding="utf-8")
         self.assertIn('iaUTF16("Se instaló correctamente.")', source)

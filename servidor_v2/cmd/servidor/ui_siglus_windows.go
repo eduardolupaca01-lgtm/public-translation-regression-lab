@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"unsafe"
@@ -174,11 +175,19 @@ func iaStartSiglus(ui *iaUI) {
 		}
 		defer pkg.Close()
 		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALANDO] Instalando launcher, hook y trabajador OPUS...")
-		if runErr = siglusInstallLive(game, pkg); runErr != nil {
+		_, translated, rejected, timedOut, runErr := siglusWarmLiveCache(game, pkg, func(message string) {
+			iaSiglusLog(ui, "[IA_SIGLUS_PREPARACION] "+message)
+		})
+		if runErr != nil {
 			result = iaSafeInstallCode(runErr.Error())
 			return
 		}
-		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_VERIFICANDO] Verificando archivos instalados y huellas SHA-256...")
+		if timedOut {
+			iaSiglusLog(ui, fmt.Sprintf("[IA_SIGLUS_PREPARACION_PARCIAL] %d textos nuevos preparados; %d rechazados. La traducción LIVE seguirá atendiendo los textos restantes.", translated, rejected))
+		} else {
+			iaSiglusLog(ui, fmt.Sprintf("[IA_SIGLUS_PREPARACION_COMPLETA] %d textos nuevos preparados; %d rechazados.", translated, rejected))
+		}
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_VERIFICANDO] Verificando nuevamente launcher, hook, trabajador OPUS y memoria local...")
 		if _, _, _, _, _, runErr = siglusVerifyLiveInstallation(game, pkg); runErr != nil {
 			result = iaSafeInstallCode(runErr.Error())
 			return
@@ -196,7 +205,7 @@ func iaSiglusFinish(ui *iaUI) {
 	iaRefreshSiglus(ui)
 
 	if result == "IA_SIGLUS_LIVE_INSTALLED" {
-		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] Instalación correcta. SIGLUS IA.exe, el trabajador OPUS y el adaptador quedaron preparados. El EXE original y Scene*.pck no se modificaron.")
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] Instalación correcta. Launcher, hook y trabajador OPUS preparados; la memoria previa disponible de Scene*.pck quedó guardada en la caché local. El EXE original y Scene*.pck no se modificaron.")
 		ui.mu.Lock()
 		ui.siglusProgress = "Se instaló correctamente."
 		ui.mu.Unlock()

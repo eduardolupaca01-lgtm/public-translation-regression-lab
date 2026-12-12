@@ -582,7 +582,7 @@ int wmain(int argc, wchar_t** argv) {
 
     bool initialized = false;
     if (injected && ready) {
-        initialized = WaitForSingleObject(ready, 12000) == WAIT_OBJECT_0;
+        initialized = WaitForSingleObject(ready, 20000) == WAIT_OBJECT_0;
     }
     const bool hook_installed = initialized && installed &&
         WaitForSingleObject(installed, 0) == WAIT_OBJECT_0;

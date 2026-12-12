@@ -85,3 +85,14 @@ La dirección remota de `LoadLibraryW` se calcula respecto del módulo que realm
 The preparation indicator is anchored to the top-right corner of the actual game client window. It appears on the first uncached dialogue line, remains visible briefly even if OPUS responds quickly, and waits up to 25 seconds for the first translation.
 
 If a game build introduces an AddMsg call site that is not in the role signature table, the hook now treats that unclassified message as dialogue instead of silently dropping it. The runtime log records whether this fallback was used, whether the first-dialogue wait started, whether OPUS returned a translation, and whether the hook could read the engine string. The log remains in the Windows temporary directory as `IA-SIGLUS-LIVE-<pid>.jsonl`; it records metadata and stable diagnostic codes, not dialogue contents.
+
+
+## Preparación de escenas y traducción en primera visita
+
+El botón **INSTALAR TRADUCTOR** también ejecuta `siglusWarmLiveCache`: detecta el perfil de cada `Scene*.pck`, extrae los scripts a un directorio temporal de la caché por juego y prepara traducciones OPUS de los mapas de texto. El presupuesto de preparación es de 25 segundos. Si se alcanza el límite, las traducciones ya guardadas se conservan y el resto se atiende mediante LIVE. Los archivos originales `Scene*.pck`, `Gameexe*.dat` y el EXE del juego no se modifican ni se repaquetan.
+
+El hook se instala antes de esperar a que el trabajador termine de conectar, para no perder el primer texto. Al primer diálogo después de entrar en una partida, muestra el contador de hasta 25 segundos y después mantiene un indicador en la esquina superior derecha. **F10** oculta o vuelve a mostrar el indicador. Cada mensaje nuevo que no esté en memoria espera hasta 2,5 segundos a que OPUS lo traduzca antes de mostrar el original como último recurso.
+
+El hook registra también, mediante `FR_PRIVATE`, la fuente `dat/KosugiMaru-Regular-RSP.ttf` que ya viene con el juego. No instala fuentes en Windows ni copia el archivo.
+
+La captura LIVE está implementada en el punto nativo `msg::add_msg`. El prewarm cubre los mapas de texto extraídos por `siglus-ssu`; las opciones, notificaciones y controles que el motor dibuje por una ruta distinta de `msg::add_msg` deben seguir verificándose en la partida real. No se declara cobertura completa de esos elementos hasta comprobarlos en el juego.
