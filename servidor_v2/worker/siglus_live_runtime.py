@@ -82,24 +82,52 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
         # Both Japanese and English models therefore remain lazy-loaded here.
         memory = memory_factory(cache_root)
         warmed = write_cache_snapshot(memory, live_root, nonce, quality)
-        _write_status(live_root, nonce, "ready", warmed=warmed)
+        stats = {"requests": 0, "translated": 0, "rejected": 0}
+
+        def publish(phase: str, error: str | None = None) -> None:
+            _write_status(
+                live_root, nonce, phase, warmed=warmed,
+                requests=stats["requests"], translated=stats["translated"],
+                rejected=stats["rejected"], error=error,
+            )
+
+        publish("ready")
 
         def translate_one(source: str) -> str | None:
-            rows = translate_batch(neural, memory, [{"id": 1, "text": source}])
-            if not rows or rows[0].get("error"):
+            stats["requests"] += 1
+            try:
+                rows = translate_batch(neural, memory, [{"id": 1, "text": source}])
+                if not rows or rows[0].get("error"):
+                    stats["rejected"] += 1
+                    publish("ready")
+                    return None
+                output = rows[0].get("translated")
+                if not isinstance(output, str) or not output or output == source:
+                    stats["rejected"] += 1
+                    publish("ready")
+                    return None
+                stats["translated"] += 1
+                publish("ready")
+                return output
+            except Exception:
+                stats["rejected"] += 1
+                publish("ready")
                 return None
-            output = rows[0].get("translated")
-            if not isinstance(output, str) or not output or output == source:
-                return None
-            return output
 
         run_named_pipe_client(pipe_name, translate_one, connect_timeout=30.0)
-        _write_status(live_root, nonce, "stopped", warmed=warmed)
-    except Exception as exc:
+        publish("stopped")
+    except Exception:
         # Diagnostics intentionally contain only stable codes, never game text,
         # model paths or raw exception messages.
         error = "IA_SIGLUS_LIVE_WORKER_FAILED"
-        _write_status(live_root, nonce, "failed", error=error)
+        if "stats" in locals():
+            _write_status(
+                live_root, nonce, "failed", warmed=warmed,
+                requests=stats["requests"], translated=stats["translated"],
+                rejected=stats["rejected"], error=error,
+            )
+        else:
+            _write_status(live_root, nonce, "failed", error=error)
         raise RuntimeError(error) from None
     finally:
         if memory is not None:
