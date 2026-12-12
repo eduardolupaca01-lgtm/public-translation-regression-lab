@@ -127,3 +127,18 @@ The recovered source's `$en_mov_play_wait` helper creates an OMV movie object fo
 ### Required next evidence
 
 To implement and validate the native choice/map text path, obtain the exact `SiglusEngine_SteamEN.exe` from this installation (the screenshot shows approximately 9.16 MB). To inspect the Mappie image text, provide the loose `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, and `mp_setu01.g00` files, or an extracted `g00` folder. To identify the opening quote video, provide a file listing of the loose `mov` folder or the corresponding `op00`/`op01` OMV/KFX or WMV/MPG assets. No game executable, PCK, G00 or movie asset was modified during this analysis.
+
+
+### Asynchronous native text-object renderer (newly implemented; real-game validation pending)
+
+The user's `SiglusEngine_SteamEN.exe` was recovered from the earlier multipart game archive and inspected statically. In this build, the high-level UTF-16 text-object renderer is at RVA `0x1A8280`; it reads an MSVC x86 `std::wstring` at `this+0x28` and iterates over the complete string before drawing individual glyphs. Its lower-level `TextOutW` call is per-character, so hooking `TextOutW` itself would be too late and would only see isolated glyphs.
+
+The native adapter now has a fail-closed signature scan for that high-level renderer. When the unique signature is present, the hook:
+- Reads the complete text object at `this+0x28`.
+- Skips punctuation/control-only strings and translations already present in the cache.
+- Submits uncached UI text with low-priority `ui` priority without blocking the game/render thread.
+- Uses a cached Spanish translation on a later render by temporarily swapping the text object's MSVC string, then restoring the original object.
+- Counts newly queued UI strings and unique UI strings rendered translated in the F10 capture/display counters.
+- Shows `Hook: Activo + UI` in F10 when the extra renderer hook is installed. If the signature is missing or ambiguous, the adapter keeps the existing `msg::add_msg` hook and reports that the UI renderer hook is unavailable; it does not guess an address.
+
+This is intended to cover dynamic text from `global.selbtn` choice buttons and Mappie note labels such as `Forest`, which bypass `msg::add_msg`. It does not translate text baked into `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, `mp_setu01.g00`, or pixels in OMV/KFX videos. The new native signature and UI hook tests must pass before packaging, and actual choice/map redraw behavior still requires validation in the user's game.
