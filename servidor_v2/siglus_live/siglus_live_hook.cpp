@@ -117,11 +117,50 @@ bool ReadMemory(const void* source, void* destination, std::size_t size) {
                              size, &read) != FALSE && read == size;
 }
 
-bool WriteMemory(void* destination, const void* source, std::size_t size) {
-    if (!destination || !source || size == 0) return false;
-    SIZE_T written = 0;
-    return WriteProcessMemory(GetCurrentProcess(), destination, source,
-                              size, &written) != FALSE && written == size;
+bool ReadTextObjectString(const void* object, CaptureEvent& event,
+                          MsvcWString32& value_copy) {
+    if (!object) return false;
+    __try {
+        const auto* value = reinterpret_cast<const MsvcWString32*>(
+            reinterpret_cast<const std::uint8_t*>(object) + 0x28);
+        value_copy = *value;
+        if (value_copy.size == 0 || value_copy.size > 65536 ||
+            value_copy.capacity < value_copy.size ||
+            value_copy.capacity > 1'000'000) return false;
+
+        const std::size_t copied =
+            value_copy.size < kMaxTextChars ? value_copy.size : kMaxTextChars;
+        const wchar_t* source = nullptr;
+        if (value_copy.capacity <= 7) {
+            if (copied > 7) return false;
+            source = value_copy.storage.local;
+        } else {
+            if (!value_copy.storage.heap) return false;
+            source = value_copy.storage.heap;
+        }
+        std::memcpy(event.text, source, copied * sizeof(wchar_t));
+        event.text[copied] = L'\\0';
+        event.length = static_cast<std::uint16_t>(copied);
+        event.truncated = copied != value_copy.size ? 1 : 0;
+        for (std::size_t i = 0; i < copied; ++i) {
+            if (event.text[i] == L'\\0') return false;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool WriteTextObjectString(void* object, const MsvcWString32& value) {
+    if (!object) return false;
+    __try {
+        auto* slot = reinterpret_cast<MsvcWString32*>(
+            reinterpret_cast<std::uint8_t*>(object) + 0x28);
+        *slot = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 bool ReadEngineString(const void* object, CaptureEvent& event) {
@@ -479,9 +518,8 @@ std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
     if (!g_text_render_original || !self) return 0;
 
     CaptureEvent event{};
-    const auto* string_object =
-        reinterpret_cast<const std::uint8_t*>(self) + 0x28;
-    if (!ReadEngineString(string_object, event) || event.truncated ||
+    MsvcWString32 previous{};
+    if (!ReadTextObjectString(self, event, previous) || event.truncated ||
         !ia::siglus_live::HasTranslatableText(event.text, event.length) ||
         g_live.IsKnownTranslation(event.text, event.length)) {
         return g_text_render_original(self, context, draw_mode);
@@ -490,24 +528,17 @@ std::uint32_t __fastcall CaptureTextRender(void* self, void* /*edx*/,
     std::wstring translated;
     if (g_live.TryGetForRender(event.text, event.length, translated)) {
         ReplacementString replacement;
-        MsvcWString32 previous{};
-        auto* string_slot = reinterpret_cast<void*>(
-            reinterpret_cast<std::uint8_t*>(self) + 0x28);
         if (replacement.Initialize(translated) &&
-            ReadMemory(string_slot, &previous, sizeof(previous)) &&
-            WriteMemory(string_slot, &replacement.value,
-                        sizeof(replacement.value))) {
+            WriteTextObjectString(self, replacement.value)) {
             if (g_live.MarkRendered(event.text, event.length)) {
                 InterlockedIncrement(&g_displayed);
                 RefreshStatusOverlay();
             }
             const auto result =
                 g_text_render_original(self, context, draw_mode);
-            const bool restored =
-                WriteMemory(string_slot, &previous, sizeof(previous));
-            if (!restored) {
-                // Keep the heap buffer alive rather than leave a dangling
-                // pointer in the engine's std::wstring object.
+            if (!WriteTextObjectString(self, previous)) {
+                // Do not free a heap buffer that may still be referenced by
+                // the engine if restoring its original string ever fails.
                 replacement.allocated = nullptr;
                 WriteStatus("text_render_restore_failed",
                     "engine_wstring_restore_failed_after_translation",
