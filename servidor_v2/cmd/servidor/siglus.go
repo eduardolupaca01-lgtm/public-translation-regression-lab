@@ -912,8 +912,27 @@ func siglusCacheRoot(detection siglusDetection) (string, error) {
 	if detection.Root == "" || detection.EngineEXE == "" {
 		return "", errors.New("IA_SIGLUS_CACHE_JUEGO_INVALIDO")
 	}
-	root := filepath.Join(detection.Root, brandFolder, "SIGLUS", ".local")
-	if err := siglusLiveEnsureDirectory(root); err != nil {
+	identity := sha256.New()
+	engineSHA, err := digestFile(detection.EngineEXE)
+	if err != nil {
+		return "", errors.New("IA_SIGLUS_CACHE_ENGINE_SHA_FALLO")
+	}
+	identity.Write([]byte(strings.ToLower(filepath.Base(detection.EngineEXE))))
+	identity.Write([]byte{0})
+	identity.Write([]byte(engineSHA))
+	for _, scene := range detection.ScenePCKs {
+		sceneSHA, hashErr := digestFile(scene)
+		if hashErr != nil {
+			return "", errors.New("IA_SIGLUS_CACHE_SCENE_SHA_FALLO")
+		}
+		identity.Write([]byte{0})
+		identity.Write([]byte(strings.ToLower(filepath.Base(scene))))
+		identity.Write([]byte{0})
+		identity.Write([]byte(sceneSHA))
+	}
+	key := hex.EncodeToString(identity.Sum(nil))
+	root := filepath.Join(detection.Root, brandFolder, "SIGLUS", ".local", key)
+	if err = siglusLiveEnsureDirectory(root); err != nil {
 		return "", errors.New("IA_SIGLUS_CACHE_LOCAL_NO_SEGURO")
 	}
 	return root, nil
