@@ -4,6 +4,13 @@ on:
     branches:
       - fix/servidor-flash-ra16-mixed-glyph-20261208
       - feature/servidor-siglus-r1-20261211
+      - fix/ra16-siglus-live-beta-20261211
+    paths:
+      - 'servidor_v2/**'
+      - '.github/workflows/servidor-flash-ra16.yml'
+  pull_request:
+    branches:
+      - fix/servidor-flash-ra15-scene-recovery-20261208
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-flash-ra16.yml'
@@ -439,31 +446,31 @@ jobs:
           python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
           if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
           Remove-Item -LiteralPath $old -Force
-       - name: Build pinned SiglusSceneScriptUtility 0.5.10 standalone CLI
-         shell: pwsh
-         run: |
-           python -m pip install --disable-pip-version-check uv==0.9.18
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_UV_INSTALL_FAIL" }
-           $uv=(Get-Command uv.exe -ErrorAction Stop).Source
-           & $uv python install 3.12
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PYTHON312_INSTALL_FAIL" }
-           $venv=Join-Path $env:RUNNER_TEMP "siglus-python312"
-           & $uv venv --python 3.12 $venv
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
-           $python=Join-Path $venv "Scripts/python.exe"
-           & $uv pip install --python $python siglus-ssu==0.5.10 pyinstaller==6.16.0
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_DEPENDENCIES_FAIL" }
-           $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
-           $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
-           $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
-           & $python -m PyInstaller --noconfirm --clean --onefile --console --name siglus-ssu --distpath $dist --workpath $work --specpath $spec --collect-all siglus_ssu --collect-submodules siglus_ssu servidor_v2/siglus/run_siglus.py
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CLI_BUILD_FAIL" }
-           $cli=Join-Path $dist "siglus-ssu.exe"
-           if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw "IA_SIGLUS_CLI_MISSING" }
-           $version=& $cli --version
-           if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "0\.5\.10") { throw "IA_SIGLUS_CLI_VERSION_FAIL" }
-           "IA_SIGLUS_CLI=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-           Write-Host "IA_SIGLUS_CLI_0_5_10_STANDALONE_READY"
+      - name: Build pinned SiglusSceneScriptUtility 0.5.10 standalone CLI
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.9.18
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_UV_INSTALL_FAIL" }
+          $uv=(Get-Command uv.exe -ErrorAction Stop).Source
+          & $uv python install 3.12
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PYTHON312_INSTALL_FAIL" }
+          $venv=Join-Path $env:RUNNER_TEMP "siglus-python312"
+          & $uv venv --python 3.12 $venv
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
+          $python=Join-Path $venv "Scripts/python.exe"
+          & $uv pip install --python $python siglus-ssu==0.5.10 pyinstaller==6.16.0
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_DEPENDENCIES_FAIL" }
+          $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
+          $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
+          $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
+          & $python -m PyInstaller --noconfirm --clean --onefile --console --name siglus-ssu --distpath $dist --workpath $work --specpath $spec --collect-all siglus_ssu --collect-submodules siglus_ssu servidor_v2/siglus/run_siglus.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CLI_BUILD_FAIL" }
+          $cli=Join-Path $dist "siglus-ssu.exe"
+          if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw "IA_SIGLUS_CLI_MISSING" }
+          $version=& $cli --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "0\.5\.10") { throw "IA_SIGLUS_CLI_VERSION_FAIL" }
+          "IA_SIGLUS_CLI=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "IA_SIGLUS_CLI_0_5_10_STANDALONE_READY"
       - name: Build hash-pinned SRPG project codec and standalone launcher
         shell: pwsh
         run: |
@@ -482,32 +489,51 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
           python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
           if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
-       - name: Build and verify dedicated Siglus worker with isolated CT2 4.8.3 runtime
-         shell: pwsh
-         run: |
-           $venv=Join-Path $env:RUNNER_TEMP "siglus-ct2-venv"
-           python -m venv $venv
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
-           $python=Join-Path $venv "Scripts/python.exe"
-           & $python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.8.3 sentencepiece==0.2.1
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CT2_DEPENDENCIES_FAIL" }
-           $models=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models"
-           try {
-             & $python servidor_v2/tests/probe_siglus_real_worker.py --source-worker servidor_v2/worker/IATraductora.py --models $models --cache (Join-Path $env:RUNNER_TEMP "siglus-source-worker-cache")
-             if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_SOURCE_OPUS_WORKER_ACCEPTANCE_FAIL" }
-           } finally {
-             Remove-Item -LiteralPath "servidor_v2/worker/models" -Recurse -Force -ErrorAction SilentlyContinue
-           }
-           $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
-           $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
-           $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
-           & $python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath $dist --workpath $work --specpath $spec --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
-           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $dist "IATraductoraSiglus.exe"))) { throw "IA_SIGLUS_WORKER_BUILD_FAIL" }
-           & $python servidor_v2/tests/probe_siglus_real_worker.py --worker (Join-Path $dist "IATraductoraSiglus.exe") --models $models --cache (Join-Path $env:RUNNER_TEMP "siglus-worker-cache")
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_OPUS_WORKER_ACCEPTANCE_FAIL" }
-           python -m unittest discover -s servidor_v2/tests -p 'test_pack_siglus_assets.py' -v
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACK_ASSET_TEST_FAIL" }
-           Write-Host "IA_SIGLUS_DEDICATED_WORKER_AND_OPUS_JA_EN_PASS"
+      - name: Build and verify dedicated Siglus worker with isolated CT2 4.8.3 runtime
+        shell: pwsh
+        run: |
+          $venv=Join-Path $env:RUNNER_TEMP "siglus-ct2-venv"
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
+          $python=Join-Path $venv "Scripts/python.exe"
+          & $python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.8.3 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CT2_DEPENDENCIES_FAIL" }
+          $models=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models"
+          try {
+            & $python servidor_v2/tests/probe_siglus_real_worker.py --source-worker servidor_v2/worker/IATraductora.py --models $models --cache (Join-Path $env:RUNNER_TEMP "siglus-source-worker-cache")
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_SOURCE_OPUS_WORKER_ACCEPTANCE_FAIL" }
+          } finally {
+            Remove-Item -LiteralPath "servidor_v2/worker/models" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
+          $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
+          $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
+          & $python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath $dist --workpath $work --specpath $spec --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $dist "IATraductoraSiglus.exe"))) { throw "IA_SIGLUS_WORKER_BUILD_FAIL" }
+          & $python servidor_v2/tests/probe_siglus_real_worker.py --worker (Join-Path $dist "IATraductoraSiglus.exe") --models $models --cache (Join-Path $env:RUNNER_TEMP "siglus-worker-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_OPUS_WORKER_ACCEPTANCE_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_pack_siglus_assets.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACK_ASSET_TEST_FAIL" }
+          Write-Host "IA_SIGLUS_DEDICATED_WORKER_AND_OPUS_JA_EN_PASS"
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Build and test native x86 SIGLUS LIVE launcher and hook
+        shell: pwsh
+        run: |
+          $native=Join-Path $env:RUNNER_TEMP "siglus-live-native"
+          cmake -S servidor_v2/siglus_live -B $native -A Win32
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_CMAKE_CONFIGURE_FAIL" }
+          cmake --build $native --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_NATIVE_BUILD_FAIL" }
+          ctest --test-dir $native -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_NATIVE_TEST_FAIL" }
+          $probe=Join-Path $native "Release\SIGLUS-LIVE-PROBE.exe"
+          $hook=Join-Path $native "Release\siglus-live-hook.dll"
+          if (!(Test-Path -LiteralPath $probe -PathType Leaf) -or !(Test-Path -LiteralPath $hook -PathType Leaf)) { throw "IA_SIGLUS_LIVE_NATIVE_ASSETS_MISSING" }
+          "IA_SIGLUS_LIVE_PROBE=$probe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "IA_SIGLUS_LIVE_HOOK=$hook" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "IA_SIGLUS_LIVE_X86_NATIVE_ASSETS_READY"
       - name: Bind Flash launcher to the actual worker and seal assets
         shell: pwsh
         run: |
@@ -529,6 +555,18 @@ jobs:
           $ra=Join-Path $env:RUNNER_TEMP "ra08-native\archives"
           python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --siglus-worker (Join-Path $env:RUNNER_TEMP "siglus-dist\IATraductoraSiglus.exe") --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out -PathType Leaf)) { throw "RA08_FIX11_PACKAGE_BUILD" }
+      - name: Verify packaged SIGLUS LIVE x86 assets and real OPUS worker
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe"
+          $env:IA_SIGLUS_REAL_PACKAGE=$out
+          Push-Location servidor_v2
+          try {
+            go test ./cmd/servidor -run TestSiglusLiveRealPackageAssets -count=1 -v
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSETS_FAIL" }
+          } finally { Pop-Location }
+          python servidor_v2/tests/probe_siglus_packaged_worker.py --package $out --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGED_WORKER_ACCEPTANCE_FAIL" }
       - name: Inspect the actual compiled Unity archive policy before the audit
         shell: pwsh
         run: |
@@ -538,11 +576,11 @@ jobs:
             go test ./cmd/servidor -run TestFlashRA02PackagedAdapterGate -count=1 -v
             if ($LASTEXITCODE -ne 0) { throw "FLASH_RA02_ARCHIVE_POLICY_DIAGNOSTIC" }
           } finally { Pop-Location }
-       - name: Verify Siglus worker and Japanese/English OPUS from final packaged EXE
-         shell: pwsh
-         run: |
-           python servidor_v2/tests/probe_siglus_packaged_worker.py --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
-           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGED_WORKER_ACCEPTANCE_FAIL" }
+      - name: Verify Siglus worker and Japanese/English OPUS from final packaged EXE
+        shell: pwsh
+        run: |
+          python servidor_v2/tests/probe_siglus_packaged_worker.py --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGED_WORKER_ACCEPTANCE_FAIL" }
       - name: Audit experimental package and exact certification denial
         shell: pwsh
         run: |
