@@ -138,7 +138,8 @@ The native adapter now has a fail-closed signature scan for that high-level rend
 - Skips punctuation/control-only strings and translations already present in the cache.
 - Submits uncached UI text with low-priority `ui` priority without blocking the game/render thread.
 - Uses a cached Spanish translation on a later render by temporarily swapping the text object's MSVC string, then restoring the original object.
-- Counts newly queued UI strings and unique UI strings rendered translated in the F10 capture/display counters.
+- Counts newly queued UI strings and unique UI strings rendered translated in separate F10 counters (`UI: capturados / mostrados`), apart from the aggregate dialogue counters.
+- Writes redacted `role:"ui"` diagnostic records containing sequence, length, and render RVA, but never the UI text itself.
 - Shows `Hook: Activo + UI` in F10 when the extra renderer hook is installed. If the signature is missing or ambiguous, the adapter keeps the existing `msg::add_msg` hook and reports that the UI renderer hook is unavailable; it does not guess an address.
 
 This is intended to cover dynamic text from `global.selbtn` choice buttons and Mappie note labels such as `Forest`, which bypass `msg::add_msg`. It does not translate text baked into `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, `mp_setu01.g00`, or pixels in OMV/KFX videos. The new native signature and UI hook tests must pass before packaging, and actual choice/map redraw behavior still requires validation in the user's game.
