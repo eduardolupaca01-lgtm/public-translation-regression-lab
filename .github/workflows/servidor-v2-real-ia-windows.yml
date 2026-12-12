@@ -6,6 +6,7 @@ on:
       - feature/servidor-multimotor-clean-20261202
       - feat/servidor-siglus-beta-20261210
       - feature/siglus-live-ra01-probe
+      - fix/ra16-siglus-live-beta-20261211
 
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
@@ -58,6 +59,7 @@ on:
       - feature/servidor-r44-mv-nwbin
       - feat/servidor-siglus-beta-20261210
       - feature/siglus-live-ra01-probe
+      - fix/servidor-flash-ra15-scene-recovery-20261208
 
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
