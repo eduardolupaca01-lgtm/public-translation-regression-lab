@@ -260,7 +260,8 @@
 --- a/tools/pack.py
 +++ b/tools/pack.py
 @@ -113,8 +113,13 @@
- def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,siglus_worker=None,siglus_cli=None,siglus_license=None,siglus_live_probe=None,siglus_live_hook=None):
+-def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,siglus_worker=None,siglus_cli=None,siglus_license=None,siglus_live_probe=None,siglus_live_hook=None):
++def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,siglus_worker=None,siglus_cli=None,siglus_license=None,siglus_live_probe=None,siglus_live_hook=None,flash_ra_dir=None):
   if experimental_unity_ra and (require_unity_ra or unity_ra_dir is None or read_catalog()):raise RuntimeError("IA_UNITY_RA_EXPERIMENTAL_MODE_CONFLICT")
   if not executable.is_file() or not worker.is_file() or not plugin.is_file():
    raise RuntimeError("IA_ARCHIVOS_DE_COMPILACION_INCOMPLETOS")
