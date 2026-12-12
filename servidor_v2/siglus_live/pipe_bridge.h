@@ -133,9 +133,10 @@ public:
         const std::wstring key(source, length);
         AcquireSRWLockShared(&cache_lock_);
         const auto found = cache_.find(key);
-        if (found != cache_.end()) translated = found->second;
+        const bool hit = found != cache_.end();
+        if (hit) translated = found->second;
         ReleaseSRWLockShared(&cache_lock_);
-        return found != cache_.end() && !translated.empty() && translated != key;
+        return hit && !translated.empty() && translated != key;
     }
 
     bool IsKnownTranslation(const wchar_t* text, std::size_t length) {
