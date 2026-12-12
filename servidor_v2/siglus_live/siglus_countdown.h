@@ -431,13 +431,17 @@ bool WaitForFirstDialogueTranslation(const Event& event,
     return found;
 }
 
-template <typename Event, typename TryGet>
+template <typename Event, typename TryGet, typename IsPending>
 bool WaitForLiveTranslation(const Event& event, std::wstring& translated,
-                            TryGet try_get, DWORD timeout_ms) {
+                            TryGet try_get, IsPending is_pending,
+                            DWORD timeout_ms) {
     if (event.length == 0) return false;
     const ULONGLONG deadline = GetTickCount64() + timeout_ms;
     while (GetTickCount64() < deadline) {
         if (try_get(event.text, event.length, translated)) return true;
+        // Do not hold the game's message thread after the worker has rejected
+        // or completed this request without a cacheable translation.
+        if (!is_pending(event.text, event.length)) return false;
         if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) break;
         Sleep(40);
     }
