@@ -30,23 +30,23 @@ def apply(root=ROOT):
     s=once(s,'def main():\n    if len(sys.argv)==3 and sys.argv[1]=="--flash-ra-root":','def main():\n    if len(sys.argv)==4 and sys.argv[1]=="--srpg-ra-root":\n        from srpg_ra_runtime import run_srpg\n        engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).absolute().parent\n        run_srpg(Path(sys.argv[2]),engine,lambda folder:NeuralOPUS(folder,pilot_threads=min(2,max(1,(os.cpu_count() or 2)//2))),native_quality_reason,sys.argv[3])\n        return\n    if len(sys.argv)==3 and sys.argv[1]=="--flash-ra-root":')
     updates[p]=s
     p='cmd/servidor/ui_windows.go';s=source(p)
-    # The current branch already carries SRPG and SIGLUS navigation beside
-    # Flash. Preserve that integrated UI rather than replaying the older
-    # six-engine insertion over its newer seven/eight-engine layout.
-    if not ("srpgActive bool" in s and "iaSRPGAction(ui" in s and "iaCreateSRPGControls(ui)" in s):
+    srpg_ui_integrated=all(marker in s for marker in (
+        "srpgActive bool","case iaCmdSRPGBrowse","iaSRPGAction(ui,",
+        "case iaWMSRPGDone:","iaCreateSRPGControls(ui)","ui.srpgBtn"))
+    if not srpg_ui_integrated:
         s=once(s,'    flashActive bool','    srpgActive bool\n    srpgBtn,srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr\n    srpgFile,srpgLogText,srpgResult string\n    flashActive bool')
         if '||ui.flashActive||ui.srpgActive||ui.gameFile==""' not in s:
             s=once(s,'||ui.flashActive||ui.gameFile==""','||ui.flashActive||ui.srpgActive||ui.gameFile==""')
         if '|| ui.flashActive || ui.srpgActive{return 0}' not in s:
             s=once(s,'|| ui.flashActive{return 0}','|| ui.flashActive || ui.srpgActive{return 0}')
-    s=once(s,'        case 305:\n            if lparam==ui.flashBtn','        case 306:\n            if lparam==ui.srpgBtn{iaSwitchProgram(ui,6)}\n        case iaCmdSRPGBrowse:\n            if lparam==ui.srpgBrowse{iaSRPGSelect(ui)}\n        case iaCmdSRPGInstall:\n            if lparam==ui.srpgInstall{iaSRPGAction(ui,"install")}\n        case iaCmdSRPGStatus:\n            if lparam==ui.srpgCheck{iaSRPGAction(ui,"status")}\n        case iaCmdSRPGRestore:\n            if lparam==ui.srpgRestore{iaSRPGAction(ui,"restore")}\n        case 305:\n            if lparam==ui.flashBtn')
-    s=once(s,'                if ui.flashActive{','                if ui.srpgActive{\n                    if err:=iaCopyDiagnostics(hwnd,ui.srpgLogText);err!=nil{iaSRPGLog(ui,"[SRPG_COPY_ERROR]")}else{iaSet(ui.srpgStatus,"Diagnostico SRPG copiado.")}\n                }else if ui.flashActive{')
-    s=once(s,'    case iaWMFlashDone:','    case iaWMSRPGDone:\n        iaSRPGFinish(ui);return 0\n    case iaWMFlashDone:')
-    s=once(s,'"UNITY","FLASH","+"','"UNITY","FLASH","SRPG","+"')
-    s=once(s,'        if label=="FLASH"{ui.flashBtn=control}','        if label=="FLASH"{ui.flashBtn=control}\n        if label=="SRPG"{ui.srpgBtn=control}')
-    s=once(s,'    iaCreateFlashControls(ui)','    iaCreateFlashControls(ui)\n    iaCreateSRPGControls(ui)')
-    s=once(s,'&&!ui.flashActive{','&&!ui.flashActive&&!ui.srpgActive{')
-    s=once(s,'        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary','        if msg.Message==0x0100&&msg.WParam==0x79&&ui.srpgActive&&!ui.busy{\n            if msg.LParam&(1<<30)==0{iaSRPGAction(ui,"status")};continue\n        }\n        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary')
+        s=once(s,'        case 305:\n            if lparam==ui.flashBtn','        case 306:\n            if lparam==ui.srpgBtn{iaSwitchProgram(ui,6)}\n        case iaCmdSRPGBrowse:\n            if lparam==ui.srpgBrowse{iaSRPGSelect(ui)}\n        case iaCmdSRPGInstall:\n            if lparam==ui.srpgInstall{iaSRPGAction(ui,"install")}\n        case iaCmdSRPGStatus:\n            if lparam==ui.srpgCheck{iaSRPGAction(ui,"status")}\n        case iaCmdSRPGRestore:\n            if lparam==ui.srpgRestore{iaSRPGAction(ui,"restore")}\n        case 305:\n            if lparam==ui.flashBtn')
+        s=once(s,'                if ui.flashActive{','                if ui.srpgActive{\n                    if err:=iaCopyDiagnostics(hwnd,ui.srpgLogText);err!=nil{iaSRPGLog(ui,"[SRPG_COPY_ERROR]")}else{iaSet(ui.srpgStatus,"Diagnostico SRPG copiado.")}\n                }else if ui.flashActive{')
+        s=once(s,'    case iaWMFlashDone:','    case iaWMSRPGDone:\n        iaSRPGFinish(ui);return 0\n    case iaWMFlashDone:')
+        s=once(s,'"UNITY","FLASH","+"','"UNITY","FLASH","SRPG","+"')
+        s=once(s,'        if label=="FLASH"{ui.flashBtn=control}','        if label=="FLASH"{ui.flashBtn=control}\n        if label=="SRPG"{ui.srpgBtn=control}')
+        s=once(s,'    iaCreateFlashControls(ui)','    iaCreateFlashControls(ui)\n    iaCreateSRPGControls(ui)')
+        s=once(s,'&&!ui.flashActive{','&&!ui.flashActive&&!ui.srpgActive{')
+        s=once(s,'        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary','        if msg.Message==0x0100&&msg.WParam==0x79&&ui.srpgActive&&!ui.busy{\n            if msg.LParam&(1<<30)==0{iaSRPGAction(ui,"status")};continue\n        }\n        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary')
     updates[p]=s
     p='cmd/servidor/ui_renpy_windows.go';s=source(p)
     if not ("ui.srpgActive=section==6" in s and "iaRefreshSRPG(ui)" in s and "ui.srpgBtn" in s):
