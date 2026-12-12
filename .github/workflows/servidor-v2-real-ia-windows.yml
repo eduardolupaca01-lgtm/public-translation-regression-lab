@@ -26,6 +26,10 @@ on:
       - "servidor_v2/webhost/**"
       - "servidor_v2/tools/build_webhost.ps1"
       - "servidor_v2/tools/pack.py"
+      - "servidor_v2/tools/apply_*.py"
+      - "servidor_v2/tools/*.patch"
+      - "servidor_v2/tools/*.src"
+      - "servidor_v2/tools/*.json"
       - "servidor_v2/tests/test_pack_vxace_assets.py"
       - "servidor_v2/tests/test_vxace_real_worker.py"
       - "servidor_v2/tests/test_vxace_runtime.rb"
@@ -67,6 +71,10 @@ on:
       - "servidor_v2/cmd/servidor/**"
       - "servidor_v2/unity_ra/**"
       - "servidor_v2/tools/pack.py"
+      - "servidor_v2/tools/apply_*.py"
+      - "servidor_v2/tools/*.patch"
+      - "servidor_v2/tools/*.src"
+      - "servidor_v2/tools/*.json"
       - "servidor_v2/tests/test_pack_vxace_assets.py"
       - "servidor_v2/worker/IATraductora.py"
       - "servidor_v2/plugin/IATraductora.js"
@@ -117,6 +125,11 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.2'
+      - name: Compose complete multi-engine source before regression tests
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/apply_flash_ra16.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_MULTIENGINE_SOURCE_COMPOSITION_FAIL" }
       - name: Siglus beta preflight - Python language, chunking and placeholder regression
         shell: pwsh
         run: |
