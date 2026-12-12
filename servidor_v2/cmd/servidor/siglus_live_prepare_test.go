@@ -47,8 +47,10 @@ func TestSiglusLiveCacheIsExternalAndBoundToGameHashes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.HasPrefix(first, game) || !strings.Contains(first, "SiglusBeta") {
-		t.Fatalf("live translation memory must be outside the game: %q", first)
+	relative, relErr := filepath.Rel(game, first)
+	if relErr != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) ||
+		!strings.Contains(first, filepath.Join(brandFolder, "SIGLUS", ".local")) {
+		t.Fatalf("live translation memory must be isolated inside the game folder: %q", first)
 	}
 
 	afterEngine, _ := digestFile(engine)
