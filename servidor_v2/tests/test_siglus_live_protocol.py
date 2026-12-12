@@ -57,6 +57,18 @@ class SiglusLiveProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SNAPSHOT_HEADER_INVALID"):
             decode_cache_snapshot(raw, "fedcba9876543210fedcba9876543210")
 
+    def test_warm_cache_snapshot_supports_more_than_ten_thousand_rows(self):
+        nonce = "0123456789abcdef0123456789abcdef"
+        rows = [
+            (f"source line {index}", f"línea traducida {index}")
+            for index in range(12000)
+        ]
+        raw = encode_cache_snapshot(nonce, rows)
+        decoded = decode_cache_snapshot(raw, nonce)
+        self.assertEqual(len(decoded), 12000)
+        self.assertEqual(decoded[0], rows[0])
+        self.assertEqual(decoded[-1], rows[-1])
+
     def test_warm_cache_snapshot_rejects_trailing_data(self):
         raw = encode_cache_snapshot(
             "0123456789abcdef0123456789abcdef", [("こんにちは。", "Hola.")]
