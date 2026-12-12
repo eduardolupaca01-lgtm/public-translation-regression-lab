@@ -1,0 +1,98 @@
+#pragma once
+
+#include <cstddef>
+
+namespace ia::siglus_live {
+
+inline bool IsAsciiLetter(wchar_t value) {
+    return (value >= L'A' && value <= L'Z') ||
+           (value >= L'a' && value <= L'z');
+}
+
+inline bool IsTranslatableCodepoint(wchar_t value) {
+    return IsAsciiLetter(value) ||
+           (value >= 0x3040 && value <= 0x309F) || // Hiragana
+           (value >= 0x30A0 && value <= 0x30FF) || // Katakana
+           (value >= 0x3400 && value <= 0x4DBF) || // CJK Extension A
+           (value >= 0x4E00 && value <= 0x9FFF) || // CJK Unified
+           (value >= 0xF900 && value <= 0xFAFF) || // CJK Compatibility
+           (value >= 0xFF66 && value <= 0xFF9F);   // Half-width Katakana
+}
+
+inline bool HasTranslatableText(const wchar_t* text, std::size_t length) {
+    if (!text || length == 0) return false;
+
+    for (std::size_t i = 0; i < length; ++i) {
+        const wchar_t value = text[i];
+
+        // Siglus control/escape tokens: \n, \V[12], \\command, etc.
+        if (value == L'\\') {
+            if (i + 1 < length) {
+                ++i;
+                if (IsAsciiLetter(text[i])) {
+                    while (i + 1 < length && IsAsciiLetter(text[i + 1])) ++i;
+                    if (i + 1 < length && text[i + 1] == L'[') {
+                        std::size_t end = i + 2;
+                        while (end < length && end - (i + 2) <= 80 &&
+                               text[end] != L']' && text[end] != L'\r' &&
+                               text[end] != L'\n') {
+                            ++end;
+                        }
+                        if (end < length && text[end] == L']') i = end;
+                    }
+                }
+            }
+            continue;
+        }
+
+        // printf-style engine placeholders such as %s, %04d or %1.2f.
+        if (value == L'%') {
+            std::size_t end = i + 1;
+            while (end < length &&
+                   (text[end] == L'$' || text[end] == L'+' ||
+                    text[end] == L'#' || text[end] == L'0' ||
+                    text[end] == L'-' || text[end] == L' ' ||
+                    (text[end] >= L'0' && text[end] <= L'9') ||
+                    text[end] == L'.' || text[end] == L'h' ||
+                    text[end] == L'l' || text[end] == L'L' ||
+                    text[end] == L'z' || text[end] == L'j' ||
+                    text[end] == L't')) {
+                ++end;
+            }
+            if (end < length &&
+                (text[end] == L'd' || text[end] == L'i' ||
+                 text[end] == L'u' || text[end] == L'o' ||
+                 text[end] == L'x' || text[end] == L'X' ||
+                 text[end] == L'f' || text[end] == L'F' ||
+                 text[end] == L'e' || text[end] == L'E' ||
+                 text[end] == L'g' || text[end] == L'G' ||
+                 text[end] == L'a' || text[end] == L'A' ||
+                 text[end] == L'c' || text[end] == L's' ||
+                 text[end] == L'p' || text[end] == L'n' ||
+                 text[end] == L'%')) {
+                i = end;
+                continue;
+            }
+        }
+
+        // Siglus markup placeholders in braces/angle brackets are not prose.
+        if (value == L'{' || value == L'<') {
+            const wchar_t closing = value == L'{' ? L'}' : L'>';
+            std::size_t end = i + 1;
+            while (end < length && end - (i + 1) <= 80 &&
+                   text[end] != closing && text[end] != L'\r' &&
+                   text[end] != L'\n') {
+                ++end;
+            }
+            if (end < length && text[end] == closing) {
+                i = end;
+                continue;
+            }
+        }
+
+        if (IsTranslatableCodepoint(value)) return true;
+    }
+    return false;
+}
+
+} // namespace ia::siglus_live
