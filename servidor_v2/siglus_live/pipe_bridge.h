@@ -126,36 +126,67 @@ public:
         return valid;
     }
 
-    void Submit(std::uint32_t sequence, TextRole role,
+    // Called on the render thread: do not inflate cache-hit diagnostics every frame.
+    bool TryGetForRender(const wchar_t* source, std::size_t length,
+                         std::wstring& translated) {
+        if (!source || length == 0 || length > 2048) return false;
+        const std::wstring key(source, length);
+        AcquireSRWLockShared(&cache_lock_);
+        const auto found = cache_.find(key);
+        if (found != cache_.end()) translated = found->second;
+        ReleaseSRWLockShared(&cache_lock_);
+        return found != cache_.end() && !translated.empty() && translated != key;
+    }
+
+    bool IsKnownTranslation(const wchar_t* text, std::size_t length) {
+        if (!text || length == 0 || length > 2048) return false;
+        const std::wstring key(text, length);
+        AcquireSRWLockShared(&cache_lock_);
+        const bool known = translated_values_.find(key) != translated_values_.end();
+        ReleaseSRWLockShared(&cache_lock_);
+        return known;
+    }
+
+    bool MarkRendered(const wchar_t* source, std::size_t length) {
+        if (!source || length == 0 || length > 2048) return false;
+        const std::wstring key(source, length);
+        AcquireSRWLockExclusive(&cache_lock_);
+        bool inserted = false;
+        if (rendered_.size() < 10000) inserted = rendered_.insert(key).second;
+        ReleaseSRWLockExclusive(&cache_lock_);
+        return inserted;
+    }
+
+    bool Submit(std::uint32_t sequence, TextRole role,
                 const wchar_t* source, std::size_t length) {
         if (!enabled_ || !source || length == 0 || length > 2048 ||
-            std::find(source, source + length, L'\0') != source + length) return;
+            std::find(source, source + length, L'\0') != source + length) return false;
         const std::wstring key(source, length);
-        if (key.empty()) return;
+        if (key.empty()) return false;
 
         AcquireSRWLockShared(&cache_lock_);
         const bool cached = cache_.find(key) != cache_.end();
         ReleaseSRWLockShared(&cache_lock_);
-        if (cached) return;
+        if (cached) return false;
 
         AcquireSRWLockExclusive(&queue_lock_);
         if (queued_.find(key) != queued_.end()) {
             ReleaseSRWLockExclusive(&queue_lock_);
-            return;
+            return false;
         }
         if (queue_.size() >= kLiveQueueCapacity) {
             InterlockedIncrement(&rejected_);
             ReleaseSRWLockExclusive(&queue_lock_);
-            return;
+            return false;
         }
         int priority = 3;
         if (role == TextRole::line) priority = 0;
         else if (role == TextRole::name) priority = 1;
         else if (role == TextRole::backlog) priority = 2;
-        else {
+        else if (role != TextRole::ui) {
             InterlockedIncrement(&rejected_);
             ReleaseSRWLockExclusive(&queue_lock_);
-            return;
+            return false;
         }
         queued_.insert(key);
         queue_.push_back({static_cast<DWORD>(sequence), priority, key});
@@ -167,6 +198,7 @@ public:
             });
         ReleaseSRWLockExclusive(&queue_lock_);
         WakeAllConditionVariable(&queue_changed_);
+        return true;
     }
 
     const std::wstring& LiveRoot() const { return live_root_; }
@@ -344,9 +376,12 @@ private:
                     !translated.empty() && translated != request.source &&
                     translated.size() <= 2048) {
                     AcquireSRWLockExclusive(&cache_lock_);
-                    if (cache_.size() < 10000) cache_.emplace(request.source, translated);
+                    if (cache_.size() < 10000) {
+                        const auto inserted = cache_.emplace(request.source, translated);
+                        if (inserted.second) translated_values_.insert(translated);
+                        accepted = inserted.second;
+                    }
                     ReleaseSRWLockExclusive(&cache_lock_);
-                    accepted = true;
                 }
             }
             if (accepted) InterlockedIncrement(&translated_);
@@ -432,9 +467,10 @@ private:
         }
         if (offset != raw.size()) return;
         AcquireSRWLockExclusive(&cache_lock_);
-        for (auto& item : loaded) {
+        for (const auto& item : loaded) {
             if (cache_.size() >= 10000) break;
-            cache_.emplace(std::move(item.first), std::move(item.second));
+            const auto inserted = cache_.emplace(item.first, item.second);
+            if (inserted.second) translated_values_.insert(item.second);
         }
         ReleaseSRWLockExclusive(&cache_lock_);
     }
@@ -519,6 +555,8 @@ private:
     std::deque<LiveRequest> queue_;
     std::unordered_set<std::wstring> queued_;
     std::unordered_map<std::wstring, std::wstring> cache_;
+    std::unordered_set<std::wstring> translated_values_;
+    std::unordered_set<std::wstring> rendered_;
     volatile LONG pipe_ok_ = 0;
     volatile LONG stop_ = 0;
     volatile LONG requests_ = 0;
