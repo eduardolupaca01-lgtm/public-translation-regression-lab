@@ -303,12 +303,22 @@ func siglusLiveInstallExists(engineEXE string) bool {
 }
 
 func siglusInstallLive(engineEXE string, pkg *packageReader) error {
+	return siglusInstallLiveWithProgress(engineEXE, pkg, nil)
+}
+
+func siglusInstallLiveWithProgress(engineEXE string, pkg *packageReader, progress func(string)) error {
+	if progress != nil {
+		progress("Verificando SiglusEngine.exe, Scene*.pck y que el juego esté cerrado.")
+	}
 	detection, err := siglusDetectEngine(engineEXE)
 	if err != nil {
 		return err
 	}
 	if err = siglusEnsureGameClosed(detection.EngineEXE); err != nil {
 		return err
+	}
+	if progress != nil {
+		progress("Preparando runtime OPUS verificado y memoria local.")
 	}
 	worker, _, cacheLauncher, cacheHook, err := siglusEnsureLiveRuntime(pkg)
 	if err != nil {
@@ -415,10 +425,16 @@ func siglusInstallLive(engineEXE string, pkg *packageReader) error {
 		siglusLiveHookName:     0600,
 		siglusLiveLicenseName:  0600,
 	}
+	if progress != nil {
+		progress("Copiando launcher, hook y licencia del adaptador.")
+	}
 	for name, filename := range siglusLiveDestinationFiles(paths) {
 		if err = siglusLiveCopyOwned(sources[name], filename, receipt.Files[name], modes[name]); err != nil {
 			return err
 		}
+	}
+	if progress != nil {
+		progress("Verificando archivos instalados y huellas SHA-256.")
 	}
 	if err = siglusLiveVerifyFiles(paths, receipt); err != nil {
 		return err
