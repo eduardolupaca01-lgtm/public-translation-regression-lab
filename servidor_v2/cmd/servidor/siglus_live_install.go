@@ -27,6 +27,7 @@ type siglusLiveReceipt struct {
 	EngineSHA256       string            `json:"engine_sha256"`
 	SceneSHA256        map[string]string `json:"scene_sha256"`
 	RuntimeFingerprint string            `json:"runtime_fingerprint"`
+	CacheKey           string            `json:"cache_key,omitempty"`
 	Files              map[string]string `json:"files"`
 }
 
@@ -216,6 +217,7 @@ func siglusLiveReadReceipt(path string) (siglusLiveReceipt, error) {
 		receipt.EngineName == "" ||
 		!siglusLiveValidSHA(receipt.EngineSHA256) ||
 		!siglusLiveValidSHA(receipt.RuntimeFingerprint) ||
+		(receipt.CacheKey != "" && !siglusLiveValidSHA(receipt.CacheKey)) ||
 		len(receipt.SceneSHA256) == 0 ||
 		len(receipt.Files) != 3 {
 		return siglusLiveReceipt{}, errors.New("IA_SIGLUS_LIVE_RECIBO_INVALIDO")
@@ -396,6 +398,11 @@ func siglusInstallLive(engineEXE string, pkg *packageReader) error {
 	if err != nil {
 		return err
 	}
+	cacheRoot, err := siglusCacheRoot(detection)
+	if err != nil {
+		return err
+	}
+	cacheKey := filepath.Base(cacheRoot)
 	paths := siglusLivePaths(detection)
 	if err = siglusLiveEnsureDirectory(paths.Sidecar); err != nil {
 		return err
@@ -415,7 +422,7 @@ func siglusInstallLive(engineEXE string, pkg *packageReader) error {
 	newReceipt := siglusLiveReceipt{
 		Schema: siglusLiveReceiptSchema, State: "installing",
 		EngineName: filepath.Base(detection.EngineEXE), EngineSHA256: engineSHA,
-		SceneSHA256: sceneHashes, RuntimeFingerprint: fingerprint, Files: expected,
+		SceneSHA256: sceneHashes, RuntimeFingerprint: fingerprint, CacheKey: cacheKey, Files: expected,
 	}
 	if os.IsNotExist(readErr) {
 		for _, filename := range siglusLiveDestinationFiles(paths) {
@@ -452,6 +459,10 @@ func siglusInstallLive(engineEXE string, pkg *packageReader) error {
 		if receipt.RuntimeFingerprint != fingerprint {
 			return errors.New("IA_SIGLUS_LIVE_VERSION_DISTINTA_RESTAURAR_PRIMERO")
 		}
+		if receipt.CacheKey != "" && receipt.CacheKey != cacheKey {
+			return errors.New("IA_SIGLUS_LIVE_CACHE_KEY_DISTINTA")
+		}
+		receipt.CacheKey = cacheKey
 		if err = siglusLiveCheckExistingFiles(paths, receipt.Files); err != nil {
 			return err
 		}
@@ -509,11 +520,14 @@ func siglusVerifyLiveInstallation(engineEXE string, pkg *packageReader) (
 	if receipt.RuntimeFingerprint != fingerprint {
 		return "", "", "", "", "", errors.New("IA_SIGLUS_LIVE_VERSION_DISTINTA")
 	}
-	if err = siglusLiveVerifyFiles(paths, receipt); err != nil {
-		return "", "", "", "", "", err
-	}
 	cacheRoot, err = siglusCacheRoot(detection)
 	if err != nil {
+		return "", "", "", "", "", err
+	}
+	if receipt.CacheKey == "" || receipt.CacheKey != filepath.Base(cacheRoot) {
+		return "", "", "", "", "", errors.New("IA_SIGLUS_LIVE_CACHE_KEY_DISTINTA")
+	}
+	if err = siglusLiveVerifyFiles(paths, receipt); err != nil {
 		return "", "", "", "", "", err
 	}
 	return worker, cli, paths.Launcher, paths.Hook, cacheRoot, nil
