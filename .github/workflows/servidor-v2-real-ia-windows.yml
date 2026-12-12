@@ -110,6 +110,28 @@ jobs:
       IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
     steps:
       - uses: actions/checkout@v5
+
+      - name: Retirar artefactos beta SIGLUS anteriores y entregas sin cifrar
+        if: github.event_name == 'push' && github.ref_name == 'fix/ra16-siglus-live-beta-20261211'
+        shell: pwsh
+        run: |
+          $page = 1
+          do {
+            $response = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?per_page=100&page=$page" | ConvertFrom-Json
+            foreach ($artifact in @($response.artifacts)) {
+              $oldRaw = $artifact.name -eq "SIGLUS-LIVE-EXPERIMENTAL-Servidor-Windows-x64"
+              $oldEncrypted = $artifact.name -eq "SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO"
+              $isCurrentRun = [string]$artifact.workflow_run.id -eq $env:GITHUB_RUN_ID
+              if (($oldRaw -or $oldEncrypted) -and !$isCurrentRun) {
+                gh api --method DELETE "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$($artifact.id)" | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_OLD_ARTIFACT_DELETE_FAIL" }
+                Write-Host "Removed previous SIGLUS artifact $($artifact.id)"
+              }
+            }
+            $count = @($response.artifacts).Count
+            $page++
+          } while ($count -eq 100 -and $page -le 20)
+          Write-Host "IA_SIGLUS_OLD_PUBLIC_AND_STALE_BETA_ARTIFACTS_REMOVED"
       - uses: actions/setup-go@v6
         with:
           go-version: "1.23.2"
@@ -765,25 +787,3 @@ jobs:
           path: ${{ runner.temp }}/IA-SERVIDOR-SIGLUS-BETA-Cifrado/
           retention-days: 7
           if-no-files-found: error
-
-      - name: Retirar artefactos beta SIGLUS anteriores y entregas sin cifrar
-        if: github.event_name == 'push' && github.ref_name == 'fix/ra16-siglus-live-beta-20261211'
-        shell: pwsh
-        run: |
-          $page = 1
-          do {
-            $response = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts?per_page=100&page=$page" | ConvertFrom-Json
-            foreach ($artifact in @($response.artifacts)) {
-              $oldRaw = $artifact.name -eq "SIGLUS-LIVE-EXPERIMENTAL-Servidor-Windows-x64"
-              $oldEncrypted = $artifact.name -eq "SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO"
-              $isCurrentRun = [string]$artifact.workflow_run.id -eq $env:GITHUB_RUN_ID
-              if (($oldRaw -or $oldEncrypted) -and !$isCurrentRun) {
-                gh api --method DELETE "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$($artifact.id)" | Out-Null
-                if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_OLD_ARTIFACT_DELETE_FAIL" }
-                Write-Host "Removed previous SIGLUS artifact $($artifact.id)"
-              }
-            }
-            $count = @($response.artifacts).Count
-            $page++
-          } while ($count -eq 100 -and $page -le 20)
-          Write-Host "IA_SIGLUS_OLD_PUBLIC_AND_STALE_BETA_ARTIFACTS_REMOVED"
