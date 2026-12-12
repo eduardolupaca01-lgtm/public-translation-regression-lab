@@ -222,6 +222,12 @@ func godotPrepareExtract(name string,raw []byte,add func(string))bool{
 		}
 	case ".txt":
 		if !godotPrepareTextName(name){return false}
+		if godotQuotedVNCandidate(text) {
+			values, _, ok := godotQuotedVN(text)
+			if !ok { return false }
+			for _, value := range values { add(value) }
+			return len(values) > 0
+		}
 		for _,line:=range strings.Split(strings.ReplaceAll(text,"\r\n","\n"),"\n"){add(line)}
 	case ".tscn",".tres":
 		if godotDialogueResource(text){

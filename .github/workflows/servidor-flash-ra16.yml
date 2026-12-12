@@ -1,8 +1,9 @@
-name: FLASH RA16 - recover partially localized mixed AVM2 glyphs
+name: FLASH RA16 + SIGLUS - two-column engine menu
 on:
   push:
     branches:
       - fix/servidor-flash-ra16-mixed-glyph-20261208
+      - feature/servidor-siglus-r1-20261211
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-flash-ra16.yml'
@@ -114,9 +115,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Compose seven-engine source
+      - name: Compose eight-engine source
         run: python tools/apply_flash_ra16.py
-      - name: Reverify seven-engine source receipt
+      - name: Reverify eight-engine source receipt
         run: python tools/apply_flash_ra16.py
       - name: Install Flash glyph build dependency
         run: python -m pip install fonttools==4.58.5
@@ -149,6 +150,12 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_srpg_inplace.py' -v
       - name: SRPG native script structure, live protocol and rollback
         run: python -m unittest discover -s tests -p 'test_srpg_native_live.py' -v
+      - name: Siglus and two-column navigation Go contracts
+        run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy|TestSiglusUsesInternalAutomaticProfile|TestSiglus'
+      - name: Siglus worker language, placeholder and memory regressions
+        run: python -m unittest discover -s tests -p 'test_siglus_worker.py' -v
+      - name: Siglus package assets, CLI and license contracts
+        run: python -m unittest discover -s tests -p 'test_pack_siglus_assets.py' -v
       - name: Compile hash-verified Flash adapter and synthetic game
         run: python tools/flash_ra_build.py --out "${{ runner.temp }}/flash-native"
       - name: Native Ruffle render and editable-field preservation
@@ -309,7 +316,7 @@ jobs:
         run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=MonoReflect -p:EnableNativeHooks=true
       - run: dotnet run --project unity_ra_native/tests/NativeShims.csproj -c Release -p:Backend=IL2CPP
       - if: runner.os == 'Windows'
-        run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestCopyDiagnosticButtonDoesNotCloseApp|TestSRPGNavigationIndependent'
+        run: go test ./cmd/servidor -run 'TestNavigationCaptionAndActiveState|TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy|TestSiglusUsesInternalAutomaticProfile|TestCopyDiagnosticButtonDoesNotCloseApp|TestSRPGNavigationIndependent|TestSiglus'
       - if: runner.os == 'Windows'
         run: go build -trimpath -o Servidor-FLASH-RA16-bootstrap.exe ./cmd/servidor
   godot-japanese-plan:
@@ -328,7 +335,7 @@ jobs:
       - name: Actual official Godot 4.6 GDScript and native catalogue
         run: python servidor_v2/tests/godot_fix49_plan_probe.py
   real-package-integration:
-    name: Windows seven-engine package with RPG R54 Fix11 and Japanese display recovery
+    name: Windows eight-engine package with RPG R54 Fix11 and Japanese display recovery
     needs: [contracts, real-japanese-preflight, godot-japanese-plan]
     runs-on: windows-2022
     timeout-minutes: 75
@@ -432,6 +439,31 @@ jobs:
           python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
           if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
           Remove-Item -LiteralPath $old -Force
+       - name: Build pinned SiglusSceneScriptUtility 0.5.10 standalone CLI
+         shell: pwsh
+         run: |
+           python -m pip install --disable-pip-version-check uv==0.9.18
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_UV_INSTALL_FAIL" }
+           $uv=(Get-Command uv.exe -ErrorAction Stop).Source
+           & $uv python install 3.12
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PYTHON312_INSTALL_FAIL" }
+           $venv=Join-Path $env:RUNNER_TEMP "siglus-python312"
+           & $uv venv --python 3.12 $venv
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
+           $python=Join-Path $venv "Scripts/python.exe"
+           & $uv pip install --python $python siglus-ssu==0.5.10 pyinstaller==6.16.0
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_DEPENDENCIES_FAIL" }
+           $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
+           $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
+           $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
+           & $python -m PyInstaller --noconfirm --clean --onefile --console --name siglus-ssu --distpath $dist --workpath $work --specpath $spec --collect-all siglus_ssu --collect-submodules siglus_ssu servidor_v2/siglus/run_siglus.py
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CLI_BUILD_FAIL" }
+           $cli=Join-Path $dist "siglus-ssu.exe"
+           if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { throw "IA_SIGLUS_CLI_MISSING" }
+           $version=& $cli --version
+           if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "0\.5\.10") { throw "IA_SIGLUS_CLI_VERSION_FAIL" }
+           "IA_SIGLUS_CLI=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+           Write-Host "IA_SIGLUS_CLI_0_5_10_STANDALONE_READY"
       - name: Build hash-pinned SRPG project codec and standalone launcher
         shell: pwsh
         run: |
@@ -450,6 +482,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
           python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
           if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
+       - name: Build and verify dedicated Siglus worker with isolated CT2 4.8.3 runtime
+         shell: pwsh
+         run: |
+           $venv=Join-Path $env:RUNNER_TEMP "siglus-ct2-venv"
+           python -m venv $venv
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_VENV_CREATE_FAIL" }
+           $python=Join-Path $venv "Scripts/python.exe"
+           & $python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.8.3 sentencepiece==0.2.1
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_CT2_DEPENDENCIES_FAIL" }
+           $models=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models"
+           try {
+             & $python servidor_v2/tests/probe_siglus_real_worker.py --source-worker servidor_v2/worker/IATraductora.py --models $models --cache (Join-Path $env:RUNNER_TEMP "siglus-source-worker-cache")
+             if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_SOURCE_OPUS_WORKER_ACCEPTANCE_FAIL" }
+           } finally {
+             Remove-Item -LiteralPath "servidor_v2/worker/models" -Recurse -Force -ErrorAction SilentlyContinue
+           }
+           $dist=Join-Path $env:RUNNER_TEMP "siglus-dist"
+           $work=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-work"
+           $spec=Join-Path $env:RUNNER_TEMP "siglus-pyinstaller-spec"
+           & $python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath $dist --workpath $work --specpath $spec --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $dist "IATraductoraSiglus.exe"))) { throw "IA_SIGLUS_WORKER_BUILD_FAIL" }
+           & $python servidor_v2/tests/probe_siglus_real_worker.py --worker (Join-Path $dist "IATraductoraSiglus.exe") --models $models --cache (Join-Path $env:RUNNER_TEMP "siglus-worker-cache")
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_OPUS_WORKER_ACCEPTANCE_FAIL" }
+           python -m unittest discover -s servidor_v2/tests -p 'test_pack_siglus_assets.py' -v
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACK_ASSET_TEST_FAIL" }
+           Write-Host "IA_SIGLUS_DEDICATED_WORKER_AND_OPUS_JA_EN_PASS"
       - name: Bind Flash launcher to the actual worker and seal assets
         shell: pwsh
         run: |
@@ -463,13 +521,13 @@ jobs:
           } finally { Pop-Location }
           python servidor_v2/tools/flash_ra_build.py --out (Join-Path $env:RUNNER_TEMP "flash-native") --seal (Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe")
           if ($LASTEXITCODE -ne 0) { throw "FLASH_ASSET_SEAL" }
-      - name: Build full seven-engine Servidor experimental EXE
+      - name: Build full eight-engine Servidor experimental EXE
         shell: pwsh
         run: |
           $out=Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe"
           $boot=Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe"
           $ra=Join-Path $env:RUNNER_TEMP "ra08-native\archives"
-          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --out $out
+          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --siglus-worker (Join-Path $env:RUNNER_TEMP "siglus-dist\IATraductoraSiglus.exe") --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out -PathType Leaf)) { throw "RA08_FIX11_PACKAGE_BUILD" }
       - name: Inspect the actual compiled Unity archive policy before the audit
         shell: pwsh
@@ -480,6 +538,11 @@ jobs:
             go test ./cmd/servidor -run TestFlashRA02PackagedAdapterGate -count=1 -v
             if ($LASTEXITCODE -ne 0) { throw "FLASH_RA02_ARCHIVE_POLICY_DIAGNOSTIC" }
           } finally { Pop-Location }
+       - name: Verify Siglus worker and Japanese/English OPUS from final packaged EXE
+         shell: pwsh
+         run: |
+           python servidor_v2/tests/probe_siglus_packaged_worker.py --package (Join-Path $env:RUNNER_TEMP "Servidor-FLASH-RA16-experimental.exe") --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGED_WORKER_ACCEPTANCE_FAIL" }
       - name: Audit experimental package and exact certification denial
         shell: pwsh
         run: |
@@ -526,7 +589,7 @@ jobs:
       - name: Upload sanitized QA receipts only
         uses: actions/upload-artifact@v4
         with:
-          name: FLASH-RA16-seven-engine-evidence-not-game-certification
+          name: FLASH-RA16-SIGLUS-eight-engine-evidence-not-game-certification
           path: |
             ${{ runner.temp }}/rpg-r49-real-opus.json
             ${{ runner.temp }}/rpg-r51-hybrid-real-opus.json
@@ -563,11 +626,11 @@ jobs:
           @("$exeSha  Servidor-FLASH-RA16-experimental.exe", "$zipSha  Servidor-FLASH-RA16-experimental.7z") | Set-Content -LiteralPath $receipt -Encoding ascii
           "RA08_FIX11_ENCRYPTED_DELIVERY_VERIFIED: existing password, no change." >> $env:GITHUB_STEP_SUMMARY
           "ready=true" >> $env:GITHUB_OUTPUT
-      - name: Downloadable encrypted RPG R49 Japanese seven-engine experimental package
+      - name: Downloadable encrypted RPG R49 Japanese eight-engine experimental package
         if: steps.delivery.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: Servidor-FLASH-RA16-EXPERIMENTAL
+          name: Servidor-FLASH-RA16-SIGLUS-EXPERIMENTAL
           path: |
             ${{ runner.temp }}/Servidor-FLASH-RA16-experimental.7z
             ${{ runner.temp }}/Servidor-FLASH-RA16-SHA256.txt

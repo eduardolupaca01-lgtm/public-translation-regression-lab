@@ -1,0 +1,96 @@
+name: SIGLUS LIVE — adapter, installer and package contracts
+
+on:
+  push:
+    branches:
+      - feature/siglus-live-ra01-probe
+    paths:
+      - "servidor_v2/siglus_live/**"
+      - "servidor_v2/cmd/servidor/**"
+      - "servidor_v2/cmd/servidor/siglus_live_install_test.go"
+      - "servidor_v2/worker/IATraductora.py"
+      - "servidor_v2/worker/siglus_live*.py"
+      - "servidor_v2/tests/test_siglus_live_protocol.py"
+      - "servidor_v2/tests/test_siglus_worker.py"
+      - ".github/workflows/siglus-live-ra01.yml"
+  pull_request:
+    branches:
+      - feature/siglus-live-ra01-probe
+    paths:
+      - "servidor_v2/siglus_live/**"
+      - "servidor_v2/cmd/servidor/**"
+      - "servidor_v2/cmd/servidor/siglus_live_install_test.go"
+      - "servidor_v2/worker/IATraductora.py"
+      - "servidor_v2/worker/siglus_live*.py"
+      - "servidor_v2/tests/test_siglus_live_protocol.py"
+      - "servidor_v2/tests/test_siglus_worker.py"
+      - ".github/workflows/siglus-live-ra01.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable-signature-and-python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile portable signature fixture
+        run: g++ -std=c++17 -Wall -Wextra -Werror servidor_v2/siglus_live/signature_test.cpp -o siglus-live-signature-test
+      - name: Run fail-closed signature regression
+        run: ./siglus-live-signature-test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check live worker protocol, runtime import, cache and Python syntax
+        run: |
+          python -m py_compile servidor_v2/worker/IATraductora.py servidor_v2/worker/siglus_live_protocol.py servidor_v2/worker/siglus_live_runtime.py
+          python servidor_v2/worker/IATraductora.py --siglus-live-selftest
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
+
+  go-siglus-live-cache:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: servidor_v2/go.mod
+          cache-dependency-path: servidor_v2/go.sum
+      - name: Test SIGLUS package, installer, restore and original-game preservation
+        shell: pwsh
+        run: |
+          Push-Location servidor_v2
+          try {
+            $sourceFiles=@(Get-ChildItem -LiteralPath "cmd/servidor" -Filter "*.go" -File |
+              Where-Object { $_.Name -notlike "*_test.go" -and $_.Name -notlike "*_other.go" } |
+              ForEach-Object { $_.FullName })
+            foreach($test in @("siglus_test.go","siglus_live_prepare_test.go","siglus_live_install_test.go","siglus_live_real_package_test.go","ui_selector_windows_test.go","ui_theme_windows_test.go")) {
+              $sourceFiles += (Join-Path (Get-Location) ("cmd/servidor/"+$test))
+            }
+            go test -count=1 -v -timeout=10m @sourceFiles
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_GO_TEST_FAIL" }
+          } finally { Pop-Location }
+
+
+  windows-x86-build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Configure 32-bit native probe and pinned MinHook
+        run: cmake -S servidor_v2/siglus_live -B build/siglus-live -A Win32
+      - name: Build launcher, hook DLL and signature test
+        run: cmake --build build/siglus-live --config Release
+      - name: Run Windows x86 signature test
+        run: ctest --test-dir build/siglus-live -C Release --output-on-failure
+      - name: Publish experimental probe binaries and dependency notice
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIGLUS-LIVE-x86-native-adapter
+          path: |
+            build/siglus-live/Release/SIGLUS-LIVE-PROBE.exe
+            build/siglus-live/Release/siglus-live-hook.dll
+            servidor_v2/siglus_live/MINHOOK-LICENSE.txt
