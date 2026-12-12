@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cwchar>
 #include <string>
+#include <sstream>
 
 namespace ia::siglus_live {
 
@@ -64,12 +65,52 @@ inline RECT SiglusOverlayBounds() {
     };
 }
 
+struct SiglusOverlaySnapshot {
+    bool panel_open = false;
+    std::wstring label = L"IA Traductora | F10";
+    std::wstring hook = L"Buscando";
+    std::wstring opus = L"Conectando";
+    std::uint32_t captured = 0;
+    std::uint32_t shown = 0;
+    std::uint32_t pending = 0;
+    std::uint32_t errors = 0;
+    std::uint32_t cache_entries = 0;
+    std::uint32_t translated = 0;
+    std::uint32_t cache_hits = 0;
+};
+
+inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
+    if (!snapshot.panel_open) {
+        return snapshot.label.empty() ? L"IA Traductora | F10" : snapshot.label;
+    }
+    std::wostringstream output;
+    output << L"IA Traductora - SIGLUS LIVE\n"
+           << L"Hook: " << snapshot.hook << L"   OPUS: " << snapshot.opus << L"\n"
+           << L"Capturados: " << snapshot.captured
+           << L"   Mostrados: " << snapshot.shown << L"\n"
+           << L"Pendientes: " << snapshot.pending
+           << L"   Errores: " << snapshot.errors << L"\n"
+           << L"Memoria: " << snapshot.cache_entries
+           << L"   Nuevas: " << snapshot.translated << L"\n"
+           << L"Desde caché: " << snapshot.cache_hits << L"   F10: cerrar";
+    return output.str();
+}
+
 struct SiglusOverlayState {
     SRWLOCK lock = SRWLOCK_INIT;
     std::wstring text = L"IA Traductora | F10";
+    std::wstring hook = L"Buscando";
+    std::wstring opus = L"Conectando";
+    std::uint32_t captured = 0;
+    std::uint32_t shown = 0;
+    std::uint32_t pending = 0;
+    std::uint32_t errors = 0;
+    std::uint32_t cache_entries = 0;
+    std::uint32_t translated = 0;
+    std::uint32_t cache_hits = 0;
     HWND window = nullptr;
     volatile LONG started = 0;
-    bool visible = true;
+    bool panel_open = false;
 };
 
 inline SiglusOverlayState& SiglusOverlay() {
@@ -77,12 +118,39 @@ inline SiglusOverlayState& SiglusOverlay() {
     return state;
 }
 
+inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
+    auto& state = SiglusOverlay();
+    SiglusOverlaySnapshot snapshot{};
+    AcquireSRWLockShared(&state.lock);
+    snapshot.panel_open = state.panel_open;
+    snapshot.label = state.text;
+    snapshot.hook = state.hook;
+    snapshot.opus = state.opus;
+    snapshot.captured = state.captured;
+    snapshot.shown = state.shown;
+    snapshot.pending = state.pending;
+    snapshot.errors = state.errors;
+    snapshot.cache_entries = state.cache_entries;
+    snapshot.translated = state.translated;
+    snapshot.cache_hits = state.cache_hits;
+    ReleaseSRWLockShared(&state.lock);
+    return snapshot;
+}
+
 inline std::wstring SiglusOverlayText() {
+    return FormatStatusOverlayText(SnapshotStatusOverlay());
+}
+
+inline bool SiglusOverlayPanelOpen() {
     auto& state = SiglusOverlay();
     AcquireSRWLockShared(&state.lock);
-    std::wstring text = state.text;
+    const bool open = state.panel_open;
     ReleaseSRWLockShared(&state.lock);
-    return text;
+    return open;
+}
+
+inline void NotifyStatusOverlayChanged(HWND window) {
+    if (window && IsWindow(window)) PostMessageW(window, WM_APP + 0x51, 0, 0);
 }
 
 inline void SetStatusOverlayText(const wchar_t* text) {
@@ -91,9 +159,56 @@ inline void SetStatusOverlayText(const wchar_t* text) {
     state.text = (text && *text) ? text : L"IA Traductora | F10";
     HWND window = state.window;
     ReleaseSRWLockExclusive(&state.lock);
-    if (window && IsWindow(window)) {
-        PostMessageW(window, WM_APP + 0x51, 0, 0);
-    }
+    NotifyStatusOverlayChanged(window);
+}
+
+inline void SetStatusOverlayHook(bool active) {
+    auto& state = SiglusOverlay();
+    AcquireSRWLockExclusive(&state.lock);
+    state.hook = active ? L"Activo" : L"No confirmado";
+    HWND window = state.window;
+    ReleaseSRWLockExclusive(&state.lock);
+    NotifyStatusOverlayChanged(window);
+}
+
+inline void SetStatusOverlayWorker(bool ready) {
+    auto& state = SiglusOverlay();
+    AcquireSRWLockExclusive(&state.lock);
+    state.opus = ready ? L"Conectado" : L"Iniciando / sin conexión";
+    HWND window = state.window;
+    ReleaseSRWLockExclusive(&state.lock);
+    NotifyStatusOverlayChanged(window);
+}
+
+inline void SetStatusOverlayCounters(std::uint32_t captured,
+                                     std::uint32_t shown,
+                                     std::uint32_t pending,
+                                     std::uint32_t errors,
+                                     std::uint32_t cache_entries,
+                                     std::uint32_t translated,
+                                     std::uint32_t cache_hits) {
+    constexpr std::uint32_t maximum = 1000000;
+    auto& state = SiglusOverlay();
+    AcquireSRWLockExclusive(&state.lock);
+    state.captured = (std::min)(captured, maximum);
+    state.shown = (std::min)(shown, maximum);
+    state.pending = (std::min)(pending, maximum);
+    state.errors = (std::min)(errors, maximum);
+    state.cache_entries = (std::min)(cache_entries, maximum);
+    state.translated = (std::min)(translated, maximum);
+    state.cache_hits = (std::min)(cache_hits, maximum);
+    HWND window = state.window;
+    ReleaseSRWLockExclusive(&state.lock);
+    NotifyStatusOverlayChanged(window);
+}
+
+inline void ToggleStatusOverlayPanel() {
+    auto& state = SiglusOverlay();
+    AcquireSRWLockExclusive(&state.lock);
+    state.panel_open = !state.panel_open;
+    HWND window = state.window;
+    ReleaseSRWLockExclusive(&state.lock);
+    NotifyStatusOverlayChanged(window);
 }
 
 inline LRESULT CALLBACK SiglusOverlayWindowProc(
@@ -121,15 +236,25 @@ inline LRESULT CALLBACK SiglusOverlayWindowProc(
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(245, 248, 255));
         HFONT font = CreateFontW(
-            -16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            -14, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
         HGDIOBJ previous = font ? SelectObject(dc, font) : nullptr;
-        std::wstring label = SiglusOverlayText();
-        DrawTextW(dc, label.c_str(), static_cast<int>(label.size()), &client,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE |
-                      DT_END_ELLIPSIS | DT_NOPREFIX);
-        if (previous) SelectObject(dc, previous);
+        const auto snapshot = SnapshotStatusOverlay();
+        const std::wstring label = FormatStatusOverlayText(snapshot);
+        if (snapshot.panel_open) {
+            client.left += 12;
+            client.top += 8;
+            client.right -= 12;
+            client.bottom -= 8;
+            DrawTextW(dc, label.c_str(), static_cast<int>(label.size()), &client,
+                      DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+        } else {
+            DrawTextW(dc, label.c_str(), static_cast<int>(label.size()), &client,
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE |
+                          DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+        if (previous) SelectObject(dc, font);
         if (font) DeleteObject(font);
 
         EndPaint(window, &paint);
@@ -164,8 +289,9 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
         return 1;
     }
 
-    constexpr int width = 232;
-    constexpr int height = 30;
+    constexpr int width = 330;
+    constexpr int compact_height = 30;
+    constexpr int expanded_height = 144;
     const RECT bounds = SiglusOverlayBounds();
     const int left = static_cast<int>(bounds.left) + 8;
     const int right = static_cast<int>(bounds.right) - width - 8;
@@ -175,7 +301,7 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
     HWND window = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
         class_name, L"", WS_POPUP | WS_BORDER,
-        x, y, width, height, nullptr, nullptr, instance, nullptr);
+        x, y, width, compact_height, nullptr, nullptr, instance, nullptr);
     if (!window) {
         InterlockedExchange(&SiglusOverlay().started, 0);
         return 2;
@@ -189,7 +315,7 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
 
     ShowWindow(window, SW_SHOWNOACTIVATE);
     UpdateWindow(window);
-    SetWindowPos(window, HWND_TOPMOST, x, y, width, height,
+    SetWindowPos(window, HWND_TOPMOST, x, y, width, compact_height,
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
 
     bool f10_was_down = false;
@@ -199,8 +325,8 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
         const SHORT key_state = GetAsyncKeyState(VK_F10);
         const bool f10_is_down = (key_state & 0x8000) != 0;
         if (f10_is_down && !f10_was_down) {
-            state.visible = !state.visible;
-            ShowWindow(window, state.visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+            ToggleStatusOverlayPanel();
+            last_position_update = 0;
         }
         f10_was_down = f10_is_down;
 
@@ -215,12 +341,13 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
         }
 
         const ULONGLONG now = GetTickCount64();
-        if (running && state.visible && now - last_position_update >= 250) {
+        if (running && now - last_position_update >= 250) {
             const RECT current = SiglusOverlayBounds();
             const int current_left = static_cast<int>(current.left) + 8;
             const int current_right = static_cast<int>(current.right) - width - 8;
             const int current_x = (std::max)(current_left, current_right);
             const int current_y = static_cast<int>(current.top) + 8;
+            const int height = SiglusOverlayPanelOpen() ? expanded_height : compact_height;
             SetWindowPos(window, HWND_TOPMOST, current_x, current_y,
                          width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             last_position_update = now;
@@ -261,7 +388,7 @@ bool WaitForFirstDialogueTranslation(const Event& event,
     if (event.length == 0) return false;
 
     StartStatusOverlay();
-    SetStatusOverlayText(L"IA Traductora: 25 s");
+    SetStatusOverlayText(L"IA Traductora: 25 s | F10");
 
     const ULONGLONG started = GetTickCount64();
     const ULONGLONG deadline = started + 25000;
@@ -282,7 +409,7 @@ bool WaitForFirstDialogueTranslation(const Event& event,
         if (remaining != previous_remaining) {
             previous_remaining = remaining;
             wchar_t label[96]{};
-            swprintf_s(label, L"IA Traductora: %lu s",
+            swprintf_s(label, L"IA Traductora: %lu s | F10",
                        static_cast<unsigned long>(remaining));
             SetStatusOverlayText(label);
         }
