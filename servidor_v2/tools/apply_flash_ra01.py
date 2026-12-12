@@ -45,8 +45,15 @@ def apply(root=ROOT):
                 if line[:1] in (" ","-"):before.append(line[1:])
                 if line[:1] in (" ","+"):after.append(line[1:])
                 if line[:1] not in (" ","-","+"):raise RuntimeError("FLASH_RA01_PATCH_LINE")
-            if at<cursor or len(before)!=oldn or len(after)!=newn or source[at:at+oldn]!=before:
+            if len(before)!=oldn or len(after)!=newn:
+                raise RuntimeError("FLASH_RA01_PATCH_HUNK_COUNTS:"+path)
+            # Older overlays add lines above these patch hunks. Apply by exact,
+            # unique context after the previous hunk, not by stale line numbers.
+            matches=[index for index in range(cursor,len(source)-oldn+1)
+                     if source[index:index+oldn]==before]
+            if len(matches)!=1:
                 raise RuntimeError("FLASH_RA01_PATCH_CONTEXT:"+path)
+            at=matches[0]
             out.extend(source[cursor:at]);out.extend(after);cursor=at+oldn
         out.extend(source[cursor:]);updates[path]="".join(out)
     if set(updates)!=set(CHANGED_FILES):raise RuntimeError("FLASH_RA01_PATCH_INCOMPLETE")
