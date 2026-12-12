@@ -67,6 +67,7 @@ volatile LONG g_stop = 0;
 volatile LONG g_first_dialogue_wait = 0;
 volatile LONG g_unknown_role_reported = 0;
 volatile LONG g_unreadable_string_reported = 0;
+volatile LONG g_live_message_timeout_reported = 0;
 std::wstring g_log_path;
 
 bool ReadMemory(const void* source, void* destination, std::size_t size) {

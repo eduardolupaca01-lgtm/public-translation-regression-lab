@@ -46,6 +46,7 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("EnumWindows", countdown)
         self.assertIn("bounds.right", countdown)
         self.assertIn("VK_F10", countdown)
+        self.assertIn("MAKEINTRESOURCEW(32512)", countdown)
         self.assertIn("WS_EX_NOACTIVATE", countdown)
         self.assertIn("IA Traductora: %lu s", countdown)
         self.assertIn("IA Traductora | F10", countdown)
@@ -55,6 +56,7 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         self.assertIn("WaitForFirstDialogueTranslation(", hook)
         self.assertIn("WaitForLiveTranslation", hook)
+        self.assertIn("volatile LONG g_live_message_timeout_reported = 0;", hook)
         self.assertIn("uncached_message_kept_original_after_2500ms", hook)
 
     def test_game_font_is_loaded_privately_before_worker_start(self):

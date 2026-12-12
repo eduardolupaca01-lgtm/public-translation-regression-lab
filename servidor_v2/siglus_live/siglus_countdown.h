@@ -154,7 +154,7 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
     window_class.cbSize = sizeof(window_class);
     window_class.lpfnWndProc = &SiglusOverlayWindowProc;
     window_class.hInstance = instance;
-    window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    window_class.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     window_class.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
     window_class.lpszClassName = class_name;
 
