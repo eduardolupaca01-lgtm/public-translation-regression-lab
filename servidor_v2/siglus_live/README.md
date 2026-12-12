@@ -142,3 +142,6 @@ The native adapter now has a fail-closed signature scan for that high-level rend
 - Shows `Hook: Activo + UI` in F10 when the extra renderer hook is installed. If the signature is missing or ambiguous, the adapter keeps the existing `msg::add_msg` hook and reports that the UI renderer hook is unavailable; it does not guess an address.
 
 This is intended to cover dynamic text from `global.selbtn` choice buttons and Mappie note labels such as `Forest`, which bypass `msg::add_msg`. It does not translate text baked into `mp_help00.g00`, `mp_hint00.g00`, `mp_setu00.g00`, `mp_setu01.g00`, or pixels in OMV/KFX videos. The new native signature and UI hook tests must pass before packaging, and actual choice/map redraw behavior still requires validation in the user's game.
+
+
+The live message hook also no longer waits for OPUS on subsequent uncached dialogue messages. It queues the request and returns the original immediately; the same high-level text-object renderer can display the cached Spanish result on a later draw. The one-time first-dialogue wait remains capped at 25 seconds and can still be skipped with **ESC**. Punctuation-only/control-only messages bypass both queues.
