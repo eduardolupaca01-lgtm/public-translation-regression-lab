@@ -16,6 +16,7 @@ on:
       - "servidor_v2/tests/probe_siglus_packaged_worker.py"
       - "servidor_v2/tests/test_pack_siglus_assets.py"
       - "servidor_v2/tests/test_siglus_live_runtime.py"
+      - "servidor_v2/tests/test_siglus_live_preparation.py"
       - "servidor_v2/tests/test_siglus_live_ui.py"
       - "servidor_v2/tests/test_siglus_live_launcher.py"
       - ".github/workflows/siglus-live-ra01.yml"
@@ -32,6 +33,7 @@ on:
       - "servidor_v2/tests/test_siglus_live_protocol.py"
       - "servidor_v2/tests/test_siglus_worker.py"
       - "servidor_v2/tests/test_siglus_live_runtime.py"
+      - "servidor_v2/tests/test_siglus_live_preparation.py"
       - "servidor_v2/tests/test_siglus_live_ui.py"
       - "servidor_v2/tests/test_siglus_live_launcher.py"
       - ".github/workflows/siglus-live-ra01.yml"
@@ -54,13 +56,14 @@ jobs:
           python-version: "3.11"
       - name: Check live worker protocol, runtime import, cache and Python syntax
         run: |
-          python -m py_compile servidor_v2/worker/IATraductora.py servidor_v2/worker/siglus_live_protocol.py servidor_v2/worker/siglus_live_runtime.py
+          python -m py_compile servidor_v2/worker/IATraductora.py servidor_v2/worker/siglus_live_protocol.py servidor_v2/worker/siglus_live_runtime.py servidor_v2/worker/siglus_live_preparation.py
           python servidor_v2/worker/IATraductora.py --siglus-live-selftest
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_pack_siglus_assets.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_launcher.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_runtime.py' -v
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_preparation.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_ui.py' -v
 
   go-siglus-live-cache:
