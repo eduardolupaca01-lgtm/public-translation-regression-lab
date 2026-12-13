@@ -452,7 +452,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     {"id": items[1]["id"], "error": "OPUS_INVALID_OR_UNCHANGED"},
                 ]
 
-            with patch.object(preparation, "_prepare_scene_maps", side_effect=prepare_scene), \\
+            with patch.object(preparation, "_prepare_scene_maps", side_effect=prepare_scene), \
                  patch.object(preparation, "_patch_scene_pck") as patch_scene:
                 summary = prewarm_siglus_scenes(
                     cli=cli,
