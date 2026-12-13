@@ -294,6 +294,27 @@ bool ReadJsonString(const std::string& json, const char* key, std::string& value
     return false;
 }
 
+bool ReadJsonUnsigned(const std::string& json, const char* key, DWORD& value) {
+    const std::string marker = std::string("\"") + key + "\"";
+    std::size_t position = json.find(marker);
+    if (position == std::string::npos) return false;
+    position = json.find(':', position + marker.size());
+    if (position == std::string::npos) return false;
+    ++position;
+    while (position < json.size() &&
+           (json[position] == ' ' || json[position] == '\t' ||
+            json[position] == '\r' || json[position] == '\n')) ++position;
+    if (position >= json.size() || json[position] < '0' || json[position] > '9') return false;
+    unsigned long long parsed = 0;
+    while (position < json.size() && json[position] >= '0' && json[position] <= '9') {
+        parsed = parsed * 10 + static_cast<unsigned long long>(json[position] - '0');
+        if (parsed > 1000000ULL) return false;
+        ++position;
+    }
+    value = static_cast<DWORD>(parsed);
+    return true;
+}
+
 bool IsHexDigest(const std::string& value) {
     if (value.size() != 64) return false;
     for (unsigned char ch : value) {
@@ -337,6 +358,26 @@ bool ReadFileBounded(const std::wstring& filename, std::string& contents,
         read == contents.size();
     CloseHandle(file);
     return ok;
+}
+
+bool ReadScenePatchCounters(const std::wstring& patch_root,
+                           DWORD& patched_scenes, DWORD& patched_strings) {
+    patched_scenes = 0;
+    patched_strings = 0;
+    const std::wstring manifest_path = patch_root + L"\\scene-patches.json";
+    const DWORD attributes = GetFileAttributesW(manifest_path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
+    if ((attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
+        return false;
+    std::string json, schema;
+    return ReadFileBounded(manifest_path, json, 1024 * 1024) &&
+           ReadJsonString(json, "schema", schema) &&
+           schema == "ia-siglus-live-scene-patches-v1" &&
+           ReadJsonUnsigned(json, "patched_scenes", patched_scenes) &&
+           ReadJsonUnsigned(json, "patched_strings", patched_strings);
 }
 
 bool Sha256File(const std::wstring& filename, std::string& digest) {
@@ -612,10 +653,26 @@ int wmain(int argc, wchar_t** argv) {
     std::vector<wchar_t> mutable_command(command_line.begin(), command_line.end());
     mutable_command.push_back(L'\0');
 
+    DWORD pck_patched_scenes = 0;
+    DWORD pck_patched_strings = 0;
+    if (!ReadScenePatchCounters(patch_root, pck_patched_scenes, pck_patched_strings)) {
+        RestoreScenePackBackups(worker, engine, patch_root);
+        std::wcerr << L"SIGLUS_LIVE_PCK_MANIFEST_INVALID\n";
+        if (installed_mode) MessageBoxW(nullptr,
+            L"No se pudo verificar el registro de opciones preparadas. El juego no se inició.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
+        return 2;
+    }
+    const std::wstring pck_scenes_value = std::to_wstring(pck_patched_scenes);
+    const std::wstring pck_strings_value = std::to_wstring(pck_patched_strings);
     const EnvironmentBackup old_worker = SaveEnvironment(L"IA_SIGLUS_LIVE_WORKER");
     const EnvironmentBackup old_cache = SaveEnvironment(L"IA_SIGLUS_LIVE_CACHE");
+    const EnvironmentBackup old_pck_scenes = SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES");
+    const EnvironmentBackup old_pck_strings = SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS");
     SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_WORKER", worker.c_str());
     SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_CACHE", cache_root.c_str());
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", pck_scenes_value.c_str());
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", pck_strings_value.c_str());
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -629,6 +686,8 @@ int wmain(int argc, wchar_t** argv) {
 
     RestoreEnvironment(L"IA_SIGLUS_LIVE_WORKER", old_worker);
     RestoreEnvironment(L"IA_SIGLUS_LIVE_CACHE", old_cache);
+    RestoreEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", old_pck_scenes);
+    RestoreEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", old_pck_strings);
 
     if (!created) {
         RestoreScenePackBackups(worker, engine, patch_root);
