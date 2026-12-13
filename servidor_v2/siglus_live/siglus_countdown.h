@@ -167,8 +167,6 @@ inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
     snapshot.ui_captured = state.ui_captured;
     snapshot.ui_shown = state.ui_shown;
     snapshot.ui_calls = state.ui_calls;
-    snapshot.scene_patch_scenes = state.scene_patch_scenes;
-    snapshot.scene_patch_strings = state.scene_patch_strings;
     snapshot.d3dx_factories = state.d3dx_factories;
     snapshot.d3dx_fonts = state.d3dx_fonts;
     snapshot.d3dx_preloads = state.d3dx_preloads;
