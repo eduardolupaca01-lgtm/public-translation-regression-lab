@@ -36,7 +36,7 @@ La preparación prueba los perfiles mediante `-m` (exportación de texto DAT) em
 
 Al iniciar el juego, el trabajador construye un snapshot de hasta 50.000 traducciones (máximo 64 MiB). Esto permite que los diálogos, las opciones `SELBTN` y las etiquetas dinámicas de Mappie que estén en las tablas de escena se sustituyan en su primera presentación, sin esperar a que el jugador vuelva a visitar la escena.
 
-El hilo del juego nunca espera una respuesta de OPUS: tanto el primer diálogo como los mensajes posteriores sin caché se envían en segundo plano. Si la traducción ya está en caché, se aplica inmediatamente; si no, el motor muestra el original y lo sustituye en un dibujo posterior cuando la traducción queda disponible. Los textos formados únicamente por puntos, separadores, espacios o controles de formato se filtran antes de enviar solicitudes. Las comillas se extraen como marcadores protegidos, el texto que contienen se envía a OPUS y los signos originales se reinsertan sin cambios.
+El hilo del juego nunca espera una respuesta de OPUS: tanto el primer diálogo como los mensajes posteriores sin caché se envían en segundo plano. La cola admite 2.048 solicitudes pendientes y prioriza las opciones/etiquetas de UI sobre diálogos, nombres y backlog. Si la traducción ya está en caché, se aplica inmediatamente; si no, el motor muestra el original y lo sustituye en un dibujo posterior cuando la traducción queda disponible. Los textos formados únicamente por puntos, separadores, espacios o controles de formato se filtran antes de enviar solicitudes. Las comillas se extraen como marcadores protegidos, el texto que contienen se envía a OPUS y los signos originales se reinsertan sin cambios.
 
 ## Archivos y memoria
 
