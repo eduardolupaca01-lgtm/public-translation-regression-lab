@@ -1,14 +1,14 @@
 # SIGLUS LIVE — integración beta en Servidor FLASH RA16
 
-SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el juego original: no crea una segunda copia, no reemplaza el ejecutable del motor y no reescribe los archivos \`Scene*.pck\`.
+SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el juego original: no crea una segunda copia ni reemplaza el ejecutable del motor. Para traducir las opciones antes del primer menú, el launcher aplica un parche temporal y reversible a los \`Scene*.pck\`, con copia de seguridad y restauración al cerrar el juego.
 
 ## Flujo de instalación
 
 1. En el Servidor FLASH RA16, abre la sección SIGLUS.
 2. Selecciona \`SiglusEngine.exe\` (o el ejecutable SIGLUS x86 de la instalación completa).
 3. Pulsa **2. INSTALAR TRADUCTOR**.
-4. El Servidor verifica el juego, instala el runtime OPUS, copia el launcher y el hook y comprueba sus huellas SHA-256. La instalación no extrae ni traduce escenas; esa preparación empieza al abrir `SIGLUS IA.exe` y se ejecuta en segundo plano mientras el juego está en el menú.
-5. En la carpeta original del juego, abre \`SIGLUS IA.exe\`.
+4. El Servidor verifica el juego, instala el runtime OPUS, copia el launcher y el hook y comprueba sus huellas SHA-256. La instalación no modifica los paquetes del juego.
+5. En la carpeta original, abre \`SIGLUS IA.exe\`. Antes de crear el proceso del motor, el launcher extrae y valida las escenas, traduce las entradas de selección tipo 3 con OPUS y aplica los cambios de forma temporal y reversible.
 
 El botón **Estado IA Traductora** solo comprueba la instalación y los archivos. No crea copias ni inicia el juego. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador; conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
 
@@ -17,26 +17,26 @@ El botón **Estado IA Traductora** solo comprueba la instalación y los archivos
 Al abrir \`SIGLUS IA.exe\` sin argumentos, el launcher:
 
 - Lee el recibo de instalación y verifica el SHA-256 del ejecutable del juego.
-- Resuelve el trabajador OPUS y la memoria persistente asociados a ese juego.
-- Inicia el motor original desde su propia carpeta.
-- Deja que el cargador de Windows complete la inicialización inicial y espera, con un límite de 15 segundos, a que `kernel32.dll` aparezca en el proceso.
-- Inyecta el hook x86 y confirma que el trabajador OPUS esté conectado antes de considerar lista la sesión.
-- Precarga las opciones y controles conocidos antes de que el menú los dibuje.
-- Inicia un preparador en segundo plano que extrae cada `Scene*.pck`, detecta el perfil de exportación DAT y traduce los mapas sin bloquear el hilo del juego.
-- Si el módulo no aparece o falla la conexión, registra el código Win32 y detiene la sesión en lugar de continuar sin traducción.
-- Deja que el juego muestre su menú principal mientras continúa el escaneo.
+- Recupera primero cualquier copia de seguridad pendiente de una sesión interrumpida.
+- Extrae cada `Scene*.pck` en un espacio temporal y valida el perfil de texto antes de aceptar un mapa.
+- Busca el script fuente que contiene las dos cadenas SELBTN conocidas y selecciona únicamente un perfil que las exporte como registros de tipo 3. Si ese ancla no está disponible, usa el test round-trip de `siglus-ssu`; nunca acepta un perfil solo porque haya producido un CSV con filas.
+- Exporta los mapas DAT, traduce todas las entradas de tipo 3 con OPUS y comprueba que las dos opciones de origen estén presentes.
+- Reconstruye los bloques de escena afectados, crea copias de seguridad atómicas y aplica temporalmente los cambios a los `Scene*.pck`.
+- Verifica que las dos opciones en español estén dentro del paquete modificado. Si falta una, restaura los originales y no inicia el juego.
+- Solo después de validar la preparación, inicia el motor original e inyecta el hook x86. El hook confirma que el trabajador OPUS esté conectado.
+- Al cerrar el juego, restaura los PCK originales. Si el proceso se interrumpe, el siguiente inicio recupera las copias pendientes.
 
 No se debe iniciar el launcher con rutas o parámetros manuales para el uso normal. El modo con argumentos se conserva únicamente para diagnóstico.
 
 ## Escaneo de escenas durante la sesión
 
-La instalación solo coloca y verifica los archivos del adaptador. Al iniciar `SIGLUS IA.exe`, el trabajador crea la memoria de traducción y precarga primero todas las cadenas UI conocidas, incluidas las dos opciones de selección, los controles del mapa, las etiquetas y los textos de menú.
+La instalación solo coloca y verifica los archivos del adaptador. La preparación de opciones ocurre antes de iniciar el motor, no después de entrar al menú.
 
-Después comienza el escaneo de todos los `Scene*.pck` en un hilo de preparación independiente. Extrae cada paquete a un espacio temporal, detecta el perfil mediante una exportación ligera de DAT y guarda los mapas exportados en la caché externa asociada a ese juego. No recompila, modifica ni sustituye los PCK ni el ejecutable original.
+Para cada `Scene*.pck`, el trabajador extrae los DAT y los mapas de texto a una caché externa por juego. La detección de perfil ya no acepta el primer CSV no vacío: primero valida las cadenas SELBTN conocidas en el DAT asociado al script fuente; si no puede hacerlo, utiliza el test round-trip de `siglus-ssu` cuando el paquete conserva fuentes originales. Los mapas viejos generados con el criterio anterior se invalidan mediante una nueva versión de esquema de caché.
 
-La preparación prioriza globalmente los registros de tipo 3 (opciones y etiquetas), después los nombres y finalmente los diálogos. Las traducciones se guardan en SQLite y se publican progresivamente en un snapshot de hasta 200.000 pares y 128 MiB. El hook nativo comprueba los cambios del snapshot y los incorpora sin reiniciar el juego. Así las opciones conocidas están disponibles desde el primer menú y las traducciones de las demás escenas van apareciendo mientras se prepara el resto del juego.
+La traducción previa se limita a todos los registros de tipo 3, que incluyen las opciones SELBTN y otras etiquetas. Cada registro elegible se envía por lotes a OPUS, se escribe en el mapa y se reinserta en el DAT. El PCK se reconstruye conservando las demás escenas y metadatos. Antes de iniciar el juego, el servidor verifica que las dos cadenas de control fueron extraídas, traducidas y aplicadas. Si no se encuentran, no declara la preparación correcta y no inicia el motor.
 
-El proceso es reanudable: cada escena exportada y cada traducción guardada permanecen en la caché. Si se cierra el juego o una escena no puede exportarse, el siguiente inicio continúa desde los mapas y traducciones conservados. No hay un límite global de 30 minutos que cancele todo el trabajo. La detección de perfil dispone de un máximo conjunto de 60 segundos por escena; las operaciones individuales de extracción y exportación tienen límites de seguridad propios.
+Los PCK originales se respaldan antes de reemplazarlos. Se restauran al cerrar el juego, cuando el launcher detecta una sesión interrumpida y también al comienzo de la siguiente ejecución. El hilo de renderizado no espera a OPUS durante la partida: los diálogos LIVE que no estén en caché siguen su ruta asíncrona habitual. El prelaunch tiene un límite de seguridad de 30 minutos; si no termina, restaura los PCK y cancela el inicio.
 
 El hilo de renderizado no espera a OPUS. Si el texto está en la caché, se sustituye inmediatamente; si no, se envía una solicitud asíncrona y se utiliza la traducción en el siguiente dibujo. El hook acepta también opciones con espacios exteriores y conserva ese formato al sustituir el texto.
 
@@ -62,7 +62,7 @@ El recibo vincula el launcher con el ejecutable y los paquetes de escenas detect
 - Captura de diálogos, nombres, backlog y call-sites adicionales que llegan a \`msg::add_msg\`; los no clasificados se envían como texto traducible.
 - Trabajador OPUS japonés/español e inglés/español con memoria persistente.
 - El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
-- El hook adicional del renderizador de texto cubre opciones `SELBTN` y etiquetas dinámicas de Mappie cuando pasan por la firma verificada. Como respaldo, el adaptador intercepta las rutas GDI/User32 `TextOutW/A`, `ExtTextOutW/A`, `DrawTextW/A`, `DrawTextExW/A` y `TabbedTextOutW/A`. Los textos ANSI se convierten a Unicode para poder mostrar acentos españoles. Los avances horizontales por carácter de `ExtTextOut` se recalculan para la longitud española; los índices de glifo y dibujos `ETO_PDY` conservan la llamada original. F10 muestra además cuántas llamadas reales a los renderizadores de UI se detectaron, para distinguir un hook instalado de una ruta gráfica que realmente se está ejecutando.
+- La ruta principal de opciones SELBTN es la extracción de texto de los DAT compilados (registros de tipo 3) y su parche temporal en `Scene*.pck`; no depende de que D3DX/GDI capture el botón durante el dibujo. Los hooks de renderizado y GDI/User32 siguen como respaldo para etiquetas dinámicas y otros textos que realmente pasan por esas funciones. F10 distingue las llamadas de renderizado de los contadores de escenas y cadenas aplicadas desde los PCK.
 - No se considera validada hasta que el usuario pruebe el ejecutable con su juego real y comparta el diagnóstico.
 
 ## Validación de compilación
@@ -84,11 +84,11 @@ La dirección remota de `LoadLibraryW` se calcula respecto del módulo que realm
 
 The compact status indicator remains anchored to the top-right corner of the game client. F10 opens the diagnostics panel. The native game thread never waits for OPUS: cache hits are applied immediately, while uncached text is submitted asynchronously and the original remains visible until a later draw can use the translation. Punctuation-only strings and engine control tokens are filtered; quoted prose remains eligible without blocking.
 
-The runtime log records whether the prewarmed cache was used, whether an asynchronous request was submitted, whether OPUS returned a translation, and whether the hook could read the engine string. The log remains in the Windows temporary directory as `IA-SIGLUS-LIVE-<pid>.jsonl`; it records metadata and stable diagnostic codes, not dialogue contents.
+The runtime log records whether the prelaunch profile was validated, how many PCK scenes and type-3 strings were patched, whether an asynchronous request was submitted, whether OPUS returned a translation, and whether the hook could read the engine string. The log remains in the Windows temporary directory as `IA-SIGLUS-LIVE-<pid>.jsonl`; it records metadata and stable diagnostic codes, not dialogue contents.
 
 ## Instalación, primera traducción y diagnóstico
 
-El botón **2. INSTALAR TRADUCTOR** instala y verifica únicamente el adaptador. Al abrir **SIGLUS IA.exe**, las opciones conocidas se precargan y el escaneo de los `Scene*.pck` comienza en segundo plano. La memoria SQLite y los checkpoints son específicos del juego y persisten entre sesiones. Ni el instalador ni el preparador modifican, recompilan o sustituyen el EXE o los PCK originales.
+El botón **2. INSTALAR TRADUCTOR** instala y verifica únicamente el adaptador. Al abrir **SIGLUS IA.exe**, el prelaunch valida el perfil de extracción, traduce los registros de tipo 3 con OPUS y aplica temporalmente las cadenas a los `Scene*.pck` con copias de seguridad. F10 debe mostrar los contadores de escenas y cadenas PCK; los contadores D3DX/SELBTN del hook pueden seguir en cero si el motor no dibuja esas opciones por las rutas interceptadas. Al cerrar el juego, los PCK originales se restauran. La memoria SQLite y los checkpoints son específicos del juego y persisten entre sesiones.
 
 El snapshot que recibe el hook admite hasta 200.000 pares de traducción y 128 MiB. Se actualiza atómicamente mientras el trabajador prepara escenas, y el adaptador nativo incorpora los cambios durante la sesión. Los mapas exportados y las traducciones se conservan en una caché externa y reanudable.
 
