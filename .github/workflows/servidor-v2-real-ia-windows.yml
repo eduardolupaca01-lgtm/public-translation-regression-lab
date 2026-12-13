@@ -692,7 +692,7 @@ jobs:
           $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-MULTIMOTOR-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Servidor multmotor para Windows x64. Incluye RPG Maker, RenPy, WEB y Godot. Los motores comparten los modelos OPUS locales. Verifica SHA256 antes de distribuir o instalar." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          "Servidor.exe existente para Windows x64. Integra adaptadores independientes para los motores compatibles, incluidos RPG Maker, RenPy, WEB, Godot y SIGLUS. SIGLUS prepara con OPUS las opciones tipo 3 de Scene*.pck mediante copias verificadas y reversibles; los dialogos siguen por OPUS LIVE. Los paquetes originales se restauran al cerrar el juego. Verifica SHA256 antes de distribuir o instalar." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
           $package=Join-Path $dir "Servidor-Multimotor-Windows-x64.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "IA_MULTIMOTOR_CIFRADO_FALLO" }
