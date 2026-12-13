@@ -33,27 +33,30 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("El hook y OPUS se confirman al iniciar SIGLUS IA.exe.", source)
         self.assertNotIn("[IA_SIGLUS_STATUS_OK] Instalación, launcher, hook y memoria local verificados.", source)
 
-    def test_options_and_dialogue_share_the_same_on_demand_live_pipeline(self):
+    def test_options_use_reversible_type3_prelaunch_and_dialogue_remains_live(self):
         source = UI.read_text(encoding="utf-8")
         start = source.index("func iaStartSiglus(")
-        end = source.index("\nfunc iaSiglusFinish(", start)
+        end = source.index("\\nfunc iaSiglusFinish(", start)
         install_action = source[start:end]
         self.assertIn("siglusInstallLiveWithProgress(game, pkg", install_action)
         self.assertNotIn("siglusWarmLiveCache(game, pkg", install_action)
-        self.assertIn("No se modifican el ejecutable original, los Scene*.pck", install_action)
+        self.assertIn("registros tipo 3 en Scene*.pck", install_action)
+        self.assertIn("restaurándolas al cerrar el juego", install_action)
 
         launcher = (NATIVE / "siglus_live_launcher.cpp").read_text(encoding="utf-8")
         main = launcher[launcher.index("int wmain("):]
-        self.assertNotIn("RunSiglusPrelaunch(", launcher)
+        self.assertIn("RunSiglusPrelaunch(worker, cli, engine, cache_root, patch_root)", launcher)
         self.assertIn("RestoreScenePackBackups(worker, engine, patch_root)", main)
         self.assertLess(
             main.index("RestoreScenePackBackups(worker, engine, patch_root)"),
-            main.index("CreateProcessW("),
+            main.index("RunSiglusPrelaunch(worker, cli, engine, cache_root, patch_root)"),
         )
-        self.assertNotIn("IA_SIGLUS_LIVE_PATCHED_SCENES", launcher)
-        self.assertNotIn("IA_SIGLUS_LIVE_PATCHED_STRINGS", launcher)
+        self.assertIn("SIGLUS_LIVE_PCK_RESTORED", launcher)
+        self.assertIn("IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", launcher)
+        self.assertIn("IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", launcher)
 
         worker = (ROOT / "worker" / "IATraductora.py").read_text(encoding="utf-8")
+        preparation = (ROOT / "worker" / "siglus_live_preparation.py").read_text(encoding="utf-8")
         runtime = (ROOT / "worker" / "siglus_live_runtime.py").read_text(encoding="utf-8")
         bridge = (NATIVE / "pipe_bridge.h").read_text(encoding="utf-8")
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
@@ -65,11 +68,12 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("legacy_excluded_sources=SIGLUS_LEGACY_FIXED_UI_CACHE_SOURCES", worker)
         self.assertNotIn("_SIGLUS_FIXED_EN_UI_TRANSLATIONS", worker)
         self.assertNotIn("ui_seed_texts", worker)
-        self.assertNotIn("--siglus-live-prelaunch", worker)
+        self.assertIn("--siglus-live-prelaunch", worker)
+        self.assertIn("only_kinds={3}", worker)
+        self.assertIn("patch_scene_pcks=True", worker)
+        self.assertIn("choice_pending_total", preparation)
         self.assertNotIn("siglusLiveFallbackUIRecords", prepare_go)
         self.assertNotIn("siglusWarmLiveCache", prepare_go)
-        self.assertNotIn("prewarm_siglus_scenes", runtime)
-        self.assertNotIn("run_siglus_prelaunch", runtime)
         self.assertIn("run_named_pipe_client(pipe_name, translate_one", runtime)
 
         self.assertNotIn("priority", bridge.lower())
@@ -78,9 +82,9 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("RecordSelectionTranslationDisplayed", hook)
         self.assertNotIn("TryFixedChoiceTranslation", hook)
         self.assertIn("g_live.Submit(event.sequence, ia::siglus_live::TextRole::ui", hook)
-        self.assertIn("SELBTN: detectados ", panel)
-        self.assertNotIn("SELBTN PCK:", panel)
-        self.assertNotIn("SetStatusOverlayScenePatchCounters", hook)
+        self.assertIn("SetStatusOverlayPckCounters", hook)
+        self.assertIn("SELBTN LIVE: detectados ", panel)
+        self.assertIn("SELBTN PCK:", panel)
 
     def test_first_and_later_dialogue_never_wait_for_opus(self):
         countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
@@ -99,7 +103,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         source = UI.read_text(encoding="utf-8")
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED_PARTIAL" {', source)
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED" {', source)
-        self.assertIn("Instalación completada. Abre SIGLUS IA.exe para probar la traducción LIVE de diálogos y opciones.", source)
+        self.assertIn("Instalación completada. Abre SIGLUS IA.exe para preparar las opciones y activar la traducción LIVE de diálogos.", source)
         self.assertIn("El adaptador quedó instalado parcialmente. Repite la instalación desde el Servidor", source)
 
 
