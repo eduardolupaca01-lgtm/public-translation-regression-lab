@@ -10,7 +10,6 @@ on:
     branches:
       - fix/servidor-flash-ra15-scene-recovery-20261208
     paths:
-      - ".github/workflows/servidor-flash-ra16.yml"
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - ".github/workflows/siglus-live-ra01.yml"
       - ".github/workflows/siglus-live-workflow-lint.yml"
