@@ -31,11 +31,11 @@ func TestSiglusLiveFallbackUIRecordsSeedScreenshotStrings(t *testing.T) {
 		"I thought my pockets were full of happiness,",
 		"but it turned out they were empty.",
 		"I thought my pockets were full of happiness, but it turned out they were empty.",
-		"I thought my pockets were full of happiness,\\nbut it turned out they were empty.",
+		"I thought my pockets were full of happiness,\nbut it turned out they were empty.",
 		"That only made sense; I made no effort",
 		"to fill them with anything.",
 		"That only made sense; I made no effort to fill them with anything.",
-		"That only made sense; I made no effort\\nto fill them with anything.",
+		"That only made sense; I made no effort\nto fill them with anything.",
 	}
 	if len(records) != len(want)+1 {
 		t.Fatalf("expected header plus %d fallback UI rows, got %d rows", len(want), len(records))
