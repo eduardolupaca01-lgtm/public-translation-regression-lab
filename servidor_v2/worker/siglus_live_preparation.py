@@ -1147,11 +1147,8 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                     choice_sources_found.add(source)
                 next_id += 1
 
-    if patch_scene_pcks and choice_records_total == 0:
-        # Some SIGLUS titles have no choice records in their scene packages.
-        # Do not mistake the two historical English probe strings for a
-        # required vocabulary: real games may use different option wording.
-
+    # The two historical English labels are diagnostic probes only. Real
+    # games may use any option wording; the type-3 record kind is authoritative.
     # Keep the original scene/map order. Choices do not get a separate
     # translation priority; they use the same OPUS batch contract and cache.
     references.sort(key=lambda item: (item["file_index"], item["row"]))
