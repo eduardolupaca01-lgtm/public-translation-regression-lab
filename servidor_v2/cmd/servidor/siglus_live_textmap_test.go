@@ -60,6 +60,7 @@ func TestSiglusLiveFallbackUIRecordsSeedScreenshotStrings(t *testing.T) {
 		"Dragging the map on the phone screen will move it around.",
 		"Click on the icon in the destination.",
 		"(more detailed instructions can be found by pressing the HELP button on the phone's screen)",
+		"Dragging the map on the phone screen will move it around.\nClick on the icon in the destination.\n(more detailed instructions can be found by pressing the HELP button on the phone's screen)",
 		"Click on the icons to choose your destination",
 		"I thought my pockets were full of happiness,",
 		"That only made sense; I made no effort",
