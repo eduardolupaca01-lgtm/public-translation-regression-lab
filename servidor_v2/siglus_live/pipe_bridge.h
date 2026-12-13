@@ -28,7 +28,6 @@ static_assert(sizeof(LiveResponseHeader) == 12, "SIGLUS response ABI changed");
 
 struct LiveRequest {
     DWORD sequence = 0;
-    int priority = 0;
     std::wstring source;
 };
 
@@ -59,17 +58,6 @@ public:
 
         if (!CreateSessionRoot(cache)) return false;
 
-        std::vector<wchar_t> game_path(32768);
-        const DWORD game_length = GetModuleFileNameW(
-            nullptr, game_path.data(), static_cast<DWORD>(game_path.size()));
-        if (game_length == 0 || game_length >= game_path.size()) return false;
-        const std::wstring game_engine(game_path.data(), game_length);
-        const std::wstring cli = DirectoryOf(worker) + L"\\siglus-ssu.exe";
-        const DWORD cli_attributes = GetFileAttributesW(cli.c_str());
-        if (cli_attributes == INVALID_FILE_ATTRIBUTES ||
-            (cli_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
-            return false;
-
         wchar_t suffix[64]{};
         swprintf_s(suffix, L"IA.SIGLUS.LIVE.%lu",
                    static_cast<unsigned long>(GetCurrentProcessId()));
@@ -94,9 +82,7 @@ public:
             QuoteArgument(worker) + L" --siglus-live --siglus-live-pipe " +
             QuoteArgument(pipe_name_) + L" --siglus-cache-root " +
             QuoteArgument(cache) + L" --siglus-live-root " +
-            QuoteArgument(live_root_) + L" --siglus-live-nonce " + nonce_ +
-            L" --siglus-live-engine " + QuoteArgument(game_engine) +
-            L" --siglus-live-cli " + QuoteArgument(cli);
+            QuoteArgument(live_root_) + L" --siglus-live-nonce " + nonce_;
         std::vector<wchar_t> mutable_command(command.begin(), command.end());
         mutable_command.push_back(L'\0');
 
@@ -216,24 +202,19 @@ public:
             ReleaseSRWLockExclusive(&queue_lock_);
             return false;
         }
-        // UI choices and map controls are time-sensitive: serve them before
-        // dialogue, names and backlog requests if the runtime queue is busy.
-        int priority = 3;
-        if (role == TextRole::ui) priority = 0;
-        else if (role == TextRole::line) priority = 1;
-        else if (role == TextRole::name) priority = 2;
-        else if (role == TextRole::backlog) priority = 3;
-        else {
+        // Every text role uses the same translation queue. Preserve capture
+        // order; do not give UI/SELBTN strings a separate priority or path.
+        if (role != TextRole::ui && role != TextRole::line &&
+            role != TextRole::name && role != TextRole::backlog) {
             InterlockedIncrement(&rejected_);
             ReleaseSRWLockExclusive(&queue_lock_);
             return false;
         }
         queued_.insert(key);
-        queue_.push_back({static_cast<DWORD>(sequence), priority, key});
+        queue_.push_back({static_cast<DWORD>(sequence), key});
         InterlockedIncrement(&requests_);
         std::stable_sort(queue_.begin(), queue_.end(),
             [](const LiveRequest& a, const LiveRequest& b) {
-                if (a.priority != b.priority) return a.priority < b.priority;
                 return a.sequence < b.sequence;
             });
         ReleaseSRWLockExclusive(&queue_lock_);
