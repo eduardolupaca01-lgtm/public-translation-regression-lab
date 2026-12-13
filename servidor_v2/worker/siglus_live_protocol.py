@@ -6,6 +6,7 @@ import re
 import struct
 import tempfile
 import ctypes
+import hashlib
 import time
 from pathlib import Path
 
@@ -154,7 +155,9 @@ def _atomic_write(path: Path, payload: bytes) -> None:
             os.unlink(temporary)
 
 
-def write_cache_snapshot(memory, live_root: Path, nonce: str, quality) -> int:
+def write_cache_snapshot(memory, live_root: Path, nonce: str, quality, *,
+                         legacy_cache_schema: str = "",
+                         legacy_excluded_sources=()) -> int:
     _ordinary_directory(live_root)
     if not _valid_nonce(nonce):
         raise ValueError("SIGLUS_LIVE_NONCE_INVALID")
@@ -165,13 +168,24 @@ def write_cache_snapshot(memory, live_root: Path, nonce: str, quality) -> int:
         lock.acquire()
     try:
         cursor = memory.db.execute(
-            "SELECT source, original, translated FROM translations "
+            "SELECT key_sha256, source, original, translated FROM translations "
             "WHERE schema_version=? ORDER BY created_unix DESC, rowid DESC LIMIT ?",
             (2, MAX_SNAPSHOT_ROWS * 4),
         )
-        for language, source, translated in cursor:
+        excluded_sources = legacy_excluded_sources or ()
+        for stored_key, language, source, translated in cursor:
             if language not in ("ja", "en") or source in seen:
                 continue
+            # Previous betas wrote a small set of fixed Spanish UI values into
+            # SQLite under the v1 key namespace. Do not publish those stale
+            # rows to the native hook; the live worker will ask OPUS for them.
+            # Once OPUS writes a v2 row for the same source, it is eligible.
+            if legacy_cache_schema and source in excluded_sources:
+                legacy_key = hashlib.sha256(
+                    (legacy_cache_schema + "\\0" + language + "\\0" + source).encode("utf-8")
+                ).hexdigest()
+                if stored_key == legacy_key:
+                    continue
             if not isinstance(source, str) or not isinstance(translated, str):
                 continue
             if not source or not translated or source == translated:
