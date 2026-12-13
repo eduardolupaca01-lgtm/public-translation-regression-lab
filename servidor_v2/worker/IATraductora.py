@@ -502,7 +502,7 @@ def translate_siglus_batch(neural,memory,items):
         fixed_translation = _SIGLUS_FIXED_EN_UI_TRANSLATIONS.get(source)
         if fixed_translation is not None:
             fixed_key = hashlib.sha256(
-                (SIGLUS_CACHE_SCHEMA + "\\0en\\0" + source).encode("utf-8")
+                (SIGLUS_CACHE_SCHEMA + "\0" + "en" + "\0" + source).encode("utf-8")
             ).hexdigest()
             if memory.put(fixed_key, "en", source, fixed_translation):
                 segments_by_id[ident] = [{"translated": fixed_translation, "glue": ""}]
