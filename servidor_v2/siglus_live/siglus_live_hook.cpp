@@ -144,6 +144,17 @@ volatile LONG g_ui_displayed = 0;
 volatile LONG g_ui_api_calls = 0;
 std::wstring g_log_path;
 
+
+std::uint32_t ReadEnvironmentCounter(const wchar_t* name) {
+    wchar_t value[32]{};
+    const DWORD length = GetEnvironmentVariableW(name, value, _countof(value));
+    if (length == 0 || length >= _countof(value)) return 0;
+    wchar_t* end = nullptr;
+    const unsigned long parsed = std::wcstoul(value, &end, 10);
+    if (end == value || *end != L'\\0') return 0;
+    return static_cast<std::uint32_t>((std::min)(parsed, 1000000UL));
+}
+
 void RefreshStatusOverlay() {
     const auto stats = g_live.GetStats();
     const LONG captured = InterlockedCompareExchange(&g_captured, 0, 0);
@@ -186,6 +197,9 @@ void RefreshStatusOverlay() {
             InterlockedCompareExchange(&g_choice_seen, 0, 0))),
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_choice_displayed, 0, 0))));
+    ia::siglus_live::SetStatusOverlayScenePatchCounters(
+        ReadEnvironmentCounter(L"IA_SIGLUS_LIVE_PATCHED_SCENES"),
+        ReadEnvironmentCounter(L"IA_SIGLUS_LIVE_PATCHED_STRINGS"));
 }
 
 DWORD WINAPI OverlayStatsThread(void*) {
