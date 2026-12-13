@@ -164,6 +164,10 @@ jobs:
         run: |
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_WORKER_UNIT_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_preparation.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_PREPARATION_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_runtime.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_RUNTIME_TEST_FAIL" }
       - name: Siglus beta preflight - Go package, PE, SceneEN, overlay and multi-pack regression
         shell: pwsh
         run: |
@@ -394,7 +398,7 @@ jobs:
           } finally {
             Remove-Item -LiteralPath "servidor_v2/worker/models" -Recurse -Force -ErrorAction SilentlyContinue
           }
-          & $python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath dist-siglus --workpath build-siglus --specpath spec-siglus --collect-all ctranslate2 --collect-all sentencepiece --hidden-import siglus_live_runtime --hidden-import siglus_live_protocol servidor_v2/worker/IATraductora.py
+          & $python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath dist-siglus --workpath build-siglus --specpath spec-siglus --collect-all ctranslate2 --collect-all sentencepiece --hidden-import siglus_live_runtime --hidden-import siglus_live_protocol --hidden-import siglus_live_preparation servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "dist-siglus/IATraductoraSiglus.exe")) {
             throw "IA_SIGLUS_CONSOLE_WORKER_BUILD_FAIL"
           }
