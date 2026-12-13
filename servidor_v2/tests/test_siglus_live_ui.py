@@ -63,6 +63,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("only_kinds={3}", runtime)
         self.assertIn("patch_scene_pcks=True", runtime)
         self.assertIn("IA_SIGLUS_PRELAUNCH_SELBTN_SOURCE_NOT_EXTRACTED", runtime)
+        self.assertIn("IA_SIGLUS_PRELAUNCH_TYPE3_TRANSLATION_INCOMPLETE", runtime)
         self.assertIn("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_PATCHED", runtime)
         self.assertIn('name="SIGLUS-Scene-Prewarm"', runtime)
         self.assertIn('["-x", str(scene), str(extract_parent)', preparation)
