@@ -7,11 +7,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import Event
 from typing import Callable
 
@@ -371,6 +372,313 @@ def _find_first_scene_dat(root: Path) -> Path | None:
     if not candidates:
         return None
     return min(candidates, key=lambda item: (item.stat().st_size, str(item).lower()))
+
+
+def _patch_manifest_path(patch_root: Path) -> Path:
+    return patch_root / "scene-patches.json"
+
+
+def _atomic_replace_bytes(destination: Path, content: bytes, mode: int) -> None:
+    if not _ordinary_directory(destination.parent) or destination.is_symlink():
+        raise ValueError("IA_SIGLUS_PATCH_DESTINATION_INVALID")
+    fd, temporary = tempfile.mkstemp(prefix=".ia-siglus-pck-", dir=destination.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, mode)
+        try:
+            os.chmod(destination, mode | stat.S_IWRITE)
+        except OSError:
+            pass
+        os.replace(temporary, destination)
+        os.chmod(destination, mode)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def restore_siglus_prelaunch(*, patch_root: Path, game_root: Path) -> dict:
+    """Restore reversible Scene*.pck patches, including after an interrupted launch."""
+    patch_root = Path(patch_root)
+    game_root = Path(game_root)
+    if not _ordinary_directory(game_root):
+        raise ValueError("IA_SIGLUS_PATCH_GAME_ROOT_INVALID")
+    if not patch_root.exists():
+        return {"restored_scenes": 0}
+    if not _ordinary_directory(patch_root):
+        raise ValueError("IA_SIGLUS_PATCH_ROOT_INVALID")
+    manifest_path = _patch_manifest_path(patch_root)
+    if not _ordinary_file(manifest_path):
+        return {"restored_scenes": 0}
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("IA_SIGLUS_PATCH_MANIFEST_INVALID") from None
+    expected_root = str(game_root.resolve()).casefold()
+    if (manifest.get("schema") != "ia-siglus-live-scene-patches-v1" or
+            str(manifest.get("game_root", "")).casefold() != expected_root or
+            not isinstance(manifest.get("entries"), list)):
+        raise ValueError("IA_SIGLUS_PATCH_MANIFEST_INVALID")
+
+    restored = 0
+    for entry in reversed(manifest["entries"]):
+        if not isinstance(entry, dict):
+            raise ValueError("IA_SIGLUS_PATCH_ENTRY_INVALID")
+        scene_name = entry.get("scene")
+        backup_relative = entry.get("backup")
+        original_sha = entry.get("original_sha256")
+        patched_sha = entry.get("patched_sha256")
+        if (not isinstance(scene_name, str) or
+                Path(scene_name).name != scene_name or
+                not scene_name.lower().startswith("scene") or
+                not scene_name.lower().endswith(".pck") or
+                not isinstance(backup_relative, str) or "\\" in backup_relative):
+            raise ValueError("IA_SIGLUS_PATCH_ENTRY_INVALID")
+        relative = PurePosixPath(backup_relative)
+        if relative.is_absolute() or any(part in ("", ".", "..") for part in relative.parts):
+            raise ValueError("IA_SIGLUS_PATCH_BACKUP_PATH_INVALID")
+        if (not isinstance(original_sha, str) or len(original_sha) != 64 or
+                not isinstance(patched_sha, str) or len(patched_sha) != 64):
+            raise ValueError("IA_SIGLUS_PATCH_HASH_INVALID")
+        scene = game_root / scene_name
+        backup = patch_root.joinpath(*relative.parts)
+        try:
+            if not backup.resolve().is_relative_to(patch_root.resolve()):
+                raise ValueError("IA_SIGLUS_PATCH_BACKUP_PATH_INVALID")
+        except OSError:
+            raise ValueError("IA_SIGLUS_PATCH_BACKUP_PATH_INVALID") from None
+        if not _ordinary_file(scene) or not _ordinary_file(backup):
+            raise ValueError("IA_SIGLUS_PATCH_FILE_MISSING")
+        if _sha256_file(backup) != original_sha:
+            raise ValueError("IA_SIGLUS_PATCH_BACKUP_HASH_MISMATCH")
+        current_sha = _sha256_file(scene)
+        if current_sha == original_sha:
+            continue
+        if current_sha != patched_sha:
+            raise ValueError("IA_SIGLUS_PATCH_RESTORE_CONFLICT")
+        mode = stat.S_IMODE(backup.stat().st_mode)
+        _atomic_replace_bytes(scene, backup.read_bytes(), mode)
+        if _sha256_file(scene) != original_sha:
+            raise ValueError("IA_SIGLUS_PATCH_RESTORE_VERIFY_FAILED")
+        restored += 1
+
+    manifest_path.unlink()
+    return {"restored_scenes": restored}
+
+
+def _safe_map_relative(value: str) -> Path:
+    if not isinstance(value, str) or not value or "\\" in value:
+        raise ValueError("IA_SIGLUS_PATCH_MAP_PATH_INVALID")
+    relative = PurePosixPath(value)
+    if relative.is_absolute() or any(part in ("", ".", "..") for part in relative.parts):
+        raise ValueError("IA_SIGLUS_PATCH_MAP_PATH_INVALID")
+    return Path(*relative.parts)
+
+
+def _patch_scene_pck(*, scene: Path, scene_sha: str, map_dir: Path,
+                     cli: Path, game_engine: Path, cache_root: Path,
+                     patch_root: Path, only_kinds: set[int],
+                     stop_event: Event) -> dict | None:
+    if not _scene_map_complete(map_dir, scene_sha) or not _ordinary_file(scene):
+        raise ValueError("IA_SIGLUS_PATCH_SCENE_MAP_INVALID")
+    marker = json.loads((map_dir / "complete.json").read_text(encoding="ascii"))
+    profile = marker.get("profile")
+    map_names = marker.get("maps")
+    if (not isinstance(profile, int) or profile < 0 or profile > 11 or
+            not isinstance(map_names, list)):
+        raise ValueError("IA_SIGLUS_PATCH_SCENE_PROFILE_INVALID")
+
+    original = scene.read_bytes()
+    if hashlib.sha256(original).hexdigest() != scene_sha:
+        raise ValueError("IA_SIGLUS_PATCH_SCENE_CHANGED_DURING_PREPARATION")
+    original_header = _pck_header(original)
+    scene_names = _pck_scene_names(original, original_header)
+    scene_keys = {name.casefold() for name in scene_names}
+
+    work = Path(tempfile.mkdtemp(prefix=".siglus-pck-patch-", dir=cache_root))
+    try:
+        extract_parent = work / "extract"
+        extract_parent.mkdir(mode=0o700)
+        if not _run_cli(cli, ["-x", str(scene), str(extract_parent),
+                              "--angou", str(game_engine)],
+                        work, stop_event, 900):
+            raise RuntimeError("IA_SIGLUS_PATCH_SCENE_EXTRACT_FAILED")
+        extracted = _find_extract_dir(extract_parent)
+        if extracted is None:
+            raise RuntimeError("IA_SIGLUS_PATCH_SCENE_EXTRACT_INVALID")
+
+        partial_input = work / "partial"
+        partial_input.mkdir(mode=0o700)
+        expected_translations = set()
+        changed_strings = 0
+        changed_dat_files = 0
+        for map_name in map_names:
+            relative_map = _safe_map_relative(map_name)
+            if not str(relative_map).lower().endswith(".dat.csv"):
+                continue
+            dat_relative = Path(str(relative_map)[:-4])
+            if dat_relative.stem.casefold() not in scene_keys:
+                continue
+            source_map = map_dir / relative_map
+            source_dat = extracted / dat_relative
+            if not _ordinary_file(source_map) or not _ordinary_file(source_dat):
+                raise ValueError("IA_SIGLUS_PATCH_SCENE_DAT_MAP_MISSING")
+            rows = _read_map_csv(source_map)
+            filtered = [rows[0]]
+            file_changed = 0
+            for row in rows[1:]:
+                copy_row = list(row)
+                try:
+                    kind = int(row[1].strip())
+                except (ValueError, IndexError):
+                    kind = -1
+                if kind not in only_kinds:
+                    copy_row[3] = copy_row[2]
+                else:
+                    try:
+                        source_text = _siglus_unescape(row[2])
+                        translated_text = _siglus_unescape(row[3])
+                    except (ValueError, IndexError):
+                        source_text = translated_text = ""
+                    if source_text and translated_text and source_text != translated_text:
+                        file_changed += 1
+                        expected_translations.add(translated_text)
+                filtered.append(copy_row)
+            if file_changed == 0:
+                continue
+            target_dat = partial_input / dat_relative
+            target_dat.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source_dat, target_dat)
+            _write_map_csv(Path(str(target_dat) + ".csv"), filtered)
+            changed_dat_files += 1
+            changed_strings += file_changed
+
+        if changed_dat_files == 0:
+            return None
+        if stop_event.is_set():
+            raise RuntimeError("IA_SIGLUS_PATCH_CANCELLED")
+        if not _run_cli(
+            cli,
+            ["--const-profile", str(profile), "-m", "--apply",
+             str(partial_input), "--angou", str(game_engine)],
+            work, stop_event, 900,
+        ):
+            raise RuntimeError("IA_SIGLUS_PATCH_TEXTMAP_APPLY_FAILED")
+
+        partial_pck = work / "translated-scenes.partial.pck"
+        if not _run_cli(
+            cli,
+            ["--const-profile", str(profile), "-c", "--dat-repack",
+             str(partial_input), str(partial_pck), "--angou", str(game_engine)],
+            work, stop_event, 1800,
+        ) or not _ordinary_file(partial_pck):
+            raise RuntimeError("IA_SIGLUS_PATCH_PARTIAL_PCK_COMPILE_FAILED")
+
+        patched, changed_scenes = _patch_pck_scene_data(original, partial_pck.read_bytes())
+        if changed_scenes <= 0:
+            raise RuntimeError("IA_SIGLUS_PATCH_NO_SCENE_CHUNKS_CHANGED")
+
+        verify_pck = work / "verified-merged.pck"
+        verify_pck.write_bytes(patched)
+        verify_parent = work / "verify"
+        verify_parent.mkdir(mode=0o700)
+        if not _run_cli(cli, ["-x", str(verify_pck), str(verify_parent),
+                              "--angou", str(game_engine)],
+                        work, stop_event, 900):
+            raise RuntimeError("IA_SIGLUS_PATCH_VERIFY_EXTRACT_FAILED")
+        verified_extract = _find_extract_dir(verify_parent)
+        if verified_extract is None or not _run_cli(
+            cli,
+            ["--const-profile", str(profile), "-m", str(verified_extract),
+             "--angou", str(game_engine)],
+            work, stop_event, 900,
+        ):
+            raise RuntimeError("IA_SIGLUS_PATCH_VERIFY_TEXTMAP_FAILED")
+        verified_texts = set()
+        for verify_csv in verified_extract.rglob("*.dat.csv"):
+            if not _ordinary_file(verify_csv):
+                continue
+            for row in _read_map_csv(verify_csv)[1:]:
+                try:
+                    verified_texts.add(_siglus_unescape(row[2]))
+                    verified_texts.add(_siglus_unescape(row[3]))
+                except (ValueError, IndexError):
+                    continue
+        missing = expected_translations - verified_texts
+        if missing:
+            raise RuntimeError("IA_SIGLUS_PATCH_VERIFY_TRANSLATIONS_MISSING")
+
+        patch_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not _ordinary_directory(patch_root):
+            raise ValueError("IA_SIGLUS_PATCH_ROOT_INVALID")
+        backup_dir = patch_root / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not _ordinary_directory(backup_dir):
+            raise ValueError("IA_SIGLUS_PATCH_BACKUP_DIR_INVALID")
+        backup_name = f"{scene.name}.{scene_sha[:16]}.bak"
+        backup = backup_dir / backup_name
+        if backup.exists():
+            if not _ordinary_file(backup) or _sha256_file(backup) != scene_sha:
+                raise ValueError("IA_SIGLUS_PATCH_BACKUP_COLLISION")
+        else:
+            shutil.copy2(scene, backup)
+        patched_sha = hashlib.sha256(patched).hexdigest()
+        manifest_path = _patch_manifest_path(patch_root)
+        if _ordinary_file(manifest_path):
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raise ValueError("IA_SIGLUS_PATCH_MANIFEST_INVALID") from None
+        else:
+            manifest = {
+                "schema": "ia-siglus-live-scene-patches-v1",
+                "game_root": str(game_engine.parent.resolve()),
+                "entries": [],
+            }
+        if (manifest.get("schema") != "ia-siglus-live-scene-patches-v1" or
+                str(manifest.get("game_root", "")).casefold() !=
+                str(game_engine.parent.resolve()).casefold() or
+                not isinstance(manifest.get("entries"), list)):
+            raise ValueError("IA_SIGLUS_PATCH_MANIFEST_INVALID")
+        if any(isinstance(item, dict) and
+               str(item.get("scene", "")).casefold() == scene.name.casefold()
+               for item in manifest["entries"]):
+            raise ValueError("IA_SIGLUS_PATCH_DUPLICATE_SCENE")
+        backup_relative = f"backups/{backup_name}"
+        entry = {
+            "scene": scene.name,
+            "backup": backup_relative,
+            "original_sha256": scene_sha,
+            "patched_sha256": patched_sha,
+            "patched_strings": changed_strings,
+            "patched_texts": sorted(expected_translations),
+            "state": "prepared",
+        }
+        manifest["entries"].append(entry)
+        manifest["patched_scenes"] = len(manifest["entries"])
+        manifest["patched_strings"] = sum(
+            int(item.get("patched_strings", 0))
+            for item in manifest["entries"] if isinstance(item, dict)
+        )
+        _atomic_json(manifest_path, manifest)
+
+        if _sha256_file(scene) != scene_sha:
+            raise RuntimeError("IA_SIGLUS_PATCH_SCENE_CHANGED_BEFORE_REPLACE")
+        original_mode = stat.S_IMODE(scene.stat().st_mode)
+        _atomic_replace_bytes(scene, patched, original_mode)
+        if _sha256_file(scene) != patched_sha:
+            raise RuntimeError("IA_SIGLUS_PATCH_SCENE_REPLACE_VERIFY_FAILED")
+        entry["state"] = "applied"
+        _atomic_json(manifest_path, manifest)
+        return {
+            "patched_scenes": 1,
+            "patched_strings": changed_strings,
+            "patched_texts": sorted(expected_translations),
+        }
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _scene_map_complete(map_dir: Path, scene_sha: str) -> bool:
