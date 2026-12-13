@@ -85,6 +85,9 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertLess(install_thread.index("MH_Initialize()"),
                         install_thread.index("InstallD3DXFontHooks();"))
         self.assertIn("SetStatusOverlayD3DXCounters", hook_source)
+        self.assertIn("SetStatusOverlayScenePatchCounters", hook_source)
+        self.assertIn("IA_SIGLUS_LIVE_PATCHED_SCENES", hook_source)
+        self.assertIn("IA_SIGLUS_LIVE_PATCHED_STRINGS", hook_source)
         self.assertIn("last_snapshot_poll_", bridge)
         self.assertIn("snapshot_size_", bridge)
         self.assertIn("cache_.size() >= 200000", bridge)
