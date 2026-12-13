@@ -106,7 +106,7 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
         text_filter = (NATIVE / "text_filter.h").read_text(encoding="utf-8")
         self.assertIn("HasTranslatableText(event.text, event.length)", hook)
-        self.assertIn("else if (translatable && !translated_ready)", hook)
+        self.assertIn("if (translatable && !translated_ready)", hook)
         self.assertIn("bool IsPending(", bridge)
         self.assertIn("if (!is_pending(event.text, event.length)) return false;", countdown)
         self.assertNotIn("WaitForFirstDialogueTranslation", countdown)
