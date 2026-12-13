@@ -36,7 +36,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
     def test_options_use_reversible_type3_prelaunch_and_dialogue_remains_live(self):
         source = UI.read_text(encoding="utf-8")
         start = source.index("func iaStartSiglus(")
-        end = source.index("\\nfunc iaSiglusFinish(", start)
+        end = source.index("\nfunc iaSiglusFinish(", start)
         install_action = source[start:end]
         self.assertIn("siglusInstallLiveWithProgress(game, pkg", install_action)
         self.assertNotIn("siglusWarmLiveCache(game, pkg", install_action)
