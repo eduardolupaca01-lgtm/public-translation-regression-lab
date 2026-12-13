@@ -43,6 +43,10 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("siglusWarmLiveCache(game, pkg", install_action)
         self.assertIn("[IA_SIGLUS_PREPARACION]", install_action)
         self.assertIn("siglusLiveWarmBudget = 10 * time.Minute", prepare)
+        self.assertIn("siglusLiveFallbackChoiceRecords", prepare)
+        self.assertIn("Use something she likes", prepare)
+        self.assertIn("Use something she dislikes", prepare)
+        self.assertIn("siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir", prepare)
         self.assertIn("never applies, repacks or publishes a PCK", prepare)
         self.assertNotIn("no extrae ni traduce escenas", source)
 
