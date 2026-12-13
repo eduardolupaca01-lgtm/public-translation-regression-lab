@@ -199,32 +199,5 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 		}
 	}
 
-	// Explicitly seed the two screenshot-confirmed selection labels. They are
-	// translated through the same worker, quality checks and persistent cache
-	// as extracted type-3 choices; this is a temporary CSV, never a game file.
-	if ctx.Err() != nil {
-		return cacheRoot, translated, rejected, true, nil
-	}
-	fallbackDir := filepath.Join(work, "ui-fallback")
-	if err = os.Mkdir(fallbackDir, 0700); err != nil {
-		return cacheRoot, translated, rejected, false,
-			errors.New("IA_SIGLUS_LIVE_PREWARM_WORK_FAIL")
-	}
-	fallbackCSV := filepath.Join(fallbackDir, "live-ui-options.dat.csv")
-	if err = siglusWriteCSV(fallbackCSV, siglusLiveFallbackChoiceRecords()); err != nil {
-		return cacheRoot, translated, rejected, false, err
-	}
-	if progress != nil {
-		progress("Preparación SIGLUS: asegurando las dos opciones de selección detectadas.")
-	}
-	n, bad, fallbackErr := siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir, progress)
-	translated += n
-	rejected += bad
-	if ctx.Err() != nil {
-		return cacheRoot, translated, rejected, true, nil
-	}
-	if fallbackErr != nil {
-		return cacheRoot, translated, rejected, false, fallbackErr
-	}
 	return cacheRoot, translated, rejected, false, nil
 }
