@@ -24,7 +24,6 @@ func (s *siglusLiveStartupState) Observe(line string) error {
 		strings.Contains(line, "SIGLUS_LIVE_KERNEL32_NOT_FOUND_AFTER_WAIT") ||
 		strings.Contains(line, "SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_FOUND") ||
 		strings.Contains(line, "SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_IN_TARGET") ||
-		strings.Contains(line, "SIGLUS_LIVE_PRELAUNCH_FAILED") ||
 		strings.Contains(line, "SIGLUS_LIVE_PCK_RESTORE_FAILED"):
 		return errors.New("IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED")
 	case strings.Contains(line, "SIGLUS_LIVE_WORKER_START_FAILED"):
