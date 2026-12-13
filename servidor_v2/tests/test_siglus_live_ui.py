@@ -46,14 +46,18 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("never applies, repacks or publishes a PCK", prepare)
         self.assertNotIn("no extrae ni traduce escenas", source)
 
-    def test_first_dialogue_has_no_artificial_minimum_and_only_short_pending_wait(self):
+    def test_first_and_later_dialogue_never_wait_for_opus(self):
         countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        self.assertIn("                        500);", hook)
-        self.assertIn("g_live.IsPending(text, length)", hook)
+        capture = hook[hook.index("void __fastcall CaptureAddMsg"):
+                       hook.index("void __fastcall CaptureTextRender")]
+        self.assertNotIn("WaitForFirstDialogueTranslation", hook)
+        self.assertNotIn("WaitForLiveTranslation", capture)
+        self.assertNotIn("IsPending(", capture)
+        self.assertNotIn("Sleep(", capture)
         self.assertNotIn("minimum_visible_until", countdown)
         self.assertNotIn("started + 25000", countdown)
-        self.assertIn("is_pending(event.text, event.length)", countdown)
+        self.assertNotIn("WaitForFirstDialogueTranslation", countdown)
 
     def test_success_and_partial_preparation_are_reported_separately(self):
         source = UI.read_text(encoding="utf-8")
