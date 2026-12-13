@@ -69,6 +69,47 @@ class SiglusLiveProtocolTests(unittest.TestCase):
         self.assertEqual(decoded[0], rows[0])
         self.assertEqual(decoded[-1], rows[-1])
 
+    def test_warm_cache_snapshot_supports_more_than_fifty_thousand_rows(self):
+        nonce = "0123456789abcdef0123456789abcdef"
+        rows = [
+            (f"source row {index}", f"fila traducida {index}")
+            for index in range(60000)
+        ]
+        raw = encode_cache_snapshot(nonce, rows)
+        decoded = decode_cache_snapshot(raw, nonce)
+        self.assertEqual(len(decoded), 60000)
+        self.assertEqual(decoded[0], rows[0])
+        self.assertEqual(decoded[-1], rows[-1])
+
+    def test_snapshot_skips_rows_that_exceed_native_wstring_capacity(self):
+        nonce = "0123456789abcdef0123456789abcdef"
+        with tempfile.TemporaryDirectory() as temporary:
+            cache_root = Path(temporary) / "game-cache"
+            cache_root.mkdir()
+            live_parent = cache_root / "live"
+            live_parent.mkdir()
+            live_root = live_parent / nonce
+            live_root.mkdir()
+            memory = TranslationMemory(cache_root, "SiglusBeta")
+            try:
+                long_source = "x" * 3000
+                long_target = "y" * 3000
+                long_key = hashlib.sha256(b"oversized-native-row").hexdigest()
+                self.assertTrue(memory.put(long_key, "en", long_source, long_target))
+                short_source, short_target = "Thank you.", "Gracias."
+                short_key = hashlib.sha256(b"valid-native-row").hexdigest()
+                self.assertTrue(memory.put(short_key, "en", short_source, short_target))
+                count = write_cache_snapshot(
+                    memory, live_root, nonce, native_quality_reason
+                )
+                rows = decode_cache_snapshot(
+                    (live_root / "warm-cache.bin").read_bytes(), nonce
+                )
+                self.assertEqual(count, 1)
+                self.assertEqual(rows, [(short_source, short_target)])
+            finally:
+                memory.close()
+
     def test_warm_cache_snapshot_rejects_trailing_data(self):
         raw = encode_cache_snapshot(
             "0123456789abcdef0123456789abcdef", [("こんにちは。", "Hola.")]
