@@ -28,7 +28,7 @@ No se debe iniciar el launcher con rutas o parámetros manuales para el uso norm
 
 ## Preparación anticipada y primera presentación
 
-Después de instalar el adaptador, el Servidor ejecuta `siglusWarmLiveCache` antes de que el usuario abra `SIGLUS IA.exe`. Lee cada `Scene*.pck` en un espacio temporal, extrae las tablas de cadenas y precarga los tipos 1 (diálogo), 2 (nombre) y 3 (opciones y otros textos) mediante el trabajador OPUS. Los resultados se guardan en la memoria SQLite asociada a ese juego. Esta operación no escribe, recompila ni sustituye el EXE ni los PCK originales.
+Después de instalar el adaptador, el Servidor ejecuta `siglusWarmLiveCache` antes de que el usuario abra `SIGLUS IA.exe`. Lee cada `Scene*.pck` en un espacio temporal, extrae las tablas de cadenas y precarga los tipos 1 (diálogo), 2 (nombre) y 3 (opciones y otros textos) mediante el trabajador OPUS. Los resultados se guardan en la memoria SQLite asociada a ese juego. Esta operación no escribe, recompila ni sustituye el EXE ni los PCK originales. También precarga como tipo 3 las dos opciones confirmadas en la captura: `Use something she likes` → `Usa algo que le guste` y `Use something she dislikes` → `Usa algo que no le guste`, para que el renderizador pueda sustituirlas en su primera presentación aunque no aparezcan en la tabla de texto de esa compilación.
 
 La preparación tiene un presupuesto de hasta 10 minutos. Si termina antes, el registro indica cuántos textos fueron traducidos y rechazados. Si se agota el tiempo o falla una escena, la instalación queda identificada como parcial; la memoria ya guardada se conserva y se puede repetir la instalación para continuar. No se declara la preparación completa cuando no lo está.
 
