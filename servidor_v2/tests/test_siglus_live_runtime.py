@@ -21,6 +21,57 @@ class FakeMemory:
 
 
 class SiglusLiveRuntimeStatusTests(unittest.TestCase):
+    def test_prelaunch_rejects_any_untranslated_type3_entry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache_root = root / "cache"
+            cache_root.mkdir()
+            game = root / "game"
+            game.mkdir()
+            game_engine = game / "SiglusEngine_SteamEN.exe"
+            cli = root / "siglus-ssu.exe"
+            game_engine.write_bytes(b"engine")
+            cli.write_bytes(b"cli")
+            memory = FakeMemory()
+            summary = {
+                "complete": True,
+                "choice_sources_found": [
+                    "Use something she likes",
+                    "Use something she dislikes",
+                ],
+                "texts_total": 3,
+                "texts_translated": 2,
+                "rejected": 1,
+                "patched_scenes": 1,
+                "patched_strings": 2,
+                "patched_texts": [
+                    "Usa algo que le guste",
+                    "Usa algo que no le guste",
+                ],
+            }
+            with patch.object(
+                runtime, "prewarm_siglus_scenes", return_value=summary
+            ), patch.object(
+                runtime, "restore_siglus_prelaunch",
+                return_value={"restored_scenes": 0},
+            ):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    "IA_SIGLUS_PRELAUNCH_TYPE3_TRANSLATION_INCOMPLETE",
+                ):
+                    runtime.run_siglus_prelaunch(
+                        cache_root=cache_root,
+                        engine=root / "model",
+                        game_engine=game_engine,
+                        cli=cli,
+                        patch_root=root / "patches",
+                        neural_factory=lambda _engine: object(),
+                        memory_factory=lambda _root: memory,
+                        translate_batch=lambda *_args: [],
+                        quality=lambda *_args: False,
+                    )
+            self.assertTrue(memory.closed)
+
     def test_status_json_tracks_real_pipe_requests_translations_and_rejections(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
