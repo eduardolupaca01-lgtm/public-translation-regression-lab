@@ -138,6 +138,7 @@ func siglusProbeTextMapProfile(ctx context.Context, cli, workDir, sampleDat, eng
 			"--const-profile", strconv.Itoa(profile), "-m", sampleDat,
 			"--angou", engineEXE)
 		if probeErr != nil {
+			_ = os.Remove(csvPath)
 			continue
 		}
 		records, readErr := siglusReadCSV(csvPath)
