@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
+#include <climits>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -557,13 +558,6 @@ bool CaptureGdiText(LPCWSTR source, std::size_t length,
 
     if (replacement_allowed &&
         g_live.TryGetForRender(event.text, event.length, translated)) {
-        if (g_live.MarkRendered(event.text, event.length)) {
-            event.translated = 1;
-            InterlockedIncrement(&g_ui_displayed);
-            InterlockedIncrement(&g_displayed);
-            QueueCapture(event);
-            RefreshStatusOverlay();
-        }
         return !translated.empty();
     }
 
@@ -575,6 +569,22 @@ bool CaptureGdiText(LPCWSTR source, std::size_t length,
         RefreshStatusOverlay();
     }
     return false;
+}
+
+void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
+    if (!source || length == 0 || length > kMaxTextChars) return;
+    CaptureEvent event{};
+    if (!ReadMemory(source, event.text, length * sizeof(wchar_t))) return;
+    event.text[length] = L'\0';
+    event.length = static_cast<std::uint16_t>(length);
+    event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
+    event.translated = 1;
+    event.sequence = static_cast<std::uint32_t>(InterlockedIncrement(&g_sequence));
+    if (!g_live.MarkRendered(event.text, event.length)) return;
+    InterlockedIncrement(&g_ui_displayed);
+    InterlockedIncrement(&g_displayed);
+    QueueCapture(event);
+    RefreshStatusOverlay();
 }
 
 BOOL WINAPI CaptureTextOutW(HDC dc, int x, int y,
@@ -590,6 +600,9 @@ BOOL WINAPI CaptureTextOutW(HDC dc, int x, int y,
         ? g_text_out_original(dc, x, y, translated.c_str(),
                               static_cast<int>(translated.size()))
         : g_text_out_original(dc, x, y, text, count);
+    if (replace && result) {
+        RecordGdiTextDisplayed(text, static_cast<std::size_t>(count));
+    }
     --g_gdi_hook_depth;
     return result;
 }
@@ -602,18 +615,47 @@ BOOL WINAPI CaptureExtTextOutW(HDC dc, int x, int y, UINT options,
         return g_ext_text_out_original(dc, x, y, options, rect, text, count, dx);
     ++g_gdi_hook_depth;
 
-    // ETO_GLYPH_INDEX is not a string. Per-character advance arrays are tied
-    // to the source length, so preserve those draws and only queue their text.
+    // Glyph-index and two-dimensional PDY draws are not safe to rewrite as
+    // ordinary prose. For horizontal per-character advances, recompute the
+    // translated advances from the active HDC instead of skipping the cache hit.
     const bool textual = (options & ETO_GLYPH_INDEX) == 0;
-    const bool replacement_allowed = textual && dx == nullptr;
+    const bool pdy = (options & ETO_PDY) != 0;
+    const bool replacement_allowed = textual && !pdy;
     std::wstring translated;
-    const bool replace = textual && count > 0 &&
+    bool replace = textual && count > 0 &&
         CaptureGdiText(text, static_cast<std::size_t>(count),
                        replacement_allowed, translated);
+
+    std::vector<INT> translated_dx;
+    const INT* draw_dx = dx;
+    if (replace && dx != nullptr) {
+        std::vector<INT> cumulative(translated.size());
+        INT fit = 0;
+        SIZE measured{};
+        if (translated.size() > static_cast<std::size_t>(INT_MAX) ||
+            !GetTextExtentExPointW(
+                dc, translated.c_str(), static_cast<int>(translated.size()),
+                INT_MAX, &fit, cumulative.data(), &measured) ||
+            fit != static_cast<INT>(translated.size())) {
+            replace = false;
+        } else {
+            translated_dx.resize(cumulative.size());
+            INT previous = 0;
+            for (std::size_t index = 0; index < cumulative.size(); ++index) {
+                translated_dx[index] = cumulative[index] - previous;
+                previous = cumulative[index];
+            }
+            draw_dx = translated_dx.data();
+        }
+    }
+
     const BOOL result = replace
         ? g_ext_text_out_original(dc, x, y, options, rect, translated.c_str(),
-                                  static_cast<UINT>(translated.size()), nullptr)
+                                  static_cast<UINT>(translated.size()), draw_dx)
         : g_ext_text_out_original(dc, x, y, options, rect, text, count, dx);
+    if (replace && result) {
+        RecordGdiTextDisplayed(text, static_cast<std::size_t>(count));
+    }
     --g_gdi_hook_depth;
     return result;
 }
