@@ -70,7 +70,9 @@ def _write_status(root: Path, nonce: str, phase: str, *, warmed: int = 0,
 
 def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
                     nonce: str, engine: Path, neural_factory,
-                    memory_factory, translate_batch, quality) -> None:
+                    memory_factory, translate_batch, quality,
+                    legacy_cache_schema: str = "",
+                    legacy_excluded_sources=()) -> None:
     """Translate every captured SIGLUS string through one on-demand OPUS path.
 
     Dialogues, names, backlog and rendered UI/SELBTN text use the same pipe,
@@ -114,7 +116,11 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
         neural = neural_factory(engine)
         neural.siglus_diagnostics = True
         memory = memory_factory(cache_root)
-        counters["warmed"] = write_cache_snapshot(memory, live_root, nonce, quality)
+        counters["warmed"] = write_cache_snapshot(
+            memory, live_root, nonce, quality,
+            legacy_cache_schema=legacy_cache_schema,
+            legacy_excluded_sources=legacy_excluded_sources,
+        )
         publish("ready")
 
         def translate_one(source: str) -> str | None:
