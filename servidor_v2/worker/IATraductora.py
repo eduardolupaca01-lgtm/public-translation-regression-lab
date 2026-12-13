@@ -413,7 +413,7 @@ def _split_siglus_language_runs(text):
     current_lang=None
     pending=""
     leading=""
-    for token in re.split(r"([ \\t\\r\\n]+)",text):
+    for token in re.split(r"([ \t\r\n]+)",text):
         if not token:
             continue
         if token.isspace():
