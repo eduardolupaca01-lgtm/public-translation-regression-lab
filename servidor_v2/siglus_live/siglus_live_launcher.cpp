@@ -437,28 +437,6 @@ bool ReadInstalledLaunchConfig(const std::wstring& game_directory,
 }
 
 
-bool ReadJsonUnsigned(const std::string& json, const char* key, DWORD& value) {
-    const std::string marker = std::string("\"") + key + "\"";
-    std::size_t position = json.find(marker);
-    if (position == std::string::npos) return false;
-    position = json.find(':', position + marker.size());
-    if (position == std::string::npos) return false;
-    ++position;
-    while (position < json.size() &&
-           (json[position] == ' ' || json[position] == '\t' ||
-            json[position] == '\r' || json[position] == '\n')) ++position;
-    if (position >= json.size() || json[position] < '0' || json[position] > '9')
-        return false;
-    unsigned long parsed = 0;
-    while (position < json.size() && json[position] >= '0' && json[position] <= '9') {
-        parsed = parsed * 10 + static_cast<unsigned long>(json[position] - '0');
-        if (parsed > 1000000UL) return false;
-        ++position;
-    }
-    value = static_cast<DWORD>(parsed);
-    return true;
-}
-
 bool RunWorkerCommand(const std::wstring& worker, const std::wstring& arguments,
                       DWORD timeout_ms) {
     if (!IsSupportedWorkerPe(worker)) return false;
