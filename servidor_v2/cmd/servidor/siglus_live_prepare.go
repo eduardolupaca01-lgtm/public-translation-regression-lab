@@ -13,16 +13,57 @@ import (
 var siglusLiveWarmBudget = 10 * time.Minute
 var siglusLiveProfileProbeBudget = 2 * time.Minute
 
-// These two type-3 choice labels were supplied from the user's in-game
-// screenshot. Seed them even if a particular game build stores them outside
-// the extracted Scene*.pck text maps; the render hook can then replace them
-// on their first visible draw without waiting for OPUS.
+// These exact UI labels were confirmed in the user's Rewrite+ screenshots.
+// Seed them before scene scanning so every visible map control and choice is
+// available even when a scene profile is not yet confirmed.
 func siglusLiveFallbackUIRecords() [][]string {
 	records := [][]string{{"index", "kind", "original", "replacement"}}
 	texts := []string{
 		"Use something she likes",
 		"Use something she dislikes",
 		"Invert movement direction",
+		"Enable/disable scroll inertia",
+		"Enable/disable scroll inertia.",
+		"Controls",
+		"Move map",
+		"Location",
+		"Events",
+		"SCALE",
+		"Scale",
+		"Change map display size",
+		"FLICK",
+		"Flick",
+		"Toggle scroll inertia when dragging the map",
+		"ARROW",
+		"Arrow",
+		"Toggle the onscreen movement arrows on and off",
+		"KEY",
+		"Key",
+		"Invert the directional buttons' movement direction",
+		"AUTOSKIP",
+		"Autoskip",
+		"Automatically advance to the next important destination in the story",
+		"HELP",
+		"Help",
+		"Enables skipping while the message skip feature is turned on",
+		"Drag the map on the screen, click the onscreen arrows, or use the directional buttons to move the map around",
+		"Icons might appear whenever you pass over certain areas; clicking on the icon will trigger an event",
+		"Back",
+		"Log",
+		"Voice",
+		"V.Spd",
+		"Auto",
+		"Skip",
+		"A.Skip",
+		"Close",
+		"Q.Save",
+		"Q.Load",
+		"Save",
+		"Load",
+		"Title",
+		"Quit",
+		"Memories",
+		"Config",
 		"I thought my pockets were full of happiness,",
 		"but it turned out they were empty.",
 		"I thought my pockets were full of happiness, but it turned out they were empty.",
