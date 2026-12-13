@@ -394,6 +394,7 @@ bool Sha256File(const std::wstring& filename, std::string& digest) {
 bool ReadInstalledLaunchConfig(const std::wstring& game_directory,
                                std::wstring& engine,
                                std::wstring& worker,
+                               std::wstring& cli,
                                std::wstring& cache_root) {
     const std::wstring receipt_path =
         game_directory + L"IA Traductora\\SIGLUS\\install-v1.json";
@@ -433,7 +434,10 @@ bool ReadInstalledLaunchConfig(const std::wstring& game_directory,
     const std::wstring cache_path = local_root +
         L"\\IA Traductora\\SiglusBeta\\" + wide_cache_key;
     if (!FullPath(worker_path, worker) || !FullPath(cache_path, cache_root)) return false;
-    return IsSupportedWorkerPe(worker) && IsOrdinaryCacheDirectory(cache_root);
+    const std::wstring cli_path = DirectoryOf(worker) + L"\\siglus-ssu.exe";
+    if (!FullPath(cli_path, cli)) return false;
+    return IsSupportedWorkerPe(worker) && IsSupportedWorkerPe(cli) &&
+           IsOrdinaryCacheDirectory(cache_root);
 }
 
 
@@ -480,6 +484,21 @@ bool RestoreScenePackBackups(const std::wstring& worker,
     return RunWorkerCommand(worker, arguments, 120000);
 }
 
+bool RunSiglusPrelaunch(const std::wstring& worker, const std::wstring& cli,
+                        const std::wstring& engine, const std::wstring& cache_root,
+                        const std::wstring& patch_root) {
+    if (!IsSupportedWorkerPe(worker) || !IsSupportedWorkerPe(cli) ||
+        !IsOrdinaryCacheDirectory(cache_root)) return false;
+    const std::wstring arguments =
+        L"--siglus-live-prelaunch --siglus-live-engine " + QuoteArgument(engine) +
+        L" --siglus-live-cli " + QuoteArgument(cli) +
+        L" --siglus-cache-root " + QuoteArgument(cache_root) +
+        L" --siglus-live-patch-root " + QuoteArgument(patch_root);
+    // Scene extraction/repack can be expensive for large visual novels. Keep
+    // the wait bounded, and restore every already-patched PCK if it expires.
+    return RunWorkerCommand(worker, arguments, 60UL * 60UL * 1000UL);
+}
+
 
 } // namespace
 
@@ -495,10 +514,11 @@ int wmain(int argc, wchar_t** argv) {
 
     std::wstring engine;
     std::wstring worker;
+    std::wstring cli;
     std::wstring cache_root;
     std::vector<std::wstring> game_arguments;
     if (installed_mode) {
-        if (!ReadInstalledLaunchConfig(directory, engine, worker, cache_root)) {
+        if (!ReadInstalledLaunchConfig(directory, engine, worker, cli, cache_root)) {
             std::wcerr << L"SIGLUS_LIVE_INSTALL_RECEIPT_OR_RUNTIME_INVALID\n";
             MessageBoxW(nullptr,
                 L"No se pudo verificar la instalación de SIGLUS LIVE.\n\nVuelve al Servidor, pulsa Estado IA Traductora y revisa el diagnóstico. Si hace falta, reinstala el traductor.",
@@ -520,6 +540,8 @@ int wmain(int argc, wchar_t** argv) {
                 game_arguments.emplace_back(argv[i]);
             } else if (std::wcscmp(argv[i], L"--worker") == 0 && i + 1 < argc) {
                 if (!FullPath(argv[++i], worker)) return 64;
+            } else if (std::wcscmp(argv[i], L"--cli") == 0 && i + 1 < argc) {
+                if (!FullPath(argv[++i], cli)) return 64;
             } else if (std::wcscmp(argv[i], L"--cache-root") == 0 && i + 1 < argc) {
                 if (!FullPath(argv[++i], cache_root)) return 64;
             } else {
@@ -527,8 +549,9 @@ int wmain(int argc, wchar_t** argv) {
                 return 64;
             }
         }
-        if (worker.empty() || cache_root.empty() ||
-            !IsSupportedWorkerPe(worker) || !IsOrdinaryCacheDirectory(cache_root)) {
+        if (worker.empty() || cli.empty() || cache_root.empty() ||
+            !IsSupportedWorkerPe(worker) || !IsSupportedWorkerPe(cli) ||
+            !IsOrdinaryCacheDirectory(cache_root)) {
             std::wcerr << L"SIGLUS_LIVE_WORKER_OR_CACHE_INVALID\n";
             return 2;
         }
@@ -566,6 +589,18 @@ int wmain(int argc, wchar_t** argv) {
         std::wcerr << L"SIGLUS_LIVE_PCK_RESTORE_FAILED\\n";
         if (installed_mode) MessageBoxW(nullptr,
             L"No se pudieron restaurar las copias originales de las escenas SIGLUS.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
+        return 2;
+    }
+    std::wcout << L"SIGLUS_LIVE_PRELAUNCH_PREPARING_OPTIONS\n" << std::flush;
+    if (!RunSiglusPrelaunch(worker, cli, engine, cache_root, patch_root)) {
+        const bool restored = RestoreScenePackBackups(worker, engine, patch_root);
+        std::wcerr << L"SIGLUS_LIVE_PRELAUNCH_FAILED\n";
+        if (!restored) std::wcerr << L"SIGLUS_LIVE_PCK_RESTORE_FAILED\n";
+        if (installed_mode) MessageBoxW(nullptr,
+            restored
+                ? L"No se pudieron preparar y verificar las opciones del juego con OPUS. El juego no se inició y las escenas originales fueron restauradas."
+                : L"Falló la preparación de opciones y también su restauración. No abras el juego hasta revisar el diagnóstico.",
             L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
     }
@@ -687,6 +722,14 @@ int wmain(int argc, wchar_t** argv) {
     DWORD exit_code = 0;
     GetExitCodeProcess(process_info.hProcess, &exit_code);
     CloseHandle(process_info.hProcess);
+    if (!RestoreScenePackBackups(worker, engine, patch_root)) {
+        std::wcerr << L"SIGLUS_LIVE_PCK_RESTORE_FAILED\n";
+        if (installed_mode) MessageBoxW(nullptr,
+            L"El juego se cerró, pero no se pudieron restaurar las escenas originales. No vuelvas a abrirlo hasta revisar el diagnóstico.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
+        return 3;
+    }
+    std::wcout << L"SIGLUS_LIVE_PCK_RESTORED\n";
     std::wcout << L"Diagnostic log: " << TempLogPath(process_info.dwProcessId) << L"\n";
     return static_cast<int>(exit_code);
 }
