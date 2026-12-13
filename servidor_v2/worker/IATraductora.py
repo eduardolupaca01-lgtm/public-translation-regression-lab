@@ -764,6 +764,86 @@ def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine):
     )
 
 
+def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine):
+    if os.name != "nt":
+        raise ValueError("IA_SIGLUS_PRELAUNCH_WINDOWS_REQUIRED")
+    if (cli.is_symlink() or not cli.is_file() or
+        game_engine.is_symlink() or not game_engine.is_file() or
+        cache_root.is_symlink() or not cache_root.is_dir()):
+        raise ValueError("IA_SIGLUS_PRELAUNCH_INPUT_INVALID")
+    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    threads = min(2, max(1, (os.cpu_count() or 2) // 2))
+    neural = None
+    memory = None
+    try:
+        neural = NeuralOPUS(engine, pilot_threads=threads)
+        neural.siglus_diagnostics = True
+        memory = TranslationMemory(cache_root, "SiglusBeta")
+        from siglus_live_preparation import prewarm_siglus_scenes
+
+        def progress(event):
+            phase = event.get("phase", "unknown")
+            if phase not in {"extracting", "translating", "patching", "complete", "partial"}:
+                phase = "unknown"
+            values = {
+                key: max(0, min(int(event.get(key, 0)), 1000000))
+                for key in ("scenes_total", "scenes_done", "texts_total",
+                            "texts_done", "texts_translated", "rejected")
+            }
+            sys.stdout.write(
+                "IA_SIGLUS_PRELAUNCH_PROGRESS "
+                f"phase={phase} scenes={values['scenes_done']}/{values['scenes_total']} "
+                f"texts={values['texts_done']}/{values['texts_total']} "
+                f"translated={values['texts_translated']} rejected={values['rejected']}\\n"
+            )
+            sys.stdout.flush()
+
+        result = prewarm_siglus_scenes(
+            cli=cli,
+            game_engine=game_engine,
+            cache_root=cache_root,
+            live_root=cache_root,
+            nonce=secrets.token_hex(16),
+            memory=memory,
+            neural=neural,
+            translate_batch=translate_siglus_batch,
+            quality=native_quality_reason,
+            stop_event=threading.Event(),
+            refresh_snapshot=lambda: 0,
+            on_progress=progress,
+            only_kinds={3},
+            patch_scene_pcks=True,
+            patch_root=patch_root,
+        )
+        if not result.get("complete"):
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
+        pending = int(result.get("choice_pending_total", 0))
+        patched = int(result.get("patched_strings", 0))
+        if pending and (patched != pending or int(result.get("patched_scenes", 0)) <= 0):
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
+        if pending:
+            sys.stdout.write(
+                "IA_SIGLUS_PRELAUNCH_READY "
+                f"scenes={int(result.get('patched_scenes', 0))} "
+                f"options={patched}\\n"
+            )
+        else:
+            sys.stdout.write(
+                "IA_SIGLUS_PRELAUNCH_NO_OPTIONS "
+                f"records={int(result.get('choice_records_total', 0))}\\n"
+            )
+        sys.stdout.flush()
+    finally:
+        if memory is not None:
+            close_memory = getattr(memory, "close", None)
+            if callable(close_memory):
+                close_memory()
+        if neural is not None:
+            close_neural = getattr(neural, "close", None)
+            if callable(close_neural):
+                close_neural()
+
+
 def decoding_budget(language: str, source_tokens: int) -> int:
     if language == "en":
         return min(144, max(32, source_tokens*3+16))
@@ -1867,6 +1947,8 @@ def main():
     p.add_argument("--siglus-live",action="store_true")
     p.add_argument("--siglus-live-selftest",action="store_true")
     p.add_argument("--siglus-live-restore",action="store_true")
+    p.add_argument("--siglus-live-prelaunch",action="store_true")
+    p.add_argument("--siglus-live-cli",type=Path)
     p.add_argument("--siglus-live-patch-root",type=Path)
     p.add_argument("--siglus-live-pipe")
     p.add_argument("--siglus-live-root",type=Path)
@@ -1880,6 +1962,7 @@ def main():
             if (args.siglus_live or args.siglus_live_pipe is not None or
                 args.siglus_live_root is not None or args.siglus_live_nonce is not None or
                 args.siglus_cache_root is not None or args.siglus_live_restore or
+                args.siglus_live_prelaunch or args.siglus_live_cli is not None or
                 args.siglus_live_patch_root is not None or
                 args.siglus_batch):
                 raise ValueError("IA_SIGLUS_LIVE_SELFTEST_ARGUMENTOS_INVALIDOS")
@@ -1898,11 +1981,11 @@ def main():
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
         if args.siglus_live_restore:
-            if (args.siglus_live or args.siglus_live_selftest or args.siglus_batch or
-                args.siglus_live_engine is None or args.siglus_live_patch_root is None or
-                args.siglus_cache_root is not None or
-                args.siglus_live_pipe is not None or args.siglus_live_root is not None or
-                args.siglus_live_nonce is not None):
+            if (args.siglus_live or args.siglus_live_selftest or args.siglus_live_prelaunch or
+                args.siglus_batch or args.siglus_live_engine is None or
+                args.siglus_live_patch_root is None or args.siglus_cache_root is not None or
+                args.siglus_live_cli is not None or args.siglus_live_pipe is not None or
+                args.siglus_live_root is not None or args.siglus_live_nonce is not None):
                 raise ValueError("IA_SIGLUS_PRELAUNCH_RESTORE_ARGUMENTOS_INVALIDOS")
             from siglus_live_preparation import restore_siglus_prelaunch
             restored = restore_siglus_prelaunch(
@@ -1914,7 +1997,22 @@ def main():
             )
             sys.stdout.flush()
             return
-        if args.siglus_live_patch_root is not None:
+        if args.siglus_live_prelaunch:
+            if (args.siglus_live or args.siglus_live_selftest or args.siglus_batch or
+                args.siglus_live_engine is None or args.siglus_live_cli is None or
+                args.siglus_live_patch_root is None or args.siglus_cache_root is None or
+                args.siglus_live_pipe is not None or args.siglus_live_root is not None or
+                args.siglus_live_nonce is not None or
+                args.siglus_live_engine.is_symlink() or not args.siglus_live_engine.is_file() or
+                args.siglus_live_cli.is_symlink() or not args.siglus_live_cli.is_file() or
+                args.siglus_cache_root.is_symlink() or not args.siglus_cache_root.is_dir()):
+                raise ValueError("IA_SIGLUS_PRELAUNCH_ARGUMENTOS_INVALIDOS")
+            _run_siglus_live_prelaunch(
+                args.siglus_live_cli, args.siglus_cache_root,
+                args.siglus_live_engine, args.siglus_live_patch_root, engine
+            )
+            return
+        if args.siglus_live_cli is not None or args.siglus_live_patch_root is not None:
             raise ValueError("IA_SIGLUS_PRELAUNCH_ARGUMENTOS_INVALIDOS")
         if args.siglus_live:
             if (args.siglus_live_pipe is None or args.siglus_live_root is None or
@@ -2083,7 +2181,7 @@ def main():
     except Exception as exc:
         code=safe_startup_code(exc)
         write_startup_code(args.diagnostic_file,code)
-        if args.siglus_batch or args.siglus_live:
+        if args.siglus_batch or args.siglus_live or args.siglus_live_prelaunch or args.siglus_live_restore:
             # Emit only a stable diagnostic code; never print paths, model
             # configuration, or extracted game dialogue to the console pipe.
             sys.stderr.write(code+"\n")
