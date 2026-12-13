@@ -50,7 +50,7 @@ func siglusLiveFallbackUIRecords() [][]string {
 		"Dragging the map on the phone screen will move it around.",
 		"Click on the icon in the destination.",
 		"(more detailed instructions can be found by pressing the HELP button on the phone's screen)",
-		"Dragging the map on the phone screen will move it around.\\nClick on the icon in the destination.\\n(more detailed instructions can be found by pressing the HELP button on the phone's screen)",
+		"Dragging the map on the phone screen will move it around.\nClick on the icon in the destination.\n(more detailed instructions can be found by pressing the HELP button on the phone's screen)",
 		"Drag the map on the screen, click the onscreen arrows, or use the directional buttons to move the map around",
 		"Icons might appear whenever you pass over certain areas; clicking on the icon will trigger an event",
 		"Dragging the map on the phone screen will move it around.",
@@ -82,7 +82,12 @@ func siglusLiveFallbackUIRecords() [][]string {
 		"That only made sense; I made no effort to fill them with anything.",
 		"That only made sense; I made no effort\nto fill them with anything.",
 	}
+	seen := make(map[string]struct{}, len(texts))
 	for index, text := range texts {
+		if _, exists := seen[text]; exists {
+			continue
+		}
+		seen[text] = struct{}{}
 		escaped := siglusCSVEscape(text)
 		records = append(records, []string{strconv.Itoa(index + 1), "3", escaped, escaped})
 	}
