@@ -1,5 +1,6 @@
 from pathlib import Path
 import csv
+import json
 import os
 import sys
 import tempfile
@@ -64,27 +65,36 @@ class SiglusLivePreparationTests(unittest.TestCase):
                 "import csv, sys\n"
                 "from pathlib import Path\n"
                 "args = sys.argv[1:]\n"
-                "def write_map(dat):\n"
+                "def write_map(dat, include_choices):\n"
                 "    target = Path(str(dat) + '.csv')\n"
                 "    target.parent.mkdir(parents=True, exist_ok=True)\n"
                 "    with target.open('w', encoding='utf-8-sig', newline='') as stream:\n"
                 "        writer = csv.writer(stream, lineterminator='\\r\\n')\n"
                 "        writer.writerow(['index','kind','original','replacement'])\n"
                 "        writer.writerow(['1','1','Hello from scene.','Hello from scene.'])\n"
-                "        writer.writerow(['2','3','Use something she likes','Use something she likes'])\n"
-                "        writer.writerow(['3','3','Use something she dislikes','Use something she dislikes'])\n"
+                "        if include_choices:\n"
+                "            writer.writerow(['2','3','Use something she likes','Use something she likes'])\n"
+                "            writer.writerow(['3','3','Use something she dislikes','Use something she dislikes'])\n"
+                "        else:\n"
+                "            writer.writerow(['2','3','Unrecognized choice text','Unrecognized choice text'])\n"
                 "if args[0] == '-x':\n"
                 "    output = Path(args[2]) / 'output_0'\n"
                 "    output.mkdir(parents=True, exist_ok=True)\n"
-                "    (output / 'scene.dat').write_text('fixture', encoding='ascii')\n"
+                "    (output / 'seen01003.ss').write_bytes(b'SELBTN(\\\"Use something she likes\\\")\\nSELBTN(\\\"Use something she dislikes\\\")')\n"
+                "    (output / 'seen01003.dat').write_text('choice-scene', encoding='ascii')\n"
+                "    (output / 'small.dat').write_text('smaller-wrong-probe', encoding='ascii')\n"
                 "    (output / 'gameexe.dat').write_text('ignored', encoding='ascii')\n"
                 "elif args[0] == '--const-profile':\n"
-                "    if args[1] != '3': sys.exit(1)\n"
+                "    profile = args[1]\n"
                 "    target = Path(args[3])\n"
-                "    if target.is_file(): write_map(target)\n"
+                "    if target.is_file():\n"
+                "        if profile == '0': write_map(target, False)\n"
+                "        elif profile == '4': write_map(target, True)\n"
+                "        else: sys.exit(1)\n"
                 "    else:\n"
+                "        if profile != '4': sys.exit(1)\n"
                 "        for dat in target.rglob('*.dat'):\n"
-                "            if dat.name.lower() != 'gameexe.dat': write_map(dat)\n"
+                "            if dat.name.lower() == 'seen01003.dat': write_map(dat, True)\n"
                 "else:\n"
                 "    sys.exit(2)\n",
                 encoding="utf-8",
@@ -130,6 +140,10 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(summary["texts_total"], 3)
             self.assertEqual(summary["texts_translated"], 3)
             self.assertEqual(
+                summary["choice_sources_found"],
+                ["Use something she dislikes", "Use something she likes"],
+            )
+            self.assertEqual(
                 batches[0],
                 ["Use something she likes", "Use something she dislikes",
                  "Hello from scene."],
@@ -139,6 +153,10 @@ class SiglusLivePreparationTests(unittest.TestCase):
 
             translated_maps = list((cache / "prewarm-maps").rglob("*.dat.csv"))
             self.assertEqual(len(translated_maps), 1)
+            map_state = json.loads((translated_maps[0].parent / "complete.json").read_text(encoding="ascii"))
+            self.assertEqual(map_state["profile"], 4)
+            self.assertEqual(map_state["profile_validation"], "selbtn-anchor-v1")
+            self.assertEqual(map_state["choice_anchor_count"], 2)
             with translated_maps[0].open("r", encoding="utf-8-sig", newline="") as stream:
                 rows = list(csv.reader(stream))
             self.assertEqual(rows[1][3], "Hola desde la escena.")
