@@ -11,6 +11,7 @@ WORKER = Path(__file__).resolve().parents[1] / "worker"
 sys.path.insert(0, str(WORKER))
 
 from siglus_live_preparation import (
+    _detect_profile_from_roundtrip,
     _map_record_text,
     _siglus_escape,
     _siglus_unescape,
@@ -43,6 +44,56 @@ class SiglusLivePreparationTests(unittest.TestCase):
         self.assertIsNone(_map_record_text(["1", "3", "Use something", "Usa algo"]))
         self.assertIsNone(_map_record_text(["1", "4", "Internal", "Internal"]))
         self.assertIsNone(_map_record_text(["1", "3", "   ", "   "]))
+
+    @unittest.skipIf(os.name == "nt", "the fake CLI fixture uses a POSIX executable script")
+    def test_roundtrip_profile_detection_accepts_verified_payload_match(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            work = root / "work"
+            work.mkdir()
+            cli = root / "siglus-ssu.exe"
+            scene = root / "SceneEN.pck"
+            scene.write_bytes(b"scene")
+            cli.write_text(
+                "#!/usr/bin/env python3\\n"
+                "import json, sys\\n"
+                "from pathlib import Path\\n"
+                "args = sys.argv[1:]\\n"
+                "report = Path(args[args.index('--report-json') + 1])\\n"
+                "scene = Path(args[-1])\\n"
+                "report.write_text(json.dumps({'results':[{'path':str(scene),'status':'PAYLOAD_SAME','profile':8}]}), encoding='utf-8')\\n",
+                encoding="utf-8",
+            )
+            cli.chmod(0o755)
+            profile = _detect_profile_from_roundtrip(
+                cli, scene, work, threading.Event()
+            )
+            self.assertEqual(profile, 8)
+
+    @unittest.skipIf(os.name == "nt", "the fake CLI fixture uses a POSIX executable script")
+    def test_roundtrip_profile_detection_rejects_skipped_or_unverified_results(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            work = root / "work"
+            work.mkdir()
+            cli = root / "siglus-ssu.exe"
+            scene = root / "SceneEN.pck"
+            scene.write_bytes(b"scene")
+            cli.write_text(
+                "#!/usr/bin/env python3\\n"
+                "import json, sys\\n"
+                "from pathlib import Path\\n"
+                "args = sys.argv[1:]\\n"
+                "report = Path(args[args.index('--report-json') + 1])\\n"
+                "scene = Path(args[-1])\\n"
+                "report.write_text(json.dumps({'results':[{'path':str(scene),'status':'SKIP','profile':0}]}), encoding='utf-8')\\n",
+                encoding="utf-8",
+            )
+            cli.chmod(0o755)
+            profile = _detect_profile_from_roundtrip(
+                cli, scene, work, threading.Event()
+            )
+            self.assertIsNone(profile)
 
     @unittest.skipIf(os.name == "nt", "the fake CLI fixture uses a POSIX executable script")
     def test_scene_preparation_prioritizes_choices_and_resumes_from_persisted_maps(self):
