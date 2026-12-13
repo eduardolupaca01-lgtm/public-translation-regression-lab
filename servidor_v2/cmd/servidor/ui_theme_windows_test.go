@@ -4,6 +4,15 @@ package main
 
 import "testing"
 
+func TestRPGActionsRemainIsolatedFromSIGLUSPage(t *testing.T) {
+    ui := &iaUI{gameFile: "C:\\Games\\Game.exe", siglusActive: true}
+    if iaRPGActionAllowed(ui, iaCmdInstall) ||
+        iaRPGActionAllowed(ui, iaCmdRecover) ||
+        iaRPGActionAllowed(ui, iaCmdClone) {
+        t.Fatal("RPG installation actions must not run while the SIGLUS page is active")
+    }
+}
+
 func TestNavigationCaptionAndActiveState(t *testing.T) {
     for id, expected := range map[int]string{
         300: "REN'PY",
