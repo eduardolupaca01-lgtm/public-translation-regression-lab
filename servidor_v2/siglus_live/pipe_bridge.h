@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <cwctype>
 #include <deque>
 #include <string>
 #include <unordered_map>
@@ -18,7 +19,7 @@ namespace ia::siglus_live {
 
 constexpr std::uint32_t kLivePipeMaxBytes = 16 * 1024;
 constexpr std::size_t kLiveQueueCapacity = 2048;
-constexpr std::size_t kLiveSnapshotMaxBytes = 64 * 1024 * 1024;
+constexpr std::size_t kLiveSnapshotMaxBytes = 128 * 1024 * 1024;
 
 struct LiveRequestHeader { DWORD sequence; DWORD bytes; };
 struct LiveResponseHeader { DWORD sequence; DWORD status; DWORD bytes; };
@@ -58,6 +59,17 @@ public:
 
         if (!CreateSessionRoot(cache)) return false;
 
+        std::vector<wchar_t> game_path(32768);
+        const DWORD game_length = GetModuleFileNameW(
+            nullptr, game_path.data(), static_cast<DWORD>(game_path.size()));
+        if (game_length == 0 || game_length >= game_path.size()) return false;
+        const std::wstring game_engine(game_path.data(), game_length);
+        const std::wstring cli = DirectoryOf(worker) + L"\\siglus-ssu.exe";
+        const DWORD cli_attributes = GetFileAttributesW(cli.c_str());
+        if (cli_attributes == INVALID_FILE_ATTRIBUTES ||
+            (cli_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
+            return false;
+
         wchar_t suffix[64]{};
         swprintf_s(suffix, L"IA.SIGLUS.LIVE.%lu",
                    static_cast<unsigned long>(GetCurrentProcessId()));
@@ -82,7 +94,9 @@ public:
             QuoteArgument(worker) + L" --siglus-live --siglus-live-pipe " +
             QuoteArgument(pipe_name_) + L" --siglus-cache-root " +
             QuoteArgument(cache) + L" --siglus-live-root " +
-            QuoteArgument(live_root_) + L" --siglus-live-nonce " + nonce_;
+            QuoteArgument(live_root_) + L" --siglus-live-nonce " + nonce_ +
+            L" --siglus-live-engine " + QuoteArgument(game_engine) +
+            L" --siglus-live-cli " + QuoteArgument(cli);
         std::vector<wchar_t> mutable_command(command.begin(), command.end());
         mutable_command.push_back(L'\0');
 
@@ -131,12 +145,34 @@ public:
                          std::wstring& translated) {
         if (!source || length == 0 || length > 2048) return false;
         const std::wstring key(source, length);
+        translated.clear();
         AcquireSRWLockShared(&cache_lock_);
-        const auto found = cache_.find(key);
-        const bool hit = found != cache_.end();
-        if (hit) translated = found->second;
+        auto found = cache_.find(key);
+        if (found != cache_.end()) {
+            translated = found->second;
+        } else {
+            // Some Siglus UI controls pad their labels with edge whitespace.
+            // Reuse the canonical cached translation without changing that
+            // formatting; interior whitespace remains exact.
+            std::size_t left = 0;
+            std::size_t right = length;
+            while (left < right && std::iswspace(static_cast<wint_t>(source[left])))
+                ++left;
+            while (right > left && std::iswspace(static_cast<wint_t>(source[right - 1])))
+                --right;
+            if (left < right && (left != 0 || right != length)) {
+                const std::wstring core(source + left, right - left);
+                found = cache_.find(core);
+                if (found != cache_.end()) {
+                    translated.assign(source, left);
+                    translated += found->second;
+                    translated.append(source + right, length - right);
+                }
+            }
+        }
+        const bool hit = !translated.empty() && translated != key;
         ReleaseSRWLockShared(&cache_lock_);
-        return hit && !translated.empty() && translated != key;
+        return hit;
     }
 
     bool IsKnownTranslation(const wchar_t* text, std::size_t length) {
@@ -153,7 +189,7 @@ public:
         const std::wstring key(source, length);
         AcquireSRWLockExclusive(&cache_lock_);
         bool inserted = false;
-        if (rendered_.size() < 50000) inserted = rendered_.insert(key).second;
+        if (rendered_.size() < 200000) inserted = rendered_.insert(key).second;
         ReleaseSRWLockExclusive(&cache_lock_);
         return inserted;
     }
@@ -338,7 +374,13 @@ private:
             if (!snapshot_loaded_) {
                 LoadSnapshot();
                 snapshot_loaded_ = true;
+                last_snapshot_poll_ = GetTickCount64();
                 SetEvent(ready_);
+            } else if (GetTickCount64() - last_snapshot_poll_ >= 500) {
+                // The sidecar atomically refreshes this snapshot while it
+                // pretranslates later scenes. Merge only when the file changed.
+                last_snapshot_poll_ = GetTickCount64();
+                LoadSnapshot();
             }
 
             LiveRequest request;
@@ -380,7 +422,7 @@ private:
                     !translated.empty() && translated != request.source &&
                     translated.size() <= 2048) {
                     AcquireSRWLockExclusive(&cache_lock_);
-                    if (cache_.size() < 50000) {
+                    if (cache_.size() < 200000) {
                         const auto inserted = cache_.emplace(request.source, translated);
                         if (inserted.second) translated_values_.insert(translated);
                         accepted = inserted.second;
@@ -421,12 +463,26 @@ private:
 
     void LoadSnapshot() {
         const std::wstring path = live_root_ + L"\\warm-cache.bin";
+        WIN32_FILE_ATTRIBUTE_DATA attributes{};
+        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attributes))
+            return;
+        const ULONGLONG attribute_size =
+            (static_cast<ULONGLONG>(attributes.nFileSizeHigh) << 32) |
+            attributes.nFileSizeLow;
+        if (attribute_size < 44 ||
+            attribute_size > static_cast<ULONGLONG>(kLiveSnapshotMaxBytes)) return;
+        if (snapshot_size_ == attribute_size &&
+            CompareFileTime(&snapshot_write_time_, &attributes.ftLastWriteTime) == 0)
+            return;
+
         HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE) return;
         LARGE_INTEGER size{};
-        if (!GetFileSizeEx(file, &size) || size.QuadPart < 44 ||
+        BY_HANDLE_FILE_INFORMATION file_info{};
+        const bool info_ok = GetFileInformationByHandle(file, &file_info) != FALSE;
+        if (!info_ok || !GetFileSizeEx(file, &size) || size.QuadPart < 44 ||
             size.QuadPart > static_cast<LONGLONG>(kLiveSnapshotMaxBytes)) {
             CloseHandle(file);
             return;
@@ -448,9 +504,10 @@ private:
             std::memcmp(raw.data() + 8, nonce_ascii.data(), 32) != 0) return;
 
         const DWORD count = ReadU32(raw.data() + 40);
-        if (count > 50000) return;
+        if (count > 200000) return;
         std::size_t offset = 44;
         std::unordered_map<std::wstring, std::wstring> loaded;
+        loaded.reserve(count);
         for (DWORD i = 0; i < count; ++i) {
             if (offset + 8 > raw.size()) return;
             const DWORD source_bytes = ReadU32(raw.data() + offset);
@@ -472,11 +529,16 @@ private:
         if (offset != raw.size()) return;
         AcquireSRWLockExclusive(&cache_lock_);
         for (const auto& item : loaded) {
-            if (cache_.size() >= 50000) break;
+            if (cache_.size() >= 200000) break;
             const auto inserted = cache_.emplace(item.first, item.second);
-            if (inserted.second) translated_values_.insert(item.second);
+            if (inserted.second) {
+                translated_values_.insert(item.second);
+                InterlockedIncrement(&translated_);
+            }
         }
         ReleaseSRWLockExclusive(&cache_lock_);
+        snapshot_size_ = static_cast<ULONGLONG>(size.QuadPart);
+        snapshot_write_time_ = file_info.ftLastWriteTime;
     }
 
     static DWORD ReadU32(const std::uint8_t* p) {
@@ -570,6 +632,9 @@ private:
     volatile LONG in_flight_ = 0;
     bool enabled_ = false;
     bool snapshot_loaded_ = false;
+    ULONGLONG snapshot_size_ = 0;
+    ULONGLONG last_snapshot_poll_ = 0;
+    FILETIME snapshot_write_time_{};
 };
 
 } // namespace ia::siglus_live
