@@ -749,6 +749,8 @@ def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine):
         memory_factory=lambda root: TranslationMemory(root, "SiglusBeta"),
         translate_batch=translate_siglus_batch,
         quality=native_quality_reason,
+        legacy_cache_schema=SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA,
+        legacy_excluded_sources=SIGLUS_LEGACY_FIXED_UI_CACHE_SOURCES,
     )
 
 
