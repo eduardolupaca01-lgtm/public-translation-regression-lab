@@ -111,11 +111,19 @@ class SiglusWorkerTests(unittest.TestCase):
             ("That only made sense; I made no effort\nto fill them with anything.",
              "Eso tenía sentido; no hice ningún esfuerzo\npor llenarlos con nada."),
         ]
-        result = translate_siglus_batch(
-            neural, memory,
-            [{"id": index, "text": source}
-             for index, (source, _) in enumerate(fixed_ui, 1)],
-        )
+        # The live worker protocol deliberately accepts at most six
+        # strings per request. Exercise all fallback labels in the same
+        # bounded batches used by siglusTranslateMaps during installation.
+        result = []
+        for offset in range(0, len(fixed_ui), 6):
+            batch = fixed_ui[offset:offset + 6]
+            result.extend(translate_siglus_batch(
+                neural, memory,
+                [{"id": index, "text": source}
+                 for index, (source, _) in enumerate(
+                     fixed_ui[offset:offset + 6], offset + 1
+                 )],
+            ))
         self.assertEqual(
             result,
             [{"id": index, "translated": translated}
