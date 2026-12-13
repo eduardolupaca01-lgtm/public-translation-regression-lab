@@ -55,13 +55,13 @@ class SiglusLivePreparationTests(unittest.TestCase):
             scene = root / "SceneEN.pck"
             scene.write_bytes(b"scene")
             cli.write_text(
-                "#!/usr/bin/env python3\\n"
-                "import json, sys\\n"
-                "from pathlib import Path\\n"
-                "args = sys.argv[1:]\\n"
-                "report = Path(args[args.index('--report-json') + 1])\\n"
-                "scene = Path(args[-1])\\n"
-                "report.write_text(json.dumps({'results':[{'path':str(scene),'status':'PAYLOAD_SAME','profile':8}]}), encoding='utf-8')\\n",
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "report = Path(args[args.index('--report-json') + 1])\n"
+                "scene = Path(args[-1])\n"
+                "report.write_text(json.dumps({'results':[{'path':str(scene),'status':'PAYLOAD_SAME','profile':8}]}), encoding='utf-8')\n",
                 encoding="utf-8",
             )
             cli.chmod(0o755)
@@ -80,13 +80,13 @@ class SiglusLivePreparationTests(unittest.TestCase):
             scene = root / "SceneEN.pck"
             scene.write_bytes(b"scene")
             cli.write_text(
-                "#!/usr/bin/env python3\\n"
-                "import json, sys\\n"
-                "from pathlib import Path\\n"
-                "args = sys.argv[1:]\\n"
-                "report = Path(args[args.index('--report-json') + 1])\\n"
-                "scene = Path(args[-1])\\n"
-                "report.write_text(json.dumps({'results':[{'path':str(scene),'status':'SKIP','profile':0}]}), encoding='utf-8')\\n",
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "report = Path(args[args.index('--report-json') + 1])\n"
+                "scene = Path(args[-1])\n"
+                "report.write_text(json.dumps({'results':[{'path':str(scene),'status':'SKIP','profile':0}]}), encoding='utf-8')\n",
                 encoding="utf-8",
             )
             cli.chmod(0o755)
