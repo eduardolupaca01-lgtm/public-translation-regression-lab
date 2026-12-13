@@ -5,6 +5,7 @@ on:
     branches:
       - feature/siglus-live-ra01-probe
       - fix/ra16-siglus-live-beta-20261211
+      - fix/siglus-options-server-20261213
     paths:
       - "servidor_v2/siglus_live/**"
       - "servidor_v2/cmd/servidor/**"
