@@ -108,7 +108,7 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("ETO_GLYPH_INDEX", hook)
         self.assertIn("ETO_PDY", hook)
         self.assertIn("GetTextExtentExPointW", hook)
-        self.assertIn("translated_dx[index] = cumulative[index] - previous", hook)
+        self.assertIn("advances[index] = cumulative[index] - previous", hook)
         self.assertIn("RecordGdiTextDisplayed", hook)
         self.assertIn("g_ui_api_calls", hook)
         self.assertIn("llamadas:", panel)
