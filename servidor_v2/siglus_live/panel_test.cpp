@@ -21,6 +21,12 @@ int main() {
     snapshot.unclassified = 3;
     snapshot.ui_captured = 4;
     snapshot.ui_shown = 2;
+    snapshot.d3dx_factories = 4;
+    snapshot.d3dx_fonts = 1;
+    snapshot.d3dx_preloads = 6;
+    snapshot.d3dx_draws = 9;
+    snapshot.choice_seen = 2;
+    snapshot.choice_displayed = 2;
 
     const std::wstring panel = FormatStatusOverlayText(snapshot);
     const bool panel_ok =
@@ -34,7 +40,9 @@ int main() {
         panel.find(L"Nuevas: 7") != std::wstring::npos &&
         panel.find(L"Desde caché: 5") != std::wstring::npos &&
         panel.find(L"Otros: 3") != std::wstring::npos &&
-        panel.find(L"UI: 4 capturados / 2 mostrados") != std::wstring::npos;
+        panel.find(L"UI: 4 capturados / 2 mostrados") != std::wstring::npos &&
+        panel.find(L"D3DX: fábricas 4 / fuentes 1 / precargas 6 / dibujos 9") != std::wstring::npos &&
+        panel.find(L"SELBTN: vistos 2 / traducidos 2") != std::wstring::npos;
 
     snapshot.panel_open = false;
     snapshot.label = L"IA Traductora | F10";

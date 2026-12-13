@@ -73,6 +73,18 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertNotIn("ReadMemory(vtable + 12", hook_source)
         self.assertNotIn("ReadMemory(vtable + 13", hook_source)
         self.assertIn("InstallD3DXFontHooks();", hook_source)
+        self.assertIn("kD3DXFontPreloadTextASlot = 12", hook_source)
+        self.assertIn("kD3DXFontPreloadTextWSlot = 13", hook_source)
+        self.assertIn("CaptureD3DXPreloadTextA", hook_source)
+        self.assertIn("CaptureD3DXPreloadTextW", hook_source)
+        self.assertIn("TryFixedChoiceTranslation", hook_source)
+        self.assertIn("Usa algo que le guste", hook_source)
+        self.assertIn("Usa algo que no le guste", hook_source)
+        install_thread = hook_source[hook_source.index("DWORD WINAPI InstallThread"):
+                                     hook_source.index("} // namespace")]
+        self.assertLess(install_thread.index("MH_Initialize()"),
+                        install_thread.index("InstallD3DXFontHooks();"))
+        self.assertIn("SetStatusOverlayD3DXCounters", hook_source)
         self.assertIn("last_snapshot_poll_", bridge)
         self.assertIn("snapshot_size_", bridge)
         self.assertIn("cache_.size() >= 200000", bridge)

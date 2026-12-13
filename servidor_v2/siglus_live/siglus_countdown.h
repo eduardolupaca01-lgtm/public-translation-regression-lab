@@ -81,6 +81,12 @@ struct SiglusOverlaySnapshot {
     std::uint32_t ui_captured = 0;
     std::uint32_t ui_shown = 0;
     std::uint32_t ui_calls = 0;
+    std::uint32_t d3dx_factories = 0;
+    std::uint32_t d3dx_fonts = 0;
+    std::uint32_t d3dx_preloads = 0;
+    std::uint32_t d3dx_draws = 0;
+    std::uint32_t choice_seen = 0;
+    std::uint32_t choice_displayed = 0;
 };
 
 inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
@@ -94,6 +100,12 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L"   Mostrados: " << snapshot.shown << L"\n"
            << L"UI: " << snapshot.ui_captured << L" capturados / "
            << snapshot.ui_shown << L" mostrados; llamadas: " << snapshot.ui_calls << L"\n"
+           << L"D3DX: fábricas " << snapshot.d3dx_factories
+           << L" / fuentes " << snapshot.d3dx_fonts
+           << L" / precargas " << snapshot.d3dx_preloads
+           << L" / dibujos " << snapshot.d3dx_draws << L"\n"
+           << L"SELBTN: vistos " << snapshot.choice_seen
+           << L" / traducidos " << snapshot.choice_displayed << L"\n"
            << L"Pendientes: " << snapshot.pending
            << L"   Errores: " << snapshot.errors << L"\n"
            << L"Memoria: " << snapshot.cache_entries
@@ -120,6 +132,12 @@ struct SiglusOverlayState {
     std::uint32_t ui_captured = 0;
     std::uint32_t ui_shown = 0;
     std::uint32_t ui_calls = 0;
+    std::uint32_t d3dx_factories = 0;
+    std::uint32_t d3dx_fonts = 0;
+    std::uint32_t d3dx_preloads = 0;
+    std::uint32_t d3dx_draws = 0;
+    std::uint32_t choice_seen = 0;
+    std::uint32_t choice_displayed = 0;
     HWND window = nullptr;
     volatile LONG started = 0;
     bool panel_open = false;
@@ -149,6 +167,12 @@ inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
     snapshot.ui_captured = state.ui_captured;
     snapshot.ui_shown = state.ui_shown;
     snapshot.ui_calls = state.ui_calls;
+    snapshot.d3dx_factories = state.d3dx_factories;
+    snapshot.d3dx_fonts = state.d3dx_fonts;
+    snapshot.d3dx_preloads = state.d3dx_preloads;
+    snapshot.d3dx_draws = state.d3dx_draws;
+    snapshot.choice_seen = state.choice_seen;
+    snapshot.choice_displayed = state.choice_displayed;
     ReleaseSRWLockShared(&state.lock);
     return snapshot;
 }
@@ -243,6 +267,27 @@ inline void SetStatusOverlayUiCounters(std::uint32_t captured,
     NotifyStatusOverlayChanged(window);
 }
 
+
+inline void SetStatusOverlayD3DXCounters(std::uint32_t factories,
+                                          std::uint32_t fonts,
+                                          std::uint32_t preloads,
+                                          std::uint32_t draws,
+                                          std::uint32_t choice_seen,
+                                          std::uint32_t choice_displayed) {
+    constexpr std::uint32_t maximum = 1000000;
+    auto& state = SiglusOverlay();
+    AcquireSRWLockExclusive(&state.lock);
+    state.d3dx_factories = (std::min)(factories, maximum);
+    state.d3dx_fonts = (std::min)(fonts, maximum);
+    state.d3dx_preloads = (std::min)(preloads, maximum);
+    state.d3dx_draws = (std::min)(draws, maximum);
+    state.choice_seen = (std::min)(choice_seen, maximum);
+    state.choice_displayed = (std::min)(choice_displayed, maximum);
+    HWND window = state.window;
+    ReleaseSRWLockExclusive(&state.lock);
+    NotifyStatusOverlayChanged(window);
+}
+
 inline void ToggleStatusOverlayPanel() {
     auto& state = SiglusOverlay();
     AcquireSRWLockExclusive(&state.lock);
@@ -332,7 +377,7 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
 
     constexpr int width = 330;
     constexpr int compact_height = 30;
-    constexpr int expanded_height = 164;
+    constexpr int expanded_height = 204;
     const RECT bounds = SiglusOverlayBounds();
     const int left = static_cast<int>(bounds.left) + 8;
     const int right = static_cast<int>(bounds.right) - width - 8;

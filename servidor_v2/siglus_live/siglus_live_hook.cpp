@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
+#include <cwctype>
 #include <climits>
 #include <iomanip>
 #include <sstream>
@@ -74,6 +75,8 @@ using D3DXCreateFontAFunction = HRESULT(WINAPI*)(
     void*, INT, UINT, UINT, UINT, BOOL, DWORD, DWORD, DWORD, DWORD, LPCSTR, void**);
 using D3DXCreateFontIndirectAFunction = HRESULT(WINAPI*)(
     void*, const D3DXFontDescA*, void**);
+using D3DXPreloadTextAFunction = HRESULT(WINAPI*)(void*, LPCSTR, INT);
+using D3DXPreloadTextWFunction = HRESULT(WINAPI*)(void*, LPCWSTR, INT);
 using D3DXDrawTextAFunction = INT(WINAPI*)(
     void*, void*, LPCSTR, INT, LPRECT, DWORD, DWORD);
 
@@ -94,6 +97,8 @@ TabbedTextOutWFunction g_tabbed_text_out_w_original = nullptr;
 TabbedTextOutAFunction g_tabbed_text_out_a_original = nullptr;
 D3DXCreateFontAFunction g_d3dx_create_font_a_original = nullptr;
 D3DXCreateFontIndirectAFunction g_d3dx_create_font_indirect_a_original = nullptr;
+D3DXPreloadTextAFunction g_d3dx_preload_text_a_original = nullptr;
+D3DXPreloadTextWFunction g_d3dx_preload_text_w_original = nullptr;
 D3DXDrawTextAFunction g_d3dx_draw_text_a_original = nullptr;
 D3DXCreateFontWFunction g_d3dx_create_font_w_original = nullptr;
 D3DXCreateFontIndirectWFunction g_d3dx_create_font_indirect_w_original = nullptr;
@@ -102,6 +107,14 @@ volatile LONG g_d3dx_create_hooks_installed = 0;
 volatile LONG g_d3dx_text_hook_installed = 0;
 volatile LONG g_d3dx_install_lock = 0;
 volatile LONG g_d3dx_object_hook_lock = 0;
+volatile LONG g_d3dx_factory_hooks = 0;
+volatile LONG g_d3dx_font_objects = 0;
+volatile LONG g_d3dx_preload_calls = 0;
+volatile LONG g_d3dx_draw_calls = 0;
+volatile LONG g_choice_seen = 0;
+volatile LONG g_choice_displayed = 0;
+volatile LONG g_choice_seen_logged = 0;
+volatile LONG g_choice_displayed_logged = 0;
 thread_local unsigned g_gdi_hook_depth = 0;
 void InstallD3DXFontHooks();
 ia::siglus_live::LiveBridge g_live;
@@ -160,13 +173,27 @@ void RefreshStatusOverlay() {
             InterlockedCompareExchange(&g_ui_displayed, 0, 0))),
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_ui_api_calls, 0, 0))));
+    ia::siglus_live::SetStatusOverlayD3DXCounters(
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_d3dx_factory_hooks, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_d3dx_font_objects, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_d3dx_preload_calls, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_d3dx_draw_calls, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_choice_seen, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_choice_displayed, 0, 0))));
 }
 
 DWORD WINAPI OverlayStatsThread(void*) {
     while (InterlockedCompareExchange(&g_stop, 0, 0) == 0) {
         InstallD3DXFontHooks();
         RefreshStatusOverlay();
-        Sleep(500);
+        Sleep(InterlockedCompareExchange(&g_d3dx_create_hooks_installed, 0, 0) == 0
+            ? 50 : 500);
     }
     return 0;
 }
@@ -225,6 +252,59 @@ bool WriteTextObjectString(MsvcWString32* value_slot,
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
+    }
+}
+
+void WriteStatus(const char* status, const char* reason,
+                 std::uint32_t target_rva, std::size_t callers);
+
+bool IsFixedChoiceSource(const wchar_t* source, std::size_t length) {
+    if (!source || length == 0 || length > kMaxTextChars) return false;
+    std::size_t left = 0;
+    std::size_t right = length;
+    while (left < right && std::iswspace(static_cast<wint_t>(source[left]))) ++left;
+    while (right > left && std::iswspace(static_cast<wint_t>(source[right - 1]))) --right;
+    if (left == right) return false;
+    const std::wstring core(source + left, right - left);
+    return core == L"Use something she likes" ||
+           core == L"Use something she dislikes";
+}
+
+bool TryFixedChoiceTranslation(const wchar_t* source, std::size_t length,
+                                std::wstring& translated) {
+    if (!source || length == 0 || length > kMaxTextChars) return false;
+    std::size_t left = 0;
+    std::size_t right = length;
+    while (left < right && std::iswspace(static_cast<wint_t>(source[left]))) ++left;
+    while (right > left && std::iswspace(static_cast<wint_t>(source[right - 1]))) --right;
+    if (left == right) return false;
+
+    const std::wstring core(source + left, right - left);
+    const wchar_t* target = nullptr;
+    if (core == L"Use something she likes") {
+        target = L"Usa algo que le guste";
+    } else if (core == L"Use something she dislikes") {
+        target = L"Usa algo que no le guste";
+    }
+    if (!target) return false;
+
+    translated.assign(source, left);
+    translated += target;
+    translated.append(source + right, length - right);
+    InterlockedIncrement(&g_choice_seen);
+    if (InterlockedCompareExchange(&g_choice_seen_logged, 1, 0) == 0) {
+        WriteStatus("selbtn_choice_source_seen",
+            "native_exact_choice_translation_matched", 0, 0);
+    }
+    return true;
+}
+
+void RecordFixedChoiceDisplayed(const wchar_t* source, std::size_t length) {
+    if (!IsFixedChoiceSource(source, length)) return;
+    InterlockedIncrement(&g_choice_displayed);
+    if (InterlockedCompareExchange(&g_choice_displayed_logged, 1, 0) == 0) {
+        WriteStatus("selbtn_choice_translation_displayed",
+            "native_exact_choice_translation_rendered", 0, 0);
     }
 }
 
@@ -558,7 +638,11 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
     event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
 
     std::wstring translated;
-    if (g_live.TryGetForRender(event.text, event.length, translated)) {
+    const bool fixed_choice = TryFixedChoiceTranslation(
+        event.text, event.length, translated);
+    const bool cache_hit = fixed_choice ||
+        g_live.TryGetForRender(event.text, event.length, translated);
+    if (cache_hit) {
         ReplacementString replacement;
         if (replacement.Initialize(translated) &&
             WriteTextObjectString(string_slot, replacement.value)) {
@@ -566,6 +650,7 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
                 event.translated = 1;
                 InterlockedIncrement(&g_ui_displayed);
                 InterlockedIncrement(&g_displayed);
+                RecordFixedChoiceDisplayed(event.text, event.length);
                 QueueCapture(event);
                 RefreshStatusOverlay();
             }
@@ -676,6 +761,10 @@ bool CaptureGdiText(LPCWSTR source, std::size_t length,
 
     if (!ia::siglus_live::HasTranslatableText(event.text, event.length)) return false;
     InterlockedIncrement(&g_ui_api_calls);
+    if (replacement_allowed &&
+        TryFixedChoiceTranslation(event.text, event.length, translated)) {
+        return true;
+    }
     if (g_live.IsKnownTranslation(event.text, event.length)) return false;
 
     event.sequence = static_cast<std::uint32_t>(
@@ -706,6 +795,7 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
     event.translated = 1;
     event.sequence = static_cast<std::uint32_t>(InterlockedIncrement(&g_sequence));
     if (!g_live.MarkRendered(event.text, event.length)) return;
+    RecordFixedChoiceDisplayed(event.text, event.length);
     InterlockedIncrement(&g_ui_displayed);
     InterlockedIncrement(&g_displayed);
     QueueCapture(event);
@@ -732,16 +822,51 @@ bool RecalculateWideAdvances(HDC dc, const std::wstring& translated,
     return true;
 }
 
+
 INT WINAPI CaptureD3DXDrawTextA(void* self, void* sprite, LPCSTR text,
     INT count, LPRECT rect, DWORD format, DWORD color);
 INT WINAPI CaptureD3DXDrawTextW(void* self, void* sprite, LPCWSTR text,
     INT count, LPRECT rect, DWORD format, DWORD color);
+HRESULT WINAPI CaptureD3DXPreloadTextA(void* self, LPCSTR text, INT count);
+HRESULT WINAPI CaptureD3DXPreloadTextW(void* self, LPCWSTR text, INT count);
 
-// ID3DXFont vtable: IUnknown occupies slots 0-2; the D3DX font
-// methods occupy slots 3-17. PreloadTextA/W are slots 12/13, while the
-// actual DrawTextA/W render methods are slots 14/15.
+// D3DX9 ID3DXFont vtable order (after IUnknown):
+// PreloadTextA/W are slots 12/13; DrawTextA/W are slots 14/15.
+constexpr std::size_t kD3DXFontPreloadTextASlot = 12;
+constexpr std::size_t kD3DXFontPreloadTextWSlot = 13;
 constexpr std::size_t kD3DXFontDrawTextASlot = 14;
 constexpr std::size_t kD3DXFontDrawTextWSlot = 15;
+
+HRESULT WINAPI CaptureD3DXPreloadTextA(void* self, LPCSTR text, INT count) {
+    if (!g_d3dx_preload_text_a_original) return E_FAIL;
+    InterlockedIncrement(&g_d3dx_preload_calls);
+    if (text && g_gdi_hook_depth == 0) {
+        const std::size_t length = BoundedAnsiLength(text, count);
+        std::wstring wide;
+        if (length > 0 && AnsiToWideText(text, length, wide)) {
+            ++g_gdi_hook_depth;
+            std::wstring ignored;
+            CaptureGdiText(wide.c_str(), wide.size(), false, ignored);
+            --g_gdi_hook_depth;
+        }
+    }
+    return g_d3dx_preload_text_a_original(self, text, count);
+}
+
+HRESULT WINAPI CaptureD3DXPreloadTextW(void* self, LPCWSTR text, INT count) {
+    if (!g_d3dx_preload_text_w_original) return E_FAIL;
+    InterlockedIncrement(&g_d3dx_preload_calls);
+    if (text && g_gdi_hook_depth == 0) {
+        const std::size_t length = BoundedWideLength(text, count);
+        if (length > 0) {
+            ++g_gdi_hook_depth;
+            std::wstring ignored;
+            CaptureGdiText(text, length, false, ignored);
+            --g_gdi_hook_depth;
+        }
+    }
+    return g_d3dx_preload_text_w_original(self, text, count);
+}
 
 void HookD3DXFontObject(void* font) {
     if (!font || InterlockedCompareExchange(&g_d3dx_object_hook_lock, 1, 0) != 0)
@@ -749,6 +874,34 @@ void HookD3DXFontObject(void* font) {
     void** vtable = nullptr;
     int installed = 0;
     if (ReadMemory(font, &vtable, sizeof(vtable)) && vtable) {
+        if (!g_d3dx_preload_text_a_original) {
+            void* target = nullptr;
+            if (ReadMemory(vtable + kD3DXFontPreloadTextASlot, &target, sizeof(target)) && target) {
+                LPVOID original = nullptr;
+                if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&CaptureD3DXPreloadTextA),
+                                  &original) == MH_OK) {
+                    if (MH_EnableHook(target) == MH_OK) {
+                        g_d3dx_preload_text_a_original =
+                            reinterpret_cast<D3DXPreloadTextAFunction>(original);
+                        ++installed;
+                    } else MH_RemoveHook(target);
+                }
+            }
+        }
+        if (!g_d3dx_preload_text_w_original) {
+            void* target = nullptr;
+            if (ReadMemory(vtable + kD3DXFontPreloadTextWSlot, &target, sizeof(target)) && target) {
+                LPVOID original = nullptr;
+                if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&CaptureD3DXPreloadTextW),
+                                  &original) == MH_OK) {
+                    if (MH_EnableHook(target) == MH_OK) {
+                        g_d3dx_preload_text_w_original =
+                            reinterpret_cast<D3DXPreloadTextWFunction>(original);
+                        ++installed;
+                    } else MH_RemoveHook(target);
+                }
+            }
+        }
         if (!g_d3dx_draw_text_a_original) {
             void* target = nullptr;
             if (ReadMemory(vtable + kD3DXFontDrawTextASlot, &target, sizeof(target)) && target) {
@@ -780,9 +933,10 @@ void HookD3DXFontObject(void* font) {
     }
     if (installed > 0) {
         InterlockedExchange(&g_d3dx_text_hook_installed, 1);
+        InterlockedIncrement(&g_d3dx_font_objects);
         WriteStatus("d3dx_font_text_hooks_installed",
-            "id3dxfont_drawtexta_slot14_and_drawtextw_slot15_enabled", 0,
-            static_cast<std::size_t>(installed));
+            "id3dxfont_preloadtexta_slot12_preloadtextw_slot13_drawtexta_slot14_drawtextw_slot15_enabled",
+            0, static_cast<std::size_t>(installed));
         RefreshStatusOverlay();
     }
     InterlockedExchange(&g_d3dx_object_hook_lock, 0);
@@ -832,6 +986,7 @@ INT WINAPI CaptureD3DXDrawTextA(
     void* self, void* sprite, LPCSTR text, INT count,
     LPRECT rect, DWORD format, DWORD color) {
     if (!g_d3dx_draw_text_a_original) return 0;
+    InterlockedIncrement(&g_d3dx_draw_calls);
     if (!text || g_gdi_hook_depth != 0)
         return g_d3dx_draw_text_a_original(self, sprite, text, count, rect, format, color);
     const std::size_t length = BoundedAnsiLength(text, count);
@@ -856,6 +1011,7 @@ INT WINAPI CaptureD3DXDrawTextW(
     void* self, void* sprite, LPCWSTR text, INT count,
     LPRECT rect, DWORD format, DWORD color) {
     if (!g_d3dx_draw_text_w_original) return 0;
+    InterlockedIncrement(&g_d3dx_draw_calls);
     if (!text || g_gdi_hook_depth != 0)
         return g_d3dx_draw_text_w_original(self, sprite, text, count, rect, format, color);
     ++g_gdi_hook_depth;
@@ -936,6 +1092,7 @@ void InstallD3DXFontHooks() {
     }
     if (installed > 0) {
         InterlockedExchange(&g_d3dx_create_hooks_installed, 1);
+        InterlockedExchangeAdd(&g_d3dx_factory_hooks, installed);
         WriteStatus("d3dx_font_factory_hooks_installed",
             "d3dxcreatefonta_indirecta_w_and_indirectw_intercepted", 0,
             static_cast<std::size_t>(installed));
@@ -1353,6 +1510,14 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
+    const auto init = MH_Initialize();
+    if (init != MH_OK) {
+        WriteStatus("off", "minhook_initialize_failed", 0, 0);
+        SignalLauncherReady();
+        return 0;
+    }
+    InstallD3DXFontHooks();
+
     ia::siglus_live::StartStatusOverlay();
     ia::siglus_live::SetStatusOverlayHook(false, false);
     ia::siglus_live::SetStatusOverlayWorker(false);
@@ -1397,14 +1562,6 @@ DWORD WINAPI InstallThread(void*) {
     } else {
         WriteStatus("capture_only", "live_worker_not_configured_or_start_failed",
                     g_scan.add_msg_rva, g_scan.callers.size());
-    }
-
-    const auto init = MH_Initialize();
-    if (init != MH_OK) {
-        WriteStatus("off", "minhook_initialize_failed",
-                    g_scan.add_msg_rva, g_scan.callers.size());
-        SignalLauncherReady();
-        return 0;
     }
 
     auto target = reinterpret_cast<void*>(g_image_base + g_scan.add_msg_rva);
