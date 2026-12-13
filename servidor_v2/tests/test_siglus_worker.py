@@ -129,7 +129,7 @@ class SiglusWorkerTests(unittest.TestCase):
             ("Log", "Registro"),
             ("Voice", "Voz"),
             ("V.Spd", "Velocidad"),
-            ("Auto", "Auto"),
+            ("Auto", "Automático"),
             ("Skip", "Saltar"),
             ("A.Skip", "Salto auto."),
             ("Close", "Cerrar"),
