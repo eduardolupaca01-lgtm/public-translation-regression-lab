@@ -126,7 +126,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGE_TEST_FAIL" }
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^TestSiglus' -count=1 -timeout=10m
+            go test ./cmd/servidor -run '^(TestSiglusCSV|TestSiglusContains|TestSiglusRuntimeFiles|TestSiglusDetectEngine|TestSiglusFind|TestSiglusCount|TestSiglusPublish|TestSiglusUnique|TestSiglusWorker|TestSiglusLivePatchManifest|TestSiglusLiveInstall|TestSiglusLiveRestore|TestSiglusPackageX86PE|TestReadPackage|TestSiglusLiveStartup|TestSiglusLiveCache|TestSiglusMapRecord)' -count=1 -timeout=10m
             if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_GO_TEST_FAIL" }
           } finally { Pop-Location }
       - name: Exigir regresiones VX Ace y compilar helper antes de cargar pesos
