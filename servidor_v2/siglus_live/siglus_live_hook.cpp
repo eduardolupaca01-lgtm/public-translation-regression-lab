@@ -281,7 +281,7 @@ void RecordSelectionSourceSeen(const wchar_t* source, std::size_t length) {
     if (InterlockedCompareExchange(flag, 1, 0) != 0) return;
     InterlockedIncrement(&g_choice_seen);
     WriteStatus("selbtn_source_seen",
-        "selection_text_submitted_to_shared_live_translation_pipeline", 0, 0);
+        "selection_text_seen_by_shared_live_renderer", 0, 0);
 }
 
 void RecordSelectionTranslationDisplayed(const wchar_t* source, std::size_t length) {
