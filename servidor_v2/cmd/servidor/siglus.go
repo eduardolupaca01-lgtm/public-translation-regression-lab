@@ -883,7 +883,7 @@ func siglusTranslateMaps(ctx context.Context, worker, cacheRoot, extracted strin
 				kindLabel = "nombres"
 			}
 			progress(fmt.Sprintf("IA japonesa/inglesa: %s; lote %d/%d; %d textos traducidos y %d rechazados.",
-				kindLabel, end/6, (len(refs)+5)/6, translated, rejected))
+				kindLabel, start/6+1, (len(refs)+5)/6, translated, rejected))
 		}
 	}
 	stopWorker(false)
