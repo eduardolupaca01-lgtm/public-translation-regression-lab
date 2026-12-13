@@ -22,6 +22,27 @@ func TestSiglusMapRecordIncludesTypeThreeChoiceAndInterfaceText(t *testing.T) {
 	}
 }
 
+func TestSiglusLiveFallbackChoiceRecordsSeedBothVisibleOptions(t *testing.T) {
+	records := siglusLiveFallbackChoiceRecords()
+	want := []string{
+		"Use something she likes",
+		"Use something she dislikes",
+	}
+	if len(records) != len(want)+1 {
+		t.Fatalf("expected header plus %d fallback choices, got %d rows", len(want), len(records))
+	}
+	for index, expected := range want {
+		row := records[index+1]
+		if len(row) != 4 || row[1] != "3" {
+			t.Fatalf("fallback choice %d must be a four-column type-3 row: %#v", index, row)
+		}
+		original, eligible, tooLong := siglusMapRecordText(row)
+		if !eligible || tooLong || original != expected {
+			t.Fatalf("fallback choice %d was not eligible: %q %v %v", index, original, eligible, tooLong)
+		}
+	}
+}
+
 func TestSiglusMapRecordStillAcceptsDialogueAndSpeakerKinds(t *testing.T) {
 	for _, kind := range []string{"1", "2"} {
 		row := []string{"7", kind, "こんにちは", "こんにちは"}
