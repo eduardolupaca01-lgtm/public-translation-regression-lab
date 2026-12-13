@@ -18,6 +18,10 @@ from typing import Callable
 
 
 _MAP_HEADER = ["index", "kind", "original", "replacement"]
+_SELBTN_PROFILE_ANCHORS = frozenset({
+    "Use something she likes",
+    "Use something she dislikes",
+})
 
 _PCK_HEADER_FIELDS = (
     "header_size",
@@ -291,6 +295,24 @@ def _read_map_csv(filename: Path) -> list[list[str]]:
     return rows
 
 
+def _selbtn_anchor_rows(rows: list[list[str]]) -> tuple[set[str], dict[str, str]]:
+    found = set()
+    observed_kinds = {}
+    for row in rows[1:]:
+        if len(row) != 4:
+            continue
+        try:
+            source = _siglus_unescape(row[2])
+        except ValueError:
+            continue
+        if source not in _SELBTN_PROFILE_ANCHORS:
+            continue
+        observed_kinds[source] = row[1].strip()
+        if row[1].strip() == "3" and row[2] == row[3]:
+            found.add(source)
+    return found, observed_kinds
+
+
 def _write_map_csv(filename: Path, rows: list[list[str]]) -> None:
     if not _ordinary_directory(filename.parent) or filename.is_symlink():
         raise ValueError("IA_SIGLUS_PREWARM_MAP_PATH_INVALID")
@@ -372,6 +394,78 @@ def _find_first_scene_dat(root: Path) -> Path | None:
     if not candidates:
         return None
     return min(candidates, key=lambda item: (item.stat().st_size, str(item).lower()))
+
+
+def _find_selbtn_probe_dat(root: Path) -> Path | None:
+    """Find the compiled DAT paired with source containing both known SELBTN anchors."""
+    anchor_variants = [
+        (anchor.encode("utf-8"), anchor.encode("utf-16le"))
+        for anchor in _SELBTN_PROFILE_ANCHORS
+    ]
+    source_stems = set()
+    for source in root.rglob("*"):
+        if source.suffix.lower() != ".ss" or not _ordinary_file(source):
+            continue
+        if source.stat().st_size > 64 * 1024 * 1024:
+            continue
+        try:
+            raw = source.read_bytes()
+        except OSError:
+            continue
+        if all(any(encoded in raw for encoded in variants)
+               for variants in anchor_variants):
+            source_stems.add(source.stem.casefold())
+    if not source_stems:
+        return None
+    candidates = []
+    for dat in root.rglob("*.dat"):
+        if dat.name.casefold() in {"gameexe.dat", "暗号.dat", "key.dat"}:
+            continue
+        if dat.stem.casefold() in source_stems:
+            if not _ordinary_file(dat):
+                return None
+            candidates.append(dat)
+    if not candidates:
+        return None
+    return min(candidates, key=lambda item: (item.stat().st_size, str(item).lower()))
+
+
+def _detect_profile_from_roundtrip(cli: Path, scene: Path, work: Path,
+                                   stop_event: Event) -> int | None:
+    """Use siglus-ssu's embedded-source round-trip test instead of guessing."""
+    report = work / "siglus-profile-test.json"
+    if report.exists():
+        if not _ordinary_file(report):
+            return None
+        report.unlink()
+    _run_cli(
+        cli,
+        ["test", "--serial", "--report-json", str(report), str(scene)],
+        work, stop_event, 900,
+    )
+    if stop_event.is_set() or not _ordinary_file(report):
+        return None
+    if report.stat().st_size > 1024 * 1024:
+        return None
+    try:
+        payload = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    results = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(results, list):
+        return None
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        reported_path = str(result.get("path", "")).replace("\\", "/")
+        if reported_path.rsplit("/", 1)[-1].casefold() != scene.name.casefold():
+            continue
+        if result.get("status") not in {"EXACT", "PAYLOAD_SAME"}:
+            continue
+        profile = result.get("profile")
+        if isinstance(profile, int) and not isinstance(profile, bool) and 0 <= profile <= 11:
+            return profile
+    return None
 
 
 def _patch_manifest_path(patch_root: Path) -> Path:
@@ -689,8 +783,12 @@ def _scene_map_complete(map_dir: Path, scene_sha: str) -> bool:
         payload = json.loads(marker.read_text(encoding="ascii"))
     except (OSError, ValueError):
         return False
-    if (payload.get("schema") != "ia-siglus-live-scene-maps-v1" or
-            payload.get("sha256") != scene_sha):
+    profile = payload.get("profile")
+    if (payload.get("schema") != "ia-siglus-live-scene-maps-v2" or
+            payload.get("sha256") != scene_sha or
+            payload.get("profile_validation") not in {"selbtn-anchor-v1", "roundtrip-v1"} or
+            not isinstance(profile, int) or isinstance(profile, bool) or
+            not 0 <= profile <= 11):
         return False
     maps = payload.get("maps")
     return (isinstance(maps, list) and bool(maps) and
@@ -717,39 +815,54 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
         extracted = _find_extract_dir(extract_parent)
         if extracted is None:
             return False
-        sample = _find_first_scene_dat(extracted)
+
+        # A non-empty CSV is not proof of a valid engine profile. Prefer the
+        # compiled DAT paired with the extracted SELBTN source and accept only
+        # a profile that exposes both known options as untouched kind-3 rows.
+        anchor_sample = _find_selbtn_probe_dat(extracted)
+        sample = anchor_sample or _find_first_scene_dat(extracted)
         if sample is None:
             return False
         sample_csv = Path(str(sample) + ".csv")
         selected_profile = None
-        profile_deadline = time.monotonic() + 60
-        for profile in range(12):
-            if stop_event.is_set():
-                return False
-            remaining = profile_deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            if sample_csv.exists():
-                if not _ordinary_file(sample_csv):
+        profile_validation = "selbtn-anchor-v1" if anchor_sample else "roundtrip-v1"
+        if anchor_sample is not None:
+            profile_deadline = time.monotonic() + 60
+            for profile in range(12):
+                if stop_event.is_set():
                     return False
-                sample_csv.unlink()
-            ok = _run_cli(
-                cli,
-                ["--const-profile", str(profile), "-m", str(sample),
-                 "--angou", str(game_engine)],
-                work, stop_event, remaining,
-            )
-            if not ok:
-                continue
-            try:
-                if len(_read_map_csv(sample_csv)) > 1:
-                    selected_profile = profile
+                remaining = profile_deadline - time.monotonic()
+                if remaining <= 0:
                     break
-            except (OSError, ValueError):
-                pass
+                if sample_csv.exists():
+                    if not _ordinary_file(sample_csv):
+                        return False
+                    sample_csv.unlink()
+                ok = _run_cli(
+                    cli,
+                    ["--const-profile", str(profile), "-m", str(sample),
+                     "--angou", str(game_engine)],
+                    work, stop_event, remaining,
+                )
+                if not ok:
+                    continue
+                try:
+                    found, _ = _selbtn_anchor_rows(_read_map_csv(sample_csv))
+                    if found == _SELBTN_PROFILE_ANCHORS:
+                        selected_profile = profile
+                        break
+                except (OSError, ValueError):
+                    pass
+        if selected_profile is None:
+            selected_profile = _detect_profile_from_roundtrip(
+                cli, scene, work, stop_event
+            )
+            profile_validation = "roundtrip-v1"
         if selected_profile is None or stop_event.is_set():
             return False
         if sample_csv.exists():
+            if not _ordinary_file(sample_csv):
+                return False
             sample_csv.unlink()
         if not _run_cli(
             cli,
@@ -766,19 +879,28 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
         if not map_paths:
             return False
         relative_maps = []
+        choice_anchors_found = set()
         for source in map_paths:
             if not _ordinary_file(source):
                 return False
+            rows = _read_map_csv(source)
+            found, _ = _selbtn_anchor_rows(rows)
+            choice_anchors_found.update(found)
             relative = source.relative_to(extracted)
             destination = map_dir / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
             relative_maps.append(relative.as_posix())
+        if (anchor_sample is not None and
+                not _SELBTN_PROFILE_ANCHORS.issubset(choice_anchors_found)):
+            return False
         _atomic_json(map_dir / "complete.json", {
-            "schema": "ia-siglus-live-scene-maps-v1",
+            "schema": "ia-siglus-live-scene-maps-v2",
             "scene": scene.name,
             "sha256": scene_sha,
             "profile": selected_profile,
+            "profile_validation": profile_validation,
+            "choice_anchor_count": len(choice_anchors_found),
             "maps": relative_maps,
         })
         return True
@@ -847,7 +969,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
         except (OSError, ValueError):
             previous = {}
         if (not patch_scene_pcks and
-                previous.get("schema") == "ia-siglus-live-prewarm-v1" and
+                previous.get("schema") == "ia-siglus-live-prewarm-v2" and
                 previous.get("scenes") == expected_scenes and
                 previous.get("only_kinds") == (sorted(only_kinds) if only_kinds else None) and
                 all(_scene_map_complete(map_dir, digest)
@@ -858,6 +980,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 "texts_total": int(previous.get("texts_total", 0)),
                 "texts_translated": int(previous.get("texts_translated", 0)),
                 "rejected": int(previous.get("rejected", 0)),
+                "choice_sources_found": list(previous.get("choice_sources_found", [])),
             }
 
     scenes_done = 0
@@ -888,6 +1011,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     # a retry on the next launch; completed scene maps remain checkpointed.
     map_files = []
     references = []
+    choice_sources_found = set()
     next_id = 1
     scene_map_keys = {}
     if patch_scene_pcks:
@@ -921,7 +1045,12 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                     "file_index": file_index, "row": row_index,
                     "id": next_id, "kind": kind, "text": source,
                 })
+                if kind == 3 and source in _SELBTN_PROFILE_ANCHORS:
+                    choice_sources_found.add(source)
                 next_id += 1
+
+    if patch_scene_pcks and not _SELBTN_PROFILE_ANCHORS.issubset(choice_sources_found):
+        raise RuntimeError("IA_SIGLUS_SELBTN_SOURCE_NOT_EXTRACTED")
 
     priority = {3: 0, 2: 1, 1: 2}
     references.sort(key=lambda item: (
@@ -1020,10 +1149,11 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
         "texts_translated": translated_total, "rejected": rejected_total,
         "patched_scenes": patched_scenes, "patched_strings": patched_strings,
         "patched_texts": sorted(patched_texts),
+        "choice_sources_found": sorted(choice_sources_found),
     }
     if complete:
         _atomic_json(complete_marker, {
-            "schema": "ia-siglus-live-prewarm-v1",
+            "schema": "ia-siglus-live-prewarm-v2",
             "scenes": expected_scenes,
             "only_kinds": sorted(only_kinds) if only_kinds else None,
             "patch_scene_pcks": patch_scene_pcks,
@@ -1032,6 +1162,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             "rejected": rejected_total,
             "patched_scenes": patched_scenes,
             "patched_strings": patched_strings,
+            "choice_sources_found": sorted(choice_sources_found),
         })
     if on_progress:
         on_progress({
