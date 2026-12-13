@@ -157,6 +157,14 @@ inline std::wstring SiglusOverlayText() {
     return FormatStatusOverlayText(SnapshotStatusOverlay());
 }
 
+inline bool IsStatusOverlayWindow(HWND window) {
+    auto& state = SiglusOverlay();
+    AcquireSRWLockShared(&state.lock);
+    const bool match = window && window == state.window;
+    ReleaseSRWLockShared(&state.lock);
+    return match;
+}
+
 inline bool SiglusOverlayPanelOpen() {
     auto& state = SiglusOverlay();
     AcquireSRWLockShared(&state.lock);
