@@ -54,10 +54,6 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	if err := siglusEnsureGameClosed(engineEXE); err != nil {
 		return err
 	}
-	detection, err := siglusDetectEngine(engineEXE)
-	if err != nil {
-		return err
-	}
 	worker, _, _, _, err := siglusEnsureLiveRuntime(pkg)
 	if err != nil {
 		return err
