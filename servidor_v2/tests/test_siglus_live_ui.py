@@ -6,6 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "cmd" / "servidor" / "ui_siglus_windows.go"
 INSTALL = ROOT / "cmd" / "servidor" / "siglus_live_install.go"
 PREPARE = ROOT / "cmd" / "servidor" / "siglus_live_prepare.go"
+SIGLUS = ROOT / "cmd" / "servidor" / "siglus.go"
 NATIVE = ROOT / "siglus_live"
 
 
@@ -47,6 +48,17 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("Use something she likes", prepare)
         self.assertIn("Use something she dislikes", prepare)
         self.assertIn("siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir", prepare)
+        self.assertLess(
+            prepare.index("siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir"),
+            prepare.index("siglusDetectProfile(profileCtx"),
+        )
+        self.assertIn("siglusLiveProfileProbeBudget = 2 * time.Minute", prepare)
+        self.assertIn("la memoria de las opciones ya está guardada", prepare)
+        siglus = SIGLUS.read_text(encoding="utf-8")
+        detector = siglus[siglus.index("func siglusDetectProfile"):
+                          siglus.index("\\nfunc siglusTranslateGame")]
+        self.assertIn('"--const-profile", "0", "test"', detector)
+        self.assertIn('args: []string{"test"}', detector)
         self.assertIn("never applies, repacks or publishes a PCK", prepare)
         self.assertNotIn("no extrae ni traduce escenas", source)
 
