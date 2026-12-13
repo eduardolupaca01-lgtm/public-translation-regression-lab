@@ -113,8 +113,10 @@ volatile LONG g_d3dx_preload_calls = 0;
 volatile LONG g_d3dx_draw_calls = 0;
 volatile LONG g_choice_seen = 0;
 volatile LONG g_choice_displayed = 0;
-volatile LONG g_choice_seen_logged = 0;
-volatile LONG g_choice_displayed_logged = 0;
+volatile LONG g_choice_seen_likes = 0;
+volatile LONG g_choice_seen_dislikes = 0;
+volatile LONG g_choice_displayed_likes = 0;
+volatile LONG g_choice_displayed_dislikes = 0;
 thread_local unsigned g_gdi_hook_depth = 0;
 void InstallD3DXFontHooks();
 ia::siglus_live::LiveBridge g_live;
@@ -272,55 +274,39 @@ bool WriteTextObjectString(MsvcWString32* value_slot,
 void WriteStatus(const char* status, const char* reason,
                  std::uint32_t target_rva, std::size_t callers);
 
-bool IsFixedChoiceSource(const wchar_t* source, std::size_t length) {
-    if (!source || length == 0 || length > kMaxTextChars) return false;
+int SelectionSourceIndex(const wchar_t* source, std::size_t length) {
+    if (!source || length == 0 || length > kMaxTextChars) return -1;
     std::size_t left = 0;
     std::size_t right = length;
     while (left < right && std::iswspace(static_cast<wint_t>(source[left]))) ++left;
     while (right > left && std::iswspace(static_cast<wint_t>(source[right - 1]))) --right;
-    if (left == right) return false;
+    if (left == right) return -1;
     const std::wstring core(source + left, right - left);
-    return core == L"Use something she likes" ||
-           core == L"Use something she dislikes";
+    if (core == L"Use something she likes") return 0;
+    if (core == L"Use something she dislikes") return 1;
+    return -1;
 }
 
-bool TryFixedChoiceTranslation(const wchar_t* source, std::size_t length,
-                                std::wstring& translated) {
-    if (!source || length == 0 || length > kMaxTextChars) return false;
-    std::size_t left = 0;
-    std::size_t right = length;
-    while (left < right && std::iswspace(static_cast<wint_t>(source[left]))) ++left;
-    while (right > left && std::iswspace(static_cast<wint_t>(source[right - 1]))) --right;
-    if (left == right) return false;
-
-    const std::wstring core(source + left, right - left);
-    const wchar_t* target = nullptr;
-    if (core == L"Use something she likes") {
-        target = L"Usa algo que le guste";
-    } else if (core == L"Use something she dislikes") {
-        target = L"Usa algo que no le guste";
-    }
-    if (!target) return false;
-
-    translated.assign(source, left);
-    translated += target;
-    translated.append(source + right, length - right);
+void RecordSelectionSourceSeen(const wchar_t* source, std::size_t length) {
+    const int index = SelectionSourceIndex(source, length);
+    if (index < 0) return;
+    volatile LONG* flag = index == 0 ? &g_choice_seen_likes : &g_choice_seen_dislikes;
+    if (InterlockedCompareExchange(flag, 1, 0) != 0) return;
     InterlockedIncrement(&g_choice_seen);
-    if (InterlockedCompareExchange(&g_choice_seen_logged, 1, 0) == 0) {
-        WriteStatus("selbtn_choice_source_seen",
-            "native_exact_choice_translation_matched", 0, 0);
-    }
-    return true;
+    WriteStatus("selbtn_source_seen",
+        "selection_text_submitted_to_shared_live_translation_pipeline", 0, 0);
 }
 
-void RecordFixedChoiceDisplayed(const wchar_t* source, std::size_t length) {
-    if (!IsFixedChoiceSource(source, length)) return;
+void RecordSelectionTranslationDisplayed(const wchar_t* source, std::size_t length) {
+    const int index = SelectionSourceIndex(source, length);
+    if (index < 0) return;
+    volatile LONG* flag = index == 0 ? &g_choice_displayed_likes : &g_choice_displayed_dislikes;
+    if (InterlockedCompareExchange(flag, 1, 0) != 0) return;
     InterlockedIncrement(&g_choice_displayed);
-    if (InterlockedCompareExchange(&g_choice_displayed_logged, 1, 0) == 0) {
-        WriteStatus("selbtn_choice_translation_displayed",
-            "native_exact_choice_translation_rendered", 0, 0);
-    }
+    WriteStatus("selbtn_translation_displayed",
+        "selection_translation_returned_by_shared_opus_cache", 0, 0);
 }
+
 
 bool ReadEngineString(const void* object, CaptureEvent& event) {
     MsvcWString32 value{};
@@ -651,10 +637,9 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
     event.callsite_rva = g_text_render_scan.text_render_rva;
     event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
 
+    RecordSelectionSourceSeen(event.text, event.length);
     std::wstring translated;
-    const bool fixed_choice = TryFixedChoiceTranslation(
-        event.text, event.length, translated);
-    const bool cache_hit = fixed_choice ||
+    const bool cache_hit =
         g_live.TryGetForRender(event.text, event.length, translated);
     if (cache_hit) {
         ReplacementString replacement;
@@ -664,7 +649,7 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
                 event.translated = 1;
                 InterlockedIncrement(&g_ui_displayed);
                 InterlockedIncrement(&g_displayed);
-                RecordFixedChoiceDisplayed(event.text, event.length);
+                RecordSelectionTranslationDisplayed(event.text, event.length);
                 QueueCapture(event);
                 RefreshStatusOverlay();
             }
@@ -775,10 +760,7 @@ bool CaptureGdiText(LPCWSTR source, std::size_t length,
 
     if (!ia::siglus_live::HasTranslatableText(event.text, event.length)) return false;
     InterlockedIncrement(&g_ui_api_calls);
-    if (replacement_allowed &&
-        TryFixedChoiceTranslation(event.text, event.length, translated)) {
-        return true;
-    }
+    RecordSelectionSourceSeen(event.text, event.length);
     if (g_live.IsKnownTranslation(event.text, event.length)) return false;
 
     event.sequence = static_cast<std::uint32_t>(
@@ -809,7 +791,7 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
     event.translated = 1;
     event.sequence = static_cast<std::uint32_t>(InterlockedIncrement(&g_sequence));
     if (!g_live.MarkRendered(event.text, event.length)) return;
-    RecordFixedChoiceDisplayed(event.text, event.length);
+    RecordSelectionTranslationDisplayed(event.text, event.length);
     InterlockedIncrement(&g_ui_displayed);
     InterlockedIncrement(&g_displayed);
     QueueCapture(event);
