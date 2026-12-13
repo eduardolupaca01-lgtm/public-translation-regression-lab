@@ -4,6 +4,7 @@ on:
     branches:
       - feature/servidor-r44-mv-nwbin
       - feature/servidor-multimotor-clean-20261202
+      - fix/siglus-options-server-20261213
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/rpgxp/**"
@@ -36,12 +37,21 @@ on:
       - "servidor_v2/cmd/servidor/**"
       - "servidor_v2/tools/pack_vxace_assets.py"
       - "servidor_v2/plugin/IATraductora.js"
+      - "servidor_v2/siglus/**"
+      - "servidor_v2/siglus_live/**"
+      - "servidor_v2/worker/siglus_live*.py"
+      - "servidor_v2/tests/test_siglus*.py"
+      - "servidor_v2/tests/probe_siglus*.py"
+      - "servidor_v2/tests/test_pack_siglus_assets.py"
+      - ".github/workflows/siglus-live-ra01.yml"
+      - ".github/workflows/siglus-live-workflow-lint.yml"
       - "servidor_v2/tests/test_mv_dialogue.js"
       - "servidor_v2/tests/test_mv_real_worker.js"
       - "servidor_v2/tests/soldata_fixture.js"
   pull_request:
     branches:
       - feature/servidor-r44-mv-nwbin
+      - fix/servidor-flash-ra15-scene-recovery-20261208
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/cmd/servidor/**"
@@ -49,6 +59,14 @@ on:
       - "servidor_v2/tests/test_pack_vxace_assets.py"
       - "servidor_v2/worker/IATraductora.py"
       - "servidor_v2/plugin/IATraductora.js"
+      - "servidor_v2/siglus/**"
+      - "servidor_v2/siglus_live/**"
+      - "servidor_v2/worker/siglus_live*.py"
+      - "servidor_v2/tests/test_siglus*.py"
+      - "servidor_v2/tests/probe_siglus*.py"
+      - "servidor_v2/tests/test_pack_siglus_assets.py"
+      - ".github/workflows/siglus-live-ra01.yml"
+      - ".github/workflows/siglus-live-workflow-lint.yml"
   workflow_dispatch:
 
 concurrency:
@@ -61,7 +79,7 @@ permissions:
 
 jobs:
   build-real-ia:
-    name: Reconstruir motor propio desde modelos verificados y probar español real
+    name: Actualizar el Servidor.exe existente e integrar sus adaptadores de motor
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -87,6 +105,30 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.2'
+      - name: SIGLUS - regresiones aisladas del adaptador y opciones antes de compilar el Servidor
+        shell: pwsh
+        run: |
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_WORKER_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_preparation.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PREPARATION_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PROTOCOL_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_runtime.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_RUNTIME_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_ui.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_UI_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_launcher.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LAUNCHER_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_pck_patch.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PCK_PATCH_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_pack_siglus_assets.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGE_TEST_FAIL" }
+          Push-Location servidor_v2
+          try {
+            go test ./cmd/servidor -run '^TestSiglus' -count=1 -timeout=10m
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_GO_TEST_FAIL" }
+          } finally { Pop-Location }
       - name: Exigir regresiones VX Ace y compilar helper antes de cargar pesos
         shell: pwsh
         run: |
@@ -263,17 +305,17 @@ jobs:
             }
           }
           Write-Host "IA_DOS_MODELOS_OPUS_FIRMADOS_LISTOS_PARA_NUEVO_RUNTIME"
-      - name: Congelar el NUEVO motor Python CT2 con nombre propio y sin ventanas secundarias
+      - name: Empaquetar el trabajador OPUS compartido del Servidor (CT2 4.6.0)
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
           if ($LASTEXITCODE -ne 0) { throw "IA_DEPENDENCIAS_INFERENCIA_NUEVA_NO_DISPONIBLES" }
           python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "dist/IATraductora.exe")) {
-            throw "IA_MOTOR_PROPIO_NO_COMPILA"
+            throw "IA_WORKER_OPUS_COMPARTIDO_NO_COMPILA"
           }
-          Write-Host "IA_WORKER_BINARIO_NUEVO_NO_EJECUTA_GUI_ANTIGUA"
-      - name: Empaquetar motor JSON independiente en modo onedir sin segundo proceso
+          Write-Host "IA_WORKER_OPUS_COMPARTIDO_LISTO"
+      - name: Empaquetar runtime JSON del trabajador compartido para MV/MZ
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
@@ -306,7 +348,7 @@ jobs:
           Remove-Item "dist/models" -Recurse -Force -ErrorAction Stop
           Write-Host "IA_NUEVO_BINARIO_CT2_CON_MODELOS_REALES_PASO"
 
-      - name: Crear un único Servidor.exe con los pesos OPUS originales y el instalador NUEVO
+      - name: Compilar y empaquetar el Servidor.exe existente con sus adaptadores
         shell: pwsh
         run: |
           Push-Location servidor_v2
@@ -317,9 +359,9 @@ jobs:
           $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
           python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out)) {
-            throw "IA_SERVIDOR_PROPIO_PAQUETE_INVALIDO"
+            throw "IA_SERVIDOR_PAQUETE_INVALIDO"
           }
-          Write-Host "IA_SERVIDOR_UNICO_EXE_CON_MODELOS_Y_PLUGIN_PROPIOS_CREADO"
+          Write-Host "IA_SERVIDOR_EXISTENTE_ACTUALIZADO_CON_ADAPTADORES"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         shell: pwsh
         run: |
