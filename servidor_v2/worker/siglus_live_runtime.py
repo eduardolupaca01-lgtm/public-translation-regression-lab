@@ -324,6 +324,11 @@ def run_siglus_prelaunch(*, cache_root, engine, game_engine, cli, patch_root,
         choice_sources_found = set(summary.get("choice_sources_found", []))
         if not required_source_options.issubset(choice_sources_found):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_SELBTN_SOURCE_NOT_EXTRACTED")
+        texts_total = int(summary.get("texts_total", 0))
+        texts_translated = int(summary.get("texts_translated", 0))
+        rejected = int(summary.get("rejected", 0))
+        if rejected > 0 or texts_translated != texts_total:
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_TYPE3_TRANSLATION_INCOMPLETE")
         required_options = {
             "Usa algo que le guste",
             "Usa algo que no le guste",
