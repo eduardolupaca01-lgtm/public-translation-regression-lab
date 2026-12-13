@@ -50,6 +50,76 @@ func siglusLivePaths(detection siglusDetection) siglusLiveInstallPaths {
 	}
 }
 
+func siglusLivePatchRoot(detection siglusDetection) string {
+	return filepath.Join(detection.Root, brandFolder, ".local", "SiglusBeta", "scene-patches")
+}
+
+type siglusLivePatchManifestEntry struct {
+	Scene          string `json:"scene"`
+	Backup         string `json:"backup"`
+	OriginalSHA256 string `json:"original_sha256"`
+	PatchedSHA256  string `json:"patched_sha256"`
+}
+
+type siglusLivePatchManifest struct {
+	Schema   string                         `json:"schema"`
+	GameRoot string                         `json:"game_root"`
+	Entries  []siglusLivePatchManifestEntry `json:"entries"`
+}
+
+func siglusLivePatchManifestMatches(detection siglusDetection, sceneName,
+	originalSHA, currentSHA string) bool {
+	if !siglusLiveValidSHA(originalSHA) || !siglusLiveValidSHA(currentSHA) {
+		return false
+	}
+	patchRoot := siglusLivePatchRoot(detection)
+	if vxaceCloneCheckAncestors(patchRoot) != nil {
+		return false
+	}
+	manifestPath := filepath.Join(patchRoot, "scene-patches.json")
+	info, err := os.Lstat(manifestPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 ||
+		info.Size() <= 0 || info.Size() > 1024*1024 {
+		return false
+	}
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return false
+	}
+	var manifest siglusLivePatchManifest
+	if json.Unmarshal(raw, &manifest) != nil ||
+		manifest.Schema != "ia-siglus-live-scene-patches-v1" ||
+		!strings.EqualFold(filepath.Clean(manifest.GameRoot), filepath.Clean(detection.Root)) {
+		return false
+	}
+	for _, entry := range manifest.Entries {
+		if !strings.EqualFold(filepath.Base(entry.Scene), filepath.Base(sceneName)) {
+			continue
+		}
+		if entry.OriginalSHA256 != originalSHA || entry.PatchedSHA256 != currentSHA ||
+			entry.Backup == "" || strings.Contains(entry.Backup, "\\") ||
+			filepath.IsAbs(entry.Backup) {
+			return false
+		}
+		relative := filepath.Clean(filepath.FromSlash(entry.Backup))
+		if relative == "." || relative == ".." ||
+			strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+			return false
+		}
+		backup := filepath.Join(patchRoot, relative)
+		rel, relErr := filepath.Rel(patchRoot, backup)
+		if relErr != nil || rel == ".." ||
+			strings.HasPrefix(rel, ".."+string(os.PathSeparator)) ||
+			!ordinary(backup) || vxaceCloneCheckAncestors(filepath.Dir(backup)) != nil {
+			return false
+		}
+		backupSHA, digestErr := digestFile(backup)
+		return digestErr == nil && backupSHA == originalSHA
+	}
+	return false
+}
+
+
 func siglusLiveEnsureDirectory(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return errors.New("IA_SIGLUS_LIVE_DIRECTORIO_NO_CREADO")
@@ -113,7 +183,14 @@ func siglusLiveIdentityMatches(receipt siglusLiveReceipt, detection siglusDetect
 		return errors.New("IA_SIGLUS_LIVE_JUEGO_CAMBIO")
 	}
 	for name, digest := range scenes {
-		if receipt.SceneSHA256[name] != digest {
+		original := receipt.SceneSHA256[name]
+		if original == digest {
+			continue
+		}
+		// A running session may temporarily replace only the scene chunks
+		// listed in its authenticated rollback manifest. The original backup
+		// must still match the installation receipt before status is accepted.
+		if !siglusLivePatchManifestMatches(detection, name, original, digest) {
 			return errors.New("IA_SIGLUS_LIVE_JUEGO_CAMBIO")
 		}
 	}
@@ -324,6 +401,9 @@ func siglusInstallLiveWithProgress(engineEXE string, pkg *packageReader, progres
 	if err != nil {
 		return err
 	}
+	if err = siglusLiveRestoreScenePatches(worker, detection); err != nil {
+		return err
+	}
 	_, hashes, fingerprint, err := siglusRuntimeFiles(pkg)
 	if err != nil {
 		return err
@@ -482,6 +562,22 @@ func siglusVerifyLiveInstallation(engineEXE string, pkg *packageReader) (
 	return worker, cli, paths.Launcher, paths.Hook, cacheRoot, nil
 }
 
+func siglusLiveRuntimeWorkerFromReceipt(receipt siglusLiveReceipt) (string, error) {
+	if !siglusLiveValidSHA(receipt.RuntimeFingerprint) {
+		return "", errors.New("IA_SIGLUS_LIVE_RUNTIME_IDENTIDAD_INVALIDA")
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil || cache == "" {
+		return "", errors.New("IA_SIGLUS_LIVE_RUNTIME_CACHE_NO_DISPONIBLE")
+	}
+	worker := filepath.Join(cache, "IA Traductora", "Siglus",
+		receipt.RuntimeFingerprint, "engine", "IATraductoraSiglus.exe")
+	if !ordinary(worker) || vxaceCloneCheckAncestors(filepath.Dir(worker)) != nil {
+		return "", errors.New("IA_SIGLUS_LIVE_RUNTIME_ARCHIVO_AUSENTE")
+	}
+	return worker, nil
+}
+
 func siglusRestoreLive(engineEXE string) error {
 	detection, err := siglusDetectEngine(engineEXE)
 	if err != nil {
@@ -493,6 +589,13 @@ func siglusRestoreLive(engineEXE string) error {
 	paths := siglusLivePaths(detection)
 	receipt, err := siglusLiveReadReceipt(paths.Receipt)
 	if err != nil {
+		return err
+	}
+	worker, err := siglusLiveRuntimeWorkerFromReceipt(receipt)
+	if err != nil {
+		return err
+	}
+	if err = siglusLiveRestoreScenePatches(worker, detection); err != nil {
 		return err
 	}
 	if receipt.State == "restored" {
