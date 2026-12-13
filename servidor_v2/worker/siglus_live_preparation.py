@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -16,6 +17,159 @@ from typing import Callable
 
 
 _MAP_HEADER = ["index", "kind", "original", "replacement"]
+
+_PCK_HEADER_FIELDS = (
+    "header_size",
+    "inc_prop_list_ofs", "inc_prop_cnt",
+    "inc_prop_name_index_list_ofs", "inc_prop_name_index_cnt",
+    "inc_prop_name_list_ofs", "inc_prop_name_cnt",
+    "inc_cmd_list_ofs", "inc_cmd_cnt",
+    "inc_cmd_name_index_list_ofs", "inc_cmd_name_index_cnt",
+    "inc_cmd_name_list_ofs", "inc_cmd_name_cnt",
+    "scn_name_index_list_ofs", "scn_name_index_cnt",
+    "scn_name_list_ofs", "scn_name_cnt",
+    "scn_data_index_list_ofs", "scn_data_index_cnt",
+    "scn_data_list_ofs", "scn_data_cnt",
+    "scn_data_exe_angou_mod", "original_source_header_size",
+)
+_PCK_HEADER_SIZE = len(_PCK_HEADER_FIELDS) * 4
+_PCK_PAIR = struct.Struct("<ii")
+
+
+def _pck_header(blob: bytes | bytearray) -> dict:
+    if not isinstance(blob, (bytes, bytearray)) or len(blob) < _PCK_HEADER_SIZE:
+        raise ValueError("IA_SIGLUS_PCK_HEADER_TRUNCATED")
+    values = struct.unpack_from("<" + "i" * len(_PCK_HEADER_FIELDS), blob, 0)
+    header = dict(zip(_PCK_HEADER_FIELDS, values))
+    if header["header_size"] != _PCK_HEADER_SIZE:
+        raise ValueError("IA_SIGLUS_PCK_HEADER_INVALID")
+    return header
+
+
+def _pck_scene_names(blob: bytes | bytearray, header: dict) -> list[str]:
+    count = header.get("scn_name_cnt", 0)
+    if (count <= 0 or count > 200000 or
+            header.get("scn_name_index_cnt") != count or
+            header.get("scn_data_index_cnt") != count or
+            header.get("scn_data_cnt") != count):
+        raise ValueError("IA_SIGLUS_PCK_SCENE_COUNTS_INVALID")
+    index_start = header["scn_name_index_list_ofs"]
+    name_start = header["scn_name_list_ofs"]
+    data_index_start = header["scn_data_index_list_ofs"]
+    data_start = header["scn_data_list_ofs"]
+    index_end = index_start + count * _PCK_PAIR.size
+    if (index_start < _PCK_HEADER_SIZE or index_end > name_start or
+            name_start > data_index_start or
+            data_index_start + count * _PCK_PAIR.size > data_start or
+            data_start > len(blob)):
+        raise ValueError("IA_SIGLUS_PCK_SCENE_NAME_BOUNDS_INVALID")
+    names = []
+    seen = set()
+    for index in range(count):
+        offset, size = _PCK_PAIR.unpack_from(blob, index_start + index * _PCK_PAIR.size)
+        if (offset < 0 or size <= 0 or
+                name_start + (offset + size) * 2 > data_index_start):
+            raise ValueError("IA_SIGLUS_PCK_SCENE_NAME_ENTRY_INVALID")
+        raw = bytes(blob[name_start + offset * 2:name_start + (offset + size) * 2])
+        try:
+            name = raw.decode("utf-16le", errors="strict")
+        except UnicodeDecodeError:
+            raise ValueError("IA_SIGLUS_PCK_SCENE_NAME_ENCODING_INVALID") from None
+        key = name.casefold()
+        if not name or "\0" in name or key in seen:
+            raise ValueError("IA_SIGLUS_PCK_SCENE_NAME_DUPLICATE_OR_EMPTY")
+        seen.add(key)
+        names.append(name)
+    return names
+
+
+def _pck_scene_chunks(blob: bytes | bytearray, header: dict):
+    count = header.get("scn_data_cnt", 0)
+    if (count <= 0 or count > 200000 or
+            header.get("scn_data_index_cnt") != count or
+            header.get("scn_name_cnt") != count):
+        raise ValueError("IA_SIGLUS_PCK_SCENE_COUNTS_INVALID")
+    index_start = header["scn_data_index_list_ofs"]
+    data_start = header["scn_data_list_ofs"]
+    index_end = index_start + count * _PCK_PAIR.size
+    if (index_start < _PCK_HEADER_SIZE or index_end > data_start or
+            data_start > len(blob)):
+        raise ValueError("IA_SIGLUS_PCK_SCENE_DATA_BOUNDS_INVALID")
+    entries = []
+    chunks = []
+    intervals = []
+    for index in range(count):
+        offset, size = _PCK_PAIR.unpack_from(blob, index_start + index * _PCK_PAIR.size)
+        start = data_start + offset
+        end = start + size
+        if offset < 0 or size <= 0 or end > len(blob):
+            raise ValueError("IA_SIGLUS_PCK_SCENE_DATA_ENTRY_INVALID")
+        entries.append((offset, size))
+        chunks.append(bytes(blob[start:end]))
+        intervals.append((start, end))
+    ordered = sorted(intervals)
+    if any(ordered[i][0] < ordered[i - 1][1] for i in range(1, len(ordered))):
+        raise ValueError("IA_SIGLUS_PCK_SCENE_DATA_OVERLAP")
+    return entries, chunks
+
+
+def _patch_pck_scene_data(original: bytes, partial: bytes) -> tuple[bytes, int]:
+    original_header = _pck_header(original)
+    partial_header = _pck_header(partial)
+    original_names = _pck_scene_names(original, original_header)
+    partial_names = _pck_scene_names(partial, partial_header)
+    original_entries, original_chunks = _pck_scene_chunks(original, original_header)
+    _, partial_chunks = _pck_scene_chunks(partial, partial_header)
+    if original_header["scn_data_exe_angou_mod"] != partial_header["scn_data_exe_angou_mod"]:
+        raise ValueError("IA_SIGLUS_PCK_SCENE_ENCRYPTION_MODE_MISMATCH")
+
+    original_by_name = {name.casefold(): index for index, name in enumerate(original_names)}
+    partial_by_name = {}
+    for index, name in enumerate(partial_names):
+        key = name.casefold()
+        if key not in original_by_name or key in partial_by_name:
+            raise ValueError("IA_SIGLUS_PCK_PARTIAL_SCENE_NOT_IN_ORIGINAL")
+        partial_by_name[key] = index
+    if not partial_by_name:
+        raise ValueError("IA_SIGLUS_PCK_PARTIAL_SCENE_EMPTY")
+
+    merged_chunks = list(original_chunks)
+    changed = 0
+    for key, partial_index in partial_by_name.items():
+        original_index = original_by_name[key]
+        chunk = partial_chunks[partial_index]
+        if chunk != original_chunks[original_index]:
+            merged_chunks[original_index] = chunk
+            changed += 1
+    if changed == 0:
+        return bytes(original), 0
+
+    data_start = original_header["scn_data_list_ofs"]
+    original_data_end = data_start + max(offset + size for offset, size in original_entries)
+    if original_data_end > len(original):
+        raise ValueError("IA_SIGLUS_PCK_ORIGINAL_DATA_TRUNCATED")
+    prefix = bytearray(original[:data_start])
+    index_start = original_header["scn_data_index_list_ofs"]
+    data_blob = bytearray()
+    for index, chunk in enumerate(merged_chunks):
+        _PCK_PAIR.pack_into(prefix, index_start + index * _PCK_PAIR.size,
+                            len(data_blob), len(chunk))
+        data_blob.extend(chunk)
+    tail = bytes(original[original_data_end:])
+    patched = bytes(prefix) + bytes(data_blob) + tail
+
+    patched_header = _pck_header(patched)
+    if _pck_scene_names(patched, patched_header) != original_names:
+        raise ValueError("IA_SIGLUS_PCK_PATCH_SCENE_NAMES_CHANGED")
+    _, patched_chunks = _pck_scene_chunks(patched, patched_header)
+    for index, expected in enumerate(merged_chunks):
+        if patched_chunks[index] != expected:
+            raise ValueError("IA_SIGLUS_PCK_PATCH_SCENE_VERIFY_FAILED")
+    if not patched.endswith(tail):
+        raise ValueError("IA_SIGLUS_PCK_PATCH_ORIGINAL_TAIL_CHANGED")
+    return patched, changed
+
+
 _TEXT_RE = re.compile(r"[A-Za-z\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]")
 _MAX_CSV_BYTES = 64 * 1024 * 1024
 _BATCH_SIZE = 6
