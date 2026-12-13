@@ -818,10 +818,13 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
         if not result.get("complete"):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
         pending = int(result.get("choice_pending_total", 0))
+        patchable = int(result.get("choice_patchable_total", 0))
         patched = int(result.get("patched_strings", 0))
-        if pending and (patched != pending or int(result.get("patched_scenes", 0)) <= 0):
+        if ((pending and patchable == 0) or
+                (patchable and (patched != patchable or
+                                int(result.get("patched_scenes", 0)) <= 0))):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
-        if pending:
+        if patchable:
             sys.stdout.write(
                 "IA_SIGLUS_PRELAUNCH_READY "
                 f"scenes={int(result.get('patched_scenes', 0))} "
