@@ -14,8 +14,9 @@ RESPONSE_HEADER = struct.Struct("<III")
 SNAPSHOT_HEADER = struct.Struct("<8s32sI")
 SNAPSHOT_ENTRY = struct.Struct("<II")
 MAX_FRAME_BYTES = 16 * 1024
-MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
-MAX_SNAPSHOT_ROWS = 50000
+MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024
+MAX_SNAPSHOT_ROWS = 200000
+MAX_NATIVE_WIDE_CHARS = 2048
 SNAPSHOT_MAGIC = b"SIGLWC01"
 ERROR_PIPE_BUSY = 231
 ERROR_FILE_NOT_FOUND = 2
@@ -174,6 +175,15 @@ def write_cache_snapshot(memory, live_root: Path, nonce: str, quality) -> int:
             if not isinstance(source, str) or not isinstance(translated, str):
                 continue
             if not source or not translated or source == translated:
+                continue
+            # The native x86 hook stores strings in a bounded 2,048-unit
+            # std::wstring. One oversized row must never invalidate the
+            # entire snapshot and hide otherwise valid menu choices.
+            try:
+                if (len(source.encode("utf-16-le")) // 2 > MAX_NATIVE_WIDE_CHARS or
+                        len(translated.encode("utf-16-le")) // 2 > MAX_NATIVE_WIDE_CHARS):
+                    continue
+            except UnicodeEncodeError:
                 continue
             if quality(language, source, translated):
                 continue
