@@ -123,7 +123,7 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertEqual(SIGLUS_CACHE_SCHEMA, "siglus-v2")
         for source, translated in zip(sources, expected):
             key = hashlib.sha256(
-                (SIGLUS_CACHE_SCHEMA + "\0live-full\0en\0" + source).encode("utf-8")
+                (SIGLUS_CACHE_SCHEMA + "\0" + "en" + "\0" + source).encode("utf-8")
             ).hexdigest()
             self.assertEqual(memory.get(key, "en", source), translated)
 
