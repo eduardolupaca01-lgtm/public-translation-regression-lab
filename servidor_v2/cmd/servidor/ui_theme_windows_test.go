@@ -11,7 +11,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         302: "WEB",
         303: "GODOT",
         304: "UNITY",
-        305: "+",
+        305: "SIGLUS",
     } {
         got, ok := iaNavigationCaption(id)
         if !ok || got != expected {
@@ -26,5 +26,9 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
     }
     if !iaNavigationActive(303, &iaUI{godotActive: true}) {
         t.Fatal("Godot navigation must highlight while Godot is active")
+    }
+    if !iaNavigationActive(305, &iaUI{siglusActive: true}) ||
+        iaNavigationActive(301, &iaUI{siglusActive: true}) {
+        t.Fatal("SIGLUS navigation must highlight only the SIGLUS page")
     }
 }
