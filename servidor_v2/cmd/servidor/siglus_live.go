@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +19,8 @@ type siglusLiveStartupState struct {
 
 func (s *siglusLiveStartupState) Observe(line string) error {
 	switch {
-	case strings.Contains(line, "SIGLUS_LIVE_INJECTION_FAILED") ||
+	case strings.Contains(line, "SIGLUS_LIVE_PRELAUNCH_FAILED") ||
+		strings.Contains(line, "SIGLUS_LIVE_INJECTION_FAILED") ||
 		strings.Contains(line, "SIGLUS_LIVE_HOOK_NOT_INSTALLED") ||
 		strings.Contains(line, "SIGLUS_LIVE_ORIGINAL_THREAD_RESUME_FAILED") ||
 		strings.Contains(line, "SIGLUS_LIVE_KERNEL32_NOT_FOUND_AFTER_WAIT") ||
@@ -44,20 +46,48 @@ func (s siglusLiveStartupState) Ready() bool {
 	return s.hookInstalled && s.workerStarted && s.workerReady
 }
 
+func siglusLiveRestoreScenePatches(worker string, detection siglusDetection) error {
+	if !ordinary(worker) || vxaceCloneCheckAncestors(filepath.Dir(worker)) != nil {
+		return errors.New("IA_SIGLUS_LIVE_RUNTIME_ARCHIVO_AUSENTE")
+	}
+	command := exec.Command(
+		worker,
+		"--siglus-live-restore",
+		"--siglus-live-engine", detection.EngineEXE,
+		"--siglus-live-patch-root", siglusLivePatchRoot(detection),
+	)
+	command.Dir = filepath.Dir(worker)
+	siglusConfigureCommand(command)
+	if output, err := command.CombinedOutput(); err != nil {
+		_ = output
+		return errors.New("IA_SIGLUS_LIVE_PCK_RESTORE_FAILED")
+	}
+	return nil
+}
+
 // siglusRunLiveProbe launches the original game through the native x86 hook.
 // It returns as soon as hook + worker startup are confirmed; the game keeps
 // running independently, just like the SRPG IA launcher. The monitor goroutine
 // continues collecting diagnostics and reports when the game closes.
 func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	progress func(string)) error {
-	if err := siglusEnsureGameClosed(engineEXE); err != nil {
+	detection, err := siglusDetectEngine(engineEXE)
+	if err != nil {
+		return err
+	}
+	if err = siglusEnsureGameClosed(detection.EngineEXE); err != nil {
 		return err
 	}
 	worker, _, _, _, err := siglusEnsureLiveRuntime(pkg)
 	if err != nil {
 		return err
 	}
-	worker, _, launcher, _, cacheRoot, err := siglusVerifyLiveInstallation(engineEXE, pkg)
+	// Recover a patch left by an interrupted previous session before the
+	// install receipt compares the original Scene*.pck hashes.
+	if err = siglusLiveRestoreScenePatches(worker, detection); err != nil {
+		return err
+	}
+	worker, cli, launcher, _, cacheRoot, err := siglusVerifyLiveInstallation(engineEXE, pkg)
 	if err != nil {
 		return err
 	}
@@ -65,6 +95,7 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 		launcher,
 		engineEXE,
 		"--worker", worker,
+		"--cli", cli,
 		"--cache-root", cacheRoot,
 	)
 	siglusConfigureCommand(command)
