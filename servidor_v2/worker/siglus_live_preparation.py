@@ -791,7 +791,10 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                           translate_batch: Callable, quality: Callable,
                           stop_event: Event,
                           refresh_snapshot: Callable[[], int],
-                          on_progress: Callable[[dict], None] | None = None) -> dict:
+                          on_progress: Callable[[dict], None] | None = None,
+                          only_kinds: set[int] | None = None,
+                          patch_scene_pcks: bool = False,
+                          patch_root: Path | None = None) -> dict:
     """Extract original Scene*.pck files and translate their CSV maps off-thread.
 
     Work is game-local and resumable. It only reads the original PCK files;
@@ -800,6 +803,17 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     if (not _ordinary_file(cli) or not _ordinary_file(game_engine) or
             not _ordinary_directory(cache_root) or not _ordinary_directory(live_root)):
         raise ValueError("IA_SIGLUS_PREWARM_INPUT_INVALID")
+    if (only_kinds is not None and
+            (not isinstance(only_kinds, set) or not only_kinds or
+             not only_kinds.issubset({1, 2, 3}))):
+        raise ValueError("IA_SIGLUS_PREWARM_KIND_FILTER_INVALID")
+    if patch_scene_pcks and (only_kinds is None or not only_kinds or patch_root is None):
+        raise ValueError("IA_SIGLUS_PREWARM_PATCH_MODE_INVALID")
+    if patch_scene_pcks:
+        patch_root = Path(patch_root)
+        patch_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not _ordinary_directory(patch_root):
+            raise ValueError("IA_SIGLUS_PREWARM_PATCH_ROOT_INVALID")
     scene_paths = sorted(
         (path for path in game_engine.parent.iterdir()
          if path.name.lower().startswith("scene") and path.suffix.lower() == ".pck"),
@@ -820,7 +834,11 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
         )
         scene_info.append((scene, digest, map_dir))
 
-    complete_marker = prewarm_root / "prewarm-complete.json"
+    kind_key = "all" if only_kinds is None else "k" + "".join(
+        str(kind) for kind in sorted(only_kinds)
+    )
+    patch_key = "pck" if patch_scene_pcks else "cache"
+    complete_marker = prewarm_root / f"prewarm-complete-{kind_key}-{patch_key}.json"
     expected_scenes = [{"name": scene.name, "sha256": digest}
                        for scene, digest, _ in scene_info]
     if _ordinary_file(complete_marker):
@@ -828,8 +846,10 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             previous = json.loads(complete_marker.read_text(encoding="ascii"))
         except (OSError, ValueError):
             previous = {}
-        if (previous.get("schema") == "ia-siglus-live-prewarm-v1" and
+        if (not patch_scene_pcks and
+                previous.get("schema") == "ia-siglus-live-prewarm-v1" and
                 previous.get("scenes") == expected_scenes and
+                previous.get("only_kinds") == (sorted(only_kinds) if only_kinds else None) and
                 all(_scene_map_complete(map_dir, digest)
                     for _, digest, map_dir in scene_info)):
             return {
@@ -869,10 +889,22 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     map_files = []
     references = []
     next_id = 1
-    for _, _, map_dir in scene_info:
+    scene_map_keys = {}
+    if patch_scene_pcks:
+        for scene, _, _ in scene_info:
+            pck_blob = scene.read_bytes()
+            scene_map_keys[scene.name.casefold()] = {
+                name.casefold() for name in _pck_scene_names(
+                    pck_blob, _pck_header(pck_blob)
+                )
+            }
+    for scene, _, map_dir in scene_info:
+        allowed_scene_names = scene_map_keys.get(scene.name.casefold())
         for filename in sorted(
             (path for path in map_dir.rglob("*")
-             if path.is_file() and path.name.lower().endswith(".dat.csv")),
+             if path.is_file() and path.name.lower().endswith(".dat.csv") and
+             (allowed_scene_names is None or
+              Path(str(path.name)[:-4]).stem.casefold() in allowed_scene_names)),
             key=lambda item: str(item).lower(),
         ):
             records = _read_map_csv(filename)
@@ -883,6 +915,8 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 if parsed is None:
                     continue
                 kind, source = parsed
+                if only_kinds is not None and kind not in only_kinds:
+                    continue
                 references.append({
                     "file_index": file_index, "row": row_index,
                     "id": next_id, "kind": kind, "text": source,
@@ -952,18 +986,52 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     refresh_snapshot()
     complete = (not stop_event.is_set() and not failed and
                 scenes_done == len(scene_info))
+    patched_scenes = 0
+    patched_strings = 0
+    patched_texts = set()
+    if patch_scene_pcks and complete:
+        for scene, digest, map_dir in scene_info:
+            if stop_event.is_set():
+                complete = False
+                break
+            if on_progress:
+                on_progress({
+                    "phase": "patching", "scenes_total": len(scene_info),
+                    "scenes_done": patched_scenes, "scene": scene.name,
+                    "texts_total": texts_total, "texts_done": texts_done,
+                    "texts_translated": translated_total,
+                })
+            patch_result = _patch_scene_pck(
+                scene=scene, scene_sha=digest, map_dir=map_dir,
+                cli=cli, game_engine=game_engine, cache_root=cache_root,
+                patch_root=patch_root, only_kinds=only_kinds,
+                stop_event=stop_event,
+            )
+            if patch_result:
+                patched_scenes += int(patch_result["patched_scenes"])
+                patched_strings += int(patch_result["patched_strings"])
+                patched_texts.update(patch_result.get("patched_texts", []))
+        if patched_scenes == 0 or patched_strings == 0:
+            complete = False
+
     summary = {
         "complete": complete, "scenes_total": len(scene_info),
         "scenes_done": scenes_done, "texts_total": texts_total,
         "texts_translated": translated_total, "rejected": rejected_total,
+        "patched_scenes": patched_scenes, "patched_strings": patched_strings,
+        "patched_texts": sorted(patched_texts),
     }
     if complete:
         _atomic_json(complete_marker, {
             "schema": "ia-siglus-live-prewarm-v1",
             "scenes": expected_scenes,
+            "only_kinds": sorted(only_kinds) if only_kinds else None,
+            "patch_scene_pcks": patch_scene_pcks,
             "texts_total": texts_total,
             "texts_translated": translated_total,
             "rejected": rejected_total,
+            "patched_scenes": patched_scenes,
+            "patched_strings": patched_strings,
         })
     if on_progress:
         on_progress({
