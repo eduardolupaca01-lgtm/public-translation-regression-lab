@@ -36,7 +36,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
     def test_install_only_and_launch_time_prewarms_scene_text(self):
         source = UI.read_text(encoding="utf-8")
         start = source.index("func iaStartSiglus(")
-        end = source.index("\\nfunc iaSiglusFinish(", start)
+        end = source.index("\nfunc iaSiglusFinish(", start)
         install_action = source[start:end]
         self.assertIn("siglusInstallLiveWithProgress(game, pkg", install_action)
         self.assertIn("[IA_SIGLUS_INSTALACION_LISTA]", install_action)
@@ -65,7 +65,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
 
         siglus = SIGLUS.read_text(encoding="utf-8")
         mapper = siglus[siglus.index("func siglusTranslateMaps("):
-                        siglus.index("\\nfunc siglusCountDatFiles(")]
+                        siglus.index("\nfunc siglusCountDatFiles(")]
         self.assertIn("case 3:", mapper)
         self.assertIn("opciones y etiquetas de interfaz", mapper)
 
