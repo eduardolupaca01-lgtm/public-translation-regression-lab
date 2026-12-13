@@ -165,19 +165,26 @@ class TranslationMemory:
         directory=root/"cache"
         if root.is_symlink() or directory.is_symlink():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
-        try:
-            directory.mkdir(mode=0o700,parents=True,exist_ok=True)
-        except OSError as exc:
-            raise RuntimeError("IA_SIGLUS_CACHE_DIR_CREATE_FAIL") from exc
+        if namespace == "Rpg":
+            # Preserve the pre-existing RPG/MV/MZ/VX Ace memory behavior exactly.
+            directory.mkdir(mode=0o700,exist_ok=True)
+        else:
+            try:
+                directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+            except OSError as exc:
+                raise RuntimeError("IA_SIGLUS_CACHE_DIR_CREATE_FAIL") from exc
         if directory.is_symlink() or not directory.is_dir():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
         filename=directory/"translation-memory-v2.sqlite3"
         if filename.is_symlink() or (filename.exists() and not filename.is_file()):
             raise RuntimeError("IA_CACHE_ARCHIVO_AJENO")
-        try:
+        if namespace == "Rpg":
             self.db=sqlite3.connect(str(filename),timeout=7,check_same_thread=False)
-        except (OSError,sqlite3.Error) as exc:
-            raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_OPEN_FAIL") from exc
+        else:
+            try:
+                self.db=sqlite3.connect(str(filename),timeout=7,check_same_thread=False)
+            except (OSError,sqlite3.Error) as exc:
+                raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_OPEN_FAIL") from exc
         self.lock=threading.RLock()
         try:
             self.db.execute("PRAGMA journal_mode=WAL")
@@ -189,6 +196,8 @@ class TranslationMemory:
             self.db.commit()
         except (OSError,sqlite3.Error) as exc:
             self.db.close()
+            if namespace == "Rpg":
+                raise
             raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_SCHEMA_FAIL") from exc
     def get(self,key,lang,text):
         with self.lock:
