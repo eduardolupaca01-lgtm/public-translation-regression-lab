@@ -151,12 +151,12 @@ class SiglusLiveProtocolTests(unittest.TestCase):
                         (SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA + "\0live-full\0en\0" + source).encode("utf-8")
                     ).hexdigest()
                     self.assertTrue(memory.put(old_key, "en", source, fixed_translation))
-                padded_source = "  Use something she likes\\n"
+                padded_source = "  Use something she likes\n"
                 padded_key = hashlib.sha256(
-                    (SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA + "\\0live-full\\0en\\0" + padded_source).encode("utf-8")
+                    (SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA + "\0live-full\0en\0" + padded_source).encode("utf-8")
                 ).hexdigest()
                 self.assertTrue(memory.put(
-                    padded_key, "en", padded_source, "  Usa algo que le guste\\n"
+                    padded_key, "en", padded_source, "  Usa algo que le guste\n"
                 ))
 
                 excluded = SIGLUS_LEGACY_FIXED_UI_CACHE_SOURCES
