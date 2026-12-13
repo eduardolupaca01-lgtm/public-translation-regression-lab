@@ -330,7 +330,8 @@ def _write_map_csv(filename: Path, rows: list[list[str]]) -> None:
 
 
 def _run_cli(cli: Path, arguments: list[str], cwd: Path,
-             stop_event: Event, timeout_seconds: float) -> bool:
+             stop_event: Event, timeout_seconds: float,
+             accepted_exit_codes: tuple[int, ...] = (0,)) -> bool:
     if stop_event.is_set() or not _ordinary_file(cli) or not _ordinary_directory(cwd):
         return False
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -367,7 +368,71 @@ def _run_cli(cli: Path, arguments: list[str], cwd: Path,
                 except Exception:
                     pass
             return False
-    return process.returncode == 0
+    return process.returncode in accepted_exit_codes
+
+
+def _valid_scene_dat(path: Path) -> bool:
+    if not _ordinary_file(path):
+        return False
+    size = path.stat().st_size
+    if size < 132 or size > 64 * 1024 * 1024:
+        return False
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(132)
+            if len(header) != 132:
+                return False
+            values = struct.unpack_from("<33i", header, 0)
+            header_size, scn_ofs, scn_size, index_ofs, index_count, list_ofs, str_count = values[:7]
+            if (header_size != 132 or index_ofs != 132 or
+                    index_count < 0 or index_count > 200000 or
+                    str_count != index_count or
+                    list_ofs != 132 + index_count * _PCK_PAIR.size or
+                    scn_ofs < list_ofs or scn_size < 0 or
+                    scn_ofs + scn_size > size):
+                return False
+            index_blob = stream.read(index_count * _PCK_PAIR.size)
+            if len(index_blob) != index_count * _PCK_PAIR.size:
+                return False
+            blob_end_units = (scn_ofs - list_ofs) // 2
+            for index in range(index_count):
+                offset, length = _PCK_PAIR.unpack_from(index_blob, index * _PCK_PAIR.size)
+                if offset < 0 or length < 0 or offset + length > blob_end_units:
+                    return False
+            return True
+    except (OSError, struct.error, ValueError):
+        return False
+
+
+def _extract_scene_dat_files(cli: Path, scene: Path, extract_parent: Path,
+                             game_engine: Path, cwd: Path,
+                             stop_event: Event, timeout_seconds: float) -> Path | None:
+    # siglus-ssu may return 1 when an embedded original-source record fails
+    # its own checksum even though every compiled scene DAT was extracted.
+    # Accept that recoverable status only after validating every DAT named by
+    # the PCK directory; missing or malformed scene data remains fatal.
+    if not _run_cli(
+        cli, ["-x", str(scene), str(extract_parent), "--angou", str(game_engine)],
+        cwd, stop_event, timeout_seconds, accepted_exit_codes=(0, 1),
+    ):
+        return None
+    extracted = _find_extract_dir(extract_parent)
+    if extracted is None:
+        return None
+    try:
+        pck_blob = scene.read_bytes()
+        scene_names = _pck_scene_names(pck_blob, _pck_header(pck_blob))
+    except (OSError, ValueError, struct.error):
+        return None
+    for name in scene_names:
+        relative = PurePosixPath(str(name).replace("\\", "/") + ".dat")
+        if (relative.is_absolute() or not relative.parts or
+                any(part in ("", ".", "..") or ":" in part for part in relative.parts)):
+            return None
+        dat_path = extracted.joinpath(*relative.parts)
+        if not _valid_scene_dat(dat_path):
+            return None
+    return extracted
 
 
 def _find_extract_dir(parent: Path) -> Path | None:
@@ -396,36 +461,57 @@ def _find_first_scene_dat(root: Path) -> Path | None:
     return min(candidates, key=lambda item: (item.stat().st_size, str(item).lower()))
 
 
+def _dat_contains_selbtn_anchors(path: Path) -> bool:
+    if not _valid_scene_dat(path):
+        return False
+    try:
+        raw = path.read_bytes()
+        values = struct.unpack_from("<7i", raw, 0)
+        _, _, _, index_ofs, index_count, list_ofs, _ = values
+        pairs = [
+            _PCK_PAIR.unpack_from(raw, index_ofs + index * _PCK_PAIR.size)
+            for index in range(index_count)
+        ]
+    except (OSError, ValueError, struct.error):
+        return False
+    # Profiles 3, 5 and 8 use an unmasked string table; the other supported
+    # profiles use the default 0x7087 per-string XOR multiplier.
+    for multiplier in (0x7087, 0):
+        found = set()
+        for index, (offset, length) in enumerate(pairs):
+            if length <= 0 or length > 100000:
+                continue
+            start = list_ofs + offset * 2
+            end = start + length * 2
+            if start < list_ofs or end > len(raw):
+                continue
+            encoded = raw[start:end]
+            key = (multiplier * index) & 0xFFFF
+            if key:
+                mask = struct.pack("<H", key) * length
+                decoded = bytes(left ^ right for left, right in zip(encoded, mask))
+            else:
+                decoded = encoded
+            try:
+                value = decoded.decode("utf-16le", "surrogatepass")
+            except UnicodeDecodeError:
+                continue
+            if value in _SELBTN_PROFILE_ANCHORS:
+                found.add(value)
+                if found == _SELBTN_PROFILE_ANCHORS:
+                    return True
+    return False
+
+
 def _find_selbtn_probe_dat(root: Path) -> Path | None:
-    """Find the compiled DAT paired with source containing both known SELBTN anchors."""
-    anchor_variants = [
-        (anchor.encode("utf-8"), anchor.encode("utf-16le"))
-        for anchor in _SELBTN_PROFILE_ANCHORS
-    ]
-    source_stems = set()
-    for source in root.rglob("*"):
-        if source.suffix.lower() != ".ss" or not _ordinary_file(source):
-            continue
-        if source.stat().st_size > 64 * 1024 * 1024:
-            continue
-        try:
-            raw = source.read_bytes()
-        except OSError:
-            continue
-        if all(any(encoded in raw for encoded in variants)
-               for variants in anchor_variants):
-            source_stems.add(source.stem.casefold())
-    if not source_stems:
-        return None
+    """Find a scene DAT containing both known SELBTN strings without relying on embedded sources."""
     candidates = []
     for dat in root.rglob("*"):
         if dat.is_dir() or dat.suffix.lower() != ".dat":
             continue
         if dat.name.casefold() in {"gameexe.dat", "暗号.dat", "key.dat"}:
             continue
-        if dat.stem.casefold() in source_stems:
-            if not _ordinary_file(dat):
-                return None
+        if _dat_contains_selbtn_anchors(dat):
             candidates.append(dat)
     if not candidates:
         return None
@@ -597,13 +683,11 @@ def _patch_scene_pck(*, scene: Path, scene_sha: str, map_dir: Path,
     try:
         extract_parent = work / "extract"
         extract_parent.mkdir(mode=0o700)
-        if not _run_cli(cli, ["-x", str(scene), str(extract_parent),
-                              "--angou", str(game_engine)],
-                        work, stop_event, 900):
-            raise RuntimeError("IA_SIGLUS_PATCH_SCENE_EXTRACT_FAILED")
-        extracted = _find_extract_dir(extract_parent)
+        extracted = _extract_scene_dat_files(
+            cli, scene, extract_parent, game_engine, work, stop_event, 900
+        )
         if extracted is None:
-            raise RuntimeError("IA_SIGLUS_PATCH_SCENE_EXTRACT_INVALID")
+            raise RuntimeError("IA_SIGLUS_PATCH_SCENE_EXTRACT_FAILED")
 
         partial_input = work / "partial"
         partial_input.mkdir(mode=0o700)
@@ -816,11 +900,9 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
     try:
         extract_parent = work / "extract"
         extract_parent.mkdir(mode=0o700)
-        if not _run_cli(cli, ["-x", str(scene), str(extract_parent),
-                              "--angou", str(game_engine)],
-                        work, stop_event, 900):
-            return False
-        extracted = _find_extract_dir(extract_parent)
+        extracted = _extract_scene_dat_files(
+            cli, scene, extract_parent, game_engine, work, stop_event, 900
+        )
         if extracted is None:
             return False
 
