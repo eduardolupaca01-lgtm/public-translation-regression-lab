@@ -1103,6 +1103,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     references = []
     choice_sources_found = set()
     choice_records_total = 0
+    choice_pending_total = 0
     next_id = 1
     scene_map_keys = {}
     if patch_scene_pcks:
@@ -1131,6 +1132,8 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                     try:
                         if _siglus_unescape(row[2]).strip():
                             choice_records_total += 1
+                            if row[2] == row[3]:
+                                choice_pending_total += 1
                     except ValueError:
                         pass
                 parsed = _map_record_text(row)
@@ -1237,7 +1240,8 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 patched_scenes += int(patch_result["patched_scenes"])
                 patched_strings += int(patch_result["patched_strings"])
                 patched_texts.update(patch_result.get("patched_texts", []))
-        if choice_records_total > 0 and (patched_scenes == 0 or patched_strings == 0):
+        if choice_pending_total > 0 and (
+                patched_scenes == 0 or patched_strings != choice_pending_total):
             complete = False
 
     summary = {
@@ -1247,6 +1251,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
         "patched_scenes": patched_scenes, "patched_strings": patched_strings,
         "patched_texts": sorted(patched_texts),
         "choice_records_total": choice_records_total,
+        "choice_pending_total": choice_pending_total,
         "choice_sources_found": sorted(choice_sources_found),
     }
     if complete:
@@ -1261,6 +1266,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             "patched_scenes": patched_scenes,
             "patched_strings": patched_strings,
             "choice_records_total": choice_records_total,
+            "choice_pending_total": choice_pending_total,
             "choice_sources_found": sorted(choice_sources_found),
         })
     if on_progress:
