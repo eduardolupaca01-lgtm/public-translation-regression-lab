@@ -124,6 +124,10 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("g_ui_captured", hook)
         self.assertIn("g_ui_displayed", hook)
         self.assertIn("QueueCapture(event)", hook)
+        bridge = (NATIVE / "pipe_bridge.h").read_text(encoding="utf-8")
+        self.assertIn("kLiveQueueCapacity = 2048", bridge)
+        self.assertIn("if (role == TextRole::ui) priority = 0;", bridge)
+        self.assertIn("if (role == TextRole::line) priority = 1;", bridge)
 
     def test_punctuation_and_control_only_messages_bypass_opus_wait(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
