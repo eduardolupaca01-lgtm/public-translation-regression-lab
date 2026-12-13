@@ -5,6 +5,7 @@ on:
     branches:
       - feature/siglus-live-ra01-probe
       - fix/ra16-siglus-live-beta-20261211
+      - fix/siglus-options-server-20261213
   pull_request:
     branches:
       - fix/servidor-flash-ra15-scene-recovery-20261208
