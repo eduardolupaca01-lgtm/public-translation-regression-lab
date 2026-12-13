@@ -418,7 +418,9 @@ def _find_selbtn_probe_dat(root: Path) -> Path | None:
     if not source_stems:
         return None
     candidates = []
-    for dat in root.rglob("*.dat"):
+    for dat in root.rglob("*"):
+        if dat.is_dir() or dat.suffix.lower() != ".dat":
+            continue
         if dat.name.casefold() in {"gameexe.dat", "暗号.dat", "key.dat"}:
             continue
         if dat.stem.casefold() in source_stems:
@@ -784,11 +786,17 @@ def _scene_map_complete(map_dir: Path, scene_sha: str) -> bool:
     except (OSError, ValueError):
         return False
     profile = payload.get("profile")
+    profile_validation = payload.get("profile_validation")
+    choice_anchor_count = payload.get("choice_anchor_count")
     if (payload.get("schema") != "ia-siglus-live-scene-maps-v2" or
             payload.get("sha256") != scene_sha or
-            payload.get("profile_validation") not in {"selbtn-anchor-v1", "roundtrip-v1"} or
+            profile_validation not in {"selbtn-anchor-v1", "roundtrip-v1"} or
             not isinstance(profile, int) or isinstance(profile, bool) or
-            not 0 <= profile <= 11):
+            not 0 <= profile <= 11 or
+            not isinstance(choice_anchor_count, int) or
+            not 0 <= choice_anchor_count <= len(_SELBTN_PROFILE_ANCHORS) or
+            (profile_validation == "selbtn-anchor-v1" and
+             choice_anchor_count != len(_SELBTN_PROFILE_ANCHORS))):
         return False
     maps = payload.get("maps")
     return (isinstance(maps, list) and bool(maps) and
