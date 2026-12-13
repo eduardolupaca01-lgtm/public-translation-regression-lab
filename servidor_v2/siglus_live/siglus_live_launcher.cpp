@@ -502,34 +502,6 @@ bool RestoreScenePackBackups(const std::wstring& worker,
     return RunWorkerCommand(worker, arguments, 120000);
 }
 
-bool RunSiglusPrelaunch(const std::wstring& worker,
-                        const std::wstring& engine,
-                        const std::wstring& cache_root,
-                        const std::wstring& patch_root,
-                        DWORD& patched_scenes,
-                        DWORD& patched_strings) {
-    patched_scenes = 0;
-    patched_strings = 0;
-    const std::wstring cli = DirectoryOf(worker) + L"\\siglus-ssu.exe";
-    const DWORD cli_attributes = GetFileAttributesW(cli.c_str());
-    if (cli_attributes == INVALID_FILE_ATTRIBUTES ||
-        (cli_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
-        !IsOrdinaryCacheDirectory(cache_root)) return false;
-    const std::wstring arguments =
-        L"--siglus-live-prelaunch --siglus-live-engine " + QuoteArgument(engine) +
-        L" --siglus-live-cli " + QuoteArgument(cli) +
-        L" --siglus-cache-root " + QuoteArgument(cache_root) +
-        L" --siglus-live-patch-root " + QuoteArgument(patch_root);
-    if (!RunWorkerCommand(worker, arguments, 30 * 60 * 1000)) return false;
-
-    const std::wstring manifest = patch_root + L"\\scene-patches.json";
-    std::string json;
-    if (!ReadFileBounded(manifest, json, 4 * 1024 * 1024) ||
-        !ReadJsonUnsigned(json, "patched_scenes", patched_scenes) ||
-        !ReadJsonUnsigned(json, "patched_strings", patched_strings) ||
-        patched_scenes < 1 || patched_strings < 2) return false;
-    return true;
-}
 
 } // namespace
 
@@ -619,21 +591,6 @@ int wmain(int argc, wchar_t** argv) {
             L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
     }
-    DWORD patched_scenes = 0;
-    DWORD patched_strings = 0;
-    if (!RunSiglusPrelaunch(worker, engine, cache_root, patch_root,
-                            patched_scenes, patched_strings)) {
-        RestoreScenePackBackups(worker, engine, patch_root);
-        std::wcerr << L"SIGLUS_LIVE_PRELAUNCH_FAILED\\n";
-        if (installed_mode) MessageBoxW(nullptr,
-            L"No se pudieron traducir y preparar las opciones de las escenas antes de iniciar Rewrite+.",
-            L"SIGLUS IA", MB_OK | MB_ICONERROR);
-        return 2;
-    }
-    std::wcout << L"SIGLUS_LIVE_PRELAUNCH_OPTIONS_PATCHED; scenes="
-               << patched_scenes << L" strings=" << patched_strings << L"\\n"
-               << std::flush;
-
     std::wstring command_line = QuoteArgument(engine);
     for (const auto& argument : game_arguments) {
         command_line += L" ";
@@ -644,14 +601,8 @@ int wmain(int argc, wchar_t** argv) {
 
     const EnvironmentBackup old_worker = SaveEnvironment(L"IA_SIGLUS_LIVE_WORKER");
     const EnvironmentBackup old_cache = SaveEnvironment(L"IA_SIGLUS_LIVE_CACHE");
-    const EnvironmentBackup old_patched_scenes = SaveEnvironment(L"IA_SIGLUS_LIVE_PATCHED_SCENES");
-    const EnvironmentBackup old_patched_strings = SaveEnvironment(L"IA_SIGLUS_LIVE_PATCHED_STRINGS");
-    const std::wstring patched_scenes_text = std::to_wstring(patched_scenes);
-    const std::wstring patched_strings_text = std::to_wstring(patched_strings);
     SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_WORKER", worker.c_str());
     SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_CACHE", cache_root.c_str());
-    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PATCHED_SCENES", patched_scenes_text.c_str());
-    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PATCHED_STRINGS", patched_strings_text.c_str());
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -665,8 +616,6 @@ int wmain(int argc, wchar_t** argv) {
 
     RestoreEnvironment(L"IA_SIGLUS_LIVE_WORKER", old_worker);
     RestoreEnvironment(L"IA_SIGLUS_LIVE_CACHE", old_cache);
-    RestoreEnvironment(L"IA_SIGLUS_LIVE_PATCHED_SCENES", old_patched_scenes);
-    RestoreEnvironment(L"IA_SIGLUS_LIVE_PATCHED_STRINGS", old_patched_strings);
 
     if (!created) {
         RestoreScenePackBackups(worker, engine, patch_root);
@@ -760,10 +709,6 @@ int wmain(int argc, wchar_t** argv) {
     DWORD exit_code = 0;
     GetExitCodeProcess(process_info.hProcess, &exit_code);
     CloseHandle(process_info.hProcess);
-    if (!RestoreScenePackBackups(worker, engine, patch_root)) {
-        std::wcerr << L"SIGLUS_LIVE_PCK_RESTORE_FAILED\\n";
-        return 2;
-    }
     std::wcout << L"Diagnostic log: " << TempLogPath(process_info.dwProcessId) << L"\n";
     return static_cast<int>(exit_code);
 }
