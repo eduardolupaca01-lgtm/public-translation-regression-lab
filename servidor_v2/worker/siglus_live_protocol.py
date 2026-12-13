@@ -182,7 +182,7 @@ def write_cache_snapshot(memory, live_root: Path, nonce: str, quality, *,
             # Once OPUS writes a v2 row for the same source, it is eligible.
             if legacy_cache_schema and source in excluded_sources:
                 legacy_key = hashlib.sha256(
-                    (legacy_cache_schema + "\\0" + language + "\\0" + source).encode("utf-8")
+                    (legacy_cache_schema + "\0" + language + "\0" + source).encode("utf-8")
                 ).hexdigest()
                 if stored_key == legacy_key:
                     continue
