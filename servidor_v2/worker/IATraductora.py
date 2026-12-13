@@ -789,7 +789,7 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
                 "IA_SIGLUS_PRELAUNCH_PROGRESS "
                 f"phase={phase} scenes={values['scenes_done']}/{values['scenes_total']} "
                 f"texts={values['texts_done']}/{values['texts_total']} "
-                f"translated={values['texts_translated']} rejected={values['rejected']}\\n"
+                f"translated={values['texts_translated']} rejected={values['rejected']}\n"
             )
             sys.stdout.flush()
 
@@ -810,26 +810,23 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
             patch_scene_pcks=True,
             patch_root=patch_root,
         )
-        if not result.get("complete"):
-            raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
+        records = int(result.get("choice_records_total", 0))
         pending = int(result.get("choice_pending_total", 0))
         patchable = int(result.get("choice_patchable_total", 0))
         patched = int(result.get("patched_strings", 0))
-        if ((pending and patchable == 0) or
-                (patchable and (patched != patchable or
-                                int(result.get("patched_scenes", 0)) <= 0))):
+        scenes = int(result.get("patched_scenes", 0))
+        if records <= 0:
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_FOUND")
+        if patchable <= 0:
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_TRANSLATED")
+        if not result.get("complete"):
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
+        if patched != patchable or scenes <= 0:
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
-        if patchable:
-            sys.stdout.write(
-                "IA_SIGLUS_PRELAUNCH_READY "
-                f"scenes={int(result.get('patched_scenes', 0))} "
-                f"options={patched}\\n"
-            )
-        else:
-            sys.stdout.write(
-                "IA_SIGLUS_PRELAUNCH_NO_OPTIONS "
-                f"records={int(result.get('choice_records_total', 0))}\\n"
-            )
+        sys.stdout.write(
+            "IA_SIGLUS_PRELAUNCH_READY "
+            f"scenes={scenes} options={patched} pending={pending} records={records}\n"
+        )
         sys.stdout.flush()
     finally:
         if memory is not None:
@@ -1970,7 +1967,7 @@ def main():
                 game_root=args.siglus_live_engine.parent,
             )
             sys.stdout.write(
-                f"IA_SIGLUS_PRELAUNCH_RESTORED scenes={int(restored.get('restored_scenes', 0))}\\n"
+                f"IA_SIGLUS_PRELAUNCH_RESTORED scenes={int(restored.get('restored_scenes', 0))}\n"
             )
             sys.stdout.flush()
             return
@@ -2159,7 +2156,7 @@ def main():
         code=safe_startup_code(exc)
         write_startup_code(args.diagnostic_file,code)
         if args.siglus_batch or args.siglus_live or args.siglus_live_prelaunch or args.siglus_live_restore:
-            sys.stderr.write(code+"\\n")
+            sys.stderr.write(code+"\n")
             sys.stderr.flush()
         raise SystemExit(1)
 
