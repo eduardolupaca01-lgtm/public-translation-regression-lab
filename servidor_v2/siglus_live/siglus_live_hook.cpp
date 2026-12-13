@@ -797,9 +797,9 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
 
-    // This high-level text-object renderer reads an MSVC std::wstring at
-    // this+0x28 before drawing its UTF-16 characters. It covers selection
-    // buttons and Mappie labels that never reach msg::add_msg.
+    // This high-level text-object renderer receives a context object whose
+    // +0x44 field points to the MSVC std::wstring being drawn. GDI TextOutW /
+    // ExtTextOutW hooks below provide a fallback for other engine builds.
     g_text_render_scan = ia::siglus_live::FindTextRender(ranges);
     if (g_text_render_scan.ok) {
         auto text_target = reinterpret_cast<void*>(
