@@ -87,6 +87,8 @@ struct SiglusOverlaySnapshot {
     std::uint32_t d3dx_draws = 0;
     std::uint32_t choice_seen = 0;
     std::uint32_t choice_displayed = 0;
+    std::uint32_t pck_patched_scenes = 0;
+    std::uint32_t pck_patched_strings = 0;
 };
 
 inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
@@ -104,9 +106,14 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L" / fuentes " << snapshot.d3dx_fonts
            << L" / precargas " << snapshot.d3dx_preloads
            << L" / dibujos " << snapshot.d3dx_draws << L"\n"
-           << L"SELBTN: detectados " << snapshot.choice_seen
-           << L" / traducidos " << snapshot.choice_displayed << L"\n"
-           << L"Pendientes: " << snapshot.pending
+           << L"SELBTN LIVE: detectados " << snapshot.choice_seen
+           << L" / mostrados " << snapshot.choice_displayed << L"\n";
+    if (snapshot.pck_patched_strings > 0) {
+        output << L"SELBTN PCK: " << snapshot.pck_patched_scenes
+               << L" escenas / " << snapshot.pck_patched_strings
+               << L" opciones preparadas\n";
+    }
+    output << L"Pendientes: " << snapshot.pending
            << L"   Errores: " << snapshot.errors << L"\n"
            << L"Memoria: " << snapshot.cache_entries
            << L"   Nuevas: " << snapshot.translated << L"\n"
@@ -138,6 +145,8 @@ struct SiglusOverlayState {
     std::uint32_t d3dx_draws = 0;
     std::uint32_t choice_seen = 0;
     std::uint32_t choice_displayed = 0;
+    std::uint32_t pck_patched_scenes = 0;
+    std::uint32_t pck_patched_strings = 0;
     HWND window = nullptr;
     volatile LONG started = 0;
     bool panel_open = false;
@@ -173,6 +182,8 @@ inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
     snapshot.d3dx_draws = state.d3dx_draws;
     snapshot.choice_seen = state.choice_seen;
     snapshot.choice_displayed = state.choice_displayed;
+    snapshot.pck_patched_scenes = state.pck_patched_scenes;
+    snapshot.pck_patched_strings = state.pck_patched_strings;
     ReleaseSRWLockShared(&state.lock);
     return snapshot;
 }
@@ -267,6 +278,18 @@ inline void SetStatusOverlayUiCounters(std::uint32_t captured,
     NotifyStatusOverlayChanged(window);
 }
 
+
+inline void SetStatusOverlayPckCounters(std::uint32_t scenes,
+                                           std::uint32_t strings) {
+    constexpr std::uint32_t maximum = 1000000;
+    auto& state = SiglusOverlay();
+    AcquireSRWLockExclusive(&state.lock);
+    state.pck_patched_scenes = (std::min)(scenes, maximum);
+    state.pck_patched_strings = (std::min)(strings, maximum);
+    HWND window = state.window;
+    ReleaseSRWLockExclusive(&state.lock);
+    NotifyStatusOverlayChanged(window);
+}
 
 inline void SetStatusOverlayD3DXCounters(std::uint32_t factories,
                                           std::uint32_t fonts,
