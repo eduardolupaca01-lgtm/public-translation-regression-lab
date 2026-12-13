@@ -38,30 +38,47 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         source = UI.read_text(encoding="utf-8")
         prepare = PREPARE.read_text(encoding="utf-8")
         start = source.index("func iaStartSiglus(")
-        end = source.index("\nfunc iaSiglusFinish(", start)
+        end = source.index("\\nfunc iaSiglusFinish(", start)
         install_action = source[start:end]
         self.assertIn("siglusInstallLiveWithProgress(game, pkg", install_action)
         self.assertIn("siglusWarmLiveCache(game, pkg", install_action)
         self.assertIn("[IA_SIGLUS_PREPARACION]", install_action)
-        self.assertIn("siglusLiveWarmBudget = 10 * time.Minute", prepare)
+        self.assertIn("siglusLiveWarmBudget = 30 * time.Minute", prepare)
+        self.assertIn("siglusLiveProfileProbeBudget = 60 * time.Second", prepare)
         self.assertIn("siglusLiveFallbackUIRecords", prepare)
-        self.assertIn("Use something she likes", prepare)
-        self.assertIn("Use something she dislikes", prepare)
-        self.assertIn("Invert movement direction", prepare)
-        self.assertIn("I thought my pockets were full of happiness", prepare)
-        self.assertIn("That only made sense; I made no effort", prepare)
+        for text in (
+            "Use something she likes",
+            "Use something she dislikes",
+            "Invert movement direction",
+            "Enable/disable scroll inertia",
+            "Controls",
+            "Move map",
+            "Location",
+            "Events",
+            "AUTOSKIP",
+            "Q.Save",
+            "I thought my pockets were full of happiness",
+            "That only made sense; I made no effort",
+        ):
+            self.assertIn(text, prepare)
+        self.assertIn("siglusFindFirstSceneDat", prepare)
+        self.assertIn("siglusProbeTextMapProfile", prepare)
+        self.assertIn('"-x", scene, extractParent', prepare)
+        self.assertIn('"--const-profile", strconv.Itoa(profile), "-m", extracted', prepare)
         self.assertIn("siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir", prepare)
+        self.assertIn("siglusTranslateMaps(ctx, worker, cacheRoot, work, progress)", prepare)
+        warm = prepare[prepare.index("func siglusWarmLiveCache("):]
+        self.assertNotIn("siglusDetectProfile(", warm)
         self.assertLess(
-            prepare.index("siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir"),
-            prepare.index("siglusDetectProfile(profileCtx"),
+            warm.index('"-x", scene, extractParent'),
+            warm.index("siglusProbeTextMapProfile("),
         )
-        self.assertIn("siglusLiveProfileProbeBudget = 2 * time.Minute", prepare)
-        self.assertIn("la memoria de las opciones ya está guardada", prepare)
         siglus = SIGLUS.read_text(encoding="utf-8")
-        detector = siglus[siglus.index("func siglusDetectProfile"):
-                          siglus.index("\nfunc siglusTranslateGame")]
-        self.assertIn('"--const-profile", "0", "test"', detector)
-        self.assertIn('args: []string{"test"}', detector)
+        mapper = siglus[siglus.index("func siglusTranslateMaps("):
+                        siglus.index("\\nfunc siglusCountDatFiles(")]
+        self.assertIn("case 3:", mapper)
+        self.assertIn("opciones y etiquetas de interfaz", mapper)
+        self.assertIn("every kind-3 option/UI label", prepare)
         self.assertIn("never applies, repacks or publishes a PCK", prepare)
         self.assertNotIn("no extrae ni traduce escenas", source)
 
