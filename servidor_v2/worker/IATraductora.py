@@ -154,6 +154,10 @@ def native_quality_reason(lang,original,output):
         return value[:left],value[right:]
     if lang=="ja" and edges(original)!=edges(output):
         return "IA_QUALITY_NATIVE_DELIMITERS"
+    # Quotation marks are native formatting tokens in Siglus. Keep their
+    # exact sequence outside OPUS so a model cannot drop a closing quote.
+    if _SIGLUS_QUOTE_RE.findall(original)!=_SIGLUS_QUOTE_RE.findall(output):
+        return "IA_QUALITY_NATIVE_QUOTES"
     return None
 
 class TranslationMemory:
@@ -223,20 +227,63 @@ _SIGLUS_FIXED_EN_UI_TRANSLATIONS = {
     "Use something she likes": "Usa algo que le guste",
     "Use something she dislikes": "Usa algo que no le guste",
     "Invert movement direction": "Invertir la dirección del movimiento",
+    "Enable/disable scroll inertia": "Activar/desactivar la inercia del desplazamiento",
+    "Enable/disable scroll inertia.": "Activar/desactivar la inercia del desplazamiento.",
+    "Controls": "Controles",
+    "Move map": "Mover el mapa",
+    "Location": "Ubicación",
+    "Events": "Eventos",
+    "SCALE": "ESCALA",
+    "Scale": "Escala",
+    "Change map display size": "Cambiar el tamaño de visualización del mapa",
+    "FLICK": "INERCIA",
+    "Flick": "Inercia",
+    "Toggle scroll inertia when dragging the map": "Activar o desactivar la inercia al arrastrar el mapa",
+    "ARROW": "FLECHAS",
+    "Arrow": "Flechas",
+    "Toggle the onscreen movement arrows on and off": "Mostrar u ocultar las flechas de movimiento en pantalla",
+    "KEY": "TECLAS",
+    "Key": "Teclas",
+    "Invert the directional buttons' movement direction": "Invertir la dirección de movimiento de los botones direccionales",
+    "AUTOSKIP": "AVANCE AUTOMÁTICO",
+    "Autoskip": "Avance automático",
+    "Automatically advance to the next important destination in the story": "Avanzar automáticamente al siguiente destino importante de la historia",
+    "HELP": "AYUDA",
+    "Help": "Ayuda",
+    "Enables skipping while the message skip feature is turned on": "Permite saltar mientras la función de omitir mensajes está activada",
+    "Drag the map on the screen, click the onscreen arrows, or use the directional buttons to move the map around": "Arrastra el mapa por la pantalla, pulsa las flechas en pantalla o usa los botones direccionales para moverlo",
+    "Icons might appear whenever you pass over certain areas; clicking on the icon will trigger an event": "Pueden aparecer iconos al pasar por ciertas zonas; al pulsar uno se activará un evento",
+    "Back": "Volver",
+    "Log": "Registro",
+    "Voice": "Voz",
+    "V.Spd": "Velocidad",
+    "Auto": "Auto",
+    "Skip": "Saltar",
+    "A.Skip": "Salto auto.",
+    "Close": "Cerrar",
+    "Q.Save": "Guard. ráp.",
+    "Q.Load": "Carg. ráp.",
+    "Save": "Guardar",
+    "Load": "Cargar",
+    "Title": "Título",
+    "Quit": "Salir",
+    "Memories": "Recuerdos",
+    "Config": "Configuración",
     "I thought my pockets were full of happiness,": "Pensé que mis bolsillos estaban llenos de felicidad,",
     "but it turned out they were empty.": "pero resultó que estaban vacíos.",
     "I thought my pockets were full of happiness, but it turned out they were empty.": "Pensé que mis bolsillos estaban llenos de felicidad, pero resultó que estaban vacíos.",
-    "I thought my pockets were full of happiness,\nbut it turned out they were empty.": "Pensé que mis bolsillos estaban llenos de felicidad,\npero resultó que estaban vacíos.",
+    "I thought my pockets were full of happiness,\\nbut it turned out they were empty.": "Pensé que mis bolsillos estaban llenos de felicidad,\\npero resultó que estaban vacíos.",
     "That only made sense; I made no effort": "Eso tenía sentido; no hice ningún esfuerzo",
     "to fill them with anything.": "por llenarlos con nada.",
     "That only made sense; I made no effort to fill them with anything.": "Eso tenía sentido; no hice ningún esfuerzo por llenarlos con nada.",
-    "That only made sense; I made no effort\nto fill them with anything.": "Eso tenía sentido; no hice ningún esfuerzo\npor llenarlos con nada.",
+    "That only made sense; I made no effort\\nto fill them with anything.": "Eso tenía sentido; no hice ningún esfuerzo\\npor llenarlos con nada.",
 }
 _SIGLUS_PLACEHOLDER_RE=re.compile(
     r"\r\n|\r|\n|\t|\\\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|"
     r"\\.|%[0-9]*\$?[+#0\- ]*(?:[0-9]+)?(?:\.[0-9]+)?[hlLzjt]*[diuoxXfFeEgGaAcspn%]|"
-    r"\{[^{}\r\n]{1,80}\}|<[^<>\r\n]{1,80}>"
+    r"[\"“”«»「」『』]|\{[^{}\r\n]{1,80}\}|<[^<>\r\n]{1,80}>"
 )
+_SIGLUS_QUOTE_RE=re.compile(r"[\"“”«»「」『』]")
 _SIGLUS_KANA_RE=re.compile(r"[\u3040-\u30ff\uff66-\uff9f]")
 _SIGLUS_HAN_RE=re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _SIGLUS_LATIN_RE=re.compile(r"[A-Za-z]")
