@@ -22,23 +22,32 @@ func TestSiglusMapRecordIncludesTypeThreeChoiceAndInterfaceText(t *testing.T) {
 	}
 }
 
-func TestSiglusLiveFallbackChoiceRecordsSeedBothVisibleOptions(t *testing.T) {
-	records := siglusLiveFallbackChoiceRecords()
+func TestSiglusLiveFallbackUIRecordsSeedScreenshotStrings(t *testing.T) {
+	records := siglusLiveFallbackUIRecords()
 	want := []string{
 		"Use something she likes",
 		"Use something she dislikes",
+		"Invert movement direction",
+		"I thought my pockets were full of happiness,",
+		"but it turned out they were empty.",
+		"I thought my pockets were full of happiness, but it turned out they were empty.",
+		"I thought my pockets were full of happiness,\\nbut it turned out they were empty.",
+		"That only made sense; I made no effort",
+		"to fill them with anything.",
+		"That only made sense; I made no effort to fill them with anything.",
+		"That only made sense; I made no effort\\nto fill them with anything.",
 	}
 	if len(records) != len(want)+1 {
-		t.Fatalf("expected header plus %d fallback choices, got %d rows", len(want), len(records))
+		t.Fatalf("expected header plus %d fallback UI rows, got %d rows", len(want), len(records))
 	}
 	for index, expected := range want {
 		row := records[index+1]
 		if len(row) != 4 || row[1] != "3" {
-			t.Fatalf("fallback choice %d must be a four-column type-3 row: %#v", index, row)
+			t.Fatalf("fallback UI row %d must be a four-column type-3 row: %#v", index, row)
 		}
 		original, eligible, tooLong := siglusMapRecordText(row)
 		if !eligible || tooLong || original != expected {
-			t.Fatalf("fallback choice %d was not eligible: %q %v %v", index, original, eligible, tooLong)
+			t.Fatalf("fallback UI row %d was not eligible: %q %v %v", index, original, eligible, tooLong)
 		}
 	}
 }
