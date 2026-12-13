@@ -17,7 +17,7 @@
 namespace ia::siglus_live {
 
 constexpr std::uint32_t kLivePipeMaxBytes = 16 * 1024;
-constexpr std::size_t kLiveQueueCapacity = 256;
+constexpr std::size_t kLiveQueueCapacity = 2048;
 constexpr std::size_t kLiveSnapshotMaxBytes = 64 * 1024 * 1024;
 
 struct LiveRequestHeader { DWORD sequence; DWORD bytes; };
@@ -180,11 +180,14 @@ public:
             ReleaseSRWLockExclusive(&queue_lock_);
             return false;
         }
+        // UI choices and map controls are time-sensitive: serve them before
+        // dialogue, names and backlog requests if the runtime queue is busy.
         int priority = 3;
-        if (role == TextRole::line) priority = 0;
-        else if (role == TextRole::name) priority = 1;
-        else if (role == TextRole::backlog) priority = 2;
-        else if (role != TextRole::ui) {
+        if (role == TextRole::ui) priority = 0;
+        else if (role == TextRole::line) priority = 1;
+        else if (role == TextRole::name) priority = 2;
+        else if (role == TextRole::backlog) priority = 3;
+        else {
             InterlockedIncrement(&rejected_);
             ReleaseSRWLockExclusive(&queue_lock_);
             return false;
