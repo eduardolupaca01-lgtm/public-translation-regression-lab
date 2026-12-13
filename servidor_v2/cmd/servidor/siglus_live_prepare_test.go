@@ -69,6 +69,67 @@ func TestSiglusLiveCacheIsExternalAndBoundToGameHashes(t *testing.T) {
 	}
 }
 
+func TestSiglusFindFirstSceneDatSkipsGameexeAndChoosesSmallest(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "Gameexe.dat"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "SceneLarge.dat"), make([]byte, 512), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "SceneSmall.dat"), make([]byte, 96), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := siglusFindFirstSceneDat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(got) != "SceneSmall.dat" {
+		t.Fatalf("profile probe should use the smallest scene DAT, got %q", got)
+	}
+}
+
+func TestSiglusFallbackUIRecordsCoverAllScreenshotControls(t *testing.T) {
+	records := siglusLiveFallbackUIRecords()
+	if len(records) < 50 {
+		t.Fatalf("expected complete screenshot UI fallback, got %d records", len(records)-1)
+	}
+	if len(records[0]) != 4 || records[0][0] != "index" {
+		t.Fatal("invalid fallback map header")
+	}
+	found := map[string]bool{}
+	for _, row := range records[1:] {
+		if len(row) != 4 || row[1] != "3" {
+			t.Fatalf("fallback UI entry must be kind 3: %#v", row)
+		}
+		original, ok := siglusCSVUnescape(row[2])
+		if !ok || original == "" || row[2] != row[3] {
+			t.Fatalf("invalid original UI fallback: %#v", row)
+		}
+		if found[original] {
+			t.Fatalf("duplicate UI fallback entry %q", original)
+		}
+		found[original] = true
+	}
+	for _, expected := range []string{
+		"Use something she likes",
+		"Use something she dislikes",
+		"Controls",
+		"Move map",
+		"Location",
+		"Events",
+		"Enable/disable scroll inertia",
+		"Toggle the onscreen movement arrows on and off",
+		"Invert the directional buttons' movement direction",
+		"AUTOSKIP",
+		"HELP",
+	} {
+		if !found[expected] {
+			t.Fatalf("missing screenshot UI fallback %q", expected)
+		}
+	}
+}
+
 func bytesOf(value string, size int) []byte {
 	out := make([]byte, size)
 	copy(out, value)
