@@ -43,9 +43,17 @@ struct CaptureEvent {
 using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
 using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
 using TextOutWFunction = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
+using TextOutAFunction = BOOL(WINAPI*)(HDC, int, int, LPCSTR, int);
 using ExtTextOutWFunction = BOOL(WINAPI*)(
     HDC, int, int, UINT, const RECT*, LPCWSTR, UINT, const INT*);
-
+using ExtTextOutAFunction = BOOL(WINAPI*)(
+    HDC, int, int, UINT, const RECT*, LPCSTR, UINT, const INT*);
+using DrawTextWFunction = int(WINAPI*)(HDC, LPCWSTR, int, LPRECT, UINT);
+using DrawTextAFunction = int(WINAPI*)(HDC, LPCSTR, int, LPRECT, UINT);
+using DrawTextExWFunction = int(WINAPI*)(HDC, LPWSTR, int, LPRECT, UINT, LPDRAWTEXTPARAMS);
+using DrawTextExAFunction = int(WINAPI*)(HDC, LPSTR, int, LPRECT, UINT, LPDRAWTEXTPARAMS);
+using TabbedTextOutWFunction = LONG(WINAPI*)(HDC, int, int, LPCWSTR, int, int, const INT*, int);
+using TabbedTextOutAFunction = LONG(WINAPI*)(HDC, int, int, LPCSTR, int, int, const INT*, int);
 
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
@@ -53,7 +61,15 @@ ia::siglus_live::TextRenderScanResult g_text_render_scan;
 AddMsgFunction g_original = nullptr;
 TextRenderFunction g_text_render_original = nullptr;
 TextOutWFunction g_text_out_original = nullptr;
+TextOutAFunction g_text_out_a_original = nullptr;
 ExtTextOutWFunction g_ext_text_out_original = nullptr;
+ExtTextOutAFunction g_ext_text_out_a_original = nullptr;
+DrawTextWFunction g_draw_text_w_original = nullptr;
+DrawTextAFunction g_draw_text_a_original = nullptr;
+DrawTextExWFunction g_draw_text_ex_w_original = nullptr;
+DrawTextExAFunction g_draw_text_ex_a_original = nullptr;
+TabbedTextOutWFunction g_tabbed_text_out_w_original = nullptr;
+TabbedTextOutAFunction g_tabbed_text_out_a_original = nullptr;
 thread_local unsigned g_gdi_hook_depth = 0;
 ia::siglus_live::LiveBridge g_live;
 HANDLE g_log_file = INVALID_HANDLE_VALUE;
@@ -79,6 +95,7 @@ volatile LONG g_gdi_text_hook_installed = 0;
 volatile LONG g_text_render_unreadable_reported = 0;
 volatile LONG g_ui_captured = 0;
 volatile LONG g_ui_displayed = 0;
+volatile LONG g_ui_api_calls = 0;
 std::wstring g_log_path;
 
 void RefreshStatusOverlay() {
@@ -106,7 +123,9 @@ void RefreshStatusOverlay() {
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_ui_captured, 0, 0))),
         static_cast<std::uint32_t>((std::max)(0L,
-            InterlockedCompareExchange(&g_ui_displayed, 0, 0))));
+            InterlockedCompareExchange(&g_ui_displayed, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_ui_api_calls, 0, 0))));
 }
 
 DWORD WINAPI OverlayStatsThread(void*) {
