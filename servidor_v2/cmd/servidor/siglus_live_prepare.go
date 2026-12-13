@@ -57,7 +57,6 @@ func siglusLiveFallbackUIRecords() [][]string {
 		"Click on the icon in the destination.",
 		"(more detailed instructions can be found by pressing the HELP button on the phone's screen)",
 		"Click on the icons to choose your destination",
-		"Click on the icons to choose your destination.",
 		"Back",
 		"Log",
 		"Voice",
