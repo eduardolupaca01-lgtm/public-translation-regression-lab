@@ -17,12 +17,22 @@ var siglusLiveProfileProbeBudget = 2 * time.Minute
 // screenshot. Seed them even if a particular game build stores them outside
 // the extracted Scene*.pck text maps; the render hook can then replace them
 // on their first visible draw without waiting for OPUS.
-func siglusLiveFallbackChoiceRecords() [][]string {
+func siglusLiveFallbackUIRecords() [][]string {
 	records := [][]string{{"index", "kind", "original", "replacement"}}
-	for index, text := range []string{
+	texts := []string{
 		"Use something she likes",
 		"Use something she dislikes",
-	} {
+		"Invert movement direction",
+		"I thought my pockets were full of happiness,",
+		"but it turned out they were empty.",
+		"I thought my pockets were full of happiness, but it turned out they were empty.",
+		"I thought my pockets were full of happiness,\\nbut it turned out they were empty.",
+		"That only made sense; I made no effort",
+		"to fill them with anything.",
+		"That only made sense; I made no effort to fill them with anything.",
+		"That only made sense; I made no effort\\nto fill them with anything.",
+	}
+	for index, text := range texts {
 		escaped := siglusCSVEscape(text)
 		records = append(records, []string{strconv.Itoa(index + 1), "3", escaped, escaped})
 	}
@@ -66,7 +76,7 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 			errors.New("IA_SIGLUS_LIVE_PREWARM_WORK_FAIL")
 	}
 	fallbackCSV := filepath.Join(fallbackDir, "live-ui-options.dat.csv")
-	if err = siglusWriteCSV(fallbackCSV, siglusLiveFallbackChoiceRecords()); err != nil {
+	if err = siglusWriteCSV(fallbackCSV, siglusLiveFallbackUIRecords()); err != nil {
 		return cacheRoot, 0, 0, false, err
 	}
 	if progress != nil {
