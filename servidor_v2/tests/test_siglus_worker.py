@@ -51,6 +51,9 @@ class FakeNeural:
         return [
             text.replace("Thank you for your help.", "Gracias por tu ayuda.")
                 .replace("Hello world.", "Hola mundo.")
+                .replace("Use something she likes", "Usa algo que le guste")
+                .replace("Use something she dislikes", "Usa algo que no le guste")
+                .replace("Volume", "Volumen")
             for text in texts
         ]
 
@@ -92,108 +95,37 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertEqual(neural.calls["en"], 1)
         self.assertEqual(neural.calls["ja"], 0)
 
-    def test_screenshot_confirmed_ui_strings_use_exact_spanish_cache(self):
+    def test_ui_choices_use_the_same_english_opus_path_and_persistent_cache(self):
         memory = FakeMemory()
         neural = FakeNeural()
-        fixed_ui = [
-            ("Use something she likes", "Usa algo que le guste"),
-            ("Use something she dislikes", "Usa algo que no le guste"),
-            ("Volume", "Volumen"),
-            ("Character-specific voices", "Voces específicas por personaje"),
-            ("Only a specific portion of Kotarou voiced lines will be played back.",
-             "Solo se reproducirá una parte específica de las líneas de voz de Kotarou."),
-            ("BGM volume is lowered during voice playback",
-             "El volumen de la música se reduce durante la reproducción de voces."),
-            ("Voice speed", "Velocidad de voz"),
-            ("Enable voice speed adjustment", "Activar el ajuste de velocidad de voz"),
-            ("Voice playback speed can be increased from 1x to 3x.",
-             "La velocidad de reproducción de voz puede aumentarse de 1x a 3x."),
-            ("Playback settings", "Ajustes de reproducción"),
-            ("The voice continues playing when advancing to the next line.",
-             "La voz continúa reproduciéndose al avanzar a la siguiente línea."),
-            ("I could hold a conversation with anyone.", "Podía conversar con cualquiera."),
-            ("Absolutely anyone.", "Absolutamente con cualquiera."),
-            ("I could hold a conversation with anyone.\\nAbsolutely anyone.",
-             "Podía conversar con cualquiera.\\nAbsolutamente con cualquiera."),
-            ("Invert movement direction", "Invertir la dirección del movimiento"),
-            ("Enable/disable scroll inertia", "Activar/desactivar la inercia del desplazamiento"),
-            ("Enable/disable scroll inertia.", "Activar/desactivar la inercia del desplazamiento."),
-            ("Controls", "Controles"),
-            ("Move map", "Mover el mapa"),
-            ("Location", "Ubicación"),
-            ("Events", "Eventos"),
-            ("SCALE", "ESCALA"),
-            ("Scale", "Escala"),
-            ("Change map display size", "Cambiar el tamaño de visualización del mapa"),
-            ("FLICK", "INERCIA"),
-            ("Flick", "Inercia"),
-            ("Toggle scroll inertia when dragging the map", "Activar o desactivar la inercia al arrastrar el mapa"),
-            ("ARROW", "FLECHAS"),
-            ("Arrow", "Flechas"),
-            ("Toggle the onscreen movement arrows on and off", "Mostrar u ocultar las flechas de movimiento en pantalla"),
-            ("KEY", "TECLAS"),
-            ("Key", "Teclas"),
-            ("Invert the directional buttons' movement direction", "Invertir la dirección de movimiento de los botones direccionales"),
-            ("AUTOSKIP", "AVANCE AUTOMÁTICO"),
-            ("Autoskip", "Avance automático"),
-            ("Automatically advance to the next important destination in the story", "Avanzar automáticamente al siguiente destino importante de la historia"),
-            ("HELP", "AYUDA"),
-            ("Help", "Ayuda"),
-            ("Enables skipping while the message skip feature is turned on", "Permite saltar mientras la función de omitir mensajes está activada"),
-            ("Dragging the map on the phone screen will move it around.", "Arrastrar el mapa por la pantalla del teléfono lo moverá."),
-            ("Click on the icon in the destination.", "Pulsa el icono del destino."),
-            ("(more detailed instructions can be found by pressing the HELP button on the phone's screen)", "(puedes consultar instrucciones más detalladas pulsando el botón AYUDA en la pantalla del teléfono)"),
-            ("Dragging the map on the phone screen will move it around.\nClick on the icon in the destination.\n(more detailed instructions can be found by pressing the HELP button on the phone's screen)", "Arrastrar el mapa por la pantalla del teléfono lo moverá.\nPulsa el icono del destino.\n(puedes consultar instrucciones más detalladas pulsando el botón AYUDA en la pantalla del teléfono)"),
-            ("Drag the map on the screen, click the onscreen arrows, or use the directional buttons to move the map around", "Arrastra el mapa por la pantalla, pulsa las flechas en pantalla o usa los botones direccionales para moverlo"),
-            ("Icons might appear whenever you pass over certain areas; clicking on the icon will trigger an event", "Pueden aparecer iconos al pasar por ciertas zonas; al pulsar uno se activará un evento"),
-            ("Back", "Volver"),
-            ("Log", "Registro"),
-            ("Voice", "Voz"),
-            ("V.Spd", "Velocidad"),
-            ("Auto", "Automático"),
-            ("Skip", "Saltar"),
-            ("A.Skip", "Salto auto."),
-            ("Close", "Cerrar"),
-            ("Q.Save", "Guard. ráp."),
-            ("Q.Load", "Carg. ráp."),
-            ("Save", "Guardar"),
-            ("Load", "Cargar"),
-            ("Title", "Título"),
-            ("Quit", "Salir"),
-            ("Memories", "Recuerdos"),
-            ("Config", "Configuración"),
-            ("I thought my pockets were full of happiness,", "Pensé que mis bolsillos estaban llenos de felicidad,"),
-            ("but it turned out they were empty.", "pero resultó que estaban vacíos."),
-            ("I thought my pockets were full of happiness, but it turned out they were empty.",
-             "Pensé que mis bolsillos estaban llenos de felicidad, pero resultó que estaban vacíos."),
-            ("I thought my pockets were full of happiness,\nbut it turned out they were empty.",
-             "Pensé que mis bolsillos estaban llenos de felicidad,\npero resultó que estaban vacíos."),
-            ("That only made sense; I made no effort", "Eso tenía sentido; no hice ningún esfuerzo"),
-            ("to fill them with anything.", "por llenarlos con nada."),
-            ("That only made sense; I made no effort to fill them with anything.",
-             "Eso tenía sentido; no hice ningún esfuerzo por llenarlos con nada."),
-            ("That only made sense; I made no effort\nto fill them with anything.",
-             "Eso tenía sentido; no hice ningún esfuerzo\npor llenarlos con nada."),
+        sources = [
+            "Use something she likes",
+            "Use something she dislikes",
+            "Volume",
         ]
-        result = []
-        for offset in range(0, len(fixed_ui), 6):
-            batch = fixed_ui[offset:offset + 6]
-            result.extend(translate_siglus_batch(
-                neural, memory,
-                [{"id": index, "text": source}
-                 for index, (source, _) in enumerate(batch, offset + 1)],
-            ))
+        result = translate_siglus_batch(
+            neural, memory,
+            [{"id": index, "text": source}
+             for index, source in enumerate(sources, 1)],
+        )
+        expected = [
+            "Usa algo que le guste",
+            "Usa algo que no le guste",
+            "Volumen",
+        ]
         self.assertEqual(
             result,
             [{"id": index, "translated": translated}
-             for index, (_, translated) in enumerate(fixed_ui, 1)],
+             for index, translated in enumerate(expected, 1)],
         )
-        self.assertEqual(neural.calls, {"ja": 0, "en": 0})
-        for source, translated in fixed_ui:
-            live_key = hashlib.sha256(
-                (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0en\\0" + source).encode("utf-8")
+        self.assertEqual(neural.calls, {"ja": 0, "en": 1})
+        self.assertEqual(neural.inputs["en"], sources)
+        self.assertEqual(SIGLUS_CACHE_SCHEMA, "siglus-v2")
+        for source, translated in zip(sources, expected):
+            key = hashlib.sha256(
+                (SIGLUS_CACHE_SCHEMA + "\0" + "en" + "\0" + source).encode("utf-8")
             ).hexdigest()
-            self.assertEqual(memory.get(live_key, "en", source), translated)
+            self.assertEqual(memory.get(key, "en", source), translated)
 
     def test_quoted_english_dialogue_is_translated_and_quote_tokens_are_preserved(self):
         neural = FakeNeural()
@@ -366,7 +298,11 @@ class SiglusWorkerTests(unittest.TestCase):
                 {"id": 2, "translated": " \tUsa algo que no le guste  "},
             ],
         )
-        self.assertEqual(neural.calls, {"ja": 0, "en": 0})
+        self.assertEqual(neural.calls, {"ja": 0, "en": 1})
+        self.assertEqual(
+            neural.inputs["en"],
+            ["Use something she likes", "Use something she dislikes"],
+        )
 
     def test_siglus_worker_protocol_rejects_invalid_utf8(self):
         with self.assertRaisesRegex(ValueError, "IA_SIGLUS_PROTOCOLO_UTF8_INVALIDO"):
