@@ -73,11 +73,12 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
                     memory_factory, translate_batch, quality,
                     legacy_cache_schema: str = "",
                     legacy_excluded_sources=()) -> None:
-    """Translate every captured SIGLUS string through one on-demand OPUS path.
+    """Translate every live-captured SIGLUS string through one on-demand OPUS path.
 
-    Dialogues, names, backlog and rendered UI/SELBTN text use the same pipe,
-    model, quality gate and persistent memory. No UI seeds, scene prewarm,
-    PCK rewriting, or kind-based scheduling occurs at launch.
+    Dialogues, names, backlog and UI text exposed by the renderer use the same
+    pipe, model, quality gate and persistent memory. SELBTN records that the
+    renderer does not expose are prepared by the separate reversible prelaunch
+    step; this sidecar keeps the live text path FIFO and on demand.
     """
     if (os.name != "nt" or not isinstance(pipe_name, str) or
             not pipe_name.startswith("\\\\.\\pipe\\") or not _valid_nonce(nonce)):
