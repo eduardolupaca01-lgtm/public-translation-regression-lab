@@ -23,8 +23,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
             "[IA_SIGLUS_INSTALACION_INICIADA]",
             "[IA_SIGLUS_PAQUETE]",
             "[IA_SIGLUS_LIVE_INSTALANDO]",
-            "[IA_SIGLUS_PREPARACION_INICIADA]",
-            "[IA_SIGLUS_PREPARACION_COMPLETA]",
+            "[IA_SIGLUS_INSTALACION_LISTA]",
         ):
             self.assertIn(marker, source)
 
@@ -34,57 +33,41 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("El hook y OPUS se confirman al iniciar SIGLUS IA.exe.", source)
         self.assertNotIn("[IA_SIGLUS_STATUS_OK] Instalación, launcher, hook y memoria local verificados.", source)
 
-    def test_install_action_prewarms_scene_text_without_modifying_original_pcks(self):
+    def test_install_only_and_launch_time_prewarms_scene_text(self):
         source = UI.read_text(encoding="utf-8")
-        prepare = PREPARE.read_text(encoding="utf-8")
         start = source.index("func iaStartSiglus(")
-        end = source.index("\nfunc iaSiglusFinish(", start)
+        end = source.index("\\nfunc iaSiglusFinish(", start)
         install_action = source[start:end]
         self.assertIn("siglusInstallLiveWithProgress(game, pkg", install_action)
-        self.assertIn("siglusWarmLiveCache(game, pkg", install_action)
-        self.assertIn("[IA_SIGLUS_PREPARACION]", install_action)
-        self.assertIn("siglusLiveWarmBudget = 30 * time.Minute", prepare)
-        self.assertIn("siglusLiveProfileProbeBudget = 60 * time.Second", prepare)
-        self.assertIn("siglusLiveFallbackUIRecords", prepare)
-        for text in (
-            "Use something she likes",
-            "Use something she dislikes",
-            "Invert movement direction",
-            "Enable/disable scroll inertia",
-            "Controls",
-            "Move map",
-            "Location",
-            "Events",
-            "Dragging the map on the phone screen will move it around.",
-            "Click on the icon in the destination.",
-            "more detailed instructions can be found by pressing the HELP button",
-            "Click on the icons to choose your destination",
-            "AUTOSKIP",
-            "Q.Save",
-            "I thought my pockets were full of happiness",
-            "That only made sense; I made no effort",
-        ):
-            self.assertIn(text, prepare)
-        self.assertIn("siglusFindFirstSceneDat", prepare)
-        self.assertIn("siglusProbeTextMapProfile", prepare)
-        self.assertIn('"-x", scene, extractParent', prepare)
-        self.assertIn('"--const-profile", strconv.Itoa(profile), "-m", extracted', prepare)
-        self.assertIn("siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir", prepare)
-        self.assertIn("siglusTranslateMaps(ctx, worker, cacheRoot, work, progress)", prepare)
-        warm = prepare[prepare.index("func siglusWarmLiveCache("):]
-        self.assertNotIn("siglusDetectProfile(", warm)
-        self.assertLess(
-            warm.index('"-x", scene, extractParent'),
-            warm.index("siglusProbeTextMapProfile("),
-        )
+        self.assertIn("[IA_SIGLUS_INSTALACION_LISTA]", install_action)
+        self.assertNotIn("siglusWarmLiveCache(game, pkg", install_action)
+        self.assertIn("escaneo de escenas comenzará al abrir el juego", install_action)
+
+        worker = (ROOT / "worker" / "IATraductora.py").read_text(encoding="utf-8")
+        runtime = (ROOT / "worker" / "siglus_live_runtime.py").read_text(encoding="utf-8")
+        preparation = (ROOT / "worker" / "siglus_live_preparation.py").read_text(encoding="utf-8")
+        protocol = (ROOT / "worker" / "siglus_live_protocol.py").read_text(encoding="utf-8")
+        bridge = (NATIVE / "pipe_bridge.h").read_text(encoding="utf-8")
+
+        self.assertIn('ui_seed_texts=tuple(_SIGLUS_FIXED_EN_UI_TRANSLATIONS)', worker)
+        self.assertIn('"Use something she likes"', worker)
+        self.assertIn('"Use something she dislikes"', worker)
+        self.assertIn("prewarm_siglus_scenes(", runtime)
+        self.assertIn('name="SIGLUS-Scene-Prewarm"', runtime)
+        self.assertIn('["-x", str(scene), str(extract_parent)', preparation)
+        self.assertIn('for profile in range(12)', preparation)
+        self.assertIn('priority[item["kind"]]', preparation)
+        self.assertIn('MAX_SNAPSHOT_ROWS = 200000', protocol)
+        self.assertIn('MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024', protocol)
+        self.assertIn("last_snapshot_poll_", bridge)
+        self.assertIn("snapshot_size_", bridge)
+        self.assertIn("cache_.size() >= 200000", bridge)
+
         siglus = SIGLUS.read_text(encoding="utf-8")
         mapper = siglus[siglus.index("func siglusTranslateMaps("):
-                        siglus.index("\nfunc siglusCountDatFiles(")]
+                        siglus.index("\\nfunc siglusCountDatFiles(")]
         self.assertIn("case 3:", mapper)
         self.assertIn("opciones y etiquetas de interfaz", mapper)
-        self.assertIn("every kind-3 option/UI label", prepare)
-        self.assertIn("never applies, repacks or publishes a PCK", prepare)
-        self.assertNotIn("no extrae ni traduce escenas", source)
 
     def test_first_and_later_dialogue_never_wait_for_opus(self):
         countdown = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
@@ -103,7 +86,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         source = UI.read_text(encoding="utf-8")
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED_PARTIAL" {', source)
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED" {', source)
-        self.assertIn("preparación anticipada completadas", source)
+        self.assertIn("Instalación completada. El escaneo y la traducción de escenas se ejecutarán en segundo plano", source)
         self.assertIn("no se terminó de preparar todas las escenas", source)
 
 
