@@ -50,6 +50,10 @@ class SiglusLiveRuntimeStatusTests(unittest.TestCase):
                 ],
             }
             with patch.object(
+                runtime, "_ordinary_directory", return_value=True
+            ), patch.object(
+                runtime, "_ordinary_file", return_value=True
+            ), patch.object(
                 runtime, "prewarm_siglus_scenes", return_value=summary
             ), patch.object(
                 runtime, "restore_siglus_prelaunch",
