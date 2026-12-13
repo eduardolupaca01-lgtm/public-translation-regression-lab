@@ -35,8 +35,8 @@ const(
     iaWMRenpyDone=0x8004
     iaWMGodotDone=0x8005
     iaWMGodotProgress=0x8006
-    iaWMSiglusProgress=0x8007
-    iaWMSiglusDone=0x8008
+    iaWMSiglusProgress=0x8008
+    iaWMSiglusDone=0x8009
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
