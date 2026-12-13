@@ -560,16 +560,35 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
     g_text_render_original(self, context, draw_mode);
 }
 
-// GDI is a second, independent text path used by some SiglusEngine
-// builds for selection labels and map hints. Keep the original draw call and
-// replace only cache hits; uncached text is queued without blocking the game.
+
+std::size_t BoundedWideLength(LPCWSTR text, int count) {
+    if (!text) return 0;
+    if (count >= 0) {
+        const auto length = static_cast<std::size_t>(count);
+        return length <= kMaxTextChars ? length : 0;
+    }
+    std::size_t length = 0;
+    while (length <= kMaxTextChars && text[length] != L'\\0') ++length;
+    return length <= kMaxTextChars ? length : 0;
+}
+
+bool AnsiToWideText(LPCSTR source, std::size_t length, std::wstring& output) {
+    if (!source || length == 0 || length > kMaxTextChars) return false;
+    const int needed = MultiByteToWideChar(CP_ACP, 0, source,
+        static_cast<int>(length), nullptr, 0);
+    if (needed <= 0 || needed > static_cast<int>(kMaxTextChars)) return false;
+    output.resize(static_cast<std::size_t>(needed));
+    return MultiByteToWideChar(CP_ACP, 0, source,
+        static_cast<int>(length), output.data(), needed) == needed;
+}
+
 bool CaptureGdiText(LPCWSTR source, std::size_t length,
                     bool replacement_allowed, std::wstring& translated) {
     if (!source || length == 0 || length > kMaxTextChars) return false;
 
     CaptureEvent event{};
     if (!ReadMemory(source, event.text, length * sizeof(wchar_t))) return false;
-    event.text[length] = L'\0';
+    event.text[length] = L'\\0';
     event.length = static_cast<std::uint16_t>(length);
     event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
 
@@ -599,7 +618,7 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
     if (!source || length == 0 || length > kMaxTextChars) return;
     CaptureEvent event{};
     if (!ReadMemory(source, event.text, length * sizeof(wchar_t))) return;
-    event.text[length] = L'\0';
+    event.text[length] = L'\\0';
     event.length = static_cast<std::uint16_t>(length);
     event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
     event.translated = 1;
@@ -611,22 +630,63 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
     RefreshStatusOverlay();
 }
 
+bool RecalculateWideAdvances(HDC dc, const std::wstring& translated,
+                             std::vector<INT>& advances) {
+    if (translated.empty() ||
+        translated.size() > static_cast<std::size_t>(INT_MAX)) return false;
+    std::vector<INT> cumulative(translated.size());
+    INT fit = 0;
+    SIZE measured{};
+    if (!GetTextExtentExPointW(
+            dc, translated.c_str(), static_cast<int>(translated.size()),
+            INT_MAX, &fit, cumulative.data(), &measured) ||
+        fit != static_cast<INT>(translated.size())) return false;
+    advances.resize(cumulative.size());
+    INT previous = 0;
+    for (std::size_t index = 0; index < cumulative.size(); ++index) {
+        advances[index] = cumulative[index] - previous;
+        previous = cumulative[index];
+    }
+    return true;
+}
+
 BOOL WINAPI CaptureTextOutW(HDC dc, int x, int y,
                             LPCWSTR text, int count) {
     if (!g_text_out_original) return FALSE;
     if (g_gdi_hook_depth != 0) return g_text_out_original(dc, x, y, text, count);
     ++g_gdi_hook_depth;
 
+    const std::size_t length = BoundedWideLength(text, count);
     std::wstring translated;
-    const bool replace = count > 0 &&
-        CaptureGdiText(text, static_cast<std::size_t>(count), true, translated);
+    const bool replace = length > 0 &&
+        CaptureGdiText(text, length, true, translated);
     const BOOL result = replace
         ? g_text_out_original(dc, x, y, translated.c_str(),
                               static_cast<int>(translated.size()))
         : g_text_out_original(dc, x, y, text, count);
-    if (replace && result) {
-        RecordGdiTextDisplayed(text, static_cast<std::size_t>(count));
-    }
+    if (replace && result) RecordGdiTextDisplayed(text, length);
+    --g_gdi_hook_depth;
+    return result;
+}
+
+BOOL WINAPI CaptureTextOutA(HDC dc, int x, int y,
+                            LPCSTR text, int count) {
+    if (!g_text_out_a_original) return FALSE;
+    if (g_gdi_hook_depth != 0) return g_text_out_a_original(dc, x, y, text, count);
+    ++g_gdi_hook_depth;
+
+    std::wstring wide;
+    const bool decoded = count > 0 && AnsiToWideText(
+        text, static_cast<std::size_t>(count), wide);
+    std::wstring translated;
+    const bool replace = decoded &&
+        CaptureGdiText(wide.c_str(), wide.size(), true, translated) &&
+        g_text_out_original != nullptr;
+    const BOOL result = replace
+        ? g_text_out_original(dc, x, y, translated.c_str(),
+                              static_cast<int>(translated.size()))
+        : g_text_out_a_original(dc, x, y, text, count);
+    if (replace && result) RecordGdiTextDisplayed(wide.c_str(), wide.size());
     --g_gdi_hook_depth;
     return result;
 }
@@ -639,94 +699,294 @@ BOOL WINAPI CaptureExtTextOutW(HDC dc, int x, int y, UINT options,
         return g_ext_text_out_original(dc, x, y, options, rect, text, count, dx);
     ++g_gdi_hook_depth;
 
-    // Glyph-index and two-dimensional PDY draws are not safe to rewrite as
-    // ordinary prose. For horizontal per-character advances, recompute the
-    // translated advances from the active HDC instead of skipping the cache hit.
+    // Glyph-index and two-dimensional PDY draws are not ordinary prose.
     const bool textual = (options & ETO_GLYPH_INDEX) == 0;
     const bool pdy = (options & ETO_PDY) != 0;
-    const bool replacement_allowed = textual && !pdy;
+    const std::size_t length = count <= kMaxTextChars
+        ? static_cast<std::size_t>(count) : 0;
     std::wstring translated;
-    bool replace = textual && count > 0 &&
-        CaptureGdiText(text, static_cast<std::size_t>(count),
-                       replacement_allowed, translated);
+    bool replace = textual && !pdy && length > 0 &&
+        CaptureGdiText(text, length, true, translated);
 
     std::vector<INT> translated_dx;
     const INT* draw_dx = dx;
-    if (replace && dx != nullptr) {
-        std::vector<INT> cumulative(translated.size());
-        INT fit = 0;
-        SIZE measured{};
-        if (translated.size() > static_cast<std::size_t>(INT_MAX) ||
-            !GetTextExtentExPointW(
-                dc, translated.c_str(), static_cast<int>(translated.size()),
-                INT_MAX, &fit, cumulative.data(), &measured) ||
-            fit != static_cast<INT>(translated.size())) {
-            replace = false;
-        } else {
-            translated_dx.resize(cumulative.size());
-            INT previous = 0;
-            for (std::size_t index = 0; index < cumulative.size(); ++index) {
-                translated_dx[index] = cumulative[index] - previous;
-                previous = cumulative[index];
-            }
-            draw_dx = translated_dx.data();
-        }
+    if (replace && dx != nullptr &&
+        !RecalculateWideAdvances(dc, translated, translated_dx)) {
+        replace = false;
     }
+    if (replace && dx != nullptr) draw_dx = translated_dx.data();
 
     const BOOL result = replace
         ? g_ext_text_out_original(dc, x, y, options, rect, translated.c_str(),
                                   static_cast<UINT>(translated.size()), draw_dx)
         : g_ext_text_out_original(dc, x, y, options, rect, text, count, dx);
-    if (replace && result) {
-        RecordGdiTextDisplayed(text, static_cast<std::size_t>(count));
+    if (replace && result) RecordGdiTextDisplayed(text, length);
+    --g_gdi_hook_depth;
+    return result;
+}
+
+BOOL WINAPI CaptureExtTextOutA(HDC dc, int x, int y, UINT options,
+                               const RECT* rect, LPCSTR text, UINT count,
+                               const INT* dx) {
+    if (!g_ext_text_out_a_original) return FALSE;
+    if (g_gdi_hook_depth != 0)
+        return g_ext_text_out_a_original(dc, x, y, options, rect, text, count, dx);
+    ++g_gdi_hook_depth;
+
+    const bool textual = (options & ETO_GLYPH_INDEX) == 0 &&
+                         (options & ETO_PDY) == 0;
+    std::wstring wide;
+    const bool decoded = textual && count > 0 && count <= kMaxTextChars &&
+        AnsiToWideText(text, static_cast<std::size_t>(count), wide);
+    std::wstring translated;
+    bool replace = decoded && g_ext_text_out_original != nullptr &&
+        CaptureGdiText(wide.c_str(), wide.size(), true, translated);
+    std::vector<INT> translated_dx;
+    const INT* draw_dx = dx;
+    if (replace && dx != nullptr &&
+        !RecalculateWideAdvances(dc, translated, translated_dx)) {
+        replace = false;
+    }
+    if (replace && dx != nullptr) draw_dx = translated_dx.data();
+
+    const BOOL result = replace
+        ? g_ext_text_out_original(dc, x, y, options, rect, translated.c_str(),
+                                  static_cast<UINT>(translated.size()), draw_dx)
+        : g_ext_text_out_a_original(dc, x, y, options, rect, text, count, dx);
+    if (replace && result) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    --g_gdi_hook_depth;
+    return result;
+}
+
+int WINAPI CaptureDrawTextW(HDC dc, LPCWSTR text, int count,
+                            LPRECT rect, UINT format) {
+    if (!g_draw_text_w_original) return 0;
+    if (g_gdi_hook_depth != 0)
+        return g_draw_text_w_original(dc, text, count, rect, format);
+    ++g_gdi_hook_depth;
+
+    const std::size_t length = BoundedWideLength(text, count);
+    std::wstring translated;
+    const bool replace = length > 0 &&
+        CaptureGdiText(text, length, true, translated);
+    const int result = replace
+        ? g_draw_text_w_original(dc, translated.c_str(),
+              static_cast<int>(translated.size()), rect, format)
+        : g_draw_text_w_original(dc, text, count, rect, format);
+    if (replace && result > 0) RecordGdiTextDisplayed(text, length);
+    --g_gdi_hook_depth;
+    return result;
+}
+
+int WINAPI CaptureDrawTextA(HDC dc, LPCSTR text, int count,
+                            LPRECT rect, UINT format) {
+    if (!g_draw_text_a_original) return 0;
+    if (g_gdi_hook_depth != 0)
+        return g_draw_text_a_original(dc, text, count, rect, format);
+    ++g_gdi_hook_depth;
+
+    std::wstring wide;
+    const bool decoded = count != 0 && AnsiToWideText(
+        text, count < 0 ? (text ? std::strlen(text) : 0)
+                        : static_cast<std::size_t>(count), wide);
+    std::wstring translated;
+    const bool replace = decoded && g_draw_text_w_original != nullptr &&
+        CaptureGdiText(wide.c_str(), wide.size(), true, translated);
+    const int result = replace
+        ? g_draw_text_w_original(dc, translated.c_str(),
+              static_cast<int>(translated.size()), rect, format)
+        : g_draw_text_a_original(dc, text, count, rect, format);
+    if (replace && result > 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    --g_gdi_hook_depth;
+    return result;
+}
+
+int WINAPI CaptureDrawTextExW(HDC dc, LPWSTR text, int count,
+                              LPRECT rect, UINT format,
+                              LPDRAWTEXTPARAMS params) {
+    if (!g_draw_text_ex_w_original) return 0;
+    if (g_gdi_hook_depth != 0)
+        return g_draw_text_ex_w_original(dc, text, count, rect, format, params);
+    ++g_gdi_hook_depth;
+
+    const std::size_t length = BoundedWideLength(text, count);
+    std::wstring translated;
+    const bool replace = length > 0 &&
+        CaptureGdiText(text, length, true, translated);
+    std::vector<wchar_t> buffer;
+    int result = 0;
+    if (replace) {
+        const std::size_t extra = (format & DT_MODIFYSTRING) != 0 ? 5 : 1;
+        buffer.assign(translated.begin(), translated.end());
+        buffer.resize(translated.size() + extra, L'\\0');
+        result = g_draw_text_ex_w_original(dc, buffer.data(),
+            static_cast<int>(translated.size()), rect, format, params);
+        if (result > 0) RecordGdiTextDisplayed(text, length);
+    } else {
+        result = g_draw_text_ex_w_original(dc, text, count, rect, format, params);
     }
     --g_gdi_hook_depth;
     return result;
 }
 
+int WINAPI CaptureDrawTextExA(HDC dc, LPSTR text, int count,
+                              LPRECT rect, UINT format,
+                              LPDRAWTEXTPARAMS params) {
+    if (!g_draw_text_ex_a_original) return 0;
+    if (g_gdi_hook_depth != 0)
+        return g_draw_text_ex_a_original(dc, text, count, rect, format, params);
+    ++g_gdi_hook_depth;
+
+    std::wstring wide;
+    const std::size_t length = count < 0
+        ? (text ? std::strlen(text) : 0)
+        : static_cast<std::size_t>(count);
+    const bool decoded = count != 0 && AnsiToWideText(text, length, wide);
+    std::wstring translated;
+    const bool replace = decoded && g_draw_text_ex_w_original != nullptr &&
+        CaptureGdiText(wide.c_str(), wide.size(), true, translated);
+    std::vector<wchar_t> buffer;
+    int result = 0;
+    if (replace) {
+        const std::size_t extra = (format & DT_MODIFYSTRING) != 0 ? 5 : 1;
+        buffer.assign(translated.begin(), translated.end());
+        buffer.resize(translated.size() + extra, L'\\0');
+        result = g_draw_text_ex_w_original(dc, buffer.data(),
+            static_cast<int>(translated.size()), rect, format, params);
+        if (result > 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    } else {
+        result = g_draw_text_ex_a_original(dc, text, count, rect, format, params);
+    }
+    --g_gdi_hook_depth;
+    return result;
+}
+
+LONG WINAPI CaptureTabbedTextOutW(HDC dc, int x, int y, LPCWSTR text,
+                                  int count, int tabStopCount,
+                                  const INT* tabStops, int tabOrigin) {
+    if (!g_tabbed_text_out_w_original) return 0;
+    if (g_gdi_hook_depth != 0)
+        return g_tabbed_text_out_w_original(
+            dc, x, y, text, count, tabStopCount, tabStops, tabOrigin);
+    ++g_gdi_hook_depth;
+
+    const std::size_t length = BoundedWideLength(text, count);
+    std::wstring translated;
+    const bool replace = length > 0 &&
+        CaptureGdiText(text, length, true, translated);
+    const LONG result = replace
+        ? g_tabbed_text_out_w_original(dc, x, y, translated.c_str(),
+              static_cast<int>(translated.size()), tabStopCount, tabStops, tabOrigin)
+        : g_tabbed_text_out_w_original(
+              dc, x, y, text, count, tabStopCount, tabStops, tabOrigin);
+    if (replace && result != GDI_ERROR) RecordGdiTextDisplayed(text, length);
+    --g_gdi_hook_depth;
+    return result;
+}
+
+LONG WINAPI CaptureTabbedTextOutA(HDC dc, int x, int y, LPCSTR text,
+                                  int count, int tabStopCount,
+                                  const INT* tabStops, int tabOrigin) {
+    if (!g_tabbed_text_out_a_original) return 0;
+    if (g_gdi_hook_depth != 0)
+        return g_tabbed_text_out_a_original(
+            dc, x, y, text, count, tabStopCount, tabStops, tabOrigin);
+    ++g_gdi_hook_depth;
+
+    std::wstring wide;
+    const bool decoded = count > 0 && AnsiToWideText(
+        text, static_cast<std::size_t>(count), wide);
+    std::wstring translated;
+    const bool replace = decoded && g_tabbed_text_out_w_original != nullptr &&
+        CaptureGdiText(wide.c_str(), wide.size(), true, translated);
+    const LONG result = replace
+        ? g_tabbed_text_out_w_original(dc, x, y, translated.c_str(),
+              static_cast<int>(translated.size()), tabStopCount, tabStops, tabOrigin)
+        : g_tabbed_text_out_a_original(
+              dc, x, y, text, count, tabStopCount, tabStops, tabOrigin);
+    if (replace && result != GDI_ERROR) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    --g_gdi_hook_depth;
+    return result;
+}
+
+bool InstallGdiExport(HMODULE module, const char* name,
+                      LPVOID detour, LPVOID* original) {
+    if (!module || !name || !detour || !original) return false;
+    const auto target = reinterpret_cast<LPVOID>(GetProcAddress(module, name));
+    if (!target) return false;
+    if (MH_CreateHook(target, detour, original) != MH_OK) return false;
+    if (MH_EnableHook(target) != MH_OK) {
+        MH_RemoveHook(target);
+        *original = nullptr;
+        return false;
+    }
+    return true;
+}
+
 void InstallGdiTextHooks() {
     HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
     if (!gdi) gdi = LoadLibraryW(L"gdi32.dll");
-    if (!gdi) {
-        WriteStatus("gdi_text_hook_unavailable", "gdi32_not_loaded", 0, 0);
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    if (!user) user = LoadLibraryW(L"user32.dll");
+    if (!gdi || !user) {
+        WriteStatus("ui_text_hook_unavailable", "gdi32_or_user32_not_loaded", 0, 0);
         return;
     }
 
-    const auto text_out = reinterpret_cast<void*>(GetProcAddress(gdi, "TextOutW"));
-    if (text_out) {
-        LPVOID original = nullptr;
-        if (MH_CreateHook(text_out, reinterpret_cast<void*>(&CaptureTextOutW),
-                          &original) == MH_OK) {
-            g_text_out_original = reinterpret_cast<TextOutWFunction>(original);
-            if (MH_EnableHook(text_out) != MH_OK) {
-                MH_RemoveHook(text_out);
-                g_text_out_original = nullptr;
-            }
-        }
-    }
+    int installed = 0;
+    installed += InstallGdiExport(gdi, "TextOutW",
+        reinterpret_cast<LPVOID>(&CaptureTextOutW),
+        reinterpret_cast<LPVOID*>(&g_text_out_original));
+    installed += InstallGdiExport(gdi, "TextOutA",
+        reinterpret_cast<LPVOID>(&CaptureTextOutA),
+        reinterpret_cast<LPVOID*>(&g_text_out_a_original));
+    installed += InstallGdiExport(gdi, "ExtTextOutW",
+        reinterpret_cast<LPVOID>(&CaptureExtTextOutW),
+        reinterpret_cast<LPVOID*>(&g_ext_text_out_original));
+    installed += InstallGdiExport(gdi, "ExtTextOutA",
+        reinterpret_cast<LPVOID>(&CaptureExtTextOutA),
+        reinterpret_cast<LPVOID*>(&g_ext_text_out_a_original));
 
-    const auto ext_text_out = reinterpret_cast<void*>(
-        GetProcAddress(gdi, "ExtTextOutW"));
-    if (ext_text_out) {
-        LPVOID original = nullptr;
-        if (MH_CreateHook(ext_text_out,
-                          reinterpret_cast<void*>(&CaptureExtTextOutW),
-                          &original) == MH_OK) {
-            g_ext_text_out_original = reinterpret_cast<ExtTextOutWFunction>(original);
-            if (MH_EnableHook(ext_text_out) != MH_OK) {
-                MH_RemoveHook(ext_text_out);
-                g_ext_text_out_original = nullptr;
-            }
-        }
-    }
+    installed += InstallGdiExport(user, "DrawTextW",
+        reinterpret_cast<LPVOID>(&CaptureDrawTextW),
+        reinterpret_cast<LPVOID*>(&g_draw_text_w_original));
+    installed += InstallGdiExport(user, "DrawTextA",
+        reinterpret_cast<LPVOID>(&CaptureDrawTextA),
+        reinterpret_cast<LPVOID*>(&g_draw_text_a_original));
+    installed += InstallGdiExport(user, "DrawTextExW",
+        reinterpret_cast<LPVOID>(&CaptureDrawTextExW),
+        reinterpret_cast<LPVOID*>(&g_draw_text_ex_w_original));
+    installed += InstallGdiExport(user, "DrawTextExA",
+        reinterpret_cast<LPVOID>(&CaptureDrawTextExA),
+        reinterpret_cast<LPVOID*>(&g_draw_text_ex_a_original));
 
-    if (g_text_out_original || g_ext_text_out_original) {
+    bool tabbed = InstallGdiExport(user, "TabbedTextOutW",
+        reinterpret_cast<LPVOID>(&CaptureTabbedTextOutW),
+        reinterpret_cast<LPVOID*>(&g_tabbed_text_out_w_original));
+    if (!tabbed) {
+        tabbed = InstallGdiExport(gdi, "TabbedTextOutW",
+            reinterpret_cast<LPVOID>(&CaptureTabbedTextOutW),
+            reinterpret_cast<LPVOID*>(&g_tabbed_text_out_w_original));
+    }
+    installed += tabbed ? 1 : 0;
+    tabbed = InstallGdiExport(user, "TabbedTextOutA",
+        reinterpret_cast<LPVOID>(&CaptureTabbedTextOutA),
+        reinterpret_cast<LPVOID*>(&g_tabbed_text_out_a_original));
+    if (!tabbed) {
+        tabbed = InstallGdiExport(gdi, "TabbedTextOutA",
+            reinterpret_cast<LPVOID>(&CaptureTabbedTextOutA),
+            reinterpret_cast<LPVOID*>(&g_tabbed_text_out_a_original));
+    }
+    installed += tabbed ? 1 : 0;
+
+    if (installed > 0) {
         InterlockedExchange(&g_gdi_text_hook_installed, 1);
-        WriteStatus("gdi_text_hook_installed",
-            "async_textoutw_and_exttextoutw_ui_fallback_enabled", 0, 0);
+        WriteStatus("ui_text_hooks_installed",
+            "textout_exttextout_drawtext_drawtextex_and_tabbedtextout_ansi_unicode",
+            0, static_cast<std::size_t>(installed));
     } else {
-        WriteStatus("gdi_text_hook_unavailable",
-            "textoutw_and_exttextoutw_hooks_not_available", 0, 0);
+        WriteStatus("ui_text_hook_unavailable",
+            "no_supported_gdi_or_user32_text_export_was_hooked", 0, 0);
     }
 }
 
