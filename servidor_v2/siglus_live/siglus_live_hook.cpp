@@ -804,7 +804,7 @@ int WINAPI CaptureDrawTextW(HDC dc, LPCWSTR text, int count,
         buffer.resize(translated.size() + extra, L'\\0');
         result = g_draw_text_w_original(dc, buffer.data(),
             static_cast<int>(translated.size()), rect, format);
-        if (result > 0) RecordGdiTextDisplayed(text, length);
+        if (result > 0 && (format & DT_CALCRECT) == 0) RecordGdiTextDisplayed(text, length);
     } else {
         result = g_draw_text_w_original(dc, text, count, rect, format);
     }
@@ -833,7 +833,7 @@ int WINAPI CaptureDrawTextA(HDC dc, LPCSTR text, int count,
         buffer.resize(translated.size() + extra, L'\\0');
         result = g_draw_text_w_original(dc, buffer.data(),
             static_cast<int>(translated.size()), rect, format);
-        if (result > 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+        if (result > 0 && (format & DT_CALCRECT) == 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
     } else {
         result = g_draw_text_a_original(dc, text, count, rect, format);
     }
@@ -861,7 +861,7 @@ int WINAPI CaptureDrawTextExW(HDC dc, LPWSTR text, int count,
         buffer.resize(translated.size() + extra, L'\\0');
         result = g_draw_text_ex_w_original(dc, buffer.data(),
             static_cast<int>(translated.size()), rect, format, params);
-        if (result > 0) RecordGdiTextDisplayed(text, length);
+        if (result > 0 && (format & DT_CALCRECT) == 0) RecordGdiTextDisplayed(text, length);
     } else {
         result = g_draw_text_ex_w_original(dc, text, count, rect, format, params);
     }
@@ -891,7 +891,7 @@ int WINAPI CaptureDrawTextExA(HDC dc, LPSTR text, int count,
         buffer.resize(translated.size() + extra, L'\\0');
         result = g_draw_text_ex_w_original(dc, buffer.data(),
             static_cast<int>(translated.size()), rect, format, params);
-        if (result > 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+        if (result > 0 && (format & DT_CALCRECT) == 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
     } else {
         result = g_draw_text_ex_a_original(dc, text, count, rect, format, params);
     }
