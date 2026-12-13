@@ -7,11 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
-var siglusLiveWarmBudget = 10 * time.Minute
-var siglusLiveProfileProbeBudget = 2 * time.Minute
+var siglusLiveWarmBudget = 30 * time.Minute
+var siglusLiveProfileProbeBudget = 60 * time.Second
 
 // These exact UI labels were confirmed in the user's Rewrite+ screenshots.
 // Seed them before scene scanning so every visible map control and choice is
@@ -80,10 +81,82 @@ func siglusLiveFallbackUIRecords() [][]string {
 	return records
 }
 
+func siglusFindFirstSceneDat(root string) (string, error) {
+	selected := ""
+	var selectedSize int64 = -1
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return errors.New("IA_SIGLUS_DAT_ENUMERACION_FALLO")
+		}
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".dat") {
+			return nil
+		}
+		base := strings.ToLower(entry.Name())
+		if base == "gameexe.dat" || base == "暗号.dat" || base == "key.dat" {
+			return nil
+		}
+		info, statErr := os.Lstat(path)
+		if statErr != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("IA_SIGLUS_DAT_ARCHIVO_INVALIDO")
+		}
+		if selected == "" || info.Size() < selectedSize {
+			selected = path
+			selectedSize = info.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if selected == "" {
+		return "", errors.New("IA_SIGLUS_ESCENA_DAT_NO_ENCONTRADA")
+	}
+	return selected, nil
+}
+
+// Probe only the text-map export needed by the translator. The old full
+// round-trip test compiled and payload-compared the entire PCK for every
+// profile, which is unnecessary for reading strings and can be very slow.
+func siglusProbeTextMapProfile(ctx context.Context, cli, workDir, sampleDat, engineEXE string) (int, error) {
+	profiles := []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+	csvPath := sampleDat + ".csv"
+	for _, profile := range profiles {
+		if ctx.Err() != nil {
+			return -1, ctx.Err()
+		}
+		if info, statErr := os.Lstat(csvPath); statErr == nil {
+			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+				return -1, errors.New("IA_SIGLUS_MAPA_CSV_INVALIDO")
+			}
+			if removeErr := os.Remove(csvPath); removeErr != nil {
+				return -1, errors.New("IA_SIGLUS_MAPA_CSV_LIMPIEZA_FALLO")
+			}
+		} else if !os.IsNotExist(statErr) {
+			return -1, errors.New("IA_SIGLUS_MAPA_CSV_NO_INSPECCIONABLE")
+		}
+		_, probeErr := siglusRunTool(ctx, cli, workDir,
+			"--const-profile", strconv.Itoa(profile), "-m", sampleDat,
+			"--angou", engineEXE)
+		if probeErr != nil {
+			continue
+		}
+		records, readErr := siglusReadCSV(csvPath)
+		if readErr == nil && len(records) > 0 {
+			return profile, nil
+		}
+		_ = os.Remove(csvPath)
+	}
+	if ctx.Err() != nil {
+		return -1, ctx.Err()
+	}
+	return -1, errors.New("IA_SIGLUS_TEXTMAP_PROFILE_NOT_FOUND")
+}
+
 // siglusWarmLiveCache prepares the per-game translation memory for an already
 // installed LIVE sidecar. It extracts and reads original Scene*.pck files into
 // a disposable cache workspace; it never applies, repacks or publishes a PCK
 // or replaces the EXE.
+
 func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(string)) (
 	cacheRoot string, translated, rejected int, timedOut bool, err error,
 ) {
@@ -108,9 +181,9 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 	}
 	defer os.RemoveAll(work)
 
-	// Seed the two screenshot-confirmed selection labels before the expensive
-	// Scene*.pck profile round-trip probe. Even if profile detection is slow or
-	// unsupported for this game build, these exact options are already cached.
+	// Seed the screenshot-confirmed controls and choices immediately. They are
+	// cached before touching a PCK, so even an unsupported scene profile cannot
+	// leave these known options waiting for a future OPUS request.
 	fallbackDir := filepath.Join(work, "ui-fallback")
 	if err = os.Mkdir(fallbackDir, 0700); err != nil {
 		return cacheRoot, 0, 0, false,
@@ -121,7 +194,7 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 		return cacheRoot, 0, 0, false, err
 	}
 	if progress != nil {
-		progress("Preparación SIGLUS: traduciendo primero las dos opciones de selección confirmadas.")
+		progress("Preparación SIGLUS: guardando primero todas las opciones, controles y etiquetas conocidas.")
 	}
 	n, bad, fallbackErr := siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir, progress)
 	translated += n
@@ -133,27 +206,75 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 		return cacheRoot, translated, rejected, false, fallbackErr
 	}
 
-	selectedProfile := -1
-	for _, scene := range detection.ScenePCKs {
+	partial := false
+	for index, scene := range detection.ScenePCKs {
 		if ctx.Err() != nil {
-			return cacheRoot, translated, rejected, true, nil
+			partial = true
+			break
+		}
+		name := filepath.Base(scene)
+		extractParent := filepath.Join(work, fmt.Sprintf("extract-%02d", index+1))
+		if err = os.Mkdir(extractParent, 0700); err != nil {
+			return cacheRoot, translated, rejected, false,
+				errors.New("IA_SIGLUS_LIVE_PREWARM_EXTRACT_FAIL")
 		}
 		if progress != nil {
-			progress("Preparación SIGLUS: verificando el perfil de " + filepath.Base(scene) +
-				" (perfil 0 rápido y respaldo automático; límite 2 minutos).")
+			progress(fmt.Sprintf("Preparación SIGLUS: extrayendo %s sin modificar el paquete original.", name))
+		}
+		// PCK extraction does not require a compiler profile. Extract first;
+		// profile detection is only needed by the subsequent text-map export.
+		if _, err = siglusRunTool(ctx, cli, work, "-x", scene, extractParent,
+			"--angou", detection.EngineEXE); err != nil {
+			if ctx.Err() != nil {
+				partial = true
+				break
+			}
+			if progress != nil {
+				progress("Preparación SIGLUS parcial: no se pudo extraer " + name + "; se conserva la memoria ya guardada.")
+			}
+			partial = true
+			continue
+		}
+		extracted, extractErr := siglusFindExtractDir(extractParent)
+		if extractErr != nil {
+			if progress != nil {
+				progress("Preparación SIGLUS parcial: no se encontró la extracción de " + name + ".")
+			}
+			partial = true
+			continue
+		}
+		datCount, countErr := siglusCountDatFiles(extracted)
+		if countErr != nil || datCount == 0 {
+			if progress != nil {
+				progress("Preparación SIGLUS parcial: " + name + " no contiene escenas DAT exportables.")
+			}
+			partial = true
+			continue
+		}
+		sampleDat, sampleErr := siglusFindFirstSceneDat(extracted)
+		if sampleErr != nil {
+			if progress != nil {
+				progress("Preparación SIGLUS parcial: no se encontró una escena DAT de prueba en " + name + ".")
+			}
+			partial = true
+			continue
 		}
 
+		if progress != nil {
+			progress("Preparación SIGLUS: comprobando perfiles mediante exportación DAT ligera de " + filepath.Base(sampleDat) + " (máximo 60 segundos).")
+		}
 		profileCtx, profileCancel := context.WithTimeout(ctx, siglusLiveProfileProbeBudget)
 		type profileResult struct {
 			profile int
 			err     error
 		}
 		result := make(chan profileResult, 1)
-		go func(scenePath string) {
-			profile, profileErr := siglusDetectProfile(profileCtx, cli, work, scenePath)
+		go func() {
+			profile, profileErr := siglusProbeTextMapProfile(
+				profileCtx, cli, work, sampleDat, detection.EngineEXE,
+			)
 			result <- profileResult{profile: profile, err: profileErr}
-		}(scene)
-
+		}()
 		ticker := time.NewTicker(15 * time.Second)
 		var profile int
 		var profileErr error
@@ -165,7 +286,7 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 				waiting = false
 			case <-ticker.C:
 				if progress != nil {
-					progress("Preparación SIGLUS: el análisis de perfil sigue activo; la memoria de las opciones ya está guardada.")
+					progress("Preparación SIGLUS: exportación de texto DAT en curso; las opciones conocidas ya están guardadas.")
 				}
 			case <-profileCtx.Done():
 				profileErr = profileCtx.Err()
@@ -174,81 +295,51 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 		}
 		ticker.Stop()
 		profileCancel()
-
 		if profileErr != nil {
 			if progress != nil {
-				progress("Preparación SIGLUS parcial: no se confirmó el perfil de " +
-					filepath.Base(scene) + "; las dos opciones ya están en memoria y los diálogos seguirán bajo demanda.")
+				progress("Preparación SIGLUS parcial: no se pudo validar el perfil de texto de " +
+					name + "; las opciones conocidas permanecen en memoria.")
 			}
-			// A profile probe must never hold the installation indefinitely.
-			// The live hook remains usable for on-demand dialogue translation.
-			return cacheRoot, translated, rejected, true, nil
+			partial = true
+			continue
 		}
-		if selectedProfile == -1 {
-			selectedProfile = profile
-		} else if selectedProfile != profile {
-			if progress != nil {
-				progress("Preparación SIGLUS parcial: los paquetes Scene*.pck usan perfiles distintos; se conserva la memoria ya creada.")
+
+		if progress != nil {
+			progress(fmt.Sprintf("Preparación SIGLUS: exportando todas las opciones y diálogos de %s con perfil %d.", name, profile))
+		}
+		if _, mapErr := siglusRunTool(ctx, cli, work,
+			"--const-profile", strconv.Itoa(profile), "-m", extracted,
+			"--angou", detection.EngineEXE); mapErr != nil {
+			if ctx.Err() != nil {
+				partial = true
+				break
 			}
-			return cacheRoot, translated, rejected, true, nil
+			if progress != nil {
+				progress("Preparación SIGLUS parcial: algunos DAT de " + name + " no pudieron exportarse; se traducirán los mapas disponibles.")
+			}
+			partial = true
 		}
 	}
-	if selectedProfile == -1 {
+
+	if ctx.Err() != nil {
+		return cacheRoot, translated, rejected, true, nil
+	}
+	// Translate all extracted maps together. siglusTranslateMaps prioritizes
+	// every kind-3 option/UI label across all scenes before dialogue and names.
+	n, bad, translateErr := siglusTranslateMaps(ctx, worker, cacheRoot, work, progress)
+	translated += n
+	rejected += bad
+	if ctx.Err() != nil {
+		return cacheRoot, translated, rejected, true, nil
+	}
+	if translateErr != nil {
+		return cacheRoot, translated, rejected, false, translateErr
+	}
+	if partial {
 		if progress != nil {
-			progress("Preparación SIGLUS parcial: no se detectó un perfil de escena; se conserva la memoria de las opciones.")
+			progress("Preparación SIGLUS parcial: algunas escenas no pudieron exportarse; las opciones disponibles y la memoria local se conservaron.")
 		}
 		return cacheRoot, translated, rejected, true, nil
 	}
-
-	profileArg := strconv.Itoa(selectedProfile)
-	for index, scene := range detection.ScenePCKs {
-		if ctx.Err() != nil {
-			return cacheRoot, translated, rejected, true, nil
-		}
-		name := filepath.Base(scene)
-		extractParent := filepath.Join(work, fmt.Sprintf("extract-%02d", index+1))
-		if err = os.Mkdir(extractParent, 0700); err != nil {
-			return cacheRoot, translated, rejected, false,
-				errors.New("IA_SIGLUS_LIVE_PREWARM_EXTRACT_FAIL")
-		}
-		if progress != nil {
-			progress(fmt.Sprintf("Preparación SIGLUS: leyendo %s sin modificarlo.", name))
-		}
-		if _, err = siglusRunTool(ctx, cli, work, "-x", scene, extractParent,
-			"--angou", detection.EngineEXE); err != nil {
-			if ctx.Err() != nil {
-				return cacheRoot, translated, rejected, true, nil
-			}
-			return cacheRoot, translated, rejected, false, err
-		}
-		extracted, extractErr := siglusFindExtractDir(extractParent)
-		if extractErr != nil {
-			return cacheRoot, translated, rejected, false, extractErr
-		}
-		datCount, countErr := siglusCountDatFiles(extracted)
-		if countErr != nil || datCount == 0 {
-			return cacheRoot, translated, rejected, false,
-				errors.New("IA_SIGLUS_ESCENAS_DAT_NO_ENCONTRADAS")
-		}
-		if _, err = siglusRunTool(ctx, cli, work, "--const-profile", profileArg,
-			"-m", extracted, "--angou", detection.EngineEXE); err != nil {
-			if ctx.Err() != nil {
-				return cacheRoot, translated, rejected, true, nil
-			}
-			return cacheRoot, translated, rejected, false, err
-		}
-		n, bad, translateErr := siglusTranslateMaps(ctx, worker, cacheRoot, extracted, progress)
-		translated += n
-		rejected += bad
-		if ctx.Err() != nil {
-			// Completed OPUS batches have already been committed to SQLite.
-			// The native worker will snapshot those rows on game startup.
-			return cacheRoot, translated, rejected, true, nil
-		}
-		if translateErr != nil {
-			return cacheRoot, translated, rejected, false, translateErr
-		}
-	}
-
 	return cacheRoot, translated, rejected, false, nil
 }
