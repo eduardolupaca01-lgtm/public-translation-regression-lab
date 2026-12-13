@@ -180,7 +180,7 @@ def write_cache_snapshot(memory, live_root: Path, nonce: str, quality, *,
             # SQLite under the v1 key namespace. Do not publish those stale
             # rows to the native hook; the live worker will ask OPUS for them.
             # Once OPUS writes a v2 row for the same source, it is eligible.
-            if legacy_cache_schema and source in excluded_sources:
+            if legacy_cache_schema and source.strip() in excluded_sources:
                 legacy_key = hashlib.sha256(
                     (legacy_cache_schema + "\0live-full\0" + language + "\0" + source).encode("utf-8")
                 ).hexdigest()
