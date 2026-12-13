@@ -33,12 +33,16 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("SIGLUS_LIVE_ORIGINAL_THREAD_RESUME_FAILED", source)
         self.assertIn("SIGLUS_LIVE_LOADLIBRARY_OWNER_NOT_IN_TARGET", source)
 
-    def test_hook_falls_back_to_dialogue_and_logs_first_wait(self):
+    def test_hook_falls_back_to_dialogue_without_waiting_for_opus(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         self.assertIn("role == ia::siglus_live::TextRole::unknown", hook)
         self.assertIn("unclassified_add_msg_callsite_treated_as_dialogue", hook)
-        self.assertIn("first_dialogue_wait_started", hook)
-        self.assertIn("first_dialogue_translation_timeout", hook)
+        self.assertIn("g_live.Submit(event.sequence, role, event.text, event.length);", hook)
+        self.assertNotIn("WaitForFirstDialogueTranslation", hook)
+        self.assertNotIn("first_dialogue_wait_started", hook)
+        capture = hook[hook.index("void __fastcall CaptureAddMsg"):
+                       hook.index("void __fastcall CaptureTextRender")]
+        self.assertNotIn("Sleep(", capture)
         self.assertIn("capture_string_unreadable", hook)
 
     def test_f10_expands_a_live_diagnostics_panel_without_hiding_indicator(self):
@@ -56,7 +60,8 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("std::uint32_t unclassified", countdown)
         self.assertIn("g_unknown_role_count", (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8"))
         self.assertIn("WS_EX_NOACTIVATE", countdown)
-        self.assertIn("IA Traductora: %lu s | F10", countdown)
+        self.assertIn("IA Traductora | F10", countdown)
+        self.assertNotIn("IA Traductora: %lu s | F10", countdown)
         self.assertNotIn("state.visible = !state.visible", countdown)
 
     def test_high_level_ui_text_renderer_hook_is_registered(self):
@@ -104,18 +109,19 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("else if (translatable && !translated_ready)", hook)
         self.assertIn("bool IsPending(", bridge)
         self.assertIn("if (!is_pending(event.text, event.length)) return false;", countdown)
+        self.assertNotIn("WaitForFirstDialogueTranslation", countdown)
+        self.assertNotIn("WaitForFirstDialogueTranslation", hook)
         self.assertIn("IsTranslatableCodepoint", text_filter)
 
-    def test_later_uncached_messages_do_not_block_game_thread(self):
+    def test_uncached_messages_never_block_the_game_thread(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        branch_marker = "} else if (translatable && !translated_ready) {"
-        self.assertIn(branch_marker, hook)
-        later_branch = hook.split(branch_marker, 1)[1].split("\n        }", 1)[0]
-        self.assertIn("g_live.Submit(event.sequence, role, event.text, event.length);", later_branch)
-        self.assertNotIn("WaitForLiveTranslation", later_branch)
-        self.assertNotIn("Sleep(", later_branch)
-        self.assertIn("WaitForFirstDialogueTranslation", hook)
-        self.assertIn("first_dialogue_wait_started", hook)
+        capture = hook[hook.index("void __fastcall CaptureAddMsg"):
+                       hook.index("void __fastcall CaptureTextRender")]
+        self.assertIn("if (translatable && !translated_ready)", capture)
+        self.assertIn("g_live.Submit(event.sequence, role, event.text, event.length);", capture)
+        self.assertNotIn("WaitForLiveTranslation", capture)
+        self.assertNotIn("WaitForFirstDialogueTranslation", capture)
+        self.assertNotIn("Sleep(", capture)
 
     def test_quoted_prose_is_not_filtered_as_punctuation(self):
         test = (NATIVE / "text_filter_test.cpp").read_text(encoding="utf-8")
