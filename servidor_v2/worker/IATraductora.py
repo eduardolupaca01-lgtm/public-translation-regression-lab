@@ -217,6 +217,12 @@ class TranslationMemory:
 SIGLUS_MAX_TEXT=100000
 SIGLUS_CHUNK_CHARS=160
 SIGLUS_CACHE_SCHEMA='siglus-v1'
+# Exact Spanish choices confirmed by the user's in-game screenshot. Keep these
+# deterministic so the first rendered selection never depends on model drift.
+_SIGLUS_FIXED_EN_UI_TRANSLATIONS = {
+    "Use something she likes": "Usa algo que le guste",
+    "Use something she dislikes": "Usa algo que no le guste",
+}
 _SIGLUS_PLACEHOLDER_RE=re.compile(
     r"\r\n|\r|\n|\t|\\\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|"
     r"\\.|%[0-9]*\$?[+#0\- ]*(?:[0-9]+)?(?:\.[0-9]+)?[hlLzjt]*[diuoxXfFeEgGaAcspn%]|"
@@ -493,6 +499,16 @@ def translate_siglus_batch(neural,memory,items):
     pending_lookup={}
 
     for ident,source in normalized:
+        fixed_translation = _SIGLUS_FIXED_EN_UI_TRANSLATIONS.get(source)
+        if fixed_translation is not None:
+            fixed_key = hashlib.sha256(
+                (SIGLUS_CACHE_SCHEMA + "\\0en\\0" + source).encode("utf-8")
+            ).hexdigest()
+            if memory.put(fixed_key, "en", source, fixed_translation):
+                segments_by_id[ident] = [{"translated": fixed_translation, "glue": ""}]
+            else:
+                segments_by_id[ident] = [{"piece": {"error": "IA_SIGLUS_CACHE_RECHAZADA"}}]
+            continue
         segments=[]
         for chunk,glue in _split_siglus_text(source):
             for is_placeholder,run in _split_siglus_placeholders(chunk):
