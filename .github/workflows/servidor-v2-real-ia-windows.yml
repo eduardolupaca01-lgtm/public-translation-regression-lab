@@ -170,6 +170,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_RUNTIME_TEST_FAIL" }
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_ui.py' -v
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_UI_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_pck_patch.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_PCK_PATCH_TEST_FAIL" }
       - name: Siglus beta preflight - Go package, PE, SceneEN, overlay and multi-pack regression
         shell: pwsh
         run: |
