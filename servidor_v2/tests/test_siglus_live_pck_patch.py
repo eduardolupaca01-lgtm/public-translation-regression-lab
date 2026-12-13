@@ -122,6 +122,8 @@ class SiglusLivePckPatchTests(unittest.TestCase):
                     "siglus_live_launcher.cpp").read_text(encoding="utf-8")
         self.assertIn("--siglus-live-prelaunch", worker)
         self.assertIn("patch_scene_pcks=True", runtime)
+        self.assertIn("only_kinds={3}", runtime)
+        self.assertIn("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_PATCHED", runtime)
         self.assertIn("RestoreScenePackBackups", launcher)
         main = launcher[launcher.index("int wmain("):]
         self.assertIn("RunSiglusPrelaunch", main)
