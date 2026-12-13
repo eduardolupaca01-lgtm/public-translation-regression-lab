@@ -202,8 +202,8 @@ public:
             ReleaseSRWLockExclusive(&queue_lock_);
             return false;
         }
-        // Every text role uses the same translation queue. Preserve capture
-        // order; do not give UI/SELBTN strings a separate priority or path.
+        // Every text role uses the same FIFO translation queue. Preserve
+        // capture order; UI/SELBTN has no separate translation route.
         if (role != TextRole::ui && role != TextRole::line &&
             role != TextRole::name && role != TextRole::backlog) {
             InterlockedIncrement(&rejected_);
