@@ -568,18 +568,45 @@ std::size_t BoundedWideLength(LPCWSTR text, int count) {
         return length <= kMaxTextChars ? length : 0;
     }
     std::size_t length = 0;
-    while (length <= kMaxTextChars && text[length] != L'\\0') ++length;
-    return length <= kMaxTextChars ? length : 0;
+    while (length <= kMaxTextChars) {
+        wchar_t value = L'\\0';
+        if (!ReadMemory(text + length, &value, sizeof(value))) return 0;
+        if (value == L'\\0') return length;
+        ++length;
+    }
+    return 0;
+}
+
+std::size_t BoundedAnsiLength(LPCSTR text, int count) {
+    if (!text) return 0;
+    if (count >= 0) {
+        const auto length = static_cast<std::size_t>(count);
+        return length <= kMaxTextChars ? length : 0;
+    }
+    std::size_t length = 0;
+    while (length <= kMaxTextChars) {
+        char value = '\\0';
+        if (!ReadMemory(text + length, &value, sizeof(value))) return 0;
+        if (value == '\\0') return length;
+        ++length;
+    }
+    return 0;
 }
 
 bool AnsiToWideText(LPCSTR source, std::size_t length, std::wstring& output) {
     if (!source || length == 0 || length > kMaxTextChars) return false;
-    const int needed = MultiByteToWideChar(CP_ACP, 0, source,
+    std::string bytes(length, '\\0');
+    if (!ReadMemory(source, bytes.data(), length)) return false;
+    const int needed = MultiByteToWideChar(CP_ACP, 0, bytes.data(),
         static_cast<int>(length), nullptr, 0);
     if (needed <= 0 || needed > static_cast<int>(kMaxTextChars)) return false;
     output.resize(static_cast<std::size_t>(needed));
-    return MultiByteToWideChar(CP_ACP, 0, source,
+    return MultiByteToWideChar(CP_ACP, 0, bytes.data(),
         static_cast<int>(length), output.data(), needed) == needed;
+}
+
+bool IsStatusOverlayDC(HDC dc) {
+    return ia::siglus_live::IsStatusOverlayWindow(WindowFromDC(dc));
 }
 
 bool CaptureGdiText(LPCWSTR source, std::size_t length,
@@ -653,7 +680,7 @@ bool RecalculateWideAdvances(HDC dc, const std::wstring& translated,
 BOOL WINAPI CaptureTextOutW(HDC dc, int x, int y,
                             LPCWSTR text, int count) {
     if (!g_text_out_original) return FALSE;
-    if (g_gdi_hook_depth != 0) return g_text_out_original(dc, x, y, text, count);
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0) return g_text_out_original(dc, x, y, text, count);
     ++g_gdi_hook_depth;
 
     const std::size_t length = BoundedWideLength(text, count);
@@ -672,7 +699,7 @@ BOOL WINAPI CaptureTextOutW(HDC dc, int x, int y,
 BOOL WINAPI CaptureTextOutA(HDC dc, int x, int y,
                             LPCSTR text, int count) {
     if (!g_text_out_a_original) return FALSE;
-    if (g_gdi_hook_depth != 0) return g_text_out_a_original(dc, x, y, text, count);
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0) return g_text_out_a_original(dc, x, y, text, count);
     ++g_gdi_hook_depth;
 
     std::wstring wide;
@@ -695,7 +722,7 @@ BOOL WINAPI CaptureExtTextOutW(HDC dc, int x, int y, UINT options,
                                const RECT* rect, LPCWSTR text, UINT count,
                                const INT* dx) {
     if (!g_ext_text_out_original) return FALSE;
-    if (g_gdi_hook_depth != 0)
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0)
         return g_ext_text_out_original(dc, x, y, options, rect, text, count, dx);
     ++g_gdi_hook_depth;
 
@@ -729,7 +756,7 @@ BOOL WINAPI CaptureExtTextOutA(HDC dc, int x, int y, UINT options,
                                const RECT* rect, LPCSTR text, UINT count,
                                const INT* dx) {
     if (!g_ext_text_out_a_original) return FALSE;
-    if (g_gdi_hook_depth != 0)
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0)
         return g_ext_text_out_a_original(dc, x, y, options, rect, text, count, dx);
     ++g_gdi_hook_depth;
 
@@ -761,7 +788,7 @@ BOOL WINAPI CaptureExtTextOutA(HDC dc, int x, int y, UINT options,
 int WINAPI CaptureDrawTextW(HDC dc, LPCWSTR text, int count,
                             LPRECT rect, UINT format) {
     if (!g_draw_text_w_original) return 0;
-    if (g_gdi_hook_depth != 0)
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0)
         return g_draw_text_w_original(dc, text, count, rect, format);
     ++g_gdi_hook_depth;
 
@@ -781,14 +808,13 @@ int WINAPI CaptureDrawTextW(HDC dc, LPCWSTR text, int count,
 int WINAPI CaptureDrawTextA(HDC dc, LPCSTR text, int count,
                             LPRECT rect, UINT format) {
     if (!g_draw_text_a_original) return 0;
-    if (g_gdi_hook_depth != 0)
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0)
         return g_draw_text_a_original(dc, text, count, rect, format);
     ++g_gdi_hook_depth;
 
     std::wstring wide;
-    const bool decoded = count != 0 && AnsiToWideText(
-        text, count < 0 ? (text ? std::strlen(text) : 0)
-                        : static_cast<std::size_t>(count), wide);
+    const std::size_t length = BoundedAnsiLength(text, count);
+    const bool decoded = length > 0 && AnsiToWideText(text, length, wide);
     std::wstring translated;
     const bool replace = decoded && g_draw_text_w_original != nullptr &&
         CaptureGdiText(wide.c_str(), wide.size(), true, translated);
@@ -805,7 +831,7 @@ int WINAPI CaptureDrawTextExW(HDC dc, LPWSTR text, int count,
                               LPRECT rect, UINT format,
                               LPDRAWTEXTPARAMS params) {
     if (!g_draw_text_ex_w_original) return 0;
-    if (g_gdi_hook_depth != 0)
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0)
         return g_draw_text_ex_w_original(dc, text, count, rect, format, params);
     ++g_gdi_hook_depth;
 
@@ -833,15 +859,13 @@ int WINAPI CaptureDrawTextExA(HDC dc, LPSTR text, int count,
                               LPRECT rect, UINT format,
                               LPDRAWTEXTPARAMS params) {
     if (!g_draw_text_ex_a_original) return 0;
-    if (g_gdi_hook_depth != 0)
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0)
         return g_draw_text_ex_a_original(dc, text, count, rect, format, params);
     ++g_gdi_hook_depth;
 
     std::wstring wide;
-    const std::size_t length = count < 0
-        ? (text ? std::strlen(text) : 0)
-        : static_cast<std::size_t>(count);
-    const bool decoded = count != 0 && AnsiToWideText(text, length, wide);
+    const std::size_t length = BoundedAnsiLength(text, count);
+    const bool decoded = length > 0 && AnsiToWideText(text, length, wide);
     std::wstring translated;
     const bool replace = decoded && g_draw_text_ex_w_original != nullptr &&
         CaptureGdiText(wide.c_str(), wide.size(), true, translated);
@@ -865,7 +889,7 @@ LONG WINAPI CaptureTabbedTextOutW(HDC dc, int x, int y, LPCWSTR text,
                                   int count, int tabStopCount,
                                   const INT* tabStops, int tabOrigin) {
     if (!g_tabbed_text_out_w_original) return 0;
-    if (g_gdi_hook_depth != 0)
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0)
         return g_tabbed_text_out_w_original(
             dc, x, y, text, count, tabStopCount, tabStops, tabOrigin);
     ++g_gdi_hook_depth;
@@ -888,7 +912,7 @@ LONG WINAPI CaptureTabbedTextOutA(HDC dc, int x, int y, LPCSTR text,
                                   int count, int tabStopCount,
                                   const INT* tabStops, int tabOrigin) {
     if (!g_tabbed_text_out_a_original) return 0;
-    if (g_gdi_hook_depth != 0)
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0)
         return g_tabbed_text_out_a_original(
             dc, x, y, text, count, tabStopCount, tabStops, tabOrigin);
     ++g_gdi_hook_depth;
