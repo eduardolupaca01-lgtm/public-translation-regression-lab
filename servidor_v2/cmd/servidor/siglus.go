@@ -758,6 +758,21 @@ func siglusTranslateMaps(ctx context.Context, worker, cacheRoot, extracted strin
 	}()
 	encoder := json.NewEncoder(stdin)
 	decoder := json.NewDecoder(stdout)
+
+	type mapFileState struct {
+		filename   string
+		records    [][]string
+		translated int
+	}
+	type textRef struct {
+		fileIndex int
+		row       int
+		id        int
+		kind      int
+		text      string
+	}
+	files := make([]mapFileState, 0, len(paths))
+	refs := make([]textRef, 0)
 	translated, rejected, nextID, eligibleTotal := 0, 0, 0, 0
 	stopped := false
 	stopWorker := func(kill bool) {
@@ -772,18 +787,18 @@ func siglusTranslateMaps(ctx context.Context, worker, cacheRoot, extracted strin
 		_ = command.Wait()
 		<-stderrDone
 	}
-	for fileIndex, filename := range paths {
+
+	// Read every extracted scene before sending anything to OPUS. Sort all
+	// type-3 UI labels and choices ahead of names and dialogue across the
+	// complete Scene*.pck set, not just within the first file encountered.
+	for _, filename := range paths {
 		records, readErr := siglusReadCSV(filename)
 		if readErr != nil {
 			stopWorker(true)
 			return translated, rejected, readErr
 		}
-		type textRef struct {
-			row  int
-			id   int
-			text string
-		}
-		refs := make([]textRef, 0, len(records)/2)
+		fileIndex := len(files)
+		files = append(files, mapFileState{filename: filename, records: records})
 		for rowIndex := 1; rowIndex < len(records); rowIndex++ {
 			row := records[rowIndex]
 			original, eligible, tooLong := siglusMapRecordText(row)
@@ -794,50 +809,81 @@ func siglusTranslateMaps(ctx context.Context, worker, cacheRoot, extracted strin
 			if !eligible {
 				continue
 			}
+			kind, _ := strconv.Atoi(strings.TrimSpace(row[1]))
 			eligibleTotal++
-			refs = append(refs, textRef{row: rowIndex, id: nextID, text: original})
+			refs = append(refs, textRef{
+				fileIndex: fileIndex,
+				row: rowIndex,
+				id: nextID,
+				kind: kind,
+				text: original,
+			})
 			nextID++
 		}
-		fileTranslated := 0
-		for start := 0; start < len(refs); start += 6 {
-			end := start + 6
-			if end > len(refs) {
-				end = len(refs)
-			}
-			batch := make([]map[string]interface{}, 0, end-start)
-			for _, item := range refs[start:end] {
-				batch = append(batch, map[string]interface{}{"id": item.id, "text": item.text})
-			}
-			if err = encoder.Encode(map[string]interface{}{"items": batch}); err != nil {
-				stopWorker(true)
-				return translated, rejected, errors.New("IA_SIGLUS_WORKER_SOLICITUD_FALLO")
-			}
-			var response siglusWorkerResponse
-			if err = decoder.Decode(&response); err != nil || len(response.Results) != len(batch) {
-				stopWorker(true)
-				return translated, rejected, errors.New("IA_SIGLUS_WORKER_RESPUESTA_INVALIDA")
-			}
-			for index, result := range response.Results {
-				item := refs[start+index]
-				if result.ID != item.id || result.Error != "" || result.Translated == "" ||
-					!utf8.ValidString(result.Translated) {
-					rejected++
-					continue
-				}
-				records[item.row][3] = siglusCSVEscape(result.Translated)
-				translated++
-				fileTranslated++
-			}
-			if progress != nil {
-				progress(fmt.Sprintf("IA japonesa/inglesa: archivo %d/%d; %d textos traducidos y %d rechazados.",
-					fileIndex+1, len(paths), translated, rejected))
+	}
+	sort.SliceStable(refs, func(i, j int) bool {
+		priority := func(kind int) int {
+			switch kind {
+			case 3:
+				return 0
+			case 2:
+				return 1
+			default:
+				return 2
 			}
 		}
-		if fileTranslated > 0 {
-			if writeErr := siglusWriteCSV(filename, records); writeErr != nil {
-				stopWorker(true)
-				return translated, rejected, writeErr
+		pi, pj := priority(refs[i].kind), priority(refs[j].kind)
+		if pi != pj {
+			return pi < pj
+		}
+		if refs[i].fileIndex != refs[j].fileIndex {
+			return refs[i].fileIndex < refs[j].fileIndex
+		}
+		return refs[i].row < refs[j].row
+	})
+
+	for start := 0; start < len(refs); start += 6 {
+		if ctx.Err() != nil {
+			stopWorker(true)
+			return translated, rejected, ctx.Err()
+		}
+		end := start + 6
+		if end > len(refs) {
+			end = len(refs)
+		}
+		batch := make([]map[string]interface{}, 0, end-start)
+		for _, item := range refs[start:end] {
+			batch = append(batch, map[string]interface{}{"id": item.id, "text": item.text})
+		}
+		if err = encoder.Encode(map[string]interface{}{"items": batch}); err != nil {
+			stopWorker(true)
+			return translated, rejected, errors.New("IA_SIGLUS_WORKER_SOLICITUD_FALLO")
+		}
+		var response siglusWorkerResponse
+		if err = decoder.Decode(&response); err != nil || len(response.Results) != len(batch) {
+			stopWorker(true)
+			return translated, rejected, errors.New("IA_SIGLUS_WORKER_RESPUESTA_INVALIDA")
+		}
+		for index, result := range response.Results {
+			item := refs[start+index]
+			if result.ID != item.id || result.Error != "" || result.Translated == "" ||
+				!utf8.ValidString(result.Translated) {
+				rejected++
+				continue
 			}
+			files[item.fileIndex].records[item.row][3] = siglusCSVEscape(result.Translated)
+			files[item.fileIndex].translated++
+			translated++
+		}
+		if progress != nil {
+			kindLabel := "diálogos"
+			if refs[start].kind == 3 {
+				kindLabel = "opciones y etiquetas de interfaz"
+			} else if refs[start].kind == 2 {
+				kindLabel = "nombres"
+			}
+			progress(fmt.Sprintf("IA japonesa/inglesa: %s; lote %d/%d; %d textos traducidos y %d rechazados.",
+				kindLabel, end/6, (len(refs)+5)/6, translated, rejected))
 		}
 	}
 	stopWorker(false)
@@ -850,6 +896,13 @@ func siglusTranslateMaps(ctx context.Context, worker, cacheRoot, extracted strin
 	}
 	if translated == 0 && eligibleTotal > 0 {
 		return 0, rejected, errors.New("IA_SIGLUS_NINGUNA_TRADUCCION_VALIDADA")
+	}
+	for _, file := range files {
+		if file.translated > 0 {
+			if writeErr := siglusWriteCSV(file.filename, file.records); writeErr != nil {
+				return translated, rejected, writeErr
+			}
+		}
 	}
 	return translated, rejected, nil
 }
