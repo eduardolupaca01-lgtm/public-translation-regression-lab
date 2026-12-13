@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -50,33 +49,6 @@ func (s siglusLiveStartupState) Ready() bool {
 // It returns as soon as hook + worker startup are confirmed; the game keeps
 // running independently, just like the SRPG IA launcher. The monitor goroutine
 // continues collecting diagnostics and reports when the game closes.
-func siglusRunLiveRestore(worker, engineEXE, patchRoot string,
-	progress func(string)) error {
-	if worker == "" || engineEXE == "" || patchRoot == "" {
-		return errors.New("IA_SIGLUS_LIVE_PCK_RESTORE_FAILED")
-	}
-	command := exec.Command(
-		worker,
-		"--siglus-live-restore",
-		"--siglus-live-engine", engineEXE,
-		"--siglus-live-patch-root", patchRoot,
-	)
-	siglusConfigureCommand(command)
-	output, err := command.CombinedOutput()
-	if progress != nil {
-		for _, line := range strings.Split(string(output), "\n") {
-			line = strings.TrimSpace(line)
-			if line != "" {
-				progress(line)
-			}
-		}
-	}
-	if err != nil {
-		return errors.New("IA_SIGLUS_LIVE_PCK_RESTORE_FAILED")
-	}
-	return nil
-}
-
 func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	progress func(string)) error {
 	if err := siglusEnsureGameClosed(engineEXE); err != nil {
@@ -88,10 +60,6 @@ func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	}
 	worker, _, _, _, err := siglusEnsureLiveRuntime(pkg)
 	if err != nil {
-		return err
-	}
-	patchRoot := filepath.Join(detection.Root, brandFolder, ".local", "SiglusBeta", "scene-patches")
-	if err = siglusRunLiveRestore(worker, engineEXE, patchRoot, progress); err != nil {
 		return err
 	}
 	worker, _, launcher, _, cacheRoot, err := siglusVerifyLiveInstallation(engineEXE, pkg)
