@@ -91,6 +91,30 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertEqual(neural.calls["en"], 1)
         self.assertEqual(neural.calls["ja"], 0)
 
+    def test_screenshot_confirmed_selection_options_use_exact_spanish_cache(self):
+        memory = FakeMemory()
+        neural = FakeNeural()
+        choices = [
+            ("Use something she likes", "Usa algo que le guste"),
+            ("Use something she dislikes", "Usa algo que no le guste"),
+        ]
+        result = translate_siglus_batch(
+            neural, memory,
+            [{"id": index, "text": source}
+             for index, (source, _) in enumerate(choices, 1)],
+        )
+        self.assertEqual(
+            result,
+            [{"id": index, "translated": translated}
+             for index, (_, translated) in enumerate(choices, 1)],
+        )
+        self.assertEqual(neural.calls, {"ja": 0, "en": 0})
+        for source, translated in choices:
+            live_key = hashlib.sha256(
+                (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0en\\0" + source).encode("utf-8")
+            ).hexdigest()
+            self.assertEqual(memory.get(live_key, "en", source), translated)
+
     def test_mixed_text_routes_each_fragment_to_its_model(self):
         neural = FakeNeural()
         source = "こんにちは。Thank you for your help."
