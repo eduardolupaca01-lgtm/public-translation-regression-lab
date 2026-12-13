@@ -81,8 +81,6 @@ struct SiglusOverlaySnapshot {
     std::uint32_t ui_captured = 0;
     std::uint32_t ui_shown = 0;
     std::uint32_t ui_calls = 0;
-    std::uint32_t scene_patch_scenes = 0;
-    std::uint32_t scene_patch_strings = 0;
     std::uint32_t d3dx_factories = 0;
     std::uint32_t d3dx_fonts = 0;
     std::uint32_t d3dx_preloads = 0;
@@ -106,9 +104,7 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L" / fuentes " << snapshot.d3dx_fonts
            << L" / precargas " << snapshot.d3dx_preloads
            << L" / dibujos " << snapshot.d3dx_draws << L"\n"
-           << L"SELBTN PCK: " << snapshot.scene_patch_scenes
-           << L" escenas / " << snapshot.scene_patch_strings << L" cadenas\n"
-           << L"SELBTN hook: vistos " << snapshot.choice_seen
+           << L"SELBTN: detectados " << snapshot.choice_seen
            << L" / traducidos " << snapshot.choice_displayed << L"\n"
            << L"Pendientes: " << snapshot.pending
            << L"   Errores: " << snapshot.errors << L"\n"
@@ -136,8 +132,6 @@ struct SiglusOverlayState {
     std::uint32_t ui_captured = 0;
     std::uint32_t ui_shown = 0;
     std::uint32_t ui_calls = 0;
-    std::uint32_t scene_patch_scenes = 0;
-    std::uint32_t scene_patch_strings = 0;
     std::uint32_t d3dx_factories = 0;
     std::uint32_t d3dx_fonts = 0;
     std::uint32_t d3dx_preloads = 0;
@@ -297,17 +291,6 @@ inline void SetStatusOverlayD3DXCounters(std::uint32_t factories,
 }
 
 
-inline void SetStatusOverlayScenePatchCounters(std::uint32_t scenes,
-                                                std::uint32_t strings) {
-    constexpr std::uint32_t maximum = 1000000;
-    auto& state = SiglusOverlay();
-    AcquireSRWLockExclusive(&state.lock);
-    state.scene_patch_scenes = (std::min)(scenes, maximum);
-    state.scene_patch_strings = (std::min)(strings, maximum);
-    HWND window = state.window;
-    ReleaseSRWLockExclusive(&state.lock);
-    NotifyStatusOverlayChanged(window);
-}
 
 inline void ToggleStatusOverlayPanel() {
     auto& state = SiglusOverlay();
