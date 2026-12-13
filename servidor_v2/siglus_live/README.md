@@ -7,7 +7,7 @@ SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el
 1. En el Servidor FLASH RA16, abre la sección SIGLUS.
 2. Selecciona \`SiglusEngine.exe\` (o el ejecutable SIGLUS x86 de la instalación completa).
 3. Pulsa **2. INSTALAR TRADUCTOR**.
-4. El Servidor verifica el juego, prepara el runtime OPUS, copia el launcher y el hook, comprueba sus huellas SHA-256 y muestra **Se instaló correctamente**. No extrae ni traduce los paquetes \`Scene*.pck\` durante la instalación.
+4. El Servidor verifica el juego, instala el runtime OPUS, copia el launcher y el hook y comprueba sus huellas SHA-256. Después lee cada `Scene*.pck` en un espacio temporal y prepara los tipos de texto 1, 2 y 3 en la memoria SQLite del juego. Los archivos originales no se reescriben.
 5. En la carpeta original del juego, abre \`SIGLUS IA.exe\`.
 
 El botón **Estado IA Traductora** solo comprueba la instalación y los archivos. No crea copias ni inicia el juego. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador; conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
@@ -34,7 +34,7 @@ La preparación tiene un presupuesto de hasta 10 minutos. Si termina antes, el r
 
 Al iniciar el juego, el trabajador construye un snapshot de hasta 50.000 traducciones (máximo 64 MiB). Esto permite que los diálogos, las opciones `SELBTN` y las etiquetas dinámicas de Mappie que estén en las tablas de escena se sustituyan en su primera presentación, sin esperar a que el jugador vuelva a visitar la escena.
 
-El primer diálogo no tiene una espera visual mínima. Si está en la caché, se muestra inmediatamente. Si no está en caché, el hook espera como máximo 500 ms y solo mientras la solicitud siga pendiente; después conserva el original y continúa procesando en segundo plano. Los textos formados únicamente por puntos, separadores, espacios o controles de formato se filtran antes de enviar solicitudes. El contenido real entre comillas sigue siendo traducible, pero no provoca una espera artificial si ya está precargado.
+El hilo del juego nunca espera una respuesta de OPUS: tanto el primer diálogo como los mensajes posteriores sin caché se envían en segundo plano. Si la traducción ya está en caché, se aplica inmediatamente; si no, el motor muestra el original y lo sustituye en un dibujo posterior cuando la traducción queda disponible. Los textos formados únicamente por puntos, separadores, espacios o controles de formato se filtran antes de enviar solicitudes. El contenido real entre comillas sigue siendo traducible y tampoco bloquea el avance.
 
 ## Archivos y memoria
 
@@ -78,9 +78,9 @@ La dirección remota de `LoadLibraryW` se calcula respecto del módulo que realm
 
 ## Runtime diagnostics
 
-The compact status indicator remains anchored to the top-right corner of the game client. F10 opens the diagnostics panel. The first dialogue no longer has a forced minimum display time: a cache hit is rendered immediately; an uncached request may wait up to 500 ms only while it remains pending. Completed rejections and disconnected workers return immediately.
+The compact status indicator remains anchored to the top-right corner of the game client. F10 opens the diagnostics panel. The native game thread never waits for OPUS: cache hits are applied immediately, while uncached text is submitted asynchronously and the original remains visible until a later draw can use the translation. Punctuation-only strings and engine control tokens are filtered; quoted prose remains eligible without blocking.
 
-The runtime log records whether the prewarmed cache was used, whether the short wait started, whether OPUS returned a translation, and whether the hook could read the engine string. The log remains in the Windows temporary directory as `IA-SIGLUS-LIVE-<pid>.jsonl`; it records metadata and stable diagnostic codes, not dialogue contents.
+The runtime log records whether the prewarmed cache was used, whether an asynchronous request was submitted, whether OPUS returned a translation, and whether the hook could read the engine string. The log remains in the Windows temporary directory as `IA-SIGLUS-LIVE-<pid>.jsonl`; it records metadata and stable diagnostic codes, not dialogue contents.
 
 ## Instalación, primera traducción y diagnóstico
 
@@ -88,7 +88,7 @@ El botón **2. INSTALAR TRADUCTOR** instala y verifica el adaptador y luego prep
 
 El snapshot que recibe el hook admite hasta 50.000 pares de traducción y 64 MiB. Así se evita que la caché nativa descarte una parte importante de las traducciones ya guardadas. Si la preparación supera los 10 minutos o una escena no se puede extraer, el estado queda como parcial y la memoria anterior se conserva para reintentar.
 
-El primer diálogo utiliza una espera máxima de 500 ms, sin mínimo artificial y solo si la solicitud sigue pendiente. Un acierto de caché se muestra inmediatamente. Los separadores, puntos suspensivos y controles de formato sin contenido traducible no se envían a OPUS; las frases reales entre comillas siguen siendo texto traducible.
+El hilo del juego no espera a OPUS ni en el primer diálogo ni en los posteriores. Los aciertos de caché se muestran inmediatamente; las solicitudes nuevas se procesan en segundo plano y el original permanece visible hasta que la traducción esté disponible. Los separadores, puntos suspensivos y controles de formato sin contenido traducible no se envían a OPUS; las frases reales entre comillas siguen siendo texto traducible sin bloquear el avance.
 
 La captura LIVE de diálogos sigue en `msg::add_msg`. El hook adicional del renderizador de texto cubre opciones `SELBTN` y etiquetas dinámicas de Mappie cuando pasan por la firma de renderizado verificada. El panel F10 distingue UI capturada y mostrada.
 
