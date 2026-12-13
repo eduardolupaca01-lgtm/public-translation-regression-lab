@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import struct
 import sys
 import unittest
@@ -121,6 +122,12 @@ class SiglusLivePckPatchTests(unittest.TestCase):
         launcher = (REPO_ROOT / "servidor_v2" / "siglus_live" /
                     "siglus_live_launcher.cpp").read_text(encoding="utf-8")
         self.assertIn("--siglus-live-prelaunch", worker)
+        parser_decl = re.search(r"^\\s*(\\w+)\\s*=\\s*argparse\\.ArgumentParser", worker, re.MULTILINE)
+        flag_line = next(line.strip() for line in worker.splitlines()
+                         if "--siglus-live-prelaunch" in line and "add_argument" in line)
+        self.assertIsNotNone(parser_decl)
+        self.assertTrue(flag_line.startswith(parser_decl.group(1) + ".add_argument"))
+        self.assertIn("if args.siglus_live_prelaunch:", worker)
         self.assertIn("patch_scene_pcks=True", runtime)
         self.assertIn("only_kinds={3}", runtime)
         self.assertIn("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_PATCHED", runtime)
