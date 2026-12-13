@@ -28,9 +28,11 @@ No se debe iniciar el launcher con rutas o parámetros manuales para el uso norm
 
 ## Preparación anticipada y primera presentación
 
-Después de instalar el adaptador, el Servidor ejecuta `siglusWarmLiveCache` antes de que el usuario abra `SIGLUS IA.exe`. Lee cada `Scene*.pck` en un espacio temporal, extrae las tablas de cadenas y precarga los tipos 1 (diálogo), 2 (nombre) y 3 (opciones y otros textos) mediante el trabajador OPUS. Los resultados se guardan en la memoria SQLite asociada a ese juego. Esta operación no escribe, recompila ni sustituye el EXE ni los PCK originales. También precarga como tipo 3 las dos opciones confirmadas en la captura: `Use something she likes` → `Usa algo que le guste` y `Use something she dislikes` → `Usa algo que no le guste`, para que el renderizador pueda sustituirlas en su primera presentación aunque no aparezcan en la tabla de texto de esa compilación.
+Después de instalar el adaptador, el Servidor ejecuta `siglusWarmLiveCache` antes de que el usuario abra `SIGLUS IA.exe`. Lee cada `Scene*.pck` en un espacio temporal, extrae las tablas de cadenas y precarga los tipos 1 (diálogo), 2 (nombre) y 3 (opciones y otros textos) mediante el trabajador OPUS. Los resultados se guardan en la memoria SQLite asociada a ese juego. Esta operación no escribe, recompila ni sustituye el EXE ni los PCK originales.
 
-La preparación tiene un presupuesto de hasta 10 minutos. Si termina antes, el registro indica cuántos textos fueron traducidos y rechazados. Si se agota el tiempo o falla una escena, la instalación queda identificada como parcial; la memoria ya guardada se conserva y se puede repetir la instalación para continuar. No se declara la preparación completa cuando no lo está.
+Antes de analizar perfiles de escena, precarga como tipo 3 las dos opciones de la captura y los textos visibles del fondo aurora y del aviso del mapa. Entre las cadenas fijadas están `Use something she likes` → `Usa algo que le guste`, `Use something she dislikes` → `Usa algo que no le guste`, `Invert movement direction` → `Invertir la dirección del movimiento`, y las dos frases sobre los bolsillos que aparecen en las capturas. También se guardan variantes de línea completa y de renglones separados para que coincidan con las distintas llamadas de dibujo.
+
+La preparación prueba primero el perfil constante 0 y, si no coincide, usa el detector automático. Cada escena tiene un límite de dos minutos para esa comprobación; el instalador emite progreso cada 15 segundos. Si no puede confirmar el perfil, la instalación queda identificada como parcial y conserva las opciones y frases ya guardadas para el hook LIVE. El presupuesto total de preparación sigue siendo de hasta 10 minutos. No se declara la preparación completa cuando no lo está.
 
 Al iniciar el juego, el trabajador construye un snapshot de hasta 50.000 traducciones (máximo 64 MiB). Esto permite que los diálogos, las opciones `SELBTN` y las etiquetas dinámicas de Mappie que estén en las tablas de escena se sustituyan en su primera presentación, sin esperar a que el jugador vuelva a visitar la escena.
 
@@ -58,7 +60,7 @@ El recibo vincula el launcher con el ejecutable y los paquetes de escenas detect
 - Captura de diálogos, nombres, backlog y call-sites adicionales que llegan a \`msg::add_msg\`; los no clasificados se envían como texto traducible.
 - Trabajador OPUS japonés/español e inglés/español con memoria persistente.
 - El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
-- El hook adicional del renderizador de texto también cubre opciones `SELBTN` y etiquetas dinámicas de Mappie cuando pasan por la firma verificada; la precarga de tablas de escena las deja disponibles en el primer dibujo. La cobertura todavía requiere validación en el juego real.
+- El hook adicional del renderizador de texto cubre opciones `SELBTN` y etiquetas dinámicas de Mappie cuando pasan por la firma verificada. Como respaldo para otras compilaciones del motor, el adaptador también intercepta GDI `TextOutW` y `ExtTextOutW`; solo sustituye aciertos de caché y nunca espera a OPUS. Las llamadas `ExtTextOutW` con índices de glifo o avances por carácter conservan el dibujo original.
 - No se considera validada hasta que el usuario pruebe el ejecutable con su juego real y comparta el diagnóstico.
 
 ## Validación de compilación
