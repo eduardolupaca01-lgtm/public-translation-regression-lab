@@ -21,7 +21,7 @@ func iaCreateSiglusControls(ui *iaUI) {
 	ui.siglusStatus = iaControl(h, "STATIC", "Selecciona el juego SIGLUS completo para instalar la IA Traductora.", 0, 230, 664, 773, 39, 0)
 	// Match the bottom action row used by FLASH, SRPG and the other motors.
 	ui.siglusRestore = iaControl(h, "BUTTON", "Restaurar SIGLUS", 0, 501, 710, 274, 36, iaCmdSiglusRestore)
-	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] El instalador solo coloca el adaptador. Al abrir SIGLUS IA.exe, las escenas se escanean y traducen en segundo plano.")
+	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] El instalador coloca el adaptador. Al abrir SIGLUS IA.exe, las opciones SELBTN se extraen, traducen y verifican antes de iniciar el motor; los PCK se restauran al cerrar.")
 }
 
 func iaSiglusLog(ui *iaUI, line string) {
