@@ -146,13 +146,13 @@ class SiglusWorkerTests(unittest.TestCase):
             ("I thought my pockets were full of happiness, but it turned out they were empty.",
              "Pensé que mis bolsillos estaban llenos de felicidad, pero resultó que estaban vacíos."),
             ("I thought my pockets were full of happiness,\nbut it turned out they were empty.",
-             "Pensé que mis bolsillos estaban llenos de felicidad,\\npero resultó que estaban vacíos."),
+             "Pensé que mis bolsillos estaban llenos de felicidad,\npero resultó que estaban vacíos."),
             ("That only made sense; I made no effort", "Eso tenía sentido; no hice ningún esfuerzo"),
             ("to fill them with anything.", "por llenarlos con nada."),
             ("That only made sense; I made no effort to fill them with anything.",
              "Eso tenía sentido; no hice ningún esfuerzo por llenarlos con nada."),
             ("That only made sense; I made no effort\nto fill them with anything.",
-             "Eso tenía sentido; no hice ningún esfuerzo\\npor llenarlos con nada."),
+             "Eso tenía sentido; no hice ningún esfuerzo\npor llenarlos con nada."),
         ]
         result = []
         for offset in range(0, len(fixed_ui), 6):
