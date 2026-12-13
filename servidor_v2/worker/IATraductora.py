@@ -1948,8 +1948,11 @@ def main():
                 scenes=int(progress.get("scenes_done",0))
                 total=int(progress.get("scenes_total",0))
                 texts=int(progress.get("texts_done",0))
+                rejected=int(progress.get("rejected",0))
+                translated=int(progress.get("texts_translated",0))
                 sys.stdout.write(
-                    f"IA_SIGLUS_PRELAUNCH_PROGRESS phase={phase} scenes={scenes}/{total} texts={texts}\\n"
+                    f"IA_SIGLUS_PRELAUNCH_PROGRESS phase={phase} scenes={scenes}/{total} "
+                    f"texts={texts} translated={translated} rejected={rejected}\\n"
                 )
                 sys.stdout.flush()
             summary=run_siglus_prelaunch(
@@ -1967,7 +1970,9 @@ def main():
             sys.stdout.write(
                 "IA_SIGLUS_PRELAUNCH_OPTIONS_PATCHED "
                 f"scenes={int(summary.get('patched_scenes',0))} "
-                f"strings={int(summary.get('patched_strings',0))}\\n"
+                f"strings={int(summary.get('patched_strings',0))} "
+                f"texts={int(summary.get('texts_translated',0))}/{int(summary.get('texts_total',0))} "
+                f"rejected={int(summary.get('rejected',0))}\\n"
             )
             sys.stdout.flush()
             return
