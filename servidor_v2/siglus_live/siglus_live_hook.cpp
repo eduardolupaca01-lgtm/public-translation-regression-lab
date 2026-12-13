@@ -151,7 +151,7 @@ std::uint32_t ReadEnvironmentCounter(const wchar_t* name) {
     if (length == 0 || length >= _countof(value)) return 0;
     wchar_t* end = nullptr;
     const unsigned long parsed = std::wcstoul(value, &end, 10);
-    if (end == value || *end != L'\\0') return 0;
+    if (end == value || *end != L'\0') return 0;
     return static_cast<std::uint32_t>((std::min)(parsed, 1000000UL));
 }
 
