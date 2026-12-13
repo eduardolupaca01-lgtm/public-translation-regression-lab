@@ -16,6 +16,7 @@ from IATraductora import (
     _siglus_safe_trace,
     _siglus_decode_protocol_line,
     _siglus_encode_protocol_response,
+    native_quality_reason,
 )
 
 
@@ -98,31 +99,68 @@ class SiglusWorkerTests(unittest.TestCase):
             ("Use something she likes", "Usa algo que le guste"),
             ("Use something she dislikes", "Usa algo que no le guste"),
             ("Invert movement direction", "Invertir la dirección del movimiento"),
+            ("Enable/disable scroll inertia", "Activar/desactivar la inercia del desplazamiento"),
+            ("Enable/disable scroll inertia.", "Activar/desactivar la inercia del desplazamiento."),
+            ("Controls", "Controles"),
+            ("Move map", "Mover el mapa"),
+            ("Location", "Ubicación"),
+            ("Events", "Eventos"),
+            ("SCALE", "ESCALA"),
+            ("Scale", "Escala"),
+            ("Change map display size", "Cambiar el tamaño de visualización del mapa"),
+            ("FLICK", "INERCIA"),
+            ("Flick", "Inercia"),
+            ("Toggle scroll inertia when dragging the map", "Activar o desactivar la inercia al arrastrar el mapa"),
+            ("ARROW", "FLECHAS"),
+            ("Arrow", "Flechas"),
+            ("Toggle the onscreen movement arrows on and off", "Mostrar u ocultar las flechas de movimiento en pantalla"),
+            ("KEY", "TECLAS"),
+            ("Key", "Teclas"),
+            ("Invert the directional buttons' movement direction", "Invertir la dirección de movimiento de los botones direccionales"),
+            ("AUTOSKIP", "AVANCE AUTOMÁTICO"),
+            ("Autoskip", "Avance automático"),
+            ("Automatically advance to the next important destination in the story", "Avanzar automáticamente al siguiente destino importante de la historia"),
+            ("HELP", "AYUDA"),
+            ("Help", "Ayuda"),
+            ("Enables skipping while the message skip feature is turned on", "Permite saltar mientras la función de omitir mensajes está activada"),
+            ("Drag the map on the screen, click the onscreen arrows, or use the directional buttons to move the map around", "Arrastra el mapa por la pantalla, pulsa las flechas en pantalla o usa los botones direccionales para moverlo"),
+            ("Icons might appear whenever you pass over certain areas; clicking on the icon will trigger an event", "Pueden aparecer iconos al pasar por ciertas zonas; al pulsar uno se activará un evento"),
+            ("Back", "Volver"),
+            ("Log", "Registro"),
+            ("Voice", "Voz"),
+            ("V.Spd", "Velocidad"),
+            ("Auto", "Auto"),
+            ("Skip", "Saltar"),
+            ("A.Skip", "Salto auto."),
+            ("Close", "Cerrar"),
+            ("Q.Save", "Guard. ráp."),
+            ("Q.Load", "Carg. ráp."),
+            ("Save", "Guardar"),
+            ("Load", "Cargar"),
+            ("Title", "Título"),
+            ("Quit", "Salir"),
+            ("Memories", "Recuerdos"),
+            ("Config", "Configuración"),
             ("I thought my pockets were full of happiness,", "Pensé que mis bolsillos estaban llenos de felicidad,"),
             ("but it turned out they were empty.", "pero resultó que estaban vacíos."),
             ("I thought my pockets were full of happiness, but it turned out they were empty.",
              "Pensé que mis bolsillos estaban llenos de felicidad, pero resultó que estaban vacíos."),
-            ("I thought my pockets were full of happiness,\nbut it turned out they were empty.",
-             "Pensé que mis bolsillos estaban llenos de felicidad,\npero resultó que estaban vacíos."),
+            ("I thought my pockets were full of happiness,\\nbut it turned out they were empty.",
+             "Pensé que mis bolsillos estaban llenos de felicidad,\\npero resultó que estaban vacíos."),
             ("That only made sense; I made no effort", "Eso tenía sentido; no hice ningún esfuerzo"),
             ("to fill them with anything.", "por llenarlos con nada."),
             ("That only made sense; I made no effort to fill them with anything.",
              "Eso tenía sentido; no hice ningún esfuerzo por llenarlos con nada."),
-            ("That only made sense; I made no effort\nto fill them with anything.",
-             "Eso tenía sentido; no hice ningún esfuerzo\npor llenarlos con nada."),
+            ("That only made sense; I made no effort\\nto fill them with anything.",
+             "Eso tenía sentido; no hice ningún esfuerzo\\npor llenarlos con nada."),
         ]
-        # The live worker protocol deliberately accepts at most six
-        # strings per request. Exercise all fallback labels in the same
-        # bounded batches used by siglusTranslateMaps during installation.
         result = []
         for offset in range(0, len(fixed_ui), 6):
             batch = fixed_ui[offset:offset + 6]
             result.extend(translate_siglus_batch(
                 neural, memory,
                 [{"id": index, "text": source}
-                 for index, (source, _) in enumerate(
-                     fixed_ui[offset:offset + 6], offset + 1
-                 )],
+                 for index, (source, _) in enumerate(batch, offset + 1)],
             ))
         self.assertEqual(
             result,
@@ -135,6 +173,35 @@ class SiglusWorkerTests(unittest.TestCase):
                 (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0en\\0" + source).encode("utf-8")
             ).hexdigest()
             self.assertEqual(memory.get(live_key, "en", source), translated)
+
+    def test_quoted_english_dialogue_is_translated_and_quote_tokens_are_preserved(self):
+        neural = FakeNeural()
+        memory = FakeMemory()
+        source = '"Thank you for your help. Hello world."'
+        result = translate_siglus_batch(
+            neural, memory, [{"id": 90, "text": source}]
+        )
+        self.assertEqual(
+            result,
+            [{"id": 90, "translated": '"Gracias por tu ayuda. Hola mundo."'}],
+        )
+        self.assertTrue(all('"' not in text for text in neural.inputs["en"]))
+        self.assertIsNone(native_quality_reason("en", source, result[0]["translated"]))
+        self.assertEqual(
+            native_quality_reason("en", source, result[0]["translated"].strip('"')),
+            "IA_QUALITY_NATIVE_QUOTES",
+        )
+
+    def test_curly_quoted_dialogue_keeps_both_quote_glyphs(self):
+        neural = FakeNeural()
+        result = translate_siglus_batch(
+            neural, FakeMemory(), [{"id": 91, "text": "“Thank you for your help.”"}]
+        )
+        self.assertEqual(
+            result,
+            [{"id": 91, "translated": "“Gracias por tu ayuda.”"}],
+        )
+        self.assertTrue(all("“" not in text and "”" not in text for text in neural.inputs["en"]))
 
     def test_mixed_text_routes_each_fragment_to_its_model(self):
         neural = FakeNeural()
