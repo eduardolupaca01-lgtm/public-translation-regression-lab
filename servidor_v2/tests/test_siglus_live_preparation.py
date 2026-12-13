@@ -2,6 +2,7 @@ from pathlib import Path
 import csv
 import json
 import os
+import struct
 import sys
 import tempfile
 import threading
@@ -11,6 +12,7 @@ WORKER = Path(__file__).resolve().parents[1] / "worker"
 sys.path.insert(0, str(WORKER))
 
 from siglus_live_preparation import (
+    _dat_contains_selbtn_anchors,
     _detect_profile_from_roundtrip,
     _map_record_text,
     _siglus_escape,
@@ -31,7 +33,85 @@ class FakeMemory:
         return True
 
 
+def make_scene_dat(strings, multiplier=0x7087):
+    pairs = []
+    string_blob = bytearray()
+    for index, value in enumerate(strings):
+        encoded = value.encode("utf-16le")
+        length = len(encoded) // 2
+        offset = len(string_blob) // 2
+        key = (multiplier * index) & 0xFFFF
+        if key:
+            mask = struct.pack("<H", key) * length
+            encoded = bytes(left ^ right for left, right in zip(encoded, mask))
+        pairs.append((offset, length))
+        string_blob.extend(encoded)
+    list_ofs = 132 + len(pairs) * 8
+    scn_ofs = list_ofs + len(string_blob)
+    fields = [0] * 33
+    fields[0] = 132
+    fields[1] = scn_ofs
+    fields[2] = 0
+    fields[3] = 132
+    fields[4] = len(pairs)
+    fields[5] = list_ofs
+    fields[6] = len(pairs)
+    header = struct.pack("<33i", *fields)
+    index_blob = b"".join(struct.pack("<ii", offset, length)
+                          for offset, length in pairs)
+    return header + index_blob + bytes(string_blob)
+
+
+def make_scene_pck(scene_name):
+    name = scene_name.encode("utf-16le")
+    name_units = len(name) // 2
+    name_index_ofs = 92
+    name_list_ofs = name_index_ofs + 8
+    data_index_ofs = name_list_ofs + len(name)
+    data_list_ofs = data_index_ofs + 8
+    scene_data = b"fixture"
+    fields = [0] * 23
+    fields[0] = 92
+    fields[1] = 92
+    fields[3] = 92
+    fields[5] = 92
+    fields[7] = 92
+    fields[9] = 92
+    fields[11] = 92
+    fields[13] = name_index_ofs
+    fields[14] = 1
+    fields[15] = name_list_ofs
+    fields[16] = 1
+    fields[17] = data_index_ofs
+    fields[18] = 1
+    fields[19] = data_list_ofs
+    fields[20] = 1
+    return (
+        struct.pack("<23i", *fields)
+        + struct.pack("<ii", 0, name_units)
+        + name
+        + struct.pack("<ii", 0, len(scene_data))
+        + scene_data
+    )
+
+
 class SiglusLivePreparationTests(unittest.TestCase):
+    def test_dat_anchor_probe_decodes_profile_xor_without_embedded_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "seen01003.dat"
+            path.write_bytes(make_scene_dat([
+                "Use something she likes",
+                "Use something she dislikes",
+            ]))
+            self.assertTrue(_dat_contains_selbtn_anchors(path))
+
+            unmasked = Path(temporary) / "seen01004.dat"
+            unmasked.write_bytes(make_scene_dat([
+                "Use something she likes",
+                "Use something she dislikes",
+            ], multiplier=0))
+            self.assertTrue(_dat_contains_selbtn_anchors(unmasked))
+
     def test_siglus_escape_round_trip_preserves_newlines_unicode_and_backslashes(self):
         source = 'Primera línea\n「ありがとう」\\V[12]\tfin'
         self.assertEqual(_siglus_unescape(_siglus_escape(source)), source)
@@ -109,7 +189,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
             scene = game / "SceneEN.pck"
             cli = root / "siglus-ssu.exe"
             engine.write_bytes(b"engine-fixture")
-            scene.write_bytes(b"original-scene-fixture")
+            scene.write_bytes(make_scene_pck("seen01003"))
 
             cli.write_text(
                 "#!/usr/bin/env python3\n"
@@ -131,10 +211,10 @@ class SiglusLivePreparationTests(unittest.TestCase):
                 "if args[0] == '-x':\n"
                 "    output = Path(args[2]) / 'output_0'\n"
                 "    output.mkdir(parents=True, exist_ok=True)\n"
-                "    (output / 'seen01003.ss').write_bytes(b'SELBTN(\\\"Use something she likes\\\")\\nSELBTN(\\\"Use something she dislikes\\\")')\n"
-                "    (output / 'seen01003.dat').write_text('choice-scene', encoding='ascii')\n"
-                "    (output / 'small.dat').write_text('smaller-wrong-probe', encoding='ascii')\n"
-                "    (output / 'gameexe.dat').write_text('ignored', encoding='ascii')\n"
+                "    (output / 'seen01003.dat').write_bytes(bytes.fromhex('" + make_scene_dat([\n"
+                "        'Use something she likes', 'Use something she dislikes',\n"
+                "    ]).hex() + "'))\n"
+                "    sys.exit(1)  # source-chunk checksum warning; all scene DATs are valid\n"
                 "elif args[0] == '--const-profile':\n"
                 "    profile = args[1]\n"
                 "    target = Path(args[3])\n"
@@ -200,7 +280,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                  "Hello from scene."],
             )
             self.assertTrue(snapshot_refreshes)
-            self.assertEqual(scene.read_bytes(), b"original-scene-fixture")
+            self.assertEqual(scene.read_bytes(), make_scene_pck("seen01003"))
 
             translated_maps = list((cache / "prewarm-maps").rglob("*.dat.csv"))
             self.assertEqual(len(translated_maps), 1)
