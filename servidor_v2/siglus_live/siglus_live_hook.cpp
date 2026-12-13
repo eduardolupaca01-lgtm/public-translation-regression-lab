@@ -732,8 +732,8 @@ BOOL WINAPI CaptureExtTextOutW(HDC dc, int x, int y, UINT options,
     const std::size_t length = count <= kMaxTextChars
         ? static_cast<std::size_t>(count) : 0;
     std::wstring translated;
-    bool replace = textual && !pdy && length > 0 &&
-        CaptureGdiText(text, length, true, translated);
+    bool replace = textual && length > 0 &&
+        CaptureGdiText(text, length, !pdy, translated);
 
     std::vector<INT> translated_dx;
     const INT* draw_dx = dx;
@@ -760,14 +760,14 @@ BOOL WINAPI CaptureExtTextOutA(HDC dc, int x, int y, UINT options,
         return g_ext_text_out_a_original(dc, x, y, options, rect, text, count, dx);
     ++g_gdi_hook_depth;
 
-    const bool textual = (options & ETO_GLYPH_INDEX) == 0 &&
-                         (options & ETO_PDY) == 0;
+    const bool textual = (options & ETO_GLYPH_INDEX) == 0;
+    const bool pdy = (options & ETO_PDY) != 0;
     std::wstring wide;
     const bool decoded = textual && count > 0 && count <= kMaxTextChars &&
         AnsiToWideText(text, static_cast<std::size_t>(count), wide);
     std::wstring translated;
     bool replace = decoded && g_ext_text_out_original != nullptr &&
-        CaptureGdiText(wide.c_str(), wide.size(), true, translated);
+        CaptureGdiText(wide.c_str(), wide.size(), !pdy, translated);
     std::vector<INT> translated_dx;
     const INT* draw_dx = dx;
     if (replace && dx != nullptr &&
@@ -796,11 +796,18 @@ int WINAPI CaptureDrawTextW(HDC dc, LPCWSTR text, int count,
     std::wstring translated;
     const bool replace = length > 0 &&
         CaptureGdiText(text, length, true, translated);
-    const int result = replace
-        ? g_draw_text_w_original(dc, translated.c_str(),
-              static_cast<int>(translated.size()), rect, format)
-        : g_draw_text_w_original(dc, text, count, rect, format);
-    if (replace && result > 0) RecordGdiTextDisplayed(text, length);
+    std::vector<wchar_t> buffer;
+    int result = 0;
+    if (replace) {
+        const std::size_t extra = (format & DT_MODIFYSTRING) != 0 ? 5 : 1;
+        buffer.assign(translated.begin(), translated.end());
+        buffer.resize(translated.size() + extra, L'\\0');
+        result = g_draw_text_w_original(dc, buffer.data(),
+            static_cast<int>(translated.size()), rect, format);
+        if (result > 0) RecordGdiTextDisplayed(text, length);
+    } else {
+        result = g_draw_text_w_original(dc, text, count, rect, format);
+    }
     --g_gdi_hook_depth;
     return result;
 }
@@ -818,11 +825,18 @@ int WINAPI CaptureDrawTextA(HDC dc, LPCSTR text, int count,
     std::wstring translated;
     const bool replace = decoded && g_draw_text_w_original != nullptr &&
         CaptureGdiText(wide.c_str(), wide.size(), true, translated);
-    const int result = replace
-        ? g_draw_text_w_original(dc, translated.c_str(),
-              static_cast<int>(translated.size()), rect, format)
-        : g_draw_text_a_original(dc, text, count, rect, format);
-    if (replace && result > 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    std::vector<wchar_t> buffer;
+    int result = 0;
+    if (replace) {
+        const std::size_t extra = (format & DT_MODIFYSTRING) != 0 ? 5 : 1;
+        buffer.assign(translated.begin(), translated.end());
+        buffer.resize(translated.size() + extra, L'\\0');
+        result = g_draw_text_w_original(dc, buffer.data(),
+            static_cast<int>(translated.size()), rect, format);
+        if (result > 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    } else {
+        result = g_draw_text_a_original(dc, text, count, rect, format);
+    }
     --g_gdi_hook_depth;
     return result;
 }
@@ -918,8 +932,8 @@ LONG WINAPI CaptureTabbedTextOutA(HDC dc, int x, int y, LPCSTR text,
     ++g_gdi_hook_depth;
 
     std::wstring wide;
-    const bool decoded = count > 0 && AnsiToWideText(
-        text, static_cast<std::size_t>(count), wide);
+    const std::size_t length = BoundedAnsiLength(text, count);
+    const bool decoded = length > 0 && AnsiToWideText(text, length, wide);
     std::wstring translated;
     const bool replace = decoded && g_tabbed_text_out_w_original != nullptr &&
         CaptureGdiText(wide.c_str(), wide.size(), true, translated);
