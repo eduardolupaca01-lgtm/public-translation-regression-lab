@@ -17,6 +17,7 @@ from IATraductora import (
     _siglus_decode_protocol_line,
     _siglus_encode_protocol_response,
     native_quality_reason,
+    siglus_native_quality_reason,
 )
 
 
@@ -139,9 +140,9 @@ class SiglusWorkerTests(unittest.TestCase):
             [{"id": 90, "translated": '"Gracias por tu ayuda. Hola mundo."'}],
         )
         self.assertTrue(all('"' not in text for text in neural.inputs["en"]))
-        self.assertIsNone(native_quality_reason("en", source, result[0]["translated"]))
+        self.assertIsNone(siglus_native_quality_reason("en", source, result[0]["translated"]))
         self.assertEqual(
-            native_quality_reason("en", source, result[0]["translated"].strip('"')),
+            siglus_native_quality_reason("en", source, result[0]["translated"].strip('"')),
             "IA_QUALITY_NATIVE_QUOTES",
         )
 
