@@ -1102,6 +1102,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     map_files = []
     references = []
     choice_sources_found = set()
+    choice_records_total = 0
     next_id = 1
     scene_map_keys = {}
     if patch_scene_pcks:
@@ -1125,7 +1126,14 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             file_index = len(map_files)
             map_files.append({"filename": filename, "records": records, "changed": False})
             for row_index in range(1, len(records)):
-                parsed = _map_record_text(records[row_index])
+                row = records[row_index]
+                if len(row) == 4 and row[1].strip() == "3":
+                    try:
+                        if _siglus_unescape(row[2]).strip():
+                            choice_records_total += 1
+                    except ValueError:
+                        pass
+                parsed = _map_record_text(row)
                 if parsed is None:
                     continue
                 kind, source = parsed
@@ -1139,13 +1147,14 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                     choice_sources_found.add(source)
                 next_id += 1
 
-    if patch_scene_pcks and not _SELBTN_PROFILE_ANCHORS.issubset(choice_sources_found):
-        raise RuntimeError("IA_SIGLUS_SELBTN_SOURCE_NOT_EXTRACTED")
+    if patch_scene_pcks and choice_records_total == 0:
+        # Some SIGLUS titles have no choice records in their scene packages.
+        # Do not mistake the two historical English probe strings for a
+        # required vocabulary: real games may use different option wording.
 
-    priority = {3: 0, 2: 1, 1: 2}
-    references.sort(key=lambda item: (
-        priority[item["kind"]], item["file_index"], item["row"]
-    ))
+    # Keep the original scene/map order. Choices do not get a separate
+    # translation priority; they use the same OPUS batch contract and cache.
+    references.sort(key=lambda item: (item["file_index"], item["row"]))
     texts_total = len(references)
     translated_total = 0
     rejected_total = 0
@@ -1204,7 +1213,8 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     persist_changed()
     refresh_snapshot()
     complete = (not stop_event.is_set() and not failed and
-                scenes_done == len(scene_info))
+                scenes_done == len(scene_info) and
+                (not patch_scene_pcks or rejected_total == 0))
     patched_scenes = 0
     patched_strings = 0
     patched_texts = set()
@@ -1230,7 +1240,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 patched_scenes += int(patch_result["patched_scenes"])
                 patched_strings += int(patch_result["patched_strings"])
                 patched_texts.update(patch_result.get("patched_texts", []))
-        if patched_scenes == 0 or patched_strings == 0:
+        if choice_records_total > 0 and (patched_scenes == 0 or patched_strings == 0):
             complete = False
 
     summary = {
@@ -1239,6 +1249,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
         "texts_translated": translated_total, "rejected": rejected_total,
         "patched_scenes": patched_scenes, "patched_strings": patched_strings,
         "patched_texts": sorted(patched_texts),
+        "choice_records_total": choice_records_total,
         "choice_sources_found": sorted(choice_sources_found),
     }
     if complete:
@@ -1252,6 +1263,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             "rejected": rejected_total,
             "patched_scenes": patched_scenes,
             "patched_strings": patched_strings,
+            "choice_records_total": choice_records_total,
             "choice_sources_found": sorted(choice_sources_found),
         })
     if on_progress:
