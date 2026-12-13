@@ -148,7 +148,7 @@ class SiglusLiveProtocolTests(unittest.TestCase):
                 # Simulate fixed translations saved by the previous beta.
                 for source, fixed_translation, _opus_translation in choices:
                     old_key = hashlib.sha256(
-                        (SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA + "\0en\0" + source).encode("utf-8")
+                        (SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA + "\0live-full\0en\0" + source).encode("utf-8")
                     ).hexdigest()
                     self.assertTrue(memory.put(old_key, "en", source, fixed_translation))
 
