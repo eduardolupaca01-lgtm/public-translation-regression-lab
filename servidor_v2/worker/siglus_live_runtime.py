@@ -317,6 +317,13 @@ def run_siglus_prelaunch(*, cache_root, engine, game_engine, cli, patch_root,
             patch_scene_pcks=True,
             patch_root=patch_root,
         )
+        required_source_options = {
+            "Use something she likes",
+            "Use something she dislikes",
+        }
+        choice_sources_found = set(summary.get("choice_sources_found", []))
+        if not required_source_options.issubset(choice_sources_found):
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_SELBTN_SOURCE_NOT_EXTRACTED")
         required_options = {
             "Usa algo que le guste",
             "Usa algo que no le guste",
