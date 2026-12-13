@@ -80,6 +80,7 @@ struct SiglusOverlaySnapshot {
     std::uint32_t unclassified = 0;
     std::uint32_t ui_captured = 0;
     std::uint32_t ui_shown = 0;
+    std::uint32_t ui_calls = 0;
 };
 
 inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
@@ -92,7 +93,7 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L"Capturados: " << snapshot.captured
            << L"   Mostrados: " << snapshot.shown << L"\n"
            << L"UI: " << snapshot.ui_captured << L" capturados / "
-           << snapshot.ui_shown << L" mostrados\n"
+           << snapshot.ui_shown << L" mostrados; llamadas: " << snapshot.ui_calls << L"\n"
            << L"Pendientes: " << snapshot.pending
            << L"   Errores: " << snapshot.errors << L"\n"
            << L"Memoria: " << snapshot.cache_entries
@@ -118,6 +119,7 @@ struct SiglusOverlayState {
     std::uint32_t unclassified = 0;
     std::uint32_t ui_captured = 0;
     std::uint32_t ui_shown = 0;
+    std::uint32_t ui_calls = 0;
     HWND window = nullptr;
     volatile LONG started = 0;
     bool panel_open = false;
@@ -146,6 +148,7 @@ inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
     snapshot.unclassified = state.unclassified;
     snapshot.ui_captured = state.ui_captured;
     snapshot.ui_shown = state.ui_shown;
+    snapshot.ui_calls = state.ui_calls;
     ReleaseSRWLockShared(&state.lock);
     return snapshot;
 }
@@ -219,12 +222,14 @@ inline void SetStatusOverlayCounters(std::uint32_t captured,
 }
 
 inline void SetStatusOverlayUiCounters(std::uint32_t captured,
-                                       std::uint32_t shown) {
+                                       std::uint32_t shown,
+                                       std::uint32_t calls) {
     constexpr std::uint32_t maximum = 1000000;
     auto& state = SiglusOverlay();
     AcquireSRWLockExclusive(&state.lock);
     state.ui_captured = (std::min)(captured, maximum);
     state.ui_shown = (std::min)(shown, maximum);
+    state.ui_calls = (std::min)(calls, maximum);
     HWND window = state.window;
     ReleaseSRWLockExclusive(&state.lock);
     NotifyStatusOverlayChanged(window);
