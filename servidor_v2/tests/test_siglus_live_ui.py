@@ -44,9 +44,12 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("siglusWarmLiveCache(game, pkg", install_action)
         self.assertIn("[IA_SIGLUS_PREPARACION]", install_action)
         self.assertIn("siglusLiveWarmBudget = 10 * time.Minute", prepare)
-        self.assertIn("siglusLiveFallbackChoiceRecords", prepare)
+        self.assertIn("siglusLiveFallbackUIRecords", prepare)
         self.assertIn("Use something she likes", prepare)
         self.assertIn("Use something she dislikes", prepare)
+        self.assertIn("Invert movement direction", prepare)
+        self.assertIn("I thought my pockets were full of happiness", prepare)
+        self.assertIn("That only made sense; I made no effort", prepare)
         self.assertIn("siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir", prepare)
         self.assertLess(
             prepare.index("siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir"),
