@@ -130,6 +130,8 @@ class SiglusLivePckPatchTests(unittest.TestCase):
         self.assertIn("if args.siglus_live_prelaunch:", worker)
         self.assertIn("patch_scene_pcks=True", runtime)
         self.assertIn("only_kinds={3}", runtime)
+        self.assertIn("IA_SIGLUS_PRELAUNCH_SELBTN_SOURCE_NOT_EXTRACTED", runtime)
+        self.assertIn("choice_sources_found", runtime)
         self.assertIn("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_PATCHED", runtime)
         self.assertIn("RestoreScenePackBackups", launcher)
         main = launcher[launcher.index("int wmain("):]
