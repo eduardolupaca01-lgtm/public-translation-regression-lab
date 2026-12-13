@@ -591,12 +591,17 @@ func siglusRestoreLive(engineEXE string) error {
 	if err != nil {
 		return err
 	}
-	worker, err := siglusLiveRuntimeWorkerFromReceipt(receipt)
-	if err != nil {
-		return err
-	}
-	if err = siglusLiveRestoreScenePatches(worker, detection); err != nil {
-		return err
+	patchManifest := filepath.Join(siglusLivePatchRoot(detection), "scene-patches.json")
+	if _, statErr := os.Lstat(patchManifest); statErr == nil {
+		worker, workerErr := siglusLiveRuntimeWorkerFromReceipt(receipt)
+		if workerErr != nil {
+			return workerErr
+		}
+		if err = siglusLiveRestoreScenePatches(worker, detection); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(statErr) {
+		return errors.New("IA_SIGLUS_LIVE_PCK_RESTORE_FAILED")
 	}
 	if receipt.State == "restored" {
 		return nil
