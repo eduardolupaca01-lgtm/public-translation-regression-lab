@@ -36,7 +36,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
     def test_options_and_dialogue_share_the_same_on_demand_live_pipeline(self):
         source = UI.read_text(encoding="utf-8")
         start = source.index("func iaStartSiglus(")
-        end = source.index("\\nfunc iaSiglusFinish(", start)
+        end = source.index("\nfunc iaSiglusFinish(", start)
         install_action = source[start:end]
         self.assertIn("siglusInstallLiveWithProgress(game, pkg", install_action)
         self.assertNotIn("siglusWarmLiveCache(game, pkg", install_action)
@@ -94,8 +94,8 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         source = UI.read_text(encoding="utf-8")
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED_PARTIAL" {', source)
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED" {', source)
-        self.assertIn("Instalación completada. La extracción, traducción OPUS y verificación de opciones se ejecutarán antes de iniciar el motor.", source)
-        self.assertIn("El adaptador quedó instalado parcialmente. La preparación de opciones se ejecutará al abrir SIGLUS IA.exe", source)
+        self.assertIn("Instalación completada. Abre SIGLUS IA.exe para probar la traducción LIVE de diálogos y opciones.", source)
+        self.assertIn("El adaptador quedó instalado parcialmente. Repite la instalación desde el Servidor", source)
 
 
 if __name__ == "__main__":
