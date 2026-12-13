@@ -9,50 +9,41 @@ struct WaitEvent {
 };
 
 int main() {
-    const WaitEvent event{L"quoted", 6};
+    const WaitEvent event{L"\"quoted\"", 8};
     std::wstring output;
-    int cache_lookups = 0;
-    int cache_pending_checks = 0;
-    const ULONGLONG cache_started = GetTickCount64();
-    const bool cache_result = ia::siglus_live::WaitForFirstDialogueTranslation(
-        event, output,
-        [&](const wchar_t*, std::size_t, std::wstring& translated) {
-            ++cache_lookups;
-            translated = L"texto traducido";
-            return true;
-        },
-        [&](const wchar_t*, std::size_t) {
-            ++cache_pending_checks;
-            return false;
-        },
-        500);
-    const ULONGLONG cache_elapsed = GetTickCount64() - cache_started;
-    const bool cache_immediate = cache_result &&
-        output == L"texto traducido" && cache_lookups == 1 &&
-        cache_pending_checks == 0 && cache_elapsed < 200;
 
     int rejected_lookups = 0;
-    int rejected_pending_checks = 0;
     const ULONGLONG rejected_started = GetTickCount64();
-    const bool rejected_result = ia::siglus_live::WaitForFirstDialogueTranslation(
+    const bool rejected_result = ia::siglus_live::WaitForLiveTranslation(
         event, output,
         [&](const wchar_t*, std::size_t, std::wstring&) {
             ++rejected_lookups;
             return false;
         },
-        [&](const wchar_t*, std::size_t) {
-            ++rejected_pending_checks;
-            return false;
-        },
-        500);
+        [](const wchar_t*, std::size_t) { return false; },
+        8000);
     const ULONGLONG rejected_elapsed = GetTickCount64() - rejected_started;
     const bool rejected_immediate = !rejected_result &&
-        rejected_lookups == 1 && rejected_pending_checks == 1 &&
-        rejected_elapsed < 200;
+        rejected_lookups == 1 && rejected_elapsed < 200;
 
-    std::cout << (cache_immediate ? "PASS " : "FAIL ")
-              << "prewarmed_first_dialogue_has_no_artificial_delay\n";
+    int pending_lookups = 0;
+    const bool pending_result = ia::siglus_live::WaitForLiveTranslation(
+        event, output,
+        [&](const wchar_t*, std::size_t, std::wstring& translated) {
+            if (++pending_lookups == 2) {
+                translated = L"texto traducido";
+                return true;
+            }
+            return false;
+        },
+        [](const wchar_t*, std::size_t) { return true; },
+        500);
+    const bool pending_translation_preserved =
+        pending_result && output == L"texto traducido";
+
     std::cout << (rejected_immediate ? "PASS " : "FAIL ")
               << "completed_rejection_returns_without_waiting\n";
-    return cache_immediate && rejected_immediate ? 0 : 1;
+    std::cout << (pending_translation_preserved ? "PASS " : "FAIL ")
+              << "pending_translation_remains_available\n";
+    return rejected_immediate && pending_translation_preserved ? 0 : 1;
 }
