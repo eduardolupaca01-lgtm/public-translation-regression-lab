@@ -220,93 +220,7 @@ class TranslationMemory:
 # boundaries into small independent OPUS inputs and cached individually.
 SIGLUS_MAX_TEXT=100000
 SIGLUS_CHUNK_CHARS=160
-SIGLUS_CACHE_SCHEMA='siglus-v1'
-# Exact Spanish choices confirmed by the user's in-game screenshot. Keep these
-# deterministic so the first rendered selection never depends on model drift.
-_SIGLUS_FIXED_EN_UI_TRANSLATIONS = {
-    "Use something she likes": "Usa algo que le guste",
-    "Use something she dislikes": "Usa algo que no le guste",
-    "Volume": "Volumen",
-    "Character-specific voices": "Voces específicas por personaje",
-    "Only a specific portion of Kotarou voiced lines will be played back.": "Solo se reproducirá una parte específica de las líneas de voz de Kotarou.",
-    "BGM volume is lowered during voice playback": "El volumen de la música se reduce durante la reproducción de voces.",
-    "Voice speed": "Velocidad de voz",
-    "Enable voice speed adjustment": "Activar el ajuste de velocidad de voz",
-    "Voice playback speed can be increased from 1x to 3x.": "La velocidad de reproducción de voz puede aumentarse de 1x a 3x.",
-    "Playback settings": "Ajustes de reproducción",
-    "The voice continues playing when advancing to the next line.": "La voz continúa reproduciéndose al avanzar a la siguiente línea.",
-    "I could hold a conversation with anyone.": "Podía conversar con cualquiera.",
-    "Absolutely anyone.": "Absolutamente con cualquiera.",
-    "I could hold a conversation with anyone.\\nAbsolutely anyone.": "Podía conversar con cualquiera.\\nAbsolutamente con cualquiera.",
-    "Config": "Ajustes",
-    "Reset settings": "Restablecer ajustes",
-    "Sample text display": "Vista previa del texto",
-    "Text speed": "Velocidad del texto",
-    "Window background": "Fondo de la ventana",
-    "Auto mode settings": "Ajustes del modo automático",
-    "Use auto mode": "Usar modo automático",
-    "No wait": "Sin espera",
-    "Font settings": "Ajustes de fuente",
-    "System": "Sistema",
-    "Text": "Texto",
-    "Sound": "Sonido",
-    "Invert movement direction": "Invertir la dirección del movimiento",
-    "Enable/disable scroll inertia": "Activar/desactivar la inercia del desplazamiento",
-    "Enable/disable scroll inertia.": "Activar/desactivar la inercia del desplazamiento.",
-    "Controls": "Controles",
-    "Move map": "Mover el mapa",
-    "Location": "Ubicación",
-    "Events": "Eventos",
-    "SCALE": "ESCALA",
-    "Scale": "Escala",
-    "Change map display size": "Cambiar el tamaño de visualización del mapa",
-    "FLICK": "INERCIA",
-    "Flick": "Inercia",
-    "Toggle scroll inertia when dragging the map": "Activar o desactivar la inercia al arrastrar el mapa",
-    "ARROW": "FLECHAS",
-    "Arrow": "Flechas",
-    "Toggle the onscreen movement arrows on and off": "Mostrar u ocultar las flechas de movimiento en pantalla",
-    "KEY": "TECLAS",
-    "Key": "Teclas",
-    "Invert the directional buttons' movement direction": "Invertir la dirección de movimiento de los botones direccionales",
-    "AUTOSKIP": "AVANCE AUTOMÁTICO",
-    "Autoskip": "Avance automático",
-    "Automatically advance to the next important destination in the story": "Avanzar automáticamente al siguiente destino importante de la historia",
-    "HELP": "AYUDA",
-    "Help": "Ayuda",
-    "Enables skipping while the message skip feature is turned on": "Permite saltar mientras la función de omitir mensajes está activada",
-    "Dragging the map on the phone screen will move it around.": "Arrastrar el mapa por la pantalla del teléfono lo moverá.",
-    "Click on the icon in the destination.": "Pulsa el icono del destino.",
-    "(more detailed instructions can be found by pressing the HELP button on the phone's screen)": "(puedes consultar instrucciones más detalladas pulsando el botón AYUDA en la pantalla del teléfono)",
-    "Dragging the map on the phone screen will move it around.\nClick on the icon in the destination.\n(more detailed instructions can be found by pressing the HELP button on the phone's screen)": "Arrastrar el mapa por la pantalla del teléfono lo moverá.\nPulsa el icono del destino.\n(puedes consultar instrucciones más detalladas pulsando el botón AYUDA en la pantalla del teléfono)",
-    "Drag the map on the screen, click the onscreen arrows, or use the directional buttons to move the map around": "Arrastra el mapa por la pantalla, pulsa las flechas en pantalla o usa los botones direccionales para moverlo",
-    "Icons might appear whenever you pass over certain areas; clicking on the icon will trigger an event": "Pueden aparecer iconos al pasar por ciertas zonas; al pulsar uno se activará un evento",
-    "Click on the icons to choose your destination": "Pulsa los iconos para elegir tu destino",
-    "Back": "Volver",
-    "Log": "Registro",
-    "Voice": "Voz",
-    "V.Spd": "Velocidad",
-    "Auto": "Automático",
-    "Skip": "Saltar",
-    "A.Skip": "Salto auto.",
-    "Close": "Cerrar",
-    "Q.Save": "Guard. ráp.",
-    "Q.Load": "Carg. ráp.",
-    "Save": "Guardar",
-    "Load": "Cargar",
-    "Title": "Título",
-    "Quit": "Salir",
-    "Memories": "Recuerdos",
-    "Config": "Configuración",
-    "I thought my pockets were full of happiness,": "Pensé que mis bolsillos estaban llenos de felicidad,",
-    "but it turned out they were empty.": "pero resultó que estaban vacíos.",
-    "I thought my pockets were full of happiness, but it turned out they were empty.": "Pensé que mis bolsillos estaban llenos de felicidad, pero resultó que estaban vacíos.",
-    "I thought my pockets were full of happiness,\nbut it turned out they were empty.": "Pensé que mis bolsillos estaban llenos de felicidad,\npero resultó que estaban vacíos.",
-    "That only made sense; I made no effort": "Eso tenía sentido; no hice ningún esfuerzo",
-    "to fill them with anything.": "por llenarlos con nada.",
-    "That only made sense; I made no effort to fill them with anything.": "Eso tenía sentido; no hice ningún esfuerzo por llenarlos con nada.",
-    "That only made sense; I made no effort\nto fill them with anything.": "Eso tenía sentido; no hice ningún esfuerzo\npor llenarlos con nada.",
-}
+SIGLUS_CACHE_SCHEMA='siglus-v2'
 _SIGLUS_PLACEHOLDER_RE=re.compile(
     r"\r\n|\r|\n|\t|\\\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|"
     r"\\.|%[0-9]*\$?[+#0\- ]*(?:[0-9]+)?(?:\.[0-9]+)?[hlLzjt]*[diuoxXfFeEgGaAcspn%]|"
@@ -584,23 +498,6 @@ def translate_siglus_batch(neural,memory,items):
     pending_lookup={}
 
     for ident,source in normalized:
-        # UI labels can arrive padded by the native renderer. Match the
-        # screenshot-confirmed base string while preserving exact outer
-        # whitespace in the cached replacement.
-        left = len(source) - len(source.lstrip())
-        right = len(source.rstrip())
-        fixed_core = source[left:right]
-        fixed_translation = _SIGLUS_FIXED_EN_UI_TRANSLATIONS.get(fixed_core)
-        if fixed_translation is not None:
-            fixed_translation = source[:left] + fixed_translation + source[right:]
-            fixed_key = hashlib.sha256(
-                (SIGLUS_CACHE_SCHEMA + "\0" + "en" + "\0" + source).encode("utf-8")
-            ).hexdigest()
-            if memory.put(fixed_key, "en", source, fixed_translation):
-                segments_by_id[ident] = [{"translated": fixed_translation, "glue": ""}]
-            else:
-                segments_by_id[ident] = [{"piece": {"error": "IA_SIGLUS_CACHE_RECHAZADA"}}]
-            continue
         segments=[]
         for chunk,glue in _split_siglus_text(source):
             for is_placeholder,run in _split_siglus_placeholders(chunk):
@@ -744,8 +641,7 @@ def _run_siglus_batch(cache_root,engine):
         memory.close()
 
 
-def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine,
-                     game_engine, cli):
+def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine):
     if (os.name != "nt" or not isinstance(pipe_name, str) or
         not pipe_name.startswith("\\\\.\\pipe\\") or
         not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce)):
@@ -753,13 +649,6 @@ def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine,
     if (cache_root.is_symlink() or not cache_root.is_dir() or
         live_root.is_symlink() or not live_root.is_dir()):
         raise ValueError("IA_SIGLUS_LIVE_ROOT_INVALIDO")
-    if (not isinstance(game_engine, Path) or game_engine.is_symlink() or
-        not game_engine.is_file() or
-        not game_engine.name.lower().startswith("siglusengine") or
-        game_engine.suffix.lower() != ".exe" or
-        not isinstance(cli, Path) or cli.is_symlink() or
-        not cli.is_file() or cli.name.lower() != "siglus-ssu.exe"):
-        raise ValueError("IA_SIGLUS_LIVE_PREWARM_ARGUMENTOS_INVALIDOS")
     threads = min(2, max(1, (os.cpu_count() or 2) // 2))
     from siglus_live_runtime import run_siglus_live
     run_siglus_live(
@@ -768,9 +657,6 @@ def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine,
         live_root=live_root,
         nonce=nonce,
         engine=engine,
-        game_engine=game_engine,
-        cli=cli,
-        ui_seed_texts=tuple(_SIGLUS_FIXED_EN_UI_TRANSLATIONS),
         neural_factory=lambda folder: NeuralOPUS(folder, pilot_threads=threads),
         memory_factory=lambda root: TranslationMemory(root, "SiglusBeta"),
         translate_batch=translate_siglus_batch,
@@ -1880,14 +1766,12 @@ def main():
     p.add_argument("--siglus-batch",action="store_true")
     p.add_argument("--siglus-live",action="store_true")
     p.add_argument("--siglus-live-selftest",action="store_true")
-    p.add_argument("--siglus-live-prelaunch",action="store_true")
     p.add_argument("--siglus-live-restore",action="store_true")
     p.add_argument("--siglus-live-patch-root",type=Path)
     p.add_argument("--siglus-live-pipe")
     p.add_argument("--siglus-live-root",type=Path)
     p.add_argument("--siglus-live-nonce")
     p.add_argument("--siglus-live-engine",type=Path)
-    p.add_argument("--siglus-live-cli",type=Path)
     p.add_argument("--siglus-cache-root",type=Path)
     p.add_argument("--diagnostic-file",type=Path)
     args=p.parse_args()
@@ -1896,8 +1780,8 @@ def main():
             if (args.siglus_live or args.siglus_live_pipe is not None or
                 args.siglus_live_root is not None or args.siglus_live_nonce is not None or
                 args.siglus_live_engine is not None or args.siglus_live_cli is not None or
-                args.siglus_cache_root is not None or args.siglus_live_prelaunch or
-                args.siglus_live_restore or args.siglus_live_patch_root is not None or
+                args.siglus_cache_root is not None or args.siglus_live_restore or
+                args.siglus_live_patch_root is not None or
                 args.siglus_batch):
                 raise ValueError("IA_SIGLUS_LIVE_SELFTEST_ARGUMENTOS_INVALIDOS")
             from siglus_live_protocol import encode_cache_snapshot, decode_cache_snapshot
@@ -1915,10 +1799,9 @@ def main():
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
         if args.siglus_live_restore:
-            if (args.siglus_live_prelaunch or args.siglus_live or
-                args.siglus_live_selftest or args.siglus_batch or
+            if (args.siglus_live or args.siglus_live_selftest or args.siglus_batch or
                 args.siglus_live_engine is None or args.siglus_live_patch_root is None or
-                args.siglus_live_cli is not None or args.siglus_cache_root is not None or
+                args.siglus_cache_root is not None or
                 args.siglus_live_pipe is not None or args.siglus_live_root is not None or
                 args.siglus_live_nonce is not None):
                 raise ValueError("IA_SIGLUS_PRELAUNCH_RESTORE_ARGUMENTOS_INVALIDOS")
@@ -1932,56 +1815,12 @@ def main():
             )
             sys.stdout.flush()
             return
-        if args.siglus_live_prelaunch:
-            if (args.siglus_live_restore or args.siglus_live or
-                args.siglus_live_selftest or args.siglus_batch or
-                args.siglus_live_engine is None or args.siglus_live_cli is None or
-                args.siglus_cache_root is None or args.siglus_live_patch_root is None or
-                args.siglus_live_pipe is not None or args.siglus_live_root is not None or
-                args.siglus_live_nonce is not None):
-                raise ValueError("IA_SIGLUS_PRELAUNCH_ARGUMENTOS_INVALIDOS")
-            from siglus_live_runtime import run_siglus_prelaunch
-            os.environ.setdefault("OMP_WAIT_POLICY","PASSIVE")
-            threads=min(2,max(1,(os.cpu_count() or 2)//2))
-            def report_prelaunch(progress):
-                phase=str(progress.get("phase",""))
-                scenes=int(progress.get("scenes_done",0))
-                total=int(progress.get("scenes_total",0))
-                texts=int(progress.get("texts_done",0))
-                rejected=int(progress.get("rejected",0))
-                translated=int(progress.get("texts_translated",0))
-                sys.stdout.write(
-                    f"IA_SIGLUS_PRELAUNCH_PROGRESS phase={phase} scenes={scenes}/{total} "
-                    f"texts={texts} translated={translated} rejected={rejected}\\n"
-                )
-                sys.stdout.flush()
-            summary=run_siglus_prelaunch(
-                cache_root=args.siglus_cache_root,
-                engine=engine,
-                game_engine=args.siglus_live_engine,
-                cli=args.siglus_live_cli,
-                patch_root=args.siglus_live_patch_root,
-                neural_factory=lambda folder:NeuralOPUS(folder,pilot_threads=threads),
-                memory_factory=lambda root:TranslationMemory(root,"SiglusBeta"),
-                translate_batch=translate_siglus_batch,
-                quality=native_quality_reason,
-                on_progress=report_prelaunch,
-            )
-            sys.stdout.write(
-                "IA_SIGLUS_PRELAUNCH_OPTIONS_PATCHED "
-                f"scenes={int(summary.get('patched_scenes',0))} "
-                f"strings={int(summary.get('patched_strings',0))} "
-                f"texts={int(summary.get('texts_translated',0))}/{int(summary.get('texts_total',0))} "
-                f"rejected={int(summary.get('rejected',0))}\\n"
-            )
-            sys.stdout.flush()
-            return
         if args.siglus_live_patch_root is not None:
             raise ValueError("IA_SIGLUS_PRELAUNCH_ARGUMENTOS_INVALIDOS")
         if args.siglus_live:
             if (args.siglus_live_pipe is None or args.siglus_live_root is None or
-                args.siglus_live_nonce is None or args.siglus_live_engine is None or
-                args.siglus_live_cli is None or args.siglus_cache_root is None or
+                args.siglus_live_nonce is None or args.siglus_live_engine is not None or
+                args.siglus_cache_root is None or args.siglus_live_patch_root is not None or
                 args.siglus_batch or args.unity_ra_exe is not None or
                 args.unity_ra_session is not None or args.game_root is not None or
                 args.siglus_cache_root.is_symlink() or not args.siglus_cache_root.is_dir() or
@@ -1989,13 +1828,11 @@ def main():
                 raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
             _run_siglus_live(
                 args.siglus_live_pipe, args.siglus_cache_root,
-                args.siglus_live_root, args.siglus_live_nonce, engine,
-                args.siglus_live_engine, args.siglus_live_cli
+                args.siglus_live_root, args.siglus_live_nonce, engine
             )
             return
         if (args.siglus_live_pipe is not None or args.siglus_live_root is not None or
-            args.siglus_live_nonce is not None or args.siglus_live_engine is not None or
-            args.siglus_live_cli is not None):
+            args.siglus_live_nonce is not None or args.siglus_live_engine is not None):
             raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
         if args.siglus_batch:
             if (args.siglus_cache_root is None or args.unity_ra_exe is not None or
