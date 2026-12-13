@@ -27,8 +27,6 @@ int main() {
     snapshot.d3dx_draws = 9;
     snapshot.choice_seen = 2;
     snapshot.choice_displayed = 2;
-    snapshot.scene_patch_scenes = 1;
-    snapshot.scene_patch_strings = 2;
 
     const std::wstring panel = FormatStatusOverlayText(snapshot);
     const bool panel_ok =
@@ -44,8 +42,7 @@ int main() {
         panel.find(L"Otros: 3") != std::wstring::npos &&
         panel.find(L"UI: 4 capturados / 2 mostrados") != std::wstring::npos &&
         panel.find(L"D3DX: fábricas 4 / fuentes 1 / precargas 6 / dibujos 9") != std::wstring::npos &&
-        panel.find(L"SELBTN PCK: 1 escenas / 2 cadenas") != std::wstring::npos &&
-        panel.find(L"SELBTN hook: vistos 2 / traducidos 2") != std::wstring::npos;
+        panel.find(L"SELBTN: detectados 2 / traducidos 2") != std::wstring::npos;
 
     snapshot.panel_open = false;
     snapshot.label = L"IA Traductora | F10";
