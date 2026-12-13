@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from siglus_live_protocol import run_named_pipe_client, write_cache_snapshot
-from siglus_live_preparation import prewarm_siglus_scenes
+from siglus_live_preparation import prewarm_siglus_scenes, restore_siglus_prelaunch
 
 
 def _valid_nonce(value: str) -> bool:
@@ -260,7 +260,7 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
         if memory is not None and (prewarm_thread is None or not prewarm_thread.is_alive()):
             memory.close()
 
-def run_siglus_prelaunch(*, cache_root, engine, game_engine, cli,
+def run_siglus_prelaunch(*, cache_root, engine, game_engine, cli, patch_root,
                           neural_factory, memory_factory, translate_batch,
                           quality, on_progress=None):
     """Translate SELBTN text-map entries and patch Scene*.pck before launch.
@@ -272,10 +272,17 @@ def run_siglus_prelaunch(*, cache_root, engine, game_engine, cli,
     cache_root = Path(cache_root)
     game_engine = Path(game_engine)
     cli = Path(cli)
+    patch_root = Path(patch_root)
     if (not _ordinary_directory(cache_root) or
             not _ordinary_file(game_engine) or
             not _ordinary_file(cli)):
         raise ValueError("IA_SIGLUS_PRELAUNCH_INPUT_INVALID")
+    patch_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not _ordinary_directory(patch_root):
+        raise ValueError("IA_SIGLUS_PRELAUNCH_PATCH_ROOT_INVALID")
+    restore_siglus_prelaunch(
+        patch_root=patch_root, game_root=game_engine.parent
+    )
 
     live_root = cache_root / "live-prelaunch"
     live_root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -308,12 +315,24 @@ def run_siglus_prelaunch(*, cache_root, engine, game_engine, cli,
             on_progress=report,
             only_kinds={3},
             patch_scene_pcks=True,
+            patch_root=patch_root,
         )
+        required_options = {
+            "Usa algo que le guste",
+            "Usa algo que no le guste",
+        }
+        patched_texts = set(summary.get("patched_texts", []))
         if (not summary.get("complete") or
                 int(summary.get("patched_scenes", 0)) < 1 or
-                int(summary.get("patched_strings", 0)) < 2):
+                int(summary.get("patched_strings", 0)) < 2 or
+                not required_options.issubset(patched_texts)):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_PATCHED")
         return summary
+    except Exception:
+        restore_siglus_prelaunch(
+            patch_root=patch_root, game_root=game_engine.parent
+        )
+        raise
     finally:
         close_memory = getattr(memory, "close", None)
         if callable(close_memory):
