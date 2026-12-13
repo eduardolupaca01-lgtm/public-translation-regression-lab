@@ -60,7 +60,7 @@ El recibo vincula el launcher con el ejecutable y los paquetes de escenas detect
 - Captura de diálogos, nombres, backlog y call-sites adicionales que llegan a \`msg::add_msg\`; los no clasificados se envían como texto traducible.
 - Trabajador OPUS japonés/español e inglés/español con memoria persistente.
 - El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
-- El hook adicional del renderizador de texto cubre opciones `SELBTN` y etiquetas dinámicas de Mappie cuando pasan por la firma verificada. Como respaldo para otras compilaciones del motor, el adaptador también intercepta GDI `TextOutW` y `ExtTextOutW`; solo sustituye aciertos de caché y nunca espera a OPUS. Las llamadas `ExtTextOutW` con índices de glifo o avances por carácter conservan el dibujo original.
+- El hook adicional del renderizador de texto cubre opciones `SELBTN` y etiquetas dinámicas de Mappie cuando pasan por la firma verificada. Como respaldo para otras compilaciones del motor, el adaptador también intercepta GDI `TextOutW` y `ExtTextOutW`; solo sustituye aciertos de caché y nunca espera a OPUS. En `ExtTextOutW`, los avances horizontales por carácter se recalculan para la longitud española; los dibujos `ETO_GLYPH_INDEX` y `ETO_PDY` conservan la llamada original porque no representan texto horizontal seguro para sustituir.
 - No se considera validada hasta que el usuario pruebe el ejecutable con su juego real y comparta el diagnóstico.
 
 ## Validación de compilación
