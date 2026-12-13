@@ -38,7 +38,7 @@ No existe una fase de pretraducción de escenas ni una lista especial de opcione
 5. La respuesta pasa por la misma validación de calidad y se guarda en la memoria.
 6. En el siguiente dibujo, el hook muestra la traducción conservando los espacios exteriores y los controles de formato.
 
-Los roles de diálogo, nombre, backlog e interfaz se conservan para diagnóstico, pero comparten una única cola FIFO y el mismo flujo OPUS. No hay prioridad especial para SELBTN ni para otro tipo de texto. El hilo del juego nunca espera a que termine la traducción: mientras OPUS trabaja, se mantiene visible el texto original.
+Los roles de diálogo, nombre, backlog e interfaz se conservan para diagnóstico, pero comparten una única cola FIFO y el mismo flujo OPUS. No hay prioridad especial para SELBTN ni para otro tipo de texto. El hilo del juego nunca espera a que termine la traducción: mientras OPUS trabaja, se mantiene visible el texto original. Las entradas de UI que la beta anterior guardó mediante traducciones fijas se excluyen del snapshot antiguo y se vuelven a solicitar a OPUS; las demás traducciones persistentes se conservan.
 
 El flujo LIVE no extrae, recompila ni parchea `Scene*.pck`. Los respaldos antiguos que haya dejado una beta anterior se restauran al iniciar, pero esta versión no crea nuevos respaldos ni reemplaza paquetes del juego.
 
