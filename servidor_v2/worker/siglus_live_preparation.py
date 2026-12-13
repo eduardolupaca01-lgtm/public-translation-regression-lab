@@ -906,9 +906,10 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
         if extracted is None:
             return False
 
-        # A non-empty CSV is not proof of a valid engine profile. Prefer the
-        # compiled DAT paired with the extracted SELBTN source and accept only
-        # a profile that exposes both known options as untouched kind-3 rows.
+        # A non-empty CSV is not proof of a valid engine profile. If a
+        # historical probe pair exists, use it to identify the profile;
+        # otherwise validate by round-trip. Actual option text is discovered
+        # later from every type-3 record, not from fixed English labels.
         anchor_sample = _find_selbtn_probe_dat(extracted)
         sample = anchor_sample or _find_first_scene_dat(extracted)
         if sample is None:
@@ -1007,10 +1008,12 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                           only_kinds: set[int] | None = None,
                           patch_scene_pcks: bool = False,
                           patch_root: Path | None = None) -> dict:
-    """Extract original Scene*.pck files and translate their CSV maps off-thread.
+    """Extract Scene*.pck maps, translate selected records, and optionally patch reversibly.
 
-    Work is game-local and resumable. It only reads the original PCK files;
-    extracted maps and checkpoints live under the external translation cache.
+    Work is resumable. Extracted maps and checkpoints live under the translation
+    cache. In patch mode, only selected record kinds are rebuilt into the original
+    scene packages after every pending translation passes validation; SHA-256
+    backups are retained for restoration on game exit or next launch.
     """
     if (not _ordinary_file(cli) or not _ordinary_file(game_engine) or
             not _ordinary_directory(cache_root) or not _ordinary_directory(live_root)):
