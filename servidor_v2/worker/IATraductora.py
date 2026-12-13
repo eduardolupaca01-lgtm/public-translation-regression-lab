@@ -260,6 +260,7 @@ _SIGLUS_FIXED_EN_UI_TRANSLATIONS = {
     "Dragging the map on the phone screen will move it around.": "Arrastrar el mapa por la pantalla del teléfono lo moverá.",
     "Click on the icon in the destination.": "Pulsa el icono del destino.",
     "(more detailed instructions can be found by pressing the HELP button on the phone's screen)": "(puedes consultar instrucciones más detalladas pulsando el botón AYUDA en la pantalla del teléfono)",
+    "Dragging the map on the phone screen will move it around.\nClick on the icon in the destination.\n(more detailed instructions can be found by pressing the HELP button on the phone's screen)": "Arrastrar el mapa por la pantalla del teléfono lo moverá.\nPulsa el icono del destino.\n(puedes consultar instrucciones más detalladas pulsando el botón AYUDA en la pantalla del teléfono)",
     "Click on the icons to choose your destination": "Pulsa los iconos para elegir tu destino",
     "Back": "Volver",
     "Log": "Registro",
