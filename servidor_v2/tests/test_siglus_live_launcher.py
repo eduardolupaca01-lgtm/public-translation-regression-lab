@@ -127,8 +127,11 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("QueueCapture(event)", hook)
         bridge = (NATIVE / "pipe_bridge.h").read_text(encoding="utf-8")
         self.assertIn("kLiveQueueCapacity = 2048", bridge)
-        self.assertIn("if (role == TextRole::ui) priority = 0;", bridge)
-        self.assertIn("if (role == TextRole::line) priority = 1;", bridge)
+        self.assertIn("queue_.push_back({static_cast<DWORD>(sequence), key});", bridge)
+        self.assertNotIn("priority", bridge.lower())
+        self.assertIn("RecordSelectionSourceSeen", hook)
+        self.assertIn("RecordSelectionTranslationDisplayed", hook)
+        self.assertNotIn("TryFixedChoiceTranslation", hook)
 
     def test_punctuation_and_control_only_messages_bypass_opus_wait(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
