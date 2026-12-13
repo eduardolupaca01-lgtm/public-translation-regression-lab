@@ -56,7 +56,7 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("la memoria de las opciones ya está guardada", prepare)
         siglus = SIGLUS.read_text(encoding="utf-8")
         detector = siglus[siglus.index("func siglusDetectProfile"):
-                          siglus.index("\\nfunc siglusTranslateGame")]
+                          siglus.index("\nfunc siglusTranslateGame")]
         self.assertIn('"--const-profile", "0", "test"', detector)
         self.assertIn('args: []string{"test"}', detector)
         self.assertIn("never applies, repacks or publishes a PCK", prepare)
