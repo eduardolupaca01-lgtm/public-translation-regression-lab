@@ -11,7 +11,11 @@ from siglus_live_protocol import (
     decode_request, decode_response, encode_request, encode_response,
     encode_cache_snapshot, decode_cache_snapshot, write_cache_snapshot,
 )
-from IATraductora import TranslationMemory, native_quality_reason, translate_siglus_batch
+from IATraductora import (
+    SIGLUS_CACHE_SCHEMA, SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA,
+    SIGLUS_LEGACY_FIXED_UI_CACHE_SOURCES,
+    TranslationMemory, native_quality_reason, translate_siglus_batch,
+)
 
 
 class SiglusLiveProtocolTests(unittest.TestCase):
@@ -110,16 +114,26 @@ class SiglusLiveProtocolTests(unittest.TestCase):
             finally:
                 memory.close()
 
-    def test_fixed_choice_translations_are_published_to_native_snapshot(self):
+    def test_legacy_fixed_choice_rows_are_requeried_through_opus(self):
         nonce = "0123456789abcdef0123456789abcdef"
         choices = [
-            ("Use something she likes", "Usa algo que le guste"),
-            ("Use something she dislikes", "Usa algo que no le guste"),
+            ("Use something she likes", "Usa algo que le guste",
+             "Elige algo que le guste."),
+            ("Use something she dislikes", "Usa algo que no le guste",
+             "Elige algo que no le guste."),
         ]
 
-        class NoNeural:
-            def translate_many(self, _language, _texts):
-                raise AssertionError("fixed choice labels must not call the neural model")
+        class ChoiceNeural:
+            def __init__(self):
+                self.calls = []
+
+            def translate_many(self, language, texts):
+                self.calls.append((language, list(texts)))
+                mapping = {
+                    "Use something she likes": "Elige algo que le guste.",
+                    "Use something she dislikes": "Elige algo que no le guste.",
+                }
+                return [mapping[text] for text in texts]
 
         with tempfile.TemporaryDirectory() as temporary:
             cache_root = Path(temporary) / "game-cache"
@@ -129,25 +143,54 @@ class SiglusLiveProtocolTests(unittest.TestCase):
             live_root = live_parent / nonce
             live_root.mkdir()
             memory = TranslationMemory(cache_root, "SiglusBeta")
+            neural = ChoiceNeural()
             try:
-                results = translate_siglus_batch(
-                    NoNeural(), memory,
-                    [{"id": index, "text": source}
-                     for index, (source, _) in enumerate(choices, 1)],
+                # Simulate fixed translations saved by the previous beta.
+                for source, fixed_translation, _opus_translation in choices:
+                    old_key = hashlib.sha256(
+                        (SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA + "\\0en\\0" + source).encode("utf-8")
+                    ).hexdigest()
+                    self.assertTrue(memory.put(old_key, "en", source, fixed_translation))
+
+                excluded = SIGLUS_LEGACY_FIXED_UI_CACHE_SOURCES
+                count = write_cache_snapshot(
+                    memory, live_root, nonce, native_quality_reason,
+                    legacy_cache_schema=SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA,
+                    legacy_excluded_sources=excluded,
                 )
+                rows = decode_cache_snapshot(
+                    (live_root / "warm-cache.bin").read_bytes(), nonce
+                )
+                self.assertEqual(count, 0)
+                self.assertEqual(rows, [])
+
+                results = translate_siglus_batch(
+                    neural, memory,
+                    [{"id": index, "text": source}
+                     for index, (source, _fixed, _opus) in enumerate(choices, 1)],
+                )
+                self.assertEqual(neural.calls, [(
+                    "en", [source for source, _fixed, _opus in choices]
+                )])
                 self.assertEqual(
                     results,
-                    [{"id": index, "translated": translated}
-                     for index, (_, translated) in enumerate(choices, 1)],
+                    [{"id": index, "translated": opus}
+                     for index, (_source, _fixed, opus) in enumerate(choices, 1)],
                 )
                 count = write_cache_snapshot(
-                    memory, live_root, nonce, native_quality_reason
+                    memory, live_root, nonce, native_quality_reason,
+                    legacy_cache_schema=SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA,
+                    legacy_excluded_sources=excluded,
                 )
                 rows = decode_cache_snapshot(
                     (live_root / "warm-cache.bin").read_bytes(), nonce
                 )
                 self.assertEqual(count, 2)
-                self.assertEqual(set(rows), set(choices))
+                self.assertEqual(
+                    set(rows),
+                    {(source, opus) for source, _fixed, opus in choices},
+                )
+                self.assertEqual(SIGLUS_CACHE_SCHEMA, "siglus-v2")
             finally:
                 memory.close()
 
