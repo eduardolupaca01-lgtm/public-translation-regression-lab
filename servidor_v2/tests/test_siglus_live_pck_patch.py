@@ -114,29 +114,25 @@ class SiglusLivePckPatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _patch_pck_scene_data(original, partial)
 
-    def test_prelaunch_path_is_wired_before_game_process_creation(self):
+    def test_live_launcher_does_not_pretranslate_or_patch_scene_pcks(self):
         worker = (REPO_ROOT / "servidor_v2" / "worker" / "IATraductora.py").read_text(
             encoding="utf-8"
         )
         runtime = (WORKER_ROOT / "siglus_live_runtime.py").read_text(encoding="utf-8")
         launcher = (REPO_ROOT / "servidor_v2" / "siglus_live" /
                     "siglus_live_launcher.cpp").read_text(encoding="utf-8")
-        self.assertIn("--siglus-live-prelaunch", worker)
-        parser_decl = re.search(r"^\s*(\w+)\s*=\s*argparse\.ArgumentParser", worker, re.MULTILINE)
-        flag_line = next(line.strip() for line in worker.splitlines()
-                         if "--siglus-live-prelaunch" in line and "add_argument" in line)
-        self.assertIsNotNone(parser_decl)
-        self.assertTrue(flag_line.startswith(parser_decl.group(1) + ".add_argument"))
-        self.assertIn("if args.siglus_live_prelaunch:", worker)
-        self.assertIn("patch_scene_pcks=True", runtime)
-        self.assertIn("only_kinds={3}", runtime)
-        self.assertIn("IA_SIGLUS_PRELAUNCH_SELBTN_SOURCE_NOT_EXTRACTED", runtime)
-        self.assertIn("choice_sources_found", runtime)
-        self.assertIn("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_PATCHED", runtime)
+        bridge = (REPO_ROOT / "servidor_v2" / "siglus_live" /
+                  "pipe_bridge.h").read_text(encoding="utf-8")
+        self.assertNotIn("--siglus-live-prelaunch", worker)
+        self.assertNotIn("if args.siglus_live_prelaunch:", worker)
+        self.assertNotIn("run_siglus_prelaunch", runtime)
+        self.assertNotIn("prewarm_siglus_scenes", runtime)
+        self.assertNotIn("RunSiglusPrelaunch", launcher)
         self.assertIn("RestoreScenePackBackups", launcher)
-        main = launcher[launcher.index("int wmain("):]
-        self.assertIn("RunSiglusPrelaunch", main)
-        self.assertLess(main.index("RunSiglusPrelaunch"), main.index("CreateProcessW"))
+        self.assertIn("g_live.Submit", (REPO_ROOT / "servidor_v2" / "siglus_live" /
+                                         "siglus_live_hook.cpp").read_text(encoding="utf-8"))
+        self.assertIn("queue_.push_back({static_cast<DWORD>(sequence), key});", bridge)
+        self.assertNotIn("priority", bridge.lower())
 
 
 if __name__ == "__main__":
