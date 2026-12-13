@@ -11,6 +11,7 @@ import (
 )
 
 var siglusLiveWarmBudget = 10 * time.Minute
+var siglusLiveProfileProbeBudget = 2 * time.Minute
 
 // These two type-3 choice labels were supplied from the user's in-game
 // screenshot. Seed them even if a particular game build stores them outside
@@ -56,36 +57,96 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 	}
 	defer os.RemoveAll(work)
 
+	// Seed the two screenshot-confirmed selection labels before the expensive
+	// Scene*.pck profile round-trip probe. Even if profile detection is slow or
+	// unsupported for this game build, these exact options are already cached.
+	fallbackDir := filepath.Join(work, "ui-fallback")
+	if err = os.Mkdir(fallbackDir, 0700); err != nil {
+		return cacheRoot, 0, 0, false,
+			errors.New("IA_SIGLUS_LIVE_PREWARM_WORK_FAIL")
+	}
+	fallbackCSV := filepath.Join(fallbackDir, "live-ui-options.dat.csv")
+	if err = siglusWriteCSV(fallbackCSV, siglusLiveFallbackChoiceRecords()); err != nil {
+		return cacheRoot, 0, 0, false, err
+	}
+	if progress != nil {
+		progress("Preparación SIGLUS: traduciendo primero las dos opciones de selección confirmadas.")
+	}
+	n, bad, fallbackErr := siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir, progress)
+	translated += n
+	rejected += bad
+	if ctx.Err() != nil {
+		return cacheRoot, translated, rejected, true, nil
+	}
+	if fallbackErr != nil {
+		return cacheRoot, translated, rejected, false, fallbackErr
+	}
+
 	selectedProfile := -1
 	for _, scene := range detection.ScenePCKs {
 		if ctx.Err() != nil {
 			return cacheRoot, translated, rejected, true, nil
 		}
 		if progress != nil {
-			progress("Preparación SIGLUS: verificando el perfil de " + filepath.Base(scene) + ".")
+			progress("Preparación SIGLUS: verificando el perfil de " + filepath.Base(scene) +
+				" (perfil 0 rápido y respaldo automático; límite 2 minutos).")
 		}
-		profile, profileErr := siglusDetectProfile(ctx, cli, work, scene)
-		if profileErr != nil {
-			if ctx.Err() != nil {
-				return cacheRoot, translated, rejected, true, nil
+
+		profileCtx, profileCancel := context.WithTimeout(ctx, siglusLiveProfileProbeBudget)
+		type profileResult struct {
+			profile int
+			err     error
+		}
+		result := make(chan profileResult, 1)
+		go func(scenePath string) {
+			profile, profileErr := siglusDetectProfile(profileCtx, cli, work, scenePath)
+			result <- profileResult{profile: profile, err: profileErr}
+		}(scene)
+
+		ticker := time.NewTicker(15 * time.Second)
+		var profile int
+		var profileErr error
+		waiting := true
+		for waiting {
+			select {
+			case completed := <-result:
+				profile, profileErr = completed.profile, completed.err
+				waiting = false
+			case <-ticker.C:
+				if progress != nil {
+					progress("Preparación SIGLUS: el análisis de perfil sigue activo; la memoria de las opciones ya está guardada.")
+				}
+			case <-profileCtx.Done():
+				profileErr = profileCtx.Err()
+				waiting = false
 			}
-			// Never guess a profile or silently skip a Scene*.pck. The live
-			// adapter can still translate on demand without modifying the PCK.
-			return cacheRoot, translated, rejected, false, profileErr
+		}
+		ticker.Stop()
+		profileCancel()
+
+		if profileErr != nil {
+			if progress != nil {
+				progress("Preparación SIGLUS parcial: no se confirmó el perfil de " +
+					filepath.Base(scene) + "; las dos opciones ya están en memoria y los diálogos seguirán bajo demanda.")
+			}
+			// A profile probe must never hold the installation indefinitely.
+			// The live hook remains usable for on-demand dialogue translation.
+			return cacheRoot, translated, rejected, true, nil
 		}
 		if selectedProfile == -1 {
 			selectedProfile = profile
 		} else if selectedProfile != profile {
-			return cacheRoot, translated, rejected, false,
-				errors.New("IA_SIGLUS_PERFILES_DE_ESCENA_INCOMPATIBLES")
+			if progress != nil {
+				progress("Preparación SIGLUS parcial: los paquetes Scene*.pck usan perfiles distintos; se conserva la memoria ya creada.")
+			}
+			return cacheRoot, translated, rejected, true, nil
 		}
 	}
 	if selectedProfile == -1 {
-		if ctx.Err() != nil {
-			return cacheRoot, translated, rejected, true, nil
+		if progress != nil {
+			progress("Preparación SIGLUS parcial: no se detectó un perfil de escena; se conserva la memoria de las opciones.")
 		}
-		return cacheRoot, translated, rejected, false,
-			errors.New("IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE")
+		return cacheRoot, translated, rejected, true, nil
 	}
 
 	profileArg := strconv.Itoa(selectedProfile)
