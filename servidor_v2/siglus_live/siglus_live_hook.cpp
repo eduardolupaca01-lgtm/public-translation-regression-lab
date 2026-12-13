@@ -737,6 +737,12 @@ INT WINAPI CaptureD3DXDrawTextA(void* self, void* sprite, LPCSTR text,
 INT WINAPI CaptureD3DXDrawTextW(void* self, void* sprite, LPCWSTR text,
     INT count, LPRECT rect, DWORD format, DWORD color);
 
+// ID3DXFont vtable: IUnknown occupies slots 0-2; the D3DX font
+// methods occupy slots 3-17. PreloadTextA/W are slots 12/13, while the
+// actual DrawTextA/W render methods are slots 14/15.
+constexpr std::size_t kD3DXFontDrawTextASlot = 14;
+constexpr std::size_t kD3DXFontDrawTextWSlot = 15;
+
 void HookD3DXFontObject(void* font) {
     if (!font || InterlockedCompareExchange(&g_d3dx_object_hook_lock, 1, 0) != 0)
         return;
@@ -745,7 +751,7 @@ void HookD3DXFontObject(void* font) {
     if (ReadMemory(font, &vtable, sizeof(vtable)) && vtable) {
         if (!g_d3dx_draw_text_a_original) {
             void* target = nullptr;
-            if (ReadMemory(vtable + 12, &target, sizeof(target)) && target) {
+            if (ReadMemory(vtable + kD3DXFontDrawTextASlot, &target, sizeof(target)) && target) {
                 LPVOID original = nullptr;
                 if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&CaptureD3DXDrawTextA),
                                   &original) == MH_OK) {
@@ -759,7 +765,7 @@ void HookD3DXFontObject(void* font) {
         }
         if (!g_d3dx_draw_text_w_original) {
             void* target = nullptr;
-            if (ReadMemory(vtable + 13, &target, sizeof(target)) && target) {
+            if (ReadMemory(vtable + kD3DXFontDrawTextWSlot, &target, sizeof(target)) && target) {
                 LPVOID original = nullptr;
                 if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&CaptureD3DXDrawTextW),
                                   &original) == MH_OK) {
@@ -775,7 +781,7 @@ void HookD3DXFontObject(void* font) {
     if (installed > 0) {
         InterlockedExchange(&g_d3dx_text_hook_installed, 1);
         WriteStatus("d3dx_font_text_hooks_installed",
-            "id3dxfont_drawtexta_slot12_and_drawtextw_slot13_enabled", 0,
+            "id3dxfont_drawtexta_slot14_and_drawtextw_slot15_enabled", 0,
             static_cast<std::size_t>(installed));
         RefreshStatusOverlay();
     }
