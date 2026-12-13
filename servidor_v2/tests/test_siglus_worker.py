@@ -331,6 +331,26 @@ class SiglusWorkerTests(unittest.TestCase):
             {"results": [{"id": 1, "translated": "Hola. Gracias 😀"}]},
         )
 
+    def test_screenshot_confirmed_ui_choices_preserve_edge_whitespace(self):
+        memory = FakeMemory()
+        neural = FakeNeural()
+        rows = translate_siglus_batch(
+            neural,
+            memory,
+            [
+                {"id": 1, "text": "  Use something she likes\n"},
+                {"id": 2, "text": " \tUse something she dislikes  "},
+            ],
+        )
+        self.assertEqual(
+            rows,
+            [
+                {"id": 1, "translated": "  Usa algo que le guste\n"},
+                {"id": 2, "translated": " \tUsa algo que no le guste  "},
+            ],
+        )
+        self.assertEqual(neural.calls, {"ja": 0, "en": 0})
+
     def test_siglus_worker_protocol_rejects_invalid_utf8(self):
         with self.assertRaisesRegex(ValueError, "IA_SIGLUS_PROTOCOLO_UTF8_INVALIDO"):
             _siglus_decode_protocol_line(b"\xff")
