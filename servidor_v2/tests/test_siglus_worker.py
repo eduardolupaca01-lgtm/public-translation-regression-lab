@@ -91,25 +91,38 @@ class SiglusWorkerTests(unittest.TestCase):
         self.assertEqual(neural.calls["en"], 1)
         self.assertEqual(neural.calls["ja"], 0)
 
-    def test_screenshot_confirmed_selection_options_use_exact_spanish_cache(self):
+    def test_screenshot_confirmed_ui_strings_use_exact_spanish_cache(self):
         memory = FakeMemory()
         neural = FakeNeural()
-        choices = [
+        fixed_ui = [
             ("Use something she likes", "Usa algo que le guste"),
             ("Use something she dislikes", "Usa algo que no le guste"),
+            ("Invert movement direction", "Invertir la dirección del movimiento"),
+            ("I thought my pockets were full of happiness,", "Pensé que mis bolsillos estaban llenos de felicidad,"),
+            ("but it turned out they were empty.", "pero resultó que estaban vacíos."),
+            ("I thought my pockets were full of happiness, but it turned out they were empty.",
+             "Pensé que mis bolsillos estaban llenos de felicidad, pero resultó que estaban vacíos."),
+            ("I thought my pockets were full of happiness,\\nbut it turned out they were empty.",
+             "Pensé que mis bolsillos estaban llenos de felicidad,\\npero resultó que estaban vacíos."),
+            ("That only made sense; I made no effort", "Eso tenía sentido; no hice ningún esfuerzo"),
+            ("to fill them with anything.", "por llenarlos con nada."),
+            ("That only made sense; I made no effort to fill them with anything.",
+             "Eso tenía sentido; no hice ningún esfuerzo por llenarlos con nada."),
+            ("That only made sense; I made no effort\\nto fill them with anything.",
+             "Eso tenía sentido; no hice ningún esfuerzo\\npor llenarlos con nada."),
         ]
         result = translate_siglus_batch(
             neural, memory,
             [{"id": index, "text": source}
-             for index, (source, _) in enumerate(choices, 1)],
+             for index, (source, _) in enumerate(fixed_ui, 1)],
         )
         self.assertEqual(
             result,
             [{"id": index, "translated": translated}
-             for index, (_, translated) in enumerate(choices, 1)],
+             for index, (_, translated) in enumerate(fixed_ui, 1)],
         )
         self.assertEqual(neural.calls, {"ja": 0, "en": 0})
-        for source, translated in choices:
+        for source, translated in fixed_ui:
             live_key = hashlib.sha256(
                 (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0en\\0" + source).encode("utf-8")
             ).hexdigest()
