@@ -92,6 +92,51 @@ func withSiglusLiveCache(t *testing.T) {
 	t.Cleanup(func() { siglusUserCacheDir = old })
 }
 
+func TestSiglusLivePatchManifestAcceptsOnlyVerifiedTemporaryScenePatch(t *testing.T) {
+	root, _, scene := siglusLiveTestGame(t)
+	original := []byte("original SceneEN.pck bytes")
+	patched := []byte("translated SceneEN.pck bytes")
+	backupRoot := filepath.Join(siglusLivePatchRoot(siglusDetection{Root: root}), "backups")
+	if err := os.MkdirAll(backupRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(backupRoot, "SceneEN.pck.original.bak")
+	if err := os.WriteFile(backup, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(scene, patched, 0600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := siglusLivePatchManifest{
+		Schema:   "ia-siglus-live-scene-patches-v1",
+		GameRoot: root,
+		Entries: []siglusLivePatchManifestEntry{{
+			Scene:          filepath.Base(scene),
+			Backup:         "backups/SceneEN.pck.original.bak",
+			OriginalSHA256: hash(original),
+			PatchedSHA256:  hash(patched),
+		}},
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(siglusLivePatchRoot(siglusDetection{Root: root}), "scene-patches.json")
+	if err = os.WriteFile(manifestPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	detection := siglusDetection{Root: root}
+	if !siglusLivePatchManifestMatches(detection, filepath.Base(scene), hash(original), hash(patched)) {
+		t.Fatal("valid temporary scene patch with verified backup was rejected")
+	}
+	if err = os.WriteFile(backup, []byte("tampered backup"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if siglusLivePatchManifestMatches(detection, filepath.Base(scene), hash(original), hash(patched)) {
+		t.Fatal("patch manifest accepted a backup whose SHA-256 no longer matches the original")
+	}
+}
+
 func TestSiglusLiveInstallVerifyAndRestoreKeepsGameOriginal(t *testing.T) {
 	withSiglusLiveCache(t)
 	root, engine, scene := siglusLiveTestGame(t)
