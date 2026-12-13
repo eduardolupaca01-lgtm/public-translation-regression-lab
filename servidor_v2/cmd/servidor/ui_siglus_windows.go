@@ -21,7 +21,7 @@ func iaCreateSiglusControls(ui *iaUI) {
 	ui.siglusStatus = iaControl(h, "STATIC", "Selecciona el juego SIGLUS completo para instalar la IA Traductora.", 0, 230, 664, 773, 39, 0)
 	// Match the bottom action row used by FLASH, SRPG and the other motors.
 	ui.siglusRestore = iaControl(h, "BUTTON", "Restaurar SIGLUS", 0, 501, 710, 274, 36, iaCmdSiglusRestore)
-	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] El instalador coloca el adaptador. Al abrir SIGLUS IA.exe, diálogos, controles y opciones se traducen bajo demanda por el mismo trabajador OPUS; los Scene*.pck no se modifican.")
+	iaSiglusLog(ui, "[IA_SIGLUS_LIVE_BETA] El instalador coloca el adaptador. Al abrir SIGLUS IA.exe, prepara de forma reversible las opciones tipo 3 de Scene*.pck con el mismo OPUS y restaura los paquetes al cerrar el juego; los diálogos siguen por la ruta LIVE.")
 }
 
 func iaSiglusLog(ui *iaUI, line string) {
@@ -130,7 +130,7 @@ func iaStartSiglus(ui *iaUI) {
 	if !ui.siglusActive || ui.busy || ui.siglusFile == "" {
 		return
 	}
-	question := "Se instalarán SIGLUS IA.exe y el adaptador LIVE. Al abrir Rewrite+, los diálogos, nombres, controles y opciones SELBTN pasarán por el mismo hook, la misma memoria y el mismo trabajador OPUS cuando aparezcan en pantalla. Las traducciones nuevas se solicitarán en segundo plano y se mostrarán en el siguiente dibujo. No se modifican el ejecutable original, los Scene*.pck ni las partidas guardadas. ¿Continuar?"
+	question := "Se instalarán SIGLUS IA.exe y el adaptador LIVE. Al abrir el juego, el lanzador preparará con OPUS las opciones almacenadas como registros tipo 3 en Scene*.pck, usando copias de seguridad verificadas y restaurándolas al cerrar el juego. Los diálogos, nombres y textos visibles seguirán usando el hook LIVE y la misma memoria OPUS. Si la preparación falla, el juego no se inicia y los paquetes se restauran. ¿Continuar?"
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),
@@ -180,14 +180,14 @@ func iaStartSiglus(ui *iaUI) {
 			result = iaSafeInstallCode(runErr.Error())
 			return
 		}
-		// Installation verifies only the runtime files. The launcher starts
-		// the original engine and sends all rendered text, including SELBTN,
-		// through the same asynchronous OPUS pipe without changing Scene*.pck.
+		// Installation verifies only the runtime files. The launcher prepares
+		// type-3 choice records reversibly at game start; dialogue and other
+		// rendered text continue through the shared asynchronous OPUS pipe.
 		if _, _, _, _, _, runErr = siglusVerifyLiveInstallation(game, pkg); runErr != nil {
 			result = iaSafeInstallCode(runErr.Error())
 			return
 		}
-		iaSiglusLog(ui, "[IA_SIGLUS_INSTALACION_LISTA] Adaptador y trabajador verificados. Diálogos y opciones se traducirán bajo demanda durante el juego.")
+		iaSiglusLog(ui, "[IA_SIGLUS_INSTALACION_LISTA] Adaptador y trabajador verificados. Las opciones se prepararán antes de iniciar el motor; los diálogos seguirán por OPUS LIVE.")
 		result = "IA_SIGLUS_LIVE_INSTALLED"
 	}()
 }
@@ -217,7 +217,7 @@ func iaSiglusFinish(ui *iaUI) {
 		return
 	}
 	if result == "IA_SIGLUS_LIVE_INSTALLED" {
-		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] Instalación completada. El hook enviará diálogos y opciones a la misma ruta OPUS cuando se dibujen.")
+		iaSiglusLog(ui, "[IA_SIGLUS_LIVE_INSTALLED] Instalación completada. SIGLUS IA.exe preparará las opciones tipo 3 y restaurará Scene*.pck al cerrar el juego; los diálogos usarán la ruta OPUS LIVE.")
 		ui.mu.Lock()
 		ui.siglusProgress = "Instalación completada; traducción LIVE bajo demanda."
 		ui.mu.Unlock()
@@ -226,7 +226,7 @@ func iaSiglusFinish(ui *iaUI) {
 		iaRefreshSiglus(ui)
 		iaUser32.NewProc("MessageBoxW").Call(
 			ui.hwnd,
-			uintptr(unsafe.Pointer(iaUTF16("Se instaló correctamente. Al abrir SIGLUS IA.exe, los diálogos, controles y opciones se enviarán a la misma ruta OPUS cuando el motor los dibuje. Si una traducción no está en memoria, se solicitará en segundo plano y aparecerá en el siguiente dibujo. Los Scene*.pck permanecen intactos."))),
+			uintptr(unsafe.Pointer(iaUTF16("Se instaló correctamente. Al abrir SIGLUS IA.exe, las opciones tipo 3 se prepararán con OPUS antes de iniciar el motor y se restaurarán al cerrar el juego. Los diálogos seguirán traduciendo por la ruta LIVE. Si la preparación no termina o no valida todas las opciones, el juego no se iniciará."))),
 			uintptr(unsafe.Pointer(iaUTF16("IA Traductora · SIGLUS LIVE beta"))),
 			0x40,
 		)
