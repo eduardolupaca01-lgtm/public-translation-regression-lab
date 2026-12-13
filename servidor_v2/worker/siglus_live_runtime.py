@@ -101,27 +101,35 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
     counters = {
         "requests": 0, "translated": 0, "rejected": 0, "error": None,
         "warmed": 0, "scenes_total": 0, "scenes_done": 0,
-        "texts_total": 0, "texts_done": 0,
+        "texts_total": 0, "texts_done": 0, "terminal": False,
     }
     prewarm_thread = None
 
     def publish(phase: str, error: str | None = None) -> None:
+        # Serialize the complete status write, not just the counter snapshot.
+        # Otherwise a prewarm callback can capture "ready", lose the race to
+        # the pipe shutdown write, and replace the final "stopped" status with
+        # stale data after the session has already ended.
         with state_lock:
+            if counters["terminal"] and phase not in ("stopped", "failed"):
+                return
+            if phase in ("stopped", "failed"):
+                counters["terminal"] = True
             if error is not None:
                 counters["error"] = error
             snapshot = dict(counters)
-        _write_status(
-            live_root, nonce, phase,
-            warmed=snapshot["warmed"],
-            requests=snapshot["requests"],
-            translated=snapshot["translated"],
-            rejected=snapshot["rejected"],
-            scenes_total=snapshot["scenes_total"],
-            scenes_done=snapshot["scenes_done"],
-            texts_total=snapshot["texts_total"],
-            texts_done=snapshot["texts_done"],
-            error=snapshot["error"],
-        )
+            _write_status(
+                live_root, nonce, phase,
+                warmed=snapshot["warmed"],
+                requests=snapshot["requests"],
+                translated=snapshot["translated"],
+                rejected=snapshot["rejected"],
+                scenes_total=snapshot["scenes_total"],
+                scenes_done=snapshot["scenes_done"],
+                texts_total=snapshot["texts_total"],
+                texts_done=snapshot["texts_done"],
+                error=snapshot["error"],
+            )
 
     try:
         os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
