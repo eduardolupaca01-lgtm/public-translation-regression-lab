@@ -105,12 +105,12 @@ class SiglusLiveRuntimeStatusTests(unittest.TestCase):
                     "texts_total": 50, "texts_translated": 50, "rejected": 0,
                 }
 
-            with patch.object(runtime.os, "name", "nt"), \\
-                 patch.object(runtime, "write_cache_snapshot", return_value=2), \\
-                 patch.object(runtime, "prewarm_siglus_scenes", side_effect=fake_preparation), \\
+            with patch.object(runtime.os, "name", "nt"), \
+                 patch.object(runtime, "write_cache_snapshot", return_value=2), \
+                 patch.object(runtime, "prewarm_siglus_scenes", side_effect=fake_preparation), \
                  patch.object(runtime, "run_named_pipe_client", side_effect=fake_pipe):
                 runtime.run_siglus_live(
-                    pipe_name=r"\\\\.\\pipe\\ia-siglus-test",
+                    pipe_name=r"\\.\pipe\ia-siglus-test",
                     cache_root=cache_root,
                     live_root=live_root,
                     nonce=live_root.name,
