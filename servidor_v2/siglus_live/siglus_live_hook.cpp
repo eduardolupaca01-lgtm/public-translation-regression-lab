@@ -509,8 +509,12 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
         return;
     }
     if (event.truncated ||
-        !ia::siglus_live::HasTranslatableText(event.text, event.length) ||
-        g_live.IsKnownTranslation(event.text, event.length)) {
+        !ia::siglus_live::HasTranslatableText(event.text, event.length)) {
+        g_text_render_original(self, context, draw_mode);
+        return;
+    }
+    InterlockedIncrement(&g_ui_api_calls);
+    if (g_live.IsKnownTranslation(event.text, event.length)) {
         g_text_render_original(self, context, draw_mode);
         return;
     }
@@ -569,8 +573,9 @@ bool CaptureGdiText(LPCWSTR source, std::size_t length,
     event.length = static_cast<std::uint16_t>(length);
     event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
 
-    if (!ia::siglus_live::HasTranslatableText(event.text, event.length) ||
-        g_live.IsKnownTranslation(event.text, event.length)) return false;
+    if (!ia::siglus_live::HasTranslatableText(event.text, event.length)) return false;
+    InterlockedIncrement(&g_ui_api_calls);
+    if (g_live.IsKnownTranslation(event.text, event.length)) return false;
 
     event.sequence = static_cast<std::uint32_t>(
         InterlockedIncrement(&g_sequence));
