@@ -345,7 +345,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                 map_dir.mkdir(parents=True, exist_ok=True)
                 map_file = map_dir / "seen01003.dat.csv"
                 with map_file.open("w", encoding="utf-8-sig", newline="") as stream:
-                    writer = csv.writer(stream, lineterminator="\\r\\n")
+                    writer = csv.writer(stream, lineterminator="\r\n")
                     writer.writerow(["index", "kind", "original", "replacement"])
                     writer.writerow(["1", "1", "Dialogue stays live", "Dialogue stays live"])
                     writer.writerow(["2", "3", source_options[0], source_options[0]])
