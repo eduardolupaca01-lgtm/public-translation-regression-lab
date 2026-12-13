@@ -12,6 +12,22 @@ import (
 
 var siglusLiveWarmBudget = 10 * time.Minute
 
+// These two type-3 choice labels were supplied from the user's in-game
+// screenshot. Seed them even if a particular game build stores them outside
+// the extracted Scene*.pck text maps; the render hook can then replace them
+// on their first visible draw without waiting for OPUS.
+func siglusLiveFallbackChoiceRecords() [][]string {
+	records := [][]string{{"index", "kind", "original", "replacement"}}
+	for index, text := range []string{
+		"Use something she likes",
+		"Use something she dislikes",
+	} {
+		escaped := siglusCSVEscape(text)
+		records = append(records, []string{strconv.Itoa(index + 1), "3", escaped, escaped})
+	}
+	return records
+}
+
 // siglusWarmLiveCache prepares the per-game translation memory for an already
 // installed LIVE sidecar. It extracts and reads original Scene*.pck files into
 // a disposable cache workspace; it never applies, repacks or publishes a PCK
@@ -120,6 +136,34 @@ func siglusWarmLiveCache(engineEXE string, pkg *packageReader, progress func(str
 		if translateErr != nil {
 			return cacheRoot, translated, rejected, false, translateErr
 		}
+	}
+
+	// Explicitly seed the two screenshot-confirmed selection labels. They are
+	// translated through the same worker, quality checks and persistent cache
+	// as extracted type-3 choices; this is a temporary CSV, never a game file.
+	if ctx.Err() != nil {
+		return cacheRoot, translated, rejected, true, nil
+	}
+	fallbackDir := filepath.Join(work, "ui-fallback")
+	if err = os.Mkdir(fallbackDir, 0700); err != nil {
+		return cacheRoot, translated, rejected, false,
+			errors.New("IA_SIGLUS_LIVE_PREWARM_WORK_FAIL")
+	}
+	fallbackCSV := filepath.Join(fallbackDir, "live-ui-options.dat.csv")
+	if err = siglusWriteCSV(fallbackCSV, siglusLiveFallbackChoiceRecords()); err != nil {
+		return cacheRoot, translated, rejected, false, err
+	}
+	if progress != nil {
+		progress("Preparación SIGLUS: asegurando las dos opciones de selección detectadas.")
+	}
+	n, bad, fallbackErr := siglusTranslateMaps(ctx, worker, cacheRoot, fallbackDir, progress)
+	translated += n
+	rejected += bad
+	if ctx.Err() != nil {
+		return cacheRoot, translated, rejected, true, nil
+	}
+	if fallbackErr != nil {
+		return cacheRoot, translated, rejected, false, fallbackErr
 	}
 	return cacheRoot, translated, rejected, false, nil
 }
