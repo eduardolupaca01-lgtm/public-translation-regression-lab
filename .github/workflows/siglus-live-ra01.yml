@@ -19,6 +19,7 @@ on:
       - "servidor_v2/tests/test_siglus_live_preparation.py"
       - "servidor_v2/tests/test_siglus_live_ui.py"
       - "servidor_v2/tests/test_siglus_live_launcher.py"
+      - "servidor_v2/tests/test_siglus_live_pck_patch.py"
       - ".github/workflows/siglus-live-ra01.yml"
   pull_request:
     branches:
@@ -36,6 +37,7 @@ on:
       - "servidor_v2/tests/test_siglus_live_preparation.py"
       - "servidor_v2/tests/test_siglus_live_ui.py"
       - "servidor_v2/tests/test_siglus_live_launcher.py"
+      - "servidor_v2/tests/test_siglus_live_pck_patch.py"
       - ".github/workflows/siglus-live-ra01.yml"
   workflow_dispatch:
 
@@ -62,6 +64,7 @@ jobs:
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_worker.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_pack_siglus_assets.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_launcher.py' -v
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_pck_patch.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_runtime.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_preparation.py' -v
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_ui.py' -v
