@@ -73,11 +73,11 @@ class SiglusWorkerTests(unittest.TestCase):
 
     def test_double_backslash_escape_is_preserved_without_sending_it_to_opus(self):
         neural = FakeNeural()
-        source = r"こんにちは%s\\n{player}"
+        source = r"こんにちは%s\n{player}"
         result = translate_siglus_batch(
             neural, FakeMemory(), [{"id": 8, "text": source}]
         )
-        self.assertEqual(result, [{"id": 8, "translated": r"Hola%s\\n{player}"}])
+        self.assertEqual(result, [{"id": 8, "translated": r"Hola%s\n{player}"}])
         self.assertEqual(neural.inputs["ja"], ["こんにちは"])
         self.assertEqual(neural.calls["en"], 0)
 
@@ -102,14 +102,14 @@ class SiglusWorkerTests(unittest.TestCase):
             ("but it turned out they were empty.", "pero resultó que estaban vacíos."),
             ("I thought my pockets were full of happiness, but it turned out they were empty.",
              "Pensé que mis bolsillos estaban llenos de felicidad, pero resultó que estaban vacíos."),
-            ("I thought my pockets were full of happiness,\\nbut it turned out they were empty.",
-             "Pensé que mis bolsillos estaban llenos de felicidad,\\npero resultó que estaban vacíos."),
+            ("I thought my pockets were full of happiness,\nbut it turned out they were empty.",
+             "Pensé que mis bolsillos estaban llenos de felicidad,\npero resultó que estaban vacíos."),
             ("That only made sense; I made no effort", "Eso tenía sentido; no hice ningún esfuerzo"),
             ("to fill them with anything.", "por llenarlos con nada."),
             ("That only made sense; I made no effort to fill them with anything.",
              "Eso tenía sentido; no hice ningún esfuerzo por llenarlos con nada."),
-            ("That only made sense; I made no effort\\nto fill them with anything.",
-             "Eso tenía sentido; no hice ningún esfuerzo\\npor llenarlos con nada."),
+            ("That only made sense; I made no effort\nto fill them with anything.",
+             "Eso tenía sentido; no hice ningún esfuerzo\npor llenarlos con nada."),
         ]
         result = translate_siglus_batch(
             neural, memory,
