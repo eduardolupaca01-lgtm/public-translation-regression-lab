@@ -61,6 +61,8 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         prepare_go = (ROOT / "cmd" / "servidor" / "siglus_live_prepare.go").read_text(encoding="utf-8")
 
         self.assertIn("SIGLUS_CACHE_SCHEMA='siglus-v2'", worker)
+        self.assertIn("legacy_cache_schema=SIGLUS_LEGACY_FIXED_UI_CACHE_SCHEMA", worker)
+        self.assertIn("legacy_excluded_sources=SIGLUS_LEGACY_FIXED_UI_CACHE_SOURCES", worker)
         self.assertNotIn("_SIGLUS_FIXED_EN_UI_TRANSLATIONS", worker)
         self.assertNotIn("ui_seed_texts", worker)
         self.assertNotIn("--siglus-live-prelaunch", worker)
