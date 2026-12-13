@@ -407,16 +407,20 @@ def _split_siglus_long_piece(text,limit):
 
 
 def _split_siglus_language_runs(text):
-    """Separate Japanese and English runs at whitespace without losing it."""
+    """Separate Japanese and English runs while preserving all edge whitespace."""
     pieces=[]
     current=""
     current_lang=None
     pending=""
-    for token in re.split(r"([ \t\r\n]+)",text):
+    leading=""
+    for token in re.split(r"([ \\t\\r\\n]+)",text):
         if not token:
             continue
         if token.isspace():
-            pending=token
+            if current:
+                pending+=token
+            else:
+                leading+=token
             continue
         lang=_siglus_language(token)
         if current and current_lang is not None and lang is not None and lang!=current_lang:
@@ -424,6 +428,10 @@ def _split_siglus_language_runs(text):
             current=token
             current_lang=lang
         else:
+            if not current and leading:
+                # Keep prefix whitespace outside OPUS as an untranslated segment.
+                pieces.append((leading,""))
+                leading=""
             if current:
                 current+=pending
             current+=token
@@ -434,6 +442,8 @@ def _split_siglus_language_runs(text):
         pending=""
     if current:
         pieces.append((current,pending))
+    elif leading:
+        pieces.append((leading,""))
     elif pieces and pending:
         previous,glue=pieces[-1]
         pieces[-1]=(previous,glue+pending)
