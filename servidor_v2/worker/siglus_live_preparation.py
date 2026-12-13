@@ -1229,7 +1229,10 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 choice_patchable_total += 1
     complete = (not stop_event.is_set() and not failed and
                 scenes_done == len(scene_info) and
-                (not patch_scene_pcks or rejected_total == 0))
+                (not patch_scene_pcks or (
+                    rejected_total == 0 and choice_records_total > 0 and
+                    choice_patchable_total > 0
+                )))
     patched_scenes = 0
     patched_strings = 0
     patched_texts = set()
@@ -1255,10 +1258,8 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 patched_scenes += int(patch_result["patched_scenes"])
                 patched_strings += int(patch_result["patched_strings"])
                 patched_texts.update(patch_result.get("patched_texts", []))
-        if choice_pending_total > 0 and choice_patchable_total == 0:
-            complete = False
-        if choice_patchable_total > 0 and (
-                patched_scenes == 0 or patched_strings != choice_patchable_total):
+        if (choice_records_total <= 0 or choice_patchable_total <= 0 or
+                patched_scenes <= 0 or patched_strings != choice_patchable_total):
             complete = False
 
     summary = {
