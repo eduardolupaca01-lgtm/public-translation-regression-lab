@@ -190,6 +190,10 @@ class SiglusLivePreparationTests(unittest.TestCase):
             cli = root / "siglus-ssu.exe"
             engine.write_bytes(b"engine-fixture")
             scene.write_bytes(make_scene_pck("seen01003"))
+            dat_hex = make_scene_dat([
+                "Use something she likes",
+                "Use something she dislikes",
+            ]).hex()
 
             cli.write_text(
                 "#!/usr/bin/env python3\n"
@@ -211,9 +215,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                 "if args[0] == '-x':\n"
                 "    output = Path(args[2]) / 'output_0'\n"
                 "    output.mkdir(parents=True, exist_ok=True)\n"
-                "    (output / 'seen01003.dat').write_bytes(bytes.fromhex('" + make_scene_dat([\n"
-                "        'Use something she likes', 'Use something she dislikes',\n"
-                "    ]).hex() + "'))\n"
+                f"    (output / 'seen01003.dat').write_bytes(bytes.fromhex('{dat_hex}'))\n"
                 "    sys.exit(1)  # source-chunk checksum warning; all scene DATs are valid\n"
                 "elif args[0] == '--const-profile':\n"
                 "    profile = args[1]\n"
