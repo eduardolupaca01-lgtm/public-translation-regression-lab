@@ -560,8 +560,15 @@ def translate_siglus_batch(neural,memory,items):
     pending_lookup={}
 
     for ident,source in normalized:
-        fixed_translation = _SIGLUS_FIXED_EN_UI_TRANSLATIONS.get(source)
+        # UI labels can arrive padded by the native renderer. Match the
+        # screenshot-confirmed base string while preserving exact outer
+        # whitespace in the cached replacement.
+        left = len(source) - len(source.lstrip())
+        right = len(source.rstrip())
+        fixed_core = source[left:right]
+        fixed_translation = _SIGLUS_FIXED_EN_UI_TRANSLATIONS.get(fixed_core)
         if fixed_translation is not None:
+            fixed_translation = source[:left] + fixed_translation + source[right:]
             fixed_key = hashlib.sha256(
                 (SIGLUS_CACHE_SCHEMA + "\0" + "en" + "\0" + source).encode("utf-8")
             ).hexdigest()
@@ -713,7 +720,8 @@ def _run_siglus_batch(cache_root,engine):
         memory.close()
 
 
-def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine):
+def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine,
+                     game_engine, cli):
     if (os.name != "nt" or not isinstance(pipe_name, str) or
         not pipe_name.startswith("\\\\.\\pipe\\") or
         not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce)):
@@ -721,6 +729,13 @@ def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine):
     if (cache_root.is_symlink() or not cache_root.is_dir() or
         live_root.is_symlink() or not live_root.is_dir()):
         raise ValueError("IA_SIGLUS_LIVE_ROOT_INVALIDO")
+    if (not isinstance(game_engine, Path) or game_engine.is_symlink() or
+        not game_engine.is_file() or
+        not game_engine.name.lower().startswith("siglusengine") or
+        game_engine.suffix.lower() != ".exe" or
+        not isinstance(cli, Path) or cli.is_symlink() or
+        not cli.is_file() or cli.name.lower() != "siglus-ssu.exe"):
+        raise ValueError("IA_SIGLUS_LIVE_PREWARM_ARGUMENTOS_INVALIDOS")
     threads = min(2, max(1, (os.cpu_count() or 2) // 2))
     from siglus_live_runtime import run_siglus_live
     run_siglus_live(
@@ -729,6 +744,9 @@ def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine):
         live_root=live_root,
         nonce=nonce,
         engine=engine,
+        game_engine=game_engine,
+        cli=cli,
+        ui_seed_texts=tuple(_SIGLUS_FIXED_EN_UI_TRANSLATIONS),
         neural_factory=lambda folder: NeuralOPUS(folder, pilot_threads=threads),
         memory_factory=lambda root: TranslationMemory(root, "SiglusBeta"),
         translate_batch=translate_siglus_batch,
@@ -1841,6 +1859,8 @@ def main():
     p.add_argument("--siglus-live-pipe")
     p.add_argument("--siglus-live-root",type=Path)
     p.add_argument("--siglus-live-nonce")
+    p.add_argument("--siglus-live-engine",type=Path)
+    p.add_argument("--siglus-live-cli",type=Path)
     p.add_argument("--siglus-cache-root",type=Path)
     p.add_argument("--diagnostic-file",type=Path)
     args=p.parse_args()
@@ -1848,6 +1868,7 @@ def main():
         if args.siglus_live_selftest:
             if (args.siglus_live or args.siglus_live_pipe is not None or
                 args.siglus_live_root is not None or args.siglus_live_nonce is not None or
+                args.siglus_live_engine is not None or args.siglus_live_cli is not None or
                 args.siglus_cache_root is not None or args.siglus_batch):
                 raise ValueError("IA_SIGLUS_LIVE_SELFTEST_ARGUMENTOS_INVALIDOS")
             from siglus_live_protocol import encode_cache_snapshot, decode_cache_snapshot
@@ -1866,7 +1887,8 @@ def main():
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
         if args.siglus_live:
             if (args.siglus_live_pipe is None or args.siglus_live_root is None or
-                args.siglus_live_nonce is None or args.siglus_cache_root is None or
+                args.siglus_live_nonce is None or args.siglus_live_engine is None or
+                args.siglus_live_cli is None or args.siglus_cache_root is None or
                 args.siglus_batch or args.unity_ra_exe is not None or
                 args.unity_ra_session is not None or args.game_root is not None or
                 args.siglus_cache_root.is_symlink() or not args.siglus_cache_root.is_dir() or
@@ -1874,11 +1896,13 @@ def main():
                 raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
             _run_siglus_live(
                 args.siglus_live_pipe, args.siglus_cache_root,
-                args.siglus_live_root, args.siglus_live_nonce, engine
+                args.siglus_live_root, args.siglus_live_nonce, engine,
+                args.siglus_live_engine, args.siglus_live_cli
             )
             return
         if (args.siglus_live_pipe is not None or args.siglus_live_root is not None or
-            args.siglus_live_nonce is not None):
+            args.siglus_live_nonce is not None or args.siglus_live_engine is not None or
+            args.siglus_live_cli is not None):
             raise ValueError("IA_SIGLUS_LIVE_ARGUMENTOS_INVALIDOS")
         if args.siglus_batch:
             if (args.siglus_cache_root is None or args.unity_ra_exe is not None or
