@@ -259,3 +259,66 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
             prewarm_thread.join(timeout=30)
         if memory is not None and (prewarm_thread is None or not prewarm_thread.is_alive()):
             memory.close()
+
+def run_siglus_prelaunch(*, cache_root, engine, game_engine, cli,
+                          neural_factory, memory_factory, translate_batch,
+                          quality, on_progress=None):
+    """Translate SELBTN text-map entries and patch Scene*.pck before launch.
+
+    This is invoked by SIGLUS IA.exe before creating the game process. The
+    installer never translates or modifies game resources; the IA runtime
+    creates reversible Scene*.pck backups and applies its own local output.
+    """
+    cache_root = Path(cache_root)
+    game_engine = Path(game_engine)
+    cli = Path(cli)
+    if (not _ordinary_directory(cache_root) or
+            not _ordinary_file(game_engine) or
+            not _ordinary_file(cli)):
+        raise ValueError("IA_SIGLUS_PRELAUNCH_INPUT_INVALID")
+
+    live_root = cache_root / "live-prelaunch"
+    live_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not _ordinary_directory(live_root):
+        raise ValueError("IA_SIGLUS_PRELAUNCH_CACHE_INVALID")
+
+    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    memory = memory_factory(cache_root)
+    neural = None
+    stop_event = threading.Event()
+    try:
+        neural = neural_factory(engine)
+
+        def report(progress):
+            if on_progress:
+                on_progress(progress)
+
+        summary = prewarm_siglus_scenes(
+            cli=cli,
+            game_engine=game_engine,
+            cache_root=cache_root,
+            live_root=live_root,
+            nonce="0123456789abcdef0123456789abcdef",
+            memory=memory,
+            neural=neural,
+            translate_batch=translate_batch,
+            quality=quality,
+            stop_event=stop_event,
+            refresh_snapshot=lambda: 0,
+            on_progress=report,
+            only_kinds={3},
+            patch_scene_pcks=True,
+        )
+        if (not summary.get("complete") or
+                int(summary.get("patched_scenes", 0)) < 1 or
+                int(summary.get("patched_strings", 0)) < 2):
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_PATCHED")
+        return summary
+    finally:
+        close_memory = getattr(memory, "close", None)
+        if callable(close_memory):
+            close_memory()
+        close_neural = getattr(neural, "close", None)
+        if callable(close_neural):
+            close_neural()
+
