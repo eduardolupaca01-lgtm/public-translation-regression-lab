@@ -122,7 +122,7 @@ class SiglusLivePckPatchTests(unittest.TestCase):
         launcher = (REPO_ROOT / "servidor_v2" / "siglus_live" /
                     "siglus_live_launcher.cpp").read_text(encoding="utf-8")
         self.assertIn("--siglus-live-prelaunch", worker)
-        parser_decl = re.search(r"^\\s*(\\w+)\\s*=\\s*argparse\\.ArgumentParser", worker, re.MULTILINE)
+        parser_decl = re.search(r"^\s*(\w+)\s*=\s*argparse\.ArgumentParser", worker, re.MULTILINE)
         flag_line = next(line.strip() for line in worker.splitlines()
                          if "--siglus-live-prelaunch" in line and "add_argument" in line)
         self.assertIsNotNone(parser_decl)
