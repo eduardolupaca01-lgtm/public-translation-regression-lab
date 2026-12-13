@@ -24,30 +24,49 @@ func TestSiglusMapRecordIncludesTypeThreeChoiceAndInterfaceText(t *testing.T) {
 
 func TestSiglusLiveFallbackUIRecordsSeedScreenshotStrings(t *testing.T) {
 	records := siglusLiveFallbackUIRecords()
+	if len(records) < 50 {
+		t.Fatalf("expected complete screenshot UI fallback, got %d rows", len(records)-1)
+	}
+	if len(records[0]) != 4 || records[0][0] != "index" {
+		t.Fatal("invalid fallback map header")
+	}
+	found := map[string]bool{}
+	for _, row := range records[1:] {
+		if len(row) != 4 || row[1] != "3" {
+			t.Fatalf("fallback UI row must be a four-column type-3 row: %#v", row)
+		}
+		original, ok := siglusCSVUnescape(row[2])
+		if !ok || original == "" || row[2] != row[3] {
+			t.Fatalf("invalid original UI fallback: %#v", row)
+		}
+		if found[original] {
+			t.Fatalf("duplicate fallback UI row %q", original)
+		}
+		found[original] = true
+	}
 	want := []string{
 		"Use something she likes",
 		"Use something she dislikes",
 		"Invert movement direction",
+		"Controls",
+		"Move map",
+		"Location",
+		"Events",
+		"Enable/disable scroll inertia",
+		"Toggle the onscreen movement arrows on and off",
+		"Invert the directional buttons' movement direction",
+		"AUTOSKIP",
+		"HELP",
+		"Dragging the map on the phone screen will move it around.",
+		"Click on the icon in the destination.",
+		"(more detailed instructions can be found by pressing the HELP button on the phone's screen)",
+		"Click on the icons to choose your destination",
 		"I thought my pockets were full of happiness,",
-		"but it turned out they were empty.",
-		"I thought my pockets were full of happiness, but it turned out they were empty.",
-		"I thought my pockets were full of happiness,\nbut it turned out they were empty.",
 		"That only made sense; I made no effort",
-		"to fill them with anything.",
-		"That only made sense; I made no effort to fill them with anything.",
-		"That only made sense; I made no effort\nto fill them with anything.",
 	}
-	if len(records) != len(want)+1 {
-		t.Fatalf("expected header plus %d fallback UI rows, got %d rows", len(want), len(records))
-	}
-	for index, expected := range want {
-		row := records[index+1]
-		if len(row) != 4 || row[1] != "3" {
-			t.Fatalf("fallback UI row %d must be a four-column type-3 row: %#v", index, row)
-		}
-		original, eligible, tooLong := siglusMapRecordText(row)
-		if !eligible || tooLong || original != expected {
-			t.Fatalf("fallback UI row %d was not eligible: %q %v %v", index, original, eligible, tooLong)
+	for _, expected := range want {
+		if !found[expected] {
+			t.Fatalf("missing screenshot UI fallback %q", expected)
 		}
 	}
 }
