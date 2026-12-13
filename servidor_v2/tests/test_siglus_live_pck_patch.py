@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -16,6 +19,7 @@ from siglus_live_preparation import (  # noqa: E402
     _pck_header,
     _pck_scene_chunks,
     _pck_scene_names,
+    restore_siglus_prelaunch,
 )
 
 
@@ -113,6 +117,83 @@ class SiglusLivePckPatchTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             _patch_pck_scene_data(original, partial)
+
+    def test_restore_reverts_only_manifested_scene_and_removes_manifest(self):
+        original = b"ORIGINAL-SCENE-PACK"
+        patched = b"PATCHED-SCENE-PACK"
+        with tempfile.TemporaryDirectory() as temporary:
+            game = Path(temporary) / "game"
+            patch_root = game / "IA Traductora" / ".local" / "SiglusBeta" / "scene-patches"
+            backup_root = patch_root / "backups"
+            game.mkdir()
+            backup_root.mkdir(parents=True)
+            scene = game / "SceneEN.pck"
+            backup = backup_root / "SceneEN.pck.original.bak"
+            scene.write_bytes(patched)
+            backup.write_bytes(original)
+            sha = lambda value: hashlib.sha256(value).hexdigest()
+            manifest = {
+                "schema": "ia-siglus-live-scene-patches-v1",
+                "game_root": str(game.resolve()),
+                "entries": [{
+                    "scene": scene.name,
+                    "backup": "backups/SceneEN.pck.original.bak",
+                    "original_sha256": sha(original),
+                    "patched_sha256": sha(patched),
+                    "patched_strings": 2,
+                    "patched_texts": ["Opción uno", "Opción dos"],
+                    "state": "applied",
+                }],
+                "patched_scenes": 1,
+                "patched_strings": 2,
+            }
+            manifest_path = patch_root / "scene-patches.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+            result = restore_siglus_prelaunch(patch_root=patch_root, game_root=game)
+
+            self.assertEqual(scene.read_bytes(), original)
+            self.assertEqual(result["restored_scenes"], 1)
+            self.assertFalse(manifest_path.exists())
+
+    def test_restore_refuses_scene_modified_after_temporary_patch(self):
+        original = b"ORIGINAL-SCENE-PACK"
+        patched = b"PATCHED-SCENE-PACK"
+        external = b"PLAYER-CHANGED-SCENE"
+        with tempfile.TemporaryDirectory() as temporary:
+            game = Path(temporary) / "game"
+            patch_root = game / "IA Traductora" / ".local" / "SiglusBeta" / "scene-patches"
+            backup_root = patch_root / "backups"
+            game.mkdir()
+            backup_root.mkdir(parents=True)
+            scene = game / "SceneEN.pck"
+            backup = backup_root / "SceneEN.pck.original.bak"
+            scene.write_bytes(external)
+            backup.write_bytes(original)
+            sha = lambda value: hashlib.sha256(value).hexdigest()
+            manifest = {
+                "schema": "ia-siglus-live-scene-patches-v1",
+                "game_root": str(game.resolve()),
+                "entries": [{
+                    "scene": scene.name,
+                    "backup": "backups/SceneEN.pck.original.bak",
+                    "original_sha256": sha(original),
+                    "patched_sha256": sha(patched),
+                    "patched_strings": 2,
+                    "patched_texts": ["Opción uno", "Opción dos"],
+                    "state": "applied",
+                }],
+                "patched_scenes": 1,
+                "patched_strings": 2,
+            }
+            manifest_path = patch_root / "scene-patches.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+            with self.assertRaises(ValueError):
+                restore_siglus_prelaunch(patch_root=patch_root, game_root=game)
+
+            self.assertEqual(scene.read_bytes(), external)
+            self.assertTrue(manifest_path.exists())
 
     def test_live_launcher_prepares_type3_options_and_restores_pcks(self):
         worker = (REPO_ROOT / "servidor_v2" / "worker" / "IATraductora.py").read_text(
