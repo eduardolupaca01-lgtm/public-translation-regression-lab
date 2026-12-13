@@ -226,11 +226,11 @@ _SIGLUS_FIXED_EN_UI_TRANSLATIONS = {
     "I thought my pockets were full of happiness,": "Pensé que mis bolsillos estaban llenos de felicidad,",
     "but it turned out they were empty.": "pero resultó que estaban vacíos.",
     "I thought my pockets were full of happiness, but it turned out they were empty.": "Pensé que mis bolsillos estaban llenos de felicidad, pero resultó que estaban vacíos.",
-    "I thought my pockets were full of happiness,\\nbut it turned out they were empty.": "Pensé que mis bolsillos estaban llenos de felicidad,\\npero resultó que estaban vacíos.",
+    "I thought my pockets were full of happiness,\nbut it turned out they were empty.": "Pensé que mis bolsillos estaban llenos de felicidad,\npero resultó que estaban vacíos.",
     "That only made sense; I made no effort": "Eso tenía sentido; no hice ningún esfuerzo",
     "to fill them with anything.": "por llenarlos con nada.",
     "That only made sense; I made no effort to fill them with anything.": "Eso tenía sentido; no hice ningún esfuerzo por llenarlos con nada.",
-    "That only made sense; I made no effort\\nto fill them with anything.": "Eso tenía sentido; no hice ningún esfuerzo\\npor llenarlos con nada.",
+    "That only made sense; I made no effort\nto fill them with anything.": "Eso tenía sentido; no hice ningún esfuerzo\npor llenarlos con nada.",
 }
 _SIGLUS_PLACEHOLDER_RE=re.compile(
     r"\r\n|\r|\n|\t|\\\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|\\[A-Za-z]+(?:\[[^\]\r\n]*\])?|"
@@ -1806,7 +1806,7 @@ def main():
                 raise RuntimeError("IA_SIGLUS_LIVE_SELFTEST_CACHE_FAIL")
             if not callable(run_siglus_live):
                 raise RuntimeError("IA_SIGLUS_LIVE_SELFTEST_RUNTIME_FAIL")
-            sys.stdout.write("IA_SIGLUS_LIVE_RUNTIME_MODULES_OK\\n")
+            sys.stdout.write("IA_SIGLUS_LIVE_RUNTIME_MODULES_OK\n")
             sys.stdout.flush()
             return
         if args.mv_json_pilot or args.mv_json_direct:
