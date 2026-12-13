@@ -113,6 +113,8 @@ volatile LONG g_d3dx_preload_calls = 0;
 volatile LONG g_d3dx_draw_calls = 0;
 volatile LONG g_choice_seen = 0;
 volatile LONG g_choice_displayed = 0;
+volatile LONG g_pck_patched_scenes = 0;
+volatile LONG g_pck_patched_strings = 0;
 volatile LONG g_choice_seen_likes = 0;
 volatile LONG g_choice_seen_dislikes = 0;
 volatile LONG g_choice_displayed_likes = 0;
@@ -147,6 +149,27 @@ volatile LONG g_ui_api_calls = 0;
 std::wstring g_log_path;
 
 
+DWORD ReadEnvironmentCounter(const wchar_t* name) {
+    wchar_t buffer[32]{};
+    const DWORD copied = GetEnvironmentVariableW(name, buffer,
+        static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0])));
+    if (copied == 0 || copied >= sizeof(buffer) / sizeof(buffer[0])) return 0;
+    DWORD value = 0;
+    for (DWORD index = 0; index < copied; ++index) {
+        if (buffer[index] < L'0' || buffer[index] > L'9') return 0;
+        value = value * 10 + static_cast<DWORD>(buffer[index] - L'0');
+        if (value > 1000000) return 0;
+    }
+    return value;
+}
+
+void LoadPckPatchCounters() {
+    InterlockedExchange(&g_pck_patched_scenes,
+        static_cast<LONG>(ReadEnvironmentCounter(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES")));
+    InterlockedExchange(&g_pck_patched_strings,
+        static_cast<LONG>(ReadEnvironmentCounter(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS")));
+}
+
 void RefreshStatusOverlay() {
     const auto stats = g_live.GetStats();
     const LONG captured = InterlockedCompareExchange(&g_captured, 0, 0);
@@ -176,6 +199,11 @@ void RefreshStatusOverlay() {
             InterlockedCompareExchange(&g_ui_displayed, 0, 0))),
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_ui_api_calls, 0, 0))));
+    ia::siglus_live::SetStatusOverlayPckCounters(
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_pck_patched_scenes, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_pck_patched_strings, 0, 0))));
     ia::siglus_live::SetStatusOverlayD3DXCounters(
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_d3dx_factory_hooks, 0, 0))),
@@ -1500,6 +1528,12 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
     InstallD3DXFontHooks();
+    LoadPckPatchCounters();
+    if (InterlockedCompareExchange(&g_pck_patched_strings, 0, 0) > 0) {
+        WriteStatus("selbtn_pck_prepared", "reversible_scene_pck_patch",
+            static_cast<std::size_t>(InterlockedCompareExchange(&g_pck_patched_scenes, 0, 0)),
+            static_cast<std::size_t>(InterlockedCompareExchange(&g_pck_patched_strings, 0, 0)));
+    }
 
     ia::siglus_live::StartStatusOverlay();
     ia::siglus_live::SetStatusOverlayHook(false, false);
