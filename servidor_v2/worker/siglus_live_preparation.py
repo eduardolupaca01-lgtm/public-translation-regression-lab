@@ -1132,8 +1132,6 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                     try:
                         if _siglus_unescape(row[2]).strip():
                             choice_records_total += 1
-                            if row[2] == row[3]:
-                                choice_pending_total += 1
                     except ValueError:
                         pass
                 parsed = _map_record_text(row)
@@ -1142,6 +1140,8 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 kind, source = parsed
                 if only_kinds is not None and kind not in only_kinds:
                     continue
+                if kind == 3:
+                    choice_pending_total += 1
                 references.append({
                     "file_index": file_index, "row": row_index,
                     "id": next_id, "kind": kind, "text": source,
@@ -1212,6 +1212,18 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
 
     persist_changed()
     refresh_snapshot()
+    choice_patchable_total = 0
+    for state in map_files:
+        for row in state["records"][1:]:
+            if len(row) != 4 or row[1].strip() != "3":
+                continue
+            try:
+                source_text = _siglus_unescape(row[2]).strip()
+                translated_text = _siglus_unescape(row[3]).strip()
+            except ValueError:
+                continue
+            if source_text and translated_text and source_text != translated_text:
+                choice_patchable_total += 1
     complete = (not stop_event.is_set() and not failed and
                 scenes_done == len(scene_info) and
                 (not patch_scene_pcks or rejected_total == 0))
@@ -1240,8 +1252,10 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 patched_scenes += int(patch_result["patched_scenes"])
                 patched_strings += int(patch_result["patched_strings"])
                 patched_texts.update(patch_result.get("patched_texts", []))
-        if choice_pending_total > 0 and (
-                patched_scenes == 0 or patched_strings != choice_pending_total):
+        if choice_pending_total > 0 and choice_patchable_total == 0:
+            complete = False
+        if choice_patchable_total > 0 and (
+                patched_scenes == 0 or patched_strings != choice_patchable_total):
             complete = False
 
     summary = {
@@ -1252,6 +1266,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
         "patched_texts": sorted(patched_texts),
         "choice_records_total": choice_records_total,
         "choice_pending_total": choice_pending_total,
+        "choice_patchable_total": choice_patchable_total,
         "choice_sources_found": sorted(choice_sources_found),
     }
     if complete:
@@ -1267,6 +1282,7 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             "patched_strings": patched_strings,
             "choice_records_total": choice_records_total,
             "choice_pending_total": choice_pending_total,
+            "choice_patchable_total": choice_patchable_total,
             "choice_sources_found": sorted(choice_sources_found),
         })
     if on_progress:
