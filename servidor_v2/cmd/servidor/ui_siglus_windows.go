@@ -222,7 +222,7 @@ func iaSiglusFinish(ui *iaUI) {
 		ui.siglusProgress = "Instalación completada; traducción LIVE bajo demanda."
 		ui.mu.Unlock()
 		iaSiglusDrain(ui)
-		iaSet(ui.siglusStatus, "Instalación completada. Abre SIGLUS IA.exe para probar la traducción LIVE de diálogos y opciones.")
+		iaSet(ui.siglusStatus, "Instalación completada. Abre SIGLUS IA.exe para preparar las opciones y activar la traducción LIVE de diálogos.")
 		iaRefreshSiglus(ui)
 		iaUser32.NewProc("MessageBoxW").Call(
 			ui.hwnd,
