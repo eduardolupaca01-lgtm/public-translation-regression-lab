@@ -59,7 +59,6 @@ std::size_t g_queue_count = 0;
 volatile LONG g_sequence = 0;
 volatile LONG g_dropped = 0;
 volatile LONG g_stop = 0;
-volatile LONG g_first_dialogue_wait = 0;
 volatile LONG g_unknown_role_reported = 0;
 volatile LONG g_unknown_role_count = 0;
 volatile LONG g_unreadable_string_reported = 0;
@@ -429,48 +428,13 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
 
         const bool translatable = !event.truncated &&
             ia::siglus_live::HasTranslatableText(event.text, event.length);
-        const bool first_dialogue =
-            translatable &&
-            role == ia::siglus_live::TextRole::line &&
-            InterlockedCompareExchange(&g_first_dialogue_wait, 1, 0) == 0;
-
+        // All uncached prose is submitted asynchronously. The game thread
+        // never waits for OPUS, including on the first line or quoted text.
+        // Punctuation-only and control-only strings were filtered above.
         std::wstring translated;
-        bool translated_ready = translatable &&
+        const bool translated_ready = translatable &&
             g_live.TryGet(event.text, event.length, translated);
-
-        if (first_dialogue) {
-            if (!translated_ready) {
-                g_live.Submit(event.sequence, role, event.text, event.length);
-                WriteStatus("first_dialogue_short_wait_started",
-                    "uncached_first_dialogue_waiting_up_to_500ms",
-                    event.callsite_rva, g_scan.callers.size());
-                translated_ready =
-                    ia::siglus_live::WaitForFirstDialogueTranslation(
-                        event, translated,
-                        [](const wchar_t* text, std::size_t length,
-                           std::wstring& output) {
-                            return g_live.TryGet(text, length, output);
-                        },
-                        [](const wchar_t* text, std::size_t length) {
-                            return g_live.IsPending(text, length);
-                        },
-                        500);
-                WriteStatus(
-                    translated_ready ? "first_dialogue_translation_ready"
-                                      : "first_dialogue_deferred",
-                    translated_ready ? "translated_before_first_display"
-                                     : "original_kept_async_after_short_wait",
-                    event.callsite_rva, g_scan.callers.size());
-            } else {
-                WriteStatus("first_dialogue_cache_hit",
-                    "prewarmed_translation_available_before_first_display",
-                    event.callsite_rva, g_scan.callers.size());
-            }
-            RefreshStatusOverlay();
-        } else if (translatable && !translated_ready) {
-            // Later messages are asynchronous: never stall the game thread.
-            // The high-level text renderer replaces the original on a later
-            // draw after OPUS stores the translation in the local cache.
+        if (translatable && !translated_ready) {
             g_live.Submit(event.sequence, role, event.text, event.length);
         }
 
