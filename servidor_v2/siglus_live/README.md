@@ -7,7 +7,7 @@ SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el
 1. En el Servidor FLASH RA16, abre la sección SIGLUS.
 2. Selecciona \`SiglusEngine.exe\` (o el ejecutable SIGLUS x86 de la instalación completa).
 3. Pulsa **2. INSTALAR TRADUCTOR**.
-4. El Servidor verifica el juego, instala el runtime OPUS, copia el launcher y el hook y comprueba sus huellas SHA-256. Después lee cada `Scene*.pck` en un espacio temporal y prepara los tipos de texto 1, 2 y 3 en la memoria SQLite del juego. Los archivos originales no se reescriben.
+4. El Servidor verifica el juego, instala el runtime OPUS, copia el launcher y el hook y comprueba sus huellas SHA-256. La instalación no extrae ni traduce escenas; esa preparación empieza al abrir `SIGLUS IA.exe` y se ejecuta en segundo plano mientras el juego está en el menú.
 5. En la carpeta original del juego, abre \`SIGLUS IA.exe\`.
 
 El botón **Estado IA Traductora** solo comprueba la instalación y los archivos. No crea copias ni inicia el juego. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador; conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
@@ -21,22 +21,24 @@ Al abrir \`SIGLUS IA.exe\` sin argumentos, el launcher:
 - Inicia el motor original desde su propia carpeta.
 - Deja que el cargador de Windows complete la inicialización inicial y espera, con un límite de 15 segundos, a que `kernel32.dll` aparezca en el proceso.
 - Inyecta el hook x86 y confirma que el trabajador OPUS esté conectado antes de considerar lista la sesión.
+- Precarga las opciones y controles conocidos antes de que el menú los dibuje.
+- Inicia un preparador en segundo plano que extrae cada `Scene*.pck`, detecta el perfil de exportación DAT y traduce los mapas sin bloquear el hilo del juego.
 - Si el módulo no aparece o falla la conexión, registra el código Win32 y detiene la sesión en lugar de continuar sin traducción.
-- Deja que el juego muestre su menú principal normalmente.
+- Deja que el juego muestre su menú principal mientras continúa el escaneo.
 
 No se debe iniciar el launcher con rutas o parámetros manuales para el uso normal. El modo con argumentos se conserva únicamente para diagnóstico.
 
-## Preparación anticipada y primera presentación
+## Escaneo de escenas durante la sesión
 
-Después de instalar el adaptador, el Servidor ejecuta `siglusWarmLiveCache` antes de que el usuario abra `SIGLUS IA.exe`. Primero extrae cada `Scene*.pck` a un espacio temporal, sin necesitar un perfil de compilación. Luego identifica el perfil mediante una exportación ligera de un DAT pequeño y genera las tablas de cadenas de todas las escenas. Los resultados se guardan en la memoria SQLite asociada a ese juego. Esta operación no escribe, recompila ni sustituye el EXE ni los PCK originales.
+La instalación solo coloca y verifica los archivos del adaptador. Al iniciar `SIGLUS IA.exe`, el trabajador crea la memoria de traducción y precarga primero todas las cadenas UI conocidas, incluidas las dos opciones de selección, los controles del mapa, las etiquetas y los textos de menú.
 
-Antes de escanear escenas, precarga como tipo 3 las dos opciones de selección, todos los controles del mapa y las etiquetas visibles en las capturas: `Controls`, `Move map`, `Location`, `Events`, `SCALE`, `FLICK`, `ARROW`, `KEY`, `AUTOSKIP`, `HELP`, `Enable/disable scroll inertia` y sus descripciones, además de las opciones del menú principal y las frases del fondo aurora. Al procesar los CSV de todas las escenas, el traductor prioriza globalmente todos los registros de tipo 3 antes de nombres y diálogos, para que las opciones estén listas antes de iniciar la partida.
+Después comienza el escaneo de todos los `Scene*.pck` en un hilo de preparación independiente. Extrae cada paquete a un espacio temporal, detecta el perfil mediante una exportación ligera de DAT y guarda los mapas exportados en la caché externa asociada a ese juego. No recompila, modifica ni sustituye los PCK ni el ejecutable original.
 
-La preparación prueba los perfiles mediante `-m` (exportación de texto DAT) empezando por el perfil 0 y continuando por los demás perfiles compatibles si hace falta. Ya no ejecuta `siglus-ssu test`, que reconstruía y comparaba el PCK completo y podía tardar varios minutos sin aportar nada a la extracción de cadenas. Cada escena tiene un límite de 60 segundos para esa comprobación; el instalador emite progreso cada 15 segundos. Si no puede confirmar el perfil, la instalación queda identificada como parcial y conserva las opciones y frases ya guardadas para el hook LIVE. El presupuesto total de preparación es de hasta 30 minutos, con progreso durante la exportación y traducción. No se declara la preparación completa cuando no lo está.
+La preparación prioriza globalmente los registros de tipo 3 (opciones y etiquetas), después los nombres y finalmente los diálogos. Las traducciones se guardan en SQLite y se publican progresivamente en un snapshot de hasta 200.000 pares y 128 MiB. El hook nativo comprueba los cambios del snapshot y los incorpora sin reiniciar el juego. Así las opciones conocidas están disponibles desde el primer menú y las traducciones de las demás escenas van apareciendo mientras se prepara el resto del juego.
 
-Al iniciar el juego, el trabajador construye un snapshot de hasta 50.000 traducciones (máximo 64 MiB). Esto permite que los diálogos, las opciones `SELBTN` y las etiquetas dinámicas de Mappie que estén en las tablas de escena se sustituyan en su primera presentación, sin esperar a que el jugador vuelva a visitar la escena.
+El proceso es reanudable: cada escena exportada y cada traducción guardada permanecen en la caché. Si se cierra el juego o una escena no puede exportarse, el siguiente inicio continúa desde los mapas y traducciones conservados. No hay un límite global de 30 minutos que cancele todo el trabajo. La detección de perfil dispone de un máximo conjunto de 60 segundos por escena; las operaciones individuales de extracción y exportación tienen límites de seguridad propios.
 
-El hilo del juego nunca espera una respuesta de OPUS: tanto el primer diálogo como los mensajes posteriores sin caché se envían en segundo plano. La cola admite 2.048 solicitudes pendientes y prioriza las opciones/etiquetas de UI sobre diálogos, nombres y backlog. Si la traducción ya está en caché, se aplica inmediatamente; si no, el motor muestra el original y lo sustituye en un dibujo posterior cuando la traducción queda disponible. Los textos formados únicamente por puntos, separadores, espacios o controles de formato se filtran antes de enviar solicitudes. Las comillas se extraen como marcadores protegidos, el texto que contienen se envía a OPUS y los signos originales se reinsertan sin cambios.
+El hilo de renderizado no espera a OPUS. Si el texto está en la caché, se sustituye inmediatamente; si no, se envía una solicitud asíncrona y se utiliza la traducción en el siguiente dibujo. El hook acepta también opciones con espacios exteriores y conserva ese formato al sustituir el texto.
 
 ## Archivos y memoria
 
@@ -86,9 +88,9 @@ The runtime log records whether the prewarmed cache was used, whether an asynchr
 
 ## Instalación, primera traducción y diagnóstico
 
-El botón **2. INSTALAR TRADUCTOR** instala y verifica el adaptador y luego prepara las tablas de cadenas de todos los `Scene*.pck` en una carpeta temporal. La precarga incluye los tipos 1, 2 y 3: diálogos, nombres, opciones y etiquetas de interfaz. La memoria SQLite es específica del juego y persiste entre sesiones. El instalador nunca modifica, recompila ni sustituye el EXE o los PCK originales.
+El botón **2. INSTALAR TRADUCTOR** instala y verifica únicamente el adaptador. Al abrir **SIGLUS IA.exe**, las opciones conocidas se precargan y el escaneo de los `Scene*.pck` comienza en segundo plano. La memoria SQLite y los checkpoints son específicos del juego y persisten entre sesiones. Ni el instalador ni el preparador modifican, recompilan o sustituyen el EXE o los PCK originales.
 
-El snapshot que recibe el hook admite hasta 50.000 pares de traducción y 64 MiB. Así se evita que la caché nativa descarte una parte importante de las traducciones ya guardadas. El presupuesto total de preparación es de hasta 30 minutos; cada perfil de texto se prueba mediante exportación DAT ligera durante un máximo de 60 segundos. Si una escena no se puede extraer o validar, el estado queda como parcial y la memoria anterior se conserva para reintentar.
+El snapshot que recibe el hook admite hasta 200.000 pares de traducción y 128 MiB. Se actualiza atómicamente mientras el trabajador prepara escenas, y el adaptador nativo incorpora los cambios durante la sesión. Los mapas exportados y las traducciones se conservan en una caché externa y reanudable.
 
 El hilo del juego no espera a OPUS ni en el primer diálogo ni en los posteriores. Los aciertos de caché se muestran inmediatamente; las solicitudes nuevas se procesan en segundo plano y el original permanece visible hasta que la traducción esté disponible. Los separadores, puntos suspensivos y controles de formato sin contenido traducible no se envían a OPUS. Las comillas dobles, curvas y japonesas se conservan como marcadores protegidos fuera del modelo; el contenido que encierran sí se traduce y las comillas originales se reinsertan exactamente en su posición.
 
