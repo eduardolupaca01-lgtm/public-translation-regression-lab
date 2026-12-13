@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,12 @@ func (s siglusLiveStartupState) Ready() bool {
 }
 
 func siglusLiveRestoreScenePatches(worker string, detection siglusDetection) error {
+	manifest := filepath.Join(siglusLivePatchRoot(detection), "scene-patches.json")
+	if _, err := os.Lstat(manifest); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return errors.New("IA_SIGLUS_LIVE_PCK_RESTORE_FAILED")
+	}
 	if !ordinary(worker) || vxaceCloneCheckAncestors(filepath.Dir(worker)) != nil {
 		return errors.New("IA_SIGLUS_LIVE_RUNTIME_ARCHIVO_AUSENTE")
 	}
