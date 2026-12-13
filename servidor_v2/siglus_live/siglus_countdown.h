@@ -410,40 +410,6 @@ inline bool StartStatusOverlay() {
 }
 
 template <typename Event, typename TryGet, typename IsPending>
-bool WaitForFirstDialogueTranslation(const Event& event,
-                                     std::wstring& translated,
-                                     TryGet try_get,
-                                     IsPending is_pending,
-                                     DWORD timeout_ms) {
-    if (event.length == 0) return false;
-
-    // A cache hit must never display a countdown or hold the game thread.
-    if (try_get(event.text, event.length, translated)) return true;
-    // A rejected, disconnected or non-queued request is not a reason to wait.
-    if (!is_pending(event.text, event.length)) return false;
-
-    StartStatusOverlay();
-    SetStatusOverlayText(L"IA Traductora: preparando | F10");
-
-    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
-    bool found = false;
-    while (GetTickCount64() < deadline) {
-        if (try_get(event.text, event.length, translated)) {
-            found = true;
-            break;
-        }
-        if (!is_pending(event.text, event.length)) break;
-        if ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0) break;
-        Sleep(20);
-    }
-
-    if (!found) found = try_get(event.text, event.length, translated);
-    SetStatusOverlayText(found ? L"IA Traductora | F10"
-                               : L"IA Traductora: pendiente | F10");
-    return found;
-}
-
-template <typename Event, typename TryGet, typename IsPending>
 bool WaitForLiveTranslation(const Event& event, std::wstring& translated,
                             TryGet try_get, IsPending is_pending,
                             DWORD timeout_ms) {
