@@ -41,12 +41,19 @@ struct CaptureEvent {
 
 using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
 using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
+using TextOutWFunction = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
+using ExtTextOutWFunction = BOOL(WINAPI*)(
+    HDC, int, int, UINT, const RECT*, LPCWSTR, UINT, const INT*);
+
 
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
 ia::siglus_live::TextRenderScanResult g_text_render_scan;
 AddMsgFunction g_original = nullptr;
 TextRenderFunction g_text_render_original = nullptr;
+TextOutWFunction g_text_out_original = nullptr;
+ExtTextOutWFunction g_ext_text_out_original = nullptr;
+thread_local unsigned g_gdi_hook_depth = 0;
 ia::siglus_live::LiveBridge g_live;
 HANDLE g_log_file = INVALID_HANDLE_VALUE;
 SRWLOCK g_file_lock = SRWLOCK_INIT;
@@ -67,6 +74,7 @@ volatile LONG g_displayed = 0;
 volatile LONG g_overlay_errors = 0;
 volatile LONG g_hook_installed = 0;
 volatile LONG g_text_render_hook_installed = 0;
+volatile LONG g_gdi_text_hook_installed = 0;
 volatile LONG g_text_render_unreadable_reported = 0;
 volatile LONG g_ui_captured = 0;
 volatile LONG g_ui_displayed = 0;
@@ -79,7 +87,8 @@ void RefreshStatusOverlay() {
     const LONG local_errors = InterlockedCompareExchange(&g_overlay_errors, 0, 0);
     ia::siglus_live::SetStatusOverlayHook(
         InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0,
-        InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0);
+        InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0);
     ia::siglus_live::SetStatusOverlayWorker(stats.connected);
     ia::siglus_live::SetStatusOverlayCounters(
         static_cast<std::uint32_t>((std::max)(0L, captured)),
@@ -527,6 +536,134 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
     g_text_render_original(self, context, draw_mode);
 }
 
+// GDI is a second, independent text path used by some SiglusEngine
+// builds for selection labels and map hints. Keep the original draw call and
+// replace only cache hits; uncached text is queued without blocking the game.
+bool CaptureGdiText(LPCWSTR source, std::size_t length,
+                    bool replacement_allowed, std::wstring& translated) {
+    if (!source || length == 0 || length > kMaxTextChars) return false;
+
+    CaptureEvent event{};
+    if (!ReadMemory(source, event.text, length * sizeof(wchar_t))) return false;
+    event.text[length] = L'\0';
+    event.length = static_cast<std::uint16_t>(length);
+    event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
+
+    if (!ia::siglus_live::HasTranslatableText(event.text, event.length) ||
+        g_live.IsKnownTranslation(event.text, event.length)) return false;
+
+    event.sequence = static_cast<std::uint32_t>(
+        InterlockedIncrement(&g_sequence));
+
+    if (replacement_allowed &&
+        g_live.TryGetForRender(event.text, event.length, translated)) {
+        if (g_live.MarkRendered(event.text, event.length)) {
+            event.translated = 1;
+            InterlockedIncrement(&g_ui_displayed);
+            InterlockedIncrement(&g_displayed);
+            QueueCapture(event);
+            RefreshStatusOverlay();
+        }
+        return !translated.empty();
+    }
+
+    if (g_live.Submit(event.sequence, ia::siglus_live::TextRole::ui,
+                      event.text, event.length)) {
+        InterlockedIncrement(&g_ui_captured);
+        InterlockedIncrement(&g_captured);
+        QueueCapture(event);
+        RefreshStatusOverlay();
+    }
+    return false;
+}
+
+BOOL WINAPI CaptureTextOutW(HDC dc, int x, int y,
+                            LPCWSTR text, int count) {
+    if (!g_text_out_original) return FALSE;
+    if (g_gdi_hook_depth != 0) return g_text_out_original(dc, x, y, text, count);
+    ++g_gdi_hook_depth;
+
+    std::wstring translated;
+    const bool replace = count > 0 &&
+        CaptureGdiText(text, static_cast<std::size_t>(count), true, translated);
+    const BOOL result = replace
+        ? g_text_out_original(dc, x, y, translated.c_str(),
+                              static_cast<int>(translated.size()))
+        : g_text_out_original(dc, x, y, text, count);
+    --g_gdi_hook_depth;
+    return result;
+}
+
+BOOL WINAPI CaptureExtTextOutW(HDC dc, int x, int y, UINT options,
+                               const RECT* rect, LPCWSTR text, UINT count,
+                               const INT* dx) {
+    if (!g_ext_text_out_original) return FALSE;
+    if (g_gdi_hook_depth != 0)
+        return g_ext_text_out_original(dc, x, y, options, rect, text, count, dx);
+    ++g_gdi_hook_depth;
+
+    // ETO_GLYPH_INDEX is not a string. Per-character advance arrays are tied
+    // to the source length, so preserve those draws and only queue their text.
+    const bool textual = (options & ETO_GLYPH_INDEX) == 0;
+    const bool replacement_allowed = textual && dx == nullptr;
+    std::wstring translated;
+    const bool replace = textual && count > 0 &&
+        CaptureGdiText(text, static_cast<std::size_t>(count),
+                       replacement_allowed, translated);
+    const BOOL result = replace
+        ? g_ext_text_out_original(dc, x, y, options, rect, translated.c_str(),
+                                  static_cast<UINT>(translated.size()), nullptr)
+        : g_ext_text_out_original(dc, x, y, options, rect, text, count, dx);
+    --g_gdi_hook_depth;
+    return result;
+}
+
+void InstallGdiTextHooks() {
+    HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+    if (!gdi) gdi = LoadLibraryW(L"gdi32.dll");
+    if (!gdi) {
+        WriteStatus("gdi_text_hook_unavailable", "gdi32_not_loaded", 0, 0);
+        return;
+    }
+
+    const auto text_out = reinterpret_cast<void*>(GetProcAddress(gdi, "TextOutW"));
+    if (text_out) {
+        LPVOID original = nullptr;
+        if (MH_CreateHook(text_out, reinterpret_cast<void*>(&CaptureTextOutW),
+                          &original) == MH_OK) {
+            g_text_out_original = reinterpret_cast<TextOutWFunction>(original);
+            if (MH_EnableHook(text_out) != MH_OK) {
+                MH_RemoveHook(text_out);
+                g_text_out_original = nullptr;
+            }
+        }
+    }
+
+    const auto ext_text_out = reinterpret_cast<void*>(
+        GetProcAddress(gdi, "ExtTextOutW"));
+    if (ext_text_out) {
+        LPVOID original = nullptr;
+        if (MH_CreateHook(ext_text_out,
+                          reinterpret_cast<void*>(&CaptureExtTextOutW),
+                          &original) == MH_OK) {
+            g_ext_text_out_original = reinterpret_cast<ExtTextOutWFunction>(original);
+            if (MH_EnableHook(ext_text_out) != MH_OK) {
+                MH_RemoveHook(ext_text_out);
+                g_ext_text_out_original = nullptr;
+            }
+        }
+    }
+
+    if (g_text_out_original || g_ext_text_out_original) {
+        InterlockedExchange(&g_gdi_text_hook_installed, 1);
+        WriteStatus("gdi_text_hook_installed",
+            "async_textoutw_and_exttextoutw_ui_fallback_enabled", 0, 0);
+    } else {
+        WriteStatus("gdi_text_hook_unavailable",
+            "textoutw_and_exttextoutw_hooks_not_available", 0, 0);
+    }
+}
+
 bool RegisterPrivateGameFont() {
     wchar_t executable[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
@@ -696,6 +833,7 @@ DWORD WINAPI InstallThread(void*) {
             g_scan.callers.size());
     }
 
+    InstallGdiTextHooks();
     InterlockedExchange(&g_hook_installed, 1);
     RefreshStatusOverlay();
     SignalLauncherInstalled();
@@ -709,10 +847,13 @@ DWORD WINAPI InstallThread(void*) {
                     g_scan.add_msg_rva, g_scan.callers.size());
     }
 
+    const bool ui_text_hook =
+        InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0;
     WriteStatus("installed",
-        InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0
-            ? "private_font_addmsg_and_async_ui_text_render_hook_f10_panel"
-            : "private_font_addmsg_live_translation_wait_f10_panel_text_hook_unavailable",
+        ui_text_hook
+            ? "addmsg_and_async_ui_render_or_gdi_fallback_f10_panel"
+            : "addmsg_live_translation_wait_f10_panel_all_ui_text_hooks_unavailable",
         g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherReady();
     return 0;
