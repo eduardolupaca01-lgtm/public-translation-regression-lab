@@ -1779,7 +1779,6 @@ def main():
         if args.siglus_live_selftest:
             if (args.siglus_live or args.siglus_live_pipe is not None or
                 args.siglus_live_root is not None or args.siglus_live_nonce is not None or
-                args.siglus_live_engine is not None or args.siglus_live_cli is not None or
                 args.siglus_cache_root is not None or args.siglus_live_restore or
                 args.siglus_live_patch_root is not None or
                 args.siglus_batch):
