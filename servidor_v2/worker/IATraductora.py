@@ -310,6 +310,16 @@ _SIGLUS_PLACEHOLDER_RE=re.compile(
     r"[\"“”«»「」『』]|\{[^{}\r\n]{1,80}\}|<[^<>\r\n]{1,80}>"
 )
 _SIGLUS_QUOTE_RE=re.compile(r"[\"“”«»「」『』]")
+
+
+def siglus_native_quality_reason(language, source, translated):
+    """Apply shared translation checks plus SIGLUS-only quote preservation."""
+    reason = native_quality_reason(language, source, translated)
+    if reason:
+        return reason
+    if _SIGLUS_QUOTE_RE.findall(source) != _SIGLUS_QUOTE_RE.findall(translated):
+        return "IA_QUALITY_NATIVE_QUOTES"
+    return None
 _SIGLUS_KANA_RE=re.compile(r"[\u3040-\u30ff\uff66-\uff9f]")
 _SIGLUS_HAN_RE=re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _SIGLUS_LATIN_RE=re.compile(r"[A-Za-z]")
@@ -642,7 +652,7 @@ def translate_siglus_batch(neural,memory,items):
                     piece["error"]="IA_QUALITY_ALL_CANDIDATES_REJECTED"
                     continue
                 translated=candidate
-                reason=native_quality_reason(lang,piece["source"],translated)
+                reason=siglus_native_quality_reason(lang,piece["source"],translated)
                 if reason:
                     piece["error"]=reason
                     continue
@@ -669,7 +679,7 @@ def translate_siglus_batch(neural,memory,items):
         else:
             original = next(source for item_id, source in normalized if item_id == ident)
             language = _siglus_language(original)
-            if language and native_quality_reason(language, original, translated) is None:
+            if language and siglus_native_quality_reason(language, original, translated) is None:
                 live_key = hashlib.sha256(
                     (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0" + language + "\\0" + original).encode("utf-8")
                 ).hexdigest()
