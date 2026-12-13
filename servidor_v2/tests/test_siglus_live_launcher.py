@@ -81,7 +81,7 @@ class SiglusLiveLauncherStartupTests(unittest.TestCase):
         self.assertIn("CaptureTextRender", hook)
         self.assertIn("void(__thiscall*)", hook)
         self.assertIn("TextRole::ui", hook)
-        self.assertIn("else if (role == TextRole::backlog)", bridge)
+        self.assertIn("if (TailMatches(range, call_offset, backlog)) return TextRole::backlog;", signature)
         self.assertIn("InterlockedIncrement(&rejected_)", bridge)
         self.assertIn('case TextRole::ui: return "ui";', signature)
         self.assertIn("TryGetForRender", hook)
