@@ -952,14 +952,7 @@ func siglusCacheRoot(detection siglusDetection) (string, error) {
 	return root, nil
 }
 
-func siglusDetectProfile(ctx context.Context, cli, workDir, scenePCK string) (int, error) {
-	report := filepath.Join(workDir, "profile-"+filepath.Base(scenePCK)+".json")
-	if _, runErr := siglusRunTool(ctx, cli, workDir, "test", "--report-json", report, scenePCK); runErr != nil {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		return 0, errors.New("IA_SIGLUS_PERFIL_TOOL_FALLO")
-	}
+func siglusReadDetectedProfile(report string) (int, error) {
 	raw, err := os.ReadFile(report)
 	if err != nil || len(raw) > 2*1024*1024 {
 		return 0, errors.New("IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE")
@@ -979,6 +972,44 @@ func siglusDetectProfile(ctx context.Context, cli, workDir, scenePCK string) (in
 		return 0, errors.New("IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE")
 	}
 	return *row.Profile, nil
+}
+
+func siglusDetectProfile(ctx context.Context, cli, workDir, scenePCK string) (int, error) {
+	base := "profile-" + filepath.Base(scenePCK)
+	probes := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: base + "-p0.json",
+			args: []string{"--const-profile", "0", "test"},
+		},
+		{
+			name: base + "-auto.json",
+			args: []string{"test"},
+		},
+	}
+	for _, probe := range probes {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		report := filepath.Join(workDir, probe.name)
+		args := append([]string{}, probe.args...)
+		args = append(args, "--report-json", report, scenePCK)
+		if _, runErr := siglusRunTool(ctx, cli, workDir, args...); runErr != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
+			continue
+		}
+		if profile, reportErr := siglusReadDetectedProfile(report); reportErr == nil {
+			return profile, nil
+		}
+	}
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	return 0, errors.New("IA_SIGLUS_PERFIL_AUTO_NO_DISPONIBLE")
 }
 
 func siglusTranslateGame(engineEXE string, profile int, pkg *packageReader, progress func(string)) (string, int, int, error) {
