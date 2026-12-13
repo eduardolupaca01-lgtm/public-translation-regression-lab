@@ -1613,7 +1613,7 @@ DWORD WINAPI InstallThread(void*) {
         worker_ready = g_live.WaitReady(15000);
         if (worker_ready) SignalLauncherWorkerReady();
         WriteStatus(worker_ready ? "worker_ready" : "worker_warming",
-                    worker_ready ? "prewarmed_cache_loaded_and_pipe_connected"
+                    worker_ready ? "persistent_cache_loaded_and_pipe_connected"
                                  : "worker_not_ready_within_15s",
                     g_scan.add_msg_rva, g_scan.callers.size());
     }
