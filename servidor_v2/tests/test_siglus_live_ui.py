@@ -41,7 +41,13 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn("siglusInstallLiveWithProgress(game, pkg", install_action)
         self.assertIn("[IA_SIGLUS_INSTALACION_LISTA]", install_action)
         self.assertNotIn("siglusWarmLiveCache(game, pkg", install_action)
-        self.assertIn("escaneo de escenas comenzará al abrir el juego", install_action)
+        self.assertIn("Las opciones se prepararán y validarán antes de iniciar el motor al abrir SIGLUS IA.exe.", install_action)
+
+        launcher = (NATIVE / "siglus_live_launcher.cpp").read_text(encoding="utf-8")
+        main = launcher[launcher.index("int wmain("):]
+        self.assertIn("RunSiglusPrelaunch(", main)
+        self.assertLess(main.index("RunSiglusPrelaunch("), main.index("CreateProcessW("))
+        self.assertIn("RestoreScenePackBackups(worker, engine, patch_root)", main)
 
         worker = (ROOT / "worker" / "IATraductora.py").read_text(encoding="utf-8")
         runtime = (ROOT / "worker" / "siglus_live_runtime.py").read_text(encoding="utf-8")
@@ -53,6 +59,11 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         self.assertIn('"Use something she likes"', worker)
         self.assertIn('"Use something she dislikes"', worker)
         self.assertIn("prewarm_siglus_scenes(", runtime)
+        self.assertIn("def run_siglus_prelaunch(", runtime)
+        self.assertIn("only_kinds={3}", runtime)
+        self.assertIn("patch_scene_pcks=True", runtime)
+        self.assertIn("IA_SIGLUS_PRELAUNCH_SELBTN_SOURCE_NOT_EXTRACTED", runtime)
+        self.assertIn("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_PATCHED", runtime)
         self.assertIn('name="SIGLUS-Scene-Prewarm"', runtime)
         self.assertIn('["-x", str(scene), str(extract_parent)', preparation)
         self.assertIn('for profile in range(12)', preparation)
@@ -115,8 +126,8 @@ class SiglusLiveInstallUiTests(unittest.TestCase):
         source = UI.read_text(encoding="utf-8")
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED_PARTIAL" {', source)
         self.assertIn('if result == "IA_SIGLUS_LIVE_INSTALLED" {', source)
-        self.assertIn("Instalación completada. El escaneo y la traducción de escenas se ejecutarán en segundo plano", source)
-        self.assertIn("no se terminó de preparar todas las escenas", source)
+        self.assertIn("Instalación completada. La extracción, traducción OPUS y verificación de opciones se ejecutarán antes de iniciar el motor.", source)
+        self.assertIn("El adaptador quedó instalado parcialmente. La preparación de opciones se ejecutará al abrir SIGLUS IA.exe", source)
 
 
 if __name__ == "__main__":
