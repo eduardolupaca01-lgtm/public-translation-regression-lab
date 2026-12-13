@@ -131,7 +131,7 @@ func iaStartSiglus(ui *iaUI) {
 	if !ui.siglusActive || ui.busy || ui.siglusFile == "" {
 		return
 	}
-	question := "Se instalará SIGLUS IA.exe y el adaptador LIVE en la carpeta del juego. Después se leerán los Scene*.pck en un área temporal y se preparará la memoria de traducciones de diálogos, opciones y etiquetas de mapa (hasta 10 minutos). No se modifican ni recompilan el EXE original o los Scene*.pck. Esta preparación evita esperar a que cada texto aparezca durante la partida. ¿Continuar?"
+	question := "Se instalará SIGLUS IA.exe y el adaptador LIVE en la carpeta del juego. Después se leerán los Scene*.pck en un área temporal y se preparará la memoria de traducciones de diálogos, opciones y etiquetas de mapa (hasta 30 minutos, con progreso visible). No se modifican ni recompilan el EXE original o los Scene*.pck. Esta preparación evita esperar a que cada texto aparezca durante la partida. ¿Continuar?"
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),
