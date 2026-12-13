@@ -54,6 +54,28 @@ using DrawTextExWFunction = int(WINAPI*)(HDC, LPWSTR, int, LPRECT, UINT, LPDRAWT
 using DrawTextExAFunction = int(WINAPI*)(HDC, LPSTR, int, LPRECT, UINT, LPDRAWTEXTPARAMS);
 using TabbedTextOutWFunction = LONG(WINAPI*)(HDC, int, int, LPCWSTR, int, int, const INT*, int);
 using TabbedTextOutAFunction = LONG(WINAPI*)(HDC, int, int, LPCSTR, int, int, const INT*, int);
+struct D3DXFontDescW {
+    INT height; UINT width; UINT weight; UINT mip_levels; BOOL italic;
+    DWORD char_set; DWORD output_precision; DWORD quality; DWORD pitch_and_family;
+    WCHAR face_name[LF_FACESIZE];
+};
+using D3DXCreateFontWFunction = HRESULT(WINAPI*)(
+    void*, INT, UINT, UINT, UINT, BOOL, DWORD, DWORD, DWORD, DWORD, LPCWSTR, void**);
+using D3DXCreateFontIndirectWFunction = HRESULT(WINAPI*)(
+    void*, const D3DXFontDescW*, void**);
+using D3DXDrawTextWFunction = INT(WINAPI*)(
+    void*, void*, LPCWSTR, INT, LPRECT, DWORD, DWORD);
+struct D3DXFontDescA {
+    INT height; UINT width; UINT weight; UINT mip_levels; BOOL italic;
+    DWORD char_set; DWORD output_precision; DWORD quality; DWORD pitch_and_family;
+    CHAR face_name[LF_FACESIZE];
+};
+using D3DXCreateFontAFunction = HRESULT(WINAPI*)(
+    void*, INT, UINT, UINT, UINT, BOOL, DWORD, DWORD, DWORD, DWORD, LPCSTR, void**);
+using D3DXCreateFontIndirectAFunction = HRESULT(WINAPI*)(
+    void*, const D3DXFontDescA*, void**);
+using D3DXDrawTextAFunction = INT(WINAPI*)(
+    void*, void*, LPCSTR, INT, LPRECT, DWORD, DWORD);
 
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
@@ -70,7 +92,18 @@ DrawTextExWFunction g_draw_text_ex_w_original = nullptr;
 DrawTextExAFunction g_draw_text_ex_a_original = nullptr;
 TabbedTextOutWFunction g_tabbed_text_out_w_original = nullptr;
 TabbedTextOutAFunction g_tabbed_text_out_a_original = nullptr;
+D3DXCreateFontAFunction g_d3dx_create_font_a_original = nullptr;
+D3DXCreateFontIndirectAFunction g_d3dx_create_font_indirect_a_original = nullptr;
+D3DXDrawTextAFunction g_d3dx_draw_text_a_original = nullptr;
+D3DXCreateFontWFunction g_d3dx_create_font_w_original = nullptr;
+D3DXCreateFontIndirectWFunction g_d3dx_create_font_indirect_w_original = nullptr;
+D3DXDrawTextWFunction g_d3dx_draw_text_w_original = nullptr;
+volatile LONG g_d3dx_create_hooks_installed = 0;
+volatile LONG g_d3dx_text_hook_installed = 0;
+volatile LONG g_d3dx_install_lock = 0;
+volatile LONG g_d3dx_object_hook_lock = 0;
 thread_local unsigned g_gdi_hook_depth = 0;
+void InstallD3DXFontHooks();
 ia::siglus_live::LiveBridge g_live;
 HANDLE g_log_file = INVALID_HANDLE_VALUE;
 SRWLOCK g_file_lock = SRWLOCK_INIT;
@@ -106,7 +139,8 @@ void RefreshStatusOverlay() {
     ia::siglus_live::SetStatusOverlayHook(
         InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0,
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
-        InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0);
+        InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0);
     ia::siglus_live::SetStatusOverlayWorker(stats.connected);
     ia::siglus_live::SetStatusOverlayCounters(
         static_cast<std::uint32_t>((std::max)(0L, captured)),
@@ -130,6 +164,7 @@ void RefreshStatusOverlay() {
 
 DWORD WINAPI OverlayStatsThread(void*) {
     while (InterlockedCompareExchange(&g_stop, 0, 0) == 0) {
+        InstallD3DXFontHooks();
         RefreshStatusOverlay();
         Sleep(500);
     }
@@ -605,6 +640,26 @@ bool AnsiToWideText(LPCSTR source, std::size_t length, std::wstring& output) {
         static_cast<int>(length), output.data(), needed) == needed;
 }
 
+bool WideToAnsiText(const std::wstring& source, std::string& output) {
+    if (source.empty() || source.size() > kMaxTextChars) return false;
+    BOOL used_default = FALSE;
+    const int needed = WideCharToMultiByte(
+        CP_ACP, WC_NO_BEST_FIT_CHARS, source.data(),
+        static_cast<int>(source.size()), nullptr, 0, nullptr, &used_default);
+    if (needed <= 0 || needed > static_cast<int>(kMaxTextChars) || used_default)
+        return false;
+    output.resize(static_cast<std::size_t>(needed));
+    used_default = FALSE;
+    const int written = WideCharToMultiByte(
+        CP_ACP, WC_NO_BEST_FIT_CHARS, source.data(),
+        static_cast<int>(source.size()), output.data(), needed, nullptr, &used_default);
+    if (written != needed || used_default) {
+        output.clear();
+        return false;
+    }
+    return true;
+}
+
 bool IsStatusOverlayDC(HDC dc) {
     return ia::siglus_live::IsStatusOverlayWindow(WindowFromDC(dc));
 }
@@ -675,6 +730,211 @@ bool RecalculateWideAdvances(HDC dc, const std::wstring& translated,
         previous = cumulative[index];
     }
     return true;
+}
+
+INT WINAPI CaptureD3DXDrawTextA(void* self, void* sprite, LPCSTR text,
+    INT count, LPRECT rect, DWORD format, DWORD color);
+INT WINAPI CaptureD3DXDrawTextW(void* self, void* sprite, LPCWSTR text,
+    INT count, LPRECT rect, DWORD format, DWORD color);
+
+void HookD3DXFontObject(void* font) {
+    if (!font || InterlockedCompareExchange(&g_d3dx_object_hook_lock, 1, 0) != 0)
+        return;
+    void** vtable = nullptr;
+    int installed = 0;
+    if (ReadMemory(font, &vtable, sizeof(vtable)) && vtable) {
+        if (!g_d3dx_draw_text_a_original) {
+            void* target = nullptr;
+            if (ReadMemory(vtable + 12, &target, sizeof(target)) && target) {
+                LPVOID original = nullptr;
+                if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&CaptureD3DXDrawTextA),
+                                  &original) == MH_OK) {
+                    if (MH_EnableHook(target) == MH_OK) {
+                        g_d3dx_draw_text_a_original =
+                            reinterpret_cast<D3DXDrawTextAFunction>(original);
+                        ++installed;
+                    } else MH_RemoveHook(target);
+                }
+            }
+        }
+        if (!g_d3dx_draw_text_w_original) {
+            void* target = nullptr;
+            if (ReadMemory(vtable + 13, &target, sizeof(target)) && target) {
+                LPVOID original = nullptr;
+                if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&CaptureD3DXDrawTextW),
+                                  &original) == MH_OK) {
+                    if (MH_EnableHook(target) == MH_OK) {
+                        g_d3dx_draw_text_w_original =
+                            reinterpret_cast<D3DXDrawTextWFunction>(original);
+                        ++installed;
+                    } else MH_RemoveHook(target);
+                }
+            }
+        }
+    }
+    if (installed > 0) {
+        InterlockedExchange(&g_d3dx_text_hook_installed, 1);
+        WriteStatus("d3dx_font_text_hooks_installed",
+            "id3dxfont_drawtexta_slot12_and_drawtextw_slot13_enabled", 0,
+            static_cast<std::size_t>(installed));
+        RefreshStatusOverlay();
+    }
+    InterlockedExchange(&g_d3dx_object_hook_lock, 0);
+}
+
+HRESULT WINAPI CaptureD3DXCreateFontA(
+    void* device, INT height, UINT width, UINT weight, UINT mip_levels,
+    BOOL italic, DWORD char_set, DWORD output_precision, DWORD quality,
+    DWORD pitch_and_family, LPCSTR face_name, void** font) {
+    if (!g_d3dx_create_font_a_original) return E_FAIL;
+    const HRESULT result = g_d3dx_create_font_a_original(
+        device, height, width, weight, mip_levels, italic, char_set,
+        output_precision, quality, pitch_and_family, face_name, font);
+    if (SUCCEEDED(result) && font && *font) HookD3DXFontObject(*font);
+    return result;
+}
+
+HRESULT WINAPI CaptureD3DXCreateFontIndirectA(
+    void* device, const D3DXFontDescA* description, void** font) {
+    if (!g_d3dx_create_font_indirect_a_original) return E_FAIL;
+    const HRESULT result = g_d3dx_create_font_indirect_a_original(device, description, font);
+    if (SUCCEEDED(result) && font && *font) HookD3DXFontObject(*font);
+    return result;
+}
+
+HRESULT WINAPI CaptureD3DXCreateFontW(
+    void* device, INT height, UINT width, UINT weight, UINT mip_levels,
+    BOOL italic, DWORD char_set, DWORD output_precision, DWORD quality,
+    DWORD pitch_and_family, LPCWSTR face_name, void** font) {
+    if (!g_d3dx_create_font_w_original) return E_FAIL;
+    const HRESULT result = g_d3dx_create_font_w_original(
+        device, height, width, weight, mip_levels, italic, char_set,
+        output_precision, quality, pitch_and_family, face_name, font);
+    if (SUCCEEDED(result) && font && *font) HookD3DXFontObject(*font);
+    return result;
+}
+
+HRESULT WINAPI CaptureD3DXCreateFontIndirectW(
+    void* device, const D3DXFontDescW* description, void** font) {
+    if (!g_d3dx_create_font_indirect_w_original) return E_FAIL;
+    const HRESULT result = g_d3dx_create_font_indirect_w_original(device, description, font);
+    if (SUCCEEDED(result) && font && *font) HookD3DXFontObject(*font);
+    return result;
+}
+
+INT WINAPI CaptureD3DXDrawTextA(
+    void* self, void* sprite, LPCSTR text, INT count,
+    LPRECT rect, DWORD format, DWORD color) {
+    if (!g_d3dx_draw_text_a_original) return 0;
+    if (!text || g_gdi_hook_depth != 0)
+        return g_d3dx_draw_text_a_original(self, sprite, text, count, rect, format, color);
+    const std::size_t length = BoundedAnsiLength(text, count);
+    std::wstring wide;
+    if (length == 0 || !AnsiToWideText(text, length, wide))
+        return g_d3dx_draw_text_a_original(self, sprite, text, count, rect, format, color);
+    ++g_gdi_hook_depth;
+    std::wstring translated;
+    const bool replace = CaptureGdiText(wide.c_str(), wide.size(), true, translated);
+    std::string ansi;
+    const bool encodable = replace && WideToAnsiText(translated, ansi);
+    const INT result = encodable
+        ? g_d3dx_draw_text_a_original(self, sprite, ansi.c_str(),
+            static_cast<INT>(ansi.size()), rect, format, color)
+        : g_d3dx_draw_text_a_original(self, sprite, text, count, rect, format, color);
+    if (encodable && result > 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    --g_gdi_hook_depth;
+    return result;
+}
+
+INT WINAPI CaptureD3DXDrawTextW(
+    void* self, void* sprite, LPCWSTR text, INT count,
+    LPRECT rect, DWORD format, DWORD color) {
+    if (!g_d3dx_draw_text_w_original) return 0;
+    if (!text || g_gdi_hook_depth != 0)
+        return g_d3dx_draw_text_w_original(self, sprite, text, count, rect, format, color);
+    ++g_gdi_hook_depth;
+    const std::size_t length = BoundedWideLength(text, count);
+    std::wstring translated;
+    const bool replace = length > 0 && CaptureGdiText(text, length, true, translated);
+    const INT result = replace
+        ? g_d3dx_draw_text_w_original(self, sprite, translated.c_str(),
+            static_cast<INT>(translated.size()), rect, format, color)
+        : g_d3dx_draw_text_w_original(self, sprite, text, count, rect, format, color);
+    if (replace && result > 0) RecordGdiTextDisplayed(text, length);
+    --g_gdi_hook_depth;
+    return result;
+}
+
+void InstallD3DXFontHooks() {
+    if (InterlockedCompareExchange(&g_d3dx_install_lock, 1, 0) != 0) return;
+    static const int versions[] = {
+        43,42,41,40,39,38,37,36,35,34,33,32,31,30,29,28,27,26,25,24
+    };
+    int installed = 0;
+    for (int version : versions) {
+        const std::wstring module_name = L"d3dx9_" + std::to_wstring(version) + L".dll";
+        HMODULE module = GetModuleHandleW(module_name.c_str());
+        if (!module) continue;
+        if (!g_d3dx_create_font_a_original) {
+            LPVOID target = reinterpret_cast<LPVOID>(GetProcAddress(module, "D3DXCreateFontA"));
+            if (target) {
+                LPVOID original = nullptr;
+                if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&CaptureD3DXCreateFontA),
+                                  &original) == MH_OK && MH_EnableHook(target) == MH_OK) {
+                    g_d3dx_create_font_a_original =
+                        reinterpret_cast<D3DXCreateFontAFunction>(original);
+                    ++installed;
+                } else if (original) MH_RemoveHook(target);
+            }
+        }
+        if (!g_d3dx_create_font_indirect_a_original) {
+            LPVOID target = reinterpret_cast<LPVOID>(
+                GetProcAddress(module, "D3DXCreateFontIndirectA"));
+            if (target) {
+                LPVOID original = nullptr;
+                if (MH_CreateHook(target,
+                        reinterpret_cast<LPVOID>(&CaptureD3DXCreateFontIndirectA),
+                        &original) == MH_OK && MH_EnableHook(target) == MH_OK) {
+                    g_d3dx_create_font_indirect_a_original =
+                        reinterpret_cast<D3DXCreateFontIndirectAFunction>(original);
+                    ++installed;
+                } else if (original) MH_RemoveHook(target);
+            }
+        }
+        if (!g_d3dx_create_font_w_original) {
+            LPVOID target = reinterpret_cast<LPVOID>(GetProcAddress(module, "D3DXCreateFontW"));
+            if (target) {
+                LPVOID original = nullptr;
+                if (MH_CreateHook(target, reinterpret_cast<LPVOID>(&CaptureD3DXCreateFontW),
+                                  &original) == MH_OK && MH_EnableHook(target) == MH_OK) {
+                    g_d3dx_create_font_w_original =
+                        reinterpret_cast<D3DXCreateFontWFunction>(original);
+                    ++installed;
+                } else if (original) MH_RemoveHook(target);
+            }
+        }
+        if (!g_d3dx_create_font_indirect_w_original) {
+            LPVOID target = reinterpret_cast<LPVOID>(
+                GetProcAddress(module, "D3DXCreateFontIndirectW"));
+            if (target) {
+                LPVOID original = nullptr;
+                if (MH_CreateHook(target,
+                        reinterpret_cast<LPVOID>(&CaptureD3DXCreateFontIndirectW),
+                        &original) == MH_OK && MH_EnableHook(target) == MH_OK) {
+                    g_d3dx_create_font_indirect_w_original =
+                        reinterpret_cast<D3DXCreateFontIndirectWFunction>(original);
+                    ++installed;
+                } else if (original) MH_RemoveHook(target);
+            }
+        }
+    }
+    if (installed > 0) {
+        InterlockedExchange(&g_d3dx_create_hooks_installed, 1);
+        WriteStatus("d3dx_font_factory_hooks_installed",
+            "d3dxcreatefonta_indirecta_w_and_indirectw_intercepted", 0,
+            static_cast<std::size_t>(installed));
+    }
+    InterlockedExchange(&g_d3dx_install_lock, 0);
 }
 
 BOOL WINAPI CaptureTextOutW(HDC dc, int x, int y,
@@ -1198,6 +1458,7 @@ DWORD WINAPI InstallThread(void*) {
     }
 
     InstallGdiTextHooks();
+    InstallD3DXFontHooks();
     InterlockedExchange(&g_hook_installed, 1);
     RefreshStatusOverlay();
     SignalLauncherInstalled();
@@ -1213,10 +1474,11 @@ DWORD WINAPI InstallThread(void*) {
 
     const bool ui_text_hook =
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
-        InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0;
+        InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0;
     WriteStatus("installed",
         ui_text_hook
-            ? "addmsg_and_async_ui_render_or_gdi_fallback_f10_panel"
+            ? "addmsg_and_async_ui_render_gdi_or_d3dx_font_fallback_f10_panel"
             : "addmsg_live_translation_wait_f10_panel_all_ui_text_hooks_unavailable",
         g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherReady();

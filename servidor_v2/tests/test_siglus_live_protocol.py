@@ -11,7 +11,7 @@ from siglus_live_protocol import (
     decode_request, decode_response, encode_request, encode_response,
     encode_cache_snapshot, decode_cache_snapshot, write_cache_snapshot,
 )
-from IATraductora import TranslationMemory, native_quality_reason
+from IATraductora import TranslationMemory, native_quality_reason, translate_siglus_batch
 
 
 class SiglusLiveProtocolTests(unittest.TestCase):
@@ -107,6 +107,47 @@ class SiglusLiveProtocolTests(unittest.TestCase):
                 )
                 self.assertEqual(count, 1)
                 self.assertEqual(rows, [(short_source, short_target)])
+            finally:
+                memory.close()
+
+    def test_fixed_choice_translations_are_published_to_native_snapshot(self):
+        nonce = "0123456789abcdef0123456789abcdef"
+        choices = [
+            ("Use something she likes", "Usa algo que le guste"),
+            ("Use something she dislikes", "Usa algo que no le guste"),
+        ]
+
+        class NoNeural:
+            def translate_many(self, _language, _texts):
+                raise AssertionError("fixed choice labels must not call the neural model")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            cache_root = Path(temporary) / "game-cache"
+            cache_root.mkdir()
+            live_parent = cache_root / "live"
+            live_parent.mkdir()
+            live_root = live_parent / nonce
+            live_root.mkdir()
+            memory = TranslationMemory(cache_root, "SiglusBeta")
+            try:
+                results = translate_siglus_batch(
+                    NoNeural(), memory,
+                    [{"id": index, "text": source}
+                     for index, (source, _) in enumerate(choices, 1)],
+                )
+                self.assertEqual(
+                    results,
+                    [{"id": index, "translated": translated}
+                     for index, (_, translated) in enumerate(choices, 1)],
+                )
+                count = write_cache_snapshot(
+                    memory, live_root, nonce, native_quality_reason
+                )
+                rows = decode_cache_snapshot(
+                    (live_root / "warm-cache.bin").read_bytes(), nonce
+                )
+                self.assertEqual(count, 2)
+                self.assertEqual(set(rows), set(choices))
             finally:
                 memory.close()
 
