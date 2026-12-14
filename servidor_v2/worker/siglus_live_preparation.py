@@ -877,9 +877,9 @@ def _scene_map_complete(map_dir: Path, scene_sha: str) -> bool:
     profile = payload.get("profile")
     profile_validation = payload.get("profile_validation")
     choice_anchor_count = payload.get("choice_anchor_count")
-    if (payload.get("schema") != "ia-siglus-live-scene-maps-v2" or
+    if (payload.get("schema") != "ia-siglus-live-scene-maps-v3" or
             payload.get("sha256") != scene_sha or
-            profile_validation not in {"selbtn-anchor-v1", "roundtrip-v1"} or
+            profile_validation not in {"selbtn-anchor-ranked-v2", "roundtrip-v1"} or
             not isinstance(profile, int) or isinstance(profile, bool) or
             not 0 <= profile <= 11 or
             not isinstance(choice_anchor_count, int) or
@@ -911,19 +911,22 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
         if extracted is None:
             return False
 
-        # A non-empty CSV is not proof of a valid engine profile. If a
-        # historical probe pair exists, use it to identify the profile;
-        # otherwise validate by round-trip. Actual option text is discovered
-        # later from every type-3 record, not from fixed English labels.
+        # A non-empty CSV is not proof of a valid engine profile. When the
+        # known SELBTN probe pair is present, evaluate every candidate profile
+        # and prefer the one that exposes the largest number of valid kind-3
+        # choice records. Some profiles decode the two probe labels as kind 1
+        # or 2; accepting the first match can therefore hide the real choice
+        # table and leave every other option untranslated.
         anchor_sample = _find_selbtn_probe_dat(extracted)
         sample = anchor_sample or _find_first_scene_dat(extracted)
         if sample is None:
             return False
         sample_csv = Path(str(sample) + ".csv")
         selected_profile = None
-        profile_validation = "selbtn-anchor-v1" if anchor_sample else "roundtrip-v1"
+        profile_validation = "selbtn-anchor-ranked-v2" if anchor_sample else "roundtrip-v1"
         if anchor_sample is not None:
             profile_deadline = time.monotonic() + 60
+            candidates = []
             for profile in range(12):
                 if stop_event.is_set():
                     return False
@@ -943,12 +946,34 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
                 if not ok:
                     continue
                 try:
-                    found, _ = _selbtn_anchor_rows(_read_map_csv(sample_csv))
-                    if found == _SELBTN_PROFILE_ANCHORS:
-                        selected_profile = profile
-                        break
+                    rows = _read_map_csv(sample_csv)
+                    found, observed_kinds = _selbtn_anchor_rows(rows)
+                    if found != _SELBTN_PROFILE_ANCHORS:
+                        continue
+                    valid_type3 = sum(
+                        1 for row in rows[1:]
+                        if (parsed := _map_record_text(row)) is not None and parsed[0] == 3
+                    )
+                    anchor_type3 = sum(
+                        1 for kind in observed_kinds.values() if kind == "3"
+                    )
+                    candidates.append((valid_type3, anchor_type3, profile))
                 except (OSError, ValueError):
-                    pass
+                    continue
+
+            if candidates:
+                best_score = max((item[0], item[1]) for item in candidates)
+                tied = [item for item in candidates if (item[0], item[1]) == best_score]
+                if len(tied) > 1 or best_score[0] == 0:
+                    roundtrip_profile = _detect_profile_from_roundtrip(
+                        cli, scene, work, stop_event
+                    )
+                    if any(item[2] == roundtrip_profile for item in candidates):
+                        selected_profile = roundtrip_profile
+                if selected_profile is None:
+                    selected_profile = max(
+                        candidates, key=lambda item: (item[0], item[1], -item[2])
+                    )[2]
         if selected_profile is None:
             selected_profile = _detect_profile_from_roundtrip(
                 cli, scene, work, stop_event
@@ -991,7 +1016,7 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
                 not _SELBTN_PROFILE_ANCHORS.issubset(choice_anchors_found)):
             return False
         _atomic_json(map_dir / "complete.json", {
-            "schema": "ia-siglus-live-scene-maps-v2",
+            "schema": "ia-siglus-live-scene-maps-v3",
             "scene": scene.name,
             "sha256": scene_sha,
             "profile": selected_profile,
