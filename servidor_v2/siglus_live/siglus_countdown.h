@@ -230,19 +230,26 @@ inline void SetStatusOverlayHook(bool active, bool ui_text_active = false,
                                  bool glyph_renderer_active = false) {
     auto& state = SiglusOverlay();
     AcquireSRWLockExclusive(&state.lock);
-    state.hook = !active ? L"No confirmado"
-        : (glyph_renderer_active && gcp_active && uniscribe_active
-            ? L"Activo + UI/RENDER/GCP/USP10"
-            : (glyph_renderer_active && gcp_active
-                ? L"Activo + UI/RENDER/GCP"
-                : (glyph_renderer_active ? L"Activo + UI/RENDER"
-                    : (gcp_active && uniscribe_active ? L"Activo + UI/GCP/USP10"
-                        : (gcp_active ? L"Activo + UI/GCP"
-                            : (uniscribe_active ? L"Activo + UI/USP10"
-                                : (ui_text_active ? L"Activo + UI" : L"Activo")))))));
+    if (!active) {
+        state.hook = L"No confirmado";
+    } else if (glyph_renderer_active && gcp_active && uniscribe_active) {
+        state.hook = L"Activo + UI/RENDER/GCP/USP10";
+    } else if (glyph_renderer_active && gcp_active) {
+        state.hook = L"Activo + UI/RENDER/GCP";
+    } else if (glyph_renderer_active) {
+        state.hook = L"Activo + UI/RENDER";
+    } else if (gcp_active && uniscribe_active) {
+        state.hook = L"Activo + UI/GCP/USP10";
+    } else if (gcp_active) {
+        state.hook = L"Activo + UI/GCP";
+    } else if (uniscribe_active) {
+        state.hook = L"Activo + UI/USP10";
+    } else {
+        state.hook = ui_text_active ? L"Activo + UI" : L"Activo";
+    }
     HWND window = state.window;
     ReleaseSRWLockExclusive(&state.lock);
-    NotifyStatusOverlayChanged(window);
+    if (window) InvalidateRect(window, nullptr, FALSE);
 }
 
 inline void SetStatusOverlayWorker(bool ready) {
