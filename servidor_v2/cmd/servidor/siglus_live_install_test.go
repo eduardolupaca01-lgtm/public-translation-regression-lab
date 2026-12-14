@@ -442,43 +442,55 @@ func TestReadPackageRejectsX64SiglusLiveHook(t *testing.T) {
 }
 
 
-func TestSiglusLiveStartupHandshakeRequiresHookAndReadyWorker(t *testing.T) {
+func TestSiglusLiveStartupHandshakeReturnsWhenHookIsInstalled(t *testing.T) {
 	var state siglusLiveStartupState
 	if err := state.Observe("SIGLUS_LIVE_HOOK_INSTALLED"); err != nil {
 		t.Fatal(err)
 	}
-	if state.Ready() {
-		t.Fatal("hook alone must not confirm a live translation worker")
+	if !state.Ready() {
+		t.Fatal("the game must be allowed to continue as soon as the native hook is installed")
 	}
 	if err := state.Observe("SIGLUS_LIVE_WORKER_STARTED"); err != nil {
 		t.Fatal(err)
 	}
-	if state.Ready() {
-		t.Fatal("a created worker process is not ready until its private pipe connects")
-	}
 	if err := state.Observe("SIGLUS_LIVE_WORKER_WARMING"); err != nil {
 		t.Fatal(err)
 	}
-	if state.Ready() {
-		t.Fatal("a warming worker must not be reported as an active translation session")
+	if !state.Ready() {
+		t.Fatal("OPUS warming must not block the original game")
 	}
 	if err := state.Observe("SIGLUS_LIVE_WORKER_READY; cache snapshot checked"); err != nil {
 		t.Fatal(err)
 	}
 	if !state.Ready() {
-		t.Fatal("hook plus a connected, ready worker must complete the handshake")
+		t.Fatal("the hook remains ready after the worker connects")
 	}
 }
 
-func TestSiglusLiveStartupHandshakeRejectsDiagnosticOnlyLaunch(t *testing.T) {
+func TestSiglusLiveWorkerFailureDoesNotBlockOriginalGame(t *testing.T) {
+	var state siglusLiveStartupState
+	if err := state.Observe("SIGLUS_LIVE_WORKER_START_FAILED"); err != nil {
+		t.Fatalf("worker failure is informational, not fatal to the game: %v", err)
+	}
+	if state.Ready() {
+		t.Fatal("worker failure alone cannot claim that the hook is installed")
+	}
+	if err := state.Observe("SIGLUS_LIVE_HOOK_INSTALLED"); err != nil {
+		t.Fatal(err)
+	}
+	if !state.Ready() {
+		t.Fatal("the original game must launch even if the optional worker failed")
+	}
+}
+
+func TestSiglusLiveStartupHandshakeRejectsHookAndInjectionFailures(t *testing.T) {
 	cases := []struct {
 		line string
 		want string
 	}{
 		{"SIGLUS_LIVE_INJECTION_FAILED", "IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED"},
 		{"SIGLUS_LIVE_HOOK_NOT_INSTALLED", "IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED"},
-		{"SIGLUS_LIVE_WORKER_START_FAILED", "IA_SIGLUS_LIVE_WORKER_NOT_STARTED"},
-		{"SIGLUS_LIVE_WORKER_NOT_READY", "IA_SIGLUS_LIVE_WORKER_NOT_READY"},
+		{"SIGLUS_LIVE_ORIGINAL_THREAD_RESUME_FAILED", "IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED"},
 	}
 	for _, test := range cases {
 		var state siglusLiveStartupState
@@ -487,7 +499,7 @@ func TestSiglusLiveStartupHandshakeRejectsDiagnosticOnlyLaunch(t *testing.T) {
 			t.Fatalf("%q: expected %s, got %v", test.line, test.want, err)
 		}
 		if state.Ready() {
-			t.Fatalf("%q must not report a translated game session", test.line)
+			t.Fatalf("%q must not report an active native hook", test.line)
 		}
 	}
 }
