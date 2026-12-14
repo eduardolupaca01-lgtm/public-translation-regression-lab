@@ -634,51 +634,13 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
     }
     std::wcout << L"SIGLUS_LIVE_PRELAUNCH_PREPARING_OPTIONS\n" << std::flush;
-    if (!RunSiglusPrelaunch(worker, cli, engine, cache_root, patch_root)) {
-        const bool restored = RestoreScenePackBackups(worker, engine, patch_root);
-        std::wcerr << L"SIGLUS_LIVE_PRELAUNCH_FAILED\n";
-        if (!restored) std::wcerr << L"SIGLUS_LIVE_PCK_RESTORE_FAILED\n";
-        if (installed_mode) MessageBoxW(nullptr,
-            restored
-                ? L"No se pudieron preparar y verificar las opciones del juego con OPUS. El juego no se inició y las escenas originales fueron restauradas."
-                : L"Falló la preparación de opciones y también su restauración. No abras el juego hasta revisar el diagnóstico.",
-            L"SIGLUS IA", MB_OK | MB_ICONERROR);
-        return 2;
-    }
-    std::wstring command_line = QuoteArgument(engine);
-    for (const auto& argument : game_arguments) {
-        command_line += L" ";
-        command_line += QuoteArgument(argument);
-    }
-    std::vector<wchar_t> mutable_command(command_line.begin(), command_line.end());
-    mutable_command.push_back(L'\0');
+    // Choice strings are translated live when the native SELBTN item is
+    // constructed by the running engine. Do not scan, translate or patch
+    // Scene*.pck files before the game starts.
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", L"0");
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", L"0");
 
-    DWORD pck_patched_scenes = 0;
-    DWORD pck_patched_strings = 0;
-    if (!ReadScenePatchCounters(patch_root, pck_patched_scenes, pck_patched_strings)) {
-        RestoreScenePackBackups(worker, engine, patch_root);
-        std::wcerr << L"SIGLUS_LIVE_PCK_MANIFEST_INVALID\n";
-        if (installed_mode) MessageBoxW(nullptr,
-            L"No se pudo verificar el registro de opciones preparadas. El juego no se inició.",
-            L"SIGLUS IA", MB_OK | MB_ICONERROR);
-        return 2;
-    }
-    const std::wstring pck_scenes_value = std::to_wstring(pck_patched_scenes);
-    const std::wstring pck_strings_value = std::to_wstring(pck_patched_strings);
-    const EnvironmentBackup old_worker = SaveEnvironment(L"IA_SIGLUS_LIVE_WORKER");
-    const EnvironmentBackup old_cache = SaveEnvironment(L"IA_SIGLUS_LIVE_CACHE");
-    const EnvironmentBackup old_pck_scenes = SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES");
-    const EnvironmentBackup old_pck_strings = SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS");
-    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_WORKER", worker.c_str());
-    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_CACHE", cache_root.c_str());
-    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", pck_scenes_value.c_str());
-    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", pck_strings_value.c_str());
-
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process_info{};
-    const std::wstring working_directory = DirectoryOf(engine);
-    const BOOL created = CreateProcessW(
+    CreateProcessW(
         engine.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED, nullptr,
         working_directory.empty() ? nullptr : working_directory.c_str(),
