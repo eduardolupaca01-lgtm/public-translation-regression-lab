@@ -37,8 +37,8 @@ inline int SelbtnSourceIndex(const wchar_t* text, std::size_t length) {
                 if (token + 1 < length && text[token + 1] == L'[') {
                     std::size_t end = token + 2;
                     while (end < length && end - (token + 2) <= 80 &&
-                           text[end] != L']' && text[end] != L'\\r' &&
-                           text[end] != L'\\n') ++end;
+                           text[end] != L']' && text[end] != L'\r' &&
+                           text[end] != L'\n') ++end;
                     if (end < length && text[end] == L']') token = end;
                 }
             }
@@ -51,16 +51,16 @@ inline int SelbtnSourceIndex(const wchar_t* text, std::size_t length) {
             const wchar_t closing = value == L'{' ? L'}' : L'>';
             std::size_t end = i + 1;
             while (end < length && end - (i + 1) <= 80 &&
-                   text[end] != closing && text[end] != L'\\r' &&
-                   text[end] != L'\\n') ++end;
+                   text[end] != closing && text[end] != L'\r' &&
+                   text[end] != L'\n') ++end;
             if (end < length && text[end] == closing) {
                 i = end;
                 continue;
             }
         }
 
-        if (value == L' ' || value == L'\\t' ||
-            value == L'\\r' || value == L'\\n') {
+        if (value == L' ' || value == L'\t' ||
+            value == L'\r' || value == L'\n') {
             pending_space = used != 0;
             continue;
         }
