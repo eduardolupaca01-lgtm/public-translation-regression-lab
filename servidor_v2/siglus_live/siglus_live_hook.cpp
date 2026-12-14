@@ -45,6 +45,8 @@ struct CaptureEvent {
 
 using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
 using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
+using GlyphTextRendererFunction = HRESULT(__thiscall*)(
+    void*, const void*, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
 using TextOutWFunction = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
 using TextOutAFunction = BOOL(WINAPI*)(HDC, int, int, LPCSTR, int);
 using ExtTextOutWFunction = BOOL(WINAPI*)(
@@ -95,8 +97,10 @@ using ScriptStringFreeFunction = HRESULT(WINAPI*)(void**);
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
 ia::siglus_live::TextRenderScanResult g_text_render_scan;
+ia::siglus_live::GlyphTextRenderScanResult g_glyph_text_render_scan;
 AddMsgFunction g_original = nullptr;
 TextRenderFunction g_text_render_original = nullptr;
+GlyphTextRendererFunction g_glyph_text_renderer_original = nullptr;
 TextOutWFunction g_text_out_original = nullptr;
 TextOutAFunction g_text_out_a_original = nullptr;
 ExtTextOutWFunction g_ext_text_out_original = nullptr;
@@ -168,6 +172,8 @@ volatile LONG g_displayed = 0;
 volatile LONG g_overlay_errors = 0;
 volatile LONG g_hook_installed = 0;
 volatile LONG g_text_render_hook_installed = 0;
+volatile LONG g_glyph_text_renderer_hook_installed = 0;
+volatile LONG g_glyph_text_renderer_calls = 0;
 volatile LONG g_gdi_text_hook_installed = 0;
 volatile LONG g_text_render_unreadable_reported = 0;
 volatile LONG g_ui_captured = 0;
@@ -199,12 +205,14 @@ void RefreshStatusOverlay() {
     ia::siglus_live::SetStatusOverlayHook(
         InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0,
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_glyph_text_renderer_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gcp_text_hook_installed, 0, 0) != 0,
         InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0,
-        InterlockedCompareExchange(&g_gcp_text_hook_installed, 0, 0) != 0);
+        InterlockedCompareExchange(&g_gcp_text_hook_installed, 0, 0) != 0,
+        InterlockedCompareExchange(&g_glyph_text_renderer_hook_installed, 0, 0) != 0);
     ia::siglus_live::SetStatusOverlayWorker(stats.connected);
     ia::siglus_live::SetStatusOverlayCounters(
         static_cast<std::uint32_t>((std::max)(0L, captured)),
@@ -225,7 +233,9 @@ void RefreshStatusOverlay() {
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_ui_api_calls, 0, 0))),
         static_cast<std::uint32_t>((std::max)(0L,
-            InterlockedCompareExchange(&g_gcp_calls, 0, 0))));
+            InterlockedCompareExchange(&g_gcp_calls, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_glyph_text_renderer_calls, 0, 0))));
     ia::siglus_live::SetStatusOverlayD3DXCounters(
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_d3dx_factory_hooks, 0, 0))),
@@ -1525,83 +1535,87 @@ bool InstallGdiExport(HMODULE module, const char* name,
 
 
 
-bool GcpWideBuffersFit(LPGCP_RESULTSW results, std::size_t translated_length) {
-    GCP_RESULTSW snapshot{};
-    return results && ReadMemory(results, &snapshot, sizeof(snapshot)) &&
-        snapshot.lStructSize >= sizeof(snapshot) &&
-        translated_length <= snapshot.nGlyphs;
-}
-
-bool GcpAnsiBuffersFit(LPGCP_RESULTSA results, std::size_t translated_length) {
-    GCP_RESULTSA snapshot{};
-    return results && ReadMemory(results, &snapshot, sizeof(snapshot)) &&
-        snapshot.lStructSize >= sizeof(snapshot) &&
-        translated_length <= snapshot.nGlyphs;
-}
-
 DWORD WINAPI CaptureGetCharacterPlacementW(
     HDC dc, LPCWSTR text, int count, int max_extent,
     LPGCP_RESULTSW results, DWORD flags) {
     if (!g_get_character_placement_w_original) return 0;
-    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0) {
+    if (IsStatusOverlayDC(dc)) {
         return g_get_character_placement_w_original(
             dc, text, count, max_extent, results, flags);
     }
-
     InterlockedIncrement(&g_gcp_calls);
-    const std::size_t length = BoundedWideLength(text, count);
-    std::wstring translated;
-    // GCP_RESULTS buffers are allocated by the engine for the source count.
-    // Only substitute a cached translation that fits those original buffers.
-    const bool replace = text && results && length > 0 &&
-        CaptureGdiText(text, length, true, translated) &&
-        !translated.empty() && translated.size() <= length &&
-        GcpWideBuffersFit(results, translated.size());
-
-    ++g_gdi_hook_depth;
-    const DWORD result = g_get_character_placement_w_original(
-        dc, replace ? translated.c_str() : text,
-        replace ? static_cast<int>(translated.size()) : count,
-        max_extent, results, flags);
-    --g_gdi_hook_depth;
-
-    if (replace && result != 0) RecordGdiTextDisplayed(text, length);
-    return result;
+    // GetCharacterPlacement only prepares glyph ordering. The Rewrite method
+    // rebuilds its draw buffer from the original source pointer, so capture
+    // here for diagnostics only and replace at the higher-level renderer.
+    return g_get_character_placement_w_original(
+        dc, text, count, max_extent, results, flags);
 }
 
 DWORD WINAPI CaptureGetCharacterPlacementA(
     HDC dc, LPCSTR text, int count, int max_extent,
     LPGCP_RESULTSA results, DWORD flags) {
     if (!g_get_character_placement_a_original) return 0;
-    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0) {
+    if (IsStatusOverlayDC(dc)) {
         return g_get_character_placement_a_original(
             dc, text, count, max_extent, results, flags);
     }
-
     InterlockedIncrement(&g_gcp_calls);
-    std::wstring wide;
-    const bool decoded = text && results && count > 0 &&
-        count <= static_cast<int>(kMaxTextChars) &&
-        AnsiToWideText(text, static_cast<std::size_t>(count), wide);
+    return g_get_character_placement_a_original(
+        dc, text, count, max_extent, results, flags);
+}
+
+HRESULT __fastcall CaptureGlyphTextRenderer(
+    void* self, void* /*edx*/, const void* text, int count,
+    DWORD arg3, DWORD flags, DWORD arg5, DWORD is_wide,
+    DWORD arg7, DWORD arg8) {
+    if (!g_glyph_text_renderer_original) return E_FAIL;
+
+    const void* draw_text = text;
+    int draw_count = count;
+    bool replaced = false;
+    std::wstring source_wide;
     std::wstring translated;
-    bool replace = decoded && CaptureGdiText(
-        wide.c_str(), wide.size(), true, translated);
-    std::string ansi;
-    if (replace && (translated.empty() || translated.size() > wide.size() ||
-                    !WideToAnsiText(translated, ansi) ||
-                    ansi.size() > static_cast<std::size_t>(count) ||
-                    !GcpAnsiBuffersFit(results, ansi.size()))) {
-        replace = false;
+    std::string translated_ansi;
+    std::size_t source_length = 0;
+
+    if (is_wide != 0) {
+        source_length = BoundedWideLength(static_cast<LPCWSTR>(text), count);
+        if (source_length > 0 &&
+            CaptureGdiText(static_cast<LPCWSTR>(text), source_length,
+                           true, translated) &&
+            !translated.empty() && translated.size() <= source_length) {
+            draw_text = translated.c_str();
+            draw_count = static_cast<int>(translated.size());
+            replaced = true;
+        }
+    } else {
+        source_length = BoundedAnsiLength(static_cast<LPCSTR>(text), count);
+        if (source_length > 0 &&
+            AnsiToWideText(static_cast<LPCSTR>(text), source_length, source_wide) &&
+            CaptureGdiText(source_wide.c_str(), source_wide.size(),
+                           true, translated) &&
+            !translated.empty() && translated.size() <= source_wide.size() &&
+            WideToAnsiText(translated, translated_ansi) &&
+            translated_ansi.size() <= source_length) {
+            draw_text = translated_ansi.c_str();
+            draw_count = static_cast<int>(translated_ansi.size());
+            replaced = true;
+        }
     }
 
+    InterlockedIncrement(&g_glyph_text_renderer_calls);
     ++g_gdi_hook_depth;
-    const DWORD result = g_get_character_placement_a_original(
-        dc, replace ? ansi.c_str() : text,
-        replace ? static_cast<int>(ansi.size()) : count,
-        max_extent, results, flags);
+    const HRESULT result = g_glyph_text_renderer_original(
+        self, draw_text, draw_count, arg3, flags, arg5, is_wide, arg7, arg8);
     --g_gdi_hook_depth;
 
-    if (replace && result != 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    if (replaced && SUCCEEDED(result)) {
+        if (is_wide != 0) {
+            RecordGdiTextDisplayed(static_cast<LPCWSTR>(text), source_length);
+        } else {
+            RecordGdiTextDisplayed(source_wide.c_str(), source_wide.size());
+        }
+    }
     return result;
 }
 
@@ -1900,6 +1914,39 @@ DWORD WINAPI InstallThread(void*) {
             g_scan.callers.size());
     }
 
+    g_glyph_text_render_scan = ia::siglus_live::FindGlyphTextRenderer(ranges);
+    if (g_glyph_text_render_scan.ok) {
+        auto glyph_target = reinterpret_cast<void*>(
+            g_image_base + g_glyph_text_render_scan.glyph_text_render_rva);
+        LPVOID glyph_original = nullptr;
+        if (MH_CreateHook(glyph_target,
+                          reinterpret_cast<void*>(&CaptureGlyphTextRenderer),
+                          &glyph_original) == MH_OK) {
+            g_glyph_text_renderer_original =
+                reinterpret_cast<GlyphTextRendererFunction>(glyph_original);
+            if (MH_EnableHook(glyph_target) == MH_OK) {
+                InterlockedExchange(&g_glyph_text_renderer_hook_installed, 1);
+                WriteStatus("glyph_text_renderer_hook_installed",
+                    "rewrite_source_string_replaced_before_glyph_layout",
+                    g_glyph_text_render_scan.glyph_text_render_rva, 0);
+            } else {
+                MH_RemoveHook(glyph_target);
+                g_glyph_text_renderer_original = nullptr;
+                WriteStatus("glyph_text_renderer_hook_failed",
+                    "minhook_glyph_text_renderer_enable_failed",
+                    g_glyph_text_render_scan.glyph_text_render_rva, 0);
+            }
+        } else {
+            WriteStatus("glyph_text_renderer_hook_failed",
+                "minhook_glyph_text_renderer_create_failed",
+                g_glyph_text_render_scan.glyph_text_render_rva, 0);
+        }
+    } else {
+        WriteStatus("glyph_text_renderer_signature_unavailable",
+            g_glyph_text_render_scan.reason, g_scan.add_msg_rva,
+            g_scan.callers.size());
+    }
+
     InstallGdiTextHooks();
     InstallD3DXFontHooks();
     InstallUniscribeTextHooks();
@@ -1918,12 +1965,14 @@ DWORD WINAPI InstallThread(void*) {
 
     const bool ui_text_hook =
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_glyph_text_renderer_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0 ||
-        InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0;
+        InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_gcp_text_hook_installed, 0, 0) != 0;
     WriteStatus("installed",
         ui_text_hook
-            ? "addmsg_and_async_ui_render_uniscribe_gdi_d3dx_f10_panel"
+            ? "addmsg_and_async_ui_render_rewrite_glyph_renderer_gcp_uniscribe_gdi_d3dx_f10_panel"
             : "addmsg_live_translation_wait_f10_panel_all_ui_text_hooks_unavailable",
         g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherReady();
