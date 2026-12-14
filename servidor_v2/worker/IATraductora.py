@@ -831,13 +831,18 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
         patched = int(result.get("patched_strings", 0))
         patched_scenes = int(result.get("patched_scenes", 0))
         rejected = int(result.get("rejected", 0))
-        if (pending <= 0 or translated != pending or patched != pending or
+        # choice_pending_total counts only strings that still needed a
+        # model request in this run. On later launches the map checkpoint
+        # already contains validated translations, so pending may be zero
+        # while every option still needs to be written into the restored PCK.
+        if (translated <= 0 or patched != translated or
                 patched_scenes <= 0 or rejected != 0):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
         sys.stdout.write(
             "IA_SIGLUS_PRELAUNCH_READY "
             f"scenes={int(result.get('scenes_done', 0))} "
-            f"options={patched}/{pending} pck_scenes={patched_scenes} "
+            f"options_patched={patched} options_new={int(result.get('texts_translated', 0))} "
+            f"options_pending={pending} pck_scenes={patched_scenes} "
             "reversible_pck_patch=1\\n"
         )
         sys.stdout.flush()
