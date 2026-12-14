@@ -33,8 +33,8 @@ class SiglusLiveLauncherTests(unittest.TestCase):
         live = worker[live_start:live_end]
         self.assertIn("args.siglus_live_cli is None", live)
         self.assertIn("args.siglus_live_engine is None", live)
-        self.assertIn("cli=args.siglus_live_cli", worker)
-        self.assertIn("game_engine=args.siglus_live_engine", worker)
+        self.assertIn("args.siglus_live_cli, args.siglus_live_engine", live)
+        self.assertIn("def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine, cli, game_engine)", worker)
 
     def test_worker_warming_or_failure_does_not_block_original_game(self):
         launcher = (NATIVE / "siglus_live_launcher.cpp").read_text(encoding="utf-8")
