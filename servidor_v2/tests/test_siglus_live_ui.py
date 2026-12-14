@@ -16,6 +16,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("CaptureSelectionItemCtor", hook)
         self.assertIn("CaptureSelectionItemCopyCtor", hook)
         self.assertIn("CaptureMsvcWStringAssign", hook)
+        self.assertIn("InstallSelectionItemHooks();", hook)
         self.assertIn("SubmitPriority", hook)
         self.assertIn("WaitForSelectionItemTranslation", hook)
         self.assertIn("HasSelectionText", hook)
