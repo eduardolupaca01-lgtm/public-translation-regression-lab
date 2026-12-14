@@ -30,9 +30,10 @@ func (s *siglusLiveStartupState) Observe(line string) error {
 		strings.Contains(line, "SIGLUS_LIVE_PCK_RESTORE_FAILED"):
 		return errors.New("IA_SIGLUS_LIVE_HOOK_NOT_CONFIRMED")
 	case strings.Contains(line, "SIGLUS_LIVE_WORKER_START_FAILED"):
-		return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_STARTED")
-	case strings.Contains(line, "SIGLUS_LIVE_WORKER_NOT_READY"):
-		return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_READY")
+		// The original game must still launch when the optional translator worker fails.
+		s.workerStarted = false
+	case strings.Contains(line, "SIGLUS_LIVE_WORKER_WARMING"):
+		s.workerStarted = true
 	case strings.Contains(line, "SIGLUS_LIVE_HOOK_INSTALLED"):
 		s.hookInstalled = true
 	case strings.Contains(line, "SIGLUS_LIVE_WORKER_STARTED"):
@@ -44,7 +45,9 @@ func (s *siglusLiveStartupState) Observe(line string) error {
 }
 
 func (s siglusLiveStartupState) Ready() bool {
-	return s.hookInstalled && s.workerStarted && s.workerReady
+	// Do not keep the game launcher waiting for OPUS/model loading.
+	// Once the native hook is installed, the game continues while LIVE warms.
+	return s.hookInstalled
 }
 
 func siglusLiveRestoreScenePatches(worker string, detection siglusDetection) error {
@@ -73,8 +76,8 @@ func siglusLiveRestoreScenePatches(worker string, detection siglusDetection) err
 }
 
 // siglusRunLiveProbe launches the original game through the native x86 hook.
-// It returns as soon as hook + worker startup are confirmed; the game keeps
-// running independently, just like the SRPG IA launcher. The monitor goroutine
+// It returns as soon as the native hook is confirmed; the game keeps
+// running independently while OPUS and scene choices warm. The monitor goroutine
 // continues collecting diagnostics and reports when the game closes.
 func siglusRunLiveProbe(engineEXE string, pkg *packageReader,
 	progress func(string)) error {
