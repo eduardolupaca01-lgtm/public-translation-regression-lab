@@ -1,4 +1,5 @@
 #include "signature.h"
+#include "text_filter.h"
 
 #include <cstdint>
 #include <cstring>
@@ -11,6 +12,7 @@ using ia::siglus_live::CodeRange;
 using ia::siglus_live::FindAddMsg;
 using ia::siglus_live::FindTextRender;
 using ia::siglus_live::GlyphTextRendererStackArgs32;
+using ia::siglus_live::SelbtnSourceIndex;
 using ia::siglus_live::TextRole;
 
 namespace {
@@ -164,6 +166,22 @@ int main() {
         offsetof(GlyphTextRendererStackArgs32, count) == 0x08 &&
         offsetof(GlyphTextRendererStackArgs32, is_wide) == 0x18,
         "rewrite_glyph_renderer_context_text_count_and_charset_stack_offsets");
+    const wchar_t selbtn_likes[] = L"Use something she likes";
+    const wchar_t selbtn_dislikes[] = L"Use something she dislikes";
+    const wchar_t selbtn_likes_upper[] = L"USE SOMETHING SHE LIKES";
+    const wchar_t selbtn_unknown[] = L"Continue";
+    failures += Check(
+        SelbtnSourceIndex(selbtn_likes, (sizeof(selbtn_likes) / sizeof(selbtn_likes[0])) - 1) == 0,
+        "selbtn_likes_source_detected");
+    failures += Check(
+        SelbtnSourceIndex(selbtn_dislikes, (sizeof(selbtn_dislikes) / sizeof(selbtn_dislikes[0])) - 1) == 1,
+        "selbtn_dislikes_source_detected");
+    failures += Check(
+        SelbtnSourceIndex(selbtn_likes_upper, (sizeof(selbtn_likes_upper) / sizeof(selbtn_likes_upper[0])) - 1) == 0,
+        "selbtn_likes_ascii_case_normalized");
+    failures += Check(
+        SelbtnSourceIndex(selbtn_unknown, (sizeof(selbtn_unknown) / sizeof(selbtn_unknown[0])) - 1) == -1,
+        "non_selbtn_ui_not_misclassified");
     auto bytes = Fixture();
     std::vector<CodeRange> ranges{{0, bytes.data(), bytes.size()}};
 
