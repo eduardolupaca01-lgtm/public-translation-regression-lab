@@ -843,7 +843,7 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
             f"scenes={int(result.get('scenes_done', 0))} "
             f"options_patched={patched} options_new={int(result.get('texts_translated', 0))} "
             f"options_pending={pending} pck_scenes={patched_scenes} "
-            "reversible_pck_patch=1\\n"
+            "reversible_pck_patch=1\n"
         )
         sys.stdout.flush()
     finally:
