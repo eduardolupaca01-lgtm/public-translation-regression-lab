@@ -70,3 +70,26 @@ El panel informa los contadores SELBTN, llamadas GCP y llamadas al renderer inte
 En el ejecutable aportado, `GetCharacterPlacementW/A` calcula el orden de glifos, pero el motor reconstruye después el búfer de dibujo desde el puntero de texto fuente. Por eso GCP se mantiene como diagnóstico y no se reemplaza texto en esa API.
 
 El hook de sustitución está en la entrada del renderer interno de Rewrite, localizada por una firma PE x86 única. Recibe la cadena y longitud antes de la composición de glifos y pasa la traducción OPUS solo durante esa llamada. La cadena fuente, los índices de selección y las acciones del juego permanecen intactos. F10 separa las llamadas `GCP` de las llamadas `RENDER` para confirmar la ruta real.
+
+
+## ABI x86 del renderer Rewrite: corrección de argumentos
+
+La inspección del PE original confirma la disposición real de los argumentos de pila del renderer en RVA `0x5C967`:
+
+| Ubicación | Significado |
+|---|---|
+| `ECX` | objeto `this` del renderer |
+| `[ebp+0x08]` | contexto/interfaz; se vuelve a utilizar al salir mediante su vtable |
+| `[ebp+0x0C]` | puntero al texto fuente |
+| `[ebp+0x10]` | cantidad de caracteres (o `-1` para longitud terminada en NUL) |
+| `[ebp+0x14]` | argumento adicional |
+| `[ebp+0x18]` | flags de dibujo |
+| `[ebp+0x1C]` | argumento adicional |
+| `[ebp+0x20]` | selector ANSI/Unicode |
+| `[ebp+0x24]` | argumento adicional |
+
+La detour anterior omitía el argumento de contexto. En consecuencia, trataba el objeto de contexto como si fuera el texto y el puntero del texto como si fuera el contador. La captura de opciones nunca recibía la cadena real, por lo que F10 podía mostrar el hook general activo mientras `SELBTN LIVE` permanecía en cero.
+
+La detour corregida conserva el contexto y pasa el puntero, el contador y el selector ANSI/Unicode desde sus posiciones verificadas. El objeto de contexto se entrega intacto al renderer original. Se añadieron regresiones de los offsets x86 y pruebas del mapeo de argumentos para evitar que vuelva a desplazarse la firma.
+
+Esta corrección es necesaria para que las dos opciones de la escena `seen01003` entren en la cola LIVE compartida con OPUS. La aceptación visual exige que F10 registre ambas fuentes y que las dos cadenas se sustituyan dentro de los botones originales; la compilación por sí sola no se considera prueba visual.
