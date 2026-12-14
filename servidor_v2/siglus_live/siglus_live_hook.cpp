@@ -57,6 +57,10 @@ using DrawTextExWFunction = int(WINAPI*)(HDC, LPWSTR, int, LPRECT, UINT, LPDRAWT
 using DrawTextExAFunction = int(WINAPI*)(HDC, LPSTR, int, LPRECT, UINT, LPDRAWTEXTPARAMS);
 using TabbedTextOutWFunction = LONG(WINAPI*)(HDC, int, int, LPCWSTR, int, int, const INT*, int);
 using TabbedTextOutAFunction = LONG(WINAPI*)(HDC, int, int, LPCSTR, int, int, const INT*, int);
+using GetCharacterPlacementWFunction = DWORD(WINAPI*)(
+    HDC, LPCWSTR, int, int, LPGCP_RESULTSW, DWORD);
+using GetCharacterPlacementAFunction = DWORD(WINAPI*)(
+    HDC, LPCSTR, int, int, LPGCP_RESULTSA, DWORD);
 struct D3DXFontDescW {
     INT height; UINT width; UINT weight; UINT mip_levels; BOOL italic;
     DWORD char_set; DWORD output_precision; DWORD quality; DWORD pitch_and_family;
@@ -103,6 +107,8 @@ DrawTextExWFunction g_draw_text_ex_w_original = nullptr;
 DrawTextExAFunction g_draw_text_ex_a_original = nullptr;
 TabbedTextOutWFunction g_tabbed_text_out_w_original = nullptr;
 TabbedTextOutAFunction g_tabbed_text_out_a_original = nullptr;
+GetCharacterPlacementWFunction g_get_character_placement_w_original = nullptr;
+GetCharacterPlacementAFunction g_get_character_placement_a_original = nullptr;
 D3DXCreateFontAFunction g_d3dx_create_font_a_original = nullptr;
 D3DXCreateFontIndirectAFunction g_d3dx_create_font_indirect_a_original = nullptr;
 D3DXPreloadTextAFunction g_d3dx_preload_text_a_original = nullptr;
@@ -123,6 +129,8 @@ SRWLOCK g_uniscribe_event_lock = SRWLOCK_INIT;
 std::unordered_map<void*, UniscribeRenderEvent> g_uniscribe_events;
 volatile LONG g_uniscribe_install_lock = 0;
 volatile LONG g_uniscribe_text_hook_installed = 0;
+volatile LONG g_gcp_text_hook_installed = 0;
+volatile LONG g_gcp_calls = 0;
 volatile LONG g_d3dx_create_hooks_installed = 0;
 volatile LONG g_d3dx_text_hook_installed = 0;
 volatile LONG g_d3dx_install_lock = 0;
@@ -193,8 +201,10 @@ void RefreshStatusOverlay() {
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_gcp_text_hook_installed, 0, 0) != 0,
         InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0,
-        InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0);
+        InterlockedCompareExchange(&g_gcp_text_hook_installed, 0, 0) != 0);
     ia::siglus_live::SetStatusOverlayWorker(stats.connected);
     ia::siglus_live::SetStatusOverlayCounters(
         static_cast<std::uint32_t>((std::max)(0L, captured)),
@@ -213,7 +223,9 @@ void RefreshStatusOverlay() {
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_ui_displayed, 0, 0))),
         static_cast<std::uint32_t>((std::max)(0L,
-            InterlockedCompareExchange(&g_ui_api_calls, 0, 0))));
+            InterlockedCompareExchange(&g_ui_api_calls, 0, 0))),
+        static_cast<std::uint32_t>((std::max)(0L,
+            InterlockedCompareExchange(&g_gcp_calls, 0, 0))));
     ia::siglus_live::SetStatusOverlayD3DXCounters(
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_d3dx_factory_hooks, 0, 0))),
@@ -1510,6 +1522,72 @@ bool InstallGdiExport(HMODULE module, const char* name,
     return true;
 }
 
+
+
+DWORD WINAPI CaptureGetCharacterPlacementW(
+    HDC dc, LPCWSTR text, int count, int max_extent,
+    LPGCP_RESULTSW results, DWORD flags) {
+    if (!g_get_character_placement_w_original) return 0;
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0) {
+        return g_get_character_placement_w_original(
+            dc, text, count, max_extent, results, flags);
+    }
+
+    InterlockedIncrement(&g_gcp_calls);
+    const std::size_t length = BoundedWideLength(text, count);
+    std::wstring translated;
+    // GCP_RESULTS buffers are allocated by the engine for the source count.
+    // Only substitute a cached translation that fits those original buffers.
+    const bool replace = text && results && length > 0 &&
+        CaptureGdiText(text, length, true, translated) &&
+        !translated.empty() && translated.size() <= length;
+
+    ++g_gdi_hook_depth;
+    const DWORD result = g_get_character_placement_w_original(
+        dc, replace ? translated.c_str() : text,
+        replace ? static_cast<int>(translated.size()) : count,
+        max_extent, results, flags);
+    --g_gdi_hook_depth;
+
+    if (replace && result != 0) RecordGdiTextDisplayed(text, length);
+    return result;
+}
+
+DWORD WINAPI CaptureGetCharacterPlacementA(
+    HDC dc, LPCSTR text, int count, int max_extent,
+    LPGCP_RESULTSA results, DWORD flags) {
+    if (!g_get_character_placement_a_original) return 0;
+    if (IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0) {
+        return g_get_character_placement_a_original(
+            dc, text, count, max_extent, results, flags);
+    }
+
+    InterlockedIncrement(&g_gcp_calls);
+    std::wstring wide;
+    const bool decoded = text && results && count > 0 &&
+        count <= static_cast<int>(kMaxTextChars) &&
+        AnsiToWideText(text, static_cast<std::size_t>(count), wide);
+    std::wstring translated;
+    bool replace = decoded && CaptureGdiText(
+        wide.c_str(), wide.size(), true, translated);
+    std::string ansi;
+    if (replace && (translated.empty() || translated.size() > wide.size() ||
+                    !WideToAnsiText(translated, ansi) ||
+                    ansi.size() > static_cast<std::size_t>(count))) {
+        replace = false;
+    }
+
+    ++g_gdi_hook_depth;
+    const DWORD result = g_get_character_placement_a_original(
+        dc, replace ? ansi.c_str() : text,
+        replace ? static_cast<int>(ansi.size()) : count,
+        max_extent, results, flags);
+    --g_gdi_hook_depth;
+
+    if (replace && result != 0) RecordGdiTextDisplayed(wide.c_str(), wide.size());
+    return result;
+}
+
 void InstallUniscribeTextHooks() {
     if (InterlockedCompareExchange(&g_uniscribe_install_lock, 1, 0) != 0) return;
     HMODULE module = GetModuleHandleW(L"usp10.dll");
@@ -1566,6 +1644,21 @@ void InstallGdiTextHooks() {
         reinterpret_cast<LPVOID>(&CaptureExtTextOutA),
         reinterpret_cast<LPVOID*>(&g_ext_text_out_a_original));
 
+    const bool gcp_w = InstallGdiExport(gdi, "GetCharacterPlacementW",
+        reinterpret_cast<LPVOID>(&CaptureGetCharacterPlacementW),
+        reinterpret_cast<LPVOID*>(&g_get_character_placement_w_original));
+    const bool gcp_a = InstallGdiExport(gdi, "GetCharacterPlacementA",
+        reinterpret_cast<LPVOID>(&CaptureGetCharacterPlacementA),
+        reinterpret_cast<LPVOID*>(&g_get_character_placement_a_original));
+    installed += gcp_w ? 1 : 0;
+    installed += gcp_a ? 1 : 0;
+    if (gcp_w || gcp_a) {
+        InterlockedExchange(&g_gcp_text_hook_installed, 1);
+        WriteStatus("gcp_text_hooks_installed",
+            "getcharacterplacementw_and_a_intercepted", 0,
+            static_cast<std::size_t>((gcp_w ? 1 : 0) + (gcp_a ? 1 : 0)));
+    }
+
     installed += InstallGdiExport(user, "DrawTextW",
         reinterpret_cast<LPVOID>(&CaptureDrawTextW),
         reinterpret_cast<LPVOID*>(&g_draw_text_w_original));
@@ -1601,7 +1694,7 @@ void InstallGdiTextHooks() {
     if (installed > 0) {
         InterlockedExchange(&g_gdi_text_hook_installed, 1);
         WriteStatus("ui_text_hooks_installed",
-            "textout_exttextout_drawtext_drawtextex_and_tabbedtextout_ansi_unicode",
+            "textout_exttextout_drawtext_drawtextex_tabbedtextout_and_getcharacterplacement_ansi_unicode",
             0, static_cast<std::size_t>(installed));
     } else {
         WriteStatus("ui_text_hook_unavailable",
