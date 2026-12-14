@@ -45,7 +45,7 @@ int main() {
         panel.find(L"UI: 4 capturados / 2 mostrados") != std::wstring::npos &&
         panel.find(L"D3DX: fábricas 4 / fuentes 1 / precargas 6 / dibujos 9") != std::wstring::npos &&
         panel.find(L"SELBTN LIVE: detectados 2 / mostrados 2") != std::wstring::npos &&
-        panel.find(L"SELBTN PCK: 1 escenas / 2 opciones preparadas") != std::wstring::npos;
+        panel.find(L"SELBTN PCK:") == std::wstring::npos;
 
     snapshot.panel_open = false;
     snapshot.label = L"IA Traductora | F10";
