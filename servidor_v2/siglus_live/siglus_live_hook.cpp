@@ -1455,6 +1455,9 @@ bool IsSelectionItemTextSlot(const MsvcWString32* value) {
     return g_selection_item_text_slots.find(address) != g_selection_item_text_slots.end();
 }
 
+static_assert(sizeof(wchar_t) == 2, "SIGLUS engine requires UTF-16 wchar_t");
+static_assert(sizeof(MsvcWString32) == 24, "Unexpected MSVC wstring layout");
+
 class TemporaryMsvcWString32 {
 public:
     explicit TemporaryMsvcWString32(const std::wstring& text) {
