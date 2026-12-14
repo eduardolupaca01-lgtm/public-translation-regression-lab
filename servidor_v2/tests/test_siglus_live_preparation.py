@@ -511,7 +511,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(submitted, options)
             self.assertEqual(summary["choice_records_total"], 2)
             self.assertEqual(summary["choice_pending_total"], 2)
-            self.assertEqual(summary["choice_sources_found"], options)
+            self.assertEqual(summary["choice_sources_found"], sorted(options))
             self.assertEqual(summary["choice_patchable_total"], 2)
             self.assertEqual(summary["patched_strings"], 2)
             patch_scene.assert_called_once()
