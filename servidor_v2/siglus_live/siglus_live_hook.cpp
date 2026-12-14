@@ -1518,13 +1518,13 @@ bool WaitForSelectionItemTranslation(const std::wstring& source,
 }
 
 void __fastcall CaptureSelectionItemCtor(void* self, void* /*edx*/) {
-    RegisterSelectionItemTextSlots(self);
+    try { RegisterSelectionItemTextSlots(self); } catch (...) {}
     if (g_original_selection_item_ctor) g_original_selection_item_ctor(self);
 }
 
 void __fastcall CaptureSelectionItemCopyCtor(void* self, void* /*edx*/,
                                               const void* source) {
-    RegisterSelectionItemTextSlots(self);
+    try { RegisterSelectionItemTextSlots(self); } catch (...) {}
     if (g_original_selection_item_copy_ctor) {
         g_original_selection_item_copy_ctor(self, source);
     }
