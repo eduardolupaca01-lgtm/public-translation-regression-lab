@@ -15,6 +15,7 @@ from siglus_live_preparation import (
     _dat_contains_selbtn_anchors,
     _detect_profile_from_roundtrip,
     _map_record_text,
+    _selbtn_anchor_rows,
     _siglus_escape,
     _siglus_unescape,
     prewarm_siglus_scenes,
@@ -111,6 +112,22 @@ class SiglusLivePreparationTests(unittest.TestCase):
                 "Use something she dislikes",
             ], multiplier=0))
             self.assertTrue(_dat_contains_selbtn_anchors(unmasked))
+
+    def test_selbtn_anchors_accept_exported_kinds_one_two_and_three(self):
+        rows = [
+            ["index", "kind", "original", "replacement"],
+            ["1", "1", "Use something she likes", "Use something she likes"],
+            ["2", "2", "Use something she dislikes", "Use something she dislikes"],
+        ]
+        found, observed_kinds = _selbtn_anchor_rows(rows)
+        self.assertEqual(
+            found,
+            {"Use something she likes", "Use something she dislikes"},
+        )
+        self.assertEqual(observed_kinds, {
+            "Use something she likes": "1",
+            "Use something she dislikes": "2",
+        })
 
     def test_siglus_escape_round_trip_preserves_newlines_unicode_and_backslashes(self):
         source = 'Primera línea\n「ありがとう」\\V[12]\tfin'
@@ -404,6 +421,100 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(rows[1][3], "Dialogue stays live")
             self.assertEqual(rows[2][3], translated[source_options[0]])
             self.assertEqual(rows[3][3], translated[source_options[1]])
+
+    def test_prelaunch_patches_screenshot_options_exported_as_kind_one_or_two(self):
+        from unittest.mock import patch
+        import siglus_live_preparation as preparation
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            game = root / "game"
+            cache = root / "cache"
+            live = cache / "live" / "0123456789abcdef0123456789abcdef"
+            patch_root = game / "IA Traductora" / ".local" / "SiglusBeta" / "scene-patches"
+            game.mkdir()
+            cache.mkdir()
+            (cache / "live").mkdir()
+            live.mkdir()
+            engine = game / "SiglusEngine_SteamEN.exe"
+            scene = game / "SceneEN.pck"
+            cli = root / "siglus-ssu.exe"
+            engine.write_bytes(b"engine-fixture")
+            scene.write_bytes(make_scene_pck("seen01003"))
+            cli.write_text("fixture", encoding="utf-8")
+
+            options = [
+                "Use something she likes",
+                "Use something she dislikes",
+            ]
+            translated = {
+                options[0]: "Usa algo que le guste",
+                options[1]: "Usa algo que no le guste",
+            }
+
+            def prepare_scene(_scene, digest, map_dir, *_args):
+                map_dir.mkdir(parents=True, exist_ok=True)
+                map_file = map_dir / "seen01003.dat.csv"
+                with map_file.open("w", encoding="utf-8-sig", newline="") as stream:
+                    writer = csv.writer(stream, lineterminator="\\r\\n")
+                    writer.writerow(["index", "kind", "original", "replacement"])
+                    writer.writerow(["1", "1", options[0], options[0]])
+                    writer.writerow(["2", "2", options[1], options[1]])
+                (map_dir / "complete.json").write_text(json.dumps({
+                    "schema": "ia-siglus-live-scene-maps-v2",
+                    "scene": _scene.name,
+                    "sha256": digest,
+                    "profile": 4,
+                    "profile_validation": "roundtrip-v1",
+                    "choice_anchor_count": 2,
+                    "maps": ["seen01003.dat.csv"],
+                }), encoding="ascii")
+                return True
+
+            submitted = []
+
+            def translate_batch(_neural, _memory, items):
+                submitted.extend(item["text"] for item in items)
+                return [
+                    {"id": item["id"], "translated": translated[item["text"]]}
+                    for item in items
+                ]
+
+            patch_result = {
+                "patched_scenes": 1,
+                "patched_strings": 2,
+                "patched_texts": sorted(translated.values()),
+            }
+            with patch.object(
+                preparation, "_prepare_scene_maps", side_effect=prepare_scene
+            ), patch.object(
+                preparation, "_patch_scene_pck", return_value=patch_result
+            ) as patch_scene:
+                summary = prewarm_siglus_scenes(
+                    cli=cli,
+                    game_engine=engine,
+                    cache_root=cache,
+                    live_root=live,
+                    nonce=live.name,
+                    memory=FakeMemory(),
+                    neural=object(),
+                    translate_batch=translate_batch,
+                    quality=lambda *_args: False,
+                    stop_event=threading.Event(),
+                    refresh_snapshot=lambda: 1,
+                    only_kinds={3},
+                    patch_scene_pcks=True,
+                    patch_root=patch_root,
+                )
+
+            self.assertTrue(summary["complete"])
+            self.assertEqual(submitted, options)
+            self.assertEqual(summary["choice_records_total"], 2)
+            self.assertEqual(summary["choice_pending_total"], 2)
+            self.assertEqual(summary["choice_sources_found"], options)
+            self.assertEqual(summary["choice_patchable_total"], 2)
+            self.assertEqual(summary["patched_strings"], 2)
+            patch_scene.assert_called_once()
 
     def test_prelaunch_does_not_patch_partial_option_batch(self):
         from unittest.mock import patch
