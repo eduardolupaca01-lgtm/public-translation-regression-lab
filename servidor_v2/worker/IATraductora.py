@@ -160,6 +160,12 @@ def native_quality_reason(lang,original,output):
         return "IA_QUALITY_NATIVE_QUOTES"
     return None
 
+
+def siglus_native_quality_reason(lang, original, output):
+    """Expose the shared native-format/quote gate under the SIGLUS contract."""
+    return native_quality_reason(lang, original, output)
+
+
 class TranslationMemory:
     """Game-local, crash-durable SQLite; never touches original game data."""
     def __init__(self,game,namespace="Rpg"):
