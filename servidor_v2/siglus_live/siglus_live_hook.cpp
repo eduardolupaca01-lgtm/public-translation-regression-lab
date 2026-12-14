@@ -136,6 +136,7 @@ volatile LONG g_uniscribe_text_hook_installed = 0;
 volatile LONG g_gcp_text_hook_installed = 0;
 volatile LONG g_gcp_calls = 0;
 volatile LONG g_selbtn_displayed_once[2] = {0, 0};
+volatile LONG g_selbtn_seen_once[2] = {0, 0};
 volatile LONG g_d3dx_create_hooks_installed = 0;
 volatile LONG g_d3dx_text_hook_installed = 0;
 volatile LONG g_d3dx_install_lock = 0;
@@ -337,6 +338,15 @@ void RecordSelectionSourceSeen(const wchar_t* source, std::size_t length) {
     WriteStatus("selbtn_source_seen",
         "selection_text_seen_by_shared_live_renderer", 0, 0);
 }
+
+void RecordSelectionSourceSeenOnce(const wchar_t* source,
+                                   std::size_t length) {
+    const int index = SelectionSourceIndex(source, length);
+    if (index < 0 || index >= 2) return;
+    if (InterlockedCompareExchange(&g_selbtn_seen_once[index], 1, 0) != 0) return;
+    RecordSelectionSourceSeen(source, length);
+}
+
 
 void RecordSelectionTranslationDisplayed(const wchar_t* source, std::size_t length) {
     const int index = SelectionSourceIndex(source, length);
@@ -595,7 +605,7 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
     if (ReadEngineString(source, event)) {
         // SELBTN labels can be submitted through msg::add_msg on some
         // Rewrite+ builds. Count them before role fallback or cache filtering.
-        RecordSelectionSourceSeen(event.text, event.length);
+        RecordSelectionSourceSeenOnce(event.text, event.length);
         InterlockedIncrement(&g_captured);
         RefreshStatusOverlay();
         event.sequence = static_cast<std::uint32_t>(
@@ -685,7 +695,7 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
     InterlockedIncrement(&g_ui_api_calls);
     // Record the exact SELBTN source before any cache/known-translation fast
     // path so F10 reports detection even when a value is already cached.
-    RecordSelectionSourceSeen(event.text, event.length);
+    RecordSelectionSourceSeenOnce(event.text, event.length);
     if (g_live.IsKnownTranslation(event.text, event.length)) {
         g_text_render_original(self, context, draw_mode);
         return;
@@ -815,7 +825,7 @@ bool CaptureGdiText(LPCWSTR source, std::size_t length,
 
     if (!ia::siglus_live::HasTranslatableText(event.text, event.length)) return false;
     InterlockedIncrement(&g_ui_api_calls);
-    RecordSelectionSourceSeen(event.text, event.length);
+    RecordSelectionSourceSeenOnce(event.text, event.length);
     if (g_live.IsKnownTranslation(event.text, event.length)) return false;
 
     event.sequence = static_cast<std::uint32_t>(
