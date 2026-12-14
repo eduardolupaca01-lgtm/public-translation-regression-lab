@@ -585,10 +585,11 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     stop_event=threading.Event(),
                     refresh_snapshot=lambda: 1,
                     only_kinds={3},
-                    patch_scene_pcks=False,
+                    patch_scene_pcks=True,
+                    patch_root=patch_root,
                 )
 
-            self.assertTrue(summary["complete"])
+            self.assertFalse(summary["complete"])
             self.assertEqual(summary["choice_pending_total"], 2)
             self.assertEqual(summary["choice_patchable_total"], 1)
             self.assertEqual(summary["rejected"], 1)
@@ -650,10 +651,11 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     stop_event=threading.Event(),
                     refresh_snapshot=lambda: 1,
                     only_kinds={3},
-                    patch_scene_pcks=False,
+                    patch_scene_pcks=True,
+                    patch_root=patch_root,
                 )
 
-            self.assertTrue(summary["complete"])
+            self.assertFalse(summary["complete"])
             self.assertEqual(summary["choice_records_total"], 0)
             self.assertEqual(summary["choice_patchable_total"], 0)
             self.assertEqual(summary["patched_scenes"], 0)
