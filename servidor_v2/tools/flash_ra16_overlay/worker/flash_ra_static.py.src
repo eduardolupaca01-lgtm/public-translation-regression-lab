@@ -1,0 +1,591 @@
+"""Flash-only static glyph decoding and private playback-copy renderer.
+Originals, bytecode, inputs and AVM2 class identity are never modified.
+Static AVM1/AVM2 labels retain their character types, including legacy records and mixed styles.
+"""
+import base64,struct,zlib,lzma,tempfile,mmap,re
+from flash_ra_fontdata import GLYPHS
+from flash_ra_format import container_payload,decode_payload,natural,MAX_SWF
+
+LIMIT=64*1024*1024
+MAX_LABELS=12000
+MIXED_FONT_LIMIT=384*1024
+MIXED_MOVIE_LIMIT=512*1024
+
+class Bits:
+    def __init__(self,b,pos=0):self.b=b;self.bit=pos*8
+    def read(self,n,signed=False):
+        if not 0<=n<=32 or self.bit+n>len(self.b)*8:raise ValueError("bits")
+        v=0
+        for _ in range(n):
+            v=(v<<1)|((self.b[self.bit//8]>>(7-self.bit%8))&1);self.bit+=1
+        if signed and n and v&(1<<(n-1)):v-=1<<n
+        return v
+    def end(self):return (self.bit+7)//8
+
+def u16(b,p):return struct.unpack_from('<H',b,p)[0]
+def u32(b,p):return struct.unpack_from('<I',b,p)[0]
+
+def movie_header(payload):
+    """Only decompress the RECT/FPS prefix; never inflate a whole large movie."""
+    if len(payload)<12 or not 12<=u32(payload,4)<=MAX_SWF:raise ValueError("header")
+    sig=payload[:3]
+    if sig==b'FWS':body=payload[8:40]
+    elif sig==b'CWS':body=zlib.decompressobj().decompress(payload[8:65536],32)
+    elif sig==b'ZWS':
+        if len(payload)<18:raise ValueError("lzma header")
+        prop=payload[12];d=u32(payload,13);lc=prop%9;lp=(prop//9)%5;pb=prop//45
+        if prop>=225 or lc+lp>4 or not 4096<=d<=64*1024*1024:raise ValueError("lzma properties")
+        body=lzma.LZMADecompressor(format=lzma.FORMAT_RAW,filters=[{'id':lzma.FILTER_LZMA1,'dict_size':d,'lc':lc,'lp':lp,'pb':pb}]).decompress(payload[17:65536],max_length=32)
+    else:raise ValueError("signature")
+    return b'FWS'+payload[3:8]+body
+
+def rectangle(b,p):
+    r=Bits(b,p);n=r.read(5)
+    if n<1:raise ValueError("rect")
+    return tuple(r.read(n,True) for _ in range(4)),r.end()
+
+def matrix(b,p):
+    r=Bits(b,p)
+    if r.read(1):
+        n=r.read(5)
+        if (r.read(n,True),r.read(n,True))!=(65536,65536):raise ValueError("scale")
+    if r.read(1):
+        n=r.read(5)
+        if (r.read(n,True),r.read(n,True))!=(0,0):raise ValueError("rotation")
+    n=r.read(5);r.read(n,True);r.read(n,True)
+    return r.end()
+
+def records(b,p):
+    while p+2<=len(b):
+        start=p;h=u16(b,p);p+=2;code=h>>6;n=h&63
+        if n==63:n=u32(b,p);p+=4
+        if p+n>len(b):raise ValueError("tag")
+        end=p+n;yield code,start,end,memoryview(b)[p:end];p=end
+        if code==0:
+            if n or p!=len(b):raise ValueError("end")
+            return
+    raise ValueError("end")
+
+def font(b,version):
+    fid=u16(b,0);flags=b[2];p=5+b[4]
+    n=u16(b,p);p+=2
+    if not 0<n<=65535:return fid,()
+    ow=4 if flags&8 else 2;cw=2 if flags&4 else 1
+    off=p+int.from_bytes(b[p+n*ow:p+(n+1)*ow],'little')
+    if off<p+(n+1)*ow or off+n*cw>len(b):raise ValueError("font")
+    if version<6:return fid,()
+    return fid,tuple(int.from_bytes(b[i:i+cw],'little') for i in range(off,off+n*cw,cw))
+
+class NativeLabel(tuple):
+    """Existing eight-value layout contract plus exact AVM2 glyph sequence."""
+    def __new__(cls,values,native_text):
+        obj=super().__new__(cls,values);obj.native_text=native_text;return obj
+
+def label(code,b,fonts,recognize=True):
+    bounds,p=rectangle(b,2);rect_end=p;p=matrix(b,p);matrix_raw=bytes(b[rect_end:p])
+    gb,ab=b[p:p+2];p+=2
+    if not 1<=gb<=16 or not 1<=ab<=32:raise ValueError("glyph bits")
+    fid=None;color=None;height=None;x=0;y=0;style=None;lines=[];line='';line_x=[];line_end=[];last_y=None;first_y=None;native=[]
+    while p<len(b):
+        flags=b[p];p+=1
+        if not flags:
+            if p!=len(b):raise ValueError("record end")
+            break
+        if flags&0xf0 not in (0,0x80):raise ValueError("record flags") # legacy nonzero low-nibble style records
+        prev_x=x
+        if flags&8:fid=u16(b,p);p+=2
+        if flags&4:
+            n=4 if code==33 else 3;color=bytes(b[p:p+n])+(b'\xff' if n==3 else b'');p+=n
+        if flags&1:x=struct.unpack_from('<h',b,p)[0];p+=2
+        if flags&2:y=struct.unpack_from('<h',b,p)[0];p+=2
+        if flags&8:height=u16(b,p);p+=2
+        cur=(fid,color,height)
+        if style is not None and style!=cur:raise ValueError("multiple styles")
+        style=cur
+        if fid not in fonts or not color or len(color)!=4 or not height:raise ValueError("font missing")
+        if last_y is None:line_x.append(x);first_y=y
+        elif y!=last_y:
+            if y-last_y<height*.40 or y-last_y>height*3:raise ValueError("line geometry")
+            lines.append(line);line_end.append(prev_x);line='';line_x.append(x)
+        elif x<prev_x-height*.35:raise ValueError("overlapping runs")
+        elif line and x-prev_x>height*.25 and not line.endswith(' '):line+=' '
+        last_y=y
+        count=b[p];p+=1;r=Bits(b,p);codes=fonts[fid]
+        for _ in range(count):
+            ch=codes[r.read(gb)];x+=r.read(ab,True)
+            if ch<32 or 0xd800<=ch<=0xdfff or ch==0xffff:raise ValueError("code")
+            line+=chr(ch);native.append(chr(ch))
+        p=r.end()
+        if len(lines)>40 or len(line)+sum(map(len,lines))>4800:raise ValueError("text size")
+    else:raise ValueError("missing record end")
+    if last_y is not None:lines.append(line);line_end.append(x)
+    source='\n'.join(lines)
+    if (recognize and not natural(source)) or not source or not style:raise ValueError("not natural")
+    # Preserve centering when the author aligned several lines around one center.
+    alignment=0
+    if len(lines)>1:
+        centers=[(a+b)/2 for a,b in zip(line_x,line_end)]
+        if max(centers)-min(centers)<height*.45 and max(line_x)-min(line_x)>height*.5:alignment=2
+        elif max(line_end)-min(line_end)<height*.45 and max(line_x)-min(line_x)>height*.5:alignment=1
+    return NativeLabel((source,bytes(b[:rect_end]),bounds,style,alignment,matrix_raw,tuple(line_x),first_y),''.join(native))
+
+def matrix_end(b,p):
+    r=Bits(b,p)
+    for _ in range(2):
+        if r.read(1):
+            n=r.read(5);r.read(n,True);r.read(n,True)
+    n=r.read(5);r.read(n,True);r.read(n,True)
+    return r.end()
+
+def first_frame_chars(b,p):
+    depths={}
+    for c,_,_,v in records(b,p):
+        if c in (0,1):break
+        try:
+            if c==4 and len(v)>=4:depths[u16(v,2)]=u16(v,0)
+            elif c==26 and len(v)>=5 and v[0]&2:depths[u16(v,1)]=u16(v,3)
+            elif c==70 and len(v)>=6 and v[0]&2:
+                at=4
+                if v[1]&8 or v[1]&16:at=bytes(v).index(0,at)+1
+                depths[u16(v,2)]=u16(v,at)
+            elif c==5 and len(v)>=4:depths.pop(u16(v,2),None)
+            elif c==28 and len(v)>=2:depths.pop(u16(v,0),None)
+        except (ValueError,IndexError,struct.error):continue
+    return list(depths.values())
+
+def button_chars(code,b):
+    p=2 if code==7 else 5;out=[]
+    while p<len(b) and len(out)<512:
+        flags=b[p];p+=1
+        if not flags or p+4>len(b):break
+        out.append(u16(b,p));p+=4
+        try:
+            p=matrix_end(b,p)
+            if code==34:
+                r=Bits(b,p);add=r.read(1);mul=r.read(1);n=r.read(4)
+                if mul:
+                    for _ in range(4):r.read(n)
+                if add:
+                    for _ in range(4):r.read(n)
+                p=r.end()
+                # A filtered button record has variable-length filter lists.
+                # The first reference is still useful; leave the rest alone.
+                if flags&16:break
+                if flags&32:p+=1
+        except (ValueError,IndexError,struct.error):break
+    return out
+
+def initial_symbols(movie,p):
+    links={}
+    for c,_,_,v in records(movie,p):
+        try:
+            if c==39 and len(v)>=6:links[u16(v,0)]=first_frame_chars(v,4)
+            elif c in (7,34):links[u16(v,0)]=button_chars(c,v)
+        except (ValueError,IndexError,struct.error):continue
+    todo=first_frame_chars(movie,p);seen=set()
+    while todo and len(seen)<65535:
+        ident=todo.pop()
+        if ident in seen:continue
+        seen.add(ident);todo.extend(links.get(ident,()))
+    return seen
+
+def inventory_decoded(movie,recognize=True):
+    version=movie[3];_,p=rectangle(movie,8);p+=4;fonts={};labels={};font_blobs={};font_bytes=0
+    for c,_,_,v in records(movie,p):
+        if c in (48,75):
+            try:
+                fid,codes=font(v,version);fonts[fid]=codes
+                if recognize and len(v)<=MIXED_FONT_LIMIT and font_bytes+len(v)+6<=8*1024*1024:
+                    blob=tag(c,bytes(v));font_blobs[fid]=blob;font_bytes+=len(blob)
+            except (ValueError,IndexError,struct.error):continue
+    for c,start,end,v in records(movie,p):
+        if c in (11,33) and len(labels)<MAX_LABELS:
+            try:labels[start]=label(c,v,fonts,recognize)
+            except (ValueError,IndexError,struct.error):
+                try:
+                    info=styled_plan(c,v,fonts,recognize);labels[start]=info
+                    used={r['style'][0] for g in info['groups'] for r in g['runs']}
+                    if recognize and used<=set(font_blobs) and sum(len(font_blobs[f]) for f in used)<=MIXED_FONT_LIMIT:
+                        info['live_fonts']={f:font_blobs[f] for f in used}
+                        info['live_code']=c;info['live_version']=version
+                except (ValueError,IndexError,struct.error):continue
+    initial=initial_symbols(movie,p)
+    return dict(sorted(labels.items(),key=lambda item:(label_id(item[1]) not in initial,item[0])))
+
+def inventory(raw):
+    payload,_=container_payload(raw)
+    if len(payload)<12 or u32(payload,4)>LIMIT:return None,{}
+    movie=decode_payload(payload);return movie,inventory_decoded(movie)
+
+def candidates(raw):
+    _,labels=inventory(raw);return list(dict.fromkeys(s for v in labels.values() for s in label_sources(v)))
+
+def label_id(info):return u16(info['prefix'] if isinstance(info,dict) else info[1],0)
+def label_sources(info):
+    return [g['source'] for g in info['groups'] if natural(g['source'])] if isinstance(info,dict) else [info[0]]
+
+def decoded_labels(raw):
+    movie=decode_payload(container_payload(raw)[0]);return {label_id(v):'\n'.join(g['source'] for g in v['groups']) if isinstance(v,dict) else v[0] for v in inventory_decoded(movie,False).values()}
+
+class Writer:
+    def __init__(self):self.parts=[]
+    def put(self,v,n):
+        if n:self.parts.append(format(v&((1<<n)-1),'0'+str(n)+'b'))
+    def bytes(self):
+        s=''.join(self.parts);s+='0'*((-len(s))%8)
+        return int(s or '0',2).to_bytes(len(s)//8,'big')
+def signed_bits(v):return v.bit_length()+1 if v>=0 else (~v).bit_length()+1
+def tag(code,data):
+    n=len(data)
+    return struct.pack('<H',code<<6|min(n,63))+(struct.pack('<I',n) if n>=63 else b'')+data
+CODES=tuple(sorted(GLYPHS));INDEX={c:i for i,c in enumerate(CODES)};ADV={c:v[1] for c,v in GLYPHS.items()}
+DEFS={2,6,7,10,11,14,20,21,22,32,33,34,35,36,37,39,46,48,60,75,83,84,87,90,91}
+def free_id(movie,p):
+    used={0,65535};todo=[(movie,p,0)]
+    while todo:
+        b,start,depth=todo.pop()
+        if depth>32:raise ValueError("sprite depth")
+        for c,_,_,v in records(b,start):
+            if c in DEFS and len(v)>=2:used.add(u16(v,0))
+            if c==39 and len(v)>=6:todo.append((v,4,depth+1))
+            if c in (57,71):
+                raw=bytes(v);at=raw.index(0)+1+(2 if c==71 else 0);count=u16(raw,at);at+=2
+                for _ in range(count):
+                    used.add(u16(raw,at));at=raw.index(0,at+2)+1
+    return next((i for i in range(65534,0,-1) if i not in used),None)
+
+def font_tag(fid):
+    name=b'Servidor Sans';shapes=[base64.b64decode(GLYPHS[c][0]) for c in CODES];n=len(shapes);offset=(n+1)*4;offsets=[]
+    for shape in shapes:offsets.append(offset);offset+=len(shape)
+    body=struct.pack('<HBBB',fid,12,0,len(name))+name+struct.pack('<H',n)
+    body+=b''.join(struct.pack('<I',v) for v in offsets+[offset])+b''.join(shapes)+b''.join(struct.pack('<H',c) for c in CODES)
+    return tag(48,body)
+def text_width(s):return sum(ADV[ord(c)] for c in s)/1024
+def wrap_lines(s,capacity):
+    lines=[]
+    for paragraph in s.replace('\r\n','\n').replace('\r','\n').split('\n'):
+        current=''
+        for word in paragraph.split(' '):
+            if text_width(word)>capacity:return None
+            candidate=current+' '+word if current else word
+            if current and text_width(candidate)>capacity:lines.append(current);current=word
+            else:current=candidate
+        lines.append(current)
+    return lines
+def translation_xy(raw):
+    r=Bits(raw)
+    for _ in range(2):
+        if r.read(1):
+            n=r.read(5);r.read(n,True);r.read(n,True)
+    n=r.read(5);return r.read(n,True),r.read(n,True)
+
+def static_payload(code,info,out,fid):
+    source,prefix,(x0,x1,y0,y1),(_,color,height),align,matrix_raw,line_x,first_y=info
+    if not isinstance(out,str) or not out.strip() or out==source or len(out)>4800:return None
+    if any(ord(c) not in ADV and c not in '\r\n' for c in out):return None
+    tx,ty=translation_xy(matrix_raw);left=x0-tx;right=x1-tx;top=y0-ty;bottom=y1-ty;w=right-left;h=bottom-top
+    if w<80 or h<80:return None
+    low=max(140,int(height*.46));size=min(height,int(h/1.04));fitted=None
+    while size>=low:
+        lines=wrap_lines(out,w/size)
+        if lines and len(lines)<=40 and all(len(line)<=255 for line in lines):
+            line_step=max(1,round(size*1.10))
+            baseline=max(top+round(size*.88),min(first_y,bottom-round(size*.25)-(len(lines)-1)*line_step))
+            if baseline+(len(lines)-1)*line_step+round(size*.25)<=bottom:
+                fitted=(lines,baseline,line_step);break
+        size-=max(8,height//20)
+    if not fitted:return None
+    lines,baseline,line_step=fitted;gb=max(1,(len(CODES)-1).bit_length());ab=max(2,signed_bits(size*2));result=bytearray(prefix+matrix_raw+bytes([gb,ab]))
+    for row,line in enumerate(lines):
+        advances=[round(ADV[ord(c)]*size/1024) for c in line];width=sum(advances)
+        x=left if align==0 else right-width if align==1 else left+(w-width)//2
+        if align==0 and line_x and left<=min(line_x)<=right-width:x=min(line_x)
+        y=baseline+row*line_step
+        if not -32768<=x<=32767 or not -32768<=y<=32767 or width>w+2:return None
+        result.extend(b'\x8f'+struct.pack('<H',fid)+(color if code==33 else color[:3])+struct.pack('<hhH',x,y,size)+bytes([len(line)]))
+        glyph=Writer()
+        for c,a in zip(line,advances):glyph.put(INDEX[ord(c)],gb);glyph.put(a,ab)
+        result.extend(glyph.bytes())
+    result.append(0);return bytes(result)
+
+def styled_plan(code,b,fonts,recognize=True):
+    """Decode full records including old exporters omitting the type bit.
+    Mixed-font/color/size runs are grouped, not flattened to a single style.
+    """
+    bounds,p=rectangle(b,2);rect_end=p;p=matrix(b,p);matrix_raw=bytes(b[rect_end:p])
+    gb,ab=b[p:p+2];p+=2
+    if not 1<=gb<=16 or not 1<=ab<=32:raise ValueError("glyph bits")
+    fid=None;color=None;height=None;x=y=0;runs=[];chars=0
+    while p<len(b):
+        flags=b[p];p+=1
+        if not flags:
+            if p!=len(b):raise ValueError("record end")
+            break
+        if flags&0xf0 not in (0,0x80):raise ValueError("record flags")
+        if flags&8:fid=u16(b,p);p+=2
+        if flags&4:
+            n=4 if code==33 else 3;color=bytes(b[p:p+n])+(b'\xff' if n==3 else b'');p+=n
+        if flags&1:x=struct.unpack_from('<h',b,p)[0];p+=2
+        if flags&2:y=struct.unpack_from('<h',b,p)[0];p+=2
+        if flags&8:height=u16(b,p);p+=2
+        if fid not in fonts or not color or len(color)!=4 or not height:raise ValueError("font")
+        count=b[p];p+=1;r=Bits(b,p);glyphs=[];text=[];start=x
+        for _ in range(count):
+            index=r.read(gb);advance=r.read(ab,True);ch=fonts[fid][index]
+            if ch<32 or 0xd800<=ch<=0xdfff or ch==0xffff:raise ValueError("code")
+            glyphs.append((index,advance));text.append(chr(ch));x+=advance
+        p=r.end();chars+=count
+        if chars>4800 or len(runs)>=512:raise ValueError("record budget")
+        if count:runs.append({'style':(fid,color,height),'x':start,'y':y,'end':x,'glyphs':glyphs,'text':''.join(text)})
+    else:raise ValueError("missing record end")
+    groups=[];prev=None
+    for run in runs:
+        height=run['style'][2]
+        if prev and run['style']==prev['style'] and 0<=run['y']-prev['y']<=height*3 and (run['y']>prev['y'] or run['x']>=prev['end']-height*.35):
+            group=groups[-1];sep='\n' if run['y']!=prev['y'] else ' ' if run['x']-prev['end']>height*.25 else ''
+            group['source']+=sep+run['text'];group['runs'].append(run)
+        else:groups.append({'source':run['text'],'runs':[run]})
+        prev=run
+    for group in groups:group['source']=group['source'].strip()
+    if not groups or recognize and not any(natural(g['source']) for g in groups):raise ValueError("not natural")
+    return {'prefix':bytes(b[:rect_end]),'bounds':bounds,'matrix':matrix_raw,'groups':groups,'native_text':''.join(r['text'] for r in runs)}
+
+def fit_group(info,group,out,fid):
+    """Use existing line baselines and non-overlapping horizontal slots.
+    Leave the original group alone if a complete replacement cannot fit.
+    """
+    if not isinstance(out,str) or not out.strip() or out==group['source'] or len(out)>4800:return None
+    if any(ord(c) not in ADV and c not in '\r\n\t' for c in out):return None
+    words=out.split()
+    if not words:return None
+    _,color,height=group['runs'][0]['style'];tx,ty=translation_xy(info['matrix'])
+    x0,x1,y0,y1=info['bounds'];left=x0-tx;right=x1-tx
+    own=group['runs'];slots={}
+    for r in own:
+        y=r['y']
+        if r['end']<=r['x'] or not -32768<=r['x']<=32767 or not -32768<=y<=32767:return None
+        if y in slots:slots[y][0]=min(slots[y][0],r['x']);slots[y][1]=max(slots[y][1],r['end'])
+        else:slots[y]=[r['x'],r['end']]
+    if len(slots)>40:return None
+    # Text can use vacant right-hand space but never overwrite another style.
+    for y,(start,end) in list(slots.items()):
+        # Advance can extend slightly beyond the ink bounding box (e.g.
+        # trailing bearings of justified text). Never expand the actual slot.
+        if end>right+max(20,min(120,int(height*.15))):return None
+        limit=right
+        for other in info['groups']:
+            if other is group:continue
+            for r in other['runs']:
+                if abs(r['y']-y)>max(1,min(height,r['style'][2])*.35):continue
+                if r['x']>=end-2:limit=min(limit,r['x']-2)
+                elif r['end']>start+2 and r['x']<end-2:return None
+        if start<left-20 or limit<=start:return None
+        slots[y]=[start,limit]
+    size=height;low=max(140,int(height*.52))
+    while size>=low:
+        pos=0;result=[]
+        for y,(start,limit) in sorted(slots.items()):
+            line=[]
+            while pos<len(words):
+                trial=' '.join(line+[words[pos]])
+                if len(trial)>255 or text_width(trial)*size>limit-start-4:break
+                line.append(words[pos]);pos+=1
+            if line:
+                text=' '.join(line);glyphs=[(INDEX[ord(c)],round(ADV[ord(c)]*size/1024)) for c in text]
+                if sum(a for _,a in glyphs)>limit-start:break
+                result.append({'style':(fid,color,size),'x':start,'y':y,'glyphs':glyphs})
+            if pos==len(words):return result
+        size-=max(8,height//20)
+    return None
+
+def mixed_group_language(info,index):
+    group=info['groups'][index];source=group['source'];lang=natural(source)
+    if lang:return lang
+    # Translate a single natural-language stage direction only if the SWF
+    # itself encloses it in asterisks on the same baseline. Do not translate
+    # arbitrary names, numbers, identifiers or colored code fragments.
+    groups=info['groups']
+    if 0<index<len(groups)-1 and re.fullmatch(r"[A-Za-z]{2,24}",source):
+        before,after=groups[index-1],groups[index+1]
+        if before['source'].endswith('*') and after['source'].startswith('*'):
+            if before['runs'][-1]['y']==group['runs'][0]['y']==after['runs'][0]['y']:
+                return natural(source,'en')
+    return None
+
+def preserve_styled_edges(source,out):
+    if not isinstance(out,str) or not out.strip():return out
+    # OPUS sometimes interprets the author's literal * as a music note.
+    # Preserve the original boundary markers; never modify interior text.
+    if source.startswith('*'):
+        out='*'+out[1:] if out.startswith('♪') else out if out.startswith('*') else '*'+out
+    if source.endswith('*'):
+        out=out[:-1]+'*' if out.endswith('♪') else out if out.endswith('*') else out+'*'
+    return out
+
+def styled_payload(code,info,lookup,fid,details=None):
+    runs=[];changed=False
+    for index,group in enumerate(info['groups']):
+        out=lookup(group['source']) if mixed_group_language(info,index) else None
+        out=preserve_styled_edges(group['source'],out)
+        replacement=fit_group(info,group,out,fid)
+        if replacement is None:runs.extend(group['runs'])
+        else:
+            runs.extend(replacement);changed=True
+            if details is not None:details.add(index)
+    if not changed:return None
+    if not runs or len(runs)>512:return None
+    gb=max(1,max(index.bit_length() for run in runs for index,_ in run['glyphs']))
+    ab=max(2,max(signed_bits(a) for run in runs for _,a in run['glyphs']))
+    if gb>16 or ab>32:return None
+    out=bytearray(info['prefix']+info['matrix']+bytes([gb,ab]))
+    for r in runs:
+        font_id,color,height=r['style'];x=r['x'];y=r['y'];glyphs=r['glyphs']
+        if not -32768<=x<=32767 or not -32768<=y<=32767 or not 1<=len(glyphs)<=255:return None
+        out.extend(b'\x8f'+struct.pack('<H',font_id)+(color if code==33 else color[:3])+struct.pack('<hhH',x,y,height)+bytes([len(glyphs)]))
+        bits=Writer()
+        for index,advance in glyphs:bits.put(index,gb);bits.put(advance,ab)
+        out.extend(bits.bytes())
+    out.append(0);return bytes(out)
+
+def mixed_glyph_movie(info,lookup):
+    """Generate only a self-contained static glyph symbol. No game bytecode,
+    external URLs, timeline logic, images or mutable fields are included."""
+    original_fonts=info.get('live_fonts')
+    if not original_fonts:return None,set(),None
+    used=set(original_fonts)|{label_id(info),0,65535}
+    fid=next((x for x in range(65534,0,-1) if x not in used),None)
+    if fid is None:return None,set(),None
+    done=set();code=info['live_code']
+    payload=styled_payload(code,info,lookup,fid,done)
+    if payload is None:return None,set(),None
+    x0,x1,y0,y1=info['bounds'];w=x1-x0;h=y1-y0
+    if not 80<=w<=163840 or not 80<=h<=163840:return None,set(),None
+    # Root RECT and placement normalize the symbol's authored rectangle to
+    # (0,0) for a passive sibling loader in the original native region.
+    r=Writer();n=max(signed_bits(w),signed_bits(h));r.put(n,5)
+    for x in (0,w,0,h):r.put(x,n)
+    m=Writer();m.put(0,1);m.put(0,1);n=max(signed_bits(-x0),signed_bits(-y0));m.put(n,5);m.put(-x0,n);m.put(-y0,n)
+    body=r.bytes()+struct.pack('<HH',25*256,1)+tag(69,struct.pack('<I',8))
+    body+=b''.join(original_fonts[f] for f in sorted(original_fonts))+font_tag(fid)+tag(code,payload)
+    body+=tag(26,b'\x06'+struct.pack('<HH',1,label_id(info))+m.bytes())+tag(1,b'')+tag(0,b'')
+    if len(body)>MIXED_MOVIE_LIMIT:return None,set(),None
+    codes={fid:tuple(CODES)}
+    for f,blob in original_fonts.items():
+        header=2 if u16(blob,0)&63!=63 else 6
+        _,codes[f]=font(memoryview(blob)[header:],info['live_version'])
+    native=styled_plan(code,payload,codes,False)['native_text']
+    result=b'CWS'+bytes([max(11,info['live_version'])])+struct.pack('<I',len(body)+8)+zlib.compress(body,3)
+    return result,done,native
+
+def write_static(movie,labels,lookup,sink,on_rendered=None,on_mixed=None):
+    """Bounded CWS stream. Same static tag code, ID, matrix, bounds and placement."""
+    if not labels:return 0
+    _,p=rectangle(movie,8);p+=4;fid=free_id(movie,p)
+    if fid is None:return 0
+    replacements={};rendered=set();partial_aliases=[]
+    fonts={fid:tuple(CODES)}
+    if on_rendered is not None or on_mixed is not None:
+        for code,_,_,payload in records(movie,p):
+            if code in (48,75):
+                try:f,codes=font(payload,movie[3]);fonts[f]=codes
+                except (ValueError,IndexError,struct.error):continue
+    for code,start,end,_ in records(movie,p):
+        if start in labels:
+            info=labels[start];done=set()
+            v=styled_payload(code,info,lookup,fid,done) if isinstance(info,dict) else static_payload(code,info,lookup(info[0]),fid)
+            if v is not None:
+                replacements[start]=tag(code,v)
+                if on_rendered is not None:
+                    try:rendered.add(label(code,v,fonts,False).native_text)
+                    except (ValueError,IndexError,struct.error):
+                        try:rendered.add(styled_plan(code,v,fonts,False)['native_text'])
+                        except (ValueError,IndexError,struct.error):pass
+                if on_mixed is not None and isinstance(info,dict) and info.get('live_fonts'):
+                    try:partial_aliases.append((styled_plan(code,v,fonts,False)['native_text'],info,frozenset(done)))
+                    except (ValueError,IndexError,struct.error):pass
+    if not replacements:return 0
+    sink.write(b'CWS'+bytes(movie[3:8]));compress=zlib.compressobj(3);length=8
+    def emit(v):
+        nonlocal length
+        length+=len(v)
+        if length>MAX_SWF:raise ValueError("translated movie size")
+        for start in range(0,len(v),1024*1024):
+            chunk=compress.compress(v[start:start+1024*1024])
+            if chunk:sink.write(chunk)
+    emit(memoryview(movie)[8:p]);inserted=False
+    for code,start,end,_ in records(movie,p):
+        if start in replacements:
+            if not inserted:emit(font_tag(fid));inserted=True
+            emit(replacements[start])
+        else:emit(memoryview(movie)[start:end])
+    sink.write(compress.flush());sink.seek(4);sink.write(struct.pack('<I',length));sink.seek(0)
+    if on_mixed is not None:
+        for raw,info,done in partial_aliases:on_mixed(raw,info,done)
+    if on_rendered is not None:on_rendered(rendered)
+    return len(replacements)
+def private_movie(raw,lookup,on_inventory=None,on_rendered=None,on_mixed=None):
+    import io
+    movie,labels=inventory(raw);payload,_=container_payload(raw)
+    if on_inventory is not None:on_inventory(labels)
+    if not labels:return payload,0
+    sink=io.BytesIO();count=write_static(movie,labels,lookup,sink,on_rendered,on_mixed)
+    return (sink.getvalue(),count) if count else (payload,0)
+
+class LargePlan:
+    """Decode a validated large SWF span once, to a private bounded disk spool."""
+    def __init__(self,path,offset,length,directory):
+        self.file=tempfile.TemporaryFile(dir=directory);self.movie=None;self.labels={}
+        try:
+            with path.open('rb') as source:
+                source.seek(offset);head=source.read(8);total=u32(head,4)
+                if not 12<=total<=MAX_SWF:raise ValueError("movie size")
+                self.file.write(b'FWS'+head[3:]);written=8;remaining=length-8
+                def emit(b):
+                    nonlocal written
+                    written+=len(b)
+                    if written>total:raise ValueError("decoded length")
+                    self.file.write(b)
+                if head[:3]==b'FWS':
+                    while remaining:
+                        b=source.read(min(remaining,1024*1024))
+                        if not b:raise ValueError("truncated")
+                        remaining-=len(b);emit(b)
+                elif head[:3]==b'CWS':
+                    dec=zlib.decompressobj()
+                    while remaining:
+                        b=source.read(min(remaining,1024*1024))
+                        if not b:raise ValueError("truncated")
+                        remaining-=len(b)
+                        while b:
+                            emit(dec.decompress(b,1024*1024));b=dec.unconsumed_tail
+                    if not dec.eof or dec.unused_data:raise ValueError("compressed tail")
+                elif head[:3]==b'ZWS':
+                    extra=source.read(9);remaining-=9
+                    if len(extra)!=9 or u32(extra,0)!=remaining:raise ValueError("lzma length")
+                    prop=extra[4];ds=u32(extra,5);lc=prop%9;lp=(prop//9)%5;pb=prop//45
+                    if prop>=225 or lc+lp>4 or not 4096<=ds<=64*1024*1024:raise ValueError("lzma properties")
+                    dec=lzma.LZMADecompressor(format=lzma.FORMAT_RAW,filters=[{'id':lzma.FILTER_LZMA1,'dict_size':ds,'lc':lc,'lp':lp,'pb':pb}])
+                    while remaining or not dec.needs_input:
+                        if dec.eof:
+                            if remaining or dec.unused_data:raise ValueError("lzma tail")
+                            break
+                        b=source.read(min(remaining,1024*1024)) if dec.needs_input else b''
+                        if dec.needs_input and not b:raise ValueError("truncated")
+                        remaining-=len(b);emit(dec.decompress(b,max_length=1024*1024))
+                        if written==total and not remaining:break
+                else:raise ValueError("signature")
+                if written!=total:raise ValueError("decoded length")
+            self.file.flush();self.movie=mmap.mmap(self.file.fileno(),0,access=mmap.ACCESS_READ)
+            self.labels=inventory_decoded(self.movie)
+        except BaseException:self.close();raise
+    def candidates(self):return list(dict.fromkeys(s for v in self.labels.values() for s in label_sources(v)))
+    def render(self,lookup,directory,on_rendered=None,on_mixed=None):
+        sink=tempfile.TemporaryFile(dir=directory)
+        try:
+            count=write_static(self.movie,self.labels,lookup,sink,on_rendered,on_mixed)
+            if not count:sink.close();return None,0
+            sink.seek(0,2);size=sink.tell();sink.seek(0);return (sink,size),count
+        except BaseException:sink.close();raise
+    def close(self):
+        if self.movie is not None:self.movie.close();self.movie=None
+        self.file.close()
