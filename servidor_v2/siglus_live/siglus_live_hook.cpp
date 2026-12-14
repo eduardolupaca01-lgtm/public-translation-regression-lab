@@ -277,16 +277,7 @@ void WriteStatus(const char* status, const char* reason,
                  std::uint32_t target_rva, std::size_t callers);
 
 int SelectionSourceIndex(const wchar_t* source, std::size_t length) {
-    if (!source || length == 0 || length > kMaxTextChars) return -1;
-    std::size_t left = 0;
-    std::size_t right = length;
-    while (left < right && std::iswspace(static_cast<wint_t>(source[left]))) ++left;
-    while (right > left && std::iswspace(static_cast<wint_t>(source[right - 1]))) --right;
-    if (left == right) return -1;
-    const std::wstring core(source + left, right - left);
-    if (core == L"Use something she likes") return 0;
-    if (core == L"Use something she dislikes") return 1;
-    return -1;
+    return ia::siglus_live::SelbtnSourceIndex(source, length);
 }
 
 void RecordSelectionSourceSeen(const wchar_t* source, std::size_t length) {
