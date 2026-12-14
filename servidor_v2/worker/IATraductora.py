@@ -827,7 +827,6 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
         if not result.get("complete"):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
         pending = int(result.get("choice_pending_total", 0))
-        choice_records = int(result.get("choice_records_total", 0))
         translated = int(result.get("choice_patchable_total", 0))
         patched = int(result.get("patched_strings", 0))
         patched_scenes = int(result.get("patched_scenes", 0))
@@ -836,25 +835,8 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
         # model request in this run. On later launches the map checkpoint
         # already contains validated translations, so pending may be zero
         # while every option still needs to be written into the restored PCK.
-        if rejected != 0:
-            raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
-        if translated <= 0:
-            if (choice_records <= 0 or pending > 0 or
-                    patched != 0 or patched_scenes != 0):
-                raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
-            # Choices were found and are already in the target language.
-            # Do not rewrite the scene package when no replacement is needed.
-            sys.stdout.write(
-                "IA_SIGLUS_PRELAUNCH_ALREADY_TRANSLATED "
-                f"scenes={int(result.get('scenes_done', 0))} "
-                "options_patched=0 "
-                f"options_new={int(result.get('texts_translated', 0))} "
-                f"options_pending={pending} pck_scenes=0 "
-                "reversible_pck_patch=1\n"
-            )
-            sys.stdout.flush()
-            return
-        if patched != translated or patched_scenes <= 0:
+        if (translated <= 0 or patched != translated or
+                patched_scenes <= 0 or rejected != 0):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
         sys.stdout.write(
             "IA_SIGLUS_PRELAUNCH_READY "

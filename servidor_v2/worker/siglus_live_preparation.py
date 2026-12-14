@@ -1269,17 +1269,16 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             if (is_choice and source_text and translated_text and
                     source_text != translated_text):
                 choice_patchable_total += 1
-    choices_ready = (
-        rejected_total == 0 and choice_records_total > 0 and
-        (choice_patchable_total > 0 or choice_pending_total == 0)
-    )
     complete = (not stop_event.is_set() and not failed and
                 scenes_done == len(scene_info) and
-                (not patch_scene_pcks or choices_ready))
+                (not patch_scene_pcks or (
+                    rejected_total == 0 and choice_records_total > 0 and
+                    choice_patchable_total > 0
+                )))
     patched_scenes = 0
     patched_strings = 0
     patched_texts = set()
-    if patch_scene_pcks and complete and choice_patchable_total > 0:
+    if patch_scene_pcks and complete:
         for scene, digest, map_dir in scene_info:
             if stop_event.is_set():
                 complete = False
