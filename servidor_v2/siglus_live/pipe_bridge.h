@@ -44,17 +44,25 @@ struct LiveBridgeStats {
 class LiveBridge {
 public:
     bool Start() {
-        std::wstring worker, cache;
+        std::wstring worker, cache, cli, game_engine;
         if (!ReadEnvironment(L"IA_SIGLUS_LIVE_WORKER", worker) ||
-            !ReadEnvironment(L"IA_SIGLUS_LIVE_CACHE", cache)) return false;
+            !ReadEnvironment(L"IA_SIGLUS_LIVE_CACHE", cache) ||
+            !ReadEnvironment(L"IA_SIGLUS_LIVE_CLI", cli) ||
+            !ReadEnvironment(L"IA_SIGLUS_LIVE_GAME_ENGINE", game_engine)) return false;
 
         const DWORD worker_attributes = GetFileAttributesW(worker.c_str());
         const DWORD cache_attributes = GetFileAttributesW(cache.c_str());
+        const DWORD cli_attributes = GetFileAttributesW(cli.c_str());
+        const DWORD engine_attributes = GetFileAttributesW(game_engine.c_str());
         if (worker_attributes == INVALID_FILE_ATTRIBUTES ||
             (worker_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
             cache_attributes == INVALID_FILE_ATTRIBUTES ||
             (cache_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-            (cache_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
+            (cache_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            cli_attributes == INVALID_FILE_ATTRIBUTES ||
+            (cli_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+            engine_attributes == INVALID_FILE_ATTRIBUTES ||
+            (engine_attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) return false;
 
         if (!CreateSessionRoot(cache)) return false;
 
@@ -82,7 +90,9 @@ public:
             QuoteArgument(worker) + L" --siglus-live --siglus-live-pipe " +
             QuoteArgument(pipe_name_) + L" --siglus-cache-root " +
             QuoteArgument(cache) + L" --siglus-live-root " +
-            QuoteArgument(live_root_) + L" --siglus-live-nonce " + nonce_;
+            QuoteArgument(live_root_) + L" --siglus-live-nonce " + nonce_ +
+            L" --siglus-live-cli " + QuoteArgument(cli) +
+            L" --siglus-live-engine " + QuoteArgument(game_engine);
         std::vector<wchar_t> mutable_command(command.begin(), command.end());
         mutable_command.push_back(L'\0');
 
