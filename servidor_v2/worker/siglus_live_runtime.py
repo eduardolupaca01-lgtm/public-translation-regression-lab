@@ -94,8 +94,10 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
     if (cli is None) != (game_engine is None):
         raise ValueError("IA_SIGLUS_LIVE_PREWARM_ARGUMENTOS_INVALIDOS")
     if cli is not None:
-        cli = Path(cli)
-        game_engine = Path(game_engine)
+        if not isinstance(cli, Path):
+            cli = Path(cli)
+        if not isinstance(game_engine, Path):
+            game_engine = Path(game_engine)
         _ordinary_file(cli)
         _ordinary_file(game_engine)
 
