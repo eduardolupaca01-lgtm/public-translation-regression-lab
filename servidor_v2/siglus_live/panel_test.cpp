@@ -9,7 +9,7 @@ using ia::siglus_live::SiglusOverlaySnapshot;
 int main() {
     SiglusOverlaySnapshot snapshot{};
     snapshot.panel_open = true;
-    snapshot.hook = L"Activo + UI/GCP/USP10";
+    snapshot.hook = L"Activo + UI/RENDER/GCP/USP10";
     snapshot.opus = L"Conectado";
     snapshot.captured = 12;
     snapshot.shown = 9;
@@ -22,6 +22,7 @@ int main() {
     snapshot.ui_captured = 4;
     snapshot.ui_shown = 2;
     snapshot.gcp_calls = 42;
+    snapshot.glyph_render_calls = 123;
     snapshot.d3dx_factories = 4;
     snapshot.d3dx_fonts = 1;
     snapshot.d3dx_preloads = 6;
@@ -33,7 +34,7 @@ int main() {
 
     const std::wstring panel = FormatStatusOverlayText(snapshot);
     const bool panel_ok =
-        panel.find(L"Hook: Activo + UI/GCP/USP10") != std::wstring::npos &&
+        panel.find(L"Hook: Activo + UI/RENDER/GCP/USP10") != std::wstring::npos &&
         panel.find(L"OPUS: Conectado") != std::wstring::npos &&
         panel.find(L"Capturados: 12") != std::wstring::npos &&
         panel.find(L"Mostrados: 9") != std::wstring::npos &&
@@ -45,6 +46,7 @@ int main() {
         panel.find(L"Otros: 3") != std::wstring::npos &&
         panel.find(L"UI: 4 capturados / 2 mostrados") != std::wstring::npos &&
         panel.find(L"GCP: llamadas 42") != std::wstring::npos &&
+        panel.find(L"RENDER: llamadas 123") != std::wstring::npos &&
         panel.find(L"D3DX: fábricas 4 / fuentes 1 / precargas 6 / dibujos 9") != std::wstring::npos &&
         panel.find(L"SELBTN LIVE: detectados 2 / mostrados 2") != std::wstring::npos &&
         panel.find(L"SELBTN PCK:") == std::wstring::npos;
