@@ -1505,9 +1505,11 @@ bool RegisterPrivateGameFont() {
 DWORD WINAPI WorkerReadyMonitorThread(void*) {
     if (g_live.WaitReady(120000)) {
         SignalLauncherWorkerReady();
-        WriteStatus("worker_ready", "private_pipe_connected_and_opus_cache_ready");
+        WriteStatus("worker_ready", "private_pipe_connected_and_opus_cache_ready",
+                    g_scan.add_msg_rva, g_scan.callers.size());
     } else {
-        WriteStatus("worker_warming", "game_kept_running_without_waiting_for_opus");
+        WriteStatus("worker_warming", "game_kept_running_without_waiting_for_opus",
+                    g_scan.add_msg_rva, g_scan.callers.size());
     }
     RefreshStatusOverlay();
     return 0;
@@ -1636,9 +1638,11 @@ DWORD WINAPI InstallThread(void*) {
     if (worker_started) {
         HANDLE monitor = CreateThread(nullptr, 0, WorkerReadyMonitorThread, nullptr, 0, nullptr);
         if (monitor) CloseHandle(monitor);
-        WriteStatus("worker_warming", "game_runs_while_opus_loads_and_scene_choices_are_prepared");
+        WriteStatus("worker_warming", "game_runs_while_opus_loads_and_scene_choices_are_prepared",
+                    g_scan.add_msg_rva, g_scan.callers.size());
     } else {
-        WriteStatus("worker_start_failed", "game_runs_without_live_translation_worker");
+        WriteStatus("worker_start_failed", "game_runs_without_live_translation_worker",
+                    g_scan.add_msg_rva, g_scan.callers.size());
     }
 
     const bool ui_text_hook =
