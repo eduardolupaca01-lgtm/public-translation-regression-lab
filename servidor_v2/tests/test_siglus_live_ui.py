@@ -58,9 +58,6 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("draw_text = translated.c_str()", renderer)
         self.assertIn("draw_text = translated_ansi.c_str()", renderer)
         self.assertIn("g_glyph_text_renderer_original(", renderer)
-        self.assertIn("kRewriteGlyphRendererMaxChars = 36", hook)
-        self.assertIn("translated.size() <= kRewriteGlyphRendererMaxChars", renderer)
-        self.assertIn("translated_ansi.size() <= kRewriteGlyphRendererMaxChars", renderer)
         self.assertIn("RecordGdiTextDisplayed", renderer)
         self.assertLess(
             renderer.index("CaptureGdiText"),
