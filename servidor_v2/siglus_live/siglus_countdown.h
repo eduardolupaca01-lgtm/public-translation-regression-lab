@@ -93,19 +93,31 @@ struct SiglusOverlaySnapshot {
 };
 
 inline std::wstring 
-inline std::atomic<std::uint32_t> g_status_overlay_selbtn_seen{0};
-inline std::atomic<std::uint32_t> g_status_overlay_selbtn_translated{0};
-inline std::atomic<std::uint32_t> g_status_overlay_selbtn_timeouts{0};
-inline std::atomic<bool> g_status_overlay_selbtn_hooks_ready{false};
+inline std::atomic<std::uint32_t>& StatusOverlaySelbtnSeen() {
+    static std::atomic<std::uint32_t> value{0};
+    return value;
+}
+inline std::atomic<std::uint32_t>& StatusOverlaySelbtnTranslated() {
+    static std::atomic<std::uint32_t> value{0};
+    return value;
+}
+inline std::atomic<std::uint32_t>& StatusOverlaySelbtnTimeouts() {
+    static std::atomic<std::uint32_t> value{0};
+    return value;
+}
+inline std::atomic<bool>& StatusOverlaySelbtnHooksReady() {
+    static std::atomic<bool> value{false};
+    return value;
+}
 
 inline void SetStatusOverlaySelectionCounters(std::uint32_t seen,
                                               std::uint32_t translated,
                                               std::uint32_t timeouts,
                                               bool hooks_ready) {
-    g_status_overlay_selbtn_seen.store(seen, std::memory_order_relaxed);
-    g_status_overlay_selbtn_translated.store(translated, std::memory_order_relaxed);
-    g_status_overlay_selbtn_timeouts.store(timeouts, std::memory_order_relaxed);
-    g_status_overlay_selbtn_hooks_ready.store(hooks_ready, std::memory_order_relaxed);
+    StatusOverlaySelbtnSeen().store(seen, std::memory_order_relaxed);
+    StatusOverlaySelbtnTranslated().store(translated, std::memory_order_relaxed);
+    StatusOverlaySelbtnTimeouts().store(timeouts, std::memory_order_relaxed);
+    StatusOverlaySelbtnHooksReady().store(hooks_ready, std::memory_order_relaxed);
 }
 
 FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
@@ -137,7 +149,7 @@ FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
            << L"Desde caché: " << snapshot.cache_hits
            << L"   Otros: " << snapshot.unclassified << L"\n"
            << L"F10: cerrar";
-        output << L"\nSELBTN LIVE: seen=" << g_status_overlay_selbtn_seen.load(std::memory_order_relaxed) << L" translated=" << g_status_overlay_selbtn_translated.load(std::memory_order_relaxed) << L" timeouts=" << g_status_overlay_selbtn_timeouts.load(std::memory_order_relaxed) << L" hooks=" << (g_status_overlay_selbtn_hooks_ready.load(std::memory_order_relaxed) ? L"ready" : L"unavailable");
+        output << L"\nSELBTN LIVE: seen=" << StatusOverlaySelbtnSeen().load(std::memory_order_relaxed) << L" translated=" << StatusOverlaySelbtnTranslated().load(std::memory_order_relaxed) << L" timeouts=" << StatusOverlaySelbtnTimeouts().load(std::memory_order_relaxed) << L" hooks=" << (StatusOverlaySelbtnHooksReady().load(std::memory_order_relaxed) ? L"ready" : L"unavailable");
 return output.str();
 }
 
