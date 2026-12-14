@@ -1564,7 +1564,7 @@ bool HasSelectionText(const std::wstring& text) {
 
     // Do not translate likely internal camelCase identifiers or all-caps
     // resource keys. Keep common short visible labels such as OK/NO/YES.
-    if (!has_space && internal_upper) return false;
+    if (!has_space && internal_upper && has_lower) return false;
     if (!has_space && has_upper && !has_lower && visible.size() > 3) return false;
 
     if (HasTranslatableText(text)) return true;
