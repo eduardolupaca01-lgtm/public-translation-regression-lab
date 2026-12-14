@@ -22,6 +22,8 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("return letters >= 2", hook)
         self.assertIn("FindSelectionHookTargets", signatures)
         self.assertIn("SubmitPriority(", bridge)
+        self.assertIn("queue_.push_front", bridge)
+        self.assertIn("std::find_if", bridge)
         self.assertIn("base + 0x260", hook)
         self.assertIn("base + 0x278", hook)
         self.assertIn("base + 0x290", hook)
