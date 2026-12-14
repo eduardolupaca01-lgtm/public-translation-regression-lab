@@ -8,7 +8,7 @@ SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala junto al
 2. Selecciona el ejecutable SIGLUS x86 de la instalación completa.
 3. Pulsa **2. INSTALAR TRADUCTOR**.
 4. El Servidor verifica la identidad del juego e instala el launcher, el hook x86 y el trabajador OPUS con sus huellas SHA-256.
-5. En la carpeta original, abre \`SIGLUS IA.exe\`. El launcher instala el hook y permite que el motor original continúe sin esperar a que OPUS termine de cargar.
+5. En la carpeta original, abre `SIGLUS IA.exe`. El launcher instala el hook y permite que el motor original continúe sin esperar a que OPUS termine de cargar.
 
 El botón **Estado IA Traductora** comprueba la instalación. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador y conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
 
@@ -20,11 +20,11 @@ Las opciones se traducen por dos rutas complementarias que comparten OPUS y la m
 
 ### Preparación de fondo, solo lectura
 
-- Después de arrancar el juego y cargar el trabajador, se extraen en segundo plano los mapas de los \`Scene*.pck\` originales mediante la utilidad de escenas.
+- Después de arrancar el juego y cargar el trabajador, se extraen en segundo plano los mapas de los `Scene*.pck` originales mediante la utilidad de escenas.
 - Las opciones generales se reconocen como registros tipo 3.
-- Las dos etiquetas confirmadas —\`Use something she likes\` y \`Use something she dislikes\`— también se reconocen cuando una versión del exportador las clasifica como tipo 1 o 2.
-- La preparación llama a \`prewarm_siglus_scenes(..., only_kinds={3}, patch_scene_pcks=False)\`.
-- Los textos se traducen con la misma instancia OPUS, \`translate_siglus_batch\` y la misma memoria SQLite persistente que usa el flujo LIVE.
+- Las dos etiquetas confirmadas —`Use something she likes` y `Use something she dislikes`— también se reconocen cuando una versión del exportador las clasifica como tipo 1 o 2.
+- La preparación llama a `prewarm_siglus_scenes(..., only_kinds={3}, patch_scene_pcks=False)`.
+- Los textos se traducen con la misma instancia OPUS, `translate_siglus_batch` y la misma memoria SQLite persistente que usa el flujo LIVE.
 - Las solicitudes visibles del renderizador tienen prioridad sobre los lotes de fondo y sobre la escritura del snapshot.
 
 La preparación de fondo no es requisito para arrancar. Lee los paquetes para extraer los mapas, pero no los reconstruye ni escribe traducciones dentro de ellos.
@@ -33,14 +33,15 @@ La preparación de fondo no es requisito para arrancar. Lee los paquetes para ex
 
 Si una opción aparece antes de que termine la preparación de fondo, el hook la captura desde las rutas de texto del motor:
 
-- El hook interno \`TextRender\` lee la cadena visible del objeto SIGLUS.
+- El hook interno `TextRender` lee la cadena visible del objeto SIGLUS.
 - Los hooks GDI capturan las funciones de dibujo de texto compatibles.
-- D3DX captura \`PreloadTextA/W\` para enviar el texto a LIVE cuanto antes y consulta la caché en \`DrawTextA/W\` (slots 14/15) para sustituir la cadena dibujada.
-- Las rutas GDI/D3DX usan la misma cola LIVE y la misma instancia OPUS que los diálogos.
+- El motor Rewrite importa y utiliza `GetCharacterPlacementW/A` antes de obtener los glifos. SIGLUS LIVE intercepta ambas variantes, captura la cadena completa y solo sustituye cuando la traducción cabe en los búferes `GCP_RESULTS` originales.
+- D3DX captura `PreloadTextA/W` para enviar el texto a LIVE cuanto antes y consulta la caché en `DrawTextA/W` (slots 14/15) para sustituir la cadena dibujada.
+- Las rutas GCP/GDI/Uniscribe/D3DX usan la misma cola LIVE y la misma instancia OPUS que los diálogos.
 
 Si la traducción ya está en caché, se muestra en esa llamada de dibujo. Si todavía no existe, la primera pasada conserva el texto original y la solicitud se procesa en segundo plano; cuando OPUS responde, el siguiente repintado normal del mismo botón muestra la traducción. No es necesario salir de la escena ni repetirla.
 
-La sustitución afecta solo a la cadena visible. No cambia la posición, el índice, el orden, la selección ni la acción/evento asociado a la opción. En la ruta interna \`TextRender\`, el hook restaura la cadena original del objeto después del dibujo; en GDI/D3DX pasa el texto traducido únicamente a la llamada de renderizado.
+La sustitución afecta solo a la cadena visible. No cambia la posición, el índice, el orden, la selección ni la acción/evento asociado a la opción. En la ruta interna `TextRender`, el hook restaura la cadena original del objeto después del dibujo; en GDI/D3DX pasa el texto traducido únicamente a la llamada de renderizado.
 
 ## Diálogos, nombres y memoria
 
@@ -50,14 +51,14 @@ Los marcadores, variables, secuencias de control, saltos de línea y comillas pr
 
 ## Integridad de los paquetes originales
 
-- La ruta actual no ejecuta \`--siglus-live-prelaunch\`.
-- La ruta actual no crea respaldos ni aplica parches a \`Scene*.pck\`.
+- La ruta actual no ejecuta `--siglus-live-prelaunch`.
+- La ruta actual no crea respaldos ni aplica parches a `Scene*.pck`.
 - Si existe un manifiesto reversible de una versión beta anterior que dejó un paquete modificado, el launcher restaura la copia original verificada antes de iniciar.
 - El juego y sus partidas no se sustituyen ni se reescriben como parte de la traducción LIVE.
 
 ## Diagnóstico F10
 
-F10 muestra el estado del hook y del trabajador OPUS, además de contadores SELBTN LIVE de etiquetas detectadas y traducciones mostradas. Estos contadores proceden de la captura de las dos etiquetas confirmadas; no representan paquetes PCK modificados.
+F10 muestra el estado del hook y del trabajador OPUS, los contadores SELBTN LIVE y el número de llamadas a `GetCharacterPlacementW/A`. Cuando la ruta GCP está instalada, el indicador aparece como `Activo + UI/GCP/USP10`. Estos contadores proceden de la captura de las etiquetas y del renderizador; no representan paquetes PCK modificados.
 
 El registro de diagnóstico guarda metadatos y códigos estables, no el contenido de los diálogos.
 
@@ -65,7 +66,7 @@ El registro de diagnóstico guarda metadatos y códigos estables, no el contenid
 
 - Motor SIGLUS x86.
 - Diálogos y nombres que llegan a los hooks LIVE instalados.
-- Opciones SELBTN visibles en las rutas de dibujo internas, GDI y D3DX cubiertas por el adaptador.
+- Opciones SELBTN visibles en las rutas internas TextRender, GetCharacterPlacementW/A, GDI, Uniscribe y D3DX cubiertas por el adaptador.
 - Preparación en segundo plano de los registros tipo 3 y de las dos etiquetas SELBTN confirmadas.
 - Imágenes G00/BMP y subtítulos de vídeo OMV/KFX son recursos rasterizados separados y no se traducen con los hooks de texto.
 - La compilación y las pruebas automatizadas verifican contratos, captura, cola OPUS, integridad de paquetes y arranque; la compatibilidad visual definitiva debe confirmarse con el juego real y su diagnóstico F10.
