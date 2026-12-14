@@ -36,7 +36,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         add_end = hook.index("void __fastcall CaptureTextRender(", add_start)
         add_msg = hook[add_start:add_end]
         self.assertIn("RecordSelectionSourceSeenOnce(event.text, event.length);", add_msg)
-        self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length);", add_msg)
+        self.assertIn("RecordSelectionTranslationDisplayedOnce(event.text, event.length);", add_msg)
 
         render_end = hook.index("std::size_t BoundedWideLength(", add_end)
         text_render = hook[add_end:render_end]
