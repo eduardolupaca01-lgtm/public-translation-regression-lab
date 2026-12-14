@@ -224,11 +224,11 @@ class SiglusLivePreparationTests(unittest.TestCase):
                 "        writer = csv.writer(stream, lineterminator='\\r\\n')\n"
                 "        writer.writerow(['index','kind','original','replacement'])\n"
                 "        writer.writerow(['1','1','Hello from scene.','Hello from scene.'])\n"
+                "        writer.writerow(['2','1','Use something she likes','Use something she likes'])\n"
+                "        writer.writerow(['3','2','Use something she dislikes','Use something she dislikes'])\n"
                 "        if include_choices:\n"
-                "            writer.writerow(['2','3','Use something she likes','Use something she likes'])\n"
-                "            writer.writerow(['3','3','Use something she dislikes','Use something she dislikes'])\n"
-                "        else:\n"
-                "            writer.writerow(['2','3','Unrecognized choice text','Unrecognized choice text'])\n"
+                "            writer.writerow(['4','3','Choose the silver key','Choose the silver key'])\n"
+                "            writer.writerow(['5','3','Choose the bronze key','Choose the bronze key'])\n"
                 "if args[0] == '-x':\n"
                 "    output = Path(args[2]) / 'output_0'\n"
                 "    output.mkdir(parents=True, exist_ok=True)\n"
@@ -258,6 +258,8 @@ class SiglusLivePreparationTests(unittest.TestCase):
                 "Use something she likes": "Usa algo que le guste",
                 "Use something she dislikes": "Usa algo que no le guste",
                 "Hello from scene.": "Hola desde la escena.",
+                "Choose the silver key": "Elige la llave plateada",
+                "Choose the bronze key": "Elige la llave de bronce",
             }
 
             def translate_batch(_neural, _memory, items):
@@ -287,8 +289,8 @@ class SiglusLivePreparationTests(unittest.TestCase):
 
             self.assertTrue(summary["complete"])
             self.assertEqual(summary["scenes_done"], 1)
-            self.assertEqual(summary["texts_total"], 3)
-            self.assertEqual(summary["texts_translated"], 3)
+            self.assertEqual(summary["texts_total"], 5)
+            self.assertEqual(summary["texts_translated"], 5)
             self.assertEqual(
                 summary["choice_sources_found"],
                 ["Use something she dislikes", "Use something she likes"],
@@ -296,7 +298,8 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(
                 batches[0],
                 ["Hello from scene.", "Use something she likes",
-                 "Use something she dislikes"],
+                 "Use something she dislikes", "Choose the silver key",
+                 "Choose the bronze key"],
             )
             self.assertTrue(snapshot_refreshes)
             self.assertEqual(scene.read_bytes(), make_scene_pck("seen01003"))
@@ -305,13 +308,15 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(len(translated_maps), 1)
             map_state = json.loads((translated_maps[0].parent / "complete.json").read_text(encoding="ascii"))
             self.assertEqual(map_state["profile"], 4)
-            self.assertEqual(map_state["profile_validation"], "selbtn-anchor-v1")
+            self.assertEqual(map_state["profile_validation"], "selbtn-anchor-ranked-v2")
             self.assertEqual(map_state["choice_anchor_count"], 2)
             with translated_maps[0].open("r", encoding="utf-8-sig", newline="") as stream:
                 rows = list(csv.reader(stream))
             self.assertEqual(rows[1][3], "Hola desde la escena.")
             self.assertEqual(rows[2][3], "Usa algo que le guste")
             self.assertEqual(rows[3][3], "Usa algo que no le guste")
+            self.assertEqual(rows[4][3], "Elige la llave plateada")
+            self.assertEqual(rows[5][3], "Elige la llave de bronce")
 
             before = len(batches)
             second = prewarm_siglus_scenes(
@@ -331,7 +336,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(len(batches), before)
 
 
-    def test_prelaunch_patches_generic_type3_options_without_hardcoded_anchors(self):
+    def test_prelaunch_prewarms_generic_type3_options_without_patching_scene_packs(self):
         from unittest.mock import patch
         import siglus_live_preparation as preparation
 
@@ -368,7 +373,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     writer.writerow(["2", "3", source_options[0], source_options[0]])
                     writer.writerow(["3", "3", source_options[1], source_options[1]])
                 (map_dir / "complete.json").write_text(json.dumps({
-                    "schema": "ia-siglus-live-scene-maps-v2",
+                    "schema": "ia-siglus-live-scene-maps-v3",
                     "scene": _scene.name,
                     "sha256": digest,
                     "profile": 4,
@@ -404,8 +409,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     stop_event=threading.Event(),
                     refresh_snapshot=lambda: 1,
                     only_kinds={3},
-                    patch_scene_pcks=True,
-                    patch_root=patch_root,
+                    patch_scene_pcks=False,
                 )
 
             self.assertTrue(summary["complete"])
@@ -422,7 +426,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(rows[2][3], translated[source_options[0]])
             self.assertEqual(rows[3][3], translated[source_options[1]])
 
-    def test_prelaunch_patches_screenshot_options_exported_as_kind_one_or_two(self):
+    def test_prelaunch_prewarms_screenshot_options_exported_as_kind_one_or_two(self):
         from unittest.mock import patch
         import siglus_live_preparation as preparation
 
@@ -461,7 +465,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     writer.writerow(["1", "1", options[0], options[0]])
                     writer.writerow(["2", "2", options[1], options[1]])
                 (map_dir / "complete.json").write_text(json.dumps({
-                    "schema": "ia-siglus-live-scene-maps-v2",
+                    "schema": "ia-siglus-live-scene-maps-v3",
                     "scene": _scene.name,
                     "sha256": digest,
                     "profile": 4,
@@ -503,8 +507,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     stop_event=threading.Event(),
                     refresh_snapshot=lambda: 1,
                     only_kinds={3},
-                    patch_scene_pcks=True,
-                    patch_root=patch_root,
+                    patch_scene_pcks=False,
                 )
 
             self.assertTrue(summary["complete"])
@@ -513,8 +516,10 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(summary["choice_pending_total"], 2)
             self.assertEqual(summary["choice_sources_found"], sorted(options))
             self.assertEqual(summary["choice_patchable_total"], 2)
-            self.assertEqual(summary["patched_strings"], 2)
-            patch_scene.assert_called_once()
+            self.assertEqual(summary["patched_scenes"], 0)
+            self.assertEqual(summary["patched_strings"], 0)
+            patch_scene.assert_not_called()
+            self.assertEqual(scene.read_bytes(), make_scene_pck("seen01003"))
 
     def test_prelaunch_does_not_patch_partial_option_batch(self):
         from unittest.mock import patch
@@ -547,7 +552,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     writer.writerow(["1", "3", options[0], options[0]])
                     writer.writerow(["2", "3", options[1], options[1]])
                 (map_dir / "complete.json").write_text(json.dumps({
-                    "schema": "ia-siglus-live-scene-maps-v2",
+                    "schema": "ia-siglus-live-scene-maps-v3",
                     "scene": _scene.name,
                     "sha256": digest,
                     "profile": 4,
@@ -578,17 +583,18 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     stop_event=threading.Event(),
                     refresh_snapshot=lambda: 1,
                     only_kinds={3},
-                    patch_scene_pcks=True,
-                    patch_root=patch_root,
+                    patch_scene_pcks=False,
                 )
 
-            self.assertFalse(summary["complete"])
+            self.assertTrue(summary["complete"])
             self.assertEqual(summary["choice_pending_total"], 2)
+            self.assertEqual(summary["choice_patchable_total"], 1)
             self.assertEqual(summary["rejected"], 1)
             self.assertEqual(summary["patched_scenes"], 0)
+            self.assertEqual(summary["patched_strings"], 0)
             patch_scene.assert_not_called()
 
-    def test_prelaunch_fails_closed_when_no_type3_option_records_are_found(self):
+    def test_prelaunch_reports_no_choice_records_without_patching(self):
         from unittest.mock import patch
         import siglus_live_preparation as preparation
 
@@ -617,7 +623,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     writer.writerow(["index", "kind", "original", "replacement"])
                     writer.writerow(["1", "1", "Dialogue remains live", "Dialogue remains live"])
                 (map_dir / "complete.json").write_text(json.dumps({
-                    "schema": "ia-siglus-live-scene-maps-v2",
+                    "schema": "ia-siglus-live-scene-maps-v3",
                     "scene": _scene.name,
                     "sha256": digest,
                     "profile": 4,
@@ -642,14 +648,14 @@ class SiglusLivePreparationTests(unittest.TestCase):
                     stop_event=threading.Event(),
                     refresh_snapshot=lambda: 1,
                     only_kinds={3},
-                    patch_scene_pcks=True,
-                    patch_root=patch_root,
+                    patch_scene_pcks=False,
                 )
 
-            self.assertFalse(summary["complete"])
+            self.assertTrue(summary["complete"])
             self.assertEqual(summary["choice_records_total"], 0)
             self.assertEqual(summary["choice_patchable_total"], 0)
             self.assertEqual(summary["patched_scenes"], 0)
+            self.assertEqual(summary["patched_strings"], 0)
             patch_scene.assert_not_called()
 
 if __name__ == "__main__":
