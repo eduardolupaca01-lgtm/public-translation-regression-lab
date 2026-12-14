@@ -2055,8 +2055,10 @@ def main():
             ra_engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).absolute().parent
             os.environ.setdefault("OMP_WAIT_POLICY","PASSIVE")
             threads=min(2,max(1,(os.cpu_count() or 2)//2))
+            write_startup_code(args.diagnostic_file,"IA_UNITY_RA_INSTALLATION_VALIDATING")
             run_unity_ra(args.unity_ra_exe,ra_engine,args.unity_ra_session,args.parent_pid,
-                         lambda folder:NeuralOPUS(folder,pilot_threads=threads),native_quality_reason,started)
+                         lambda folder:NeuralOPUS(folder,pilot_threads=threads),native_quality_reason,started,
+                         checkpoint=lambda code:write_startup_code(args.diagnostic_file,code))
             return
         if args.godot_prepare is not None:
             if (args.godot_root is None or args.godot_session is not None or args.godot_legacy_launch is not None or args.parent_pid!=0 or
