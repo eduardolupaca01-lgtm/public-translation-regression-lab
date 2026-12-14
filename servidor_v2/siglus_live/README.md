@@ -1,98 +1,72 @@
-# SIGLUS LIVE — integración beta en Servidor FLASH RA16
+# SIGLUS LIVE — opciones y diálogos en tiempo de ejecución
 
-SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala sobre el juego original: no crea una segunda copia ni reemplaza el ejecutable del motor. Los diálogos, nombres y backlog usan el hook LIVE y el trabajador OPUS. Las opciones almacenadas como registros tipo 3 en `Scene*.pck`, que el renderizador no expone de forma fiable, se preparan con el mismo OPUS y la misma memoria antes de iniciar el motor; cada paquete se respalda con SHA-256 y se restaura al cerrar el juego.
+SIGLUS LIVE es un adaptador nativo x86 para el motor SIGLUS. Se instala junto al juego original: no crea una segunda copia, no sustituye el ejecutable del motor y no modifica los paquetes de escena durante el flujo normal.
 
-## Flujo de instalación
+## Flujo de instalación y arranque
 
-1. En el Servidor FLASH RA16, abre la sección SIGLUS.
-2. Selecciona \`SiglusEngine.exe\` (o el ejecutable SIGLUS x86 de la instalación completa).
+1. En Servidor FLASH RA16, abre la sección SIGLUS.
+2. Selecciona el ejecutable SIGLUS x86 de la instalación completa.
 3. Pulsa **2. INSTALAR TRADUCTOR**.
-4. El Servidor verifica el juego, instala el runtime OPUS, copia el launcher y el hook y comprueba sus huellas SHA-256. La instalación no modifica los paquetes del juego.
-5. En la carpeta original, abre `SIGLUS IA.exe`. El launcher recupera primero cualquier parche anterior, prepara las opciones tipo 3 con OPUS, verifica que todas las traducciones pendientes estén aceptadas, aplica los cambios reversibles y luego inicia el motor original con el hook LIVE.
+4. El Servidor verifica la identidad del juego e instala el launcher, el hook x86 y el trabajador OPUS con sus huellas SHA-256.
+5. En la carpeta original, abre \`SIGLUS IA.exe\`. El launcher instala el hook y permite que el motor original continúe sin esperar a que OPUS termine de cargar.
 
-El botón **Estado IA Traductora** solo comprueba la instalación y los archivos. No crea copias ni inicia el juego. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador; conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
+El botón **Estado IA Traductora** comprueba la instalación. **Restaurar SIGLUS** retira únicamente los archivos propios del adaptador y conserva el ejecutable original, los paquetes de escenas, las partidas y la memoria.
 
-## Qué hace SIGLUS IA.exe
+Si OPUS sigue calentando o el trabajador no puede arrancar, el juego original puede continuar; la traducción LIVE puede quedar temporalmente inactiva. El launcher no ejecuta una preparación previa obligatoria y no bloquea el inicio por la preparación de escenas.
 
-Al abrir `SIGLUS IA.exe` sin argumentos, el launcher:
+## Opciones SELBTN: preparación de fondo y captura LIVE
 
-- Lee el recibo de instalación y verifica el SHA-256 del ejecutable del juego.
-- Recupera cualquier parche de escena que haya quedado de una sesión interrumpida.
-- Extrae los registros de escena, prepara las opciones tipo 3 mediante el trabajador OPUS y la memoria persistente, y valida el conjunto completo antes de modificar ningún paquete.
-- Crea respaldos SHA-256 y aplica las traducciones de opciones a los `Scene*.pck` correspondientes.
-- Inicia el motor original, carga el hook x86 y conecta el trabajador OPUS para los diálogos y demás textos visibles.
-- Si la preparación falla o alguna opción pendiente es rechazada, restaura los paquetes y no inicia el juego.
-- Al cerrar el juego, restaura cada `Scene*.pck` desde su respaldo verificado. Si el proceso se interrumpe, el siguiente lanzamiento restaura antes de verificar la identidad del juego.
+Las opciones se traducen por dos rutas complementarias que comparten OPUS y la memoria SQLite:
 
-No se debe iniciar el launcher con rutas o parámetros manuales para el uso normal. El modo con argumentos se conserva únicamente para diagnóstico.
+### Preparación de fondo, solo lectura
 
-## Traducción LIVE y opciones SELBTN
+- Después de arrancar el juego y cargar el trabajador, se extraen en segundo plano los mapas de los \`Scene*.pck\` originales mediante la utilidad de escenas.
+- Las opciones generales se reconocen como registros tipo 3.
+- Las dos etiquetas confirmadas —\`Use something she likes\` y \`Use something she dislikes\`— también se reconocen cuando una versión del exportador las clasifica como tipo 1 o 2.
+- La preparación llama a \`prewarm_siglus_scenes(..., only_kinds={3}, patch_scene_pcks=False)\`.
+- Los textos se traducen con la misma instancia OPUS, \`translate_siglus_batch\` y la misma memoria SQLite persistente que usa el flujo LIVE.
+- Las solicitudes visibles del renderizador tienen prioridad sobre los lotes de fondo y sobre la escritura del snapshot.
 
-La ruta de diálogo LIVE sigue siendo bajo demanda. Las opciones SELBTN usan una preparación reversible previa al lanzamiento porque el motor no las entrega de forma fiable al hook de texto:
+La preparación de fondo no es requisito para arrancar. Lee los paquetes para extraer los mapas, pero no los reconstruye ni escribe traducciones dentro de ellos.
 
-1. El trabajador extrae los mapas de cada `Scene*.pck` con el perfil de cifrado verificado.
-2. Identifica todos los registros de opciones tipo 3 por su estructura, sin depender de frases fijas. Las dos etiquetas SELBTN confirmadas en la captura también se reconocen si una versión del exportador las clasifica como tipo 1 o 2; no se incluyen indiscriminadamente los demás registros de esos tipos.
-3. Reutiliza la memoria SQLite y envía las opciones pendientes al mismo trabajador OPUS, con la misma validación de calidad.
-4. Si no se detecta ningún registro de opción, OPUS rechaza una opción pendiente o falta una traducción válida, no se inicia el juego ni se aplican parches parciales.
-5. Si todas las opciones pendientes son válidas, reconstruye únicamente los registros traducidos y las etiquetas confirmadas, preserva el resto de los datos y verifica el paquete.
-6. El juego se inicia con las opciones disponibles en español; los diálogos siguen traduciendo por la ruta LIVE.
+### Captura del texto que realmente se dibuja
 
-Los textos de diálogo, nombre, backlog y UI que sí captura el hook comparten una única cola FIFO. No se añade un diccionario fijo ni se cambian las traducciones aprobadas. Al cerrar el juego, los paquetes se restauran desde copias cuya huella debe coincidir con el original. Si Windows interrumpe el proceso, el siguiente inicio restaura antes de comprobar la identidad del juego.
+Si una opción aparece antes de que termine la preparación de fondo, el hook la captura desde las rutas de texto del motor:
 
-## Archivos y memoria
+- El hook interno \`TextRender\` lee la cadena visible del objeto SIGLUS.
+- Los hooks GDI capturan las funciones de dibujo de texto compatibles.
+- D3DX captura \`PreloadTextA/W\` para enviar el texto a LIVE cuanto antes y consulta la caché en \`DrawTextA/W\` (slots 14/15) para sustituir la cadena dibujada.
+- Las rutas GDI/D3DX usan la misma cola LIVE y la misma instancia OPUS que los diálogos.
 
-En la carpeta del juego se instalan:
+Si la traducción ya está en caché, se muestra en esa llamada de dibujo. Si todavía no existe, la primera pasada conserva el texto original y la solicitud se procesa en segundo plano; cuando OPUS responde, el siguiente repintado normal del mismo botón muestra la traducción. No es necesario salir de la escena ni repetirla.
 
-- \`SIGLUS IA.exe\`
-- \`IA Traductora/SIGLUS/siglus-live-hook.dll\`
-- \`IA Traductora/SIGLUS/install-v1.json\`
-- La licencia de MinHook.
+La sustitución afecta solo a la cadena visible. No cambia la posición, el índice, el orden, la selección ni la acción/evento asociado a la opción. En la ruta interna \`TextRender\`, el hook restaura la cadena original del objeto después del dibujo; en GDI/D3DX pasa el texto traducido únicamente a la llamada de renderizado.
 
-El trabajador OPUS y la caché aislada por juego se guardan bajo el perfil local de Windows:
+## Diálogos, nombres y memoria
 
-- \`%LOCALAPPDATA%/IA Traductora/Siglus/<fingerprint>/engine/\`
-- \`%LOCALAPPDATA%/IA Traductora/SiglusBeta/<cache-key>/\`
+Los diálogos, nombres, backlog y textos de UI capturados comparten el trabajador LIVE y la memoria SQLite específica del juego. Las respuestas aceptadas se guardan en la memoria persistente y pasan a estar disponibles para los siguientes repintados y sesiones.
 
-El recibo vincula el launcher con el ejecutable y los paquetes de escenas detectados. Si el juego cambia, se debe volver a verificar/reinstalar antes de iniciar otra sesión.
+Los marcadores, variables, secuencias de control, saltos de línea y comillas protegidas se procesan mediante la lógica común del traductor. Los textos no traducibles conservan el original.
 
-## Cobertura y límites de esta beta
+## Integridad de los paquetes originales
 
-- Motor SIGLUS x86 y archivos de escenas \`Scene*.pck\`.
-- Captura de diálogos, nombres, backlog y call-sites adicionales que llegan a \`msg::add_msg\`; los no clasificados se envían como texto traducible.
-- Trabajador OPUS japonés/español e inglés/español con memoria persistente.
-- El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
-- Las opciones SELBTN se preparan a partir de todos los registros tipo 3 y de las dos etiquetas confirmadas cuando el exportador las clasifica como tipo 1/2; no dependen de una lista cerrada de frases. Si no se detectan opciones o no queda ninguna traducción válida, el prelaunch falla de forma segura. F10 distingue opciones preparadas desde PCK de opciones capturadas por el hook LIVE.
-- No se considera validada hasta que el usuario pruebe el ejecutable con su juego real y comparta el diagnóstico.
+- La ruta actual no ejecuta \`--siglus-live-prelaunch\`.
+- La ruta actual no crea respaldos ni aplica parches a \`Scene*.pck\`.
+- Si existe un manifiesto reversible de una versión beta anterior que dejó un paquete modificado, el launcher restaura la copia original verificada antes de iniciar.
+- El juego y sus partidas no se sustituyen ni se reescriben como parte de la traducción LIVE.
 
-## Validación de compilación
+## Diagnóstico F10
 
-La compilación de FLASH RA16 debe incluir los cinco recursos SIGLUS del paquete: trabajador, CLI de escenas, licencia Unicode, launcher LIVE x86 y hook LIVE x86. El workflow debe compilar y probar los dos binarios nativos x86, empaquetarlos y comprobar sus hashes antes de publicar el EXE.
+F10 muestra el estado del hook y del trabajador OPUS, además de contadores SELBTN LIVE de etiquetas detectadas y traducciones mostradas. Estos contadores proceden de la captura de las dos etiquetas confirmadas; no representan paquetes PCK modificados.
 
+El registro de diagnóstico guarda metadatos y códigos estables, no el contenido de los diálogos.
 
-## Corrección de arranque RA01
+## Cobertura y límites de la beta
 
-La versión anterior creaba el proceso con `CREATE_SUSPENDED` e intentaba enumerar inmediatamente `kernel32.dll`. En ese punto el cargador de Windows todavía podía no haber inicializado los módulos del proceso, provocando `SIGLUS_LIVE_KERNEL32_NOT_FOUND`.
+- Motor SIGLUS x86.
+- Diálogos y nombres que llegan a los hooks LIVE instalados.
+- Opciones SELBTN visibles en las rutas de dibujo internas, GDI y D3DX cubiertas por el adaptador.
+- Preparación en segundo plano de los registros tipo 3 y de las dos etiquetas SELBTN confirmadas.
+- Imágenes G00/BMP y subtítulos de vídeo OMV/KFX son recursos rasterizados separados y no se traducen con los hooks de texto.
+- La compilación y las pruebas automatizadas verifican contratos, captura, cola OPUS, integridad de paquetes y arranque; la compatibilidad visual definitiva debe confirmarse con el juego real y su diagnóstico F10.
 
-El launcher ahora prepara primero las variables y los eventos, reanuda el hilo inicial para que Windows complete la carga de módulos y espera de forma acotada a `kernel32.dll` antes de inyectar el hook. El test nativo `siglus-live-module-wait-test` reproduce el arranque suspendido y comprueba que la espera encuentra el módulo después de reanudar el proceso.
-
-
-La dirección remota de `LoadLibraryW` se calcula respecto del módulo que realmente contiene la función. Esto cubre tanto una exportación directa de `kernel32.dll` como una función reenviada a `KernelBase.dll`; no se presupone que ambos módulos compartan la misma base.
-
-
-## Runtime diagnostics
-
-The compact status indicator remains anchored to the top-right corner of the game client. F10 opens the diagnostics panel. The native game thread never waits for OPUS for live-captured text: cache hits are applied immediately, while uncached text is submitted asynchronously. SELBTN options are prepared reversibly before the engine starts because their type-3 records are not reliably surfaced by the renderer. Punctuation-only strings and engine control tokens are filtered; quoted prose remains eligible without blocking.
-
-The runtime log records whether the text-render hook was found and installed, whether UI text was captured, whether requests reached the shared OPUS pipe, whether translations were accepted, and whether SELBTN source/translated text was seen by the normal live route. The log remains in the Windows temporary directory as `IA-SIGLUS-LIVE-<pid>.jsonl`; it records metadata and stable diagnostic codes, not dialogue contents.
-
-## Instalación, primera traducción y diagnóstico
-
-El botón **2. INSTALAR TRADUCTOR** instala y verifica únicamente el adaptador. Al abrir **SIGLUS IA.exe**, primero se recuperan parches interrumpidos y se preparan las opciones tipo 3 con OPUS. F10 muestra por separado las escenas/opciones preparadas desde PCK y los textos capturados/mostrados por la ruta LIVE. La memoria SQLite es específica del juego y persiste entre sesiones.
-
-Al iniciar la sesión, el hook carga el snapshot de memoria ya existente. Las nuevas traducciones se incorporan directamente a la caché activa del adaptador al recibir cada respuesta OPUS y se guardan en SQLite.
-
-El hilo del juego no espera a OPUS ni en el primer diálogo ni en los posteriores. Los aciertos de caché se muestran inmediatamente; las solicitudes nuevas se procesan en segundo plano y el original permanece visible hasta que la traducción esté disponible. Los separadores, puntos suspensivos y controles de formato sin contenido traducible no se envían a OPUS. Las comillas dobles, curvas y japonesas se conservan como marcadores protegidos fuera del modelo; el contenido que encierran sí se traduce y las comillas originales se reinsertan exactamente en su posición.
-
-La captura LIVE de diálogos sigue en `msg::add_msg`. Las demás cadenas de UI que expone el renderizador pasan por el mismo pipe OPUS. Las opciones SELBTN se preparan desde los registros tipo 3 de `Scene*.pck` antes de iniciar el motor, porque la instrumentación anterior registró cero llamadas útiles de UI para esas opciones. GDI/User32 `TextOutW/A`, `ExtTextOutW/A`, `DrawTextW/A`, `DrawTextExW/A`, `TabbedTextOutW/A` y D3DX se conservan como rutas adicionales. El panel F10 distingue UI capturada, mostrada, llamadas reales al renderizador y opciones SELBTN detectadas/traducidas.
-
-Los textos incrustados en imágenes G00/BMP y los subtítulos de vídeo OMV/KFX son recursos visuales separados: el hook de texto no traduce sus píxeles. La extracción con `siglus-ssu` es solo el primer paso; OCR, traducción de regiones, recomposición y activación reversible de esos recursos requieren su propio flujo y validación. No se cuentan como traducidos por la precarga de escenas.
