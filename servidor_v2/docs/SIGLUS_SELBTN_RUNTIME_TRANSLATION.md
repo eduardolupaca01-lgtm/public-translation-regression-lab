@@ -29,7 +29,7 @@ La preparación de fondo no es requisito para que una opción se traduzca. Si un
 
 - `CaptureTextRender` lee la cadena MSVC `std::wstring` que recibe el renderizador SIGLUS.
 - Los hooks GDI capturan las rutas de dibujo de texto que usan las versiones compatibles del motor.
-- Los hooks D3DX interceptan `ID3DXFont::DrawTextA/W` (slots 14/15). Los hooks de `PreloadTextA/W` solo permiten observar texto; la sustitución se hace en el dibujo.
+- Los hooks D3DX interceptan `ID3DXFont::DrawTextA/W` (slots 14/15). Los hooks de `PreloadTextA/W` también capturan y envían texto a LIVE para adelantar la solicitud; la sustitución se hace en la llamada de dibujo.
 - La captura usa `TextRole::ui` y `g_live.Submit`, la misma cola FIFO que los diálogos, nombres y textos de historial.
 - Si la traducción ya está en la caché LIVE, se sustituye la cadena dibujada. Si aún no está, se envía una solicitud y se conserva el texto original hasta que OPUS responda; el siguiente dibujo vuelve a consultar la caché y muestra la traducción.
 
