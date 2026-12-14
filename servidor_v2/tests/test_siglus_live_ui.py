@@ -70,8 +70,10 @@ class SiglusLiveUiTests(unittest.TestCase):
         end = hook.index("DWORD WINAPI CaptureGetCharacterPlacementW(", start)
         record = hook[start:end]
         self.assertIn("g_live.MarkRendered(event.text, event.length);", record)
-        self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length);", record)
-        self.assertNotIn("if (!g_live.MarkRendered(event.text, event.length)) return;", record)
+        self.assertIn("RecordSelectionTranslationDisplayedOnce(event.text, event.length);", record)
+        self.assertIn("if (!newly_marked) return;", record)
+        self.assertIn("g_selbtn_displayed_once[index]", hook)
+        self.assertIn("RecordSelectionTranslationDisplayedOnce", hook)
 
     def test_get_character_placement_hooks_are_diagnostic_only(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
