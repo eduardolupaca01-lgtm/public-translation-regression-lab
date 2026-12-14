@@ -93,6 +93,18 @@ jobs:
           } finally { Pop-Location }
 
 
+      - name: Run SIGLUS runtime choice and worker regressions
+        shell: pwsh
+        run: |
+          python -m unittest discover -s servidor_v2/tests -p "test_siglus_live_ui.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "SIGLUS_REGRESSION_FAIL_test_siglus_live_ui.py" }
+          python -m unittest discover -s servidor_v2/tests -p "test_siglus_live_launcher.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "SIGLUS_REGRESSION_FAIL_test_siglus_live_launcher.py" }
+          python -m unittest discover -s servidor_v2/tests -p "test_siglus_worker.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "SIGLUS_REGRESSION_FAIL_test_siglus_worker.py" }
+          python -m unittest discover -s servidor_v2/tests -p "test_siglus_live_preparation.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "SIGLUS_REGRESSION_FAIL_test_siglus_live_preparation.py" }
+
   windows-x86-build:
     runs-on: windows-2022
     steps:
