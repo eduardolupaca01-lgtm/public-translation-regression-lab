@@ -18,8 +18,9 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("g_selbtn_displayed_once[index]", hook)
         self.assertIn("CaptureGlyphTextRenderer", hook)
         self.assertIn("FindGlyphTextRenderer", hook)
-        self.assertIn("DWORD arg5, DWORD arg6, DWORD is_wide", hook)
-        self.assertIn("arg5, arg6, is_wide, arg8", hook)
+        self.assertIn("void* context, const void* text, int count", hook)
+        self.assertIn("DWORD arg4, DWORD flags, DWORD arg6, DWORD is_wide", hook)
+        self.assertIn("self, context, text, count, arg4, flags, arg6, is_wide, arg8", hook)
         self.assertIn("if (g_gdi_hook_depth != 0)", hook)
         self.assertIn("g_glyph_text_renderer_hook_installed", hook)
         self.assertIn("CaptureD3DXDrawTextW", hook)
@@ -44,6 +45,21 @@ class SiglusLiveUiTests(unittest.TestCase):
             text_render.index("RecordSelectionSourceSeenOnce(event.text, event.length);"),
             text_render.index("g_live.IsKnownTranslation(event.text, event.length)"),
         )
+
+    def test_rewrite_glyph_renderer_preserves_context_and_reads_real_text_slots(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        signature = (NATIVE / "signature.h").read_text(encoding="utf-8")
+        self.assertIn("GlyphTextRendererStackArgs32", signature)
+        self.assertIn("context;  // [ebp+0x08]", signature)
+        self.assertIn("text;     // [ebp+0x0c]", signature)
+        self.assertIn("count;    // [ebp+0x10]", signature)
+        self.assertIn("is_wide;  // [ebp+0x20]", signature)
+        start = hook.index("HRESULT __fastcall CaptureGlyphTextRenderer(")
+        end = hook.index("void InstallUniscribeTextHooks(", start)
+        renderer = hook[start:end]
+        self.assertIn("void* context, const void* text, int count", renderer)
+        self.assertIn("g_glyph_text_renderer_original(self, context, text, count", renderer)
+        self.assertIn("g_glyph_text_renderer_original(self, context, draw_text, draw_count", renderer)
 
     def test_rewrite_glyph_renderer_replaces_the_source_before_gcp_layout(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
