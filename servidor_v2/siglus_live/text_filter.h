@@ -1,6 +1,7 @@
 #pragma once
 
-#include <cstddef>\n#include <cwchar>
+#include <cstddef>
+#include <cwchar>
 
 namespace ia::siglus_live {
 
