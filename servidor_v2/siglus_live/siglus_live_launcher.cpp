@@ -525,20 +525,7 @@ bool RestoreScenePackBackups(const std::wstring& worker,
     return RunWorkerCommand(worker, arguments, 120000);
 }
 
-bool RunSiglusPrelaunch(const std::wstring& worker, const std::wstring& cli,
-                        const std::wstring& engine, const std::wstring& cache_root,
-                        const std::wstring& patch_root) {
-    if (!IsSupportedWorkerPe(worker) || !IsSupportedWorkerPe(cli) ||
-        !IsOrdinaryCacheDirectory(cache_root)) return false;
-    const std::wstring arguments =
-        L"--siglus-live-prelaunch --siglus-live-engine " + QuoteArgument(engine) +
-        L" --siglus-live-cli " + QuoteArgument(cli) +
-        L" --siglus-cache-root " + QuoteArgument(cache_root) +
-        L" --siglus-live-patch-root " + QuoteArgument(patch_root);
-    // Scene extraction/repack can be expensive for large visual novels. Keep
-    // the wait bounded, and restore every already-patched PCK if it expires.
-    return RunWorkerCommand(worker, arguments, 60UL * 60UL * 1000UL);
-}
+
 
 
 } // namespace
