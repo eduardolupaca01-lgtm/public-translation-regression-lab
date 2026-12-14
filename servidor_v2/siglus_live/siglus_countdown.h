@@ -108,11 +108,6 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L" / dibujos " << snapshot.d3dx_draws << L"\n"
            << L"SELBTN LIVE: detectados " << snapshot.choice_seen
            << L" / mostrados " << snapshot.choice_displayed << L"\n";
-    if (snapshot.pck_patched_strings > 0) {
-        output << L"SELBTN PCK: " << snapshot.pck_patched_scenes
-               << L" escenas / " << snapshot.pck_patched_strings
-               << L" opciones preparadas\n";
-    }
     output << L"Pendientes: " << snapshot.pending
            << L"   Errores: " << snapshot.errors << L"\n"
            << L"Memoria: " << snapshot.cache_entries
