@@ -1419,6 +1419,15 @@ std::atomic<std::uint32_t> g_selection_item_text_timeouts{0};
 thread_local unsigned g_selection_item_assign_depth = 0;
 std::atomic<bool> g_selection_item_hooks_ready{false};
 
+void PublishSelectionItemCounters() {
+    SetStatusOverlaySelectionCounters(
+        g_selection_item_text_seen.load(std::memory_order_relaxed),
+        g_selection_item_text_translated.load(std::memory_order_relaxed),
+        g_selection_item_text_timeouts.load(std::memory_order_relaxed),
+        g_selection_item_hooks_ready.load(std::memory_order_acquire));
+}
+
+
 void RegisterSelectionItemTextSlots(void* item) {
     if (!item) return;
     const auto base = reinterpret_cast<std::uintptr_t>(item);
@@ -1543,6 +1552,7 @@ MsvcWString32* __fastcall CaptureMsvcWStringAssign(
     }
 
     g_selection_item_text_seen.fetch_add(1, std::memory_order_relaxed);
+    PublishSelectionItemCounters();
     RecordSelectionSourceSeen(original);
 
     std::wstring translated;
@@ -1562,6 +1572,7 @@ MsvcWString32* __fastcall CaptureMsvcWStringAssign(
 
     if (!ready || translated.empty() || translated == original) {
         g_selection_item_text_timeouts.fetch_add(1, std::memory_order_relaxed);
+        PublishSelectionItemCounters();
         return g_original_msvc_wstring_assign_substr(self, source, start, count);
     }
 
@@ -1571,6 +1582,7 @@ MsvcWString32* __fastcall CaptureMsvcWStringAssign(
         self, translated_source.get(), 0, -1);
     --g_selection_item_assign_depth;
     g_selection_item_text_translated.fetch_add(1, std::memory_order_relaxed);
+    PublishSelectionItemCounters();
     RecordSelectionTranslationDisplayed(original, translated);
     return result;
 }
@@ -1614,6 +1626,7 @@ void InstallSelectionItemHooks() {
         g_selection_item_hooks_ready.store(
             ctor_ok && copy_ok && dtor_ok && assign_ok,
             std::memory_order_release);
+        PublishSelectionItemCounters();
         OutputDebugStringA(g_selection_item_hooks_ready.load(std::memory_order_acquire)
             ? "SELBTN_RUNTIME_HOOKS_READY\n"
             : "SELBTN_RUNTIME_HOOKS_PARTIAL\n");
