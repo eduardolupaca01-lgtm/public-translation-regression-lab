@@ -46,6 +46,12 @@ struct TextRenderScanResult {
     const char* reason = "not_scanned";
 };
 
+struct GlyphTextRenderScanResult {
+    bool ok = false;
+    std::uint32_t glyph_text_render_rva = 0;
+    const char* reason = "not_scanned";
+};
+
 
 
 struct PatternByte {
@@ -200,6 +206,42 @@ inline TextRenderScanResult FindTextRender(
     }
     if (matches == 0) {
         result.reason = "text_render_missing";
+        return result;
+    }
+    result.ok = true;
+    result.reason = "ok";
+    return result;
+}
+
+
+inline GlyphTextRenderScanResult FindGlyphTextRenderer(
+    const std::vector<CodeRange>& executable_ranges) {
+    // Rewrite+ Steam x86 C_elm text/glyph renderer. It receives the source
+    // string and count as its first two stack arguments, plus a wide/ANSI
+    // selector at +0x20. It builds glyphs from that source after calling GCP,
+    // so replacement must happen here, not inside GetCharacterPlacement.
+    // The relative branch target is build-specific and wildcarded.
+    static const Pattern glyph_renderer = ParsePattern(
+        "55 8b ec 81 ec a8 00 00 00 8b 45 0c 53 8b d9 33 c9 3b c1 "
+        "56 8b 75 10 89 4d 8c 75 04 3b f1 75 09 f7 45 18 80 fa fd ff "
+        "74 0a b8 6c 08 76 88 e9 ?? ?? ?? ??");
+
+    GlyphTextRenderScanResult result;
+    std::size_t matches = 0;
+    for (const auto& range : executable_ranges) {
+        if (!range.data || range.size == 0) continue;
+        for (std::size_t i = 0; i + glyph_renderer.bytes.size() <= range.size; ++i) {
+            if (!Matches(range.data + i, range.size - i, glyph_renderer)) continue;
+            if (++matches > 1) {
+                result.reason = "ambiguous_glyph_text_renderer";
+                return result;
+            }
+            result.glyph_text_render_rva =
+                range.rva + static_cast<std::uint32_t>(i);
+        }
+    }
+    if (matches == 0) {
+        result.reason = "glyph_text_renderer_missing";
         return result;
     }
     result.ok = true;
