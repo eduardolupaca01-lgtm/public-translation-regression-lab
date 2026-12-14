@@ -128,7 +128,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGE_TEST_FAIL" }
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^(TestSiglusCSV|TestSiglusContains|TestSiglusRuntimeFiles|TestSiglusDetectEngine|TestSiglusFind|TestSiglusCount|TestSiglusPublish|TestSiglusUnique|TestSiglusWorker|TestSiglusLivePatchManifest|TestSiglusLiveInstall|TestSiglusLiveRestore|TestSiglusPackageX86PE|TestReadPackage|TestSiglusLiveStartup|TestSiglusLiveCache|TestSiglusMapRecord)' -count=1 -timeout=10m
+            python tools/run_go_tests_excluding_orphan.py -run '^(TestSiglusCSV|TestSiglusContains|TestSiglusRuntimeFiles|TestSiglusDetectEngine|TestSiglusFind|TestSiglusCount|TestSiglusPublish|TestSiglusUnique|TestSiglusWorker|TestSiglusLivePatchManifest|TestSiglusLiveInstall|TestSiglusLiveRestore|TestSiglusPackageX86PE|TestReadPackage|TestSiglusLiveStartup|TestSiglusLiveCache|TestSiglusMapRecord)' -count=1 -timeout=10m
             if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_GO_TEST_FAIL" }
           } finally { Pop-Location }
       - name: Exigir regresiones VX Ace y compilar helper antes de cargar pesos
@@ -161,7 +161,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_RPGXP_IPC_PREFLIGHT_FAIL" }
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run TestRPGXP -count=1
+            python tools/run_go_tests_excluding_orphan.py -run TestRPGXP -count=1
             if ($LASTEXITCODE -ne 0) { throw "IA_RPGXP_INSTALL_PREFLIGHT_FAIL" }
           } finally { Pop-Location }
       - name: Verify actual native helper launch and Ruby startup before downloading OPUS
@@ -180,7 +180,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_PLUGIN_REGRESSION_FAIL" }
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run "TestMZCompressedNativeDetectionAndInstallation|TestMZDetectionAndInstallation|TestHalva" -count=1
+            python tools/run_go_tests_excluding_orphan.py -run "TestMZCompressedNativeDetectionAndInstallation|TestMZDetectionAndInstallation|TestHalva" -count=1
             if ($LASTEXITCODE -ne 0) { throw "IA_R17_COMPRESSED_INSTALL_FAIL" }
           } finally { Pop-Location }
       - name: Validar Edge y CSP con respuestas sintéticas antes de cargar OPUS
@@ -224,7 +224,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_R44_RENDERER_SYNTAX" }
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^TestR44NWBinNativeUI$' -count=1 -v -timeout=8m
+            python tools/run_go_tests_excluding_orphan.py -run '^TestR44NWBinNativeUI$' -count=1 -v -timeout=8m
             if ($LASTEXITCODE -ne 0) { throw "IA_R44_NATIVE_UI_PREFLIGHT_FAIL" }
           } finally { Pop-Location }
       - name: Bloqueo si no se dispone de origen privado cifrado
@@ -435,7 +435,7 @@ jobs:
           $env:IA_SIGLUS_REAL_PACKAGE=$out
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^TestSiglusLiveRealPackageAssets$' -count=1 -v -timeout=10m
+            python tools/run_go_tests_excluding_orphan.py -run '^TestSiglusLiveRealPackageAssets$' -count=1 -v -timeout=10m
             if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
           } finally { Pop-Location }
           Write-Host "IA_SERVIDOR_EXISTENTE_ACTUALIZADO_CON_ADAPTADORES"
@@ -447,7 +447,7 @@ jobs:
           $env:IA_R44_REAL_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor.exe"
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^TestR44NWBinRealOPUS$' -count=1 -v -timeout=15m
+            python tools/run_go_tests_excluding_orphan.py -run '^TestR44NWBinRealOPUS$' -count=1 -v -timeout=15m
             if ($LASTEXITCODE -ne 0) { throw "IA_R44_NWBIN_REAL_OPUS_ACCEPTANCE_FAIL" }
           } finally { Pop-Location }
       - name: R44 offline JSON pilot - real packaged OPUS, independent copy, native NW.js paint
@@ -456,7 +456,7 @@ jobs:
           $env:IA_R44_REAL_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor.exe"
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^TestR44JSONPilotRealOPUS$' -count=1 -v -timeout=20m
+            python tools/run_go_tests_excluding_orphan.py -run '^TestR44JSONPilotRealOPUS$' -count=1 -v -timeout=20m
             if ($LASTEXITCODE -ne 0) { throw "IA_R44_JSON_REAL_OPUS_ACCEPTANCE_FAIL" }
           } finally { Pop-Location }
       - name: R44 direct JSON - real OPUS, original folder, native paint, exact restore and cache
@@ -465,7 +465,7 @@ jobs:
           $env:IA_R44_REAL_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor.exe"
           Push-Location servidor_v2
           try {
-            go test ./cmd/servidor -run '^TestR44JSONDirectRealOPUS$' -count=1 -v -timeout=24m
+            python tools/run_go_tests_excluding_orphan.py -run '^TestR44JSONDirectRealOPUS$' -count=1 -v -timeout=24m
             if ($LASTEXITCODE -ne 0) { throw "IA_R44_JSON_DIRECT_REAL_ACCEPTANCE_FAIL" }
           } finally { Pop-Location }
       - name: XP lab - actual packaged installer, installed launcher, OPUS and restore
