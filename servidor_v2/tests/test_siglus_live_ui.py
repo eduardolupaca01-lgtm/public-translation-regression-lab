@@ -21,6 +21,21 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("g_live.Submit(event.sequence, ia::siglus_live::TextRole::ui", hook)
         self.assertIn("WriteTextObjectString(string_slot, previous)", hook)
 
+    def test_selbtn_detection_counts_addmsg_and_text_render_before_cache_fast_paths(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        add_start = hook.index("void __fastcall CaptureAddMsg(")
+        add_end = hook.index("void __fastcall CaptureTextRender(", add_start)
+        add_msg = hook[add_start:add_end]
+        self.assertIn("RecordSelectionSourceSeen(event.text, event.length);", add_msg)
+        self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length);", add_msg)
+
+        render_end = hook.index("std::size_t BoundedWideLength(", add_end)
+        text_render = hook[add_end:render_end]
+        self.assertLess(
+            text_render.index("RecordSelectionSourceSeen(event.text, event.length);"),
+            text_render.index("g_live.IsKnownTranslation(event.text, event.length)"),
+        )
+
     def test_d3dx_draw_hooks_replace_rendered_text_without_changing_choice_indices(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         self.assertIn("kD3DXFontDrawTextASlot = 14", hook)
