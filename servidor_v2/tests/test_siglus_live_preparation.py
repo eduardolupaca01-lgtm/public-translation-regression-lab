@@ -113,7 +113,7 @@ class SiglusLivePreparationTests(unittest.TestCase):
             ], multiplier=0))
             self.assertTrue(_dat_contains_selbtn_anchors(unmasked))
 
-    def test_selbtn_anchors_accept_exported_kinds_one_two_and_three(self):
+    def test_selbtn_anchors_accept_exported_kinds_one_and_two(self):
         rows = [
             ["index", "kind", "original", "replacement"],
             ["1", "1", "Use something she likes", "Use something she likes"],
