@@ -24,6 +24,9 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("base + 0x278", hook)
         self.assertIn("base + 0x290", hook)
         self.assertIn("SELBTN_RUNTIME_HOOKS_READY", hook)
+        panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        self.assertIn("SetStatusOverlaySelectionCounters", panel)
+        self.assertIn("SELBTN LIVE:", panel)
 
     def test_choice_translation_replaces_the_existing_string_field_without_overlay(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
