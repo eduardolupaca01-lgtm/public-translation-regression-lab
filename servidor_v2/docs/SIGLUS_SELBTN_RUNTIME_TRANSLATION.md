@@ -12,7 +12,7 @@ Translate `SELBTN` choice labels on their first appearance by replacing the nati
 - `+0x278`
 - `+0x290`
 
-The engine uses the same substring-assignment routine for these fields while constructing/copying selection items. The runtime signature scanner verifies unique matches for:
+The engine uses the same substring-assignment routine for these fields while constructing/copying selection items. Each candidate is filtered for natural-language content; formatting-only strings, likely identifiers, and internal codes are left untouched. Short visible labels such as `OK`, `NO`, and `YES` remain eligible. The runtime signature scanner verifies unique matches for:
 
 - Selection item default constructor.
 - Selection item copy constructor.
