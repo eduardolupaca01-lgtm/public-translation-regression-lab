@@ -67,6 +67,15 @@ class SiglusLiveLauncherTests(unittest.TestCase):
             self.assertIn("patch_scene_pcks=False", content)
             self.assertIn("mismo botón", content)
 
+    def test_installer_messages_match_nonblocking_live_startup(self):
+        ui = (ROOT / "cmd" / "servidor" / "ui_siglus_windows.go").read_text(encoding="utf-8")
+        self.assertNotIn("Las opciones se prepararán antes de iniciar el motor", ui)
+        self.assertNotIn("preparará las opciones tipo 3 y restaurará Scene*.pck al cerrar el juego", ui)
+        self.assertNotIn("las opciones tipo 3 se prepararán con OPUS antes de iniciar el motor", ui)
+        self.assertIn("el motor abrirá sin esperar a OPUS", ui)
+        self.assertIn("las opciones, diálogos y textos visibles usarán la cola OPUS LIVE", ui)
+        self.assertIn('iaUTF16("Se instaló correctamente.")', ui)
+
     def test_dialogue_addmsg_hook_remains_asynchronous(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         start = hook.index("void __fastcall CaptureAddMsg(")
