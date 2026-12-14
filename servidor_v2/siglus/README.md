@@ -19,7 +19,7 @@ The selected, closed game folder must contain the Siglus engine executable and a
 - Japanese text is routed to OPUS Japanese-to-Spanish.
 - English text is routed to OPUS English-to-Spanish.
 - Mixed-language dialogue is classified per chunk, so Japanese and English fragments can use their respective models.
-- The text-map reader accepts kinds 1 (dialogue), 2 (speaker name), and 3 (other script/UI text) for cache preparation. In SIGLUS LIVE, kind-3 choices are extracted read-only in a background task with `patch_scene_pcks=False`; renderer hooks also capture visible option text through the internal `TextRender`, GDI, and D3DX paths.
+- The text-map reader accepts kinds 1 (dialogue), 2 (speaker name), and 3 (other script/UI text) for cache preparation. In SIGLUS LIVE, kind-3 choices are extracted read-only in a background task with `patch_scene_pcks=False`; renderer hooks also capture visible option text through the internal `TextRender`, `GetCharacterPlacementW/A`, GDI, Uniscribe, and D3DX paths.
 - Format placeholders, escape sequences, tags, line breaks and variables are protected and restored after translation.
 
 ## Limits and long games
@@ -46,7 +46,7 @@ A mod/overlay folder containing only SiglusEngine, Gameexe*.dat and loose g00/bm
 
 ## Current beta scope
 
-The current LIVE beta translates dialogue through the native `msg::add_msg` route and visible UI/choice text through the internal `TextRender`, GDI, and D3DX renderer hooks. Scene choices are extracted from `Scene*.pck` read-only in the background and sent through the same OPUS worker and SQLite memory; if an option appears before it is cached, the first draw remains original and the next normal repaint shows the accepted translation. The hook replaces only the drawn string and does not change the choice index or event action. The launcher does not wait for this background task and does not patch scene packages. G00/BMP images, audio, video, and UI paths not covered by the installed hooks are not declared translated. The beta still requires confirmation in the user's real game.
+The current LIVE beta translates dialogue through the native `msg::add_msg` route and visible UI/choice text through the internal `TextRender`, `GetCharacterPlacementW/A` glyph-layout hooks, GDI, Uniscribe, and D3DX renderer hooks. Scene choices are extracted from `Scene*.pck` read-only in the background and sent through the same OPUS worker and SQLite memory; if an option appears before it is cached, the first draw remains original and the next normal repaint shows the accepted translation. The hook replaces only the drawn string and does not change the choice index or event action. The launcher does not wait for this background task and does not patch scene packages. G00/BMP images, audio, video, and UI paths not covered by the installed hooks are not declared translated. The beta still requires confirmation in the user's real game.
 
 ## Build and attribution
 
