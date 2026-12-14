@@ -1551,11 +1551,8 @@ DWORD WINAPI CaptureGetCharacterPlacementW(
     // GetCharacterPlacement only prepares glyph ordering. The Rewrite method
     // rebuilds its draw buffer from the original source pointer, so replace
     // at the higher-level renderer and keep this API as a diagnostic counter.
-    ++g_gdi_hook_depth;
-    const DWORD result = g_get_character_placement_w_original(
+    return g_get_character_placement_w_original(
         dc, text, count, max_extent, results, flags);
-    --g_gdi_hook_depth;
-    return result;
 }
 
 DWORD WINAPI CaptureGetCharacterPlacementA(
@@ -1567,11 +1564,8 @@ DWORD WINAPI CaptureGetCharacterPlacementA(
             dc, text, count, max_extent, results, flags);
     }
     InterlockedIncrement(&g_gcp_calls);
-    ++g_gdi_hook_depth;
-    const DWORD result = g_get_character_placement_a_original(
+    return g_get_character_placement_a_original(
         dc, text, count, max_extent, results, flags);
-    --g_gdi_hook_depth;
-    return result;
 }
 
 HRESULT __fastcall CaptureGlyphTextRenderer(
