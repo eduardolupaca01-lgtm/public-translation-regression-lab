@@ -61,6 +61,15 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("FindGlyphTextRenderer(ranges)", hook)
         self.assertIn("MH_EnableHook(glyph_target)", hook)
 
+    def test_prewarmed_translation_is_counted_after_real_renderer_replacement(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        start = hook.index("void RecordGdiTextDisplayed(")
+        end = hook.index("DWORD WINAPI CaptureGetCharacterPlacementW(", start)
+        record = hook[start:end]
+        self.assertIn("g_live.MarkRendered(event.text, event.length);", record)
+        self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length);", record)
+        self.assertNotIn("if (!g_live.MarkRendered(event.text, event.length)) return;", record)
+
     def test_get_character_placement_hooks_are_diagnostic_only(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         start = hook.index("DWORD WINAPI CaptureGetCharacterPlacementW(")
