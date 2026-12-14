@@ -10,7 +10,7 @@ import (
 
 const iaSiglusProfileAuto = -1
 
-func iaCreateSiglusControls(ui *iaUI) {
+// SIGLUS LIVE installer contract: never gate game startup on scene prewarming.\nfunc iaCreateSiglusControls(ui *iaUI) {
 	h := ui.hwnd
 	ui.siglusInfo = iaControl(h, "STATIC", "1. Selecciona SiglusEngine.exe de la instalación completa y cerrada del juego SIGLUS:", 0, 230, 187, 780, 34, 0)
 	ui.siglusInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
