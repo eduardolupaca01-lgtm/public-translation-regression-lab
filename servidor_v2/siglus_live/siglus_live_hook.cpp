@@ -1581,8 +1581,7 @@ MsvcWString32* __fastcall CaptureMsvcWStringAssign(
             DepthGuard() { ++g_selection_item_assign_depth; }
             ~DepthGuard() { --g_selection_item_assign_depth; }
         } depth_guard;
-        auto* result = g_original_msvc_wstring_assign_substr(
-            self, translated_source.get(), 0, -1);
+        auto* result = g_original_msvc_wstring_assign_substr(self, translated_source.get(), 0, -1);
         g_selection_item_text_translated.fetch_add(1, std::memory_order_relaxed);
         RecordSelectionTranslationDisplayed(original, translated);
         PublishSelectionItemCounters();
