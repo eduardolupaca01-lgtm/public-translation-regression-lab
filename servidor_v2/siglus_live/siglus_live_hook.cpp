@@ -18,6 +18,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #if !defined(_M_IX86)
@@ -854,12 +855,7 @@ HRESULT WINAPI CaptureScriptStringAnalyse(
 
     if (SUCCEEDED(result) && replace && analysis) {
         void* key = nullptr;
-        __try {
-            key = *analysis;
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            key = nullptr;
-        }
-        if (key) {
+        if (ReadMemory(analysis, &key, sizeof(key)) && key) {
             std::wstring source;
             source.resize(length);
             if (ReadMemory(text, source.data(), length * sizeof(wchar_t))) {
@@ -904,13 +900,7 @@ HRESULT WINAPI CaptureScriptStringOut(
 HRESULT WINAPI CaptureScriptStringFree(void** analysis) {
     if (!g_script_string_free_original) return E_FAIL;
     void* key = nullptr;
-    if (analysis) {
-        __try {
-            key = *analysis;
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            key = nullptr;
-        }
-    }
+    if (analysis) ReadMemory(analysis, &key, sizeof(key));
     const HRESULT result = g_script_string_free_original(analysis);
     if (key) {
         AcquireSRWLockExclusive(&g_uniscribe_event_lock);
