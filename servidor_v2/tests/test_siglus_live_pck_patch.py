@@ -195,7 +195,7 @@ class SiglusLivePckPatchTests(unittest.TestCase):
             self.assertEqual(scene.read_bytes(), external)
             self.assertTrue(manifest_path.exists())
 
-    def test_live_launcher_prepares_type3_options_and_restores_pcks(self):
+    def test_live_launcher_uses_background_read_only_scene_choice_preparation(self):
         worker = (REPO_ROOT / "servidor_v2" / "worker" / "IATraductora.py").read_text(
             encoding="utf-8"
         )
@@ -209,30 +209,35 @@ class SiglusLivePckPatchTests(unittest.TestCase):
                  "siglus_countdown.h").read_text(encoding="utf-8")
         bridge = (REPO_ROOT / "servidor_v2" / "siglus_live" /
                   "pipe_bridge.h").read_text(encoding="utf-8")
+        go = (REPO_ROOT / "servidor_v2" / "cmd" / "servidor" /
+              "siglus_live.go").read_text(encoding="utf-8")
 
-        self.assertIn("--siglus-live-prelaunch", worker)
-        self.assertIn("if args.siglus_live_prelaunch:", worker)
-        self.assertIn("prewarm_siglus_scenes(", worker)
-        self.assertIn("only_kinds={3}", worker)
-        self.assertIn("patch_scene_pcks=True", worker)
-        self.assertIn("choice_pending_total", preparation)
-        self.assertNotIn(
-            "if patch_scene_pcks and not _SELBTN_PROFILE_ANCHORS.issubset(choice_sources_found)",
-            preparation,
-        )
+        self.assertIn("prewarm_siglus_scenes(", runtime)
+        self.assertIn("only_kinds={3}", runtime)
+        self.assertIn("patch_scene_pcks=False", runtime)
+        self.assertIn("live_waiting.set()", runtime)
+        self.assertIn("if live_waiting.is_set()", runtime)
         self.assertIn("references.sort(key=lambda item: (item[\"file_index\"], item[\"row\"]))",
                       preparation)
-        self.assertIn("RunSiglusPrelaunch(worker, cli, engine, cache_root, patch_root)", launcher)
-        self.assertIn("RestoreScenePackBackups(worker, engine, patch_root)", launcher)
-        self.assertIn("SIGLUS_LIVE_PCK_RESTORED", launcher)
-        self.assertIn("IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", launcher)
-        self.assertIn("IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", launcher)
-        self.assertIn("SetStatusOverlayPckCounters", hook)
-        self.assertIn("SELBTN PCK:", panel)
-        self.assertIn("run_named_pipe_client(pipe_name, translate_one", runtime)
-        self.assertIn("queue_.push_back({static_cast<DWORD>(sequence), key});", bridge)
-        self.assertNotIn("priority", bridge.lower())
 
+        self.assertNotIn("RunSiglusPrelaunch", launcher)
+        self.assertNotIn("ReadScenePatchCounters", launcher)
+        self.assertNotIn("IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", launcher)
+        self.assertNotIn("SIGLUS_LIVE_PCK_RESTORED", launcher)
+        self.assertIn("IA_SIGLUS_LIVE_CLI", launcher)
+        self.assertIn("IA_SIGLUS_LIVE_GAME_ENGINE", launcher)
+        self.assertIn("RestoreScenePackBackups(worker, engine, patch_root)", launcher)
+
+        self.assertIn("args.siglus_live_cli is None", worker)
+        self.assertIn("args.siglus_live_engine is None", worker)
+        self.assertIn("--siglus-live-cli", bridge)
+        self.assertIn("--siglus-live-engine", bridge)
+        self.assertIn("WorkerReadyMonitorThread", hook)
+        self.assertNotIn("LoadPckPatchCounters", hook)
+        self.assertIn("SELBTN LIVE:", panel)
+        self.assertNotIn("SELBTN PCK:", panel)
+        self.assertIn("return s.hookInstalled", go)
+        self.assertNotIn('return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_READY")', go)
 
 if __name__ == "__main__":
     unittest.main()
