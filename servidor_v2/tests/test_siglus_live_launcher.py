@@ -30,7 +30,7 @@ class SiglusLiveLauncherTests(unittest.TestCase):
         self.assertIn("patched != translated", prelaunch)
         self.assertNotIn("pending <= 0", prelaunch)
         self.assertIn("patched_scenes <= 0", prelaunch)
-        self.assertIn("IA_SIGLUS_PRELAUNCH_NO_OPTIONS", prelaunch)
+        self.assertIn("IA_SIGLUS_PRELAUNCH_ALREADY_TRANSLATED", prelaunch)
 
     def test_prelaunch_allows_choices_already_in_spanish_without_patching(self):
         source = WORKER.read_text(encoding="utf-8")
