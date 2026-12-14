@@ -12,7 +12,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn('L"use something she likes"', filter_header)
         self.assertIn('L"use something she dislikes"', filter_header)
         self.assertIn("SelbtnSourceIndex", hook)
-        self.assertIn("RecordSelectionSourceSeen(event.text, event.length)", hook)
+        self.assertIn("RecordSelectionSourceSeenOnce(event.text, event.length)", hook)
         self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length)", hook)
         self.assertIn("CaptureGlyphTextRenderer", hook)
         self.assertIn("FindGlyphTextRenderer", hook)
@@ -33,13 +33,13 @@ class SiglusLiveUiTests(unittest.TestCase):
         add_start = hook.index("void __fastcall CaptureAddMsg(")
         add_end = hook.index("void __fastcall CaptureTextRender(", add_start)
         add_msg = hook[add_start:add_end]
-        self.assertIn("RecordSelectionSourceSeen(event.text, event.length);", add_msg)
+        self.assertIn("RecordSelectionSourceSeenOnce(event.text, event.length);", add_msg)
         self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length);", add_msg)
 
         render_end = hook.index("std::size_t BoundedWideLength(", add_end)
         text_render = hook[add_end:render_end]
         self.assertLess(
-            text_render.index("RecordSelectionSourceSeen(event.text, event.length);"),
+            text_render.index("RecordSelectionSourceSeenOnce(event.text, event.length);"),
             text_render.index("g_live.IsKnownTranslation(event.text, event.length)"),
         )
 
