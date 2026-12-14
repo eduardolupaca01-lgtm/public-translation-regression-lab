@@ -334,4 +334,74 @@ inline const char* RoleName(TextRole role) {
     }
 }
 
+
+struct SiglusSelectionHookScanResult {
+    std::uintptr_t item_ctor{};
+    std::uintptr_t item_copy_ctor{};
+    std::uintptr_t item_dtor{};
+    std::uintptr_t wstring_assign_substr{};
+    std::size_t item_ctor_matches{};
+    std::size_t item_copy_ctor_matches{};
+    std::size_t item_dtor_matches{};
+    std::size_t wstring_assign_matches{};
+
+    bool complete() const noexcept {
+        return item_ctor != 0 && item_copy_ctor != 0 && item_dtor != 0 &&
+               wstring_assign_substr != 0 &&
+               item_ctor_matches == 1 && item_copy_ctor_matches == 1 &&
+               item_dtor_matches == 1 && wstring_assign_matches == 1;
+    }
+};
+
+// Runtime path for SIGLUS SELBTN choice items. These signatures identify the
+// item lifecycle and MSVC wstring substring-assignment routine in the
+// supported 32-bit Steam engine. Relative branch displacement in the default
+// item constructor is wildcarded; all other bytes are fixed.
+inline SiglusSelectionHookScanResult FindSelectionHookTargets(
+    const std::uint8_t* image, std::size_t image_size) {
+    static constexpr std::uint8_t item_ctor_pattern[] = {
+        0x55,0x8B,0xEC,0x83,0xEC,0x1C,0x53,0x56,0x57,0x33,
+        0xFF,0x33,0xC0,0x39,0x7D,0x0C,0x8B,0xF1,0x0F,0x84,
+        0x00,0x00,0x00,0x00,0x8B,0x45,0x08,0x8B,0x0C,0x38
+    };
+    static constexpr char item_ctor_mask[] =
+        "xxxxxxxxxxxxxxxxxxxx????xxxxxx";
+    static constexpr std::uint8_t item_copy_pattern[] = {
+        0x55,0x8B,0xEC,0x83,0xEC,0x20,0x53,0x56,0x57,0x8B,
+        0xF9,0x33,0xF6,0x8B,0x45,0x08,0x8B,0x48,0x14,0x83,
+        0xF9,0x08,0x72,0x04
+    };
+    static constexpr char item_copy_mask[] = "xxxxxxxxxxxxxxxxxxxxxxxx";
+    static constexpr std::uint8_t item_dtor_pattern[] = {
+        0x55,0x8B,0xEC,0x83,0xEC,0x18,0x53,0x56,0x57,0x8B,
+        0xF9,0x33,0xC0,0x89,0x45,0xE8,0x8B,0x4F,0x14,0x83,0xF9,0x08
+    };
+    static constexpr char item_dtor_mask[] = "xxxxxxxxxxxxxxxxxxxxxx";
+    static constexpr std::uint8_t wstring_assign_pattern[] = {
+        0x55,0x8B,0xEC,0x83,0xEC,0x0C,0x53,0x56,0x57,0x8B,
+        0xF9,0x8B,0x45,0x08,0x8B,0x70,0x10,0x8B,0x45,0x0C,
+        0x8B,0x4D,0x10
+    };
+    static constexpr char wstring_assign_mask[] = "xxxxxxxxxxxxxxxxxxxxxxx";
+
+    SiglusSelectionHookScanResult result{};
+    const auto ctor = FindUniquePattern(image, image_size, item_ctor_pattern,
+                                        item_ctor_mask, sizeof(item_ctor_pattern));
+    const auto copy_ctor = FindUniquePattern(image, image_size, item_copy_pattern,
+                                             item_copy_mask, sizeof(item_copy_pattern));
+    const auto dtor = FindUniquePattern(image, image_size, item_dtor_pattern,
+                                         item_dtor_mask, sizeof(item_dtor_pattern));
+    const auto assign = FindUniquePattern(image, image_size, wstring_assign_pattern,
+                                          wstring_assign_mask, sizeof(wstring_assign_pattern));
+    result.item_ctor = ctor.address;
+    result.item_ctor_matches = ctor.matches;
+    result.item_copy_ctor = copy_ctor.address;
+    result.item_copy_ctor_matches = copy_ctor.matches;
+    result.item_dtor = dtor.address;
+    result.item_dtor_matches = dtor.matches;
+    result.wstring_assign_substr = assign.address;
+    result.wstring_assign_matches = assign.matches;
+    return result;
+}
+
 } // namespace ia::siglus_live
