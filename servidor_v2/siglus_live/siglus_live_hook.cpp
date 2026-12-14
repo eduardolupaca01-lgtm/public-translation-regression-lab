@@ -48,7 +48,7 @@ struct CaptureEvent {
 using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
 using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
 using GlyphTextRendererFunction = HRESULT(__thiscall*)(
-    void*, const void*, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
+    void*, void*, const void*, int, DWORD, DWORD, DWORD, DWORD, DWORD);
 using TextOutWFunction = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
 using TextOutAFunction = BOOL(WINAPI*)(HDC, int, int, LPCSTR, int);
 using ExtTextOutWFunction = BOOL(WINAPI*)(
@@ -1590,13 +1590,12 @@ DWORD WINAPI CaptureGetCharacterPlacementA(
 }
 
 HRESULT __fastcall CaptureGlyphTextRenderer(
-    void* self, void* /*edx*/, const void* text, int count,
-    DWORD arg3, DWORD flags, DWORD arg5, DWORD arg6, DWORD is_wide,
-    DWORD arg8) {
+    void* self, void* /*edx*/, void* context, const void* text, int count,
+    DWORD arg4, DWORD flags, DWORD arg6, DWORD is_wide, DWORD arg8) {
     if (!g_glyph_text_renderer_original) return E_FAIL;
     if (g_gdi_hook_depth != 0) {
         return g_glyph_text_renderer_original(
-            self, text, count, arg3, flags, arg5, arg6, is_wide, arg8);
+            self, context, text, count, arg4, flags, arg6, is_wide, arg8);
     }
 
     const void* draw_text = text;
@@ -1635,7 +1634,7 @@ HRESULT __fastcall CaptureGlyphTextRenderer(
     InterlockedIncrement(&g_glyph_text_renderer_calls);
     ++g_gdi_hook_depth;
     const HRESULT result = g_glyph_text_renderer_original(
-        self, draw_text, draw_count, arg3, flags, arg5, arg6, is_wide, arg8);
+        self, context, draw_text, draw_count, arg4, flags, arg6, is_wide, arg8);
     --g_gdi_hook_depth;
 
     if (replaced && SUCCEEDED(result)) {
