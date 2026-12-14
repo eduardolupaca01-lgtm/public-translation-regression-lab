@@ -6,7 +6,6 @@ on:
       - feature/servidor-multimotor-clean-20261202
       - feat/servidor-siglus-beta-20261210
       - feature/siglus-live-ra01-probe
-      - fix/ra16-siglus-live-beta-20261211
 
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
@@ -754,7 +753,7 @@ jobs:
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
       - name: Publicar Servidor.exe beta experimental SIGLUS LIVE para probar
-        if: github.event_name == 'push' && (github.ref_name == 'feature/siglus-live-ra01-probe' || github.ref_name == 'fix/ra16-siglus-live-beta-20261211')
+        if: (github.event_name == 'push' && github.ref_name == 'feature/siglus-live-ra01-probe') || (github.event_name == 'pull_request' && github.head_ref == 'fix/ra16-siglus-live-beta-20261211')
         shell: pwsh
         run: |
           $exe=Join-Path $env:RUNNER_TEMP "Servidor.exe"
@@ -775,7 +774,7 @@ jobs:
       # Encrypted experimental Siglus beta; no game resources are bundled.
       # Publish only after the real-model and source-preservation gates.
       - name: Cifrar candidato beta experimental Siglus
-        if: github.event_name == 'push' && (github.ref_name == 'feature/siglus-live-ra01-probe' || github.ref_name == 'fix/ra16-siglus-live-beta-20261211')
+        if: (github.event_name == 'push' && github.ref_name == 'feature/siglus-live-ra01-probe') || (github.event_name == 'pull_request' && github.head_ref == 'fix/ra16-siglus-live-beta-20261211')
         shell: pwsh
         run: |
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_CIFRADO_CLAVE_FALTANTE" }
@@ -795,7 +794,7 @@ jobs:
           $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
           "$sha  Servidor-Siglus-Beta-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
       - name: Entregar candidato beta experimental Siglus cifrado
-        if: github.event_name == 'push' && (github.ref_name == 'feature/siglus-live-ra01-probe' || github.ref_name == 'fix/ra16-siglus-live-beta-20261211')
+        if: (github.event_name == 'push' && github.ref_name == 'feature/siglus-live-ra01-probe') || (github.event_name == 'pull_request' && github.head_ref == 'fix/ra16-siglus-live-beta-20261211')
         uses: actions/upload-artifact@v6
         with:
           name: SERVIDOR-SIGLUS-BETA-WINDOWS-X64-CIFRADO
