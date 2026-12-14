@@ -857,17 +857,24 @@ HRESULT WINAPI CaptureScriptStringAnalyse(
     if (SUCCEEDED(result) && replace && analysis) {
         void* key = nullptr;
         if (ReadMemory(analysis, &key, sizeof(key)) && key) {
-            std::wstring source;
-            source.resize(length);
-            if (ReadMemory(text, source.data(), length * sizeof(wchar_t))) {
-                AcquireSRWLockExclusive(&g_uniscribe_event_lock);
-                if (g_uniscribe_events.size() < 4096 ||
-                    g_uniscribe_events.find(key) != g_uniscribe_events.end()) {
-                    g_uniscribe_events[key] = UniscribeRenderEvent{
-                        std::move(source), true, false
-                    };
+            try {
+                std::wstring source;
+                source.resize(length);
+                if (ReadMemory(text, source.data(), length * sizeof(wchar_t))) {
+                    AcquireSRWLockExclusive(&g_uniscribe_event_lock);
+                    try {
+                        if (g_uniscribe_events.size() < 4096 ||
+                            g_uniscribe_events.find(key) != g_uniscribe_events.end()) {
+                            g_uniscribe_events.insert_or_assign(key,
+                                UniscribeRenderEvent{std::move(source), true, false});
+                        }
+                    } catch (...) {
+                        // Diagnostics must never disrupt the game's render thread.
+                    }
+                    ReleaseSRWLockExclusive(&g_uniscribe_event_lock);
                 }
-                ReleaseSRWLockExclusive(&g_uniscribe_event_lock);
+            } catch (...) {
+                // A failed bookkeeping allocation must not affect text rendering.
             }
         }
     }
@@ -878,6 +885,10 @@ HRESULT WINAPI CaptureScriptStringOut(
     void* analysis, int x, int y, UINT options, const RECT* rect,
     int min_selection, int max_selection, BOOL disabled) {
     if (!g_script_string_out_original) return E_FAIL;
+    if (g_gdi_hook_depth != 0) {
+        return g_script_string_out_original(
+            analysis, x, y, options, rect, min_selection, max_selection, disabled);
+    }
     ++g_gdi_hook_depth;
     const HRESULT result = g_script_string_out_original(
         analysis, x, y, options, rect, min_selection, max_selection, disabled);
@@ -886,11 +897,15 @@ HRESULT WINAPI CaptureScriptStringOut(
     if (SUCCEEDED(result) && analysis) {
         std::wstring source;
         AcquireSRWLockExclusive(&g_uniscribe_event_lock);
-        const auto found = g_uniscribe_events.find(analysis);
-        if (found != g_uniscribe_events.end() &&
-            found->second.translated && !found->second.displayed) {
-            found->second.displayed = true;
-            source = found->second.source;
+        try {
+            const auto found = g_uniscribe_events.find(analysis);
+            if (found != g_uniscribe_events.end() &&
+                found->second.translated && !found->second.displayed) {
+                found->second.displayed = true;
+                source = found->second.source;
+            }
+        } catch (...) {
+            // A failed diagnostics copy must not affect the game's draw call.
         }
         ReleaseSRWLockExclusive(&g_uniscribe_event_lock);
         if (!source.empty()) RecordGdiTextDisplayed(source.c_str(), source.size());
@@ -900,6 +915,7 @@ HRESULT WINAPI CaptureScriptStringOut(
 
 HRESULT WINAPI CaptureScriptStringFree(void** analysis) {
     if (!g_script_string_free_original) return E_FAIL;
+    if (g_gdi_hook_depth != 0) return g_script_string_free_original(analysis);
     void* key = nullptr;
     if (analysis) ReadMemory(analysis, &key, sizeof(key));
     const HRESULT result = g_script_string_free_original(analysis);
