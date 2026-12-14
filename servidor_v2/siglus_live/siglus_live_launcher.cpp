@@ -535,8 +535,9 @@ bool RunSiglusPrelaunch(const std::wstring& worker, const std::wstring& cli,
         L" --siglus-live-cli " + QuoteArgument(cli) +
         L" --siglus-cache-root " + QuoteArgument(cache_root) +
         L" --siglus-live-patch-root " + QuoteArgument(patch_root);
-    // Scene extraction/repack can be expensive for large visual novels. Keep
-    // the wait bounded, and restore every already-patched PCK if it expires.
+    // Prewarm every discovered choice into the live SQLite cache before the
+    // first selection draw. The preparation step must not rewrite Scene*.pck.
+    // Keep the wait bounded so a damaged game cannot hold the launcher forever.
     return RunWorkerCommand(worker, arguments, 60UL * 60UL * 1000UL);
 }
 
@@ -640,8 +641,8 @@ int wmain(int argc, wchar_t** argv) {
         if (!restored) std::wcerr << L"SIGLUS_LIVE_PCK_RESTORE_FAILED\n";
         if (installed_mode) MessageBoxW(nullptr,
             restored
-                ? L"No se pudieron preparar y verificar las opciones del juego con OPUS. El juego no se inició y las escenas originales fueron restauradas."
-                : L"Falló la preparación de opciones y también su restauración. No abras el juego hasta revisar el diagnóstico.",
+                ? L"No se pudieron preparar todas las opciones con OPUS. El juego no se inició y los recursos originales permanecen intactos."
+                : L"Falló la preparación de opciones y la limpieza de una instalación anterior. No abras el juego hasta revisar el diagnóstico.",
             L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
     }
