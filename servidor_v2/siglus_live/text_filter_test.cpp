@@ -28,7 +28,8 @@ int main() {
             std::wcslen(option_likes_formatted)) == 0 &&
         ia::siglus_live::SelbtnSourceIndex(option_dislikes_tagged,
             std::wcslen(option_dislikes_tagged)) == 1 &&
-        ia::siglus_live::SelbtnSourceIndex(L"Use something she dislikes more",\n            std::wcslen(L"Use something she dislikes more")) == -1;
+        ia::siglus_live::SelbtnSourceIndex(L"Use something she dislikes more",
+            std::wcslen(L"Use something she dislikes more")) == -1;
 
     const bool quoted_prose_kept =
         HasTranslatableText(L"\"texto\"", 7) &&
