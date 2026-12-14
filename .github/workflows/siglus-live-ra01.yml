@@ -10,13 +10,6 @@ on:
       - "servidor_v2/siglus_live/**"
       - "servidor_v2/cmd/servidor/**"
       - "servidor_v2/unity_ra/**"
-      - "servidor_v2/tools/apply_*.py"
-      - "servidor_v2/tools/flash_ra16_overlay/**"
-      - "servidor_v2/flash_ra/**"
-      - "servidor_v2/worker/flash_ra*.py"
-      - "servidor_v2/tests/test_flash_ra16.py"
-      - "servidor_v2/tools/test_flash_ra16_mixed.py"
-      - "servidor_v2/docs/FLASH_RA16_EXPERIMENTAL.md"
       - "servidor_v2/cmd/servidor/siglus_live_install_test.go"
       - "servidor_v2/worker/IATraductora.py"
       - "servidor_v2/worker/siglus_live*.py"
@@ -38,13 +31,6 @@ on:
       - "servidor_v2/siglus_live/**"
       - "servidor_v2/cmd/servidor/**"
       - "servidor_v2/unity_ra/**"
-      - "servidor_v2/tools/apply_*.py"
-      - "servidor_v2/tools/flash_ra16_overlay/**"
-      - "servidor_v2/flash_ra/**"
-      - "servidor_v2/worker/flash_ra*.py"
-      - "servidor_v2/tests/test_flash_ra16.py"
-      - "servidor_v2/tools/test_flash_ra16_mixed.py"
-      - "servidor_v2/docs/FLASH_RA16_EXPERIMENTAL.md"
       - "servidor_v2/cmd/servidor/siglus_live_install_test.go"
       - "servidor_v2/worker/IATraductora.py"
       - "servidor_v2/worker/siglus_live*.py"
@@ -90,11 +76,6 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Compose the existing multi-engine source overlays before shared Go tests
-        shell: pwsh
-        run: |
-          python servidor_v2/tools/apply_flash_ra16.py
-          if ($LASTEXITCODE -ne 0) { throw "IA_MULTIENGINE_SOURCE_COMPOSITION_FAIL" }
       - uses: actions/setup-go@v5
         with:
           go-version-file: servidor_v2/go.mod
