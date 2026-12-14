@@ -61,6 +61,30 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertNotIn("SELBTN PCK:", panel)
         self.assertNotIn("LoadPckPatchCounters", hook)
 
+    def test_get_character_placement_hooks_capture_full_strings_before_glyph_rendering(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("GetCharacterPlacementWFunction", hook)
+        self.assertIn("GetCharacterPlacementAFunction", hook)
+        self.assertIn("CaptureGetCharacterPlacementW", hook)
+        self.assertIn("CaptureGetCharacterPlacementA", hook)
+        self.assertIn('InstallGdiExport(gdi, "GetCharacterPlacementW"', hook)
+        self.assertIn('InstallGdiExport(gdi, "GetCharacterPlacementA"', hook)
+        self.assertIn("CaptureGdiText(text, length, true, translated)", hook)
+        self.assertIn("translated.size() <= length", hook)
+        self.assertIn("AnsiToWideText(text, static_cast<std::size_t>(count), wide)", hook)
+        self.assertIn("WideToAnsiText(translated, ansi)", hook)
+        self.assertIn("RecordGdiTextDisplayed(text, length)", hook)
+        self.assertIn("g_gcp_calls", hook)
+
+    def test_f10_reports_gcp_hook_state_and_call_count(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        self.assertIn("g_gcp_text_hook_installed", hook)
+        self.assertIn("GetCharacterPlacementW", hook)
+        self.assertIn("GetCharacterPlacementA", hook)
+        self.assertIn("GCP: llamadas", panel)
+        self.assertIn("Activo + UI/GCP/USP10", panel)
+
     def test_uniscribe_hooks_translate_full_text_before_script_shaping(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         start = hook.index("HRESULT WINAPI CaptureScriptStringAnalyse(")
