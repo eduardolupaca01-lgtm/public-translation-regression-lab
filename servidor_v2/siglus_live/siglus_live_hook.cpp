@@ -135,6 +135,7 @@ volatile LONG g_uniscribe_install_lock = 0;
 volatile LONG g_uniscribe_text_hook_installed = 0;
 volatile LONG g_gcp_text_hook_installed = 0;
 volatile LONG g_gcp_calls = 0;
+volatile LONG g_selbtn_displayed_once[2] = {0, 0};
 volatile LONG g_d3dx_create_hooks_installed = 0;
 volatile LONG g_d3dx_text_hook_installed = 0;
 volatile LONG g_d3dx_install_lock = 0;
@@ -346,6 +347,15 @@ void RecordSelectionTranslationDisplayed(const wchar_t* source, std::size_t leng
     WriteStatus("selbtn_translation_displayed",
         "selection_translation_returned_by_shared_opus_cache", 0, 0);
 }
+
+void RecordSelectionTranslationDisplayedOnce(const wchar_t* source,
+                                             std::size_t length) {
+    const int index = SelectionSourceIndex(source, length);
+    if (index < 0 || index >= 2) return;
+    if (InterlockedCompareExchange(&g_selbtn_displayed_once[index], 1, 0) != 0) return;
+    RecordSelectionTranslationDisplayed(source, length);
+}
+
 
 
 bool ReadEngineString(const void* object, CaptureEvent& event) {
@@ -629,7 +639,7 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
             ReplacementString replacement;
             if (g_original && replacement.Initialize(translated)) {
                 event.translated = 1;
-                RecordSelectionTranslationDisplayed(event.text, event.length);
+                RecordSelectionTranslationDisplayedOnce(event.text, event.length);
                 InterlockedIncrement(&g_displayed);
                 RefreshStatusOverlay();
                 QueueCapture(event);
@@ -694,7 +704,7 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
                 event.translated = 1;
                 InterlockedIncrement(&g_ui_displayed);
                 InterlockedIncrement(&g_displayed);
-                RecordSelectionTranslationDisplayed(event.text, event.length);
+                RecordSelectionTranslationDisplayedOnce(event.text, event.length);
                 QueueCapture(event);
                 RefreshStatusOverlay();
             }
@@ -840,7 +850,7 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
     // (there is no pending LIVE request to acknowledge), but the draw still
     // happened and must be counted in F10.
     g_live.MarkRendered(event.text, event.length);
-    RecordSelectionTranslationDisplayed(event.text, event.length);
+    RecordSelectionTranslationDisplayedOnce(event.text, event.length);
     InterlockedIncrement(&g_ui_displayed);
     InterlockedIncrement(&g_displayed);
     QueueCapture(event);
