@@ -72,3 +72,10 @@ El registro de diagnóstico guarda metadatos y códigos estables, no el contenid
 - Imágenes G00/BMP y subtítulos de vídeo OMV/KFX son recursos rasterizados separados y no se traducen con los hooks de texto.
 - La compilación y las pruebas automatizadas verifican contratos, captura, cola OPUS, integridad de paquetes y arranque; la compatibilidad visual definitiva debe confirmarse con el juego real y su diagnóstico F10.
 
+
+
+## Rewrite Steam: punto real de sustitución de las opciones
+
+Para el ejecutable Rewrite Steam x86 verificado, `GetCharacterPlacementW/A` solo prepara el orden de glifos. El motor vuelve a leer el puntero de texto original después de esa llamada, así que esos hooks se usan como contadores de diagnóstico y no modifican sus argumentos.
+
+La sustitución se hace en el renderer interno de texto de Rewrite, localizado mediante una firma PE única. El hook recibe el puntero y el recuento de caracteres, consulta la caché/cola OPUS y llama al renderer original con un puntero temporal traducido y su longitud. No modifica la cadena almacenada por el juego ni las acciones de los botones. F10 muestra `RENDER: llamadas` y `GCP: llamadas`; el estado esperado con todos los hooks activos es `Activo + UI/RENDER/GCP/USP10`.
