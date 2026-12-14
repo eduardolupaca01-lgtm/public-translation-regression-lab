@@ -56,6 +56,17 @@ class SiglusLiveLauncherTests(unittest.TestCase):
         self.assertIn("return s.hookInstalled", go)
         self.assertNotIn('return errors.New("IA_SIGLUS_LIVE_WORKER_NOT_READY")', go)
 
+    def test_distribution_docs_do_not_describe_prelaunch_or_pck_patching(self):
+        workflow = (ROOT.parent / ".github" / "workflows" /
+                    "servidor-v2-real-ia-windows.yml").read_text(encoding="utf-8")
+        readme = (NATIVE / "README.md").read_text(encoding="utf-8")
+        for content in (workflow, readme):
+            self.assertNotIn("preparación previa de Scene*.pck", content)
+            self.assertNotIn("el prelaunch", content)
+            self.assertNotIn("SELBTN PCK", content)
+            self.assertIn("patch_scene_pcks=False", content)
+            self.assertIn("mismo botón", content)
+
     def test_dialogue_addmsg_hook_remains_asynchronous(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         start = hook.index("void __fastcall CaptureAddMsg(")
