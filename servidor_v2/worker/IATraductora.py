@@ -154,6 +154,10 @@ def native_quality_reason(lang,original,output):
         return value[:left],value[right:]
     if lang=="ja" and edges(original)!=edges(output):
         return "IA_QUALITY_NATIVE_DELIMITERS"
+    # Quotation marks are native formatting tokens in Siglus. Keep their
+    # exact sequence outside OPUS so a model cannot drop a closing quote.
+    if _SIGLUS_QUOTE_RE.findall(original)!=_SIGLUS_QUOTE_RE.findall(output):
+        return "IA_QUALITY_NATIVE_QUOTES"
     return None
 
 class TranslationMemory:
@@ -165,26 +169,19 @@ class TranslationMemory:
         directory=root/"cache"
         if root.is_symlink() or directory.is_symlink():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
-        if namespace == "Rpg":
-            # Preserve the pre-existing RPG/MV/MZ/VX Ace memory behavior exactly.
-            directory.mkdir(mode=0o700,exist_ok=True)
-        else:
-            try:
-                directory.mkdir(mode=0o700,parents=True,exist_ok=True)
-            except OSError as exc:
-                raise RuntimeError("IA_SIGLUS_CACHE_DIR_CREATE_FAIL") from exc
+        try:
+            directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+        except OSError as exc:
+            raise RuntimeError("IA_SIGLUS_CACHE_DIR_CREATE_FAIL") from exc
         if directory.is_symlink() or not directory.is_dir():
             raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
         filename=directory/"translation-memory-v2.sqlite3"
         if filename.is_symlink() or (filename.exists() and not filename.is_file()):
             raise RuntimeError("IA_CACHE_ARCHIVO_AJENO")
-        if namespace == "Rpg":
+        try:
             self.db=sqlite3.connect(str(filename),timeout=7,check_same_thread=False)
-        else:
-            try:
-                self.db=sqlite3.connect(str(filename),timeout=7,check_same_thread=False)
-            except (OSError,sqlite3.Error) as exc:
-                raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_OPEN_FAIL") from exc
+        except (OSError,sqlite3.Error) as exc:
+            raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_OPEN_FAIL") from exc
         self.lock=threading.RLock()
         try:
             self.db.execute("PRAGMA journal_mode=WAL")
@@ -196,8 +193,6 @@ class TranslationMemory:
             self.db.commit()
         except (OSError,sqlite3.Error) as exc:
             self.db.close()
-            if namespace == "Rpg":
-                raise
             raise RuntimeError("IA_SIGLUS_CACHE_SQLITE_SCHEMA_FAIL") from exc
     def get(self,key,lang,text):
         with self.lock:
@@ -218,6 +213,7 @@ class TranslationMemory:
         return True
     def close(self):
         with self.lock:self.db.close()
+
 
 # Siglus is a whole-game workflow: the 100,000-character guard is per extracted
 # DAT string, never for the game. Each string is split at sentence/word
@@ -319,16 +315,6 @@ _SIGLUS_PLACEHOLDER_RE=re.compile(
     r"[\"“”«»「」『』]|\{[^{}\r\n]{1,80}\}|<[^<>\r\n]{1,80}>"
 )
 _SIGLUS_QUOTE_RE=re.compile(r"[\"“”«»「」『』]")
-
-
-def siglus_native_quality_reason(language, source, translated):
-    """Apply shared translation checks plus SIGLUS-only quote preservation."""
-    reason = native_quality_reason(language, source, translated)
-    if reason:
-        return reason
-    if _SIGLUS_QUOTE_RE.findall(source) != _SIGLUS_QUOTE_RE.findall(translated):
-        return "IA_QUALITY_NATIVE_QUOTES"
-    return None
 _SIGLUS_KANA_RE=re.compile(r"[\u3040-\u30ff\uff66-\uff9f]")
 _SIGLUS_HAN_RE=re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _SIGLUS_LATIN_RE=re.compile(r"[A-Za-z]")
@@ -661,7 +647,7 @@ def translate_siglus_batch(neural,memory,items):
                     piece["error"]="IA_QUALITY_ALL_CANDIDATES_REJECTED"
                     continue
                 translated=candidate
-                reason=siglus_native_quality_reason(lang,piece["source"],translated)
+                reason=native_quality_reason(lang,piece["source"],translated)
                 if reason:
                     piece["error"]=reason
                     continue
@@ -688,7 +674,7 @@ def translate_siglus_batch(neural,memory,items):
         else:
             original = next(source for item_id, source in normalized if item_id == ident)
             language = _siglus_language(original)
-            if language and siglus_native_quality_reason(language, original, translated) is None:
+            if language and native_quality_reason(language, original, translated) is None:
                 live_key = hashlib.sha256(
                     (SIGLUS_CACHE_SCHEMA + "\\0live-full\\0" + language + "\\0" + original).encode("utf-8")
                 ).hexdigest()
@@ -808,7 +794,7 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
                 "IA_SIGLUS_PRELAUNCH_PROGRESS "
                 f"phase={phase} scenes={values['scenes_done']}/{values['scenes_total']} "
                 f"texts={values['texts_done']}/{values['texts_total']} "
-                f"translated={values['texts_translated']} rejected={values['rejected']}\n"
+                f"translated={values['texts_translated']} rejected={values['rejected']}\\n"
             )
             sys.stdout.flush()
 
@@ -829,23 +815,26 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
             patch_scene_pcks=True,
             patch_root=patch_root,
         )
-        records = int(result.get("choice_records_total", 0))
+        if not result.get("complete"):
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
         pending = int(result.get("choice_pending_total", 0))
         patchable = int(result.get("choice_patchable_total", 0))
         patched = int(result.get("patched_strings", 0))
-        scenes = int(result.get("patched_scenes", 0))
-        if records <= 0:
-            raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_FOUND")
-        if patchable <= 0:
-            raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_NOT_TRANSLATED")
-        if not result.get("complete"):
-            raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
-        if patched != patchable or scenes <= 0:
+        if ((pending and patchable == 0) or
+                (patchable and (patched != patchable or
+                                int(result.get("patched_scenes", 0)) <= 0))):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
-        sys.stdout.write(
-            "IA_SIGLUS_PRELAUNCH_READY "
-            f"scenes={scenes} options={patched} pending={pending} records={records}\n"
-        )
+        if patchable:
+            sys.stdout.write(
+                "IA_SIGLUS_PRELAUNCH_READY "
+                f"scenes={int(result.get('patched_scenes', 0))} "
+                f"options={patched}\\n"
+            )
+        else:
+            sys.stdout.write(
+                "IA_SIGLUS_PRELAUNCH_NO_OPTIONS "
+                f"records={int(result.get('choice_records_total', 0))}\\n"
+            )
         sys.stdout.flush()
     finally:
         if memory is not None:
@@ -936,7 +925,12 @@ class NeuralOPUS:
             options = {"device":"cpu","compute_type":"int8","inter_threads":1,"files":content}
             threads=getattr(self,"pilot_threads",None)
             if threads is not None:options["intra_threads"]=threads
-            model = self.ct2.Translator("IA_OPUS_" + lang, **options)
+            try:
+                model = self.ct2.Translator("IA_OPUS_" + lang, **options)
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("MODEL_LOAD",exc)) from None
+                raise
             self.models[lang] = (model, source, target)
         return self.models[lang]
 
@@ -974,7 +968,12 @@ class NeuralOPUS:
         with self.lock:
             model, source, target = self._ready(lang)
             eos=self.source_end_tokens[lang]
-            encoded=[encode_source(source,text,eos) for text in texts]
+            try:
+                encoded=[encode_source(source,text,eos) for text in texts]
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("TOKENIZE",exc)) from None
+                raise
             if any(not tokens for tokens in encoded):
                 raise ValueError("IA_TEXTO_VACIO")
             # Use genuine CT2 batching, preserving the N-best quality
@@ -984,12 +983,22 @@ class NeuralOPUS:
                     "repetition_penalty":1.12,"no_repeat_ngram_size":3,
                     "max_decoding_length":max(decoding_budget(lang,len(t)) for t in encoded),
                     "batch_type":"tokens","max_batch_size":512}
-            results=model.translate_batch(encoded,**kwargs)
+            try:
+                results=model.translate_batch(encoded,**kwargs)
+            except Exception as exc:
+                if getattr(self,"siglus_diagnostics",False):
+                    raise RuntimeError(_siglus_exception_code("INFERENCE",exc)) from None
+                raise
             if len(results)!=len(texts):
                 raise RuntimeError("IA_LOTE_RESPUESTA_INVALIDA")
             def choose(original,result):
                 for hypothesis in result.hypotheses:
-                    output=unicodedata.normalize("NFC",target.decode(hypothesis)).strip()
+                    try:
+                        output=unicodedata.normalize("NFC",target.decode(hypothesis)).strip()
+                    except Exception as exc:
+                        if getattr(self,"siglus_diagnostics",False):
+                            raise RuntimeError(_siglus_exception_code("DECODE",exc)) from None
+                        raise
                     output=recover_numeric_surface(lang,original,output)
                     if native_quality_reason(lang,original,output) is None:
                         return output
@@ -1957,7 +1966,8 @@ def main():
                 args.siglus_live_root is not None or args.siglus_live_nonce is not None or
                 args.siglus_cache_root is not None or args.siglus_live_restore or
                 args.siglus_live_prelaunch or args.siglus_live_cli is not None or
-                args.siglus_live_patch_root is not None or args.siglus_batch):
+                args.siglus_live_patch_root is not None or
+                args.siglus_batch):
                 raise ValueError("IA_SIGLUS_LIVE_SELFTEST_ARGUMENTOS_INVALIDOS")
             from siglus_live_protocol import encode_cache_snapshot, decode_cache_snapshot
             from siglus_live_runtime import run_siglus_live
@@ -1986,7 +1996,7 @@ def main():
                 game_root=args.siglus_live_engine.parent,
             )
             sys.stdout.write(
-                f"IA_SIGLUS_PRELAUNCH_RESTORED scenes={int(restored.get('restored_scenes', 0))}\n"
+                f"IA_SIGLUS_PRELAUNCH_RESTORED scenes={int(restored.get('restored_scenes', 0))}\\n"
             )
             sys.stdout.flush()
             return
@@ -2055,10 +2065,8 @@ def main():
             ra_engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).absolute().parent
             os.environ.setdefault("OMP_WAIT_POLICY","PASSIVE")
             threads=min(2,max(1,(os.cpu_count() or 2)//2))
-            write_startup_code(args.diagnostic_file,"IA_UNITY_RA_INSTALLATION_VALIDATING")
             run_unity_ra(args.unity_ra_exe,ra_engine,args.unity_ra_session,args.parent_pid,
-                         lambda folder:NeuralOPUS(folder,pilot_threads=threads),native_quality_reason,started,
-                         checkpoint=lambda code:write_startup_code(args.diagnostic_file,code))
+                         lambda folder:NeuralOPUS(folder,pilot_threads=threads),native_quality_reason,started)
             return
         if args.godot_prepare is not None:
             if (args.godot_root is None or args.godot_session is not None or args.godot_legacy_launch is not None or args.parent_pid!=0 or
@@ -2177,6 +2185,8 @@ def main():
         code=safe_startup_code(exc)
         write_startup_code(args.diagnostic_file,code)
         if args.siglus_batch or args.siglus_live or args.siglus_live_prelaunch or args.siglus_live_restore:
+            # Emit only a stable diagnostic code; never print paths, model
+            # configuration, or extracted game dialogue to the console pipe.
             sys.stderr.write(code+"\n")
             sys.stderr.flush()
         raise SystemExit(1)
