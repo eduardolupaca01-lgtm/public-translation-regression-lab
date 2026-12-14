@@ -1,3 +1,6 @@
+#include <atomic>
+#include <memory>
+#include <unordered_set>
 #include "signature.h"
 #include "pipe_bridge.h"
 #include "siglus_countdown.h"
@@ -1395,6 +1398,228 @@ bool InstallGdiExport(HMODULE module, const char* name,
     return true;
 }
 
+
+using SelectionItemCtorFunction = void(__thiscall*)(void*);
+using SelectionItemCopyCtorFunction = void(__thiscall*)(void*, const void*);
+using SelectionItemDtorFunction = void(__thiscall*)(void*);
+using MsvcWStringAssignFunction = MsvcWString32*(__thiscall*)(
+    MsvcWString32*, const MsvcWString32*, int, int);
+
+SelectionItemCtorFunction g_original_selection_item_ctor = nullptr;
+SelectionItemCopyCtorFunction g_original_selection_item_copy_ctor = nullptr;
+SelectionItemDtorFunction g_original_selection_item_dtor = nullptr;
+MsvcWStringAssignFunction g_original_msvc_wstring_assign_substr = nullptr;
+
+std::mutex g_selection_item_slots_mutex;
+std::unordered_set<std::uintptr_t> g_selection_item_text_slots;
+std::atomic<std::uint64_t> g_selection_item_sequence{0x53454C42544E0000ULL};
+std::atomic<std::uint32_t> g_selection_item_text_seen{0};
+std::atomic<std::uint32_t> g_selection_item_text_translated{0};
+std::atomic<std::uint32_t> g_selection_item_text_timeouts{0};
+thread_local unsigned g_selection_item_assign_depth = 0;
+std::atomic<bool> g_selection_item_hooks_ready{false};
+
+void RegisterSelectionItemTextSlots(void* item) {
+    if (!item) return;
+    const auto base = reinterpret_cast<std::uintptr_t>(item);
+    std::lock_guard<std::mutex> lock(g_selection_item_slots_mutex);
+    // C_elm_btn_select_item contains three MSVC wstring fields. The engine
+    // constructor/copy-constructor signatures are checked before these hooks
+    // are enabled, so these offsets are tied to the supported item layout.
+    g_selection_item_text_slots.insert(base + 0x260);
+    g_selection_item_text_slots.insert(base + 0x278);
+    g_selection_item_text_slots.insert(base + 0x290);
+}
+
+void UnregisterSelectionItemTextSlots(void* item) {
+    if (!item) return;
+    const auto base = reinterpret_cast<std::uintptr_t>(item);
+    std::lock_guard<std::mutex> lock(g_selection_item_slots_mutex);
+    g_selection_item_text_slots.erase(base + 0x260);
+    g_selection_item_text_slots.erase(base + 0x278);
+    g_selection_item_text_slots.erase(base + 0x290);
+}
+
+bool IsSelectionItemTextSlot(const MsvcWString32* value) {
+    const auto address = reinterpret_cast<std::uintptr_t>(value);
+    std::lock_guard<std::mutex> lock(g_selection_item_slots_mutex);
+    return g_selection_item_text_slots.find(address) != g_selection_item_text_slots.end();
+}
+
+class TemporaryMsvcWString32 {
+public:
+    explicit TemporaryMsvcWString32(const std::wstring& text) {
+        auto* raw = reinterpret_cast<std::uint8_t*>(&value_);
+        const auto size = static_cast<std::uint32_t>(text.size());
+        std::memset(raw, 0, sizeof(value_));
+        if (text.size() < 8) {
+            if (!text.empty()) {
+                std::memcpy(raw, text.data(), text.size() * sizeof(wchar_t));
+            }
+            const wchar_t zero = L'\0';
+            std::memcpy(raw + text.size() * sizeof(wchar_t), &zero, sizeof(zero));
+            const std::uint32_t capacity = 7;
+            std::memcpy(raw + 16, &size, sizeof(size));
+            std::memcpy(raw + 20, &capacity, sizeof(capacity));
+        } else {
+            heap_.reset(new wchar_t[text.size() + 1]);
+            std::memcpy(heap_.get(), text.data(), text.size() * sizeof(wchar_t));
+            heap_[text.size()] = L'\0';
+            wchar_t* pointer = heap_.get();
+            const std::uint32_t capacity = size;
+            std::memcpy(raw, &pointer, sizeof(pointer));
+            std::memcpy(raw + 16, &size, sizeof(size));
+            std::memcpy(raw + 20, &capacity, sizeof(capacity));
+        }
+    }
+
+    const MsvcWString32* get() const noexcept { return &value_; }
+
+private:
+    MsvcWString32 value_{};
+    std::unique_ptr<wchar_t[]> heap_;
+};
+
+bool ReadMsvcWString32Slice(const MsvcWString32* source, int start, int count,
+                            std::wstring& result) {
+    std::wstring full;
+    if (!source || !ReadMsvcWString32(source, full)) return false;
+    const auto begin = static_cast<std::size_t>(std::max(0, start));
+    if (begin > full.size()) return false;
+    const auto available = full.size() - begin;
+    const auto length = count < 0
+        ? available
+        : std::min<std::size_t>(available, static_cast<std::size_t>(count));
+    result.assign(full, begin, length);
+    return true;
+}
+
+bool WaitForSelectionItemTranslation(const std::wstring& source,
+                                     std::wstring& translated,
+                                     DWORD timeout_ms) {
+    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
+    do {
+        if (g_live.TryGetForRender(source.c_str(), source.size(), translated)) {
+            return !translated.empty() && translated != source;
+        }
+        Sleep(5);
+    } while (GetTickCount64() < deadline);
+    return g_live.TryGetForRender(source.c_str(), source.size(), translated) &&
+           !translated.empty() && translated != source;
+}
+
+void __fastcall CaptureSelectionItemCtor(void* self, void* /*edx*/) {
+    RegisterSelectionItemTextSlots(self);
+    if (g_original_selection_item_ctor) g_original_selection_item_ctor(self);
+}
+
+void __fastcall CaptureSelectionItemCopyCtor(void* self, void* /*edx*/,
+                                              const void* source) {
+    RegisterSelectionItemTextSlots(self);
+    if (g_original_selection_item_copy_ctor) {
+        g_original_selection_item_copy_ctor(self, source);
+    }
+}
+
+void __fastcall CaptureSelectionItemDtor(void* self, void* /*edx*/) {
+    UnregisterSelectionItemTextSlots(self);
+    if (g_original_selection_item_dtor) g_original_selection_item_dtor(self);
+}
+
+MsvcWString32* __fastcall CaptureMsvcWStringAssign(
+    MsvcWString32* self, void* /*edx*/, const MsvcWString32* source,
+    int start, int count) {
+    if (!g_original_msvc_wstring_assign_substr) return self;
+    if (g_selection_item_assign_depth != 0 || !IsSelectionItemTextSlot(self)) {
+        return g_original_msvc_wstring_assign_substr(self, source, start, count);
+    }
+
+    std::wstring original;
+    if (!ReadMsvcWString32Slice(source, start, count, original) ||
+        original.empty() || original.size() > 4096 ||
+        !HasTranslatableText(original) ||
+        g_live.IsKnownTranslation(original.c_str(), original.size())) {
+        return g_original_msvc_wstring_assign_substr(self, source, start, count);
+    }
+
+    g_selection_item_text_seen.fetch_add(1, std::memory_order_relaxed);
+    RecordSelectionSourceSeen(original);
+
+    std::wstring translated;
+    bool ready = g_live.TryGetForRender(
+        original.c_str(), original.size(), translated);
+    if (!ready) {
+        const auto sequence =
+            g_selection_item_sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (g_live.SubmitPriority(sequence, TextRole::ui,
+                                  original.c_str(), original.size())) {
+            // This runs while the native SELBTN item is being constructed,
+            // before the button is shown. A bounded wait replaces the label
+            // in its own string field; it never draws a second text layer.
+            ready = WaitForSelectionItemTranslation(original, translated, 3000);
+        }
+    }
+
+    if (!ready || translated.empty() || translated == original) {
+        g_selection_item_text_timeouts.fetch_add(1, std::memory_order_relaxed);
+        return g_original_msvc_wstring_assign_substr(self, source, start, count);
+    }
+
+    TemporaryMsvcWString32 translated_source(translated);
+    ++g_selection_item_assign_depth;
+    auto* result = g_original_msvc_wstring_assign_substr(
+        self, translated_source.get(), 0, -1);
+    --g_selection_item_assign_depth;
+    g_selection_item_text_translated.fetch_add(1, std::memory_order_relaxed);
+    RecordSelectionTranslationDisplayed(original, translated);
+    return result;
+}
+
+void InstallSelectionItemHooks() {
+    static std::once_flag once;
+    std::call_once(once, []() {
+        HMODULE module = GetModuleHandleW(nullptr);
+        if (!module) return;
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(
+            reinterpret_cast<const std::uint8_t*>(module) + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+
+        const auto scan = FindSelectionHookTargets(
+            reinterpret_cast<const std::uint8_t*>(module),
+            nt->OptionalHeader.SizeOfImage);
+        if (!scan.complete()) {
+            LogStatus("SELBTN_RUNTIME_HOOKS_UNAVAILABLE");
+            return;
+        }
+
+        const auto create = [](void* target, void* detour, void** original) {
+            if (MH_CreateHook(target, detour, original) != MH_OK) return false;
+            return MH_EnableHook(target) == MH_OK;
+        };
+        const bool ctor_ok = create(reinterpret_cast<void*>(scan.item_ctor),
+            reinterpret_cast<void*>(&CaptureSelectionItemCtor),
+            reinterpret_cast<void**>(&g_original_selection_item_ctor));
+        const bool copy_ok = create(reinterpret_cast<void*>(scan.item_copy_ctor),
+            reinterpret_cast<void*>(&CaptureSelectionItemCopyCtor),
+            reinterpret_cast<void**>(&g_original_selection_item_copy_ctor));
+        const bool dtor_ok = create(reinterpret_cast<void*>(scan.item_dtor),
+            reinterpret_cast<void*>(&CaptureSelectionItemDtor),
+            reinterpret_cast<void**>(&g_original_selection_item_dtor));
+        const bool assign_ok = create(reinterpret_cast<void*>(scan.wstring_assign_substr),
+            reinterpret_cast<void*>(&CaptureMsvcWStringAssign),
+            reinterpret_cast<void**>(&g_original_msvc_wstring_assign_substr));
+
+        g_selection_item_hooks_ready.store(
+            ctor_ok && copy_ok && dtor_ok && assign_ok,
+            std::memory_order_release);
+        LogStatus(g_selection_item_hooks_ready.load(std::memory_order_acquire)
+            ? "SELBTN_RUNTIME_HOOKS_READY"
+            : "SELBTN_RUNTIME_HOOKS_PARTIAL");
+    });
+}
+
 void InstallGdiTextHooks() {
     HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
     if (!gdi) gdi = LoadLibraryW(L"gdi32.dll");
@@ -1638,6 +1863,7 @@ DWORD WINAPI InstallThread(void*) {
     }
 
     InstallGdiTextHooks();
+    InstallSelectionItemHooks();
     InstallD3DXFontHooks();
     InterlockedExchange(&g_hook_installed, 1);
     RefreshStatusOverlay();
