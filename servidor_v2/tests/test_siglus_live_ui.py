@@ -19,6 +19,12 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("CaptureD3DXPreloadTextW", hook)
         self.assertIn("CaptureD3DXPreloadTextA", hook)
         self.assertIn("CaptureGdiText", hook)
+        self.assertIn("CaptureScriptStringAnalyse", hook)
+        self.assertIn("CaptureScriptStringOut", hook)
+        self.assertIn("CaptureScriptStringFree", hook)
+        self.assertIn("InstallUniscribeTextHooks", hook)
+        self.assertIn("ScriptStringAnalyse", hook)
+        self.assertIn("ScriptStringOut", hook)
         self.assertIn("g_live.TryGetForRender", hook)
         self.assertIn("g_live.Submit(event.sequence, ia::siglus_live::TextRole::ui", hook)
         self.assertIn("WriteTextObjectString(string_slot, previous)", hook)
@@ -54,6 +60,22 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("SELBTN LIVE:", panel)
         self.assertNotIn("SELBTN PCK:", panel)
         self.assertNotIn("LoadPckPatchCounters", hook)
+
+    def test_uniscribe_hooks_translate_full_text_before_script_shaping(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        start = hook.index("HRESULT WINAPI CaptureScriptStringAnalyse(")
+        end = hook.index("HRESULT WINAPI CaptureScriptStringOut(", start)
+        analyse = hook[start:end]
+        self.assertIn("CaptureGdiText(text, length, true, translated)", analyse)
+        self.assertIn("g_script_string_analyse_original(", analyse)
+        self.assertIn("translated.c_str()", analyse)
+        self.assertIn("g_uniscribe_events[key]", analyse)
+
+        start = hook.index("HRESULT WINAPI CaptureScriptStringOut(")
+        end = hook.index("HRESULT WINAPI CaptureScriptStringFree(", start)
+        draw = hook[start:end]
+        self.assertIn("g_script_string_out_original(", draw)
+        self.assertIn("RecordGdiTextDisplayed(source.c_str(), source.size())", draw)
 
     def test_dialogue_hook_remains_live_and_nonblocking(self):
         hook = (NATIVE / "siglus_live" / "siglus_live_hook.cpp").read_text(encoding="utf-8")
