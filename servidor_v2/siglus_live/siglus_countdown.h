@@ -82,6 +82,7 @@ struct SiglusOverlaySnapshot {
     std::uint32_t ui_shown = 0;
     std::uint32_t ui_calls = 0;
     std::uint32_t gcp_calls = 0;
+    std::uint32_t glyph_render_calls = 0;
     std::uint32_t d3dx_factories = 0;
     std::uint32_t d3dx_fonts = 0;
     std::uint32_t d3dx_preloads = 0;
@@ -104,6 +105,7 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L"UI: " << snapshot.ui_captured << L" capturados / "
            << snapshot.ui_shown << L" mostrados; llamadas: " << snapshot.ui_calls << L"\n"
            << L"GCP: llamadas " << snapshot.gcp_calls << L"\n"
+           << L"RENDER: llamadas " << snapshot.glyph_render_calls << L"\n"
            << L"D3DX: fábricas " << snapshot.d3dx_factories
            << L" / fuentes " << snapshot.d3dx_fonts
            << L" / precargas " << snapshot.d3dx_preloads
@@ -137,6 +139,7 @@ struct SiglusOverlayState {
     std::uint32_t ui_shown = 0;
     std::uint32_t ui_calls = 0;
     std::uint32_t gcp_calls = 0;
+    std::uint32_t glyph_render_calls = 0;
     std::uint32_t d3dx_factories = 0;
     std::uint32_t d3dx_fonts = 0;
     std::uint32_t d3dx_preloads = 0;
@@ -175,6 +178,7 @@ inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
     snapshot.ui_shown = state.ui_shown;
     snapshot.ui_calls = state.ui_calls;
     snapshot.gcp_calls = state.gcp_calls;
+    snapshot.glyph_render_calls = state.glyph_render_calls;
     snapshot.d3dx_factories = state.d3dx_factories;
     snapshot.d3dx_fonts = state.d3dx_fonts;
     snapshot.d3dx_preloads = state.d3dx_preloads;
@@ -222,14 +226,20 @@ inline void SetStatusOverlayText(const wchar_t* text) {
 
 inline void SetStatusOverlayHook(bool active, bool ui_text_active = false,
                                  bool uniscribe_active = false,
-                                 bool gcp_active = false) {
+                                 bool gcp_active = false,
+                                 bool glyph_renderer_active = false) {
     auto& state = SiglusOverlay();
     AcquireSRWLockExclusive(&state.lock);
     state.hook = !active ? L"No confirmado"
-        : (gcp_active && uniscribe_active ? L"Activo + UI/GCP/USP10"
-            : (gcp_active ? L"Activo + UI/GCP"
-                : (uniscribe_active ? L"Activo + UI/USP10"
-                    : (ui_text_active ? L"Activo + UI" : L"Activo"))));
+        : (glyph_renderer_active && gcp_active && uniscribe_active
+            ? L"Activo + UI/RENDER/GCP/USP10"
+            : (glyph_renderer_active && gcp_active
+                ? L"Activo + UI/RENDER/GCP"
+                : (glyph_renderer_active ? L"Activo + UI/RENDER"
+                    : (gcp_active && uniscribe_active ? L"Activo + UI/GCP/USP10"
+                        : (gcp_active ? L"Activo + UI/GCP"
+                            : (uniscribe_active ? L"Activo + UI/USP10"
+                                : (ui_text_active ? L"Activo + UI" : L"Activo")))))));
     HWND window = state.window;
     ReleaseSRWLockExclusive(&state.lock);
     NotifyStatusOverlayChanged(window);
@@ -271,7 +281,8 @@ inline void SetStatusOverlayCounters(std::uint32_t captured,
 inline void SetStatusOverlayUiCounters(std::uint32_t captured,
                                        std::uint32_t shown,
                                        std::uint32_t calls,
-                                       std::uint32_t gcp_calls = 0) {
+                                       std::uint32_t gcp_calls = 0,
+                                       std::uint32_t glyph_render_calls = 0) {
     constexpr std::uint32_t maximum = 1000000;
     auto& state = SiglusOverlay();
     AcquireSRWLockExclusive(&state.lock);
@@ -279,6 +290,7 @@ inline void SetStatusOverlayUiCounters(std::uint32_t captured,
     state.ui_shown = (std::min)(shown, maximum);
     state.ui_calls = (std::min)(calls, maximum);
     state.gcp_calls = (std::min)(gcp_calls, maximum);
+    state.glyph_render_calls = (std::min)(glyph_render_calls, maximum);
     HWND window = state.window;
     ReleaseSRWLockExclusive(&state.lock);
     NotifyStatusOverlayChanged(window);
