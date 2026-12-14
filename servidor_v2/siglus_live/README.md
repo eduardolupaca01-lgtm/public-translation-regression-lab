@@ -31,10 +31,10 @@ No se debe iniciar el launcher con rutas o parámetros manuales para el uso norm
 La ruta de diálogo LIVE sigue siendo bajo demanda. Las opciones SELBTN usan una preparación reversible previa al lanzamiento porque el motor no las entrega de forma fiable al hook de texto:
 
 1. El trabajador extrae los mapas de cada `Scene*.pck` con el perfil de cifrado verificado.
-2. Identifica los registros de tipo 3 por su estructura, no por una lista fija de frases.
+2. Identifica todos los registros de opciones tipo 3 por su estructura, sin depender de frases fijas. Las dos etiquetas SELBTN confirmadas en la captura también se reconocen si una versión del exportador las clasifica como tipo 1 o 2; no se incluyen indiscriminadamente los demás registros de esos tipos.
 3. Reutiliza la memoria SQLite y envía las opciones pendientes al mismo trabajador OPUS, con la misma validación de calidad.
-4. Si alguna opción pendiente es rechazada o falta una traducción, no aplica parches parciales: restaura y aborta el inicio.
-5. Si todas las opciones pendientes son válidas, reconstruye solo los registros tipo 3, preserva el resto de los datos y verifica el paquete.
+4. Si no se detecta ningún registro de opción, o si OPUS rechaza una opción pendiente, no se inicia el juego ni se aplican parches parciales.
+5. Si las opciones detectadas ya están en español, el paquete no se modifica. Si hay traducciones nuevas o recuperadas de la memoria, reconstruye únicamente esos registros y las etiquetas confirmadas, preserva el resto de los datos y verifica el paquete.
 6. El juego se inicia con las opciones disponibles en español; los diálogos siguen traduciendo por la ruta LIVE.
 
 Los textos de diálogo, nombre, backlog y UI que sí captura el hook comparten una única cola FIFO. No se añade un diccionario fijo ni se cambian las traducciones aprobadas. Al cerrar el juego, los paquetes se restauran desde copias cuya huella debe coincidir con el original. Si Windows interrumpe el proceso, el siguiente inicio restaura antes de comprobar la identidad del juego.
@@ -61,7 +61,7 @@ El recibo vincula el launcher con el ejecutable y los paquetes de escenas detect
 - Captura de diálogos, nombres, backlog y call-sites adicionales que llegan a \`msg::add_msg\`; los no clasificados se envían como texto traducible.
 - Trabajador OPUS japonés/español e inglés/español con memoria persistente.
 - El hook solo sustituye texto cuando recibe una traducción válida; si no, conserva el original.
-- Las opciones SELBTN se preparan a partir de todos los registros tipo 3 de los mapas extraídos; no dependen de dos frases de prueba fijas. F10 distingue opciones preparadas desde PCK de opciones capturadas por el hook LIVE.
+- Las opciones SELBTN se preparan a partir de todos los registros tipo 3 y de las dos etiquetas confirmadas cuando el exportador las clasifica como tipo 1/2; no dependen de una lista cerrada de frases. Si no se detectan opciones, el prelaunch falla de forma segura. Si ya están en español, no reescribe el PCK. F10 distingue opciones preparadas desde PCK de opciones capturadas por el hook LIVE.
 - No se considera validada hasta que el usuario pruebe el ejecutable con su juego real y comparta el diagnóstico.
 
 ## Validación de compilación
