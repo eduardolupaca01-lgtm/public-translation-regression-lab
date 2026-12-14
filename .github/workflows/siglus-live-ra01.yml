@@ -117,3 +117,52 @@ jobs:
             build/siglus-live/Release/SIGLUS-LIVE-PROBE.exe
             build/siglus-live/Release/siglus-live-hook.dll
             servidor_v2/siglus_live/MINHOOK-LICENSE.txt
+
+
+  windows-x64-options-worker:
+    needs: portable-signature-and-python
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the pinned SIGLUS worker runtime
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.8.3 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_WORKER_DEPENDENCIES_FAIL" }
+      - name: Build the standalone SIGLUS worker executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --distpath dist-siglus-options --workpath build-siglus-options --specpath spec-siglus-options --collect-all ctranslate2 --collect-all sentencepiece --hidden-import siglus_live_runtime --hidden-import siglus_live_protocol --hidden-import siglus_live_preparation servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "dist-siglus-options/IATraductoraSiglus.exe" -PathType Leaf)) {
+            throw "IA_SIGLUS_OPTIONS_WORKER_BUILD_FAIL"
+          }
+          & (Join-Path (Get-Location) "dist-siglus-options/IATraductoraSiglus.exe") --siglus-live-selftest
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_OPTIONS_WORKER_SELFTEST_FAIL" }
+      - name: Write the worker SHA256 and replacement note
+        shell: pwsh
+        run: |
+          $worker=Join-Path (Get-Location) "dist-siglus-options/IATraductoraSiglus.exe"
+          $sha=(Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  IATraductoraSiglus.exe" | Set-Content -LiteralPath "dist-siglus-options/SHA256.txt" -Encoding ascii
+          @"
+          SIGLUS options worker update (Windows x64)
+
+          Close the game and SIGLUS IA.exe before replacing the worker.
+          Replace the existing file at:
+          %LOCALAPPDATA%\IA Traductora\Siglus\<runtime_fingerprint>\engine\IATraductoraSiglus.exe
+
+          This executable contains the SIGLUS worker only. It does not contain OPUS model weights or siglus-ssu.exe; keep the existing models and scene utility in the same runtime installation.
+          " | Set-Content -LiteralPath "dist-siglus-options/LEEME.txt" -Encoding utf8
+      - name: Publish the standalone SIGLUS options worker
+        uses: actions/upload-artifact@v6
+        with:
+          name: SIGLUS-OPTIONS-WORKER-WINDOWS-X64
+          path: |
+            dist-siglus-options/IATraductoraSiglus.exe
+            dist-siglus-options/SHA256.txt
+            dist-siglus-options/LEEME.txt
+          retention-days: 7
+          if-no-files-found: error
