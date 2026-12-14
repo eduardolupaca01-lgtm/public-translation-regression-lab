@@ -360,25 +360,7 @@ bool ReadFileBounded(const std::wstring& filename, std::string& contents,
     return ok;
 }
 
-bool ReadScenePatchCounters(const std::wstring& patch_root,
-                           DWORD& patched_scenes, DWORD& patched_strings) {
-    patched_scenes = 0;
-    patched_strings = 0;
-    const std::wstring manifest_path = patch_root + L"\\scene-patches.json";
-    const DWORD attributes = GetFileAttributesW(manifest_path.c_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES) {
-        const DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
-    }
-    if ((attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
-        return false;
-    std::string json, schema;
-    return ReadFileBounded(manifest_path, json, 1024 * 1024) &&
-           ReadJsonString(json, "schema", schema) &&
-           schema == "ia-siglus-live-scene-patches-v1" &&
-           ReadJsonUnsigned(json, "patched_scenes", patched_scenes) &&
-           ReadJsonUnsigned(json, "patched_strings", patched_strings);
-}
+
 
 bool Sha256File(const std::wstring& filename, std::string& digest) {
     HANDLE file = CreateFileW(filename.c_str(), GENERIC_READ,
