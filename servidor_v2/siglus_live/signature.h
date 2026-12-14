@@ -46,6 +46,8 @@ struct TextRenderScanResult {
     const char* reason = "not_scanned";
 };
 
+
+
 struct PatternByte {
     std::uint8_t low = 0;
     std::uint8_t high = 0;
@@ -334,126 +336,4 @@ inline const char* RoleName(TextRole role) {
     }
 }
 
-
-struct UniquePatternResult {
-    std::uintptr_t address{};
-    std::size_t matches{};
-};
-
-inline UniquePatternResult FindUniquePattern(
-    const std::vector<CodeRange>& executable_ranges,
-    const std::uint8_t* pattern, const char* mask,
-    std::size_t pattern_size) noexcept {
-    UniquePatternResult result{};
-    if (!pattern || !mask || pattern_size == 0 ||
-        std::strlen(mask) != pattern_size) {
-        return result;
-    }
-    for (std::size_t i = 0; i < pattern_size; ++i) {
-        if (mask[i] != 'x' && mask[i] != '?') return result;
-    }
-
-    for (const auto& range : executable_ranges) {
-        if (!range.data || range.size < pattern_size) continue;
-        for (std::size_t offset = 0;
-             offset <= range.size - pattern_size; ++offset) {
-            bool matches = true;
-            for (std::size_t byte = 0; byte < pattern_size; ++byte) {
-                if (mask[byte] == 'x' &&
-                    range.data[offset + byte] != pattern[byte]) {
-                    matches = false;
-                    break;
-                }
-            }
-            if (!matches) continue;
-            ++result.matches;
-            if (result.matches == 1) {
-                result.address = reinterpret_cast<std::uintptr_t>(
-                    range.data + offset);
-            } else {
-                result.address = 0;
-            }
-        }
-    }
-    return result;
-}
-
-struct SiglusSelectionHookScanResult {
-    std::uintptr_t item_ctor{};
-    std::uintptr_t item_copy_ctor{};
-    std::uintptr_t item_dtor{};
-    std::uintptr_t wstring_assign_substr{};
-    std::size_t item_ctor_matches{};
-    std::size_t item_copy_ctor_matches{};
-    std::size_t item_dtor_matches{};
-    std::size_t wstring_assign_matches{};
-
-    bool complete() const noexcept {
-        return item_ctor != 0 && item_copy_ctor != 0 && item_dtor != 0 &&
-               wstring_assign_substr != 0 &&
-               item_ctor_matches == 1 && item_copy_ctor_matches == 1 &&
-               item_dtor_matches == 1 && wstring_assign_matches == 1;
-    }
-};
-
-// These signatures identify the selection-item lifecycle and MSVC
-// std::wstring substring-assignment routine in the supported x86 engine.
-// The scanner receives executable PE sections only and fails closed if any
-// target is missing or ambiguous.
-inline SiglusSelectionHookScanResult FindSelectionHookTargets(
-    const std::vector<CodeRange>& executable_ranges) {
-    static constexpr std::uint8_t item_ctor_pattern[] = {
-        0x55,0x8B,0xEC,0x83,0xEC,0x1C,0x53,0x56,0x57,0x33,
-        0xFF,0x33,0xC0,0x39,0x7D,0x0C,0x8B,0xF1,0x0F,0x84,
-        0x00,0x00,0x00,0x00,0x8B,0x45,0x08,0x8B,0x0C,0x38
-    };
-    static constexpr char item_ctor_mask[] =
-        "xxxxxxxxxxxxxxxxxxxx????xxxxxx";
-    static constexpr std::uint8_t item_copy_pattern[] = {
-        0x55,0x8B,0xEC,0x83,0xEC,0x20,0x53,0x56,0x57,0x8B,
-        0xF9,0x33,0xF6,0x8B,0x45,0x08,0x8B,0x48,0x14,0x83,
-        0xF9,0x08,0x72,0x04
-    };
-    static constexpr char item_copy_mask[] = "xxxxxxxxxxxxxxxxxxxxxxxx";
-    static constexpr std::uint8_t item_dtor_pattern[] = {
-        0x55,0x8B,0xEC,0x83,0xEC,0x18,0x53,0x56,0x57,0x8B,
-        0xF9,0x33,0xC0,0x89,0x45,0xE8,0x8B,0x4F,0x14,0x83,0xF9,0x08
-    };
-    static constexpr char item_dtor_mask[] = "xxxxxxxxxxxxxxxxxxxxxx";
-    static constexpr std::uint8_t wstring_assign_pattern[] = {
-        0x55,0x8B,0xEC,0x83,0xEC,0x0C,0x53,0x56,0x57,0x8B,
-        0xF9,0x8B,0x45,0x08,0x8B,0x70,0x10,0x8B,0x45,0x0C,
-        0x8B,0x4D,0x10
-    };
-    static constexpr char wstring_assign_mask[] = "xxxxxxxxxxxxxxxxxxxxxxx";
-
-    static_assert(sizeof(item_ctor_mask) - 1 == sizeof(item_ctor_pattern),
-                  "SELBTN item constructor signature mask length mismatch");
-    static_assert(sizeof(item_copy_mask) - 1 == sizeof(item_copy_pattern),
-                  "SELBTN item copy signature mask length mismatch");
-    static_assert(sizeof(item_dtor_mask) - 1 == sizeof(item_dtor_pattern),
-                  "SELBTN item destructor signature mask length mismatch");
-    static_assert(sizeof(wstring_assign_mask) - 1 == sizeof(wstring_assign_pattern),
-                  "SELBTN wstring signature mask length mismatch");
-
-    const auto ctor = FindUniquePattern(executable_ranges, item_ctor_pattern,
-                                        item_ctor_mask, sizeof(item_ctor_pattern));
-    const auto copy_ctor = FindUniquePattern(executable_ranges, item_copy_pattern,
-                                             item_copy_mask, sizeof(item_copy_pattern));
-    const auto dtor = FindUniquePattern(executable_ranges, item_dtor_pattern,
-                                        item_dtor_mask, sizeof(item_dtor_pattern));
-    const auto assign = FindUniquePattern(executable_ranges, wstring_assign_pattern,
-                                          wstring_assign_mask, sizeof(wstring_assign_pattern));
-
-    SiglusSelectionHookScanResult result{};
-    result.item_ctor = ctor.address;
-    result.item_ctor_matches = ctor.matches;
-    result.item_copy_ctor = copy_ctor.address;
-    result.item_copy_ctor_matches = copy_ctor.matches;
-    result.item_dtor = dtor.address;
-    result.item_dtor_matches = dtor.matches;
-    result.wstring_assign_substr = assign.address;
-    result.wstring_assign_matches = assign.matches;
-    return result;
-}
 } // namespace ia::siglus_live

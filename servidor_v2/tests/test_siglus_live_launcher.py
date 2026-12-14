@@ -4,35 +4,66 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "siglus_live"
+WORKER = ROOT / "worker" / "IATraductora.py"
 
 
 class SiglusLiveLauncherTests(unittest.TestCase):
-    def test_launcher_restores_old_pck_backups_but_never_prepatches_choices(self):
+    def test_prelaunch_worker_applies_type3_options_to_scene_pcks(self):
+        source = WORKER.read_text(encoding="utf-8")
+        start = source.index("def _run_siglus_live_prelaunch(")
+        end = source.index("\ndef decoding_budget(", start)
+        prelaunch = source[start:end]
+
+        self.assertIn("patch_scene_pcks=True", prelaunch)
+        self.assertIn("patch_root=patch_root", prelaunch)
+        self.assertIn("only_kinds={3}", prelaunch)
+        self.assertIn("reversible_pck_patch=1", prelaunch)
+        self.assertNotIn("cache_only=1", prelaunch)
+
+    def test_cached_translations_are_reapplied_when_no_new_model_request_is_needed(self):
+        source = WORKER.read_text(encoding="utf-8")
+        start = source.index("def _run_siglus_live_prelaunch(")
+        end = source.index("\ndef decoding_budget(", start)
+        prelaunch = source[start:end]
+
+        self.assertIn("translated <= 0", prelaunch)
+        self.assertIn("patched != translated", prelaunch)
+        self.assertNotIn("pending <= 0", prelaunch)
+        self.assertIn("patched_scenes <= 0", prelaunch)
+        self.assertIn("IA_SIGLUS_PRELAUNCH_NO_OPTIONS", prelaunch)
+
+    def test_prelaunch_allows_games_without_untranslated_choices(self):
+        source = WORKER.read_text(encoding="utf-8")
+        start = source.index("def _run_siglus_live_prelaunch(")
+        end = source.index("def decoding_budget(", start)
+        prelaunch = source[start:end]
+        self.assertIn("if translated <= 0:", prelaunch)
+        self.assertIn("pending > 0 or patched != 0 or patched_scenes != 0", prelaunch)
+        self.assertIn("IA_SIGLUS_PRELAUNCH_NO_OPTIONS", prelaunch)
+
+    def test_launcher_prepares_pcks_before_starting_the_original_engine(self):
         source = (NATIVE / "siglus_live_launcher.cpp").read_text(encoding="utf-8")
         main = source[source.index("int wmain("):]
 
-        self.assertNotIn("RunSiglusPrelaunch(", main)
-        self.assertNotIn("SIGLUS_LIVE_PRELAUNCH_PREPARING_OPTIONS", main)
-        self.assertIn("RestoreScenePackBackups(worker, engine, patch_root)", main)
-        self.assertIn("IA_SIGLUS_LIVE_WORKER", main)
-        self.assertIn("IA_SIGLUS_LIVE_CACHE", main)
-        self.assertIn("CREATE_SUSPENDED", main)
-        self.assertIn("CreateProcessW(", main)
-        wait = main.index("WaitForSingleObject(process_info.hProcess, INFINITE)")
-        restore_after = main.index("RestoreScenePackBackups(worker, engine, patch_root)", wait)
-        self.assertGreater(restore_after, wait)
+        restore = main.index("RestoreScenePackBackups(worker, engine, patch_root)")
+        prepare = main.index("RunSiglusPrelaunch(worker, cli, engine, cache_root, patch_root)")
+        create = main.index("CreateProcessW(")
 
-    def test_selection_item_hooks_are_live_and_index_preserving(self):
-        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        self.assertIn("CaptureMsvcWStringAssign", hook)
-        self.assertIn("g_selection_item_text_slots", hook)
-        self.assertIn("g_original_msvc_wstring_assign_substr(", hook)
-        self.assertIn("translated_source.get(), 0, -1", hook)
-        self.assertIn("RegisterSelectionItemTextSlots(self)", hook)
-        self.assertIn("UnregisterSelectionItemTextSlots(self)", hook)
-        self.assertIn("base + 0x290", hook)
-        self.assertNotIn("base + 0x260", hook)
-        self.assertNotIn("base + 0x278", hook)
+        self.assertLess(restore, prepare)
+        self.assertLess(prepare, create)
+        self.assertIn("ReadScenePatchCounters(patch_root, pck_patched_scenes, pck_patched_strings)", main)
+        self.assertIn("IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", main)
+        self.assertIn("IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", main)
+
+    def test_launcher_restores_original_pcks_after_game_exit(self):
+        source = (NATIVE / "siglus_live_launcher.cpp").read_text(encoding="utf-8")
+        main = source[source.index("int wmain("):]
+
+        self.assertIn("RestoreScenePackBackups(worker, engine, patch_root)", main)
+        wait = main.index("WaitForSingleObject(process_info.hProcess, INFINITE)")
+        restored = main.index("RestoreScenePackBackups(worker, engine, patch_root)", wait)
+        self.assertGreater(restored, wait)
+        self.assertIn("SIGLUS_LIVE_PCK_RESTORED", main)
 
     def test_dialogue_addmsg_hook_remains_asynchronous(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
@@ -40,8 +71,8 @@ class SiglusLiveLauncherTests(unittest.TestCase):
         end = hook.index("void __fastcall CaptureTextRender(", start)
         add_msg = hook[start:end]
 
-        self.assertIn("g_live.Submit(", add_msg)
-        self.assertNotIn("WaitForSelectionItemTranslation", add_msg)
+        self.assertIn("g_live.Submit(event.sequence, role, event.text, event.length);", add_msg)
+        self.assertNotIn("WaitForLiveTranslation", add_msg)
         self.assertNotIn("Sleep(", add_msg)
 
 

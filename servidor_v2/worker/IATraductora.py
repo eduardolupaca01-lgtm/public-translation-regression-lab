@@ -160,6 +160,12 @@ def native_quality_reason(lang,original,output):
         return "IA_QUALITY_NATIVE_QUOTES"
     return None
 
+
+def siglus_native_quality_reason(lang, original, output):
+    """Expose the shared native-format/quote gate under the SIGLUS contract."""
+    return native_quality_reason(lang, original, output)
+
+
 class TranslationMemory:
     """Game-local, crash-durable SQLite; never touches original game data."""
     def __init__(self,game,namespace="Rpg"):
@@ -794,7 +800,7 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
                 "IA_SIGLUS_PRELAUNCH_PROGRESS "
                 f"phase={phase} scenes={values['scenes_done']}/{values['scenes_total']} "
                 f"texts={values['texts_done']}/{values['texts_total']} "
-                f"translated={values['texts_translated']} rejected={values['rejected']}\\n"
+                f"translated={values['texts_translated']} rejected={values['rejected']}\n"
             )
             sys.stdout.flush()
 
@@ -812,29 +818,49 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
             refresh_snapshot=lambda: 0,
             on_progress=progress,
             only_kinds={3},
+            # Translation alone only warms SQLite; it does not alter what
+            # SIGLUS reads from Scene*.pck. Apply the validated type-3 option
+            # replacements to reversible PCK copies before starting the game.
             patch_scene_pcks=True,
             patch_root=patch_root,
         )
         if not result.get("complete"):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
         pending = int(result.get("choice_pending_total", 0))
-        patchable = int(result.get("choice_patchable_total", 0))
+        translated = int(result.get("choice_patchable_total", 0))
         patched = int(result.get("patched_strings", 0))
-        if ((pending and patchable == 0) or
-                (patchable and (patched != patchable or
-                                int(result.get("patched_scenes", 0)) <= 0))):
+        patched_scenes = int(result.get("patched_scenes", 0))
+        rejected = int(result.get("rejected", 0))
+        # choice_pending_total counts only strings that still needed a
+        # model request in this run. On later launches the map checkpoint
+        # already contains validated translations, so pending may be zero
+        # while every option still needs to be written into the restored PCK.
+        if rejected != 0:
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
-        if patchable:
-            sys.stdout.write(
-                "IA_SIGLUS_PRELAUNCH_READY "
-                f"scenes={int(result.get('patched_scenes', 0))} "
-                f"options={patched}\\n"
-            )
-        else:
+        if translated <= 0:
+            if pending > 0 or patched != 0 or patched_scenes != 0:
+                raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
+            # No choice records, or all choices are already Spanish: do not
+            # rewrite the PCK, but allow the original game to start normally.
             sys.stdout.write(
                 "IA_SIGLUS_PRELAUNCH_NO_OPTIONS "
-                f"records={int(result.get('choice_records_total', 0))}\\n"
+                f"scenes={int(result.get('scenes_done', 0))} "
+                "options_patched=0 "
+                f"options_new={int(result.get('texts_translated', 0))} "
+                f"options_pending={pending} pck_scenes=0 "
+                "reversible_pck_patch=1\\n"
             )
+            sys.stdout.flush()
+            return
+        if patched != translated or patched_scenes <= 0:
+            raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
+        sys.stdout.write(
+            "IA_SIGLUS_PRELAUNCH_READY "
+            f"scenes={int(result.get('scenes_done', 0))} "
+            f"options_patched={patched} options_new={int(result.get('texts_translated', 0))} "
+            f"options_pending={pending} pck_scenes={patched_scenes} "
+            "reversible_pck_patch=1\n"
+        )
         sys.stdout.flush()
     finally:
         if memory is not None:

@@ -27,11 +27,10 @@ int main() {
     snapshot.d3dx_draws = 9;
     snapshot.choice_seen = 2;
     snapshot.choice_displayed = 2;
+    snapshot.pck_patched_scenes = 1;
+    snapshot.pck_patched_strings = 2;
 
-    SetStatusOverlaySelectionCounters(2, 1, 0, true);
     const std::wstring panel = FormatStatusOverlayText(snapshot);
-    if (panel.find(L"SELBTN EN VIVO:") == std::wstring::npos) return 1;
-
     const bool panel_ok =
         panel.find(L"Hook: Activo + UI") != std::wstring::npos &&
         panel.find(L"OPUS: Conectado") != std::wstring::npos &&
@@ -45,7 +44,8 @@ int main() {
         panel.find(L"Otros: 3") != std::wstring::npos &&
         panel.find(L"UI: 4 capturados / 2 mostrados") != std::wstring::npos &&
         panel.find(L"D3DX: fábricas 4 / fuentes 1 / precargas 6 / dibujos 9") != std::wstring::npos &&
-        panel.find(L"SELBTN: detectados 2 / traducidos 2") != std::wstring::npos;
+        panel.find(L"SELBTN LIVE: detectados 2 / mostrados 2") != std::wstring::npos &&
+        panel.find(L"SELBTN PCK: 1 escenas / 2 opciones preparadas") != std::wstring::npos;
 
     snapshot.panel_open = false;
     snapshot.label = L"IA Traductora | F10";

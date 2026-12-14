@@ -170,6 +170,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_RUNTIME_TEST_FAIL" }
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_ui.py' -v
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_UI_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_launcher.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_LAUNCHER_TEST_FAIL" }
+          python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_protocol.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_PROTOCOL_TEST_FAIL" }
           python -m unittest discover -s servidor_v2/tests -p 'test_siglus_live_pck_patch.py' -v
           if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_LIVE_PCK_PATCH_TEST_FAIL" }
       - name: Siglus beta preflight - Go package, PE, SceneEN, overlay and multi-pack regression
@@ -488,7 +492,9 @@ jobs:
             go test ./cmd/servidor -run '^TestSiglusLiveRealPackageAssets$' -count=1 -v -timeout=10m
             if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSET_VALIDATION_FAIL" }
           } finally { Pop-Location }
-          Write-Host "IA_SIGLUS_REAL_PACKAGE_OPUS_WORKER_CLI_AND_X86_LIVE_ASSETS_PASS"
+          python servidor_v2/tests/probe_siglus_packaged_worker.py --package $out --cache (Join-Path $env:RUNNER_TEMP "ia-siglus-packaged-worker-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGED_WORKER_REAL_OPUS_FAIL" }
+          Write-Host "IA_SIGLUS_PACKAGED_WORKER_REAL_OPUS_AND_X86_LIVE_ASSETS_PASS"
       - name: R44 - compiled original laboratory scripts, actual MV plugin, real OPUS, F10 and persistent memory
         if: github.ref_name != 'feat/servidor-siglus-beta-20261210' && github.ref_name != 'feature/servidor-siglus-r1-20261211' && github.ref_name != 'feature/siglus-live-ra01-probe' && github.ref_name != 'fix/ra16-siglus-live-beta-20261211' && github.head_ref != 'fix/ra16-siglus-live-beta-20261211'
         shell: pwsh
@@ -779,7 +785,7 @@ jobs:
           $stage=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-SIGLUS-BETA-Staging"
           New-Item -ItemType Directory -Force -Path $dir,$stage | Out-Null
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "Servidor.exe") -Destination $stage
-          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado, CLI de escenas y adaptador nativo x86. Abre el mismo juego desde su carpeta original. Antes de iniciar el motor, el prelaunch recupera respaldos pendientes, extrae cada Scene*.pck, valida el perfil mediante las cadenas SELBTN presentes en los DAT y traduce con OPUS todos los registros de opciones/interfaz tipo 3. Aplica los cambios temporalmente con copias de seguridad verificadas; el motor solo arranca si las dos opciones de control estan confirmadas y todos los registros tipo 3 elegibles fueron traducidos. Si OPUS rechaza alguna entrada, restaura los PCK y cancela el inicio. Al cerrar, restaura los paquetes originales; si se interrumpe la sesion, el siguiente inicio restaura los respaldos. No modifica el EXE original ni savedata_en. La traduccion LIVE de dialogos sigue siendo asincrona. F10 muestra el estado del hook/OPUS y los contadores SELBTN PCK de escenas y cadenas aplicadas. Los textos rasterizados dentro de G00/BMP y OMV/KFX requieren un flujo visual separado. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
+          "Beta experimental SIGLUS LIVE para Windows x64. Incluye OPUS japones/ingles a espanol, worker aislado, CLI de escenas y adaptador nativo x86. Abre el mismo juego desde su carpeta original. Antes de iniciar el motor, el prelaunch recupera respaldos pendientes, extrae cada Scene*.pck y valida el perfil con las cadenas SELBTN de los DAT. Traduce con OPUS todos los registros elegibles de opciones tipo 3 y las etiquetas SELBTN confirmadas aunque algunas versiones las exporten como tipo 1 o 2. Aplica cambios temporales con copias de seguridad verificadas; si una opcion detectada es rechazada o no se puede reconstruir el PCK, restaura y cancela el inicio. Si el juego no contiene opciones traducibles o ya estan en espanol, inicia sin modificar los PCK. Al cerrar, restaura los paquetes originales; si se interrumpe la sesion, el siguiente inicio restaura los respaldos. No modifica el EXE original ni savedata_en. La traduccion LIVE de dialogos sigue siendo asincrona. F10 muestra el estado del hook/OPUS y los contadores SELBTN PCK de escenas y cadenas aplicadas. Los textos rasterizados dentro de G00/BMP y OMV/KFX requieren un flujo visual separado. Verifica SHA256 antes de distribuir." | Set-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
           "Validacion de esta beta: solo motor Siglus; no certifica el resto de motores." | Add-Content (Join-Path $stage "LEEME.txt") -Encoding ascii
           $package=Join-Path $dir "Servidor-Siglus-Beta-Windows-x64.7z"
           & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package (Join-Path $stage "Servidor.exe") (Join-Path $stage "LEEME.txt") | Out-Null

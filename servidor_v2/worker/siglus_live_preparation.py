@@ -1,7 +1,3 @@
-# NOTE: Offline scene-map preparation is retained for diagnostics and reversible recovery only.
-# The production launcher does not pre-scan or patch Scene PCK files; SELBTN options
-# are translated at runtime by the native selection-item hook.
-
 """Background SIGLUS scene extraction and translation for an active game session."""
 from __future__ import annotations
 
@@ -311,8 +307,11 @@ def _selbtn_anchor_rows(rows: list[list[str]]) -> tuple[set[str], dict[str, str]
             continue
         if source not in _SELBTN_PROFILE_ANCHORS:
             continue
-        observed_kinds[source] = row[1].strip()
-        if row[1].strip() == "3" and row[2] == row[3]:
+        kind = row[1].strip()
+        observed_kinds[source] = kind
+        # These two screenshot-confirmed SELBTN labels are choices even in
+        # game builds whose text-map exporter labels them as kind 1 or 2.
+        if kind in {"1", "2", "3"} and row[2] == row[3]:
             found.add(source)
     return found, observed_kinds
 
@@ -718,17 +717,19 @@ def _patch_scene_pck(*, scene: Path, scene_sha: str, map_dir: Path,
                     kind = int(row[1].strip())
                 except (ValueError, IndexError):
                     kind = -1
-                if kind not in only_kinds:
+                try:
+                    source_text = _siglus_unescape(row[2])
+                    translated_text = _siglus_unescape(row[3])
+                except (ValueError, IndexError):
+                    source_text = translated_text = ""
+                # Keep all unrelated dialogue/name records untouched, while
+                # always patching the two confirmed SELBTN option labels.
+                force_choice = source_text in _SELBTN_PROFILE_ANCHORS
+                if kind not in only_kinds and not force_choice:
                     copy_row[3] = copy_row[2]
-                else:
-                    try:
-                        source_text = _siglus_unescape(row[2])
-                        translated_text = _siglus_unescape(row[3])
-                    except (ValueError, IndexError):
-                        source_text = translated_text = ""
-                    if source_text and translated_text and source_text != translated_text:
-                        file_changed += 1
-                        expected_translations.add(translated_text)
+                elif source_text and translated_text and source_text != translated_text:
+                    file_changed += 1
+                    expected_translations.add(translated_text)
                 filtered.append(copy_row)
             if file_changed == 0:
                 continue
@@ -876,9 +877,9 @@ def _scene_map_complete(map_dir: Path, scene_sha: str) -> bool:
     profile = payload.get("profile")
     profile_validation = payload.get("profile_validation")
     choice_anchor_count = payload.get("choice_anchor_count")
-    if (payload.get("schema") != "ia-siglus-live-scene-maps-v2" or
+    if (payload.get("schema") != "ia-siglus-live-scene-maps-v3" or
             payload.get("sha256") != scene_sha or
-            profile_validation not in {"selbtn-anchor-v1", "roundtrip-v1"} or
+            profile_validation not in {"selbtn-anchor-ranked-v2", "roundtrip-v1"} or
             not isinstance(profile, int) or isinstance(profile, bool) or
             not 0 <= profile <= 11 or
             not isinstance(choice_anchor_count, int) or
@@ -910,19 +911,22 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
         if extracted is None:
             return False
 
-        # A non-empty CSV is not proof of a valid engine profile. If a
-        # historical probe pair exists, use it to identify the profile;
-        # otherwise validate by round-trip. Actual option text is discovered
-        # later from every type-3 record, not from fixed English labels.
+        # A non-empty CSV is not proof of a valid engine profile. When the
+        # known SELBTN probe pair is present, evaluate every candidate profile
+        # and prefer the one that exposes the largest number of valid kind-3
+        # choice records. Some profiles decode the two probe labels as kind 1
+        # or 2; accepting the first match can therefore hide the real choice
+        # table and leave every other option untranslated.
         anchor_sample = _find_selbtn_probe_dat(extracted)
         sample = anchor_sample or _find_first_scene_dat(extracted)
         if sample is None:
             return False
         sample_csv = Path(str(sample) + ".csv")
         selected_profile = None
-        profile_validation = "selbtn-anchor-v1" if anchor_sample else "roundtrip-v1"
+        profile_validation = "selbtn-anchor-ranked-v2" if anchor_sample else "roundtrip-v1"
         if anchor_sample is not None:
             profile_deadline = time.monotonic() + 60
+            candidates = []
             for profile in range(12):
                 if stop_event.is_set():
                     return False
@@ -942,12 +946,34 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
                 if not ok:
                     continue
                 try:
-                    found, _ = _selbtn_anchor_rows(_read_map_csv(sample_csv))
-                    if found == _SELBTN_PROFILE_ANCHORS:
-                        selected_profile = profile
-                        break
+                    rows = _read_map_csv(sample_csv)
+                    found, observed_kinds = _selbtn_anchor_rows(rows)
+                    if found != _SELBTN_PROFILE_ANCHORS:
+                        continue
+                    valid_type3 = sum(
+                        1 for row in rows[1:]
+                        if (parsed := _map_record_text(row)) is not None and parsed[0] == 3
+                    )
+                    anchor_type3 = sum(
+                        1 for kind in observed_kinds.values() if kind == "3"
+                    )
+                    candidates.append((valid_type3, anchor_type3, profile))
                 except (OSError, ValueError):
-                    pass
+                    continue
+
+            if candidates:
+                best_score = max((item[0], item[1]) for item in candidates)
+                tied = [item for item in candidates if (item[0], item[1]) == best_score]
+                if len(tied) > 1 or best_score[0] == 0:
+                    roundtrip_profile = _detect_profile_from_roundtrip(
+                        cli, scene, work, stop_event
+                    )
+                    if any(item[2] == roundtrip_profile for item in candidates):
+                        selected_profile = roundtrip_profile
+                if selected_profile is None:
+                    selected_profile = max(
+                        candidates, key=lambda item: (item[0], item[1], -item[2])
+                    )[2]
         if selected_profile is None:
             selected_profile = _detect_profile_from_roundtrip(
                 cli, scene, work, stop_event
@@ -990,7 +1016,7 @@ def _prepare_scene_maps(scene: Path, scene_sha: str, map_dir: Path,
                 not _SELBTN_PROFILE_ANCHORS.issubset(choice_anchors_found)):
             return False
         _atomic_json(map_dir / "complete.json", {
-            "schema": "ia-siglus-live-scene-maps-v2",
+            "schema": "ia-siglus-live-scene-maps-v3",
             "scene": scene.name,
             "sha256": scene_sha,
             "profile": selected_profile,
@@ -1135,9 +1161,13 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             map_files.append({"filename": filename, "records": records, "changed": False})
             for row_index in range(1, len(records)):
                 row = records[row_index]
-                if len(row) == 4 and row[1].strip() == "3":
+                if len(row) == 4:
                     try:
-                        if _siglus_unescape(row[2]).strip():
+                        choice_source = _siglus_unescape(row[2]).strip()
+                        choice_kind = row[1].strip()
+                        if (choice_source and choice_kind in {"1", "2", "3"} and
+                                (choice_kind == "3" or
+                                 choice_source in _SELBTN_PROFILE_ANCHORS)):
                             choice_records_total += 1
                     except ValueError:
                         pass
@@ -1145,22 +1175,27 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 if parsed is None:
                     continue
                 kind, source = parsed
-                if only_kinds is not None and kind not in only_kinds:
+                # General choices use kind 3. The two confirmed SELBTN
+                # labels are explicit exceptions because some builds export
+                # them as dialogue/name records (kind 1/2).
+                is_choice = kind == 3 or source in _SELBTN_PROFILE_ANCHORS
+                if (only_kinds is not None and kind not in only_kinds and
+                        source not in _SELBTN_PROFILE_ANCHORS):
                     continue
-                if kind == 3:
+                if is_choice:
                     choice_pending_total += 1
                 references.append({
                     "file_index": file_index, "row": row_index,
                     "id": next_id, "kind": kind, "text": source,
                 })
-                if kind == 3 and source in _SELBTN_PROFILE_ANCHORS:
+                if source in _SELBTN_PROFILE_ANCHORS:
                     choice_sources_found.add(source)
                 next_id += 1
 
-    # The two historical English labels are diagnostic probes only. Real
-    # games may use any option wording; the type-3 record kind is authoritative.
-    # Keep the original scene/map order. Choices do not get a separate
-    # translation priority; they use the same OPUS batch contract and cache.
+    # General choices are discovered by kind 3, regardless of wording.
+    # The two screenshot-confirmed SELBTN labels are explicit exceptions for
+    # builds that export those controls as kind 1 or 2. All other records keep
+    # the kind-3 gate. Preserve scene/map order and use the same OPUS/cache path.
     references.sort(key=lambda item: (item["file_index"], item["row"]))
     texts_total = len(references)
     translated_total = 0
@@ -1222,14 +1257,17 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     choice_patchable_total = 0
     for state in map_files:
         for row in state["records"][1:]:
-            if len(row) != 4 or row[1].strip() != "3":
+            if len(row) != 4:
                 continue
             try:
+                kind = row[1].strip()
                 source_text = _siglus_unescape(row[2]).strip()
                 translated_text = _siglus_unescape(row[3]).strip()
             except ValueError:
                 continue
-            if source_text and translated_text and source_text != translated_text:
+            is_choice = kind == "3" or source_text in _SELBTN_PROFILE_ANCHORS
+            if (is_choice and source_text and translated_text and
+                    source_text != translated_text):
                 choice_patchable_total += 1
     complete = (not stop_event.is_set() and not failed and
                 scenes_done == len(scene_info) and

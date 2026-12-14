@@ -29,7 +29,6 @@ static_assert(sizeof(LiveResponseHeader) == 12, "SIGLUS response ABI changed");
 struct LiveRequest {
     DWORD sequence = 0;
     std::wstring source;
-    bool priority = false;
 };
 
 struct LiveBridgeStats {
@@ -212,59 +211,16 @@ public:
             return false;
         }
         queued_.insert(key);
-        queue_.push_back({static_cast<DWORD>(sequence), key, false});
+        queue_.push_back({static_cast<DWORD>(sequence), key});
         InterlockedIncrement(&requests_);
         std::stable_sort(queue_.begin(), queue_.end(),
             [](const LiveRequest& a, const LiveRequest& b) {
-                if (a.priority != b.priority) return a.priority;
                 return a.sequence < b.sequence;
             });
         ReleaseSRWLockExclusive(&queue_lock_);
         WakeAllConditionVariable(&queue_changed_);
         return true;
     }
-    // Live choice labels are time-critical: enqueue them ahead of background text.
-bool SubmitPriority(std::uint32_t sequence, TextRole role,
-                const wchar_t* source, std::size_t length) {
-        if (!enabled_ || !source || length == 0 || length > 2048 ||
-            std::find(source, source + length, L'\0') != source + length) return false;
-        const std::wstring key(source, length);
-        if (key.empty()) return false;
-
-        AcquireSRWLockShared(&cache_lock_);
-        const bool cached = cache_.find(key) != cache_.end();
-        ReleaseSRWLockShared(&cache_lock_);
-        if (cached) return false;
-
-        AcquireSRWLockExclusive(&queue_lock_);
-        if (queued_.find(key) != queued_.end()) {
-            ReleaseSRWLockExclusive(&queue_lock_);
-            return false;
-        }
-        if (queue_.size() >= kLiveQueueCapacity) {
-            InterlockedIncrement(&rejected_);
-            ReleaseSRWLockExclusive(&queue_lock_);
-            return false;
-        }
-        // Every text role uses the same FIFO translation queue. Preserve
-        // capture order; UI/SELBTN has no separate translation route.
-        if (role != TextRole::ui && role != TextRole::line &&
-            role != TextRole::name && role != TextRole::backlog) {
-            InterlockedIncrement(&rejected_);
-            ReleaseSRWLockExclusive(&queue_lock_);
-            return false;
-        }
-        queued_.insert(key);
-        const auto insert_at = std::find_if(
-            queue_.begin(), queue_.end(),
-            [](const LiveRequest& request) { return !request.priority; });
-        queue_.insert(insert_at, {static_cast<DWORD>(sequence), key, true});
-        InterlockedIncrement(&requests_);
-        ReleaseSRWLockExclusive(&queue_lock_);
-        WakeAllConditionVariable(&queue_changed_);
-        return true;
-    }
-
 
     const std::wstring& LiveRoot() const { return live_root_; }
     const std::wstring& Nonce() const { return nonce_; }
@@ -277,6 +233,7 @@ bool SubmitPriority(std::uint32_t sequence, TextRole role,
         ReleaseSRWLockShared(&queue_lock_);
         return pending;
     }
+
 
     LiveBridgeStats GetStats() {
         LiveBridgeStats stats{};

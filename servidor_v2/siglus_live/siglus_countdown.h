@@ -1,4 +1,3 @@
-#include <atomic>
 #pragma once
 
 #include <windows.h>
@@ -92,33 +91,6 @@ struct SiglusOverlaySnapshot {
     std::uint32_t pck_patched_strings = 0;
 };
 
-inline std::atomic<std::uint32_t>& StatusOverlaySelbtnSeen() {
-    static std::atomic<std::uint32_t> value{0};
-    return value;
-}
-inline std::atomic<std::uint32_t>& StatusOverlaySelbtnTranslated() {
-    static std::atomic<std::uint32_t> value{0};
-    return value;
-}
-inline std::atomic<std::uint32_t>& StatusOverlaySelbtnTimeouts() {
-    static std::atomic<std::uint32_t> value{0};
-    return value;
-}
-inline std::atomic<bool>& StatusOverlaySelbtnHooksReady() {
-    static std::atomic<bool> value{false};
-    return value;
-}
-
-inline void SetStatusOverlaySelectionCounters(std::uint32_t seen,
-                                              std::uint32_t translated,
-                                              std::uint32_t timeouts,
-                                              bool hooks_ready) {
-    StatusOverlaySelbtnSeen().store(seen, std::memory_order_relaxed);
-    StatusOverlaySelbtnTranslated().store(translated, std::memory_order_relaxed);
-    StatusOverlaySelbtnTimeouts().store(timeouts, std::memory_order_relaxed);
-    StatusOverlaySelbtnHooksReady().store(hooks_ready, std::memory_order_relaxed);
-}
-
 inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
     if (!snapshot.panel_open) {
         return snapshot.label.empty() ? L"IA Traductora | F10" : snapshot.label;
@@ -134,7 +106,7 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L" / fuentes " << snapshot.d3dx_fonts
            << L" / precargas " << snapshot.d3dx_preloads
            << L" / dibujos " << snapshot.d3dx_draws << L"\n"
-           << L"SELBTN EN VIVO: detectados " << snapshot.choice_seen
+           << L"SELBTN LIVE: detectados " << snapshot.choice_seen
            << L" / mostrados " << snapshot.choice_displayed << L"\n";
     if (snapshot.pck_patched_strings > 0) {
         output << L"SELBTN PCK: " << snapshot.pck_patched_scenes
@@ -148,8 +120,7 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L"Desde caché: " << snapshot.cache_hits
            << L"   Otros: " << snapshot.unclassified << L"\n"
            << L"F10: cerrar";
-        output << L"\nSELBTN EN VIVO: seen=" << StatusOverlaySelbtnSeen().load(std::memory_order_relaxed) << L" translated=" << StatusOverlaySelbtnTranslated().load(std::memory_order_relaxed) << L" timeouts=" << StatusOverlaySelbtnTimeouts().load(std::memory_order_relaxed) << L" hooks=" << (StatusOverlaySelbtnHooksReady().load(std::memory_order_relaxed) ? L"activo" : L"no disponible");
-return output.str();
+    return output.str();
 }
 
 struct SiglusOverlayState {

@@ -360,7 +360,25 @@ bool ReadFileBounded(const std::wstring& filename, std::string& contents,
     return ok;
 }
 
-
+bool ReadScenePatchCounters(const std::wstring& patch_root,
+                           DWORD& patched_scenes, DWORD& patched_strings) {
+    patched_scenes = 0;
+    patched_strings = 0;
+    const std::wstring manifest_path = patch_root + L"\\scene-patches.json";
+    const DWORD attributes = GetFileAttributesW(manifest_path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
+    if ((attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
+        return false;
+    std::string json, schema;
+    return ReadFileBounded(manifest_path, json, 1024 * 1024) &&
+           ReadJsonString(json, "schema", schema) &&
+           schema == "ia-siglus-live-scene-patches-v1" &&
+           ReadJsonUnsigned(json, "patched_scenes", patched_scenes) &&
+           ReadJsonUnsigned(json, "patched_strings", patched_strings);
+}
 
 bool Sha256File(const std::wstring& filename, std::string& digest) {
     HANDLE file = CreateFileW(filename.c_str(), GENERIC_READ,
@@ -507,7 +525,22 @@ bool RestoreScenePackBackups(const std::wstring& worker,
     return RunWorkerCommand(worker, arguments, 120000);
 }
 
-
+bool RunSiglusPrelaunch(const std::wstring& worker, const std::wstring& cli,
+                        const std::wstring& engine, const std::wstring& cache_root,
+                        const std::wstring& patch_root) {
+    if (!IsSupportedWorkerPe(worker) || !IsSupportedWorkerPe(cli) ||
+        !IsOrdinaryCacheDirectory(cache_root)) return false;
+    const std::wstring arguments =
+        L"--siglus-live-prelaunch --siglus-live-engine " + QuoteArgument(engine) +
+        L" --siglus-live-cli " + QuoteArgument(cli) +
+        L" --siglus-cache-root " + QuoteArgument(cache_root) +
+        L" --siglus-live-patch-root " + QuoteArgument(patch_root);
+    // Prepare every discovered choice before the first selection draw.
+    // The worker applies validated option replacements to Scene*.pck using
+    // verified backups; the launcher restores the original packages on exit.
+    // Keep the wait bounded so a damaged game cannot hold the launcher forever.
+    return RunWorkerCommand(worker, arguments, 60UL * 60UL * 1000UL);
+}
 
 
 } // namespace
@@ -602,40 +635,52 @@ int wmain(int argc, wchar_t** argv) {
             L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
     }
-    std::wcout << L"SIGLUS_LIVE_STARTING_ORIGINAL_GAME\n" << std::flush;
-
-    // SELBTN choices are translated after the engine creates their native
-    // option items. Only restore backups left by an older beta; do not prepare
-    // or patch scene packs before launch.
+    std::wcout << L"SIGLUS_LIVE_PRELAUNCH_PREPARING_OPTIONS\n" << std::flush;
+    if (!RunSiglusPrelaunch(worker, cli, engine, cache_root, patch_root)) {
+        const bool restored = RestoreScenePackBackups(worker, engine, patch_root);
+        std::wcerr << L"SIGLUS_LIVE_PRELAUNCH_FAILED\n";
+        if (!restored) std::wcerr << L"SIGLUS_LIVE_PCK_RESTORE_FAILED\n";
+        if (installed_mode) MessageBoxW(nullptr,
+            restored
+                ? L"No se pudieron preparar todas las opciones con OPUS. El juego no se inició y los recursos originales permanecen intactos."
+                : L"Falló la preparación de opciones y la limpieza de una instalación anterior. No abras el juego hasta revisar el diagnóstico.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
+        return 2;
+    }
     std::wstring command_line = QuoteArgument(engine);
     for (const auto& argument : game_arguments) {
-        command_line += L" " + QuoteArgument(argument);
+        command_line += L" ";
+        command_line += QuoteArgument(argument);
     }
     std::vector<wchar_t> mutable_command(command_line.begin(), command_line.end());
     mutable_command.push_back(L'\0');
-    const std::wstring working_directory = DirectoryOf(engine);
+
+    DWORD pck_patched_scenes = 0;
+    DWORD pck_patched_strings = 0;
+    if (!ReadScenePatchCounters(patch_root, pck_patched_scenes, pck_patched_strings)) {
+        RestoreScenePackBackups(worker, engine, patch_root);
+        std::wcerr << L"SIGLUS_LIVE_PCK_MANIFEST_INVALID\n";
+        if (installed_mode) MessageBoxW(nullptr,
+            L"No se pudo verificar el registro de opciones preparadas. El juego no se inició.",
+            L"SIGLUS IA", MB_OK | MB_ICONERROR);
+        return 2;
+    }
+    const std::wstring pck_scenes_value = std::to_wstring(pck_patched_scenes);
+    const std::wstring pck_strings_value = std::to_wstring(pck_patched_strings);
+    const EnvironmentBackup old_worker = SaveEnvironment(L"IA_SIGLUS_LIVE_WORKER");
+    const EnvironmentBackup old_cache = SaveEnvironment(L"IA_SIGLUS_LIVE_CACHE");
+    const EnvironmentBackup old_pck_scenes = SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES");
+    const EnvironmentBackup old_pck_strings = SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS");
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_WORKER", worker.c_str());
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_CACHE", cache_root.c_str());
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", pck_scenes_value.c_str());
+    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", pck_strings_value.c_str());
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process_info{};
-
-    const EnvironmentBackup old_worker =
-        SaveEnvironment(L"IA_SIGLUS_LIVE_WORKER");
-    const EnvironmentBackup old_cache =
-        SaveEnvironment(L"IA_SIGLUS_LIVE_CACHE");
-    const EnvironmentBackup old_pck_scenes =
-        SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES");
-    const EnvironmentBackup old_pck_strings =
-        SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS");
-
-    const bool environment_ready =
-        SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_WORKER", worker.c_str()) != FALSE &&
-        SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_CACHE", cache_root.c_str()) != FALSE &&
-        SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", L"0") != FALSE &&
-        SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", L"0") != FALSE;
-    if (!environment_ready) SetLastError(ERROR_ENVVAR_NOT_FOUND);
-
-    const BOOL created = environment_ready && CreateProcessW(
+    const std::wstring working_directory = DirectoryOf(engine);
+    const BOOL created = CreateProcessW(
         engine.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED, nullptr,
         working_directory.empty() ? nullptr : working_directory.c_str(),
@@ -672,6 +717,8 @@ int wmain(int argc, wchar_t** argv) {
     swprintf_s(worker_started_name, L"Local\\IA_SIGLUS_LIVE_WORKER_STARTED_%lu",
                static_cast<unsigned long>(process_info.dwProcessId));
     HANDLE worker_started = CreateEventW(nullptr, TRUE, FALSE, worker_started_name);
+
+    std::wcout << L"SIGLUS_LIVE_STARTING_ORIGINAL_GAME\n" << std::flush;
 
     // Keep the process suspended only until the inherited environment and
     // readiness events exist. Windows must run its loader before Toolhelp can
