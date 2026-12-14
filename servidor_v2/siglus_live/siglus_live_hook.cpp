@@ -52,7 +52,7 @@ using GlyphTextRendererFunction = HRESULT(__thiscall*)(
     void*, void*, const void*, int, DWORD, DWORD, DWORD, DWORD, DWORD);
 using SelbtnBuilderFunction = void(__thiscall*)(
     void*, const void*, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD,
-    DWORD, DWORD, DWORD, DWORD);
+    DWORD, DWORD, DWORD, DWORD, DWORD);
 using TextOutWFunction = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
 using TextOutAFunction = BOOL(WINAPI*)(HDC, int, int, LPCSTR, int);
 using ExtTextOutWFunction = BOOL(WINAPI*)(
@@ -906,7 +906,7 @@ void __fastcall CaptureSelbtnBuilder(
     }
 
     const int choice_index =
-        ia::siglus_live::SelectionSourceIndex(event.text, event.length);
+        ia::siglus_live::SelbtnSourceIndex(event.text, event.length);
     RecordSelectionSourceSeenOnce(event.text, event.length);
     if (!ia::siglus_live::HasTranslatableText(event.text, event.length)) {
         g_selbtn_builder_original(self, source,

@@ -192,6 +192,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         end = hook.index("HRESULT WINAPI CaptureScriptStringAnalyse(", start)
         builder = hook[start:end]
         self.assertIn("CaptureGdiText(event.text, event.length, true, translated)", builder)
+        self.assertIn("ia::siglus_live::SelbtnSourceIndex(event.text, event.length)", builder)
         self.assertIn("choice_index >= 0", builder)
         self.assertIn("WaitForLiveTranslation", builder)
         self.assertIn("kSelbtnTranslationWaitMs", builder)
