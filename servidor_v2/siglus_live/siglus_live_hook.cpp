@@ -28,6 +28,7 @@
 namespace {
 
 constexpr std::size_t kMaxTextChars = 2048;
+constexpr DWORD kSelbtnTranslationWaitMs = 6000;
 // Rewrite's verified glyph-layout renderer allocates 36 GCP slots.
 constexpr std::size_t kRewriteGlyphRendererMaxChars = 36;
 constexpr std::size_t kQueueCapacity = 128;
@@ -49,6 +50,9 @@ using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
 using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
 using GlyphTextRendererFunction = HRESULT(__thiscall*)(
     void*, void*, const void*, int, DWORD, DWORD, DWORD, DWORD, DWORD);
+using SelbtnBuilderFunction = void(__thiscall*)(
+    void*, const void*, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD,
+    DWORD, DWORD, DWORD, DWORD);
 using TextOutWFunction = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
 using TextOutAFunction = BOOL(WINAPI*)(HDC, int, int, LPCSTR, int);
 using ExtTextOutWFunction = BOOL(WINAPI*)(
@@ -100,9 +104,11 @@ std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
 ia::siglus_live::TextRenderScanResult g_text_render_scan;
 ia::siglus_live::GlyphTextRenderScanResult g_glyph_text_render_scan;
+ia::siglus_live::SelbtnBuilderScanResult g_selbtn_builder_scan;
 AddMsgFunction g_original = nullptr;
 TextRenderFunction g_text_render_original = nullptr;
 GlyphTextRendererFunction g_glyph_text_renderer_original = nullptr;
+SelbtnBuilderFunction g_selbtn_builder_original = nullptr;
 TextOutWFunction g_text_out_original = nullptr;
 TextOutAFunction g_text_out_a_original = nullptr;
 ExtTextOutWFunction g_ext_text_out_original = nullptr;
@@ -177,6 +183,9 @@ volatile LONG g_overlay_errors = 0;
 volatile LONG g_hook_installed = 0;
 volatile LONG g_text_render_hook_installed = 0;
 volatile LONG g_glyph_text_renderer_hook_installed = 0;
+volatile LONG g_selbtn_builder_hook_installed = 0;
+volatile LONG g_selbtn_builder_calls = 0;
+volatile LONG g_selbtn_builder_unreadable_reported = 0;
 volatile LONG g_glyph_text_renderer_calls = 0;
 volatile LONG g_gdi_text_hook_installed = 0;
 volatile LONG g_text_render_unreadable_reported = 0;
@@ -210,6 +219,7 @@ void RefreshStatusOverlay() {
         InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0,
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_glyph_text_renderer_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_selbtn_builder_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0 ||
@@ -253,6 +263,10 @@ void RefreshStatusOverlay() {
             InterlockedCompareExchange(&g_choice_seen, 0, 0))),
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_choice_displayed, 0, 0))));
+    ia::siglus_live::SetStatusOverlaySelbtnBuilderStatus(
+        InterlockedCompareExchange(&g_selbtn_builder_hook_installed, 0, 0) != 0,
+        static_cast<std::uint32_t>(
+            InterlockedCompareExchange(&g_selbtn_builder_calls, 0, 0)));
 }
 
 DWORD WINAPI OverlayStatsThread(void*) {
@@ -868,6 +882,86 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
     RefreshStatusOverlay();
 }
 
+
+void __fastcall CaptureSelbtnBuilder(
+    void* self, void* /*edx*/, const void* source,
+    DWORD arg2, DWORD arg3, DWORD arg4, DWORD arg5, DWORD arg6,
+    DWORD arg7, DWORD arg8, DWORD arg9, DWORD arg10, DWORD arg11,
+    DWORD arg12) {
+    if (!g_selbtn_builder_original) return;
+    InterlockedIncrement(&g_selbtn_builder_calls);
+
+    CaptureEvent event{};
+    if (!ReadEngineString(source, event) || event.truncated) {
+        if (InterlockedCompareExchange(&g_selbtn_builder_unreadable_reported, 1, 0) == 0) {
+            WriteStatus("selbtn_builder_source_unreadable",
+                "original_option_string_preserved",
+                g_selbtn_builder_scan.builder_rva, 0);
+        }
+        g_selbtn_builder_original(self, source,
+            arg2, arg3, arg4, arg5, arg6, arg7,
+            arg8, arg9, arg10, arg11, arg12);
+        RefreshStatusOverlay();
+        return;
+    }
+
+    const int choice_index =
+        ia::siglus_live::SelectionSourceIndex(event.text, event.length);
+    RecordSelectionSourceSeenOnce(event.text, event.length);
+    if (!ia::siglus_live::HasTranslatableText(event.text, event.length)) {
+        g_selbtn_builder_original(self, source,
+            arg2, arg3, arg4, arg5, arg6, arg7,
+            arg8, arg9, arg10, arg11, arg12);
+        RefreshStatusOverlay();
+        return;
+    }
+
+    std::wstring translated;
+    bool replace = false;
+    try {
+        replace = CaptureGdiText(event.text, event.length, true, translated);
+        // These two confirmed Rewrite labels can be requested before the
+        // background PCK prewarm reaches their scene. Wait only for these
+        // anchors, and only while the shared LIVE queue reports them pending.
+        if (!replace && choice_index >= 0 &&
+            !g_live.IsKnownTranslation(event.text, event.length) &&
+            g_live.IsPending(event.text, event.length)) {
+            replace = ia::siglus_live::WaitForLiveTranslation(
+                event, translated,
+                [](const wchar_t* text, std::size_t length,
+                   std::wstring& output) {
+                    return g_live.TryGet(text, length, output);
+                },
+                [](const wchar_t* text, std::size_t length) {
+                    return g_live.IsPending(text, length);
+                },
+                kSelbtnTranslationWaitMs);
+        }
+    } catch (...) {
+        InterlockedIncrement(&g_overlay_errors);
+        replace = false;
+    }
+
+    ReplacementString replacement;
+    const void* draw_source = source;
+    if (replace && replacement.Initialize(translated)) {
+        draw_source = &replacement.value;
+    } else {
+        replace = false;
+    }
+
+    // The builder consumes the source synchronously and expands it into the
+    // original glyph vector. Suppress nested render hooks to avoid queuing the
+    // same option again; the selection indices/actions remain untouched.
+    ++g_gdi_hook_depth;
+    g_selbtn_builder_original(self, draw_source,
+        arg2, arg3, arg4, arg5, arg6, arg7,
+        arg8, arg9, arg10, arg11, arg12);
+    --g_gdi_hook_depth;
+
+    if (replace) RecordGdiTextDisplayed(event.text, event.length);
+    RefreshStatusOverlay();
+}
 
 HRESULT WINAPI CaptureScriptStringAnalyse(
     HDC dc, LPCWSTR text, int count, int glyph_count, int charset,
@@ -1876,6 +1970,41 @@ DWORD WINAPI InstallThread(void*) {
     }
     CloseHandle(writer);
 
+    g_selbtn_builder_scan = ia::siglus_live::FindSelbtnBuilder(ranges, g_scan);
+    if (g_selbtn_builder_scan.ok) {
+        auto builder_target = reinterpret_cast<void*>(
+            g_image_base + g_selbtn_builder_scan.builder_rva);
+        LPVOID builder_original = nullptr;
+        if (MH_CreateHook(builder_target,
+                          reinterpret_cast<void*>(&CaptureSelbtnBuilder),
+                          &builder_original) == MH_OK) {
+            g_selbtn_builder_original =
+                reinterpret_cast<SelbtnBuilderFunction>(builder_original);
+            if (MH_EnableHook(builder_target) == MH_OK) {
+                InterlockedExchange(&g_selbtn_builder_hook_installed, 1);
+                WriteStatus("selbtn_builder_hook_installed",
+                    "option_source_replaced_before_glyph_vector_construction",
+                    g_selbtn_builder_scan.builder_rva,
+                    g_selbtn_builder_scan.stack_bytes / sizeof(DWORD));
+            } else {
+                MH_RemoveHook(builder_target);
+                g_selbtn_builder_original = nullptr;
+                WriteStatus("selbtn_builder_hook_failed",
+                    "minhook_selbtn_builder_enable_failed",
+                    g_selbtn_builder_scan.builder_rva, 0);
+            }
+        } else {
+            WriteStatus("selbtn_builder_hook_failed",
+                "minhook_selbtn_builder_create_failed",
+                g_selbtn_builder_scan.builder_rva, 0);
+        }
+    } else {
+        WriteStatus("selbtn_builder_signature_unavailable",
+            g_selbtn_builder_scan.reason, g_scan.add_msg_rva,
+            g_scan.callers.size());
+    }
+    RefreshStatusOverlay();
+
     const bool worker_started = g_live.Start();
     if (worker_started) {
         SignalLauncherWorkerStarted();
@@ -1994,13 +2123,14 @@ DWORD WINAPI InstallThread(void*) {
     const bool ui_text_hook =
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_glyph_text_renderer_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_selbtn_builder_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gcp_text_hook_installed, 0, 0) != 0;
     WriteStatus("installed",
         ui_text_hook
-            ? "addmsg_and_async_ui_render_rewrite_glyph_renderer_gcp_uniscribe_gdi_d3dx_f10_panel"
+            ? "addmsg_selbtn_builder_and_async_ui_render_rewrite_glyph_renderer_gcp_uniscribe_gdi_d3dx_f10_panel"
             : "addmsg_live_translation_wait_f10_panel_all_ui_text_hooks_unavailable",
         g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherReady();

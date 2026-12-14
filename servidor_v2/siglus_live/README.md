@@ -79,3 +79,12 @@ El registro de diagnóstico guarda metadatos y códigos estables, no el contenid
 Para el ejecutable Rewrite Steam x86 verificado, `GetCharacterPlacementW/A` solo prepara el orden de glifos. El motor vuelve a leer el puntero de texto original después de esa llamada, así que esos hooks se usan como contadores de diagnóstico y no modifican sus argumentos.
 
 La sustitución se hace en el renderer interno de texto de Rewrite, localizado mediante una firma PE única. El hook recibe el puntero y el recuento de caracteres, consulta la caché/cola OPUS y llama al renderer original con un puntero temporal traducido y su longitud. No modifica la cadena almacenada por el juego ni las acciones de los botones. F10 muestra `RENDER: llamadas` y `GCP: llamadas`; el estado esperado con todos los hooks activos es `Activo + UI/RENDER/GCP/USP10`.
+
+
+## Rewrite Steam x86: SELBTN builder before glyph creation
+
+The real Rewrite capture showed that the two options do not necessarily pass through the dialogue renderer or msg::add_msg. The dedicated selection path receives each option as an MSVC std::wstring and expands it into the glyph vector. That is why a renderer hook can be installed and still never see the choice labels.
+
+SIGLUS LIVE now locates this function with a read-only structural signature: the SELBTN vector<moji>::push_back call site, its enclosing function, the first std::wstring argument, the ret 0x30 stack cleanup, and the call-site role map for print/ruby/name/msgsel/selbtn. On the supplied Rewrite Steam PE, the audit values are builder RVA 0x1B4DC0, SELBTN push call-site RVA 0x1B4F16, and push_back RVA 0x1B5B50. These values document that executable only; the runtime uses the scanner and fails closed if the signature is missing or ambiguous.
+
+The detour replaces only the text pointer passed to the original button builder, before glyphs are created. For the two confirmed SELBTN labels, a cache miss is sent through the shared LIVE queue and may wait up to 6 seconds while that request remains pending. If OPUS does not respond within the bound, the original text is preserved. The selection list, selected index, and button action are unchanged. Scene*.pck remains read-only.

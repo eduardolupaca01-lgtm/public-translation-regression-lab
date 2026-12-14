@@ -89,6 +89,8 @@ struct SiglusOverlaySnapshot {
     std::uint32_t d3dx_draws = 0;
     std::uint32_t choice_seen = 0;
     std::uint32_t choice_displayed = 0;
+    bool selbtn_builder_active = false;
+    std::uint32_t selbtn_builder_calls = 0;
     std::uint32_t pck_patched_scenes = 0;
     std::uint32_t pck_patched_strings = 0;
 };
@@ -110,7 +112,10 @@ inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapsho
            << L" / fuentes " << snapshot.d3dx_fonts
            << L" / precargas " << snapshot.d3dx_preloads
            << L" / dibujos " << snapshot.d3dx_draws << L"\n"
-           << L"SELBTN LIVE: detectados " << snapshot.choice_seen
+           << L"SELBTN LIVE: hook "
+           << (snapshot.selbtn_builder_active ? L"activo" : L"no confirmado")
+           << L" / llamadas " << snapshot.selbtn_builder_calls
+           << L" / detectados " << snapshot.choice_seen
            << L" / mostrados " << snapshot.choice_displayed << L"\n";
     output << L"Pendientes: " << snapshot.pending
            << L"   Errores: " << snapshot.errors << L"\n"
@@ -146,6 +151,8 @@ struct SiglusOverlayState {
     std::uint32_t d3dx_draws = 0;
     std::uint32_t choice_seen = 0;
     std::uint32_t choice_displayed = 0;
+    bool selbtn_builder_active = false;
+    std::uint32_t selbtn_builder_calls = 0;
     std::uint32_t pck_patched_scenes = 0;
     std::uint32_t pck_patched_strings = 0;
     HWND window = nullptr;
@@ -185,6 +192,8 @@ inline SiglusOverlaySnapshot SnapshotStatusOverlay() {
     snapshot.d3dx_draws = state.d3dx_draws;
     snapshot.choice_seen = state.choice_seen;
     snapshot.choice_displayed = state.choice_displayed;
+    snapshot.selbtn_builder_active = state.selbtn_builder_active;
+    snapshot.selbtn_builder_calls = state.selbtn_builder_calls;
     snapshot.pck_patched_scenes = state.pck_patched_scenes;
     snapshot.pck_patched_strings = state.pck_patched_strings;
     ReleaseSRWLockShared(&state.lock);
@@ -338,6 +347,18 @@ inline void SetStatusOverlayD3DXCounters(std::uint32_t factories,
 
 
 
+inline void SetStatusOverlaySelbtnBuilderStatus(bool active,
+                                                  std::uint32_t calls) {
+    constexpr std::uint32_t maximum = 1000000;
+    auto& state = SiglusOverlay();
+    AcquireSRWLockExclusive(&state.lock);
+    state.selbtn_builder_active = active;
+    state.selbtn_builder_calls = (std::min)(calls, maximum);
+    HWND window = state.window;
+    ReleaseSRWLockExclusive(&state.lock);
+    NotifyStatusOverlayChanged(window);
+}
+
 inline void ToggleStatusOverlayPanel() {
     auto& state = SiglusOverlay();
     AcquireSRWLockExclusive(&state.lock);
@@ -427,7 +448,7 @@ inline DWORD WINAPI SiglusOverlayThread(void*) {
 
     constexpr int width = 330;
     constexpr int compact_height = 30;
-    constexpr int expanded_height = 224;
+    constexpr int expanded_height = 260;
     const RECT bounds = SiglusOverlayBounds();
     const int left = static_cast<int>(bounds.left) + 8;
     const int right = static_cast<int>(bounds.right) - width - 8;

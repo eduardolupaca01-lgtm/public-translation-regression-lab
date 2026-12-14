@@ -5,6 +5,7 @@
 // bookkeeping. This file is a new implementation; it does not reuse third-party
 // hook code.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -52,6 +53,15 @@ struct GlyphTextRenderScanResult {
     const char* reason = "not_scanned";
 };
 
+struct SelbtnBuilderScanResult {
+    bool ok = false;
+    std::uint32_t builder_rva = 0;
+    std::uint32_t selbtn_push_call_rva = 0;
+    std::uint32_t glyph_vector_push_rva = 0;
+    std::uint32_t stack_bytes = 0;
+    const char* reason = "not_scanned";
+};
+
 // Verified x86 stack layout for Rewrite's glyph renderer. These are the
 // eight stack arguments after ECX/this, beginning at [ebp+0x08]. The context
 // object is NOT the text pointer: source is [ebp+0x0c], count is [ebp+0x10],
@@ -75,6 +85,29 @@ static_assert(offsetof(GlyphTextRendererStackArgs32, text) == 0x04 &&
               offsetof(GlyphTextRendererStackArgs32, count) == 0x08 &&
               offsetof(GlyphTextRendererStackArgs32, is_wide) == 0x18,
               "Rewrite glyph-renderer x86 argument offsets changed");
+
+// The Rewrite Steam SELBTN item builder is __thiscall with twelve 32-bit
+// stack arguments. Its first argument, [ebp+0x08], is an MSVC x86 wstring.
+#pragma pack(push, 4)
+struct SelbtnBuilderStackArgs32 {
+    std::uint32_t text;   // [ebp+0x08]
+    std::uint32_t arg2;   // [ebp+0x0c]
+    std::uint32_t arg3;   // [ebp+0x10]
+    std::uint32_t arg4;   // [ebp+0x14]
+    std::uint32_t arg5;   // [ebp+0x18]
+    std::uint32_t arg6;   // [ebp+0x1c]
+    std::uint32_t arg7;   // [ebp+0x20]
+    std::uint32_t arg8;   // [ebp+0x24]
+    std::uint32_t arg9;   // [ebp+0x28]
+    std::uint32_t arg10;  // [ebp+0x2c]
+    std::uint32_t arg11;  // [ebp+0x30]
+    std::uint32_t arg12;  // [ebp+0x34]
+};
+#pragma pack(pop)
+
+static_assert(sizeof(SelbtnBuilderStackArgs32) == 0x30 &&
+              offsetof(SelbtnBuilderStackArgs32, arg12) == 0x2c,
+              "Rewrite SELBTN builder x86 stack layout changed");
 
 
 
@@ -382,6 +415,178 @@ inline ScanResult FindAddMsg(const std::vector<CodeRange>& executable_ranges) {
         return result;
     }
 
+    result.ok = true;
+    result.reason = "ok";
+    return result;
+}
+
+
+inline SelbtnBuilderScanResult FindSelbtnBuilder(
+    const std::vector<CodeRange>& executable_ranges,
+    const ScanResult& add_msg_scan) {
+    // The Rewrite Steam selection builder receives each option as an MSVC
+    // std::wstring and expands it into the glyph vector. Locate its unique
+    // vector<moji>::push_back call site, then validate the enclosing function,
+    // the string argument, the 0x30-byte callee cleanup, and the other known
+    // text-role call sites that share the same push_back target. No RVA is
+    // hard-coded; ambiguous or unknown layouts fail closed.
+    static const Pattern selbtn_push_call = ParsePattern(
+        "50 89 bd ?? ?? ff ff 89 9d ?? ?? ff ff 89 95 ?? ?? ff ff "
+        "e8 ?? ?? ?? ??");
+    static const Pattern selbtn_push_tail = ParsePattern(
+        "50 89 bd ?? ?? ff ff 89 9d ?? ?? ff ff 89 95 ?? ?? ff ff");
+    static const Pattern function_prologue = ParsePattern(
+        "cc 55 8b ec 6a ff 68 ?? ?? ?? ?? 64 a1 00 00 00 00");
+    static const Pattern string_argument = ParsePattern("8b 75 08");
+    static const Pattern string_capacity = ParsePattern("83 7e 14 08");
+    static const Pattern stack_cleanup = ParsePattern("c2 30 00");
+    static const Pattern ruby_push = ParsePattern(
+        "c6 85 ?? ?? ff ff 01");
+    static const Pattern name_push = ParsePattern(
+        "8d 8f ?? ?? 00 00 8d 85 ?? ?? ff ff 50");
+    static const Pattern msgsel_push = ParsePattern(
+        "50 8d 89 ?? ?? 00 00 c7 85 ?? ?? ff ff 00 00 00 00");
+
+    SelbtnBuilderScanResult result;
+    if (!add_msg_scan.ok || add_msg_scan.add_msg_rva == 0) {
+        result.reason = "add_msg_scan_unavailable";
+        return result;
+    }
+
+    const CodeRange* owner = nullptr;
+    std::size_t call_offset = 0;
+    std::uint32_t push_target = 0;
+    std::size_t selbtn_matches = 0;
+    for (const auto& range : executable_ranges) {
+        if (!range.data || range.size == 0) continue;
+        for (std::size_t i = 0;
+             i + selbtn_push_call.bytes.size() <= range.size; ++i) {
+            if (!Matches(range.data + i, range.size - i, selbtn_push_call)) {
+                continue;
+            }
+            if (++selbtn_matches > 1) {
+                result.reason = "ambiguous_selbtn_push_call";
+                return result;
+            }
+            owner = &range;
+            call_offset = i + 19; // E8 follows the 19-byte SELBTN call-site tail.
+            const std::uint32_t return_rva = range.rva +
+                static_cast<std::uint32_t>(call_offset + 5);
+            push_target = return_rva +
+                static_cast<std::uint32_t>(ReadI32(range.data + call_offset + 1));
+        }
+    }
+    if (selbtn_matches == 0 || owner == nullptr) {
+        result.reason = "selbtn_push_call_missing";
+        return result;
+    }
+
+    bool push_target_in_code = false;
+    for (const auto& range : executable_ranges) {
+        const std::uint64_t begin = range.rva;
+        const std::uint64_t end = begin + range.size;
+        if (push_target >= begin && push_target < end) {
+            push_target_in_code = true;
+            break;
+        }
+    }
+    if (!push_target_in_code) {
+        result.reason = "glyph_vector_push_target_outside_code";
+        return result;
+    }
+
+    const std::size_t prologue_begin =
+        call_offset > 0x800 ? call_offset - 0x800 : 0;
+    std::size_t prologue_offset = 0;
+    if (!FindLast(owner->data, owner->size, prologue_begin, call_offset,
+                  function_prologue, prologue_offset)) {
+        result.reason = "selbtn_builder_prologue_missing";
+        return result;
+    }
+    const std::size_t builder_begin = prologue_offset + 1; // Skip INT3 padding.
+    const std::size_t argument_end =
+        (std::min)(call_offset, builder_begin + 0x100);
+    std::size_t string_argument_offset = 0;
+    if (!FindFirst(owner->data, owner->size, builder_begin, argument_end,
+                   string_argument, string_argument_offset)) {
+        result.reason = "selbtn_builder_string_argument_missing";
+        return result;
+    }
+    std::size_t string_capacity_offset = 0;
+    if (!FindFirst(owner->data, owner->size,
+                   string_argument_offset + string_argument.bytes.size(),
+                   argument_end, string_capacity, string_capacity_offset) ||
+        string_capacity_offset <= string_argument_offset) {
+        result.reason = "selbtn_builder_msvc_string_layout_missing";
+        return result;
+    }
+
+    const std::size_t cleanup_begin = call_offset + 5;
+    const std::size_t cleanup_end =
+        (std::min)(owner->size, cleanup_begin + 0x800);
+    std::size_t cleanup_offset = 0;
+    if (!FindFirst(owner->data, owner->size, cleanup_begin, cleanup_end,
+                   stack_cleanup, cleanup_offset) ||
+        cleanup_offset <= call_offset) {
+        result.reason = "selbtn_builder_stack_cleanup_missing";
+        return result;
+    }
+    const std::uint32_t stack_bytes =
+        static_cast<std::uint32_t>(owner->data[cleanup_offset + 1]) |
+        (static_cast<std::uint32_t>(owner->data[cleanup_offset + 2]) << 8);
+    if (stack_bytes != sizeof(SelbtnBuilderStackArgs32)) {
+        result.reason = "selbtn_builder_stack_cleanup_mismatch";
+        return result;
+    }
+
+    std::size_t ruby_calls = 0;
+    std::size_t name_calls = 0;
+    std::size_t msgsel_calls = 0;
+    std::size_t selbtn_calls = 0;
+    std::size_t print_calls = 0;
+    std::size_t other_calls = 0;
+    for (const auto& range : executable_ranges) {
+        if (!range.data || range.size < 5) continue;
+        for (std::size_t i = 0; i + 5 <= range.size; ++i) {
+            if (range.data[i] != 0xe8) continue;
+            const std::uint32_t return_rva = range.rva +
+                static_cast<std::uint32_t>(i + 5);
+            const std::uint32_t target_rva = return_rva +
+                static_cast<std::uint32_t>(ReadI32(range.data + i + 1));
+            if (target_rva != push_target) continue;
+
+            if (TailMatches(range, i, selbtn_push_tail)) {
+                ++selbtn_calls;
+            } else if (TailMatches(range, i, ruby_push)) {
+                ++ruby_calls;
+            } else if (TailMatches(range, i, name_push)) {
+                ++name_calls;
+            } else if (TailMatches(range, i, msgsel_push)) {
+                ++msgsel_calls;
+            } else {
+                const std::uint32_t call_rva =
+                    range.rva + static_cast<std::uint32_t>(i);
+                if (call_rva >= add_msg_scan.add_msg_rva &&
+                    call_rva - add_msg_scan.add_msg_rva < 0x1000) {
+                    ++print_calls;
+                } else {
+                    ++other_calls;
+                }
+            }
+        }
+    }
+    if (ruby_calls != 2 || name_calls != 1 || msgsel_calls != 1 ||
+        selbtn_calls != 1 || print_calls != 1 || other_calls != 0) {
+        result.reason = "glyph_vector_push_role_map_mismatch";
+        return result;
+    }
+
+    result.builder_rva = owner->rva +
+        static_cast<std::uint32_t>(builder_begin);
+    result.selbtn_push_call_rva = owner->rva +
+        static_cast<std::uint32_t>(call_offset);
+    result.glyph_vector_push_rva = push_target;
+    result.stack_bytes = stack_bytes;
     result.ok = true;
     result.reason = "ok";
     return result;

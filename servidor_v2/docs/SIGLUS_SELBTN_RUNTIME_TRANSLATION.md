@@ -93,3 +93,12 @@ La detour anterior omitía el argumento de contexto. En consecuencia, trataba el
 La detour corregida conserva el contexto y pasa el puntero, el contador y el selector ANSI/Unicode desde sus posiciones verificadas. El objeto de contexto se entrega intacto al renderer original. Se añadieron regresiones de los offsets x86 y pruebas del mapeo de argumentos para evitar que vuelva a desplazarse la firma.
 
 Esta corrección es necesaria para que las dos opciones de la escena `seen01003` entren en la cola LIVE compartida con OPUS. La aceptación visual exige que F10 registre ambas fuentes y que las dos cadenas se sustituyan dentro de los botones originales; la compilación por sí sola no se considera prueba visual.
+
+
+## Rewrite Steam x86: the actual SELBTN entry point
+
+The real Rewrite capture showed that the dialogue renderer and GDI/Uniscribe routes do not necessarily receive SELBTN options. The function that builds each option receives its text as an MSVC std::wstring at [ebp+0x08] and expands it into a glyph vector. The previous hook could therefore be installed without ever being called for those options.
+
+The FindSelbtnBuilder scanner identifies the SELBTN vector<moji>::push_back call site, finds its containing function, and validates the string argument, the ret 0x30 cleanup, and the print/ruby/name/msgsel/selbtn call-site distribution. For the supplied SiglusEngine_SteamEN.exe, the audit values are builder RVA 0x1B4DC0, push call-site RVA 0x1B4F16, and push_back RVA 0x1B5B50. The runtime does not use fixed addresses: it installs the detour only when the signature is unique and all structural checks pass.
+
+The detour receives each option label before glyph creation and passes a temporary MSVC string to the original builder. The two confirmed labels may wait up to 6 seconds only while their request is pending in the shared LIVE queue; if OPUS does not return a translation within that bound, the source is preserved. All remaining builder arguments are forwarded unchanged. The selection index, order, event action, and Scene*.pck bytes are not modified.

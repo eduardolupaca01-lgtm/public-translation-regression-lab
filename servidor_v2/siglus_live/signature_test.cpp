@@ -10,6 +10,7 @@
 
 using ia::siglus_live::CodeRange;
 using ia::siglus_live::FindAddMsg;
+using ia::siglus_live::FindSelbtnBuilder;
 using ia::siglus_live::FindTextRender;
 using ia::siglus_live::GlyphTextRendererStackArgs32;
 using ia::siglus_live::SelbtnSourceIndex;
@@ -142,6 +143,58 @@ std::vector<std::uint8_t> RewriteSteamFixture() {
     return bytes;
 }
 
+
+std::vector<std::uint8_t> SelbtnBuilderFixture() {
+    std::vector<std::uint8_t> bytes(0x3000, 0x90);
+    const std::uint8_t prologue[] = {
+        0xcc, 0x55, 0x8b, 0xec, 0x6a, 0xff, 0x68, 0x11, 0x22,
+        0x33, 0x44, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00
+    };
+    const std::uint8_t string_argument[] = {0x8b, 0x75, 0x08};
+    const std::uint8_t string_capacity[] = {0x83, 0x7e, 0x14, 0x08};
+    const std::uint8_t selbtn_tail[] = {
+        0x50, 0x89, 0xbd, 0x38, 0xfc, 0xff, 0xff,
+        0x89, 0x9d, 0x40, 0xfc, 0xff, 0xff,
+        0x89, 0x95, 0x54, 0xfc, 0xff, 0xff
+    };
+    const std::uint8_t ruby_tail[] = {
+        0xc6, 0x85, 0x11, 0x22, 0xff, 0xff, 0x01
+    };
+    const std::uint8_t name_tail[] = {
+        0x8d, 0x8f, 0x11, 0x22, 0x00, 0x00,
+        0x8d, 0x85, 0x33, 0x44, 0xff, 0xff, 0x50
+    };
+    const std::uint8_t msgsel_tail[] = {
+        0x50, 0x8d, 0x89, 0x11, 0x22, 0x00, 0x00,
+        0xc7, 0x85, 0x33, 0x44, 0xff, 0xff,
+        0x00, 0x00, 0x00, 0x00
+    };
+    const std::uint8_t print_tail[] = {
+        0x8d, 0x85, 0x38, 0xfc, 0xff, 0xff, 0x50
+    };
+    const std::uint8_t cleanup[] = {0xc2, 0x30, 0x00};
+    Put(bytes, 0x500, prologue);
+    Put(bytes, 0x540, string_argument);
+    Put(bytes, 0x548, string_capacity);
+    Put(bytes, 0x700, cleanup);
+
+    auto put_call = [&](std::size_t offset, const std::uint8_t* tail,
+                        std::size_t tail_size, std::uint32_t target) {
+        Put(bytes, offset, tail, tail_size);
+        const std::size_t call_offset = offset + tail_size;
+        bytes[call_offset] = 0xe8;
+        const std::int32_t relative = static_cast<std::int32_t>(
+            target - static_cast<std::uint32_t>(call_offset + 5));
+        std::memcpy(bytes.data() + call_offset + 1, &relative, sizeof(relative));
+    };
+    put_call(0x300, print_tail, sizeof(print_tail), 0x1200);
+    put_call(0x600, selbtn_tail, sizeof(selbtn_tail), 0x1200);
+    put_call(0x800, ruby_tail, sizeof(ruby_tail), 0x1200);
+    put_call(0x900, ruby_tail, sizeof(ruby_tail), 0x1200);
+    put_call(0xa00, name_tail, sizeof(name_tail), 0x1200);
+    put_call(0xb00, msgsel_tail, sizeof(msgsel_tail), 0x1200);
+    return bytes;
+}
 
 std::vector<std::uint8_t> GlyphTextRendererFixture() {
     std::vector<std::uint8_t> bytes(0x1000, 0x90);
@@ -298,6 +351,71 @@ int main() {
                       std::string(missing_text_render_scan.reason) ==
                           "text_render_missing",
                       "missing_text_renderer_fails_closed");
+
+    auto selbtn_builder = SelbtnBuilderFixture();
+    std::vector<CodeRange> selbtn_builder_ranges{
+        {0, selbtn_builder.data(), selbtn_builder.size()}
+    };
+    ia::siglus_live::ScanResult add_msg_for_selbtn{};
+    add_msg_for_selbtn.ok = true;
+    add_msg_for_selbtn.add_msg_rva = 0x200;
+    const auto selbtn_builder_scan =
+        FindSelbtnBuilder(selbtn_builder_ranges, add_msg_for_selbtn);
+    failures += Check(selbtn_builder_scan.ok &&
+                      selbtn_builder_scan.builder_rva == 0x501 &&
+                      selbtn_builder_scan.selbtn_push_call_rva == 0x613 &&
+                      selbtn_builder_scan.glyph_vector_push_rva == 0x1200 &&
+                      selbtn_builder_scan.stack_bytes == 0x30,
+                      "rewrite_selbtn_builder_signature_and_x86_abi");
+
+    auto ambiguous_selbtn_builder = selbtn_builder;
+    std::memcpy(ambiguous_selbtn_builder.data() + 0x1600,
+                ambiguous_selbtn_builder.data() + 0x600, 24);
+    std::vector<CodeRange> ambiguous_selbtn_ranges{
+        {0, ambiguous_selbtn_builder.data(), ambiguous_selbtn_builder.size()}
+    };
+    const auto ambiguous_selbtn_scan =
+        FindSelbtnBuilder(ambiguous_selbtn_ranges, add_msg_for_selbtn);
+    failures += Check(!ambiguous_selbtn_scan.ok &&
+                      std::string(ambiguous_selbtn_scan.reason) ==
+                          "ambiguous_selbtn_push_call",
+                      "ambiguous_selbtn_builder_fails_closed");
+
+    auto missing_selbtn_arg = selbtn_builder;
+    std::memset(missing_selbtn_arg.data() + 0x540, 0x90, 3);
+    std::vector<CodeRange> missing_selbtn_arg_ranges{
+        {0, missing_selbtn_arg.data(), missing_selbtn_arg.size()}
+    };
+    const auto missing_selbtn_arg_scan =
+        FindSelbtnBuilder(missing_selbtn_arg_ranges, add_msg_for_selbtn);
+    failures += Check(!missing_selbtn_arg_scan.ok &&
+                      std::string(missing_selbtn_arg_scan.reason) ==
+                          "selbtn_builder_string_argument_missing",
+                      "missing_selbtn_string_argument_fails_closed");
+
+    auto missing_selbtn_cleanup = selbtn_builder;
+    std::memset(missing_selbtn_cleanup.data() + 0x700, 0x90, 3);
+    std::vector<CodeRange> missing_selbtn_cleanup_ranges{
+        {0, missing_selbtn_cleanup.data(), missing_selbtn_cleanup.size()}
+    };
+    const auto missing_selbtn_cleanup_scan =
+        FindSelbtnBuilder(missing_selbtn_cleanup_ranges, add_msg_for_selbtn);
+    failures += Check(!missing_selbtn_cleanup_scan.ok &&
+                      std::string(missing_selbtn_cleanup_scan.reason) ==
+                          "selbtn_builder_stack_cleanup_missing",
+                      "missing_selbtn_stack_cleanup_fails_closed");
+
+    auto wrong_selbtn_role_map = selbtn_builder;
+    std::memset(wrong_selbtn_role_map.data() + 0x800, 0x90, 7);
+    std::vector<CodeRange> wrong_selbtn_role_map_ranges{
+        {0, wrong_selbtn_role_map.data(), wrong_selbtn_role_map.size()}
+    };
+    const auto wrong_selbtn_role_map_scan =
+        FindSelbtnBuilder(wrong_selbtn_role_map_ranges, add_msg_for_selbtn);
+    failures += Check(!wrong_selbtn_role_map_scan.ok &&
+                      std::string(wrong_selbtn_role_map_scan.reason) ==
+                          "glyph_vector_push_role_map_mismatch",
+                      "unknown_selbtn_push_role_map_fails_closed");
 
     auto glyph_renderer = GlyphTextRendererFixture();
     std::vector<CodeRange> glyph_renderer_ranges{

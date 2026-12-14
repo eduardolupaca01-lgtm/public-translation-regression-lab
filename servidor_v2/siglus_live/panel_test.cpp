@@ -29,6 +29,8 @@ int main() {
     snapshot.d3dx_draws = 9;
     snapshot.choice_seen = 2;
     snapshot.choice_displayed = 2;
+    snapshot.selbtn_builder_active = true;
+    snapshot.selbtn_builder_calls = 5;
     snapshot.pck_patched_scenes = 1;
     snapshot.pck_patched_strings = 2;
 
@@ -48,7 +50,7 @@ int main() {
         panel.find(L"GCP: llamadas 42") != std::wstring::npos &&
         panel.find(L"RENDER: llamadas 123") != std::wstring::npos &&
         panel.find(L"D3DX: fábricas 4 / fuentes 1 / precargas 6 / dibujos 9") != std::wstring::npos &&
-        panel.find(L"SELBTN LIVE: detectados 2 / mostrados 2") != std::wstring::npos &&
+        panel.find(L"SELBTN LIVE: hook activo / llamadas 5 / detectados 2 / mostrados 2") != std::wstring::npos &&
         panel.find(L"SELBTN PCK:") == std::wstring::npos;
 
     snapshot.panel_open = false;

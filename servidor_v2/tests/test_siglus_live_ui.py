@@ -180,5 +180,28 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertNotIn("Sleep(", add_msg)
 
 
+    def test_rewrite_selbtn_builder_replaces_source_before_glyph_vector_build(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        signature = (NATIVE / "signature.h").read_text(encoding="utf-8")
+        panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+
+        self.assertIn("SelbtnBuilderStackArgs32", signature)
+        self.assertIn("FindSelbtnBuilder", signature)
+        self.assertIn("glyph_vector_push_role_map_mismatch", signature)
+        start = hook.index("void __fastcall CaptureSelbtnBuilder(")
+        end = hook.index("HRESULT WINAPI CaptureScriptStringAnalyse(", start)
+        builder = hook[start:end]
+        self.assertIn("CaptureGdiText(event.text, event.length, true, translated)", builder)
+        self.assertIn("choice_index >= 0", builder)
+        self.assertIn("WaitForLiveTranslation", builder)
+        self.assertIn("kSelbtnTranslationWaitMs", builder)
+        self.assertIn("g_selbtn_builder_original(self, draw_source", builder)
+        self.assertIn("arg11, arg12", builder)
+        self.assertIn("RecordGdiTextDisplayed(event.text, event.length)", builder)
+        self.assertIn("MH_CreateHook(builder_target", hook)
+        self.assertIn("MH_EnableHook(builder_target)", hook)
+        self.assertIn("SetStatusOverlaySelbtnBuilderStatus", hook)
+        self.assertIn("SELBTN LIVE: hook", panel)
+
 if __name__ == "__main__":
     unittest.main()
