@@ -233,7 +233,8 @@ DWORD WINAPI OverlayStatsThread(void*) {
         InstallD3DXFontHooks();
         InstallUniscribeTextHooks();
         RefreshStatusOverlay();
-        Sleep(InterlockedCompareExchange(&g_d3dx_create_hooks_installed, 0, 0) == 0
+        Sleep(InterlockedCompareExchange(&g_d3dx_create_hooks_installed, 0, 0) == 0 ||
+              InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) == 0
             ? 50 : 500);
     }
     return 0;
@@ -1795,7 +1796,7 @@ DWORD WINAPI InstallThread(void*) {
         InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0;
     WriteStatus("installed",
         ui_text_hook
-            ? "addmsg_and_async_ui_render_gdi_or_d3dx_font_fallback_f10_panel"
+            ? "addmsg_and_async_ui_render_uniscribe_gdi_d3dx_f10_panel"
             : "addmsg_live_translation_wait_f10_panel_all_ui_text_hooks_unavailable",
         g_scan.add_msg_rva, g_scan.callers.size());
     SignalLauncherReady();
