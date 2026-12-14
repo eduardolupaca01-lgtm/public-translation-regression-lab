@@ -1590,7 +1590,7 @@ void InstallSelectionItemHooks() {
             reinterpret_cast<const std::uint8_t*>(module),
             nt->OptionalHeader.SizeOfImage);
         if (!scan.complete()) {
-            LogStatus("SELBTN_RUNTIME_HOOKS_UNAVAILABLE");
+            OutputDebugStringA("SELBTN_RUNTIME_HOOKS_UNAVAILABLE\n");
             return;
         }
 
@@ -1614,9 +1614,9 @@ void InstallSelectionItemHooks() {
         g_selection_item_hooks_ready.store(
             ctor_ok && copy_ok && dtor_ok && assign_ok,
             std::memory_order_release);
-        LogStatus(g_selection_item_hooks_ready.load(std::memory_order_acquire)
-            ? "SELBTN_RUNTIME_HOOKS_READY"
-            : "SELBTN_RUNTIME_HOOKS_PARTIAL");
+        OutputDebugStringA(g_selection_item_hooks_ready.load(std::memory_order_acquire)
+            ? "SELBTN_RUNTIME_HOOKS_READY\n"
+            : "SELBTN_RUNTIME_HOOKS_PARTIAL\n");
     });
 }
 
