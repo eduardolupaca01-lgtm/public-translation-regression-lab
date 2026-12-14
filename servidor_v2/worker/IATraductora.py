@@ -800,7 +800,7 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
                 "IA_SIGLUS_PRELAUNCH_PROGRESS "
                 f"phase={phase} scenes={values['scenes_done']}/{values['scenes_total']} "
                 f"texts={values['texts_done']}/{values['texts_total']} "
-                f"translated={values['texts_translated']} rejected={values['rejected']}\\n"
+                f"translated={values['texts_translated']} rejected={values['rejected']}\n"
             )
             sys.stdout.flush()
 
@@ -818,28 +818,29 @@ def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine)
             refresh_snapshot=lambda: 0,
             on_progress=progress,
             only_kinds={3},
-            patch_scene_pcks=True,
-            patch_root=patch_root,
+            # Warm the same SQLite cache consumed by the live renderer. Do not
+            # rewrite Scene*.pck: the hook replaces the first selection draw
+            # from this cache, while the original game resources stay intact.
+            patch_scene_pcks=False,
         )
         if not result.get("complete"):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_INCOMPLETE")
         pending = int(result.get("choice_pending_total", 0))
-        patchable = int(result.get("choice_patchable_total", 0))
-        patched = int(result.get("patched_strings", 0))
-        if ((pending and patchable == 0) or
-                (patchable and (patched != patchable or
-                                int(result.get("patched_scenes", 0)) <= 0))):
+        warmed = int(result.get("choice_patchable_total", 0))
+        rejected = int(result.get("rejected", 0))
+        if pending and (warmed != pending or rejected != 0):
             raise RuntimeError("IA_SIGLUS_PRELAUNCH_OPTIONS_INCOMPLETE")
-        if patchable:
+        if warmed:
             sys.stdout.write(
                 "IA_SIGLUS_PRELAUNCH_READY "
-                f"scenes={int(result.get('patched_scenes', 0))} "
-                f"options={patched}\\n"
+                f"scenes={int(result.get('scenes_done', 0))} "
+                f"options={warmed}/{pending} cache_only=1\n"
             )
         else:
             sys.stdout.write(
                 "IA_SIGLUS_PRELAUNCH_NO_OPTIONS "
-                f"records={int(result.get('choice_records_total', 0))}\\n"
+                f"records={int(result.get('choice_records_total', 0))} "
+                f"cache_only=1\n"
             )
         sys.stdout.flush()
     finally:
