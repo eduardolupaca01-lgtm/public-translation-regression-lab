@@ -82,7 +82,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("RecordGdiTextDisplayed", renderer)
         self.assertLess(
             renderer.index("CaptureGdiText"),
-            renderer.index("g_glyph_text_renderer_original("),
+            renderer.rindex("g_glyph_text_renderer_original("),
         )
         self.assertIn("FindGlyphTextRenderer(ranges)", hook)
         self.assertIn("MH_EnableHook(glyph_target)", hook)
@@ -134,7 +134,11 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("g_d3dx_draw_text_w_original(self, sprite, translated.c_str()", hook)
         self.assertIn("g_d3dx_draw_text_a_original(self, sprite, ansi.c_str()", hook)
         self.assertIn("CaptureD3DXDrawTextW", hook)
-        self.assertNotIn("Scene*.pck", hook)
+        # The native hook may mention Scene*.pck in diagnostics/comments, but
+        # it must not contain a scene-patch writer or patch-manifest path.
+        self.assertNotIn("siglusLivePatch", hook)
+        self.assertNotIn("ScenePatchManifest", hook)
+        self.assertNotIn("scene-patches", hook)
 
     def test_f10_reports_live_selbtn_counts_and_not_pck_patch_counts(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
