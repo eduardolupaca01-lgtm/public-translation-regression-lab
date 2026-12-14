@@ -192,19 +192,8 @@ public:
         ReleaseSRWLockShared(&cache_lock_);
         if (cached) return false;
 
-        const std::uint32_t role_mask = RoleMask(role);
-        if (role_mask == 0) {
-            InterlockedIncrement(&rejected_);
-            return false;
-        }
-
         AcquireSRWLockExclusive(&queue_lock_);
-        const auto already_queued = queued_.find(key);
-        if (already_queued != queued_.end()) {
-            // A preload/draw and a dialogue hook can observe the same source.
-            // Keep every role that needs the result so the render hook can
-            // wait only for UI strings, without blocking dialogue playback.
-            queued_role_masks_[key] |= role_mask;
+        if (queued_.find(key) != queued_.end()) {
             ReleaseSRWLockExclusive(&queue_lock_);
             return false;
         }
@@ -213,8 +202,15 @@ public:
             ReleaseSRWLockExclusive(&queue_lock_);
             return false;
         }
+        // Every text role uses the same FIFO translation queue. Preserve
+        // capture order; UI/SELBTN has no separate translation route.
+        if (role != TextRole::ui && role != TextRole::line &&
+            role != TextRole::name && role != TextRole::backlog) {
+            InterlockedIncrement(&rejected_);
+            ReleaseSRWLockExclusive(&queue_lock_);
+            return false;
+        }
         queued_.insert(key);
-        queued_role_masks_[key] = role_mask;
         queue_.push_back({static_cast<DWORD>(sequence), key});
         InterlockedIncrement(&requests_);
         std::stable_sort(queue_.begin(), queue_.end(),
@@ -238,18 +234,6 @@ public:
         return pending;
     }
 
-    bool IsPendingRole(const wchar_t* source, std::size_t length, TextRole role) {
-        if (!source || length == 0 || length > 2048) return false;
-        const std::uint32_t role_mask = RoleMask(role);
-        if (role_mask == 0) return false;
-        const std::wstring key(source, length);
-        AcquireSRWLockShared(&queue_lock_);
-        const auto found = queued_role_masks_.find(key);
-        const bool pending = found != queued_role_masks_.end() &&
-            (found->second & role_mask) != 0;
-        ReleaseSRWLockShared(&queue_lock_);
-        return pending;
-    }
 
     LiveBridgeStats GetStats() {
         LiveBridgeStats stats{};
@@ -276,11 +260,6 @@ public:
     }
 
 private:
-    static std::uint32_t RoleMask(TextRole role) {
-        const unsigned index = static_cast<unsigned>(role);
-        return index < 32 ? (std::uint32_t{1} << index) : 0;
-    }
-
     static bool ReadEnvironment(const wchar_t* name, std::wstring& value) {
         std::vector<wchar_t> buffer(32768);
         const DWORD size = GetEnvironmentVariableW(
@@ -460,7 +439,6 @@ private:
     void FinishRequest(const std::wstring& source) {
         AcquireSRWLockExclusive(&queue_lock_);
         queued_.erase(source);
-        queued_role_masks_.erase(source);
         InterlockedExchange(&in_flight_, 0);
         ReleaseSRWLockExclusive(&queue_lock_);
     }
@@ -624,7 +602,6 @@ private:
     CONDITION_VARIABLE queue_changed_ = CONDITION_VARIABLE_INIT;
     std::deque<LiveRequest> queue_;
     std::unordered_set<std::wstring> queued_;
-    std::unordered_map<std::wstring, std::uint32_t> queued_role_masks_;
     std::unordered_map<std::wstring, std::wstring> cache_;
     std::unordered_set<std::wstring> translated_values_;
     std::unordered_set<std::wstring> rendered_;
