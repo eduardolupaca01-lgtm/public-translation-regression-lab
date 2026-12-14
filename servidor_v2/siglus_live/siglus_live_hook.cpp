@@ -28,6 +28,8 @@
 namespace {
 
 constexpr std::size_t kMaxTextChars = 2048;
+// Rewrite's verified glyph-layout renderer allocates 36 GCP slots.
+constexpr std::size_t kRewriteGlyphRendererMaxChars = 36;
 constexpr std::size_t kQueueCapacity = 128;
 
 using ia::siglus_live::MsvcWString32;
@@ -1610,7 +1612,7 @@ HRESULT __fastcall CaptureGlyphTextRenderer(
         if (source_length > 0 &&
             CaptureGdiText(static_cast<LPCWSTR>(text), source_length,
                            true, translated) &&
-            !translated.empty() && translated.size() <= source_length) {
+            !translated.empty() && translated.size() <= kRewriteGlyphRendererMaxChars) {
             draw_text = translated.c_str();
             draw_count = static_cast<int>(translated.size());
             replaced = true;
@@ -1621,9 +1623,9 @@ HRESULT __fastcall CaptureGlyphTextRenderer(
             AnsiToWideText(static_cast<LPCSTR>(text), source_length, source_wide) &&
             CaptureGdiText(source_wide.c_str(), source_wide.size(),
                            true, translated) &&
-            !translated.empty() && translated.size() <= source_wide.size() &&
+            !translated.empty() && translated.size() <= kRewriteGlyphRendererMaxChars &&
             WideToAnsiText(translated, translated_ansi) &&
-            translated_ansi.size() <= source_length) {
+            translated_ansi.size() <= kRewriteGlyphRendererMaxChars) {
             draw_text = translated_ansi.c_str();
             draw_count = static_cast<int>(translated_ansi.size());
             replaced = true;
