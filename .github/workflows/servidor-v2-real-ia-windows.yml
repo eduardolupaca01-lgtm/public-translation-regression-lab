@@ -339,7 +339,7 @@ jobs:
         run: |
           python -m unittest discover -s servidor_v2/tests -p test_rpg_model_source.py -v
           if ($LASTEXITCODE -ne 0) { throw "RPG_MODEL_SOURCE_RECOVERY_TEST_FAIL" }
-      - name: Retrieve approved R51 Fix5 encrypted package and verify original model pins
+      - name: Retrieve approved R54 Fix11 encrypted package and verify original model pins
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -347,9 +347,9 @@ jobs:
         run: |
           $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
           New-Item -ItemType Directory -Force -Path $location | Out-Null
-          gh run download 47754129730 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R51-FIX5-HYBRID-EXPERIMENTAL --dir $location | Out-Null
+          gh run download 47968385142 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R54-FIX11-JA-EXPERIMENTAL --dir $location | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
-          $name="Servidor-RPG-R51-FIX5-HYBRID-experimental"
+          $name="Servidor-RPG-R54-FIX11-JA-experimental"
           $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
           if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
           Write-Host "RPG_APPROVED_ARCHIVE_LOCATED"
