@@ -35,7 +35,8 @@ Si una opción aparece antes de que termine la preparación de fondo, el hook la
 
 - El hook interno `TextRender` lee la cadena visible del objeto SIGLUS.
 - Los hooks GDI capturan las funciones de dibujo de texto compatibles.
-- El motor Rewrite importa y utiliza `GetCharacterPlacementW/A` antes de obtener los glifos. SIGLUS LIVE intercepta ambas variantes, captura la cadena completa y solo sustituye cuando la traducción cabe en los búferes `GCP_RESULTS` originales.
+- El motor Rewrite usa `GetCharacterPlacementW/A` para preparar el orden de glifos. SIGLUS LIVE cuenta esas llamadas en F10, pero no sustituye texto en esa API: el motor reconstruye después su búfer de dibujo desde la cadena fuente original.
+- La sustitución real ocurre en el renderer interno de Rewrite, localizado por una firma verificada del PE x86. El hook recibe la cadena y su longitud antes de la composición de glifos, consulta la cola OPUS y pasa la traducción solo durante esa llamada de dibujo.
 - D3DX captura `PreloadTextA/W` para enviar el texto a LIVE cuanto antes y consulta la caché en `DrawTextA/W` (slots 14/15) para sustituir la cadena dibujada.
 - Las rutas GCP/GDI/Uniscribe/D3DX usan la misma cola LIVE y la misma instancia OPUS que los diálogos.
 
@@ -58,7 +59,7 @@ Los marcadores, variables, secuencias de control, saltos de línea y comillas pr
 
 ## Diagnóstico F10
 
-F10 muestra el estado del hook y del trabajador OPUS, los contadores SELBTN LIVE y el número de llamadas a `GetCharacterPlacementW/A`. Cuando la ruta GCP está instalada, el indicador aparece como `Activo + UI/GCP/USP10`. Estos contadores proceden de la captura de las etiquetas y del renderizador; no representan paquetes PCK modificados.
+F10 muestra el estado del hook y del trabajador OPUS, los contadores SELBTN LIVE y el número de llamadas a `GetCharacterPlacementW/A`. Cuando la ruta GCP está instalada, el indicador aparece como `Activo + UI/RENDER/GCP/USP10`. F10 también muestra las llamadas del renderer interno y de GCP. Estos contadores proceden de la captura de las etiquetas y del renderizador; no representan paquetes PCK modificados.
 
 El registro de diagnóstico guarda metadatos y códigos estables, no el contenido de los diálogos.
 
@@ -66,7 +67,7 @@ El registro de diagnóstico guarda metadatos y códigos estables, no el contenid
 
 - Motor SIGLUS x86.
 - Diálogos y nombres que llegan a los hooks LIVE instalados.
-- Opciones SELBTN visibles en las rutas internas TextRender, GetCharacterPlacementW/A, GDI, Uniscribe y D3DX cubiertas por el adaptador.
+- Opciones SELBTN visibles en el renderer interno Rewrite, TextRender, GDI, Uniscribe y D3DX cubiertos por el adaptador. GetCharacterPlacementW/A se usan como contadores de diagnóstico.
 - Preparación en segundo plano de los registros tipo 3 y de las dos etiquetas SELBTN confirmadas.
 - Imágenes G00/BMP y subtítulos de vídeo OMV/KFX son recursos rasterizados separados y no se traducen con los hooks de texto.
 - La compilación y las pruebas automatizadas verifican contratos, captura, cola OPUS, integridad de paquetes y arranque; la compatibilidad visual definitiva debe confirmarse con el juego real y su diagnóstico F10.
