@@ -141,14 +141,30 @@ def run_siglus_live(*, pipe_name: str, cache_root: Path, live_root: Path,
     def refresh_snapshot() -> int:
         if memory is None:
             return 0
-        warmed = write_cache_snapshot(
-            memory, live_root, nonce, quality,
-            legacy_cache_schema=legacy_cache_schema,
-            legacy_excluded_sources=legacy_excluded_sources,
-        )
+        # Snapshot serialization touches the same persistent memory as live
+        # requests. Yield to visible renderer text before starting a background
+        # snapshot, and re-check after taking the shared inference lock.
+        while not stop_event.is_set():
+            if live_waiting.is_set():
+                stop_event.wait(0.005)
+                continue
+            if not inference_lock.acquire(timeout=0.1):
+                continue
+            try:
+                if live_waiting.is_set():
+                    continue
+                warmed = write_cache_snapshot(
+                    memory, live_root, nonce, quality,
+                    legacy_cache_schema=legacy_cache_schema,
+                    legacy_excluded_sources=legacy_excluded_sources,
+                )
+                with state_lock:
+                    counters["warmed"] = warmed
+                return warmed
+            finally:
+                inference_lock.release()
         with state_lock:
-            counters["warmed"] = warmed
-        return warmed
+            return counters["warmed"]
 
     def translate_live(source: str) -> str | None:
         with state_lock:
