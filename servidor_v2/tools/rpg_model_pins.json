@@ -2,7 +2,7 @@
   "schema": "rpg-model-pins-v1",
   "source_run": 47968385142,
   "source_commit": "f7be039cc8cbd81547ef0e241a31d84fee12a58b",
-  "package_sha256": "5a3fadadf4b9bed335bd9ecbc7c6d9f7cdfe0a2829b0acfd27431b725a96dafe",
+  "package_sha256": "94b22b1d80a5b9480e1effa65c9b587467885cdce7ac26a87004fd7416349728",
   "files": {
     "models/opus_en_es/OPUS_LICENSE.txt": {
       "sha256": "87f574f2e110ea1fec2789b9e3a78946868c3c843aa31e86e25b017369f0b506",
