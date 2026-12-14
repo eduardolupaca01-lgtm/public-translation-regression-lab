@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real OPUS acceptance for the dedicated console-mode Siglus worker."""
+"""Real OPUS acceptance for SIGLUS dialogue, choices and cache persistence."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +13,10 @@ from pathlib import Path
 
 
 JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]")
-SPANISH = re.compile(r"\b(hola|buenos|buen|gracias|agradezco|agradecemos|ayuda|asistencia)\b", re.I)
+SPANISH = re.compile(r"\b(hola|buenos|buen|gracias|agradezco|agradecemos|ayuda|asistencia|usa|elige|algo|guste|agrada|desagrada|disgusta)\b", re.I)
+CHOICE_LIKES = re.compile(r"\b(guste|agrade|agrada|prefiera|encante)\b", re.I)
+CHOICE_DISLIKES = re.compile(r"\b(no\s+le\s+guste|no\s+le\s+agrade|desagrada|disgusta|detesta)\b", re.I)
+CHOICE_ENGLISH = re.compile(r"\b(use|something|likes?|dislikes?)\b", re.I)
 
 
 def fail(code: str, detail: str = "") -> int:
@@ -116,11 +119,15 @@ def main() -> int:
         return fail("IA_SIGLUS_REAL_MIXED_LANGUAGE_QUALITY", outputs[3])
     if "%s" not in outputs[4] or r"\n" not in outputs[4] or "{player}" not in outputs[4]:
         return fail("IA_SIGLUS_REAL_PLACEHOLDER_PRESERVATION", outputs[4])
+    if CHOICE_ENGLISH.search(outputs[5]) or not SPANISH.search(outputs[5]) or not CHOICE_LIKES.search(outputs[5]):
+        return fail("IA_SIGLUS_REAL_CHOICE_LIKES_QUALITY", outputs[5])
+    if CHOICE_ENGLISH.search(outputs[6]) or not SPANISH.search(outputs[6]) or not CHOICE_DISLIKES.search(outputs[6]):
+        return fail("IA_SIGLUS_REAL_CHOICE_DISLIKES_QUALITY", outputs[6])
 
     database = cache / "IA Traductora" / ".local" / "SiglusBeta" / "cache" / "translation-memory-v2.sqlite3"
     if not database.is_file() or database.stat().st_size == 0:
         return fail("IA_SIGLUS_REAL_MEMORY_NOT_PERSISTED")
-    print("IA_SIGLUS_REAL_OPUS_JA_ES_EN_ES_MIXED_PLACEHOLDERS_AND_SQLITE_CACHE_PASS")
+    print("IA_SIGLUS_REAL_OPUS_JA_ES_EN_ES_MIXED_CHOICES_PLACEHOLDERS_AND_SQLITE_CACHE_PASS")
     return 0
 
 
