@@ -69,7 +69,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("CaptureGdiText(text, length, true, translated)", analyse)
         self.assertIn("g_script_string_analyse_original(", analyse)
         self.assertIn("translated.c_str()", analyse)
-        self.assertIn("g_uniscribe_events[key]", analyse)
+        self.assertIn("g_uniscribe_events.insert_or_assign(key", analyse)
 
         start = hook.index("HRESULT WINAPI CaptureScriptStringOut(")
         end = hook.index("HRESULT WINAPI CaptureScriptStringFree(", start)
