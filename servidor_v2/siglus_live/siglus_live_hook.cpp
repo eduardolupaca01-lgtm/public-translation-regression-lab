@@ -50,7 +50,7 @@ using AddMsgFunction = void(__thiscall*)(void*, const void*, void*);
 using TextRenderFunction = void(__thiscall*)(void*, const void*, BOOL);
 using GlyphTextRendererFunction = HRESULT(__thiscall*)(
     void*, void*, const void*, int, DWORD, DWORD, DWORD, DWORD, DWORD);
-using SelbtnBuilderFunction = void(__thiscall*)(
+using SelbtnBuilderFunction = std::uintptr_t(__thiscall*)(
     void*, const void*, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD,
     DWORD, DWORD, DWORD, DWORD, DWORD);
 using TextOutWFunction = BOOL(WINAPI*)(HDC, int, int, LPCWSTR, int);
@@ -883,12 +883,12 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
 }
 
 
-void __fastcall CaptureSelbtnBuilder(
+std::uintptr_t __fastcall CaptureSelbtnBuilder(
     void* self, void* /*edx*/, const void* source,
     DWORD arg2, DWORD arg3, DWORD arg4, DWORD arg5, DWORD arg6,
     DWORD arg7, DWORD arg8, DWORD arg9, DWORD arg10, DWORD arg11,
     DWORD arg12) {
-    if (!g_selbtn_builder_original) return;
+    if (!g_selbtn_builder_original) return 0;
     InterlockedIncrement(&g_selbtn_builder_calls);
 
     CaptureEvent event{};
@@ -898,22 +898,24 @@ void __fastcall CaptureSelbtnBuilder(
                 "original_option_string_preserved",
                 g_selbtn_builder_scan.builder_rva, 0);
         }
-        g_selbtn_builder_original(self, source,
-            arg2, arg3, arg4, arg5, arg6, arg7,
-            arg8, arg9, arg10, arg11, arg12);
+        const std::uintptr_t original_result =
+            g_selbtn_builder_original(self, source,
+                arg2, arg3, arg4, arg5, arg6, arg7,
+                arg8, arg9, arg10, arg11, arg12);
         RefreshStatusOverlay();
-        return;
+        return original_result;
     }
 
     const int choice_index =
         ia::siglus_live::SelbtnSourceIndex(event.text, event.length);
     RecordSelectionSourceSeenOnce(event.text, event.length);
     if (!ia::siglus_live::HasTranslatableText(event.text, event.length)) {
-        g_selbtn_builder_original(self, source,
-            arg2, arg3, arg4, arg5, arg6, arg7,
-            arg8, arg9, arg10, arg11, arg12);
+        const std::uintptr_t original_result =
+            g_selbtn_builder_original(self, source,
+                arg2, arg3, arg4, arg5, arg6, arg7,
+                arg8, arg9, arg10, arg11, arg12);
         RefreshStatusOverlay();
-        return;
+        return original_result;
     }
 
     std::wstring translated;
@@ -954,13 +956,15 @@ void __fastcall CaptureSelbtnBuilder(
     // original glyph vector. Suppress nested render hooks to avoid queuing the
     // same option again; the selection indices/actions remain untouched.
     ++g_gdi_hook_depth;
-    g_selbtn_builder_original(self, draw_source,
-        arg2, arg3, arg4, arg5, arg6, arg7,
-        arg8, arg9, arg10, arg11, arg12);
+    const std::uintptr_t original_result =
+        g_selbtn_builder_original(self, draw_source,
+            arg2, arg3, arg4, arg5, arg6, arg7,
+            arg8, arg9, arg10, arg11, arg12);
     --g_gdi_hook_depth;
 
     if (replace) RecordGdiTextDisplayed(event.text, event.length);
     RefreshStatusOverlay();
+    return original_result;
 }
 
 HRESULT WINAPI CaptureScriptStringAnalyse(
