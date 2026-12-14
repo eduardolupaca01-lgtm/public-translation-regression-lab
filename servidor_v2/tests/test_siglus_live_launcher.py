@@ -28,6 +28,8 @@ class SiglusLiveLauncherTests(unittest.TestCase):
         self.assertIn("--siglus-live-engine", bridge)
 
         worker = WORKER.read_text(encoding="utf-8")
+        self.assertNotIn("--siglus-live-prelaunch", worker)
+        self.assertNotIn("_run_siglus_live_prelaunch", worker)
         live_start = worker.index("        if args.siglus_live:")
         live_end = worker.index("        if (args.siglus_live_pipe is not None", live_start)
         live = worker[live_start:live_end]
