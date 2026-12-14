@@ -1503,6 +1503,41 @@ bool ReadMsvcWString32Slice(const MsvcWString32* source, int start, int count,
     return true;
 }
 
+
+bool HasSelectionText(const std::wstring& text) {
+    if (text.empty() || text.size() > 4096) return false;
+    if (HasTranslatableText(text)) return true;
+
+    // The generic dialogue filter intentionally drops very short strings.
+    // Choice labels such as "Yes", "No" and "OK" still need live translation.
+    std::size_t letters = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const wchar_t ch = text[i];
+        if (ch == L'\\') {
+            ++i;
+            while (i < text.size() &&
+                   ((text[i] >= L'a' && text[i] <= L'z') ||
+                    (text[i] >= L'A' && text[i] <= L'Z'))) ++i;
+            if (i < text.size() && text[i] == L'[') {
+                while (i < text.size() && text[i] != L']') ++i;
+            }
+            continue;
+        }
+        if (ch == L'{' || ch == L'<') {
+            const wchar_t close = ch == L'{' ? L'}' : L'>';
+            while (i < text.size() && text[i] != close) ++i;
+            continue;
+        }
+        if ((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
+            (ch >= 0x3040 && ch <= 0x30ff) ||
+            (ch >= 0x3400 && ch <= 0x4dbf) ||
+            (ch >= 0x4e00 && ch <= 0x9fff)) {
+            ++letters;
+        }
+    }
+    return letters >= 2;
+}
+
 bool WaitForSelectionItemTranslation(const std::wstring& source,
                                      std::wstring& translated,
                                      DWORD timeout_ms) {
@@ -1547,7 +1582,7 @@ MsvcWString32* __fastcall CaptureMsvcWStringAssign(
         std::wstring original;
         if (!ReadMsvcWString32Slice(source, start, count, original) ||
             original.empty() || original.size() > 4096 ||
-            !HasTranslatableText(original) ||
+            !HasSelectionText(original) ||
             g_live.IsKnownTranslation(original.c_str(), original.size())) {
             return g_original_msvc_wstring_assign_substr(self, source, start, count);
         }
