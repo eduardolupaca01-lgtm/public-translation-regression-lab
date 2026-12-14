@@ -602,14 +602,40 @@ int wmain(int argc, wchar_t** argv) {
             L"SIGLUS IA", MB_OK | MB_ICONERROR);
         return 2;
     }
-    std::wcout << L"SIGLUS_LIVE_PRELAUNCH_PREPARING_OPTIONS\n" << std::flush;
-    // Choice strings are translated live when the native SELBTN item is
-    // constructed by the running engine. Do not scan, translate or patch
-    // Scene*.pck files before the game starts.
-    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", L"0");
-    SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", L"0");
+    std::wcout << L"SIGLUS_LIVE_STARTING_ORIGINAL_GAME\n" << std::flush;
 
-    CreateProcessW(
+    // SELBTN choices are translated after the engine creates their native
+    // option items. Only restore backups left by an older beta; do not prepare
+    // or patch scene packs before launch.
+    std::wstring command_line = QuoteArgument(engine);
+    for (const auto& argument : game_arguments) {
+        command_line += L" " + QuoteArgument(argument);
+    }
+    std::vector<wchar_t> mutable_command(command_line.begin(), command_line.end());
+    mutable_command.push_back(L'\0');
+    const std::wstring working_directory = DirectoryOf(engine);
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process_info{};
+
+    const EnvironmentBackup old_worker =
+        SaveEnvironment(L"IA_SIGLUS_LIVE_WORKER");
+    const EnvironmentBackup old_cache =
+        SaveEnvironment(L"IA_SIGLUS_LIVE_CACHE");
+    const EnvironmentBackup old_pck_scenes =
+        SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES");
+    const EnvironmentBackup old_pck_strings =
+        SaveEnvironment(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS");
+
+    const bool environment_ready =
+        SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_WORKER", worker.c_str()) != FALSE &&
+        SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_CACHE", cache_root.c_str()) != FALSE &&
+        SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES", L"0") != FALSE &&
+        SetEnvironmentVariableW(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS", L"0") != FALSE;
+    if (!environment_ready) SetLastError(ERROR_ENVVAR_NOT_FOUND);
+
+    const BOOL created = environment_ready && CreateProcessW(
         engine.c_str(), mutable_command.data(), nullptr, nullptr, FALSE,
         CREATE_SUSPENDED, nullptr,
         working_directory.empty() ? nullptr : working_directory.c_str(),
@@ -646,8 +672,6 @@ int wmain(int argc, wchar_t** argv) {
     swprintf_s(worker_started_name, L"Local\\IA_SIGLUS_LIVE_WORKER_STARTED_%lu",
                static_cast<unsigned long>(process_info.dwProcessId));
     HANDLE worker_started = CreateEventW(nullptr, TRUE, FALSE, worker_started_name);
-
-    std::wcout << L"SIGLUS_LIVE_STARTING_ORIGINAL_GAME\n" << std::flush;
 
     // Keep the process suspended only until the inherited environment and
     // readiness events exist. Windows must run its loader before Toolhelp can

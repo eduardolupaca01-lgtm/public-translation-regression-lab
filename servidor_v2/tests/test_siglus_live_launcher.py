@@ -12,7 +12,11 @@ class SiglusLiveLauncherTests(unittest.TestCase):
         main = source[source.index("int wmain("):]
 
         self.assertNotIn("RunSiglusPrelaunch(", main)
+        self.assertNotIn("SIGLUS_LIVE_PRELAUNCH_PREPARING_OPTIONS", main)
         self.assertIn("RestoreScenePackBackups(worker, engine, patch_root)", main)
+        self.assertIn("IA_SIGLUS_LIVE_WORKER", main)
+        self.assertIn("IA_SIGLUS_LIVE_CACHE", main)
+        self.assertIn("CREATE_SUSPENDED", main)
         self.assertIn("CreateProcessW(", main)
         wait = main.index("WaitForSingleObject(process_info.hProcess, INFINITE)")
         restore_after = main.index("RestoreScenePackBackups(worker, engine, patch_root)", wait)
@@ -22,9 +26,13 @@ class SiglusLiveLauncherTests(unittest.TestCase):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         self.assertIn("CaptureMsvcWStringAssign", hook)
         self.assertIn("g_selection_item_text_slots", hook)
-        self.assertIn("g_original_msvc_wstring_assign_substr(self, translated_source.get(), 0, -1)", hook)
+        self.assertIn("g_original_msvc_wstring_assign_substr(", hook)
+        self.assertIn("translated_source.get(), 0, -1", hook)
         self.assertIn("RegisterSelectionItemTextSlots(self)", hook)
         self.assertIn("UnregisterSelectionItemTextSlots(self)", hook)
+        self.assertIn("base + 0x290", hook)
+        self.assertNotIn("base + 0x260", hook)
+        self.assertNotIn("base + 0x278", hook)
 
     def test_dialogue_addmsg_hook_remains_asynchronous(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
