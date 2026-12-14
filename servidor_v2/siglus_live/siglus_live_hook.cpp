@@ -1455,6 +1455,7 @@ bool IsSelectionItemTextSlot(const MsvcWString32* value) {
     return g_selection_item_text_slots.find(address) != g_selection_item_text_slots.end();
 }
 
+static_assert(sizeof(void*) == 4, "SIGLUS native hook must be built for x86");
 static_assert(sizeof(wchar_t) == 2, "SIGLUS engine requires UTF-16 wchar_t");
 static_assert(sizeof(MsvcWString32) == 24, "Unexpected MSVC wstring layout");
 
