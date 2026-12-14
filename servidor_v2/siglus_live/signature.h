@@ -52,6 +52,30 @@ struct GlyphTextRenderScanResult {
     const char* reason = "not_scanned";
 };
 
+// Verified x86 stack layout for Rewrite's glyph renderer. These are the
+// eight stack arguments after ECX/this, beginning at [ebp+0x08]. The context
+// object is NOT the text pointer: source is [ebp+0x0c], count is [ebp+0x10],
+// and the ANSI/Unicode selector is [ebp+0x20].
+#pragma pack(push, 4)
+struct GlyphTextRendererStackArgs32 {
+    std::uint32_t context;  // [ebp+0x08]
+    std::uint32_t text;     // [ebp+0x0c]
+    std::int32_t count;     // [ebp+0x10]
+    std::uint32_t arg4;     // [ebp+0x14]
+    std::uint32_t flags;    // [ebp+0x18]
+    std::uint32_t arg6;     // [ebp+0x1c]
+    std::uint32_t is_wide;  // [ebp+0x20]
+    std::uint32_t arg8;     // [ebp+0x24]
+};
+#pragma pack(pop)
+
+static_assert(sizeof(GlyphTextRendererStackArgs32) == 0x20,
+              "Unexpected Rewrite glyph-renderer x86 stack size");
+static_assert(offsetof(GlyphTextRendererStackArgs32, text) == 0x04 &&
+              offsetof(GlyphTextRendererStackArgs32, count) == 0x08 &&
+              offsetof(GlyphTextRendererStackArgs32, is_wide) == 0x18,
+              "Rewrite glyph-renderer x86 argument offsets changed");
+
 
 
 struct PatternByte {
@@ -216,10 +240,12 @@ inline TextRenderScanResult FindTextRender(
 
 inline GlyphTextRenderScanResult FindGlyphTextRenderer(
     const std::vector<CodeRange>& executable_ranges) {
-    // Rewrite+ Steam x86 C_elm text/glyph renderer. It receives the source
-    // string and count as its first two stack arguments, plus a wide/ANSI
-    // selector at +0x20. It builds glyphs from that source after calling GCP,
-    // so replacement must happen here, not inside GetCharacterPlacement.
+    // Rewrite+ Steam x86 C_elm text/glyph renderer. Disassembly of the
+    // supplied PE shows stack arg 1 [ebp+0x08] is a context/interface object,
+    // arg 2 [ebp+0x0c] is the source string, arg 3 [ebp+0x10] is its count,
+    // and arg 7 [ebp+0x20] selects ANSI/Unicode. The context is used again
+    // through its vtable at function exit, so the detour must preserve it.
+    // The renderer builds glyphs after GCP; replace here, not inside GCP.
     // The relative branch target is build-specific and wildcarded.
     static const Pattern glyph_renderer = ParsePattern(
         "55 8b ec 81 ec a8 00 00 00 8b 45 0c 53 8b d9 33 c9 3b c1 "
