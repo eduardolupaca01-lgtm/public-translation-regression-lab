@@ -416,9 +416,11 @@ class SiglusLivePreparationTests(unittest.TestCase):
             self.assertEqual(summary["choice_records_total"], 2)
             self.assertEqual(summary["choice_pending_total"], 2)
             self.assertEqual(summary["choice_sources_found"], [])
-            self.assertEqual(summary["patched_scenes"], 1)
-            self.assertEqual(summary["patched_strings"], 2)
-            patch_scene.assert_called_once()
+            self.assertEqual(summary["choice_patchable_total"], 2)
+            self.assertEqual(summary["patched_scenes"], 0)
+            self.assertEqual(summary["patched_strings"], 0)
+            patch_scene.assert_not_called()
+            self.assertEqual(scene.read_bytes(), make_scene_pck("seen01003"))
             patched_map = list((cache / "prewarm-maps").rglob("*.dat.csv"))[0]
             with patched_map.open("r", encoding="utf-8-sig", newline="") as stream:
                 rows = list(csv.reader(stream))
