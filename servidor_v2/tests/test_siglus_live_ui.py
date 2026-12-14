@@ -14,8 +14,12 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length)", hook)
         self.assertIn("CaptureD3DXDrawTextW", hook)
         self.assertIn("CaptureD3DXDrawTextA", hook)
+        self.assertIn("CaptureD3DXPreloadTextW", hook)
+        self.assertIn("CaptureD3DXPreloadTextA", hook)
         self.assertIn("CaptureGdiText", hook)
         self.assertIn("g_live.TryGetForRender", hook)
+        self.assertIn("g_live.Submit(event.sequence, ia::siglus_live::TextRole::ui", hook)
+        self.assertIn("WriteTextObjectString(string_slot, previous)", hook)
 
     def test_d3dx_draw_hooks_replace_rendered_text_without_changing_choice_indices(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
