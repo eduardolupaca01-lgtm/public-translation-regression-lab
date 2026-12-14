@@ -196,6 +196,8 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("choice_index >= 0", builder)
         self.assertIn("WaitForLiveTranslation", builder)
         self.assertIn("kSelbtnTranslationWaitMs", builder)
+        self.assertIn("std::uintptr_t __fastcall CaptureSelbtnBuilder", hook)
+        self.assertEqual(builder.count("return original_result;"), 3)
         self.assertIn("g_selbtn_builder_original(self, draw_source", builder)
         self.assertIn("arg11, arg12", builder)
         self.assertIn("RecordGdiTextDisplayed(event.text, event.length)", builder)

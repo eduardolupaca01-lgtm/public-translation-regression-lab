@@ -406,6 +406,18 @@ int main() {
                           "selbtn_builder_stack_cleanup_missing",
                       "missing_selbtn_stack_cleanup_fails_closed");
 
+    auto missing_selbtn_print = selbtn_builder;
+    std::memset(missing_selbtn_print.data() + 0x300, 0x90, 13);
+    std::vector<CodeRange> missing_selbtn_print_ranges{
+        {0, missing_selbtn_print.data(), missing_selbtn_print.size()}
+    };
+    const auto missing_selbtn_print_scan =
+        FindSelbtnBuilder(missing_selbtn_print_ranges, add_msg_for_selbtn);
+    failures += Check(!missing_selbtn_print_scan.ok &&
+                      std::string(missing_selbtn_print_scan.reason) ==
+                          "glyph_vector_push_role_map_mismatch",
+                      "missing_addmsg_print_push_fails_closed");
+
     auto wrong_selbtn_role_map = selbtn_builder;
     std::memset(wrong_selbtn_role_map.data() + 0x800, 0x90, 7);
     std::vector<CodeRange> wrong_selbtn_role_map_ranges{
