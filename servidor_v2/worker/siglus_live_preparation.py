@@ -307,8 +307,11 @@ def _selbtn_anchor_rows(rows: list[list[str]]) -> tuple[set[str], dict[str, str]
             continue
         if source not in _SELBTN_PROFILE_ANCHORS:
             continue
-        observed_kinds[source] = row[1].strip()
-        if row[1].strip() == "3" and row[2] == row[3]:
+        kind = row[1].strip()
+        observed_kinds[source] = kind
+        # These two screenshot-confirmed SELBTN labels are choices even in
+        # game builds whose text-map exporter labels them as kind 1 or 2.
+        if kind in {"1", "2", "3"} and row[2] == row[3]:
             found.add(source)
     return found, observed_kinds
 
@@ -714,17 +717,19 @@ def _patch_scene_pck(*, scene: Path, scene_sha: str, map_dir: Path,
                     kind = int(row[1].strip())
                 except (ValueError, IndexError):
                     kind = -1
-                if kind not in only_kinds:
+                try:
+                    source_text = _siglus_unescape(row[2])
+                    translated_text = _siglus_unescape(row[3])
+                except (ValueError, IndexError):
+                    source_text = translated_text = ""
+                # Keep all unrelated dialogue/name records untouched, while
+                # always patching the two confirmed SELBTN option labels.
+                force_choice = source_text in _SELBTN_PROFILE_ANCHORS
+                if kind not in only_kinds and not force_choice:
                     copy_row[3] = copy_row[2]
-                else:
-                    try:
-                        source_text = _siglus_unescape(row[2])
-                        translated_text = _siglus_unescape(row[3])
-                    except (ValueError, IndexError):
-                        source_text = translated_text = ""
-                    if source_text and translated_text and source_text != translated_text:
-                        file_changed += 1
-                        expected_translations.add(translated_text)
+                elif source_text and translated_text and source_text != translated_text:
+                    file_changed += 1
+                    expected_translations.add(translated_text)
                 filtered.append(copy_row)
             if file_changed == 0:
                 continue
@@ -1131,9 +1136,13 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
             map_files.append({"filename": filename, "records": records, "changed": False})
             for row_index in range(1, len(records)):
                 row = records[row_index]
-                if len(row) == 4 and row[1].strip() == "3":
+                if len(row) == 4:
                     try:
-                        if _siglus_unescape(row[2]).strip():
+                        choice_source = _siglus_unescape(row[2]).strip()
+                        choice_kind = row[1].strip()
+                        if (choice_source and choice_kind in {"1", "2", "3"} and
+                                (choice_kind == "3" or
+                                 choice_source in _SELBTN_PROFILE_ANCHORS)):
                             choice_records_total += 1
                     except ValueError:
                         pass
@@ -1141,15 +1150,20 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                 if parsed is None:
                     continue
                 kind, source = parsed
-                if only_kinds is not None and kind not in only_kinds:
+                # General choices use kind 3. The two confirmed SELBTN
+                # labels are explicit exceptions because some builds export
+                # them as dialogue/name records (kind 1/2).
+                is_choice = kind == 3 or source in _SELBTN_PROFILE_ANCHORS
+                if (only_kinds is not None and kind not in only_kinds and
+                        source not in _SELBTN_PROFILE_ANCHORS):
                     continue
-                if kind == 3:
+                if is_choice:
                     choice_pending_total += 1
                 references.append({
                     "file_index": file_index, "row": row_index,
                     "id": next_id, "kind": kind, "text": source,
                 })
-                if kind == 3 and source in _SELBTN_PROFILE_ANCHORS:
+                if source in _SELBTN_PROFILE_ANCHORS:
                     choice_sources_found.add(source)
                 next_id += 1
 
@@ -1218,14 +1232,17 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
     choice_patchable_total = 0
     for state in map_files:
         for row in state["records"][1:]:
-            if len(row) != 4 or row[1].strip() != "3":
+            if len(row) != 4:
                 continue
             try:
+                kind = row[1].strip()
                 source_text = _siglus_unescape(row[2]).strip()
                 translated_text = _siglus_unescape(row[3]).strip()
             except ValueError:
                 continue
-            if source_text and translated_text and source_text != translated_text:
+            is_choice = kind == "3" or source_text in _SELBTN_PROFILE_ANCHORS
+            if (is_choice and source_text and translated_text and
+                    source_text != translated_text):
                 choice_patchable_total += 1
     complete = (not stop_event.is_set() and not failed and
                 scenes_done == len(scene_info) and
