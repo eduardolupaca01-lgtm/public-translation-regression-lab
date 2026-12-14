@@ -54,7 +54,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertNotIn("Scene*.pck", hook)
 
     def test_f10_reports_live_selbtn_counts_and_not_pck_patch_counts(self):
-        hook = (NATIVE / "siglus_live" / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
         self.assertIn("SetStatusOverlayD3DXCounters", hook)
         self.assertIn("SELBTN LIVE:", panel)
@@ -78,7 +78,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("RecordGdiTextDisplayed(source.c_str(), source.size())", draw)
 
     def test_dialogue_hook_remains_live_and_nonblocking(self):
-        hook = (NATIVE / "siglus_live" / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         start = hook.index("void __fastcall CaptureAddMsg(")
         end = hook.index("void __fastcall CaptureTextRender(", start)
         add_msg = hook[start:end]
