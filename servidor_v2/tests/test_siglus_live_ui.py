@@ -18,6 +18,8 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("CaptureMsvcWStringAssign", hook)
         self.assertIn("SubmitPriority", hook)
         self.assertIn("WaitForSelectionItemTranslation", hook)
+        self.assertIn("HasSelectionText", hook)
+        self.assertIn("return letters >= 2", hook)
         self.assertIn("FindSelectionHookTargets", signatures)
         self.assertIn("SubmitPriority(", bridge)
         self.assertIn("base + 0x260", hook)
