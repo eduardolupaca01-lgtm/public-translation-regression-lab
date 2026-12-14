@@ -34,16 +34,6 @@ def apply(root=ROOT):
             raise RuntimeError("RA11_PATCH_SCOPE")
         if i>=len(patch) or patch[i]!="+++ b/"+path+"\n":raise RuntimeError("RA11_PATCH_TARGET")
         i+=1
-        if path=="worker/IATraductora.py":
-            source_text=(root/path).read_text("utf-8")
-            if ("IA_UNITY_RA_INSTALLATION_VALIDATING" in source_text and
-                    "checkpoint=lambda code:write_startup_code(args.diagnostic_file,code)" in source_text):
-                # The shared worker already contains the RA11 checkpoint in
-                # its SIGLUS-integrated form; do not reapply the stale context.
-                updates[path]=source_text
-                while i<len(patch) and not patch[i].startswith("--- a/"):
-                    i+=1
-                continue
         source=(root/path).read_text("utf-8").splitlines(True);out=[];cursor=0
         while i<len(patch) and patch[i].startswith("@@"):
             m=re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@.*\n",patch[i])
