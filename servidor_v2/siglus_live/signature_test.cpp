@@ -139,6 +139,21 @@ std::vector<std::uint8_t> RewriteSteamFixture() {
     return bytes;
 }
 
+
+std::vector<std::uint8_t> GlyphTextRendererFixture() {
+    std::vector<std::uint8_t> bytes(0x1000, 0x90);
+    const std::uint8_t renderer[] = {
+        0x55, 0x8b, 0xec, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00,
+        0x8b, 0x45, 0x0c, 0x53, 0x8b, 0xd9, 0x33, 0xc9, 0x3b,
+        0xc1, 0x56, 0x8b, 0x75, 0x10, 0x89, 0x4d, 0x8c, 0x75,
+        0x04, 0x3b, 0xf1, 0x75, 0x09, 0xf7, 0x45, 0x18, 0x80,
+        0xfa, 0xfd, 0xff, 0x74, 0x0a, 0xb8, 0x6c, 0x08, 0x76,
+        0x88, 0xe9, 0x11, 0x22, 0x33, 0x44
+    };
+    std::memcpy(bytes.data() + 0x280, renderer, sizeof(renderer));
+    return bytes;
+}
+
 int main() {
     int failures = 0;
     auto bytes = Fixture();
@@ -257,6 +272,42 @@ int main() {
                       std::string(missing_text_render_scan.reason) ==
                           "text_render_missing",
                       "missing_text_renderer_fails_closed");
+
+    auto glyph_renderer = GlyphTextRendererFixture();
+    std::vector<CodeRange> glyph_renderer_ranges{
+        {0, glyph_renderer.data(), glyph_renderer.size()}
+    };
+    const auto glyph_renderer_scan =
+        ia::siglus_live::FindGlyphTextRenderer(glyph_renderer_ranges);
+    failures += Check(glyph_renderer_scan.ok &&
+                      glyph_renderer_scan.glyph_text_render_rva == 0x280,
+                      "rewrite_steam_glyph_renderer_signature");
+
+    auto duplicate_glyph_renderer = glyph_renderer;
+    std::memcpy(duplicate_glyph_renderer.data() + 0x580,
+                duplicate_glyph_renderer.data() + 0x280, 51);
+    std::vector<CodeRange> duplicate_glyph_renderer_ranges{
+        {0, duplicate_glyph_renderer.data(), duplicate_glyph_renderer.size()}
+    };
+    const auto ambiguous_glyph_renderer =
+        ia::siglus_live::FindGlyphTextRenderer(duplicate_glyph_renderer_ranges);
+    failures += Check(!ambiguous_glyph_renderer.ok &&
+                      std::string(ambiguous_glyph_renderer.reason) ==
+                          "ambiguous_glyph_text_renderer",
+                      "ambiguous_glyph_renderer_fails_closed");
+
+    auto missing_glyph_renderer = glyph_renderer;
+    std::memset(missing_glyph_renderer.data() + 0x280, 0x90, 51);
+    std::vector<CodeRange> missing_glyph_renderer_ranges{
+        {0, missing_glyph_renderer.data(), missing_glyph_renderer.size()}
+    };
+    const auto missing_glyph_renderer_scan =
+        ia::siglus_live::FindGlyphTextRenderer(missing_glyph_renderer_ranges);
+    failures += Check(!missing_glyph_renderer_scan.ok &&
+                      std::string(missing_glyph_renderer_scan.reason) ==
+                          "glyph_text_renderer_missing",
+                      "missing_glyph_renderer_fails_closed");
+
     failures += Check(std::string(ia::siglus_live::RoleName(TextRole::ui)) == "ui",
                       "ui_text_role_has_distinct_protocol_name");
 
