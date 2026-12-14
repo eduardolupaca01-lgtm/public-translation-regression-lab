@@ -10,6 +10,7 @@
 using ia::siglus_live::CodeRange;
 using ia::siglus_live::FindAddMsg;
 using ia::siglus_live::FindTextRender;
+using ia::siglus_live::GlyphTextRendererStackArgs32;
 using ia::siglus_live::TextRole;
 
 namespace {
@@ -156,6 +157,13 @@ std::vector<std::uint8_t> GlyphTextRendererFixture() {
 
 int main() {
     int failures = 0;
+    failures += Check(
+        sizeof(GlyphTextRendererStackArgs32) == 0x20 &&
+        offsetof(GlyphTextRendererStackArgs32, context) == 0x00 &&
+        offsetof(GlyphTextRendererStackArgs32, text) == 0x04 &&
+        offsetof(GlyphTextRendererStackArgs32, count) == 0x08 &&
+        offsetof(GlyphTextRendererStackArgs32, is_wide) == 0x18,
+        "rewrite_glyph_renderer_context_text_count_and_charset_stack_offsets");
     auto bytes = Fixture();
     std::vector<CodeRange> ranges{{0, bytes.data(), bytes.size()}};
 
