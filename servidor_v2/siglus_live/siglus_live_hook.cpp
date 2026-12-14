@@ -17,6 +17,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #if !defined(_M_IX86)
@@ -79,6 +80,12 @@ using D3DXPreloadTextAFunction = HRESULT(WINAPI*)(void*, LPCSTR, INT);
 using D3DXPreloadTextWFunction = HRESULT(WINAPI*)(void*, LPCWSTR, INT);
 using D3DXDrawTextAFunction = INT(WINAPI*)(
     void*, void*, LPCSTR, INT, LPRECT, DWORD, DWORD);
+using ScriptStringAnalyseFunction = HRESULT(WINAPI*)(
+    HDC, LPCWSTR, int, int, int, DWORD, int, void*, void*, int*,
+    void*, const BYTE*, void**);
+using ScriptStringOutFunction = HRESULT(WINAPI*)(
+    void*, int, int, UINT, const RECT*, int, int, BOOL);
+using ScriptStringFreeFunction = HRESULT(WINAPI*)(void**);
 
 std::uintptr_t g_image_base = 0;
 ia::siglus_live::ScanResult g_scan;
@@ -103,6 +110,18 @@ D3DXDrawTextAFunction g_d3dx_draw_text_a_original = nullptr;
 D3DXCreateFontWFunction g_d3dx_create_font_w_original = nullptr;
 D3DXCreateFontIndirectWFunction g_d3dx_create_font_indirect_w_original = nullptr;
 D3DXDrawTextWFunction g_d3dx_draw_text_w_original = nullptr;
+ScriptStringAnalyseFunction g_script_string_analyse_original = nullptr;
+ScriptStringOutFunction g_script_string_out_original = nullptr;
+ScriptStringFreeFunction g_script_string_free_original = nullptr;
+struct UniscribeRenderEvent {
+    std::wstring source;
+    bool translated = false;
+    bool displayed = false;
+};
+SRWLOCK g_uniscribe_event_lock = SRWLOCK_INIT;
+std::unordered_map<void*, UniscribeRenderEvent> g_uniscribe_events;
+volatile LONG g_uniscribe_install_lock = 0;
+volatile LONG g_uniscribe_text_hook_installed = 0;
 volatile LONG g_d3dx_create_hooks_installed = 0;
 volatile LONG g_d3dx_text_hook_installed = 0;
 volatile LONG g_d3dx_install_lock = 0;
@@ -119,6 +138,7 @@ volatile LONG g_choice_displayed_likes = 0;
 volatile LONG g_choice_displayed_dislikes = 0;
 thread_local unsigned g_gdi_hook_depth = 0;
 void InstallD3DXFontHooks();
+void InstallUniscribeTextHooks();
 ia::siglus_live::LiveBridge g_live;
 HANDLE g_log_file = INVALID_HANDLE_VALUE;
 SRWLOCK g_file_lock = SRWLOCK_INIT;
@@ -171,7 +191,8 @@ void RefreshStatusOverlay() {
         InterlockedCompareExchange(&g_hook_installed, 0, 0) != 0,
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
-        InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0);
+        InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0);
     ia::siglus_live::SetStatusOverlayWorker(stats.connected);
     ia::siglus_live::SetStatusOverlayCounters(
         static_cast<std::uint32_t>((std::max)(0L, captured)),
@@ -209,6 +230,7 @@ void RefreshStatusOverlay() {
 DWORD WINAPI OverlayStatsThread(void*) {
     while (InterlockedCompareExchange(&g_stop, 0, 0) == 0) {
         InstallD3DXFontHooks();
+        InstallUniscribeTextHooks();
         RefreshStatusOverlay();
         Sleep(InterlockedCompareExchange(&g_d3dx_create_hooks_installed, 0, 0) == 0
             ? 50 : 500);
@@ -796,6 +818,108 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
     RefreshStatusOverlay();
 }
 
+
+HRESULT WINAPI CaptureScriptStringAnalyse(
+    HDC dc, LPCWSTR text, int count, int glyph_count, int charset,
+    DWORD flags, int requested_width, void* control, void* state,
+    int* advances, void* tab_definition, const BYTE* input_class,
+    void** analysis) {
+    if (!g_script_string_analyse_original) return E_FAIL;
+    if (!text || !analysis || IsStatusOverlayDC(dc) || g_gdi_hook_depth != 0) {
+        return g_script_string_analyse_original(
+            dc, text, count, glyph_count, charset, flags, requested_width,
+            control, state, advances, tab_definition, input_class, analysis);
+    }
+
+    const std::size_t length = BoundedWideLength(text, count);
+    std::wstring translated;
+    const bool replace = length > 0 &&
+        CaptureGdiText(text, length, true, translated);
+    const LPCWSTR draw_text = replace ? translated.c_str() : text;
+    const int draw_count = replace ? static_cast<int>(translated.size()) : count;
+    int draw_glyph_count = glyph_count;
+    if (replace && glyph_count > 0) {
+        const std::size_t required = translated.size() * 2 + 16;
+        if (required <= static_cast<std::size_t>(INT_MAX)) {
+            draw_glyph_count = (std::max)(glyph_count, static_cast<int>(required));
+        }
+    }
+
+    ++g_gdi_hook_depth;
+    const HRESULT result = g_script_string_analyse_original(
+        dc, draw_text, draw_count, draw_glyph_count, charset, flags,
+        requested_width, control, state, advances, tab_definition,
+        input_class, analysis);
+    --g_gdi_hook_depth;
+
+    if (SUCCEEDED(result) && replace && analysis) {
+        void* key = nullptr;
+        __try {
+            key = *analysis;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            key = nullptr;
+        }
+        if (key) {
+            std::wstring source;
+            source.resize(length);
+            if (ReadMemory(text, source.data(), length * sizeof(wchar_t))) {
+                AcquireSRWLockExclusive(&g_uniscribe_event_lock);
+                if (g_uniscribe_events.size() < 4096 ||
+                    g_uniscribe_events.find(key) != g_uniscribe_events.end()) {
+                    g_uniscribe_events[key] = UniscribeRenderEvent{
+                        std::move(source), true, false
+                    };
+                }
+                ReleaseSRWLockExclusive(&g_uniscribe_event_lock);
+            }
+        }
+    }
+    return result;
+}
+
+HRESULT WINAPI CaptureScriptStringOut(
+    void* analysis, int x, int y, UINT options, const RECT* rect,
+    int min_selection, int max_selection, BOOL disabled) {
+    if (!g_script_string_out_original) return E_FAIL;
+    ++g_gdi_hook_depth;
+    const HRESULT result = g_script_string_out_original(
+        analysis, x, y, options, rect, min_selection, max_selection, disabled);
+    --g_gdi_hook_depth;
+
+    if (SUCCEEDED(result) && analysis) {
+        std::wstring source;
+        AcquireSRWLockExclusive(&g_uniscribe_event_lock);
+        const auto found = g_uniscribe_events.find(analysis);
+        if (found != g_uniscribe_events.end() &&
+            found->second.translated && !found->second.displayed) {
+            found->second.displayed = true;
+            source = found->second.source;
+        }
+        ReleaseSRWLockExclusive(&g_uniscribe_event_lock);
+        if (!source.empty()) RecordGdiTextDisplayed(source.c_str(), source.size());
+    }
+    return result;
+}
+
+HRESULT WINAPI CaptureScriptStringFree(void** analysis) {
+    if (!g_script_string_free_original) return E_FAIL;
+    void* key = nullptr;
+    if (analysis) {
+        __try {
+            key = *analysis;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            key = nullptr;
+        }
+    }
+    const HRESULT result = g_script_string_free_original(analysis);
+    if (key) {
+        AcquireSRWLockExclusive(&g_uniscribe_event_lock);
+        g_uniscribe_events.erase(key);
+        ReleaseSRWLockExclusive(&g_uniscribe_event_lock);
+    }
+    return result;
+}
+
 bool RecalculateWideAdvances(HDC dc, const std::wstring& translated,
                              std::vector<INT>& advances) {
     if (translated.empty() ||
@@ -1378,6 +1502,38 @@ bool InstallGdiExport(HMODULE module, const char* name,
     return true;
 }
 
+void InstallUniscribeTextHooks() {
+    if (InterlockedCompareExchange(&g_uniscribe_install_lock, 1, 0) != 0) return;
+    HMODULE module = GetModuleHandleW(L"usp10.dll");
+    if (!module) {
+        InterlockedExchange(&g_uniscribe_install_lock, 0);
+        return;
+    }
+
+    const bool analyse = g_script_string_analyse_original != nullptr ||
+        InstallGdiExport(module, "ScriptStringAnalyse",
+            reinterpret_cast<LPVOID>(&CaptureScriptStringAnalyse),
+            reinterpret_cast<LPVOID*>(&g_script_string_analyse_original));
+    const bool draw = g_script_string_out_original != nullptr ||
+        InstallGdiExport(module, "ScriptStringOut",
+            reinterpret_cast<LPVOID>(&CaptureScriptStringOut),
+            reinterpret_cast<LPVOID*>(&g_script_string_out_original));
+    const bool release = g_script_string_free_original != nullptr ||
+        InstallGdiExport(module, "ScriptStringFree",
+            reinterpret_cast<LPVOID>(&CaptureScriptStringFree),
+            reinterpret_cast<LPVOID*>(&g_script_string_free_original));
+
+    if (analyse && draw) {
+        InterlockedExchange(&g_uniscribe_text_hook_installed, 1);
+        WriteStatus("uniscribe_text_hooks_installed",
+            release
+                ? "scriptstringanalyse_scriptstringout_scriptstringfree_intercepted"
+                : "scriptstringanalyse_and_scriptstringout_intercepted",
+            0, 0);
+    }
+    InterlockedExchange(&g_uniscribe_install_lock, 0);
+}
+
 void InstallGdiTextHooks() {
     HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
     if (!gdi) gdi = LoadLibraryW(L"gdi32.dll");
@@ -1628,6 +1784,7 @@ DWORD WINAPI InstallThread(void*) {
 
     InstallGdiTextHooks();
     InstallD3DXFontHooks();
+    InstallUniscribeTextHooks();
     InterlockedExchange(&g_hook_installed, 1);
     RefreshStatusOverlay();
     SignalLauncherInstalled();
@@ -1644,7 +1801,8 @@ DWORD WINAPI InstallThread(void*) {
     const bool ui_text_hook =
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
-        InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0;
+        InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0;
     WriteStatus("installed",
         ui_text_hook
             ? "addmsg_and_async_ui_render_gdi_or_d3dx_font_fallback_f10_panel"
