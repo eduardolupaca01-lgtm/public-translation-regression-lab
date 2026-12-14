@@ -36,7 +36,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("_patch_pck_scene_data(original, partial_pck.read_bytes())", patch)
         self.assertIn('"original_sha256": scene_sha', patch)
         self.assertIn('"patched_sha256": patched_sha', patch)
-        self.assertIn('"state": "applied"', patch)
+        self.assertIn('entry["state"] = "applied"', patch)
         self.assertIn("_atomic_replace_bytes(scene, patched, original_mode)", patch)
         self.assertNotIn("patched != current_sha", restore)
         self.assertIn("current_sha != patched_sha", restore)
