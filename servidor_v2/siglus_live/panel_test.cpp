@@ -30,6 +30,8 @@ int main() {
 
     SetStatusOverlaySelectionCounters(2, 1, 0, true);
     const std::wstring panel = FormatStatusOverlayText(snapshot);
+    if (panel.find(L"SELBTN LIVE:") == std::wstring::npos) return 1;
+
     const bool panel_ok =
         panel.find(L"Hook: Activo + UI") != std::wstring::npos &&
         panel.find(L"OPUS: Conectado") != std::wstring::npos &&
