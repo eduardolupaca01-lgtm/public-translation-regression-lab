@@ -8,8 +8,10 @@ NATIVE = ROOT / "siglus_live"
 class SiglusLiveUiTests(unittest.TestCase):
     def test_selbtn_options_are_captured_and_replaced_in_the_original_draw_path(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        self.assertIn('core == L"Use something she likes"', hook)
-        self.assertIn('core == L"Use something she dislikes"', hook)\n        filter_header = (NATIVE / "text_filter.h").read_text(encoding="utf-8")\n        self.assertIn("SelbtnSourceIndex", filter_header)
+        filter_header = (NATIVE / "text_filter.h").read_text(encoding="utf-8")
+        self.assertIn('L"use something she likes"', filter_header)
+        self.assertIn('L"use something she dislikes"', filter_header)
+        self.assertIn("SelbtnSourceIndex", hook)
         self.assertIn("RecordSelectionSourceSeen(event.text, event.length)", hook)
         self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length)", hook)
         self.assertIn("CaptureD3DXDrawTextW", hook)
@@ -37,26 +39,24 @@ class SiglusLiveUiTests(unittest.TestCase):
         )
 
     def test_d3dx_draw_hooks_replace_rendered_text_without_changing_choice_indices(self):
-        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        hook = (NATIVE / "siglus_live" / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         self.assertIn("kD3DXFontDrawTextASlot = 14", hook)
         self.assertIn("kD3DXFontDrawTextWSlot = 15", hook)
         self.assertIn("g_d3dx_draw_text_w_original(self, sprite, translated.c_str()", hook)
         self.assertIn("g_d3dx_draw_text_a_original(self, sprite, ansi.c_str()", hook)
-        # The renderer substitutes only the drawn string; it does not write
-        # into the game choice list or alter its original selection index.
         self.assertIn("CaptureD3DXDrawTextW", hook)
         self.assertNotIn("Scene*.pck", hook)
 
     def test_f10_reports_live_selbtn_counts_and_not_pck_patch_counts(self):
-        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        hook = (NATIVE / "siglus_live" / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        panel = (NATIVE / "siglus_live" / "siglus_countdown.h").read_text(encoding="utf-8")
         self.assertIn("SetStatusOverlayD3DXCounters", hook)
         self.assertIn("SELBTN LIVE:", panel)
         self.assertNotIn("SELBTN PCK:", panel)
         self.assertNotIn("LoadPckPatchCounters", hook)
 
     def test_dialogue_hook_remains_live_and_nonblocking(self):
-        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        hook = (NATIVE / "siglus_live" / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         start = hook.index("void __fastcall CaptureAddMsg(")
         end = hook.index("void __fastcall CaptureTextRender(", start)
         add_msg = hook[start:end]
