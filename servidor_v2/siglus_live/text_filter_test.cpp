@@ -28,7 +28,7 @@ int main() {
             std::wcslen(option_likes_formatted)) == 0 &&
         ia::siglus_live::SelbtnSourceIndex(option_dislikes_tagged,
             std::wcslen(option_dislikes_tagged)) == 1 &&
-        ia::siglus_live::SelbtnSourceIndex(L"Use something she dislikes more", 33) == -1;
+        ia::siglus_live::SelbtnSourceIndex(L"Use something she dislikes more",\n            std::wcslen(L"Use something she dislikes more")) == -1;
 
     const bool quoted_prose_kept =
         HasTranslatableText(L"\"texto\"", 7) &&
@@ -44,7 +44,7 @@ int main() {
     std::cout << (quoted_prose_kept ? "PASS " : "FAIL ")
               << "quoted_prose_remains_translatable\n";
     std::cout << (selbtn_normalization ? "PASS " : "FAIL ")
-              << "selbtn_labels_match_through_engine_markup_and_spacing\\n";
+              << "selbtn_labels_match_through_engine_markup_and_spacing\n";
     return punctuation_skipped && controls_skipped && quoted_prose_kept &&
            selbtn_normalization ? 0 : 1;
 }
