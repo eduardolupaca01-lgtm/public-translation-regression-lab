@@ -193,6 +193,7 @@ void RefreshStatusOverlay() {
         InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
         InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0,
         InterlockedCompareExchange(&g_uniscribe_text_hook_installed, 0, 0) != 0);
     ia::siglus_live::SetStatusOverlayWorker(stats.connected);
     ia::siglus_live::SetStatusOverlayCounters(
