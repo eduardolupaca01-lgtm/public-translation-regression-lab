@@ -545,6 +545,9 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     CaptureEvent event{};
     if (ReadEngineString(source, event)) {
+        // SELBTN labels can be submitted through msg::add_msg on some
+        // Rewrite+ builds. Count them before role fallback or cache filtering.
+        RecordSelectionSourceSeen(event.text, event.length);
         InterlockedIncrement(&g_captured);
         RefreshStatusOverlay();
         event.sequence = static_cast<std::uint32_t>(
@@ -588,6 +591,7 @@ void __fastcall CaptureAddMsg(void* self, void* /*edx*/,
             ReplacementString replacement;
             if (g_original && replacement.Initialize(translated)) {
                 event.translated = 1;
+                RecordSelectionTranslationDisplayed(event.text, event.length);
                 InterlockedIncrement(&g_displayed);
                 RefreshStatusOverlay();
                 QueueCapture(event);
@@ -631,6 +635,9 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
         return;
     }
     InterlockedIncrement(&g_ui_api_calls);
+    // Record the exact SELBTN source before any cache/known-translation fast
+    // path so F10 reports detection even when a value is already cached.
+    RecordSelectionSourceSeen(event.text, event.length);
     if (g_live.IsKnownTranslation(event.text, event.length)) {
         g_text_render_original(self, context, draw_mode);
         return;
@@ -638,8 +645,6 @@ void __fastcall CaptureTextRender(void* self, void* /*edx*/,
 
     event.callsite_rva = g_text_render_scan.text_render_rva;
     event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
-
-    RecordSelectionSourceSeen(event.text, event.length);
     std::wstring translated;
     const bool cache_hit =
         g_live.TryGetForRender(event.text, event.length, translated);
