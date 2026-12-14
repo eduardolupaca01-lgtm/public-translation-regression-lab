@@ -39,7 +39,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         )
 
     def test_d3dx_draw_hooks_replace_rendered_text_without_changing_choice_indices(self):
-        hook = (NATIVE / "siglus_live" / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         self.assertIn("kD3DXFontDrawTextASlot = 14", hook)
         self.assertIn("kD3DXFontDrawTextWSlot = 15", hook)
         self.assertIn("g_d3dx_draw_text_w_original(self, sprite, translated.c_str()", hook)
@@ -49,7 +49,7 @@ class SiglusLiveUiTests(unittest.TestCase):
 
     def test_f10_reports_live_selbtn_counts_and_not_pck_patch_counts(self):
         hook = (NATIVE / "siglus_live" / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        panel = (NATIVE / "siglus_live" / "siglus_countdown.h").read_text(encoding="utf-8")
+        panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
         self.assertIn("SetStatusOverlayD3DXCounters", hook)
         self.assertIn("SELBTN LIVE:", panel)
         self.assertNotIn("SELBTN PCK:", panel)
