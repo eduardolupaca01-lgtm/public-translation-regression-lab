@@ -1570,9 +1570,13 @@ DWORD WINAPI CaptureGetCharacterPlacementA(
 
 HRESULT __fastcall CaptureGlyphTextRenderer(
     void* self, void* /*edx*/, const void* text, int count,
-    DWORD arg3, DWORD flags, DWORD arg5, DWORD is_wide,
-    DWORD arg7, DWORD arg8) {
+    DWORD arg3, DWORD flags, DWORD arg5, DWORD arg6, DWORD is_wide,
+    DWORD arg8) {
     if (!g_glyph_text_renderer_original) return E_FAIL;
+    if (g_gdi_hook_depth != 0) {
+        return g_glyph_text_renderer_original(
+            self, text, count, arg3, flags, arg5, arg6, is_wide, arg8);
+    }
 
     const void* draw_text = text;
     int draw_count = count;
@@ -1610,7 +1614,7 @@ HRESULT __fastcall CaptureGlyphTextRenderer(
     InterlockedIncrement(&g_glyph_text_renderer_calls);
     ++g_gdi_hook_depth;
     const HRESULT result = g_glyph_text_renderer_original(
-        self, draw_text, draw_count, arg3, flags, arg5, is_wide, arg7, arg8);
+        self, draw_text, draw_count, arg3, flags, arg5, arg6, is_wide, arg8);
     --g_gdi_hook_depth;
 
     if (replaced && SUCCEEDED(result)) {
