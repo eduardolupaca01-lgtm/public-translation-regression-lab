@@ -188,7 +188,7 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("SelbtnBuilderStackArgs32", signature)
         self.assertIn("FindSelbtnBuilder", signature)
         self.assertIn("glyph_vector_push_role_map_mismatch", signature)
-        start = hook.index("void __fastcall CaptureSelbtnBuilder(")
+        start = hook.index("std::uintptr_t __fastcall CaptureSelbtnBuilder(")
         end = hook.index("HRESULT WINAPI CaptureScriptStringAnalyse(", start)
         builder = hook[start:end]
         self.assertIn("CaptureGdiText(event.text, event.length, true, translated)", builder)
