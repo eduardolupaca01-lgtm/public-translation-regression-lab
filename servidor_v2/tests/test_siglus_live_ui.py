@@ -9,7 +9,7 @@ class SiglusLiveUiTests(unittest.TestCase):
     def test_selbtn_options_are_captured_and_replaced_in_the_original_draw_path(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
         self.assertIn('core == L"Use something she likes"', hook)
-        self.assertIn('core == L"Use something she dislikes"', hook)
+        self.assertIn('core == L"Use something she dislikes"', hook)\n        filter_header = (NATIVE / "text_filter.h").read_text(encoding="utf-8")\n        self.assertIn("SelbtnSourceIndex", filter_header)
         self.assertIn("RecordSelectionSourceSeen(event.text, event.length)", hook)
         self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length)", hook)
         self.assertIn("CaptureD3DXDrawTextW", hook)
