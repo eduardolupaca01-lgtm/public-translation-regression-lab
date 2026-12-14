@@ -1622,7 +1622,7 @@ HRESULT __fastcall CaptureGlyphTextRenderer(
             AnsiToWideText(static_cast<LPCSTR>(text), source_length, source_wide) &&
             CaptureGdiText(source_wide.c_str(), source_wide.size(),
                            true, translated) &&
-            !translated.empty() && translated.size() <= source_wide.size() &&
+            !translated.empty() && translated.size() <= kRewriteGlyphRendererMaxChars &&
             WideToAnsiText(translated, translated_ansi) &&
             translated_ansi.size() <= kRewriteGlyphRendererMaxChars) {
             draw_text = translated_ansi.c_str();
