@@ -28,7 +28,8 @@ int main() {
     snapshot.choice_seen = 2;
     snapshot.choice_displayed = 2;
 
-    const std::wstring panel = FormatStatusOverlayText(snapshot);
+    const std::wstring panel = SetStatusOverlaySelectionCounters(2, 1, 0, true);
+FormatStatusOverlayText(snapshot);
     const bool panel_ok =
         panel.find(L"Hook: Activo + UI") != std::wstring::npos &&
         panel.find(L"OPUS: Conectado") != std::wstring::npos &&
