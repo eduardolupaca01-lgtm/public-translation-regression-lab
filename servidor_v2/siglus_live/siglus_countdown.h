@@ -135,7 +135,7 @@ FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
            << L" / fuentes " << snapshot.d3dx_fonts
            << L" / precargas " << snapshot.d3dx_preloads
            << L" / dibujos " << snapshot.d3dx_draws << L"\n"
-           << L"SELBTN LIVE: detectados " << snapshot.choice_seen
+           << L"SELBTN EN VIVO: detectados " << snapshot.choice_seen
            << L" / mostrados " << snapshot.choice_displayed << L"\n";
     if (snapshot.pck_patched_strings > 0) {
         output << L"SELBTN PCK: " << snapshot.pck_patched_scenes
@@ -149,7 +149,7 @@ FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
            << L"Desde caché: " << snapshot.cache_hits
            << L"   Otros: " << snapshot.unclassified << L"\n"
            << L"F10: cerrar";
-        output << L"\nSELBTN LIVE: seen=" << StatusOverlaySelbtnSeen().load(std::memory_order_relaxed) << L" translated=" << StatusOverlaySelbtnTranslated().load(std::memory_order_relaxed) << L" timeouts=" << StatusOverlaySelbtnTimeouts().load(std::memory_order_relaxed) << L" hooks=" << (StatusOverlaySelbtnHooksReady().load(std::memory_order_relaxed) ? L"ready" : L"unavailable");
+        output << L"\nSELBTN EN VIVO: seen=" << StatusOverlaySelbtnSeen().load(std::memory_order_relaxed) << L" translated=" << StatusOverlaySelbtnTranslated().load(std::memory_order_relaxed) << L" timeouts=" << StatusOverlaySelbtnTimeouts().load(std::memory_order_relaxed) << L" hooks=" << (StatusOverlaySelbtnHooksReady().load(std::memory_order_relaxed) ? L"activo" : L"no disponible");
 return output.str();
 }
 
