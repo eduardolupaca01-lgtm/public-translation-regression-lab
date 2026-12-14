@@ -137,7 +137,7 @@ FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
            << L"Desde caché: " << snapshot.cache_hits
            << L"   Otros: " << snapshot.unclassified << L"\n"
            << L"F10: cerrar";
-        output << L"\\nSELBTN LIVE: seen=" << g_status_overlay_selbtn_seen.load(std::memory_order_relaxed) << L" translated=" << g_status_overlay_selbtn_translated.load(std::memory_order_relaxed) << L" timeouts=" << g_status_overlay_selbtn_timeouts.load(std::memory_order_relaxed) << L" hooks=" << (g_status_overlay_selbtn_hooks_ready.load(std::memory_order_relaxed) ? L"ready" : L"unavailable");
+        output << L"\nSELBTN LIVE: seen=" << g_status_overlay_selbtn_seen.load(std::memory_order_relaxed) << L" translated=" << g_status_overlay_selbtn_translated.load(std::memory_order_relaxed) << L" timeouts=" << g_status_overlay_selbtn_timeouts.load(std::memory_order_relaxed) << L" hooks=" << (g_status_overlay_selbtn_hooks_ready.load(std::memory_order_relaxed) ? L"ready" : L"unavailable");
 return output.str();
 }
 
