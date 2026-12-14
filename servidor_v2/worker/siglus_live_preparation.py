@@ -1,3 +1,7 @@
+# NOTE: Offline scene-map preparation is retained for diagnostics and reversible recovery only.
+# The production launcher does not pre-scan or patch Scene PCK files; SELBTN options
+# are translated at runtime by the native selection-item hook.
+
 """Background SIGLUS scene extraction and translation for an active game session."""
 from __future__ import annotations
 
