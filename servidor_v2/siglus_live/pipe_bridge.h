@@ -29,6 +29,7 @@ static_assert(sizeof(LiveResponseHeader) == 12, "SIGLUS response ABI changed");
 struct LiveRequest {
     DWORD sequence = 0;
     std::wstring source;
+    bool priority = false;
 };
 
 struct LiveBridgeStats {
@@ -211,10 +212,11 @@ public:
             return false;
         }
         queued_.insert(key);
-        queue_.push_back({static_cast<DWORD>(sequence), key});
+        queue_.push_back({static_cast<DWORD>(sequence), key, false});
         InterlockedIncrement(&requests_);
         std::stable_sort(queue_.begin(), queue_.end(),
             [](const LiveRequest& a, const LiveRequest& b) {
+                if (a.priority != b.priority) return a.priority;
                 return a.sequence < b.sequence;
             });
         ReleaseSRWLockExclusive(&queue_lock_);
@@ -253,12 +255,11 @@ bool SubmitPriority(std::uint32_t sequence, TextRole role,
             return false;
         }
         queued_.insert(key);
-        queue_.push_front({static_cast<DWORD>(sequence), key});
+        const auto insert_at = std::find_if(
+            queue_.begin(), queue_.end(),
+            [](const LiveRequest& request) { return !request.priority; });
+        queue_.insert(insert_at, {static_cast<DWORD>(sequence), key, true});
         InterlockedIncrement(&requests_);
-        std::stable_sort(queue_.begin(), queue_.end(),
-            [](const LiveRequest& a, const LiveRequest& b) {
-                return a.sequence < b.sequence;
-            });
         ReleaseSRWLockExclusive(&queue_lock_);
         WakeAllConditionVariable(&queue_changed_);
         return true;

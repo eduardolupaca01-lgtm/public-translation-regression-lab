@@ -92,7 +92,6 @@ struct SiglusOverlaySnapshot {
     std::uint32_t pck_patched_strings = 0;
 };
 
-inline std::wstring 
 inline std::atomic<std::uint32_t>& StatusOverlaySelbtnSeen() {
     static std::atomic<std::uint32_t> value{0};
     return value;
@@ -120,7 +119,7 @@ inline void SetStatusOverlaySelectionCounters(std::uint32_t seen,
     StatusOverlaySelbtnHooksReady().store(hooks_ready, std::memory_order_relaxed);
 }
 
-FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
+inline std::wstring FormatStatusOverlayText(const SiglusOverlaySnapshot& snapshot) {
     if (!snapshot.panel_open) {
         return snapshot.label.empty() ? L"IA Traductora | F10" : snapshot.label;
     }

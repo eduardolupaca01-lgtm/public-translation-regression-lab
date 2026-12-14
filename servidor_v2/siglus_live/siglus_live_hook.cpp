@@ -1,5 +1,6 @@
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <unordered_set>
 #include "signature.h"
 #include "pipe_bridge.h"
@@ -1412,7 +1413,6 @@ MsvcWStringAssignFunction g_original_msvc_wstring_assign_substr = nullptr;
 
 std::mutex g_selection_item_slots_mutex;
 std::unordered_set<std::uintptr_t> g_selection_item_text_slots;
-std::atomic<std::uint64_t> g_selection_item_sequence{0x53454C42544E0000ULL};
 std::atomic<std::uint32_t> g_selection_item_text_seen{0};
 std::atomic<std::uint32_t> g_selection_item_text_translated{0};
 std::atomic<std::uint32_t> g_selection_item_text_timeouts{0};
@@ -1432,11 +1432,8 @@ void RegisterSelectionItemTextSlots(void* item) {
     if (!item) return;
     const auto base = reinterpret_cast<std::uintptr_t>(item);
     std::lock_guard<std::mutex> lock(g_selection_item_slots_mutex);
-    // C_elm_btn_select_item contains three MSVC wstring fields. The engine
-    // constructor/copy-constructor signatures are checked before these hooks
-    // are enabled, so these offsets are tied to the supported item layout.
-    g_selection_item_text_slots.insert(base + 0x260);
-    g_selection_item_text_slots.insert(base + 0x278);
+    // +0x260 is base_file and +0x278 is filter_file: resource paths.
+    // Only +0x290 contains the visible choice label that belongs in OPUS.
     g_selection_item_text_slots.insert(base + 0x290);
 }
 
@@ -1444,8 +1441,6 @@ void UnregisterSelectionItemTextSlots(void* item) {
     if (!item) return;
     const auto base = reinterpret_cast<std::uintptr_t>(item);
     std::lock_guard<std::mutex> lock(g_selection_item_slots_mutex);
-    g_selection_item_text_slots.erase(base + 0x260);
-    g_selection_item_text_slots.erase(base + 0x278);
     g_selection_item_text_slots.erase(base + 0x290);
 }
 
@@ -1507,12 +1502,11 @@ bool ReadMsvcWString32Slice(const MsvcWString32* source, int start, int count,
     return true;
 }
 
-
 bool HasSelectionText(const std::wstring& text) {
     if (text.empty() || text.size() > 4096) return false;
 
-    // Strip SIGLUS control tokens only for the natural-language heuristic.
-    // The original string (including all tokens) is still sent to OPUS.
+    // Remove engine control tokens only from the detection copy. OPUS receives
+    // the exact original label so formatting and placeholders are preserved.
     std::wstring visible;
     visible.reserve(text.size());
     for (std::size_t i = 0; i < text.size(); ++i) {
@@ -1521,7 +1515,9 @@ bool HasSelectionText(const std::wstring& text) {
             ++i;
             while (i < text.size() &&
                    ((text[i] >= L'a' && text[i] <= L'z') ||
-                    (text[i] >= L'A' && text[i] <= L'Z'))) ++i;
+                    (text[i] >= L'A' && text[i] <= L'Z'))) {
+                ++i;
+            }
             if (i < text.size() && text[i] == L'[') {
                 while (i < text.size() && text[i] != L']') ++i;
             }
@@ -1535,40 +1531,450 @@ bool HasSelectionText(const std::wstring& text) {
         visible.push_back(ch);
     }
 
-    if (visible.empty()) return false;
-    if (visible.find_first_of(L"_/") != std::wstring::npos) return false;
+    return std::any_of(visible.begin(), visible.end(),
+        [](wchar_t ch) {
+            return !std::iswspace(static_cast<wint_t>(ch));
+        });
+}
 
-    bool has_space = false;
-    bool has_lower = false;
-    bool has_upper = false;
-    bool internal_upper = false;
-    std::size_t letters = 0;
-    for (std::size_t i = 0; i < visible.size(); ++i) {
-        const wchar_t ch = visible[i];
-        if (ch == L' ' || ch == L'\t' || ch == L'\r' || ch == L'\n') {
-            has_space = true;
+bool WaitForSelectionItemTranslation(const std::wstring& source,
+                                     std::wstring& translated,
+                                     DWORD timeout_ms) {
+    const ULONGLONG deadline = GetTickCount64() + timeout_ms;
+    do {
+        if (g_live.TryGetForRender(source.c_str(), source.size(), translated)) {
+            return !translated.empty() && translated != source;
         }
-        if (ch >= L'a' && ch <= L'z') {
-            has_lower = true;
-            ++letters;
-        } else if (ch >= L'A' && ch <= L'Z') {
-            has_upper = true;
-            if (i > 0 && !has_space) internal_upper = true;
-            ++letters;
-        } else if ((ch >= 0x3040 && ch <= 0x30ff) ||
-                   (ch >= 0x3400 && ch <= 0x4dbf) ||
-                   (ch >= 0x4e00 && ch <= 0x9fff)) {
-            ++letters;
+        if (!g_live.IsPending(source.c_str(), source.size())) return false;
+        Sleep(5);
+    } while (GetTickCount64() < deadline);
+    return g_live.TryGetForRender(source.c_str(), source.size(), translated) &&
+           !translated.empty() && translated != source;
+}
+
+void __fastcall CaptureSelectionItemCtor(void* self, void* /*edx*/) {
+    try { RegisterSelectionItemTextSlots(self); } catch (...) {}
+    if (g_original_selection_item_ctor) g_original_selection_item_ctor(self);
+}
+
+void __fastcall CaptureSelectionItemCopyCtor(void* self, void* /*edx*/,
+                                              const void* source) {
+    try { RegisterSelectionItemTextSlots(self); } catch (...) {}
+    if (g_original_selection_item_copy_ctor) {
+        g_original_selection_item_copy_ctor(self, source);
+    }
+}
+
+void __fastcall CaptureSelectionItemDtor(void* self, void* /*edx*/) {
+    try { UnregisterSelectionItemTextSlots(self); } catch (...) {}
+    if (g_original_selection_item_dtor) g_original_selection_item_dtor(self);
+}
+
+MsvcWString32* __fastcall CaptureMsvcWStringAssign(
+    MsvcWString32* self, void* /*edx*/, const MsvcWString32* source,
+    int start, int count) {
+    if (!g_original_msvc_wstring_assign_substr) return self;
+    if (g_selection_item_assign_depth != 0 || !IsSelectionItemTextSlot(self)) {
+        return g_original_msvc_wstring_assign_substr(self, source, start, count);
+    }
+
+    try {
+        std::wstring original;
+        if (!ReadMsvcWString32Slice(source, start, count, original) ||
+            original.empty() || original.size() > 4096 ||
+            !HasSelectionText(original) ||
+            g_live.IsKnownTranslation(original.c_str(), original.size())) {
+            return g_original_msvc_wstring_assign_substr(self, source, start, count);
+        }
+
+        g_selection_item_text_seen.fetch_add(1, std::memory_order_relaxed);
+        RecordSelectionSourceSeen(original);
+        PublishSelectionItemCounters();
+
+        std::wstring translated;
+        bool ready = g_live.TryGetForRender(
+            original.c_str(), original.size(), translated);
+        if (!ready) {
+            const auto sequence = static_cast<std::uint32_t>(
+                InterlockedIncrement(&g_sequence));
+            // SubmitPriority may return false when an identical option is
+            // already queued by another item. Wait on that shared request too.
+            g_live.SubmitPriority(sequence, TextRole::ui,
+                                  original.c_str(), original.size());
+            // The native item is still being built, before it is visible.
+            ready = WaitForSelectionItemTranslation(original, translated, 3000);
+        }
+
+        if (!ready || translated.empty() || translated == original) {
+            g_selection_item_text_timeouts.fetch_add(1, std::memory_order_relaxed);
+            PublishSelectionItemCounters();
+            return g_original_msvc_wstring_assign_substr(self, source, start, count);
+        }
+
+        TemporaryMsvcWString32 translated_source(translated);
+        struct DepthGuard {
+            DepthGuard() { ++g_selection_item_assign_depth; }
+            ~DepthGuard() { --g_selection_item_assign_depth; }
+        } depth_guard;
+        auto* result = g_original_msvc_wstring_assign_substr(
+            self, translated_source.get(), 0, -1);
+        g_selection_item_text_translated.fetch_add(1, std::memory_order_relaxed);
+        RecordSelectionTranslationDisplayed(original, translated);
+        PublishSelectionItemCounters();
+        return result;
+    } catch (...) {
+        // A diagnostic/translation failure must never prevent the engine
+        // from constructing its original choice item.
+        return g_original_msvc_wstring_assign_substr(self, source, start, count);
+    }
+}
+
+void InstallSelectionItemHooks(
+    const std::vector<ia::siglus_live::CodeRange>& executable_ranges) {
+    static std::once_flag once;
+    std::call_once(once, [&]() {
+        const auto scan = ia::siglus_live::FindSelectionHookTargets(executable_ranges);
+        if (!scan.complete()) {
+            g_selection_item_hooks_ready.store(false, std::memory_order_release);
+            PublishSelectionItemCounters();
+            OutputDebugStringA("SELBTN_RUNTIME_HOOKS_UNAVAILABLE\n");
+            WriteStatus("selbtn_runtime_hooks_unavailable",
+                        "unique_item_ctor_copy_dtor_and_wstring_signatures_not_found_in_executable_sections",
+                        0, 0);
+            return;
+        }
+
+        const auto create = [](void* target, void* detour, void** original) {
+            if (MH_CreateHook(target, detour, original) != MH_OK) return false;
+            if (MH_EnableHook(target) != MH_OK) {
+                MH_RemoveHook(target);
+                *original = nullptr;
+                return false;
+            }
+            return true;
+        };
+        const auto remove = [](void* target, bool installed, void** original) {
+            if (!installed) return;
+            MH_DisableHook(target);
+            MH_RemoveHook(target);
+            *original = nullptr;
+        };
+
+        void* ctor_target = reinterpret_cast<void*>(scan.item_ctor);
+        void* copy_target = reinterpret_cast<void*>(scan.item_copy_ctor);
+        void* dtor_target = reinterpret_cast<void*>(scan.item_dtor);
+        void* assign_target = reinterpret_cast<void*>(scan.wstring_assign_substr);
+
+        const bool ctor_ok = create(
+            ctor_target, reinterpret_cast<void*>(&CaptureSelectionItemCtor),
+            reinterpret_cast<void**>(&g_original_selection_item_ctor));
+        const bool copy_ok = ctor_ok && create(
+            copy_target, reinterpret_cast<void*>(&CaptureSelectionItemCopyCtor),
+            reinterpret_cast<void**>(&g_original_selection_item_copy_ctor));
+        const bool dtor_ok = copy_ok && create(
+            dtor_target, reinterpret_cast<void*>(&CaptureSelectionItemDtor),
+            reinterpret_cast<void**>(&g_original_selection_item_dtor));
+        const bool assign_ok = dtor_ok && create(
+            assign_target, reinterpret_cast<void*>(&CaptureMsvcWStringAssign),
+            reinterpret_cast<void**>(&g_original_msvc_wstring_assign_substr));
+
+        const bool ready = ctor_ok && copy_ok && dtor_ok && assign_ok;
+        if (!ready) {
+            // All four hooks are one contract. Never leave a partial SELBTN
+            // interceptor active if one target could not be installed.
+            remove(assign_target, assign_ok,
+                   reinterpret_cast<void**>(&g_original_msvc_wstring_assign_substr));
+            remove(dtor_target, dtor_ok,
+                   reinterpret_cast<void**>(&g_original_selection_item_dtor));
+            remove(copy_target, copy_ok,
+                   reinterpret_cast<void**>(&g_original_selection_item_copy_ctor));
+            remove(ctor_target, ctor_ok,
+                   reinterpret_cast<void**>(&g_original_selection_item_ctor));
+        }
+
+        g_selection_item_hooks_ready.store(ready, std::memory_order_release);
+        PublishSelectionItemCounters();
+        OutputDebugStringA(ready
+            ? "SELBTN_RUNTIME_HOOKS_READY\n"
+            : "SELBTN_RUNTIME_HOOKS_UNAVAILABLE\n");
+        WriteStatus(ready ? "selbtn_runtime_hooks_ready"
+                          : "selbtn_runtime_hooks_unavailable",
+                    ready ? "registered_visible_label_290_shared_opus_queue"
+                          : "unique_signature_or_minhook_install_failed",
+                    0, 0);
+    });
+}
+void InstallGdiTextHooks() {
+    HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+    if (!gdi) gdi = LoadLibraryW(L"gdi32.dll");
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    if (!user) user = LoadLibraryW(L"user32.dll");
+    if (!gdi || !user) {
+        WriteStatus("ui_text_hook_unavailable", "gdi32_or_user32_not_loaded", 0, 0);
+        return;
+    }
+
+    int installed = 0;
+    installed += InstallGdiExport(gdi, "TextOutW",
+        reinterpret_cast<LPVOID>(&CaptureTextOutW),
+        reinterpret_cast<LPVOID*>(&g_text_out_original));
+    installed += InstallGdiExport(gdi, "TextOutA",
+        reinterpret_cast<LPVOID>(&CaptureTextOutA),
+        reinterpret_cast<LPVOID*>(&g_text_out_a_original));
+    installed += InstallGdiExport(gdi, "ExtTextOutW",
+        reinterpret_cast<LPVOID>(&CaptureExtTextOutW),
+        reinterpret_cast<LPVOID*>(&g_ext_text_out_original));
+    installed += InstallGdiExport(gdi, "ExtTextOutA",
+        reinterpret_cast<LPVOID>(&CaptureExtTextOutA),
+        reinterpret_cast<LPVOID*>(&g_ext_text_out_a_original));
+
+    installed += InstallGdiExport(user, "DrawTextW",
+        reinterpret_cast<LPVOID>(&CaptureDrawTextW),
+        reinterpret_cast<LPVOID*>(&g_draw_text_w_original));
+    installed += InstallGdiExport(user, "DrawTextA",
+        reinterpret_cast<LPVOID>(&CaptureDrawTextA),
+        reinterpret_cast<LPVOID*>(&g_draw_text_a_original));
+    installed += InstallGdiExport(user, "DrawTextExW",
+        reinterpret_cast<LPVOID>(&CaptureDrawTextExW),
+        reinterpret_cast<LPVOID*>(&g_draw_text_ex_w_original));
+    installed += InstallGdiExport(user, "DrawTextExA",
+        reinterpret_cast<LPVOID>(&CaptureDrawTextExA),
+        reinterpret_cast<LPVOID*>(&g_draw_text_ex_a_original));
+
+    bool tabbed = InstallGdiExport(user, "TabbedTextOutW",
+        reinterpret_cast<LPVOID>(&CaptureTabbedTextOutW),
+        reinterpret_cast<LPVOID*>(&g_tabbed_text_out_w_original));
+    if (!tabbed) {
+        tabbed = InstallGdiExport(gdi, "TabbedTextOutW",
+            reinterpret_cast<LPVOID>(&CaptureTabbedTextOutW),
+            reinterpret_cast<LPVOID*>(&g_tabbed_text_out_w_original));
+    }
+    installed += tabbed ? 1 : 0;
+    tabbed = InstallGdiExport(user, "TabbedTextOutA",
+        reinterpret_cast<LPVOID>(&CaptureTabbedTextOutA),
+        reinterpret_cast<LPVOID*>(&g_tabbed_text_out_a_original));
+    if (!tabbed) {
+        tabbed = InstallGdiExport(gdi, "TabbedTextOutA",
+            reinterpret_cast<LPVOID>(&CaptureTabbedTextOutA),
+            reinterpret_cast<LPVOID*>(&g_tabbed_text_out_a_original));
+    }
+    installed += tabbed ? 1 : 0;
+
+    if (installed > 0) {
+        InterlockedExchange(&g_gdi_text_hook_installed, 1);
+        WriteStatus("ui_text_hooks_installed",
+            "textout_exttextout_drawtext_drawtextex_and_tabbedtextout_ansi_unicode",
+            0, static_cast<std::size_t>(installed));
+    } else {
+        WriteStatus("ui_text_hook_unavailable",
+            "no_supported_gdi_or_user32_text_export_was_hooked", 0, 0);
+    }
+}
+
+bool RegisterPrivateGameFont() {
+    wchar_t executable[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) {
+        WriteStatus("font_private_unavailable", "game_executable_path_unavailable", 0, 0);
+        return false;
+    }
+
+    std::wstring game_root(executable, length);
+    const auto separator = game_root.find_last_of(L"\\/");
+    if (separator == std::wstring::npos) {
+        WriteStatus("font_private_unavailable", "game_executable_directory_unavailable", 0, 0);
+        return false;
+    }
+    game_root.resize(separator + 1);
+
+    HMODULE gdi = GetModuleHandleW(L"gdi32.dll");
+    if (!gdi) gdi = LoadLibraryW(L"gdi32.dll");
+    if (!gdi) {
+        WriteStatus("font_private_unavailable", "gdi32_unavailable", 0, 0);
+        return false;
+    }
+
+    using AddFontResourceExWFunction = int (WINAPI*)(LPCWSTR, DWORD, PVOID);
+    const auto add_font = reinterpret_cast<AddFontResourceExWFunction>(
+        GetProcAddress(gdi, "AddFontResourceExW"));
+    if (!add_font) {
+        WriteStatus("font_private_unavailable", "addfontresourceexw_unavailable", 0, 0);
+        return false;
+    }
+
+    const std::vector<std::wstring> candidates = {
+        game_root + L"dat\\KosugiMaru-Regular-RSP.ttf",
+        game_root + L"dat\\KosugiMaru-Regular.ttf"
+    };
+    for (const auto& path : candidates) {
+        const DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES ||
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            continue;
+        }
+        if (add_font(path.c_str(), FR_PRIVATE, nullptr) > 0) {
+            WriteStatus("font_registered_private",
+                "kosugi_maru_rsp_loaded_from_game_dat_with_fr_private", 0, 0);
+            return true;
         }
     }
 
-    // Do not translate likely internal camelCase identifiers or all-caps
-    // resource keys. Keep common short visible labels such as OK/NO/YES.
-    if (!has_space && internal_upper && has_lower) return false;
-    if (!has_space && has_upper && !has_lower && visible.size() > 3) return false;
+    WriteStatus("font_private_unavailable",
+        "kosugi_maru_rsp_not_found_or_private_registration_failed", 0, 0);
+    return false;
+}
 
-    if (HasTranslatableText(text)) return true;
-    return letters >= 2;
+DWORD WINAPI InstallThread(void*) {
+    if (!OpenDiagnosticLog()) {
+        SignalLauncherReady();
+        return 0;
+    }
+
+    const auto init = MH_Initialize();
+    if (init != MH_OK) {
+        WriteStatus("off", "minhook_initialize_failed", 0, 0);
+        SignalLauncherReady();
+        return 0;
+    }
+    InstallD3DXFontHooks();
+    LoadPckPatchCounters();
+    if (InterlockedCompareExchange(&g_pck_patched_strings, 0, 0) > 0) {
+        WriteStatus("selbtn_pck_prepared", "reversible_scene_pck_patch",
+            static_cast<std::size_t>(InterlockedCompareExchange(&g_pck_patched_scenes, 0, 0)),
+            static_cast<std::size_t>(InterlockedCompareExchange(&g_pck_patched_strings, 0, 0)));
+    }
+
+    ia::siglus_live::StartStatusOverlay();
+    ia::siglus_live::SetStatusOverlayHook(false, false);
+    ia::siglus_live::SetStatusOverlayWorker(false);
+    HANDLE overlay_stats = CreateThread(nullptr, 0, OverlayStatsThread, nullptr, 0, nullptr);
+    if (overlay_stats) CloseHandle(overlay_stats);
+
+    // The game already ships this font in dat/. Register it privately in
+    // this process before the engine initializes its text renderer.
+    RegisterPrivateGameFont();
+
+    std::vector<ia::siglus_live::CodeRange> ranges;
+    if (!GetExecutableRanges(GetModuleHandleW(nullptr), ranges, g_image_base)) {
+        WriteStatus("off", "not_a_32_bit_pe_image", 0, 0);
+        SignalLauncherReady();
+        return 0;
+    }
+
+    g_scan = ia::siglus_live::FindAddMsg(ranges);
+    if (!g_scan.ok) {
+        WriteStatus("off", g_scan.reason, 0, 0);
+        SignalLauncherReady();
+        return 0;
+    }
+
+    WriteStatus("signature_verified", "starting_worker_and_installing_capture_hook",
+                g_scan.add_msg_rva, g_scan.callers.size());
+
+    HANDLE writer = CreateThread(nullptr, 0, WriterThread, nullptr, 0, nullptr);
+    if (!writer) {
+        WriteStatus("off", "diagnostic_writer_unavailable",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+        SignalLauncherReady();
+        return 0;
+    }
+    CloseHandle(writer);
+
+    const bool worker_started = g_live.Start();
+    if (worker_started) {
+        SignalLauncherWorkerStarted();
+        WriteStatus("worker_starting", "private_pipe_and_warm_cache_initializing",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+    } else {
+        WriteStatus("capture_only", "live_worker_not_configured_or_start_failed",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+    }
+
+    auto target = reinterpret_cast<void*>(g_image_base + g_scan.add_msg_rva);
+    LPVOID original = nullptr;
+    if (MH_CreateHook(target, reinterpret_cast<void*>(&CaptureAddMsg),
+                      &original) != MH_OK) {
+        WriteStatus("off", "minhook_create_hook_failed",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+        SignalLauncherReady();
+        return 0;
+    }
+    g_original = reinterpret_cast<AddMsgFunction>(original);
+
+    if (MH_EnableHook(target) != MH_OK) {
+        MH_RemoveHook(target);
+        g_original = nullptr;
+        WriteStatus("off", "minhook_enable_hook_failed",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+        SignalLauncherReady();
+        return 0;
+    }
+
+    // This high-level text-object renderer receives a context object whose
+    // +0x44 field points to the MSVC std::wstring being drawn. GDI TextOutW /
+    // ExtTextOutW hooks below provide a fallback for other engine builds.
+    g_text_render_scan = ia::siglus_live::FindTextRender(ranges);
+    if (g_text_render_scan.ok) {
+        auto text_target = reinterpret_cast<void*>(
+            g_image_base + g_text_render_scan.text_render_rva);
+        LPVOID text_original = nullptr;
+        if (MH_CreateHook(text_target,
+                          reinterpret_cast<void*>(&CaptureTextRender),
+                          &text_original) == MH_OK) {
+            g_text_render_original =
+                reinterpret_cast<TextRenderFunction>(text_original);
+            if (MH_EnableHook(text_target) == MH_OK) {
+                InterlockedExchange(&g_text_render_hook_installed, 1);
+                WriteStatus("text_render_hook_installed",
+                    "async_selection_and_map_text_rendering_enabled",
+                    g_text_render_scan.text_render_rva, 0);
+            } else {
+                MH_RemoveHook(text_target);
+                g_text_render_original = nullptr;
+                WriteStatus("text_render_hook_failed",
+                    "minhook_text_render_enable_failed",
+                    g_text_render_scan.text_render_rva, 0);
+            }
+        } else {
+            WriteStatus("text_render_hook_failed",
+                "minhook_text_render_create_failed",
+                g_text_render_scan.text_render_rva, 0);
+        }
+    } else {
+        WriteStatus("text_render_signature_unavailable",
+            g_text_render_scan.reason, g_scan.add_msg_rva,
+            g_scan.callers.size());
+    }
+
+    InstallGdiTextHooks();
+    InstallSelectionItemHooks(ranges);
+    InstallD3DXFontHooks();
+    InterlockedExchange(&g_hook_installed, 1);
+    RefreshStatusOverlay();
+    SignalLauncherInstalled();
+    bool worker_ready = false;
+    if (worker_started) {
+        worker_ready = g_live.WaitReady(15000);
+        if (worker_ready) SignalLauncherWorkerReady();
+        WriteStatus(worker_ready ? "worker_ready" : "worker_warming",
+                    worker_ready ? "persistent_cache_loaded_and_pipe_connected"
+                                 : "worker_not_ready_within_15s",
+                    g_scan.add_msg_rva, g_scan.callers.size());
+    }
+
+    const bool ui_text_hook =
+        InterlockedCompareExchange(&g_text_render_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_gdi_text_hook_installed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_d3dx_text_hook_installed, 0, 0) != 0;
+    WriteStatus("installed",
+        ui_text_hook
+            ? "addmsg_and_async_ui_render_gdi_or_d3dx_font_fallback_f10_panel"
+            : "addmsg_live_translation_wait_f10_panel_all_ui_text_hooks_unavailable",
+        g_scan.add_msg_rva, g_scan.callers.size());
+    SignalLauncherReady();
+    return 0;
+}
+
 } // namespace
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {

@@ -1,65 +1,49 @@
-# SIGLUS SELBTN — runtime option translation
+# SIGLUS SELBTN — traducción de opciones en tiempo de ejecución
 
-## Goal
+## Objetivo
 
-Translate `SELBTN` choice labels on their first appearance by replacing the native option strings before the selection UI renders. Do not pre-translate or patch Scene PCK files before launching the game, and do not draw a second text layer.
+Traducir las etiquetas SELBTN cuando el motor las crea para mostrarlas. La traducción reemplaza la cadena nativa del botón antes de que se dibuje. No se prepara un catálogo al abrir el juego, no se parchean paquetes Scene*.pck y no se dibuja una segunda capa de texto.
 
-## Engine layout verified for the supplied Steam English engine
+## Estructura del elemento
 
-`C_elm_btn_select_item` owns three MSVC `std::wstring` fields at offsets:
+El elemento C_elm_btn_select_item contiene tres campos std::wstring relevantes:
 
-- `+0x260`
-- `+0x278`
-- `+0x290`
+- +0x260: base_file, nombre de recurso.
+- +0x278: filter_file, nombre de recurso.
+- +0x290: etiqueta visible de la opción.
 
-The engine uses the same substring-assignment routine for these fields while constructing/copying selection items. Each candidate is filtered for natural-language content; formatting-only strings, likely identifiers, and internal codes are left untouched. Short visible labels such as `OK`, `NO`, and `YES` remain eligible. The runtime signature scanner verifies unique matches for:
+Solo +0x290 se registra como texto traducible. Los dos campos de recursos se excluyen expresamente y nunca se envían a OPUS.
 
-- Selection item default constructor.
-- Selection item copy constructor.
-- Selection item destructor.
-- MSVC wide-string substring assignment.
+## Ruta de traducción
 
-If any signature is missing or ambiguous, the selection hook is not enabled; the engine keeps its original behavior.
+1. El hook nativo x86 intercepta el constructor y el constructor de copia del elemento de selección.
+2. Registra el campo de etiqueta visible item + 0x290; el destructor lo retira del registro.
+3. Cuando el motor asigna la etiqueta mediante su rutina de std::wstring::assign, el hook lee la cadena original.
+4. Los controles y marcadores de formato se excluyen de la detección, pero la cadena original completa se conserva al enviarla al traductor.
+5. Primero se consulta la caché LIVE. Si no hay resultado, se envía una solicitud prioritaria al mismo trabajador OPUS que procesa los diálogos.
+6. La cola prioritaria permanece delante de las solicitudes ordinarias y mantiene el orden FIFO entre opciones.
+7. Mientras el elemento todavía se construye, el hook espera un máximo de tres segundos. Si OPUS devuelve una traducción válida, la asigna al mismo campo nativo antes de que el botón se muestre.
+8. Si OPUS no está disponible, rechaza el texto o vence el tiempo de espera, el motor conserva la cadena original.
 
-## Runtime flow
+La ruta usa la misma instancia OPUS, la misma memoria SQLite aislada por juego, las mismas reglas de calidad y el mismo canal local. No existe un diccionario de frases preparado para las opciones.
 
-1. The launcher restores any stale reversible Scene PCK backup left by an earlier beta.
-2. The launcher starts the original game normally. It does not invoke the prelaunch scene scanner or PCK patcher.
-3. The injected hook registers the three native string slots as each selection item is constructed or copied, and unregisters them on destruction.
-4. When the engine assigns a choice label, the hook checks the live translation cache.
-5. On a cache miss, it submits the label to the existing OPUS worker with priority ahead of background requests.
-6. The hook waits up to 3 seconds while the item is still being constructed. If a valid result arrives, it assigns the translated string into the same native field.
-7. If translation is unavailable or rejected, the original string is assigned unchanged. No overlay or second window is created.
+## Firmas y seguridad
 
-Short labels such as `Yes`, `No` and `OK` are accepted by the choice-specific filter, while pure control codes and formatting-only strings are excluded.
+Las firmas del constructor, constructor de copia, destructor y asignación de subcadena se buscan únicamente en secciones ejecutables del PE x86. Cada firma debe aparecer exactamente una vez. Si falta una firma, aparece duplicada o MinHook no consigue instalar los cuatro hooks, se retiran las instalaciones parciales y SELBTN queda desactivado de forma segura.
 
-## Diagnostics
+Los hooks no cambian índices, orden de opciones, selección, estado de botones ni ramas de eventos. Solo reemplazan el texto visible del campo original.
 
-F10 now includes live SELBTN counters:
+## Diagnóstico
 
-- `seen`: native choice strings intercepted.
-- `translated`: strings replaced with accepted OPUS results.
-- `timeouts`: cache miss did not resolve within the bounded wait.
-- `hooks`: `ready` only when all four signatures/hooks were installed.
+El panel F10 muestra:
 
-These counters distinguish a hook/signature problem from a translation-service/cache problem.
+- seen: etiquetas visibles detectadas.
+- translated: etiquetas reemplazadas por una traducción OPUS aceptada.
+- timeouts: solicitudes que no se resolvieron dentro del límite.
+- hooks: activo únicamente cuando las cuatro intercepciones quedaron instaladas.
 
-## Safety properties
+Estos contadores separan los fallos de captura/firma de los fallos del trabajador o de la traducción.
 
-- No Scene PCK is modified to prepare choice translations.
-- No choice index, button state, event branch, or item ordering is changed.
-- Only the three known `std::wstring` fields of registered selection items are eligible.
-- Translation uses the existing live OPUS bridge and its validation; the hook does not fabricate translations.
-- Any exception or translation failure falls back to the engine's original string assignment.
-- Old PCK backups are restored before and after the game session for cleanup of earlier test builds.
+## Validación
 
-## Regression coverage
-
-`test_siglus_live_ui.py` and `test_siglus_live_launcher.py` verify:
-
-- Runtime constructor/copy/destructor registration.
-- Translation through the native string assignment hook.
-- Priority submission and bounded wait.
-- No prelaunch PCK patch call in the product launcher.
-- F10 live counters.
-- Existing dialogue capture remains asynchronous and nonblocking.
+signature_test.cpp prueba las cuatro firmas en rangos ejecutables, las direcciones encontradas, las coincidencias ambiguas y las firmas ausentes. test_siglus_live_ui.py comprueba que solo el campo visible llega a OPUS, que las opciones comparten la cola prioritaria y que el launcher no prepara ni modifica paquetes PCK.

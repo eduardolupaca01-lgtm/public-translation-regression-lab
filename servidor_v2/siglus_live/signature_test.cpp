@@ -10,6 +10,7 @@
 using ia::siglus_live::CodeRange;
 using ia::siglus_live::FindAddMsg;
 using ia::siglus_live::FindTextRender;
+using ia::siglus_live::FindSelectionHookTargets;
 using ia::siglus_live::TextRole;
 
 namespace {
@@ -139,6 +140,35 @@ std::vector<std::uint8_t> RewriteSteamFixture() {
     return bytes;
 }
 
+std::vector<std::uint8_t> SelectionHookFixture() {
+    std::vector<std::uint8_t> bytes(0x1000, 0x90);
+    const std::uint8_t item_ctor[] = {
+        0x55,0x8B,0xEC,0x83,0xEC,0x1C,0x53,0x56,0x57,0x33,
+        0xFF,0x33,0xC0,0x39,0x7D,0x0C,0x8B,0xF1,0x0F,0x84,
+        0x00,0x00,0x00,0x00,0x8B,0x45,0x08,0x8B,0x0C,0x38
+    };
+    const std::uint8_t item_copy[] = {
+        0x55,0x8B,0xEC,0x83,0xEC,0x20,0x53,0x56,0x57,0x8B,
+        0xF9,0x33,0xF6,0x8B,0x45,0x08,0x8B,0x48,0x14,0x83,
+        0xF9,0x08,0x72,0x04
+    };
+    const std::uint8_t item_dtor[] = {
+        0x55,0x8B,0xEC,0x83,0xEC,0x18,0x53,0x56,0x57,0x8B,
+        0xF9,0x33,0xC0,0x89,0x45,0xE8,0x8B,0x4F,0x14,0x83,
+        0xF9,0x08
+    };
+    const std::uint8_t wstring_assign[] = {
+        0x55,0x8B,0xEC,0x83,0xEC,0x0C,0x53,0x56,0x57,0x8B,
+        0xF9,0x8B,0x45,0x08,0x8B,0x70,0x10,0x8B,0x45,0x0C,
+        0x8B,0x4D,0x10
+    };
+    Put(bytes, 0x100, item_ctor);
+    Put(bytes, 0x200, item_copy);
+    Put(bytes, 0x300, item_dtor);
+    Put(bytes, 0x400, wstring_assign);
+    return bytes;
+}
+
 int main() {
     int failures = 0;
     auto bytes = Fixture();
@@ -259,6 +289,47 @@ int main() {
                       "missing_text_renderer_fails_closed");
     failures += Check(std::string(ia::siglus_live::RoleName(TextRole::ui)) == "ui",
                       "ui_text_role_has_distinct_protocol_name");
+
+    auto selection_fixture = SelectionHookFixture();
+    std::vector<CodeRange> selection_ranges{
+        {0x1000, selection_fixture.data(), selection_fixture.size()}
+    };
+    const auto selection_scan = FindSelectionHookTargets(selection_ranges);
+    failures += Check(selection_scan.complete(),
+                      "selbtn_signatures_unique_in_executable_ranges");
+    failures += Check(
+        selection_scan.item_ctor ==
+            reinterpret_cast<std::uintptr_t>(selection_fixture.data() + 0x100) &&
+        selection_scan.item_copy_ctor ==
+            reinterpret_cast<std::uintptr_t>(selection_fixture.data() + 0x200) &&
+        selection_scan.item_dtor ==
+            reinterpret_cast<std::uintptr_t>(selection_fixture.data() + 0x300) &&
+        selection_scan.wstring_assign_substr ==
+            reinterpret_cast<std::uintptr_t>(selection_fixture.data() + 0x400),
+        "selbtn_scanner_returns_exact_hook_targets");
+
+    auto duplicate_selection = selection_fixture;
+    std::memcpy(duplicate_selection.data() + 0x700,
+                duplicate_selection.data() + 0x100, 30);
+    std::vector<CodeRange> duplicate_selection_ranges{
+        {0x1000, duplicate_selection.data(), duplicate_selection.size()}
+    };
+    const auto duplicate_selection_scan =
+        FindSelectionHookTargets(duplicate_selection_ranges);
+    failures += Check(!duplicate_selection_scan.complete() &&
+                      duplicate_selection_scan.item_ctor_matches == 2 &&
+                      duplicate_selection_scan.item_ctor == 0,
+                      "ambiguous_selbtn_constructor_fails_closed");
+
+    auto missing_assign = selection_fixture;
+    std::memset(missing_assign.data() + 0x400, 0x90, 23);
+    std::vector<CodeRange> missing_assign_ranges{
+        {0x1000, missing_assign.data(), missing_assign.size()}
+    };
+    const auto missing_assign_scan = FindSelectionHookTargets(missing_assign_ranges);
+    failures += Check(!missing_assign_scan.complete() &&
+                      missing_assign_scan.wstring_assign_matches == 0,
+                      "missing_selbtn_wstring_signature_fails_closed");
 
     return failures == 0 ? 0 : 1;
 }
