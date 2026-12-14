@@ -1,49 +1,63 @@
-# SIGLUS SELBTN — traducción de opciones en tiempo de ejecución
+# SIGLUS SELBTN — traducción LIVE de opciones
 
 ## Objetivo
 
-Traducir las etiquetas SELBTN cuando el motor las crea para mostrarlas. La traducción reemplaza la cadena nativa del botón antes de que se dibuje. No se prepara un catálogo al abrir el juego, no se parchean paquetes Scene*.pck y no se dibuja una segunda capa de texto.
+Traducir las opciones de elección dentro de la ventana original del juego. La etiqueta visible se traduce sin cambiar el índice de la opción, su posición, el estado del botón ni la acción/evento que ejecuta.
 
-## Estructura del elemento
+Las etiquetas confirmadas por la captura son:
 
-El elemento C_elm_btn_select_item contiene tres campos std::wstring relevantes:
+- `Use something she likes`
+- `Use something she dislikes`
 
-- +0x260: base_file, nombre de recurso.
-- +0x278: filter_file, nombre de recurso.
-- +0x290: etiqueta visible de la opción.
+## Dos entradas hacia la misma memoria
 
-Solo +0x290 se registra como texto traducible. Los dos campos de recursos se excluyen expresamente y nunca se envían a OPUS.
+### 1. Preparación de fondo, solo lectura
 
-## Ruta de traducción
+Después de iniciar el juego y cargar OPUS, el trabajador puede recorrer en segundo plano los `Scene*.pck` originales mediante la utilidad de extracción:
 
-1. El hook nativo x86 intercepta el constructor y el constructor de copia del elemento de selección.
-2. Registra el campo de etiqueta visible item + 0x290; el destructor lo retira del registro.
-3. Cuando el motor asigna la etiqueta mediante su rutina de std::wstring::assign, el hook lee la cadena original.
-4. Los controles y marcadores de formato se excluyen de la detección, pero la cadena original completa se conserva al enviarla al traductor.
-5. Primero se consulta la caché LIVE. Si no hay resultado, se envía una solicitud prioritaria al mismo trabajador OPUS que procesa los diálogos.
-6. La cola prioritaria permanece delante de las solicitudes ordinarias y mantiene el orden FIFO entre opciones.
-7. Mientras el elemento todavía se construye, el hook espera un máximo de tres segundos. Si OPUS devuelve una traducción válida, la asigna al mismo campo nativo antes de que el botón se muestre.
-8. Si OPUS no está disponible, rechaza el texto o vence el tiempo de espera, el motor conserva la cadena original.
+- Las opciones generales se reconocen como registros tipo 3.
+- Las dos etiquetas SELBTN confirmadas también se reconocen cuando el exportador las clasifica como tipo 1/2.
+- Los mapas extraídos y sus puntos de control se guardan en `cache_root/prewarm-maps`.
+- Cada texto se traduce mediante `translate_siglus_batch`, la misma instancia OPUS y la misma memoria SQLite persistente que utiliza el flujo LIVE.
+- La preparación llama a `prewarm_siglus_scenes(..., only_kinds={3}, patch_scene_pcks=False)`.
 
-La ruta usa la misma instancia OPUS, la misma memoria SQLite aislada por juego, las mismas reglas de calidad y el mismo canal local. No existe un diccionario de frases preparado para las opciones.
+La ruta de juego no ejecuta `--siglus-live-prelaunch`, no espera a que termine el inventario de escenas y no reconstruye ni parchea `Scene*.pck`. La única operación de escritura sobre un paquete puede ser la restauración de una copia original verificada que haya dejado una versión beta anterior.
 
-## Firmas y seguridad
+### 2. Captura del texto que realmente se dibuja
 
-Las firmas del constructor, constructor de copia, destructor y asignación de subcadena se buscan únicamente en secciones ejecutables del PE x86. Cada firma debe aparecer exactamente una vez. Si falta una firma, aparece duplicada o MinHook no consigue instalar los cuatro hooks, se retiran las instalaciones parciales y SELBTN queda desactivado de forma segura.
+La preparación de fondo no es requisito para que una opción se traduzca. Si una opción aparece antes de estar en caché, el hook LIVE la captura y la envía por la cola compartida:
 
-Los hooks no cambian índices, orden de opciones, selección, estado de botones ni ramas de eventos. Solo reemplazan el texto visible del campo original.
+- `CaptureTextRender` lee la cadena MSVC `std::wstring` que recibe el renderizador SIGLUS.
+- Los hooks GDI capturan las rutas de dibujo de texto que usan las versiones compatibles del motor.
+- Los hooks D3DX interceptan `ID3DXFont::DrawTextA/W` (slots 14/15). Los hooks de `PreloadTextA/W` solo permiten observar texto; la sustitución se hace en el dibujo.
+- La captura usa `TextRole::ui` y `g_live.Submit`, la misma cola FIFO que los diálogos, nombres y textos de historial.
+- Si la traducción ya está en la caché LIVE, se sustituye la cadena dibujada. Si aún no está, se envía una solicitud y se conserva el texto original hasta que OPUS responda; el siguiente dibujo vuelve a consultar la caché y muestra la traducción.
 
-## Diagnóstico
+La sustitución afecta solo al texto que se dibuja. En la ruta de `CaptureTextRender` se restaura la cadena original del objeto después de llamar al renderizador. En GDI/D3DX se pasa la cadena traducida a la llamada de dibujo. No se escribe en la lista interna de elecciones.
 
-El panel F10 muestra:
+## Prioridad y arranque
 
-- seen: etiquetas visibles detectadas.
-- translated: etiquetas reemplazadas por una traducción OPUS aceptada.
-- timeouts: solicitudes que no se resolvieron dentro del límite.
-- hooks: activo únicamente cuando las cuatro intercepciones quedaron instaladas.
+- El lanzador confirma el hook nativo y permite que el motor original continúe sin esperar a que OPUS termine de cargar.
+- El trabajador abre una sola instancia OPUS y una sola memoria SQLite para la preparación de fondo y las solicitudes LIVE.
+- Las solicitudes visibles señalan `live_waiting` y tienen prioridad sobre el siguiente lote de fondo.
+- La escritura del snapshot de caché también cede ante solicitudes LIVE.
+- Si la preparación de escenas falla, la captura LIVE continúa disponible; el error de preparación no bloquea el juego.
+- Si el trabajador no arranca o sigue calentando, el juego original puede continuar. El panel F10 muestra el estado real del hook/trabajador.
 
-Estos contadores separan los fallos de captura/firma de los fallos del trabajador o de la traducción.
+No se necesita salir de la escena ni repetirla para que una opción capturada por el renderizador reciba su traducción. Si no estaba precargada, se muestra en español en el siguiente dibujo del botón una vez que OPUS responde.
 
-## Validación
+## Calidad, memoria y formato
 
-signature_test.cpp prueba las cuatro firmas en rangos ejecutables, las direcciones encontradas, las coincidencias ambiguas y las firmas ausentes. test_siglus_live_ui.py comprueba que solo el campo visible llega a OPUS, que las opciones comparten la cola prioritaria y que el launcher no prepara ni modifica paquetes PCK.
+La ruta utiliza `translate_siglus_batch`, la validación `native_quality_reason`, la memoria SQLite `TranslationMemory(..., "SiglusBeta")` y el protocolo local de SIGLUS LIVE. Los marcadores, saltos de línea y secuencias de control se preservan por la lógica común del traductor. Las antiguas entradas fijas de la versión beta se excluyen del snapshot heredado para que estas etiquetas vuelvan a pasar por OPUS y queden guardadas con el esquema actual.
+
+## Diagnóstico F10
+
+El panel informa los contadores de opciones SELBTN observadas y mostradas. Estos contadores se alimentan al detectar las dos etiquetas confirmadas en los hooks de renderizado; no dependen de un contador de paquetes PCK parcheados.
+
+## Validación automatizada
+
+- `test_siglus_live_runtime.py`: misma callback OPUS para diálogo y SELBTN, preparación de fondo sin parche PCK y prioridad LIVE entre lotes.
+- `test_siglus_live_preparation.py`: extracción de escenas, orden de mapas, detección de anclas SELBTN y conservación de los bytes originales cuando `patch_scene_pcks=False`.
+- `test_siglus_live_ui.py`: captura TextRender/GDI/D3DX, sustitución del texto dibujado y conservación del índice/acción.
+- `test_siglus_live_launcher.py`: sin prelaunch, sin espera de OPUS y sin bloqueo del motor por fallo del trabajador.
+- `panel_test.cpp`: contadores SELBTN LIVE visibles en el panel F10.
