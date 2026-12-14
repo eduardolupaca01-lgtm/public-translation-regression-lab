@@ -1167,10 +1167,10 @@ def prewarm_siglus_scenes(*, cli: Path, game_engine: Path, cache_root: Path,
                     choice_sources_found.add(source)
                 next_id += 1
 
-    # The two historical English labels are diagnostic probes only. Real
-    # games may use any option wording; the type-3 record kind is authoritative.
-    # Keep the original scene/map order. Choices do not get a separate
-    # translation priority; they use the same OPUS batch contract and cache.
+    # General choices are discovered by kind 3, regardless of wording.
+    # The two screenshot-confirmed SELBTN labels are explicit exceptions for
+    # builds that export those controls as kind 1 or 2. All other records keep
+    # the kind-3 gate. Preserve scene/map order and use the same OPUS/cache path.
     references.sort(key=lambda item: (item["file_index"], item["row"]))
     texts_total = len(references)
     translated_total = 0
