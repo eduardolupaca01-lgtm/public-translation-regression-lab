@@ -46,6 +46,12 @@ struct TextRenderScanResult {
     const char* reason = "not_scanned";
 };
 
+struct GlyphRunScanResult {
+    bool ok = false;
+    std::uint32_t glyph_run_rva = 0;
+    const char* reason = "not_scanned";
+};
+
 struct PatternByte {
     std::uint8_t low = 0;
     std::uint8_t high = 0;
@@ -198,6 +204,40 @@ inline TextRenderScanResult FindTextRender(
     }
     if (matches == 0) {
         result.reason = "text_render_missing";
+        return result;
+    }
+    result.ok = true;
+    result.reason = "ok";
+    return result;
+}
+
+inline GlyphRunScanResult FindGlyphRun(
+    const std::vector<CodeRange>& executable_ranges) {
+    // Rewrite+ Steam x86's full UTF-16 glyph-run renderer. This function
+    // receives the complete string and its length, then calls ExtTextOutW
+    // once per character. Hooking here avoids sending isolated glyphs to OPUS.
+    // The short conditional branch displacement is build-specific.
+    static const Pattern glyph_run = ParsePattern(
+        "8b ff 55 8b ec 83 ec 2c 53 56 57 33 ff 33 c0 "
+        "39 7d 0c 8b f1 89 45 f8 0f 8e ?? ?? ?? ?? "
+        "8b 4d 08 8d 1c 41 0f b6 43 01");
+
+    GlyphRunScanResult result;
+    std::size_t matches = 0;
+    for (const auto& range : executable_ranges) {
+        if (!range.data || range.size == 0) continue;
+        for (std::size_t i = 0; i + glyph_run.bytes.size() <= range.size; ++i) {
+            if (!Matches(range.data + i, range.size - i, glyph_run)) continue;
+            if (++matches > 1) {
+                result.reason = "ambiguous_glyph_run";
+                return result;
+            }
+            result.glyph_run_rva =
+                range.rva + static_cast<std::uint32_t>(i);
+        }
+    }
+    if (matches == 0) {
+        result.reason = "glyph_run_missing";
         return result;
     }
     result.ok = true;
