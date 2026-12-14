@@ -14,8 +14,8 @@ from pathlib import Path
 
 JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]")
 SPANISH = re.compile(r"\b(hola|buenos|buen|gracias|agradezco|agradecemos|ayuda|asistencia|usa|elige|algo|guste|agrada|desagrada|disgusta)\b", re.I)
-CHOICE_LIKES = re.compile(r"\b(guste|agrade|agrada|prefiera|encante)\b", re.I)
-CHOICE_DISLIKES = re.compile(r"\b(no\s+le\s+guste|no\s+le\s+agrade|desagrada|disgusta|detesta)\b", re.I)
+CHOICE_LIKES = re.compile(r"\b(gusta|guste|agrade|agrada|prefiera|encante)\b", re.I)
+CHOICE_DISLIKES = re.compile(r"\b(no\s+le\s+gusta|no\s+le\s+guste|no\s+le\s+agrada|no\s+le\s+agrade|desagrada|disgusta|detesta)\b", re.I)
 CHOICE_ENGLISH = re.compile(r"\b(use|something|likes?|dislikes?)\b", re.I)
 
 
