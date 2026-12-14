@@ -63,3 +63,10 @@ El panel informa los contadores SELBTN, llamadas GCP y llamadas al renderer inte
 - `test_siglus_live_ui.py`: captura TextRender/GetCharacterPlacement/GDI/Uniscribe/D3DX, sustitución en el renderer interno, diagnóstico GCP y conservación del índice/acción.
 - `test_siglus_live_launcher.py`: sin prelaunch, sin espera de OPUS y sin bloqueo del motor por fallo del trabajador.
 - `panel_test.cpp`: contadores SELBTN LIVE visibles en el panel F10.
+
+
+## Punto de sustitución específico de Rewrite Steam
+
+En el ejecutable aportado, `GetCharacterPlacementW/A` calcula el orden de glifos, pero el motor reconstruye después el búfer de dibujo desde el puntero de texto fuente. Por eso GCP se mantiene como diagnóstico y no se reemplaza texto en esa API.
+
+El hook de sustitución está en la entrada del renderer interno de Rewrite, localizada por una firma PE x86 única. Recibe la cadena y longitud antes de la composición de glifos y pasa la traducción OPUS solo durante esa llamada. La cadena fuente, los índices de selección y las acciones del juego permanecen intactos. F10 separa las llamadas `GCP` de las llamadas `RENDER` para confirmar la ruta real.
