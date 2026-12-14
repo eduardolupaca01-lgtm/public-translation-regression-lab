@@ -1543,48 +1543,55 @@ MsvcWString32* __fastcall CaptureMsvcWStringAssign(
         return g_original_msvc_wstring_assign_substr(self, source, start, count);
     }
 
-    std::wstring original;
-    if (!ReadMsvcWString32Slice(source, start, count, original) ||
-        original.empty() || original.size() > 4096 ||
-        !HasTranslatableText(original) ||
-        g_live.IsKnownTranslation(original.c_str(), original.size())) {
-        return g_original_msvc_wstring_assign_substr(self, source, start, count);
-    }
-
-    g_selection_item_text_seen.fetch_add(1, std::memory_order_relaxed);
-    PublishSelectionItemCounters();
-    RecordSelectionSourceSeen(original);
-
-    std::wstring translated;
-    bool ready = g_live.TryGetForRender(
-        original.c_str(), original.size(), translated);
-    if (!ready) {
-        const auto sequence =
-            g_selection_item_sequence.fetch_add(1, std::memory_order_relaxed) + 1;
-        if (g_live.SubmitPriority(sequence, TextRole::ui,
-                                  original.c_str(), original.size())) {
-            // This runs while the native SELBTN item is being constructed,
-            // before the button is shown. A bounded wait replaces the label
-            // in its own string field; it never draws a second text layer.
-            ready = WaitForSelectionItemTranslation(original, translated, 3000);
+    try {
+        std::wstring original;
+        if (!ReadMsvcWString32Slice(source, start, count, original) ||
+            original.empty() || original.size() > 4096 ||
+            !HasTranslatableText(original) ||
+            g_live.IsKnownTranslation(original.c_str(), original.size())) {
+            return g_original_msvc_wstring_assign_substr(self, source, start, count);
         }
-    }
 
-    if (!ready || translated.empty() || translated == original) {
-        g_selection_item_text_timeouts.fetch_add(1, std::memory_order_relaxed);
+        g_selection_item_text_seen.fetch_add(1, std::memory_order_relaxed);
+        RecordSelectionSourceSeen(original);
         PublishSelectionItemCounters();
+
+        std::wstring translated;
+        bool ready = g_live.TryGetForRender(
+            original.c_str(), original.size(), translated);
+        if (!ready) {
+            const auto sequence =
+                g_selection_item_sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (g_live.SubmitPriority(sequence, TextRole::ui,
+                                      original.c_str(), original.size())) {
+                // The item is being built, before it is visible. Wait briefly
+                // for the OPUS result and replace the native string field.
+                ready = WaitForSelectionItemTranslation(original, translated, 3000);
+            }
+        }
+
+        if (!ready || translated.empty() || translated == original) {
+            g_selection_item_text_timeouts.fetch_add(1, std::memory_order_relaxed);
+            PublishSelectionItemCounters();
+            return g_original_msvc_wstring_assign_substr(self, source, start, count);
+        }
+
+        TemporaryMsvcWString32 translated_source(translated);
+        struct DepthGuard {
+            DepthGuard() { ++g_selection_item_assign_depth; }
+            ~DepthGuard() { --g_selection_item_assign_depth; }
+        } depth_guard;
+        auto* result = g_original_msvc_wstring_assign_substr(
+            self, translated_source.get(), 0, -1);
+        g_selection_item_text_translated.fetch_add(1, std::memory_order_relaxed);
+        RecordSelectionTranslationDisplayed(original, translated);
+        PublishSelectionItemCounters();
+        return result;
+    } catch (...) {
+        // A diagnostic/translation failure must never prevent the engine
+        // from constructing its original choice item.
         return g_original_msvc_wstring_assign_substr(self, source, start, count);
     }
-
-    TemporaryMsvcWString32 translated_source(translated);
-    ++g_selection_item_assign_depth;
-    auto* result = g_original_msvc_wstring_assign_substr(
-        self, translated_source.get(), 0, -1);
-    --g_selection_item_assign_depth;
-    g_selection_item_text_translated.fetch_add(1, std::memory_order_relaxed);
-    PublishSelectionItemCounters();
-    RecordSelectionTranslationDisplayed(original, translated);
-    return result;
 }
 
 void InstallSelectionItemHooks() {
