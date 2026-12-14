@@ -1524,6 +1524,21 @@ bool InstallGdiExport(HMODULE module, const char* name,
 
 
 
+
+bool GcpWideBuffersFit(LPGCP_RESULTSW results, std::size_t translated_length) {
+    GCP_RESULTSW snapshot{};
+    return results && ReadMemory(results, &snapshot, sizeof(snapshot)) &&
+        snapshot.lStructSize >= sizeof(snapshot) &&
+        translated_length <= snapshot.nGlyphs;
+}
+
+bool GcpAnsiBuffersFit(LPGCP_RESULTSA results, std::size_t translated_length) {
+    GCP_RESULTSA snapshot{};
+    return results && ReadMemory(results, &snapshot, sizeof(snapshot)) &&
+        snapshot.lStructSize >= sizeof(snapshot) &&
+        translated_length <= snapshot.nGlyphs;
+}
+
 DWORD WINAPI CaptureGetCharacterPlacementW(
     HDC dc, LPCWSTR text, int count, int max_extent,
     LPGCP_RESULTSW results, DWORD flags) {
@@ -1540,7 +1555,8 @@ DWORD WINAPI CaptureGetCharacterPlacementW(
     // Only substitute a cached translation that fits those original buffers.
     const bool replace = text && results && length > 0 &&
         CaptureGdiText(text, length, true, translated) &&
-        !translated.empty() && translated.size() <= length;
+        !translated.empty() && translated.size() <= length &&
+        GcpWideBuffersFit(results, translated.size());
 
     ++g_gdi_hook_depth;
     const DWORD result = g_get_character_placement_w_original(
@@ -1573,7 +1589,8 @@ DWORD WINAPI CaptureGetCharacterPlacementA(
     std::string ansi;
     if (replace && (translated.empty() || translated.size() > wide.size() ||
                     !WideToAnsiText(translated, ansi) ||
-                    ansi.size() > static_cast<std::size_t>(count))) {
+                    ansi.size() > static_cast<std::size_t>(count) ||
+                    !GcpAnsiBuffersFit(results, ansi.size()))) {
         replace = false;
     }
 
