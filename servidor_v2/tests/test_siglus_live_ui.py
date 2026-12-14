@@ -14,19 +14,15 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertIn("SelbtnSourceIndex", hook)
         self.assertIn("RecordSelectionSourceSeen(event.text, event.length)", hook)
         self.assertIn("RecordSelectionTranslationDisplayed(event.text, event.length)", hook)
+        self.assertIn("CaptureGlyphTextRenderer", hook)
+        self.assertIn("FindGlyphTextRenderer", hook)
+        self.assertIn("g_glyph_text_renderer_hook_installed", hook)
         self.assertIn("CaptureD3DXDrawTextW", hook)
         self.assertIn("CaptureD3DXDrawTextA", hook)
         self.assertIn("CaptureD3DXPreloadTextW", hook)
         self.assertIn("CaptureD3DXPreloadTextA", hook)
         self.assertIn("CaptureGdiText", hook)
-        self.assertIn("CaptureScriptStringAnalyse", hook)
-        self.assertIn("CaptureScriptStringOut", hook)
-        self.assertIn("CaptureScriptStringFree", hook)
-        self.assertIn("InstallUniscribeTextHooks", hook)
-        self.assertIn("ScriptStringAnalyse", hook)
-        self.assertIn("ScriptStringOut", hook)
         self.assertIn("g_live.TryGetForRender", hook)
-        self.assertIn("g_live.Submit(event.sequence, ia::siglus_live::TextRole::ui", hook)
         self.assertIn("WriteTextObjectString(string_slot, previous)", hook)
 
     def test_selbtn_detection_counts_addmsg_and_text_render_before_cache_fast_paths(self):
@@ -43,6 +39,56 @@ class SiglusLiveUiTests(unittest.TestCase):
             text_render.index("RecordSelectionSourceSeen(event.text, event.length);"),
             text_render.index("g_live.IsKnownTranslation(event.text, event.length)"),
         )
+
+    def test_rewrite_glyph_renderer_replaces_the_source_before_gcp_layout(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        signature = (NATIVE / "signature.h").read_text(encoding="utf-8")
+        self.assertIn("FindGlyphTextRenderer", signature)
+        self.assertIn("glyph_text_renderer_missing", signature)
+        start = hook.index("HRESULT __fastcall CaptureGlyphTextRenderer(")
+        end = hook.index("void InstallUniscribeTextHooks(", start)
+        renderer = hook[start:end]
+        self.assertIn("CaptureGdiText(static_cast<LPCWSTR>(text)", renderer)
+        self.assertIn("CaptureGdiText(source_wide.c_str()", renderer)
+        self.assertIn("draw_text = translated.c_str()", renderer)
+        self.assertIn("draw_text = translated_ansi.c_str()", renderer)
+        self.assertIn("g_glyph_text_renderer_original(", renderer)
+        self.assertIn("RecordGdiTextDisplayed", renderer)
+        self.assertLess(
+            renderer.index("CaptureGdiText"),
+            renderer.index("g_glyph_text_renderer_original("),
+        )
+        self.assertIn("FindGlyphTextRenderer(ranges)", hook)
+        self.assertIn("MH_EnableHook(glyph_target)", hook)
+
+    def test_get_character_placement_hooks_are_diagnostic_only(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        start = hook.index("DWORD WINAPI CaptureGetCharacterPlacementW(")
+        end = hook.index("DWORD WINAPI CaptureGetCharacterPlacementA(", start)
+        gcp_w = hook[start:end]
+        self.assertIn("InterlockedIncrement(&g_gcp_calls)", gcp_w)
+        self.assertIn("g_get_character_placement_w_original(", gcp_w)
+        self.assertNotIn("CaptureGdiText", gcp_w)
+        self.assertNotIn("translated", gcp_w)
+
+        start = hook.index("DWORD WINAPI CaptureGetCharacterPlacementA(")
+        end = hook.index("HRESULT __fastcall CaptureGlyphTextRenderer(", start)
+        gcp_a = hook[start:end]
+        self.assertIn("InterlockedIncrement(&g_gcp_calls)", gcp_a)
+        self.assertIn("g_get_character_placement_a_original(", gcp_a)
+        self.assertNotIn("CaptureGdiText", gcp_a)
+        self.assertNotIn("translated", gcp_a)
+
+    def test_f10_reports_gcp_and_actual_glyph_renderer_calls(self):
+        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
+        self.assertIn("g_gcp_text_hook_installed", hook)
+        self.assertIn("g_glyph_text_renderer_hook_installed", hook)
+        self.assertIn("GetCharacterPlacementW", hook)
+        self.assertIn("GetCharacterPlacementA", hook)
+        self.assertIn("GCP: llamadas", panel)
+        self.assertIn("RENDER: llamadas", panel)
+        self.assertIn("Activo + UI/RENDER/GCP/USP10", panel)
 
     def test_d3dx_draw_hooks_replace_rendered_text_without_changing_choice_indices(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
@@ -61,35 +107,14 @@ class SiglusLiveUiTests(unittest.TestCase):
         self.assertNotIn("SELBTN PCK:", panel)
         self.assertNotIn("LoadPckPatchCounters", hook)
 
-    def test_get_character_placement_hooks_capture_full_strings_before_glyph_rendering(self):
-        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        self.assertIn("GetCharacterPlacementWFunction", hook)
-        self.assertIn("GetCharacterPlacementAFunction", hook)
-        self.assertIn("CaptureGetCharacterPlacementW", hook)
-        self.assertIn("CaptureGetCharacterPlacementA", hook)
-        self.assertIn('InstallGdiExport(gdi, "GetCharacterPlacementW"', hook)
-        self.assertIn('InstallGdiExport(gdi, "GetCharacterPlacementA"', hook)
-        self.assertIn("CaptureGdiText(text, length, true, translated)", hook)
-        self.assertIn("translated.size() <= length", hook)
-        self.assertIn("GcpWideBuffersFit(results, translated.size())", hook)
-        self.assertIn("GcpAnsiBuffersFit(results, ansi.size())", hook)
-        self.assertIn("snapshot.nGlyphs", hook)
-        self.assertIn("AnsiToWideText(text, static_cast<std::size_t>(count), wide)", hook)
-        self.assertIn("WideToAnsiText(translated, ansi)", hook)
-        self.assertIn("RecordGdiTextDisplayed(text, length)", hook)
-        self.assertIn("g_gcp_calls", hook)
-
-    def test_f10_reports_gcp_hook_state_and_call_count(self):
-        hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
-        panel = (NATIVE / "siglus_countdown.h").read_text(encoding="utf-8")
-        self.assertIn("g_gcp_text_hook_installed", hook)
-        self.assertIn("GetCharacterPlacementW", hook)
-        self.assertIn("GetCharacterPlacementA", hook)
-        self.assertIn("GCP: llamadas", panel)
-        self.assertIn("Activo + UI/GCP/USP10", panel)
-
     def test_uniscribe_hooks_translate_full_text_before_script_shaping(self):
         hook = (NATIVE / "siglus_live_hook.cpp").read_text(encoding="utf-8")
+        self.assertIn("CaptureScriptStringAnalyse", hook)
+        self.assertIn("CaptureScriptStringOut", hook)
+        self.assertIn("CaptureScriptStringFree", hook)
+        self.assertIn("InstallUniscribeTextHooks", hook)
+        self.assertIn("ScriptStringAnalyse", hook)
+        self.assertIn("ScriptStringOut", hook)
         start = hook.index("HRESULT WINAPI CaptureScriptStringAnalyse(")
         end = hook.index("HRESULT WINAPI CaptureScriptStringOut(", start)
         analyse = hook[start:end]
