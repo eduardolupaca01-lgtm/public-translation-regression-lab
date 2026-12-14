@@ -28,6 +28,7 @@
 namespace {
 
 constexpr std::size_t kMaxTextChars = 2048;
+constexpr std::size_t kRewriteGlyphRendererMaxChars = 36;
 constexpr std::size_t kQueueCapacity = 128;
 
 using ia::siglus_live::MsvcWString32;
@@ -1610,7 +1611,7 @@ HRESULT __fastcall CaptureGlyphTextRenderer(
         if (source_length > 0 &&
             CaptureGdiText(static_cast<LPCWSTR>(text), source_length,
                            true, translated) &&
-            !translated.empty() && translated.size() <= source_length) {
+            !translated.empty() && translated.size() <= kRewriteGlyphRendererMaxChars) {
             draw_text = translated.c_str();
             draw_count = static_cast<int>(translated.size());
             replaced = true;
@@ -1623,7 +1624,7 @@ HRESULT __fastcall CaptureGlyphTextRenderer(
                            true, translated) &&
             !translated.empty() && translated.size() <= source_wide.size() &&
             WideToAnsiText(translated, translated_ansi) &&
-            translated_ansi.size() <= source_length) {
+            translated_ansi.size() <= kRewriteGlyphRendererMaxChars) {
             draw_text = translated_ansi.c_str();
             draw_count = static_cast<int>(translated_ansi.size());
             replaced = true;
