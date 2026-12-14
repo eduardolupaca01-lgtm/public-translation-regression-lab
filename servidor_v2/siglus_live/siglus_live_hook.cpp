@@ -845,12 +845,11 @@ void RecordGdiTextDisplayed(LPCWSTR source, std::size_t length) {
     event.role = static_cast<std::uint8_t>(ia::siglus_live::TextRole::ui);
     event.translated = 1;
     event.sequence = static_cast<std::uint32_t>(InterlockedIncrement(&g_sequence));
-    // The renderer calls this only after it actually used a cached translation.
-    // MarkRendered may return false for translations prewarmed from Scene*.pck
-    // (there is no pending LIVE request to acknowledge), but the draw still
-    // happened and must be counted in F10.
-    g_live.MarkRendered(event.text, event.length);
+    // SELBTN display is counted once even for a Scene*.pck-prewarmed cache hit.
+    // MarkRendered still deduplicates the general UI counters for pending LIVE items.
+    const bool newly_marked = g_live.MarkRendered(event.text, event.length);
     RecordSelectionTranslationDisplayedOnce(event.text, event.length);
+    if (!newly_marked) return;
     InterlockedIncrement(&g_ui_displayed);
     InterlockedIncrement(&g_displayed);
     QueueCapture(event);
