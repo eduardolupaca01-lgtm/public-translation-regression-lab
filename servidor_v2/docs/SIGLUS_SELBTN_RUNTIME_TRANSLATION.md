@@ -29,7 +29,8 @@ La preparación de fondo no es requisito para que una opción se traduzca. Si un
 
 - `CaptureTextRender` lee la cadena MSVC `std::wstring` que recibe el renderizador SIGLUS.
 - Los hooks GDI capturan las rutas de dibujo de texto que usan las versiones compatibles del motor.
-- El ejecutable Rewrite aportado importa `GetCharacterPlacementW/A` y contiene llamadas a estas funciones en su ruta de composición de texto. SIGLUS LIVE las intercepta antes de que el motor obtenga los glifos; la sustitución solo se aplica si cabe en los búferes GCP que reservó el motor.
+- El ejecutable Rewrite aportado importa `GetCharacterPlacementW/A`; F10 cuenta esas llamadas. No se sustituye en esa API porque el motor vuelve a leer la cadena fuente después del cálculo de orden de glifos.
+- El renderer interno que recibe la cadena completa antes de la composición de glifos se localiza mediante una firma PE x86 única. SIGLUS LIVE sustituye el puntero y la longitud únicamente durante esa llamada, con la misma cola OPUS, sin cambiar la cadena almacenada por el juego.
 - Los hooks D3DX interceptan `ID3DXFont::DrawTextA/W` (slots 14/15). Los hooks de `PreloadTextA/W` también capturan y envían texto a LIVE para adelantar la solicitud; la sustitución se hace en la llamada de dibujo.
 - La captura usa `TextRole::ui` y `g_live.Submit`, la misma cola FIFO que los diálogos, nombres y textos de historial.
 - Si la traducción ya está en la caché LIVE, se sustituye la cadena dibujada. Si aún no está, se envía una solicitud y se conserva el texto original hasta que OPUS responda; el siguiente dibujo vuelve a consultar la caché y muestra la traducción.
@@ -53,12 +54,12 @@ La ruta utiliza `translate_siglus_batch`, la validación `native_quality_reason`
 
 ## Diagnóstico F10
 
-El panel informa los contadores de opciones SELBTN observadas y mostradas y las llamadas a GetCharacterPlacement. Si el motor usa esa ruta, F10 muestra `Activo + UI/GCP/USP10`; no depende de un contador de paquetes PCK parcheados.
+El panel informa los contadores SELBTN, llamadas GCP y llamadas al renderer interno. Cuando se instala la firma del renderer, F10 muestra `Activo + UI/RENDER/GCP/USP10`; no depende de un contador de paquetes PCK parcheados.
 
 ## Validación automatizada
 
 - `test_siglus_live_runtime.py`: misma callback OPUS para diálogo y SELBTN, preparación de fondo sin parche PCK y prioridad LIVE entre lotes.
 - `test_siglus_live_preparation.py`: extracción de escenas, orden de mapas, detección de anclas SELBTN y conservación de los bytes originales cuando `patch_scene_pcks=False`.
-- `test_siglus_live_ui.py`: captura TextRender/GetCharacterPlacement/GDI/Uniscribe/D3DX, límites de búfer GCP, sustitución del texto dibujado y conservación del índice/acción.
+- `test_siglus_live_ui.py`: captura TextRender/GetCharacterPlacement/GDI/Uniscribe/D3DX, sustitución en el renderer interno, diagnóstico GCP y conservación del índice/acción.
 - `test_siglus_live_launcher.py`: sin prelaunch, sin espera de OPUS y sin bloqueo del motor por fallo del trabajador.
 - `panel_test.cpp`: contadores SELBTN LIVE visibles en el panel F10.
