@@ -774,26 +774,7 @@ def _run_siglus_live(pipe_name, cache_root, live_root, nonce, engine, cli, game_
     )
 
 
-def _run_siglus_live_prelaunch(cli, cache_root, game_engine, patch_root, engine):
-    if os.name != "nt":
-        raise ValueError("IA_SIGLUS_PRELAUNCH_WINDOWS_REQUIRED")
-    if (cli.is_symlink() or not cli.is_file() or
-        game_engine.is_symlink() or not game_engine.is_file() or
-        cache_root.is_symlink() or not cache_root.is_dir()):
-        raise ValueError("IA_SIGLUS_PRELAUNCH_INPUT_INVALID")
-    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
-    threads = min(2, max(1, (os.cpu_count() or 2) // 2))
-    neural = None
-    memory = None
-    try:
-        neural = NeuralOPUS(engine, pilot_threads=threads)
-        neural.siglus_diagnostics = True
-        memory = TranslationMemory(cache_root, "SiglusBeta")
-        from siglus_live_preparation import prewarm_siglus_scenes
-
-        def progress(event):
-            phase = event.get("phase", "unknown")
-            if phase not in {"extracting", "translating", "patching", "complete", "partial"}:
+:
                 phase = "unknown"
             values = {
                 key: max(0, min(int(event.get(key, 0)), 1000000))
@@ -1964,7 +1945,6 @@ def main():
     p.add_argument("--siglus-live",action="store_true")
     p.add_argument("--siglus-live-selftest",action="store_true")
     p.add_argument("--siglus-live-restore",action="store_true")
-    p.add_argument("--siglus-live-prelaunch",action="store_true")
     p.add_argument("--siglus-live-cli",type=Path)
     p.add_argument("--siglus-live-patch-root",type=Path)
     p.add_argument("--siglus-live-pipe")
@@ -1979,7 +1959,7 @@ def main():
             if (args.siglus_live or args.siglus_live_pipe is not None or
                 args.siglus_live_root is not None or args.siglus_live_nonce is not None or
                 args.siglus_cache_root is not None or args.siglus_live_restore or
-                args.siglus_live_prelaunch or args.siglus_live_cli is not None or
+                args.siglus_live_cli is not None or
                 args.siglus_live_patch_root is not None or
                 args.siglus_batch):
                 raise ValueError("IA_SIGLUS_LIVE_SELFTEST_ARGUMENTOS_INVALIDOS")
@@ -1998,7 +1978,7 @@ def main():
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")
         engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
         if args.siglus_live_restore:
-            if (args.siglus_live or args.siglus_live_selftest or args.siglus_live_prelaunch or
+            if (args.siglus_live or args.siglus_live_selftest or
                 args.siglus_batch or args.siglus_live_engine is None or
                 args.siglus_live_patch_root is None or args.siglus_cache_root is not None or
                 args.siglus_live_cli is not None or args.siglus_live_pipe is not None or
@@ -2013,21 +1993,6 @@ def main():
                 f"IA_SIGLUS_PRELAUNCH_RESTORED scenes={int(restored.get('restored_scenes', 0))}\\n"
             )
             sys.stdout.flush()
-            return
-        if args.siglus_live_prelaunch:
-            if (args.siglus_live or args.siglus_live_selftest or args.siglus_batch or
-                args.siglus_live_engine is None or args.siglus_live_cli is None or
-                args.siglus_live_patch_root is None or args.siglus_cache_root is None or
-                args.siglus_live_pipe is not None or args.siglus_live_root is not None or
-                args.siglus_live_nonce is not None or
-                args.siglus_live_engine.is_symlink() or not args.siglus_live_engine.is_file() or
-                args.siglus_live_cli.is_symlink() or not args.siglus_live_cli.is_file() or
-                args.siglus_cache_root.is_symlink() or not args.siglus_cache_root.is_dir()):
-                raise ValueError("IA_SIGLUS_PRELAUNCH_ARGUMENTOS_INVALIDOS")
-            _run_siglus_live_prelaunch(
-                args.siglus_live_cli, args.siglus_cache_root,
-                args.siglus_live_engine, args.siglus_live_patch_root, engine
-            )
             return
         if args.siglus_live:
             if (args.siglus_live_pipe is None or args.siglus_live_root is None or
@@ -2201,7 +2166,7 @@ def main():
     except Exception as exc:
         code=safe_startup_code(exc)
         write_startup_code(args.diagnostic_file,code)
-        if args.siglus_batch or args.siglus_live or args.siglus_live_prelaunch or args.siglus_live_restore:
+        if args.siglus_batch or args.siglus_live or args.siglus_live_restore:
             # Emit only a stable diagnostic code; never print paths, model
             # configuration, or extracted game dialogue to the console pipe.
             sys.stderr.write(code+"\n")
