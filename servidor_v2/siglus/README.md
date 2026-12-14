@@ -55,3 +55,10 @@ The Windows workflow builds the pinned CLI using Python 3.12 and PyInstaller, pa
 Upstream: https://github.com/Jirehlov/SiglusSceneScriptUtility
 
 Pinned upstream commit: 3aaf4ae98c9e269cc4bcf04d8b3860c425a06bdf.
+
+
+## Rewrite Steam option renderer
+
+For the verified Rewrite Steam x86 executable, `GetCharacterPlacementW/A` computes glyph ordering, but the engine rebuilds its draw buffer from the original source pointer afterward. Those hooks are diagnostic counters only; they do not replace text.
+
+The actual substitution hook is installed at Rewrite's internal glyph-text renderer entry, located by a unique PE signature. It receives the source pointer and character count before glyph composition, then calls the original renderer with a temporary translated pointer and length. The game's stored option string, selection index, and action remain unchanged. F10 reports separate `GCP` and `RENDER` call counts.
