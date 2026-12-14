@@ -113,8 +113,6 @@ volatile LONG g_d3dx_preload_calls = 0;
 volatile LONG g_d3dx_draw_calls = 0;
 volatile LONG g_choice_seen = 0;
 volatile LONG g_choice_displayed = 0;
-volatile LONG g_pck_patched_scenes = 0;
-volatile LONG g_pck_patched_strings = 0;
 volatile LONG g_choice_seen_likes = 0;
 volatile LONG g_choice_seen_dislikes = 0;
 volatile LONG g_choice_displayed_likes = 0;
@@ -163,12 +161,6 @@ DWORD ReadEnvironmentCounter(const wchar_t* name) {
     return value;
 }
 
-void LoadPckPatchCounters() {
-    InterlockedExchange(&g_pck_patched_scenes,
-        static_cast<LONG>(ReadEnvironmentCounter(L"IA_SIGLUS_LIVE_PCK_PATCHED_SCENES")));
-    InterlockedExchange(&g_pck_patched_strings,
-        static_cast<LONG>(ReadEnvironmentCounter(L"IA_SIGLUS_LIVE_PCK_PATCHED_STRINGS")));
-}
 
 void RefreshStatusOverlay() {
     const auto stats = g_live.GetStats();
@@ -199,11 +191,6 @@ void RefreshStatusOverlay() {
             InterlockedCompareExchange(&g_ui_displayed, 0, 0))),
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_ui_api_calls, 0, 0))));
-    ia::siglus_live::SetStatusOverlayPckCounters(
-        static_cast<std::uint32_t>((std::max)(0L,
-            InterlockedCompareExchange(&g_pck_patched_scenes, 0, 0))),
-        static_cast<std::uint32_t>((std::max)(0L,
-            InterlockedCompareExchange(&g_pck_patched_strings, 0, 0))));
     ia::siglus_live::SetStatusOverlayD3DXCounters(
         static_cast<std::uint32_t>((std::max)(0L,
             InterlockedCompareExchange(&g_d3dx_factory_hooks, 0, 0))),
@@ -1515,6 +1502,17 @@ bool RegisterPrivateGameFont() {
     return false;
 }
 
+DWORD WINAPI WorkerReadyMonitorThread(void*) {
+    if (g_live.WaitReady(120000)) {
+        SignalLauncherWorkerReady();
+        WriteStatus("worker_ready", "private_pipe_connected_and_opus_cache_ready");
+    } else {
+        WriteStatus("worker_warming", "game_kept_running_without_waiting_for_opus");
+    }
+    RefreshStatusOverlay();
+    return 0;
+}
+
 DWORD WINAPI InstallThread(void*) {
     if (!OpenDiagnosticLog()) {
         SignalLauncherReady();
@@ -1528,13 +1526,6 @@ DWORD WINAPI InstallThread(void*) {
         return 0;
     }
     InstallD3DXFontHooks();
-    LoadPckPatchCounters();
-    if (InterlockedCompareExchange(&g_pck_patched_strings, 0, 0) > 0) {
-        WriteStatus("selbtn_pck_prepared", "reversible_scene_pck_patch",
-            static_cast<std::size_t>(InterlockedCompareExchange(&g_pck_patched_scenes, 0, 0)),
-            static_cast<std::size_t>(InterlockedCompareExchange(&g_pck_patched_strings, 0, 0)));
-    }
-
     ia::siglus_live::StartStatusOverlay();
     ia::siglus_live::SetStatusOverlayHook(false, false);
     ia::siglus_live::SetStatusOverlayWorker(false);
@@ -1642,14 +1633,12 @@ DWORD WINAPI InstallThread(void*) {
     InterlockedExchange(&g_hook_installed, 1);
     RefreshStatusOverlay();
     SignalLauncherInstalled();
-    bool worker_ready = false;
     if (worker_started) {
-        worker_ready = g_live.WaitReady(15000);
-        if (worker_ready) SignalLauncherWorkerReady();
-        WriteStatus(worker_ready ? "worker_ready" : "worker_warming",
-                    worker_ready ? "persistent_cache_loaded_and_pipe_connected"
-                                 : "worker_not_ready_within_15s",
-                    g_scan.add_msg_rva, g_scan.callers.size());
+        HANDLE monitor = CreateThread(nullptr, 0, WorkerReadyMonitorThread, nullptr, 0, nullptr);
+        if (monitor) CloseHandle(monitor);
+        WriteStatus("worker_warming", "game_runs_while_opus_loads_and_scene_choices_are_prepared");
+    } else {
+        WriteStatus("worker_start_failed", "game_runs_without_live_translation_worker");
     }
 
     const bool ui_text_hook =
