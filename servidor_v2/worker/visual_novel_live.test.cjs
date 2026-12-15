@@ -48,19 +48,21 @@ function loadBridge() {
   return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior,setSessionAvailable:(v)=>{sessionAvailable=v;}};
 }
 
-test("dialogue hook remains nonblocking and preserves original display payload",()=>{
+test("dialogue hook translates asynchronously and preserves message metadata",async()=>{
   const h=loadBridge(), behavior=new h.MessageBehavior(), sender={id:1};
   const params={message:"Hello \\V[1]",characterId:4,partial:false,voice:"v1"};
   const result=behavior.showMessage(sender,params);
-  assert.equal(result,"message-ok");
+  assert.equal(result,undefined);
+  assert.equal(h.messageCalls.length,0);
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(h.messageCalls.length,1);
   assert.equal(h.messageCalls[0].sender,sender);
-  assert.equal(h.messageCalls[0].params,params);
+  assert.notEqual(h.messageCalls[0].params,params);
   assert.equal(h.messageCalls[0].params.characterId,4);
   assert.equal(h.messageCalls[0].params.voice,"v1");
-  assert.equal(h.messageCalls[0].params.message,"Hello \\V[1]");
+  assert.equal(h.messageCalls[0].params.message,"ES: Hello \\V[1]");
   assert.equal(params.message,"Hello \\V[1]");
-  assert.equal(h.calls.length,0);
+  assert.equal(h.calls.length,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.dialogueCalls,1);
 });
 
@@ -89,14 +91,15 @@ test("choice hook changes labels only and preserves order/actions/callback",asyn
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.choiceDuplicates,1);
 });
 
-test("missing worker session leaves original dialogue untouched without error",()=>{
+test("missing worker session fails open without blocking original dialogue",async()=>{
   const h=loadBridge();
   // Replace fs bridge reader after installation with a missing descriptor.
   h.setSessionAvailable(false);
   const behavior=new h.MessageBehavior();
   const params={message:"Hello"};
-  assert.equal(behavior.showMessage({},params),"message-ok");
+  assert.equal(behavior.showMessage({},params),undefined);
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(h.messageCalls[0].params,params);
-  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.translated,0);
 });
