@@ -10,6 +10,12 @@ import (
 
 // visualNovelVerifyOwnedInstall validates the receipt, loader, backup, bridge,
 // worker and every model before allowing a repeated install to continue.
+func mustVisualNovelRelative(root, filename string) string {
+	rel, err := filepath.Rel(root, filename)
+	if err != nil { return "" }
+	return rel
+}
+
 func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manifest map[string]string) (bool, error) {
 	receiptPath:=filepath.Join(root,visualNovelReceiptName)
 	raw,err:=visualNovelRegularNoLink(receiptPath,16<<10)
@@ -18,14 +24,32 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 		// regenerate the current loader byte-for-byte and the bridge must
 		// match the package pin. Arbitrary patched loaders are never adopted.
 		loader,le:=visualNovelRegularNoLink(filepath.Join(root,"index.html"),1<<20)
-		backupPath:=filepath.Join(root,"IA Traductora Visual Novel","index.html.original")
+		backupPath, pathErr := visualNovelResolveUnderRoot(root, visualNovelBackupRelative)
+		if pathErr != nil { return false, pathErr }
 		backup,be:=visualNovelRegularNoLink(backupPath,1<<20)
+		legacyPath:=filepath.Join(root,filepath.FromSlash(visualNovelLegacyBackupRelative))
+		if be!=nil && os.IsNotExist(be) {
+			if legacy,legacyErr:=visualNovelRegularNoLink(legacyPath,1<<20);legacyErr==nil {
+				backup=legacy;be=nil;backupPath=legacyPath
+			}
+		}
 		bridge,je:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative)),256<<10)
 		if le==nil && be==nil && je==nil && visualNovelSHA256(bridge)==manifest["visual-novel/visual_novel_live.js"] {
 			expected,injectErr:=visualNovelInjectLoader(backup)
 			if injectErr==nil && bytes.Equal(expected,loader) {
-				receipt:=visualNovelInstallReceipt{OriginalSHA256:visualNovelSHA256(backup),InstalledSHA256:visualNovelSHA256(loader),BackupPath:filepath.ToSlash(filepath.Join("IA Traductora Visual Novel","index.html.original"))}
+				receipt:=visualNovelInstallReceipt{OriginalSHA256:visualNovelSHA256(backup),InstalledSHA256:visualNovelSHA256(loader),BackupPath:filepath.ToSlash(mustVisualNovelRelative(root,backupPath))}
 				encoded,_:=json.Marshal(receipt)
+				if backupPath == filepath.Join(root, filepath.FromSlash(visualNovelLegacyBackupRelative)) {
+					newPath, resolveErr := visualNovelResolveUnderRoot(root, visualNovelBackupRelative)
+					if resolveErr != nil { return false, resolveErr }
+					if err := os.MkdirAll(filepath.Dir(newPath), 0700); err != nil { return false, errors.New("IA_VISUAL_NOVEL_BACKUP_MIGRATION_FAILED") }
+					if err := visualNovelWriteExclusive(newPath, backup, 0600); err != nil { return false, err }
+					if visualNovelSHA256(backup) != receipt.OriginalSHA256 { _ = os.Remove(newPath); return false, errors.New("IA_VISUAL_NOVEL_BACKUP_SHA_INVALID") }
+					receipt.BackupPath = filepath.ToSlash(visualNovelBackupRelative)
+					encoded, _ = json.Marshal(receipt)
+					_ = os.Remove(backupPath)
+					_ = os.Remove(filepath.Dir(backupPath))
+				}
 				if writeErr:=visualNovelWriteExclusive(receiptPath,encoded,0600);writeErr!=nil{return false,writeErr}
 				return true,nil
 			}

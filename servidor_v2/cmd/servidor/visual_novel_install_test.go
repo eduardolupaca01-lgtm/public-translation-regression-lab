@@ -132,7 +132,7 @@ func TestVisualNovelAssetsFromPackageRequiresManifestPins(t *testing.T) {
 	if err:=zw.Close();err!=nil{t.Fatal(err)}
 	got,bridge,err:=visualNovelAssetsFromPackage(buf.Bytes(),pins)
 	if err!=nil{t.Fatal(err)}
-	if len(got)!=7||len(bridge)==0{t.Fatal("incomplete pinned package assets")}
+	if len(got)!=17||len(bridge)==0{t.Fatalf("incomplete pinned package assets: got %d",len(got))}
 	pins["models/opus_en_es/model.bin"]=strings.Repeat("0",64)
 	if _,_,err:=visualNovelAssetsFromPackage(buf.Bytes(),pins);err==nil{t.Fatal("mismatched manifest pin accepted")}
 }

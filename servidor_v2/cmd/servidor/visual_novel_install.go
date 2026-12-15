@@ -17,6 +17,8 @@ import (
 const (
 	visualNovelBridgeRelative = "data/IATraductora/visual_novel_live.js"
 	visualNovelReceiptName = ".ia-visual-novel-install-v1"
+	visualNovelBackupRelative = "IA Traductora/.local/VisualNovel/backup/index.html.original"
+	visualNovelLegacyBackupRelative = "IA Traductora Visual Novel/index.html.original"
 	visualNovelScriptTag = "<script src=\"data/IATraductora/visual_novel_live.js\"></script>"
 )
 
@@ -136,13 +138,18 @@ func visualNovelInstallSidecar(gameRoot string, bridge []byte) error {
 		return errors.New("IA_VISUAL_NOVEL_INSTALL_ALREADY_PRESENT")
 	} else if !os.IsNotExist(err) { return errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID") }
 
-	backupDir := filepath.Join(root, "IA Traductora Visual Novel")
-	if _, err := os.Lstat(backupDir); err == nil {
-		return errors.New("IA_VISUAL_NOVEL_BACKUP_DIR_EXISTS")
-	} else if !os.IsNotExist(err) { return errors.New("IA_VISUAL_NOVEL_BACKUP_DIR_INVALID") }
-	if err := os.Mkdir(backupDir, 0700); err != nil { return errors.New("IA_VISUAL_NOVEL_BACKUP_CREATE_FAILED") }
-	rollback := func() { _ = os.RemoveAll(backupDir); _ = os.RemoveAll(sidecar) }
-	backupPath := filepath.Join(backupDir, "index.html.original")
+	backupPath, err := visualNovelResolveUnderRoot(root, visualNovelBackupRelative)
+	if err != nil { return err }
+	backupDir := filepath.Dir(backupPath)
+	if err := os.MkdirAll(backupDir, 0700); err != nil { return errors.New("IA_VISUAL_NOVEL_BACKUP_CREATE_FAILED") }
+	if _, err := os.Lstat(backupPath); err == nil { return errors.New("IA_VISUAL_NOVEL_BACKUP_EXISTS") } else if !os.IsNotExist(err) { return errors.New("IA_VISUAL_NOVEL_BACKUP_INVALID") }
+	rollback := func() {
+		_ = os.Remove(backupPath)
+		_ = os.Remove(filepath.Join(sidecar, "visual_novel_live.js"))
+		_ = os.Remove(filepath.Join(sidecar, "bridge.json"))
+		_ = os.Remove(sidecar)
+		_ = os.Remove(backupDir)
+	}
 	if err := visualNovelWriteExclusive(backupPath, original, 0600); err != nil { rollback(); return err }
 	if err := os.MkdirAll(sidecar, 0700); err != nil { rollback(); return errors.New("IA_VISUAL_NOVEL_SIDECAR_CREATE_FAILED") }
 	bridgePath := filepath.Join(sidecar, "visual_novel_live.js")
@@ -154,7 +161,7 @@ func visualNovelInstallSidecar(gameRoot string, bridge []byte) error {
 	receipt := visualNovelInstallReceipt{
 		OriginalSHA256: visualNovelSHA256(original),
 		InstalledSHA256: visualNovelSHA256(installed),
-		BackupPath: filepath.ToSlash(filepath.Join("IA Traductora Visual Novel", "index.html.original")),
+		BackupPath: filepath.ToSlash(visualNovelBackupRelative),
 	}
 	raw, err := json.Marshal(receipt)
 	if err != nil { _ = os.WriteFile(loaderPath, original, 0600); rollback(); return errors.New("IA_VISUAL_NOVEL_RECEIPT_ENCODE_FAILED") }
@@ -240,8 +247,23 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 		} else if !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
 	}
 	_ = os.Remove(receiptPath)
-	_ = os.RemoveAll(filepath.Join(root, "data", "IATraductora"))
-	_ = os.RemoveAll(filepath.Join(root, "IA Traductora Visual Novel"))
+	bridgeDir := filepath.Join(root, "data", "IATraductora")
+	for _, name := range []string{"visual_novel_live.js", "bridge.json"} {
+		file := filepath.Join(bridgeDir, name)
+		if raw, readErr := visualNovelRegularNoLink(file, 256<<10); readErr == nil {
+			if name == "visual_novel_live.js" && !bytes.Contains(raw, []byte("ia-visual-novel-live-v1")) {
+				return errors.New("IA_VISUAL_NOVEL_BRIDGE_FOREIGN_FILE")
+			}
+			_ = os.Remove(file)
+		} else if !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_BRIDGE_PATH_INVALID") }
+	}
+	_ = os.Remove(bridgeDir) // succeeds only when no foreign files remain
+	backupDir := filepath.Dir(backupPath)
+	_ = os.Remove(backupPath)
+	_ = os.Remove(backupDir)
+	_ = os.Remove(filepath.Dir(backupDir))
+	_ = os.Remove(filepath.Dir(filepath.Dir(backupDir)))
+
 	return nil
 }
 
