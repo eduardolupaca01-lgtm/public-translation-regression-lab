@@ -504,6 +504,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out)) {
             throw "IA_SERVIDOR_PROPIO_PAQUETE_INVALIDO"
           }
+          python servidor_v2/tools/verify_visual_novel_package.py $out
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACKAGE_CONTENT_INVALID" }
           $env:IA_SIGLUS_REAL_PACKAGE=$out
           Push-Location servidor_v2
           try {
