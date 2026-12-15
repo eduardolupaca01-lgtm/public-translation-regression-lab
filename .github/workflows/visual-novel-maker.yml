@@ -6,6 +6,7 @@ on:
     paths:
       - "servidor_v2/worker/visual_novel_live.js"
       - "servidor_v2/worker/visual_novel_live.test.cjs"
+      - "servidor_v2/worker/visual_novel_live.js"
       - "servidor_v2/cmd/servidor/visual_novel.go"
       - "servidor_v2/cmd/servidor/visual_novel_test.go"
       - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
