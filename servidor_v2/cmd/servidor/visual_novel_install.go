@@ -245,7 +245,7 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 	}
 	engineRoot:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
 	for rel,want:=range receipt.EngineFiles {
-		if filepath.IsAbs(rel) || filepath.Clean(rel)!=rel || want=="" || len(want)!=64 { return errors.New("IA_VISUAL_NOVEL_ENGINE_RECEIPT_INVALID") }
+		if filepath.IsAbs(rel) || path.Clean(rel)!=rel || want=="" || len(want)!=64 { return errors.New("IA_VISUAL_NOVEL_ENGINE_RECEIPT_INVALID") }
 		file,resolveErr:=visualNovelResolveUnderRoot(engineRoot,rel)
 		if resolveErr!=nil { return resolveErr }
 		data,readErr:=visualNovelRegularNoLink(file,256<<20)

@@ -106,7 +106,7 @@ func main() {
 	if err=workerCmd.Start();err!=nil{fail("No se pudo iniciar la IA Traductora.");return}
 	workerDone:=make(chan error,1)
 	go func(){workerDone<-workerCmd.Wait()}()
-	deadline:=time.Now().Add(180*time.Second)
+	deadline:=time.Now().Add(600*time.Second)
 	ready:=false
 	for time.Now().Before(deadline) {
 		select {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -27,7 +28,7 @@ func visualNovelRecordEngineOwnership(root string, assets map[string][]byte) err
 	receipt.EngineFiles=make(map[string]string,len(assets))
 	for name,expected:=range assets {
 		if name=="visual-novel/visual_novel_live.js" || strings.HasPrefix(name,"visual-novel/") { continue }
-		if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.Contains(name,"..") { return errors.New("IA_VISUAL_NOVEL_ENGINE_ASSET_PATH_INVALID") }
+		if filepath.IsAbs(name)||path.Clean(name)!=name||strings.Contains(name,"..") { return errors.New("IA_VISUAL_NOVEL_ENGINE_ASSET_PATH_INVALID") }
 		file,resolveErr:=visualNovelResolveUnderRoot(engine,name)
 		if resolveErr!=nil{return resolveErr}
 		data,readErr:=visualNovelRegularNoLink(file,256<<20)
