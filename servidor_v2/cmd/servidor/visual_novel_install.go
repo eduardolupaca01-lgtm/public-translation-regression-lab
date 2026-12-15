@@ -192,3 +192,46 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 	_ = os.RemoveAll(filepath.Join(root, "IA Traductora Visual Novel"))
 	return nil
 }
+
+
+// visualNovelExtractWorkerAssets publishes only package-manifest-listed files
+// into a fresh engine directory. Existing directories/files are never replaced.
+func visualNovelExtractWorkerAssets(gameRoot string, pkg *packageReader) (string, error) {
+	if pkg == nil { return "", errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING") }
+	root, err := filepath.Abs(gameRoot); if err != nil { return "", errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
+	engine := filepath.Join(root, "IA Traductora", ".local", "VisualNovel", "engine")
+	if _, err := os.Lstat(engine); err == nil { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_EXISTS") }
+	if !os.IsNotExist(err) { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_PATH_INVALID") }
+	worker := pkg.files["IATraductora.exe"]
+	if worker == nil { return "", errors.New("IA_VISUAL_NOVEL_WORKER_MISSING") }
+	workerBytes, err := readZip(worker, 256<<20)
+	if err != nil || len(workerBytes) < 1024 || !bytes.HasPrefix(workerBytes, []byte("MZ")) {
+		return "", errors.New("IA_VISUAL_NOVEL_WORKER_INVALID")
+	}
+	models := []string{
+		"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
+		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
+	}
+	payloads := map[string][]byte{"IATraductora.exe":workerBytes}
+	for _, name := range models {
+		item := pkg.files[name]
+		if item == nil { return "", errors.New("IA_VISUAL_NOVEL_MODELS_INCOMPLETE") }
+		limit := int64(256<<20)
+		raw, e := readZip(item, limit)
+		if e != nil || len(raw) == 0 { return "", errors.New("IA_VISUAL_NOVEL_MODELS_INVALID") }
+		if hash(raw) != pkg.manifest.Files[name] { return "", errors.New("IA_VISUAL_NOVEL_MODEL_SHA_INVALID") }
+		payloads[name] = raw
+	}
+	parent := filepath.Dir(engine)
+	if err := os.MkdirAll(parent, 0700); err != nil { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_PARENT_CREATE_FAILED") }
+	if err := os.Mkdir(engine, 0700); err != nil { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_CREATE_FAILED") }
+	rollback := func(){ _ = os.RemoveAll(engine) }
+	for name, raw := range payloads {
+		rel := name
+		if name == "IATraductora.exe" { rel = "IATraductora.exe" }
+		dest := filepath.Join(engine, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil { rollback(); return "", errors.New("IA_VISUAL_NOVEL_ASSET_DIR_FAILED") }
+		if err := visualNovelWriteExclusive(dest, raw, 0600); err != nil { rollback(); return "", err }
+	}
+	return engine, nil
+}
