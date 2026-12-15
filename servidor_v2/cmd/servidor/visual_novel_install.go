@@ -182,7 +182,18 @@ func visualNovelEnsureLauncher(gameRoot, gameEXE string, launcher []byte) error 
 	launcherPath:=filepath.Join(root,"Visual Novel IA.exe")
 	want:=visualNovelSHA256(launcher)
 	if existing,e:=visualNovelRegularNoLink(launcherPath,16<<20);e==nil {
-		if visualNovelSHA256(existing)!=want{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_FOREIGN_FILE")}
+		got:=visualNovelSHA256(existing)
+		if got!=want {
+			if receipt.LauncherSHA256=="" || got!=receipt.LauncherSHA256{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_FOREIGN_FILE")}
+			tmp:=launcherPath+".vnm-update.tmp"
+			oldPath:=launcherPath+".vnm-update.old"
+			if _,e=os.Lstat(tmp);!os.IsNotExist(e){return errors.New("IA_VISUAL_NOVEL_LAUNCHER_UPDATE_TEMP_EXISTS")}
+			if _,e=os.Lstat(oldPath);!os.IsNotExist(e){return errors.New("IA_VISUAL_NOVEL_LAUNCHER_UPDATE_BACKUP_EXISTS")}
+			if e=visualNovelWriteExclusive(tmp,launcher,0700);e!=nil{return e}
+			if e=os.Rename(launcherPath,oldPath);e!=nil{_ = os.Remove(tmp);return errors.New("IA_VISUAL_NOVEL_LAUNCHER_UPDATE_STAGE_FAILED")}
+			if e=os.Rename(tmp,launcherPath);e!=nil{_ = os.Rename(oldPath,launcherPath);_ = os.Remove(tmp);return errors.New("IA_VISUAL_NOVEL_LAUNCHER_UPDATE_FAILED")}
+			_ = os.Remove(oldPath)
+		}
 	} else if os.IsNotExist(e) {
 		if e=visualNovelWriteExclusive(launcherPath,launcher,0700);e!=nil{return e}
 	} else { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
