@@ -74,6 +74,9 @@ func visualNovelInspectInstall(gameRoot string) (visualNovelStatusReport, error)
 	if err!=nil {
 		return visualNovelStatusReport{Installed:true,WorkerReady:true,Code:"IA_VISUAL_NOVEL_WORKER_SIN_SESION"},nil
 	}
+	if string(sessionRaw)=="{}" || len(sessionRaw)==0 {
+		return visualNovelStatusReport{Installed:true,WorkerReady:true,Code:"IA_VISUAL_NOVEL_WORKER_SIN_SESION"},nil
+	}
 	var session visualNovelBridgeSession
 	if json.Unmarshal(sessionRaw,&session)!=nil || session.Schema!="ia-traductora-bridge-v1" ||
 		!visualNovelTokenPattern.MatchString(session.Token) || session.Port<1 || session.Port>65535 || session.PID<=0 || session.StartUnix<=0 {
