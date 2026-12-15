@@ -5,24 +5,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "worker" / "IATraductora.py"
 
-def replace_once(source, old, new, code):
+def once(source, old, new, code):
     if source.count(old) != 1:
         raise RuntimeError(code)
-    return source.replace(old, new)
+    return source.replace(old, new, 1)
 
 def apply():
     source = WORKER.read_text("utf-8")
 
-    source = replace_once(
+    # R51 adds hybrid_session to this constructor; preserve that route and add
+    # Visual Novel as a separate, higher-priority explicit mode.
+    source = once(
         source,
-        "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False):",
-        "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,visual_novel_mode=False):",
+        "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,hybrid_session=None):",
+        "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,hybrid_session=None,visual_novel_mode=False):",
         "IA_VISUAL_NOVEL_WORKER_SIGNATURE_MISMATCH",
     )
 
-    anchor = "        if rpgxp_mode:\n"
-    branch = '''        if visual_novel_mode:
-            if self.halva or web_mode or rpgxp_mode:
+    anchor = "        self.hybrid_session=hybrid_session\n        self.hybrid_parent=0\n        if hybrid_session is not None:\n"
+    branch = '''        self.hybrid_session=hybrid_session
+        self.hybrid_parent=0
+        if visual_novel_mode:
+            if self.halva or web_mode or rpgxp_mode or hybrid_session is not None:
                 raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
             root=Path(game)
             if root.is_symlink():
@@ -38,28 +42,29 @@ def apply():
             expected=self.game/"IA Traductora"/".local"/"VisualNovel"/"engine"
             if engine.absolute()!=expected.absolute():
                 raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
-        elif rpgxp_mode:
+        elif hybrid_session is not None:
 '''
-    source = replace_once(source, anchor, branch, "IA_VISUAL_NOVEL_WORKER_MODE_ANCHOR_MISMATCH")
+    source = once(source, anchor, branch, "IA_VISUAL_NOVEL_WORKER_MODE_ANCHOR_MISMATCH")
 
-    anchor = "        self.memory=TranslationMemory(self.game)\n"
-    replacement = '''        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")
-'''
-    source = replace_once(source, anchor, replacement, "IA_VISUAL_NOVEL_WORKER_NAMESPACE_ANCHOR_MISMATCH")
-
-    source = replace_once(
+    source = once(
+        source,
+        "        self.memory=TranslationMemory(self.game)\n",
+        '        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")\n',
+        "IA_VISUAL_NOVEL_WORKER_NAMESPACE_ANCHOR_MISMATCH",
+    )
+    source = once(
         source,
         '    p.add_argument("--game-root",type=Path)\n',
         '    p.add_argument("--game-root",type=Path)\n    p.add_argument("--visual-novel-root",type=Path)\n',
         "IA_VISUAL_NOVEL_WORKER_CLI_ANCHOR_MISMATCH",
     )
 
-    anchor = "        if args.check_models:\n"
+    anchor = "        if args.rpg_hybrid_session is not None:\n"
     mode = '''        if args.visual_novel_root is not None:
             if (args.game_root is not None or args.web_root is not None or args.halva_content is not None or
                 args.renpy_root is not None or args.godot_root is not None or args.unity_ra_exe is not None or
                 args.siglus_live or args.siglus_batch or args.rpgxp_lab or args.mv_json_pilot or args.mv_json_direct or
-                args.parent_pid<=0 or os.name!="nt"):
+                args.rpg_hybrid_session is not None or args.parent_pid<=0 or os.name!="nt"):
                 raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
             vn_root=args.visual_novel_root
             if vn_root.is_symlink() or not vn_root.is_dir():
@@ -83,9 +88,9 @@ def apply():
             write_startup_code(args.diagnostic_file,"IA_VISUAL_NOVEL_WORKER_VALIDADO")
             run(service,args.parent_pid,args.diagnostic_file)
             return
-        if args.check_models:
+        if args.rpg_hybrid_session is not None:
 '''
-    source = replace_once(source, anchor, mode, "IA_VISUAL_NOVEL_WORKER_MAIN_ANCHOR_MISMATCH")
+    source = once(source, anchor, mode, "IA_VISUAL_NOVEL_WORKER_MAIN_ANCHOR_MISMATCH")
 
     WORKER.write_text(source, encoding="utf-8", newline="\n")
     print("IA_VISUAL_NOVEL_WORKER_OVERLAY_APPLIED")
