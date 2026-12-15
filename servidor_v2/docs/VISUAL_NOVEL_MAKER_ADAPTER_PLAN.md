@@ -97,3 +97,14 @@ The queue design must be validated against the actual VNM call lifecycle before 
 The next test suite will exercise out-of-order worker replies, queue backpressure, scene-transition cancellation, timeout/fail-open, repeated render calls, and choice-action identity. Only after those pass will the worker gain a dedicated VNM mode and a transactional sidecar installer/restore path.
 
 Workflow #24 (`49443876687`) passed its current scope: static profile detector, Node bridge prototype tests, and Windows GUI host build. This is not evidence of a packaged runtime or in-game translation.
+
+
+## Stage 3 — choice queue ordering and duplicate suppression
+
+Added a serialized promise queue for VNM choice translations. Only one choice batch is translated at a time; duplicate calls for the same live choice-array are suppressed while the first request is pending. Replies are accepted only if the scene and choice-array identities still match, and each label is updated only if its original text has not changed. This prevents stale/out-of-order replies from rewriting a later scene or script-updated choice.
+
+Regression coverage now includes repeated `showChoices` calls against the same pending array. The existing async request timeout and fail-open path remain in force.
+
+Dialogue remains intentionally pass-through at this stage. The verified VNM `showMessage` method appends to message history and immediately calls `addMessage`, which drives the animated `Component_MessageTextRenderer`. A safe dialogue translator must coordinate with the renderer's `start/drawNext/continue` lifecycle and must not block the render thread or replay a message. Do not label dialogue translation complete until that renderer lifecycle is implemented and tested.
+
+The targeted CI gate is being rerun for the new queue/duplicate-suppression regression. No packaged worker, VNM installer, or release EXE is produced in this stage.
