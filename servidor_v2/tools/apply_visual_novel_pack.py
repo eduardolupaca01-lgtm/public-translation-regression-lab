@@ -53,7 +53,7 @@ def main() -> None:
     if updated == source:
         raise SystemExit("IA_VISUAL_NOVEL_PACK_NO_CHANGE")
     compile(updated, str(path), "exec")
-    path.write_text(updated, encoding="utf-8", newline="\\n")
+    path.write_text(updated, encoding="utf-8")
 
 
 if __name__ == "__main__":
