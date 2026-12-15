@@ -181,3 +181,32 @@ func TestVisualNovelUsesSingleTranslatorFolderAndRestoresOnlyOwnedFiles(t *testi
 	if _,err=os.Stat(owned);!os.IsNotExist(err){t.Fatal("owned Visual Novel model was not removed")}
 	if _,err=os.Stat(filepath.Join(root,"IA Traductora Visual Novel"));!os.IsNotExist(err){t.Fatal("legacy duplicate translator folder remains")}
 }
+
+func TestVisualNovelAdoptsAndMigratesPreviousBetaBackup(t *testing.T) {
+	root:=t.TempDir()
+	original:=[]byte(`<html><script src="data/ENGINE.js"></script><script src="data/SCRIPTS.js"></script><body>game</body></html>`)
+	installed,err:=visualNovelInjectLoader(original);if err!=nil{t.Fatal(err)}
+	legacy:=filepath.Join(root,filepath.FromSlash(visualNovelLegacyBackupRelative))
+	if err=os.MkdirAll(filepath.Dir(legacy),0700);err!=nil{t.Fatal(err)}
+	if err=os.WriteFile(legacy,original,0600);err!=nil{t.Fatal(err)}
+	if err=os.WriteFile(filepath.Join(root,"index.html"),installed,0600);err!=nil{t.Fatal(err)}
+	bridge:=[]byte(`(function (root) { var schema="ia-visual-novel-live-v1"; })(window);`)
+	bridgePath:=filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative))
+	if err=os.MkdirAll(filepath.Dir(bridgePath),0700);err!=nil{t.Fatal(err)}
+	if err=os.WriteFile(bridgePath,bridge,0600);err!=nil{t.Fatal(err)}
+	assets:=map[string][]byte{"visual-novel/visual_novel_live.js":bridge}
+	manifest:=map[string]string{"visual-novel/visual_novel_live.js":visualNovelSHA256(bridge)}
+	installedAlready,err:=visualNovelVerifyOwnedInstall(root,assets,manifest)
+	if err!=nil{t.Fatal(err)}
+	if !installedAlready{t.Fatal("previous beta installation was not adopted")}
+	if _,err=os.Stat(legacy);!os.IsNotExist(err){t.Fatal("legacy duplicate backup folder was not migrated")}
+	newBackup:=filepath.Join(root,filepath.FromSlash(visualNovelBackupRelative))
+	backup,err:=os.ReadFile(newBackup);if err!=nil{t.Fatal(err)}
+	if string(backup)!=string(original){t.Fatal("migrated backup bytes changed")}
+	receiptRaw,err:=os.ReadFile(filepath.Join(root,visualNovelReceiptName));if err!=nil{t.Fatal(err)}
+	var receipt visualNovelInstallReceipt
+	if err=json.Unmarshal(receiptRaw,&receipt);err!=nil{t.Fatal(err)}
+	if receipt.BackupPath!=visualNovelBackupRelative{t.Fatalf("unexpected backup path: %s",receipt.BackupPath)}
+	second,err:=visualNovelVerifyOwnedInstall(root,assets,manifest)
+	if err!=nil||!second{t.Fatalf("reinstall was not idempotent: %v %v",second,err)}
+}
