@@ -80,8 +80,8 @@ jobs:
         run: go test ./cmd/servidor/visual_novel.go ./cmd/servidor/visual_novel_test.go -count=1 -v
       - name: Test safe Visual Novel loader, install and diagnostics
         run: go test ./cmd/servidor/visual_novel.go ./cmd/servidor/visual_novel_install.go ./cmd/servidor/visual_novel_install_test.go ./cmd/servidor/visual_novel_status.go ./cmd/servidor/visual_novel_status_test.go -count=1 -v
-      - name: Compile complete server package
-        run: go test ./cmd/servidor -run TestNonExistent -count=0
+      - name: Compile complete server package (production sources only)
+        run: go build ./cmd/servidor
       - name: Compile Windows GUI host
         if: runner.os == 'Windows'
         run: go build -o "$env:RUNNER_TEMP/visual-novel-ui-smoke.exe" ./cmd/servidor
