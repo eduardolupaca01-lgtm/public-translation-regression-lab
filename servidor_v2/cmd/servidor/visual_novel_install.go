@@ -243,6 +243,19 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 		if readErr==nil && visualNovelSHA256(launcher)!=receipt.LauncherSHA256 { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_CHANGED_NO_RESTORE") }
 		if readErr!=nil && !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
 	}
+	bridgeDir:=filepath.Join(root,"data","IATraductora")
+	bridgePath:=filepath.Join(bridgeDir,"visual_novel_live.js")
+	if bridge,readErr:=visualNovelRegularNoLink(bridgePath,256<<10);readErr==nil {
+		if !bytes.Contains(bridge,[]byte("ia-visual-novel-live-v1")) { return errors.New("IA_VISUAL_NOVEL_BRIDGE_FOREIGN_FILE") }
+	} else if !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_BRIDGE_PATH_INVALID") }
+	sessionPath:=filepath.Join(bridgeDir,"bridge.json")
+	if sessionRaw,readErr:=visualNovelRegularNoLink(sessionPath,4096);readErr==nil && string(sessionRaw)!="{}" {
+		var session visualNovelBridgeSession
+		if json.Unmarshal(sessionRaw,&session)!=nil || session.Schema!="ia-traductora-bridge-v1" ||
+			!visualNovelTokenPattern.MatchString(session.Token) || session.Port<1 || session.Port>65535 || session.PID<=0 || session.StartUnix<=0 {
+			return errors.New("IA_VISUAL_NOVEL_SESSION_FOREIGN_FILE")
+		}
+	} else if readErr!=nil && !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_SESSION_PATH_INVALID") }
 	engineRoot:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
 	for rel,want:=range receipt.EngineFiles {
 		if filepath.IsAbs(rel) || path.Clean(rel)!=rel || want=="" || len(want)!=64 { return errors.New("IA_VISUAL_NOVEL_ENGINE_RECEIPT_INVALID") }
@@ -266,16 +279,8 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 	}
 	for _,dir:=range []string{filepath.Join(engineRoot,"models","opus_ja_es"),filepath.Join(engineRoot,"models","opus_en_es"),filepath.Join(engineRoot,"models"),engineRoot,filepath.Dir(engineRoot)} { _ = os.Remove(dir) }
 	_ = os.Remove(receiptPath)
-	bridgeDir := filepath.Join(root, "data", "IATraductora")
-	for _, name := range []string{"visual_novel_live.js", "bridge.json"} {
-		file := filepath.Join(bridgeDir, name)
-		if raw, readErr := visualNovelRegularNoLink(file, 256<<10); readErr == nil {
-			if name == "visual_novel_live.js" && !bytes.Contains(raw, []byte("ia-visual-novel-live-v1")) {
-				return errors.New("IA_VISUAL_NOVEL_BRIDGE_FOREIGN_FILE")
-			}
-			_ = os.Remove(file)
-		} else if !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_BRIDGE_PATH_INVALID") }
-	}
+	_ = os.Remove(bridgePath)
+	_ = os.Remove(sessionPath)
 	_ = os.Remove(bridgeDir) // succeeds only when no foreign files remain
 	backupDir := filepath.Dir(backupPath)
 	_ = os.Remove(backupPath)
