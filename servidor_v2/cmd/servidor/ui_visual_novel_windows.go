@@ -122,9 +122,9 @@ func iaVisualNovelStatus(ui *iaUI) {
 	case "IA_VISUAL_NOVEL_MODELOS_INCOMPLETOS":
 		iaSet(ui.visualNovelStatus, "Trabajador detectado; faltan modelos OPUS.")
 	case "IA_VISUAL_NOVEL_WORKER_SIN_SESION":
-		iaSet(ui.visualNovelStatus, "Trabajador instalado; todavía no publicó su sesión.")
+		iaSet(ui.visualNovelStatus, "IA Traductora instalada. Abre Visual Novel IA.exe para iniciar OPUS y el juego.")
 	case "IA_VISUAL_NOVEL_SESION_PUBLICADA":
-		iaSet(ui.visualNovelStatus, "Sesión OPUS publicada. El motor puede conectarse.")
+		iaSet(ui.visualNovelStatus, "IA Traductora activa. La sesión OPUS está lista para el juego.")
 	default:
 		iaSet(ui.visualNovelStatus, "Estado: "+report.Code)
 	}
