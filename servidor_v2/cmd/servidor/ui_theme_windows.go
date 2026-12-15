@@ -119,7 +119,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
     switch id {
     case iaCmdMenuRenpy: return ui.renpyActive
     case iaCmdMenuRPG:
-        return !ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive
+        return !ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive
     case iaCmdMenuWEB: return ui.webActive
     case iaCmdMenuGodot: return ui.godotActive
     case iaCmdMenuUnity: return ui.unityRAActive
@@ -140,7 +140,7 @@ func iaApplyControlFont(window uintptr,klass string,id int,title string){
     if klass=="STATIC"&&font!=0{
         font=iaThemeFontBold
         if title=="Servidor"||title=="Servidor FLASH RA16"{font=iaThemeFontTitle}
-        if title=="RPG"||title=="REN'PY"||title=="UNITY"||title=="FLASH"||title=="SRPG"||title=="SIGLUS"{font=iaThemeFontSection}
+        if title=="RPG"||title=="REN'PY"||title=="UNITY"||title=="FLASH"||title=="SRPG"||title=="SIGLUS"||title=="VISUAL NOVEL"{font=iaThemeFontSection}
         if title=="Listo para instalar el traductor."||title=="Listo para seleccionar un juego WEB."{font=iaThemeFontNormal}
     }
     if font!=0{iaSendMessage.Call(window,iaWMSetFont,font,1)}
