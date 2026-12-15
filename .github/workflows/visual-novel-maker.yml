@@ -42,7 +42,7 @@ jobs:
           cache: true
           cache-dependency-path: servidor_v2/go.mod
       - name: Run Visual Novel Maker detector regressions
-        run: go test ./cmd/servidor -run "^TestVisualNovelMaker" -count=1 -v
+        run: go test ./cmd/servidor/visual_novel.go ./cmd/servidor/visual_novel_test.go -count=1 -v
       - name: Compile Windows GUI host
         if: runner.os == 'Windows'
-        run: go test ./cmd/servidor -run "^TestVisualNovelMaker" -count=1
+        run: go build -o "$env:RUNNER_TEMP/visual-novel-ui-smoke.exe" ./cmd/servidor
