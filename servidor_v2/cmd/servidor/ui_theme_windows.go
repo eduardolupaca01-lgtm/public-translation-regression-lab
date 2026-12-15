@@ -43,8 +43,7 @@ var (
     iaEndPaint=iaUser32.NewProc("EndPaint")
     iaFillRect=iaUser32.NewProc("FillRect")
     iaDrawText=iaUser32.NewProc("DrawTextW")
-    iaSelectObject=iaGdi.NewProc("SelectObject")
-    iaSendMessage=iaUser32.NewProc("SendMessageW")
+        iaSendMessage=iaUser32.NewProc("SendMessageW")
     iaGetClientRect=iaUser32.NewProc("GetClientRect")
     iaSetBkMode=iaGdi.NewProc("SetBkMode")
     iaSetTextColor=iaGdi.NewProc("SetTextColor")
@@ -274,10 +273,11 @@ func iaDrawButton(param uintptr)bool{
     iaSetBkMode.Call(data.Device,iaTransparent)
     iaSetTextColor.Call(data.Device,foreground)
     label:=syscall.StringToUTF16(text)
-    previousFont,_,_:=iaSelectObject.Call(data.Device,iaThemeFontButton)
+    var previousFont uintptr
+    if iaIsVisualNovelButton(id){previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontButton)}
     iaDrawText.Call(data.Device,uintptr(unsafe.Pointer(&label[0])),uintptr(^uint32(0)),
         uintptr(unsafe.Pointer(&data.Rectangle)),iaDTCenter|iaDTVCenter|iaDTSingleLine)
-    if previousFont!=0{iaSelectObject.Call(data.Device,previousFont)}
+    if previousFont!=0{iaGdi.NewProc("SelectObject").Call(data.Device,previousFont)}
     runtime.KeepAlive(label)
     return true
 }
