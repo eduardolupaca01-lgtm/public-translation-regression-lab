@@ -1323,7 +1323,7 @@ def verified_halva_runtime(game:Path, runtime:Path):
     return root,content
 
 class Service:
-    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,visual_novel_mode=False):
+    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False):
         self.halva=halva_content is not None
         self.vxace=False
         self.rpgxp=rpgxp_mode
