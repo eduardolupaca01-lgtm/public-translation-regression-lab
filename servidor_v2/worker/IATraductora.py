@@ -2097,10 +2097,19 @@ def main():
                 args.siglus_live or args.siglus_batch or args.rpgxp_lab or args.mv_json_pilot or args.mv_json_direct or
                 args.parent_pid<=0 or os.name!="nt"):
                 raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
-            vn_engine=args.visual_novel_root/"IA Traductora"/".local"/"VisualNovel"/"engine"
+            vn_root=args.visual_novel_root
+            if vn_root.is_symlink() or not vn_root.is_dir():
+                raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
+            vn_engine=vn_root/"IA Traductora"/".local"/"VisualNovel"/"engine"
             if vn_engine.is_symlink() or not vn_engine.is_dir():
                 raise ValueError("IA_VISUAL_NOVEL_MODELOS_NO_INSTALADOS")
-            service=Service(args.visual_novel_root,vn_engine,visual_novel_mode=True)
+            for name in ("IATraductora.exe","models/opus_ja_es/model.bin","models/opus_ja_es/source.spm",
+                         "models/opus_ja_es/target.spm","models/opus_en_es/model.bin",
+                         "models/opus_en_es/source.spm","models/opus_en_es/target.spm"):
+                item=vn_engine/name
+                if item.is_symlink() or not item.is_file() or item.stat().st_size<=0:
+                    raise ValueError("IA_VISUAL_NOVEL_MODELOS_INCOMPLETOS")
+            service=Service(vn_root,vn_engine,visual_novel_mode=True)
             write_startup_code(args.diagnostic_file,"IA_VISUAL_NOVEL_WORKER_VALIDADO")
             run(service,args.parent_pid,args.diagnostic_file)
             return
