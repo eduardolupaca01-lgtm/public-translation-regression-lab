@@ -5,6 +5,9 @@ package main
 import (
 	"path/filepath"
 	"os"
+	"os/exec"
+	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -181,6 +184,36 @@ func iaVisualNovelInstall(ui *iaUI) {
 		detection,err:=detectVisualNovelMaker(gameExe)
 		if err!=nil{result=iaSafeInstallCode(err.Error());return}
 		if err=visualNovelInstallPackage(detection.Root,pkg);err!=nil{result=iaSafeInstallCode(err.Error());return}
-		result="IA_VISUAL_NOVEL_INSTALLED_WORKER_FILES"
+		engine:=filepath.Join(detection.Root,"IA Traductora",".local","VisualNovel","engine")
+		worker:=filepath.Join(engine,"IATraductora.exe")
+		diag:=filepath.Join(engine,"worker.status")
+		logPath:=filepath.Join(engine,"worker.log")
+		_ = os.Remove(diag)
+		logFile,openErr:=os.OpenFile(logPath,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)
+		if openErr!=nil{result="IA_VISUAL_NOVEL_WORKER_LOG_OPEN_FAILED";return}
+		defer logFile.Close()
+		cmd:=exec.Command(worker,"--visual-novel-root",detection.Root,"--parent-pid",fmt.Sprint(os.Getpid()),"--diagnostic-file",diag)
+		cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true}
+		cmd.Stdout=logFile
+		cmd.Stderr=logFile
+		if startErr:=cmd.Start();startErr!=nil{result="IA_VISUAL_NOVEL_WORKER_START_FAILED";return}
+		deadline:=time.Now().Add(25*time.Second)
+		for time.Now().Before(deadline){
+			if raw,readErr:=os.ReadFile(diag);readErr==nil{
+				code:=strings.TrimSpace(string(raw))
+				if code=="IA_VISUAL_NOVEL_SESSION_READY"{
+					result="IA_VISUAL_NOVEL_SESSION_READY"
+					return
+				}
+				if strings.HasPrefix(code,"IA_") && code!="IA_VISUAL_NOVEL_WORKER_VALIDADO"{
+					result=iaSafeInstallCode(code)
+					_ = cmd.Process.Kill()
+					return
+				}
+			}
+			time.Sleep(250*time.Millisecond)
+		}
+		_ = cmd.Process.Kill()
+		result="IA_VISUAL_NOVEL_WORKER_START_TIMEOUT"
 	}()
 }
