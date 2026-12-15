@@ -13,13 +13,18 @@ def once(source, old, new, code):
 def apply():
     source = WORKER.read_text("utf-8")
 
-    # R51 adds hybrid_session to this constructor; preserve that route and add
-    # Visual Novel as a separate, higher-priority explicit mode.
     source = once(
         source,
         "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,hybrid_session=None):",
         "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,hybrid_session=None,visual_novel_mode=False):",
         "IA_VISUAL_NOVEL_WORKER_SIGNATURE_MISMATCH",
+    )
+
+    source = once(
+        source,
+        "        self.web=web_mode\n",
+        "        self.web=web_mode\n        self.visual_novel=False\n",
+        "IA_VISUAL_NOVEL_WORKER_PROFILE_FLAG_ANCHOR_MISMATCH",
     )
 
     anchor = "        self.hybrid_session=hybrid_session\n        self.hybrid_parent=0\n        if hybrid_session is not None:\n"
@@ -39,6 +44,7 @@ def apply():
                 if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=64*1024*1024:
                     raise ValueError("IA_VISUAL_NOVEL_PROFILE_INVALID")
             self.content=self.game
+            self.visual_novel=True
             expected=self.game/"IA Traductora"/".local"/"VisualNovel"/"engine"
             if engine.absolute()!=expected.absolute():
                 raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
@@ -48,10 +54,11 @@ def apply():
 
     source = once(
         source,
-        "        self.memory=TranslationMemory(self.game)\n",
+        '        self.memory=TranslationMemory(self.game)\n',
         '        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")\n',
         "IA_VISUAL_NOVEL_WORKER_NAMESPACE_ANCHOR_MISMATCH",
     )
+
     source = once(
         source,
         '    p.add_argument("--game-root",type=Path)\n',
@@ -92,7 +99,22 @@ def apply():
 '''
     source = once(source, anchor, mode, "IA_VISUAL_NOVEL_WORKER_MAIN_ANCHOR_MISMATCH")
 
+    source = once(
+        source,
+        '        if namespace not in ("Rpg","SiglusBeta"):',
+        '        if namespace not in ("Rpg","SiglusBeta","VisualNovel"):',
+        "IA_VISUAL_NOVEL_CACHE_NAMESPACE_ANCHOR_MISMATCH",
+    )
+
+    source = once(
+        source,
+        "        dest=publish(service,http.server_port)\n        monitor_game_lifetime(http,parent_pid)\n",
+        "        dest=publish(service,http.server_port)\n        if getattr(service,\"visual_novel\",False):\n            write_startup_code(diagnostic_file,\"IA_VISUAL_NOVEL_SESSION_READY\")\n        monitor_game_lifetime(http,parent_pid)\n",
+        "IA_VISUAL_NOVEL_SESSION_READY_ANCHOR_MISMATCH",
+    )
+
     WORKER.write_text(source, encoding="utf-8", newline="\n")
+    compile(source, str(WORKER), "exec")
     print("IA_VISUAL_NOVEL_WORKER_OVERLAY_APPLIED")
 
 if __name__ == "__main__":
