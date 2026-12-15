@@ -3,7 +3,7 @@
   if (root.__IA_VISUAL_NOVEL_LIVE__) return;
   var state = root.__IA_VISUAL_NOVEL_LIVE__ = {
     schema: "ia-visual-novel-live-v1",
-    active: false, hooked: false, dialogueCalls: 0, choiceCalls: 0,
+    active: false, hooked: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0,
     translated: 0, failed: 0, lastError: "", source: "auto",
     installedAt: Date.now()
   };
@@ -62,32 +62,77 @@
     return typeof value === "string" && value.trim().length > 0 &&
       value.length <= MAX_TEXT && /[A-Za-z\u3040-\u30ff\u3400-\u9fff]/.test(value);
   }
-  function translateBatch(values) {
-    var clean = values.map(function (v) { return protect(v); });
-    var session = readSession();
-    if (!session) throw new Error("WORKER_SESSION_NOT_READY");
-    var source = sourceFor(values.join(" "));
-    var xhr = new root.XMLHttpRequest();
-    xhr.open("POST", "http://127.0.0.1:" + session.port + "/translate_batch", false);
-    xhr.setRequestHeader("Content-Type", "application/json; charset=utf-8");
-    xhr.setRequestHeader("X-IA-Token", session.token);
-    xhr.send(JSON.stringify({
-      source: source, target: "es",
-      texts: clean.map(function (x) { return x.text; })
-    }));
-    if (xhr.status !== 200) throw new Error("TRANSLATION_HTTP_" + xhr.status);
-    var payload = JSON.parse(xhr.responseText);
-    if (!payload || !Array.isArray(payload.results) || payload.results.length !== values.length)
-      throw new Error("TRANSLATION_RESPONSE_INVALID");
-    return payload.results.map(function (row, i) {
-      var translated = row && row.translated;
-      if (typeof translated !== "string" || !translated.trim() || translated.length > MAX_TEXT)
-        throw new Error("TRANSLATION_ITEM_INVALID");
-      return restore(translated, clean[i].values);
+  function translateBatchAsync(values, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      if (!Array.isArray(values) || !values.length || values.length > MAX_BATCH)
+        return reject(new Error("TRANSLATION_BATCH_INVALID"));
+      var clean = values.map(function (v) { return protect(v); });
+      var session;
+      try { session = readSession(); } catch (_) { session = null; }
+      if (!session) return reject(new Error("WORKER_SESSION_NOT_READY"));
+      var source = sourceFor(values.join(" "));
+      var xhr = new root.XMLHttpRequest();
+      var finished = false;
+      var timeout = root.setTimeout(function () {
+        if (finished) return;
+        finished = true;
+        try { xhr.abort(); } catch (_) {}
+        reject(new Error("TRANSLATION_TIMEOUT"));
+      }, Math.max(500, Math.min(timeoutMs || 12000, 30000)));
+      function fail(error) {
+        if (finished) return;
+        finished = true; root.clearTimeout(timeout);
+        reject(error instanceof Error ? error : new Error("TRANSLATION_FAILED"));
+      }
+      xhr.open("POST", "http://127.0.0.1:" + session.port + "/translate_batch", true);
+      xhr.timeout = Math.max(500, Math.min(timeoutMs || 12000, 30000));
+      xhr.setRequestHeader("Content-Type", "application/json; charset=utf-8");
+      xhr.setRequestHeader("X-IA-Token", session.token);
+      xhr.onload = function () {
+        if (finished) return;
+        if (xhr.status !== 200) return fail(new Error("TRANSLATION_HTTP_" + xhr.status));
+        try {
+          var payload = JSON.parse(xhr.responseText);
+          if (!payload || !Array.isArray(payload.results) || payload.results.length !== values.length)
+            throw new Error("TRANSLATION_RESPONSE_INVALID");
+          var results = payload.results.map(function (row, i) {
+            var translated = row && row.translated;
+            if (typeof translated !== "string" || !translated.trim() || translated.length > MAX_TEXT)
+              throw new Error("TRANSLATION_ITEM_INVALID");
+            return restore(translated, clean[i].values);
+          });
+          finished = true; root.clearTimeout(timeout); resolve(results);
+        } catch (error) { fail(error); }
+      };
+      xhr.onerror = function () { fail(new Error("TRANSLATION_NETWORK_ERROR")); };
+      xhr.ontimeout = function () { fail(new Error("TRANSLATION_TIMEOUT")); };
+      xhr.onabort = function () { fail(new Error("TRANSLATION_ABORTED")); };
+      try {
+        xhr.send(JSON.stringify({
+          source: source, target: "es",
+          texts: clean.map(function (x) { return x.text; })
+        }));
+      } catch (error) { fail(error); }
     });
   }
-  function translateOne(value) { return translateBatch([value])[0]; }
+  function translateBatchAsyncChunked(values, timeoutMs) {
+    var result = [];
+    var chain = Promise.resolve();
+    for (var start = 0; start < values.length; start += MAX_BATCH) {
+      (function (batch) {
+        chain = chain.then(function () {
+          return translateBatchAsync(batch, timeoutMs).then(function (rows) {
+            Array.prototype.push.apply(result, rows);
+          });
+        });
+      })(values.slice(start, start + MAX_BATCH));
+    }
+    return chain.then(function () { return result; });
+  }
 
+  // Dialogue remains fail-open until the VNM typewriter lifecycle can be
+  // paused and resumed without replaying a message or resetting its renderer.
+  // Do not block the NW.js render thread with a synchronous model request.
   function patchMessage() {
     var proto = root.vn && root.vn.Component_MessageBehavior &&
       root.vn.Component_MessageBehavior.prototype;
@@ -95,22 +140,12 @@
     var original = proto.showMessage;
     function wrapped(sender, params) {
       state.dialogueCalls++;
-      try {
-        if (params && validText(root.lcsm ? root.lcsm(params.message) : params.message)) {
-          var copy = {};
-          Object.keys(params).forEach(function (k) { copy[k] = params[k]; });
-          copy.message = translateOne(root.lcsm ? root.lcsm(params.message) : params.message);
-          state.translated++;
-          return original.call(this, sender, copy);
-        }
-      } catch (err) {
-        state.failed++; state.lastError = String(err && err.message || "DIALOGUE_TRANSLATION_FAILED").slice(0, 80);
-      }
       return original.call(this, sender, params);
     }
     wrapped.__iaVnm = true;
     proto.showMessage = wrapped;
     state.messageHooked = true;
+    state.dialogueTranslationReady = false;
     return true;
   }
 
@@ -123,28 +158,45 @@
       var scene = root.SceneManager && root.SceneManager.scene;
       var choices = scene && scene.choices;
       state.choiceCalls++;
-      try {
-        if (Array.isArray(choices)) {
-          var indexes = [], values = [];
-          choices.forEach(function (choice, i) {
-            var value = choice && choice.text;
-            if (validText(value)) { indexes.push(i); values.push(value); }
-          });
-          for (var start = 0; start < values.length; start += MAX_BATCH) {
-            var batch = values.slice(start, start + MAX_BATCH);
-            var translated = translateBatch(batch);
-            translated.forEach(function (value, offset) {
-              // Mutate only the visible label. Keep the choice record, order,
-              // action, enabled/default flags, geometry and callback untouched.
-              choices[indexes[start + offset]].text = value;
-              state.translated++;
-            });
+      if (!Array.isArray(choices)) return original.call(this, callback);
+      var indexes = [], values = [];
+      choices.forEach(function (choice, i) {
+        var value = choice && choice.text;
+        if (validText(value)) { indexes.push(i); values.push(value); }
+      });
+      if (!values.length) return original.call(this, callback);
+      var sceneIdentity = scene;
+      var choiceIdentity = choices;
+      var snapshot = values.slice();
+      state.choicePending++;
+      // VNM sets interpreter.isWaiting before showChoices. Delaying creation
+      // of the choice box therefore holds the current command without
+      // blocking the renderer thread or executing the choice callback early.
+      translateBatchAsyncChunked(snapshot, 12000).then(function (translated) {
+        var currentScene = root.SceneManager && root.SceneManager.scene;
+        if (currentScene !== sceneIdentity || currentScene.choices !== choiceIdentity)
+          return;
+        translated.forEach(function (value, offset) {
+          var choice = choices[indexes[offset]];
+          // A script may have changed the pending list while OPUS worked.
+          if (choice && choice.text === snapshot[offset]) {
+            choice.text = value;
+            state.translated++;
           }
+        });
+        state.choicePending = Math.max(0, state.choicePending - 1);
+        original.call(this, callback);
+      }.bind(this)).catch(function (err) {
+        state.choicePending = Math.max(0, state.choicePending - 1);
+        state.failed++;
+        state.lastError = String(err && err.message || "CHOICE_TRANSLATION_FAILED").slice(0, 80);
+        // Fail open: show original choices and keep their exact actions.
+        if (root.SceneManager && root.SceneManager.scene === sceneIdentity &&
+            root.SceneManager.scene.choices === choiceIdentity) {
+          original.call(this, callback);
         }
-      } catch (err) {
-        state.failed++; state.lastError = String(err && err.message || "CHOICE_TRANSLATION_FAILED").slice(0, 80);
-      }
-      return original.call(this, callback);
+      }.bind(this));
+      return undefined;
     }
     wrapped.__iaVnm = true;
     proto.showChoices = wrapped;
@@ -165,7 +217,7 @@
     return {
       engine: "Visual Novel Maker", runtime: "NW.js",
       active: state.active, hook: state.hooked,
-      dialogueCalls: state.dialogueCalls, choiceCalls: state.choiceCalls,
+      dialogueCalls: state.dialogueCalls, choiceCalls: state.choiceCalls, choicePending: state.choicePending, dialogueTranslationReady: !!state.dialogueTranslationReady,
       translated: state.translated, failed: state.failed, lastError: state.lastError
     };
   };
