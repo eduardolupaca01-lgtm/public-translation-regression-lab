@@ -1,0 +1,93 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function loadBridge() {
+  const source = fs.readFileSync(__dirname + "/visual_novel_live.js", "utf8");
+  const session = JSON.stringify({
+    schema: "ia-traductora-bridge-v1",
+    token: "a".repeat(64), port: 43127, pid: 10, start_unix: 1
+  });
+  const calls = [];
+  const mockFs = {
+    existsSync: () => true,
+    lstatSync: () => ({isFile: () => true, isSymbolicLink: () => false, size: session.length}),
+    readFileSync: () => session
+  };
+  class FakeXHR {
+    open(method, url, async) { this.method=method; this.url=url; this.async=async; }
+    setRequestHeader(k,v) { (this.headers ||= {})[k]=v; }
+    send(body) {
+      const request=JSON.parse(body); calls.push(request);
+      this.status=200;
+      this.responseText=JSON.stringify({results:request.texts.map(text=>({translated:"ES: "+text}))});
+    }
+  }
+  const messageCalls=[];
+  const choiceCalls=[];
+  function MessageBehavior() {}
+  MessageBehavior.prototype.showMessage=function(sender,params){messageCalls.push({sender,params});return "message-ok";};
+  function GameSceneBehavior() {}
+  GameSceneBehavior.prototype.showChoices=function(callback){choiceCalls.push(callback);return "choices-ok";};
+  const window={
+    nw:{}, require:(name)=>name==="fs"?mockFs:path,
+    process:{cwd:()=>"/game"}, XMLHttpRequest:FakeXHR,
+    setInterval:()=>1, clearInterval:()=>{}, setTimeout, clearTimeout,
+    vn:{Component_MessageBehavior:MessageBehavior,Component_GameSceneBehavior:GameSceneBehavior},
+    lcsm:(v)=>v
+  };
+  const context={window, JSON, Date, Number, Object, Array, String, Error, RegExp};
+  vm.runInNewContext(source,context,{timeout:1000});
+  window.__IA_VISUAL_NOVEL_LIVE__.install();
+  return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior};
+}
+
+test("dialogue hook translates display string and preserves sender/params",()=>{
+  const h=loadBridge(), behavior=new h.MessageBehavior(), sender={id:1};
+  const params={message:"Hello \\V[1]",characterId:4,partial:false,voice:"v1"};
+  const result=behavior.showMessage(sender,params);
+  assert.equal(result,"message-ok");
+  assert.equal(h.messageCalls.length,1);
+  assert.equal(h.messageCalls[0].sender,sender);
+  assert.equal(h.messageCalls[0].params.characterId,4);
+  assert.equal(h.messageCalls[0].params.voice,"v1");
+  assert.equal(h.messageCalls[0].params.message,"ES: Hello \\V[1]");
+  assert.equal(params.message,"Hello \\V[1]");
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.dialogueCalls,1);
+});
+
+test("choice hook changes labels only and preserves order/actions/callback",()=>{
+  const h=loadBridge(), behavior=new h.GameSceneBehavior();
+  const actionA={label:"A"}, actionB={label:"B"}, callback=function(){};
+  const choices=[
+    {text:"Stay here",action:actionA,index:0,isDefault:true,isEnabled:true,dstRect:null},
+    {text:"Leave now",action:actionB,index:1,isDefault:false,isEnabled:true,dstRect:{x:1}}
+  ];
+  behavior.object={choices};
+  const result=behavior.showChoices(callback);
+  assert.equal(result,"choices-ok");
+  assert.deepEqual(choices.map(x=>x.text),["ES: Stay here","ES: Leave now"]);
+  assert.equal(choices[0].action,actionA);
+  assert.equal(choices[1].action,actionB);
+  assert.equal(choices[0].isDefault,true);
+  assert.equal(choices[1].isDefault,false);
+  assert.equal(choices[1].dstRect.x,1);
+  assert.equal(h.choiceCalls[0],callback);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.choiceCalls,1);
+});
+
+test("missing worker session fails open without blocking original dialogue",()=>{
+  const h=loadBridge();
+  // Replace fs bridge reader after installation with a missing descriptor.
+  h.window.require=(name)=>name==="fs"?{
+    existsSync:()=>false
+  }:path;
+  const behavior=new h.MessageBehavior();
+  const params={message:"Hello"};
+  assert.equal(behavior.showMessage({},params),"message-ok");
+  assert.equal(h.messageCalls[0].params,params);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,1);
+});
