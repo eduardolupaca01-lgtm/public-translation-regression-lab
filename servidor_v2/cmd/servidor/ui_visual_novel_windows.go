@@ -18,13 +18,11 @@ func iaCreateVisualNovelControls(ui *iaUI) {
 	ui.visualNovelInfo = iaControl(h, "STATIC", "1. Selecciona el EXE de una copia cerrada de Visual Novel Maker:", 0, 230, 187, 780, 34, 0)
 	ui.visualNovelInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
 	ui.visualNovelBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdVisualNovelBrowse)
-	ui.visualNovelInspect = iaControl(h, "BUTTON", "2. VERIFICAR MOTOR", 0, 230, 302, 185, 59, iaCmdVisualNovelInspect)
-	ui.visualNovelInstall = iaControl(h, "BUTTON", "INSTALAR IA", 0, 425, 302, 185, 59, iaCmdVisualNovelInstall)
-	ui.visualNovelCheck = iaControl(h, "BUTTON", "ESTADO IA", 0, 620, 302, 185, 59, iaCmdVisualNovelStatus)
-	ui.visualNovelRestore = iaControl(h, "BUTTON", "RESTAURAR", 0, 815, 302, 197, 59, iaCmdVisualNovelRestore)
+	ui.visualNovelInstall = iaControl(h, "BUTTON", "2. INSTALAR TRADUCTOR", 0, 230, 302, 326, 59, iaCmdVisualNovelInstall)
+	ui.visualNovelCheck = iaControl(h, "BUTTON", "Estado IA Traductora", 0, 566, 302, 446, 59, iaCmdVisualNovelStatus)
 	ui.visualNovelLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
-	ui.visualNovelStatus = iaControl(h, "STATIC", "Selecciona el EXE para verificar el perfil Visual Novel Maker.", 0, 230, 664, 773, 39, 0)
-	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_STAGE1] Perfil de motor y estructura NW.js. Esta fase solo inspecciona; no instala ni modifica el juego.")
+	ui.visualNovelStatus = iaControl(h, "STATIC", "Selecciona un juego Visual Novel Maker.", 0, 230, 664, 773, 39, 0)
+	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL] Adaptador Visual Novel integrado en el Servidor. Selecciona el EXE para instalar o consultar el estado de la IA Traductora.")
 }
 
 func iaVisualNovelLog(ui *iaUI, line string) {
@@ -44,7 +42,7 @@ func iaVisualNovelLog(ui *iaUI, line string) {
 
 func iaRefreshVisualNovel(ui *iaUI) {
 	active := ui.visualNovelActive && !ui.busy
-	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInspect, ui.visualNovelInstall, ui.visualNovelCheck, ui.visualNovelRestore} {
+	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInstall, ui.visualNovelCheck} {
 		if handle == 0 {
 			continue
 		}
@@ -54,6 +52,12 @@ func iaRefreshVisualNovel(ui *iaUI) {
 		}
 		iaEnableWindow.Call(handle, enabled)
 		iaInvalidateRect.Call(handle, 0, 1)
+	}
+	if ui.siglusRestore != 0 {
+		enabled := uintptr(0)
+		if active && ui.visualNovelFile != "" { enabled = 1 }
+		iaEnableWindow.Call(ui.siglusRestore, enabled)
+		iaInvalidateRect.Call(ui.siglusRestore, 0, 1)
 	}
 }
 
