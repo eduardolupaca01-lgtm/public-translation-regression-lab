@@ -1,4 +1,4 @@
-name: Visual Novel Maker adapter gate # Dialogue and choice async regression gate
+name: Visual Novel Maker adapter gate # Async dialogue queue regression gate
 
 on:
   pull_request:
