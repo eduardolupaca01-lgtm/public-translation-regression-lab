@@ -81,6 +81,7 @@ const(
     iaCmdVisualNovelInspect=151
     iaCmdVisualNovelStatus=152
     iaCmdVisualNovelRestore=153
+    iaCmdVisualNovelInstall=154
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -677,6 +678,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.visualNovelInspect&&ui.visualNovelActive&&!ui.busy{iaVisualNovelInspect(ui)}
         case iaCmdVisualNovelStatus:
             if lparam==ui.visualNovelCheck&&ui.visualNovelActive&&!ui.busy{iaVisualNovelStatus(ui)}
+        case iaCmdVisualNovelInstall:
+            if lparam==ui.visualNovelInstall&&ui.visualNovelActive&&!ui.busy{iaVisualNovelInstall(ui)}
         case iaCmdVisualNovelRestore:
             if lparam==ui.visualNovelRestore&&ui.visualNovelActive&&!ui.busy{iaVisualNovelRestore(ui)}
         case iaCmdRenpyBrowse:
