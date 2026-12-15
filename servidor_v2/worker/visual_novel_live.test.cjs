@@ -74,6 +74,8 @@ test("choice hook changes labels only and preserves order/actions/callback",asyn
   h.window.SceneManager.scene.choices=choices;
   const result=behavior.showChoices(callback);
   assert.equal(result,undefined);
+  const duplicateResult=behavior.showChoices(callback);
+  assert.equal(duplicateResult,undefined);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(h.choiceCalls.length,1);
   assert.deepEqual(choices.map(x=>x.text),["ES: Stay here","ES: Leave now"]);
@@ -83,7 +85,8 @@ test("choice hook changes labels only and preserves order/actions/callback",asyn
   assert.equal(choices[1].isDefault,false);
   assert.equal(choices[1].dstRect.x,1);
   assert.equal(h.choiceCalls[0],callback);
-  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.choiceCalls,1);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.choiceCalls,2);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.choiceDuplicates,1);
 });
 
 test("missing worker session leaves original dialogue untouched without error",()=>{
