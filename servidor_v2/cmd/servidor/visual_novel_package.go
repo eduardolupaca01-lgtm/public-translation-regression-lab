@@ -65,7 +65,7 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 // visualNovelInstallPackage consumes only the authenticated package reader.
 // A valid prior receipt makes retries idempotent: it never reinjects index.html
 // or overwrites any game-owned or user-modified file.
-func visualNovelInstallPackage(gameRoot string, pkg *packageReader) error {
+func visualNovelInstallPackage(gameRoot, gameEXE string, pkg *packageReader) error {
 	if pkg==nil || pkg.files==nil { return errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING") }
 	names:=[]string{
 		"IATraductora.exe",
@@ -77,6 +77,7 @@ func visualNovelInstallPackage(gameRoot string, pkg *packageReader) error {
 		"models/opus_en_es/source_vocabulary.json","models/opus_en_es/target_vocabulary.json",
 		"models/opus_ja_es/OPUS_LICENSE.txt","models/opus_en_es/OPUS_LICENSE.txt",
 		"visual-novel/visual_novel_live.js",
+		"visual-novel/Visual Novel IA.exe",
 	}
 	assets:=make(map[string][]byte,len(names))
 	for _,name:=range names {
@@ -92,6 +93,7 @@ func visualNovelInstallPackage(gameRoot string, pkg *packageReader) error {
 	installed,err:=visualNovelVerifyOwnedInstall(gameRoot,assets,pkg.manifest.Files)
 	if err!=nil { return err }
 	if installed {
+		if err=visualNovelEnsureLauncher(gameRoot,gameEXE,assets["visual-novel/Visual Novel IA.exe"]);err!=nil{return err}
 		engine:=filepath.Join(gameRoot,"IA Traductora",".local","VisualNovel","engine")
 		if _,statErr:=os.Lstat(engine);os.IsNotExist(statErr) {
 			if _,err=visualNovelExtractWorkerAssets(gameRoot,assets,pkg.manifest.Files);err!=nil{return err}
@@ -115,6 +117,10 @@ func visualNovelInstallPackage(gameRoot string, pkg *packageReader) error {
 	bridge:=assets["visual-novel/visual_novel_live.js"]
 	if len(bridge)==0 { return errors.New("IA_VISUAL_NOVEL_BRIDGE_ASSET_MISSING") }
 	if err:=visualNovelInstallSidecar(gameRoot,bridge);err!=nil{return err}
+	if err=visualNovelEnsureLauncher(gameRoot,gameEXE,assets["visual-novel/Visual Novel IA.exe"]);err!=nil{
+		_ = visualNovelRestoreSidecar(gameRoot)
+		return err
+	}
 	engine,err:=visualNovelExtractWorkerAssets(gameRoot,assets,pkg.manifest.Files)
 	if err!=nil {
 		_ = visualNovelRestoreSidecar(gameRoot)
