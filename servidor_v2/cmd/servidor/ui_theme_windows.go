@@ -134,7 +134,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
 
 func iaApplyControlFont(window uintptr,klass string,id int,title string){
     var font=iaThemeFontNormal
-    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore){
+    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore){
         font=iaThemeFontButton
     }
     if klass=="STATIC"&&font!=0{
@@ -174,14 +174,14 @@ func iaColorControl(device,window uintptr)uintptr{
         iaSetTextColor.Call(device,iaRGB(255,255,255))
         return iaThemeBrushHeader
     }
-    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.godotStatus||window==ui.unityRAStatus||window==ui.flashStatus||window==ui.srpgStatus||window==ui.siglusStatus{
+    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.godotStatus||window==ui.unityRAStatus||window==ui.flashStatus||window==ui.srpgStatus||window==ui.siglusStatus||window==ui.visualNovelStatus{
         iaSetTextColor.Call(device,iaRGB(6,53,128))
         return iaThemeBrushStatus
     }
     if window==ui.input||window==ui.logs||window==ui.webInput||window==ui.webLogs||
         window==ui.renpyInput||window==ui.renpyLogs||window==ui.godotInput||window==ui.godotLogs||
         window==ui.unityRAInput||window==ui.unityRALogs||window==ui.flashInput||window==ui.flashLogs||
-        window==ui.srpgInput||window==ui.srpgLogs||window==ui.siglusInput||window==ui.siglusLogs{
+        window==ui.srpgInput||window==ui.srpgLogs||window==ui.siglusInput||window==ui.siglusLogs||window==ui.visualNovelInput||window==ui.visualNovelLogs{
         iaSetTextColor.Call(device,iaRGB(19,42,75))
         return iaThemeBrushWhite
     }
@@ -232,7 +232,11 @@ func iaDrawButton(param uintptr)bool{
     case iaCmdSRPGStatus: text="Estado IA Traductora"
     case iaCmdSRPGRestore: text="Restaurar SRPG"
     case iaCmdSiglusBrowse: text="EXE"
-    case iaCmdSiglusRestore: text="Restaurar SIGLUS"
+    case iaCmdVisualNovelBrowse: text="EXE"
+    case iaCmdVisualNovelInstall: text="2. INSTALAR TRADUCTOR"
+    case iaCmdVisualNovelStatus: text="Estado IA Traductora"
+    case iaCmdSiglusRestore:
+        if iaCurrentUI.visualNovelActive { text="Restaurar Visual Novel" } else { text="Restaurar SIGLUS" }
     case iaCmdSiglusInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdSiglusStatus: text="Estado IA Traductora"
     case iaCmdWebInstall: text="2. INSTALAR TRADUCTOR"
@@ -245,7 +249,7 @@ func iaDrawButton(param uintptr)bool{
     default: return false
     }}
     activeNav:=iaNavigationActive(id,&iaCurrentUI)
-    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||activeNav{
+    if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||activeNav{
         background=iaRGB(0,96,225)
     }else if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover{
         background=iaRGB(221,230,244)
@@ -254,7 +258,7 @@ func iaDrawButton(param uintptr)bool{
         background=iaRGB(21,51,88)
         foreground=iaRGB(205,219,240)
     }
-    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)){
+    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)){
         // Win32 ODS_DISABLED: visibly unavailable, not merely unclickable.
         background=iaRGB(219,227,238);foreground=iaRGB(91,106,127)
     }else if data.ItemState&1!=0{
@@ -284,3 +288,5 @@ func iaExeFilterUTF16()[]uint16{
 }
 
 func iaIsUnityRAButton(id int) bool { return id==iaCmdUnityRABrowse||id==iaCmdUnityRAInstall||id==iaCmdUnityRAStatus||id==iaCmdUnityRARecover }
+
+func iaIsVisualNovelButton(id int) bool { return id==iaCmdVisualNovelBrowse || id==iaCmdVisualNovelInspect || id==iaCmdVisualNovelInstall || id==iaCmdVisualNovelStatus || id==iaCmdVisualNovelRestore }
