@@ -76,8 +76,8 @@ const(
     iaCmdMenuSiglus=307
     iaCmdMenuMore=308
     iaCmdMenuVisualNovel=309
-    iaCmdVisualNovelBrowse=140
-    iaCmdVisualNovelInspect=141
+    iaCmdVisualNovelBrowse=150
+    iaCmdVisualNovelInspect=151
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
