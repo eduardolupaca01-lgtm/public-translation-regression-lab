@@ -214,7 +214,7 @@ func visualNovelExtractWorkerAssets(gameRoot string, assets map[string][]byte, m
 	for _, name := range models {
 		raw := assets[name]
 		if len(raw) == 0 { return "", errors.New("IA_VISUAL_NOVEL_MODELS_INCOMPLETE") }
-		if hash(raw) != manifest[name] { return "", errors.New("IA_VISUAL_NOVEL_MODEL_SHA_INVALID") }
+		if visualNovelSHA256(raw) != manifest[name] { return "", errors.New("IA_VISUAL_NOVEL_MODEL_SHA_INVALID") }
 		payloads[name] = raw
 	}
 	parent := filepath.Dir(engine)
