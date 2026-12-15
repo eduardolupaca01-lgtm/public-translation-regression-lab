@@ -25,6 +25,7 @@ function loadBridge() {
       const request=JSON.parse(body); calls.push(request);
       this.status=200;
       this.responseText=JSON.stringify({results:request.texts.map(text=>({translated:"ES: "+text}))});
+      if (this.async) queueMicrotask(() => this.onload && this.onload());
     }
   }
   const messageCalls=[];
@@ -61,7 +62,7 @@ test("dialogue hook translates display string and preserves sender/params",()=>{
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.dialogueCalls,1);
 });
 
-test("choice hook changes labels only and preserves order/actions/callback",()=>{
+test("choice hook changes labels only and preserves order/actions/callback",async()=>{
   const h=loadBridge(), behavior=new h.GameSceneBehavior();
   const actionA={label:"A"}, actionB={label:"B"}, callback=function(){};
   const choices=[
@@ -70,7 +71,9 @@ test("choice hook changes labels only and preserves order/actions/callback",()=>
   ];
   h.window.SceneManager.scene.choices=choices;
   const result=behavior.showChoices(callback);
-  assert.equal(result,"choices-ok");
+  assert.equal(result,undefined);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.choiceCalls.length,1);
   assert.deepEqual(choices.map(x=>x.text),["ES: Stay here","ES: Leave now"]);
   assert.equal(choices[0].action,actionA);
   assert.equal(choices[1].action,actionB);
