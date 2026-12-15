@@ -3,12 +3,12 @@
   if (root.__IA_VISUAL_NOVEL_LIVE__) return;
   var state = root.__IA_VISUAL_NOVEL_LIVE__ = {
     schema: "ia-visual-novel-live-v1",
-    active: false, hooked: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, requestQueue: Promise.resolve(),
+    active: false, hooked: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, dialoguePending: 0, dialogueDuplicates: 0, requestQueue: Promise.resolve(),
     translated: 0, failed: 0, lastError: "", source: "auto",
     installedAt: Date.now()
   };
   var MAX_TEXT = 1800, MAX_BATCH = 6, BRIDGE_REL = "data/IATraductora/bridge.json";
-  var fs, path, gameRoot, pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null;
+  var fs, path, gameRoot, pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null, pendingMessages = typeof WeakSet === "function" ? new WeakSet() : null;
   try {
     if (!root.nw || !root.require) throw new Error("NWJS_NOT_AVAILABLE");
     fs = root.require("fs"); path = root.require("path");
@@ -130,9 +130,9 @@
     return chain.then(function () { return result; });
   }
 
-  // Dialogue remains fail-open until the VNM typewriter lifecycle can be
-  // paused and resumed without replaying a message or resetting its renderer.
-  // Do not block the NW.js render thread with a synchronous model request.
+  // Defer the original message insertion until OPUS returns. The command
+  // interpreter has already registered its waiting callbacks before invoking
+  // showMessage, so this keeps the game command pending without blocking NW.js.
   function patchMessage() {
     var proto = root.vn && root.vn.Component_MessageBehavior &&
       root.vn.Component_MessageBehavior.prototype;
@@ -140,12 +140,45 @@
     var original = proto.showMessage;
     function wrapped(sender, params) {
       state.dialogueCalls++;
-      return original.call(this, sender, params);
+      var self = this;
+      var scene = root.SceneManager && root.SceneManager.scene;
+      var text = params && (root.lcsm ? root.lcsm(params.message) : params.message);
+      if (!params || !validText(text)) return original.call(self, sender, params);
+      if (pendingMessages && pendingMessages.has(self)) {
+        state.dialogueDuplicates++;
+        return undefined;
+      }
+      if (pendingMessages) pendingMessages.add(self);
+      state.dialoguePending++;
+      var copy = {};
+      Object.keys(params).forEach(function (k) { copy[k] = params[k]; });
+      var request = state.requestQueue.then(function () {
+        if (scene && root.SceneManager && root.SceneManager.scene !== scene)
+          throw new Error("SCENE_CHANGED");
+        return translateBatchAsync([text], 12000);
+      });
+      state.requestQueue = request.catch(function () {});
+      request.then(function (translated) {
+        state.dialoguePending = Math.max(0, state.dialoguePending - 1);
+        if (pendingMessages) pendingMessages.delete(self);
+        if (scene && root.SceneManager && root.SceneManager.scene !== scene) return;
+        copy.message = translated[0];
+        state.translated++;
+        original.call(self, sender, copy);
+      }).catch(function (err) {
+        state.dialoguePending = Math.max(0, state.dialoguePending - 1);
+        if (pendingMessages) pendingMessages.delete(self);
+        state.failed++;
+        state.lastError = String(err && err.message || "DIALOGUE_TRANSLATION_FAILED").slice(0, 80);
+        if (!scene || !root.SceneManager || root.SceneManager.scene === scene)
+          original.call(self, sender, params);
+      });
+      return undefined;
     }
     wrapped.__iaVnm = true;
     proto.showMessage = wrapped;
     state.messageHooked = true;
-    state.dialogueTranslationReady = false;
+    state.dialogueTranslationReady = true;
     return true;
   }
 
@@ -229,7 +262,7 @@
     return {
       engine: "Visual Novel Maker", runtime: "NW.js",
       active: state.active, hook: state.hooked,
-      dialogueCalls: state.dialogueCalls, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady,
+      dialogueCalls: state.dialogueCalls, dialoguePending: state.dialoguePending, dialogueDuplicates: state.dialogueDuplicates, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady,
       translated: state.translated, failed: state.failed, lastError: state.lastError
     };
   };
