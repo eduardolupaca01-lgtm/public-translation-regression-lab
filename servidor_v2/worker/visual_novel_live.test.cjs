@@ -12,8 +12,9 @@ function loadBridge() {
     token: "a".repeat(64), port: 43127, pid: 10, start_unix: 1
   });
   const calls = [];
+  let sessionAvailable = true;
   const mockFs = {
-    existsSync: () => true,
+    existsSync: () => sessionAvailable,
     lstatSync: () => ({isFile: () => true, isSymbolicLink: () => false, size: session.length}),
     readFileSync: () => session
   };
@@ -42,7 +43,7 @@ function loadBridge() {
   const context={window, JSON, Date, Number, Object, Array, String, Error, RegExp};
   vm.runInNewContext(source,context,{timeout:1000});
   window.__IA_VISUAL_NOVEL_LIVE__.install();
-  return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior};
+  return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior,setSessionAvailable:(v)=>{sessionAvailable=v;}};
 }
 
 test("dialogue hook translates display string and preserves sender/params",()=>{
@@ -82,9 +83,7 @@ test("choice hook changes labels only and preserves order/actions/callback",()=>
 test("missing worker session fails open without blocking original dialogue",()=>{
   const h=loadBridge();
   // Replace fs bridge reader after installation with a missing descriptor.
-  h.window.require=(name)=>name==="fs"?{
-    existsSync:()=>false
-  }:path;
+  h.setSessionAvailable(false);
   const behavior=new h.MessageBehavior();
   const params={message:"Hello"};
   assert.equal(behavior.showMessage({},params),"message-ok");
