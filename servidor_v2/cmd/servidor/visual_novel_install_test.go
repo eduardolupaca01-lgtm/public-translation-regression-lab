@@ -87,7 +87,7 @@ func TestVisualNovelExtractWorkerAssetsChecksPinsAndDoesNotOverwrite(t *testing.
 	assets := map[string][]byte{"IATraductora.exe":worker}
 	manifest := map[string]string{}
 	models := []string{"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm","models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm"}
-	for i,name := range models { assets[name]=[]byte{byte(i+1),byte(i+2),byte(i+3)}; manifest[name]=hash(assets[name]) }
+	for i,name := range models { assets[name]=[]byte{byte(i+1),byte(i+2),byte(i+3)}; manifest[name]=visualNovelSHA256(assets[name]) }
 	engine,err:=visualNovelExtractWorkerAssets(root,assets,manifest)
 	if err!=nil { t.Fatal(err) }
 	for _,name:=range append([]string{"IATraductora.exe"},models...) {
