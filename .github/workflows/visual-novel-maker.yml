@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main, fix/ra16-siglus-live-beta-20261211]
     paths:
+      - "servidor_v2/tools/pack.py"
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/worker/visual_novel_live.js"
       - "servidor_v2/worker/visual_novel_live.test.cjs"
       - "servidor_v2/cmd/servidor/visual_novel.go"
