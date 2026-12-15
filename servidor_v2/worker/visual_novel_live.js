@@ -3,12 +3,12 @@
   if (root.__IA_VISUAL_NOVEL_LIVE__) return;
   var state = root.__IA_VISUAL_NOVEL_LIVE__ = {
     schema: "ia-visual-novel-live-v1",
-    active: false, hooked: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0,
+    active: false, hooked: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, requestQueue: Promise.resolve(),
     translated: 0, failed: 0, lastError: "", source: "auto",
     installedAt: Date.now()
   };
   var MAX_TEXT = 1800, MAX_BATCH = 6, BRIDGE_REL = "data/IATraductora/bridge.json";
-  var fs, path, gameRoot;
+  var fs, path, gameRoot, pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null;
   try {
     if (!root.nw || !root.require) throw new Error("NWJS_NOT_AVAILABLE");
     fs = root.require("fs"); path = root.require("path");
@@ -168,11 +168,21 @@
       var sceneIdentity = scene;
       var choiceIdentity = choices;
       var snapshot = values.slice();
+      if (pendingChoiceLists && pendingChoiceLists.has(choiceIdentity)) {
+        state.choiceDuplicates++;
+        return undefined;
+      }
+      if (pendingChoiceLists) pendingChoiceLists.add(choiceIdentity);
       state.choicePending++;
-      // VNM sets interpreter.isWaiting before showChoices. Delaying creation
-      // of the choice box therefore holds the current command without
-      // blocking the renderer thread or executing the choice callback early.
-      translateBatchAsyncChunked(snapshot, 12000).then(function (translated) {
+      // Serialize translation requests to preserve scene order and bound
+      // simultaneous work. VNM has already set interpreter.isWaiting.
+      var request = state.requestQueue.then(function () {
+        if (root.SceneManager && root.SceneManager.scene !== sceneIdentity)
+          throw new Error("SCENE_CHANGED");
+        return translateBatchAsyncChunked(snapshot, 12000);
+      });
+      state.requestQueue = request.catch(function () {});
+      request.then(function (translated) {
         var currentScene = root.SceneManager && root.SceneManager.scene;
         if (currentScene !== sceneIdentity || currentScene.choices !== choiceIdentity)
           return;
@@ -185,9 +195,11 @@
           }
         });
         state.choicePending = Math.max(0, state.choicePending - 1);
+        if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
         original.call(this, callback);
       }.bind(this)).catch(function (err) {
         state.choicePending = Math.max(0, state.choicePending - 1);
+        if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
         state.failed++;
         state.lastError = String(err && err.message || "CHOICE_TRANSLATION_FAILED").slice(0, 80);
         // Fail open: show original choices and keep their exact actions.
@@ -217,7 +229,7 @@
     return {
       engine: "Visual Novel Maker", runtime: "NW.js",
       active: state.active, hook: state.hooked,
-      dialogueCalls: state.dialogueCalls, choiceCalls: state.choiceCalls, choicePending: state.choicePending, dialogueTranslationReady: !!state.dialogueTranslationReady,
+      dialogueCalls: state.dialogueCalls, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady,
       translated: state.translated, failed: state.failed, lastError: state.lastError
     };
   };
