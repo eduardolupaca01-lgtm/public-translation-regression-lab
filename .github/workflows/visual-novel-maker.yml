@@ -5,7 +5,9 @@ on:
     branches: [main, fix/ra16-siglus-live-beta-20261211]
     paths:
       - "servidor_v2/tools/pack.py"
+      - "servidor_v2/tools/apply_visual_novel_pack.py"
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - ".github/workflows/visual-novel-maker.yml"
       - "servidor_v2/worker/visual_novel_live.js"
       - "servidor_v2/worker/visual_novel_live.test.cjs"
       - "servidor_v2/cmd/servidor/visual_novel.go"
