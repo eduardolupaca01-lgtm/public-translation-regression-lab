@@ -32,7 +32,7 @@
   function protect(text) {
     var values = [];
     var patterns = [
-      /\\\\[A-Za-z]+(?:\\[[^\\]]*\\])?/g,
+      /\\[A-Za-z]+(?:\[[^\]]*\])?/g,
       /\$\{[^}]{1,160}\}/g,
       /\{\{[^}]{1,160}\}\}/g,
       /<\/?(?:color|size|b|i|u|ruby|rt)(?:\s+[^>]*)?>/gi,
