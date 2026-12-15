@@ -6,6 +6,7 @@ on:
       - feature/servidor-multimotor-clean-20261202
       - feat/servidor-siglus-beta-20261210
       - feature/siglus-live-ra01-probe
+      - feature/visual-novel-maker-adapter-20261214
 
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
@@ -66,6 +67,7 @@ on:
       - feat/servidor-siglus-beta-20261210
       - feature/siglus-live-ra01-probe
       - fix/servidor-flash-ra15-scene-recovery-20261208
+      - fix/ra16-siglus-live-beta-20261211
 
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
@@ -154,6 +156,13 @@ jobs:
         run: |
           python servidor_v2/tools/apply_flash_ra16.py
           if ($LASTEXITCODE -ne 0) { throw "IA_MULTIENGINE_SOURCE_COMPOSITION_FAIL" }
+          python servidor_v2/tools/apply_visual_novel_worker.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_WORKER_OVERLAY_FAIL" }
+      - name: Apply isolated Visual Novel packager overlay
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/apply_visual_novel_pack.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACK_OVERLAY_FAIL" }
       - name: Install Flash glyph build dependency
         run: python -m pip install --disable-pip-version-check fonttools==4.58.5
       - name: Build verified Flash glyph data
@@ -338,7 +347,7 @@ jobs:
         run: |
           python -m unittest discover -s servidor_v2/tests -p test_rpg_model_source.py -v
           if ($LASTEXITCODE -ne 0) { throw "RPG_MODEL_SOURCE_RECOVERY_TEST_FAIL" }
-      - name: Retrieve approved R54 Fix11 encrypted package and verify original model pins
+      - name: Retrieve retained verified OPUS source artifact and verify original model pins
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -346,12 +355,19 @@ jobs:
         run: |
           $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
           New-Item -ItemType Directory -Force -Path $location | Out-Null
-          gh run download 47968385142 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R54-FIX11-JA-EXPERIMENTAL --dir $location | Out-Null
+          gh run download 49426159176 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-FLASH-RA16-SIGLUS-EXPERIMENTAL --dir $location | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
-          $name="Servidor-RPG-R54-FIX11-JA-experimental"
+          $name="Servidor-FLASH-RA16-experimental"
           $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
           if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
-          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED"
+          $checksumFiles=@(Get-ChildItem -LiteralPath $location -Recurse -File -Filter "Servidor-FLASH-RA16-SHA256.txt")
+          if ($checksumFiles.Count -ne 1) { throw "RPG_APPROVED_CHECKSUM_FILE_INVALID" }
+          $checksumLines=Get-Content -LiteralPath $checksumFiles[0].FullName
+          $expectedExe=($checksumLines | Where-Object { $_ -match '^([a-f0-9]{64})  Servidor-FLASH-RA16-experimental\.exe$' } | ForEach-Object { $Matches[1] })
+          $expectedArchive=($checksumLines | Where-Object { $_ -match '^([a-f0-9]{64})  Servidor-FLASH-RA16-experimental\.7z$' } | ForEach-Object { $Matches[1] })
+          if (!$expectedExe -or !$expectedArchive) { throw "RPG_APPROVED_CHECKSUM_ENTRIES_MISSING" }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedArchive) { throw "RPG_APPROVED_ARCHIVE_SHA_INVALID" }
+          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED_AND_SHA_VERIFIED"
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
           $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
@@ -359,6 +375,7 @@ jobs:
           & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archive ($name+".exe") | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_ARCHIVE_DECRYPT" }
           $old=Join-Path $destination ($name+".exe")
+          if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedExe) { throw "RPG_APPROVED_EXE_SHA_INVALID" }
           python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
           if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
           Remove-Item -LiteralPath $old -Force
@@ -479,12 +496,18 @@ jobs:
           try {
             go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") ./cmd/servidor
             if ($LASTEXITCODE -ne 0) { throw "IA_SERVIDOR_EXE_NO_COMPILA" }
+            go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") ./cmd/visual-novel-launcher
+            if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_LAUNCHER_NO_COMPILA" }
           } finally { Pop-Location }
           $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
-          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --siglus-worker dist-siglus/IATraductoraSiglus.exe --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --siglus-live-probe $env:IA_SIGLUS_LIVE_PROBE --siglus-live-hook $env:IA_SIGLUS_LIVE_HOOK --out $out
+          python servidor_v2/tools/pack.py --bootstrap (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher (Join-Path $env:RUNNER_TEMP "ia-v2-bootstrap.exe") --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --siglus-worker dist-siglus/IATraductoraSiglus.exe --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --siglus-live-probe $env:IA_SIGLUS_LIVE_PROBE --siglus-live-hook $env:IA_SIGLUS_LIVE_HOOK --visual-novel-bridge servidor_v2/worker/visual_novel_live.js --visual-novel-launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out)) {
             throw "IA_SERVIDOR_PROPIO_PAQUETE_INVALIDO"
           }
+          python servidor_v2/tools/verify_visual_novel_package.py $out
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACKAGE_CONTENT_INVALID" }
+          python servidor_v2/tests/probe_visual_novel_real_worker.py --worker dist/IATraductora.exe --launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --models (Join-Path $env:RUNNER_TEMP "ia-v2-models")
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_REAL_OPUS_ACCEPTANCE_FAIL" }
           $env:IA_SIGLUS_REAL_PACKAGE=$out
           Push-Location servidor_v2
           try {
@@ -752,6 +775,38 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
+      - name: Verificar paquete único y payload completo de Visual Novel
+        if: (github.event_name == 'push' && github.ref_name == 'feature/visual-novel-maker-adapter-20261214') || (github.event_name == 'pull_request' && github.head_ref == 'feature/visual-novel-maker-adapter-20261214')
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/verify_visual_novel_package.py (Join-Path $env:RUNNER_TEMP "Servidor.exe")
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_SINGLE_EXE_PACKAGE_VERIFY_FAIL" }
+      - name: Cifrar candidato beta Visual Novel para prueba
+        if: (github.event_name == 'push' && github.ref_name == 'feature/visual-novel-maker-adapter-20261214') || (github.event_name == 'pull_request' && github.head_ref == 'feature/visual-novel-maker-adapter-20261214')
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_VISUAL_NOVEL_PACKAGE_PASSWORD_MISSING" }
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $exe=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "IA_VISUAL_NOVEL_EXE_MISSING" }
+          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-VISUAL-NOVEL-BETA"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $package=Join-Path $dir "Servidor-Visual-Novel-Windows-x64.7z"
+          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package $exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACKAGE_ENCRYPT_FAIL" }
+          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACKAGE_ENCRYPT_VERIFY_FAIL" }
+          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  Servidor-Visual-Novel-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
+      - name: Entregar beta cifrada Visual Novel
+        if: (github.event_name == 'push' && github.ref_name == 'feature/visual-novel-maker-adapter-20261214') || (github.event_name == 'pull_request' && github.head_ref == 'feature/visual-novel-maker-adapter-20261214')
+        uses: actions/upload-artifact@v6
+        with:
+          name: SERVIDOR-VISUAL-NOVEL-WINDOWS-X64-CIFRADO
+          path: ${{ runner.temp }}/IA-SERVIDOR-VISUAL-NOVEL-BETA/
+          retention-days: 14
+          if-no-files-found: error
       - name: Publicar Servidor.exe beta experimental SIGLUS LIVE para probar
         if: (github.event_name == 'push' && github.ref_name == 'feature/siglus-live-ra01-probe') || (github.event_name == 'pull_request' && github.head_ref == 'fix/ra16-siglus-live-beta-20261211')
         shell: pwsh

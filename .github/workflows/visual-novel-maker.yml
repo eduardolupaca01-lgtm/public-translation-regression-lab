@@ -1,0 +1,105 @@
+name: Visual Novel Maker adapter gate # Async dialogue queue regression gate
+
+on:
+  pull_request:
+    branches: [main, fix/ra16-siglus-live-beta-20261211]
+    paths:
+      - "servidor_v2/tools/pack.py"
+      - "servidor_v2/tools/verify_visual_novel_package.py"
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - "servidor_v2/tools/apply_visual_novel_pack.py"
+      - "servidor_v2/tools/apply_visual_novel_worker.py"
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - ".github/workflows/visual-novel-maker.yml"
+      - "servidor_v2/worker/IATraductora.py"
+      - "servidor_v2/worker/visual_novel_live.js"
+      - "servidor_v2/worker/visual_novel_live.test.cjs"
+      - "servidor_v2/tests/probe_visual_novel_real_worker.py"
+      - "servidor_v2/cmd/servidor/visual_novel.go"
+      - "servidor_v2/cmd/servidor/visual_novel_install.go"
+      - "servidor_v2/cmd/servidor/visual_novel_status.go"
+      - "servidor_v2/cmd/servidor/visual_novel_status_test.go"
+      - "servidor_v2/cmd/servidor/visual_novel_package.go"
+      - "servidor_v2/cmd/visual-novel-launcher/main_windows.go"
+      - "servidor_v2/cmd/visual-novel-launcher/main_other.go"
+      - "servidor_v2/cmd/servidor/visual_novel_install_test.go"
+      - "servidor_v2/cmd/servidor/visual_novel_install.go"
+      - "servidor_v2/cmd/servidor/visual_novel_test.go"
+      - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
+      - "servidor_v2/cmd/servidor/visual_novel_package.go"
+      - "servidor_v2/cmd/visual-novel-launcher/main_windows.go"
+      - "servidor_v2/cmd/visual-novel-launcher/main_other.go"
+      - "servidor_v2/cmd/servidor/ui_windows.go"
+      - "servidor_v2/cmd/servidor/ui_renpy_windows.go"
+      - "servidor_v2/docs/VISUAL_NOVEL_MAKER_ADAPTER_PLAN.md"
+      - ".github/workflows/visual-novel-maker.yml"
+  push:
+    branches: ["feature/visual-novel-maker-adapter-20261214"]
+    paths:
+      - "servidor_v2/tools/pack.py"
+      - "servidor_v2/tools/apply_visual_novel_pack.py"
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - "servidor_v2/cmd/servidor/visual_novel_install.go"
+      - "servidor_v2/cmd/servidor/visual_novel_install_test.go"
+      - "servidor_v2/docs/VISUAL_NOVEL_MAKER_ADAPTER_PLAN.md"
+      - "servidor_v2/worker/visual_novel_live.js"
+      - "servidor_v2/worker/visual_novel_live.test.cjs"
+      - "servidor_v2/cmd/servidor/visual_novel.go"
+      - "servidor_v2/cmd/servidor/visual_novel_test.go"
+      - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
+      - "servidor_v2/cmd/servidor/ui_windows.go"
+      - "servidor_v2/cmd/servidor/ui_renpy_windows.go"
+      - ".github/workflows/visual-novel-maker.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  detector-and-runtime-profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.23.0"
+          cache: true
+          cache-dependency-path: servidor_v2/go.mod
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Check single-EXE packager and VNM package verifier syntax
+        run: python -m py_compile tools/pack.py tools/verify_visual_novel_package.py tests/probe_visual_novel_real_worker.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Compose legacy worker and apply Visual Novel worker overlay
+        run: |
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python -m py_compile tools/apply_visual_novel_worker.py worker/IATraductora.py
+      - name: Apply Visual Novel packager overlay and verify syntax
+        run: |
+          python tools/apply_visual_novel_pack.py
+          python -m py_compile tools/pack.py
+      - name: Test VNM live bridge hooks and preservation rules
+        run: node --test worker/visual_novel_live.test.cjs
+      - name: Check VNM bridge JavaScript syntax
+        run: node --check worker/visual_novel_live.js
+      - name: Run Visual Novel Maker detector regressions
+        run: go test ./cmd/servidor/visual_novel.go ./cmd/servidor/visual_novel_test.go -count=1 -v
+      - name: Test safe Visual Novel loader, install and diagnostics
+        run: go test ./cmd/servidor -run 'TestVisualNovel' -count=1 -v
+      - name: Compile complete server package (production sources only)
+        run: go build ./cmd/servidor
+      - name: Compile Windows GUI host and Visual Novel launcher
+        if: runner.os == 'Windows'
+        run: |
+          go build -o "$env:RUNNER_TEMP/visual-novel-ui-smoke.exe" ./cmd/servidor
+          go build -ldflags "-H=windowsgui" -o "$env:RUNNER_TEMP/Visual Novel IA.exe" ./cmd/visual-novel-launcher

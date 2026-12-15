@@ -1,0 +1,192 @@
+//go:build windows
+
+package main
+
+import (
+	"path/filepath"
+	"os"
+	"unsafe"
+)
+
+func iaCreateVisualNovelControls(ui *iaUI) {
+	h := ui.hwnd
+	ui.visualNovelInfo = iaControl(h, "STATIC", "1. Selecciona el EXE de una copia cerrada de Visual Novel Maker:", 0, 230, 187, 780, 34, 0)
+	ui.visualNovelInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
+	ui.visualNovelBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdVisualNovelBrowse)
+	ui.visualNovelInstall = iaControl(h, "BUTTON", "2. INSTALAR TRADUCTOR", 0, 230, 302, 326, 59, iaCmdVisualNovelInstall)
+	ui.visualNovelCheck = iaControl(h, "BUTTON", "Estado IA Traductora", 0, 566, 302, 446, 59, iaCmdVisualNovelStatus)
+	ui.visualNovelLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
+	ui.visualNovelStatus = iaControl(h, "STATIC", "Selecciona un juego Visual Novel Maker.", 0, 230, 664, 773, 39, 0)
+    ui.visualNovelRestore = iaControl(h, "BUTTON", "Restaurar Visual Novel", 0, 501, 710, 274, 36, iaCmdVisualNovelRestore)
+	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL] Adaptador Visual Novel integrado en el Servidor. Selecciona el EXE para instalar o consultar el estado de la IA Traductora.")
+}
+
+func iaVisualNovelLog(ui *iaUI, line string) {
+	if ui.visualNovelLogText != "" {
+		ui.visualNovelLogText += "\r\n"
+	}
+	ui.visualNovelLogText += line
+	if len(ui.visualNovelLogText) > 24000 {
+		ui.visualNovelLogText = ui.visualNovelLogText[len(ui.visualNovelLogText)-24000:]
+	}
+	if ui.visualNovelLogs != 0 {
+		iaSet(ui.visualNovelLogs, ui.visualNovelLogText)
+		iaSendMessage.Call(ui.visualNovelLogs, 0x00B1, ^uintptr(0), ^uintptr(0))
+		iaSendMessage.Call(ui.visualNovelLogs, 0x00B7, 0, 0)
+	}
+}
+
+func iaRefreshVisualNovel(ui *iaUI) {
+	active := ui.visualNovelActive && !ui.busy
+	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInstall, ui.visualNovelCheck, ui.visualNovelRestore} {
+		if handle == 0 {
+			continue
+		}
+		enabled := uintptr(0)
+		if active && (handle == ui.visualNovelBrowse || ui.visualNovelFile != "") {
+			enabled = 1
+		}
+		iaEnableWindow.Call(handle, enabled)
+		iaInvalidateRect.Call(handle, 0, 1)
+	}
+	
+}
+
+func iaVisualNovelSelect(ui *iaUI) {
+	if ui.busy || !ui.visualNovelActive {
+		return
+	}
+	selected, err := iaChooseFile(ui.hwnd, iaExeFilterUTF16(), "Selecciona el EXE de una copia cerrada de Visual Novel Maker")
+	if err != nil {
+		iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_SELECTOR_ERROR] No se pudo abrir el selector.")
+		iaSet(ui.visualNovelStatus, "No se pudo abrir el selector de archivos.")
+		return
+	}
+	if selected == "" {
+		iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_SELECTOR_CANCELADO] Se conserva la selección anterior.")
+		return
+	}
+	ui.visualNovelFile = ""
+	iaSet(ui.visualNovelInput, "")
+	iaRefreshVisualNovel(ui)
+	detection, err := detectVisualNovelMaker(selected)
+	if err != nil {
+		code := iaSafeInstallCode(err.Error())
+		iaVisualNovelLog(ui, "["+code+"] El perfil no coincide; no se modificó ningún archivo.")
+		iaSet(ui.visualNovelStatus, "No se reconoce un juego Visual Novel Maker compatible.")
+		return
+	}
+	ui.visualNovelFile = selected
+	iaSet(ui.visualNovelInput, selected)
+	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_DETECTADO] "+detection.Renderer+"; index.html, motor, scripts, bibliotecas y runtime nativo verificados.")
+	iaSet(ui.visualNovelStatus, "Visual Novel Maker detectado. El adaptador LIVE todavía está en desarrollo; el juego permanece intacto.")
+	iaRefreshVisualNovel(ui)
+}
+
+func iaVisualNovelInspect(ui *iaUI) {
+	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile == "" {
+		return
+	}
+	detection, err := detectVisualNovelMaker(ui.visualNovelFile)
+	if err != nil {
+		code := iaSafeInstallCode(err.Error())
+		iaVisualNovelLog(ui, "["+code+"] La estructura ya no coincide con el perfil.")
+		iaSet(ui.visualNovelStatus, "La verificación falló. No se modificó el juego.")
+		return
+	}
+	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_VERIFICADO] "+filepath.Base(detection.Root)+"; diálogo y elecciones identificados en los scripts. La integración de traducción aún no está habilitada.")
+	iaSet(ui.visualNovelStatus, "Motor verificado. Próxima etapa: puente de diálogos y elecciones con OPUS LIVE.")
+}
+
+
+func iaVisualNovelStatus(ui *iaUI) {
+	if ui.visualNovelFile == "" { return }
+	report, err := visualNovelInspectInstall(filepath.Dir(ui.visualNovelFile))
+	if err != nil {
+		code := iaSafeInstallCode(err.Error())
+		iaVisualNovelLog(ui, "["+code+"] No se pudo consultar el estado.")
+		iaSet(ui.visualNovelStatus, "No se pudo verificar el estado de instalación.")
+		return
+	}
+	iaVisualNovelLog(ui, "["+report.Code+"]")
+	switch report.Code {
+	case "IA_VISUAL_NOVEL_NO_INSTALADA":
+		iaSet(ui.visualNovelStatus, "La IA Traductora todavía no está instalada.")
+	case "IA_VISUAL_NOVEL_LAUNCHER_NO_INSTALADO":
+		iaSet(ui.visualNovelStatus, "Falta Visual Novel IA.exe. Pulsa 2. INSTALAR TRADUCTOR para completar la instalación.")
+	case "IA_VISUAL_NOVEL_WORKER_NO_INSTALADO":
+		iaSet(ui.visualNovelStatus, "Adaptador detectado; falta el trabajador OPUS.")
+	case "IA_VISUAL_NOVEL_MODELOS_INCOMPLETOS":
+		iaSet(ui.visualNovelStatus, "Trabajador detectado; faltan modelos OPUS.")
+	case "IA_VISUAL_NOVEL_WORKER_SIN_SESION":
+		iaSet(ui.visualNovelStatus, "IA Traductora instalada. Abre Visual Novel IA.exe para iniciar OPUS y el juego.")
+	case "IA_VISUAL_NOVEL_SESION_PUBLICADA":
+		iaSet(ui.visualNovelStatus, "IA Traductora activa. La sesión OPUS está lista para el juego.")
+	default:
+		iaSet(ui.visualNovelStatus, "Estado: "+report.Code)
+	}
+}
+
+func iaVisualNovelRestore(ui *iaUI) {
+	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile == "" { return }
+	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
+		ui.hwnd,
+		uintptr(unsafe.Pointer(iaUTF16("Se restaurará únicamente el index.html respaldado por Visual Novel. Si el archivo fue modificado después de la instalación, la restauración se rechazará. Cierra el juego. ¿Continuar?"))),
+		uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Restaurar Visual Novel"))),
+		0x24|0x100,
+	)
+	if yes != 6 { return }
+	ui.busy = true
+	iaRefreshVisualNovel(ui)
+	root := filepath.Dir(ui.visualNovelFile)
+	go func() {
+		result := "IA_VISUAL_NOVEL_RESTORE_FAILED"
+		if err := visualNovelRestoreSidecar(root); err != nil {
+			result = iaSafeInstallCode(err.Error())
+		} else {
+			result = "IA_VISUAL_NOVEL_RESTORED"
+		}
+		ui.mu.Lock()
+		ui.visualNovelLogText += "\r\n[" + result + "]"
+		ui.mu.Unlock()
+		iaPostMessage.Call(ui.hwnd, iaWMVisualNovelDone, 0, 0)
+	}()
+}
+
+
+func iaVisualNovelInstall(ui *iaUI) {
+	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile=="" { return }
+	question:="Se instalará la única IA Traductora compartida para Visual Novel Maker. Se instalará IA Traductora con el lanzador Visual Novel IA.exe para este motor, igual que SIGLUS IA.exe en SIGLUS. Ambos utilizarán los modelos OPUS compartidos del Servidor; no se creará una segunda IA. No se modificará el EXE original del juego. Cierra el juego antes de continuar. ¿Instalar?"
+	yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(
+		ui.hwnd,
+		uintptr(unsafe.Pointer(iaUTF16(question))),
+		uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Visual Novel"))),
+		0x24|0x100,
+	)
+	if yes!=6{return}
+	ui.busy=true
+	iaRefreshVisualNovel(ui)
+	iaVisualNovelLog(ui,"[IA_VISUAL_NOVEL_INSTALL_STARTED] Verificando el paquete único del Servidor...")
+	gameEXE:=ui.visualNovelFile
+	go func(){
+		result:="IA_VISUAL_NOVEL_INSTALL_FAILED"
+		defer func(){
+			ui.mu.Lock()
+			ui.visualNovelLogText += "\r\n["+result+"]"
+			ui.mu.Unlock()
+			iaPostMessage.Call(ui.hwnd,iaWMVisualNovelDone,0,0)
+		}()
+		serverExe,err:=os.Executable()
+		if err!=nil{result="IA_VISUAL_NOVEL_SERVER_EXE_UNAVAILABLE";return}
+		pkg,err:=readPackage(serverExe)
+		if err!=nil{result=iaSafeInstallCode(err.Error());return}
+		defer pkg.Close()
+		detection,err:=detectVisualNovelMaker(gameEXE)
+		if err!=nil{result=iaSafeInstallCode(err.Error());return}
+		if err=visualNovelInstallPackage(detection.Root,filepath.Base(gameEXE),pkg);err!=nil{
+			result=iaSafeInstallCode(err.Error())
+			return
+		}
+		result="IA_VISUAL_NOVEL_INSTALLED"
+	}()
+}

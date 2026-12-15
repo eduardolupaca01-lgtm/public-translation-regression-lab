@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Real OPUS acceptance for the Visual Novel worker and dedicated launcher."""
+from __future__ import annotations
+import argparse, json, shutil, subprocess, tempfile, time, urllib.request
+from pathlib import Path
+
+def request(port, token, source, text):
+    payload=json.dumps({"source":source,"target":"es","texts":[text]},ensure_ascii=False).encode("utf-8")
+    req=urllib.request.Request(f"http://127.0.0.1:{port}/translate_batch",data=payload,
+        headers={"Content-Type":"application/json; charset=utf-8","X-IA-Token":token},method="POST")
+    with urllib.request.urlopen(req,timeout=45) as response: result=json.loads(response.read().decode("utf-8"))
+    rows=result.get("results")
+    if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0].get("translated"),str):
+        raise RuntimeError("IA_VISUAL_NOVEL_REAL_RESPONSE_INVALID")
+    translated=rows[0]["translated"]
+    if not translated.strip() or translated==text: raise RuntimeError("IA_VISUAL_NOVEL_REAL_TRANSLATION_EMPTY")
+    return translated
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--worker",type=Path,required=True);p.add_argument("--launcher",type=Path,required=True);p.add_argument("--models",type=Path,required=True)
+    a=p.parse_args()
+    for f in (a.worker,a.launcher):
+        if f.is_symlink() or not f.is_file() or f.stat().st_size<1024: raise SystemExit("IA_VISUAL_NOVEL_REAL_BINARY_INVALID")
+    for lang in ("opus_ja_es","opus_en_es"):
+        for name in ("model.bin","source.spm","target.spm","config.json","shared_vocabulary.json","source_vocabulary.json","target_vocabulary.json","OPUS_LICENSE.txt"):
+            f=a.models/lang/name
+            if f.is_symlink() or not f.is_file() or f.stat().st_size<=0: raise SystemExit("IA_VISUAL_NOVEL_REAL_MODEL_ASSET_MISSING")
+    with tempfile.TemporaryDirectory(prefix="ia-vnm-real-") as tmp:
+        root=Path(tmp);data=root/"data";(data/"lib").mkdir(parents=True)
+        engine=root/"IA Traductora"/".local"/"VisualNovel"/"engine";(engine/"models").mkdir(parents=True)
+        (data/"IATraductora").mkdir(parents=True)
+        (data/"ENGINE.js").write_text("window.Renderer=function(){};window.Renderer_Canvas=function(){};","utf-8")
+        (data/"SCRIPTS.js").write_text("Component_MessageBehavior.prototype.showMessage;Component_CommandInterpreter.prototype.commandShowChoice;","utf-8")
+        (data/"lib"/"boot.js").write_text("window.__vnm_boot__=true;","utf-8")
+        (root/"nw.dll").write_bytes(b"MZVNM-NWJS-FIXTURE");(root/"node.dll").write_bytes(b"MZVNM-NODE-FIXTURE")
+        (root/"index.html").write_text('<html><script src="data/ENGINE.js"></script><script src="data/lib/boot.js"></script><script src="data/SCRIPTS.js"></script><body></body></html>',"utf-8")
+        shutil.copy2(a.worker,engine/"IATraductora.exe")
+        for lang in ("opus_ja_es","opus_en_es"): shutil.copytree(a.models/lang,engine/"models"/lang)
+        shutil.copy2(a.launcher,root/"Visual Novel IA.exe")
+        (root/".ia-visual-novel-install-v1").write_text(json.dumps({"GameEXE":"Game.exe","LauncherSHA256":__import__("hashlib").sha256((root/"Visual Novel IA.exe").read_bytes()).hexdigest()}),"utf-8")
+        game_source=root/"fixture.go";game_source.write_text('package main\nimport "time"\nfunc main(){time.Sleep(20*time.Second)}\n',"utf-8")
+        game_exe=root/"Game.exe"
+        subprocess.run(["go","build","-ldflags","-H=windowsgui","-o",str(game_exe),str(game_source)],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        log=engine/"worker.log"
+        with log.open("ab") as output:
+            launcher=subprocess.Popen([str(root/"Visual Novel IA.exe")],cwd=root,stdout=output,stderr=output)
+            session=None;deadline=time.monotonic()+600
+            while time.monotonic()<deadline and launcher.poll() is None:
+                status=engine/"worker.status"
+                if status.is_file():
+                    try: state=json.loads(status.read_text("utf-8"))
+                    except (OSError,ValueError): state={}
+                    code=state.get("code","")
+                    if code.startswith("IA_") and code not in ("IA_VISUAL_NOVEL_WORKER_VALIDADO","IA_VISUAL_NOVEL_SESSION_READY"):
+                        raise RuntimeError("IA_VISUAL_NOVEL_REAL_WORKER_"+code)
+                    if code=="IA_VISUAL_NOVEL_SESSION_READY":
+                        bridge=data/"IATraductora"/"bridge.json"
+                        if bridge.is_file(): session=json.loads(bridge.read_text("utf-8"));break
+                time.sleep(.2)
+            if session is None:
+                if launcher.poll() is None: launcher.kill()
+                raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_TIMEOUT "+log.read_bytes()[-2048:].decode("utf-8","replace"))
+            if session.get("schema")!="ia-traductora-bridge-v1" or len(session.get("token",""))!=64:
+                launcher.kill();raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_INVALID")
+            print("IA_VISUAL_NOVEL_REAL_OPUS_JA_ES_PASS",request(session["port"],session["token"],"ja","こんにちは。元気ですか？"))
+            print("IA_VISUAL_NOVEL_REAL_OPUS_EN_ES_PASS",request(session["port"],session["token"],"en","Thank you for helping me."))
+            try: launcher.wait(timeout=35)
+            except subprocess.TimeoutExpired: launcher.kill();raise RuntimeError("IA_VISUAL_NOVEL_REAL_LAUNCHER_DID_NOT_CLOSE")
+            for _ in range(100):
+                if not (data/"IATraductora"/"bridge.json").exists(): break
+                time.sleep(.1)
+            if (data/"IATraductora"/"bridge.json").exists(): raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_NOT_WITHDRAWN")
+            memory=root/"IA Traductora"/".local"/"VisualNovel"/"cache"/"translation-memory-v2.sqlite3"
+            if not memory.is_file() or memory.stat().st_size<=0: raise RuntimeError("IA_VISUAL_NOVEL_REAL_MEMORY_NOT_PERSISTED")
+            print("IA_VISUAL_NOVEL_REAL_LAUNCHER_SESSION_MEMORY_LIFECYCLE_PASS")
+
+if __name__=="__main__": main()
