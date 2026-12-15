@@ -52,3 +52,31 @@ func TestVisualNovelSHA256Stable(t *testing.T) {
 		t.Fatalf("unexpected digest: %s", got)
 	}
 }
+
+func TestVisualNovelInstallAndRestoreRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	original := []byte(`<!doctype html><html><head><script src="data/ENGINE.js"></script><script src="data/SCRIPTS.js"></script></head><body>game</body></html>`)
+	if err := os.MkdirAll(filepath.Join(root,"data"),0700); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(root,"index.html"),original,0600); err != nil { t.Fatal(err) }
+	bridge := []byte(`(function (root) { "use strict"; var schema="ia-visual-novel-live-v1"; })(window);`)
+	if err := visualNovelInstallSidecar(root,bridge); err != nil { t.Fatal(err) }
+	installed,err := os.ReadFile(filepath.Join(root,"index.html")); if err != nil { t.Fatal(err) }
+	if !strings.Contains(string(installed),visualNovelScriptTag) { t.Fatal("loader missing bridge tag") }
+	if err := visualNovelRestoreSidecar(root); err != nil { t.Fatal(err) }
+	restored,err := os.ReadFile(filepath.Join(root,"index.html")); if err != nil { t.Fatal(err) }
+	if string(restored)!=string(original) { t.Fatal("original loader not restored byte-for-byte") }
+	if _,err := os.Lstat(filepath.Join(root,visualNovelReceiptName)); !os.IsNotExist(err) { t.Fatal("receipt still exists after restore") }
+}
+
+func TestVisualNovelRestoreRefusesModifiedLoader(t *testing.T) {
+	root := t.TempDir()
+	original := []byte(`<html><script src="data/ENGINE.js"></script><script src="data/SCRIPTS.js"></script><body>x</body></html>`)
+	if err := os.MkdirAll(filepath.Join(root,"data"),0700); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(root,"index.html"),original,0600); err != nil { t.Fatal(err) }
+	bridge := []byte(`(function (root) { "use strict"; var schema="ia-visual-novel-live-v1"; })(window);`)
+	if err := visualNovelInstallSidecar(root,bridge); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(root,"index.html"),[]byte("user edit"),0600); err != nil { t.Fatal(err) }
+	if err := visualNovelRestoreSidecar(root); err == nil { t.Fatal("restore overwrote user-modified loader") }
+	got,_ := os.ReadFile(filepath.Join(root,"index.html"))
+	if string(got)!="user edit" { t.Fatal("modified loader was overwritten") }
+}
