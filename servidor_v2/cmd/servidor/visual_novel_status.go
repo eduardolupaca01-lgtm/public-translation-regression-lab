@@ -48,13 +48,6 @@ func visualNovelInspectInstall(gameRoot string) (visualNovelStatusReport, error)
 	if err != nil || visualNovelSHA256(loader)!=receipt.InstalledSHA256 {
 		return visualNovelStatusReport{Installed:false,Code:"IA_VISUAL_NOVEL_LOADER_MODIFICADO"}, nil
 	}
-	if receipt.GameEXE=="" || filepath.Base(receipt.GameEXE)!=receipt.GameEXE || len(receipt.LauncherSHA256)!=64 {
-		return visualNovelStatusReport{Installed:true,Code:"IA_VISUAL_NOVEL_LAUNCHER_NO_INSTALADO"},nil
-	}
-	launcher,launcherErr:=visualNovelRegularNoLink(filepath.Join(root,"Visual Novel IA.exe"),16<<20)
-	if launcherErr!=nil || visualNovelSHA256(launcher)!=receipt.LauncherSHA256 {
-		return visualNovelStatusReport{Installed:true,Code:"IA_VISUAL_NOVEL_LAUNCHER_NO_INSTALADO"},nil
-	}
 	bridgePath:=filepath.Join(root,"data","IATraductora","visual_novel_live.js")
 	bridge,err:=visualNovelRegularNoLink(bridgePath,256<<10)
 	if err!=nil || !regexp.MustCompile(`ia-visual-novel-live-v1`).Match(bridge) {
@@ -76,6 +69,14 @@ func visualNovelInspectInstall(gameRoot string) (visualNovelStatusReport, error)
 			return visualNovelStatusReport{Installed:true,WorkerReady:false,Code:"IA_VISUAL_NOVEL_MODELOS_INCOMPLETOS"},nil
 		}
 	}
+	if receipt.GameEXE=="" || filepath.Base(receipt.GameEXE)!=receipt.GameEXE || len(receipt.LauncherSHA256)!=64 {
+		return visualNovelStatusReport{Installed:true,Code:"IA_VISUAL_NOVEL_LAUNCHER_NO_INSTALADO"},nil
+	}
+	launcher,launcherErr:=visualNovelRegularNoLink(filepath.Join(root,"Visual Novel IA.exe"),16<<20)
+	if launcherErr!=nil || visualNovelSHA256(launcher)!=receipt.LauncherSHA256 {
+		return visualNovelStatusReport{Installed:true,Code:"IA_VISUAL_NOVEL_LAUNCHER_NO_INSTALADO"},nil
+	}
+
 	sessionPath:=filepath.Join(root,"data","IATraductora","bridge.json")
 	sessionRaw,err:=visualNovelRegularNoLink(sessionPath,4096)
 	if err!=nil {
