@@ -120,3 +120,16 @@ Added pure loader transformation and filesystem safety primitives:
 - Includes SHA-256 helper and tests for preservation, duplicate injection, traversal, symlinks, and overwrite prevention.
 
 The current change is deliberately **not an installer yet**. No game file is written by these functions unless a future installer explicitly calls them. The complete transaction still needs an authenticated package asset reader, exclusive game lock, exact original loader backup, receipt with original/installed hashes, atomic replacement, idempotent status, rollback validation, and UI wiring. The NW.js bridge currently expects `data/IATraductora/bridge.json`; the worker launcher must publish the authenticated session descriptor there before the bridge can translate. Do not enable an Install button or publish a beta until those pieces and real worker/rollback tests pass.
+
+
+## Stage 5 — dedicated OPUS worker mode
+
+Added a distinct `--visual-novel-root` worker entry:
+- Validates the selected VNM game root and its NW.js/VNM marker files.
+- Requires the isolated model/runtime directory at `IA Traductora/.local/VisualNovel/engine`.
+- Uses the existing NeuralOPUS inference engine, quality gate, authenticated localhost HTTP server, tokenized bridge descriptor, and shared batch endpoint.
+- Uses an isolated SQLite namespace `VisualNovel`, separate from RPG and SIGLUS.
+- Publishes `data/IATraductora/bridge.json` using the existing authenticated session publisher; the sidecar bridge can then authenticate against the local worker.
+- Requires a parent PID and Windows runtime so the worker is tied to the game session and shuts down with it.
+
+CI now checks Python syntax for the actual packaged worker source. This is a worker-mode implementation, not yet wired to the Visual Novel UI installer or process launcher. The installer currently creates a placeholder bridge descriptor which the worker replaces only when launched. The remaining UI wiring must copy verified OPUS model assets to the isolated engine directory, start the worker with the correct root and parent PID, monitor its startup diagnostic, and terminate/restore safely. Until then, the new worker mode must not be exposed as a working install button.
