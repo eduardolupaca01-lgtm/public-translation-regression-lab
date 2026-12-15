@@ -169,7 +169,7 @@ def siglus_native_quality_reason(lang, original, output):
 class TranslationMemory:
     """Game-local, crash-durable SQLite; never touches original game data."""
     def __init__(self,game,namespace="Rpg"):
-        if namespace not in ("Rpg","SiglusBeta"):
+        if namespace not in ("Rpg","SiglusBeta","VisualNovel"):
             raise ValueError("IA_CACHE_NAMESPACE_INVALIDO")
         root=game/"IA Traductora"/".local"/namespace
         directory=root/"cache"
@@ -1323,14 +1323,29 @@ def verified_halva_runtime(game:Path, runtime:Path):
     return root,content
 
 class Service:
-    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False):
+    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,visual_novel_mode=False):
         self.halva=halva_content is not None
         self.vxace=False
         self.rpgxp=rpgxp_mode
         self.web=web_mode
+        self.visual_novel=visual_novel_mode
         # XP laboratory entry is deliberately not exposed through the
         # packaged CLI or the automatic worker launcher yet.
-        if rpgxp_mode:
+        if visual_novel_mode:
+            if self.halva or web_mode or rpgxp_mode:
+                raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
+            root=Path(game)
+            if root.is_symlink():raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
+            self.game=root.resolve(strict=True)
+            if not self.game.is_dir():raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
+            for rel in ("index.html","data/ENGINE.js","data/SCRIPTS.js","nw.dll","node.dll","data/lib/boot.js"):
+                file=self.game/rel
+                if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=64*1024*1024:
+                    raise ValueError("IA_VISUAL_NOVEL_PROFILE_INVALID")
+            self.content=self.game
+            expected=self.game/"IA Traductora"/".local"/"VisualNovel"/"engine"
+            if engine.absolute()!=expected.absolute():raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
+        elif rpgxp_mode:
             if self.halva or web_mode:raise ValueError("IA_RPGXP_RECURSOS_NO_VERIFICADOS")
             self.game,self.content=rpgxp_game_root(game)
             expected=self.game
@@ -1376,7 +1391,7 @@ class Service:
         self.cache=OrderedDict()
         self.lock=threading.Lock()
         self.inference_lock=threading.RLock()
-        self.memory=TranslationMemory(self.game)
+        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")
 
     def translate(self,lang,text):
         with self.inference_lock:
@@ -1859,6 +1874,7 @@ def main():
     p.add_argument("--unity-ra-exe",type=Path)
     p.add_argument("--unity-ra-session")
     p.add_argument("--game-root",type=Path)
+    p.add_argument("--visual-novel-root",type=Path)
     p.add_argument("--halva-content",type=Path)
     p.add_argument("--web-root",type=Path)
     p.add_argument("--renpy-root",type=Path)
@@ -2073,6 +2089,19 @@ def main():
                 service.neural.check_all()
             except Exception:
                 service.close();raise
+            run(service,args.parent_pid,args.diagnostic_file)
+            return
+        if args.visual_novel_root is not None:
+            if (args.game_root is not None or args.web_root is not None or args.halva_content is not None or
+                args.renpy_root is not None or args.godot_root is not None or args.unity_ra_exe is not None or
+                args.siglus_live or args.siglus_batch or args.rpgxp_lab or args.mv_json_pilot or args.mv_json_direct or
+                args.parent_pid<=0 or os.name!="nt"):
+                raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
+            vn_engine=args.visual_novel_root/"IA Traductora"/".local"/"VisualNovel"/"engine"
+            if vn_engine.is_symlink() or not vn_engine.is_dir():
+                raise ValueError("IA_VISUAL_NOVEL_MODELOS_NO_INSTALADOS")
+            service=Service(args.visual_novel_root,vn_engine,visual_novel_mode=True)
+            write_startup_code(args.diagnostic_file,"IA_VISUAL_NOVEL_WORKER_VALIDADO")
             run(service,args.parent_pid,args.diagnostic_file)
             return
         if args.check_models:
