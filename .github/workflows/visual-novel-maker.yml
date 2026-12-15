@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main, fix/ra16-siglus-live-beta-20261211]
     paths:
+      - "servidor_v2/worker/visual_novel_live.js"
+      - "servidor_v2/worker/visual_novel_live.test.cjs"
       - "servidor_v2/cmd/servidor/visual_novel.go"
       - "servidor_v2/cmd/servidor/visual_novel_test.go"
       - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
@@ -41,6 +43,13 @@ jobs:
           go-version: "1.23.0"
           cache: true
           cache-dependency-path: servidor_v2/go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test VNM live bridge hooks and preservation rules
+        run: node --test worker/visual_novel_live.test.cjs
+      - name: Check VNM bridge JavaScript syntax
+        run: node --check worker/visual_novel_live.js
       - name: Run Visual Novel Maker detector regressions
         run: go test ./cmd/servidor/visual_novel.go ./cmd/servidor/visual_novel_test.go -count=1 -v
       - name: Compile Windows GUI host
