@@ -22,6 +22,12 @@ on:
   push:
     branches: ["feature/visual-novel-maker-adapter-20261214"]
     paths:
+      - "servidor_v2/tools/pack.py"
+      - "servidor_v2/tools/apply_visual_novel_pack.py"
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
+      - "servidor_v2/cmd/servidor/visual_novel_install.go"
+      - "servidor_v2/cmd/servidor/visual_novel_install_test.go"
+      - "servidor_v2/docs/VISUAL_NOVEL_MAKER_ADAPTER_PLAN.md"
       - "servidor_v2/worker/visual_novel_live.js"
       - "servidor_v2/worker/visual_novel_live.test.cjs"
       - "servidor_v2/cmd/servidor/visual_novel.go"
