@@ -191,14 +191,14 @@ func TestVisualNovelAdoptsAndMigratesPreviousBetaBackup(t *testing.T) {
 	if err=os.WriteFile(legacy,original,0600);err!=nil{t.Fatal(err)}
 	if err=os.WriteFile(filepath.Join(root,"index.html"),installed,0600);err!=nil{t.Fatal(err)}
 	bridge:=[]byte(`(function (root) { var schema="ia-visual-novel-live-v1"; })(window);`)
-	bridgePath:=filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative))
-	if err=os.MkdirAll(filepath.Dir(bridgePath),0700);err!=nil{t.Fatal(err)}
-	if err=os.WriteFile(bridgePath,bridge,0600);err!=nil{t.Fatal(err)}
 	assets:=map[string][]byte{"visual-novel/visual_novel_live.js":bridge}
 	manifest:=map[string]string{"visual-novel/visual_novel_live.js":visualNovelSHA256(bridge)}
 	installedAlready,err:=visualNovelVerifyOwnedInstall(root,assets,manifest)
 	if err!=nil{t.Fatal(err)}
 	if !installedAlready{t.Fatal("previous beta installation was not adopted")}
+	if err=visualNovelEnsureBridge(root,bridge);err!=nil{t.Fatal(err)}
+	bridgePath:=filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative))
+	installedBridge,err:=os.ReadFile(bridgePath);if err!=nil||string(installedBridge)!=string(bridge){t.Fatal("missing beta bridge was not safely restored")}
 	if _,err=os.Stat(legacy);!os.IsNotExist(err){t.Fatal("legacy duplicate backup folder was not migrated")}
 	newBackup:=filepath.Join(root,filepath.FromSlash(visualNovelBackupRelative))
 	backup,err:=os.ReadFile(newBackup);if err!=nil{t.Fatal(err)}
