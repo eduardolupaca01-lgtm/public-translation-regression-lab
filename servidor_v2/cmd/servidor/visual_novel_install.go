@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"path"
 	"os"
 	"path/filepath"
 	"strings"
@@ -238,16 +239,23 @@ func visualNovelExtractWorkerAssets(gameRoot string, assets map[string][]byte, m
 // visualNovelAssetsFromPackage reads only explicitly pinned VNM payloads from
 // the already-verified package reader. It never extracts arbitrary ZIP paths.
 func visualNovelAssetsFromPackage(archiveBytes []byte, manifest map[string]string) (map[string][]byte, []byte, error) {
-	if len(archiveBytes)==0 || int64(len(archiveBytes))>maxArchive || manifest==nil {
+	if len(archiveBytes)==0 || int64(len(archiveBytes))>900<<20 || manifest==nil {
 		return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING")
 	}
 	zr,err:=zip.NewReader(bytes.NewReader(archiveBytes),int64(len(archiveBytes)))
 	if err!=nil{return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_INVALID")}
 	files:=make(map[string]*zip.File,len(zr.File))
+	var expanded uint64
 	for _,f:=range zr.File{
-		if !safeFile(f.Name)||f.FileInfo().IsDir()||f.Mode()&os.ModeSymlink!=0 {
+		name:=f.Name
+		if name=="" || name!=path.Clean(name) || strings.HasPrefix(name,"/") ||
+			strings.Contains(name,"\\") || strings.Contains(name,":") ||
+			name==".." || strings.HasPrefix(name,"../") || f.FileInfo().IsDir() ||
+			f.Mode()&os.ModeSymlink!=0 || f.UncompressedSize64>uint64(256<<20) {
 			return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_PATH_INVALID")
 		}
+		expanded+=f.UncompressedSize64
+		if expanded>uint64(900<<20){return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_EXPANSION_LIMIT")}
 		if _,exists:=files[f.Name];exists{return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_DUPLICATE")}
 		files[f.Name]=f
 	}
