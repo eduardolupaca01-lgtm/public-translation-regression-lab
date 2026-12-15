@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -38,7 +37,7 @@ func visualNovelInjectLoader(original []byte) ([]byte, error) {
 	if !strings.Contains(lower, "data/engine.js") || !strings.Contains(lower, "data/scripts.js") {
 		return nil, errors.New("IA_VISUAL_NOVEL_LOADER_PROFILE_MISMATCH")
 	}
-	at := bytes.Index(lower, []byte("</body>"))
+	at := strings.Index(lower, "</body>")
 	out := make([]byte, 0, len(original)+len(visualNovelScriptTag)+2)
 	out = append(out, original[:at]...)
 	out = append(out, []byte("\n"+visualNovelScriptTag+"\n")...)
