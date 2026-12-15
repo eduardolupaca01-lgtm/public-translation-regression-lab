@@ -870,10 +870,15 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             iaSendMessage.Call(ui.visualNovelLogs,0x00B1,^uintptr(0),^uintptr(0))
             iaSendMessage.Call(ui.visualNovelLogs,0x00B7,0,0)
         }
-        if strings.Contains(logText,"[IA_VISUAL_NOVEL_RESTORED]") {
+        switch {
+        case strings.Contains(logText,"[IA_VISUAL_NOVEL_SESSION_READY]"):
+            iaSet(ui.visualNovelStatus,"Instalación completada. La sesión OPUS LIVE está lista.")
+        case strings.Contains(logText,"[IA_VISUAL_NOVEL_INSTALLED_WORKER_FILES]"):
+            iaSet(ui.visualNovelStatus,"Archivos instalados; revisa el diagnóstico de conexión OPUS.")
+        case strings.Contains(logText,"[IA_VISUAL_NOVEL_RESTORED]"):
             iaSet(ui.visualNovelStatus,"Restauración completada. El index.html original fue recuperado.")
-        } else {
-            iaSet(ui.visualNovelStatus,"Restauración detenida. Revisa el código de diagnóstico.")
+        default:
+            iaSet(ui.visualNovelStatus,"Operación detenida. Revisa el diagnóstico Visual Novel.")
         }
         return 0
     case iaWMGodotDone:
