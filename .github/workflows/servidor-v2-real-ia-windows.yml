@@ -154,6 +154,11 @@ jobs:
         run: |
           python servidor_v2/tools/apply_flash_ra16.py
           if ($LASTEXITCODE -ne 0) { throw "IA_MULTIENGINE_SOURCE_COMPOSITION_FAIL" }
+      - name: Apply isolated Visual Novel packager overlay
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/apply_visual_novel_pack.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACK_OVERLAY_FAIL" }
       - name: Install Flash glyph build dependency
         run: python -m pip install --disable-pip-version-check fonttools==4.58.5
       - name: Build verified Flash glyph data
