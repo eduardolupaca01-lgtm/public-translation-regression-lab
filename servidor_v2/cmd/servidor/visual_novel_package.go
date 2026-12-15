@@ -1,15 +1,59 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 )
 
+// visualNovelVerifyOwnedInstall validates the receipt, loader, backup, bridge,
+// worker and every model before allowing a repeated install to continue.
+func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manifest map[string]string) (bool, error) {
+	receiptPath:=filepath.Join(root,visualNovelReceiptName)
+	raw,err:=visualNovelRegularNoLink(receiptPath,16<<10)
+	if os.IsNotExist(err) { return false,nil }
+	if err!=nil { return false,errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID") }
+	var receipt visualNovelInstallReceipt
+	if json.Unmarshal(raw,&receipt)!=nil || len(receipt.OriginalSHA256)!=64 || len(receipt.InstalledSHA256)!=64 {
+		return false,errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID")
+	}
+	loader,err:=visualNovelRegularNoLink(filepath.Join(root,"index.html"),1<<20)
+	if err!=nil || visualNovelSHA256(loader)!=receipt.InstalledSHA256 {
+		return false,errors.New("IA_VISUAL_NOVEL_LOADER_CHANGED_NO_REINSTALL")
+	}
+	backupPath,err:=visualNovelResolveUnderRoot(root,receipt.BackupPath)
+	if err!=nil { return false,err }
+	backup,err:=visualNovelRegularNoLink(backupPath,1<<20)
+	if err!=nil || visualNovelSHA256(backup)!=receipt.OriginalSHA256 {
+		return false,errors.New("IA_VISUAL_NOVEL_BACKUP_SHA_INVALID")
+	}
+	bridge,err:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative)),256<<10)
+	if err!=nil || visualNovelSHA256(bridge)!=manifest["visual-novel/visual_novel_live.js"] {
+		return false,errors.New("IA_VISUAL_NOVEL_BRIDGE_CHANGED")
+	}
+	engine:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
+	if _,err=os.Lstat(engine);os.IsNotExist(err) {
+		return true,nil
+	} else if err!=nil {
+		return false,errors.New("IA_VISUAL_NOVEL_ENGINE_PATH_INVALID")
+	}
+	for name,expected:=range manifest {
+		if name=="visual-novel/visual_novel_live.js" { continue }
+		relative:=name
+		if name=="IATraductora.exe" { relative=name }
+		file:=filepath.Join(engine,filepath.FromSlash(relative))
+		data,e:=visualNovelRegularNoLink(file,256<<20)
+		if e!=nil || visualNovelSHA256(data)!=expected {
+			return false,errors.New("IA_VISUAL_NOVEL_OWNED_ASSET_CHANGED")
+		}
+	}
+	return true,nil
+}
+
 // visualNovelInstallPackage consumes only the authenticated package reader.
-// It verifies all assets before touching the game, installs the adapter,
-// then extracts worker/models into a fresh engine directory. Any later error
-// triggers hash-verified rollback of the loader and sidecar.
+// A valid prior receipt makes retries idempotent: it never reinjects index.html
+// or overwrites any game-owned or user-modified file.
 func visualNovelInstallPackage(gameRoot string, pkg *packageReader) error {
 	if pkg==nil || pkg.files==nil { return errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING") }
 	names:=[]string{
@@ -34,6 +78,15 @@ func visualNovelInstallPackage(gameRoot string, pkg *packageReader) error {
 		if err!=nil || visualNovelSHA256(raw)!=pin { return errors.New("IA_VISUAL_NOVEL_PACKAGE_ASSET_SHA_INVALID") }
 		assets[name]=raw
 	}
+	installed,err:=visualNovelVerifyOwnedInstall(gameRoot,assets,pkg.manifest.Files)
+	if err!=nil { return err }
+	if installed {
+		engine:=filepath.Join(gameRoot,"IA Traductora",".local","VisualNovel","engine")
+		if _,statErr:=os.Lstat(engine);os.IsNotExist(statErr) {
+			if _,err=visualNovelExtractWorkerAssets(gameRoot,assets,pkg.manifest.Files);err!=nil{return err}
+		}
+		return nil
+	}
 	bridge:=assets["visual-novel/visual_novel_live.js"]
 	if len(bridge)==0 { return errors.New("IA_VISUAL_NOVEL_BRIDGE_ASSET_MISSING") }
 	if err:=visualNovelInstallSidecar(gameRoot,bridge);err!=nil{return err}
@@ -42,10 +95,15 @@ func visualNovelInstallPackage(gameRoot string, pkg *packageReader) error {
 		_ = visualNovelRestoreSidecar(gameRoot)
 		return err
 	}
-	// Confirm the isolated runtime is complete before returning installation success.
 	for _,name:=range append([]string{"IATraductora.exe"},
 		"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
-		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm") {
+		"models/opus_ja_es/config.json","models/opus_ja_es/shared_vocabulary.json",
+		"models/opus_ja_es/source_vocabulary.json","models/opus_ja_es/target_vocabulary.json",
+		"models/opus_ja_es/OPUS_LICENSE.txt",
+		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
+		"models/opus_en_es/config.json","models/opus_en_es/shared_vocabulary.json",
+		"models/opus_en_es/source_vocabulary.json","models/opus_en_es/target_vocabulary.json",
+		"models/opus_en_es/OPUS_LICENSE.txt") {
 		if st,e:=os.Lstat(filepath.Join(engine,filepath.FromSlash(name)));e!=nil || !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink!=0 || st.Size()==0 {
 			_ = os.RemoveAll(engine)
 			_ = visualNovelRestoreSidecar(gameRoot)
