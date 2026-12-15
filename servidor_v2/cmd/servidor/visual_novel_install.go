@@ -1,11 +1,13 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -235,32 +237,50 @@ func visualNovelExtractWorkerAssets(gameRoot string, assets map[string][]byte, m
 
 // visualNovelAssetsFromPackage reads only explicitly pinned VNM payloads from
 // the already-verified package reader. It never extracts arbitrary ZIP paths.
-func visualNovelAssetsFromPackage(pkg *packageReader) (map[string][]byte, map[string]string, []byte, error) {
-	if pkg == nil || pkg.archive == nil || pkg.files == nil {
-		return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING")
+func visualNovelAssetsFromPackage(archiveBytes []byte, manifest map[string]string) (map[string][]byte, []byte, error) {
+	if len(archiveBytes)==0 || int64(len(archiveBytes))>maxArchive || manifest==nil {
+		return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING")
 	}
-	names := []string{
+	zr,err:=zip.NewReader(bytes.NewReader(archiveBytes),int64(len(archiveBytes)))
+	if err!=nil{return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_INVALID")}
+	files:=make(map[string]*zip.File,len(zr.File))
+	for _,f:=range zr.File{
+		if !safeFile(f.Name)||f.FileInfo().IsDir()||f.Mode()&os.ModeSymlink!=0 {
+			return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_PATH_INVALID")
+		}
+		if _,exists:=files[f.Name];exists{return nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_DUPLICATE")}
+		files[f.Name]=f
+	}
+	readPinned:=func(name string,limit int64)([]byte,error){
+		f:=files[name];pin,ok:=manifest[name]
+		if f==nil||!ok||len(pin)!=64||f.UncompressedSize64==0||f.UncompressedSize64>uint64(limit){
+			return nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_ASSET_MISSING")
+		}
+		rc,e:=f.Open();if e!=nil{return nil,e};defer rc.Close()
+		raw,e:=io.ReadAll(io.LimitReader(rc,limit+1))
+		if e!=nil||int64(len(raw))>limit||visualNovelSHA256(raw)!=pin{
+			return nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_ASSET_SHA_INVALID")
+		}
+		return raw,nil
+	}
+	names:=[]string{
 		"IATraductora.exe",
 		"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
 		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
 	}
 	assets:=make(map[string][]byte,len(names))
-	pins:=make(map[string]string,len(names))
-	for _,name:=range names {
-		item:=pkg.files[name]
-		pin,ok:=pkg.manifest.Files[name]
-		if item==nil || !ok || len(pin)!=64 { return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_ASSET_MISSING") }
-		limit:=int64(256<<20)
-		raw,err:=readZip(item,limit)
-		if err!=nil || visualNovelSHA256(raw)!=pin { return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_ASSET_SHA_INVALID") }
+	for _,name:=range names{
+		limit:=int64(256<<20);raw,e:=readPinned(name,limit)
+		if e!=nil{return nil,nil,e}
 		assets[name]=raw
-		pins[name]=pin
 	}
-	bridgeName:="visual-novel/visual_novel_live.js"
-	bridgeFile:=pkg.files[bridgeName]
-	bridgePin,ok:=pkg.manifest.Files[bridgeName]
-	if bridgeFile==nil || !ok || len(bridgePin)!=64 { return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_BRIDGE_ASSET_MISSING") }
-	bridge,err:=readZip(bridgeFile,256<<10)
-	if err!=nil || visualNovelSHA256(bridge)!=bridgePin { return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_BRIDGE_SHA_INVALID") }
-	return assets,pins,bridge,nil
+	if len(assets["IATraductora.exe"])<1024||!bytes.HasPrefix(assets["IATraductora.exe"],[]byte("MZ")){
+		return nil,nil,errors.New("IA_VISUAL_NOVEL_WORKER_INVALID")
+	}
+	bridge,e:=readPinned("visual-novel/visual_novel_live.js",256<<10)
+	if e!=nil{return nil,nil,errors.New("IA_VISUAL_NOVEL_BRIDGE_ASSET_SHA_INVALID")}
+	if !bytes.HasPrefix(bridge,[]byte("(function (root)"))||!bytes.Contains(bridge,[]byte("ia-visual-novel-live-v1")){
+		return nil,nil,errors.New("IA_VISUAL_NOVEL_BRIDGE_ASSET_INVALID")
+	}
+	return assets,bridge,nil
 }
