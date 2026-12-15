@@ -13,6 +13,7 @@ FOOTER = 56
 REQUIRED = {
     "IATraductora.exe",
     "visual-novel/visual_novel_live.js",
+    "visual-novel/Visual Novel IA.exe",
 }
 for language in ("opus_ja_es", "opus_en_es"):
     for filename in (
