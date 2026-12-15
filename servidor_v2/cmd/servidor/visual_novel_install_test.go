@@ -120,18 +120,16 @@ func TestVisualNovelAssetsFromPackageRequiresManifestPins(t *testing.T) {
 		"models/opus_en_es/target.spm":[]byte("en-target"),
 		"visual-novel/visual_novel_live.js":[]byte(`(function (root) { var schema="ia-visual-novel-live-v1"; })(window);`),
 	}
-	pkg:=&packageReader{files:map[string]*zip.File{},manifest:packageManifest{Files:map[string]string{}}}
+	pins:=map[string]string{}
 	for name,raw:=range assets {
 		w,err:=zw.Create(name);if err!=nil{t.Fatal(err)}
 		if _,err=w.Write(raw);err!=nil{t.Fatal(err)}
-		pkg.manifest.Files[name]=visualNovelSHA256(raw)
+		pins[name]=visualNovelSHA256(raw)
 	}
 	if err:=zw.Close();err!=nil{t.Fatal(err)}
-	zr,err:=zip.NewReader(bytes.NewReader(buf.Bytes()),int64(buf.Len()));if err!=nil{t.Fatal(err)}
-	pkg.archive=zr
-	for _,f:=range zr.File{pkg.files[f.Name]=f}
-	got,pins,bridge,err:=visualNovelAssetsFromPackage(pkg);if err!=nil{t.Fatal(err)}
-	if len(got)!=7||len(pins)!=7||len(bridge)==0{t.Fatal("incomplete pinned package assets")}
-	pkg.manifest.Files["models/opus_en_es/model.bin"]=strings.Repeat("0",64)
-	if _,_,_,err:=visualNovelAssetsFromPackage(pkg);err==nil{t.Fatal("mismatched manifest pin accepted")}
+	got,bridge,err:=visualNovelAssetsFromPackage(buf.Bytes(),pins)
+	if err!=nil{t.Fatal(err)}
+	if len(got)!=7||len(bridge)==0{t.Fatal("incomplete pinned package assets")}
+	pins["models/opus_en_es/model.bin"]=strings.Repeat("0",64)
+	if _,_,err:=visualNovelAssetsFromPackage(buf.Bytes(),pins);err==nil{t.Fatal("mismatched manifest pin accepted")}
 }
