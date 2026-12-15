@@ -61,7 +61,8 @@ func visualNovelSHA256(data []byte) string {
 
 func visualNovelRegularNoLink(path string, max int64) ([]byte, error) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() <= 0 || info.Size() > max {
+	if err != nil { return nil, err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() <= 0 || info.Size() > max {
 		return nil, errors.New("IA_VISUAL_NOVEL_FILE_INVALID")
 	}
 	return os.ReadFile(path)
@@ -350,7 +351,9 @@ func visualNovelAssetsFromPackage(archiveBytes []byte, manifest map[string]strin
 	names:=[]string{
 		"IATraductora.exe",
 		"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
+		"models/opus_ja_es/config.json","models/opus_ja_es/shared_vocabulary.json","models/opus_ja_es/source_vocabulary.json","models/opus_ja_es/target_vocabulary.json","models/opus_ja_es/OPUS_LICENSE.txt",
 		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
+		"models/opus_en_es/config.json","models/opus_en_es/shared_vocabulary.json","models/opus_en_es/source_vocabulary.json","models/opus_en_es/target_vocabulary.json","models/opus_en_es/OPUS_LICENSE.txt",
 	}
 	assets:=make(map[string][]byte,len(names))
 	for _,name:=range names{
