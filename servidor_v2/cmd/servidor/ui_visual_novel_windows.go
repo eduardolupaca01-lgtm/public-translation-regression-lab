@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"os"
 	"os/exec"
@@ -197,6 +198,7 @@ func iaVisualNovelInstall(ui *iaUI) {
 		cmd.Stdout=logFile
 		cmd.Stderr=logFile
 		if startErr:=cmd.Start();startErr!=nil{result="IA_VISUAL_NOVEL_WORKER_START_FAILED";return}
+		go func(){ _ = cmd.Wait() }()
 		deadline:=time.Now().Add(25*time.Second)
 		for time.Now().Before(deadline){
 			if raw,readErr:=os.ReadFile(diag);readErr==nil{
