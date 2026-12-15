@@ -32,9 +32,15 @@ func visualNovelEnsureBridge(root string, bridge []byte) error {
 		if err=visualNovelWriteExclusive(file,bridge,0600);err!=nil{return err}
 	} else { return errors.New("IA_VISUAL_NOVEL_BRIDGE_PATH_INVALID") }
 	session:=filepath.Join(dir,"bridge.json")
-	if _,readErr:=visualNovelRegularNoLink(session,4096);os.IsNotExist(readErr) {
+	if sessionRaw,readErr:=visualNovelRegularNoLink(session,4096);os.IsNotExist(readErr) {
 		if err=visualNovelWriteExclusive(session,[]byte("{}"),0600);err!=nil{return err}
-	} else if readErr!=nil { return errors.New("IA_VISUAL_NOVEL_SESSION_PATH_INVALID") }
+	} else if readErr!=nil { return errors.New("IA_VISUAL_NOVEL_SESSION_PATH_INVALID") } else if string(sessionRaw)!="{}" {
+		var active visualNovelBridgeSession
+		if json.Unmarshal(sessionRaw,&active)!=nil || active.Schema!="ia-traductora-bridge-v1" ||
+			!visualNovelTokenPattern.MatchString(active.Token) || active.Port<1 || active.Port>65535 || active.PID<=0 || active.StartUnix<=0 {
+			return errors.New("IA_VISUAL_NOVEL_SESSION_FOREIGN_FILE")
+		}
+	}
 	return nil
 }
 
