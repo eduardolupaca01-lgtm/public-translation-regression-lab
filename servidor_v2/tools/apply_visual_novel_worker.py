@@ -122,8 +122,8 @@ def apply():
 
     source = once(
         source,
-        '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore:\\n            # Emit only a stable diagnostic code; never print paths, model\\n            # configuration, or extracted game dialogue to the console pipe.\\n            sys.stderr.write(code+"\\\\n")\\n            sys.stderr.flush()',
-        '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore or args.visual_novel_root is not None:\\n            # Emit only a stable diagnostic code; never print paths, model\\n            # configuration, or extracted game dialogue to the console pipe.\\n            sys.stderr.write(code+"\\\\n")\\n            sys.stderr.flush()',
+        '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore:\n            # Emit only a stable diagnostic code; never print paths, model\n            # configuration, or extracted game dialogue to the console pipe.\n            sys.stderr.write(code+"\\n")\n            sys.stderr.flush()',
+        '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore or args.visual_novel_root is not None:\n            # Emit only a stable diagnostic code; never print paths, model\n            # configuration, or extracted game dialogue to the console pipe.\n            sys.stderr.write(code+"\\n")\n            sys.stderr.flush()',
         "IA_VISUAL_NOVEL_ERROR_LOG_ANCHOR_MISMATCH",
     )
 
