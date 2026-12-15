@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,4 +105,32 @@ func TestVisualNovelExtractWorkerAssetsRejectsBadModelHash(t *testing.T) {
 	for _,name:=range models { assets[name]=[]byte("model"); manifest[name]=strings.Repeat("0",64) }
 	if _,err:=visualNovelExtractWorkerAssets(root,assets,manifest);err==nil { t.Fatal("bad model hash accepted") }
 	if _,err:=os.Stat(filepath.Join(root,"IA Traductora",".local","VisualNovel","engine"));!os.IsNotExist(err){t.Fatal("partial engine directory remains")}
+}
+
+func TestVisualNovelAssetsFromPackageRequiresManifestPins(t *testing.T) {
+	var buf bytes.Buffer
+	zw:=zip.NewWriter(&buf)
+	assets:=map[string][]byte{
+		"IATraductora.exe":append([]byte("MZ"),make([]byte,2048)...),
+		"models/opus_ja_es/model.bin":[]byte("ja-model"),
+		"models/opus_ja_es/source.spm":[]byte("ja-source"),
+		"models/opus_ja_es/target.spm":[]byte("ja-target"),
+		"models/opus_en_es/model.bin":[]byte("en-model"),
+		"models/opus_en_es/source.spm":[]byte("en-source"),
+		"models/opus_en_es/target.spm":[]byte("en-target"),
+		"visual-novel/visual_novel_live.js":[]byte(`(function (root) { var schema="ia-visual-novel-live-v1"; })(window);`),
+	}
+	pkg:=&packageReader{files:map[string]*zip.File{},manifest:packageManifest{Files:map[string]string{}}}
+	for name,raw:=range assets {
+		w,err:=zw.Create(name);if err!=nil{t.Fatal(err)}
+		if _,err=w.Write(raw);err!=nil{t.Fatal(err)}
+		pkg.manifest.Files[name]=visualNovelSHA256(raw)
+	}
+	if err:=zw.Close();err!=nil{t.Fatal(err)}
+	zr,err:=zip.NewReader(bytes.NewReader(buf.Bytes()),int64(buf.Len()));if err!=nil{t.Fatal(err)}
+	for _,f:=range zr.File{pkg.files[f.Name]=f}
+	got,pins,bridge,err:=visualNovelAssetsFromPackage(pkg);if err!=nil{t.Fatal(err)}
+	if len(got)!=7||len(pins)!=7||len(bridge)==0{t.Fatal("incomplete pinned package assets")}
+	pkg.manifest.Files["models/opus_en_es/model.bin"]=strings.Repeat("0",64)
+	if _,_,_,err:=visualNovelAssetsFromPackage(pkg);err==nil{t.Fatal("mismatched manifest pin accepted")}
 }
