@@ -20,7 +20,7 @@ def apply():
         "IA_VISUAL_NOVEL_WORKER_SIGNATURE_MISMATCH",
     )
 
-    anchor = "        if rpgxp_mode:\\n"
+    anchor = "        if rpgxp_mode:\n"
     branch = '''        if visual_novel_mode:
             if self.halva or web_mode or rpgxp_mode:
                 raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
@@ -42,19 +42,19 @@ def apply():
 '''
     source = replace_once(source, anchor, branch, "IA_VISUAL_NOVEL_WORKER_MODE_ANCHOR_MISMATCH")
 
-    anchor = "        self.memory=TranslationMemory(self.game)\\n"
+    anchor = "        self.memory=TranslationMemory(self.game)\n"
     replacement = '''        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")
 '''
     source = replace_once(source, anchor, replacement, "IA_VISUAL_NOVEL_WORKER_NAMESPACE_ANCHOR_MISMATCH")
 
     source = replace_once(
         source,
-        '    p.add_argument("--game-root",type=Path)\\n',
-        '    p.add_argument("--game-root",type=Path)\\n    p.add_argument("--visual-novel-root",type=Path)\\n',
+        '    p.add_argument("--game-root",type=Path)\n',
+        '    p.add_argument("--game-root",type=Path)\n    p.add_argument("--visual-novel-root",type=Path)\n',
         "IA_VISUAL_NOVEL_WORKER_CLI_ANCHOR_MISMATCH",
     )
 
-    anchor = "        if args.check_models:\\n"
+    anchor = "        if args.check_models:\n"
     mode = '''        if args.visual_novel_root is not None:
             if (args.game_root is not None or args.web_root is not None or args.halva_content is not None or
                 args.renpy_root is not None or args.godot_root is not None or args.unity_ra_exe is not None or
@@ -87,7 +87,7 @@ def apply():
 '''
     source = replace_once(source, anchor, mode, "IA_VISUAL_NOVEL_WORKER_MAIN_ANCHOR_MISMATCH")
 
-    WORKER.write_text(source, encoding="utf-8", newline="\\n")
+    WORKER.write_text(source, encoding="utf-8", newline="\n")
     print("IA_VISUAL_NOVEL_WORKER_OVERLAY_APPLIED")
 
 if __name__ == "__main__":
