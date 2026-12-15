@@ -5,6 +5,8 @@ on:
     branches: [main, fix/ra16-siglus-live-beta-20261211]
     paths:
       - "servidor_v2/tools/pack.py"
+      - "servidor_v2/tools/verify_visual_novel_package.py"
+      - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/tools/apply_visual_novel_pack.py"
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - ".github/workflows/visual-novel-maker.yml"
@@ -65,8 +67,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-      - name: Check single-EXE packager syntax
-        run: python -m py_compile tools/pack.py
+      - name: Check single-EXE packager and VNM package verifier syntax
+        run: python -m py_compile tools/pack.py tools/verify_visual_novel_package.py
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
