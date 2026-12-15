@@ -506,6 +506,8 @@ jobs:
           }
           python servidor_v2/tools/verify_visual_novel_package.py $out
           if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACKAGE_CONTENT_INVALID" }
+          python servidor_v2/tests/probe_visual_novel_real_worker.py --worker dist/IATraductora.exe --launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --models (Join-Path $env:RUNNER_TEMP "ia-v2-models")
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_REAL_OPUS_ACCEPTANCE_FAIL" }
           $env:IA_SIGLUS_REAL_PACKAGE=$out
           Push-Location servidor_v2
           try {
