@@ -4,13 +4,8 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"os"
-	"os/exec"
-	"strings"
-	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -164,17 +159,18 @@ func iaVisualNovelRestore(ui *iaUI) {
 
 func iaVisualNovelInstall(ui *iaUI) {
 	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile=="" { return }
+	question:="Se instalará la única IA Traductora compartida para Visual Novel Maker. Se añadirán el adaptador y el lanzador Visual Novel IA.exe en esta copia. No se instalará una segunda IA ni se modificará el EXE original. Cierra el juego antes de continuar. ¿Instalar?"
 	yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
-		uintptr(unsafe.Pointer(iaUTF16("Instalará el adaptador Visual Novel y los modelos OPUS en la copia seleccionada. Cierra completamente el juego antes de continuar. Se guardará una copia de index.html para poder restaurarlo. ¿Continuar?"))),
+		uintptr(unsafe.Pointer(iaUTF16(question))),
 		uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Visual Novel"))),
 		0x24|0x100,
 	)
 	if yes!=6{return}
 	ui.busy=true
 	iaRefreshVisualNovel(ui)
-	iaVisualNovelLog(ui,"[IA_VISUAL_NOVEL_INSTALL_STARTED] Verificando paquete y modelos OPUS...")
-	gameExe:=ui.visualNovelFile
+	iaVisualNovelLog(ui,"[IA_VISUAL_NOVEL_INSTALL_STARTED] Verificando el paquete único del Servidor...")
+	gameEXE:=ui.visualNovelFile
 	go func(){
 		result:="IA_VISUAL_NOVEL_INSTALL_FAILED"
 		defer func(){
@@ -188,58 +184,12 @@ func iaVisualNovelInstall(ui *iaUI) {
 		pkg,err:=readPackage(serverExe)
 		if err!=nil{result=iaSafeInstallCode(err.Error());return}
 		defer pkg.Close()
-		detection,err:=detectVisualNovelMaker(gameExe)
+		detection,err:=detectVisualNovelMaker(gameEXE)
 		if err!=nil{result=iaSafeInstallCode(err.Error());return}
-		if err=visualNovelInstallPackage(detection.Root,pkg);err!=nil{result=iaSafeInstallCode(err.Error());return}
-		engine:=filepath.Join(detection.Root,"IA Traductora",".local","VisualNovel","engine")
-		worker:=filepath.Join(engine,"IATraductora.exe")
-		diag:=filepath.Join(engine,"worker.status")
-		logPath:=filepath.Join(engine,"worker.log")
-		_ = os.Remove(diag)
-		logFile,openErr:=os.OpenFile(logPath,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)
-		if openErr!=nil{result="IA_VISUAL_NOVEL_WORKER_LOG_OPEN_FAILED";return}
-		defer logFile.Close()
-		cmd:=exec.Command(worker,"--visual-novel-root",detection.Root,"--parent-pid",fmt.Sprint(os.Getpid()),"--diagnostic-file",diag)
-		cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true}
-		cmd.Stdout=logFile
-		cmd.Stderr=logFile
-		if startErr:=cmd.Start();startErr!=nil{result="IA_VISUAL_NOVEL_WORKER_START_FAILED";return}
-		done:=make(chan error,1)
-		go func(){ done<-cmd.Wait() }()
-		deadline:=time.Now().Add(180*time.Second)
-		for time.Now().Before(deadline){
-			select {
-			case <-done:
-				result="IA_VISUAL_NOVEL_WORKER_EXITED_EARLY"
-				return
-			default:
-			}
-			if raw,readErr:=os.ReadFile(diag);readErr==nil{
-				var startup map[string]string
-				if json.Unmarshal(raw,&startup)==nil && startup["schema"]=="ia-traductora-startup-v1"{
-					switch startup["code"]{
-					case "IA_VISUAL_NOVEL_SESSION_READY":
-						report,inspectErr:=visualNovelInspectInstall(detection.Root)
-						if inspectErr==nil && report.SessionReady{
-							result="IA_VISUAL_NOVEL_SESSION_READY"
-							return
-						}
-						result="IA_VISUAL_NOVEL_SESION_INVALIDA"
-						_ = cmd.Process.Kill()
-						return
-					case "IA_VISUAL_NOVEL_WORKER_VALIDADO":
-					default:
-						if strings.HasPrefix(startup["code"],"IA_"){
-							result=iaSafeInstallCode(startup["code"])
-							_ = cmd.Process.Kill()
-							return
-						}
-					}
-				}
-			}
-			time.Sleep(250*time.Millisecond)
+		if err=visualNovelInstallPackage(detection.Root,filepath.Base(gameEXE),pkg);err!=nil{
+			result=iaSafeInstallCode(err.Error())
+			return
 		}
-		_ = cmd.Process.Kill()
-		result="IA_VISUAL_NOVEL_WORKER_START_TIMEOUT"
+		result="IA_VISUAL_NOVEL_INSTALLED"
 	}()
 }
