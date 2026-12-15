@@ -38,6 +38,7 @@ function loadBridge() {
     process:{cwd:()=>"/game"}, XMLHttpRequest:FakeXHR,
     setInterval:()=>1, clearInterval:()=>{}, setTimeout, clearTimeout,
     vn:{Component_MessageBehavior:MessageBehavior,Component_GameSceneBehavior:GameSceneBehavior},
+    SceneManager:{scene:{choices:[]}},
     lcsm:(v)=>v
   };
   const context={window, JSON, Date, Number, Object, Array, String, Error, RegExp};
@@ -67,7 +68,7 @@ test("choice hook changes labels only and preserves order/actions/callback",()=>
     {text:"Stay here",action:actionA,index:0,isDefault:true,isEnabled:true,dstRect:null},
     {text:"Leave now",action:actionB,index:1,isDefault:false,isEnabled:true,dstRect:{x:1}}
   ];
-  behavior.object={choices};
+  h.window.SceneManager.scene.choices=choices;
   const result=behavior.showChoices(callback);
   assert.equal(result,"choices-ok");
   assert.deepEqual(choices.map(x=>x.text),["ES: Stay here","ES: Leave now"]);
