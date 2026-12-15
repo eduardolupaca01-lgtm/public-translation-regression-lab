@@ -120,7 +120,8 @@
     if (!proto || typeof proto.showChoices !== "function" || proto.showChoices.__iaVnm) return false;
     var original = proto.showChoices;
     function wrapped(callback) {
-      var choices = this && this.object && this.object.choices;
+      var scene = root.SceneManager && root.SceneManager.scene;
+      var choices = scene && scene.choices;
       state.choiceCalls++;
       try {
         if (Array.isArray(choices)) {
