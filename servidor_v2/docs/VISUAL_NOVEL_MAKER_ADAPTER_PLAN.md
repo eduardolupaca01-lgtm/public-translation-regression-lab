@@ -108,3 +108,15 @@ Regression coverage now includes repeated `showChoices` calls against the same p
 Dialogue remains intentionally pass-through at this stage. The verified VNM `showMessage` method appends to message history and immediately calls `addMessage`, which drives the animated `Component_MessageTextRenderer`. A safe dialogue translator must coordinate with the renderer's `start/drawNext/continue` lifecycle and must not block the render thread or replay a message. Do not label dialogue translation complete until that renderer lifecycle is implemented and tested.
 
 The targeted CI gate is being rerun for the new queue/duplicate-suppression regression. No packaged worker, VNM installer, or release EXE is produced in this stage.
+
+
+## Stage 4 — transactional installation primitives (not yet an enabled installer)
+
+Added pure loader transformation and filesystem safety primitives:
+- Injects exactly one VNM bridge script tag immediately before the unique closing `</body>`, only if the loader contains the expected VNM engine/script references.
+- Rejects ambiguous loaders and already-injected loaders.
+- Resolves paths under the selected game root while rejecting traversal and symlink components.
+- Uses exclusive file creation to prevent overwriting existing game-owned files.
+- Includes SHA-256 helper and tests for preservation, duplicate injection, traversal, symlinks, and overwrite prevention.
+
+The current change is deliberately **not an installer yet**. No game file is written by these functions unless a future installer explicitly calls them. The complete transaction still needs an authenticated package asset reader, exclusive game lock, exact original loader backup, receipt with original/installed hashes, atomic replacement, idempotent status, rollback validation, and UI wiring. The NW.js bridge currently expects `data/IATraductora/bridge.json`; the worker launcher must publish the authenticated session descriptor there before the bridge can translate. Do not enable an Install button or publish a beta until those pieces and real worker/rollback tests pass.
