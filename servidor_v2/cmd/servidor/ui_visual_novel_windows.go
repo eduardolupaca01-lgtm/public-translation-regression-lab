@@ -4,6 +4,7 @@ package main
 
 import (
 	"path/filepath"
+	"unsafe"
 )
 
 func iaCreateVisualNovelControls(ui *iaUI) {
@@ -11,7 +12,9 @@ func iaCreateVisualNovelControls(ui *iaUI) {
 	ui.visualNovelInfo = iaControl(h, "STATIC", "1. Selecciona el EXE de una copia cerrada de Visual Novel Maker:", 0, 230, 187, 780, 34, 0)
 	ui.visualNovelInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
 	ui.visualNovelBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdVisualNovelBrowse)
-	ui.visualNovelInspect = iaControl(h, "BUTTON", "2. VERIFICAR MOTOR", 0, 230, 302, 326, 59, iaCmdVisualNovelInspect)
+	ui.visualNovelInspect = iaControl(h, "BUTTON", "2. VERIFICAR MOTOR", 0, 230, 302, 250, 59, iaCmdVisualNovelInspect)
+	ui.visualNovelCheck = iaControl(h, "BUTTON", "ESTADO IA", 0, 490, 302, 230, 59, iaCmdVisualNovelStatus)
+	ui.visualNovelRestore = iaControl(h, "BUTTON", "RESTAURAR", 0, 730, 302, 282, 59, iaCmdVisualNovelRestore)
 	ui.visualNovelLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
 	ui.visualNovelStatus = iaControl(h, "STATIC", "Selecciona el EXE para verificar el perfil Visual Novel Maker.", 0, 230, 664, 773, 39, 0)
 	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_STAGE1] Perfil de motor y estructura NW.js. Esta fase solo inspecciona; no instala ni modifica el juego.")
@@ -34,7 +37,7 @@ func iaVisualNovelLog(ui *iaUI, line string) {
 
 func iaRefreshVisualNovel(ui *iaUI) {
 	active := ui.visualNovelActive && !ui.busy
-	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInspect} {
+	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInspect, ui.visualNovelCheck, ui.visualNovelRestore} {
 		if handle == 0 {
 			continue
 		}
@@ -92,3 +95,57 @@ func iaVisualNovelInspect(ui *iaUI) {
 	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_VERIFICADO] "+filepath.Base(detection.Root)+"; diálogo y elecciones identificados en los scripts. La integración de traducción aún no está habilitada.")
 	iaSet(ui.visualNovelStatus, "Motor verificado. Próxima etapa: puente de diálogos y elecciones con OPUS LIVE.")
 }
+
+
+func iaVisualNovelStatus(ui *iaUI) {
+	if ui.visualNovelFile == "" { return }
+	report, err := visualNovelInspectInstall(filepath.Dir(ui.visualNovelFile))
+	if err != nil {
+		code := iaSafeInstallCode(err.Error())
+		iaVisualNovelLog(ui, "["+code+"] No se pudo consultar el estado.")
+		iaSet(ui.visualNovelStatus, "No se pudo verificar el estado de instalación.")
+		return
+	}
+	iaVisualNovelLog(ui, "["+report.Code+"]")
+	switch report.Code {
+	case "IA_VISUAL_NOVEL_NO_INSTALADA":
+		iaSet(ui.visualNovelStatus, "La IA Traductora todavía no está instalada.")
+	case "IA_VISUAL_NOVEL_WORKER_NO_INSTALADO":
+		iaSet(ui.visualNovelStatus, "Adaptador detectado; falta el trabajador OPUS.")
+	case "IA_VISUAL_NOVEL_MODELOS_INCOMPLETOS":
+		iaSet(ui.visualNovelStatus, "Trabajador detectado; faltan modelos OPUS.")
+	case "IA_VISUAL_NOVEL_WORKER_SIN_SESION":
+		iaSet(ui.visualNovelStatus, "Trabajador instalado; todavía no publicó su sesión.")
+	case "IA_VISUAL_NOVEL_SESION_PUBLICADA":
+		iaSet(ui.visualNovelStatus, "Sesión OPUS publicada. El motor puede conectarse.")
+	default:
+		iaSet(ui.visualNovelStatus, "Estado: "+report.Code)
+	}
+}
+
+func iaVisualNovelRestore(ui *iaUI) {
+	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile == "" { return }
+	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
+		ui.hwnd,
+		uintptr(unsafe.Pointer(iaUTF16("Se restaurará únicamente el index.html respaldado por Visual Novel. Si el archivo fue modificado después de la instalación, la restauración se rechazará. Cierra el juego. ¿Continuar?"))),
+		uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Restaurar Visual Novel"))),
+		0x24|0x100,
+	)
+	if yes != 6 { return }
+	ui.busy = true
+	iaRefreshVisualNovel(ui)
+	root := filepath.Dir(ui.visualNovelFile)
+	go func() {
+		result := "IA_VISUAL_NOVEL_RESTORE_FAILED"
+		if err := visualNovelRestoreSidecar(root); err != nil {
+			result = iaSafeInstallCode(err.Error())
+		} else {
+			result = "IA_VISUAL_NOVEL_RESTORED"
+		}
+		ui.mu.Lock()
+		ui.visualNovelLogText += "\r\n[" + result + "]"
+		ui.mu.Unlock()
+		iaPostMessage.Call(ui.hwnd, iaWMVisualNovelDone, 0, 0)
+	}()
+}
+
