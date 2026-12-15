@@ -355,12 +355,20 @@ jobs:
         run: |
           $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
           New-Item -ItemType Directory -Force -Path $location | Out-Null
-          gh run download 47968385142 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-RPG-R54-FIX11-JA-EXPERIMENTAL --dir $location | Out-Null
+          # Retained successful Server artifact; its Windows job explicitly built RPG R54 Fix11.
+          gh run download 49426159176 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-FLASH-RA16-SIGLUS-EXPERIMENTAL --dir $location | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
-          $name="Servidor-RPG-R54-FIX11-JA-experimental"
+          $name="Servidor-FLASH-RA16-experimental"
           $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
           if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
-          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED"
+          $checksumFiles=@(Get-ChildItem -LiteralPath $location -Recurse -File -Filter "Servidor-FLASH-RA16-SHA256.txt")
+          if ($checksumFiles.Count -ne 1) { throw "RPG_APPROVED_CHECKSUM_FILE_INVALID" }
+          $checksumLines=Get-Content -LiteralPath $checksumFiles[0].FullName
+          $expectedExe=($checksumLines | Where-Object { $_ -match '^([a-f0-9]{64})  Servidor-FLASH-RA16-experimental\.exe$' } | ForEach-Object { $Matches[1] })
+          $expectedArchive=($checksumLines | Where-Object { $_ -match '^([a-f0-9]{64})  Servidor-FLASH-RA16-experimental\.7z$' } | ForEach-Object { $Matches[1] })
+          if (!$expectedExe -or !$expectedArchive) { throw "RPG_APPROVED_CHECKSUM_ENTRIES_MISSING" }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedArchive) { throw "RPG_APPROVED_ARCHIVE_SHA_INVALID" }
+          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED_AND_SHA_VERIFIED"
           $seven="C:\Program Files\7-Zip\7z.exe"
           if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
           $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
@@ -368,6 +376,7 @@ jobs:
           & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archive ($name+".exe") | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_ARCHIVE_DECRYPT" }
           $old=Join-Path $destination ($name+".exe")
+          if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedExe) { throw "RPG_APPROVED_EXE_SHA_INVALID" }
           python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
           if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
           Remove-Item -LiteralPath $old -Force
