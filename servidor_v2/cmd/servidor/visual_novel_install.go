@@ -24,6 +24,8 @@ type visualNovelInstallReceipt struct {
 	OriginalSHA256 string
 	InstalledSHA256 string
 	BackupPath string
+	GameEXE string
+	LauncherSHA256 string
 }
 
 // visualNovelInjectLoader is a pure transformation. It refuses ambiguous or
@@ -165,6 +167,34 @@ func visualNovelInstallSidecar(gameRoot string, bridge []byte) error {
 
 // visualNovelRestoreSidecar restores only when the installed loader and backup
 // both match the receipt hashes. It refuses to overwrite a user-modified loader.
+func visualNovelEnsureLauncher(gameRoot, gameEXE string, launcher []byte) error {
+	if filepath.Base(gameEXE)!=gameEXE || !strings.EqualFold(filepath.Ext(gameEXE),".exe") ||
+		len(launcher)<1024 || len(launcher)>16<<20 || !bytes.HasPrefix(launcher,[]byte("MZ")) {
+		return errors.New("IA_VISUAL_NOVEL_LAUNCHER_INVALID")
+	}
+	root,err:=filepath.Abs(gameRoot);if err!=nil{return errors.New("IA_VISUAL_NOVEL_ROOT_INVALID")}
+	receiptPath:=filepath.Join(root,visualNovelReceiptName)
+	raw,err:=visualNovelRegularNoLink(receiptPath,16<<10);if err!=nil{return errors.New("IA_VISUAL_NOVEL_RECEIPT_MISSING_OR_INVALID")}
+	var receipt visualNovelInstallReceipt
+	if json.Unmarshal(raw,&receipt)!=nil || len(receipt.OriginalSHA256)!=64 || len(receipt.InstalledSHA256)!=64 {
+		return errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID")
+	}
+	launcherPath:=filepath.Join(root,"Visual Novel IA.exe")
+	want:=visualNovelSHA256(launcher)
+	if existing,e:=visualNovelRegularNoLink(launcherPath,16<<20);e==nil {
+		if visualNovelSHA256(existing)!=want{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_FOREIGN_FILE")}
+	} else if os.IsNotExist(e) {
+		if e=visualNovelWriteExclusive(launcherPath,launcher,0700);e!=nil{return e}
+	} else { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
+	receipt.GameEXE=gameEXE
+	receipt.LauncherSHA256=want
+	updated,err:=json.Marshal(receipt);if err!=nil{return errors.New("IA_VISUAL_NOVEL_RECEIPT_ENCODE_FAILED")}
+	info,err:=os.Lstat(receiptPath)
+	if err!=nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink!=0{return errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID")}
+	if err=os.WriteFile(receiptPath,updated,0600);err!=nil{return errors.New("IA_VISUAL_NOVEL_RECEIPT_WRITE_FAILED")}
+	return nil
+}
+
 func visualNovelRestoreSidecar(gameRoot string) error {
 	root, err := filepath.Abs(gameRoot)
 	if err != nil { return errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
@@ -190,6 +220,14 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 	tmp := loaderPath + ".ia-vnm.restore.tmp"
 	if err := visualNovelWriteExclusive(tmp, backup, 0600); err != nil { return err }
 	if err := os.Rename(tmp, loaderPath); err != nil { _ = os.Remove(tmp); return errors.New("IA_VISUAL_NOVEL_RESTORE_PUBLISH_FAILED") }
+	if receipt.LauncherSHA256!="" {
+		launcherPath:=filepath.Join(root,"Visual Novel IA.exe")
+		launcher,readErr:=visualNovelRegularNoLink(launcherPath,16<<20)
+		if readErr==nil {
+			if visualNovelSHA256(launcher)!=receipt.LauncherSHA256{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_CHANGED_NO_RESTORE")}
+			if err=os.Remove(launcherPath);err!=nil{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_RESTORE_FAILED")}
+		} else if !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
+	}
 	_ = os.Remove(receiptPath)
 	_ = os.RemoveAll(filepath.Join(root, "data", "IATraductora"))
 	_ = os.RemoveAll(filepath.Join(root, "IA Traductora Visual Novel"))
