@@ -2105,9 +2105,15 @@ def main():
             vn_engine=vn_root/"IA Traductora"/".local"/"VisualNovel"/"engine"
             if vn_engine.is_symlink() or not vn_engine.is_dir():
                 raise ValueError("IA_VISUAL_NOVEL_MODELOS_NO_INSTALADOS")
-            for name in ("IATraductora.exe","models/opus_ja_es/model.bin","models/opus_ja_es/source.spm",
-                         "models/opus_ja_es/target.spm","models/opus_en_es/model.bin",
-                         "models/opus_en_es/source.spm","models/opus_en_es/target.spm"):
+            for name in ("IATraductora.exe",
+                         "models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
+                         "models/opus_ja_es/config.json","models/opus_ja_es/shared_vocabulary.json",
+                         "models/opus_ja_es/source_vocabulary.json","models/opus_ja_es/target_vocabulary.json",
+                         "models/opus_ja_es/OPUS_LICENSE.txt",
+                         "models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
+                         "models/opus_en_es/config.json","models/opus_en_es/shared_vocabulary.json",
+                         "models/opus_en_es/source_vocabulary.json","models/opus_en_es/target_vocabulary.json",
+                         "models/opus_en_es/OPUS_LICENSE.txt"):
                 item=vn_engine/name
                 if item.is_symlink() or not item.is_file() or item.stat().st_size<=0:
                     raise ValueError("IA_VISUAL_NOVEL_MODELOS_INCOMPLETOS")
