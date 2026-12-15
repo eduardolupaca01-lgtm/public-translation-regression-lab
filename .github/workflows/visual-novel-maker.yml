@@ -19,10 +19,15 @@ on:
       - "servidor_v2/cmd/servidor/visual_novel_status.go"
       - "servidor_v2/cmd/servidor/visual_novel_status_test.go"
       - "servidor_v2/cmd/servidor/visual_novel_package.go"
+      - "servidor_v2/cmd/visual-novel-launcher/main_windows.go"
+      - "servidor_v2/cmd/visual-novel-launcher/main_other.go"
       - "servidor_v2/cmd/servidor/visual_novel_install_test.go"
       - "servidor_v2/cmd/servidor/visual_novel_install.go"
       - "servidor_v2/cmd/servidor/visual_novel_test.go"
       - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
+      - "servidor_v2/cmd/servidor/visual_novel_package.go"
+      - "servidor_v2/cmd/visual-novel-launcher/main_windows.go"
+      - "servidor_v2/cmd/visual-novel-launcher/main_other.go"
       - "servidor_v2/cmd/servidor/ui_windows.go"
       - "servidor_v2/cmd/servidor/ui_renpy_windows.go"
       - "servidor_v2/docs/VISUAL_NOVEL_MAKER_ADAPTER_PLAN.md"
@@ -73,8 +78,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Check OPUS worker overlay and Python syntax
-        run: python -m py_compile tools/apply_visual_novel_worker.py worker/IATraductora.py
+      - name: Compose legacy worker and apply Visual Novel worker overlay
+        run: |
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python -m py_compile tools/apply_visual_novel_worker.py worker/IATraductora.py
+      - name: Apply Visual Novel packager overlay and verify syntax
+        run: |
+          python tools/apply_visual_novel_pack.py
+          python -m py_compile tools/pack.py
       - name: Test VNM live bridge hooks and preservation rules
         run: node --test worker/visual_novel_live.test.cjs
       - name: Check VNM bridge JavaScript syntax
@@ -85,6 +97,8 @@ jobs:
         run: go test ./cmd/servidor/visual_novel.go ./cmd/servidor/visual_novel_install.go ./cmd/servidor/visual_novel_install_test.go ./cmd/servidor/visual_novel_status.go ./cmd/servidor/visual_novel_status_test.go -count=1 -v
       - name: Compile complete server package (production sources only)
         run: go build ./cmd/servidor
-      - name: Compile Windows GUI host
+      - name: Compile Windows GUI host and Visual Novel launcher
         if: runner.os == 'Windows'
-        run: go build -o "$env:RUNNER_TEMP/visual-novel-ui-smoke.exe" ./cmd/servidor
+        run: |
+          go build -o "$env:RUNNER_TEMP/visual-novel-ui-smoke.exe" ./cmd/servidor
+          go build -ldflags "-H=windowsgui" -o "$env:RUNNER_TEMP/Visual Novel IA.exe" ./cmd/visual-novel-launcher
