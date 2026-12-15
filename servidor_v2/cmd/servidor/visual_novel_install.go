@@ -255,14 +255,11 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 	if err := visualNovelWriteExclusive(tmp, backup, 0600); err != nil { return err }
 	if err := os.Rename(tmp, loaderPath); err != nil { _ = os.Remove(tmp); return errors.New("IA_VISUAL_NOVEL_RESTORE_PUBLISH_FAILED") }
 	if receipt.LauncherSHA256!="" {
-		launcherPath:=filepath.Join(root,"Visual Novel IA.exe")
-		launcher,readErr:=visualNovelRegularNoLink(launcherPath,16<<20)
-		if readErr==nil {
-			if visualNovelSHA256(launcher)!=receipt.LauncherSHA256{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_CHANGED_NO_RESTORE")}
+		if _,removeErr:=os.Lstat(launcherPath);removeErr==nil {
 			if err=os.Remove(launcherPath);err!=nil{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_RESTORE_FAILED")}
-		} else if !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
+		}
 	}
-	engineRoot:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
+	engineRoot=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
 	for rel:=range receipt.EngineFiles {
 		file,_:=visualNovelResolveUnderRoot(engineRoot,rel)
 		_ = os.Remove(file)
