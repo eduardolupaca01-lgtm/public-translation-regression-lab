@@ -8,6 +8,7 @@ on:
       - "servidor_v2/tools/verify_visual_novel_package.py"
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - "servidor_v2/tools/apply_visual_novel_pack.py"
+      - "servidor_v2/tools/apply_visual_novel_worker.py"
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
       - ".github/workflows/visual-novel-maker.yml"
       - "servidor_v2/worker/IATraductora.py"
@@ -72,8 +73,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Check OPUS worker Python syntax
-        run: python -m py_compile worker/IATraductora.py
+      - name: Check OPUS worker overlay and Python syntax
+        run: python -m py_compile tools/apply_visual_novel_worker.py worker/IATraductora.py
       - name: Test VNM live bridge hooks and preservation rules
         run: node --test worker/visual_novel_live.test.cjs
       - name: Check VNM bridge JavaScript syntax
