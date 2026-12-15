@@ -11,6 +11,8 @@ on:
       - "servidor_v2/worker/visual_novel_live.js"
       - "servidor_v2/worker/visual_novel_live.test.cjs"
       - "servidor_v2/cmd/servidor/visual_novel.go"
+      - "servidor_v2/cmd/servidor/visual_novel_install.go"
+      - "servidor_v2/cmd/servidor/visual_novel_install_test.go"
       - "servidor_v2/cmd/servidor/visual_novel_test.go"
       - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
       - "servidor_v2/cmd/servidor/ui_windows.go"
@@ -63,6 +65,8 @@ jobs:
         run: node --check worker/visual_novel_live.js
       - name: Run Visual Novel Maker detector regressions
         run: go test ./cmd/servidor/visual_novel.go ./cmd/servidor/visual_novel_test.go -count=1 -v
+      - name: Test safe Visual Novel loader and filesystem install primitives
+        run: go test ./cmd/servidor/visual_novel.go ./cmd/servidor/visual_novel_install.go ./cmd/servidor/visual_novel_install_test.go -count=1 -v
       - name: Compile Windows GUI host
         if: runner.os == 'Windows'
         run: go build -o "$env:RUNNER_TEMP/visual-novel-ui-smoke.exe" ./cmd/servidor
