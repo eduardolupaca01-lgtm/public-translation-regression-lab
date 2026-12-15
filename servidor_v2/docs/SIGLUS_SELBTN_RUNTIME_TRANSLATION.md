@@ -102,3 +102,20 @@ The real Rewrite capture showed that the dialogue renderer and GDI/Uniscribe rou
 The FindSelbtnBuilder scanner identifies the SELBTN vector<moji>::push_back call site, finds its containing function, and validates the string argument, the ret 0x30 cleanup, and the print/ruby/name/msgsel/selbtn call-site distribution. For the supplied SiglusEngine_SteamEN.exe, the audit values are builder RVA 0x1B4DC0, push call-site RVA 0x1B4F16, and push_back RVA 0x1B5B50. The runtime does not use fixed addresses: it installs the detour only when the signature is unique and all structural checks pass.
 
 The detour receives each option label before glyph creation and passes a temporary MSVC string to the original builder. The two confirmed labels may wait up to 6 seconds only while their request is pending in the shared LIVE queue; if OPUS does not return a translation within that bound, the source is preserved. All remaining builder arguments are forwarded unchanged. The selection index, order, event action, and Scene*.pck bytes are not modified.
+
+
+## SteamEN: causa exacta del rechazo de la firma SELBTN
+
+La revisión binaria del `SiglusEngine_SteamEN.exe` adjuntado encontró por qué el hook específico no llegaba a instalarse. La firma del constructor SELBTN era única y coincidían el argumento `std::wstring`, la limpieza de pila `ret 0x30` y el destino de `vector<moji>::push_back`. El rechazo estaba en el mapa de roles: el patrón de impresión solo reconocía `8d 8b` (base EBX), pero el caller real usa `8d 8e` (base ESI) en el callsite VA `0x5DF346`. El resultado era `print_calls=0`, `other_calls=1` y `glyph_vector_push_role_map_mismatch`; por eso F10 informaba hook SELBTN no confirmado y cero llamadas/detectados/mostrados.
+
+La corrección reconoce únicamente las dos formas exactas verificadas (EBX y ESI), sin relajar la regla de unicidad ni aceptar callsites desconocidos. Al volver a analizar el PE aportado, el mapa queda: ruby=2, name=1, msgsel=1, selbtn=1, print=1, other=0. La firma SELBTN única permanece en VA `0x5B4F16`, dentro del constructor VA `0x5B4DC0`, con `push_back` VA `0x5B5B50`.
+
+Se añadió una regresión `rewrite_selbtn_builder_accepts_esi_print_caller`; las formas EBX y ESI se aceptan, mientras que las pruebas negativas de firma ambigua, llamada desconocida y caller de impresión ausente siguen rechazando el hook.
+
+## DLL actualizada y actualización segura
+
+La DLL del paquete instalado que se adjuntó tenía SHA-256 `a504ef5a2ab4675868939e94bf7ed3be3b157ed58e6b3fd827d850dad6c700fb`. La DLL nativa recién compilada con la corrección tiene SHA-256 `752ee176ea85681fa28d93c6a584a6e4be34095a4c3c7d837aaaf9df4aebf9b4` (artefacto `SIGLUS-LIVE-x86-native-adapter`, ID `16826336888`). Cambiar solo el EXE no sustituye el DLL que ya está instalado en el juego.
+
+El recibo instalado adjunto tiene el runtime fingerprint anterior `7d38167d7b5de7cd945ee1cdfe72c49ea5fe83dbf81d11782f63aa853db8b304`. La política de instalación exige restaurar primero una versión cuyo runtime fingerprint sea distinto: con el juego cerrado, ejecutar **Restaurar SIGLUS LIVE** en el Servidor anterior y luego instalar desde el nuevo Servidor. Esto permite retirar solo los archivos que coincidan con sus hashes del recibo; no se debe borrar manualmente el DLL, el recibo ni los respaldos.
+
+La aceptación dentro del juego sigue siendo F10 con el hook SELBTN confirmado y, en la escena que contiene las dos opciones verificadas, dos llamadas, dos textos detectados y dos traducciones mostradas. La aprobación del compilador no sustituye esa comprobación visual.
