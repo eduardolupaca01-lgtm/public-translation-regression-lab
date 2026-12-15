@@ -4,6 +4,7 @@ package main
 
 import (
 	"path/filepath"
+	"os"
 	"unsafe"
 )
 
@@ -12,7 +13,8 @@ func iaCreateVisualNovelControls(ui *iaUI) {
 	ui.visualNovelInfo = iaControl(h, "STATIC", "1. Selecciona el EXE de una copia cerrada de Visual Novel Maker:", 0, 230, 187, 780, 34, 0)
 	ui.visualNovelInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
 	ui.visualNovelBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdVisualNovelBrowse)
-	ui.visualNovelInspect = iaControl(h, "BUTTON", "2. VERIFICAR MOTOR", 0, 230, 302, 250, 59, iaCmdVisualNovelInspect)
+	ui.visualNovelInspect = iaControl(h, "BUTTON", "2. VERIFICAR MOTOR", 0, 230, 302, 190, 59, iaCmdVisualNovelInspect)
+	ui.visualNovelInstall = iaControl(h, "BUTTON", "INSTALAR IA", 0, 430, 302, 190, 59, iaCmdVisualNovelInstall)
 	ui.visualNovelCheck = iaControl(h, "BUTTON", "ESTADO IA", 0, 490, 302, 230, 59, iaCmdVisualNovelStatus)
 	ui.visualNovelRestore = iaControl(h, "BUTTON", "RESTAURAR", 0, 730, 302, 282, 59, iaCmdVisualNovelRestore)
 	ui.visualNovelLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
@@ -37,7 +39,7 @@ func iaVisualNovelLog(ui *iaUI, line string) {
 
 func iaRefreshVisualNovel(ui *iaUI) {
 	active := ui.visualNovelActive && !ui.busy
-	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInspect, ui.visualNovelCheck, ui.visualNovelRestore} {
+	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInspect, ui.visualNovelInstall, ui.visualNovelCheck, ui.visualNovelRestore} {
 		if handle == 0 {
 			continue
 		}
@@ -149,3 +151,36 @@ func iaVisualNovelRestore(ui *iaUI) {
 	}()
 }
 
+
+func iaVisualNovelInstall(ui *iaUI) {
+	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile=="" { return }
+	yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(
+		ui.hwnd,
+		uintptr(unsafe.Pointer(iaUTF16("Instalará el adaptador Visual Novel y los modelos OPUS en la copia seleccionada. Cierra completamente el juego antes de continuar. Se guardará una copia de index.html para poder restaurarlo. ¿Continuar?"))),
+		uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Visual Novel"))),
+		0x24|0x100,
+	)
+	if yes!=6{return}
+	ui.busy=true
+	iaRefreshVisualNovel(ui)
+	iaVisualNovelLog(ui,"[IA_VISUAL_NOVEL_INSTALL_STARTED] Verificando paquete y modelos OPUS...")
+	gameExe:=ui.visualNovelFile
+	go func(){
+		result:="IA_VISUAL_NOVEL_INSTALL_FAILED"
+		defer func(){
+			ui.mu.Lock()
+			ui.visualNovelLogText += "\r\n["+result+"]"
+			ui.mu.Unlock()
+			iaPostMessage.Call(ui.hwnd,iaWMVisualNovelDone,0,0)
+		}()
+		serverExe,err:=os.Executable()
+		if err!=nil{result="IA_VISUAL_NOVEL_SERVER_EXE_UNAVAILABLE";return}
+		pkg,err:=readPackage(serverExe)
+		if err!=nil{result=iaSafeInstallCode(err.Error());return}
+		defer pkg.Close()
+		detection,err:=detectVisualNovelMaker(gameExe)
+		if err!=nil{result=iaSafeInstallCode(err.Error());return}
+		if err=visualNovelInstallPackage(detection.Root,pkg);err!=nil{result=iaSafeInstallCode(err.Error());return}
+		result="IA_VISUAL_NOVEL_INSTALLED_WORKER_READY"
+	}()
+}
