@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -46,12 +47,17 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 		"models/opus_en_es/config.json","models/opus_en_es/shared_vocabulary.json",
 		"models/opus_en_es/source_vocabulary.json","models/opus_en_es/target_vocabulary.json","models/opus_en_es/OPUS_LICENSE.txt"}
 	for _,name:=range required {
+		if name=="IATraductora.exe" { continue }
 		expected:=manifest[name]
 		file:=filepath.Join(engine,filepath.FromSlash(name))
 		data,e:=visualNovelRegularNoLink(file,256<<20)
 		if e!=nil || len(expected)!=64 || visualNovelSHA256(data)!=expected {
 			return false,errors.New("IA_VISUAL_NOVEL_OWNED_ASSET_CHANGED")
 		}
+	}
+	worker,workerErr:=visualNovelRegularNoLink(filepath.Join(engine,"IATraductora.exe"),256<<20)
+	if workerErr!=nil || !bytes.HasPrefix(worker,[]byte("MZ")) {
+		return false,errors.New("IA_VISUAL_NOVEL_OWNED_WORKER_INVALID")
 	}
 	return true,nil
 }
@@ -89,6 +95,20 @@ func visualNovelInstallPackage(gameRoot string, pkg *packageReader) error {
 		engine:=filepath.Join(gameRoot,"IA Traductora",".local","VisualNovel","engine")
 		if _,statErr:=os.Lstat(engine);os.IsNotExist(statErr) {
 			if _,err=visualNovelExtractWorkerAssets(gameRoot,assets,pkg.manifest.Files);err!=nil{return err}
+		} else {
+			workerPath:=filepath.Join(engine,"IATraductora.exe")
+			current,e:=visualNovelRegularNoLink(workerPath,256<<20)
+			if e!=nil || !bytes.HasPrefix(current,[]byte("MZ")) { return errors.New("IA_VISUAL_NOVEL_OWNED_WORKER_INVALID") }
+			if visualNovelSHA256(current)!=pkg.manifest.Files["IATraductora.exe"] {
+				tmp:=workerPath+".vnm-update.tmp"
+				old:=workerPath+".vnm-update.old"
+				if _,e=os.Lstat(tmp);!os.IsNotExist(e){return errors.New("IA_VISUAL_NOVEL_WORKER_UPDATE_TEMP_EXISTS")}
+				if _,e=os.Lstat(old);!os.IsNotExist(e){return errors.New("IA_VISUAL_NOVEL_WORKER_UPDATE_BACKUP_EXISTS")}
+				if e=visualNovelWriteExclusive(tmp,assets["IATraductora.exe"],0600);e!=nil{return e}
+				if e=os.Rename(workerPath,old);e!=nil{_ = os.Remove(tmp);return errors.New("IA_VISUAL_NOVEL_WORKER_UPDATE_STAGE_FAILED")}
+				if e=os.Rename(tmp,workerPath);e!=nil{_ = os.Rename(old,workerPath);_ = os.Remove(tmp);return errors.New("IA_VISUAL_NOVEL_WORKER_UPDATE_FAILED")}
+				_ = os.Remove(old)
+			}
 		}
 		return nil
 	}
