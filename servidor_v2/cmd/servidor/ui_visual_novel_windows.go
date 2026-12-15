@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
