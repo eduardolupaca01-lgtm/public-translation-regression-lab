@@ -75,6 +75,9 @@ const(
     iaCmdMenuSRPG=306
     iaCmdMenuSiglus=307
     iaCmdMenuMore=308
+    iaCmdMenuVisualNovel=309
+    iaCmdVisualNovelBrowse=130
+    iaCmdVisualNovelInspect=131
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -178,6 +181,10 @@ type iaUI struct{
     siglusActive bool
     siglusInfo,siglusInput,siglusBrowse,siglusInstall,siglusStatusBtn,siglusRestore,siglusLogs,siglusStatus uintptr
     siglusFile,siglusLogText,siglusProgress,siglusResult string
+    visualNovelBtn uintptr
+    visualNovelActive bool
+    visualNovelInfo,visualNovelInput,visualNovelBrowse,visualNovelInspect,visualNovelLogs,visualNovelStatus uintptr
+    visualNovelFile,visualNovelLogText string
     srpgActive bool
     srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
     srpgFile,srpgLogText,srpgResult string
@@ -212,7 +219,7 @@ var iaCurrentUI iaUI
 
 // The first five engines stay visible. The + control expands the independent
 // Flash, SRPG and SIGLUS pages; it never routes to RPG or to another engine.
-var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS"}
+var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS","VISUAL NOVEL"}
 
 type iaEngineMenuItem struct {
     Label string
@@ -226,6 +233,7 @@ func iaEngineMenuLayout() []iaEngineMenuItem {
     // All established engines remain in their original order in column two.
     return []iaEngineMenuItem{
         {Label:"SIGLUS",X:20,Y:127,Width:160,Height:54,Command:iaCmdMenuSiglus},
+        {Label:"VISUAL NOVEL",X:20,Y:197,Width:160,Height:54,Command:iaCmdMenuVisualNovel},
         {Label:"REN'PY",X:200,Y:127,Width:160,Height:54,Command:iaCmdMenuRenpy},
         {Label:"RPG",X:200,Y:197,Width:160,Height:54,Command:iaCmdMenuRPG},
         {Label:"WEB",X:200,Y:267,Width:160,Height:54,Command:iaCmdMenuWEB},
@@ -658,6 +666,12 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.srpgBtn{iaSwitchProgram(ui,6)}
         case iaCmdMenuSiglus:
             if lparam==ui.siglusBtn{iaSwitchProgram(ui,7)}
+        case iaCmdMenuVisualNovel:
+            if lparam==ui.visualNovelBtn{iaSwitchProgram(ui,8)}
+        case iaCmdVisualNovelBrowse:
+            if lparam==ui.visualNovelBrowse&&ui.visualNovelActive&&!ui.busy{iaVisualNovelSelect(ui)}
+        case iaCmdVisualNovelInspect:
+            if lparam==ui.visualNovelInspect&&ui.visualNovelActive&&!ui.busy{iaVisualNovelInspect(ui)}
         case iaCmdRenpyBrowse:
             if lparam==ui.renpyBrowse&&ui.renpyActive&&!ui.busy{iaRenpySelect(ui)}
         case iaCmdRenpyInstall:
@@ -908,6 +922,7 @@ func iaCreateEngineMenu(ui *iaUI) {
         handle:=iaControl(h,"BUTTON",item.Label,style,item.X,item.Y,item.Width,item.Height,item.Command)
         switch item.Label{
         case "SIGLUS":ui.siglusBtn=handle
+        case "VISUAL NOVEL":ui.visualNovelBtn=handle
         case "REN'PY":ui.renpyBtn=handle
         case "RPG":ui.rpgBtn=handle
         case "WEB":ui.webBtn=handle
@@ -966,9 +981,10 @@ func runUI(){
     iaCreateFlashControls(ui)
     iaCreateSRPGControls(ui)
     iaCreateSiglusControls(ui)
+    iaCreateVisualNovelControls(ui)
     iaRefreshEngineMenu(ui)
     iaSwitchSection(ui,false)
-    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG y SIGLUS. Menú de dos columnas; cada motor conserva su página independiente.")
+    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG, SIGLUS y Visual Novel Maker (detección inicial). Menú de dos columnas; cada motor conserva su página independiente.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
     var msg iaMsg
     for {
@@ -976,7 +992,7 @@ func runUI(){
         if int32(success)<=0{break}
         // F10 is local to this UI message loop. No global hotkey,
         // hooks, process injection, or interception inside a game.
-        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive{
+        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive{
             if msg.LParam&(1<<30)==0{
                 iaUser32.NewProc("MessageBoxW").Call(hwnd,uintptr(unsafe.Pointer(iaUTF16(ui.jsonSummary))),uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Estado JSON"))),0x40)
             }
