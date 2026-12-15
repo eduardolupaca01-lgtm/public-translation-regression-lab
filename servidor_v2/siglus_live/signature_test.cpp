@@ -369,6 +369,22 @@ int main() {
                       selbtn_builder_scan.stack_bytes == 0x30,
                       "rewrite_selbtn_builder_signature_and_x86_abi");
 
+    // The supplied Rewrite SteamEN PE keeps the add_msg print receiver in ESI,
+    // while the earlier fixture covered the EBX variant. Both are valid forms
+    // of the same print-call role and must reach the same verified SELBTN hook.
+    auto selbtn_builder_esi_print = SelbtnBuilderFixture();
+    selbtn_builder_esi_print[0x300 + 8] = 0x8e;
+    std::vector<CodeRange> selbtn_builder_esi_ranges{
+        {0, selbtn_builder_esi_print.data(), selbtn_builder_esi_print.size()}
+    };
+    const auto selbtn_builder_esi_scan =
+        FindSelbtnBuilder(selbtn_builder_esi_ranges, add_msg_for_selbtn);
+    failures += Check(selbtn_builder_esi_scan.ok &&
+                      selbtn_builder_esi_scan.builder_rva == 0x501 &&
+                      selbtn_builder_esi_scan.selbtn_push_call_rva == 0x613 &&
+                      selbtn_builder_esi_scan.stack_bytes == 0x30,
+                      "rewrite_selbtn_builder_accepts_esi_print_caller");
+
     auto ambiguous_selbtn_builder = selbtn_builder;
     std::memcpy(ambiguous_selbtn_builder.data() + 0x1600,
                 ambiguous_selbtn_builder.data() + 0x600, 24);
