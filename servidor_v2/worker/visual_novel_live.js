@@ -89,8 +89,8 @@
   function translateOne(value) { return translateBatch([value])[0]; }
 
   function patchMessage() {
-    var proto = root.gs && root.gs.Component_MessageBehavior &&
-      root.gs.Component_MessageBehavior.prototype;
+    var proto = root.vn && root.vn.Component_MessageBehavior &&
+      root.vn.Component_MessageBehavior.prototype;
     if (!proto || typeof proto.showMessage !== "function" || proto.showMessage.__iaVnm) return false;
     var original = proto.showMessage;
     function wrapped(sender, params) {
@@ -115,8 +115,8 @@
   }
 
   function patchChoices() {
-    var proto = root.Component_GameSceneBehavior &&
-      root.Component_GameSceneBehavior.prototype;
+    var proto = root.vn && root.vn.Component_GameSceneBehavior &&
+      root.vn.Component_GameSceneBehavior.prototype;
     if (!proto || typeof proto.showChoices !== "function" || proto.showChoices.__iaVnm) return false;
     var original = proto.showChoices;
     function wrapped(callback) {
