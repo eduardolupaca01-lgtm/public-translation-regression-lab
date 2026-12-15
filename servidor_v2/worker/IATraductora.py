@@ -1391,7 +1391,7 @@ class Service:
         self.cache=OrderedDict()
         self.lock=threading.Lock()
         self.inference_lock=threading.RLock()
-        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")
+        self.memory=TranslationMemory(self.game)
 
     def translate(self,lang,text):
         with self.inference_lock:
