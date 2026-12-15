@@ -106,12 +106,7 @@ def apply():
         "IA_VISUAL_NOVEL_CACHE_NAMESPACE_ANCHOR_MISMATCH",
     )
 
-    source = once(
-        source,
-        '    if str(error) in allowed:return str(error)\n',
-        '    if str(error) in allowed:return str(error)\n    if re.fullmatch(r"IA_VISUAL_NOVEL_[A-Z0-9_]{1,64}",str(error)):return str(error)\n',
-        "IA_VISUAL_NOVEL_SAFE_DIAGNOSTIC_ANCHOR_MISMATCH",
-    )
+
 
     source = once(
         source,
@@ -120,11 +115,13 @@ def apply():
         "IA_VISUAL_NOVEL_SESSION_READY_ANCHOR_MISMATCH",
     )
 
+
+
     source = once(
         source,
-        '        code=safe_startup_code(exc)\n        write_startup_code(args.diagnostic_file,code)\n',
-        '        code=safe_startup_code(exc)\n        write_startup_code(args.diagnostic_file,code)\n        if args.visual_novel_root is not None:\n            sys.stderr.write(code+"\\n")\n            sys.stderr.flush()\n',
-        "IA_VISUAL_NOVEL_ERROR_LOG_ANCHOR_MISMATCH",
+        "        code=safe_startup_code(exc)\n        write_startup_code(args.diagnostic_file,code)\n",
+        "        code=safe_startup_code(exc)\n        if args.visual_novel_root is not None and re.fullmatch(r\"IA_VISUAL_NOVEL_[A-Z0-9_]{1,64}\",str(exc)): code=str(exc)\n        write_startup_code(args.diagnostic_file,code)\n        if args.visual_novel_root is not None:\n            sys.stderr.write(code+\"\\n\")\n            sys.stderr.flush()\n",
+        "IA_VISUAL_NOVEL_ERROR_DIAGNOSTIC_ANCHOR_MISMATCH",
     )
 
     WORKER.write_text(source, encoding="utf-8", newline="\n")
