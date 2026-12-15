@@ -61,3 +61,22 @@ The supplied `SCRIPTS.js` shows the following VNM choice lifecycle:
 This confirms that translation must change only each choice's display text. The adapter must not reconstruct the choice object, reorder its array, change `action`, change the enabled/default flags, or replace the `selectionAccept` callback.
 
 The dialogue path is similarly confirmed: `Component_MessageBehavior.showMessage` normalizes the incoming text through `lcsm`, appends it to the message state, stores the original message record, and calls `Component_TextRenderer.drawFormattedText`. The renderer supports VNM formatting codes and placeholders. A future bridge must account for this path and avoid inserting a translation twice into the accumulated `this.message` state.
+
+
+## Source-level verification against the uploaded `SCRIPTS.js` (15 Dec 2026)
+
+The uploaded game files were reopened directly. `package.json` identifies the app as "Goth Stepmom - Party Time!" with `main: index.html` and Chromium arguments. `index.html` loads the exact VNM runtime files `data/ENGINE.js`, `data/lib/boot.js`, and `data/SCRIPTS.js`.
+
+The source begins by declaring `window.vn = {}`, and the message class is assigned to that namespace. The correct runtime path is therefore:
+- `window.vn.Component_MessageBehavior.prototype.showMessage`
+- `window.vn.Component_GameSceneBehavior.prototype.showChoices`
+
+The choice list is read from `SceneManager.scene.choices` (also exposed through `GameTemp.accessors("choices")`). This replaces the earlier speculative instance-property lookup; the bridge and Node fixture now use the verified scene-level choice array.
+
+`showMessage` appends `lcsm(params.message)` to the accumulated message state before adding the record. Translation must be applied to the incoming display payload exactly once; it must not replay `showMessage` or mutate an existing accumulated message. Choice records must be mutated only at `text`, preserving `action`, `index`, `isSelected`, `isDefault`, `isEnabled`, and `dstRect`.
+
+### Blocking integration issue before packaging
+
+The current bridge prototype uses synchronous XHR to preserve the synchronous VNM call path. This can block the NW.js render thread during OPUS inference and is **not acceptable as the production runtime**. The production bridge must use a bounded asynchronous request/response queue, preserve message/choice call ordering, and define safe timeout/fallback behavior without blocking the render thread. Node tests must cover queue ordering, duplicate suppression, timeout, cancellation on scene transition, and action preservation.
+
+Accordingly, the prototype is not bundled or enabled by the installer. A production EXE build must wait for the asynchronous bridge, worker launch mode, transactional install/restore, packaging tests, and a real Windows game acceptance run.
