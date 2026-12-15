@@ -80,3 +80,27 @@ func TestVisualNovelRestoreRefusesModifiedLoader(t *testing.T) {
 	got,_ := os.ReadFile(filepath.Join(root,"index.html"))
 	if string(got)!="user edit" { t.Fatal("modified loader was overwritten") }
 }
+
+func TestVisualNovelExtractWorkerAssetsChecksPinsAndDoesNotOverwrite(t *testing.T) {
+	root := t.TempDir()
+	worker := append([]byte("MZ"), make([]byte, 2048)...)
+	assets := map[string][]byte{"IATraductora.exe":worker}
+	manifest := map[string]string{}
+	models := []string{"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm","models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm"}
+	for i,name := range models { assets[name]=[]byte{byte(i+1),byte(i+2),byte(i+3)}; manifest[name]=hash(assets[name]) }
+	engine,err:=visualNovelExtractWorkerAssets(root,assets,manifest)
+	if err!=nil { t.Fatal(err) }
+	for _,name:=range append([]string{"IATraductora.exe"},models...) {
+		if _,err:=os.Stat(filepath.Join(engine,filepath.FromSlash(name)));err!=nil { t.Fatalf("missing %s: %v",name,err) }
+	}
+	if _,err:=visualNovelExtractWorkerAssets(root,assets,manifest);err==nil { t.Fatal("existing engine directory overwritten") }
+}
+func TestVisualNovelExtractWorkerAssetsRejectsBadModelHash(t *testing.T) {
+	root:=t.TempDir()
+	assets:=map[string][]byte{"IATraductora.exe":append([]byte("MZ"),make([]byte,2048)...)}
+	manifest:=map[string]string{}
+	models:=[]string{"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm","models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm"}
+	for _,name:=range models { assets[name]=[]byte("model"); manifest[name]=strings.Repeat("0",64) }
+	if _,err:=visualNovelExtractWorkerAssets(root,assets,manifest);err==nil { t.Fatal("bad model hash accepted") }
+	if _,err:=os.Stat(filepath.Join(root,"IA Traductora",".local","VisualNovel","engine"));!os.IsNotExist(err){t.Fatal("partial engine directory remains")}
+}
