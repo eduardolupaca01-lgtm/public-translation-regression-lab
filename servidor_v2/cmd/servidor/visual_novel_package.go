@@ -38,13 +38,18 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 	} else if err!=nil {
 		return false,errors.New("IA_VISUAL_NOVEL_ENGINE_PATH_INVALID")
 	}
-	for name,expected:=range manifest {
-		if name=="visual-novel/visual_novel_live.js" { continue }
-		relative:=name
-		if name=="IATraductora.exe" { relative=name }
-		file:=filepath.Join(engine,filepath.FromSlash(relative))
+	required:=[]string{"IATraductora.exe",
+		"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
+		"models/opus_ja_es/config.json","models/opus_ja_es/shared_vocabulary.json",
+		"models/opus_ja_es/source_vocabulary.json","models/opus_ja_es/target_vocabulary.json","models/opus_ja_es/OPUS_LICENSE.txt",
+		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
+		"models/opus_en_es/config.json","models/opus_en_es/shared_vocabulary.json",
+		"models/opus_en_es/source_vocabulary.json","models/opus_en_es/target_vocabulary.json","models/opus_en_es/OPUS_LICENSE.txt"}
+	for _,name:=range required {
+		expected:=manifest[name]
+		file:=filepath.Join(engine,filepath.FromSlash(name))
 		data,e:=visualNovelRegularNoLink(file,256<<20)
-		if e!=nil || visualNovelSHA256(data)!=expected {
+		if e!=nil || len(expected)!=64 || visualNovelSHA256(data)!=expected {
 			return false,errors.New("IA_VISUAL_NOVEL_OWNED_ASSET_CHANGED")
 		}
 	}
