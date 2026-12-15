@@ -442,8 +442,13 @@ inline SelbtnBuilderScanResult FindSelbtnBuilder(
     static const Pattern stack_cleanup = ParsePattern("c2 30 00");
     static const Pattern ruby_push = ParsePattern(
         "c6 85 ?? ?? ff ff 01");
-    static const Pattern print_push = ParsePattern(
+    // The add_msg print caller uses EBX in one build and ESI in the
+    // supplied SteamEN executable. Keep both exact forms; do not broaden
+    // the match to arbitrary callers.
+    static const Pattern print_push_ebx = ParsePattern(
         "8d 85 ?? ?? ff ff 50 8d 8b ?? ?? 00 00");
+    static const Pattern print_push_esi = ParsePattern(
+        "8d 85 ?? ?? ff ff 50 8d 8e ?? ?? 00 00");
     static const Pattern name_push = ParsePattern(
         "8d 8f ?? ?? 00 00 8d 85 ?? ?? ff ff 50");
     static const Pattern msgsel_push = ParsePattern(
@@ -565,7 +570,8 @@ inline SelbtnBuilderScanResult FindSelbtnBuilder(
                 ++name_calls;
             } else if (TailMatches(range, i, msgsel_push)) {
                 ++msgsel_calls;
-            } else if (TailMatches(range, i, print_push)) {
+            } else if (TailMatches(range, i, print_push_ebx) ||
+                       TailMatches(range, i, print_push_esi)) {
                 const std::uint32_t call_rva =
                     range.rva + static_cast<std::uint32_t>(i);
                 if (call_rva >= add_msg_scan.add_msg_rva &&
