@@ -1,0 +1,48 @@
+name: Visual Novel Maker adapter gate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "servidor_v2/cmd/servidor/visual_novel.go"
+      - "servidor_v2/cmd/servidor/visual_novel_test.go"
+      - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
+      - "servidor_v2/cmd/servidor/ui_windows.go"
+      - "servidor_v2/cmd/servidor/ui_renpy_windows.go"
+      - "servidor_v2/docs/VISUAL_NOVEL_MAKER_ADAPTER_PLAN.md"
+      - ".github/workflows/visual-novel-maker.yml"
+  push:
+    branches: ["feature/visual-novel-maker-adapter-20261214"]
+    paths:
+      - "servidor_v2/cmd/servidor/visual_novel.go"
+      - "servidor_v2/cmd/servidor/visual_novel_test.go"
+      - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
+      - "servidor_v2/cmd/servidor/ui_windows.go"
+      - "servidor_v2/cmd/servidor/ui_renpy_windows.go"
+      - ".github/workflows/visual-novel-maker.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  detector-and-runtime-profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.23.0"
+          cache: true
+          cache-dependency-path: servidor_v2/go.mod
+      - name: Run Visual Novel Maker detector regressions
+        run: go test ./cmd/servidor -run "^TestVisualNovelMaker" -count=1 -v
+      - name: Compile Windows GUI host
+        if: runner.os == 'Windows'
+        run: go test ./cmd/servidor -run "^TestVisualNovelMaker" -count=1
