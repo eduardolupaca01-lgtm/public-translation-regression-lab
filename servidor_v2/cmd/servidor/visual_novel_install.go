@@ -28,6 +28,7 @@ type visualNovelInstallReceipt struct {
 	BackupPath string
 	GameEXE string
 	LauncherSHA256 string
+	EngineFiles map[string]string
 }
 
 // visualNovelInjectLoader is a pure transformation. It refuses ambiguous or
@@ -236,6 +237,20 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 	if err != nil || visualNovelSHA256(backup) != receipt.OriginalSHA256 {
 		return errors.New("IA_VISUAL_NOVEL_BACKUP_SHA_INVALID")
 	}
+	launcherPath:=filepath.Join(root,"Visual Novel IA.exe")
+	if receipt.LauncherSHA256!="" {
+		launcher,readErr:=visualNovelRegularNoLink(launcherPath,16<<20)
+		if readErr==nil && visualNovelSHA256(launcher)!=receipt.LauncherSHA256 { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_CHANGED_NO_RESTORE") }
+		if readErr!=nil && !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
+	}
+	engineRoot:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
+	for rel,want:=range receipt.EngineFiles {
+		if filepath.IsAbs(rel) || filepath.Clean(rel)!=rel || want=="" || len(want)!=64 { return errors.New("IA_VISUAL_NOVEL_ENGINE_RECEIPT_INVALID") }
+		file,resolveErr:=visualNovelResolveUnderRoot(engineRoot,rel)
+		if resolveErr!=nil { return resolveErr }
+		data,readErr:=visualNovelRegularNoLink(file,256<<20)
+		if readErr!=nil || visualNovelSHA256(data)!=want { return errors.New("IA_VISUAL_NOVEL_ENGINE_FILE_CHANGED_NO_RESTORE") }
+	}
 	tmp := loaderPath + ".ia-vnm.restore.tmp"
 	if err := visualNovelWriteExclusive(tmp, backup, 0600); err != nil { return err }
 	if err := os.Rename(tmp, loaderPath); err != nil { _ = os.Remove(tmp); return errors.New("IA_VISUAL_NOVEL_RESTORE_PUBLISH_FAILED") }
@@ -247,6 +262,12 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 			if err=os.Remove(launcherPath);err!=nil{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_RESTORE_FAILED")}
 		} else if !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
 	}
+	engineRoot:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
+	for rel:=range receipt.EngineFiles {
+		file,_:=visualNovelResolveUnderRoot(engineRoot,rel)
+		_ = os.Remove(file)
+	}
+	for _,dir:=range []string{filepath.Join(engineRoot,"models","opus_ja_es"),filepath.Join(engineRoot,"models","opus_en_es"),filepath.Join(engineRoot,"models"),engineRoot,filepath.Dir(engineRoot)} { _ = os.Remove(dir) }
 	_ = os.Remove(receiptPath)
 	bridgeDir := filepath.Join(root, "data", "IATraductora")
 	for _, name := range []string{"visual_novel_live.js", "bridge.json"} {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // visualNovelVerifyOwnedInstall validates the receipt, loader, backup, bridge,
@@ -14,6 +15,27 @@ func mustVisualNovelRelative(root, filename string) string {
 	rel, err := filepath.Rel(root, filename)
 	if err != nil { return "" }
 	return rel
+}
+
+func visualNovelRecordEngineOwnership(root string, assets map[string][]byte) error {
+	receiptPath:=filepath.Join(root,visualNovelReceiptName)
+	raw,err:=visualNovelRegularNoLink(receiptPath,16<<10)
+	if err!=nil{return errors.New("IA_VISUAL_NOVEL_RECEIPT_MISSING_OR_INVALID")}
+	var receipt visualNovelInstallReceipt
+	if json.Unmarshal(raw,&receipt)!=nil{return errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID")}
+	engine:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
+	receipt.EngineFiles=make(map[string]string,len(assets))
+	for name,expected:=range assets {
+		if name=="visual-novel/visual_novel_live.js" || strings.HasPrefix(name,"visual-novel/") { continue }
+		if filepath.IsAbs(name)||filepath.Clean(name)!=name||strings.Contains(name,"..") { return errors.New("IA_VISUAL_NOVEL_ENGINE_ASSET_PATH_INVALID") }
+		file,resolveErr:=visualNovelResolveUnderRoot(engine,name)
+		if resolveErr!=nil{return resolveErr}
+		data,readErr:=visualNovelRegularNoLink(file,256<<20)
+		if readErr!=nil||visualNovelSHA256(data)!=visualNovelSHA256(expected){return errors.New("IA_VISUAL_NOVEL_ENGINE_ASSET_SHA_INVALID")}
+		receipt.EngineFiles[name]=visualNovelSHA256(expected)
+	}
+	updated,err:=json.Marshal(receipt);if err!=nil{return errors.New("IA_VISUAL_NOVEL_RECEIPT_ENCODE_FAILED")}
+	return os.WriteFile(receiptPath,updated,0600)
 }
 
 func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manifest map[string]string) (bool, error) {
@@ -154,6 +176,7 @@ func visualNovelInstallPackage(gameRoot, gameEXE string, pkg *packageReader) err
 				_ = os.Remove(old)
 			}
 		}
+		if err=visualNovelRecordEngineOwnership(gameRoot,assets);err!=nil{return err}
 		return nil
 	}
 	bridge:=assets["visual-novel/visual_novel_live.js"]
@@ -183,5 +206,6 @@ func visualNovelInstallPackage(gameRoot, gameEXE string, pkg *packageReader) err
 			return errors.New("IA_VISUAL_NOVEL_INSTALL_VERIFY_FAILED")
 		}
 	}
+	if err=visualNovelRecordEngineOwnership(gameRoot,assets);err!=nil{return err}
 	return nil
 }
