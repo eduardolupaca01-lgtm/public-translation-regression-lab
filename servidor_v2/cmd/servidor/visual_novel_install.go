@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
