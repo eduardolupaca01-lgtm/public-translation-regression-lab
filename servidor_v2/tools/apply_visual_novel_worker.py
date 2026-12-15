@@ -108,8 +108,8 @@ def apply():
 
     source = once(
         source,
-        '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
-        '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS|VISUAL_NOVEL)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
+        '    if str(error) in allowed:return str(error)\n',
+        '    if str(error) in allowed:return str(error)\n    if re.fullmatch(r"IA_VISUAL_NOVEL_[A-Z0-9_]{1,64}",str(error)):return str(error)\n',
         "IA_VISUAL_NOVEL_SAFE_DIAGNOSTIC_ANCHOR_MISMATCH",
     )
 
@@ -122,8 +122,8 @@ def apply():
 
     source = once(
         source,
-        '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore:\n            # Emit only a stable diagnostic code; never print paths, model\n            # configuration, or extracted game dialogue to the console pipe.\n            sys.stderr.write(code+"\\n")\n            sys.stderr.flush()',
-        '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore or args.visual_novel_root is not None:\n            # Emit only a stable diagnostic code; never print paths, model\n            # configuration, or extracted game dialogue to the console pipe.\n            sys.stderr.write(code+"\\n")\n            sys.stderr.flush()',
+        '        code=safe_startup_code(exc)\n        write_startup_code(args.diagnostic_file,code)\n',
+        '        code=safe_startup_code(exc)\n        write_startup_code(args.diagnostic_file,code)\n        if args.visual_novel_root is not None:\n            sys.stderr.write(code+"\\n")\n            sys.stderr.flush()\n',
         "IA_VISUAL_NOVEL_ERROR_LOG_ANCHOR_MISMATCH",
     )
 
