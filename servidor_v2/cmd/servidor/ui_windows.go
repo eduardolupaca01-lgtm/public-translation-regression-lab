@@ -859,8 +859,19 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
     case iaWMVisualNovelDone:
         ui.busy=false
         iaRefreshVisualNovel(ui)
-        iaVisualNovelLog(ui, strings.TrimSpace(ui.visualNovelLogText[strings.LastIndex(ui.visualNovelLogText, "\\r\\n")+2:]))
-        iaSet(ui.visualNovelStatus, "Restauración completada o detenida; revisa el código de diagnóstico.")
+        ui.mu.Lock()
+        logText:=ui.visualNovelLogText
+        ui.mu.Unlock()
+        if ui.visualNovelLogs!=0 {
+            iaSet(ui.visualNovelLogs,logText)
+            iaSendMessage.Call(ui.visualNovelLogs,0x00B1,^uintptr(0),^uintptr(0))
+            iaSendMessage.Call(ui.visualNovelLogs,0x00B7,0,0)
+        }
+        if strings.Contains(logText,"[IA_VISUAL_NOVEL_RESTORED]") {
+            iaSet(ui.visualNovelStatus,"Restauración completada. El index.html original fue recuperado.")
+        } else {
+            iaSet(ui.visualNovelStatus,"Restauración detenida. Revisa el código de diagnóstico.")
+        }
         return 0
     case iaWMGodotDone:
         iaGodotFinish(ui);return 0
