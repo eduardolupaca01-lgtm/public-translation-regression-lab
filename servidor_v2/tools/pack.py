@@ -110,23 +110,13 @@ def unity_ra_assets(folder:Path,out:Path,experimental=False):
  if set(assets)!={"unity-ra/"+ident+".zip" for ident in allowed}:raise RuntimeError("IA_UNITY_RA_PAQUETES_INCOMPLETOS")
  return assets
 
-def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,siglus_worker=None,siglus_cli=None,siglus_license=None,siglus_live_probe=None,siglus_live_hook=None,visual_novel_bridge=None):
+def build(executable:Path,worker:Path,plugin:Path,models:Path,out:Path,*,vxace_helper=None,vxace_plugin=None,web_host_dir=None,rpgxp_launcher=None,rpgxp_plugin=None,json_runtime_dir=None,unity_ra_dir=None,require_unity_ra=False,experimental_unity_ra=False,siglus_worker=None,siglus_cli=None,siglus_license=None,siglus_live_probe=None,siglus_live_hook=None):
  if experimental_unity_ra and (require_unity_ra or unity_ra_dir is None or read_catalog()):raise RuntimeError("IA_UNITY_RA_EXPERIMENTAL_MODE_CONFLICT")
  if not executable.is_file() or not worker.is_file() or not plugin.is_file():
   raise RuntimeError("IA_ARCHIVOS_DE_COMPILACION_INCOMPLETOS")
  if out.resolve() in {executable.resolve(),worker.resolve(),plugin.resolve()}:
   raise RuntimeError("IA_NO_REEMPLAZAR_ORIGINALES")
  files={"IATraductora.exe":worker,"IATraductora.js":plugin}
- if visual_novel_bridge is not None:
-  if (visual_novel_bridge.is_symlink() or not visual_novel_bridge.is_file()
-      or not 0<visual_novel_bridge.stat().st_size<=256*1024
-      or visual_novel_bridge.resolve()==out.resolve()):
-   raise ValueError("IA_VISUAL_NOVEL_BRIDGE_ASSET_INVALIDO")
-  bridge=visual_novel_bridge.read_bytes()
-  if not bridge.startswith(b"(function (root)") or b"ia-visual-novel-live-v1" not in bridge:
-   raise ValueError("IA_VISUAL_NOVEL_BRIDGE_NO_VERIFICADO")
-  bridge.decode("utf-8",errors="strict")
-  files["visual-novel/visual_novel_live.js"]=visual_novel_bridge
  siglus_assets=(siglus_worker,siglus_cli,siglus_license,siglus_live_probe,siglus_live_hook)
  if len([x for x in siglus_assets if x is not None]) not in (0,5):
   raise ValueError("IA_SIGLUS_PAQUETE_INCOMPLETO")
@@ -243,6 +233,5 @@ if __name__=="__main__":
  a.add_argument('--siglus-license',type=Path)
  a.add_argument('--siglus-live-probe',type=Path)
  a.add_argument('--siglus-live-hook',type=Path)
- a.add_argument('--visual-novel-bridge',type=Path)
  args=a.parse_args()
- build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra,siglus_worker=args.siglus_worker,siglus_cli=args.siglus_cli,siglus_license=args.siglus_license,siglus_live_probe=args.siglus_live_probe,siglus_live_hook=args.siglus_live_hook,visual_novel_bridge=args.visual_novel_bridge)
+ build(args.bootstrap,args.worker,args.plugin,args.models,args.out,vxace_helper=args.vxace_helper,vxace_plugin=args.vxace_plugin,web_host_dir=args.web_host_dir,rpgxp_launcher=args.rpgxp_launcher,rpgxp_plugin=args.rpgxp_plugin,json_runtime_dir=args.json_runtime_dir,unity_ra_dir=args.unity_ra_dir,require_unity_ra=args.require_unity_ra,experimental_unity_ra=args.experimental_unity_ra,siglus_worker=args.siglus_worker,siglus_cli=args.siglus_cli,siglus_license=args.siglus_license,siglus_live_probe=args.siglus_live_probe,siglus_live_hook=args.siglus_live_hook)
