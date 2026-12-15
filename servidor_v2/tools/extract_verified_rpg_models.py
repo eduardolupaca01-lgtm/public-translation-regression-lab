@@ -12,7 +12,7 @@ def require(value,code):
     if not value:raise RuntimeError(code)
 def sha(file):
     with file.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
-APPROVED_ARCHIVE="Servidor-RPG-R54-FIX11-JA-experimental.7z"
+APPROVED_ARCHIVE="Servidor-FLASH-RA16-experimental.7z"
 def ordinary(st,kind):
     return kind(st.st_mode) and not getattr(st,"st_file_attributes",0)&0x400
 def locate_archive(download):
