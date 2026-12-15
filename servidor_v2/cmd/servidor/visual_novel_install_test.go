@@ -88,7 +88,10 @@ func TestVisualNovelExtractWorkerAssetsChecksPinsAndDoesNotOverwrite(t *testing.
 	worker := append([]byte("MZ"), make([]byte, 2048)...)
 	assets := map[string][]byte{"IATraductora.exe":worker}
 	manifest := map[string]string{}
-	models := []string{"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm","models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm"}
+	models := []string{
+		"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm","models/opus_ja_es/config.json","models/opus_ja_es/shared_vocabulary.json","models/opus_ja_es/source_vocabulary.json","models/opus_ja_es/target_vocabulary.json","models/opus_ja_es/OPUS_LICENSE.txt",
+		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm","models/opus_en_es/config.json","models/opus_en_es/shared_vocabulary.json","models/opus_en_es/source_vocabulary.json","models/opus_en_es/target_vocabulary.json","models/opus_en_es/OPUS_LICENSE.txt",
+	}
 	for i,name := range models { assets[name]=[]byte{byte(i+1),byte(i+2),byte(i+3)}; manifest[name]=visualNovelSHA256(assets[name]) }
 	engine,err:=visualNovelExtractWorkerAssets(root,assets,manifest)
 	if err!=nil { t.Fatal(err) }
