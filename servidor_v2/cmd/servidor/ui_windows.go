@@ -78,6 +78,8 @@ const(
     iaCmdMenuVisualNovel=309
     iaCmdVisualNovelBrowse=150
     iaCmdVisualNovelInspect=151
+    iaCmdVisualNovelStatus=152
+    iaCmdVisualNovelRestore=153
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -183,7 +185,7 @@ type iaUI struct{
     siglusFile,siglusLogText,siglusProgress,siglusResult string
     visualNovelBtn uintptr
     visualNovelActive bool
-    visualNovelInfo,visualNovelInput,visualNovelBrowse,visualNovelInspect,visualNovelLogs,visualNovelStatus uintptr
+    visualNovelInfo,visualNovelInput,visualNovelBrowse,visualNovelInspect,visualNovelInstall,visualNovelCheck,visualNovelRestore,visualNovelLogs,visualNovelStatus uintptr
     visualNovelFile,visualNovelLogText string
     srpgActive bool
     srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
@@ -672,6 +674,10 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.visualNovelBrowse&&ui.visualNovelActive&&!ui.busy{iaVisualNovelSelect(ui)}
         case iaCmdVisualNovelInspect:
             if lparam==ui.visualNovelInspect&&ui.visualNovelActive&&!ui.busy{iaVisualNovelInspect(ui)}
+        case iaCmdVisualNovelStatus:
+            if lparam==ui.visualNovelCheck&&ui.visualNovelActive&&!ui.busy{iaVisualNovelStatus(ui)}
+        case iaCmdVisualNovelRestore:
+            if lparam==ui.visualNovelRestore&&ui.visualNovelActive&&!ui.busy{iaVisualNovelRestore(ui)}
         case iaCmdRenpyBrowse:
             if lparam==ui.renpyBrowse&&ui.renpyActive&&!ui.busy{iaRenpySelect(ui)}
         case iaCmdRenpyInstall:
