@@ -1782,6 +1782,8 @@ def run(service,parent_pid=0,diagnostic_file=None):
             ipc.start()
         dest=publish(service,http.server_port)
         monitor_game_lifetime(http,parent_pid)
+        if getattr(service,"visual_novel",False):
+            write_startup_code(diagnostic_file,"IA_VISUAL_NOVEL_SESSION_READY")
         if (service.vxace or xp) and ipc is not None:
             write_startup_code(diagnostic_file,"IA_RPGXP_SESSION_READY" if xp else "IA_VXACE_SESSION_READY")
         http.serve_forever(poll_interval=0.5)
