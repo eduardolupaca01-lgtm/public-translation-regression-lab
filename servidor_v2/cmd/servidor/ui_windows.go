@@ -872,7 +872,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         }
         switch {
         case strings.Contains(logText,"[IA_VISUAL_NOVEL_INSTALLED]"):
-            iaSet(ui.visualNovelStatus,"Instalación completada. Para jugar, abre Visual Novel IA.exe.")
+            iaSet(ui.visualNovelStatus,"Instalación completada. Abre el EXE original del juego.")
         case strings.Contains(logText,"[IA_VISUAL_NOVEL_RESTORED]"):
             iaSet(ui.visualNovelStatus,"Restauración completada. El index.html original fue recuperado.")
         default:

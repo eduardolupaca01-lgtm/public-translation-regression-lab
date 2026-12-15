@@ -17,6 +17,7 @@ func iaCreateVisualNovelControls(ui *iaUI) {
 	ui.visualNovelCheck = iaControl(h, "BUTTON", "Estado IA Traductora", 0, 566, 302, 446, 59, iaCmdVisualNovelStatus)
 	ui.visualNovelLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
 	ui.visualNovelStatus = iaControl(h, "STATIC", "Selecciona un juego Visual Novel Maker.", 0, 230, 664, 773, 39, 0)
+    ui.visualNovelRestore = iaControl(h, "BUTTON", "Restaurar Visual Novel", 0, 501, 710, 274, 36, iaCmdVisualNovelRestore)
 	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL] Adaptador Visual Novel integrado en el Servidor. Selecciona el EXE para instalar o consultar el estado de la IA Traductora.")
 }
 
@@ -37,7 +38,7 @@ func iaVisualNovelLog(ui *iaUI, line string) {
 
 func iaRefreshVisualNovel(ui *iaUI) {
 	active := ui.visualNovelActive && !ui.busy
-	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInstall, ui.visualNovelCheck} {
+	for _, handle := range []uintptr{ui.visualNovelBrowse, ui.visualNovelInstall, ui.visualNovelCheck, ui.visualNovelRestore} {
 		if handle == 0 {
 			continue
 		}
@@ -48,12 +49,7 @@ func iaRefreshVisualNovel(ui *iaUI) {
 		iaEnableWindow.Call(handle, enabled)
 		iaInvalidateRect.Call(handle, 0, 1)
 	}
-	if ui.siglusRestore != 0 {
-		enabled := uintptr(0)
-		if active && ui.visualNovelFile != "" { enabled = 1 }
-		iaEnableWindow.Call(ui.siglusRestore, enabled)
-		iaInvalidateRect.Call(ui.siglusRestore, 0, 1)
-	}
+	
 }
 
 func iaVisualNovelSelect(ui *iaUI) {
@@ -160,7 +156,7 @@ func iaVisualNovelRestore(ui *iaUI) {
 
 func iaVisualNovelInstall(ui *iaUI) {
 	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile=="" { return }
-	question:="Se instalará la única IA Traductora compartida para Visual Novel Maker. Se añadirán el adaptador y el lanzador Visual Novel IA.exe en esta copia. No se instalará una segunda IA ni se modificará el EXE original. Cierra el juego antes de continuar. ¿Instalar?"
+	question:="Se instalará la única IA Traductora compartida para Visual Novel Maker. Se añadirá el adaptador al juego y se utilizará la IA Traductora compartida del Servidor. No se instalará otro lanzador ni se modificará el EXE original. Cierra el juego antes de continuar. ¿Instalar?"
 	yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),
