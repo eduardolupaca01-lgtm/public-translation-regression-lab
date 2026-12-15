@@ -108,9 +108,23 @@ def apply():
 
     source = once(
         source,
+        '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
+        '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS|VISUAL_NOVEL)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
+        "IA_VISUAL_NOVEL_SAFE_DIAGNOSTIC_ANCHOR_MISMATCH",
+    )
+
+    source = once(
+        source,
         "        dest=publish(service,http.server_port)\n        monitor_game_lifetime(http,parent_pid)\n",
         "        dest=publish(service,http.server_port)\n        if getattr(service,\"visual_novel\",False):\n            write_startup_code(diagnostic_file,\"IA_VISUAL_NOVEL_SESSION_READY\")\n        monitor_game_lifetime(http,parent_pid)\n",
         "IA_VISUAL_NOVEL_SESSION_READY_ANCHOR_MISMATCH",
+    )
+
+    source = once(
+        source,
+        '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore:\\n            # Emit only a stable diagnostic code; never print paths, model\\n            # configuration, or extracted game dialogue to the console pipe.\\n            sys.stderr.write(code+"\\\\n")\\n            sys.stderr.flush()',
+        '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore or args.visual_novel_root is not None:\\n            # Emit only a stable diagnostic code; never print paths, model\\n            # configuration, or extracted game dialogue to the console pipe.\\n            sys.stderr.write(code+"\\\\n")\\n            sys.stderr.flush()',
+        "IA_VISUAL_NOVEL_ERROR_LOG_ANCHOR_MISMATCH",
     )
 
     WORKER.write_text(source, encoding="utf-8", newline="\n")
