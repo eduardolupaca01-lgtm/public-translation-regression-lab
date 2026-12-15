@@ -117,6 +117,8 @@ func iaVisualNovelStatus(ui *iaUI) {
 	switch report.Code {
 	case "IA_VISUAL_NOVEL_NO_INSTALADA":
 		iaSet(ui.visualNovelStatus, "La IA Traductora todavía no está instalada.")
+	case "IA_VISUAL_NOVEL_LAUNCHER_NO_INSTALADO":
+		iaSet(ui.visualNovelStatus, "Falta Visual Novel IA.exe. Pulsa 2. INSTALAR TRADUCTOR para completar la instalación.")
 	case "IA_VISUAL_NOVEL_WORKER_NO_INSTALADO":
 		iaSet(ui.visualNovelStatus, "Adaptador detectado; falta el trabajador OPUS.")
 	case "IA_VISUAL_NOVEL_MODELOS_INCOMPLETOS":
