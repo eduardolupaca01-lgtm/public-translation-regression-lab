@@ -94,3 +94,99 @@ func visualNovelResolveUnderRoot(root, relative string) (string, error) {
 	}
 	return candidate, nil
 }
+
+
+// visualNovelInstallSidecar installs a standalone adapter into a closed game
+// directory. It records the exact original loader and never overwrites an
+// existing adapter directory or receipt.
+func visualNovelInstallSidecar(gameRoot string, bridge []byte) error {
+	if len(bridge) == 0 || len(bridge) > 256<<10 ||
+		!bytes.HasPrefix(bridge, []byte("(function (root)")) ||
+		!bytes.Contains(bridge, []byte("ia-visual-novel-live-v1")) {
+		return errors.New("IA_VISUAL_NOVEL_BRIDGE_INVALID")
+	}
+	root, err := filepath.Abs(gameRoot)
+	if err != nil { return errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
+	rootInfo, err := os.Lstat(root)
+	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("IA_VISUAL_NOVEL_ROOT_INVALID")
+	}
+	loaderPath, err := visualNovelResolveUnderRoot(root, "index.html")
+	if err != nil { return err }
+	original, err := visualNovelRegularNoLink(loaderPath, 1<<20)
+	if err != nil { return errors.New("IA_VISUAL_NOVEL_LOADER_INVALID") }
+	installed, err := visualNovelInjectLoader(original)
+	if err != nil { return err }
+
+	sidecar, err := visualNovelResolveUnderRoot(root, "data/IATraductora")
+	if err != nil { return err }
+	if _, err := os.Lstat(sidecar); err == nil {
+		return errors.New("IA_VISUAL_NOVEL_SIDECAR_EXISTS")
+	} else if !os.IsNotExist(err) { return errors.New("IA_VISUAL_NOVEL_SIDECAR_INVALID") }
+	receiptPath, err := visualNovelResolveUnderRoot(root, visualNovelReceiptName)
+	if err != nil { return err }
+	if _, err := os.Lstat(receiptPath); err == nil {
+		return errors.New("IA_VISUAL_NOVEL_INSTALL_ALREADY_PRESENT")
+	} else if !os.IsNotExist(err) { return errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID") }
+
+	backupDir := filepath.Join(root, "IA Traductora Visual Novel")
+	if _, err := os.Lstat(backupDir); err == nil {
+		return errors.New("IA_VISUAL_NOVEL_BACKUP_DIR_EXISTS")
+	} else if !os.IsNotExist(err) { return errors.New("IA_VISUAL_NOVEL_BACKUP_DIR_INVALID") }
+	if err := os.Mkdir(backupDir, 0700); err != nil { return errors.New("IA_VISUAL_NOVEL_BACKUP_CREATE_FAILED") }
+	rollback := func() { _ = os.RemoveAll(backupDir); _ = os.RemoveAll(sidecar) }
+	backupPath := filepath.Join(backupDir, "index.html.original")
+	if err := visualNovelWriteExclusive(backupPath, original, 0600); err != nil { rollback(); return err }
+	if err := os.MkdirAll(sidecar, 0700); err != nil { rollback(); return errors.New("IA_VISUAL_NOVEL_SIDECAR_CREATE_FAILED") }
+	bridgePath := filepath.Join(sidecar, "visual_novel_live.js")
+	if err := visualNovelWriteExclusive(bridgePath, bridge, 0600); err != nil { rollback(); return err }
+	if err := visualNovelWriteExclusive(filepath.Join(sidecar, "bridge.json"), []byte("{}"), 0600); err != nil { rollback(); return errors.New("IA_VISUAL_NOVEL_SESSION_PLACEHOLDER_FAILED") }
+	tmp := loaderPath + ".ia-vnm.tmp"
+	if err := visualNovelWriteExclusive(tmp, installed, 0600); err != nil { rollback(); return err }
+	if err := os.Rename(tmp, loaderPath); err != nil { _ = os.Remove(tmp); rollback(); return errors.New("IA_VISUAL_NOVEL_LOADER_PUBLISH_FAILED") }
+	receipt := visualNovelInstallReceipt{
+		OriginalSHA256: visualNovelSHA256(original),
+		InstalledSHA256: visualNovelSHA256(installed),
+		BackupPath: filepath.ToSlash(filepath.Join("IA Traductora Visual Novel", "index.html.original")),
+	}
+	raw, err := json.Marshal(receipt)
+	if err != nil { _ = os.WriteFile(loaderPath, original, 0600); rollback(); return errors.New("IA_VISUAL_NOVEL_RECEIPT_ENCODE_FAILED") }
+	if err := visualNovelWriteExclusive(receiptPath, raw, 0600); err != nil {
+		_ = os.WriteFile(loaderPath, original, 0600); rollback()
+		return errors.New("IA_VISUAL_NOVEL_RECEIPT_WRITE_FAILED")
+	}
+	return nil
+}
+
+// visualNovelRestoreSidecar restores only when the installed loader and backup
+// both match the receipt hashes. It refuses to overwrite a user-modified loader.
+func visualNovelRestoreSidecar(gameRoot string) error {
+	root, err := filepath.Abs(gameRoot)
+	if err != nil { return errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
+	receiptPath := filepath.Join(root, visualNovelReceiptName)
+	raw, err := visualNovelRegularNoLink(receiptPath, 16<<10)
+	if err != nil { return errors.New("IA_VISUAL_NOVEL_RECEIPT_MISSING_OR_INVALID") }
+	var receipt visualNovelInstallReceipt
+	if json.Unmarshal(raw, &receipt) != nil || len(receipt.OriginalSHA256) != 64 ||
+		len(receipt.InstalledSHA256) != 64 || filepath.IsAbs(receipt.BackupPath) {
+		return errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID")
+	}
+	loaderPath := filepath.Join(root, "index.html")
+	current, err := visualNovelRegularNoLink(loaderPath, 1<<20)
+	if err != nil || visualNovelSHA256(current) != receipt.InstalledSHA256 {
+		return errors.New("IA_VISUAL_NOVEL_LOADER_CHANGED_NO_RESTORE")
+	}
+	backupPath, err := visualNovelResolveUnderRoot(root, receipt.BackupPath)
+	if err != nil { return err }
+	backup, err := visualNovelRegularNoLink(backupPath, 1<<20)
+	if err != nil || visualNovelSHA256(backup) != receipt.OriginalSHA256 {
+		return errors.New("IA_VISUAL_NOVEL_BACKUP_SHA_INVALID")
+	}
+	tmp := loaderPath + ".ia-vnm.restore.tmp"
+	if err := visualNovelWriteExclusive(tmp, backup, 0600); err != nil { return err }
+	if err := os.Rename(tmp, loaderPath); err != nil { _ = os.Remove(tmp); return errors.New("IA_VISUAL_NOVEL_RESTORE_PUBLISH_FAILED") }
+	_ = os.Remove(receiptPath)
+	_ = os.RemoveAll(filepath.Join(root, "data", "IATraductora"))
+	_ = os.RemoveAll(filepath.Join(root, "IA Traductora Visual Novel"))
+	return nil
+}
