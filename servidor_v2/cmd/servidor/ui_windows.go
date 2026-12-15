@@ -733,7 +733,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdSiglusStatus:
             if lparam==ui.siglusStatusBtn&&ui.siglusActive&&!ui.busy{iaSiglusStatus(ui)}
         case iaCmdSiglusRestore:
-            if lparam==ui.siglusRestore{iaSiglusRestore(ui)}
+            if lparam==ui.siglusRestore{if ui.visualNovelActive{iaVisualNovelRestore(ui)}else{iaSiglusRestore(ui)}}
         case iaCmdWebBrowse:
             if lparam==ui.webBrowse&&ui.webActive&&!ui.busy{iaWebSelect(ui)}
         case iaCmdWebInstall:
