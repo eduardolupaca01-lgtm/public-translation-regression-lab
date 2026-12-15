@@ -38,6 +38,7 @@ const(
     iaWMGodotProgress=0x8006
     iaWMSiglusProgress=0x800B
     iaWMSiglusDone=0x800C
+    iaWMVisualNovelDone=0x800D
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -855,6 +856,12 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         iaSiglusDrain(ui);return 0
     case iaWMSiglusDone:
         iaSiglusFinish(ui);return 0
+    case iaWMVisualNovelDone:
+        ui.busy=false
+        iaRefreshVisualNovel(ui)
+        iaVisualNovelLog(ui, strings.TrimSpace(ui.visualNovelLogText[strings.LastIndex(ui.visualNovelLogText, "\\r\\n")+2:]))
+        iaSet(ui.visualNovelStatus, "Restauración completada o detenida; revisa el código de diagnóstico.")
+        return 0
     case iaWMGodotDone:
         iaGodotFinish(ui);return 0
     case iaWMRenpyDone:
