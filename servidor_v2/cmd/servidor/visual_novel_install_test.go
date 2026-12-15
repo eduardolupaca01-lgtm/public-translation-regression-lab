@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"bytes"
 	"os"
 	"path/filepath"
@@ -145,4 +146,38 @@ func TestVisualNovelAssetsFromPackageRequiresManifestPins(t *testing.T) {
 	if len(got)!=17||len(bridge)==0{t.Fatalf("incomplete pinned package assets: got %d",len(got))}
 	pins["models/opus_en_es/model.bin"]=strings.Repeat("0",64)
 	if _,_,err:=visualNovelAssetsFromPackage(buf.Bytes(),pins);err==nil{t.Fatal("mismatched manifest pin accepted")}
+}
+
+func TestVisualNovelUsesSingleTranslatorFolderAndRestoresOnlyOwnedFiles(t *testing.T) {
+	root:=t.TempDir()
+	original:=[]byte(`<html><script src="data/ENGINE.js"></script><script src="data/SCRIPTS.js"></script><body>game</body></html>`)
+	if err:=os.MkdirAll(filepath.Join(root,"data"),0700);err!=nil{t.Fatal(err)}
+	if err:=os.WriteFile(filepath.Join(root,"index.html"),original,0600);err!=nil{t.Fatal(err)}
+	bridge:=[]byte(`(function (root) { var schema="ia-visual-novel-live-v1"; })(window);`)
+	if err:=visualNovelInstallSidecar(root,bridge);err!=nil{t.Fatal(err)}
+	backup:=filepath.Join(root,filepath.FromSlash(visualNovelBackupRelative))
+	if _,err:=os.Stat(backup);err!=nil{t.Fatalf("backup not stored inside IA Traductora: %v",err)}
+	if _,err:=os.Stat(filepath.Join(root,"IA Traductora Visual Novel"));!os.IsNotExist(err){t.Fatal("second translator folder was created")}
+	shared:=filepath.Join(root,"IA Traductora")
+	if err:=os.WriteFile(filepath.Join(shared,"keep.txt"),[]byte("shared engine data"),0600);err!=nil{t.Fatal(err)}
+	engine:=filepath.Join(shared,".local","VisualNovel","engine")
+	owned:=filepath.Join(engine,"models","opus_ja_es","model.bin")
+	if err:=os.MkdirAll(filepath.Dir(owned),0700);err!=nil{t.Fatal(err)}
+	ownedBytes:=[]byte("owned model")
+	if err:=os.WriteFile(owned,ownedBytes,0600);err!=nil{t.Fatal(err)}
+	raw,err:=visualNovelRegularNoLink(filepath.Join(root,visualNovelReceiptName),16<<10);if err!=nil{t.Fatal(err)}
+	var receipt visualNovelInstallReceipt
+	if err=json.Unmarshal(raw,&receipt);err!=nil{t.Fatal(err)}
+	receipt.EngineFiles=map[string]string{"models/opus_ja_es/model.bin":visualNovelSHA256(ownedBytes)}
+	encoded,err:=json.Marshal(receipt);if err!=nil{t.Fatal(err)}
+	if err=os.WriteFile(filepath.Join(root,visualNovelReceiptName),encoded,0600);err!=nil{t.Fatal(err)}
+	foreign:=filepath.Join(root,"data","IATraductora","foreign.txt")
+	if err=os.WriteFile(foreign,[]byte("foreign adapter data"),0600);err!=nil{t.Fatal(err)}
+	if err=visualNovelRestoreSidecar(root);err!=nil{t.Fatal(err)}
+	got,err:=os.ReadFile(filepath.Join(root,"index.html"));if err!=nil{t.Fatal(err)}
+	if string(got)!=string(original){t.Fatal("original loader was not restored")}
+	if _,err=os.Stat(filepath.Join(shared,"keep.txt"));err!=nil{t.Fatal("shared IA Traductora content was removed")}
+	if _,err=os.Stat(foreign);err!=nil{t.Fatal("foreign data/IATraductora file was removed")}
+	if _,err=os.Stat(owned);!os.IsNotExist(err){t.Fatal("owned Visual Novel model was not removed")}
+	if _,err=os.Stat(filepath.Join(root,"IA Traductora Visual Novel"));!os.IsNotExist(err){t.Fatal("legacy duplicate translator folder remains")}
 }
