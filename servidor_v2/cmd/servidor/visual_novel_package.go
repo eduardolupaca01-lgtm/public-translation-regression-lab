@@ -13,7 +13,25 @@ import (
 func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manifest map[string]string) (bool, error) {
 	receiptPath:=filepath.Join(root,visualNovelReceiptName)
 	raw,err:=visualNovelRegularNoLink(receiptPath,16<<10)
-	if os.IsNotExist(err) { return false,nil }
+	if os.IsNotExist(err) {
+		// Adopt only the exact previous installer output: the backup must
+		// regenerate the current loader byte-for-byte and the bridge must
+		// match the package pin. Arbitrary patched loaders are never adopted.
+		loader,le:=visualNovelRegularNoLink(filepath.Join(root,"index.html"),1<<20)
+		backupPath:=filepath.Join(root,"IA Traductora Visual Novel","index.html.original")
+		backup,be:=visualNovelRegularNoLink(backupPath,1<<20)
+		bridge,je:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative)),256<<10)
+		if le==nil && be==nil && je==nil && visualNovelSHA256(bridge)==manifest["visual-novel/visual_novel_live.js"] {
+			expected,injectErr:=visualNovelInjectLoader(backup)
+			if injectErr==nil && bytes.Equal(expected,loader) {
+				receipt:=visualNovelInstallReceipt{OriginalSHA256:visualNovelSHA256(backup),InstalledSHA256:visualNovelSHA256(loader),BackupPath:filepath.ToSlash(filepath.Join("IA Traductora Visual Novel","index.html.original"))}
+				encoded,_:=json.Marshal(receipt)
+				if writeErr:=visualNovelWriteExclusive(receiptPath,encoded,0600);writeErr!=nil{return false,writeErr}
+				return true,nil
+			}
+		}
+		return false,nil
+	}
 	if err!=nil { return false,errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID") }
 	var receipt visualNovelInstallReceipt
 	if json.Unmarshal(raw,&receipt)!=nil || len(receipt.OriginalSHA256)!=64 || len(receipt.InstalledSHA256)!=64 {
