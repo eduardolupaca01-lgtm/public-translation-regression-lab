@@ -1,0 +1,49 @@
+# Visual Novel Maker adapter — discovery and integration plan
+
+Status: **Stage 1 — source-profile detection only.** No game files are installed or changed by this stage.
+
+## Evidence from the supplied Windows game
+
+The six-volume archive was inspected read-only. The selected game's root contains:
+
+- `index.html`, which loads `data/ENGINE.js`, `data/lib/boot.js`, and `data/SCRIPTS.js`.
+- `data/ENGINE.js`, which exposes `window.Renderer` and `window.Renderer_Canvas`.
+- `data/SCRIPTS.js`, generated from CoffeeScript 1.12.7, with the `com.degica.vnm.default` domain.
+- `Component_MessageTextRenderer`, `Component_MessageBehavior.prototype.showMessage`, `Component_CommandInterpreter.commandShowChoice`, and `commandShowChoices`.
+- `data/lib/live2d.min.js`, `nw.dll`, and `node.dll`.
+
+This is a **Degica Visual Novel Maker** runtime hosted by **NW.js**. It is not RPG Maker MV/MZ and it is not SIGLUS. NW.js is the desktop host, not the actual game engine identity.
+
+## Candidate runtime integration points (not yet hooked)
+
+The game script evidence identifies separate paths for:
+
+1. Dialogue: `Component_MessageBehavior.prototype.showMessage`, which adds message text to the message object.
+2. Choices: `Component_CommandInterpreter.prototype.commandShowChoice`, which stages each choice's `text`, action, enabled state, default state, and index before `commandShowChoices` presents them.
+3. Text rendering: `Component_MessageTextRenderer` / `Component_TextRenderer`, which render formatted text and VNM text codes.
+
+The future adapter must translate only the text payloads. It must preserve VNM formatting codes, placeholders, variables, speaker identity, choice order, enabled/default state, action objects, and command pointers. The exact asynchronous replacement point is still under investigation; do not patch a renderer or replay a message until a runtime fixture proves that it does not duplicate text or advance an event twice.
+
+## Integration design
+
+- Keep a dedicated Visual Novel Maker profile and sidecar/runtime namespace; do not route it through SIGLUS hooks.
+- Reuse the Eduardo server's existing local OPUS worker, quality gate, SQLite memory, request queue, packaging manifest, and installer/restore conventions.
+- Use a VNM-specific JavaScript bridge loaded by a verified sidecar entry point. The bridge should call only the existing local translation service; no cloud provider or second translator is introduced.
+- Keep original game files intact by default. If an overlay/sidecar is used, install it transactionally with a receipt, hashes, rollback, and explicit ownership checks.
+- F10/status should be VNM-oriented: game profile, bridge state, dialogue requests, choice requests, translated/displayed counts, pending requests, and bounded errors. Avoid exposing internal hook addresses or verbose engine internals to players.
+
+## Reference study — TenshiXGame
+
+The Panda repository `tenshixgame-tx` is a CI validation mirror; its README points to the Camacho source repository. The Camacho TenshiXGame PR #7 documents a general extract → translate → reinsert transaction, placeholder validation, SQLite staging, acceptance checks, and rollback concepts. Those materials were consulted as **design guidance only**. No TenshiXGame source, code, tests, package, or branch was copied, merged, updated, or used as an implementation base.
+
+The Camacho material also explicitly separates synthetic tests from actual game/runtime acceptance. This project will keep the same distinction: detector tests are not proof that VNM dialogue or choices translate in the running game.
+
+## Stage gates
+
+- Stage 1: strict read-only VNM detector and menu entry. **Implemented in this branch.**
+- Stage 2: extract representative dialogue/choice records from the supplied game's script/resource data; document formatting and placeholder grammar.
+- Stage 3: build a test-only bridge harness that exercises dialogue and choice interception, including asynchronous replies and duplicate-call prevention.
+- Stage 4: implement the sidecar bridge and transactional install/restore, preserving game actions and saves.
+- Stage 5: package the adapter and run Windows x64 acceptance in the actual game. Require both dialogue and choices to translate visibly before calling the engine supported.
+
+No installer action is enabled until the runtime bridge and rollback stages pass.
