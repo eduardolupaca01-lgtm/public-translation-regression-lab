@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"os"
@@ -203,19 +204,37 @@ func iaVisualNovelInstall(ui *iaUI) {
 		cmd.Stdout=logFile
 		cmd.Stderr=logFile
 		if startErr:=cmd.Start();startErr!=nil{result="IA_VISUAL_NOVEL_WORKER_START_FAILED";return}
-		go func(){ _ = cmd.Wait() }()
-		deadline:=time.Now().Add(25*time.Second)
+		done:=make(chan error,1)
+		go func(){ done<-cmd.Wait() }()
+		deadline:=time.Now().Add(180*time.Second)
 		for time.Now().Before(deadline){
+			select {
+			case <-done:
+				result="IA_VISUAL_NOVEL_WORKER_EXITED_EARLY"
+				return
+			default:
+			}
 			if raw,readErr:=os.ReadFile(diag);readErr==nil{
-				code:=strings.TrimSpace(string(raw))
-				if code=="IA_VISUAL_NOVEL_SESSION_READY"{
-					result="IA_VISUAL_NOVEL_SESSION_READY"
-					return
-				}
-				if strings.HasPrefix(code,"IA_") && code!="IA_VISUAL_NOVEL_WORKER_VALIDADO"{
-					result=iaSafeInstallCode(code)
-					_ = cmd.Process.Kill()
-					return
+				var startup map[string]string
+				if json.Unmarshal(raw,&startup)==nil && startup["schema"]=="ia-traductora-startup-v1"{
+					switch startup["code"]{
+					case "IA_VISUAL_NOVEL_SESSION_READY":
+						report,inspectErr:=visualNovelInspectInstall(detection.Root)
+						if inspectErr==nil && report.SessionReady{
+							result="IA_VISUAL_NOVEL_SESSION_READY"
+							return
+						}
+						result="IA_VISUAL_NOVEL_SESION_INVALIDA"
+						_ = cmd.Process.Kill()
+						return
+					case "IA_VISUAL_NOVEL_WORKER_VALIDADO":
+					default:
+						if strings.HasPrefix(startup["code"],"IA_"){
+							result=iaSafeInstallCode(startup["code"])
+							_ = cmd.Process.Kill()
+							return
+						}
+					}
 				}
 			}
 			time.Sleep(250*time.Millisecond)
