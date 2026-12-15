@@ -6,6 +6,7 @@ on:
       - feature/servidor-multimotor-clean-20261202
       - feat/servidor-siglus-beta-20261210
       - feature/siglus-live-ra01-probe
+      - feature/visual-novel-maker-adapter-20261214
 
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
@@ -66,6 +67,7 @@ on:
       - feat/servidor-siglus-beta-20261210
       - feature/siglus-live-ra01-probe
       - fix/servidor-flash-ra15-scene-recovery-20261208
+      - fix/ra16-siglus-live-beta-20261211
 
     paths:
       - ".github/workflows/servidor-v2-real-ia-windows.yml"
@@ -757,6 +759,38 @@ jobs:
         run: |
           python servidor_v2/tests/probe_web_desktop.py --servidor (Join-Path $env:RUNNER_TEMP "Servidor.exe") --auto-exe
           if ($LASTEXITCODE -ne 0) { throw "IA_WEB_AUTO_EXE_REAL_ACCEPTANCE_FAIL" }
+      - name: Verificar paquete único y payload completo de Visual Novel
+        if: (github.event_name == 'push' && github.ref_name == 'feature/visual-novel-maker-adapter-20261214') || (github.event_name == 'pull_request' && github.head_ref == 'feature/visual-novel-maker-adapter-20261214')
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/verify_visual_novel_package.py (Join-Path $env:RUNNER_TEMP "Servidor.exe")
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_SINGLE_EXE_PACKAGE_VERIFY_FAIL" }
+      - name: Cifrar candidato beta Visual Novel para prueba
+        if: (github.event_name == 'push' && github.ref_name == 'feature/visual-novel-maker-adapter-20261214') || (github.event_name == 'pull_request' && github.head_ref == 'feature/visual-novel-maker-adapter-20261214')
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "IA_VISUAL_NOVEL_PACKAGE_PASSWORD_MISSING" }
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $exe=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "IA_VISUAL_NOVEL_EXE_MISSING" }
+          $dir=Join-Path $env:RUNNER_TEMP "IA-SERVIDOR-VISUAL-NOVEL-BETA"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $package=Join-Path $dir "Servidor-Visual-Novel-Windows-x64.7z"
+          & $seven a -t7z -mhe=on -mx=0 "-p$env:IA_PASSWORD" $package $exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACKAGE_ENCRYPT_FAIL" }
+          & $seven t "-p$env:IA_PASSWORD" $package | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "IA_VISUAL_NOVEL_PACKAGE_ENCRYPT_VERIFY_FAIL" }
+          $sha=(Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  Servidor-Visual-Novel-Windows-x64.7z" | Set-Content (Join-Path $dir "SHA256.txt") -Encoding ascii
+      - name: Entregar beta cifrada Visual Novel
+        if: (github.event_name == 'push' && github.ref_name == 'feature/visual-novel-maker-adapter-20261214') || (github.event_name == 'pull_request' && github.head_ref == 'feature/visual-novel-maker-adapter-20261214')
+        uses: actions/upload-artifact@v6
+        with:
+          name: SERVIDOR-VISUAL-NOVEL-WINDOWS-X64-CIFRADO
+          path: ${{ runner.temp }}/IA-SERVIDOR-VISUAL-NOVEL-BETA/
+          retention-days: 14
+          if-no-files-found: error
       - name: Publicar Servidor.exe beta experimental SIGLUS LIVE para probar
         if: (github.event_name == 'push' && github.ref_name == 'feature/siglus-live-ra01-probe') || (github.event_name == 'pull_request' && github.head_ref == 'fix/ra16-siglus-live-beta-20261211')
         shell: pwsh
