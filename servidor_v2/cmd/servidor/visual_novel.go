@@ -38,6 +38,7 @@ func visualNovelReadMarker(root, relative string, max int64) (string, error) {
 	return string(raw), nil
 }
 
+// Stage 1 is deliberately read-only; later installer work gets its own receipt and rollback contract.
 // detectVisualNovelMaker accepts the observed Degica Visual Novel Maker
 // Windows/NW.js layout, not arbitrary games that happen to contain JavaScript.
 // The detector requires the HTML loader, VNM runtime, command scripts,
