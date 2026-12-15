@@ -128,6 +128,7 @@ func TestVisualNovelAssetsFromPackageRequiresManifestPins(t *testing.T) {
 	}
 	if err:=zw.Close();err!=nil{t.Fatal(err)}
 	zr,err:=zip.NewReader(bytes.NewReader(buf.Bytes()),int64(buf.Len()));if err!=nil{t.Fatal(err)}
+	pkg.archive=zr
 	for _,f:=range zr.File{pkg.files[f.Name]=f}
 	got,pins,bridge,err:=visualNovelAssetsFromPackage(pkg);if err!=nil{t.Fatal(err)}
 	if len(got)!=7||len(pins)!=7||len(bridge)==0{t.Fatal("incomplete pinned package assets")}
