@@ -181,6 +181,6 @@ func iaVisualNovelInstall(ui *iaUI) {
 		detection,err:=detectVisualNovelMaker(gameExe)
 		if err!=nil{result=iaSafeInstallCode(err.Error());return}
 		if err=visualNovelInstallPackage(detection.Root,pkg);err!=nil{result=iaSafeInstallCode(err.Error());return}
-		result="IA_VISUAL_NOVEL_INSTALLED_WORKER_READY"
+		result="IA_VISUAL_NOVEL_INSTALLED_WORKER_FILES"
 	}()
 }
