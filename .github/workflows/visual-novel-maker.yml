@@ -13,6 +13,7 @@ on:
       - "servidor_v2/cmd/servidor/visual_novel.go"
       - "servidor_v2/cmd/servidor/visual_novel_install.go"
       - "servidor_v2/cmd/servidor/visual_novel_install_test.go"
+      - "servidor_v2/cmd/servidor/visual_novel_install.go"
       - "servidor_v2/cmd/servidor/visual_novel_test.go"
       - "servidor_v2/cmd/servidor/ui_visual_novel_windows.go"
       - "servidor_v2/cmd/servidor/ui_windows.go"
