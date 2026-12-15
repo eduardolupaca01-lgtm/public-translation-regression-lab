@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
 """Apply the isolated Visual Novel bridge packaging overlay after legacy source composition."""
 from pathlib import Path
-import re
 
 ROOT = Path(__file__).resolve().parents[1]
 PACK = ROOT / "tools" / "pack.py"
 BEGIN = "# IA_VISUAL_NOVEL_PACK_OVERLAY_BEGIN"
 END = "# IA_VISUAL_NOVEL_PACK_OVERLAY_END"
 
+def once(source, old, new, code):
+    if source.count(old) != 1:
+        raise RuntimeError(code)
+    return source.replace(old, new, 1)
+
 def apply():
     source = PACK.read_text("utf-8")
     if BEGIN not in source or END not in source:
         lines = source.splitlines(keepends=True)
-        matches = [i for i, line in enumerate(lines) if line.startswith("def build(")]
-        if len(matches) != 1:
+        build_defs = [i for i,line in enumerate(lines) if line.startswith("def build(")]
+        if len(build_defs) != 1:
             raise RuntimeError("IA_VISUAL_NOVEL_PACK_BUILD_DECLARATION_MISMATCH")
-        i = matches[0]
-        declaration = lines[i]
-        if "visual_novel_bridge=" not in declaration:
-            if not declaration.rstrip().endswith("):"):
+        i = build_defs[0]
+        if "visual_novel_bridge=" not in lines[i]:
+            line = lines[i]
+            ending = line.rfind("):")
+            if ending < 0:
                 raise RuntimeError("IA_VISUAL_NOVEL_PACK_BUILD_SIGNATURE_UNSUPPORTED")
-            ending = declaration.rfind("):")
-            lines[i] = declaration[:ending] + ",visual_novel_bridge=None" + declaration[ending:]
+            lines[i] = line[:ending] + ",visual_novel_bridge=None" + line[ending:]
         source = "".join(lines)
 
         files_anchor = ' files={"IATraductora.exe":worker,"IATraductora.js":plugin}\n'
         if BEGIN not in source:
-            if source.count(files_anchor) != 1:
-                raise RuntimeError("IA_VISUAL_NOVEL_PACK_FILES_ANCHOR_MISMATCH")
             block = ''' files={"IATraductora.exe":worker,"IATraductora.js":plugin}
  # IA_VISUAL_NOVEL_PACK_OVERLAY_BEGIN
  if visual_novel_bridge is not None:
@@ -42,19 +44,30 @@ def apply():
   files["visual-novel/visual_novel_live.js"]=visual_novel_bridge
  # IA_VISUAL_NOVEL_PACK_OVERLAY_END
 '''
-            source = source.replace(files_anchor, block)
+            source = once(source, files_anchor, block, "IA_VISUAL_NOVEL_PACK_FILES_ANCHOR_MISMATCH")
 
-        cli_anchor = " a.add_argument('--siglus-live-hook',type=Path)\n"
         if "a.add_argument('--visual-novel-bridge'" not in source:
-            if source.count(cli_anchor) != 1:
+            lines = source.splitlines(keepends=True)
+            cli_lines = [i for i,line in enumerate(lines) if "a.add_argument('--siglus-live-hook'" in line]
+            if len(cli_lines) != 1:
                 raise RuntimeError("IA_VISUAL_NOVEL_PACK_CLI_ANCHOR_MISMATCH")
-            source = source.replace(cli_anchor, cli_anchor + " a.add_argument('--visual-novel-bridge',type=Path)\n")
+            lines.insert(cli_lines[0]+1, "  a.add_argument('--visual-novel-bridge',type=Path)\n")
+            source = "".join(lines)
 
-        call_anchor = "siglus_live_hook=args.siglus_live_hook)"
         if "visual_novel_bridge=args.visual_novel_bridge" not in source:
-            if source.count(call_anchor) != 1:
+            lines = source.splitlines(keepends=True)
+            call_lines = [i for i,line in enumerate(lines) if line.lstrip().startswith("build(args.bootstrap,")]
+            if len(call_lines) != 1:
                 raise RuntimeError("IA_VISUAL_NOVEL_PACK_CALL_ANCHOR_MISMATCH")
-            source = source.replace(call_anchor, "siglus_live_hook=args.siglus_live_hook,visual_novel_bridge=args.visual_novel_bridge)")
+            line = lines[call_lines[0]]
+            close = line.rfind(")")
+            if close < 0:
+                raise RuntimeError("IA_VISUAL_NOVEL_PACK_CALL_SYNTAX")
+            prefix = line[:close]
+            separator = "" if prefix.rstrip().endswith(",") else ","
+            lines[call_lines[0]] = prefix + separator + "visual_novel_bridge=args.visual_novel_bridge" + line[close:]
+            source = "".join(lines)
+
         PACK.write_text(source, encoding="utf-8", newline="\n")
     print("IA_VISUAL_NOVEL_PACK_OVERLAY_APPLIED")
 
