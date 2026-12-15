@@ -47,3 +47,17 @@ The Camacho material also explicitly separates synthetic tests from actual game/
 - Stage 5: package the adapter and run Windows x64 acceptance in the actual game. Require both dialogue and choices to translate visibly before calling the engine supported.
 
 No installer action is enabled until the runtime bridge and rollback stages pass.
+
+
+## Additional confirmed choice flow
+
+The supplied `SCRIPTS.js` shows the following VNM choice lifecycle:
+
+- `Component_CommandInterpreter.commandShowChoice` appends a record to `SceneManager.scene.choices`.
+- Each record carries `text`, `action`, `index`, `isSelected`, `isDefault`, `isEnabled`, and optional `dstRect`.
+- `Component_CommandInterpreter.commandShowChoices` hands the prepared choices to `scene.behavior.showChoices`.
+- `Component_GameSceneBehavior.showChoices` selects either `ui.ChoiceBox` or `ui.FreeChoiceBox`, then binds the original `selectionAccept` callback.
+
+This confirms that translation must change only each choice's display text. The adapter must not reconstruct the choice object, reorder its array, change `action`, change the enabled/default flags, or replace the `selectionAccept` callback.
+
+The dialogue path is similarly confirmed: `Component_MessageBehavior.showMessage` normalizes the incoming text through `lcsm`, appends it to the message state, stores the original message record, and calls `Component_TextRenderer.drawFormattedText`. The renderer supports VNM formatting codes and placeholders. A future bridge must account for this path and avoid inserting a translation twice into the accumulated `this.message` state.
