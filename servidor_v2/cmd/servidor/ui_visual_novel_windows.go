@@ -156,7 +156,7 @@ func iaVisualNovelRestore(ui *iaUI) {
 
 func iaVisualNovelInstall(ui *iaUI) {
 	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile=="" { return }
-	question:="Se instalará la única IA Traductora compartida para Visual Novel Maker. Se añadirá el adaptador al juego y se utilizará la IA Traductora compartida del Servidor. No se instalará otro lanzador ni se modificará el EXE original. Cierra el juego antes de continuar. ¿Instalar?"
+	question:="Se instalará la única IA Traductora compartida para Visual Novel Maker. Se instalará IA Traductora con el lanzador Visual Novel IA.exe para este motor, igual que SIGLUS IA.exe en SIGLUS. Ambos utilizarán los modelos OPUS compartidos del Servidor; no se creará una segunda IA. No se modificará el EXE original del juego. Cierra el juego antes de continuar. ¿Instalar?"
 	yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),
