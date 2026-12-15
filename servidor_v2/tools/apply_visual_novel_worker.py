@@ -111,7 +111,7 @@ def apply():
     source = once(
         source,
         "        dest=publish(service,http.server_port)\n        monitor_game_lifetime(http,parent_pid)\n",
-        "        dest=publish(service,http.server_port)\n        if getattr(service,\"visual_novel\",False):\n            write_startup_code(diagnostic_file,\"IA_VISUAL_NOVEL_SESSION_READY\")\n        monitor_game_lifetime(http,parent_pid)\n",
+        "        monitor_game_lifetime(http,parent_pid)\n        dest=publish(service,http.server_port)\n        if getattr(service,\"visual_novel\",False):\n            write_startup_code(diagnostic_file,\"IA_VISUAL_NOVEL_SESSION_READY\")\n",
         "IA_VISUAL_NOVEL_SESSION_READY_ANCHOR_MISMATCH",
     )
 
