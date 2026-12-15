@@ -80,3 +80,20 @@ The choice list is read from `SceneManager.scene.choices` (also exposed through 
 The current bridge prototype uses synchronous XHR to preserve the synchronous VNM call path. This can block the NW.js render thread during OPUS inference and is **not acceptable as the production runtime**. The production bridge must use a bounded asynchronous request/response queue, preserve message/choice call ordering, and define safe timeout/fallback behavior without blocking the render thread. Node tests must cover queue ordering, duplicate suppression, timeout, cancellation on scene transition, and action preservation.
 
 Accordingly, the prototype is not bundled or enabled by the installer. A production EXE build must wait for the asynchronous bridge, worker launch mode, transactional install/restore, packaging tests, and a real Windows game acceptance run.
+
+
+## Next gate — asynchronous UI-safe bridge (in progress)
+
+The next implementation gate is to replace the synchronous XHR prototype with an asynchronous request queue. The engine's `showMessage` and `showChoices` methods are synchronous and return values used by the command flow; waiting synchronously for OPUS would block the NW.js render thread. Therefore the current bridge must remain a test prototype and must not be bundled or enabled for users.
+
+The queue design must be validated against the actual VNM call lifecycle before implementation:
+- preserve message order and avoid appending the same message twice;
+- defer or stage the UI presentation without blocking the renderer or advancing the command interpreter incorrectly;
+- hold choice presentation until translated labels are ready, while preserving the exact callback and choice objects;
+- enforce a finite timeout and fail open to the original Japanese/English text;
+- discard stale results after scene changes and suppress duplicate requests;
+- avoid altering save data, script resources, or the original game package.
+
+The next test suite will exercise out-of-order worker replies, queue backpressure, scene-transition cancellation, timeout/fail-open, repeated render calls, and choice-action identity. Only after those pass will the worker gain a dedicated VNM mode and a transactional sidecar installer/restore path.
+
+Workflow #24 (`49443876687`) passed its current scope: static profile detector, Node bridge prototype tests, and Windows GUI host build. This is not evidence of a packaged runtime or in-game translation.
