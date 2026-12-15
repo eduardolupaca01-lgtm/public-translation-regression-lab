@@ -236,6 +236,7 @@ func iaDrawButton(param uintptr)bool{
     case iaCmdVisualNovelBrowse: text="EXE"
     case iaCmdVisualNovelInstall: text="2. INSTALAR TRADUCTOR"
     case iaCmdVisualNovelStatus: text="Estado IA Traductora"
+    case iaCmdVisualNovelRestore: text="Restaurar Visual Novel"
     case iaCmdSiglusRestore:
         if iaCurrentUI.visualNovelActive { text="Restaurar Visual Novel" } else { text="Restaurar SIGLUS" }
     case iaCmdSiglusInstall: text="2. INSTALAR TRADUCTOR"
