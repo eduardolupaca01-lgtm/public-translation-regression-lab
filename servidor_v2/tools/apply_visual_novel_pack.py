@@ -51,7 +51,7 @@ def apply():
             cli_lines = [i for i,line in enumerate(lines) if "a.add_argument('--siglus-live-hook'" in line]
             if len(cli_lines) != 1:
                 raise RuntimeError("IA_VISUAL_NOVEL_PACK_CLI_ANCHOR_MISMATCH")
-            lines.insert(cli_lines[0]+1, "  a.add_argument('--visual-novel-bridge',type=Path)\n")
+            lines.insert(cli_lines[0]+1, " a.add_argument('--visual-novel-bridge',type=Path)\n")
             source = "".join(lines)
 
         if "visual_novel_bridge=args.visual_novel_bridge" not in source:
