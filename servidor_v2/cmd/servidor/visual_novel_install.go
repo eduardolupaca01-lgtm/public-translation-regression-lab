@@ -231,3 +231,36 @@ func visualNovelExtractWorkerAssets(gameRoot string, assets map[string][]byte, m
 	}
 	return engine, nil
 }
+
+
+// visualNovelAssetsFromPackage reads only explicitly pinned VNM payloads from
+// the already-verified package reader. It never extracts arbitrary ZIP paths.
+func visualNovelAssetsFromPackage(pkg *packageReader) (map[string][]byte, map[string]string, []byte, error) {
+	if pkg == nil || pkg.archive == nil || pkg.files == nil {
+		return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING")
+	}
+	names := []string{
+		"IATraductora.exe",
+		"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
+		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
+	}
+	assets:=make(map[string][]byte,len(names))
+	pins:=make(map[string]string,len(names))
+	for _,name:=range names {
+		item:=pkg.files[name]
+		pin,ok:=pkg.manifest.Files[name]
+		if item==nil || !ok || len(pin)!=64 { return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_ASSET_MISSING") }
+		limit:=int64(256<<20)
+		raw,err:=readZip(item,limit)
+		if err!=nil || visualNovelSHA256(raw)!=pin { return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_PACKAGE_ASSET_SHA_INVALID") }
+		assets[name]=raw
+		pins[name]=pin
+	}
+	bridgeName:="visual-novel/visual_novel_live.js"
+	bridgeFile:=pkg.files[bridgeName]
+	bridgePin,ok:=pkg.manifest.Files[bridgeName]
+	if bridgeFile==nil || !ok || len(bridgePin)!=64 { return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_BRIDGE_ASSET_MISSING") }
+	bridge,err:=readZip(bridgeFile,256<<10)
+	if err!=nil || visualNovelSHA256(bridge)!=bridgePin { return nil,nil,nil,errors.New("IA_VISUAL_NOVEL_BRIDGE_SHA_INVALID") }
+	return assets,pins,bridge,nil
+}
