@@ -200,8 +200,11 @@ func visualNovelExtractWorkerAssets(gameRoot string, assets map[string][]byte, m
 	if assets == nil || manifest == nil { return "", errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING") }
 	root, err := filepath.Abs(gameRoot); if err != nil { return "", errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
 	engine := filepath.Join(root, "IA Traductora", ".local", "VisualNovel", "engine")
-	if _, err := os.Lstat(engine); err == nil { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_EXISTS") }
-	if !os.IsNotExist(err) { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_PATH_INVALID") }
+	if _, statErr := os.Lstat(engine); statErr == nil {
+		return "", errors.New("IA_VISUAL_NOVEL_ENGINE_EXISTS")
+	} else if !os.IsNotExist(statErr) {
+		return "", errors.New("IA_VISUAL_NOVEL_ENGINE_PATH_INVALID")
+	}
 	workerBytes := assets["IATraductora.exe"]
 	if len(workerBytes) < 1024 || !bytes.HasPrefix(workerBytes, []byte("MZ")) {
 		return "", errors.New("IA_VISUAL_NOVEL_WORKER_INVALID")
