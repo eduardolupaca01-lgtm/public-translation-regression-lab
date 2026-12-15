@@ -116,6 +116,23 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 	if err!=nil || visualNovelSHA256(backup)!=receipt.OriginalSHA256 {
 		return false,errors.New("IA_VISUAL_NOVEL_BACKUP_SHA_INVALID")
 	}
+	if filepath.ToSlash(receipt.BackupPath)==visualNovelLegacyBackupRelative {
+		newBackup,resolveErr:=visualNovelResolveUnderRoot(root,visualNovelBackupRelative)
+		if resolveErr!=nil{return false,resolveErr}
+		if err=os.MkdirAll(filepath.Dir(newBackup),0700);err!=nil{return false,errors.New("IA_VISUAL_NOVEL_BACKUP_MIGRATION_FAILED")}
+		if existing,readErr:=visualNovelRegularNoLink(newBackup,1<<20);readErr==nil {
+			if visualNovelSHA256(existing)!=receipt.OriginalSHA256{return false,errors.New("IA_VISUAL_NOVEL_BACKUP_MIGRATION_COLLISION")}
+		} else if os.IsNotExist(readErr) {
+			if err=visualNovelWriteExclusive(newBackup,backup,0600);err!=nil{return false,err}
+		} else {return false,errors.New("IA_VISUAL_NOVEL_BACKUP_MIGRATION_PATH_INVALID")}
+		receipt.BackupPath=filepath.ToSlash(visualNovelBackupRelative)
+		updated,marshalErr:=json.Marshal(receipt)
+		if marshalErr!=nil{return false,errors.New("IA_VISUAL_NOVEL_RECEIPT_ENCODE_FAILED")}
+		if err=os.WriteFile(filepath.Join(root,visualNovelReceiptName),updated,0600);err!=nil{return false,errors.New("IA_VISUAL_NOVEL_RECEIPT_UPDATE_FAILED")}
+		_ = os.Remove(backupPath)
+		_ = os.Remove(filepath.Dir(backupPath))
+		backupPath=newBackup
+	}
 	bridge,err:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative)),256<<10)
 	if err!=nil && !os.IsNotExist(err) { return false,errors.New("IA_VISUAL_NOVEL_BRIDGE_CHANGED") }
 	if err==nil && visualNovelSHA256(bridge)!=manifest["visual-novel/visual_novel_live.js"] {

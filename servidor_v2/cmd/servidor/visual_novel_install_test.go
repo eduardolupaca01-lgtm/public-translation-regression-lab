@@ -210,3 +210,31 @@ func TestVisualNovelAdoptsAndMigratesPreviousBetaBackup(t *testing.T) {
 	second,err:=visualNovelVerifyOwnedInstall(root,assets,manifest)
 	if err!=nil||!second{t.Fatalf("reinstall was not idempotent: %v %v",second,err)}
 }
+
+func TestVisualNovelMigratesLegacyBackupWithExistingReceipt(t *testing.T) {
+	root:=t.TempDir()
+	original:=[]byte(`<html><script src="data/ENGINE.js"></script><script src="data/SCRIPTS.js"></script><body>game</body></html>`)
+	installed,err:=visualNovelInjectLoader(original);if err!=nil{t.Fatal(err)}
+	legacy:=filepath.Join(root,filepath.FromSlash(visualNovelLegacyBackupRelative))
+	if err=os.MkdirAll(filepath.Dir(legacy),0700);err!=nil{t.Fatal(err)}
+	if err=os.WriteFile(legacy,original,0600);err!=nil{t.Fatal(err)}
+	if err=os.WriteFile(filepath.Join(root,"index.html"),installed,0600);err!=nil{t.Fatal(err)}
+	receipt:=visualNovelInstallReceipt{
+		OriginalSHA256:visualNovelSHA256(original),
+		InstalledSHA256:visualNovelSHA256(installed),
+		BackupPath:visualNovelLegacyBackupRelative,
+	}
+	raw,err:=json.Marshal(receipt);if err!=nil{t.Fatal(err)}
+	if err=os.WriteFile(filepath.Join(root,visualNovelReceiptName),raw,0600);err!=nil{t.Fatal(err)}
+	bridge:=[]byte(`(function (root) { var schema="ia-visual-novel-live-v1"; })(window);`)
+	assets:=map[string][]byte{"visual-novel/visual_novel_live.js":bridge}
+	manifest:=map[string]string{"visual-novel/visual_novel_live.js":visualNovelSHA256(bridge)}
+	adopted,err:=visualNovelVerifyOwnedInstall(root,assets,manifest)
+	if err!=nil||!adopted{t.Fatalf("legacy receipt not adopted: %v %v",adopted,err)}
+	if _,err=os.Stat(legacy);!os.IsNotExist(err){t.Fatal("legacy duplicate backup directory remains")}
+	newBackup:=filepath.Join(root,filepath.FromSlash(visualNovelBackupRelative))
+	copy,err:=os.ReadFile(newBackup);if err!=nil||string(copy)!=string(original){t.Fatal("legacy backup not migrated exactly")}
+	updated,err:=os.ReadFile(filepath.Join(root,visualNovelReceiptName));if err!=nil{t.Fatal(err)}
+	var got visualNovelInstallReceipt;if err=json.Unmarshal(updated,&got);err!=nil{t.Fatal(err)}
+	if got.BackupPath!=visualNovelBackupRelative{t.Fatalf("receipt path not migrated: %s",got.BackupPath)}
+}
