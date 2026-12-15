@@ -2,7 +2,7 @@ name: Visual Novel Maker adapter gate
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, fix/ra16-siglus-live-beta-20261211]
     paths:
       - "servidor_v2/cmd/servidor/visual_novel.go"
       - "servidor_v2/cmd/servidor/visual_novel_test.go"
