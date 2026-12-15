@@ -1,32 +1,93 @@
 #!/usr/bin/env python3
-"""Apply Visual Novel worker changes after legacy source composition."""
+"""Apply Visual Novel worker mode after all legacy multi-engine source overlays."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "worker" / "IATraductora.py"
-BEGIN = "# IA_VISUAL_NOVEL_WORKER_NAMESPACE_BEGIN"
-END = "# IA_VISUAL_NOVEL_WORKER_NAMESPACE_END"
+
+def replace_once(source, old, new, code):
+    if source.count(old) != 1:
+        raise RuntimeError(code)
+    return source.replace(old, new)
 
 def apply():
     source = WORKER.read_text("utf-8")
-    signature = "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False):"
-    updated_signature = "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,visual_novel_mode=False):"
-    if updated_signature not in source:
-        if source.count(signature) != 1:
-            raise RuntimeError("IA_VISUAL_NOVEL_WORKER_SIGNATURE_MISMATCH")
-        source = source.replace(signature, updated_signature)
-    if BEGIN not in source or END not in source:
-        anchor = "        self.memory=TranslationMemory(self.game)\n"
-        if source.count(anchor) != 1:
-            raise RuntimeError("IA_VISUAL_NOVEL_WORKER_NAMESPACE_ANCHOR_MISMATCH")
-        replacement = (
-            "        " + BEGIN + "\n"
-            "        self.memory=TranslationMemory(self.game,namespace="
-            "\"VisualNovel\" if visual_novel_mode else \"SiglusBeta\" if getattr(self,\"siglus\",False) else \"Rpg\")\n"
-            "        " + END + "\n"
-        )
-        source = source.replace(anchor, replacement)
-    WORKER.write_text(source, encoding="utf-8", newline="\n")
+
+    source = replace_once(
+        source,
+        "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False):",
+        "    def __init__(self,game:Path,engine:Path,neural=None,*,halva_content=None,web_mode=False,rpgxp_mode=False,visual_novel_mode=False):",
+        "IA_VISUAL_NOVEL_WORKER_SIGNATURE_MISMATCH",
+    )
+
+    anchor = "        if rpgxp_mode:\\n"
+    branch = '''        if visual_novel_mode:
+            if self.halva or web_mode or rpgxp_mode:
+                raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
+            root=Path(game)
+            if root.is_symlink():
+                raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
+            self.game=root.resolve(strict=True)
+            if not self.game.is_dir():
+                raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
+            for rel in ("index.html","data/ENGINE.js","data/SCRIPTS.js","nw.dll","node.dll","data/lib/boot.js"):
+                file=self.game/rel
+                if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=64*1024*1024:
+                    raise ValueError("IA_VISUAL_NOVEL_PROFILE_INVALID")
+            self.content=self.game
+            expected=self.game/"IA Traductora"/".local"/"VisualNovel"/"engine"
+            if engine.absolute()!=expected.absolute():
+                raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
+        elif rpgxp_mode:
+'''
+    source = replace_once(source, anchor, branch, "IA_VISUAL_NOVEL_WORKER_MODE_ANCHOR_MISMATCH")
+
+    anchor = "        self.memory=TranslationMemory(self.game)\\n"
+    replacement = '''        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")
+'''
+    source = replace_once(source, anchor, replacement, "IA_VISUAL_NOVEL_WORKER_NAMESPACE_ANCHOR_MISMATCH")
+
+    source = replace_once(
+        source,
+        '    p.add_argument("--game-root",type=Path)\\n',
+        '    p.add_argument("--game-root",type=Path)\\n    p.add_argument("--visual-novel-root",type=Path)\\n',
+        "IA_VISUAL_NOVEL_WORKER_CLI_ANCHOR_MISMATCH",
+    )
+
+    anchor = "        if args.check_models:\\n"
+    mode = '''        if args.visual_novel_root is not None:
+            if (args.game_root is not None or args.web_root is not None or args.halva_content is not None or
+                args.renpy_root is not None or args.godot_root is not None or args.unity_ra_exe is not None or
+                args.siglus_live or args.siglus_batch or args.rpgxp_lab or args.mv_json_pilot or args.mv_json_direct or
+                args.parent_pid<=0 or os.name!="nt"):
+                raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
+            vn_root=args.visual_novel_root
+            if vn_root.is_symlink() or not vn_root.is_dir():
+                raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
+            vn_engine=vn_root/"IA Traductora"/".local"/"VisualNovel"/"engine"
+            if vn_engine.is_symlink() or not vn_engine.is_dir():
+                raise ValueError("IA_VISUAL_NOVEL_MODELOS_NO_INSTALADOS")
+            for name in ("IATraductora.exe",
+                         "models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
+                         "models/opus_ja_es/config.json","models/opus_ja_es/shared_vocabulary.json",
+                         "models/opus_ja_es/source_vocabulary.json","models/opus_ja_es/target_vocabulary.json",
+                         "models/opus_ja_es/OPUS_LICENSE.txt",
+                         "models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
+                         "models/opus_en_es/config.json","models/opus_en_es/shared_vocabulary.json",
+                         "models/opus_en_es/source_vocabulary.json","models/opus_en_es/target_vocabulary.json",
+                         "models/opus_en_es/OPUS_LICENSE.txt"):
+                item=vn_engine/name
+                if item.is_symlink() or not item.is_file() or item.stat().st_size<=0:
+                    raise ValueError("IA_VISUAL_NOVEL_MODELOS_INCOMPLETOS")
+            service=Service(vn_root,vn_engine,visual_novel_mode=True)
+            write_startup_code(args.diagnostic_file,"IA_VISUAL_NOVEL_WORKER_VALIDADO")
+            run(service,args.parent_pid,args.diagnostic_file)
+            return
+        if args.check_models:
+'''
+    source = replace_once(source, anchor, mode, "IA_VISUAL_NOVEL_WORKER_MAIN_ANCHOR_MISMATCH")
+
+    WORKER.write_text(source, encoding="utf-8", newline="\\n")
     print("IA_VISUAL_NOVEL_WORKER_OVERLAY_APPLIED")
 
 if __name__ == "__main__":
