@@ -2987,12 +2987,24 @@ async function testR30LateRoundscapeHooksAndVerticalText(){
     rsp.textUp(verticalBitmap,verticalLabel,100,80,{size:20});
     const bubble=new Bubble(3,npcLine);
     bubble.parent={};
-    await until(function(){
+    const r30Ready=function(){
         var fittedParagraph=paintRecords.filter(function(record){return record.bitmap===paragraphBitmap&&record.y>=58&&record.y<110&&record.size<20;});
         return paintCalls.indexOf(rspLabelEs)>=0&&fittedParagraph.map(function(record){return record.value;}).join(" ")===rspParagraphEs&&
             paintRecords.some(function(record){return record.bitmap===narrowBitmap&&record.value===rspNarrowLabelEs&&record.size<20;})&&
             paintCalls.indexOf(verticalLabelEs)>=0&&bubble.bitmap.text===npcLineEs;
-    },"RSP and walking-NPC first appearance",9000);
+    };
+    try{await until(r30Ready,"RSP and walking-NPC first appearance",9000);}
+    catch(error){
+        error.message+=" | R30_DIAGNOSTIC="+JSON.stringify({
+            r27:probe.r27RspStats,r28:probe.r28PartyTalkStats,
+            posts:f.posts.map(function(p){return {source:p.source,text:p.text};}),
+            paints:paintRecords.map(function(p){return {value:p.value,size:p.size,y:p.y,bitmap:p.bitmap===labelBitmap?"label":p.bitmap===narrowBitmap?"narrow":p.bitmap===paragraphBitmap?"paragraph":p.bitmap===verticalBitmap?"vertical":"other"};}),
+            bubble:bubble.bitmap.text,
+            flags:{label:paintCalls.indexOf(rspLabelEs)>=0,narrow:paintRecords.some(function(p){return p.bitmap===narrowBitmap&&p.value===rspNarrowLabelEs&&p.size<20;}),
+                vertical:paintCalls.indexOf(verticalLabelEs)>=0,npc:bubble.bitmap.text===npcLineEs}
+        });
+        throw error;
+    }
     assert.ok(f.posts.some(function(p){return p.text===rspLabel;}),"custom UI labels reach OPUS as complete strings");
     assert.ok(f.posts.some(function(p){return p.text===rspNarrowLabel;}),"narrow custom UI labels reach OPUS as complete strings");
     assert.ok(f.posts.some(function(p){return p.text===rspParagraph;}),"wrapped custom UI paragraphs reach OPUS before line splitting");
