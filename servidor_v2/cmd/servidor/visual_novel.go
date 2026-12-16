@@ -52,7 +52,18 @@ func detectVisualNovelMaker(selectedEXE string) (visualNovelDetection, error) {
 		return result, errors.New("IA_VISUAL_NOVEL_EXE_INVALID")
 	}
 	root := filepath.Dir(absolute)
-	for _, relative := range []string{"index.html", "nw.dll", "node.dll", "data/lib/boot.js", "data/lib/live2d.min.js"} {
+	// The browser library is only statted. Recent x64 runtimes exceed 256 MiB.
+    if _, err := visualNovelRegularFile(root, "nw.dll", 1<<30); err != nil {
+        return result, err
+    }
+    resources := []string{"index.html", "data/lib/boot.js", "data/lib/live2d.min.js"}
+    if _, err := os.Lstat(filepath.Join(root, "node.dll")); os.IsNotExist(err) {
+        // NW.js distributions with Node built in ship Chromium resources.
+        resources = append(resources, "package.json", "icudtl.dat", "resources.pak")
+    } else {
+        resources = append(resources, "node.dll")
+    }
+    for _, relative := range resources {
 		if _, err := visualNovelRegularFile(root, relative, 256<<20); err != nil {
 			return result, err
 		}

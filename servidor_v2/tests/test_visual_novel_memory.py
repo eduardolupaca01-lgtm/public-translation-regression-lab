@@ -21,7 +21,7 @@ class VisualNovelMemoryTests(unittest.TestCase):
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_bytes(b"fixture")
         with (self.game / "nw.dll").open("r+b") as file:
-            file.truncate(72 << 20)
+            file.truncate(288 << 20)
         self.local = self.game / "IA Traductora" / ".local"
         self.engine = self.local / "VisualNovel" / "engine"
         self.engine.mkdir(parents=True)
@@ -50,6 +50,15 @@ class VisualNovelMemoryTests(unittest.TestCase):
                 self.assertEqual(memory.get(*args), expected)
             finally:
                 memory.close()
+
+    def test_integrated_node_requires_complete_runtime(self):
+        (self.game / "node.dll").unlink()
+        with self.assertRaisesRegex(ValueError, "IA_VISUAL_NOVEL_PROFILE_INVALID"):
+            self.service()
+        for file in ("package.json","icudtl.dat","resources.pak"):
+            (self.game / file).write_bytes(b"fixture")
+        self.service().close()
+        self.assertFalse((self.local / "Rpg").exists())
 
     def test_no_fallback_to_rpg(self):
         self.service().close()

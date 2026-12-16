@@ -62,6 +62,7 @@ def prepare(root, archive):
         runtime, _ = get_runtime(tmp, archive)
         for f in runtime.iterdir():
             shutil.move(str(f), str(root / f.name))
+    print("IA_VNM_NW_RUNTIME", {p.name: p.stat().st_size for p in root.iterdir() if p.is_file()})
     (root / "nw.exe").rename(root / "Game.exe")
     (root / "package.json").write_text(json.dumps({
         "name": "ia-vnm-test-" + secrets.token_hex(6), "main": "index.html",
