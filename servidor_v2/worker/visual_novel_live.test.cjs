@@ -286,7 +286,7 @@ test("translated UI labels shrink to fit without expanding the original control"
   control.object.dstRect.width=180;control.object.dstRect.height=24;
   control.object.bitmap={width:180,height:24};
   control.redraw();
-  await new Promise(resolve=>setImmediate(resolve));
+  await new Promise(resolve=>setTimeout(resolve,20));
   assert.equal(control.drawn[control.drawn.length-1],"ES: A long menu title");
   const meta=control.drawnMeta[control.drawnMeta.length-1];
   assert.deepEqual([meta.width,meta.height,meta.bitmapWidth,meta.bitmapHeight],[180,24,180,24]);
@@ -303,7 +303,7 @@ test("formatted translated UI text wraps inside its original fixed-height box",a
   control.object.dstRect.width=180;control.object.dstRect.height=40;
   control.object.bitmap={width:180,height:40};
   control.redraw();
-  await new Promise(resolve=>setImmediate(resolve));
+  await new Promise(resolve=>setTimeout(resolve,20));
   const meta=control.drawnMeta[control.drawnMeta.length-1];
   assert.deepEqual([meta.width,meta.height,meta.bitmapWidth,meta.bitmapHeight],[180,40,180,40]);
   assert.ok(meta.fontSize<20,"formatted text is fitted to the existing box");
