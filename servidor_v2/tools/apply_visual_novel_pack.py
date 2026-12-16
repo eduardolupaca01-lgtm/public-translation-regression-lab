@@ -16,7 +16,9 @@ def apply(source: str) -> str:
     if 'files["visual-novel/visual_novel_live.js"]' not in source:
         if source.count(files_anchor) != 1:
             raise SystemExit("IA_VISUAL_NOVEL_PACK_FILES_ANCHOR:" + str(source.count(files_anchor)))
-        source = source.replace(files_anchor, files_anchor + ''' if visual_novel_bridge is not None:
+        source = source.replace(files_anchor, files_anchor + ''' if (visual_novel_bridge is None)!=(visual_novel_launcher is None):
+  raise ValueError("IA_VISUAL_NOVEL_PAQUETE_INCOMPLETO")
+ if visual_novel_bridge is not None:
   if visual_novel_bridge.is_symlink() or not visual_novel_bridge.is_file() or not 0<visual_novel_bridge.stat().st_size<=256*1024:
    raise ValueError("IA_VISUAL_NOVEL_BRIDGE_ASSET_INVALIDO")
   bridge=visual_novel_bridge.read_bytes()

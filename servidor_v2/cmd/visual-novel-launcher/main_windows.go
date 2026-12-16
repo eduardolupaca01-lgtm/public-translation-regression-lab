@@ -54,6 +54,11 @@ func regular(path string, max int64) ([]byte,error) {
 	return os.ReadFile(path)
 }
 
+func present(path string, max int64) bool {
+    info, err := os.Lstat(path)
+    return err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 && info.Size() > 0 && info.Size() <= max
+}
+
 func digest(path string) string {
 	raw,err:=os.ReadFile(path)
 	if err!=nil{return ""}
@@ -77,20 +82,20 @@ func main() {
 	raw,err:=regular(filepath.Join(root,receiptName),16<<10)
 	if err!=nil{fail("No existe un recibo válido. Vuelve a instalar desde el Servidor.");return}
 	var r receipt
-	if json.Unmarshal(raw,&r)!=nil || filepath.Base(r.GameEXE)!=r.GameEXE || !strings.EqualFold(filepath.Ext(r.GameEXE),".exe") || len(r.LauncherSHA256)!=64 || digest(self)!=r.LauncherSHA256 {
+	if json.Unmarshal(raw,&r)!=nil || filepath.Base(r.GameEXE)!=r.GameEXE || strings.EqualFold(r.GameEXE,filepath.Base(self)) || !strings.EqualFold(filepath.Ext(r.GameEXE),".exe") || len(r.LauncherSHA256)!=64 || digest(self)!=r.LauncherSHA256 {
 		fail("El lanzador no coincide con la instalación verificada. Vuelve a instalar desde el Servidor.")
 		return
 	}
 	game:=filepath.Join(root,r.GameEXE)
-	if _,err=regular(game,1<<30);err!=nil{fail("No se encuentra el ejecutable original del juego.");return}
+	if !present(game,1<<30){fail("No se encuentra el ejecutable original del juego.");return}
 	engine:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
 	worker:=filepath.Join(engine,"IATraductora.exe")
-	if _,err=regular(worker,256<<20);err!=nil{fail("Falta el trabajador compartido de IA Traductora.");return}
+	if !present(worker,256<<20){fail("Falta el traductor de Visual Novel.");return}
 	for _,name:=range []string{
 		"models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
 		"models/opus_en_es/model.bin","models/opus_en_es/source.spm","models/opus_en_es/target.spm",
 	} {
-		if _,err=regular(filepath.Join(engine,filepath.FromSlash(name)),256<<20);err!=nil{fail("Los modelos OPUS están incompletos. Consulta Estado IA Traductora en el Servidor.");return}
+		if !present(filepath.Join(engine,filepath.FromSlash(name)),256<<20){fail("Los modelos OPUS están incompletos. Consulta Estado IA Traductora en el Servidor.");return}
 	}
 	diag:=filepath.Join(engine,"worker.status")
 	_ = os.Remove(diag)

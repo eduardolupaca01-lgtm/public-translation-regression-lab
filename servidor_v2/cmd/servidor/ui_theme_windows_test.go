@@ -36,7 +36,8 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         {iaCmdMenuSiglus, iaUI{siglusActive:true}},
         {iaCmdMenuVisualNovel, iaUI{visualNovelActive:true}},
     }
-    for _, test := range cases {
+    for i := range cases {
+        test := &cases[i]
         if !iaNavigationActive(test.id, &test.ui) {
             t.Fatalf("engine button %d must be active for its own page", test.id)
         }

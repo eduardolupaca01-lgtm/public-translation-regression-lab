@@ -58,7 +58,7 @@ class SiglusLiveLauncherTests(unittest.TestCase):
 
     def test_distribution_docs_do_not_describe_prelaunch_or_pck_patching(self):
         workflow = (ROOT.parent / ".github" / "workflows" /
-                    "servidor-v2-real-ia-windows.yml").read_text(encoding="utf-8")
+                    "servidor-integrado.yml").read_text(encoding="utf-8")
         readme = (NATIVE / "README.md").read_text(encoding="utf-8")
         for content in (workflow, readme):
             self.assertNotIn("preparación previa de Scene*.pck", content)

@@ -48,7 +48,7 @@ func detectVisualNovelMaker(selectedEXE string) (visualNovelDetection, error) {
 	absolute, err := filepath.Abs(selectedEXE)
 	if err != nil { return result, errors.New("IA_VISUAL_NOVEL_EXE_INVALID") }
 	info, err := os.Lstat(absolute)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !strings.EqualFold(filepath.Ext(absolute), ".exe") {
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !strings.EqualFold(filepath.Ext(absolute), ".exe") || strings.EqualFold(filepath.Base(absolute), "Visual Novel IA.exe") {
 		return result, errors.New("IA_VISUAL_NOVEL_EXE_INVALID")
 	}
 	root := filepath.Dir(absolute)

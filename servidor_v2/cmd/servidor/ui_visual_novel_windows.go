@@ -79,7 +79,7 @@ func iaVisualNovelSelect(ui *iaUI) {
 	ui.visualNovelFile = selected
 	iaSet(ui.visualNovelInput, selected)
 	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_DETECTADO] "+detection.Renderer+"; index.html, motor, scripts, bibliotecas y runtime nativo verificados.")
-	iaSet(ui.visualNovelStatus, "Visual Novel Maker detectado. El adaptador LIVE todavía está en desarrollo; el juego permanece intacto.")
+	iaSet(ui.visualNovelStatus, "Visual Novel Maker detectado. Puedes instalar el traductor o consultar su estado.")
 	iaRefreshVisualNovel(ui)
 }
 
@@ -94,8 +94,8 @@ func iaVisualNovelInspect(ui *iaUI) {
 		iaSet(ui.visualNovelStatus, "La verificación falló. No se modificó el juego.")
 		return
 	}
-	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_VERIFICADO] "+filepath.Base(detection.Root)+"; diálogo y elecciones identificados en los scripts. La integración de traducción aún no está habilitada.")
-	iaSet(ui.visualNovelStatus, "Motor verificado. Próxima etapa: puente de diálogos y elecciones con OPUS LIVE.")
+	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_VERIFICADO] "+filepath.Base(detection.Root)+"; diálogo y elecciones identificados en los scripts.")
+	iaSet(ui.visualNovelStatus, "Motor verificado. Puedes instalar el traductor.")
 }
 
 
@@ -131,7 +131,7 @@ func iaVisualNovelRestore(ui *iaUI) {
 	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile == "" { return }
 	yes, _, _ := iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
-		uintptr(unsafe.Pointer(iaUTF16("Se restaurará únicamente el index.html respaldado por Visual Novel. Si el archivo fue modificado después de la instalación, la restauración se rechazará. Cierra el juego. ¿Continuar?"))),
+		uintptr(unsafe.Pointer(iaUTF16("Se restaurará el index.html original y se retirarán los archivos instalados por Visual Novel. Se conservará su memoria. Si el archivo fue modificado después de la instalación, la restauración se rechazará. Cierra el juego. ¿Continuar?"))),
 		uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Restaurar Visual Novel"))),
 		0x24|0x100,
 	)
@@ -156,7 +156,7 @@ func iaVisualNovelRestore(ui *iaUI) {
 
 func iaVisualNovelInstall(ui *iaUI) {
 	if !ui.visualNovelActive || ui.busy || ui.visualNovelFile=="" { return }
-	question:="Se instalará la única IA Traductora compartida para Visual Novel Maker. Se instalará IA Traductora con el lanzador Visual Novel IA.exe para este motor, igual que SIGLUS IA.exe en SIGLUS. Ambos utilizarán los modelos OPUS compartidos del Servidor; no se creará una segunda IA. No se modificará el EXE original del juego. Cierra el juego antes de continuar. ¿Instalar?"
+	question:="Se instalará Visual Novel IA.exe con su propia memoria de traducción en la carpeta del juego. El ejecutable original se conservará. Cierra el juego antes de continuar. ¿Instalar?"
 	yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(
 		ui.hwnd,
 		uintptr(unsafe.Pointer(iaUTF16(question))),

@@ -17,6 +17,10 @@ def request(port, token, source, text):
     return translated
 
 def main():
+    import sys
+    sys.stdout.reconfigure(encoding="utf-8")
+    if len(sys.argv)==3 and sys.argv[1]=="--installed":
+        return probe(Path(sys.argv[2]).resolve(strict=True))
     p=argparse.ArgumentParser()
     p.add_argument("--worker",type=Path,required=True);p.add_argument("--launcher",type=Path,required=True);p.add_argument("--models",type=Path,required=True)
     a=p.parse_args()
@@ -42,37 +46,50 @@ def main():
         game_source=root/"fixture.go";game_source.write_text('package main\nimport "time"\nfunc main(){time.Sleep(20*time.Second)}\n',"utf-8")
         game_exe=root/"Game.exe"
         subprocess.run(["go","build","-ldflags","-H=windowsgui","-o",str(game_exe),str(game_source)],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-        log=engine/"worker.log"
-        with log.open("ab") as output:
-            launcher=subprocess.Popen([str(root/"Visual Novel IA.exe")],cwd=root,stdout=output,stderr=output)
-            session=None;deadline=time.monotonic()+600
-            while time.monotonic()<deadline and launcher.poll() is None:
-                status=engine/"worker.status"
-                if status.is_file():
-                    try: state=json.loads(status.read_text("utf-8"))
-                    except (OSError,ValueError): state={}
-                    code=state.get("code","")
-                    if code.startswith("IA_") and code not in ("IA_VISUAL_NOVEL_WORKER_VALIDADO","IA_VISUAL_NOVEL_SESSION_READY"):
-                        raise RuntimeError("IA_VISUAL_NOVEL_REAL_WORKER_"+code)
-                    if code=="IA_VISUAL_NOVEL_SESSION_READY":
-                        bridge=data/"IATraductora"/"bridge.json"
-                        if bridge.is_file(): session=json.loads(bridge.read_text("utf-8"));break
-                time.sleep(.2)
-            if session is None:
-                if launcher.poll() is None: launcher.kill()
-                raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_TIMEOUT "+log.read_bytes()[-2048:].decode("utf-8","replace"))
-            if session.get("schema")!="ia-traductora-bridge-v1" or len(session.get("token",""))!=64:
-                launcher.kill();raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_INVALID")
-            print("IA_VISUAL_NOVEL_REAL_OPUS_JA_ES_PASS",request(session["port"],session["token"],"ja","こんにちは。元気ですか？"))
-            print("IA_VISUAL_NOVEL_REAL_OPUS_EN_ES_PASS",request(session["port"],session["token"],"en","Thank you for helping me."))
-            try: launcher.wait(timeout=35)
-            except subprocess.TimeoutExpired: launcher.kill();raise RuntimeError("IA_VISUAL_NOVEL_REAL_LAUNCHER_DID_NOT_CLOSE")
-            for _ in range(100):
-                if not (data/"IATraductora"/"bridge.json").exists(): break
-                time.sleep(.1)
-            if (data/"IATraductora"/"bridge.json").exists(): raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_NOT_WITHDRAWN")
-            memory=root/"IA Traductora"/".local"/"VisualNovel"/"cache"/"translation-memory-v2.sqlite3"
-            if not memory.is_file() or memory.stat().st_size<=0: raise RuntimeError("IA_VISUAL_NOVEL_REAL_MEMORY_NOT_PERSISTED")
-            print("IA_VISUAL_NOVEL_REAL_LAUNCHER_SESSION_MEMORY_LIFECYCLE_PASS")
+        probe(root)
+
+def probe(root):
+    data=root/"data"
+    engine=root/"IA Traductora"/".local"/"VisualNovel"/"engine"
+    log=engine/"probe.log"
+    with log.open("ab") as output:
+        launcher=subprocess.Popen([str(root/"Visual Novel IA.exe")],cwd=root,stdout=output,stderr=output)
+        session=None;deadline=time.monotonic()+120
+        while time.monotonic()<deadline and launcher.poll() is None:
+            status=engine/"worker.status"
+            if status.is_file():
+                try: state=json.loads(status.read_text("utf-8"))
+                except (OSError,ValueError): state={}
+                code=state.get("code","")
+                if code.startswith("IA_") and code not in ("IA_VISUAL_NOVEL_WORKER_VALIDADO","IA_VISUAL_NOVEL_SESSION_READY"):
+                    raise RuntimeError("IA_VISUAL_NOVEL_REAL_WORKER_"+code)
+                if code=="IA_VISUAL_NOVEL_SESSION_READY":
+                    bridge=data/"IATraductora"/"bridge.json"
+                    if bridge.is_file(): session=json.loads(bridge.read_text("utf-8"));break
+            time.sleep(.2)
+        if session is None:
+            if launcher.poll() is None: launcher.kill()
+            raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_TIMEOUT "+log.read_bytes()[-2048:].decode("utf-8","replace"))
+        if session.get("schema")!="ia-traductora-bridge-v1" or len(session.get("token",""))!=64:
+            launcher.kill();raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_INVALID")
+        print("IA_VISUAL_NOVEL_REAL_OPUS_JA_ES_PASS",request(session["port"],session["token"],"ja","こんにちは。元気ですか？"))
+        print("IA_VISUAL_NOVEL_REAL_OPUS_EN_ES_PASS",request(session["port"],session["token"],"en","Thank you for helping me."))
+        try: launcher.wait(timeout=35)
+        except subprocess.TimeoutExpired: launcher.kill();raise RuntimeError("IA_VISUAL_NOVEL_REAL_LAUNCHER_DID_NOT_CLOSE")
+        for _ in range(100):
+            if not (data/"IATraductora"/"bridge.json").exists(): break
+            time.sleep(.1)
+        if (data/"IATraductora"/"bridge.json").exists(): raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_NOT_WITHDRAWN")
+        memory=root/"IA Traductora"/".local"/"VisualNovel"/"cache"/"translation-memory-v2.sqlite3"
+        if not memory.is_file() or memory.stat().st_size<=0: raise RuntimeError("IA_VISUAL_NOVEL_REAL_MEMORY_NOT_PERSISTED")
+        import sqlite3
+        db=sqlite3.connect(memory.as_uri()+"?mode=ro", uri=True)
+        try:
+            rows=set(db.execute("SELECT source,original FROM translations"))
+            if not {("en","Thank you for helping me."),("ja","こんにちは。元気ですか？")}.issubset(rows):
+                raise RuntimeError("IA_VISUAL_NOVEL_REAL_MEMORY_MISSING_ROWS")
+        finally:
+            db.close()
+        print("IA_VISUAL_NOVEL_REAL_LAUNCHER_SESSION_MEMORY_LIFECYCLE_PASS")
 
 if __name__=="__main__": main()

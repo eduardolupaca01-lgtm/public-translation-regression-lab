@@ -733,7 +733,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdSiglusStatus:
             if lparam==ui.siglusStatusBtn&&ui.siglusActive&&!ui.busy{iaSiglusStatus(ui)}
         case iaCmdSiglusRestore:
-            if lparam==ui.siglusRestore{if ui.visualNovelActive{iaVisualNovelRestore(ui)}else{iaSiglusRestore(ui)}}
+            if lparam==ui.siglusRestore&&ui.siglusActive&&!ui.busy{iaSiglusRestore(ui)}
         case iaCmdWebBrowse:
             if lparam==ui.webBrowse&&ui.webActive&&!ui.busy{iaWebSelect(ui)}
         case iaCmdWebInstall:
@@ -871,9 +871,9 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             iaSendMessage.Call(ui.visualNovelLogs,0x00B7,0,0)
         }
         switch {
-        case strings.Contains(logText,"[IA_VISUAL_NOVEL_INSTALLED]"):
-            iaSet(ui.visualNovelStatus,"Instalación completada. Abre el EXE original del juego.")
-        case strings.Contains(logText,"[IA_VISUAL_NOVEL_RESTORED]"):
+        case strings.HasSuffix(logText,"[IA_VISUAL_NOVEL_INSTALLED]"):
+            iaSet(ui.visualNovelStatus,"Instalación completada. Abre Visual Novel IA.exe para jugar con traducción.")
+        case strings.HasSuffix(logText,"[IA_VISUAL_NOVEL_RESTORED]"):
             iaSet(ui.visualNovelStatus,"Restauración completada. El index.html original fue recuperado.")
         default:
             iaSet(ui.visualNovelStatus,"Operación detenida. Revisa el diagnóstico Visual Novel.")
@@ -1018,7 +1018,7 @@ func runUI(){
     iaCreateVisualNovelControls(ui)
     iaRefreshEngineMenu(ui)
     iaSwitchSection(ui,false)
-    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG, SIGLUS y Visual Novel Maker (detección inicial). Menú de dos columnas; cada motor conserva su página independiente.")
+    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG, SIGLUS y Visual Novel Maker. Menú de dos columnas; cada motor conserva su página independiente.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
     var msg iaMsg
     for {

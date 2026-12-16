@@ -41,12 +41,15 @@ def apply():
                 raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
             for rel in ("index.html","data/ENGINE.js","data/SCRIPTS.js","nw.dll","node.dll","data/lib/boot.js"):
                 file=self.game/rel
-                if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=64*1024*1024:
+                if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=(256 if rel.endswith(".dll") else 64)*1024*1024:
                     raise ValueError("IA_VISUAL_NOVEL_PROFILE_INVALID")
             self.content=self.game
             self.visual_novel=True
             expected=self.game/"IA Traductora"/".local"/"VisualNovel"/"engine"
-            if engine.absolute()!=expected.absolute():
+            if engine.absolute()!=expected.absolute() or expected.resolve(strict=True)!=expected:
+                raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
+            if any(getattr(p.lstat(),"st_file_attributes",0)&0x400 for p in
+                   (expected,expected.parent,expected.parent.parent,expected.parent.parent.parent)):
                 raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
         elif hybrid_session is not None:
 '''
@@ -66,18 +69,20 @@ def apply():
         "IA_VISUAL_NOVEL_WORKER_CLI_ANCHOR_MISMATCH",
     )
 
-    anchor = "        if args.rpg_hybrid_session is not None:\n"
-    mode = '''        if args.visual_novel_root is not None:
-            if (args.game_root is not None or args.web_root is not None or args.halva_content is not None or
-                args.renpy_root is not None or args.godot_root is not None or args.unity_ra_exe is not None or
-                args.siglus_live or args.siglus_batch or args.rpgxp_lab or args.mv_json_pilot or args.mv_json_direct or
-                args.rpg_hybrid_session is not None or args.parent_pid<=0 or os.name!="nt"):
+    # Dispatch before all other modes, including SIGLUS self-test and the JSON pilot.
+    anchor = "    args=p.parse_args()\n    try:\n"
+    mode = anchor + '''        if args.visual_novel_root is not None:
+            allowed={"visual_novel_root","parent_pid","diagnostic_file"}
+            if (args.parent_pid<=0 or os.name!="nt" or
+                any(k not in allowed and v!=p.get_default(k) for k,v in vars(args).items())):
                 raise ValueError("IA_VISUAL_NOVEL_ARGUMENTOS_INVALIDOS")
             vn_root=args.visual_novel_root
             if vn_root.is_symlink() or not vn_root.is_dir():
                 raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
             vn_engine=vn_root/"IA Traductora"/".local"/"VisualNovel"/"engine"
-            if vn_engine.is_symlink() or not vn_engine.is_dir():
+            if (vn_engine.is_symlink() or not vn_engine.is_dir() or
+                vn_engine.resolve(strict=True)!=vn_engine.absolute() or
+                (getattr(sys,"frozen",False) and Path(sys.executable).resolve().parent!=vn_engine.absolute())):
                 raise ValueError("IA_VISUAL_NOVEL_MODELOS_NO_INSTALADOS")
             for name in ("IATraductora.exe",
                          "models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
@@ -95,7 +100,6 @@ def apply():
             write_startup_code(args.diagnostic_file,"IA_VISUAL_NOVEL_WORKER_VALIDADO")
             run(service,args.parent_pid,args.diagnostic_file)
             return
-        if args.rpg_hybrid_session is not None:
 '''
     source = once(source, anchor, mode, "IA_VISUAL_NOVEL_WORKER_MAIN_ANCHOR_MISMATCH")
 
@@ -120,12 +124,29 @@ def apply():
     source = once(
         source,
         "        code=safe_startup_code(exc)\n        write_startup_code(args.diagnostic_file,code)\n",
-        "        code=safe_startup_code(exc)\n        if args.visual_novel_root is not None and re.fullmatch(r\"IA_VISUAL_NOVEL_[A-Z0-9_]{1,64}\",str(exc)): code=str(exc)\n        write_startup_code(args.diagnostic_file,code)\n        if args.visual_novel_root is not None:\n            sys.stderr.write(code+\"\\n\")\n            sys.stderr.flush()\n",
+        "        code=safe_startup_code(exc)\n        if args.visual_novel_root is not None and re.fullmatch(r\"IA_VISUAL_NOVEL_[A-Z0-9_]{1,64}\",str(exc)): code=str(exc)\n        write_startup_code(args.diagnostic_file,code)\n        if args.visual_novel_root is not None and sys.stderr is not None:\n            sys.stderr.write(code+\"\\n\")\n            sys.stderr.flush()\n",
         "IA_VISUAL_NOVEL_ERROR_DIAGNOSTIC_ANCHOR_MISMATCH",
     )
 
-    WORKER.write_text(source, encoding="utf-8", newline="\n")
+    source = once(
+        source,
+        '        filename=directory/"translation-memory-v2.sqlite3"\n',
+        '''        filename=directory/"translation-memory-v2.sqlite3"
+        if namespace=="VisualNovel":
+            for part in (root.parent.parent, root.parent, root, directory):
+                if part.is_symlink() or getattr(part.lstat(),"st_file_attributes",0)&0x400:
+                    raise RuntimeError("IA_CACHE_RUTA_NO_SEGURA")
+            for suffix in ("","-wal","-shm","-journal"):
+                target=directory/(filename.name+suffix)
+                if target.is_symlink() or (target.exists() and
+                        (not target.is_file() or target.stat().st_nlink!=1 or
+                         getattr(target.lstat(),"st_file_attributes",0)&0x400)):
+                    raise RuntimeError("IA_CACHE_ARCHIVO_AJENO")
+''',
+        "IA_VISUAL_NOVEL_CACHE_PATH_ANCHOR_MISMATCH",
+    )
     compile(source, str(WORKER), "exec")
+    WORKER.write_text(source, encoding="utf-8", newline="\n")
     print("IA_VISUAL_NOVEL_WORKER_OVERLAY_APPLIED")
 
 if __name__ == "__main__":
