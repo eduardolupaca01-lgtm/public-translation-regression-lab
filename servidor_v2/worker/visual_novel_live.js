@@ -351,6 +351,7 @@
     }
   }
   startDiagnosticOverlay();
-\n  state.timer = root.setInterval(install, 250);
+
+  state.timer = root.setInterval(install, 250);
   install();
 })(window);
