@@ -98,7 +98,7 @@ def apply():
                    (expected,expected.parent,expected.parent.parent,expected.parent.parent.parent)):
                 raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
         elif hybrid_session is not None:
-
+'''
     source = once(source, anchor, branch, "IA_VISUAL_NOVEL_WORKER_MODE_ANCHOR_MISMATCH")
 
     source = once(
