@@ -482,6 +482,18 @@ async function testRPGControlsAndNoLateRewrite(){
     f.$gameMessage._texts=["\\V[1] おはようございます。"];
     new f.context.Window_Message().startMessage();
     assert.equal(f.$gameMessage.allText(),"\\V[1] Buenos días.");
+    const gtToken="{GT:VARIABLE_001}";
+    f.$gameMessage._texts=["こんにちは。"+gtToken];
+    new f.context.Window_Message().startMessage();
+    await wait(30);
+    assert.equal(f.posts.length,2);
+    assert.equal(f.posts[1].text,"こんにちは。",
+        "GT references must never reach OPUS");
+    assert.ok(!f.posts.some(p=>p.text.indexOf("{GT:")>=0));
+    f.$gameMessage._texts=["こんにちは。"+gtToken];
+    new f.context.Window_Message().startMessage();
+    assert.equal(f.$gameMessage.allText(),"Buenos días."+gtToken,
+        "the exact GT reference is restored after translation");
     f.$gameMessage._texts=["さようなら。"];
     new f.context.Window_Message().startMessage();
     f.$gameMessage._texts=["次のシーンです。"];
@@ -2850,7 +2862,8 @@ async function testR21CteNativeContextFirstPresentation(){
 async function testR30LateRoundscapeHooksAndVerticalText(){
     const rspLabel="Who Are You?",rspLabelEs="¿Quién eres?";
     const rspParagraph="Every legend starts somewhere. Shape yours.";
-    const rspParagraphEs="Cada leyenda comienza en algún lugar. Dale forma a la tuya.";
+    const rspParagraphEs="Cada leyenda comienza en algún lugar. Dale forma a la tuya y decide qué historia quieres contar.";
+    const rspNarrowLabel="Click to Choose",rspNarrowLabelEs="Elige tu propio camino";
     const verticalLabel="Hero",verticalLabelEs="Héroe";
     const npcLine="The humans stare at me here. Let them stare. I am not here for them.";
     const npcLineEs="Los humanos me miran aquí. Que miren. No estoy aquí por ellos.";
@@ -2858,7 +2871,8 @@ async function testR30LateRoundscapeHooksAndVerticalText(){
         {name:"RS_PremiumUI",status:true,parameters:{}},
         {name:"RS_PartyTalk",status:true,parameters:{}}
     ],responses:{
-        [rspLabel]:rspLabelEs,[rspParagraph]:rspParagraphEs,[verticalLabel]:verticalLabelEs,[npcLine]:npcLineEs
+        [rspLabel]:rspLabelEs,[rspParagraph]:rspParagraphEs,[rspNarrowLabel]:rspNarrowLabelEs,
+        [verticalLabel]:verticalLabelEs,[npcLine]:npcLineEs
     }});
     const c=f.context,probe=c.window.__IA_TRADUCTORA_TEST__;
     await wait(25);
@@ -2908,15 +2922,25 @@ async function testR30LateRoundscapeHooksAndVerticalText(){
         configurable:true,get:function(){return this.__r29Context||(this.__r29Context=new PixelContext(this));}
     });
     c.Bitmap.prototype._setDirty=function(){this._r29Dirty=true;};
-    const paintCalls=[];
+    const paintCalls=[],paintRecords=[];
     const rsp={
-        text(bitmap,value,x,y){
+        text(bitmap,value,x,y,options){
             paintCalls.push(String(value));
+            paintRecords.push({bitmap:bitmap,value:String(value),x:Number(x)||0,y:Number(y)||0,size:Number(options&&options.size)||24});
             bitmap._context.fillText(String(value),x,y);
             return String(value).length*8;
         },
-        textWidth(bitmap,value){return String(value).length*8;},
-        wrap(bitmap,value){return [String(value)];},
+        textWidth(bitmap,value,options){return String(value).length*(Number(options&&options.size)||24)*0.4;},
+        wrap(bitmap,value,maxW,options){
+            const lines=[];let line="";
+            String(value).split(/\s+/).forEach(word=>{
+                const candidate=line?line+" "+word:word;
+                if(line&&this.textWidth(bitmap,candidate,options)>maxW){lines.push(line);line=word;}
+                else line=candidate;
+            });
+            if(line)lines.push(line);
+            return lines;
+        },
     };
     const originalRspText=rsp.text;
     rsp.textUp=function(bitmap,value,x,y,options){return originalRspText.call(this,bitmap,value,x,y,options);};
@@ -2952,8 +2976,11 @@ async function testR30LateRoundscapeHooksAndVerticalText(){
     c.SceneManager._scene=new c.Scene_Map();
     const labelBitmap=new c.Bitmap(400,100);
     rsp.text(labelBitmap,rspLabel,12,28,{size:20});
+    const narrowBitmap=new c.Bitmap(400,100);
+    rsp.text(narrowBitmap,rspNarrowLabel,12,28,{size:20,maxW:144});
     const paragraphBitmap=new c.Bitmap(420,120);
-    const wrapped=rsp.wrap(paragraphBitmap,rspParagraph,260,{size:20});
+    const wrapped=rsp.wrap(paragraphBitmap,rspParagraph,320,{size:20});
+    assert.equal(wrapped.length,2,"the original paragraph occupies two native lines");
     let y=58;
     wrapped.forEach(function(line){rsp.text(paragraphBitmap,line,12,y,{size:20});y+=26;});
     const verticalBitmap=new c.Bitmap(240,160);
@@ -2961,11 +2988,36 @@ async function testR30LateRoundscapeHooksAndVerticalText(){
     const bubble=new Bubble(3,npcLine);
     bubble.parent={};
     await until(function(){
-        return paintCalls.indexOf(rspLabelEs)>=0&&
-            paintCalls.indexOf(rspParagraphEs)>=0&&paintCalls.indexOf(verticalLabelEs)>=0&&bubble.bitmap.text===npcLineEs;
+        var fittedParagraph=paintRecords.filter(function(record){return record.bitmap===paragraphBitmap&&record.y>=58&&record.y<110&&record.size<20;});
+        return paintCalls.indexOf(rspLabelEs)>=0&&fittedParagraph.map(function(record){return record.value;}).join(" ")===rspParagraphEs&&
+            paintRecords.some(function(record){return record.bitmap===narrowBitmap&&record.value===rspNarrowLabelEs&&record.size<20;})&&
+            paintCalls.indexOf(verticalLabelEs)>=0&&bubble.bitmap.text===npcLineEs;
     },"RSP and walking-NPC first appearance",9000);
     assert.ok(f.posts.some(function(p){return p.text===rspLabel;}),"custom UI labels reach OPUS as complete strings");
+    assert.ok(f.posts.some(function(p){return p.text===rspNarrowLabel;}),"narrow custom UI labels reach OPUS as complete strings");
     assert.ok(f.posts.some(function(p){return p.text===rspParagraph;}),"wrapped custom UI paragraphs reach OPUS before line splitting");
+    const fittedParagraph=paintRecords.filter(function(record){return record.bitmap===paragraphBitmap&&record.y>=58&&record.y<110&&record.size<20;});
+    assert.equal(fittedParagraph.length,2,"the translated paragraph stays within the original two-line area");
+    assert.equal(fittedParagraph.map(function(record){return record.value;}).join(" "),rspParagraphEs);
+    assert.ok(fittedParagraph.every(function(record){return rsp.textWidth(null,record.value,{size:record.size})<=320+1;}),
+        "every translated paragraph line fits the original width");
+    const fittedLabel=paintRecords.find(function(record){return record.bitmap===narrowBitmap&&record.value===rspNarrowLabelEs&&record.size<20;});
+    assert.ok(fittedLabel&&rsp.textWidth(null,fittedLabel.value,{size:fittedLabel.size})<=144+1,
+        "a longer translated label is resized before repainting");
+    const cachedParagraphBitmap=new c.Bitmap(420,120);
+    const cachedLines=rsp.wrap(cachedParagraphBitmap,rspParagraph,320,{size:20});
+    assert.equal(cachedLines.length,2,"a cached paragraph keeps the original line count");
+    let cachedY=58;
+    cachedLines.forEach(function(line){rsp.text(cachedParagraphBitmap,line,12,cachedY,{size:20});cachedY+=26;});
+    const cachedParagraphPaint=paintRecords.filter(function(record){return record.bitmap===cachedParagraphBitmap;});
+    assert.equal(cachedParagraphPaint.map(function(record){return record.value;}).join(" "),rspParagraphEs);
+    assert.ok(cachedParagraphPaint.every(function(record){return record.size<20&&rsp.textWidth(null,record.value,{size:record.size})<=320+1;}),
+        "cached translations use the same fitted font size and width");
+    const cachedNarrowBitmap=new c.Bitmap(400,100);
+    rsp.text(cachedNarrowBitmap,rspNarrowLabel,12,28,{size:20,maxW:144});
+    const cachedNarrowPaint=paintRecords.find(function(record){return record.bitmap===cachedNarrowBitmap&&record.value===rspNarrowLabelEs;});
+    assert.ok(cachedNarrowPaint&&cachedNarrowPaint.size<20&&rsp.textWidth(null,cachedNarrowPaint.value,{size:cachedNarrowPaint.size})<=144+1,
+        "cached standalone labels are resized before drawing");
     assert.ok(f.posts.some(function(p){return p.text===npcLine;}),"walking NPC dialogue reaches OPUS on first display");
     assert.ok(probe.r27RspStats.rendered>=3,"RSP text, wrapped paragraph and vertical textUp are repainted in their original Bitmap");
     assert.equal(probe.r28PartyTalkStats.rendered,1,"NPC bubble is replaced in place without creating a second window");
