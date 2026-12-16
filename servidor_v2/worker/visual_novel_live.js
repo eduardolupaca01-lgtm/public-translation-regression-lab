@@ -84,7 +84,7 @@
       }, Math.max(500, Math.min(timeoutMs || 12000, 30000)));
       function fail(error) {
         if (finished) return;
-        finished = true; root.clearTimeout(timeout);
+        finished = true; root.clearTimeout(timeout); state.opusConnected = false;
         reject(error instanceof Error ? error : new Error("TRANSLATION_FAILED"));
       }
       function complete(status, reply) {
@@ -308,7 +308,7 @@
       "box-shadow:0 2px 12px rgba(0,0,0,.45)", "font:600 13px/1.42 Segoe UI,Arial,sans-serif",
       "white-space:pre-line", "pointer-events:none", "user-select:none"
     ].join(";");
-    panel.textContent = "IA Traductora | VISUAL NOVEL LIVE\\nIniciando diagnóstico...";
+    panel.textContent = "IA Traductora | VISUAL NOVEL LIVE\nIniciando diagnóstico...";
     doc.body.appendChild(panel);
     function refresh() {
       var session = null;
@@ -326,7 +326,7 @@
         "Errores: " + state.failed
       ];
       if (state.lastError) lines.push("Último error: " + state.lastError);
-      panel.textContent = lines.join("\\n");
+      panel.textContent = lines.join("\n");
     }
     refresh();
     state.overlay = panel;
