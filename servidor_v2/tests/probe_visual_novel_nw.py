@@ -95,8 +95,17 @@ def prepare(root, archive):
 
 def exercise(root):
     proc = subprocess.Popen([str(root / "Visual Novel IA.exe")], cwd=root)
+    status=root/"IA Traductora/.local/VisualNovel/engine/worker.status"
+    deadline=time.monotonic()+65
     try:
-        proc.wait(timeout=65)
+        while proc.poll() is None:
+            if status.is_file():
+                state=json.loads(status.read_text("utf8")).get("code","")
+                if state and state not in {"IA_VISUAL_NOVEL_WORKER_VALIDADO","IA_VISUAL_NOVEL_SESSION_READY"}:
+                    raise subprocess.TimeoutExpired("startup",0)
+            if time.monotonic()>=deadline:
+                raise subprocess.TimeoutExpired("renderer",65)
+            time.sleep(.25)
     except subprocess.TimeoutExpired:
         subprocess.run(["taskkill","/PID",str(proc.pid),"/T","/F"], capture_output=True)
         status=root/"IA Traductora/.local/VisualNovel/engine/worker.status"

@@ -46,7 +46,7 @@ def apply():
             self.content=self.game
             self.visual_novel=True
             expected=self.game/"IA Traductora"/".local"/"VisualNovel"/"engine"
-            if engine.absolute()!=expected.absolute() or expected.resolve(strict=True)!=expected:
+            if not engine.samefile(expected) or engine.resolve(strict=True)!=expected or engine.is_symlink():
                 raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
             if any(getattr(p.lstat(),"st_file_attributes",0)&0x400 for p in
                    (expected,expected.parent,expected.parent.parent,expected.parent.parent.parent)):
@@ -80,10 +80,17 @@ def apply():
             if vn_root.is_symlink() or not vn_root.is_dir():
                 raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
             vn_engine=vn_root/"IA Traductora"/".local"/"VisualNovel"/"engine"
-            if (vn_engine.is_symlink() or not vn_engine.is_dir() or
-                vn_engine.resolve(strict=True)!=vn_engine.absolute() or
-                (getattr(sys,"frozen",False) and Path(sys.executable).resolve().parent!=vn_engine.absolute())):
+            if not vn_engine.is_dir():
                 raise ValueError("IA_VISUAL_NOVEL_MODELOS_NO_INSTALADOS")
+            # NTFS can present long paths and 8.3 aliases for the same file.
+            # Verify identity against the installed worker and refuse junctions.
+            for part in (vn_engine, vn_engine.parent, vn_engine.parent.parent, vn_engine.parent.parent.parent):
+                if part.is_symlink() or getattr(part.lstat(),"st_file_attributes",0)&0x400:
+                    raise ValueError("IA_VISUAL_NOVEL_ENGINE_REPARSE_POINT")
+            if getattr(sys,"frozen",False) and not Path(sys.executable).samefile(vn_engine/"IATraductora.exe"):
+                raise ValueError("IA_VISUAL_NOVEL_WORKER_LOCATION_INVALID")
+            vn_root=vn_root.resolve(strict=True)
+            vn_engine=vn_engine.resolve(strict=True)
             for name in ("IATraductora.exe",
                          "models/opus_ja_es/model.bin","models/opus_ja_es/source.spm","models/opus_ja_es/target.spm",
                          "models/opus_ja_es/config.json","models/opus_ja_es/shared_vocabulary.json",
