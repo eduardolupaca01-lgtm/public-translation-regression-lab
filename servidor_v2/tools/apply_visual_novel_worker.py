@@ -65,7 +65,7 @@ def apply():
                     main=package.get("main")
                     main_path=Path(main) if isinstance(main,str) else Path("")
                     if (not isinstance(main,str) or not main or main_path.is_absolute() or
-                        ".." in main_path.parts or ":" in main or "\\" in main):
+                        ".." in main_path.parts or ":" in main):
                         raise ValueError("IA_VISUAL_NOVEL_ELECTRON_PACKAGE_INVALID")
                     main_file=content.joinpath(*main_path.parts)
                     if main_file.is_symlink() or not main_file.is_file() or main_file.stat().st_size>4*1024*1024:
