@@ -55,7 +55,7 @@ def apply():
     source = once(
         source,
         '        self.memory=TranslationMemory(self.game)\n',
-        '        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")\n',
+        '        self.memory=TranslationMemory(self.game,namespace="SiglusBeta" if getattr(self,"siglus",False) else "Rpg")\n',
         "IA_VISUAL_NOVEL_WORKER_NAMESPACE_ANCHOR_MISMATCH",
     )
 
