@@ -3,7 +3,7 @@
   if (root.__IA_VISUAL_NOVEL_LIVE__) return;
   var state = root.__IA_VISUAL_NOVEL_LIVE__ = {
     schema: "ia-visual-novel-live-v1",
-    active: false, hooked: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, dialoguePending: 0, dialogueDuplicates: 0, requestQueue: Promise.resolve(),
+    active: false, hooked: false, opusConnected: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, dialoguePending: 0, dialogueDuplicates: 0, requestQueue: Promise.resolve(),
     translated: 0, failed: 0, lastError: "", source: "auto",
     installedAt: Date.now()
   };
@@ -100,7 +100,7 @@
               throw new Error("TRANSLATION_ITEM_INVALID");
             return restore(translated, clean[i].values);
           });
-          finished = true; root.clearTimeout(timeout); resolve(results);
+          finished = true; root.clearTimeout(timeout); state.opusConnected = true; resolve(results);
         } catch (error) { fail(error); }
       };
       // The installed NW.js app can contact its own loopback process without
@@ -291,6 +291,66 @@
       translated: state.translated, failed: state.failed, lastError: state.lastError
     };
   };
-  state.timer = root.setInterval(install, 250);
+
+  // In-game diagnostics, independent from SIGLUS and the launcher window.
+  // F10 hides/shows this Visual Novel-only panel; it never intercepts game input.
+  function installDiagnosticOverlay() {
+    var doc = root.document;
+    if (!doc || !doc.body || doc.getElementById("ia-vnm-live-diagnostic")) return false;
+    var panel = doc.createElement("div");
+    panel.id = "ia-vnm-live-diagnostic";
+    panel.setAttribute("aria-live", "polite");
+    panel.style.cssText = [
+      "position:fixed", "left:10px", "top:10px", "z-index:2147483647",
+      "max-width:390px", "min-width:290px", "padding:8px 11px",
+      "background:rgba(8,16,30,.88)", "color:#f2f6fc",
+      "border:1px solid rgba(130,165,210,.55)", "border-radius:3px",
+      "box-shadow:0 2px 12px rgba(0,0,0,.45)", "font:600 13px/1.42 Segoe UI,Arial,sans-serif",
+      "white-space:pre-line", "pointer-events:none", "user-select:none"
+    ].join(";");
+    panel.textContent = "IA Traductora | VISUAL NOVEL LIVE\\nIniciando diagnóstico...";
+    doc.body.appendChild(panel);
+    function refresh() {
+      var session = null;
+      try { session = readSession(); } catch (_) {}
+      var pending = state.dialoguePending + state.choicePending;
+      var lines = [
+        "IA Traductora | VISUAL NOVEL LIVE",
+        "Hook: " + (state.hooked ? "Activo" : "Preparando"),
+        "OPUS: " + (state.opusConnected ? "Conectado" : (session ? "Sesión lista" : "Esperando conexión")),
+        "Capturados: " + (state.dialogueCalls + state.choiceCalls),
+        "Mostrados: " + state.translated,
+        "Diálogos: " + state.dialogueCalls + " llamados / " + state.dialoguePending + " pendientes",
+        "Opciones: " + state.choiceCalls + " llamadas / " + state.choicePending + " pendientes",
+        "Pendientes: " + pending,
+        "Errores: " + state.failed
+      ];
+      if (state.lastError) lines.push("Último error: " + state.lastError);
+      panel.textContent = lines.join("\\n");
+    }
+    refresh();
+    state.overlay = panel;
+    state.overlayTimer = root.setInterval(refresh, 500);
+    if (typeof root.addEventListener === "function") {
+      root.addEventListener("keydown", function (event) {
+        if (event && (event.key === "F10" || event.keyCode === 121)) {
+          state.overlayVisible = !state.overlayVisible;
+          panel.style.display = state.overlayVisible ? "block" : "none";
+          if (event.preventDefault) event.preventDefault();
+        }
+      });
+    }
+    state.refreshOverlay = refresh;
+    return true;
+  }
+  state.overlayVisible = true;
+  function startDiagnosticOverlay() {
+    if (installDiagnosticOverlay()) return;
+    if (root.document && typeof root.document.addEventListener === "function") {
+      root.document.addEventListener("DOMContentLoaded", installDiagnosticOverlay, { once: true });
+    }
+  }
+  startDiagnosticOverlay();
+\n  state.timer = root.setInterval(install, 250);
   install();
 })(window);

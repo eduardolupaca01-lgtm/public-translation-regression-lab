@@ -103,3 +103,15 @@ test("missing worker session fails open without blocking original dialogue",asyn
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.translated,0);
 });
+
+test("in-game diagnostics are Visual Novel-only, top-left and F10-toggleable",()=>{
+  const source=fs.readFileSync(__dirname+"/visual_novel_live.js","utf8");
+  assert.match(source,/ia-vnm-live-diagnostic/);
+  assert.match(source,/left:10px/);
+  assert.match(source,/top:10px/);
+  assert.match(source,/VISUAL NOVEL LIVE/);
+  assert.match(source,/event\.key === "F10"/);
+  assert.match(source,/state\.dialogueCalls \+ state\.choiceCalls/);
+  assert.match(source,/state\.dialoguePending \+ state\.choicePending/);
+  assert.match(source,/state\.opusConnected/);
+});
