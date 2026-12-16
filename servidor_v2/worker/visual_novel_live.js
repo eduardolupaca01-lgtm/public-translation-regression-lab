@@ -82,13 +82,16 @@
   }
   function sourceFor(text) {
     if (state.source === "en" || state.source === "ja") return state.source;
-    return /[\u3040-\u30ff\u3400-\u9fff]/.test(text) ? "ja" : "en";
+    var value = String(text || "");
+    var japanese = (value.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length;
+    var latin = (value.match(/[A-Za-z]/g) || []).length;
+    return japanese > latin ? "ja" : "en";
   }
   function validText(value) {
     return typeof value === "string" && value.trim().length > 0 &&
       value.length <= MAX_TEXT && /[A-Za-z\u3040-\u30ff\u3400-\u9fff]/.test(value);
   }
-  function translateBatchAsync(values, timeoutMs) {
+  function translateBatchAsyncSingle(values, source, timeoutMs) {
     return new Promise(function (resolve, reject) {
       if (!Array.isArray(values) || !values.length || values.length > MAX_BATCH)
         return reject(new Error("TRANSLATION_BATCH_INVALID"));
@@ -96,7 +99,6 @@
       var session;
       try { session = readSession(); } catch (_) { session = null; }
       if (!session) return reject(new Error("WORKER_SESSION_NOT_READY"));
-      var source = sourceFor(values.join(" "));
       var xhr = null, request = null;
       var body = JSON.stringify({source:source, target:"es", texts:clean.map(function(x) { return x.text; })});
       var finished = false;
@@ -167,6 +169,31 @@
       } catch (error) { fail(error); }
     });
   }
+  function translateBatchAsync(values, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      if (!Array.isArray(values) || !values.length || values.length > MAX_BATCH)
+        return reject(new Error("TRANSLATION_BATCH_INVALID"));
+      var groups = Object.create(null), order = [];
+      values.forEach(function (value, index) {
+        var source = sourceFor(value);
+        if (!groups[source]) { groups[source] = []; order.push(source); }
+        groups[source].push({index:index, value:value});
+      });
+      var result = new Array(values.length);
+      var chain = Promise.resolve();
+      order.forEach(function (source) {
+        chain = chain.then(function () {
+          var group = groups[source];
+          return translateBatchAsyncSingle(group.map(function (item) { return item.value; }), source, timeoutMs)
+            .then(function (rows) {
+              rows.forEach(function (row, index) { result[group[index].index] = row; });
+            });
+        });
+      });
+      chain.then(function () { resolve(result); }, reject);
+    });
+  }
+
   function translateBatchAsyncChunked(values, timeoutMs) {
     var result = [];
     var chain = Promise.resolve();
@@ -198,58 +225,18 @@
     if (result != null && typeof result.toString === "function") return result.toString();
     return "";
   }
-  function fitUITextFont(behavior, object, text, font, originalSize) {
-    var rect = object && object.dstRect;
-    var width = Number(rect && rect.width), height = Number(rect && rect.height);
-    if (!(width > 0) || !(height > 0) || !(originalSize > 0) ||
-        !font || typeof font.measureText !== "function") return;
-    var padding = behavior.padding || {};
-    var maxWidth = Math.max(1, width - (Number(padding.left) || 0) - (Number(padding.right) || 0));
-    var maxHeight = Math.max(1, height - (Number(padding.top) || 0) - (Number(padding.bottom) || 0));
-    var renderer = object.textRenderer;
-    var minimum = Math.max(8, Math.floor(originalSize * 0.55));
-    function measure() {
-      if (object.formatting && renderer && typeof renderer.measureFormattedText === "function")
-        return renderer.measureFormattedText(text, object.wordWrap !== false);
-      if (renderer && typeof renderer.measureText === "function")
-        return renderer.measureText(text);
-      var lines = String(text).split("\n"), measured = {width:0,height:0};
-      lines.forEach(function(line) {
-        var size = font.measureText(line);
-        measured.width = Math.max(measured.width, Number(size && size.width) || 0);
-        measured.height += Number(size && size.height) || Number(font.lineHeight) || originalSize;
-      });
-      return measured;
-    }
-    for (var attempt = 0; attempt < 12; attempt++) {
-      var size;
-      try { size = measure(); } catch (_) { return; }
-      if (size && isFinite(Number(size.width)) && isFinite(Number(size.height)) &&
-          Number(size.width) <= maxWidth + 1 && Number(size.height) <= maxHeight + 1) return;
-      var current = Number(font.size);
-      if (!(current > minimum)) return;
-      var next = Math.max(minimum, Math.floor(current * 0.88));
-      if (next >= current) next = current - 1;
-      if (next < minimum) return;
-      try { font.size = next; } catch (_) { return; }
-      if (Number(font.size) >= current) return;
-    }
-  }
   function redrawTranslatedUIText(behavior, original, translated) {
     var object = behavior && behavior.object;
     var previousText = behavior.text;
     var previousObjectText = object && object.text;
-    var font = object && (object.font || behavior.font);
-    var previousFontSize = font && Number(font.size);
     try {
       behavior.text = translated;
       if (object) {
         object.text = translated;
         if (!object.font && behavior.font) object.font = behavior.font;
-        // Keep the original dstRect. refreshSize would let sizeToFit enlarge
-        // translated controls over neighbouring game UI.
+        // Recreate only the bitmap. Keep the game's font, dstRect and line-height.
+        // VNM's native text renderer performs the line-breaks at the original bitmap width.
         if (typeof behavior.refreshBitmap === "function") behavior.refreshBitmap();
-        fitUITextFont(behavior, object, translated, font, previousFontSize);
         if (!object.srcRect && object.dstRect && typeof root.Rect === "function") {
           behavior.srcRect = new root.Rect(0, 0, object.dstRect.width, object.dstRect.height);
           object.srcRect = behavior.srcRect;
@@ -257,13 +244,56 @@
       }
       return original.call(behavior);
     } finally {
-      if (font && isFinite(previousFontSize) && previousFontSize > 0) {
-        try { font.size = previousFontSize; } catch (_) {}
-      }
       behavior.text = previousText;
       if (object) object.text = previousObjectText;
     }
   }
+  function hasTranslatedValue(text) {
+    return typeof text === "string" && Object.prototype.hasOwnProperty.call(translatedValues, text);
+  }
+  function patchWordWrapMethod(proto, methodName, textIndex, wrapIndex) {
+    if (!proto || typeof proto[methodName] !== "function") return false;
+    if (proto[methodName].__iaVnmWordWrap) return true;
+    var original = proto[methodName];
+    function wrapped() {
+      var args = Array.prototype.slice.call(arguments);
+      if (hasTranslatedValue(args[textIndex])) args[wrapIndex] = true;
+      return original.apply(this, args);
+    }
+    wrapped.__iaVnmWordWrap = true;
+    proto[methodName] = wrapped;
+    return true;
+  }
+  function patchPlainTextWordWrap(proto) {
+    if (!proto || typeof proto.drawText !== "function") return false;
+    if (proto.drawText.__iaVnmWordWrap) return true;
+    var original = proto.drawText;
+    function wrapped(x, y, width, height, text) {
+      if (hasTranslatedValue(text) && this && typeof this.drawFormattedText === "function")
+        return this.drawFormattedText(x, y, width, height, text, true);
+      return original.apply(this, arguments);
+    }
+    wrapped.__iaVnmWordWrap = true;
+    proto.drawText = wrapped;
+    return true;
+  }
+  function patchTranslatedWordWrap() {
+    var gs = root.gs;
+    var base = gs && gs.Component_TextRenderer && gs.Component_TextRenderer.prototype;
+    var message = gs && gs.Component_MessageTextRenderer && gs.Component_MessageTextRenderer.prototype;
+    var patched = false;
+    if (base) {
+      patched = patchWordWrapMethod(base, "drawFormattedText", 4, 5) || patched;
+      patched = patchPlainTextWordWrap(base) || patched;
+    }
+    if (message) {
+      patched = patchWordWrapMethod(message, "drawFormattedText", 4, 5) || patched;
+      patched = patchWordWrapMethod(message, "drawFormattedTextImmediately", 4, 5) || patched;
+    }
+    state.wordWrapHooked = patched;
+    return patched;
+  }
+
   function scheduleUITextFlush() {
     if (uiTextFlushScheduled) return;
     uiTextFlushScheduled = true;
@@ -359,14 +389,15 @@
     function wrapped(sender, params) {
       state.dialogueCalls++;
       var self = this;
+      var pendingKey = params && (typeof params === "object" || typeof params === "function") ? params : null;
       var scene = root.SceneManager && root.SceneManager.scene;
       var text = params && (root.lcsm ? root.lcsm(params.message) : params.message);
       if (!params || !validText(text)) return original.call(self, sender, params);
-      if (pendingMessages && pendingMessages.has(self)) {
+      if (pendingMessages && pendingKey && pendingMessages.has(pendingKey)) {
         state.dialogueDuplicates++;
         return undefined;
       }
-      if (pendingMessages) pendingMessages.add(self);
+      if (pendingMessages && pendingKey) pendingMessages.add(pendingKey);
       state.dialoguePending++;
       var copy = {};
       Object.keys(params).forEach(function (k) { copy[k] = params[k]; });
@@ -378,7 +409,7 @@
       state.requestQueue = request.catch(function () {});
       request.then(function (translated) {
         state.dialoguePending = Math.max(0, state.dialoguePending - 1);
-        if (pendingMessages) pendingMessages.delete(self);
+        if (pendingMessages && pendingKey) pendingMessages.delete(pendingKey);
         if (scene && root.SceneManager && root.SceneManager.scene !== scene) return;
         if (!translated[0] || !translated[0].ok)
           throw new Error(translated[0] && translated[0].error || "TRANSLATION_ITEM_INVALID");
@@ -388,7 +419,7 @@
         original.call(self, sender, copy);
       }).catch(function (err) {
         state.dialoguePending = Math.max(0, state.dialoguePending - 1);
-        if (pendingMessages) pendingMessages.delete(self);
+        if (pendingMessages && pendingKey) pendingMessages.delete(pendingKey);
         state.failed++;
         state.lastError = String(err && err.message || "DIALOGUE_TRANSLATION_FAILED").slice(0, 80);
         if (!scene || !root.SceneManager || root.SceneManager.scene === scene)
@@ -408,17 +439,23 @@
       root.vn.Component_GameSceneBehavior.prototype;
     if (!proto || typeof proto.showChoices !== "function" || proto.showChoices.__iaVnm) return false;
     var original = proto.showChoices;
-    function wrapped(callback) {
+    function wrapped(choicesOrCallback, maybeCallback) {
       var scene = root.SceneManager && root.SceneManager.scene;
-      var choices = scene && scene.choices;
+      var suppliedChoices = Array.isArray(choicesOrCallback);
+      var choices = suppliedChoices ? choicesOrCallback : (scene && scene.choices);
+      var callback = suppliedChoices ? maybeCallback : choicesOrCallback;
+      var callOriginal = function () {
+        if (suppliedChoices || original.length >= 2) return original.call(this, choices, callback);
+        return original.call(this, callback);
+      }.bind(this);
       state.choiceCalls++;
-      if (!Array.isArray(choices)) return original.call(this, callback);
+      if (!Array.isArray(choices)) return original.apply(this, arguments);
       var indexes = [], values = [];
       choices.forEach(function (choice, i) {
         var value = choice && choice.text;
         if (validText(value)) { indexes.push(i); values.push(value); }
       });
-      if (!values.length) return original.call(this, callback);
+      if (!values.length) return callOriginal();
       var sceneIdentity = scene;
       var choiceIdentity = choices;
       var snapshot = values.slice();
@@ -438,7 +475,7 @@
       state.requestQueue = request.catch(function () {});
       request.then(function (translated) {
         var currentScene = root.SceneManager && root.SceneManager.scene;
-        if (currentScene !== sceneIdentity || currentScene.choices !== choiceIdentity) {
+        if (currentScene !== sceneIdentity || (!suppliedChoices && currentScene.choices !== choiceIdentity)) {
           state.choicePending = Math.max(0, state.choicePending - 1);
           if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
           return;
@@ -459,7 +496,7 @@
         });
         state.choicePending = Math.max(0, state.choicePending - 1);
         if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
-        original.call(this, callback);
+        callOriginal();
       }.bind(this)).catch(function (err) {
         state.choicePending = Math.max(0, state.choicePending - 1);
         if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
@@ -468,7 +505,7 @@
         // Fail open: show original choices and keep their exact actions.
         if (root.SceneManager && root.SceneManager.scene === sceneIdentity &&
             root.SceneManager.scene.choices === choiceIdentity) {
-          original.call(this, callback);
+          callOriginal();
         }
       }.bind(this));
       return undefined;
@@ -480,8 +517,8 @@
   }
 
   function install() {
-    var a = patchMessage(), b = patchChoices(), c = patchUITextRenderer();
-    state.hooked = !!(state.messageHooked && state.choiceHooked && state.uiTextHooked);
+    var a = patchMessage(), b = patchChoices(), c = patchUITextRenderer(), d = patchTranslatedWordWrap();
+    state.hooked = !!(state.messageHooked && state.choiceHooked && state.uiTextHooked && state.wordWrapHooked);
     state.active = state.hooked;
     if (state.hooked && state.timer) {
       root.clearInterval(state.timer); state.timer = null;
@@ -492,7 +529,7 @@
     return {
       engine: "Visual Novel Maker", runtime: "NW.js",
       active: state.active, hook: state.hooked,
-      dialogueCalls: state.dialogueCalls, dialoguePending: state.dialoguePending, dialogueDuplicates: state.dialogueDuplicates, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady, uiTextHooked: !!state.uiTextHooked,
+      dialogueCalls: state.dialogueCalls, dialoguePending: state.dialoguePending, dialogueDuplicates: state.dialogueDuplicates, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady, uiTextHooked: !!state.uiTextHooked, wordWrapHooked: !!state.wordWrapHooked,
       uiTextCalls: state.uiTextCalls, uiTextPending: state.uiTextPending, uiTextTranslated: state.uiTextTranslated, uiTextDuplicates: state.uiTextDuplicates,
       translated: state.translated, failed: state.failed, lastError: state.lastError
     };
@@ -542,6 +579,7 @@
       var lines = [
         "IA Traductora | VISUAL NOVEL LIVE",
         "Hook: " + (state.hooked ? "Activo" : "Preparando"),
+        "Ajuste de líneas: " + (state.wordWrapHooked ? "Nativo" : "Preparando"),
         "OPUS: " + (state.opusConnected ? "Conectado" : (session ? "Sesión lista" : "Esperando conexión")),
         "Capturados: " + (state.dialogueCalls + state.choiceCalls),
         "Mostrados: " + state.translated,
