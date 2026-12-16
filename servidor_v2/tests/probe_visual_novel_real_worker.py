@@ -19,8 +19,11 @@ def request(port, token, source, text):
 def main():
     import sys
     sys.stdout.reconfigure(encoding="utf-8")
-    if len(sys.argv)==3 and sys.argv[1]=="--installed":
-        return probe(Path(sys.argv[2]).resolve(strict=True))
+    if len(sys.argv) in (3,4) and sys.argv[1]=="--installed":
+        electron = len(sys.argv)==4 and sys.argv[3]=="--electron"
+        if len(sys.argv)==4 and not electron:
+            raise SystemExit("IA_VISUAL_NOVEL_PROFILE_ARGUMENT_INVALID")
+        return probe(Path(sys.argv[2]).resolve(strict=True), electron=electron)
     p=argparse.ArgumentParser()
     p.add_argument("--worker",type=Path,required=True);p.add_argument("--launcher",type=Path,required=True);p.add_argument("--models",type=Path,required=True)
     a=p.parse_args()
@@ -48,8 +51,9 @@ def main():
         subprocess.run(["go","build","-ldflags","-H=windowsgui","-o",str(game_exe),str(game_source)],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         probe(root)
 
-def probe(root):
-    data=root/"data"
+def probe(root, electron=False):
+    content_root=(root/"resources"/"app") if electron else root
+    data=content_root/"data"
     engine=root/"IA Traductora"/".local"/"VisualNovel"/"engine"
     log=root/"probe.log"
     with log.open("ab") as output:

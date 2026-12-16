@@ -5,7 +5,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function loadBridge() {
+function loadBridge(options = {}) {
+  const electron = !!options.electron;
   const source = fs.readFileSync(__dirname + "/visual_novel_live.js", "utf8");
   const session = JSON.stringify({
     schema: "ia-traductora-bridge-v1",
@@ -13,21 +14,48 @@ function loadBridge() {
   });
   const calls = [];
   let sessionAvailable = true;
+  let sessionPath = "";
   const mockFs = {
-    existsSync: () => sessionAvailable,
+    existsSync: (file) => { sessionPath=String(file); return sessionAvailable; },
     lstatSync: () => ({isFile: () => true, isSymbolicLink: () => false, size: session.length}),
     readFileSync: () => session
   };
-  class FakeXHR {
-    open(method, url, async) { this.method=method; this.url=url; this.async=async; }
-    setRequestHeader(k,v) { (this.headers ||= {})[k]=v; }
-    send(body) {
-      const request=JSON.parse(body); calls.push(request);
-      this.status=200;
-      this.responseText=JSON.stringify({results:request.texts.map(text=>({translated:"ES: "+text}))});
-      if (this.async) queueMicrotask(() => this.onload && this.onload());
+  const mockHttp = {
+    request(_options, onResponse) {
+      const requestHandlers = {};
+      return {
+        on(name, callback) { requestHandlers[name]=callback; return this; },
+        destroy() {},
+        end(body) {
+          const request=JSON.parse(body); calls.push(request);
+          const responseHandlers={};
+          const response={
+            statusCode:200,
+            setEncoding() {},
+            on(name, callback) { responseHandlers[name]=callback; return this; }
+          };
+          onResponse(response);
+          queueMicrotask(()=>{
+            if(responseHandlers.data) responseHandlers.data(JSON.stringify({
+              results:request.texts.map(text=>({translated:"ES: "+text}))
+            }));
+            if(responseHandlers.end) responseHandlers.end();
+          });
+        }
+      };
     }
-  }
+  };
+  const nativeRequire=(name)=>{
+    if(name==="fs") return mockFs;
+    if(name==="path") return path;
+    if(name==="http") return mockHttp;
+    if(name==="buffer") return {Buffer};
+    if(name==="process") return processObject;
+    throw new Error("unexpected require: "+name);
+  };
+  const processObject = electron
+    ? {execPath:"/game/Game.exe",resourcesPath:"/game/resources",versions:{electron:"30.0.0"},cwd:()=>"/game"}
+    : {execPath:"/game/Game.exe",cwd:()=>"/game",versions:{}};
   const messageCalls=[];
   const choiceCalls=[];
   function MessageBehavior() {}
@@ -42,8 +70,11 @@ function loadBridge() {
     createElement:(tag)=>({tagName:tag,style:{},setAttribute:()=>{}})
   };
   const window={
-    nw:{}, document, require:(name)=>name==="fs"?mockFs:path,
-    process:{cwd:()=>"/game"}, XMLHttpRequest:FakeXHR,
+    nw:electron?undefined:{require:nativeRequire},
+    document,
+    require:electron?nativeRequire:undefined,
+    process:processObject,
+    XMLHttpRequest:function(){throw new Error("Electron/NW should use native HTTP");},
     setInterval:()=>1, clearInterval:()=>{}, setTimeout, clearTimeout,
     addEventListener:(name,callback)=>{listeners[name]=callback;},
     dispatchKey:(key,repeat=false)=>listeners.keydown&&listeners.keydown({
@@ -57,10 +88,11 @@ function loadBridge() {
   const context={window, JSON, Date, Number, Object, Array, String, Error, RegExp};
   vm.runInNewContext(source,context,{timeout:1000});
   window.__IA_VISUAL_NOVEL_LIVE__.install();
-  return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior,setSessionAvailable:(v)=>{sessionAvailable=v;}};
+  return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior,
+    setSessionAvailable:(v)=>{sessionAvailable=v;},getSessionPath:()=>sessionPath};
 }
 
-test("dialogue hook translates asynchronously and preserves message metadata",async()=>{
+test("NW.js dialogue hook translates asynchronously and preserves message metadata",async()=>{
   const h=loadBridge(), behavior=new h.MessageBehavior(), sender={id:1};
   const params={message:"Hello \\V[1]",characterId:4,partial:false,voice:"v1"};
   const result=behavior.showMessage(sender,params);
@@ -76,6 +108,20 @@ test("dialogue hook translates asynchronously and preserves message metadata",as
   assert.equal(params.message,"Hello \\V[1]");
   assert.equal(h.calls.length,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.dialogueCalls,1);
+  assert.equal(h.getSessionPath(),"/game/data/IATraductora/bridge.json");
+});
+
+test("Electron resources/app uses its own bridge session and native HTTP translation",async()=>{
+  const h=loadBridge({electron:true}), behavior=new h.MessageBehavior();
+  const params={message:"Thank you for helping me.",characterId:8,voice:"electron"};
+  assert.equal(behavior.showMessage({},params),undefined);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.getSessionPath(),"/game/resources/app/data/IATraductora/bridge.json");
+  assert.equal(h.messageCalls.length,1);
+  assert.equal(h.messageCalls[0].params.message,"ES: Thank you for helping me.");
+  assert.equal(h.messageCalls[0].params.voice,"electron");
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.translated,1);
 });
 
 test("choice hook changes labels only and preserves order/actions/callback",async()=>{
@@ -86,10 +132,8 @@ test("choice hook changes labels only and preserves order/actions/callback",asyn
     {text:"Leave now",action:actionB,index:1,isDefault:false,isEnabled:true,dstRect:{x:1}}
   ];
   h.window.SceneManager.scene.choices=choices;
-  const result=behavior.showChoices(callback);
-  assert.equal(result,undefined);
-  const duplicateResult=behavior.showChoices(callback);
-  assert.equal(duplicateResult,undefined);
+  assert.equal(behavior.showChoices(callback),undefined);
+  assert.equal(behavior.showChoices(callback),undefined);
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(h.choiceCalls.length,1);
   assert.deepEqual(choices.map(x=>x.text),["ES: Stay here","ES: Leave now"]);
@@ -105,7 +149,6 @@ test("choice hook changes labels only and preserves order/actions/callback",asyn
 
 test("missing worker session fails open without blocking original dialogue",async()=>{
   const h=loadBridge();
-  // Replace fs bridge reader after installation with a missing descriptor.
   h.setSessionAvailable(false);
   const behavior=new h.MessageBehavior();
   const params={message:"Hello"};

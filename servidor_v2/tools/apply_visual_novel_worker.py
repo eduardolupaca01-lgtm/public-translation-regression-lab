@@ -39,11 +39,57 @@ def apply():
             self.game=root.resolve(strict=True)
             if not self.game.is_dir():
                 raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
-            for rel in ("index.html","data/ENGINE.js","data/SCRIPTS.js","nw.dll","node.dll","data/lib/boot.js"):
-                file=self.game/rel
-                if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=(1024 if rel=="nw.dll" else 256 if rel=="node.dll" else 64)*1024*1024:
-                    raise ValueError("IA_VISUAL_NOVEL_PROFILE_INVALID")
-            self.content=self.game
+
+            nw_profile=(self.game/"nw.dll").is_file() and (self.game/"node.dll").is_file()
+            if nw_profile:
+                content=self.game
+                for rel in ("index.html","data/ENGINE.js","data/SCRIPTS.js","data/lib/boot.js","nw.dll","node.dll"):
+                    file=content/rel
+                    if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=(1024 if rel=="nw.dll" else 256 if rel=="node.dll" else 64)*1024*1024:
+                        raise ValueError("IA_VISUAL_NOVEL_PROFILE_INVALID")
+            else:
+                resources=self.game/"resources"
+                content=resources/"app"
+                for part in (resources,content):
+                    if part.is_symlink() or not part.is_dir() or getattr(part.lstat(),"st_file_attributes",0)&0x400:
+                        raise ValueError("IA_VISUAL_NOVEL_ELECTRON_LAYOUT_INVALID")
+                content=content.resolve(strict=True)
+                if not content.is_relative_to(self.game):
+                    raise ValueError("IA_VISUAL_NOVEL_ELECTRON_LAYOUT_INVALID")
+                for rel in ("index.html","data/ENGINE.js","data/SCRIPTS.js","data/lib/boot.js","package.json"):
+                    file=content/rel
+                    if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=64*1024*1024:
+                        raise ValueError("IA_VISUAL_NOVEL_ELECTRON_PROFILE_INVALID")
+                try:
+                    package=json.loads((content/"package.json").read_text("utf-8"))
+                    main=package.get("main")
+                    main_path=Path(main) if isinstance(main,str) else Path("")
+                    if (not isinstance(main,str) or not main or main_path.is_absolute() or
+                        ".." in main_path.parts or ":" in main or "\\" in main):
+                        raise ValueError("IA_VISUAL_NOVEL_ELECTRON_PACKAGE_INVALID")
+                    main_file=content.joinpath(*main_path.parts)
+                    if main_file.is_symlink() or not main_file.is_file() or main_file.stat().st_size>4*1024*1024:
+                        raise ValueError("IA_VISUAL_NOVEL_ELECTRON_MAIN_INVALID")
+                    main_source="".join(main_file.read_text("utf-8",errors="strict").lower().split())
+                    if (not ("require('electron')" in main_source or 'require("electron")' in main_source) or
+                        "browserwindow" not in main_source or "nodeintegration:true" not in main_source or
+                        "contextisolation:false" not in main_source or "loadfile('index.html')" not in main_source):
+                        raise ValueError("IA_VISUAL_NOVEL_ELECTRON_RENDERER_UNAVAILABLE")
+                except (OSError,ValueError,TypeError,json.JSONDecodeError) as exc:
+                    if str(exc).startswith("IA_VISUAL_NOVEL_"):
+                        raise
+                    raise ValueError("IA_VISUAL_NOVEL_ELECTRON_PACKAGE_INVALID") from exc
+                icu=self.game/"icudtl.dat"
+                snapshots=(self.game/"v8_context_snapshot.bin",self.game/"snapshot_blob.bin")
+                if icu.is_symlink() or not icu.is_file() or not 0<icu.stat().st_size<=128*1024*1024:
+                    raise ValueError("IA_VISUAL_NOVEL_ELECTRON_RUNTIME_INVALID")
+                if not any(not item.is_symlink() and item.is_file() and 0<item.stat().st_size<=64*1024*1024 for item in snapshots):
+                    raise ValueError("IA_VISUAL_NOVEL_ELECTRON_RUNTIME_INVALID")
+                for part in (content,content.parent,content.parent.parent):
+                    if part.is_symlink() or getattr(part.lstat(),"st_file_attributes",0)&0x400:
+                        raise ValueError("IA_VISUAL_NOVEL_ELECTRON_REPARSE_POINT")
+
+            self.content=content.resolve(strict=True)
             self.visual_novel=True
             expected=self.game/"IA Traductora"/".local"/"VisualNovel"/"engine"
             if not engine.samefile(expected) or engine.resolve(strict=True)!=expected or engine.is_symlink():
@@ -52,7 +98,7 @@ def apply():
                    (expected,expected.parent,expected.parent.parent,expected.parent.parent.parent)):
                 raise ValueError("IA_MOTOR_FUERA_DEL_JUEGO")
         elif hybrid_session is not None:
-'''
+
     source = once(source, anchor, branch, "IA_VISUAL_NOVEL_WORKER_MODE_ANCHOR_MISMATCH")
 
     source = once(

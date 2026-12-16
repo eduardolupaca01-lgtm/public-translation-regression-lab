@@ -44,11 +44,15 @@ func visualNovelInspectInstall(gameRoot string) (visualNovelStatusReport, error)
 	if json.Unmarshal(receiptRaw, &receipt) != nil || len(receipt.OriginalSHA256)!=64 || len(receipt.InstalledSHA256)!=64 {
 		return visualNovelStatusReport{Code:"IA_VISUAL_NOVEL_RECIBO_INVALIDO"}, nil
 	}
-	loader, err := visualNovelRegularNoLink(filepath.Join(root,"index.html"),1<<20)
+	contentRoot, contentErr := visualNovelContentRoot(root, receipt.ContentRoot)
+	if contentErr != nil {
+		return visualNovelStatusReport{Code:"IA_VISUAL_NOVEL_CONTENT_ROOT_INVALIDO"}, nil
+	}
+	loader, err := visualNovelRegularNoLink(filepath.Join(contentRoot,"index.html"),1<<20)
 	if err != nil || visualNovelSHA256(loader)!=receipt.InstalledSHA256 {
 		return visualNovelStatusReport{Installed:false,Code:"IA_VISUAL_NOVEL_LOADER_MODIFICADO"}, nil
 	}
-	bridgePath:=filepath.Join(root,"data","IATraductora","visual_novel_live.js")
+	bridgePath:=filepath.Join(contentRoot,"data","IATraductora","visual_novel_live.js")
 	bridge,err:=visualNovelRegularNoLink(bridgePath,256<<10)
 	if err!=nil || !regexp.MustCompile(`ia-visual-novel-live-v1`).Match(bridge) {
 		return visualNovelStatusReport{Installed:true,Code:"IA_VISUAL_NOVEL_ADAPTADOR_INCOMPLETO"},nil
@@ -77,7 +81,7 @@ func visualNovelInspectInstall(gameRoot string) (visualNovelStatusReport, error)
 		return visualNovelStatusReport{Installed:true,Code:"IA_VISUAL_NOVEL_LAUNCHER_NO_INSTALADO"},nil
 	}
 
-	sessionPath:=filepath.Join(root,"data","IATraductora","bridge.json")
+	sessionPath:=filepath.Join(contentRoot,"data","IATraductora","bridge.json")
 	sessionRaw,err:=visualNovelRegularNoLink(sessionPath,4096)
 	if err!=nil {
 		return visualNovelStatusReport{Installed:true,WorkerReady:true,Code:"IA_VISUAL_NOVEL_WORKER_SIN_SESION"},nil

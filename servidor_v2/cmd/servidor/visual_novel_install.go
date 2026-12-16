@@ -27,9 +27,34 @@ type visualNovelInstallReceipt struct {
 	OriginalSHA256 string
 	InstalledSHA256 string
 	BackupPath string
+	ContentRoot string
 	GameEXE string
 	LauncherSHA256 string
 	EngineFiles map[string]string
+}
+
+func visualNovelContentRoot(gameRoot, relative string) (string, error) {
+	root, err := filepath.Abs(gameRoot)
+	if err != nil { return "", errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
+	if relative == "" || relative == "." { return root, nil }
+	return visualNovelResolveUnderRoot(root, filepath.FromSlash(relative))
+}
+
+func visualNovelContentRelative(gameRoot, contentRoot string) (string, error) {
+	root, err := filepath.Abs(gameRoot)
+	if err != nil { return "", errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
+	content, err := filepath.Abs(contentRoot)
+	if err != nil { return "", errors.New("IA_VISUAL_NOVEL_CONTENT_ROOT_INVALID") }
+	rel, err := filepath.Rel(root, content)
+	if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("IA_VISUAL_NOVEL_CONTENT_ROOT_INVALID")
+	}
+	if rel == "." { return ".", nil }
+	resolved, err := visualNovelResolveUnderRoot(root, rel)
+	if err != nil || filepath.Clean(resolved) != filepath.Clean(content) {
+		return "", errors.New("IA_VISUAL_NOVEL_CONTENT_ROOT_INVALID")
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // visualNovelInjectLoader is a pure transformation. It refuses ambiguous or
@@ -112,6 +137,13 @@ func visualNovelResolveUnderRoot(root, relative string) (string, error) {
 // directory. It records the exact original loader and never overwrites an
 // existing adapter directory or receipt.
 func visualNovelInstallSidecar(gameRoot string, bridge []byte) error {
+	return visualNovelInstallSidecarAt(gameRoot, gameRoot, bridge)
+}
+
+// visualNovelInstallSidecarAt separates the game installation root (worker,
+// models, launcher and receipt) from the engine content root (index.html and
+// the bridge sidecar). Electron's unpacked resources/app uses this split.
+func visualNovelInstallSidecarAt(gameRoot, contentRoot string, bridge []byte) error {
 	if len(bridge) == 0 || len(bridge) > 256<<10 ||
 		!bytes.HasPrefix(bridge, []byte("(function (root)")) ||
 		!bytes.Contains(bridge, []byte("ia-visual-novel-live-v1")) {
@@ -123,14 +155,18 @@ func visualNovelInstallSidecar(gameRoot string, bridge []byte) error {
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return errors.New("IA_VISUAL_NOVEL_ROOT_INVALID")
 	}
-	loaderPath, err := visualNovelResolveUnderRoot(root, "index.html")
+	contentRel, err := visualNovelContentRelative(root, contentRoot)
+	if err != nil { return err }
+	content, err := visualNovelContentRoot(root, contentRel)
+	if err != nil { return err }
+	loaderPath, err := visualNovelResolveUnderRoot(content, "index.html")
 	if err != nil { return err }
 	original, err := visualNovelRegularNoLink(loaderPath, 1<<20)
 	if err != nil { return errors.New("IA_VISUAL_NOVEL_LOADER_INVALID") }
 	installed, err := visualNovelInjectLoader(original)
 	if err != nil { return err }
 
-	sidecar, err := visualNovelResolveUnderRoot(root, "data/IATraductora")
+	sidecar, err := visualNovelResolveUnderRoot(content, "data/IATraductora")
 	if err != nil { return err }
 	if _, err := os.Lstat(sidecar); err == nil {
 		return errors.New("IA_VISUAL_NOVEL_SIDECAR_EXISTS")
@@ -165,6 +201,7 @@ func visualNovelInstallSidecar(gameRoot string, bridge []byte) error {
 		OriginalSHA256: visualNovelSHA256(original),
 		InstalledSHA256: visualNovelSHA256(installed),
 		BackupPath: filepath.ToSlash(visualNovelBackupRelative),
+		ContentRoot: contentRel,
 	}
 	raw, err := json.Marshal(receipt)
 	if err != nil { _ = os.WriteFile(loaderPath, original, 0600); rollback(); return errors.New("IA_VISUAL_NOVEL_RECEIPT_ENCODE_FAILED") }
@@ -243,7 +280,9 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 		len(receipt.InstalledSHA256) != 64 || filepath.IsAbs(receipt.BackupPath) {
 		return errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID")
 	}
-	loaderPath := filepath.Join(root, "index.html")
+	contentRoot, contentErr := visualNovelContentRoot(root, receipt.ContentRoot)
+	if contentErr != nil { return contentErr }
+	loaderPath := filepath.Join(contentRoot, "index.html")
 	current, err := visualNovelRegularNoLink(loaderPath, 1<<20)
 	// Keep the receipt and original loader until every owned file is gone.
     // A retry may resume after publishing the original loader.
@@ -263,7 +302,7 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 		if readErr==nil && visualNovelSHA256(launcher)!=receipt.LauncherSHA256 { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_CHANGED_NO_RESTORE") }
 		if readErr!=nil && !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_LAUNCHER_PATH_INVALID") }
 	}
-	bridgeDir:=filepath.Join(root,"data","IATraductora")
+	bridgeDir:=filepath.Join(contentRoot,"data","IATraductora")
 	bridgePath:=filepath.Join(bridgeDir,"visual_novel_live.js")
 	if bridge,readErr:=visualNovelRegularNoLink(bridgePath,256<<10);readErr==nil {
 		if !bytes.Contains(bridge,[]byte("ia-visual-novel-live-v1")) { return errors.New("IA_VISUAL_NOVEL_BRIDGE_FOREIGN_FILE") }

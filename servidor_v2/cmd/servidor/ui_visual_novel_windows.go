@@ -78,7 +78,7 @@ func iaVisualNovelSelect(ui *iaUI) {
 	}
 	ui.visualNovelFile = selected
 	iaSet(ui.visualNovelInput, selected)
-	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_DETECTADO] "+detection.Renderer+"; index.html, motor, scripts, bibliotecas y runtime nativo verificados.")
+	iaVisualNovelLog(ui, "[IA_VISUAL_NOVEL_DETECTADO] "+detection.Renderer+"; index.html, ENGINE.js, SCRIPTS.js y runtime verificados.")
 	iaSet(ui.visualNovelStatus, "Visual Novel Maker detectado. Puedes instalar el traductor o consultar su estado.")
 	iaRefreshVisualNovel(ui)
 }
@@ -183,7 +183,7 @@ func iaVisualNovelInstall(ui *iaUI) {
 		defer pkg.Close()
 		detection,err:=detectVisualNovelMaker(gameEXE)
 		if err!=nil{result=iaSafeInstallCode(err.Error());return}
-		if err=visualNovelInstallPackage(detection.Root,filepath.Base(gameEXE),pkg);err!=nil{
+		if err=visualNovelInstallPackageAt(detection.Root,detection.ContentRoot,filepath.Base(gameEXE),pkg);err!=nil{
 			result=iaSafeInstallCode(err.Error())
 			return
 		}

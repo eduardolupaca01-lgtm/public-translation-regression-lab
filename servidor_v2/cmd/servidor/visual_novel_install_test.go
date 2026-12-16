@@ -238,3 +238,47 @@ func TestVisualNovelMigratesLegacyBackupWithExistingReceipt(t *testing.T) {
 	var got visualNovelInstallReceipt;if err=json.Unmarshal(updated,&got);err!=nil{t.Fatal(err)}
 	if got.BackupPath!=visualNovelBackupRelative{t.Fatalf("receipt path not migrated: %s",got.BackupPath)}
 }
+
+
+func TestVisualNovelElectronSidecarInstallRestoreUsesResourcesApp(t *testing.T) {
+	root := t.TempDir()
+	content := filepath.Join(root, "resources", "app")
+	if err := os.MkdirAll(content, 0700); err != nil { t.Fatal(err) }
+	original := []byte(`<!doctype html><html><head><script src="data/ENGINE.js"></script><script src="data/SCRIPTS.js"></script></head><body>electron game</body></html>`)
+	loader := filepath.Join(content, "index.html")
+	if err := os.WriteFile(loader, original, 0600); err != nil { t.Fatal(err) }
+	bridge := []byte(`(function (root) { var schema="ia-visual-novel-live-v1"; })(window);`)
+	if err := visualNovelInstallSidecarAt(root, content, bridge); err != nil { t.Fatal(err) }
+
+	raw, err := visualNovelRegularNoLink(filepath.Join(root, visualNovelReceiptName), 16<<10)
+	if err != nil { t.Fatal(err) }
+	var receipt visualNovelInstallReceipt
+	if err := json.Unmarshal(raw, &receipt); err != nil { t.Fatal(err) }
+	if receipt.ContentRoot != "resources/app" { t.Fatalf("wrong content root receipt: %q", receipt.ContentRoot) }
+	if _, err := os.Lstat(filepath.Join(root, "index.html")); !os.IsNotExist(err) {
+		t.Fatal("Electron installation must not create or patch a root-level index.html")
+	}
+	installed, err := os.ReadFile(loader)
+	if err != nil { t.Fatal(err) }
+	if strings.Count(string(installed), visualNovelScriptTag) != 1 {
+		t.Fatal("Electron loader did not receive exactly one adapter script")
+	}
+	if _, err := os.Stat(filepath.Join(content, "data", "IATraductora", "visual_novel_live.js")); err != nil {
+		t.Fatalf("Electron bridge was not installed beside resources/app data: %v", err)
+	}
+	report, err := visualNovelInspectInstall(root)
+	if err != nil { t.Fatal(err) }
+	if report.Code != "IA_VISUAL_NOVEL_WORKER_NO_INSTALADO" {
+		t.Fatalf("status did not inspect Electron content root: %#v", report)
+	}
+	if err := visualNovelRestoreSidecar(root); err != nil { t.Fatal(err) }
+	restored, err := os.ReadFile(loader)
+	if err != nil { t.Fatal(err) }
+	if !bytes.Equal(restored, original) { t.Fatal("Electron index.html was not restored byte-for-byte") }
+	if _, err := os.Lstat(filepath.Join(content, "data", "IATraductora")); !os.IsNotExist(err) {
+		t.Fatal("Electron sidecar was not removed")
+	}
+	if _, err := os.Lstat(filepath.Join(root, visualNovelReceiptName)); !os.IsNotExist(err) {
+		t.Fatal("Electron receipt was not removed")
+	}
+}

@@ -25,6 +25,7 @@ const (
 type receipt struct {
 	GameEXE string `json:"GameEXE"`
 	LauncherSHA256 string `json:"LauncherSHA256"`
+	ContentRoot string `json:"ContentRoot"`
 }
 
 type startup struct {
@@ -66,6 +67,29 @@ func digest(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func resolveContentRoot(root, relative string) (string,error) {
+	if relative=="" || relative=="." { return root,nil }
+	if filepath.IsAbs(relative) { return "",errors.New("RUTA_CONTENIDO_INVALIDA") }
+	clean:=filepath.Clean(filepath.FromSlash(relative))
+	if clean=="." || clean==".." || strings.HasPrefix(clean,".."+string(filepath.Separator)) {
+		return "",errors.New("RUTA_CONTENIDO_INVALIDA")
+	}
+	candidate:=filepath.Join(root,clean)
+	rel,err:=filepath.Rel(root,candidate)
+	if err!=nil || rel==".." || strings.HasPrefix(rel,".."+string(filepath.Separator)) {
+		return "",errors.New("RUTA_CONTENIDO_INVALIDA")
+	}
+	current:=root
+	for _,part:=range strings.Split(clean,string(filepath.Separator)) {
+		current=filepath.Join(current,part)
+		info,e:=os.Lstat(current)
+		if e!=nil || !info.IsDir() || info.Mode()&os.ModeSymlink!=0 {
+			return "",errors.New("RUTA_CONTENIDO_INVALIDA")
+		}
+	}
+	return candidate,nil
+}
+
 func validBridge(root string) bool {
 	raw,err:=regular(filepath.Join(root,"data","IATraductora","bridge.json"),4096)
 	if err!=nil{return false}
@@ -86,6 +110,8 @@ func main() {
 		fail("El lanzador no coincide con la instalación verificada. Vuelve a instalar desde el Servidor.")
 		return
 	}
+	contentRoot,contentErr:=resolveContentRoot(root,r.ContentRoot)
+	if contentErr!=nil { fail("La carpeta del motor ya no coincide con la instalación verificada."); return }
 	game:=filepath.Join(root,r.GameEXE)
 	if !present(game,1<<30){fail("No se encuentra el ejecutable original del juego.");return}
 	engine:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
@@ -123,7 +149,7 @@ func main() {
 		if raw,readErr:=os.ReadFile(diag);readErr==nil {
 			var s startup
 			if json.Unmarshal(raw,&s)==nil && s.Schema==startupSchema {
-				if s.Code=="IA_VISUAL_NOVEL_SESSION_READY" && validBridge(root){ready=true;break}
+				if s.Code=="IA_VISUAL_NOVEL_SESSION_READY" && validBridge(contentRoot){ready=true;break}
 				if strings.HasPrefix(s.Code,"IA_") && s.Code!="IA_VISUAL_NOVEL_WORKER_VALIDADO" {
 					fail("La IA Traductora no pudo iniciar: "+s.Code+". Consulta el diagnóstico en el Servidor.")
 					_ = workerCmd.Process.Kill()

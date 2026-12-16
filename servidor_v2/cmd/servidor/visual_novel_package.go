@@ -23,20 +23,28 @@ func mustVisualNovelRelative(root, filename string) string {
 const visualNovelBetaBridgeSHA = "236ae8a7add2396d022894a2f02190404ead7756770a6c39882b0ea0c7ce6c5f"
 
 func visualNovelEnsureBridge(root string, bridge []byte) error {
+	return visualNovelEnsureBridgeAt(root, root, bridge)
+}
+
+func visualNovelEnsureBridgeAt(root, contentRoot string, bridge []byte) error {
 	if len(bridge)==0 || len(bridge)>256<<10 || !bytes.Contains(bridge,[]byte("ia-visual-novel-live-v1")) {
 		return errors.New("IA_VISUAL_NOVEL_BRIDGE_INVALID")
 	}
-	dir,err:=visualNovelResolveUnderRoot(root,"data/IATraductora")
+	contentRel,err:=visualNovelContentRelative(root,contentRoot)
+	if err!=nil{return err}
+	content,err:=visualNovelContentRoot(root,contentRel)
+	if err!=nil{return err}
+	dir,err:=visualNovelResolveUnderRoot(content,"data/IATraductora")
 	if err!=nil{return err}
 	if err=os.MkdirAll(dir,0700);err!=nil{return errors.New("IA_VISUAL_NOVEL_BRIDGE_DIR_CREATE_FAILED")}
 	file:=filepath.Join(dir,"visual_novel_live.js")
 	if existing,readErr:=visualNovelRegularNoLink(file,256<<10);readErr==nil {
 		if visualNovelSHA256(existing)!=visualNovelSHA256(bridge){
-            if visualNovelSHA256(existing)!=visualNovelBetaBridgeSHA {return errors.New("IA_VISUAL_NOVEL_BRIDGE_CHANGED")}
-            temp := file+".vnm-update.tmp"
-            if err=visualNovelWriteExclusive(temp,bridge,0600);err!=nil{return err}
-            if err=os.Rename(temp,file);err!=nil{_ = os.Remove(temp);return errors.New("IA_VISUAL_NOVEL_BRIDGE_UPDATE_FAILED")}
-        }
+			if visualNovelSHA256(existing)!=visualNovelBetaBridgeSHA {return errors.New("IA_VISUAL_NOVEL_BRIDGE_CHANGED")}
+			temp := file+".vnm-update.tmp"
+			if err=visualNovelWriteExclusive(temp,bridge,0600);err!=nil{return err}
+			if err=os.Rename(temp,file);err!=nil{_ = os.Remove(temp);return errors.New("IA_VISUAL_NOVEL_BRIDGE_UPDATE_FAILED")}
+		}
 	} else if os.IsNotExist(readErr) {
 		if err=visualNovelWriteExclusive(file,bridge,0600);err!=nil{return err}
 	} else { return errors.New("IA_VISUAL_NOVEL_BRIDGE_PATH_INVALID") }
@@ -75,13 +83,21 @@ func visualNovelRecordEngineOwnership(root string, assets map[string][]byte) err
 }
 
 func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manifest map[string]string) (bool, error) {
+	return visualNovelVerifyOwnedInstallAt(root, root, assets, manifest)
+}
+
+func visualNovelVerifyOwnedInstallAt(root, contentRoot string, assets map[string][]byte, manifest map[string]string) (bool, error) {
+	contentRel, contentErr := visualNovelContentRelative(root, contentRoot)
+	if contentErr != nil { return false, contentErr }
+	content, contentErr := visualNovelContentRoot(root, contentRel)
+	if contentErr != nil { return false, contentErr }
 	receiptPath:=filepath.Join(root,visualNovelReceiptName)
 	raw,err:=visualNovelRegularNoLink(receiptPath,16<<10)
 	if os.IsNotExist(err) {
 		// Adopt only the exact previous installer output: the backup must
 		// regenerate the current loader byte-for-byte and the bridge must
 		// match the package pin. Arbitrary patched loaders are never adopted.
-		loader,le:=visualNovelRegularNoLink(filepath.Join(root,"index.html"),1<<20)
+		loader,le:=visualNovelRegularNoLink(filepath.Join(content,"index.html"),1<<20)
 		backupPath, pathErr := visualNovelResolveUnderRoot(root, visualNovelBackupRelative)
 		if pathErr != nil { return false, pathErr }
 		backup,be:=visualNovelRegularNoLink(backupPath,1<<20)
@@ -91,13 +107,13 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 				backup=legacy;be=nil;backupPath=legacyPath
 			}
 		}
-		bridge,je:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative)),256<<10)
+		bridge,je:=visualNovelRegularNoLink(filepath.Join(content,filepath.FromSlash(visualNovelBridgeRelative)),256<<10)
 		bridgeValid:=je==nil && (visualNovelSHA256(bridge)==manifest["visual-novel/visual_novel_live.js"] || visualNovelSHA256(bridge)==visualNovelBetaBridgeSHA)
 		bridgeMissing:=os.IsNotExist(je)
 		if le==nil && be==nil && (bridgeValid || bridgeMissing) {
 			expected,injectErr:=visualNovelInjectLoader(backup)
 			if injectErr==nil && bytes.Equal(expected,loader) {
-				receipt:=visualNovelInstallReceipt{OriginalSHA256:visualNovelSHA256(backup),InstalledSHA256:visualNovelSHA256(loader),BackupPath:filepath.ToSlash(mustVisualNovelRelative(root,backupPath))}
+				receipt:=visualNovelInstallReceipt{OriginalSHA256:visualNovelSHA256(backup),InstalledSHA256:visualNovelSHA256(loader),BackupPath:filepath.ToSlash(mustVisualNovelRelative(root,backupPath)),ContentRoot:contentRel}
 				encoded,_:=json.Marshal(receipt)
 				if backupPath == filepath.Join(root, filepath.FromSlash(visualNovelLegacyBackupRelative)) {
 					newPath, resolveErr := visualNovelResolveUnderRoot(root, visualNovelBackupRelative)
@@ -121,7 +137,12 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 	if json.Unmarshal(raw,&receipt)!=nil || len(receipt.OriginalSHA256)!=64 || len(receipt.InstalledSHA256)!=64 {
 		return false,errors.New("IA_VISUAL_NOVEL_RECEIPT_INVALID")
 	}
-	loader,err:=visualNovelRegularNoLink(filepath.Join(root,"index.html"),1<<20)
+	recordedContent := receipt.ContentRoot
+	if recordedContent == "" { recordedContent = "." }
+	if filepath.Clean(filepath.FromSlash(recordedContent)) != filepath.Clean(filepath.FromSlash(contentRel)) {
+		return false, errors.New("IA_VISUAL_NOVEL_CONTENT_ROOT_MISMATCH")
+	}
+	loader,err:=visualNovelRegularNoLink(filepath.Join(content,"index.html"),1<<20)
 	if err!=nil || visualNovelSHA256(loader)!=receipt.InstalledSHA256 {
 		return false,errors.New("IA_VISUAL_NOVEL_LOADER_CHANGED_NO_REINSTALL")
 	}
@@ -148,7 +169,7 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 		_ = os.Remove(filepath.Dir(backupPath))
 		backupPath=newBackup
 	}
-	bridge,err:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(visualNovelBridgeRelative)),256<<10)
+	bridge,err:=visualNovelRegularNoLink(filepath.Join(content,filepath.FromSlash(visualNovelBridgeRelative)),256<<10)
 	if err!=nil && !os.IsNotExist(err) { return false,errors.New("IA_VISUAL_NOVEL_BRIDGE_CHANGED") }
 	if err==nil && visualNovelSHA256(bridge)!=visualNovelBetaBridgeSHA && visualNovelSHA256(bridge)!=manifest["visual-novel/visual_novel_live.js"] {
 		return false,errors.New("IA_VISUAL_NOVEL_BRIDGE_CHANGED")
@@ -186,6 +207,10 @@ func visualNovelVerifyOwnedInstall(root string, assets map[string][]byte, manife
 // A valid prior receipt makes retries idempotent: it never reinjects index.html
 // or overwrites any game-owned or user-modified file.
 func visualNovelInstallPackage(gameRoot, gameEXE string, pkg *packageReader) error {
+	return visualNovelInstallPackageAt(gameRoot, gameRoot, gameEXE, pkg)
+}
+
+func visualNovelInstallPackageAt(gameRoot, contentRoot, gameEXE string, pkg *packageReader) error {
 	if pkg==nil || pkg.files==nil { return errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING") }
 	names:=[]string{
 		"IATraductora.exe",
@@ -210,10 +235,10 @@ func visualNovelInstallPackage(gameRoot, gameEXE string, pkg *packageReader) err
 		if err!=nil || visualNovelSHA256(raw)!=pin { return errors.New("IA_VISUAL_NOVEL_PACKAGE_ASSET_SHA_INVALID") }
 		assets[name]=raw
 	}
-	installed,err:=visualNovelVerifyOwnedInstall(gameRoot,assets,pkg.manifest.Files)
+	installed,err:=visualNovelVerifyOwnedInstallAt(gameRoot,contentRoot,assets,pkg.manifest.Files)
 	if err!=nil { return err }
 	if installed {
-		if err=visualNovelEnsureBridge(gameRoot,assets["visual-novel/visual_novel_live.js"]);err!=nil{return err}
+		if err=visualNovelEnsureBridgeAt(gameRoot,contentRoot,assets["visual-novel/visual_novel_live.js"]);err!=nil{return err}
 		if err=visualNovelEnsureLauncher(gameRoot,gameEXE,assets["visual-novel/Visual Novel IA.exe"]);err!=nil{return err}
 		engine:=filepath.Join(gameRoot,"IA Traductora",".local","VisualNovel","engine")
 		if _,statErr:=os.Lstat(engine);os.IsNotExist(statErr) {
@@ -238,7 +263,7 @@ func visualNovelInstallPackage(gameRoot, gameEXE string, pkg *packageReader) err
 	}
 	bridge:=assets["visual-novel/visual_novel_live.js"]
 	if len(bridge)==0 { return errors.New("IA_VISUAL_NOVEL_BRIDGE_ASSET_MISSING") }
-	if err:=visualNovelInstallSidecar(gameRoot,bridge);err!=nil{return err}
+	if err:=visualNovelInstallSidecarAt(gameRoot,contentRoot,bridge);err!=nil{return err}
 	if err=visualNovelEnsureLauncher(gameRoot,gameEXE,assets["visual-novel/Visual Novel IA.exe"]);err!=nil{
 		_ = visualNovelRestoreSidecar(gameRoot)
 		return err

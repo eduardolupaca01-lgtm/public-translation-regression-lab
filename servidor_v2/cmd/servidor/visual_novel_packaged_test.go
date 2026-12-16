@@ -103,3 +103,84 @@ func TestVisualNovelPackagedRenderer(t *testing.T) {
         t.Fatal("unexpected RPG files in Visual Novel fixture")
     }
 }
+
+
+// Exercise the real package installer, launcher, worker and OPUS endpoint with
+// the same unpacked Electron resources/app layout used by supported VNM games.
+func TestVisualNovelPackagedElectronRoundTrip(t *testing.T) {
+    path := os.Getenv("IA_VISUAL_NOVEL_PACKAGE")
+    if path == "" { t.Skip("requires the assembled Windows package") }
+    pkg, err := readPackage(path)
+    if err != nil { t.Fatal(err) }
+    defer pkg.Close()
+    root := t.TempDir()
+    app := filepath.Join(root,"resources","app")
+    write := func(name, text string) {
+        file := filepath.Join(app, name)
+        if err := os.MkdirAll(filepath.Dir(file),0700); err != nil { t.Fatal(err) }
+        if err := os.WriteFile(file,[]byte(text),0600); err != nil { t.Fatal(err) }
+    }
+    original := `<!doctype html><html><head><script src="data/ENGINE.js"></script><script src="data/SCRIPTS.js"></script></head><body>electron fixture</body></html>`
+    write("index.html",original)
+    write("package.json",`{"name":"vnm-electron-fixture","main":"main.js"}`)
+    write("main.js",`const {app,BrowserWindow}=require('electron');new BrowserWindow({webPreferences:{nodeIntegration:true,contextIsolation:false}}).loadFile('index.html');`)
+    write("data/ENGINE.js","window.Renderer=function(){};window.Renderer_Canvas=function(){};")
+    write("data/SCRIPTS.js","com.degica.vnm.default Component_MessageTextRenderer Component_MessageBehavior.prototype.showMessage commandShowChoice commandShowChoices")
+    write("data/lib/boot.js","// Electron VNM fixture")
+    for name, data := range map[string]string{
+        "icudtl.dat":"icu fixture",
+        "v8_context_snapshot.bin":"v8 fixture",
+    } {
+        if err := os.WriteFile(filepath.Join(root,name),[]byte(data),0600); err != nil { t.Fatal(err) }
+    }
+    gameSource := filepath.Join(root,"fixture.go")
+    if err := os.WriteFile(gameSource,[]byte("package main\nimport \"time\"\nfunc main(){time.Sleep(20*time.Second)}\n"),0600); err != nil { t.Fatal(err) }
+    game := filepath.Join(root,"Game.exe")
+    if out,err:=exec.Command("go","build","-ldflags","-H=windowsgui","-o",game,gameSource).CombinedOutput();err!=nil {
+        t.Fatalf("Electron host fixture: %v %s",err,out)
+    }
+    before := visualNovelSHA256(mustReadVisualNovelTest(t,game))
+    detection,err:=detectVisualNovelMaker(game)
+    if err!=nil { t.Fatal(err) }
+    if detection.ContentRoot!=app || detection.Renderer!="Degica Visual Novel Maker / Electron" {
+        t.Fatalf("unexpected Electron profile: %#v",detection)
+    }
+    for i:=0;i<2;i++ {
+        if err:=visualNovelInstallPackageAt(root,detection.ContentRoot,"Game.exe",pkg);err!=nil {
+            t.Fatalf("Electron install %d: %v",i,err)
+        }
+    }
+    if _,err:=os.Lstat(filepath.Join(root,"index.html"));!os.IsNotExist(err) {
+        t.Fatal("Electron install modified the wrong root index.html")
+    }
+    installed,err:=os.ReadFile(filepath.Join(app,"index.html"));if err!=nil{t.Fatal(err)}
+    if bytes.Count(installed,[]byte(visualNovelScriptTag))!=1 { t.Fatal("Electron bridge was not injected exactly once") }
+
+    cmd:=exec.Command("python","../../tests/probe_visual_novel_real_worker.py","--installed",root,"--electron")
+    out,err:=cmd.CombinedOutput()
+    t.Log(string(out))
+    if err!=nil { t.Fatal(err) }
+
+    memory:=filepath.Join(root,"IA Traductora",".local","VisualNovel","cache","translation-memory-v2.sqlite3")
+    saved:=visualNovelSHA256(mustReadVisualNovelTest(t,memory))
+    if err:=visualNovelRestoreSidecar(root);err!=nil{t.Fatal(err)}
+    restored,err:=os.ReadFile(filepath.Join(app,"index.html"));if err!=nil{t.Fatal(err)}
+    if !bytes.Equal(restored,[]byte(original)) || visualNovelSHA256(mustReadVisualNovelTest(t,game))!=before {
+        t.Fatal("Electron restore changed the original game or loader")
+    }
+    if visualNovelSHA256(mustReadVisualNovelTest(t,memory))!=saved { t.Fatal("Electron restore lost Visual Novel memory") }
+    for _,name:=range []string{"Visual Novel IA.exe",visualNovelReceiptName,"resources/app/data/IATraductora","IA Traductora/.local/VisualNovel/engine/IATraductora.exe"} {
+        if _,err:=os.Lstat(filepath.Join(root,name));!os.IsNotExist(err){t.Fatalf("unexpected leftover %s",name)}
+    }
+    if err:=visualNovelInstallPackageAt(root,detection.ContentRoot,"Game.exe",pkg);err!=nil{t.Fatalf("Electron reinstall: %v",err)}
+    if visualNovelSHA256(mustReadVisualNovelTest(t,memory))!=saved{t.Fatal("Electron reinstall changed memory")}
+    if err:=visualNovelRestoreSidecar(root);err!=nil{t.Fatal(err)}
+    t.Log("IA_VISUAL_NOVEL_ELECTRON_REAL_INSTALL_OPUS_RESTORE_PASS")
+}
+
+func mustReadVisualNovelTest(t *testing.T,path string) []byte {
+    t.Helper()
+    raw,err:=os.ReadFile(path)
+    if err!=nil{t.Fatal(err)}
+    return raw
+}

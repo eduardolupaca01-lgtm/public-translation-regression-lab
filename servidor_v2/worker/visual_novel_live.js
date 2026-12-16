@@ -8,18 +8,36 @@
     installedAt: Date.now()
   };
   var MAX_TEXT = 1800, MAX_BATCH = 6, BRIDGE_REL = "data/IATraductora/bridge.json";
-  var fs, path, gameRoot, pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null, pendingMessages = typeof WeakSet === "function" ? new WeakSet() : null;
+  var fs, path, contentRoot, nativeRequire, nativeHTTP = false;
+  var pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null;
+  var pendingMessages = typeof WeakSet === "function" ? new WeakSet() : null;
   try {
-    if (!root.nw) throw new Error("NWJS_NOT_AVAILABLE");
-    var nativeRequire = root.nw.require ? root.nw.require.bind(root.nw) : root.require;
-    fs = nativeRequire("fs"); path = nativeRequire("path");
-    var proc = root.process || nativeRequire("process");
-    gameRoot = proc.execPath ? path.dirname(proc.execPath) : proc.cwd();
-  } catch (_) { state.lastError = "NWJS_NOT_AVAILABLE"; return; }
+    var proc = root.process || (typeof root.require === "function" ? root.require("process") : null);
+    if (root.nw && typeof root.nw.require === "function") {
+      nativeRequire = root.nw.require.bind(root.nw);
+    } else if (proc && proc.versions && proc.versions.electron && typeof root.require === "function") {
+      // Electron is supported only when its main process enables Node integration.
+      nativeRequire = root.require;
+    } else {
+      throw new Error("NATIVE_RUNTIME_NOT_AVAILABLE");
+    }
+    fs = nativeRequire("fs");
+    path = nativeRequire("path");
+    proc = proc || nativeRequire("process");
+    if (root.nw && typeof root.nw.require === "function") {
+      contentRoot = proc.execPath ? path.dirname(proc.execPath) : proc.cwd();
+    } else {
+      if (!proc.resourcesPath || !proc.versions || !proc.versions.electron) {
+        throw new Error("ELECTRON_RESOURCES_PATH_UNAVAILABLE");
+      }
+      contentRoot = path.resolve(proc.resourcesPath, "app");
+    }
+    nativeHTTP = true;
+  } catch (_) { state.lastError = "NATIVE_RUNTIME_NOT_AVAILABLE"; return; }
 
   function readSession() {
-    var file = path.resolve(gameRoot, BRIDGE_REL);
-    var parent = path.resolve(gameRoot, "data/IATraductora");
+    var file = path.resolve(contentRoot, BRIDGE_REL);
+    var parent = path.resolve(contentRoot, "data/IATraductora");
     if (path.dirname(file) !== parent || !fs.existsSync(file)) return null;
     var stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 16 || stat.size > 4096) return null;
@@ -103,10 +121,10 @@
           finished = true; root.clearTimeout(timeout); state.opusConnected = true; resolve(results);
         } catch (error) { fail(error); }
       };
-      // The installed NW.js app can contact its own loopback process without
-      // changing browser security flags or allowing cross-origin web requests.
+      // NW.js and Electron use their native Node HTTP client for the authenticated
+      // loopback session; no browser CORS or security flags are relaxed.
       try {
-        if (root.nw.require) {
+        if (nativeHTTP) {
           request = nativeRequire("http").request({
             hostname:"127.0.0.1", port:session.port, method:"POST", path:"/translate_batch",
             agent:false, headers:{"Content-Type":"application/json; charset=utf-8",
