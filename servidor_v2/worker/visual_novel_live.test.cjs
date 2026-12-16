@@ -34,10 +34,22 @@ function loadBridge() {
   MessageBehavior.prototype.showMessage=function(sender,params){messageCalls.push({sender,params});return "message-ok";};
   function GameSceneBehavior() {}
   GameSceneBehavior.prototype.showChoices=function(callback){choiceCalls.push(callback);return "choices-ok";};
+  const elements={};
+  const listeners={};
+  const document={
+    body:{appendChild:(element)=>{elements[element.id]=element;}},
+    getElementById:(id)=>elements[id]||null,
+    createElement:(tag)=>({tagName:tag,style:{},setAttribute:()=>{}})
+  };
   const window={
-    nw:{}, require:(name)=>name==="fs"?mockFs:path,
+    nw:{}, document, require:(name)=>name==="fs"?mockFs:path,
     process:{cwd:()=>"/game"}, XMLHttpRequest:FakeXHR,
     setInterval:()=>1, clearInterval:()=>{}, setTimeout, clearTimeout,
+    addEventListener:(name,callback)=>{listeners[name]=callback;},
+    dispatchKey:(key,repeat=false)=>listeners.keydown&&listeners.keydown({
+      key,keyCode:key==="F10"?121:0,repeat,preventDefault(){this.prevented=true;}
+    }),
+    __elements:elements,
     vn:{Component_MessageBehavior:MessageBehavior,Component_GameSceneBehavior:GameSceneBehavior},
     SceneManager:{scene:{choices:[]}},
     lcsm:(v)=>v
@@ -104,14 +116,26 @@ test("missing worker session fails open without blocking original dialogue",asyn
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.translated,0);
 });
 
-test("in-game diagnostics are Visual Novel-only, top-left and F10-toggleable",()=>{
-  const source=fs.readFileSync(__dirname+"/visual_novel_live.js","utf8");
-  assert.match(source,/ia-vnm-live-diagnostic/);
-  assert.match(source,/left:10px/);
-  assert.match(source,/top:10px/);
-  assert.match(source,/VISUAL NOVEL LIVE/);
-  assert.match(source,/event\.key === "F10"/);
-  assert.match(source,/state\.dialogueCalls \+ state\.choiceCalls/);
-  assert.match(source,/state\.dialoguePending \+ state\.choicePending/);
-  assert.match(source,/state\.opusConnected/);
+test("Visual Novel diagnostics start collapsed at top-right and F10 toggles details",()=>{
+  const h=loadBridge();
+  const state=h.window.__IA_VISUAL_NOVEL_LIVE__;
+  const badge=h.window.__elements["ia-vnm-live-badge"];
+  const panel=h.window.__elements["ia-vnm-live-diagnostic"];
+  assert.ok(badge);
+  assert.ok(panel);
+  assert.equal(badge.textContent,"IA Traductora | F10");
+  assert.equal(state.overlayVisible,false);
+  assert.equal(panel.style.display,"none");
+  assert.equal(badge.style.display,"block");
+  assert.match(badge.style.cssText,/right:10px/);
+  assert.match(panel.style.cssText,/right:10px/);
+  assert.doesNotMatch(panel.style.cssText,/left:10px/);
+  h.window.dispatchKey("F10");
+  assert.equal(state.overlayVisible,true);
+  assert.equal(panel.style.display,"block");
+  assert.equal(badge.style.display,"none");
+  h.window.dispatchKey("F10");
+  assert.equal(state.overlayVisible,false);
+  assert.equal(panel.style.display,"none");
+  assert.equal(badge.style.display,"block");
 });

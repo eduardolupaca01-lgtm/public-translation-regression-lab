@@ -297,19 +297,38 @@
   function installDiagnosticOverlay() {
     var doc = root.document;
     if (!doc || !doc.body || doc.getElementById("ia-vnm-live-diagnostic")) return false;
+
+    // Compact top-right indicator is the default state; F10 reveals the details.
+    var badge = doc.createElement("div");
+    badge.id = "ia-vnm-live-badge";
+    badge.textContent = "IA Traductora | F10";
+    badge.style.cssText = [
+      "position:fixed", "right:10px", "top:10px", "z-index:2147483647",
+      "padding:5px 12px", "min-width:170px", "text-align:center",
+      "background:rgba(8,16,30,.90)", "color:#f2f6fc",
+      "border:1px solid rgba(130,165,210,.65)", "border-radius:3px",
+      "box-shadow:0 2px 12px rgba(0,0,0,.40)",
+      "font:600 13px/1.35 Segoe UI,Arial,sans-serif",
+      "white-space:nowrap", "pointer-events:none", "user-select:none"
+    ].join(";");
+    doc.body.appendChild(badge);
+
     var panel = doc.createElement("div");
     panel.id = "ia-vnm-live-diagnostic";
     panel.setAttribute("aria-live", "polite");
     panel.style.cssText = [
-      "position:fixed", "left:10px", "top:10px", "z-index:2147483647",
+      "position:fixed", "right:10px", "top:10px", "z-index:2147483647",
       "max-width:390px", "min-width:290px", "padding:8px 11px",
-      "background:rgba(8,16,30,.88)", "color:#f2f6fc",
-      "border:1px solid rgba(130,165,210,.55)", "border-radius:3px",
-      "box-shadow:0 2px 12px rgba(0,0,0,.45)", "font:600 13px/1.42 Segoe UI,Arial,sans-serif",
-      "white-space:pre-line", "pointer-events:none", "user-select:none"
+      "background:rgba(8,16,30,.90)", "color:#f2f6fc",
+      "border:1px solid rgba(130,165,210,.65)", "border-radius:3px",
+      "box-shadow:0 2px 12px rgba(0,0,0,.45)",
+      "font:600 13px/1.42 Segoe UI,Arial,sans-serif",
+      "white-space:pre-line", "pointer-events:none", "user-select:none",
+      "display:none"
     ].join(";");
     panel.textContent = "IA Traductora | VISUAL NOVEL LIVE\nIniciando diagnóstico...";
     doc.body.appendChild(panel);
+
     function refresh() {
       var session = null;
       try { session = readSession(); } catch (_) {}
@@ -328,14 +347,20 @@
       if (state.lastError) lines.push("Último error: " + state.lastError);
       panel.textContent = lines.join("\n");
     }
-    refresh();
+
+    state.overlayVisible = false;
     state.overlay = panel;
+    state.overlayBadge = badge;
+    panel.style.display = "none";
+    badge.style.display = "block";
+    refresh();
     state.overlayTimer = root.setInterval(refresh, 500);
     if (typeof root.addEventListener === "function") {
       root.addEventListener("keydown", function (event) {
-        if (event && (event.key === "F10" || event.keyCode === 121)) {
+        if (event && (event.key === "F10" || event.keyCode === 121) && !event.repeat) {
           state.overlayVisible = !state.overlayVisible;
           panel.style.display = state.overlayVisible ? "block" : "none";
+          badge.style.display = state.overlayVisible ? "none" : "block";
           if (event.preventDefault) event.preventDefault();
         }
       });
@@ -343,7 +368,6 @@
     state.refreshOverlay = refresh;
     return true;
   }
-  state.overlayVisible = true;
   function startDiagnosticOverlay() {
     if (installDiagnosticOverlay()) return;
     if (root.document && typeof root.document.addEventListener === "function") {
