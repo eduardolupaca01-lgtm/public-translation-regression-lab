@@ -2862,7 +2862,7 @@ async function testR21CteNativeContextFirstPresentation(){
 async function testR30LateRoundscapeHooksAndVerticalText(){
     const rspLabel="Who Are You?",rspLabelEs="¿Quién eres?";
     const rspParagraph="Every legend starts somewhere. Shape yours.";
-    const rspParagraphEs="Cada leyenda comienza en algún lugar. Dale forma a la tuya y decide qué historia quieres contar.";
+    const rspParagraphEs="Cada leyenda comienza en algún lugar. Dale forma a la tuya.";
     const rspNarrowLabel="Click to Choose",rspNarrowLabelEs="Elige tu propio camino";
     const verticalLabel="Hero",verticalLabelEs="Héroe";
     const npcLine="The humans stare at me here. Let them stare. I am not here for them.";
@@ -2979,7 +2979,7 @@ async function testR30LateRoundscapeHooksAndVerticalText(){
     const narrowBitmap=new c.Bitmap(400,100);
     rsp.text(narrowBitmap,rspNarrowLabel,12,28,{size:20,maxW:144});
     const paragraphBitmap=new c.Bitmap(420,120);
-    const wrapped=rsp.wrap(paragraphBitmap,rspParagraph,320,{size:20});
+    const wrapped=rsp.wrap(paragraphBitmap,rspParagraph,220,{size:20});
     assert.equal(wrapped.length,2,"the original paragraph occupies two native lines");
     let y=58;
     wrapped.forEach(function(line){rsp.text(paragraphBitmap,line,12,y,{size:20});y+=26;});
@@ -2999,19 +2999,19 @@ async function testR30LateRoundscapeHooksAndVerticalText(){
     const fittedParagraph=paintRecords.filter(function(record){return record.bitmap===paragraphBitmap&&record.y>=58&&record.y<110&&record.size<20;});
     assert.equal(fittedParagraph.length,2,"the translated paragraph stays within the original two-line area");
     assert.equal(fittedParagraph.map(function(record){return record.value;}).join(" "),rspParagraphEs);
-    assert.ok(fittedParagraph.every(function(record){return rsp.textWidth(null,record.value,{size:record.size})<=320+1;}),
+    assert.ok(fittedParagraph.every(function(record){return rsp.textWidth(null,record.value,{size:record.size})<=220+1;}),
         "every translated paragraph line fits the original width");
     const fittedLabel=paintRecords.find(function(record){return record.bitmap===narrowBitmap&&record.value===rspNarrowLabelEs&&record.size<20;});
     assert.ok(fittedLabel&&rsp.textWidth(null,fittedLabel.value,{size:fittedLabel.size})<=144+1,
         "a longer translated label is resized before repainting");
     const cachedParagraphBitmap=new c.Bitmap(420,120);
-    const cachedLines=rsp.wrap(cachedParagraphBitmap,rspParagraph,320,{size:20});
+    const cachedLines=rsp.wrap(cachedParagraphBitmap,rspParagraph,220,{size:20});
     assert.equal(cachedLines.length,2,"a cached paragraph keeps the original line count");
     let cachedY=58;
     cachedLines.forEach(function(line){rsp.text(cachedParagraphBitmap,line,12,cachedY,{size:20});cachedY+=26;});
     const cachedParagraphPaint=paintRecords.filter(function(record){return record.bitmap===cachedParagraphBitmap;});
     assert.equal(cachedParagraphPaint.map(function(record){return record.value;}).join(" "),rspParagraphEs);
-    assert.ok(cachedParagraphPaint.every(function(record){return record.size<20&&rsp.textWidth(null,record.value,{size:record.size})<=320+1;}),
+    assert.ok(cachedParagraphPaint.every(function(record){return record.size<20&&rsp.textWidth(null,record.value,{size:record.size})<=220+1;}),
         "cached translations use the same fitted font size and width");
     const cachedNarrowBitmap=new c.Bitmap(400,100);
     rsp.text(cachedNarrowBitmap,rspNarrowLabel,12,28,{size:20,maxW:144});
