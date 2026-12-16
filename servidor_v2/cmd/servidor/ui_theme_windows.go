@@ -119,7 +119,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
     switch id {
     case iaCmdMenuRenpy: return ui.renpyActive
     case iaCmdMenuRPG:
-        return !ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive
+        return !ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive
     case iaCmdMenuWEB: return ui.webActive
     case iaCmdMenuGodot: return ui.godotActive
     case iaCmdMenuUnity: return ui.unityRAActive
