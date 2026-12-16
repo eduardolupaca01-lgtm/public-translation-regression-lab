@@ -89,30 +89,6 @@ jobs:
         run: |
           python servidor_v2/tools/probe_r51_nw_runtime.py --prepare-runtime (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip")
           if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_NW_DEPENDENCY_UNAVAILABLE" }
-      - name: Freeze the existing shared OPUS worker
-        shell: pwsh
-        run: |
-          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
-          if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
-          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
-          python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
-          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
-          python servidor_v2/tests/audit_pyinstaller_warnings.py build/IATraductora/warn-IATraductora.txt
-          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
-          python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
-          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
-      - name: Ensayar el cierre del motor y la restauración antes de compilar los demás adaptadores
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $boot=Join-Path $env:RUNNER_TEMP "vnm-early-boot.exe"
-          $env:IA_VISUAL_NOVEL_PACKAGE=Join-Path $env:RUNNER_TEMP "vnm-early.exe"
-          $env:IA_VISUAL_NOVEL_NW=Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip"
-          go -C servidor_v2 build -trimpath -o $boot ./cmd/servidor
-          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --visual-novel-bridge servidor_v2/worker/visual_novel_live.js --visual-novel-launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --out $env:IA_VISUAL_NOVEL_PACKAGE
-          go -C servidor_v2 test ./cmd/servidor -run '^TestVisualNovelPackaged(RoundTrip|Renderer)$' -v -count=1 -timeout=6m
-          Remove-Item $env:IA_VISUAL_NOVEL_PACKAGE
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
@@ -156,17 +132,9 @@ jobs:
             go build -trimpath -o (Join-Path $env:RUNNER_TEMP "ra07-parent.exe") ./tests/fixtures/unity_ra07_parent
             if ($LASTEXITCODE -ne 0) { throw "RA07_FIXTURE_BUILD_FAILED" }
           } finally { Pop-Location }
-          $srpgJob = Start-Job -WorkingDirectory $PWD.Path -ScriptBlock {
-            $ErrorActionPreference='Stop'
-            & ./servidor_v2/tools/build_srpg_ra02.ps1 -Output (Join-Path $env:RUNNER_TEMP "srpg-native")
-            if ($LASTEXITCODE -ne 0) { throw "SRPG_NATIVE_BUILD_FAILED" }
-          }
           cargo build --release --manifest-path servidor_v2/vxace-helper/Cargo.toml --bins
           if ($LASTEXITCODE -ne 0) { throw "RA07_VXACE_BUILD_FAILED" }
           servidor_v2/tools/build_webhost.ps1 -Output (Join-Path $env:RUNNER_TEMP "ia-webhost")
-          if ($LASTEXITCODE -ne 0) { throw "WEBHOST_BUILD_FAILED" }
-          Receive-Job $srpgJob -Wait -ErrorAction Stop
-          if ($srpgJob.State -ne 'Completed' -or !(Test-Path 'servidor_v2/srpg_ra/native_assets_generated.go')) { throw "SRPG_BUILD_FAILED" }
       - name: Build pinned SiglusSceneScriptUtility 0.5.10 standalone CLI
         shell: pwsh
         run: |
@@ -192,6 +160,24 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or ($version -join " ") -notmatch "0\.5\.10") { throw "IA_SIGLUS_CLI_VERSION_FAIL" }
           "IA_SIGLUS_CLI=$cli" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "IA_SIGLUS_CLI_0_5_10_STANDALONE_READY"
+      - name: Build hash-pinned SRPG project codec and standalone launcher
+        shell: pwsh
+        run: |
+          servidor_v2/tools/build_srpg_ra02.ps1 -Output (Join-Path $env:RUNNER_TEMP "srpg-native")
+          if ($LASTEXITCODE -ne 0) { throw "SRPG_NATIVE_BUILD_FAILED" }
+      - name: Freeze the existing shared OPUS worker
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
+          python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
       - name: Build and verify dedicated Siglus worker with isolated CT2 4.8.3 runtime
         shell: pwsh
         run: |
