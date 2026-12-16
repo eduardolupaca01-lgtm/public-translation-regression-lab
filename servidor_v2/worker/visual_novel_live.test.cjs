@@ -224,7 +224,7 @@ test("async dialogue restores the character used by VNM's independent name box",
   const h=loadBridge(),behavior=new h.MessageBehavior();
   const speaker={name:"Mc",textColor:"#ffffff"};
   h.window.SceneManager.scene.currentCharacter=speaker;
-  behavior.showMessage(sender, {message:"Hello, how are you?",characterId:17});
+  behavior.showMessage({}, {message:"Hello, how are you?",characterId:17});
   // Simulate the command interpreter moving on while OPUS is translating.
   h.window.SceneManager.scene.currentCharacter=null;
   await new Promise(resolve=>setTimeout(resolve,25));
@@ -251,7 +251,7 @@ test("speaker name stays protected while async dialogue temporarily clears curre
   const h=loadBridge(),behavior=new h.MessageBehavior(),sender={id:1};
   const speaker={name:{lcId:"speaker-name",defaultText:"Mc"},textColor:"#ffffff"};
   h.window.SceneManager.scene.currentCharacter=speaker;
-  behavior.showMessage({}, {message:"Hello, how are you?",characterId:17});
+  behavior.showMessage(sender, {message:"Hello, how are you?",characterId:17});
   // The event interpreter can clear the scene field while OPUS is still pending.
   h.window.SceneManager.scene.currentCharacter=null;
   const nameControl=new h.TextBehavior({lcId:"speaker-name",defaultText:"Mc"});
