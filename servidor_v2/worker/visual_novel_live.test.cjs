@@ -224,7 +224,7 @@ test("async dialogue restores the character used by VNM's independent name box",
   const h=loadBridge(),behavior=new h.MessageBehavior();
   const speaker={name:"Mc",textColor:"#ffffff"};
   h.window.SceneManager.scene.currentCharacter=speaker;
-  behavior.showMessage({}, {message:"Hello, how are you?",characterId:17});
+  behavior.showMessage(sender, {message:"Hello, how are you?",characterId:17});
   // Simulate the command interpreter moving on while OPUS is translating.
   h.window.SceneManager.scene.currentCharacter=null;
   await new Promise(resolve=>setTimeout(resolve,25));
@@ -248,7 +248,7 @@ test("speaker-name UI text stays original and is never sent to OPUS",async()=>{
 
 
 test("speaker name stays protected while async dialogue temporarily clears currentCharacter",async()=>{
-  const h=loadBridge(),behavior=new h.MessageBehavior();
+  const h=loadBridge(),behavior=new h.MessageBehavior(),sender={id:1};
   const speaker={name:{lcId:"speaker-name",defaultText:"Mc"},textColor:"#ffffff"};
   h.window.SceneManager.scene.currentCharacter=speaker;
   behavior.showMessage({}, {message:"Hello, how are you?",characterId:17});
@@ -260,7 +260,7 @@ test("speaker name stays protected while async dialogue temporarily clears curre
   assert.deepEqual(nameControl.drawn,["Mc"]);
   assert.equal(h.calls.length,1);
   assert.equal(h.messageCalls[0].params.message,"ES: Hello, how are you?");
-  assert.equal(h.messageCalls[0].sender,undefined);
+  assert.equal(h.messageCalls[0].sender,sender);
   assert.equal(h.window.SceneManager.scene.currentCharacter,speaker);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.speakerNamesSkipped,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
