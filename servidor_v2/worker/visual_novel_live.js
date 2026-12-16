@@ -50,57 +50,66 @@
     return s;
   }
 
-  // Protect VNM inline control sequences and interpolation tokens from OPUS.
-  function protect(text) {
-    var values = [];
-    var patterns = [
-      /\\[A-Za-z]+(?:\[[^\]]*\])?/g,
-      /\$\{[^}]{1,160}\}/g,
-      /\{\{[^}]{1,160}\}\}/g,
-      /\{[A-Za-z]{1,12}:[^{}]{1,512}\}/g,
-      /<\/?(?:color|size|b|i|u|ruby|rt)(?:\s+[^>]*)?>/gi,
-      /\[[A-Z_]{2,32}(?::[^\]]{0,80})?\]/g
-    ];
-    var out = String(text);
-    patterns.forEach(function (re) {
-      out = out.replace(re, function (token) {
-        var marker = "__VNM_KEEP_" + values.length + "__";
-        values.push(token); return marker;
-      });
-    });
-    return { text: out, values: values };
-  }
-  function restore(text, values) {
-    var out = String(text);
-    for (var i = 0; i < values.length; i++) {
-      var marker = "__VNM_KEEP_" + i + "__";
-      var count = out.split(marker).length - 1;
-      if (count !== 1) return null;
-      out = out.split(marker).join(values[i]);
+  // VNM control codes, interpolation, formatting tags and explicit line breaks
+  // are kept outside OPUS. The model must never be asked to reproduce placeholders.
+  function splitProtectedText(text) {
+    var value = String(text || ""), parts = [], last = 0;
+    var pattern = /\\[A-Za-z]+(?:\[[^\]]*\])?|\$\{[^}]{1,160}\}|\{\{[^}]{1,160}\}\}|\{[A-Za-z]{1,12}:[^{}]{1,512}\}|<\/?(?:color|size|b|i|u|ruby|rt)(?:\s+[^>]*)?>|\[[A-Z_]{2,32}(?::[^\]]{0,80})?\]|\r\n|\r|\n/g;
+    function keep(value) {
+      if (value) parts.push({kind:"keep", value:value});
     }
-    return out;
+    function plain(value) {
+      var lines = String(value).split(/(\r\n|\r|\n)/);
+      lines.forEach(function (line) {
+        if (!line) return;
+        if (/^(?:\r\n|\r|\n)$/.test(line)) { keep(line); return; }
+        var first = line.search(/\S/);
+        if (first < 0) { keep(line); return; }
+        var end = line.length - 1;
+        while (end >= first && /\s/.test(line.charAt(end))) end--;
+        keep(line.slice(0, first));
+        var core = line.slice(first, end + 1);
+        if (/[A-Za-z\u3040-\u30ff\u3400-\u9fff]/.test(core))
+          parts.push({kind:"text", value:core, requestIndex:-1});
+        else
+          keep(core);
+        keep(line.slice(end + 1));
+      });
+    }
+    var match;
+    while ((match = pattern.exec(value)) !== null) {
+      if (match.index > last) plain(value.slice(last, match.index));
+      keep(match[0]);
+      last = match.index + match[0].length;
+    }
+    if (last < value.length) plain(value.slice(last));
+    return parts;
+  }
+  function plainTextForLanguage(text) {
+    return splitProtectedText(text).filter(function (part) {
+      return part.kind === "text";
+    }).map(function (part) { return part.value; }).join(" ");
   }
   function sourceFor(text) {
     if (state.source === "en" || state.source === "ja") return state.source;
-    var value = String(text || "");
+    var value = plainTextForLanguage(text);
     var japanese = (value.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length;
     var latin = (value.match(/[A-Za-z]/g) || []).length;
     return japanese > latin ? "ja" : "en";
   }
   function validText(value) {
-    return typeof value === "string" && value.trim().length > 0 &&
-      value.length <= MAX_TEXT && /[A-Za-z\u3040-\u30ff\u3400-\u9fff]/.test(value);
+    return typeof value === "string" && value.length <= MAX_TEXT &&
+      /[A-Za-z\u3040-\u30ff\u3400-\u9fff]/.test(plainTextForLanguage(value));
   }
-  function translateBatchAsyncSingle(values, source, timeoutMs) {
+  function translateBatchAsyncSingleRaw(values, source, timeoutMs) {
     return new Promise(function (resolve, reject) {
       if (!Array.isArray(values) || !values.length || values.length > MAX_BATCH)
         return reject(new Error("TRANSLATION_BATCH_INVALID"));
-      var clean = values.map(function (v) { return protect(v); });
       var session;
       try { session = readSession(); } catch (_) { session = null; }
       if (!session) return reject(new Error("WORKER_SESSION_NOT_READY"));
       var xhr = null, request = null;
-      var body = JSON.stringify({source:source, target:"es", texts:clean.map(function(x) { return x.text; })});
+      var body = JSON.stringify({source:source, target:"es", texts:values});
       var finished = false;
       var timeout = root.setTimeout(function () {
         if (finished) return;
@@ -127,16 +136,11 @@
               reason = String(reason).replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "TRANSLATION_ITEM_INVALID";
               return {ok:false, translated:values[i], error:"TRANSLATION_ITEM_REJECTED:" + reason};
             }
-            var restored = restore(translated, clean[i].values);
-            if (restored === null)
-              return {ok:false, translated:values[i], error:"TRANSLATION_CONTROL_TOKEN_INVALID"};
-            return {ok:true, translated:restored, error:""};
+            return {ok:true, translated:translated, error:""};
           });
           finished = true; root.clearTimeout(timeout); state.opusConnected = true; resolve(results);
         } catch (error) { fail(error); }
-      };
-      // NW.js and Electron use their native Node HTTP client for the authenticated
-      // loopback session; no browser CORS or security flags are relaxed.
+      }
       try {
         if (nativeHTTP) {
           request = nativeRequire("http").request({
@@ -169,6 +173,64 @@
       } catch (error) { fail(error); }
     });
   }
+  function translateBatchAsyncRawChunked(values, source, timeoutMs) {
+    var result = [], chain = Promise.resolve();
+    for (var start = 0; start < values.length; start += MAX_BATCH) {
+      (function (batch) {
+        chain = chain.then(function () {
+          return translateBatchAsyncSingleRaw(batch, source, timeoutMs).then(function (rows) {
+            Array.prototype.push.apply(result, rows);
+          });
+        });
+      })(values.slice(start, start + MAX_BATCH));
+    }
+    return chain.then(function () { return result; });
+  }
+  function translateBatchAsyncSingle(values, source, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      if (!Array.isArray(values) || !values.length || values.length > MAX_BATCH)
+        return reject(new Error("TRANSLATION_BATCH_INVALID"));
+      var layouts = values.map(function (value) { return splitProtectedText(value); });
+      var fragments = [];
+      layouts.forEach(function (parts) {
+        parts.forEach(function (part) {
+          if (part.kind === "text") {
+            part.requestIndex = fragments.length;
+            fragments.push(part.value);
+          }
+        });
+      });
+      if (!fragments.length) {
+        return resolve(values.map(function (value) {
+          return {ok:true, translated:value, error:""};
+        }));
+      }
+      if (fragments.length > 128)
+        return reject(new Error("TRANSLATION_TOO_MANY_CONTROL_SEGMENTS"));
+      translateBatchAsyncRawChunked(fragments, source, timeoutMs).then(function (rows) {
+        var output = layouts.map(function (parts, itemIndex) {
+          var translated = "", failure = "";
+          parts.forEach(function (part) {
+            if (part.kind === "keep") {
+              translated += part.value;
+              return;
+            }
+            var row = rows[part.requestIndex];
+            if (!row || !row.ok) {
+              if (!failure) failure = String(row && row.error || "TRANSLATION_ITEM_INVALID");
+              return;
+            }
+            translated += row.translated;
+          });
+          return failure
+            ? {ok:false, translated:values[itemIndex], error:failure}
+            : {ok:true, translated:translated, error:""};
+        });
+        resolve(output);
+      }).catch(reject);
+    });
+  }
+
   function translateBatchAsync(values, timeoutMs) {
     return new Promise(function (resolve, reject) {
       if (!Array.isArray(values) || !values.length || values.length > MAX_BATCH)
@@ -264,19 +326,6 @@
     proto[methodName] = wrapped;
     return true;
   }
-  function patchPlainTextWordWrap(proto) {
-    if (!proto || typeof proto.drawText !== "function") return false;
-    if (proto.drawText.__iaVnmWordWrap) return true;
-    var original = proto.drawText;
-    function wrapped(x, y, width, height, text) {
-      if (hasTranslatedValue(text) && this && typeof this.drawFormattedText === "function")
-        return this.drawFormattedText(x, y, width, height, text, true);
-      return original.apply(this, arguments);
-    }
-    wrapped.__iaVnmWordWrap = true;
-    proto.drawText = wrapped;
-    return true;
-  }
   function patchTranslatedWordWrap() {
     var gs = root.gs;
     var base = gs && gs.Component_TextRenderer && gs.Component_TextRenderer.prototype;
@@ -284,7 +333,6 @@
     var patched = false;
     if (base) {
       patched = patchWordWrapMethod(base, "drawFormattedText", 4, 5) || patched;
-      patched = patchPlainTextWordWrap(base) || patched;
     }
     if (message) {
       patched = patchWordWrapMethod(message, "drawFormattedText", 4, 5) || patched;
@@ -378,6 +426,37 @@
     return true;
   }
 
+  function cloneMessageParamsWithText(params, translated) {
+    var prototype = Object.getPrototypeOf(params);
+    var copy = Object.create(prototype);
+    var names = Object.getOwnPropertyNames(params);
+    var hasMessage = false;
+    names.forEach(function (name) {
+      var descriptor = Object.getOwnPropertyDescriptor(params, name);
+      if (name === "message") {
+        hasMessage = true;
+        descriptor = {
+          value:translated,
+          writable:true,
+          enumerable:descriptor ? descriptor.enumerable : true,
+          configurable:true
+        };
+      }
+      Object.defineProperty(copy, name, descriptor);
+    });
+    if (Object.getOwnPropertySymbols) {
+      Object.getOwnPropertySymbols(params).forEach(function (symbol) {
+        Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(params, symbol));
+      });
+    }
+    if (!hasMessage) {
+      Object.defineProperty(copy, "message", {
+        value:translated, writable:true, enumerable:true, configurable:true
+      });
+    }
+    return copy;
+  }
+
   // Defer the original message insertion until OPUS returns. The command
   // interpreter has already registered its waiting callbacks before invoking
   // showMessage, so this keeps the game command pending without blocking NW.js.
@@ -399,8 +478,6 @@
       }
       if (pendingMessages && pendingKey) pendingMessages.add(pendingKey);
       state.dialoguePending++;
-      var copy = {};
-      Object.keys(params).forEach(function (k) { copy[k] = params[k]; });
       var request = state.requestQueue.then(function () {
         if (scene && root.SceneManager && root.SceneManager.scene !== scene)
           throw new Error("SCENE_CHANGED");
@@ -413,7 +490,7 @@
         if (scene && root.SceneManager && root.SceneManager.scene !== scene) return;
         if (!translated[0] || !translated[0].ok)
           throw new Error(translated[0] && translated[0].error || "TRANSLATION_ITEM_INVALID");
-        copy.message = translated[0].translated;
+        var copy = cloneMessageParamsWithText(params, translated[0].translated);
         rememberTranslated(text, translated[0].translated);
         state.translated++;
         original.call(self, sender, copy);

@@ -164,16 +164,19 @@ function loadBridge(options = {}) {
     getSessionPath:()=>sessionPath};
 }
 
-test("Visual Novel Maker control codes such as GT/GN/GS and Y styles are opaque to OPUS",async()=>{
-  const h=loadBridge(),behavior=new h.MessageBehavior();
-  const raw="Value {GT:1} {GN:2} {GS:3} {Y:I}italic{Y:N}";
+test("VNM control codes never enter OPUS and are restored byte-for-byte around translated text",async()=>{
+  const h=loadBridge({responseFactory:request=>request.texts.map(text=>({translated:"ES:"+text}))});
+  const behavior=new h.MessageBehavior();
+  const raw="Value {GT:1} {GN:2} {GS:3} {Y:I}italic{Y:N} and \\V[4]";
   behavior.showMessage({}, {message:raw,voice:"keep"});
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(h.calls.length,1);
-  assert.equal(h.calls[0].texts[0],"Value __VNM_KEEP_0__ __VNM_KEEP_1__ __VNM_KEEP_2__ __VNM_KEEP_3__italic__VNM_KEEP_4__");
-  assert.equal(h.messageCalls[0].params.message,"ES: "+raw);
+  await new Promise(resolve=>setTimeout(resolve,25));
+  assert.deepEqual(h.calls[0].texts,["Value","italic","and"]);
+  assert.ok(h.calls.every(call=>call.texts.every(text=>!text.includes("__VNM_KEEP_"))));
+  assert.equal(h.messageCalls[0].params.message,
+    "ES:Value {GT:1} {GN:2} {GS:3} {Y:I}ES:italic{Y:N} ES:and \\V[4]");
   assert.equal(h.messageCalls[0].params.voice,"keep");
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.lastError,"");
 });
 
 test("NW.js dialogue hook translates asynchronously and preserves message metadata",async()=>{
@@ -196,6 +199,25 @@ test("NW.js dialogue hook translates asynchronously and preserves message metada
   assert.equal(h.calls.length,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.dialogueCalls,1);
   assert.equal(h.getSessionPath(),path.resolve("/game","data","IATraductora","bridge.json"));
+});
+
+test("dialogue payload preserves inherited and non-enumerable speaker metadata",async()=>{
+  const h=loadBridge(),behavior=new h.MessageBehavior(),sender={id:17,name:"Mc"};
+  const prototype={speakerLabel:"Mc"};
+  const params=Object.create(prototype);
+  Object.defineProperty(params,"characterId",{value:17,enumerable:false});
+  Object.defineProperty(params,"name",{value:"Mc",enumerable:false});
+  params.message="Hello, how are you?";
+  behavior.showMessage(sender,params);
+  await new Promise(resolve=>setTimeout(resolve,25));
+  const received=h.messageCalls[0].params;
+  assert.equal(h.messageCalls[0].sender,sender);
+  assert.equal(Object.getPrototypeOf(received),prototype);
+  assert.equal(received.speakerLabel,"Mc");
+  assert.equal(received.characterId,17);
+  assert.equal(received.name,"Mc");
+  assert.equal(received.message,"ES: Hello, how are you?");
+  assert.equal(params.message,"Hello, how are you?");
 });
 
 test("consecutive dialogue messages from one VNM behavior are both translated in order",async()=>{
@@ -336,7 +358,7 @@ test("Visual Novel Maker choice labels translate at render time when choice obje
   assert.equal(h.getSessionPath(),path.resolve("/game","resources","app","data","IATraductora","bridge.json"));
 });
 
-test("translated UI labels keep the original font and use the game's bitmap word-wrap",async()=>{
+test("translated UI labels keep the original font and preserve the game's plain renderer",async()=>{
   const h=loadBridge();
   const control=new h.TextBehavior("A long menu title");
   control.object.dstRect.width=180;control.object.dstRect.height=24;
@@ -347,8 +369,8 @@ test("translated UI labels keep the original font and use the game's bitmap word
   const meta=control.drawnMeta[control.drawnMeta.length-1];
   assert.deepEqual([meta.width,meta.height,meta.bitmapWidth,meta.bitmapHeight],[180,24,180,24]);
   assert.equal(meta.fontSize,20,"the game's original font size is preserved");
-  assert.equal(meta.method,"drawFormattedText","translated plain text is routed through the formatted renderer");
-  assert.equal(meta.wordWrap,true,"VNM wraps at the original bitmap width");
+  assert.equal(meta.method,"drawText","plain translated UI text keeps the original renderer path");
+  assert.equal(meta.wordWrap,undefined,"plain UI text is not redirected into formatted rendering");
   assert.equal(control.object.dstRect.width,180);
   assert.equal(control.object.dstRect.height,24);
   assert.equal(control.object.font.size,20);
