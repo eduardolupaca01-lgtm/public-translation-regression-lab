@@ -120,6 +120,7 @@ function loadBridge(options = {}) {
   }
   MessageBehavior.prototype.showMessage=function(sender,params){
     messageCalls.push({sender,params});
+    this.lastSpeaker=window.SceneManager.scene.currentCharacter || null;
     this.renderer.drawFormattedText(0,0,null,null,params.message,false);
     return "message-ok";
   };
@@ -199,6 +200,19 @@ test("NW.js dialogue hook translates asynchronously and preserves message metada
   assert.equal(h.calls.length,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.dialogueCalls,1);
   assert.equal(h.getSessionPath(),path.resolve("/game","data","IATraductora","bridge.json"));
+});
+
+test("async dialogue restores the character used by VNM's independent name box",async()=>{
+  const h=loadBridge(),behavior=new h.MessageBehavior();
+  const speaker={name:"Mc",textColor:"#ffffff"};
+  h.window.SceneManager.scene.currentCharacter=speaker;
+  behavior.showMessage({}, {message:"Hello, how are you?",characterId:17});
+  // Simulate the command interpreter moving on while OPUS is translating.
+  h.window.SceneManager.scene.currentCharacter=null;
+  await new Promise(resolve=>setTimeout(resolve,25));
+  assert.equal(behavior.lastSpeaker,speaker);
+  assert.equal(h.window.SceneManager.scene.currentCharacter,speaker);
+  assert.equal(behavior.lastSpeaker.name,"Mc");
 });
 
 test("dialogue payload preserves inherited and non-enumerable speaker metadata",async()=>{

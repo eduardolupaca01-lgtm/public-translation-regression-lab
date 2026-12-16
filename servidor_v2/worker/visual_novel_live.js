@@ -457,6 +457,17 @@
     return copy;
   }
 
+  function restoreMessageSpeaker(scene, speaker) {
+    // VNM's name box reads scene.currentCharacter.name independently from the
+    // message body. The async OPUS round-trip must restore the speaker captured
+    // when showMessage was called, otherwise the event interpreter can advance
+    // and clear/change currentCharacter before the delayed message is inserted.
+    if (!scene || speaker == null) return;
+    try {
+      if (scene.currentCharacter !== speaker) scene.currentCharacter = speaker;
+    } catch (_) {}
+  }
+
   // Defer the original message insertion until OPUS returns. The command
   // interpreter has already registered its waiting callbacks before invoking
   // showMessage, so this keeps the game command pending without blocking NW.js.
@@ -470,6 +481,7 @@
       var self = this;
       var pendingKey = params && (typeof params === "object" || typeof params === "function") ? params : null;
       var scene = root.SceneManager && root.SceneManager.scene;
+      var speaker = scene && scene.currentCharacter;
       var text = params && (root.lcsm ? root.lcsm(params.message) : params.message);
       if (!params || !validText(text)) return original.call(self, sender, params);
       if (pendingMessages && pendingKey && pendingMessages.has(pendingKey)) {
@@ -493,14 +505,17 @@
         var copy = cloneMessageParamsWithText(params, translated[0].translated);
         rememberTranslated(text, translated[0].translated);
         state.translated++;
+        restoreMessageSpeaker(scene, speaker);
         original.call(self, sender, copy);
       }).catch(function (err) {
         state.dialoguePending = Math.max(0, state.dialoguePending - 1);
         if (pendingMessages && pendingKey) pendingMessages.delete(pendingKey);
         state.failed++;
         state.lastError = String(err && err.message || "DIALOGUE_TRANSLATION_FAILED").slice(0, 80);
-        if (!scene || !root.SceneManager || root.SceneManager.scene === scene)
+        if (!scene || !root.SceneManager || root.SceneManager.scene === scene) {
+          restoreMessageSpeaker(scene, speaker);
           original.call(self, sender, params);
+        }
       });
       return undefined;
     }
