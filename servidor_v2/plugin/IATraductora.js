@@ -985,7 +985,8 @@ function displaySource(text,context){
     return null;
 }
 // Never send game control sequences (including character names) to OPUS.
-var controlRE=/(?:\\|\x1b)(?:[Aa][CcLlRr](?![A-Za-z])|[Aa][Ll][Ii][Gg][Nn]\[[A-Za-z]{1,10}\])|(?:\\|\x1b)[Tt][Ll]\{[^{}\r\n]{1,300}\}|\\(?:[A-Za-z]{1,12}\[[^\]\r\n]{0,120}\]|[A-Za-z]{1,12}<[^>\r\n]{1,120}>|(?:fi|fb|fr|lson|lsoff|playtime|msgreset|auto)(?=[A-Za-z])|[A-Za-z]{1,12}\b|[{}!.,|^<>$\\])|\x1b(?:[mM]\[[A-Za-z0-9 _\-]{1,60}\]|[A-Za-z]+\[[0-9]{1,8}\]|[{}!.,|^<>$])|%(?:[0-9]{1,3}|[sdf])|\$\{[A-Za-z0-9_]{1,50}\}|\r?\n|<(?!\/?[Ii][Ff]\s+[^<>]{1,80}\s+[Cc]apped>)[\/]?[A-Za-z][A-Za-z0-9 _.,:'"=\/#%+\-]{0,100}>|[<>]|\([A-Za-z]{1,10}:[^()\r\n]{1,100}\)/g;
+// {GT:...} references are opaque data, never prose.
+var controlRE=/(?:\\|\x1b)(?:[Aa][CcLlRr](?![A-Za-z])|[Aa][Ll][Ii][Gg][Nn]\[[A-Za-z]{1,10}\])|(?:\\|\x1b)[Tt][Ll]\{[^{}\r\n]{1,300}\}|\\(?:[A-Za-z]{1,12}\[[^\]\r\n]{0,120}\]|[A-Za-z]{1,12}<[^>\r\n]{1,120}>|(?:fi|fb|fr|lson|lsoff|playtime|msgreset|auto)(?=[A-Za-z])|[A-Za-z]{1,12}\b|[{}!.,|^<>$\\])|\x1b(?:[mM]\[[A-Za-z0-9 _\-]{1,60}\]|[A-Za-z]+\[[0-9]{1,8}\]|[{}!.,|^<>$])|%(?:[0-9]{1,3}|[sdf])|\$\{[A-Za-z0-9_]{1,50}\}|\r?\n|<(?!\/?[Ii][Ff]\s+[^<>]{1,80}\s+[Cc]apped>)[\/]?[A-Za-z][A-Za-z0-9 _.,:'"=\/#%+\-]{0,100}>|[<>]|\{[Gg][Tt]:[^{}\r\n]{1,300}\}|\([A-Za-z]{1,10}:[^()\r\n]{1,100}\)/g;
 // Brackets at a segment's edges are presentation, not instructions for OPUS.
 // Preserve them byte-for-byte, including an opening/closing bracket on separate
 // native lines. Internal punctuation stays in the sentence for grammar.
@@ -2728,6 +2729,56 @@ function r27RspBaseImage(ticket){
         return changed?current:null;
     }catch(_){return null;}
 }
+function r27RspFitOptions(rsp,measure,bitmap,text,options,maxW){
+    if(typeof measure!=="function"||!isFinite(maxW)||maxW<=0)return null;
+    var fitted=r27RspCopyOptions(options),base=Number(fitted.size)||24;
+    if(!isFinite(base)||base<1)base=24;
+    var minimum=Math.max(8,Math.floor(base*0.6));
+    for(var attempt=0;attempt<12;attempt++){
+        var width;
+        try{width=Number(measure.call(rsp,bitmap,text,fitted));}catch(_){return null;}
+        if(isFinite(width)&&width<=maxW+1)return fitted;
+        var current=Number(fitted.size)||base;
+        if(current<=minimum)break;
+        var next=Math.max(minimum,Math.floor(current*0.88));
+        if(next>=current)next=current-1;
+        fitted.size=next;
+    }
+    return null;
+}
+function r27RspWrapWidthsFit(rsp,measure,bitmap,lines,maxW,options){
+    if(typeof measure!=="function")return false;
+    for(var i=0;i<lines.length;i++){
+        var width;
+        try{width=Number(measure.call(rsp,bitmap,lines[i],options));}catch(_){return false;}
+        if(!isFinite(width)||width>maxW+1)return false;
+    }
+    return true;
+}
+function r27RspFitWrappedLines(rsp,originalWrap,measure,bitmap,text,maxW,options,maxLines){
+    if(typeof originalWrap!=="function"||typeof measure!=="function"||
+       !isFinite(maxW)||maxW<=0||!isFinite(maxLines)||maxLines<1)return null;
+    var fitted=r27RspCopyOptions(options),base=Number(fitted.size)||24;
+    if(!isFinite(base)||base<1)base=24;
+    var minimum=Math.max(8,Math.floor(base*0.6));
+    for(var attempt=0;attempt<12;attempt++){
+        var lines;
+        r27RspMeasureDepth++;
+        try{lines=originalWrap.call(rsp,bitmap,text,maxW,fitted);}
+        catch(_){return null;}
+        finally{r27RspMeasureDepth--;}
+        var visible=Array.isArray(lines)?lines.filter(function(line){return typeof line==="string"&&line.length>0;}):[];
+        if(visible.length>0&&visible.length<=maxLines&&
+           r27RspWrapWidthsFit(rsp,measure,bitmap,visible,maxW,fitted))
+            return {lines:visible,options:fitted,size:Number(fitted.size)||base};
+        var current=Number(fitted.size)||base;
+        if(current<=minimum)break;
+        var next=Math.max(minimum,Math.floor(current*0.88));
+        if(next>=current)next=current-1;
+        fitted.size=next;
+    }
+    return null;
+}
 function r27RspReplayText(ticket,translated){
     if(typeof Bitmap==="undefined")return false;
     var base=r27RspBaseImage(ticket);
@@ -2736,7 +2787,9 @@ function r27RspReplayText(ticket,translated){
     if(!ctx||typeof ctx.putImageData!=="function"||typeof ctx.getImageData!=="function")return false;
     ctx.putImageData(base,0,0);
     var options=r27RspCopyOptions(ticket.options);options.maxW=ticket.region.contentW;
-    ticket.originalText.call(ticket.rsp,stage,translated,ticket.x-ticket.region.x,ticket.y-ticket.region.y,options);
+    var fitted=r27RspFitOptions(ticket.rsp,ticket.originalWidth,stage,translated,options,ticket.region.contentW);
+    if(!fitted)return false;
+    ticket.originalText.call(ticket.rsp,stage,translated,ticket.x-ticket.region.x,ticket.y-ticket.region.y,fitted);
     var image=ctx.getImageData(0,0,ticket.region.w,ticket.region.h),target=r27RspContext(ticket.bitmap);
     target.putImageData(image,ticket.region.x,ticket.region.y);
     if(typeof ticket.bitmap._setDirty==="function")ticket.bitmap._setDirty();return true;
@@ -2764,22 +2817,15 @@ function r27RspReplayWrap(ticket,translated){
     var stage=new Bitmap(ticket.region.w,ticket.region.h),ctx=r27RspContext(stage);
     if(!ctx||typeof ctx.putImageData!=="function"||typeof ctx.getImageData!=="function")return false;
     ctx.putImageData(base,0,0);
-    var wrapOptions=r27RspCopyOptions(ticket.wrapOptions),lines=[],visible=[];
+    var wrapOptions=r27RspCopyOptions(ticket.wrapOptions);
     var maxW=Math.min(Number(ticket.maxW)||ticket.region.contentW,ticket.region.contentW);
-    for(var attempt=0;attempt<7;attempt++){
-        r27RspMeasureDepth++;
-        try{lines=ticket.originalWrap.call(ticket.rsp,stage,translated,maxW,wrapOptions);}
-        finally{r27RspMeasureDepth--;}
-        visible=Array.isArray(lines)?lines.filter(function(line){return typeof line==="string"&&line.length>0;}):[];
-        if(visible.length<=ticket.records.length)break;
-        var currentSize=Number(wrapOptions.size)||24;if(currentSize<=10)break;
-        wrapOptions.size=Math.max(10,Math.floor(currentSize*0.88));
-    }
-    if(!visible.length||visible.length>ticket.records.length)return false;
-    for(var i=0;i<visible.length;i++){
+    var fitted=r27RspFitWrappedLines(ticket.rsp,ticket.originalWrap,ticket.originalWidth,
+        stage,translated,maxW,wrapOptions,ticket.records.length);
+    if(!fitted)return false;
+    for(var i=0;i<fitted.lines.length;i++){
         var record=ticket.records[i],options=r27RspCopyOptions(record.options);
-        if(Number(wrapOptions.size)>0)options.size=wrapOptions.size;options.maxW=maxW;
-        ticket.originalText.call(ticket.rsp,stage,visible[i],record.x-ticket.region.x,record.y-ticket.region.y,options);
+        if(Number(fitted.size)>0)options.size=fitted.size;options.maxW=maxW;
+        ticket.originalText.call(ticket.rsp,stage,fitted.lines[i],record.x-ticket.region.x,record.y-ticket.region.y,options);
     }
     var image=ctx.getImageData(0,0,ticket.region.w,ticket.region.h),target=r27RspContext(ticket.bitmap);
     target.putImageData(image,ticket.region.x,ticket.region.y);
@@ -2827,6 +2873,14 @@ function hookRSPTextSurface(){
         if(typeof raw!=="string"||!bitmap)return originalText.apply(this,arguments);
         var scope=!r27RspTransformDepth?r27RspWrapScope:null;
         if(scope&&scope.bitmap===bitmap&&scope.index<scope.lines.length&&String(raw)===scope.lines[scope.index]){
+            if(scope.ready){
+                var readyOptions=r27RspCopyOptions(options);
+                if(Number(scope.fitSize)>0)readyOptions.size=scope.fitSize;
+                readyOptions.maxW=scope.maxW;
+                var readyDraw=originalText.call(this,bitmap,raw,x,y,readyOptions);
+                scope.index++;if(scope.index>=scope.lines.length)r27RspWrapScope=null;
+                return readyDraw;
+            }
             if(scope.index===0){
                 var region=r27RspBounds(bitmap,x,y,options,scope.maxW,scope.lines.length,scope.lineStep),context=r27RspContext(bitmap);
                 if(region&&context&&typeof context.getImageData==="function"){
@@ -2842,7 +2896,7 @@ function hookRSPTextSurface(){
                     try{var after=scope.context.getImageData(scope.region.x,scope.region.y,scope.region.w,scope.region.h);
                         r27RspQueue({type:"wrap",rsp:rsp,bitmap:bitmap,context:scope.context,region:scope.region,
                             before:scope.before,after:after,source:scope.source,text:scope.text,maxW:scope.maxW,
-                            wrapOptions:scope.options,records:scope.records,originalText:originalText,originalWrap:originalWrap});}
+                            wrapOptions:scope.options,records:scope.records,originalText:originalText,originalWrap:originalWrap,originalWidth:originalWidth});}
                     catch(_){r27RspStats.skipped++;}
                 }else r27RspStats.skipped++;
             }
@@ -2855,7 +2909,8 @@ function hookRSPTextSurface(){
         if(typeof translated==="string"&&translated!==raw&&validTranslation(source,raw,translated,true)){
             var readyOptions=r27RspCopyOptions(options);
             if(!(Number(readyOptions.maxW)>0))readyOptions.maxW=r27RspMaxWidth(rsp,bitmap,raw,options,originalWidth);
-            return originalText.call(this,bitmap,translated,x,y,readyOptions);
+            var fitted=r27RspFitOptions(rsp,originalWidth,bitmap,translated,readyOptions,Number(readyOptions.maxW));
+            return fitted?originalText.call(this,bitmap,translated,x,y,fitted):originalText.apply(this,arguments);
         }
         request(raw,source);
         if(r27RspTransformDepth||r27RspPending>=32)return originalText.apply(this,arguments);
@@ -2869,23 +2924,42 @@ function hookRSPTextSurface(){
         try{after=ctx.getImageData(bounds.x,bounds.y,bounds.w,bounds.h);}catch(_){}
         if(!after){r27RspStats.skipped++;return result;}
         r27RspQueue({type:"text",rsp:rsp,bitmap:bitmap,context:ctx,region:bounds,before:before,after:after,
-            source:source,text:raw,x:Number(x)||0,y:Number(y)||0,options:r27RspCopyOptions(options),originalText:originalText});
+            source:source,text:raw,x:Number(x)||0,y:Number(y)||0,options:r27RspCopyOptions(options),originalText:originalText,originalWidth:originalWidth});
         return result;
     };
     rsp.textWidth=function(bitmap,raw,options){
         if(r27RspMeasureDepth||typeof raw!=="string")return originalWidth.apply(this,arguments);
         var source=r27RspSource(raw);if(!source)return originalWidth.apply(this,arguments);
         var translated=readyText(source,raw);
-        if(typeof translated==="string"&&translated!==raw&&validTranslation(source,raw,translated,true))
-            return originalWidth.call(this,bitmap,translated,options);
+        if(typeof translated==="string"&&translated!==raw&&validTranslation(source,raw,translated,true)){
+            var cap=Number(options&&options.maxW)>0?Number(options.maxW):r27RspMaxWidth(rsp,bitmap,raw,options,originalWidth);
+            var fitted=r27RspFitOptions(rsp,originalWidth,bitmap,translated,options,cap);
+            return fitted?originalWidth.call(this,bitmap,translated,fitted):originalWidth.apply(this,arguments);
+        }
         request(raw,source);return originalWidth.apply(this,arguments);
     };
     rsp.wrap=function(bitmap,raw,maxW,options){
         if(r27RspMeasureDepth||typeof raw!=="string")return originalWrap.apply(this,arguments);
         var source=r27RspSource(raw);if(!source)return originalWrap.apply(this,arguments);
         var translated=readyText(source,raw);
-        if(typeof translated==="string"&&translated!==raw&&validTranslation(source,raw,translated,true))
-            return originalWrap.call(this,bitmap,translated,maxW,options);
+        if(typeof translated==="string"&&translated!==raw&&validTranslation(source,raw,translated,true)){
+            r27RspWrapScope=null;r27RspMeasureDepth++;
+            var originalLines;try{originalLines=originalWrap.apply(this,arguments);}finally{r27RspMeasureDepth--;}
+            var originalVisible=Array.isArray(originalLines)?originalLines.filter(function(line){return typeof line==="string"&&line.length>0;}):[];
+            var readyCap=Number(maxW)||r27RspMaxWidth(rsp,bitmap,raw,options,originalWidth);
+            var fitted=originalVisible.length>0&&originalVisible.length<=16?
+                r27RspFitWrappedLines(rsp,originalWrap,originalWidth,bitmap,translated,readyCap,options,originalVisible.length):null;
+            var shown=fitted?fitted.lines:originalVisible;
+            if(shown.length>0){
+                var shownSize=fitted?fitted.size:(Number(options&&options.size)||24);
+                var readyScope={bitmap:bitmap,source:source,text:raw,maxW:readyCap,options:r27RspCopyOptions(options),
+                    lines:shown,index:0,records:[],lineStep:Math.max(18,shownSize*1.25),ready:true,fitSize:shownSize};
+                r27RspWrapScope=readyScope;
+                setTimeout(function(){if(r27RspWrapScope===readyScope)r27RspWrapScope=null;},0);
+                if(fitted)r27RspStats.wrapped++;else r27RspStats.skipped++;
+            }
+            return fitted?fitted.lines:originalLines;
+        }
         request(raw,source);r27RspWrapScope=null;r27RspMeasureDepth++;
         var lines;try{lines=originalWrap.apply(this,arguments);}finally{r27RspMeasureDepth--;}
         var visible=Array.isArray(lines)?lines.filter(function(line){return typeof line==="string"&&line.length>0;}):[];
