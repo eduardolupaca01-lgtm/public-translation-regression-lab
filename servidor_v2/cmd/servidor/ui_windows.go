@@ -38,6 +38,7 @@ const(
     iaWMGodotProgress=0x8006
     iaWMSiglusProgress=0x800B
     iaWMSiglusDone=0x800C
+    iaWMVisualNovelDone=0x800D
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -75,6 +76,12 @@ const(
     iaCmdMenuSRPG=306
     iaCmdMenuSiglus=307
     iaCmdMenuMore=308
+    iaCmdMenuVisualNovel=309
+    iaCmdVisualNovelBrowse=150
+    iaCmdVisualNovelInspect=151
+    iaCmdVisualNovelStatus=152
+    iaCmdVisualNovelRestore=153
+    iaCmdVisualNovelInstall=154
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -178,6 +185,10 @@ type iaUI struct{
     siglusActive bool
     siglusInfo,siglusInput,siglusBrowse,siglusInstall,siglusStatusBtn,siglusRestore,siglusLogs,siglusStatus uintptr
     siglusFile,siglusLogText,siglusProgress,siglusResult string
+    visualNovelBtn uintptr
+    visualNovelActive bool
+    visualNovelInfo,visualNovelInput,visualNovelBrowse,visualNovelInspect,visualNovelInstall,visualNovelCheck,visualNovelRestore,visualNovelLogs,visualNovelStatus uintptr
+    visualNovelFile,visualNovelLogText string
     srpgActive bool
     srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
     srpgFile,srpgLogText,srpgResult string
@@ -212,7 +223,7 @@ var iaCurrentUI iaUI
 
 // The first five engines stay visible. The + control expands the independent
 // Flash, SRPG and SIGLUS pages; it never routes to RPG or to another engine.
-var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS"}
+var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS","VISUAL NOVEL"}
 
 type iaEngineMenuItem struct {
     Label string
@@ -226,6 +237,7 @@ func iaEngineMenuLayout() []iaEngineMenuItem {
     // All established engines remain in their original order in column two.
     return []iaEngineMenuItem{
         {Label:"SIGLUS",X:20,Y:127,Width:160,Height:54,Command:iaCmdMenuSiglus},
+        {Label:"VISUAL NOVEL",X:20,Y:197,Width:160,Height:54,Command:iaCmdMenuVisualNovel},
         {Label:"REN'PY",X:200,Y:127,Width:160,Height:54,Command:iaCmdMenuRenpy},
         {Label:"RPG",X:200,Y:197,Width:160,Height:54,Command:iaCmdMenuRPG},
         {Label:"WEB",X:200,Y:267,Width:160,Height:54,Command:iaCmdMenuWEB},
@@ -429,7 +441,7 @@ func iaChooseFile(owner uintptr,filter []uint16,caption string)(selected string,
 // Keep action availability independent from control captions. In particular,
  // a recognized offline-only layout must never dispatch the normal installer.
 func iaRPGActionAllowed(ui *iaUI,command int)bool{
-    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.flashActive||ui.srpgActive||ui.siglusActive||ui.gameFile==""{return false}
+    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.flashActive||ui.srpgActive||ui.siglusActive||ui.visualNovelActive||ui.gameFile==""{return false}
     if ui.jsonPilot{
         switch command{
         case iaCmdInstall,iaCmdJSONCopy:return !ui.jsonRecovery
@@ -658,6 +670,18 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.srpgBtn{iaSwitchProgram(ui,6)}
         case iaCmdMenuSiglus:
             if lparam==ui.siglusBtn{iaSwitchProgram(ui,7)}
+        case iaCmdMenuVisualNovel:
+            if lparam==ui.visualNovelBtn{iaSwitchProgram(ui,8)}
+        case iaCmdVisualNovelBrowse:
+            if lparam==ui.visualNovelBrowse&&ui.visualNovelActive&&!ui.busy{iaVisualNovelSelect(ui)}
+        case iaCmdVisualNovelInspect:
+            if lparam==ui.visualNovelInspect&&ui.visualNovelActive&&!ui.busy{iaVisualNovelInspect(ui)}
+        case iaCmdVisualNovelStatus:
+            if lparam==ui.visualNovelCheck&&ui.visualNovelActive&&!ui.busy{iaVisualNovelStatus(ui)}
+        case iaCmdVisualNovelInstall:
+            if lparam==ui.visualNovelInstall&&ui.visualNovelActive&&!ui.busy{iaVisualNovelInstall(ui)}
+        case iaCmdVisualNovelRestore:
+            if lparam==ui.visualNovelRestore&&ui.visualNovelActive&&!ui.busy{iaVisualNovelRestore(ui)}
         case iaCmdRenpyBrowse:
             if lparam==ui.renpyBrowse&&ui.renpyActive&&!ui.busy{iaRenpySelect(ui)}
         case iaCmdRenpyInstall:
@@ -709,13 +733,13 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdSiglusStatus:
             if lparam==ui.siglusStatusBtn&&ui.siglusActive&&!ui.busy{iaSiglusStatus(ui)}
         case iaCmdSiglusRestore:
-            if lparam==ui.siglusRestore{iaSiglusRestore(ui)}
+            if lparam==ui.siglusRestore{if ui.visualNovelActive{iaVisualNovelRestore(ui)}else{iaSiglusRestore(ui)}}
         case iaCmdWebBrowse:
             if lparam==ui.webBrowse&&ui.webActive&&!ui.busy{iaWebSelect(ui)}
         case iaCmdWebInstall:
             if lparam==ui.webInstall&&iaWebActionAllowed(ui){iaWebInstallAction()}
         case iaCmdBrowse:
-            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.flashActive || ui.srpgActive || ui.siglusActive{return 0}
+            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.flashActive || ui.srpgActive || ui.siglusActive || ui.visualNovelActive{return 0}
             file,err:=iaSelectFile(hwnd)
             if err!=nil{
                 iaLog("[IA_SELECTOR_ERROR] "+err.Error())
@@ -801,6 +825,10 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
                     if err:=iaCopyDiagnostics(hwnd,ui.siglusLogText);err!=nil{
                         iaSiglusLog(ui,"[IA_SIGLUS_COPIAR_DIAGNOSTICO_ERROR]")
                     }else{iaSet(ui.siglusStatus,"Diagnóstico SIGLUS copiado.")}
+                }else if ui.visualNovelActive{
+                    if err:=iaCopyDiagnostics(hwnd,ui.visualNovelLogText);err!=nil{
+                        iaVisualNovelLog(ui,"[IA_VISUAL_NOVEL_COPIAR_ERROR]")
+                    }else{iaSet(ui.visualNovelStatus,"Diagnóstico Visual Novel copiado.")}
                 }else if ui.webActive{
                     if err:=iaCopyDiagnostics(hwnd,ui.webLogText);err!=nil{
                         iaWebLog(ui,"[IA_WEB_COPIAR_ERROR] "+iaSafeInstallCode(err.Error()))
@@ -831,6 +859,26 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         iaSiglusDrain(ui);return 0
     case iaWMSiglusDone:
         iaSiglusFinish(ui);return 0
+    case iaWMVisualNovelDone:
+        ui.busy=false
+        iaRefreshVisualNovel(ui)
+        ui.mu.Lock()
+        logText:=ui.visualNovelLogText
+        ui.mu.Unlock()
+        if ui.visualNovelLogs!=0 {
+            iaSet(ui.visualNovelLogs,logText)
+            iaSendMessage.Call(ui.visualNovelLogs,0x00B1,^uintptr(0),^uintptr(0))
+            iaSendMessage.Call(ui.visualNovelLogs,0x00B7,0,0)
+        }
+        switch {
+        case strings.Contains(logText,"[IA_VISUAL_NOVEL_INSTALLED]"):
+            iaSet(ui.visualNovelStatus,"Instalación completada. Abre el EXE original del juego.")
+        case strings.Contains(logText,"[IA_VISUAL_NOVEL_RESTORED]"):
+            iaSet(ui.visualNovelStatus,"Restauración completada. El index.html original fue recuperado.")
+        default:
+            iaSet(ui.visualNovelStatus,"Operación detenida. Revisa el diagnóstico Visual Novel.")
+        }
+        return 0
     case iaWMGodotDone:
         iaGodotFinish(ui);return 0
     case iaWMRenpyDone:
@@ -908,6 +956,7 @@ func iaCreateEngineMenu(ui *iaUI) {
         handle:=iaControl(h,"BUTTON",item.Label,style,item.X,item.Y,item.Width,item.Height,item.Command)
         switch item.Label{
         case "SIGLUS":ui.siglusBtn=handle
+        case "VISUAL NOVEL":ui.visualNovelBtn=handle
         case "REN'PY":ui.renpyBtn=handle
         case "RPG":ui.rpgBtn=handle
         case "WEB":ui.webBtn=handle
@@ -966,9 +1015,10 @@ func runUI(){
     iaCreateFlashControls(ui)
     iaCreateSRPGControls(ui)
     iaCreateSiglusControls(ui)
+    iaCreateVisualNovelControls(ui)
     iaRefreshEngineMenu(ui)
     iaSwitchSection(ui,false)
-    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG y SIGLUS. Menú de dos columnas; cada motor conserva su página independiente.")
+    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG, SIGLUS y Visual Novel Maker (detección inicial). Menú de dos columnas; cada motor conserva su página independiente.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
     var msg iaMsg
     for {
@@ -976,7 +1026,7 @@ func runUI(){
         if int32(success)<=0{break}
         // F10 is local to this UI message loop. No global hotkey,
         // hooks, process injection, or interception inside a game.
-        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive{
+        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive{
             if msg.LParam&(1<<30)==0{
                 iaUser32.NewProc("MessageBoxW").Call(hwnd,uintptr(unsafe.Pointer(iaUTF16(ui.jsonSummary))),uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Estado JSON"))),0x40)
             }
