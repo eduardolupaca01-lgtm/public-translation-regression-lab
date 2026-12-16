@@ -108,7 +108,7 @@ test("NW.js dialogue hook translates asynchronously and preserves message metada
   assert.equal(params.message,"Hello \\V[1]");
   assert.equal(h.calls.length,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.dialogueCalls,1);
-  assert.equal(h.getSessionPath(),"/game/data/IATraductora/bridge.json");
+  assert.equal(h.getSessionPath(),path.resolve("/game","data","IATraductora","bridge.json"));
 });
 
 test("Electron resources/app uses its own bridge session and native HTTP translation",async()=>{
@@ -116,7 +116,7 @@ test("Electron resources/app uses its own bridge session and native HTTP transla
   const params={message:"Thank you for helping me.",characterId:8,voice:"electron"};
   assert.equal(behavior.showMessage({},params),undefined);
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(h.getSessionPath(),"/game/resources/app/data/IATraductora/bridge.json");
+  assert.equal(h.getSessionPath(),path.resolve("/game","resources","app","data","IATraductora","bridge.json"));
   assert.equal(h.messageCalls.length,1);
   assert.equal(h.messageCalls[0].params.message,"ES: Thank you for helping me.");
   assert.equal(h.messageCalls[0].params.voice,"electron");
