@@ -274,7 +274,7 @@ jobs:
           $env:IA_VISUAL_NOVEL_NW=Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip"
           $env:IA_VISUAL_NOVEL_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor.exe"
           python tools/verify_visual_novel_package.py $env:IA_VISUAL_NOVEL_PACKAGE
-          go test ./cmd/servidor -run '^TestVisualNovelPackaged(RoundTrip|Renderer)$' -v -count=1 -timeout=6m
+          go test ./cmd/servidor -run '^TestVisualNovelPackaged(RoundTrip|Renderer|ElectronRoundTrip)$' -v -count=1 -timeout=6m
       - name: Verify packaged SIGLUS LIVE x86 assets and real OPUS worker
         shell: pwsh
         run: |
@@ -403,6 +403,152 @@ jobs:
           $env:IA_VISUAL_NOVEL_PACKAGE=$env:IA_INTEGRATED_SOURCE
           python tools/verify_visual_novel_package.py $env:IA_VISUAL_NOVEL_PACKAGE
           go test ./cmd/servidor -run '^TestVisualNovelPackaged(RoundTrip|Renderer)$' -v -count=1 -timeout=6m
+      - name: Comprobar el motor SIGLUS del mismo paquete
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:IA_SIGLUS_REAL_PACKAGE=$env:IA_INTEGRATED_SOURCE
+          go test ./cmd/servidor -run '^TestSiglusLiveRealPackageAssets$' -count=1 -v
+          python tests/probe_siglus_packaged_worker.py --package $env:IA_INTEGRATED_SOURCE --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+ -v -count=1 -timeout=6m
+      - name: Verify packaged SIGLUS LIVE x86 assets and real OPUS worker
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          $env:IA_SIGLUS_REAL_PACKAGE=$out
+          Push-Location servidor_v2
+          try {
+            go test ./cmd/servidor -run TestSiglusLiveRealPackageAssets -count=1 -v
+            if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_REAL_PACKAGE_ASSETS_FAIL" }
+          } finally { Pop-Location }
+          python servidor_v2/tests/probe_siglus_packaged_worker.py --package $out --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+          if ($LASTEXITCODE -ne 0) { throw "IA_SIGLUS_PACKAGED_WORKER_ACCEPTANCE_FAIL" }
+      - name: Inspect the actual compiled Unity archive policy before the audit
+        shell: pwsh
+        run: |
+          $env:FLASH_RA02_PACKAGE=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          Push-Location servidor_v2
+          try {
+            go test ./cmd/servidor -run TestFlashRA02PackagedAdapterGate -count=1 -v
+            if ($LASTEXITCODE -ne 0) { throw "FLASH_RA02_ARCHIVE_POLICY_DIAGNOSTIC" }
+          } finally { Pop-Location }
+      - name: Audit experimental package and exact certification denial
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          python servidor_v2/tools/verify_unity_ra07_audit.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package $out --experimental --report (Join-Path $env:RUNNER_TEMP "ra08-fix11-package-audit.json")
+          if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_AUDIT" }
+      - name: Real installed adapter files, boot patcher and packaged OPUS cold/warm
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_unity_ra07_package.py --require-native-adapter --package (Join-Path $env:RUNNER_TEMP "Servidor.exe") --parent-fixture (Join-Path $env:RUNNER_TEMP "ra07-parent.exe") --report (Join-Path $env:RUNNER_TEMP "ra08-fix11-opus-lab.json")
+          if ($LASTEXITCODE -ne 0) { throw "RA08_FIX11_PACKAGED_OPUS_LAB_FAILED" }
+      - name: Actual installed Flash player, packaged OPUS and persistent memory
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_flash_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor.exe") --fixture (Join-Path $env:RUNNER_TEMP "flash-native\fixture.swf") --report (Join-Path $env:RUNNER_TEMP "flash-ra16-avm2-native-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "FLASH_ACTUAL_PACKAGE_FAILED" }
+          python servidor_v2/tools/probe_flash_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor.exe") --fixture (Join-Path $env:RUNNER_TEMP "flash-native\fixture-avm1.swf") --backend AVM1 --report (Join-Path $env:RUNNER_TEMP "flash-ra16-avm1-native-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "FLASH_AVM1_ACTUAL_PACKAGE_FAILED" }
+      - name: Installed SRPG actual OPUS cache and independent restore
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_srpg_ra01_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor.exe") --report (Join-Path $env:RUNNER_TEMP "srpg-ra01-opus-cache.json")
+          if ($LASTEXITCODE -ne 0) { throw "SRPG_REAL_OPUS_CACHE_FAILED" }
+      - name: Actual installed MV and MZ workers, Japanese numeric context, cold and warm OPUS
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_rpg_r49_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r49-real-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "R49_PACKAGED_RPG_OPUS_FAILED" }
+      - name: Actual installed hybrid worker and Japanese OPUS cold warm recovery
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r51_hybrid_package.py --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-hybrid-real-opus.json")
+          if ($LASTEXITCODE -ne 0) { throw "R51_HYBRID_PACKAGED_OPUS_FAILED" }
+      - name: Genuine NW.js 0.114.0 title menu, New Game preparation and visible Japanese OPUS
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r51_nw_runtime.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r51-nw-visible.json")
+          if ($LASTEXITCODE -ne 0) { throw "R51_FIX6_GENUINE_NW_FAILED" }
+      - name: Genuine NW.js final installed R54 picture canvas, immutable resources and restore
+        shell: pwsh
+        run: |
+          python servidor_v2/tools/probe_r54_picture_canvas.py --runtime-archive (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip") --audit (Join-Path $env:RUNNER_TEMP "ra08-fix11-audit.exe") --package (Join-Path $env:RUNNER_TEMP "Servidor.exe") --report (Join-Path $env:RUNNER_TEMP "rpg-r54-real-canvas.json")
+          if ($LASTEXITCODE -ne 0) { throw "R54_FINAL_CANVAS_FAILED" }
+      - name: Encrypt experimental download with the established owner password
+        id: delivery
+        shell: pwsh
+        env:
+          RA08_DELIVERY_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RA08_DELIVERY_PASSWORD)) { throw "RA08_DELIVERY_PASSWORD_MISSING" }
+          $exe=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          $zip=Join-Path $env:RUNNER_TEMP "Servidor.7z"
+          $receipt=Join-Path $env:RUNNER_TEMP "SHA256.txt"
+          if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Test-Path -LiteralPath $zip)) { throw "RA08_DELIVERY_INPUT_INVALID" }
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          & $seven a -t7z -mx=1 -mhe=on "-p$env:RA08_DELIVERY_PASSWORD" $zip $exe | Out-Null
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $zip -PathType Leaf)) { throw "RA08_DELIVERY_ENCRYPT_FAILED" }
+          & $seven t "-p$env:RA08_DELIVERY_PASSWORD" $zip | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RA08_DELIVERY_ARCHIVE_TEST_FAILED" }
+          $exeSha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipSha=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          @("$exeSha  Servidor.exe", "$zipSha  Servidor.7z") | Set-Content -LiteralPath $receipt -Encoding ascii
+          "RA08_FIX11_ENCRYPTED_DELIVERY_VERIFIED: existing password, no change." >> $env:GITHUB_STEP_SUMMARY
+          "SIGLUS LIVE usa patch_scene_pcks=False. La traducción aparece al volver a dibujar el mismo botón. Los archivos originales del juego se conservan." | Set-Content (Join-Path $env:RUNNER_TEMP "SIGLUS.txt") -Encoding utf8
+          "ready=true" >> $env:GITHUB_OUTPUT
+      - name: Entregar Servidor para Windows x64
+        if: steps.delivery.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+
+          name: Servidor-Windows-x64
+          path: |
+            ${{ runner.temp }}/Servidor.7z
+            ${{ runner.temp }}/SHA256.txt
+            ${{ runner.temp }}/SIGLUS.txt
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+
+  delivery:
+    name: Comprobar el ejecutable entregado sin reconstruirlo
+    needs: inputs
+    if: needs.inputs.outputs.verify_only == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *python
+      - *model-tests
+      - *model-source
+      - *go
+      - *node
+      - *compose
+      - *nw-runtime
+      - name: Verificar el catálogo Unity incluido en el servidor entregado
+        shell: pwsh
+        run: python servidor_v2/tests/verify_integrated_catalog.py $env:IA_INTEGRATED_SOURCE
+      - name: Probar la instalación de Visual Novel, OPUS y la restauración
+        shell: pwsh
+        working-directory: servidor_v2
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:IA_VISUAL_NOVEL_NW=Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip"
+          $env:IA_VISUAL_NOVEL_PACKAGE=$env:IA_INTEGRATED_SOURCE
+          python tools/verify_visual_novel_package.py $env:IA_VISUAL_NOVEL_PACKAGE
+          go test ./cmd/servidor -run '^TestVisualNovelPackaged(RoundTrip|Renderer|ElectronRoundTrip)$' -v -count=1 -timeout=6m
+      - name: Comprobar el motor SIGLUS del mismo paquete
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:IA_SIGLUS_REAL_PACKAGE=$env:IA_INTEGRATED_SOURCE
+          go test ./cmd/servidor -run '^TestSiglusLiveRealPackageAssets$' -count=1 -v
+          python tests/probe_siglus_packaged_worker.py --package $env:IA_INTEGRATED_SOURCE --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+ -v -count=1 -timeout=6m
       - name: Comprobar el motor SIGLUS del mismo paquete
         working-directory: servidor_v2
         shell: pwsh
