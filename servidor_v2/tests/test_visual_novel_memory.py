@@ -51,15 +51,6 @@ class VisualNovelMemoryTests(unittest.TestCase):
             finally:
                 memory.close()
 
-    def test_integrated_node_requires_complete_runtime(self):
-        (self.game / "node.dll").unlink()
-        with self.assertRaisesRegex(ValueError, "IA_VISUAL_NOVEL_PROFILE_INVALID"):
-            self.service()
-        for file in ("package.json","icudtl.dat","resources.pak"):
-            (self.game / file).write_bytes(b"fixture")
-        self.service().close()
-        self.assertFalse((self.local / "Rpg").exists())
-
     def test_no_fallback_to_rpg(self):
         self.service().close()
         self.assertFalse((self.local / "Rpg").exists())

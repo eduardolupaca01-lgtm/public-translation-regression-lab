@@ -39,11 +39,9 @@ def apply():
             self.game=root.resolve(strict=True)
             if not self.game.is_dir():
                 raise ValueError("IA_VISUAL_NOVEL_ROOT_INVALID")
-            node=self.game/"node.dll"
-            runtime=("node.dll",) if node.exists() or node.is_symlink() else ("package.json","icudtl.dat","resources.pak")
-            for rel in ("index.html","data/ENGINE.js","data/SCRIPTS.js","nw.dll","data/lib/boot.js",*runtime):
+            for rel in ("index.html","data/ENGINE.js","data/SCRIPTS.js","nw.dll","node.dll","data/lib/boot.js"):
                 file=self.game/rel
-                if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=(1024 if rel=="nw.dll" else 256 if rel in runtime else 64)*1024*1024:
+                if file.is_symlink() or not file.is_file() or not 0<file.stat().st_size<=(1024 if rel=="nw.dll" else 256 if rel=="node.dll" else 64)*1024*1024:
                     raise ValueError("IA_VISUAL_NOVEL_PROFILE_INVALID")
             self.content=self.game
             self.visual_novel=True

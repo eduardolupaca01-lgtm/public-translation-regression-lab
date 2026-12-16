@@ -10,9 +10,11 @@
   var MAX_TEXT = 1800, MAX_BATCH = 6, BRIDGE_REL = "data/IATraductora/bridge.json";
   var fs, path, gameRoot, pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null, pendingMessages = typeof WeakSet === "function" ? new WeakSet() : null;
   try {
-    if (!root.nw || !root.require) throw new Error("NWJS_NOT_AVAILABLE");
-    fs = root.require("fs"); path = root.require("path");
-    gameRoot = root.process.cwd();
+    if (!root.nw) throw new Error("NWJS_NOT_AVAILABLE");
+    var nativeRequire = root.nw.require ? root.nw.require.bind(root.nw) : root.require;
+    fs = nativeRequire("fs"); path = nativeRequire("path");
+    var proc = root.process || nativeRequire("process");
+    gameRoot = proc.execPath ? path.dirname(proc.execPath) : proc.cwd();
   } catch (_) { state.lastError = "NWJS_NOT_AVAILABLE"; return; }
 
   function readSession() {
@@ -71,12 +73,13 @@
       try { session = readSession(); } catch (_) { session = null; }
       if (!session) return reject(new Error("WORKER_SESSION_NOT_READY"));
       var source = sourceFor(values.join(" "));
-      var xhr = new root.XMLHttpRequest();
+      var xhr = null, request = null;
+      var body = JSON.stringify({source:source, target:"es", texts:clean.map(function(x) { return x.text; })});
       var finished = false;
       var timeout = root.setTimeout(function () {
         if (finished) return;
         finished = true;
-        try { xhr.abort(); } catch (_) {}
+        try { if (request) request.destroy(); if (xhr) xhr.abort(); } catch (_) {}
         reject(new Error("TRANSLATION_TIMEOUT"));
       }, Math.max(500, Math.min(timeoutMs || 12000, 30000)));
       function fail(error) {
@@ -84,15 +87,11 @@
         finished = true; root.clearTimeout(timeout);
         reject(error instanceof Error ? error : new Error("TRANSLATION_FAILED"));
       }
-      xhr.open("POST", "http://127.0.0.1:" + session.port + "/translate_batch", true);
-      xhr.timeout = Math.max(500, Math.min(timeoutMs || 12000, 30000));
-      xhr.setRequestHeader("Content-Type", "application/json; charset=utf-8");
-      xhr.setRequestHeader("X-IA-Token", session.token);
-      xhr.onload = function () {
+      function complete(status, reply) {
         if (finished) return;
-        if (xhr.status !== 200) return fail(new Error("TRANSLATION_HTTP_" + xhr.status));
+        if (status !== 200) return fail(new Error("TRANSLATION_HTTP_" + status));
         try {
-          var payload = JSON.parse(xhr.responseText);
+          var payload = JSON.parse(reply);
           if (!payload || !Array.isArray(payload.results) || payload.results.length !== values.length)
             throw new Error("TRANSLATION_RESPONSE_INVALID");
           var results = payload.results.map(function (row, i) {
@@ -104,14 +103,37 @@
           finished = true; root.clearTimeout(timeout); resolve(results);
         } catch (error) { fail(error); }
       };
-      xhr.onerror = function () { fail(new Error("TRANSLATION_NETWORK_ERROR")); };
-      xhr.ontimeout = function () { fail(new Error("TRANSLATION_TIMEOUT")); };
-      xhr.onabort = function () { fail(new Error("TRANSLATION_ABORTED")); };
+      // The installed NW.js app can contact its own loopback process without
+      // changing browser security flags or allowing cross-origin web requests.
       try {
-        xhr.send(JSON.stringify({
-          source: source, target: "es",
-          texts: clean.map(function (x) { return x.text; })
-        }));
+        if (root.nw.require) {
+          request = nativeRequire("http").request({
+            hostname:"127.0.0.1", port:session.port, method:"POST", path:"/translate_batch",
+            agent:false, headers:{"Content-Type":"application/json; charset=utf-8",
+              "Content-Length":nativeRequire("buffer").Buffer.byteLength(body), "X-IA-Token":session.token}
+          }, function(response) {
+            var data = "";
+            response.setEncoding("utf8");
+            response.on("error", function() { fail(new Error("TRANSLATION_NETWORK_ERROR")); });
+            response.on("data", function(chunk) {
+              if (data.length + chunk.length > 131072) {
+                fail(new Error("TRANSLATION_RESPONSE_TOO_LARGE")); request.destroy(); return;
+              }
+              data += chunk;
+            });
+            response.on("end", function() { complete(response.statusCode, data); });
+          });
+          request.on("error", function() { fail(new Error("TRANSLATION_NETWORK_ERROR")); });
+          request.end(body);
+        } else {
+          xhr = new root.XMLHttpRequest();
+          xhr.open("POST", "http://127.0.0.1:" + session.port + "/translate_batch", true);
+          xhr.setRequestHeader("Content-Type", "application/json; charset=utf-8");
+          xhr.setRequestHeader("X-IA-Token", session.token);
+          xhr.onload = function() { complete(xhr.status, xhr.responseText); };
+          xhr.onerror = function() { fail(new Error("TRANSLATION_NETWORK_ERROR")); };
+          xhr.send(body);
+        }
       } catch (error) { fail(error); }
     });
   }
@@ -217,8 +239,11 @@
       state.requestQueue = request.catch(function () {});
       request.then(function (translated) {
         var currentScene = root.SceneManager && root.SceneManager.scene;
-        if (currentScene !== sceneIdentity || currentScene.choices !== choiceIdentity)
+        if (currentScene !== sceneIdentity || currentScene.choices !== choiceIdentity) {
+          state.choicePending = Math.max(0, state.choicePending - 1);
+          if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
           return;
+        }
         translated.forEach(function (value, offset) {
           var choice = choices[indexes[offset]];
           // A script may have changed the pending list while OPUS worked.

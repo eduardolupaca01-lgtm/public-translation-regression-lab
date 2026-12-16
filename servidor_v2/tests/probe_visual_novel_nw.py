@@ -19,18 +19,32 @@ from probe_r51_nw_runtime import get_runtime, qa_directory
 ENGINE = """window.Renderer=function(){};window.Renderer_Canvas=function(){};"""
 SCENE = r"""
 // com.degica.vnm.default Component_MessageTextRenderer commandShowChoice commandShowChoices
+(function(){
+var fs = nw.require("fs"), path = nw.require("path");
+var file = path.join(path.dirname(process.execPath), "vnm-result.json");
+function report(value) {
+    fs.writeFileSync(file, JSON.stringify(value), "utf8");
+    nw.App.quit();
+}
+window.onerror = function(msg, src, line) {
+    report({ok:false, code:String(msg).slice(0,160), line:line});
+};
+window.addEventListener("unhandledrejection",function(e) {
+    report({ok:false,code:String(e.reason).slice(0,160)});
+});
+setTimeout(function(){ report({ok:false,code:"VNM_CALLBACK_TIMEOUT"}); }, 35000);
 window.vn = {};
 window.lcsm = function (value) { return value; };
 var options = [{text: "Open the door.", action: 17}, {text: "Close the door.", action: 23}];
 window.SceneManager = {scene: {choices: options}};
 var spoken = "";
 function finish(ok) {
-    var stats = window.__IA_VISUAL_NOVEL_LIVE__.status();
-    require("fs").writeFileSync("vnm-result.json", JSON.stringify({
+    var state = window.__IA_VISUAL_NOVEL_LIVE__ || {};
+    var stats = state.status ? state.status() : state;
+    report({
         ok: ok, translated: stats.translated, failed: stats.failed, code: stats.lastError,
         dialogue: spoken, choices: options.map(function(c) { return c.text; })
-    }));
-    nw.App.quit();
+    });
 }
 vn.Component_GameSceneBehavior = function () { this.object = SceneManager.scene; };
 vn.Component_GameSceneBehavior.prototype.showChoices = function (callback) {
@@ -52,6 +66,7 @@ window.addEventListener("load", function () {
         message: "Thank you for helping me.", characterId: 7
     });
 });
+})();
 """
 
 def prepare(root, archive):
@@ -62,7 +77,7 @@ def prepare(root, archive):
         runtime, _ = get_runtime(tmp, archive)
         for f in runtime.iterdir():
             shutil.move(str(f), str(root / f.name))
-    print("IA_VNM_NW_RUNTIME", {p.name: p.stat().st_size for p in root.iterdir() if p.is_file()})
+    print("IA_VNM_NW_RUNTIME_BYTES", (root / "nw.dll").stat().st_size)
     (root / "nw.exe").rename(root / "Game.exe")
     (root / "package.json").write_text(json.dumps({
         "name": "ia-vnm-test-" + secrets.token_hex(6), "main": "index.html",
@@ -81,9 +96,13 @@ def prepare(root, archive):
 def exercise(root):
     proc = subprocess.Popen([str(root / "Visual Novel IA.exe")], cwd=root)
     try:
-        proc.wait(timeout=100)
+        proc.wait(timeout=65)
     except subprocess.TimeoutExpired:
         subprocess.run(["taskkill","/PID",str(proc.pid),"/T","/F"], capture_output=True)
+        status=root/"IA Traductora/.local/VisualNovel/engine/worker.status"
+        code=json.loads(status.read_text("utf8"))["code"] if status.exists() else "NO_STATUS"
+        report=root/"vnm-result.json"
+        print("IA_VNM_NW_STATUS",code,report.read_text("utf8")[:260] if report.exists() else "NO_CALLBACK")
         raise RuntimeError("IA_VNM_NW_LAUNCH_TIMEOUT") from None
     result = json.loads((root / "vnm-result.json").read_text("utf8"))
     if (not result["ok"] or result["failed"] or result["translated"] != 3

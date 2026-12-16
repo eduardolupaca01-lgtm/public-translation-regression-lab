@@ -56,14 +56,7 @@ func detectVisualNovelMaker(selectedEXE string) (visualNovelDetection, error) {
     if _, err := visualNovelRegularFile(root, "nw.dll", 1<<30); err != nil {
         return result, err
     }
-    resources := []string{"index.html", "data/lib/boot.js", "data/lib/live2d.min.js"}
-    if _, err := os.Lstat(filepath.Join(root, "node.dll")); os.IsNotExist(err) {
-        // NW.js distributions with Node built in ship Chromium resources.
-        resources = append(resources, "package.json", "icudtl.dat", "resources.pak")
-    } else {
-        resources = append(resources, "node.dll")
-    }
-    for _, relative := range resources {
+    for _, relative := range []string{"index.html", "node.dll", "data/lib/boot.js", "data/lib/live2d.min.js"} {
 		if _, err := visualNovelRegularFile(root, relative, 256<<20); err != nil {
 			return result, err
 		}
