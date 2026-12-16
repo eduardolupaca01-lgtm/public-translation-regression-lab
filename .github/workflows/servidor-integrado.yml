@@ -18,18 +18,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 8
       - id: scope
         shell: bash
         run: |
           set -euo pipefail
           source=$(jq -er .source_commit servidor_v2/tools/rpg_model_pins.json)
           verify_only=false
-          if [[ "$(git rev-parse HEAD^)" == "$source" ]] && git diff --quiet "$source" HEAD -- . \
+          if git merge-base --is-ancestor "$source" HEAD && git diff --quiet "$source" HEAD -- . \
             ':!.github/workflows/servidor-integrado.yml' \
             ':!servidor_v2/tools/rpg_model_pins.json' \
             ':!servidor_v2/tools/extract_verified_rpg_models.py' \
-            ':!servidor_v2/tests/probe_visual_novel_nw.py'; then
+            ':!servidor_v2/tests/verify_integrated_catalog.py'; then
             verify_only=true
           fi
           echo "verify_only=$verify_only" >> "$GITHUB_OUTPUT"
@@ -391,6 +391,9 @@ jobs:
       - *node
       - *compose
       - *nw-runtime
+      - name: Verificar el catálogo Unity incluido en el servidor entregado
+        shell: pwsh
+        run: python servidor_v2/tests/verify_integrated_catalog.py $env:IA_INTEGRATED_SOURCE
       - name: Probar la instalación de Visual Novel, OPUS y la restauración
         shell: pwsh
         working-directory: servidor_v2
