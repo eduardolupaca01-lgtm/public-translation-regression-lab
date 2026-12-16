@@ -1,0 +1,271 @@
+(function (root) {
+  "use strict";
+  if (root.__IA_VISUAL_NOVEL_LIVE__) return;
+  var state = root.__IA_VISUAL_NOVEL_LIVE__ = {
+    schema: "ia-visual-novel-live-v1",
+    active: false, hooked: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, dialoguePending: 0, dialogueDuplicates: 0, requestQueue: Promise.resolve(),
+    translated: 0, failed: 0, lastError: "", source: "auto",
+    installedAt: Date.now()
+  };
+  var MAX_TEXT = 1800, MAX_BATCH = 6, BRIDGE_REL = "data/IATraductora/bridge.json";
+  var fs, path, gameRoot, pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null, pendingMessages = typeof WeakSet === "function" ? new WeakSet() : null;
+  try {
+    if (!root.nw || !root.require) throw new Error("NWJS_NOT_AVAILABLE");
+    fs = root.require("fs"); path = root.require("path");
+    gameRoot = root.process.cwd();
+  } catch (_) { state.lastError = "NWJS_NOT_AVAILABLE"; return; }
+
+  function readSession() {
+    var file = path.resolve(gameRoot, BRIDGE_REL);
+    var parent = path.resolve(gameRoot, "data/IATraductora");
+    if (path.dirname(file) !== parent || !fs.existsSync(file)) return null;
+    var stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 16 || stat.size > 4096) return null;
+    var s = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (s.schema !== "ia-traductora-bridge-v1" ||
+        !Number.isInteger(s.port) || s.port < 1 || s.port > 65535 ||
+        !/^[0-9a-f]{64}$/.test(s.token)) return null;
+    return s;
+  }
+
+  // Protect VNM inline control sequences and interpolation tokens from OPUS.
+  function protect(text) {
+    var values = [];
+    var patterns = [
+      /\\[A-Za-z]+(?:\[[^\]]*\])?/g,
+      /\$\{[^}]{1,160}\}/g,
+      /\{\{[^}]{1,160}\}\}/g,
+      /<\/?(?:color|size|b|i|u|ruby|rt)(?:\s+[^>]*)?>/gi,
+      /\[[A-Z_]{2,32}(?::[^\]]{0,80})?\]/g
+    ];
+    var out = String(text);
+    patterns.forEach(function (re) {
+      out = out.replace(re, function (token) {
+        var marker = "__VNM_KEEP_" + values.length + "__";
+        values.push(token); return marker;
+      });
+    });
+    return { text: out, values: values };
+  }
+  function restore(text, values) {
+    var out = String(text);
+    values.forEach(function (v, i) {
+      out = out.split("__VNM_KEEP_" + i + "__").join(v);
+    });
+    return out;
+  }
+  function sourceFor(text) {
+    if (state.source === "en" || state.source === "ja") return state.source;
+    return /[\u3040-\u30ff\u3400-\u9fff]/.test(text) ? "ja" : "en";
+  }
+  function validText(value) {
+    return typeof value === "string" && value.trim().length > 0 &&
+      value.length <= MAX_TEXT && /[A-Za-z\u3040-\u30ff\u3400-\u9fff]/.test(value);
+  }
+  function translateBatchAsync(values, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      if (!Array.isArray(values) || !values.length || values.length > MAX_BATCH)
+        return reject(new Error("TRANSLATION_BATCH_INVALID"));
+      var clean = values.map(function (v) { return protect(v); });
+      var session;
+      try { session = readSession(); } catch (_) { session = null; }
+      if (!session) return reject(new Error("WORKER_SESSION_NOT_READY"));
+      var source = sourceFor(values.join(" "));
+      var xhr = new root.XMLHttpRequest();
+      var finished = false;
+      var timeout = root.setTimeout(function () {
+        if (finished) return;
+        finished = true;
+        try { xhr.abort(); } catch (_) {}
+        reject(new Error("TRANSLATION_TIMEOUT"));
+      }, Math.max(500, Math.min(timeoutMs || 12000, 30000)));
+      function fail(error) {
+        if (finished) return;
+        finished = true; root.clearTimeout(timeout);
+        reject(error instanceof Error ? error : new Error("TRANSLATION_FAILED"));
+      }
+      xhr.open("POST", "http://127.0.0.1:" + session.port + "/translate_batch", true);
+      xhr.timeout = Math.max(500, Math.min(timeoutMs || 12000, 30000));
+      xhr.setRequestHeader("Content-Type", "application/json; charset=utf-8");
+      xhr.setRequestHeader("X-IA-Token", session.token);
+      xhr.onload = function () {
+        if (finished) return;
+        if (xhr.status !== 200) return fail(new Error("TRANSLATION_HTTP_" + xhr.status));
+        try {
+          var payload = JSON.parse(xhr.responseText);
+          if (!payload || !Array.isArray(payload.results) || payload.results.length !== values.length)
+            throw new Error("TRANSLATION_RESPONSE_INVALID");
+          var results = payload.results.map(function (row, i) {
+            var translated = row && row.translated;
+            if (typeof translated !== "string" || !translated.trim() || translated.length > MAX_TEXT)
+              throw new Error("TRANSLATION_ITEM_INVALID");
+            return restore(translated, clean[i].values);
+          });
+          finished = true; root.clearTimeout(timeout); resolve(results);
+        } catch (error) { fail(error); }
+      };
+      xhr.onerror = function () { fail(new Error("TRANSLATION_NETWORK_ERROR")); };
+      xhr.ontimeout = function () { fail(new Error("TRANSLATION_TIMEOUT")); };
+      xhr.onabort = function () { fail(new Error("TRANSLATION_ABORTED")); };
+      try {
+        xhr.send(JSON.stringify({
+          source: source, target: "es",
+          texts: clean.map(function (x) { return x.text; })
+        }));
+      } catch (error) { fail(error); }
+    });
+  }
+  function translateBatchAsyncChunked(values, timeoutMs) {
+    var result = [];
+    var chain = Promise.resolve();
+    for (var start = 0; start < values.length; start += MAX_BATCH) {
+      (function (batch) {
+        chain = chain.then(function () {
+          return translateBatchAsync(batch, timeoutMs).then(function (rows) {
+            Array.prototype.push.apply(result, rows);
+          });
+        });
+      })(values.slice(start, start + MAX_BATCH));
+    }
+    return chain.then(function () { return result; });
+  }
+
+  // Defer the original message insertion until OPUS returns. The command
+  // interpreter has already registered its waiting callbacks before invoking
+  // showMessage, so this keeps the game command pending without blocking NW.js.
+  function patchMessage() {
+    var proto = root.vn && root.vn.Component_MessageBehavior &&
+      root.vn.Component_MessageBehavior.prototype;
+    if (!proto || typeof proto.showMessage !== "function" || proto.showMessage.__iaVnm) return false;
+    var original = proto.showMessage;
+    function wrapped(sender, params) {
+      state.dialogueCalls++;
+      var self = this;
+      var scene = root.SceneManager && root.SceneManager.scene;
+      var text = params && (root.lcsm ? root.lcsm(params.message) : params.message);
+      if (!params || !validText(text)) return original.call(self, sender, params);
+      if (pendingMessages && pendingMessages.has(self)) {
+        state.dialogueDuplicates++;
+        return undefined;
+      }
+      if (pendingMessages) pendingMessages.add(self);
+      state.dialoguePending++;
+      var copy = {};
+      Object.keys(params).forEach(function (k) { copy[k] = params[k]; });
+      var request = state.requestQueue.then(function () {
+        if (scene && root.SceneManager && root.SceneManager.scene !== scene)
+          throw new Error("SCENE_CHANGED");
+        return translateBatchAsync([text], 12000);
+      });
+      state.requestQueue = request.catch(function () {});
+      request.then(function (translated) {
+        state.dialoguePending = Math.max(0, state.dialoguePending - 1);
+        if (pendingMessages) pendingMessages.delete(self);
+        if (scene && root.SceneManager && root.SceneManager.scene !== scene) return;
+        copy.message = translated[0];
+        state.translated++;
+        original.call(self, sender, copy);
+      }).catch(function (err) {
+        state.dialoguePending = Math.max(0, state.dialoguePending - 1);
+        if (pendingMessages) pendingMessages.delete(self);
+        state.failed++;
+        state.lastError = String(err && err.message || "DIALOGUE_TRANSLATION_FAILED").slice(0, 80);
+        if (!scene || !root.SceneManager || root.SceneManager.scene === scene)
+          original.call(self, sender, params);
+      });
+      return undefined;
+    }
+    wrapped.__iaVnm = true;
+    proto.showMessage = wrapped;
+    state.messageHooked = true;
+    state.dialogueTranslationReady = true;
+    return true;
+  }
+
+  function patchChoices() {
+    var proto = root.vn && root.vn.Component_GameSceneBehavior &&
+      root.vn.Component_GameSceneBehavior.prototype;
+    if (!proto || typeof proto.showChoices !== "function" || proto.showChoices.__iaVnm) return false;
+    var original = proto.showChoices;
+    function wrapped(callback) {
+      var scene = root.SceneManager && root.SceneManager.scene;
+      var choices = scene && scene.choices;
+      state.choiceCalls++;
+      if (!Array.isArray(choices)) return original.call(this, callback);
+      var indexes = [], values = [];
+      choices.forEach(function (choice, i) {
+        var value = choice && choice.text;
+        if (validText(value)) { indexes.push(i); values.push(value); }
+      });
+      if (!values.length) return original.call(this, callback);
+      var sceneIdentity = scene;
+      var choiceIdentity = choices;
+      var snapshot = values.slice();
+      if (pendingChoiceLists && pendingChoiceLists.has(choiceIdentity)) {
+        state.choiceDuplicates++;
+        return undefined;
+      }
+      if (pendingChoiceLists) pendingChoiceLists.add(choiceIdentity);
+      state.choicePending++;
+      // Serialize translation requests to preserve scene order and bound
+      // simultaneous work. VNM has already set interpreter.isWaiting.
+      var request = state.requestQueue.then(function () {
+        if (root.SceneManager && root.SceneManager.scene !== sceneIdentity)
+          throw new Error("SCENE_CHANGED");
+        return translateBatchAsyncChunked(snapshot, 12000);
+      });
+      state.requestQueue = request.catch(function () {});
+      request.then(function (translated) {
+        var currentScene = root.SceneManager && root.SceneManager.scene;
+        if (currentScene !== sceneIdentity || currentScene.choices !== choiceIdentity)
+          return;
+        translated.forEach(function (value, offset) {
+          var choice = choices[indexes[offset]];
+          // A script may have changed the pending list while OPUS worked.
+          if (choice && choice.text === snapshot[offset]) {
+            choice.text = value;
+            state.translated++;
+          }
+        });
+        state.choicePending = Math.max(0, state.choicePending - 1);
+        if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
+        original.call(this, callback);
+      }.bind(this)).catch(function (err) {
+        state.choicePending = Math.max(0, state.choicePending - 1);
+        if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
+        state.failed++;
+        state.lastError = String(err && err.message || "CHOICE_TRANSLATION_FAILED").slice(0, 80);
+        // Fail open: show original choices and keep their exact actions.
+        if (root.SceneManager && root.SceneManager.scene === sceneIdentity &&
+            root.SceneManager.scene.choices === choiceIdentity) {
+          original.call(this, callback);
+        }
+      }.bind(this));
+      return undefined;
+    }
+    wrapped.__iaVnm = true;
+    proto.showChoices = wrapped;
+    state.choiceHooked = true;
+    return true;
+  }
+
+  function install() {
+    var a = patchMessage(), b = patchChoices();
+    state.hooked = !!(state.messageHooked && state.choiceHooked);
+    state.active = state.hooked;
+    if (state.hooked && state.timer) {
+      root.clearInterval(state.timer); state.timer = null;
+    }
+  }
+  state.install = install;
+  state.status = function () {
+    return {
+      engine: "Visual Novel Maker", runtime: "NW.js",
+      active: state.active, hook: state.hooked,
+      dialogueCalls: state.dialogueCalls, dialoguePending: state.dialoguePending, dialogueDuplicates: state.dialogueDuplicates, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady,
+      translated: state.translated, failed: state.failed, lastError: state.lastError
+    };
+  };
+  state.timer = root.setInterval(install, 250);
+  install();
+})(window);

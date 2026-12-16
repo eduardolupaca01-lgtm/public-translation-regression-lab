@@ -100,7 +100,7 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
     go=once(go,'\tSources []string `json:"sources"`','\tSources []string `json:"sources"`\n\tSpeakers []string `json:"speaker_names,omitempty"`')
     go=once(go,'\t\tfor _,line:=range strings.Split(strings.ReplaceAll(text,"\\r\\n","\\n"),"\\n"){add(line)}',
         '''        normalized:=strings.ReplaceAll(text,"\\r\\n","\\n")
-        if values,_,ok:=godotQuotedVN(normalized);ok{for _,line:=range values{add(line)}}else{
+        if values,_,ok:=godotQuotedVNFix50(normalized);ok{for _,line:=range values{add(line)}}else{
             for _,line:=range strings.Split(normalized,"\\n"){add(line)}
         }''')
     go=once(go,'\tseen:=map[string]bool{}\n\tvar readBytes uint64',
@@ -108,7 +108,7 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
     go=once(go,'\t\tresult.Resources++\n\t\tif len(local)>=godotPrepareLimit',
         '''        result.Resources++
         if ext==".txt"&&godotModern(d.Version){
-            if _,names,ok:=godotQuotedVN(strings.ReplaceAll(strings.TrimPrefix(string(raw),"\\ufeff"),"\\r\\n","\\n"));ok{
+            if _,names,ok:=godotQuotedVNFix50(strings.ReplaceAll(strings.TrimPrefix(string(raw),"\\ufeff"),"\\r\\n","\\n"));ok{
                 for _,name:=range names{if !seenSpeakers[name]&&len(result.Speakers)<512{seenSpeakers[name]=true;result.Speakers=append(result.Speakers,name)}}
             }
         }
@@ -146,8 +146,8 @@ func _consider(s: String, rich: bool, full: bool, priority: bool, parsed = null)
         'if set(plan)-{"speaker_names"}!={"schema","target_sha256","sources","resources","ignored","limited"}')
     gp=once(gp,'    missing={"en":[],"ja":[]}',
         '    if getattr(service,"jp_policy",False):\n        for s in sources:service._translate(s)\n        return\n    missing={"en":[],"ja":[]}')
-    gp=once(gp,'write_record(marker,{"schema":"ia-godot-prepared-v1","model":identity,',
-        'write_record(marker,{"schema":"ia-godot-prepared-v1","model":service.identity,')
+    # Preserve the verified identity from verify(); service is closed before receipt writing.
+
     compile(gp,g,"exec");updates[g]=gp
     g="worker/godot_auto_prepare.py"
     ga=source(g)

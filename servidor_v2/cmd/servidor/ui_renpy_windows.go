@@ -32,20 +32,57 @@ func iaRefreshRenpy(ui *iaUI){
   iaEnableWindow.Call(h,v);iaInvalidateRect.Call(h,0,1)
  }
 }
+func iaRefreshEngineMenu(ui *iaUI) {
+    for _,handle:=range []uintptr{ui.siglusBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn}{
+        if handle==0{continue}
+        iaShowWindow.Call(handle,5)
+        iaInvalidateRect.Call(handle,0,1)
+    }
+    if ui.moreEnginesBtn!=0{
+        iaEnableWindow.Call(ui.moreEnginesBtn,0)
+        iaInvalidateRect.Call(ui.moreEnginesBtn,0,1)
+    }
+}
+
 func iaSwitchRenpy(ui *iaUI){iaSwitchProgram(ui,0)}
 func iaSwitchProgram(ui *iaUI,section int){
- if ui.busy||section<0||section>4{return};ui.renpyActive=section==0;ui.webActive=section==2;ui.godotActive=section==3;ui.unityRAActive=section==4
- show:=func(h uintptr,visible bool){if h==0{return};v:=uintptr(0);if visible{v=5};iaShowWindow.Call(h,v)}
- for _,h:=range []uintptr{ui.infoLabel,ui.input,ui.browse,ui.install,ui.cloneBtn,ui.jsonBtn,ui.logs,ui.statusLabel,ui.recoverBtn}{show(h,section==1)}
- for _,h:=range []uintptr{ui.webInfo,ui.webInput,ui.webBrowse,ui.webInstall,ui.webLogs,ui.webStatus}{show(h,section==2)}
- for _,h:=range []uintptr{ui.renpyInfo,ui.renpyInput,ui.renpyBrowse,ui.renpyInstall,ui.renpyRecover,ui.renpyCheck,ui.renpyLogs,ui.renpyStatus}{show(h,section==0)}
- for _,h:=range []uintptr{ui.godotInfo,ui.godotInput,ui.godotBrowse,ui.godotInstall,ui.godotRecover,ui.godotCheck,ui.godotLogs,ui.godotStatus}{show(h,section==3)}
-	 for _,h:=range []uintptr{ui.unityRAInfo,ui.unityRAInput,ui.unityRABrowse,ui.unityRAInstall,ui.unityRACheck,ui.unityRALogs,ui.unityRAStatus,ui.unityRARecover}{show(h,section==4)}
-	 label:=[]string{"REN'PY","RPG","WEB","GODOT","UNITY"}[section]
- if ui.sectionLabel!=0{iaSet(ui.sectionLabel,label)}
- iaRefreshRPGActions(ui);iaRefreshWebActions(ui);iaRefreshRenpy(ui);iaRefreshGodot(ui);iaRefreshUnityRA(ui)
- for _,h:=range []uintptr{ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.hwnd}{if h!=0{iaInvalidateRect.Call(h,0,1)}}
+    if ui.busy||section<0||section>=len(iaEngineMenuLabels){return}
+    ui.renpyActive=section==0
+    ui.webActive=section==2
+    ui.godotActive=section==3
+    ui.unityRAActive=section==4
+    ui.flashActive=section==5
+    ui.srpgActive=section==6
+    ui.siglusActive=section==7
+    show:=func(h uintptr,visible bool){
+        if h==0{return}
+        v:=uintptr(0)
+        if visible{v=5}
+        iaShowWindow.Call(h,v)
+    }
+    for _,h:=range []uintptr{ui.infoLabel,ui.input,ui.browse,ui.install,ui.cloneBtn,ui.jsonBtn,ui.logs,ui.statusLabel,ui.recoverBtn}{show(h,section==1)}
+    for _,h:=range []uintptr{ui.webInfo,ui.webInput,ui.webBrowse,ui.webInstall,ui.webLogs,ui.webStatus}{show(h,section==2)}
+    for _,h:=range []uintptr{ui.renpyInfo,ui.renpyInput,ui.renpyBrowse,ui.renpyInstall,ui.renpyRecover,ui.renpyCheck,ui.renpyLogs,ui.renpyStatus}{show(h,section==0)}
+    for _,h:=range []uintptr{ui.godotInfo,ui.godotInput,ui.godotBrowse,ui.godotInstall,ui.godotRecover,ui.godotCheck,ui.godotLogs,ui.godotStatus}{show(h,section==3)}
+    for _,h:=range []uintptr{ui.unityRAInfo,ui.unityRAInput,ui.unityRABrowse,ui.unityRAInstall,ui.unityRACheck,ui.unityRALogs,ui.unityRAStatus,ui.unityRARecover}{show(h,section==4)}
+    for _,h:=range []uintptr{ui.flashInfo,ui.flashInput,ui.flashBrowse,ui.flashInstall,ui.flashCheck,ui.flashLogs,ui.flashStatus,ui.flashRestore}{show(h,section==5)}
+    for _,h:=range []uintptr{ui.srpgInfo,ui.srpgInput,ui.srpgBrowse,ui.srpgInstall,ui.srpgCheck,ui.srpgLogs,ui.srpgStatus,ui.srpgRestore}{show(h,section==6)}
+    for _,h:=range []uintptr{ui.siglusInfo,ui.siglusInput,ui.siglusBrowse,ui.siglusInstall,ui.siglusStatusBtn,ui.siglusLogs,ui.siglusStatus}{show(h,section==7)}
+    if ui.sectionLabel!=0{iaSet(ui.sectionLabel,iaEngineSectionName(section))}
+    iaRefreshEngineMenu(ui)
+    iaRefreshRPGActions(ui)
+    iaRefreshWebActions(ui)
+    iaRefreshRenpy(ui)
+    iaRefreshGodot(ui)
+    iaRefreshUnityRA(ui)
+    iaRefreshFlash(ui)
+    iaRefreshSRPG(ui)
+    iaRefreshSiglus(ui)
+    for _,h:=range []uintptr{ui.siglusBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn,ui.hwnd}{
+        if h!=0{iaInvalidateRect.Call(h,0,1)}
+    }
 }
+
 func iaRenpySelect(ui *iaUI){
  p,e:=iaChooseFile(ui.hwnd,iaExeFilterUTF16(),"Selecciona el EXE de una COPIA cerrada de Ren'Py")
  if e!=nil{iaRenpyLog(ui,"[IA_RENPY_SELECTOR_ERROR]");return};if p==""{return}

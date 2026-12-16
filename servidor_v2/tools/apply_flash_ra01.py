@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Compose accepted Unity Fix11 and the independent Flash RA01 integration."""
+"""Compose accepted Unity Fix11 and the independent Flash RA01 integration.
+
+Patch hunks are matched by unique context after preceding overlays.
+"""
 from __future__ import annotations
 import hashlib
 import json
@@ -35,6 +38,21 @@ def apply(root=ROOT):
         if i>=len(patch) or patch[i]!="+++ b/"+path+"\n":raise RuntimeError("FLASH_RA01_PATCH_TARGET")
         i+=1
         source=(root/path).read_text("utf-8").splitlines(True);out=[];cursor=0
+        preintegrated={
+            "cmd/servidor/ui_windows.go":(
+                "flashActive bool","iaCmdFlashBrowse","iaCreateFlashControls(ui)","iaFlashFinish(ui)"),
+            "cmd/servidor/ui_renpy_windows.go":(
+                "ui.flashActive=section==5","iaRefreshFlash(ui)","ui.flashInfo","ui.flashBtn"),
+            "cmd/servidor/ui_theme_windows.go":(
+                "case iaCmdMenuFlash","iaIsFlashButton(id)","ui.flashStatus","iaCmdFlashRestore"),
+            "cmd/servidor/ui_theme_windows_test.go":(
+                'iaCmdMenuFlash: "FLASH"',"TestNavigationCaptionAndActiveState","rightOrder := []string"),
+        }.get(path,())
+        if preintegrated:
+            present="".join(source)
+            missing=[marker for marker in preintegrated if marker not in present]
+            if missing:
+                raise RuntimeError("FLASH_RA01_PREINTEGRATED_UI_MISSING:"+path+":"+missing[0])
         while i<len(patch) and patch[i].startswith("@@"):
             m=re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@.*\n",patch[i])
             if not m:raise RuntimeError("FLASH_RA01_PATCH_HUNK")
@@ -45,8 +63,19 @@ def apply(root=ROOT):
                 if line[:1] in (" ","-"):before.append(line[1:])
                 if line[:1] in (" ","+"):after.append(line[1:])
                 if line[:1] not in (" ","-","+"):raise RuntimeError("FLASH_RA01_PATCH_LINE")
-            if at<cursor or len(before)!=oldn or len(after)!=newn or source[at:at+oldn]!=before:
+            if len(before)!=oldn or len(after)!=newn:
+                raise RuntimeError("FLASH_RA01_PATCH_HUNK_COUNTS:"+path)
+            # These Flash UI changes are already integrated with the newer
+            # SRPG/SIGLUS menu. Verify their markers above and preserve them.
+            if preintegrated:
+                continue
+            # Older overlays add lines above these patch hunks. Apply by exact,
+            # unique context after the previous hunk, not by stale line numbers.
+            matches=[index for index in range(cursor,len(source)-oldn+1)
+                     if source[index:index+oldn]==before]
+            if len(matches)!=1:
                 raise RuntimeError("FLASH_RA01_PATCH_CONTEXT:"+path)
+            at=matches[0]
             out.extend(source[cursor:at]);out.extend(after);cursor=at+oldn
         out.extend(source[cursor:]);updates[path]="".join(out)
     if set(updates)!=set(CHANGED_FILES):raise RuntimeError("FLASH_RA01_PATCH_INCOMPLETE")

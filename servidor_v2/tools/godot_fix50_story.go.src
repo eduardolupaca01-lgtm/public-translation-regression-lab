@@ -2,7 +2,7 @@
 // comment, compiled script, or other executable content is interpreted.
 var godotVNName=regexp.MustCompile("^[ぁ-ゖァ-ヶー・]{2,30}$")
 var godotVNHeader=regexp.MustCompile("^([^:：\\r\\n]{1,30})[:：][ \\t]*(.*)$")
-func godotQuotedVN(text string)([]string,[]string,bool){
+func godotQuotedVNFix50(text string)([]string,[]string,bool){
     if !utf8.ValidString(text)||len(text)>8<<20||strings.ContainsAny(text,"\x00\r"){return nil,nil,false}
     var values,names,record []string
     seen:=map[string]bool{};open:=false;records:=0
