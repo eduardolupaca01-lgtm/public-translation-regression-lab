@@ -64,5 +64,42 @@ func TestVisualNovelPackagedRoundTrip(t *testing.T) {
     for _, name := range []string{"IA Traductora/.local/Rpg", "IA Traductora/.local/SiglusBeta", "Visual Novel IA.exe", visualNovelReceiptName, visualNovelBridgeRelative, "IA Traductora/.local/VisualNovel/engine/IATraductora.exe"} {
         if _, err := os.Lstat(filepath.Join(root,name)); !os.IsNotExist(err) { t.Fatalf("unexpected %s", name) }
     }
+    if err := visualNovelInstallPackage(root, "Game.exe", pkg); err != nil { t.Fatalf("reinstall: %v", err) }
+    if visualNovelSHA256(read(memory)) != saved { t.Fatal("reinstall changed memory") }
+    if err := visualNovelRestoreSidecar(root); err != nil { t.Fatal(err) }
     t.Log("IA_VISUAL_NOVEL_REAL_INSTALL_TRANSLATE_RESTORE_PASS")
+}
+
+func TestVisualNovelPackagedRenderer(t *testing.T) {
+    path, runtime := os.Getenv("IA_VISUAL_NOVEL_PACKAGE"), os.Getenv("IA_VISUAL_NOVEL_NW")
+    if path == "" || runtime == "" {
+        t.Skip("needs a verified Windows package and NW.js")
+    }
+    pkg, err := readPackage(path)
+    if err != nil { t.Fatal(err) }
+    defer pkg.Close()
+    root := t.TempDir()
+    run := func(args ...string) {
+        t.Helper()
+        command := append([]string{"../../tests/probe_visual_novel_nw.py", root}, args...)
+        out, err := exec.Command("python", command...).CombinedOutput()
+        t.Log(string(out))
+        if err != nil { t.Fatal(err) }
+    }
+    run("--prepare",runtime)
+    game := filepath.Join(root, "Game.exe")
+    if _, err := detectVisualNovelMaker(game); err != nil { t.Fatal(err) }
+    read := func(name string) []byte {
+        raw, err := os.ReadFile(filepath.Join(root, name))
+        if err != nil { t.Fatal(err) }
+        return raw
+    }
+    original := read("index.html")
+    if err := visualNovelInstallPackage(root, "Game.exe", pkg); err != nil { t.Fatal(err) }
+    run()
+    if err := visualNovelRestoreSidecar(root); err != nil { t.Fatal(err) }
+    if !bytes.Equal(original,read("index.html")) { t.Fatal("NW.js loader changed") }
+    if _, err := os.Lstat(filepath.Join(root,"IA Traductora",".local","Rpg")); !os.IsNotExist(err) {
+        t.Fatal("unexpected RPG files in Visual Novel fixture")
+    }
 }

@@ -51,7 +51,7 @@ def main():
 def probe(root):
     data=root/"data"
     engine=root/"IA Traductora"/".local"/"VisualNovel"/"engine"
-    log=engine/"probe.log"
+    log=root/"probe.log"
     with log.open("ab") as output:
         launcher=subprocess.Popen([str(root/"Visual Novel IA.exe")],cwd=root,stdout=output,stderr=output)
         session=None;deadline=time.monotonic()+120

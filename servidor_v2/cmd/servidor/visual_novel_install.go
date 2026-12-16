@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -215,6 +216,22 @@ func visualNovelEnsureLauncher(gameRoot, gameEXE string, launcher []byte) error 
 	return nil
 }
 
+// Windows may keep the one-file worker mapped briefly after SQLite and
+// bridge.json close. Only retry a regular file whose digest is still ours.
+func visualNovelRemoveOwned(file, expected string, limit int64) error {
+    deadline := time.Now().Add(10 * time.Second)
+    for {
+        data, err := visualNovelRegularNoLink(file, limit)
+        if os.IsNotExist(err) { return nil }
+        if err == nil {
+            if visualNovelSHA256(data) != expected { return errors.New("IA_VISUAL_NOVEL_FILE_CHANGED_NO_RESTORE") }
+            if err = os.Remove(file); err == nil || os.IsNotExist(err) { return nil }
+        }
+        if time.Now().After(deadline) { return errors.New("IA_VISUAL_NOVEL_CLOSE_GAME_AND_RETRY_RESTORE") }
+        time.Sleep(250 * time.Millisecond)
+    }
+}
+
 func visualNovelRestoreSidecar(gameRoot string) error {
 	root, err := filepath.Abs(gameRoot)
 	if err != nil { return errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
@@ -228,7 +245,10 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 	}
 	loaderPath := filepath.Join(root, "index.html")
 	current, err := visualNovelRegularNoLink(loaderPath, 1<<20)
-	if err != nil || visualNovelSHA256(current) != receipt.InstalledSHA256 {
+	// Keep the receipt and original loader until every owned file is gone.
+    // A retry may resume after publishing the original loader.
+    restored := err == nil && visualNovelSHA256(current) == receipt.OriginalSHA256
+    if err != nil || (!restored && visualNovelSHA256(current) != receipt.InstalledSHA256) {
 		return errors.New("IA_VISUAL_NOVEL_LOADER_CHANGED_NO_RESTORE")
 	}
 	backupPath, err := visualNovelResolveUnderRoot(root, receipt.BackupPath)
@@ -256,31 +276,37 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 			return errors.New("IA_VISUAL_NOVEL_SESSION_FOREIGN_FILE")
 		}
 	} else if readErr!=nil && !os.IsNotExist(readErr) { return errors.New("IA_VISUAL_NOVEL_SESSION_PATH_INVALID") }
-	engineRoot:=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
+	engineRoot,err:=visualNovelResolveUnderRoot(root,"IA Traductora/.local/VisualNovel/engine")
+    if err!=nil { return err }
 	for rel,want:=range receipt.EngineFiles {
-		if filepath.IsAbs(rel) || path.Clean(rel)!=rel || want=="" || len(want)!=64 { return errors.New("IA_VISUAL_NOVEL_ENGINE_RECEIPT_INVALID") }
+		if (rel!="IATraductora.exe" && !strings.HasPrefix(rel,"models/")) || filepath.IsAbs(rel) || path.Clean(rel)!=rel || strings.Contains(rel,"\\") || len(want)!=64 { return errors.New("IA_VISUAL_NOVEL_ENGINE_RECEIPT_INVALID") }
 		file,resolveErr:=visualNovelResolveUnderRoot(engineRoot,rel)
 		if resolveErr!=nil { return resolveErr }
 		data,readErr:=visualNovelRegularNoLink(file,256<<20)
+		if restored && os.IsNotExist(readErr) { continue }
 		if readErr!=nil || visualNovelSHA256(data)!=want { return errors.New("IA_VISUAL_NOVEL_ENGINE_FILE_CHANGED_NO_RESTORE") }
 	}
-	tmp := loaderPath + ".ia-vnm.restore.tmp"
-	if err := visualNovelWriteExclusive(tmp, backup, 0600); err != nil { return err }
-	if err := os.Rename(tmp, loaderPath); err != nil { _ = os.Remove(tmp); return errors.New("IA_VISUAL_NOVEL_RESTORE_PUBLISH_FAILED") }
-	if receipt.LauncherSHA256!="" {
-		if _,removeErr:=os.Lstat(launcherPath);removeErr==nil {
-			if err=os.Remove(launcherPath);err!=nil{return errors.New("IA_VISUAL_NOVEL_LAUNCHER_RESTORE_FAILED")}
-		}
-	}
-	engineRoot=filepath.Join(root,"IA Traductora",".local","VisualNovel","engine")
-	for rel:=range receipt.EngineFiles {
-		file,_:=visualNovelResolveUnderRoot(engineRoot,rel)
-		_ = os.Remove(file)
-	}
+    if !restored {
+        tmp := loaderPath + ".ia-vnm.restore.tmp"
+        if err := visualNovelWriteExclusive(tmp, backup, 0600); err != nil { return err }
+        if err := os.Rename(tmp, loaderPath); err != nil { _ = os.Remove(tmp); return errors.New("IA_VISUAL_NOVEL_RESTORE_PUBLISH_FAILED") }
+    }
+    if receipt.LauncherSHA256!="" {
+        if err=visualNovelRemoveOwned(launcherPath, receipt.LauncherSHA256, 16<<20);err!=nil{return err}
+    }
+    if want, ok := receipt.EngineFiles["IATraductora.exe"]; ok {
+        if err=visualNovelRemoveOwned(filepath.Join(engineRoot,"IATraductora.exe"), want, 256<<20); err!=nil { return err }
+    }
+    for rel,want:=range receipt.EngineFiles {
+        if rel=="IATraductora.exe" { continue }
+        file,resolveErr:=visualNovelResolveUnderRoot(engineRoot,rel)
+        if resolveErr!=nil { return resolveErr }
+        if err=visualNovelRemoveOwned(file,want,256<<20); err!=nil { return err }
+    }
 	for _,dir:=range []string{filepath.Join(engineRoot,"models","opus_ja_es"),filepath.Join(engineRoot,"models","opus_en_es"),filepath.Join(engineRoot,"models"),engineRoot,filepath.Dir(engineRoot)} { _ = os.Remove(dir) }
-	_ = os.Remove(receiptPath)
-	_ = os.Remove(bridgePath)
-	_ = os.Remove(sessionPath)
+    for _, owned := range []string{bridgePath, sessionPath, receiptPath} {
+        if err=os.Remove(owned); err!=nil && !os.IsNotExist(err) { return errors.New("IA_VISUAL_NOVEL_CLOSE_GAME_AND_RETRY_RESTORE") }
+    }
 	_ = os.Remove(bridgeDir) // succeeds only when no foreign files remain
 	backupDir := filepath.Dir(backupPath)
 	_ = os.Remove(backupPath)
@@ -297,10 +323,20 @@ func visualNovelRestoreSidecar(gameRoot string) error {
 func visualNovelExtractWorkerAssets(gameRoot string, assets map[string][]byte, manifest map[string]string) (string, error) {
 	if assets == nil || manifest == nil { return "", errors.New("IA_VISUAL_NOVEL_PACKAGE_MISSING") }
 	root, err := filepath.Abs(gameRoot); if err != nil { return "", errors.New("IA_VISUAL_NOVEL_ROOT_INVALID") }
-	engine := filepath.Join(root, "IA Traductora", ".local", "VisualNovel", "engine")
-	if _, statErr := os.Lstat(engine); statErr == nil {
-		return "", errors.New("IA_VISUAL_NOVEL_ENGINE_EXISTS")
-	} else if !os.IsNotExist(statErr) {
+    engine, err := visualNovelResolveUnderRoot(root,"IA Traductora/.local/VisualNovel/engine")
+    if err != nil { return "", err }
+    reuse := false
+    if info, statErr := os.Lstat(engine); statErr == nil {
+        // A completed session can leave its own logs in engine. Preserve them.
+        entries, e := os.ReadDir(engine)
+        if !info.IsDir() || e != nil { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_EXISTS") }
+        for _, entry := range entries {
+            if !entry.Type().IsRegular() || (entry.Name()!="worker.log" && entry.Name()!="worker.status") {
+                return "", errors.New("IA_VISUAL_NOVEL_ENGINE_EXISTS")
+            }
+        }
+        reuse = true
+    } else if !os.IsNotExist(statErr) {
 		return "", errors.New("IA_VISUAL_NOVEL_ENGINE_PATH_INVALID")
 	}
 	workerBytes := assets["IATraductora.exe"]
@@ -325,12 +361,20 @@ func visualNovelExtractWorkerAssets(gameRoot string, assets map[string][]byte, m
 	}
 	parent := filepath.Dir(engine)
 	if err := os.MkdirAll(parent, 0700); err != nil { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_PARENT_CREATE_FAILED") }
-	if err := os.Mkdir(engine, 0700); err != nil { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_CREATE_FAILED") }
-	rollback := func(){ _ = os.RemoveAll(engine) }
+    if !reuse {
+        if err := os.Mkdir(engine, 0700); err != nil { return "", errors.New("IA_VISUAL_NOVEL_ENGINE_CREATE_FAILED") }
+    }
+    var created []string
+    rollback := func(){
+        for _, file := range created { _ = os.Remove(file) }
+        for _, rel := range []string{"models/opus_ja_es","models/opus_en_es","models"} { _ = os.Remove(filepath.Join(engine,rel)) }
+        if !reuse { _ = os.Remove(engine) }
+    }
 	for name, raw := range payloads {
 		dest := filepath.Join(engine, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil { rollback(); return "", errors.New("IA_VISUAL_NOVEL_ASSET_DIR_FAILED") }
 		if err := visualNovelWriteExclusive(dest, raw, 0600); err != nil { rollback(); return "", err }
+		created = append(created, dest)
 	}
 	return engine, nil
 }
