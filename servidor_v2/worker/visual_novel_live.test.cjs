@@ -180,6 +180,24 @@ test("VNM control codes never enter OPUS and are restored byte-for-byte around t
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.lastError,"");
 });
 
+test("VNM documented text codes and extended markup stay outside OPUS",async()=>{
+  const h=loadBridge({responseFactory:request=>request.texts.map(text=>({translated:"ES: "+text}))});
+  const behavior=new h.MessageBehavior();
+  const raw="Before {N:1} middle {GL:1,0} after \\N<Actor> <color=#fff>colored</color> end";
+  behavior.showMessage({}, {message:raw});
+  await new Promise(resolve=>setTimeout(resolve,25));
+  const controls=["{N:1}","{GL:1,0}","\\N<Actor>","<color=#fff>","</color>"];
+  assert.ok(controls.every(token=>h.messageCalls[0].params.message.includes(token)));
+  assert.ok(controls.every(token=>h.calls.every(call=>call.texts.every(text=>!text.includes(token)))));
+  assert.deepEqual(h.calls.flatMap(call=>call.texts),["Before","middle","after","colored","end"]);
+  assert.match(h.messageCalls[0].params.message,/ES: Before/);
+  assert.match(h.messageCalls[0].params.message,/ES: middle/);
+  assert.match(h.messageCalls[0].params.message,/ES: colored/);
+  assert.match(h.messageCalls[0].params.message,/ES: end/);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
+});
+
+
 test("NW.js dialogue hook translates asynchronously and preserves message metadata",async()=>{
   const h=loadBridge(), behavior=new h.MessageBehavior(), sender={id:1};
   const params={message:"Hello \\V[1]",characterId:4,partial:false,voice:"v1"};
@@ -214,6 +232,20 @@ test("async dialogue restores the character used by VNM's independent name box",
   assert.equal(h.window.SceneManager.scene.currentCharacter,speaker);
   assert.equal(behavior.lastSpeaker.name,"Mc");
 });
+
+test("speaker-name UI text stays original and is never sent to OPUS",async()=>{
+  const h=loadBridge();
+  const speaker={name:{lcId:"speaker-name",defaultText:"Mc"},textColor:"#ffffff"};
+  h.window.SceneManager.scene.currentCharacter=speaker;
+  const nameControl=new h.TextBehavior({lcId:"speaker-name",defaultText:"Mc"});
+  nameControl.redraw();
+  await new Promise(resolve=>setTimeout(resolve,25));
+  assert.deepEqual(nameControl.drawn,["Mc"]);
+  assert.equal(h.calls.length,0);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.speakerNamesSkipped,1);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
+});
+
 
 test("dialogue payload preserves inherited and non-enumerable speaker metadata",async()=>{
   const h=loadBridge(),behavior=new h.MessageBehavior(),sender={id:17,name:"Mc"};

@@ -4,7 +4,7 @@
   var state = root.__IA_VISUAL_NOVEL_LIVE__ = {
     schema: "ia-visual-novel-live-v1",
     active: false, hooked: false, opusConnected: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, dialoguePending: 0, dialogueDuplicates: 0, uiTextCalls: 0, uiTextPending: 0, uiTextTranslated: 0, uiTextDuplicates: 0, requestQueue: Promise.resolve(),
-    translated: 0, failed: 0, lastError: "", source: "auto",
+    translated: 0, failed: 0, lastError: "", source: "auto", speakerNamesSkipped: 0,
     installedAt: Date.now()
   };
   var MAX_TEXT = 1800, MAX_BATCH = 6, BRIDGE_REL = "data/IATraductora/bridge.json";
@@ -54,7 +54,7 @@
   // are kept outside OPUS. The model must never be asked to reproduce placeholders.
   function splitProtectedText(text) {
     var value = String(text || ""), parts = [], last = 0;
-    var pattern = /\\[A-Za-z]+(?:\[[^\]]*\])?|\$\{[^}]{1,160}\}|\{\{[^}]{1,160}\}\}|\{[A-Za-z]{1,12}:[^{}]{1,512}\}|<\/?(?:color|size|b|i|u|ruby|rt)(?:\s+[^>]*)?>|\[[A-Z_]{2,32}(?::[^\]]{0,80})?\]|\r\n|\r|\n/g;
+    var pattern = /\\[A-Za-z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]{1,256}>)?|\$\{[^}\r\n]{1,160}\}|\{\{[^}\r\n]{1,160}\}\}|\{[A-Za-z][A-Za-z0-9_]{0,15}:[^{}\r\n]{1,512}\}|\{[^{}\r\n]{1,160}\}|<\/?[A-Za-z][^<>\r\n]{0,255}>|\[[A-Z_]{2,32}(?::[^\]\r\n]{0,80})?\]|\r\n|\r|\n/g;
     function keep(value) {
       if (value) parts.push({kind:"keep", value:value});
     }
@@ -287,6 +287,25 @@
     if (result != null && typeof result.toString === "function") return result.toString();
     return "";
   }
+  function isCurrentSpeakerName(behavior, source) {
+    var scene = root.SceneManager && root.SceneManager.scene;
+    var speaker = scene && scene.currentCharacter;
+    if (!speaker || speaker.name == null) return false;
+    if (behavior && (behavior.text === speaker.name ||
+        (behavior.object && behavior.object.text === speaker.name))) return true;
+    var speakerName = resolveUIText(speaker.name);
+    if (!speakerName || !speakerName.trim()) return false;
+    var candidates = [source];
+    if (behavior) {
+      candidates.push(resolveUIText(behavior.text));
+      if (behavior.object) candidates.push(resolveUIText(behavior.object.text));
+    }
+    return candidates.some(function (value) {
+      return typeof value === "string" && value.trim() !== "" &&
+        value.trim() === speakerName.trim();
+    });
+  }
+
   function redrawTranslatedUIText(behavior, original, translated) {
     var object = behavior && behavior.object;
     var previousText = behavior.text;
@@ -413,6 +432,10 @@
     function wrapped() {
       var source = resolveUIText(this && this.text);
       state.uiTextCalls++;
+      if (isCurrentSpeakerName(this, source)) {
+        state.speakerNamesSkipped++;
+        return original.call(this);
+      }
       if (!validText(source) || translatedValues[source]) return original.call(this);
       if (Object.prototype.hasOwnProperty.call(uiTextCache, source))
         return redrawTranslatedUIText(this, original, uiTextCache[source]);
@@ -623,7 +646,7 @@
       active: state.active, hook: state.hooked,
       dialogueCalls: state.dialogueCalls, dialoguePending: state.dialoguePending, dialogueDuplicates: state.dialogueDuplicates, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady, uiTextHooked: !!state.uiTextHooked, wordWrapHooked: !!state.wordWrapHooked,
       uiTextCalls: state.uiTextCalls, uiTextPending: state.uiTextPending, uiTextTranslated: state.uiTextTranslated, uiTextDuplicates: state.uiTextDuplicates,
-      translated: state.translated, failed: state.failed, lastError: state.lastError
+      translated: state.translated, failed: state.failed, speakerNamesSkipped: state.speakerNamesSkipped, lastError: state.lastError
     };
   };
 
