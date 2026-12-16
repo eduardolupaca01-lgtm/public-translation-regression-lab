@@ -9,64 +9,85 @@ permissions:
   actions: read
   contents: read
 jobs:
-  windows:
-    name: Servidor de nueve motores
-    runs-on: windows-2022
-    timeout-minutes: 75
+  inputs:
+    name: Identificar cambios desde la compilación verificada
+    runs-on: ubuntu-latest
+    outputs:
+      verify_only: ${{ steps.scope.outputs.verify_only }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+          fetch-depth: 2
+      - id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=$(jq -er .source_commit servidor_v2/tools/rpg_model_pins.json)
+          verify_only=false
+          if [[ "$(git rev-parse HEAD^)" == "$source" ]] && git diff --quiet "$source" HEAD -- . \
+            ':!.github/workflows/servidor-integrado.yml' \
+            ':!servidor_v2/tools/rpg_model_pins.json' \
+            ':!servidor_v2/tools/extract_verified_rpg_models.py' \
+            ':!servidor_v2/tests/probe_visual_novel_nw.py'; then
+            verify_only=true
+          fi
+          echo "verify_only=$verify_only" >> "$GITHUB_OUTPUT"
+  windows:
+    needs: inputs
+    if: needs.inputs.outputs.verify_only != 'true'
+    name: Servidor de nueve motores
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Verify approved RPG model-source recovery logic
+      - &model-tests
+        name: Verify approved RPG model-source recovery logic
         shell: pwsh
         run: |
           python -m unittest discover -s servidor_v2/tests -p test_rpg_model_source.py -v
           if ($LASTEXITCODE -ne 0) { throw "RPG_MODEL_SOURCE_RECOVERY_TEST_FAIL" }
-      - name: Retrieve retained verified OPUS source artifact and verify original model pins
+      - &model-source
+        name: Recuperar los 16 recursos OPUS del Servidor integrado
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "MODEL_INPUT_LOCKED" }
-          $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
-          New-Item -ItemType Directory -Force -Path $location | Out-Null
-          gh run download 49426159176 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-FLASH-RA16-SIGLUS-EXPERIMENTAL --dir $location | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
-          $name="Servidor-FLASH-RA16-experimental"
-          $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
-          if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
-          $checksumFiles=@(Get-ChildItem -LiteralPath $location -Recurse -File -Filter "Servidor-FLASH-RA16-SHA256.txt")
-          if ($checksumFiles.Count -ne 1) { throw "RPG_APPROVED_CHECKSUM_FILE_INVALID" }
-          $checksumLines=Get-Content -LiteralPath $checksumFiles[0].FullName
-          $expectedExe=($checksumLines | Where-Object { $_ -match '^([a-f0-9]{64})  Servidor-FLASH-RA16-experimental\.exe$' } | ForEach-Object { $Matches[1] })
-          $expectedArchive=($checksumLines | Where-Object { $_ -match '^([a-f0-9]{64})  Servidor-FLASH-RA16-experimental\.7z$' } | ForEach-Object { $Matches[1] })
-          if (!$expectedExe -or !$expectedArchive) { throw "RPG_APPROVED_CHECKSUM_ENTRIES_MISSING" }
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedArchive) { throw "RPG_APPROVED_ARCHIVE_SHA_INVALID" }
-          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED_AND_SHA_VERIFIED"
-          $seven="C:\Program Files\7-Zip\7z.exe"
-          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
-          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
-          New-Item -ItemType Directory -Force -Path $destination | Out-Null
-          & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archive ($name+".exe") | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_ARCHIVE_DECRYPT" }
-          $old=Join-Path $destination ($name+".exe")
-          if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedExe) { throw "RPG_APPROVED_EXE_SHA_INVALID" }
-          python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
-          if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
-          Remove-Item -LiteralPath $old -Force
-          Write-Host "RPG_APPROVED_SOURCE_16_MODEL_ASSETS_VERIFIED"
-      - uses: actions/setup-go@v5
+          $pins=Get-Content -Raw servidor_v2/tools/rpg_model_pins.json | ConvertFrom-Json
+          $source=Join-Path $env:RUNNER_TEMP "ia-integrated-source"
+          $decoded=Join-Path $env:RUNNER_TEMP "ia-integrated-decoded"
+          gh run download $pins.source_run --repo $env:GITHUB_REPOSITORY --name Servidor-Windows-x64 --dir $source
+          $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $source
+          $hashes=Get-Content -LiteralPath (Join-Path $source "SHA256.txt")
+          $sha=(Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hashes -cnotcontains "$sha  Servidor.7z" -or $hashes -cnotcontains "$($pins.package_sha256)  Servidor.exe") {
+            throw "IA_INTEGRATED_RECEIPT_MISMATCH"
+          }
+          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$decoded" -y $archive Servidor.exe | Out-Null
+          $exe=Join-Path $decoded "Servidor.exe"
+          python servidor_v2/tools/extract_verified_rpg_models.py --package $exe --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
+          "IA_INTEGRATED_SOURCE=$exe" >> $env:GITHUB_ENV
+      - &go
+        uses: actions/setup-go@v5
         with:
           go-version: '1.23.2'
           cache-dependency-path: servidor_v2/go.sum
-      - uses: actions/setup-node@v4
+      - &node
+        uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Componer y probar los nueve motores
+      - &compose
+        name: Componer y probar los nueve motores
         working-directory: servidor_v2
         shell: pwsh
         run: |
@@ -84,7 +105,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_flash_ra16.py'
           go test ./cmd/servidor -run 'TestVisualNovel|TestNavigation|TestEngineMenu|TestSiglus' -count=1 -timeout=10m
           go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") ./cmd/visual-novel-launcher
-      - name: Acquire pinned NW.js 0.114.0 before costly packaging
+      - &nw-runtime
+        name: Acquire pinned NW.js 0.114.0 before costly packaging
         shell: pwsh
         run: |
           python servidor_v2/tools/probe_r51_nw_runtime.py --prepare-runtime (Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip")
@@ -353,3 +375,36 @@ jobs:
           if-no-files-found: error
           retention-days: 90
           compression-level: 0
+
+  delivery:
+    name: Comprobar el ejecutable entregado sin reconstruirlo
+    needs: inputs
+    if: needs.inputs.outputs.verify_only == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *python
+      - *model-tests
+      - *model-source
+      - *go
+      - *node
+      - *compose
+      - *nw-runtime
+      - name: Probar la instalación de Visual Novel, OPUS y la restauración
+        shell: pwsh
+        working-directory: servidor_v2
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:IA_VISUAL_NOVEL_NW=Join-Path $env:RUNNER_TEMP "nwjs-v0.114.0-win-x64.zip"
+          $env:IA_VISUAL_NOVEL_PACKAGE=$env:IA_INTEGRATED_SOURCE
+          python tools/verify_visual_novel_package.py $env:IA_VISUAL_NOVEL_PACKAGE
+          go test ./cmd/servidor -run '^TestVisualNovelPackaged(RoundTrip|Renderer)$' -v -count=1 -timeout=6m
+      - name: Comprobar el motor SIGLUS del mismo paquete
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:IA_SIGLUS_REAL_PACKAGE=$env:IA_INTEGRATED_SOURCE
+          go test ./cmd/servidor -run '^TestSiglusLiveRealPackageAssets$' -count=1 -v
+          python tests/probe_siglus_packaged_worker.py --package $env:IA_INTEGRATED_SOURCE --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
