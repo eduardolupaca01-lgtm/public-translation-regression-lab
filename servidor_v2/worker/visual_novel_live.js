@@ -57,6 +57,7 @@
       /\\[A-Za-z]+(?:\[[^\]]*\])?/g,
       /\$\{[^}]{1,160}\}/g,
       /\{\{[^}]{1,160}\}\}/g,
+      /\{[A-Za-z]{1,12}:[^{}]{1,512}\}/g,
       /<\/?(?:color|size|b|i|u|ruby|rt)(?:\s+[^>]*)?>/gi,
       /\[[A-Z_]{2,32}(?::[^\]]{0,80})?\]/g
     ];
@@ -71,9 +72,12 @@
   }
   function restore(text, values) {
     var out = String(text);
-    values.forEach(function (v, i) {
-      out = out.split("__VNM_KEEP_" + i + "__").join(v);
-    });
+    for (var i = 0; i < values.length; i++) {
+      var marker = "__VNM_KEEP_" + i + "__";
+      var count = out.split(marker).length - 1;
+      if (count !== 1) return null;
+      out = out.split(marker).join(values[i]);
+    }
     return out;
   }
   function sourceFor(text) {
@@ -116,9 +120,15 @@
             throw new Error("TRANSLATION_RESPONSE_INVALID");
           var results = payload.results.map(function (row, i) {
             var translated = row && row.translated;
-            if (typeof translated !== "string" || !translated.trim() || translated.length > MAX_TEXT)
-              throw new Error("TRANSLATION_ITEM_INVALID");
-            return restore(translated, clean[i].values);
+            if (typeof translated !== "string" || !translated.trim() || translated.length > MAX_TEXT) {
+              var reason = row && typeof row.error === "string" ? row.error : "TRANSLATION_ITEM_INVALID";
+              reason = String(reason).replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 64) || "TRANSLATION_ITEM_INVALID";
+              return {ok:false, translated:values[i], error:"TRANSLATION_ITEM_REJECTED:" + reason};
+            }
+            var restored = restore(translated, clean[i].values);
+            if (restored === null)
+              return {ok:false, translated:values[i], error:"TRANSLATION_CONTROL_TOKEN_INVALID"};
+            return {ok:true, translated:restored, error:""};
           });
           finished = true; root.clearTimeout(timeout); state.opusConnected = true; resolve(results);
         } catch (error) { fail(error); }
@@ -188,26 +198,68 @@
     if (result != null && typeof result.toString === "function") return result.toString();
     return "";
   }
+  function fitUITextFont(behavior, object, text, font, originalSize) {
+    var rect = object && object.dstRect;
+    var width = Number(rect && rect.width), height = Number(rect && rect.height);
+    if (!(width > 0) || !(height > 0) || !(originalSize > 0) ||
+        !font || typeof font.measureText !== "function") return;
+    var padding = behavior.padding || {};
+    var maxWidth = Math.max(1, width - (Number(padding.left) || 0) - (Number(padding.right) || 0));
+    var maxHeight = Math.max(1, height - (Number(padding.top) || 0) - (Number(padding.bottom) || 0));
+    var renderer = object.textRenderer;
+    var minimum = Math.max(8, Math.floor(originalSize * 0.55));
+    function measure() {
+      if (object.formatting && renderer && typeof renderer.measureFormattedText === "function")
+        return renderer.measureFormattedText(text, object.wordWrap !== false);
+      if (renderer && typeof renderer.measureText === "function")
+        return renderer.measureText(text);
+      var lines = String(text).split("\n"), measured = {width:0,height:0};
+      lines.forEach(function(line) {
+        var size = font.measureText(line);
+        measured.width = Math.max(measured.width, Number(size && size.width) || 0);
+        measured.height += Number(size && size.height) || Number(font.lineHeight) || originalSize;
+      });
+      return measured;
+    }
+    for (var attempt = 0; attempt < 12; attempt++) {
+      var size;
+      try { size = measure(); } catch (_) { return; }
+      if (size && isFinite(Number(size.width)) && isFinite(Number(size.height)) &&
+          Number(size.width) <= maxWidth + 1 && Number(size.height) <= maxHeight + 1) return;
+      var current = Number(font.size);
+      if (!(current > minimum)) return;
+      var next = Math.max(minimum, Math.floor(current * 0.88));
+      if (next >= current) next = current - 1;
+      if (next < minimum) return;
+      try { font.size = next; } catch (_) { return; }
+      if (Number(font.size) >= current) return;
+    }
+  }
   function redrawTranslatedUIText(behavior, original, translated) {
     var object = behavior && behavior.object;
     var previousText = behavior.text;
     var previousObjectText = object && object.text;
+    var font = object && (object.font || behavior.font);
+    var previousFontSize = font && Number(font.size);
     try {
       behavior.text = translated;
-      if (object) object.text = translated;
-      try {
-        if (typeof behavior.refreshSize === "function") behavior.refreshSize();
+      if (object) {
+        object.text = translated;
+        if (!object.font && behavior.font) object.font = behavior.font;
+        // Keep the original dstRect. refreshSize would let sizeToFit enlarge
+        // translated controls over neighbouring game UI.
         if (typeof behavior.refreshBitmap === "function") behavior.refreshBitmap();
-        if (object && object.dstRect && typeof root.Rect === "function") {
+        fitUITextFont(behavior, object, translated, font, previousFontSize);
+        if (!object.srcRect && object.dstRect && typeof root.Rect === "function") {
           behavior.srcRect = new root.Rect(0, 0, object.dstRect.width, object.dstRect.height);
           object.srcRect = behavior.srcRect;
         }
-      } catch (_) {
-        // Some custom UI controls have fixed dimensions; still redraw the
-        // translated string into their existing bitmap rather than failing.
       }
       return original.call(behavior);
     } finally {
+      if (font && isFinite(previousFontSize) && previousFontSize > 0) {
+        try { font.size = previousFontSize; } catch (_) {}
+      }
       behavior.text = previousText;
       if (object) object.text = previousObjectText;
     }
@@ -230,11 +282,17 @@
         var entries = pendingUIText[source] || [];
         delete pendingUIText[source];
         state.uiTextPending = Math.max(0, state.uiTextPending - entries.length);
-        rememberTranslated(source, translated[index]);
+        var item = translated[index];
+        if (!item || !item.ok) {
+          state.failed += entries.length;
+          state.lastError = String(item && item.error || "TRANSLATION_ITEM_INVALID").slice(0, 80);
+          return;
+        }
+        rememberTranslated(source, item.translated);
         entries.forEach(function (behavior) {
           if (!behavior || !behavior.object || resolveUIText(behavior.text) !== source) return;
           try {
-            redrawTranslatedUIText(behavior, behavior.__iaVnmOriginalRedraw, translated[index]);
+            redrawTranslatedUIText(behavior, behavior.__iaVnmOriginalRedraw, item.translated);
             state.uiTextTranslated++;
             state.translated++;
           } catch (error) {
@@ -322,8 +380,10 @@
         state.dialoguePending = Math.max(0, state.dialoguePending - 1);
         if (pendingMessages) pendingMessages.delete(self);
         if (scene && root.SceneManager && root.SceneManager.scene !== scene) return;
-        copy.message = translated[0];
-        rememberTranslated(text, translated[0]);
+        if (!translated[0] || !translated[0].ok)
+          throw new Error(translated[0] && translated[0].error || "TRANSLATION_ITEM_INVALID");
+        copy.message = translated[0].translated;
+        rememberTranslated(text, translated[0].translated);
         state.translated++;
         original.call(self, sender, copy);
       }).catch(function (err) {
@@ -383,12 +443,17 @@
           if (pendingChoiceLists) pendingChoiceLists.delete(choiceIdentity);
           return;
         }
-        translated.forEach(function (value, offset) {
+        translated.forEach(function (item, offset) {
           var choice = choices[indexes[offset]];
+          if (!item || !item.ok) {
+            state.failed++;
+            state.lastError = String(item && item.error || "TRANSLATION_ITEM_INVALID").slice(0, 80);
+            return;
+          }
           // A script may have changed the pending list while OPUS worked.
           if (choice && choice.text === snapshot[offset]) {
-            choice.text = value;
-            rememberTranslated(snapshot[offset], value);
+            choice.text = item.translated;
+            rememberTranslated(snapshot[offset], item.translated);
             state.translated++;
           }
         });

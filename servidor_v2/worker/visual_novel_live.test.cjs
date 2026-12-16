@@ -13,6 +13,7 @@ function loadBridge(options = {}) {
     token: "a".repeat(64), port: 43127, pid: 10, start_unix: 1
   });
   const calls = [];
+  let responseFactory = options.responseFactory || null;
   let sessionAvailable = true;
   let sessionPath = "";
   const mockFs = {
@@ -36,9 +37,10 @@ function loadBridge(options = {}) {
           };
           onResponse(response);
           queueMicrotask(()=>{
-            if(responseHandlers.data) responseHandlers.data(JSON.stringify({
-              results:request.texts.map(text=>({translated:"ES: "+text}))
-            }));
+            const results=responseFactory
+              ? responseFactory(request)
+              : request.texts.map(text=>({translated:"ES: "+text}));
+            if(responseHandlers.data) responseHandlers.data(JSON.stringify({results}));
             if(responseHandlers.end) responseHandlers.end();
           });
         }
@@ -61,8 +63,32 @@ function loadBridge(options = {}) {
   let window;
   function TextBehavior(text) {
     this.text=text;
-    this.object={text,dstRect:{width:120,height:24},sizeToFit:{horizontal:true,vertical:true},font:{},bitmap:{width:120,height:24},srcRect:null};
+    const font={
+      size:20,
+      get lineHeight(){return this.size*1.2;},
+      measureText(value){return {width:String(value).length*this.size*0.5,height:this.lineHeight};}
+    };
+    this.object={text,dstRect:{width:120,height:24},sizeToFit:{horizontal:true,vertical:true},
+      font,bitmap:{width:120,height:24},srcRect:null,formatting:false,wordWrap:true};
+    this.object.textRenderer={
+      object:this.object,
+      measureText(value){return this.object.font.measureText(value);},
+      measureFormattedText(value,wordWrap){
+        const font=this.object.font,maxWidth=this.object.bitmap.width;
+        const words=String(value).replace(/\{[A-Za-z]+:[^{}]*\}/g,"").split(/\s+/);
+        let lineWidth=0,lines=1,maxLine=0;
+        words.forEach(word=>{
+          const wordWidth=font.measureText(word).width,spaceWidth=font.measureText(" ").width;
+          if(wordWrap&&lineWidth>0&&lineWidth+spaceWidth+wordWidth>maxWidth){
+            maxLine=Math.max(maxLine,lineWidth);lineWidth=wordWidth;lines++;
+          }else lineWidth+=wordWidth+(lineWidth>0?spaceWidth:0);
+        });
+        maxLine=Math.max(maxLine,lineWidth);
+        return {width:maxLine,height:lines*font.lineHeight};
+      }
+    };
     this.drawn=[];
+    this.drawnMeta=[];
   }
   TextBehavior.prototype.refreshSize=function() {
     this.text=this.object.text;
@@ -76,6 +102,8 @@ function loadBridge(options = {}) {
   TextBehavior.prototype.redraw=function() {
     const value=window.lcsm(this.text);
     this.drawn.push(value);
+    this.drawnMeta.push({width:this.object.dstRect.width,height:this.object.dstRect.height,
+      bitmapWidth:this.object.bitmap.width,bitmapHeight:this.object.bitmap.height,fontSize:this.object.font.size});
     return value;
   };
   function MessageBehavior() {}
@@ -111,8 +139,21 @@ function loadBridge(options = {}) {
   vm.runInNewContext(source,context,{timeout:1000});
   window.__IA_VISUAL_NOVEL_LIVE__.install();
   return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior,TextBehavior,
-    setSessionAvailable:(v)=>{sessionAvailable=v;},getSessionPath:()=>sessionPath};
+    setSessionAvailable:(v)=>{sessionAvailable=v;},setResponseFactory:(fn)=>{responseFactory=fn;},
+    getSessionPath:()=>sessionPath};
 }
+
+test("Visual Novel Maker control codes such as GT/GN/GS and Y styles are opaque to OPUS",async()=>{
+  const h=loadBridge(),behavior=new h.MessageBehavior();
+  const raw="Value {GT:1} {GN:2} {GS:3} {Y:I}italic{Y:N}";
+  behavior.showMessage({}, {message:raw,voice:"keep"});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].texts[0],"Value __VNM_KEEP_0__ __VNM_KEEP_1__ __VNM_KEEP_2__ __VNM_KEEP_3__italic__VNM_KEEP_4__");
+  assert.equal(h.messageCalls[0].params.message,"ES: "+raw);
+  assert.equal(h.messageCalls[0].params.voice,"keep");
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
+});
 
 test("NW.js dialogue hook translates asynchronously and preserves message metadata",async()=>{
   const h=loadBridge(), behavior=new h.MessageBehavior(), sender={id:1};
@@ -169,6 +210,28 @@ test("choice hook changes labels only and preserves order/actions/callback",asyn
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.choiceDuplicates,1);
 });
 
+test("a rejected translation row leaves only that choice unchanged and preserves its action",async()=>{
+  const h=loadBridge(),behavior=new h.GameSceneBehavior(),callback=function(){};
+  const actionA={id:"A"},actionB={id:"B"};
+  const choices=[
+    {text:"Stay here",action:actionA,index:0},
+    {text:"Leave now",action:actionB,index:1}
+  ];
+  h.window.SceneManager.scene.choices=choices;
+  h.setResponseFactory(request=>request.texts.map((text,i)=>
+    i===1?{error:"IA_QUALITY_UNTRANSLATED",permanent:true}:{translated:"ES: "+text}
+  ));
+  behavior.showChoices(callback);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(choices.map(x=>x.text),["ES: Stay here","Leave now"]);
+  assert.equal(choices[0].action,actionA);
+  assert.equal(choices[1].action,actionB);
+  assert.equal(h.choiceCalls.length,1);
+  assert.equal(h.choiceCalls[0],callback);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,1);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.lastError,"TRANSLATION_ITEM_REJECTED:IA_QUALITY_UNTRANSLATED");
+});
+
 test("missing worker session fails open without blocking original dialogue",async()=>{
   const h=loadBridge();
   h.setSessionAvailable(false);
@@ -215,6 +278,37 @@ test("Visual Novel Maker choice labels translate at render time when choice obje
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.uiTextTranslated,3);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
   assert.equal(h.getSessionPath(),path.resolve("/game","resources","app","data","IATraductora","bridge.json"));
+});
+
+test("translated UI labels shrink to fit without expanding the original control",async()=>{
+  const h=loadBridge();
+  const control=new h.TextBehavior("A long menu title");
+  control.object.dstRect.width=180;control.object.dstRect.height=24;
+  control.object.bitmap={width:180,height:24};
+  control.redraw();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(control.drawn[control.drawn.length-1],"ES: A long menu title");
+  const meta=control.drawnMeta[control.drawnMeta.length-1];
+  assert.deepEqual([meta.width,meta.height,meta.bitmapWidth,meta.bitmapHeight],[180,24,180,24]);
+  assert.ok(meta.fontSize<20,"font size is reduced instead of enlarging the game object");
+  assert.equal(control.object.dstRect.width,180);
+  assert.equal(control.object.dstRect.height,24);
+  assert.equal(control.object.font.size,20,"original font settings are restored after drawing");
+});
+
+test("formatted translated UI text wraps inside its original fixed-height box",async()=>{
+  const h=loadBridge();
+  const control=new h.TextBehavior("A long description that needs multiple lines");
+  control.object.formatting=true;control.object.wordWrap=true;
+  control.object.dstRect.width=180;control.object.dstRect.height=40;
+  control.object.bitmap={width:180,height:40};
+  control.redraw();
+  await new Promise(resolve=>setImmediate(resolve));
+  const meta=control.drawnMeta[control.drawnMeta.length-1];
+  assert.deepEqual([meta.width,meta.height,meta.bitmapWidth,meta.bitmapHeight],[180,40,180,40]);
+  assert.ok(meta.fontSize<20,"formatted text is fitted to the existing box");
+  assert.equal(control.object.dstRect.width,180);
+  assert.equal(control.object.dstRect.height,40);
 });
 
 test("UI renderer reuses cached translations and does not translate its own Spanish output twice",async()=>{
