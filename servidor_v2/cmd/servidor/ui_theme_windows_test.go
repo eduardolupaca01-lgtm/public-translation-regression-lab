@@ -14,6 +14,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         iaCmdMenuFlash: "FLASH",
         iaCmdMenuSRPG: "SRPG",
         iaCmdMenuSiglus: "SIGLUS",
+        iaCmdMenuVisualNovel: "VISUAL NOVEL",
         iaCmdMenuMore: "+",
     }
     for id, expected := range want {
@@ -33,6 +34,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         {iaCmdMenuFlash, iaUI{flashActive:true}},
         {iaCmdMenuSRPG, iaUI{srpgActive:true}},
         {iaCmdMenuSiglus, iaUI{siglusActive:true}},
+        {iaCmdMenuVisualNovel, iaUI{visualNovelActive:true}},
     }
     for _, test := range cases {
         if !iaNavigationActive(test.id, &test.ui) {
@@ -46,8 +48,8 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
 
 func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     layout := iaEngineMenuLayout()
-    if len(layout) != 9 {
-        t.Fatalf("expected eight engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
+    if len(layout) != 10 {
+        t.Fatalf("expected nine engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
     }
     byName := map[string]iaEngineMenuItem{}
     for _, item := range layout {
@@ -70,6 +72,9 @@ func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
         if item.X != 200 || item.Y != 127+i*70 {
             t.Fatalf("%s has wrong right-column position: %#v", label, item)
         }
+    }
+    if visualNovel, exists := byName["VISUAL NOVEL"]; !exists || visualNovel.Command != iaCmdMenuVisualNovel || visualNovel.X != 20 || visualNovel.Y != 197 {
+        t.Fatalf("VISUAL NOVEL must remain below SIGLUS in first column: %#v", visualNovel)
     }
     if plus := byName["+"]; !plus.Disabled || plus.Command != iaCmdMenuMore {
         t.Fatalf("+ must remain a disabled placeholder, got %#v", plus)
