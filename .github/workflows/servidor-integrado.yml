@@ -1,0 +1,84 @@
+name: Servidor integrado para Windows x64
+on:
+  push:
+    branches: [migration/ra16-siglus-visual-novel-into-ra15]
+    paths:
+      - 'servidor_v2/**'
+      - '.github/workflows/servidor-integrado.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  windows:
+    name: Servidor de nueve motores
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify approved RPG model-source recovery logic
+        shell: pwsh
+        run: |
+          python -m unittest discover -s servidor_v2/tests -p test_rpg_model_source.py -v
+          if ($LASTEXITCODE -ne 0) { throw "RPG_MODEL_SOURCE_RECOVERY_TEST_FAIL" }
+      - name: Retrieve retained verified OPUS source artifact and verify original model pins
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "MODEL_INPUT_LOCKED" }
+          $location=Join-Path $env:RUNNER_TEMP "ia-v2-approved-source"
+          New-Item -ItemType Directory -Force -Path $location | Out-Null
+          gh run download 49426159176 --repo eduardolupaca01-lgtm/public-translation-regression-lab --name Servidor-FLASH-RA16-SIGLUS-EXPERIMENTAL --dir $location | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_PACKAGE_UNAVAILABLE" }
+          $name="Servidor-FLASH-RA16-experimental"
+          $archive=python servidor_v2/tools/extract_verified_rpg_models.py --locate-archive $location
+          if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1 -or !(Test-Path -LiteralPath $archive -PathType Leaf)) { throw "RPG_APPROVED_ARCHIVE_LOCATION_INVALID" }
+          $checksumFiles=@(Get-ChildItem -LiteralPath $location -Recurse -File -Filter "Servidor-FLASH-RA16-SHA256.txt")
+          if ($checksumFiles.Count -ne 1) { throw "RPG_APPROVED_CHECKSUM_FILE_INVALID" }
+          $checksumLines=Get-Content -LiteralPath $checksumFiles[0].FullName
+          $expectedExe=($checksumLines | Where-Object { $_ -match '^([a-f0-9]{64})  Servidor-FLASH-RA16-experimental\.exe$' } | ForEach-Object { $Matches[1] })
+          $expectedArchive=($checksumLines | Where-Object { $_ -match '^([a-f0-9]{64})  Servidor-FLASH-RA16-experimental\.7z$' } | ForEach-Object { $Matches[1] })
+          if (!$expectedExe -or !$expectedArchive) { throw "RPG_APPROVED_CHECKSUM_ENTRIES_MISSING" }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedArchive) { throw "RPG_APPROVED_ARCHIVE_SHA_INVALID" }
+          Write-Host "RPG_APPROVED_ARCHIVE_LOCATED_AND_SHA_VERIFIED"
+          $seven="C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path -LiteralPath $seven)) { $seven=(Get-Command 7z.exe -ErrorAction Stop).Source }
+          $destination=Join-Path $env:RUNNER_TEMP "ia-v2-approved-decoded"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          & $seven e "-p$env:IA_PASSWORD" "-o$destination" -y $archive ($name+".exe") | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "RPG_APPROVED_ARCHIVE_DECRYPT" }
+          $old=Join-Path $destination ($name+".exe")
+          if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedExe) { throw "RPG_APPROVED_EXE_SHA_INVALID" }
+          python servidor_v2/tools/extract_verified_rpg_models.py --package $old --engine (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root")
+          if ($LASTEXITCODE -ne 0) { throw "RPG_ORIGINAL_MODEL_PINS_FAILED" }
+          Remove-Item -LiteralPath $old -Force
+          Write-Host "RPG_APPROVED_SOURCE_16_MODEL_ASSETS_VERIFIED"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache-dependency-path: servidor_v2/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Componer y probar los nueve motores
+        working-directory: servidor_v2
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python tools/apply_flash_ra16.py
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python tools/apply_visual_novel_pack.py
+          python -m pip install fonttools==4.58.5
+          python tools/flash_ra_glyph_build.py
+          node --test worker/visual_novel_live.test.cjs
+          python -m unittest discover -s tests -p 'test_visual_novel*.py' -v
+          python -m unittest discover -s tests -p 'test_siglus*.py'
+          go test ./... -count=1 -timeout=10m
+          go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") ./cmd/visual-novel-launcher

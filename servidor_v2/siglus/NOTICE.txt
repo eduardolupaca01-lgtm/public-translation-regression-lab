@@ -1,0 +1,14 @@
+SiglusSceneScriptUtility 0.5.10
+Upstream source: https://github.com/Jirehlov/SiglusSceneScriptUtility
+Pinned source commit: 3aaf4ae98c9e269cc4bcf04d8b3860c425a06bdf
+PyPI package: siglus-ssu==0.5.10
+
+The CLI is bundled as an independent, optional tool. It is not a game executable
+patcher and it is not run against the original game files. The beta uses it to
+extract scene text, export CSV text maps, apply translated strings and rebuild
+separate translated Scene*.pck files inside a disposable copy of the game.
+
+See LICENSE.txt for the complete upstream license terms. The upstream source
+code is dual-licensed under Unlicense or BSD Zero Clause License (0BSD). Its
+fixed Unicode tables are derived from Unicode Character Database 18.0.0 and
+are subject to Unicode License 3.0.

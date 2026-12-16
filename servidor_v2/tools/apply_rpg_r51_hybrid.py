@@ -87,8 +87,15 @@ def apply(root=ROOT):
             return
         if args.mv_json_pilot or args.mv_json_direct:
             write_startup_code(args.diagnostic_file,"IA_MV_JSON_FASE_ENTRADA")''')
-    w=once(w,'    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
-           '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|RPG_HIBRIDO)_[A-Z0-9_]{1,64}",str(error)):return str(error)')
+    old_code='    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA)_[A-Z0-9_]{1,64}",str(error)):return str(error)'
+    siglus_code='    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS)_[A-Z0-9_]{1,64}",str(error)):return str(error)'
+    hybrid_code='    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS|RPG_HIBRIDO)_[A-Z0-9_]{1,64}",str(error)):return str(error)'
+    if old_code in w:
+        w=once(w,old_code,hybrid_code)
+    elif siglus_code in w:
+        w=once(w,siglus_code,hybrid_code)
+    elif hybrid_code not in w:
+        raise RuntimeError("R51_ANCHOR: safe_startup_code category allowlist")
     updates={main:m,recover:rec,halva:h,ui:u,worker:w}
     extra={"cmd/servidor/rpg_hybrid_r51.go","cmd/servidor/rpg_hybrid_launcher.go","cmd/servidor/rpg_hybrid_upgrade.go","cmd/servidor/hybrid_adapter.js","cmd/servidor/rpg_hybrid_r51_test.go","tools/r51_hybrid_worker.py.src","tools/r53_shared_rpg_japanese.py.src","tools/extract_verified_rpg_models.py","tools/rpg_model_pins.json","tests/test_rpg_model_source.py","tests/test_r53_shared_rpg.py","tests/test_r51_fix6_surfaces.js","tools/apply_rpg_r51_hybrid.py","tests/test_r51_hybrid.js","tests/test_r51_hybrid.py","tools/probe_r51_hybrid_package.py","tests/test_r51_nw_boot.js","tests/test_r51_native_dialogue.js","tools/probe_r51_nw_runtime.py","docs/RPG_R51_HYBRID.md"}
     for p in extra:
