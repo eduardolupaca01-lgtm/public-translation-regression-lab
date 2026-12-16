@@ -108,6 +108,7 @@ func iaNavigationCaption(id int) (string, bool) {
     case iaCmdMenuFlash: return "FLASH", true
     case iaCmdMenuSRPG: return "SRPG", true
     case iaCmdMenuSiglus: return "SIGLUS", true
+    case iaCmdMenuVisualNovel: return "VISUAL NOVEL", true
     case iaCmdMenuMore: return "+", true
     default: return "", false
     }
@@ -125,6 +126,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
     case iaCmdMenuFlash: return ui.flashActive
     case iaCmdMenuSRPG: return ui.srpgActive
     case iaCmdMenuSiglus: return ui.siglusActive
+    case iaCmdMenuVisualNovel: return ui.visualNovelActive
     default: return false
     }
 }
