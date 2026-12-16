@@ -58,6 +58,26 @@ function loadBridge(options = {}) {
     : {execPath:"/game/Game.exe",cwd:()=>"/game",versions:{}};
   const messageCalls=[];
   const choiceCalls=[];
+  let window;
+  function TextBehavior(text) {
+    this.text=text;
+    this.object={text,dstRect:{width:120,height:24},sizeToFit:{horizontal:true,vertical:true},font:{},bitmap:{width:120,height:24},srcRect:null};
+    this.drawn=[];
+  }
+  TextBehavior.prototype.refreshSize=function() {
+    this.text=this.object.text;
+    const value=window.lcsm(this.object.text);
+    this.object.dstRect.width=Math.max(80,String(value).length*9);
+    this.object.dstRect.height=24;
+  };
+  TextBehavior.prototype.refreshBitmap=function() {
+    this.object.bitmap={width:this.object.dstRect.width,height:this.object.dstRect.height};
+  };
+  TextBehavior.prototype.redraw=function() {
+    const value=window.lcsm(this.text);
+    this.drawn.push(value);
+    return value;
+  };
   function MessageBehavior() {}
   MessageBehavior.prototype.showMessage=function(sender,params){messageCalls.push({sender,params});return "message-ok";};
   function GameSceneBehavior() {}
@@ -69,7 +89,7 @@ function loadBridge(options = {}) {
     getElementById:(id)=>elements[id]||null,
     createElement:(tag)=>({tagName:tag,style:{},setAttribute:()=>{}})
   };
-  const window={
+  window={
     nw:electron?undefined:{require:nativeRequire},
     document,
     require:electron?nativeRequire:undefined,
@@ -82,13 +102,15 @@ function loadBridge(options = {}) {
     }),
     __elements:elements,
     vn:{Component_MessageBehavior:MessageBehavior,Component_GameSceneBehavior:GameSceneBehavior},
+    gs:{Component_TextBehavior:TextBehavior},
+    Rect:function(x,y,width,height){this.x=x;this.y=y;this.width=width;this.height=height;},
     SceneManager:{scene:{choices:[]}},
-    lcsm:(v)=>v
+    lcsm:(v)=>v && typeof v==="object" ? (v.defaultText || "") : v
   };
   const context={window, JSON, Date, Number, Object, Array, String, Error, RegExp};
   vm.runInNewContext(source,context,{timeout:1000});
   window.__IA_VISUAL_NOVEL_LIVE__.install();
-  return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior,
+  return {window,calls,messageCalls,choiceCalls,MessageBehavior,GameSceneBehavior,TextBehavior,
     setSessionAvailable:(v)=>{sessionAvailable=v;},getSessionPath:()=>sessionPath};
 }
 
@@ -157,6 +179,57 @@ test("missing worker session fails open without blocking original dialogue",asyn
   assert.equal(h.messageCalls[0].params,params);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,1);
   assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.translated,0);
+});
+
+
+test("Visual Novel Maker title and menu labels translate through the actual text renderer",async()=>{
+  const h=loadBridge();
+  const labels=["New Game","Load Game","Gallery","Settings","Quit"];
+  const controls=labels.map((label,i)=>new h.TextBehavior({lcId:"menu-"+i,defaultText:label}));
+  controls.forEach(control=>control.redraw());
+  await new Promise(resolve=>setTimeout(resolve,20));
+  controls.forEach((control,i)=>{
+    assert.equal(control.drawn[control.drawn.length-1],"ES: "+labels[i]);
+    assert.deepEqual(control.object.text,{lcId:"menu-"+i,defaultText:labels[i]});
+  });
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.uiTextTranslated,5);
+  assert.equal(h.calls.length,1);
+  assert.deepEqual(h.calls[0].texts,labels);
+});
+
+test("Visual Novel Maker choice labels translate at render time when choice objects are not exposed",async()=>{
+  const h=loadBridge({electron:true});
+  h.window.SceneManager.scene.choices=undefined;
+  const callback=function(){};
+  const sceneBehavior=new h.GameSceneBehavior();
+  assert.equal(sceneBehavior.showChoices(callback),"choices-ok");
+  assert.equal(h.choiceCalls[0],callback);
+  const labels=["No, I couldn't accept that.","Thank you, that's very kind!","Bring me a beer, too."];
+  const controls=labels.map(label=>new h.TextBehavior(label));
+  controls.forEach(control=>control.redraw());
+  await new Promise(resolve=>setTimeout(resolve,20));
+  controls.forEach((control,i)=>{
+    assert.equal(control.drawn[control.drawn.length-1],"ES: "+labels[i]);
+    assert.equal(control.object.text,labels[i]);
+  });
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.uiTextTranslated,3);
+  assert.equal(h.window.__IA_VISUAL_NOVEL_LIVE__.failed,0);
+  assert.equal(h.getSessionPath(),path.resolve("/game","resources","app","data","IATraductora","bridge.json"));
+});
+
+test("UI renderer reuses cached translations and does not translate its own Spanish output twice",async()=>{
+  const h=loadBridge();
+  const first=new h.TextBehavior("Start game");
+  first.redraw();
+  await new Promise(resolve=>setTimeout(resolve,20));
+  const requests=h.calls.length;
+  const second=new h.TextBehavior("Start game");
+  second.redraw();
+  assert.equal(second.drawn[second.drawn.length-1],"ES: Start game");
+  assert.equal(h.calls.length,requests);
+  const translated=new h.TextBehavior("ES: Start game");
+  translated.redraw();
+  assert.equal(h.calls.length,requests);
 });
 
 test("Visual Novel diagnostics start collapsed at top-right and F10 toggles details",()=>{

@@ -3,7 +3,7 @@
   if (root.__IA_VISUAL_NOVEL_LIVE__) return;
   var state = root.__IA_VISUAL_NOVEL_LIVE__ = {
     schema: "ia-visual-novel-live-v1",
-    active: false, hooked: false, opusConnected: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, dialoguePending: 0, dialogueDuplicates: 0, requestQueue: Promise.resolve(),
+    active: false, hooked: false, opusConnected: false, dialogueCalls: 0, choiceCalls: 0, choicePending: 0, choiceDuplicates: 0, dialoguePending: 0, dialogueDuplicates: 0, uiTextCalls: 0, uiTextPending: 0, uiTextTranslated: 0, uiTextDuplicates: 0, requestQueue: Promise.resolve(),
     translated: 0, failed: 0, lastError: "", source: "auto",
     installedAt: Date.now()
   };
@@ -11,6 +11,8 @@
   var fs, path, contentRoot, nativeRequire, nativeHTTP = false;
   var pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null;
   var pendingMessages = typeof WeakSet === "function" ? new WeakSet() : null;
+  var uiTextCache = Object.create(null), translatedValues = Object.create(null);
+  var pendingUIText = Object.create(null), uiTextQueue = [], uiTextFlushScheduled = false;
   try {
     var proc = root.process || (typeof root.require === "function" ? root.require("process") : null);
     if (root.nw && typeof root.nw.require === "function") {
@@ -170,6 +172,124 @@
     return chain.then(function () { return result; });
   }
 
+  function rememberTranslated(source, translated) {
+    if (typeof source === "string" && typeof translated === "string") {
+      uiTextCache[source] = translated;
+      translatedValues[translated] = true;
+    }
+  }
+  function resolveUIText(value) {
+    var result = value;
+    try {
+      if (typeof root.lcsm === "function") result = root.lcsm(value);
+      else if (typeof root.lcs === "function") result = root.lcs(value);
+    } catch (_) { return ""; }
+    if (typeof result === "string") return result;
+    if (result != null && typeof result.toString === "function") return result.toString();
+    return "";
+  }
+  function redrawTranslatedUIText(behavior, original, translated) {
+    var object = behavior && behavior.object;
+    var previousText = behavior.text;
+    var previousObjectText = object && object.text;
+    try {
+      behavior.text = translated;
+      if (object) object.text = translated;
+      try {
+        if (typeof behavior.refreshSize === "function") behavior.refreshSize();
+        if (typeof behavior.refreshBitmap === "function") behavior.refreshBitmap();
+        if (object && object.dstRect && typeof root.Rect === "function") {
+          behavior.srcRect = new root.Rect(0, 0, object.dstRect.width, object.dstRect.height);
+          object.srcRect = behavior.srcRect;
+        }
+      } catch (_) {
+        // Some custom UI controls have fixed dimensions; still redraw the
+        // translated string into their existing bitmap rather than failing.
+      }
+      return original.call(behavior);
+    } finally {
+      behavior.text = previousText;
+      if (object) object.text = previousObjectText;
+    }
+  }
+  function scheduleUITextFlush() {
+    if (uiTextFlushScheduled) return;
+    uiTextFlushScheduled = true;
+    root.setTimeout(flushUIText, 0);
+  }
+  function flushUIText() {
+    uiTextFlushScheduled = false;
+    var keys = uiTextQueue.splice(0, MAX_BATCH);
+    if (!keys.length) return;
+    var request = state.requestQueue.then(function () {
+      return translateBatchAsync(keys, 12000);
+    });
+    state.requestQueue = request.catch(function () {});
+    request.then(function (translated) {
+      keys.forEach(function (source, index) {
+        var entries = pendingUIText[source] || [];
+        delete pendingUIText[source];
+        state.uiTextPending = Math.max(0, state.uiTextPending - entries.length);
+        rememberTranslated(source, translated[index]);
+        entries.forEach(function (behavior) {
+          if (!behavior || !behavior.object || resolveUIText(behavior.text) !== source) return;
+          try {
+            redrawTranslatedUIText(behavior, behavior.__iaVnmOriginalRedraw, translated[index]);
+            state.uiTextTranslated++;
+            state.translated++;
+          } catch (error) {
+            state.failed++;
+            state.lastError = String(error && error.message || "UI_TEXT_RENDER_FAILED").slice(0, 80);
+          }
+        });
+      });
+    }).catch(function (error) {
+      keys.forEach(function (source) {
+        var entries = pendingUIText[source] || [];
+        delete pendingUIText[source];
+        state.uiTextPending = Math.max(0, state.uiTextPending - entries.length);
+        state.failed += entries.length;
+      });
+      state.lastError = String(error && error.message || "UI_TEXT_TRANSLATION_FAILED").slice(0, 80);
+    }).then(function () {
+      if (uiTextQueue.length) scheduleUITextFlush();
+    });
+  }
+  function queueUIText(behavior, source, original) {
+    if (pendingUIText[source]) {
+      if (pendingUIText[source].indexOf(behavior) < 0) {
+        pendingUIText[source].push(behavior);
+        state.uiTextPending++;
+        state.uiTextDuplicates++;
+      }
+    } else {
+      pendingUIText[source] = [behavior];
+      uiTextQueue.push(source);
+      state.uiTextPending++;
+    }
+    behavior.__iaVnmOriginalRedraw = original;
+    scheduleUITextFlush();
+  }
+  function patchUITextRenderer() {
+    var proto = root.gs && root.gs.Component_TextBehavior && root.gs.Component_TextBehavior.prototype;
+    if (!proto || typeof proto.redraw !== "function" || proto.redraw.__iaVnm) return false;
+    var original = proto.redraw;
+    function wrapped() {
+      var source = resolveUIText(this && this.text);
+      state.uiTextCalls++;
+      if (!validText(source) || translatedValues[source]) return original.call(this);
+      if (Object.prototype.hasOwnProperty.call(uiTextCache, source))
+        return redrawTranslatedUIText(this, original, uiTextCache[source]);
+      queueUIText(this, source, original);
+      // Draw immediately, then replace the bitmap when OPUS completes.
+      return original.call(this);
+    }
+    wrapped.__iaVnm = true;
+    proto.redraw = wrapped;
+    state.uiTextHooked = true;
+    return true;
+  }
+
   // Defer the original message insertion until OPUS returns. The command
   // interpreter has already registered its waiting callbacks before invoking
   // showMessage, so this keeps the game command pending without blocking NW.js.
@@ -203,6 +323,7 @@
         if (pendingMessages) pendingMessages.delete(self);
         if (scene && root.SceneManager && root.SceneManager.scene !== scene) return;
         copy.message = translated[0];
+        rememberTranslated(text, translated[0]);
         state.translated++;
         original.call(self, sender, copy);
       }).catch(function (err) {
@@ -267,6 +388,7 @@
           // A script may have changed the pending list while OPUS worked.
           if (choice && choice.text === snapshot[offset]) {
             choice.text = value;
+            rememberTranslated(snapshot[offset], value);
             state.translated++;
           }
         });
@@ -293,8 +415,8 @@
   }
 
   function install() {
-    var a = patchMessage(), b = patchChoices();
-    state.hooked = !!(state.messageHooked && state.choiceHooked);
+    var a = patchMessage(), b = patchChoices(), c = patchUITextRenderer();
+    state.hooked = !!(state.messageHooked && state.choiceHooked && state.uiTextHooked);
     state.active = state.hooked;
     if (state.hooked && state.timer) {
       root.clearInterval(state.timer); state.timer = null;
@@ -305,7 +427,8 @@
     return {
       engine: "Visual Novel Maker", runtime: "NW.js",
       active: state.active, hook: state.hooked,
-      dialogueCalls: state.dialogueCalls, dialoguePending: state.dialoguePending, dialogueDuplicates: state.dialogueDuplicates, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady,
+      dialogueCalls: state.dialogueCalls, dialoguePending: state.dialoguePending, dialogueDuplicates: state.dialogueDuplicates, choiceCalls: state.choiceCalls, choicePending: state.choicePending, choiceDuplicates: state.choiceDuplicates, dialogueTranslationReady: !!state.dialogueTranslationReady, uiTextHooked: !!state.uiTextHooked,
+      uiTextCalls: state.uiTextCalls, uiTextPending: state.uiTextPending, uiTextTranslated: state.uiTextTranslated, uiTextDuplicates: state.uiTextDuplicates,
       translated: state.translated, failed: state.failed, lastError: state.lastError
     };
   };
@@ -359,7 +482,8 @@
         "Mostrados: " + state.translated,
         "Diálogos: " + state.dialogueCalls + " llamados / " + state.dialoguePending + " pendientes",
         "Opciones: " + state.choiceCalls + " llamadas / " + state.choicePending + " pendientes",
-        "Pendientes: " + pending,
+        "Textos UI: " + state.uiTextTranslated + " traducidos / " + state.uiTextPending + " pendientes",
+        "Pendientes: " + (pending + state.uiTextPending),
         "Errores: " + state.failed
       ];
       if (state.lastError) lines.push("Último error: " + state.lastError);
