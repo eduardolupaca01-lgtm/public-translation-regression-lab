@@ -11,6 +11,7 @@
   var fs, path, contentRoot, nativeRequire, nativeHTTP = false;
   var pendingChoiceLists = typeof WeakSet === "function" ? new WeakSet() : null;
   var pendingMessages = typeof WeakSet === "function" ? new WeakSet() : null;
+  var pendingSpeakerNames = Object.create(null);
   var uiTextCache = Object.create(null), translatedValues = Object.create(null);
   var pendingUIText = Object.create(null), uiTextQueue = [], uiTextFlushScheduled = false;
   try {
@@ -287,7 +288,29 @@
     if (result != null && typeof result.toString === "function") return result.toString();
     return "";
   }
+  function rememberPendingSpeakerName(speaker) {
+    var name = resolveUIText(speaker && speaker.name);
+    if (!name || !name.trim()) return "";
+    name = name.trim();
+    pendingSpeakerNames[name] = (pendingSpeakerNames[name] || 0) + 1;
+    return name;
+  }
+  function releasePendingSpeakerName(name) {
+    if (!name) return;
+    var count = pendingSpeakerNames[name] || 0;
+    if (count <= 1) delete pendingSpeakerNames[name];
+    else pendingSpeakerNames[name] = count - 1;
+  }
   function isCurrentSpeakerName(behavior, source) {
+    var candidates = [source];
+    if (behavior) {
+      candidates.push(resolveUIText(behavior.text));
+      if (behavior.object) candidates.push(resolveUIText(behavior.object.text));
+    }
+    if (candidates.some(function (value) {
+      return typeof value === "string" && value.trim() !== "" &&
+        !!pendingSpeakerNames[value.trim()];
+    })) return true;
     var scene = root.SceneManager && root.SceneManager.scene;
     var speaker = scene && scene.currentCharacter;
     if (!speaker || speaker.name == null) return false;
@@ -295,11 +318,6 @@
         (behavior.object && behavior.object.text === speaker.name))) return true;
     var speakerName = resolveUIText(speaker.name);
     if (!speakerName || !speakerName.trim()) return false;
-    var candidates = [source];
-    if (behavior) {
-      candidates.push(resolveUIText(behavior.text));
-      if (behavior.object) candidates.push(resolveUIText(behavior.object.text));
-    }
     return candidates.some(function (value) {
       return typeof value === "string" && value.trim() !== "" &&
         value.trim() === speakerName.trim();
@@ -512,6 +530,13 @@
         return undefined;
       }
       if (pendingMessages && pendingKey) pendingMessages.add(pendingKey);
+      var pendingSpeakerName = rememberPendingSpeakerName(speaker);
+      var pendingSpeakerNameReleased = false;
+      function releasePendingSpeakerNameOnce() {
+        if (pendingSpeakerNameReleased) return;
+        pendingSpeakerNameReleased = true;
+        releasePendingSpeakerName(pendingSpeakerName);
+      }
       state.dialoguePending++;
       var request = state.requestQueue.then(function () {
         if (scene && root.SceneManager && root.SceneManager.scene !== scene)
@@ -522,6 +547,7 @@
       request.then(function (translated) {
         state.dialoguePending = Math.max(0, state.dialoguePending - 1);
         if (pendingMessages && pendingKey) pendingMessages.delete(pendingKey);
+        releasePendingSpeakerNameOnce();
         if (scene && root.SceneManager && root.SceneManager.scene !== scene) return;
         if (!translated[0] || !translated[0].ok)
           throw new Error(translated[0] && translated[0].error || "TRANSLATION_ITEM_INVALID");
@@ -533,6 +559,7 @@
       }).catch(function (err) {
         state.dialoguePending = Math.max(0, state.dialoguePending - 1);
         if (pendingMessages && pendingKey) pendingMessages.delete(pendingKey);
+        releasePendingSpeakerNameOnce();
         state.failed++;
         state.lastError = String(err && err.message || "DIALOGUE_TRANSLATION_FAILED").slice(0, 80);
         if (!scene || !root.SceneManager || root.SceneManager.scene === scene) {
