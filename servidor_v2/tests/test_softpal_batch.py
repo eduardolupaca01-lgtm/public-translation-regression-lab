@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"worker"))
-from softpal_batch import run_prepare, text_candidate
+from softpal_batch import run_prepare, text_candidate, progress_record
 
 class Memory:
     written={}
@@ -66,6 +66,14 @@ class SoftpalBatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"IA_SOFTPAL_ARCHIVO_CAMBIADO"):
             run_prepare(self.root,self.engine,FakeNeural,Memory,lambda *args:None)
         self.assertFalse((self.batch/"results.json").exists())
+
+    def test_closed_session_distinguishes_pending_from_skipped(self):
+        record=progress_record(947,8093,573,"session-ended")
+        self.assertEqual(record["scanned"],947)
+        self.assertEqual(record["translated"],573)
+        self.assertEqual(record["skipped"],374)
+        self.assertEqual(record["pending"],7146)
+        self.assertEqual(sum(record[key] for key in ("translated","skipped","pending")),8093)
 
     def test_skips_speaker_controls_and_oversize(self):
         self.assertIsNone(text_candidate(b"\x81yName\x81z"))
