@@ -6,6 +6,8 @@ import (
  "crypto/sha256"
  "encoding/hex"
  "encoding/json"
+ "fmt"
+ "time"
  "io"
  "os"
  "os/exec"
@@ -48,9 +50,43 @@ func main(){
  diag:=filepath.Join(root,filepath.FromSlash(side),"worker.json")
  cmd:=exec.Command(worker,"--catsystem2-root",root,"--catsystem2-action",action,"--diagnostic-file",diag);cmd.Dir=root
  cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
- if e=cmd.Run();e!=nil{
+ started:=time.Now().Unix()
+ if e=cmd.Start();e==nil{
+  done:=make(chan error,1);go func(){done<-cmd.Wait()}()
+  e=monitor(root,started,done)
+ }
+ if e!=nil{
   info:="IA_CATSYSTEM2_WORKER_FALLO"
   if d,x:=os.ReadFile(diag);x==nil&&len(d)<65536{var v struct{Code string `json:"code"`};if json.Unmarshal(d,&v)==nil&&strings.HasPrefix(v.Code,"IA_")&&len(v.Code)<100{info=v.Code}}
   msg(info+"\nAbre Servidor > CatSystem2 > Estado / Diagnóstico.",0x10)
+ }
+}
+
+// Poll a non-exclusive key state only while the game owns the foreground.
+// F10 reports preparation/patch counters, not a claim of rendered dialogue.
+func monitor(root string,started int64,done <-chan error)error{
+ ticker:=time.NewTicker(100*time.Millisecond);defer ticker.Stop()
+ down:=false
+ fg:=user32.NewProc("GetForegroundWindow")
+ getPID:=user32.NewProc("GetWindowThreadProcessId")
+ key:=user32.NewProc("GetAsyncKeyState")
+ for{
+  select{
+  case result:=<-done:return result
+  case <-ticker.C:
+   k,_,_:=key.Call(0x79);pressed:=k&0x8000!=0
+   if pressed&&!down{
+    raw,e:=os.ReadFile(filepath.Join(root,filepath.FromSlash(side),"session.json"))
+    var s struct{Schema,State,Profile string;PID uint32;Started int64 `json:"started_unix"`;Applied int `json:"applied_at_start"`;SHA string `json:"patch_sha256"`}
+    if e==nil&&len(raw)<65536&&json.Unmarshal(raw,&s)==nil&&s.Schema=="ia-catsystem2-session-v1"&&s.State=="running"&&s.Started>=started&&s.PID>0&&len(s.SHA)==64{
+     window,_,_:=fg.Call();var pid uint32
+     if window!=0{getPID.Call(window,uintptr(unsafe.Pointer(&pid)))}
+     if pid==s.PID{
+      msg(fmt.Sprintf("CatSystem2 · %s\nPaquete español al abrir: %d diálogos preparados\nSHA-256: %s\nArchivos originales preservados por el traductor.\nNo es un contador de diálogos dibujados.\nCopia el diagnóstico completo desde Servidor.",s.Profile,s.Applied,s.SHA[:12]),0x40)
+     }
+    }
+   }
+   down=pressed
+  }
  }
 }

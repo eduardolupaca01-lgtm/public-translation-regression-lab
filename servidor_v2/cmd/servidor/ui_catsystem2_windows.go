@@ -35,7 +35,7 @@ func iaRefreshCat(ui *iaUI){
  if ui==nil{return}
  for _,v:=range []struct{h uintptr;ready bool}{{ui.catBrowse,true},{ui.catInstall,ui.catReady&&!ui.catInstalled},{ui.catCheck,ui.catFile!=""},{ui.catPrepare,ui.catInstalled},{ui.catRestore,ui.catInstalled}}{
   if v.h==0{continue};enabled:=uintptr(0)
-  if ui.catActive&&v.ready&&(!ui.busy||v.h==ui.catCheck){enabled=1}
+  if ui.catActive&&v.ready&&(!ui.busy||v.h==ui.catCheck||(v.h==ui.catPrepare&&ui.catPreparing)){enabled=1}
   iaEnableWindow.Call(v.h,enabled);iaInvalidateRect.Call(v.h,0,1)
  }
 }
@@ -73,7 +73,13 @@ func iaCatTick(ui *iaUI){
  if r.State=="preparing"{iaSet(ui.catStatus,fmt.Sprintf("OPUS: escenas %d/%d · nuevas %d · listas %d · pendientes %d",r.Scanned,r.Scenes,r.New,r.Applied,r.Pending))}
 }
 func iaCatStart(ui *iaUI,action string){
- if !ui.catActive||ui.busy||ui.catFile==""{return}
+ if !ui.catActive||ui.catFile==""{return}
+ if ui.busy{
+  if action=="prepare"&&ui.catPreparing{
+   flag:=filepath.Join(filepath.Dir(ui.catFile),filepath.FromSlash(catSide),"pause.request")
+   if e:=bgiWriteExclusive(flag,[]byte("IA_CATSYSTEM2_PAUSE_V1"),0600);e==nil{iaSet(ui.catStatus,"Pausando OPUS después del lote actual...")}else{iaCatLog(ui,"[IA_CATSYSTEM2_PAUSA_NO_DISPONIBLE]")}
+  };return
+ }
  if action=="install"&&(!ui.catReady||ui.catInstalled){return}
  if action!="install"&&!ui.catInstalled{return}
  question:="Instalar IA Traductora y CatSystem2 IA.exe en esta copia cerrada. No cambiará los archivos del juego. ¿Continuar?"
@@ -81,7 +87,7 @@ func iaCatStart(ui *iaUI,action string){
  if action=="restore"{question="Quitar únicamente el paquete español verificado que creó IA Traductora. Se conservan las partidas, el traductor y la memoria. Cierra el juego. ¿Continuar?"}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · CatSystem2"))),0x24|0x100)
  if yes!=6{return}
- ui.busy=true;iaRefreshCat(ui);iaSet(ui.catStatus,"Operación CatSystem2 en curso...")
+ ui.busy=true;ui.catPreparing=action=="prepare";iaRefreshCat(ui);iaSet(ui.catStatus,"Operación CatSystem2 en curso...")
  game:=ui.catFile
  go func(){
   result:="IA_CATSYSTEM2_OPERACION_FALLO"
@@ -111,11 +117,11 @@ func iaCatStart(ui *iaUI,action string){
 }
 func iaCatFinish(ui *iaUI){
  ui.mu.Lock();r:=ui.catResult;ui.catResult="";ui.mu.Unlock()
- ui.busy=false;_,e:=catVerifyInstall(filepath.Dir(ui.catFile));ui.catInstalled=e==nil
+ ui.busy=false;ui.catPreparing=false;_,e:=catVerifyInstall(filepath.Dir(ui.catFile));ui.catInstalled=e==nil
  iaCatLog(ui,"["+r+"]");iaRefreshCat(ui);iaCatStatus(ui)
  switch r{
  case "IA_CATSYSTEM2_INSTALADO":iaSet(ui.catStatus,"Instalación lista. Abre CatSystem2 IA.exe o prepara la traducción completa.")
- case "IA_CATSYSTEM2_PREPARADO":iaSet(ui.catStatus,"Preparación finalizada. Consulta el número de diálogos aplicados antes de jugar.")
+ case "IA_CATSYSTEM2_PREPARADO":iaSet(ui.catStatus,"Preparación finalizada o pausada. Consulta el número de diálogos aplicados.")
  case "IA_CATSYSTEM2_RESTAURADO":iaSet(ui.catStatus,"Juego original restaurado. Memoria y partidas conservadas.")
  default:iaSet(ui.catStatus,"Operación detenida. Copia el diagnóstico para revisar el motivo.")
  }

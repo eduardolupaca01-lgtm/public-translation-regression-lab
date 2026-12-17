@@ -213,7 +213,7 @@ type iaUI struct{
     bgiInfo,bgiInput,bgiBrowse,bgiInstall,bgiCheck,bgiRestore,bgiLogs,bgiStatus uintptr
     bgiFile,bgiLogText,bgiResult string
     catBtn uintptr
-    catActive,catReady,catInstalled bool
+    catActive,catReady,catInstalled,catPreparing bool
     catInfo,catInput,catBrowse,catInstall,catCheck,catPrepare,catRestore,catLogs,catStatus uintptr
     catFile,catLogText,catResult string
     softpalBtn uintptr

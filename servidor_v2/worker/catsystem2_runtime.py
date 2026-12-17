@@ -45,7 +45,11 @@ def atomic(path,data):
     tmp=Path(name)
     try:
         with os.fdopen(fd,"wb") as f:f.write(data);f.flush();os.fsync(f.fileno())
-        os.replace(tmp,path)
+        for delay in (0,.025,.075,.15,.25):
+            if delay:time.sleep(delay)
+            try:os.replace(tmp,path);break
+            except PermissionError:
+                if delay==.25:raise
     finally:
         if tmp.exists():tmp.unlink()
 
@@ -220,7 +224,12 @@ def prepare(root,side,exe,engine,model_factory,memory_factory,quality,*,budget=0
         save_json(side/"status.json",report)
     checkpoint("preparing")
     memory=memory_factory(root,namespace="CatSystem2")
-    model=None; attempted=set();patches={}
+    model=None; attempted=set();patches={};paused=False
+    pause_file=side/"pause.request"
+    def pause_requested():
+        if not pause_file.exists():return False
+        if pause_file.is_symlink() or regular(pause_file).read_bytes()!=b"IA_CATSYSTEM2_PAUSE_V1":bad("PAUSA_INVALIDA")
+        return True
     try:
         for name in order:
             original=effective[name].read(name)
@@ -239,7 +248,8 @@ def prepare(root,side,exe,engine,model_factory,memory_factory,quality,*,budget=0
             if not cache_only:
                 for lang,items in needed.items():
                     for i in range(0,len(items),6):
-                        if budget and time.monotonic()-started>=budget:break
+                        if pause_requested():paused=True
+                        if paused or (budget and time.monotonic()-started>=budget):break
                         if model is None:model=model_factory(engine)
                         batch=items[i:i+6]
                         outputs=model.translate_many(lang,[text for _,text in batch])
@@ -258,9 +268,11 @@ def prepare(root,side,exe,engine,model_factory,memory_factory,quality,*,budget=0
                 patches[name]=scene.rebuild(replacements)
                 report["applied"]+=len(replacements);report["patched_scenes"]+=1
             report["scanned_scenes"]+=1
-            if report["scanned_scenes"]%8==0:checkpoint("preparing")
+            if report["scanned_scenes"]%8==0:checkpoint("pausing" if paused else "preparing")
         publish(root,side,patches,report,exe)
-        checkpoint("ready" if patches else "no-translations")
+        if pause_requested():paused=True
+        if paused:pause_file.unlink()
+        checkpoint("paused" if paused else "ready" if patches else "no-translations")
         return report
     finally:memory.close()
 
@@ -273,12 +285,13 @@ def run(root,engine,action,model_factory,memory_factory,quality):
         if action not in {"launch","launch-fast"}:bad("ACCION_INVALIDA")
         state,current=patch_state(root,side)
         if action=="launch":
-            prepare(root,side,exe,engine,model_factory,memory_factory,quality)
+            report=prepare(root,side,exe,engine,model_factory,memory_factory,quality)
         elif not current:
-            prepare(root,side,exe,engine,model_factory,memory_factory,quality,budget=75)
+            report=prepare(root,side,exe,engine,model_factory,memory_factory,quality,budget=75)
         else:
             # Cache can be reused without rerunning OPUS before gameplay.
-            prepare(root,side,exe,engine,model_factory,memory_factory,quality,cache_only=True)
+            report=prepare(root,side,exe,engine,model_factory,memory_factory,quality,cache_only=True)
+        if report["state"]=="paused":return
         state,current=patch_state(root,side);closed(exe)
         if not current:bad("SIN_TRADUCCIONES_VALIDAS")
         start=time.monotonic()
@@ -291,10 +304,14 @@ def run(root,engine,action,model_factory,memory_factory,quality):
             try:game=subprocess.Popen([str(exe)],cwd=root)
             finally:setdir(str(getattr(sys,"_MEIPASS","")) or None)
         else:game=subprocess.Popen([str(exe)],cwd=root)
+        session={"schema":"ia-catsystem2-session-v1","state":"running","pid":game.pid,
+            "started_unix":int(time.time()),"profile":PROFILE,"patch_sha256":current,
+            "applied_at_start":state.get("applied",0)}
+        try:save_json(side/"session.json",session)
+        except OSError:pass  # Diagnostic sharing must not abandon a running game.
         code=game.wait()
-        save_json(side/"session.json",{"schema":"ia-catsystem2-session-v1",
-            "profile":PROFILE,"patch_sha256":current,"applied_at_start":state.get("applied",0),
-            "exit_code":f"0x{code&0xffffffff:08X}","duration_ms":round((time.monotonic()-start)*1000)})
+        session.update(state="exited",exit_code=f"0x{code&0xffffffff:08X}",duration_ms=round((time.monotonic()-start)*1000))
+        save_json(side/"session.json",session)
 
 
 def neutral_scene():

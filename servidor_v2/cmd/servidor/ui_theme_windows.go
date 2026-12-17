@@ -336,7 +336,7 @@ func iaCatButtonCaption(id int)(string,bool){
  case iaCmdCatBrowse:return "EXE",true
  case iaCmdCatInstall:return "INSTALAR IA TRADUCTORA",true
  case iaCmdCatStatus:return "Estado / Diagnóstico",true
- case iaCmdCatPrepare:return "Preparar traducción completa",true
+ case iaCmdCatPrepare:if iaCurrentUI.catPreparing{return "Pausar preparación",true};return "Preparar traducción completa",true
  case iaCmdCatRestore:return "Restaurar original",true
  };return "",false
 }

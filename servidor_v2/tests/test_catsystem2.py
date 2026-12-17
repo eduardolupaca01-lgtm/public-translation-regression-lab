@@ -90,6 +90,17 @@ class CatSystem2Tests(unittest.TestCase):
                 self.assertEqual(p.read_bytes(),fmt.build_kif({b"op.cst":scene}))
                 out=fmt.Scene(fmt.Kif(root/fmt.PATCH).read(b"op.cst"))
                 self.assertEqual(out.lines[1],b"\x01\x20\\fnGracias por tu ayuda.\\fn\0")
+    def test_pause_keeps_original_and_cache(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);side=root/"worker";side.mkdir();p=root/"scene.int"
+            source=rt.neutral_scene();p.write_bytes(fmt.build_kif({b"op.cst":source}));arc=fmt.Kif(p)
+            fp=hashlib.sha256(b"op.cst\0"+hashlib.sha256(source).digest()).hexdigest()
+            flag=side/"pause.request";flag.write_bytes(b"IA_CATSYSTEM2_PAUSE_V1")
+            with patch.object(rt,"catalog",return_value=({b"op.cst":arc},[b"op.cst"],[("source",0,"",1)])),patch.object(rt,"SCENE_SHA",fp),patch.object(rt,"closed"):
+                report=rt.prepare(root,side,root/"neutral.exe",side,lambda _:self.fail("OPUS must not run after pause"),Memory,quality)
+                self.assertEqual(report["state"],"paused")
+                self.assertFalse(flag.exists());self.assertFalse((root/fmt.PATCH).exists())
+                self.assertEqual(fmt.Kif(p).read(b"op.cst"),source)
     def test_neutral_model_selftest(self):
         rt.selftest(Path("."),lambda _:Model(),quality)
 

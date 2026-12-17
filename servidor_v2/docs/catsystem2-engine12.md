@@ -23,7 +23,9 @@ publicar. Otras ediciones se detectan, pero no se instalan automáticamente.
    El lote inicial no cubre toda la historia.
 4. Para mayor cobertura, usar Preparar traducción completa en Servidor con el
    juego cerrado. La memoria SQLite evita recalcular traducciones validadas.
-5. Estado / Diagnóstico y Copiar diagnóstico muestran el perfil, progreso,
+   El mismo botón permite pausar en el límite del lote actual sin perder memoria.
+5. F10 durante el juego informa cuántos diálogos fueron preparados al abrir,
+   no cuántos se dibujaron. Estado / Diagnóstico y Copiar diagnóstico muestran el perfil, progreso,
    resultado OPUS, recibo del paquete y último código de salida del juego.
 6. Restaurar original elimina solo update99.int si coincide con el recibo;
    conserva la memoria, el traductor y los originales del juego.
