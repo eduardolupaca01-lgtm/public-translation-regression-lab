@@ -25,6 +25,7 @@ static std::wstring g_bridge_path;
 static std::string g_token;
 static INTERNET_PORT g_port = 0;
 static HINTERNET g_http_session = nullptr;
+static std::mutex g_http_session_lock;
 static std::mutex g_state_lock;
 static std::unordered_map<std::string, std::wstring> g_cache;
 static std::wstring g_last_translation;
@@ -212,14 +213,19 @@ static bool http_translate(const std::string& source, const std::string& text, s
     if (!load_bridge()) return false;
     std::string body = "{\"source\":\"" + source + "\",\"target\":\"es\",\"text\":\"" + json_escape(text) + "\"}";
     if (body.size() > 8192) return false;
-    if (!g_http_session) {
-        HINTERNET created = WinHttpOpen(L"IA Traductora BGI/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
-            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-        if (!created) return false;
-        WinHttpSetTimeouts(created, 1500, 1500, 15000, 15000);
-        g_http_session = created;
+    HINTERNET session = nullptr;
+    {
+        std::lock_guard<std::mutex> guard(g_http_session_lock);
+        if (!g_http_session) {
+            HINTERNET created = WinHttpOpen(L"IA Traductora BGI/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+            if (!created) return false;
+            WinHttpSetTimeouts(created, 1500, 1500, 15000, 15000);
+            g_http_session = created;
+        }
+        session = g_http_session;
     }
-    HINTERNET connection = WinHttpConnect(g_http_session, L"127.0.0.1", g_port, 0);
+    HINTERNET connection = WinHttpConnect(session, L"127.0.0.1", g_port, 0);
     if (!connection) return false;
     HINTERNET request = WinHttpOpenRequest(connection, L"POST", L"/translate", nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
