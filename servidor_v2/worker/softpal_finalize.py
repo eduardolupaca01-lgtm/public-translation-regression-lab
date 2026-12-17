@@ -149,13 +149,15 @@ def _clean_candidate(source,translation):
         return None
     orig_symbols=_native_only(original)
     symbols=bytearray()
-    for i in range(len(candidate)):
+    i=0
+    while i<len(candidate):
         if candidate[i]>=128:
-            if i+1==len(candidate):return None
+            if i+1>=len(candidate):return None
             pair=candidate[i:i+2]
             if pair not in NATIVE.values():return None
-            if i>0 and candidate[i-1]>=128:continue
             symbols.extend(pair)
+            i+=2
+        else:i+=1
     if bytes(symbols)!=orig_symbols:return None
     return candidate
 
