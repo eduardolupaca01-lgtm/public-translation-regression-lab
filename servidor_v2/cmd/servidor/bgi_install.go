@@ -386,9 +386,16 @@ func bgiInspectInstall(root string) (string, error) {
 	if err != nil {
 		return "", errors.New("IA_BGI_ROOT_INVALIDO")
 	}
+	if _, err := visualNovelRegularDir(absolute); err != nil {
+		return "", errors.New("IA_BGI_ROOT_INVALIDO")
+	}
 	receipt, err := bgiReadReceipt(absolute)
 	if err != nil {
 		return "", err
+	}
+	gameRaw, err := visualNovelRegularNoLink(filepath.Join(absolute, receipt.GameEXE), bgiMaxExecutableBytes)
+	if err != nil || visualNovelSHA256(gameRaw) != receipt.GameSHA256 {
+		return "", errors.New("IA_BGI_JUEGO_MODIFICADO")
 	}
 	launcher, err := visualNovelRegularNoLink(filepath.Join(absolute, bgiLauncherName), 16<<20)
 	if err != nil || visualNovelSHA256(launcher) != receipt.LauncherSHA256 {
