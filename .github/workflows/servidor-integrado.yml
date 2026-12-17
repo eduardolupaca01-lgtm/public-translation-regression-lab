@@ -102,7 +102,6 @@ jobs:
           python tools/flash_ra_glyph_build.py
           node --test worker/visual_novel_live.test.cjs
           python -m unittest discover -s tests -p 'test_visual_novel*.py' -v
-          python -m unittest discover -s tests -p 'test_bgi*.py' -v
           python -m unittest discover -s tests -p 'test_siglus*.py'
           python -m unittest discover -s tests -p 'test_pack_siglus_assets.py'
           python -m unittest discover -s tests -p 'test_flash_ra16.py'
@@ -203,6 +202,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
           python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
           if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
+      - name: Test BGI worker profile after OPUS dependencies are installed
+        shell: pwsh
+        run: |
+          python -m unittest discover -s servidor_v2/tests -p 'test_bgi*.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "IA_BGI_WORKER_PROFILE_TEST_FAIL" }
       - name: Build and verify dedicated Siglus worker with isolated CT2 4.8.3 runtime
         shell: pwsh
         run: |
