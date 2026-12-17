@@ -46,6 +46,19 @@ jobs:
           } finally { Pop-Location }
           "IA_BGI_LIVE_HOOK=$hook" >> $env:GITHUB_ENV
           "IA_BGI_LIVE_PROBE=$probe" >> $env:GITHUB_ENV
+      - name: Compose native-compatible engine test sources
+        shell: pwsh
+        working-directory: servidor_v2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/apply_flash_ra16.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_BGI_SHARED_PROFILE_COMPOSE_FAILED" }
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python tools/apply_visual_novel_pack.py
+          python tools/apply_bgi_worker.py
+          python tools/apply_bgi_pack.py
+          if ($LASTEXITCODE -ne 0) { throw "IA_BGI_TEST_PROFILE_COMPOSE_FAILED" }
       - name: Test native GDI and scenario OPUS bridge without game modification
         shell: pwsh
         working-directory: servidor_v2
