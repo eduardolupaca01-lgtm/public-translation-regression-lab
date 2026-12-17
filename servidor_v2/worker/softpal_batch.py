@@ -300,21 +300,39 @@ def live_translate(raw, translate, memory, quality):
     """Translate the visible dialogue, not a serialized VM instruction.
     The renderer is external and accepts Unicode; native byte limits do not apply.
     """
-    original = raw.decode("cp932", "strict")
-    # The browser-style <br> in the English edition is literal text metadata.
-    # No control sequence is ever written back to the game.
-    original = re.sub(r"(?i)<br\s*/?>", " ", original)
-    original = re.sub(r"[\x00-\x1f]", " ", original)
-    original = re.sub(r"\s+", " ", original).strip()
+    decoded = raw.decode("cp932", "strict")
+    def normalize(value):
+        value=re.sub(r"(?i)<br\s*/?>", " ", value)
+        value=re.sub(r"[\x00-\x1f]", " ", value)
+        return re.sub(r"\s+", " ", value).strip()
+    original=normalize(decoded)
     if not original or len(original)>512:
         return None
-    # Use both existing cache key conventions before inferring.
-    keys = [hashlib.sha256((marker+original).encode("utf8")).hexdigest()
-            for marker in ("en\\0","en\0")]
-    for key in keys:
-        output=memory.get(key,"en",original)
-        if output and output.strip()!=original and not quality("en",original,output):
-            return output.strip()
+    def keys_for(text):
+        return [hashlib.sha256((marker+text).encode("utf8")).hexdigest()
+                for marker in ("en\\0","en\0")]
+    def cached(text):
+        for key in keys_for(text):
+            output=memory.get(key,"en",text)
+            if output and output.strip()!=text and not quality("en",text,output):
+                return output.strip()
+        return None
+    keys=keys_for(original)
+    # Reuse earlier native/cache rows, including complete authored fragments;
+    # do not display a half-translated line when any fragment is missing.
+    for variant in dict.fromkeys((original,decoded.strip())):
+        hit=cached(variant)
+        if hit:
+            return normalize(hit)
+    fragments=[normalize(part) for part in re.split(r"(?i)<br\s*/?>|[\r\n]+",decoded)]
+    fragments=[part for part in fragments if part]
+    if len(fragments)>1:
+        hits=[cached(part) for part in fragments]
+        if all(hits):
+            output=" ".join(hits)
+            if not quality("en",original,output):
+                memory.put(keys[0],"en",original,output)
+                return output
     output = translate("en",original)
     if not isinstance(output,str) or not output.strip() or len(output)>2048 or quality("en",original,output):
         return None

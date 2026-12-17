@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -19,6 +20,7 @@ from softpal_batch import atomic_json
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--worker",type=Path,required=True)
+    parser.add_argument("--models",type=Path)
     args=parser.parse_args()
     fixture=PublishTests("test_commit_updates_only_referenced_script_words")
     fixture.setUp()
@@ -29,6 +31,8 @@ def main():
         side=root/"IA Traductora"/".local"/"SoftPAL"
         engine=side/"engine"
         engine.mkdir()
+        if args.models is not None:
+            shutil.copytree(args.models.resolve(strict=True),engine/"models")
         target=engine/"IATraductora.exe"
         shutil.copy2(args.worker.resolve(strict=True),target)
         cache=side/"cache"
@@ -43,7 +47,9 @@ def main():
         batch=side/"batch"
         status=batch/"worker.status"
         originals=[(root/"data"/name,(root/"data"/name).read_bytes()) for name in ("script.src","TEXT.DAT")]
-        child=subprocess.Popen([sys.executable,"-c","import time; time.sleep(90)"])
+        if args.models is not None:
+            lines.append(("Thank you for your help.",None))
+        child=subprocess.Popen([sys.executable,"-c","import time; time.sleep(180)"])
         mutex="Local\\IA_SOFTPAL_GAME_"+hashlib.sha256(str(root.resolve()).lower().encode()).hexdigest()[:24]
         worker=subprocess.Popen([str(target),"--softpal-prepare-root",str(root),
             "--softpal-game-pid",str(child.pid),"--softpal-mutex",mutex,
@@ -52,7 +58,7 @@ def main():
             raw=original.encode()
             ident=hashlib.sha256(raw).hexdigest()
             atomic_json(batch/"live.request.json",{"schema":"ia-softpal-live-request-v1","id":ident,"raw_b64":base64.b64encode(raw).decode()})
-            deadline=time.monotonic()+35
+            deadline=time.monotonic()+60
             while time.monotonic()<deadline:
                 if worker.poll() is not None:
                     raise RuntimeError(f"frozen live worker ended early: {worker.returncode} {status.read_text() if status.exists() else ''}")
@@ -61,7 +67,12 @@ def main():
                     try:result=json.loads(result_file.read_text("utf8"))
                     except (OSError,ValueError):result={}
                     if result.get("id")==ident:
-                        assert result.get("status")=="translated" and result.get("text")==expected, result.get("status")
+                        assert result.get("status")=="translated", result.get("status")
+                        actual=result.get("text","")
+                        if expected is not None:
+                            assert actual==expected
+                        else:
+                            assert re.search(r"\b(gracias|agradezco|agradecemos|ayuda|asistencia)\b",actual,re.I), "new dialogue failed actual OPUS inference"
                         break
                 time.sleep(.1)
             else:raise RuntimeError("frozen live worker did not return a current dialogue")
@@ -71,6 +82,13 @@ def main():
         for path,data in originals:
             assert path.read_bytes()==data, "native scenario changed"
         print("IA_SOFTPAL_FROZEN_LIVE_TWO_DIALOGUES_WITHOUT_RESTART")
+        if args.models is not None:
+            db=sqlite3.connect(cache/"translation-memory-v2.sqlite3")
+            try:
+                assert db.execute("SELECT COUNT(*) FROM translations WHERE original=?",("Thank you for your help.",)).fetchone()[0]==1
+            finally:
+                db.close()
+            print("IA_SOFTPAL_FROZEN_LIVE_REAL_OPUS_CACHE_MISS_TRANSLATED")
     finally:
         for proc in (child,worker):
             if proc is not None and proc.poll() is None:

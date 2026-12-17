@@ -61,6 +61,15 @@ class SoftpalBatchTests(unittest.TestCase):
         self.assertEqual((self.root/"data"/"TEXT.DAT").read_bytes(),self.text)
         self.assertEqual((self.root/"data"/"script.src").read_bytes(),self.script)
 
+    def test_live_uses_all_cached_fragments_before_loading_model(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        for en,es in (("Open the","Abre la"),("door.","puerta.")):
+            key=hashlib.sha256(("en\\0"+en).encode()).hexdigest()
+            memory.put(key,"en",en,es)
+        def unavailable(*args):
+            self.fail("should reuse complete cached fragments")
+        self.assertEqual(live_translate(b"Open the <br> door.",unavailable,memory,lambda *args:None),"Abre la puerta.")
+
     def test_live_dialogue_handles_long_records_and_markup(self):
         memory=Memory(self.root,namespace="SoftPAL")
         seen=[]

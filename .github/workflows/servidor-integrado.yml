@@ -217,6 +217,14 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python servidor_v2/tests/probe_softpal_frozen_cache.py --worker dist/IATraductora.exe
           if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_CACHE_NO_APLICA_TRADUCCION_REAL" }
+      - name: Prove SoftPAL live mode translates cached AND new dialogue without reopening
+        if: github.ref_name == 'feature/engine-11-softpal'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $models=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models"
+          python servidor_v2/tests/probe_softpal_frozen_live.py --worker dist/IATraductora.exe --models $models
+          if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_LIVE_REAL_OPUS_FAILED" }
       - name: Test BGI worker profile after OPUS dependencies are installed
         shell: pwsh
         run: |

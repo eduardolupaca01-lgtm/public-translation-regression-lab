@@ -115,6 +115,7 @@ type liveSession struct{
     lastCandidate,requestID,display,renderedID string
     captured,translated,shown,failed int
     status string
+    nativeFiles string
     window uintptr
     enabled bool
     ticks int
@@ -122,7 +123,7 @@ type liveSession struct{
 var live *liveSession
 
 func openSoftpalLive(root string,rc receipt,pid uint32)*liveSession{
-    l:=&liveSession{enabled:true,status:"Esperando el motor SoftPAL"}
+    l:=&liveSession{enabled:true,status:"Esperando el motor SoftPAL",nativeFiles:"verified-at-start"}
     if rc.GameSHA!=liveGameSHA{
         l.status="Edición sin perfil de lectura; juego original"
         return l
@@ -161,7 +162,7 @@ func (l *liveSession) close(){
 func (l *liveSession) diagnostic(){
     _=liveJSON(filepath.Join(sideDir,"batch","live.status.json"),map[string]any{
         "schema":"ia-softpal-live-status-v1","captured":l.captured,"translated_results":l.translated,"subtitle_presentations":l.shown,"failed":l.failed,
-        "status":l.status,"native_files":"unchanged"})
+        "status":l.status,"native_files":l.nativeFiles})
 }
 func(l *liveSession) poll(){
     if l.handle==0{return}

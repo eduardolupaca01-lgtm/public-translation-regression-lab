@@ -720,6 +720,11 @@ func run()error{
         _=saveSoftpalSessionNamed(rec,"game.last-error.json")
         writeSoftpalCacheCode("IA_SOFTPAL_JUEGO_SALIDA_ANORMAL")
     }
+    scriptAfter,scriptErr:=hashFile(filepath.Join(root,"data","script.src"),32<<20)
+    textAfter,textErr:=hashFile(filepath.Join(root,"data","TEXT.DAT"),32<<20)
+    if scriptErr==nil&&textErr==nil&&scriptAfter==rc.OriginalScript&&textAfter==rc.OriginalText{
+        live.nativeFiles="verified-unchanged-at-exit"
+    }else{live.nativeFiles="changed-or-unreadable-at-exit"}
     live.diagnostic()
     _=saveSoftpalSession(rec)
     return nil
