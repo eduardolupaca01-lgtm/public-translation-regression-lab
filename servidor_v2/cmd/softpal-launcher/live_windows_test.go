@@ -24,8 +24,12 @@ func testLiveFixture(base uint32,write func(uint32,[]byte))([]byte,[]byte,uint32
     ptr:=func(address,val uint32){var b [4]byte;binary.LittleEndian.PutUint32(b[:],val);write(address,b[:])}
     ptr(pal+0x30aca70,glob);ptr(glob+0x2bc,root);ptr(root+0x1c,node)
     ptr(node,ctx);ptr(node+4,0x11e19c);ptr(node+0x24,node)
-    ptr(ctx+0xc17fc,tp);ptr(ctx+0xc1804,sp)
-    ptr(ctx+0xc180c,uint32(len(table)));ptr(ctx+0xc1814,uint32(len(script)))
+    ptr(node+0x14,base+0x3500);write(base+0x3500,[]byte("CTaskAdv\x00"))
+    // File.dat and Mem.dat are deliberately distinct; the dialogue table
+    // lives at +4 of the resource block and script has its own struct.
+    ptr(ctx+0xc17fc,base+0xd2000);ptr(ctx+0xc1804,base+0xd3000)
+    ptr(ctx+0xc1800,tp);ptr(ctx+0xc1810,uint32(len(table)))
+    ptr(ctx+0xc7a6c,sp);ptr(ctx+0xc7a70,uint32(len(script)))
     write(tp,table);write(sp,script)
     ptr(ctx+8,1);ptr(ctx+0x14,1);ptr(ctx+0x1c,0x10001)
     write(ctx+0x208,[]byte("How are you?\x00"))
@@ -40,6 +44,8 @@ func TestSoftpalLiveFixtureReadOnly(t *testing.T){
     if got:=string(liveDialogue(read,ctx,table));got!="How are you?"{t.Fatalf("dialogue=%q",got)}
     write(ctx+0x208,[]byte("A dynamic line.\x00"))
     if got:=string(liveDialogue(read,ctx,table));got!="A dynamic line."{t.Fatal("stale dialogue",got)}
+    write(ctx+0x1c,[]byte{2,0,1,0})
+    if got:=string(liveDialogue(read,ctx,table));got!="A dynamic line."{t.Fatal("completed dialogue must stay visible",got)}
     write(ctx+0x1c,[]byte{0,0,0,0})
     if liveDialogue(read,ctx,table)!=nil{t.Fatal("inactive renderer should not show stale text")}
     table[0]^=1

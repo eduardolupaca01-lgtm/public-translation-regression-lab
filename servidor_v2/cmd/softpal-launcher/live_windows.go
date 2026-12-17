@@ -47,14 +47,18 @@ func liveContext(read liveRead,palBase uint32,script,table []byte)uint32{
         seen[at]=true
         node:=read(at,0x28)
         if len(node)!=0x28{continue}
-        if liveU32(node,4)==0x11e19c{
+        if liveU32(node,4)==0x11e19c&&bytes.Equal(read(liveU32(node,0x14),9),[]byte("CTaskAdv\x00")){
             ctx:=liveU32(node,0)
             if ctx>=0x10000{
-                resources:=read(ctx+0xc17fc,0x1c)
-                tp,sp:=liveU32(resources,0),liveU32(resources,8)
+                // The loader keeps File.dat, Text.dat, Mem.dat and Point.dat
+                // in separate fields. Script.src has its own loader struct.
+                // The Text.dat consumer dereferences field +4 of the former.
+                textResource:=read(ctx+0xc17fc,0x1c)
+                scriptResource:=read(ctx+0xc7a6c,8)
+                tp,sp:=liveU32(textResource,4),liveU32(scriptResource,0)
                 if tp>=0x10000&&sp>=0x10000&&
-                    liveU32(resources,0x10)==uint32(len(table))&&
-                    liveU32(resources,0x18)==uint32(len(script))&&
+                    liveU32(textResource,0x14)==uint32(len(table))&&
+                    liveU32(scriptResource,4)==uint32(len(script))&&
                     bytes.Equal(read(tp,64),table[:64])&&
                     bytes.Equal(read(sp,64),script[:64]){return ctx}
             }
@@ -69,7 +73,9 @@ func liveContext(read liveRead,palBase uint32,script,table []byte)uint32{
 func liveDialogue(read liveRead,ctx uint32,table []byte)[]byte{
     if ctx==0{return nil}
     b:=read(ctx,0x30c)
-    if len(b)!=0x30c||liveU32(b,8)==0||liveU32(b,0x14)==0||liveU32(b,0x1c)&1==0{return nil}
+    // Native renderer changes low flag 1 (animating) to 2 (waiting)
+    // when the characters finish appearing. Both states remain visible.
+    if len(b)!=0x30c||liveU32(b,8)==0||liveU32(b,0x14)==0||liveU32(b,0x1c)&3==0{return nil}
     raw:=b[0x208:0x30c]
     end:=bytes.IndexByte(raw,0)
     if end<1||end>256{return nil}
@@ -162,7 +168,7 @@ func (l *liveSession) close(){
 func (l *liveSession) diagnostic(){
     _=liveJSON(filepath.Join(sideDir,"batch","live.status.json"),map[string]any{
         "schema":"ia-softpal-live-status-v1","captured":l.captured,"translated_results":l.translated,"subtitle_presentations":l.shown,"failed":l.failed,
-        "status":l.status,"native_files":l.nativeFiles})
+        "status":l.status,"pal_verified":l.palBase!=0,"scenario_verified":l.context!=0,"native_files":l.nativeFiles})
 }
 func(l *liveSession) poll(){
     if l.handle==0{return}
@@ -177,7 +183,11 @@ func(l *liveSession) poll(){
         if l.context==0{l.status="Esperando escenario nativo"}
     }
     raw:=liveDialogue(l.read,l.context,l.table)
-    if len(raw)==0{l.lastCandidate="";l.requestID="";l.display="";l.renderedID="";return}
+    if len(raw)==0{
+        l.lastCandidate="";l.requestID="";l.display="";l.renderedID=""
+        if l.context!=0{l.status="Escenario verificado; esperando diálogo activo"}
+        return
+    }
     candidate:=string(raw)
     if candidate!=l.lastCandidate{
         l.lastCandidate=candidate;l.requestID="";l.display="";l.renderedID="";return
