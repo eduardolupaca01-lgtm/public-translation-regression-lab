@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net/http"
 	"errors"
 	"fmt"
 	"os"
@@ -96,6 +98,7 @@ var (
 	procResumeThread = kernel32.NewProc("ResumeThread")
 	procTerminateProcess = kernel32.NewProc("TerminateProcess")
 	procGetExitCodeProcess = kernel32.NewProc("GetExitCodeProcess")
+	procOpenProcess = kernel32.NewProc("OpenProcess")
 	procGetModuleHandle = kernel32.NewProc("GetModuleHandleW")
 	procGetProcAddress = kernel32.NewProc("GetProcAddress")
 	procMessageBox = user32.NewProc("MessageBoxW")
@@ -329,6 +332,12 @@ func validateARC(path string) bool {
 }
 
 func launchGame(game, root, worker, hook, statusPath, bridgePath, logPath string) error {
+	// The previous PyInstaller child may have exited and removed bridge.json,
+	// leaving its last READY status behind. Never consume a stale READY marker.
+	if err := resetBGIStartupStatus(statusPath); err != nil {
+		return err
+	}
+	workerLaunchStart := time.Now()
 	game16, err := syscall.UTF16PtrFromString(game)
 	if err != nil {
 		return errors.New("IA_BGI_RUTA_JUEGO_INVALIDA")
@@ -433,7 +442,7 @@ func launchGame(game, root, worker, hook, statusPath, bridgePath, logPath string
 	workerPID := workerCommand.Process.Pid
 	go func() { _ = workerCommand.Wait() }()
 
-	if err := waitForWorker(statusPath, bridgePath, workerPID, 300*time.Second); err != nil {
+	if err := waitForWorker(statusPath, bridgePath, workerPID, workerLaunchStart, 300*time.Second); err != nil {
 		procTerminateProcess.Call(uintptr(process.Process), 1)
 		return err
 	}
@@ -461,14 +470,93 @@ func launchGame(game, root, worker, hook, statusPath, bridgePath, logPath string
 	return nil
 }
 
-func waitForWorker(statusPath, bridgePath string, workerPID int, timeout time.Duration) error {
+// resetBGIStartupStatus takes ownership only of the status file created by the
+// BGI installer. The worker atomically replaces it with a fresh startup result.
+func resetBGIStartupStatus(path string) error {
+	raw, err := readLimited(path, 1024)
+	if err != nil { return errors.New("IA_BGI_DIAGNOSTICO_INVALIDO") }
+	if string(raw) != "IA_BGI_NO_INICIADO" {
+		var previous struct {
+			Schema string `json:"schema"`
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(raw, &previous) != nil ||
+			previous.Schema != "ia-traductora-startup-v1" ||
+			len(previous.Code) < 4 || len(previous.Code) > 90 ||
+			!strings.HasPrefix(previous.Code, "IA_") {
+			return errors.New("IA_BGI_DIAGNOSTICO_AJENO")
+		}
+	}
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil { return errors.New("IA_BGI_DIAGNOSTICO_NO_DISPONIBLE") }
+	_, writeErr := out.Write([]byte("IA_BGI_NO_INICIADO"))
+	if writeErr == nil { writeErr = out.Sync() }
+	closeErr := out.Close()
+	if writeErr != nil || closeErr != nil {
+		return errors.New("IA_BGI_DIAGNOSTICO_NO_ACTUALIZADO")
+	}
+	return nil
+}
+
+func bgiProcessAlive(pid int) bool {
+	if pid <= 0 { return false }
+	handle, _, _ := procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
+	if handle == 0 { return false }
+	defer procClose.Call(handle)
+	var code uint32
+	ok, _, _ := procGetExitCodeProcess.Call(handle, uintptr(unsafe.Pointer(&code)))
+	return ok != 0 && code == 259
+}
+
+func validateBGIWorkerBridge(path string, launchedAt time.Time) error {
+	raw, err := readLimited(path, 4096)
+	if err != nil { return errors.New("IA_BGI_SESION_INVALIDA") }
+	var session bridge
+	if json.Unmarshal(raw, &session) != nil ||
+		session.Schema != "ia-traductora-bridge-v1" || !validSHA(session.Token) ||
+		session.Port <= 0 || session.Port > 65535 ||
+		session.PID <= 0 || !bgiProcessAlive(session.PID) ||
+		session.StartUnix < launchedAt.Add(-15*time.Second).Unix() ||
+		session.StartUnix > time.Now().Add(30*time.Second).Unix() {
+		return errors.New("IA_BGI_SESION_INVALIDA")
+	}
+	// PyInstaller --onefile has a parent bootstrap PID and a separate Python
+	// child PID. The bridge records the child PID, not exec.Cmd.Process.Pid.
+	// Prove possession of the fresh token with the actual local worker endpoint.
+	client := &http.Client{
+		Timeout: 2*time.Second,
+		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequest(http.MethodGet,
+		fmt.Sprintf("http://127.0.0.1:%d/status", session.Port), nil)
+	if err != nil { return errors.New("IA_BGI_SESION_INVALIDA") }
+	req.Header.Set("X-IA-Token", session.Token)
+	response, err := client.Do(req)
+	if err != nil { return errors.New("IA_BGI_SESION_INVALIDA") }
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK { return errors.New("IA_BGI_SESION_INVALIDA") }
+	var reply struct {
+		Schema string `json:"schema"`
+		Active bool `json:"active"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&reply); err != nil ||
+		reply.Schema != "ia-traductora-bridge-v1" || !reply.Active {
+		return errors.New("IA_BGI_SESION_INVALIDA")
+	}
+	return nil
+}
+
+func waitForWorker(statusPath, bridgePath string, bootstrapPID int, launchedAt time.Time, timeout time.Duration) error {
+	_ = bootstrapPID // PyInstaller's bootstrap PID is NOT the HTTP worker PID.
 	deadline := time.Now().Add(timeout)
+	var readySeen time.Time
 	for time.Now().Before(deadline) {
 		statusRaw, statusErr := readLimited(statusPath, 1024)
 		if statusErr == nil {
 			var status struct {
-				Schema string "json:\"schema\""
-				Code string "json:\"code\""
+				Schema string `json:"schema"`
+				Code string `json:"code"`
 			}
 			if json.Unmarshal(statusRaw, &status) == nil && status.Schema == "ia-traductora-startup-v1" {
 				if strings.HasPrefix(status.Code, "IA_BGI_") &&
@@ -476,19 +564,18 @@ func waitForWorker(statusPath, bridgePath string, workerPID int, timeout time.Du
 					return errors.New(status.Code)
 				}
 				if status.Code == "IA_BGI_SESSION_READY" {
-					raw, err := readLimited(bridgePath, 4096)
-					var session bridge
-					if err != nil || json.Unmarshal(raw, &session) != nil ||
-						session.Schema != "ia-traductora-bridge-v1" || !validSHA(session.Token) ||
-						session.Port <= 0 || session.Port > 65535 || session.PID != workerPID ||
-						session.StartUnix <= 0 {
+					if err := validateBGIWorkerBridge(bridgePath, launchedAt); err == nil {
+						return nil
+					}
+					if readySeen.IsZero() { readySeen = time.Now() }
+					// Allow a brief atomic status/bridge race, not a five-minute hang.
+					if time.Since(readySeen) >= 5*time.Second {
 						return errors.New("IA_BGI_SESION_INVALIDA")
 					}
-					return nil
 				}
 			}
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(250*time.Millisecond)
 	}
 	return errors.New("IA_BGI_WORKER_TIMEOUT")
 }
