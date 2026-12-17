@@ -40,6 +40,7 @@ const(
     iaWMSiglusDone=0x800C
     iaWMVisualNovelDone=0x800D
     iaWMBGIDone=0x800E
+    iaWMSoftpalDone=0x800F
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -206,8 +207,9 @@ type iaUI struct{
     bgiFile,bgiLogText,bgiResult string
     softpalBtn uintptr
     softpalActive bool
+    softpalReady,softpalInstalled bool
     softpalInfo,softpalInput,softpalBrowse,softpalInstall,softpalCheck,softpalRestore,softpalLogs,softpalStatus uintptr
-    softpalFile,softpalLogText string
+    softpalFile,softpalLogText,softpalResult,softpalProgress string
     srpgActive bool
     srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
     srpgFile,srpgLogText,srpgResult string
@@ -719,6 +721,10 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.softpalBrowse&&ui.softpalActive&&!ui.busy{iaSoftpalSelect(ui)}
         case iaCmdSoftpalStatus:
             if lparam==ui.softpalCheck&&ui.softpalActive&&!ui.busy{iaSoftpalStatus(ui)}
+        case iaCmdSoftpalInstall:
+            if lparam==ui.softpalInstall&&ui.softpalActive&&!ui.busy{iaSoftpalBegin(ui,false)}
+        case iaCmdSoftpalRestore:
+            if lparam==ui.softpalRestore&&ui.softpalActive&&!ui.busy{iaSoftpalBegin(ui,true)}
         case iaCmdRenpyBrowse:
             if lparam==ui.renpyBrowse&&ui.renpyActive&&!ui.busy{iaRenpySelect(ui)}
         case iaCmdRenpyInstall:
@@ -888,6 +894,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         return 0
     case 0x0113: // WM_TIMER: RenPy progress only
         if wparam==0x5245{iaRenpyTick(ui);return 0}
+        if wparam==0x5350{iaSoftpalTick(ui);return 0}
     case iaWMUnityRADone:
         iaUnityRAFinish(ui);return 0
     case iaWMFlashDone:
@@ -902,6 +909,9 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         iaSiglusFinish(ui);return 0
     case iaWMBGIDone:
         iaBGIFinish(ui)
+        return 0
+    case iaWMSoftpalDone:
+        iaSoftpalFinish(ui)
         return 0
     case iaWMVisualNovelDone:
         ui.busy=false
