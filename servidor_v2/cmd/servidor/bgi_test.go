@@ -99,6 +99,7 @@ func TestBGIRequiresEngineTextHookAndArchiveMarkers(t *testing.T) {
 	}
 
 	raw = bgiTestPE()
+	clear(raw[0x100:])
 	copy(raw[0x100:], "Ethornell - Buriko General Interpreter")
 	if err := os.WriteFile(exe, raw, 0600); err != nil { t.Fatal(err) }
 	// No TextOutA import marker.
