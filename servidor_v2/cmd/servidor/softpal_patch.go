@@ -108,11 +108,16 @@ func softpalAsciiSpanish(value string) (string,bool) {
         case '…':out.WriteString("...");continue
         }
         if r>=32&&r<=126 {out.WriteByte(byte(r));continue}
-        if i:=strings.IndexRune(accented,r);i>=0 {
-            if i>=len(plain){return "",false}
-            out.WriteByte(plain[i])
-            continue
+        found:=false
+        for i,accent:=range []rune(accented) {
+            if accent==r {
+                if i>=len(plain){return "",false}
+                out.WriteByte(plain[i])
+                found=true
+                break
+            }
         }
+        if found {continue}
         return "",false
     }
     return out.String(),true
