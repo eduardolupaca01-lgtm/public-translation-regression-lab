@@ -510,6 +510,12 @@ func run()error{
     exe,e:=os.Executable()
     if e!=nil{return e}
     root:=filepath.Dir(exe)
+    // The launcher itself must not keep the game directory as its current
+    // working directory after the game exits; every game/worker path below
+    // is absolute and the child game receives Dir=root explicitly.
+    if e:=os.Chdir(os.TempDir());e!=nil{
+        return fmt.Errorf("IA_SOFTPAL_TEMPORAL_NO_DISPONIBLE")
+    }
     rc,game,e:=verify(root)
     if e!=nil{return e}
     mutexName,e=gameMutexName(root)
