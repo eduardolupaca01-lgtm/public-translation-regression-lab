@@ -17,6 +17,7 @@ from softpal_finalize import (
     _clean_candidate, _pac_scenario, _relocation, _regular, _sha,
     _write_exclusive, _atomic_json, _fail,
 )
+from softpal_batch import convert_one
 
 SCHEMA="ia-softpal-install-v1"
 MAX_ROWS=100000
@@ -113,6 +114,19 @@ def cached_plan(root,engine):
         try:word=source.decode("cp932","strict")
         except UnicodeError:continue
         translation=cache.get(word)
+        if translation is None:
+            # SoftPAL stores authored <br> and decorative glyphs inside ONE
+            # scenario record, but OPUS caches the linguistic segments
+            # independently. Reassemble from cached parts WITHOUT invoking
+            # a translation model or waiting for a full 8093-line pass.
+            def cache_miss(lang,text):
+                raise RuntimeError("IA_SOFTPAL_CACHE_MISS")
+            translation=convert_one(
+                word,cache_miss,
+                lambda key,lang,text:cache.get(text),
+                lambda key,lang,text,output:None,
+                lambda lang,text,output:None,
+            )
         if translation is None:continue
         rendered=_clean_candidate(source,translation)
         if rendered is None:continue
