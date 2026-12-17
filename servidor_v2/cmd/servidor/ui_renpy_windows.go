@@ -33,7 +33,7 @@ func iaRefreshRenpy(ui *iaUI){
  }
 }
 func iaRefreshEngineMenu(ui *iaUI) {
-    for _,handle:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn}{
+    for _,handle:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn,ui.bgiBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn}{
         if handle==0{continue}
         iaShowWindow.Call(handle,5)
         iaInvalidateRect.Call(handle,0,1)
@@ -55,6 +55,7 @@ func iaSwitchProgram(ui *iaUI,section int){
     ui.srpgActive=section==6
     ui.siglusActive=section==7
     ui.visualNovelActive=section==8
+    ui.bgiActive=section==9
     show:=func(h uintptr,visible bool){
         if h==0{return}
         v:=uintptr(0)
@@ -70,6 +71,7 @@ func iaSwitchProgram(ui *iaUI,section int){
     for _,h:=range []uintptr{ui.srpgInfo,ui.srpgInput,ui.srpgBrowse,ui.srpgInstall,ui.srpgCheck,ui.srpgLogs,ui.srpgStatus,ui.srpgRestore}{show(h,section==6)}
     for _,h:=range []uintptr{ui.siglusInfo,ui.siglusInput,ui.siglusBrowse,ui.siglusInstall,ui.siglusStatusBtn,ui.siglusRestore,ui.siglusLogs,ui.siglusStatus}{show(h,section==7)}
     for _,h:=range []uintptr{ui.visualNovelInfo,ui.visualNovelInput,ui.visualNovelBrowse,ui.visualNovelInstall,ui.visualNovelCheck,ui.visualNovelRestore,ui.visualNovelLogs,ui.visualNovelStatus}{show(h,section==8)}
+    for _,h:=range []uintptr{ui.bgiInfo,ui.bgiInput,ui.bgiBrowse,ui.bgiInspect,ui.bgiInstall,ui.bgiCheck,ui.bgiRestore,ui.bgiLogs,ui.bgiStatus}{show(h,section==9)}
     if ui.sectionLabel!=0{iaSet(ui.sectionLabel,iaEngineSectionName(section))}
     iaRefreshEngineMenu(ui)
     iaRefreshRPGActions(ui)
@@ -81,7 +83,8 @@ func iaSwitchProgram(ui *iaUI,section int){
     iaRefreshSRPG(ui)
     iaRefreshSiglus(ui)
     iaRefreshVisualNovel(ui)
-    for _,h:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn,ui.hwnd}{
+    iaRefreshBGI(ui)
+    for _,h:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn,ui.bgiBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn,ui.hwnd}{
         if h!=0{iaInvalidateRect.Call(h,0,1)}
     }
 }
