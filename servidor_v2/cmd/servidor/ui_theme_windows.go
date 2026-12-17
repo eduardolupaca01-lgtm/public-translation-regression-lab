@@ -304,4 +304,4 @@ func iaIsBGIButton(id int) bool {
 	return id==iaCmdBGIBrowse || id==iaCmdBGIInspect || id==iaCmdBGIInstall || id==iaCmdBGIStatus || id==iaCmdBGIRestore
 }
 
-func iaIsVisualNovelButton(id int) bool { return id==iaCmdVisualNovelBrowse || id==iaCmdVisualNovelInspect || id==iaCmdVisualNovelInstall || id==iaCmdVisualNovelStatus || id==iaCmdVisualNovelRestore || iaIsBGIButton(id) }
+func iaIsVisualNovelButton(id int) bool { return id==iaCmdVisualNovelBrowse || id==iaCmdVisualNovelInspect || id==iaCmdVisualNovelInstall || id==iaCmdVisualNovelStatus || id==iaCmdVisualNovelRestore }
