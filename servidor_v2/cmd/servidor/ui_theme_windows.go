@@ -110,6 +110,7 @@ func iaNavigationCaption(id int) (string, bool) {
     case iaCmdMenuSiglus: return "SIGLUS", true
     case iaCmdMenuVisualNovel: return "VISUAL NOVEL", true
     case iaCmdMenuBGI: return "BGI", true
+    case iaCmdMenuSoftpal: return "SOFTPAL", true
     case iaCmdMenuMore: return "+", true
     default: return "", false
     }
@@ -120,7 +121,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
     switch id {
     case iaCmdMenuRenpy: return ui.renpyActive
     case iaCmdMenuRPG:
-        return !ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive&&!ui.bgiActive
+        return !ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive&&!ui.bgiActive&&!ui.softpalActive
     case iaCmdMenuWEB: return ui.webActive
     case iaCmdMenuGodot: return ui.godotActive
     case iaCmdMenuUnity: return ui.unityRAActive
@@ -129,6 +130,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
     case iaCmdMenuSiglus: return ui.siglusActive
     case iaCmdMenuVisualNovel: return ui.visualNovelActive
     case iaCmdMenuBGI: return ui.bgiActive
+    case iaCmdMenuSoftpal: return ui.softpalActive
     default: return false
     }
 }
@@ -136,13 +138,13 @@ func iaNavigationActive(id int, ui *iaUI) bool {
 
 func iaApplyControlFont(window uintptr,klass string,id int,title string){
     var font=iaThemeFontNormal
-    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)||id==iaCmdMenuBGI||iaIsBGIButton(id){
+    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)||id==iaCmdMenuBGI||iaIsBGIButton(id)||id==iaCmdMenuSoftpal||(id>=iaCmdSoftpalBrowse&&id<=iaCmdSoftpalRestore){
         font=iaThemeFontButton
     }
     if klass=="STATIC"&&font!=0{
         font=iaThemeFontBold
         if title=="Servidor"||title=="Servidor FLASH RA16"{font=iaThemeFontTitle}
-        if title=="RPG"||title=="REN'PY"||title=="UNITY"||title=="FLASH"||title=="SRPG"||title=="SIGLUS"||title=="VISUAL NOVEL"||title=="BGI"{font=iaThemeFontSection}
+        if title=="RPG"||title=="REN'PY"||title=="UNITY"||title=="FLASH"||title=="SRPG"||title=="SIGLUS"||title=="VISUAL NOVEL"||title=="BGI"||title=="SOFTPAL"{font=iaThemeFontSection}
         if title=="Listo para instalar el traductor."||title=="Listo para seleccionar un juego WEB."{font=iaThemeFontNormal}
     }
     if font!=0{iaSendMessage.Call(window,iaWMSetFont,font,1)}
@@ -176,14 +178,14 @@ func iaColorControl(device,window uintptr)uintptr{
         iaSetTextColor.Call(device,iaRGB(255,255,255))
         return iaThemeBrushHeader
     }
-    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.godotStatus||window==ui.unityRAStatus||window==ui.flashStatus||window==ui.srpgStatus||window==ui.siglusStatus||window==ui.visualNovelStatus||window==ui.bgiStatus{
+    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.godotStatus||window==ui.unityRAStatus||window==ui.flashStatus||window==ui.srpgStatus||window==ui.siglusStatus||window==ui.visualNovelStatus||window==ui.bgiStatus||window==ui.softpalStatus{
         iaSetTextColor.Call(device,iaRGB(6,53,128))
         return iaThemeBrushStatus
     }
     if window==ui.input||window==ui.logs||window==ui.webInput||window==ui.webLogs||
         window==ui.renpyInput||window==ui.renpyLogs||window==ui.godotInput||window==ui.godotLogs||
         window==ui.unityRAInput||window==ui.unityRALogs||window==ui.flashInput||window==ui.flashLogs||
-        window==ui.srpgInput||window==ui.srpgLogs||window==ui.siglusInput||window==ui.siglusLogs||window==ui.visualNovelInput||window==ui.visualNovelLogs||window==ui.bgiInput||window==ui.bgiLogs{
+        window==ui.srpgInput||window==ui.srpgLogs||window==ui.siglusInput||window==ui.siglusLogs||window==ui.visualNovelInput||window==ui.visualNovelLogs||window==ui.bgiInput||window==ui.bgiLogs||window==ui.softpalInput||window==ui.softpalLogs{
         iaSetTextColor.Call(device,iaRGB(19,42,75))
         return iaThemeBrushWhite
     }
