@@ -211,6 +211,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
           python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
           if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
+      - name: Prove real frozen SoftPAL OPUS cache applies Spanish before gameplay
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python servidor_v2/tests/probe_softpal_frozen_cache.py --worker dist/IATraductora.exe
+          if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_CACHE_NO_APLICA_TRADUCCION_REAL" }
       - name: Test BGI worker profile after OPUS dependencies are installed
         shell: pwsh
         run: |
