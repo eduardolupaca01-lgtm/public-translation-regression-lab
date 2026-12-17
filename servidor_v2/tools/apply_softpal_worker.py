@@ -25,19 +25,28 @@ def apply():
         "IA_SOFTPAL_CACHE_ANCHOR_INVALID")
     s=once(s,
         '    p.add_argument("--bgi-root",type=Path)\n',
-        '    p.add_argument("--bgi-root",type=Path)\n    p.add_argument("--softpal-prepare-root",type=Path)\n',
+        '    p.add_argument("--bgi-root",type=Path)\n    p.add_argument("--softpal-prepare-root",type=Path)\n    p.add_argument("--softpal-game-pid",type=int,default=0)\n    p.add_argument("--softpal-mutex")\n',
         "IA_SOFTPAL_PARSER_ANCHOR_INVALID")
     anchor='        if args.siglus_live_restore:\n'
     injection='''        if args.softpal_prepare_root is not None:
-            if (os.name!="nt" or args.parent_pid!=0 or
-                any(k not in {"softpal_prepare_root","diagnostic_file"} and
+            if (os.name!="nt" or args.parent_pid!=0 or args.softpal_game_pid<=0 or
+                args.softpal_mutex is None or
+                any(k not in {"softpal_prepare_root","diagnostic_file","softpal_game_pid","softpal_mutex"} and
                     v!=p.get_default(k) for k,v in vars(args).items())):
                 raise ValueError("IA_SOFTPAL_ARGUMENTOS_INVALIDOS")
             from softpal_batch import run_prepare
             write_startup_code(args.diagnostic_file,"IA_SOFTPAL_PREPARANDO_OPUS")
+            import hashlib
+            expected="Local\\IA_SOFTPAL_GAME_"+hashlib.sha256(
+                str(args.softpal_prepare_root.resolve(strict=True)).casefold().encode("utf8")
+            ).hexdigest()[:24]
+            if args.softpal_mutex!=expected:
+                raise ValueError("IA_SOFTPAL_MUTEX_NO_VERIFICADO")
             run_prepare(args.softpal_prepare_root,engine,
-                        NeuralOPUS,TranslationMemory,native_quality_reason)
-            write_startup_code(args.diagnostic_file,"IA_SOFTPAL_PREPARACION_LISTA")
+                        lambda folder:NeuralOPUS(folder,pilot_threads=2),
+                        TranslationMemory,native_quality_reason,
+                        game_pid=args.softpal_game_pid,mutex_name=args.softpal_mutex)
+            write_startup_code(args.diagnostic_file,"IA_SOFTPAL_TRADUCCION_APLICADA")
             return
 '''
     s=once(s,anchor,injection+anchor,"IA_SOFTPAL_DISPATCH_ANCHOR_INVALID")
