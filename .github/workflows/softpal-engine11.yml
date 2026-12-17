@@ -6,8 +6,11 @@ on:
       - 'servidor_v2/cmd/servidor/softpal*.go'
       - 'servidor_v2/cmd/servidor/ui_softpal_windows.go'
       - 'servidor_v2/worker/softpal_batch.py'
+      - 'servidor_v2/worker/softpal_finalize.py'
+      - 'servidor_v2/cmd/softpal-launcher/**'
       - 'servidor_v2/tools/apply_softpal_worker.py'
       - 'servidor_v2/tests/test_softpal_batch.py'
+      - 'servidor_v2/tests/test_softpal_finalize.py'
       - 'servidor_v2/cmd/servidor/ui_windows.go'
       - 'servidor_v2/cmd/servidor/ui_renpy_windows.go'
       - 'servidor_v2/cmd/servidor/ui_theme_windows.go'
@@ -49,7 +52,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          python -m unittest discover -s tests -p test_softpal_batch.py -v
+          python -m unittest discover -s tests -p 'test_softpal*.py' -v
       - name: Test SoftPAL PAC reader and authentic engine boundaries
         shell: bash
         run: |
