@@ -1,0 +1,389 @@
+package main
+
+// SoftPAL game-local installer. It never alters the packed data.pac or save
+// files. The paired English overlay is the verified starting point. OPUS
+// prepares a Spanish table before either game file is replaced.
+import (
+    "encoding/base64"
+    "encoding/json"
+    "errors"
+    "fmt"
+    "os"
+    "os/exec"
+    "path/filepath"
+    "sort"
+    "strconv"
+    "strings"
+)
+
+const (
+    softpalReceiptName=".ia-softpal-install-v1"
+    softpalLauncherName="SoftPAL IA.exe"
+    softpalSideRelative="IA Traductora/.local/SoftPAL"
+)
+var softpalNotInstalled=errors.New("IA_SOFTPAL_NO_INSTALADO")
+type softpalReceipt struct {
+    Schema string `json:"schema"`
+    State string `json:"state"`
+    GameEXE string `json:"game_exe"`
+    GameSHA string `json:"game_sha256"`
+    OriginalScript string `json:"original_script_sha256"`
+    OriginalText string `json:"original_text_sha256"`
+    NewScript string `json:"new_script_sha256"`
+    NewText string `json:"new_text_sha256"`
+    LauncherSHA string `json:"launcher_sha256"`
+    EngineFiles map[string]string `json:"engine_files"`
+    Translated int `json:"translated"`
+    Skipped int `json:"skipped"`
+}
+type softpalBatchInput struct{
+    Schema string `json:"schema"`
+    TextSHA string `json:"text_sha256"`
+    ScriptSHA string `json:"script_sha256"`
+    Entries []struct{
+        Index int `json:"index"`
+        Raw string `json:"raw_b64"`
+    } `json:"entries"`
+}
+type softpalBatchOutput struct{
+    Schema string `json:"schema"`
+    RequestSHA string `json:"request_sha256"`
+    TextSHA string `json:"text_sha256"`
+    ScriptSHA string `json:"script_sha256"`
+    Translations []struct{
+        Index int `json:"index"`
+        Text string `json:"translated"`
+    } `json:"translations"`
+    Translated int `json:"translated"`
+    Skipped int `json:"skipped"`
+}
+func softpalPath(root,relative string)(string,error){
+    return visualNovelResolveUnderRoot(root,relative)
+}
+func softpalDataFiles(root string)(string,string){
+    return filepath.Join(root,"data","script.src"),filepath.Join(root,"data","TEXT.DAT")
+}
+func softpalReceiptPath(root string)string{return filepath.Join(root,softpalReceiptName)}
+func softpalReadReceipt(root string)(softpalReceipt,error){
+    var rc softpalReceipt
+    raw,e:=visualNovelRegularNoLink(softpalReceiptPath(root),64<<10)
+    if e!=nil{return rc,softpalNotInstalled}
+    if json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-softpal-install-v1"||
+        (rc.State!="prepared"&&rc.State!="installed")||
+        rc.GameEXE==""||filepath.Base(rc.GameEXE)!=rc.GameEXE||
+        len(rc.OriginalScript)!=64||len(rc.OriginalText)!=64||
+        len(rc.NewScript)!=64||len(rc.NewText)!=64||
+        len(rc.GameSHA)!=64||len(rc.LauncherSHA)!=64||
+        rc.Translated<1||len(rc.EngineFiles)!=len(bgiModelAssets){
+        return softpalReceipt{},errors.New("IA_SOFTPAL_RECIBO_INVALIDO")
+    }
+    return rc,nil
+}
+func softpalWriteReceipt(root string,rc softpalReceipt,replace bool)error{
+    raw,e:=json.Marshal(rc)
+    if e!=nil{return e}
+    path:=softpalReceiptPath(root)
+    if !replace{return bgiWriteExclusive(path,raw,0600)}
+    current,e:=visualNovelRegularNoLink(path,64<<10)
+    if e!=nil||len(current)==0{return errors.New("IA_SOFTPAL_RECIBO_AJENO")}
+    tmp:=path+".stage"
+    if e:=bgiWriteExclusive(tmp,raw,0600);e!=nil{return e}
+    if e:=os.Rename(tmp,path);e!=nil{_ =os.Remove(tmp);return e}
+    return nil
+}
+func softpalReadSource(root string)([]byte,[]byte,[]byte,error){
+    pac,e:=softpalReadRegular(filepath.Join(root,"data.pac"),softpalMaxDataPAC)
+    if e!=nil{return nil,nil,nil,softpalBadArchive}
+    packed,e:=softpalPACFiles(pac)
+    if e!=nil{return nil,nil,nil,e}
+    original:=packed["SCRIPT.SRC"]
+    if len(original)<32||string(original[:4])!="Sv20"{return nil,nil,nil,softpalBadSource}
+    pathScript,pathText:=softpalDataFiles(root)
+    script,e:=softpalReadRegular(pathScript,softpalMaxScript)
+    if e!=nil{return nil,nil,nil,e}
+    table,e:=softpalReadRegular(pathText,softpalMaxText)
+    if e!=nil{return nil,nil,nil,e}
+    return original,script,table,nil
+}
+func softpalBuildRequest(plan softpalRelocation,script,table []byte)([]byte,error){
+    req:=softpalBatchInput{Schema:"ia-softpal-prepare-v1",
+        TextSHA:softpalHash(table),ScriptSHA:softpalHash(script)}
+    req.Entries=make([]struct{
+        Index int `json:"index"`
+        Raw string `json:"raw_b64"`
+    },len(plan.Entries))
+    for i,entry:=range plan.Entries{
+        req.Entries[i].Index=i
+        req.Entries[i].Raw=base64.StdEncoding.EncodeToString(entry.Source)
+    }
+    output,e:=json.Marshal(req)
+    if e!=nil||len(output)>4<<20{
+        return nil,errors.New("IA_SOFTPAL_PETICION_EXCESIVA")
+    }
+    return output,nil
+}
+func softpalReadResults(path string,request,script,table []byte,count int)(map[int]string,int,int,error){
+    raw,e:=visualNovelRegularNoLink(path,4<<20)
+    if e!=nil{return nil,0,0,errors.New("IA_SOFTPAL_RESULTADO_INACCESIBLE")}
+    var got softpalBatchOutput
+    if json.Unmarshal(raw,&got)!=nil||got.Schema!="ia-softpal-results-v1"||
+        got.RequestSHA!=softpalHash(request)||got.TextSHA!=softpalHash(table)||
+        got.ScriptSHA!=softpalHash(script)||got.Translated!=len(got.Translations)||
+        got.Translated<1||got.Skipped<0||got.Translated+got.Skipped!=count{
+        return nil,0,0,errors.New("IA_SOFTPAL_RESULTADO_INVALIDO")
+    }
+    translations:=make(map[int]string,len(got.Translations))
+    for _,entry:=range got.Translations{
+        if entry.Index<0||entry.Index>=count||len(entry.Text)>1024||entry.Text==""{
+            return nil,0,0,errors.New("IA_SOFTPAL_RESULTADO_INVALIDO")
+        }
+        if _,exists:=translations[entry.Index];exists{return nil,0,0,errors.New("IA_SOFTPAL_RESULTADO_DUPLICADO")}
+        translations[entry.Index]=entry.Text
+    }
+    return translations,got.Translated,got.Skipped,nil
+}
+func softpalModelAssetPaths(root string)map[string]string {
+    ret:=make(map[string]string,len(bgiModelAssets))
+    for _,name:=range bgiModelAssets {
+        ret[name]=filepath.Join(root,filepath.FromSlash(softpalSideRelative+"/engine/"+name))
+    }
+    return ret
+}
+func softpalReadWorkerAssets(pkg *packageReader)(map[string][]byte,[]byte,error){
+    assets:=make(map[string][]byte,len(bgiModelAssets))
+    for _,name:=range bgiModelAssets{
+        limit:=int64(512<<20)
+        if name=="IATraductora.exe"{limit=256<<20}
+        raw,e:=bgiReadPackageAsset(pkg,name,limit)
+        if e!=nil{return nil,nil,e}
+        if name=="IATraductora.exe"&&(len(raw)<1024||string(raw[:2])!="MZ"){
+            return nil,nil,errors.New("IA_SOFTPAL_WORKER_INVALIDO")
+        }
+        assets[name]=raw
+    }
+    launcher,e:=bgiReadPackageAsset(pkg,"softpal/SoftPAL IA.exe",32<<20)
+    if e!=nil||len(launcher)<1024||string(launcher[:2])!="MZ"{
+        return nil,nil,errors.New("IA_SOFTPAL_LANZADOR_NO_EMPAQUETADO")
+    }
+    return assets,launcher,nil
+}
+
+func softpalInstallPackage(gameExe string,pkg *packageReader) error{
+    profile,e:=detectSoftpal(gameExe)
+    if e!=nil{return e}
+    if profile.Source!="loose" {
+        return errors.New("IA_SOFTPAL_REQUIERE_PAREJA_INGLES_VERIFICADA")
+    }
+    root:=profile.Root
+    if _,err:=os.Lstat(softpalReceiptPath(root));err==nil{return errors.New("IA_SOFTPAL_INSTALACION_EXISTENTE")}
+    if _,err:=os.Lstat(filepath.Join(root,softpalLauncherName));err==nil{return errors.New("IA_SOFTPAL_LANZADOR_AJENO")}
+    original,script,table,e:=softpalReadSource(root)
+    if e!=nil{return e}
+    plan,e:=softpalPlanRelocation(original,script,table)
+    if e!=nil{return e}
+    assets,launcher,e:=softpalReadWorkerAssets(pkg)
+    if e!=nil{return e}
+    engineRoot:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"engine")
+    if info,err:=os.Lstat(engineRoot);err==nil||!os.IsNotExist(err){
+        _=info
+        return errors.New("IA_SOFTPAL_ENGINE_PREVIO_NO_VERIFICADO")
+    }
+    var dirs []string
+    for _,relative:=range []string{
+        "IA Traductora","IA Traductora/.local",softpalSideRelative,
+        softpalSideRelative+"/engine",
+        softpalSideRelative+"/engine/models",
+        softpalSideRelative+"/engine/models/opus_ja_es",
+        softpalSideRelative+"/engine/models/opus_en_es",
+        softpalSideRelative+"/batch",softpalSideRelative+"/backup"}{
+        if _,e:=bgiEnsureDirectory(root,relative,&dirs);e!=nil{return e}
+    }
+    created:=[]string{}
+    // The game and two text files are never touched before preparation and
+    // OPUS QA completes. The fail-safe prepared receipt handles later faults.
+    cleanup:=func(){
+        for i:=len(created)-1;i>=0;i--{_ =os.Remove(created[i])}
+        for i:=len(dirs)-1;i>=0;i--{_ =os.Remove(dirs[i])}
+    }
+    hashes:=make(map[string]string,len(assets))
+    names:=make([]string,0,len(assets))
+    for name:=range assets{names=append(names,name)}
+    sort.Strings(names)
+    for _,name:=range names{
+        dest,e:=softpalPath(root,softpalSideRelative+"/engine/"+name)
+        if e!=nil{cleanup();return e}
+        if e:=bgiWriteExclusive(dest,assets[name],0600);e!=nil{cleanup();return e}
+        created=append(created,dest)
+        hashes[name]=softpalHash(assets[name])
+    }
+    launchPath:=filepath.Join(root,softpalLauncherName)
+    if e:=bgiWriteExclusive(launchPath,launcher,0700);e!=nil{cleanup();return e}
+    created=append(created,launchPath)
+    request,e:=softpalBuildRequest(plan,script,table)
+    if e!=nil{cleanup();return e}
+    batchDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch")
+    requestPath:=filepath.Join(batchDir,"request.json")
+    if e:=bgiWriteExclusive(requestPath,request,0600);e!=nil{cleanup();return e}
+    created=append(created,requestPath)
+    workerPath:=filepath.Join(engineRoot,"IATraductora.exe")
+    diagnostic:=filepath.Join(batchDir,"worker.status")
+    command:=exec.Command(workerPath,"--softpal-prepare-root",root,"--diagnostic-file",diagnostic)
+    command.Dir=root
+    logPath:=filepath.Join(batchDir,"worker.log")
+    log,e:=os.OpenFile(logPath,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
+    if e!=nil{cleanup();return errors.New("IA_SOFTPAL_LOG_NO_CREADO")}
+    created=append(created,logPath)
+    command.Stdout=log
+    command.Stderr=log
+    runErr:=command.Run()
+    closeErr:=log.Close()
+    if runErr!=nil||closeErr!=nil{
+        // Keep the successful SQLite entries for a later retry only after
+        // a future ownership-safe resume implementation; no game changes.
+        cleanup()
+        return fmt.Errorf("IA_SOFTPAL_OPUS_FALLO: %v",runErr)
+    }
+    translated,reported,skipped,e:=softpalReadResults(
+        filepath.Join(batchDir,"results.json"),request,script,table,len(plan.Entries))
+    if e!=nil{cleanup();return e}
+    patchedScript,patchedText,approved,e:=softpalComposeSpanish(script,table,plan,translated)
+    if e!=nil||approved<1||approved>reported{
+        cleanup()
+        return errors.New("IA_SOFTPAL_RECONSTRUCCION_RECHAZADA")
+    }
+    scriptPath,textPath:=softpalDataFiles(root)
+    checkScript,e:=softpalReadRegular(scriptPath,softpalMaxScript)
+    if e!=nil||softpalHash(checkScript)!=softpalHash(script){cleanup();return errors.New("IA_SOFTPAL_ESCENARIO_CAMBIADO")}
+    checkText,e:=softpalReadRegular(textPath,softpalMaxText)
+    if e!=nil||softpalHash(checkText)!=softpalHash(table){cleanup();return errors.New("IA_SOFTPAL_TEXTOS_CAMBIADOS")}
+    backupDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"backup")
+    backupScript:=filepath.Join(backupDir,"script.src.original")
+    backupText:=filepath.Join(backupDir,"TEXT.DAT.original")
+    if e:=bgiWriteExclusive(backupScript,script,0600);e!=nil{cleanup();return e}
+    created=append(created,backupScript)
+    if e:=bgiWriteExclusive(backupText,table,0600);e!=nil{cleanup();return e}
+    created=append(created,backupText)
+    stageScript:=filepath.Join(batchDir,"script.stage")
+    stageText:=filepath.Join(batchDir,"text.stage")
+    if e:=bgiWriteExclusive(stageScript,patchedScript,0600);e!=nil{cleanup();return e}
+    created=append(created,stageScript)
+    if e:=bgiWriteExclusive(stageText,patchedText,0600);e!=nil{cleanup();return e}
+    created=append(created,stageText)
+    gameRaw,e:=os.ReadFile(profile.Executable)
+    if e!=nil{cleanup();return e}
+    receipt:=softpalReceipt{
+        Schema:"ia-softpal-install-v1",State:"prepared",
+        GameEXE:filepath.Base(profile.Executable),GameSHA:softpalHash(gameRaw),
+        OriginalScript:softpalHash(script),OriginalText:softpalHash(table),
+        NewScript:softpalHash(patchedScript),NewText:softpalHash(patchedText),
+        LauncherSHA:softpalHash(launcher),EngineFiles:hashes,
+        Translated:approved,Skipped:len(plan.Entries)-approved,
+    }
+    if e:=softpalWriteReceipt(root,receipt,false);e!=nil{cleanup();return e}
+    // Receipt protects every interruption point, including one file replaced.
+    if e:=os.Rename(stageScript,scriptPath);e!=nil{return errors.New("IA_SOFTPAL_PUBLICACION_SCRIPT_FALLO")}
+    if e:=os.Rename(stageText,textPath);e!=nil{return errors.New("IA_SOFTPAL_PUBLICACION_TEXT_FALLO")}
+    receipt.State="installed"
+    if e:=softpalWriteReceipt(root,receipt,true);e!=nil{return errors.New("IA_SOFTPAL_COMMIT_PENDIENTE")}
+    _ =skipped
+    return nil
+}
+
+func softpalVerifyReceiptGame(root string,rc softpalReceipt)error{
+    game:=filepath.Join(root,rc.GameEXE)
+    raw,e:=softpalReadRegular(game,64<<20)
+    if e!=nil||softpalHash(raw)!=rc.GameSHA{return errors.New("IA_SOFTPAL_JUEGO_CAMBIADO")}
+    launcher,e:=softpalReadRegular(filepath.Join(root,softpalLauncherName),32<<20)
+    if e!=nil||softpalHash(launcher)!=rc.LauncherSHA{
+        return errors.New("IA_SOFTPAL_LANZADOR_AJENO")
+    }
+    return nil
+}
+func softpalInspect(root string)(string,error){
+    rc,e:=softpalReadReceipt(root)
+    if e!=nil{return "",e}
+    if e:=softpalVerifyReceiptGame(root,rc);e!=nil{return "",e}
+    script,text:=softpalDataFiles(root)
+    for _,entry:=range []struct{file string; old,new string}{
+        {script,rc.OriginalScript,rc.NewScript},{text,rc.OriginalText,rc.NewText},
+    }{
+        raw,e:=softpalReadRegular(entry.file,softpalMaxText)
+        if e!=nil{return "",errors.New("IA_SOFTPAL_ARCHIVO_FALTANTE")}
+        current:=softpalHash(raw)
+        if current!=entry.old&&current!=entry.new{
+            return "",errors.New("IA_SOFTPAL_ARCHIVO_MODIFICADO")
+        }
+        if rc.State=="installed"&&current!=entry.new{
+            return "",errors.New("IA_SOFTPAL_INSTALACION_INCOMPLETA")
+        }
+    }
+    return "SoftPAL instalado · estado="+rc.State+" · textos españoles="+strconv.Itoa(rc.Translated)+" · omitidos="+strconv.Itoa(rc.Skipped),nil
+}
+func softpalRestore(root string)error{
+    rc,e:=softpalReadReceipt(root)
+    if e!=nil{return e}
+    if e:=softpalVerifyReceiptGame(root,rc);e!=nil{return e}
+    script,text:=softpalDataFiles(root)
+    bDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"backup")
+    for _,x:=range []struct{current,backup,old,new string}{
+        {script,filepath.Join(bDir,"script.src.original"),rc.OriginalScript,rc.NewScript},
+        {text,filepath.Join(bDir,"TEXT.DAT.original"),rc.OriginalText,rc.NewText},
+    }{
+        orig,e:=softpalReadRegular(x.backup,softpalMaxText)
+        if e!=nil||softpalHash(orig)!=x.old{
+            return errors.New("IA_SOFTPAL_RESPALDO_INVALIDO")
+        }
+        cur,e:=softpalReadRegular(x.current,softpalMaxText)
+        if e!=nil{return e}
+        hash:=softpalHash(cur)
+        if hash!=x.old&&hash!=x.new{
+            return errors.New("IA_SOFTPAL_MODIFICACION_AJENA")
+        }
+    }
+    // Validate the entire engine tree and its hashes before deleting only our files.
+    engineRoot:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"engine")
+    engineFiles:=softpalModelAssetPaths(root)
+    for name,file:=range engineFiles{
+        expected:=rc.EngineFiles[name]
+        raw,e:=softpalReadRegular(file,512<<20)
+        if e!=nil||len(expected)!=64||softpalHash(raw)!=expected{
+            return errors.New("IA_SOFTPAL_ENGINE_MODIFICADO")
+        }
+    }
+    for _,entry:=range []struct{current,backup,old string}{
+        {script,filepath.Join(bDir,"script.src.original"),rc.OriginalScript},
+        {text,filepath.Join(bDir,"TEXT.DAT.original"),rc.OriginalText},
+    }{
+        now,e:=softpalReadRegular(entry.current,softpalMaxText)
+        if e!=nil{return e}
+        if softpalHash(now)==entry.old{continue}
+        backup,e:=softpalReadRegular(entry.backup,softpalMaxText)
+        if e!=nil{return e}
+        temp:=entry.current+".ia-restore"
+        if e:=bgiWriteExclusive(temp,backup,0600);e!=nil{return e}
+        if e:=os.Rename(temp,entry.current);e!=nil{_ =os.Remove(temp);return e}
+    }
+    for _,name:=range sortedSoftpalAssetNames(rc.EngineFiles){
+        _=os.Remove(engineFiles[name])
+    }
+    for _,dir:=range []string{"models/opus_en_es","models/opus_ja_es","models",""}{
+        _=os.Remove(filepath.Join(engineRoot,filepath.FromSlash(dir)))
+    }
+    _=os.Remove(filepath.Join(root,softpalLauncherName))
+    _=os.Remove(filepath.Join(bDir,"script.src.original"))
+    _=os.Remove(filepath.Join(bDir,"TEXT.DAT.original"))
+    _=os.Remove(filepath.Join(root,softpalReceiptName))
+    // Keep the OPUS cache in .local/SoftPAL/cache, never erase saves.
+    return nil
+}
+func sortedSoftpalAssetNames(values map[string]string)[]string{
+    keys:=make([]string,0,len(values))
+    for name:=range values{keys=append(keys,name)}
+    sort.Strings(keys)
+    return keys
+}
+func softpalInstallSummary(root string)string{
+    s,e:=softpalInspect(root)
+    if e!=nil{return "["+strings.TrimSpace(e.Error())+"]"}
+    return "[IA_SOFTPAL_ESTADO] "+s
+}
