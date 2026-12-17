@@ -24,6 +24,9 @@ const (
     processTerminate=0x0001
     processQueryLimitedInformation=0x1000
     processSynchronize=0x00100000
+    createSuspended=0x00000004
+    snapshotThreads=0x00000004
+    threadSuspendResume=0x00000002
 )
 
 type softpalJob struct {
@@ -66,9 +69,53 @@ func assignSoftpalJob(job uintptr,pid int)error{
     return nil
 }
 
+// Spawn suspended, bind the PyInstaller bootloader to the Job Object,
+// and only THEN resume its primary thread. Otherwise a fast subprocess
+// could escape the job between CreateProcess and AssignProcessToJobObject.
+type softpalThreadEntry struct {
+    Size uint32
+    Usage uint32
+    ThreadID uint32
+    OwnerPID uint32
+    BasePriority int32
+    PriorityDelta int32
+    Flags uint32
+}
+func resumeSoftpalParent(pid int)error{
+    snapshot,_,_:=kernel32.NewProc("CreateToolhelp32Snapshot").Call(
+        snapshotThreads,0)
+    if snapshot==^uintptr(0) || snapshot==0 {
+        return errors.New("IA_SOFTPAL_THREAD_SNAPSHOT_INVALIDO")
+    }
+    defer kernel32.NewProc("CloseHandle").Call(snapshot)
+    var entry softpalThreadEntry
+    entry.Size=uint32(unsafe.Sizeof(entry))
+    first:=kernel32.NewProc("Thread32First")
+    next:=kernel32.NewProc("Thread32Next")
+    open:=kernel32.NewProc("OpenThread")
+    resume:=kernel32.NewProc("ResumeThread")
+    ok,_,_:=first.Call(snapshot,uintptr(unsafe.Pointer(&entry)))
+    for ok!=0{
+        if entry.OwnerPID==uint32(pid){
+            handle,_,_:=open.Call(threadSuspendResume,0,uintptr(entry.ThreadID))
+            if handle==0{return errors.New("IA_SOFTPAL_THREAD_NO_ACCESIBLE")}
+            prev,_,_:=resume.Call(handle)
+            kernel32.NewProc("CloseHandle").Call(handle)
+            if prev==^uintptr(0){
+                return errors.New("IA_SOFTPAL_THREAD_NO_REANUDADO")
+            }
+            return nil
+        }
+        ok,_,_=next.Call(snapshot,uintptr(unsafe.Pointer(&entry)))
+    }
+    return errors.New("IA_SOFTPAL_THREAD_NO_ENCONTRADO")
+}
+
 func startSoftpalJob(cmd *exec.Cmd, log *os.File)(*softpalJob,error){
     job,err:=newSoftpalJob()
     if err!=nil{_ =log.Close();return nil,err}
+    if cmd.SysProcAttr==nil{cmd.SysProcAttr=&syscall.SysProcAttr{}}
+    cmd.SysProcAttr.CreationFlags |= createSuspended
     if err=cmd.Start();err!=nil{
         kernel32.NewProc("CloseHandle").Call(job)
         _=log.Close()
@@ -77,6 +124,15 @@ func startSoftpalJob(cmd *exec.Cmd, log *os.File)(*softpalJob,error){
     if err=assignSoftpalJob(job,cmd.Process.Pid);err!=nil{
         // Fail closed; do not leave an unmanaged onefile subprocess running.
         _=cmd.Process.Kill()
+        _=cmd.Wait()
+        kernel32.NewProc("CloseHandle").Call(job)
+        _=log.Close()
+        return nil,err
+    }
+    if err=resumeSoftpalParent(cmd.Process.Pid);err!=nil{
+        // The process has not yet spawned a child, so killing its Job Object
+        // is enough to guarantee zero orphaned IA Traductora processes.
+        kernel32.NewProc("TerminateJobObject").Call(job,0)
         _=cmd.Wait()
         kernel32.NewProc("CloseHandle").Call(job)
         _=log.Close()
