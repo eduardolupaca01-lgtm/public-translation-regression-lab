@@ -29,8 +29,12 @@ jobs:
         working-directory: servidor_v2
         run: |
           $ErrorActionPreference = 'Stop'
+          python tools/apply_flash_ra16.py
+          if ($LASTEXITCODE -ne 0) { throw 'FLASH_RA16_SOURCE_COMPOSE_FAIL' }
           python tools/apply_visual_novel_worker.py
+          if ($LASTEXITCODE -ne 0) { throw 'VISUAL_NOVEL_WORKER_COMPOSE_FAIL' }
           python tools/apply_bgi_worker.py
+          if ($LASTEXITCODE -ne 0) { throw 'BGI_WORKER_COMPOSE_FAIL' }
           python tools/apply_softpal_worker.py
           if ($LASTEXITCODE -ne 0) { throw 'IA_SOFTPAL_ASSEMBLY_FAIL' }
       - name: Compile frozen worker without mock substitutions
