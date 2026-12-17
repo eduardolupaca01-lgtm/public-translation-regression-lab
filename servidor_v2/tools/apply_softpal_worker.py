@@ -46,7 +46,7 @@ def apply():
                         lambda folder:NeuralOPUS(folder,pilot_threads=2),
                         TranslationMemory,native_quality_reason,
                         game_pid=args.softpal_game_pid,mutex_name=args.softpal_mutex)
-            write_startup_code(args.diagnostic_file,"IA_SOFTPAL_TRADUCCION_APLICADA")
+            write_startup_code(args.diagnostic_file,"IA_SOFTPAL_SESION_FINALIZADA")
             return
 '''
     cache_dispatch='''        if args.softpal_cache_root is not None:
