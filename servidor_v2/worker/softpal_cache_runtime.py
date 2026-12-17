@@ -119,7 +119,9 @@ def cached_plan(root,engine):
             # scenario record, but OPUS caches the linguistic segments
             # independently. Reassemble from cached parts WITHOUT invoking
             # a translation model or waiting for a full 8093-line pass.
+            missing=[False]
             def cache_miss(lang,text):
+                missing[0]=True
                 raise RuntimeError("IA_SOFTPAL_CACHE_MISS")
             translation=convert_one(
                 word,cache_miss,
@@ -127,6 +129,9 @@ def cached_plan(root,engine):
                 lambda key,lang,text,output:None,
                 lambda lang,text,output:None,
             )
+            # Never display a half-Spanish/half-English sentence because one
+            # of its cached OPUS segments is still missing.
+            if missing[0]:translation=None
         if translation is None:continue
         rendered=_clean_candidate(source,translation)
         if rendered is None:continue
