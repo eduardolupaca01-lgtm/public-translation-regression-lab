@@ -14,9 +14,8 @@ func iaCreateBGIControls(ui *iaUI) {
 	ui.bgiInfo = iaControl(h, "STATIC", "1. Selecciona el EXE principal de una copia cerrada BGI / Ethornell:", 0, 230, 187, 780, 34, 0)
 	ui.bgiInput = iaControl(h, "EDIT", "", iaWSBorder|iaESReadOnly, 230, 227, 597, 44, 0)
 	ui.bgiBrowse = iaControl(h, "BUTTON", "EXE", 0, 843, 226, 169, 46, iaCmdBGIBrowse)
-	ui.bgiInspect = iaControl(h, "BUTTON", "1. DETECTAR BGI", 0, 230, 302, 250, 59, iaCmdBGIInspect)
-	ui.bgiInstall = iaControl(h, "BUTTON", "2. INSTALAR IA TRADUCTORA", 0, 490, 302, 310, 59, iaCmdBGIInstall)
-	ui.bgiCheck = iaControl(h, "BUTTON", "Estado IA Traductora", 0, 810, 302, 202, 59, iaCmdBGIStatus)
+	ui.bgiInstall = iaControl(h, "BUTTON", "INSTALAR IA TRADUCTORA", 0, 230, 302, 375, 59, iaCmdBGIInstall)
+	ui.bgiCheck = iaControl(h, "BUTTON", "Estado / Diagnóstico", 0, 617, 302, 395, 59, iaCmdBGIStatus)
 	ui.bgiLogs = iaControl(h, "EDIT", "", iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll, 230, 414, 782, 236, 0)
 	ui.bgiStatus = iaControl(h, "STATIC", "Motor 10 · BGI / Ethornell · OPUS japonés e inglés", 0, 230, 664, 773, 39, 0)
 	ui.bgiRestore = iaControl(h, "BUTTON", "Restaurar BGI", 0, 501, 710, 274, 36, iaCmdBGIRestore)
@@ -46,7 +45,6 @@ func iaRefreshBGI(ui *iaUI) {
 		ready bool
 	}{
 		{ui.bgiBrowse, true},
-		{ui.bgiInspect, ui.bgiFile != ""},
 		{ui.bgiInstall, ui.bgiFile != ""},
 		{ui.bgiCheck, ui.bgiFile != ""},
 		{ui.bgiRestore, ui.bgiFile != ""},
@@ -114,20 +112,6 @@ func iaBGIRunAsync(ui *iaUI, operation func() string) {
 		}()
 		result = operation()
 	}()
-}
-
-func iaBGIInspect(ui *iaUI) {
-	if ui == nil || !ui.bgiActive || ui.busy || ui.bgiFile == "" {
-		return
-	}
-	game := ui.bgiFile
-	iaBGIRunAsync(ui, func() string {
-		detection, err := detectBGI(game)
-		if err != nil {
-			return err.Error()
-		}
-		return "[IA_BGI_DETECTADO] " + detection.summary()
-	})
 }
 
 func iaBGIInstall(ui *iaUI) {

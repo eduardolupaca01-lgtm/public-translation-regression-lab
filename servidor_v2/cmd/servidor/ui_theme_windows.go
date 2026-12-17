@@ -239,9 +239,8 @@ func iaDrawButton(param uintptr)bool{
     case iaCmdVisualNovelStatus: text="Estado IA Traductora"
     case iaCmdVisualNovelRestore: text="Restaurar Visual Novel"
     case iaCmdBGIBrowse: text="EXE"
-    case iaCmdBGIInspect: text="1. DETECTAR BGI"
-    case iaCmdBGIInstall: text="2. INSTALAR IA TRADUCTORA"
-    case iaCmdBGIStatus: text="Estado IA Traductora"
+    case iaCmdBGIInstall: text="INSTALAR IA TRADUCTORA"
+    case iaCmdBGIStatus: text="Estado / Diagnóstico"
     case iaCmdBGIRestore: text="Restaurar BGI"
     case iaCmdSiglusRestore:
         if iaCurrentUI.visualNovelActive { text="Restaurar Visual Novel" } else { text="Restaurar SIGLUS" }
@@ -301,7 +300,7 @@ func iaExeFilterUTF16()[]uint16{
 func iaIsUnityRAButton(id int) bool { return id==iaCmdUnityRABrowse||id==iaCmdUnityRAInstall||id==iaCmdUnityRAStatus||id==iaCmdUnityRARecover }
 
 func iaIsBGIButton(id int) bool {
-	return id==iaCmdBGIBrowse || id==iaCmdBGIInspect || id==iaCmdBGIInstall || id==iaCmdBGIStatus || id==iaCmdBGIRestore
+	return id==iaCmdBGIBrowse || id==iaCmdBGIInstall || id==iaCmdBGIStatus || id==iaCmdBGIRestore
 }
 
 func iaIsVisualNovelButton(id int) bool { return id==iaCmdVisualNovelBrowse || id==iaCmdVisualNovelInspect || id==iaCmdVisualNovelInstall || id==iaCmdVisualNovelStatus || id==iaCmdVisualNovelRestore }

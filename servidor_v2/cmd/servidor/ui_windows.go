@@ -84,7 +84,6 @@ const(
     iaCmdVisualNovelRestore=153
     iaCmdVisualNovelInstall=154
     iaCmdBGIBrowse=160
-    iaCmdBGIInspect=161
     iaCmdBGIInstall=162
     iaCmdBGIStatus=163
     iaCmdBGIRestore=164
@@ -198,7 +197,7 @@ type iaUI struct{
     visualNovelFile,visualNovelLogText string
     bgiBtn uintptr
     bgiActive bool
-    bgiInfo,bgiInput,bgiBrowse,bgiInspect,bgiInstall,bgiCheck,bgiRestore,bgiLogs,bgiStatus uintptr
+    bgiInfo,bgiInput,bgiBrowse,bgiInstall,bgiCheck,bgiRestore,bgiLogs,bgiStatus uintptr
     bgiFile,bgiLogText,bgiResult string
     srpgActive bool
     srpgInfo,srpgInput,srpgBrowse,srpgInstall,srpgCheck,srpgLogs,srpgStatus,srpgRestore uintptr
@@ -698,8 +697,6 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.visualNovelRestore&&ui.visualNovelActive&&!ui.busy{iaVisualNovelRestore(ui)}
         case iaCmdBGIBrowse:
             if lparam==ui.bgiBrowse&&ui.bgiActive&&!ui.busy{iaBGISelect(ui)}
-        case iaCmdBGIInspect:
-            if lparam==ui.bgiInspect&&ui.bgiActive&&!ui.busy{iaBGIInspect(ui)}
         case iaCmdBGIInstall:
             if lparam==ui.bgiInstall&&ui.bgiActive&&!ui.busy{iaBGIInstall(ui)}
         case iaCmdBGIStatus:
