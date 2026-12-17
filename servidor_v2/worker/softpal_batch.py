@@ -53,11 +53,14 @@ def text_candidate(raw:bytes):
         original=raw.decode("cp932","strict")
     except UnicodeError:
         return None
-    if len(raw)>128 or len(original)<7:
+    if len(raw)>128 or len(original)<3:
         return None
-    # Korean/Chinese font mappings, native names, ruby and engine commands
-    # are not presumed translatable by English OPUS.
-    if any(ch>=128 or ch<32 for ch in raw):
+    # SoftPAL uses native CP932 glyphs for musical notes and punctuation.
+    # Keep these exact delimiters and refuse speaker-name brackets or other
+    # unknown control glyphs rather than corrupting the game's text.
+    preserve=frozenset("♪？―（）　")
+    if any(ord(ch)<32 or (ord(ch)>127 and ch not in preserve)
+           for ch in original):
         return None
     if re.search(r"<(?!br>)[^>]*>",original,re.I):
         return None
@@ -68,10 +71,16 @@ def text_candidate(raw:bytes):
     return original
 
 def convert_one(text,translator,cache_get,cache_put,quality):
-    chunks=text.split("<br>")
+    # Treat native format notes, punctuation and authored line breaks as
+    # immutable separators. Only the linguistic spans are sent to OPUS.
+    chunks=re.split(r"(<br>|♪|？|―|（|）|　)",text)
+    immutable=frozenset(("<br>","♪","？","―","（","）","　"))
     converted=[]
     changed=False
     for part in chunks:
+        if part in immutable:
+            converted.append(part)
+            continue
         core=part.strip()
         if not core or not re.search(r"[A-Za-z]{2,}",core):
             converted.append(part)
@@ -102,8 +111,11 @@ def convert_one(text,translator,cache_get,cache_put,quality):
             clean=output.strip()
             converted.append(prefix+clean+suffix)
             changed=changed or clean!=core
-    result="<br>".join(converted)
-    if result.count("<br>")!=text.count("<br>") or not changed:
+    result="".join(converted)
+    for marker in immutable:
+        if result.count(marker)!=text.count(marker):
+            return None
+    if not changed:
         return None
     return result
 
