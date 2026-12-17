@@ -22,8 +22,8 @@ class Memory:
 class FakeNeural:
     def __init__(self,engine):self.engine=engine
     def translate(self,lang,text):
-        return {"How are you?":"Como estas?","Open the door.":"Abre la puerta.",
-                "Thank you!":"Gracias!"}.get(text,text)
+        return {"How are you?":"Como estas?","Open the":"Abre la",
+                "door.":"puerta.","Thank you!":"Gracias!"}.get(text,text)
 
 class SoftpalBatchTests(unittest.TestCase):
     def setUp(self):
