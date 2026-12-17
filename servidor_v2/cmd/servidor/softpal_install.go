@@ -292,13 +292,16 @@ func softpalInspect(root string)(string,error){
             return "",errors.New("IA_SOFTPAL_INSTALACION_INCOMPLETA")
         }
     }
+    // Persistent translations are always game-local, under the same
+    // IA Traductora folder as the SoftPAL worker and OPUS models.
+    memoryLabel:="Memoria: IA Traductora/.local/SoftPAL/cache"
     if rc.State=="ready"{
-        return "SoftPAL instalado · abre SoftPAL IA.exe para jugar · OPUS se prepara en segundo plano y se aplica al cerrar el juego.",nil
+        return "SoftPAL instalado · abre SoftPAL IA.exe · "+memoryLabel,nil
     }
     if rc.State=="prepared"{
-        return "SoftPAL pendiente de completar · juego bloqueado hasta restaurar los originales.",nil
+        return "SoftPAL pendiente de restauración · "+memoryLabel,nil
     }
-    return "SoftPAL instalado · estado="+rc.State+" · textos españoles="+strconv.Itoa(rc.Translated)+" · omitidos="+strconv.Itoa(rc.Skipped),nil
+    return "SoftPAL instalado · estado="+rc.State+" · español="+strconv.Itoa(rc.Translated)+" · omitidos="+strconv.Itoa(rc.Skipped)+" · "+memoryLabel,nil
 }
 func softpalRestore(root string)error{
     rc,e:=softpalReadReceipt(root)
