@@ -16,6 +16,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         iaCmdMenuSiglus: "SIGLUS",
         iaCmdMenuVisualNovel: "VISUAL NOVEL",
         iaCmdMenuBGI: "BGI",
+        iaCmdMenuSoftpal: "SOFTPAL",
         iaCmdMenuMore: "+",
     }
     for id, expected := range want {
@@ -37,6 +38,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         {iaCmdMenuSiglus, iaUI{siglusActive:true}},
         {iaCmdMenuVisualNovel, iaUI{visualNovelActive:true}},
         {iaCmdMenuBGI, iaUI{bgiActive:true}},
+        {iaCmdMenuSoftpal, iaUI{softpalActive:true}},
     }
     for i := range cases {
         test := &cases[i]
@@ -51,8 +53,8 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
 
 func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     layout := iaEngineMenuLayout()
-    if len(layout) != 11 {
-        t.Fatalf("expected ten engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
+    if len(layout) != 12 {
+        t.Fatalf("expected eleven engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
     }
     byName := map[string]iaEngineMenuItem{}
     for _, item := range layout {
@@ -82,7 +84,28 @@ func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     if bgi, exists := byName["BGI"]; !exists || bgi.Command != iaCmdMenuBGI || bgi.X != 20 || bgi.Y != 267 {
         t.Fatalf("BGI must occupy the empty first-column slot below Visual Novel: %#v", bgi)
     }
+    if softpal, exists := byName["SOFTPAL"]; !exists || softpal.Command != iaCmdMenuSoftpal || softpal.X != 20 || softpal.Y != 337 || softpal.Disabled {
+        t.Fatalf("SOFTPAL must occupy the fourth first-column slot beneath BGI: %#v", softpal)
+    }
     if plus := byName["+"]; !plus.Disabled || plus.Command != iaCmdMenuMore {
         t.Fatalf("+ must remain a disabled placeholder, got %#v", plus)
+    }
+}
+
+func TestSoftpalOwnerDrawCaptions(t *testing.T) {
+    labels:=map[int]string{
+        iaCmdSoftpalBrowse:"EXE",
+        iaCmdSoftpalInstall:"INSTALAR IA TRADUCTORA",
+        iaCmdSoftpalStatus:"Estado / Diagnóstico",
+        iaCmdSoftpalRestore:"Restaurar SoftPAL",
+    }
+    for id,expected:=range labels{
+        if !iaIsSoftpalButton(id){t.Fatalf("SoftPAL command %d missing ownerdraw registration",id)}
+        if caption,ok:=iaSoftpalButtonCaption(id);!ok||caption!=expected{
+            t.Fatalf("SoftPAL command %d caption=%q enabled=%v want %q",id,caption,ok,expected)
+        }
+    }
+    if _,ok:=iaSoftpalButtonCaption(iaCmdBGIInstall);ok{
+        t.Fatal("SoftPAL must not override the independent BGI command caption")
     }
 }

@@ -1,0 +1,88 @@
+name: Motor 11 SoftPAL - diálogo nativo y restauración
+on:
+  push:
+    branches: [feature/engine-11-softpal]
+    paths:
+      - 'servidor_v2/cmd/servidor/softpal*.go'
+      - 'servidor_v2/cmd/servidor/ui_softpal_windows.go'
+      - 'servidor_v2/worker/softpal_batch.py'
+      - 'servidor_v2/worker/softpal_finalize.py'
+      - 'servidor_v2/worker/softpal_cache_runtime.py'
+      - 'servidor_v2/cmd/softpal-launcher/worker_job_windows.go'
+      - 'servidor_v2/cmd/softpal-launcher/worker_job_windows_test.go'
+      - 'servidor_v2/cmd/softpal-launcher/**'
+      - 'servidor_v2/tools/apply_softpal_worker.py'
+      - 'servidor_v2/tests/test_softpal_batch.py'
+      - 'servidor_v2/tests/test_softpal_finalize.py'
+      - 'servidor_v2/tests/test_softpal_cache_runtime.py'
+      - 'servidor_v2/tests/test_softpal_storage.py'
+      - 'servidor_v2/cmd/servidor/ui_windows.go'
+      - 'servidor_v2/cmd/servidor/ui_renpy_windows.go'
+      - 'servidor_v2/cmd/servidor/ui_theme_windows.go'
+      - '.github/workflows/softpal-engine11.yml'
+  workflow_dispatch:
+concurrency:
+  group: softpal-tests-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  softpal-identity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: servidor_v2/go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose existing engine worker interfaces without changing installed games
+        shell: bash
+        run: |
+          set -e
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python tools/apply_visual_novel_pack.py
+          python tools/apply_bgi_worker.py
+          python tools/apply_bgi_pack.py
+          python tools/apply_softpal_worker.py
+          python tools/apply_softpal_pack.py
+      - name: Check SoftPAL OPUS batch preparation without game modification
+        shell: bash
+        run: |
+          set -e
+          python -m unittest discover -s tests -p 'test_softpal*.py' -v
+      - name: Test SoftPAL PAC reader and authentic engine boundaries
+        shell: bash
+        run: |
+          set -e
+          go test ./cmd/servidor -run '^TestSoftpal' -count=1 -v -timeout=5m
+      - name: Verify all Go source parses and compiler accepts engine 11
+        shell: bash
+        run: |
+          set -e
+          go test ./cmd/servidor -run '^TestEngineMenu' -count=1 -timeout=5m
+      - name: Verify Windows worker process-tree ownership
+        if: matrix.os == 'windows-2022'
+        shell: bash
+        run: |
+          set -e
+          go test ./cmd/softpal-launcher -run "^TestSoftpal" -count=1 -v -timeout=4m
+      - name: Cross-compile and validate Windows SoftPAL launcher
+        shell: bash
+        run: |
+          set -e
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o softpal-e2e-launcher.exe ./cmd/softpal-launcher
+          test -s softpal-e2e-launcher.exe
+          export IA_SOFTPAL_BUILT_LAUNCHER="$(python -c 'from pathlib import Path; print(Path("softpal-e2e-launcher.exe").resolve())')"
+          go test ./cmd/servidor -run TestSoftpalPEHeaderVerifiesRealNulBytes -count=1 -v -timeout=2m
+          go test ./cmd/servidor -run TestSoftpalRealLauncherPEHeader -count=1 -v -timeout=2m
