@@ -72,32 +72,36 @@ def convert_one(text,translator,cache_get,cache_put,quality):
     converted=[]
     changed=False
     for part in chunks:
-        if not part.strip() or not re.search(r"[A-Za-z]{2,}",part):
+        core=part.strip()
+        if not core or not re.search(r"[A-Za-z]{2,}",core):
             converted.append(part)
             continue
-        # Short one-word labels can be translated, but do not guess speaker
-        # identity, script variable names or format strings.
-        if re.fullmatch(r"[A-Za-z_]+[0-9]*",part.strip()):
+        # Preserve authored padding adjacent to <br> exactly. The OPUS model
+        # receives clean linguistic text; no line-layout instructions.
+        if re.fullmatch(r"[A-Za-z_]+[0-9]*",core):
             converted.append(part)
             continue
-        if "%" in part or "{" in part or "}" in part or "\\" in part:
+        if "%" in core or "{" in core or "}" in core or "\\" in core:
             converted.append(part)
             continue
-        key=hashlib.sha256(("en\\0"+part).encode()).hexdigest()
-        output=cache_get(key,"en",part)
+        prefix=part[:len(part)-len(part.lstrip())]
+        suffix=part[len(part.rstrip()):]
+        key=hashlib.sha256(("en\\0"+core).encode()).hexdigest()
+        output=cache_get(key,"en",core)
         if output is None:
             try:
-                output=translator("en",part)
-                if not isinstance(output,str) or quality("en",part,output):
+                output=translator("en",core)
+                if not isinstance(output,str) or quality("en",core,output):
                     raise ValueError("IA_SOFTPAL_CALIDAD")
-                cache_put(key,"en",part,output)
+                cache_put(key,"en",core,output)
             except (RuntimeError,ValueError,UnicodeError):
                 output=None
         if output is None:
             converted.append(part)
         else:
-            converted.append(output.strip())
-            changed=changed or output.strip()!=part
+            clean=output.strip()
+            converted.append(prefix+clean+suffix)
+            changed=changed or clean!=core
     result="<br>".join(converted)
     if result.count("<br>")!=text.count("<br>") or not changed:
         return None
