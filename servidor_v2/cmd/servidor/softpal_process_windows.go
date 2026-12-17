@@ -33,3 +33,24 @@ func softpalGameActive(root string)bool{
     }
     return true
 }
+
+func softpalCacheActive(root string)bool{
+    full,e:=filepath.Abs(root)
+    if e!=nil{return true}
+    canonical,e:=filepath.EvalSymlinks(full)
+    if e!=nil{return true}
+    h:=sha256.Sum256([]byte(strings.ToLower(canonical)))
+    name:="Local\\IA_SOFTPAL_CACHE_"+hex.EncodeToString(h[:])[:24]
+    kernel:=syscall.NewLazyDLL("kernel32.dll")
+    handle,_,_:=kernel.NewProc("OpenMutexW").Call(0x00100001,0,
+        uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(name))))
+    if handle==0{return false}
+    defer kernel.NewProc("CloseHandle").Call(handle)
+    result,_,_:=kernel.NewProc("WaitForSingleObject").Call(handle,0)
+    if result==258{return true}
+    if result==0||result==0x80{
+        kernel.NewProc("ReleaseMutex").Call(handle)
+        return false
+    }
+    return true
+}
