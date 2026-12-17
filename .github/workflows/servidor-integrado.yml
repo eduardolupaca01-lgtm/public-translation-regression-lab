@@ -310,7 +310,7 @@ jobs:
           $env:GOOS='windows'
           $env:GOARCH='amd64'
           $env:CGO_ENABLED='0'
-          go test ./cmd/softpal-launcher -run TestSoftpalJobObjectReleasesWindowsProcess -count=1 -v -timeout=1m
+          go test ./cmd/softpal-launcher -run "^TestSoftpal" -count=1 -v -timeout=1m
           if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_JOB_LIFECYCLE_FAIL" }
           go build -trimpath -ldflags '-H=windowsgui' -o $launcher ./cmd/softpal-launcher
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "IA_SOFTPAL_EXE_BUILD_FAIL" }

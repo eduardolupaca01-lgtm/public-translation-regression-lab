@@ -79,4 +79,23 @@ class SoftpalBatchTests(unittest.TestCase):
         self.assertIsNone(text_candidate(b"\x81yName\x81z"))
         self.assertIsNone(text_candidate(b"X"*130))
 
+    def test_bounded_primer_only_learns_cache_before_game(self):
+        self.entries=[b"How are you?"]*90
+        req=json.loads((self.batch/"request.json").read_text())
+        req["entries"]=[{"index":i,"raw_b64":base64.b64encode(raw).decode()} for i,raw in enumerate(self.entries)]
+        (self.batch/"request.json").write_text(json.dumps(req))
+        backup=self.batch.parent/"backup"
+        backup.mkdir()
+        (backup/"script.src.original").write_bytes(self.script)
+        (backup/"TEXT.DAT.original").write_bytes(self.text)
+        (self.root/".ia-softpal-install-v1").write_text(json.dumps({"schema":"ia-softpal-install-v1","state":"ready"}))
+        self.assertEqual(run_prepare(self.root,self.engine,FakeNeural,Memory,lambda *args:None,prime=True),64)
+        progress=json.loads((self.batch/"progress.json").read_text())
+        self.assertEqual(progress["phase"],"primed")
+        self.assertEqual(progress["scanned"],64)
+        self.assertEqual(progress["pending"],26)
+        self.assertEqual((self.root/"data"/"TEXT.DAT").read_bytes(),self.text)
+        self.assertFalse((self.batch/"results.json").exists())
+        self.assertFalse((self.batch/"worker.pid").exists())
+
 if __name__=="__main__":unittest.main()

@@ -21,7 +21,7 @@ func iaCreateSoftpalControls(ui *iaUI) {
     ui.softpalLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
     ui.softpalStatus=iaControl(h,"STATIC","Motor 11 · SoftPAL · traducción OPUS dentro del juego",0,230,664,773,39,0)
     ui.softpalRestore=iaControl(h,"BUTTON","Restaurar SoftPAL",0,501,710,274,36,iaCmdSoftpalRestore)
-    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala IA Traductora sin esperar miles de traducciones. SoftPAL IA.exe abre el juego; OPUS trabaja durante la partida y aplica automáticamente las frases validadas al cerrar. F10 muestra el diagnóstico.")
+    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala IA Traductora sin esperar miles de traducciones. SoftPAL IA.exe publica la memoria antes de abrir; sin memoria prepara un lote inicial limitado. OPUS continúa durante la partida y publica al cerrar normalmente. F10 muestra el diagnóstico.")
     iaRefreshSoftpal(ui)
 }
 func iaSoftpalLog(ui *iaUI,line string) {
@@ -121,7 +121,7 @@ func iaSoftpalBegin(ui *iaUI,restore bool){
     if ui==nil||!ui.softpalActive||ui.busy||ui.softpalFile==""{return}
     if restore&&!ui.softpalInstalled{return}
     if !restore&&!ui.softpalReady{return}
-    text:="Se instalará IA Traductora y su lanzador en esta copia cerrada. Podrás abrir SoftPAL IA.exe inmediatamente. OPUS preparará el español mientras juegas y aplicará las traducciones al cerrar el juego; estarán disponibles en la siguiente apertura. ¿Instalar?"
+    text:="Se instalará IA Traductora y su lanzador en esta copia cerrada. SoftPAL IA.exe prepara el primer lote durante un máximo de 45 segundos si no hay traducciones aplicables; después OPUS continúa mientras juegas. Las frases nuevas se publican al cerrar normalmente. ¿Instalar?"
     if restore{
         text="Se restaurarán los dos archivos anteriores guardados con SHA-256. La memoria SQLite y las partidas permanecerán intactas. Cierra el juego antes de restaurar. ¿Continuar?"
     }
@@ -203,6 +203,8 @@ func iaSoftpalCopyReport(ui *iaUI)string{
         {"cache.status","IA_SOFTPAL_CACHE_PREARRANQUE"},
         {"cache.result.json","IA_SOFTPAL_CACHE_RESULTADO"},
         {"progress.json","IA_SOFTPAL_PROGRESO"},
+        {"game.session.json","IA_SOFTPAL_SESION_JUEGO"},
+        {"game.last-error.json","IA_SOFTPAL_ULTIMO_CIERRE_ANORMAL"},
     }{
         path:=filepath.Join(batch,item.file)
         data,e:=visualNovelRegularNoLink(path,4096)

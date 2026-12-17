@@ -25,12 +25,15 @@ var softpalNotInstalled=errors.New("IA_SOFTPAL_NO_INSTALADO")
 type softpalReceipt struct {
     Schema string `json:"schema"`
     State string `json:"state"`
+    PatchPolicy string `json:"patch_policy,omitempty"`
     GameEXE string `json:"game_exe"`
     GameSHA string `json:"game_sha256"`
     OriginalScript string `json:"original_script_sha256"`
     OriginalText string `json:"original_text_sha256"`
     NewScript string `json:"new_script_sha256"`
     NewText string `json:"new_text_sha256"`
+    PreviousScript string `json:"previous_script_sha256,omitempty"`
+    PreviousText string `json:"previous_text_sha256,omitempty"`
     LauncherSHA string `json:"launcher_sha256"`
     EngineFiles map[string]string `json:"engine_files"`
     Translated int `json:"translated"`
@@ -304,17 +307,20 @@ func softpalInspect(root string)(string,error){
     return "SoftPAL instalado · estado="+rc.State+" · español="+strconv.Itoa(rc.Translated)+" · omitidos="+strconv.Itoa(rc.Skipped)+" · "+memoryLabel,nil
 }
 func softpalRestore(root string)error{
+    release,e:=softpalAcquireRestoreGuard(root)
+    if e!=nil{return e}
+    defer release()
     rc,e:=softpalReadReceipt(root)
     if e!=nil{return e}
-    if softpalGameActive(root)||softpalWorkerActive(root)||softpalCacheActive(root){
+    if softpalWorkerActive(root)||softpalCacheActive(root){
         return errors.New("IA_SOFTPAL_CIERRA_EL_JUEGO_Y_LA_TRADUCCION")
     }
     if e:=softpalVerifyReceiptGame(root,rc);e!=nil{return e}
     script,text:=softpalDataFiles(root)
     bDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"backup")
-    files:=[]struct{current,backup,old,new string}{
-        {script,filepath.Join(bDir,"script.src.original"),rc.OriginalScript,rc.NewScript},
-        {text,filepath.Join(bDir,"TEXT.DAT.original"),rc.OriginalText,rc.NewText},
+    files:=[]struct{current,backup,old,new,previous string}{
+        {script,filepath.Join(bDir,"script.src.original"),rc.OriginalScript,rc.NewScript,rc.PreviousScript},
+        {text,filepath.Join(bDir,"TEXT.DAT.original"),rc.OriginalText,rc.NewText,rc.PreviousText},
     }
     // No game writes until ALL current resources and original backups have
     // been checked against the exact installation receipt.
@@ -322,7 +328,7 @@ func softpalRestore(root string)error{
         current,e:=softpalReadRegular(entry.current,softpalMaxText)
         if e!=nil{return errors.New("IA_SOFTPAL_ARCHIVO_FALTANTE")}
         actual:=softpalHash(current)
-        if actual!=entry.old&&actual!=entry.new{
+        if actual!=entry.old&&actual!=entry.new&&!(rc.State=="prepared"&&len(entry.previous)==64&&actual==entry.previous){
             return errors.New("IA_SOFTPAL_MODIFICACION_AJENA")
         }
         backup,e:=softpalReadRegular(entry.backup,softpalMaxText)
@@ -438,7 +444,7 @@ func softpalRestore(root string)error{
     // Leave SQLite untouched. Remove only own verified result/diagnostic
     // files; stale status/log files must not be mistaken for a new session.
     batchDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch")
-    for _,name:=range []string{"request.json","results.json","progress.json","worker.status","cache.status","cache.result.json","worker.log","worker.lock","worker.pid","script.stage","text.stage"}{
+    for _,name:=range []string{"request.json","results.json","progress.json","worker.status","cache.status","cache.result.json","game.session.json","game.last-error.json","worker.log","worker.lock","worker.pid","script.stage","text.stage"}{
         file:=filepath.Join(batchDir,name)
         if info,e:=os.Lstat(file);e==nil{
             if !info.Mode().IsRegular()||info.Size()>8<<20{

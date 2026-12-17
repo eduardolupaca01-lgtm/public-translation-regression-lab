@@ -42,20 +42,23 @@ class PublishTests(unittest.TestCase):
         self.backup=self.batch.parent/"backup"
         self.batch.mkdir(parents=True)
         self.backup.mkdir()
-        self.raw=bytearray(64)
-        self.raw[:4]=b"Sv20"
-        self.raw[16:20]=le(1)
-        self.raw[24:28]=le(2)
+        # Real direct-message operand shape; two independent records.
+        self.raw=bytearray(b"Sv20"+bytes(8))
+        self.ref_offsets=[]
+        for i in (1,2):
+            self.ref_offsets.append(len(self.raw)+12)
+            self.raw.extend(struct.pack("<11I",0x1001f,0,0x1001f,i,
+                0x1001f,0xfffffff,0x1001f,0xfffffff,0x10017,0x20002,0))
         self.original=bytes(self.raw)
         self.text=bytearray(b"_TEXT_LIST__"+le(2)+le(0)+b"source a\0"+le(1)+b"source b\0")
         self.offsets=[]
-        for phrase in (b"Good evening.",b"Open the <br> door."):
+        for phrase in (b"Good evening, friend.",b"Open the <br> front door."):
             self.offsets.append(len(self.text))
             self.text.extend(le(0)+phrase+b"\0")
         self.text=bytes(self.text)
         self.patched=bytearray(self.original)
-        self.patched[16:20]=le(self.offsets[0])
-        self.patched[24:28]=le(self.offsets[1])
+        for at,offset in zip(self.ref_offsets,self.offsets):
+            struct.pack_into("<I",self.patched,at,offset)
         self.patched=bytes(self.patched)
         (self.root/"data.pac").write_bytes(build_pac(self.original))
         (self.root/"data"/"script.src").write_bytes(self.patched)
@@ -68,7 +71,7 @@ class PublishTests(unittest.TestCase):
             "text_sha256":digest(self.text),
             "entries":[
                 {"index":i,"raw_b64":base64.b64encode(p).decode("ascii")}
-                for i,p in enumerate((b"Good evening.",b"Open the <br> door."))
+                for i,p in enumerate((b"Good evening, friend.",b"Open the <br> front door."))
             ]}
         encoded=json.dumps(request,separators=(",",":")).encode("utf8")
         (self.batch/"request.json").write_bytes(encoded)
@@ -100,9 +103,9 @@ class PublishTests(unittest.TestCase):
         final=(self.root/"data"/"script.src").read_bytes()
         text=(self.root/"data"/"TEXT.DAT").read_bytes()
         self.assertEqual(text[:len(self.text)],self.text)
-        self.assertEqual(final[:16],self.patched[:16])
-        self.assertEqual(final[20:24],self.patched[20:24])
-        self.assertEqual(final[28:],self.patched[28:])
+        restored=bytearray(final)
+        for at in self.ref_offsets:restored[at:at+4]=self.patched[at:at+4]
+        self.assertEqual(bytes(restored),self.patched)
         self.assertIn(b"Buenas noches.",text)
         self.assertIn(b"Abre la <br> puerta.",text)
         receipt=json.loads((self.root/".ia-softpal-install-v1").read_text("utf8"))
@@ -123,7 +126,7 @@ class PublishTests(unittest.TestCase):
         (self.batch/"results.json").write_text(json.dumps(self.result),"utf8")
         self.assertEqual(commit(self.root),1)
         final=(self.root/"data"/"script.src").read_bytes()
-        self.assertEqual(struct.unpack_from("<I",final,24)[0],self.offsets[1])
+        self.assertEqual(struct.unpack_from("<I",final,self.ref_offsets[1])[0],self.offsets[1])
     def test_cp932_marks(self):
         self.assertIsNone(_clean_candidate(b"Hello!", "Hola!♪"))
         self.assertIsNotNone(_clean_candidate(b"Hello!\x81\xf4","Hola!♪"))

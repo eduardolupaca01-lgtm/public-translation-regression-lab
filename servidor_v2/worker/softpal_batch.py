@@ -17,6 +17,7 @@ SCHEMA="ia-softpal-prepare-v1"
 RESULT="ia-softpal-results-v1"
 MAX_INPUT=4*1024*1024
 MAX_ENTRIES=100000
+PRIME_ENTRIES=64
 
 def regular(file:Path,limit:int) -> bool:
     try:
@@ -177,7 +178,7 @@ class WorkerLock:
             except OSError:pass
         self.handle.close()
 
-def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality, *,game_pid=0,mutex_name=""):
+def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality, *,game_pid=0,mutex_name="",prime=False):
     original=Path(game).absolute()
     if original.is_symlink() or not original.is_dir():
         raise ValueError("IA_SOFTPAL_ROOT_INVALID")
@@ -197,7 +198,7 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
     payload=json.loads(raw.decode("utf-8"))
     if payload.get("schema")!=SCHEMA:
         raise ValueError("IA_SOFTPAL_PETICION_INVALIDA")
-    if game_pid:
+    if game_pid or prime:
         # Cache-only prelaunch publication may already have installed Spanish
         # in data/*. Worker must read the immutable verified EN backup instead.
         receipt=root/".ia-softpal-install-v1"
@@ -210,7 +211,7 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
             raise ValueError("IA_SOFTPAL_RECIBO_INVALIDO")
     for rel,field,limit in (("data/TEXT.DAT","text_sha256",32*1024*1024),
                             ("data/script.src","script_sha256",32*1024*1024)):
-        if game_pid:
+        if game_pid or prime:
             basename="TEXT.DAT.original" if rel.endswith("TEXT.DAT") else "script.src.original"
             path=folder/"backup"/basename
         else:
@@ -229,9 +230,10 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
             raise ValueError("IA_SOFTPAL_SESION_INVALIDA")
         from softpal_finalize import GameLifetime
         guard=GameLifetime(game_pid,mutex_name)
+    if game_pid or prime:
         try:owner=WorkerLock(batch)
         except Exception:
-            guard.close()
+            if guard is not None:guard.close()
             raise
     try:
         neural=neural_factory(engine)
@@ -242,6 +244,7 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
         scanned_count=0
         try:
             for n,item in enumerate(entries,1):
+                if prime and n>PRIME_ENTRIES:break
                 # Session-owned OPUS must stop when its exact game process
                 # exits, rather than translating thousands of unused lines
                 # and keeping the folder locked after the user leaves.
@@ -270,12 +273,12 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
                                 progress_record(n,len(entries),translated,"translating"))
         finally:
             memory.close()
-        if guard is not None:
+        if prime or guard is not None:
             # Normal in-game mode only learns/translates into the already
             # durable SQLite cache. It NEVER replaces the game's resources
             # after the session. Next start applies the cache first.
             atomic_json(batch/"progress.json",
-                        progress_record(scanned_count,len(entries),translated,"session-ended"))
+                        progress_record(scanned_count,len(entries),translated,"primed" if prime else "session-ended"))
             return translated
         if translated==0:
             raise ValueError("IA_SOFTPAL_SIN_TRADUCCIONES_VALIDAS")

@@ -4,6 +4,7 @@ package main
 
 import (
     "os"
+    "os/exec"
     "path/filepath"
     "testing"
     "time"
@@ -54,4 +55,24 @@ func TestSoftpalJobStopsWorkerWhenGameCloses(t *testing.T) {
             t.Fatal("IA Traductora worker remained alive after game shutdown")
         }
     }
+}
+
+func TestSoftpalNativeExitBaselineDecision(t *testing.T){
+    comspec:=os.Getenv("ComSpec")
+    if comspec==""{t.Skip("Windows command processor unavailable")}
+    child:=exec.Command(comspec,"/c","exit","7")
+    if e:=child.Run();e==nil{t.Fatal("nonzero exit lost")}
+    if got:=softpalExitCode(child);got!="0x00000007"{t.Fatalf("exit: %s",got)}
+    previousID:=gameFolderID
+    gameFolderID="fixture"
+    defer func(){gameFolderID=previousID}()
+    rc:=receipt{NewScript:"script",NewText:"table"}
+    rec:=sessionRecord{Schema:"ia-softpal-game-session-v1",State:"exited",CopyID:"fixture",
+        ExitCode:"0x00000007",ScriptSHA:"script",TextSHA:"table"}
+    if !needsSoftpalBaseline(rec,rc){t.Fatal("nonzero exit must request diagnostic baseline")}
+    rec.ExitCode="0x00000000"
+    if needsSoftpalBaseline(rec,rc){t.Fatal("normal exit must not suppress translations")}
+    rec.ExitCode="0x00000007"
+    rec.TextSHA="different"
+    if needsSoftpalBaseline(rec,rc){t.Fatal("stale exit must not affect another patch")}
 }

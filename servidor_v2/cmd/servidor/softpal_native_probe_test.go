@@ -37,3 +37,17 @@ func TestSoftpalNativeProbeRejectsTruncatedText(t *testing.T){
     _,_,_,ok:=softpalProbePointers(plan,english,table[:len(table)-3])
     if ok{t.Fatal("truncated native text was marked valid")}
 }
+
+func TestSoftpalNativeProbeBoundedRecordsHaveUnchangedPointers(t *testing.T){
+    original,english,table,_:=softpalPatchFixture()
+    plan,e:=softpalPlanRelocation(original,english,table)
+    if e!=nil{t.Fatal(e)}
+    copyTable:=append([]byte(nil),table...)
+    record:=plan.Entries[0]
+    at:=int(record.Offset)+4
+    copy(copyTable[at:at+len(record.Source)],[]byte("Hola"))
+    n,first,_,ok:=softpalProbePointers(plan,english,copyTable,true)
+    if !ok||n!=1||first!="texto-nuevo-mismo-puntero"{t.Fatalf("bounded record not counted: %d %s %v",n,first,ok)}
+    _,_,_,ok=softpalProbePointers(plan,english,copyTable)
+    if ok{t.Fatal("unlabelled in-place change accepted")}
+}

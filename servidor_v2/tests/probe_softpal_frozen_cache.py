@@ -40,9 +40,9 @@ def main():
           translated TEXT NOT NULL, created_unix INTEGER NOT NULL);
         """)
         for original,translated in (
-            ("Good evening.","Buenas noches."),
+            ("Good evening, friend.","Buenas noches."),
             ("Open the","Abre la"),
-            ("door.","puerta."),
+            ("front door.","puerta."),
         ):
             key=hashlib.sha256(("en\\0"+original).encode()).hexdigest()
             db.execute("INSERT INTO translations VALUES (?,?,?,?,?,0)",
@@ -66,11 +66,11 @@ def main():
         if result.get("schema")!="ia-softpal-cache-result-v1" or result.get("applied")!=2:
             raise RuntimeError("IA_SOFTPAL_PACKAGED_CACHE_RESULT_INVALID")
         if receipt.get("state")!="installed" or receipt.get("translated")!=2 or (
-            b"Buenas noches." not in text or b"Abre la <br> puerta." not in text
+            b"Buenas noches." not in text or b"Abre la  <br> puerta." not in text
         ):
             raise RuntimeError("IA_SOFTPAL_PACKAGED_CACHE_ZERO_APPLIED")
         original=fixture.text
-        if not text.startswith(original):
+        if len(text)!=len(original) or (root/"data"/"script.src").read_bytes()!=fixture.patched:
             raise RuntimeError("IA_SOFTPAL_PACKAGED_CACHE_ORIGINAL_CHANGED")
         print("IA_SOFTPAL_FROZEN_CACHE_NATIVE_SPANISH_READY")
     finally:

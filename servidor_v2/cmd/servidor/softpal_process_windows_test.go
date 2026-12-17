@@ -46,3 +46,21 @@ func TestSoftpalCacheMutexProtectsGameFolderDuringPublication(t *testing.T){
         t.Fatal("completed cache publisher still blocks game folder")
     }
 }
+
+func TestSoftpalRestoreGuardRejectsAnotherOwner(t *testing.T){
+    root:=t.TempDir()
+    release,e:=softpalAcquireRestoreGuard(root)
+    if e!=nil{t.Fatal(e)}
+    probe:=func()bool{
+        result:=make(chan bool,1)
+        go func(){
+            second,err:=softpalAcquireRestoreGuard(root)
+            if err==nil{second()}
+            result<-err!=nil
+        }()
+        return <-result
+    }
+    if !probe(){release();t.Fatal("concurrent restore entered game mutex")}
+    release()
+    if probe(){t.Fatal("completed restore still owns game mutex")}
+}

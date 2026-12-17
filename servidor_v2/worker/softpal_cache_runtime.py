@@ -20,6 +20,7 @@ from softpal_finalize import (
 from softpal_batch import convert_one
 
 SCHEMA="ia-softpal-install-v1"
+POLICY="bounded-inplace-v1"
 MAX_ROWS=100000
 
 def _canonical_path(root,engine):
@@ -61,7 +62,51 @@ def _read_cache(folder):
         db.close()
     return result
 
-def cached_plan(root,engine):
+def _prose_reference(script, at):
+    """Allow direct message arguments, or the literal-to-call display form
+    used by the existing translated overlay. Never rewrite name operands or
+    an arbitrary relocated integer. Unknown variants remain unchanged."""
+    def word(delta):
+        p=at+4*delta
+        return _number(script,p) if 12<=p<=len(script)-4 else None
+    from softpal_finalize import _number
+    direct=(word(-3)==0x1001f and word(-2)==0 and word(-1)==0x1001f
+            and word(1)==0x1001f and word(3)==0x1001f
+            and word(5)==0x10017 and word(6)==0x20002 and word(7)==0)
+    # This restricted form passes an existing relocated literal to a call
+    # through the same variable. Do not accept a name assignment followed
+    # by another assignment, or an unknown call convention.
+    variable=word(-1)
+    indirect=(word(-2)==0x10001 and variable is not None
+              and variable==0x40000000 and word(1)==0x1001f
+              and word(2)==variable and word(3)==0x1000b
+              and word(4) is not None and 0<word(4)<0x10000
+              and word(5)==0x10021 and word(6)==3)
+    return direct or indirect
+
+
+def _bounded_record(source, translated):
+    """No new offsets or larger buffers. Preserve the original NUL, record
+    header, line breaks, and byte capacity. Reject uncertain controls."""
+    rendered=_clean_candidate(source,translated)
+    if rendered is None:return None
+    try:
+        before=source.decode("cp932","strict")
+        after=rendered.decode("cp932","strict")
+    except UnicodeError:return None
+    controls=r"[%\\\[\]{}@#$^&*|~_`]"
+    if re.search(controls,before) or re.search(controls,after):return None
+    if any(tag!=b"<br>" for tag in re.findall(rb"<[^<>]*>",source)):return None
+    # Each authored line has its own byte budget. Never truncate a Spanish
+    # word or a multibyte character to force it into the buffer.
+    old_lines=source.split(b"<br>")
+    new_lines=rendered.split(b"<br>")
+    if len(old_lines)!=len(new_lines) or len(rendered)>len(source):return None
+    if any(len(new)>len(old) for old,new in zip(old_lines,new_lines)):return None
+    return b"<br>".join(new+b" "*(len(old)-len(new)) for old,new in zip(old_lines,new_lines))
+
+
+def cached_plan(root,engine,*,baseline=False):
     """Calculate native text files from the original verified English patch."""
     root=_canonical_path(root,engine)
     receipt_path=root/".ia-softpal-install-v1"
@@ -106,11 +151,15 @@ def cached_plan(root,engine):
         try:original=base64.b64decode(entry["raw_b64"],validate=True)
         except (ValueError,KeyError,TypeError):_fail()
         if original!=entries[i]:_fail()
-    cache=_read_cache(game_dir)
-    output_script=bytearray(script)
+    cache={} if baseline else _read_cache(game_dir)
     output_text=bytearray(table)
-    remap={}
+    allowed={idx:off for at,idx,off in refs if _prose_reference(script,at)}
+    count=0
+    rejected_layout=0
+    rejected_context=len(entries)-len(allowed)
     for i,source in enumerate(entries):
+        if baseline:break
+        if i not in allowed:continue
         try:word=source.decode("cp932","strict")
         except UnicodeError:continue
         translation=cache.get(word)
@@ -133,42 +182,44 @@ def cached_plan(root,engine):
             # of its cached OPUS segments is still missing.
             if missing[0]:translation=None
         if translation is None:continue
-        rendered=_clean_candidate(source,translation)
-        if rendered is None:continue
-        if len(output_text)+len(rendered)+5>0xffffffff:_fail()
-        remap[i]=len(output_text)
-        output_text.extend(b"\0\0\0\0"+rendered+b"\0")
-    for offset,index,old in refs:
-        if index not in remap:continue
-        if struct.unpack_from("<I",output_script,offset)[0]!=old:_fail()
-        struct.pack_into("<I",output_script,offset,remap[index])
-    # If a cache became unavailable, NEVER undo already translated text.
-    count=len(remap)
-    if count<int(receipt.get("translated",0)):_fail()
-    return (root,receipt_path,receipt,script_path,text_path,
-            bytes(output_script),bytes(output_text),count,len(entries))
+        rendered=_bounded_record(source,translation)
+        if rendered is None:
+            rejected_layout+=1
+            continue
+        off=allowed[i]+4
+        if output_text[off:off+len(source)]!=source or output_text[off+len(source)]!=0:_fail()
+        output_text[off:off+len(source)]=rendered
+        count+=1
+    # Migration from the legacy appended-table policy may deliberately
+    # reduce the installed count; the SQLite memory is never deleted.
+    # A missing cache must not silently undo a previous patch.
+    if not baseline:
+        if receipt.get("patch_policy")==POLICY and count<int(receipt.get("translated",0)):_fail()
+        if not cache and int(receipt.get("translated",0))>0:_fail()
+    return (root,receipt_path,receipt,script_path,text_path,script,
+            bytes(output_text),count,len(entries),len(cache),rejected_layout,rejected_context)
 
-def apply_cache(root,engine):
+def apply_cache(root,engine,*,baseline=False):
     (root,receipt_path,receipt,script_path,text_path,
-     script,text,count,total)=cached_plan(root,engine)
+     script,text,count,total,cache_rows,rejected_layout,rejected_context)=cached_plan(root,engine,baseline=baseline)
     game_dir=root/"IA Traductora"/".local"/"SoftPAL"
     batch=game_dir/"batch"
     result_path=batch/"cache.result.json"
-    cache_rows=len(_read_cache(game_dir))
     def report(applied,reason):
         _atomic_json(result_path,{
             "schema":"ia-softpal-cache-result-v1",
             "applied":applied,"cache_rows":cache_rows,
-            "entries":total,"reason":reason,
+            "entries":total,"reason":reason,"policy":POLICY,
+            "rejected_layout":rejected_layout,"rejected_context":rejected_context,
         })
-    if count==0:
+    if count==0 and receipt.get("state")=="ready" and not baseline:
         report(0,"no-valid-cached-translations")
         return 0
     script_sha=_sha(script)
     text_sha=_sha(text)
     if (script_sha==receipt["new_script_sha256"] and
         text_sha==receipt["new_text_sha256"]):
-        report(count,"already-applied")
+        report(count,"baseline" if baseline else "already-applied")
         return count
     stage_script=batch/"script.stage"
     stage_text=batch/"text.stage"
@@ -180,8 +231,11 @@ def apply_cache(root,engine):
     except BaseException:
         stage_script.unlink(missing_ok=True)
         raise
+    receipt["previous_script_sha256"]=receipt["new_script_sha256"]
+    receipt["previous_text_sha256"]=receipt["new_text_sha256"]
     receipt["new_script_sha256"]=script_sha
     receipt["new_text_sha256"]=text_sha
+    receipt["patch_policy"]=POLICY
     receipt["translated"]=count
     receipt["skipped"]=total-count
     receipt["state"]="prepared"
@@ -189,7 +243,9 @@ def apply_cache(root,engine):
     # If replacing either file fails, 'prepared' prevents a mixed game launch.
     os.replace(stage_script,script_path)
     os.replace(stage_text,text_path)
-    receipt["state"]="installed"
+    receipt["state"]="installed" if count else "ready"
+    receipt.pop("previous_script_sha256",None)
+    receipt.pop("previous_text_sha256",None)
     _atomic_json(receipt_path,receipt)
-    report(count,"applied")
+    report(count,"baseline" if baseline else "applied")
     return count

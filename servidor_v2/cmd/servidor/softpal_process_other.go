@@ -6,3 +6,5 @@ package main
 func softpalGameActive(root string)bool{return false}
 
 func softpalCacheActive(root string)bool{return false}
+
+func softpalAcquireRestoreGuard(root string)(func(),error){return func(){},nil}

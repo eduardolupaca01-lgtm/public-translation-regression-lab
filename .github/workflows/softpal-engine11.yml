@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          go test ./cmd/softpal-launcher -run TestSoftpalJobObjectReleasesWindowsProcess -count=1 -v -timeout=1m
+          go test ./cmd/softpal-launcher -run "^TestSoftpal" -count=1 -v -timeout=1m
       - name: Cross-compile and validate Windows SoftPAL launcher
         shell: bash
         run: |

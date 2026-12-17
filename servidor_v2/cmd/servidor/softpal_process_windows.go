@@ -3,6 +3,8 @@ package main
 
 import (
     "crypto/sha256"
+    "errors"
+    "runtime"
     "encoding/hex"
     "path/filepath"
     "strings"
@@ -59,4 +61,34 @@ func softpalCacheActive(root string)bool{
         return false
     }
     return true
+}
+
+// Acquire the same thread-owned mutex as the launcher for the ENTIRE
+// restoration, rather than testing it and leaving a time-of-check race.
+func softpalAcquireRestoreGuard(root string)(func(),error){
+    full,e:=filepath.Abs(root)
+    if e!=nil{return nil,e}
+    canonical,e:=filepath.EvalSymlinks(full)
+    if e!=nil{return nil,e}
+    h:=sha256.Sum256([]byte(strings.ToLower(canonical)))
+    name:="Local\\IA_SOFTPAL_GAME_"+hex.EncodeToString(h[:])[:24]
+    runtime.LockOSThread()
+    kernel:=syscall.NewLazyDLL("kernel32.dll")
+    handle,_,_:=kernel.NewProc("CreateMutexW").Call(0,0,
+        uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(name))))
+    if handle==0{
+        runtime.UnlockOSThread()
+        return nil,errors.New("IA_SOFTPAL_MUTEX_NO_DISPONIBLE")
+    }
+    result,_,_:=kernel.NewProc("WaitForSingleObject").Call(handle,0)
+    if result!=0&&result!=0x80{
+        kernel.NewProc("CloseHandle").Call(handle)
+        runtime.UnlockOSThread()
+        return nil,errors.New("IA_SOFTPAL_CIERRA_EL_JUEGO_Y_LA_TRADUCCION")
+    }
+    return func(){
+        kernel.NewProc("ReleaseMutex").Call(handle)
+        kernel.NewProc("CloseHandle").Call(handle)
+        runtime.UnlockOSThread()
+    },nil
 }

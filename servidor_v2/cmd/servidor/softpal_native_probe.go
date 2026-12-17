@@ -34,7 +34,7 @@ func softpalReadNativeRecord(table []byte, offset uint32)([]byte,bool){
     return rest[:end],true
 }
 
-func softpalProbePointers(plan softpalRelocation, script, table []byte)(int,string,string,bool){
+func softpalProbePointers(plan softpalRelocation, script, table []byte, bounded ...bool)(int,string,string,bool){
     if len(plan.Refs)==0||len(plan.Refs)!=len(plan.Entries){
         return 0,"sin-referencias","sin-referencias",false
     }
@@ -57,7 +57,11 @@ func softpalProbePointers(plan softpalRelocation, script, table []byte)(int,stri
             }
             modified++
         }else if !bytes.Equal(word,original.Source){
-            return modified,status[0],status[1],false
+            if len(bounded)==0||!bounded[0]||len(word)!=len(original.Source){
+                return modified,status[0],status[1],false
+            }
+            label="texto-nuevo-mismo-puntero"
+            modified++
         }
         if ref.Entry<2{status[ref.Entry]=label}
     }
@@ -94,10 +98,16 @@ func softpalNativeReport(root string)string{
     }
     plan,e:=softpalPlanRelocation(original,origScript,origText)
     if e!=nil{return prefix+" resultado=REUBICACION_NO_VERIFICADA"}
-    n,first,second,valid:=softpalProbePointers(plan,script,table)
+    bounded:=rc.PatchPolicy=="bounded-inplace-v1"
+    if bounded&&(len(table)!=len(origText)||!bytes.Equal(script,origScript)){
+        return prefix+" resultado=POLITICA_NATIVA_INVALIDA"
+    }
+    n,first,second,valid:=softpalProbePointers(plan,script,table,bounded)
     if !valid{return prefix+" resultado=PUNTEROS_INVALIDOS"}
     result:="COINCIDE"
     if n!=rc.Translated{result="CONTADOR_NO_COINCIDE"}
-    return fmt.Sprintf("%s punteros_modificados=%d primera=%s segunda=%s resultado=%s",
-        prefix,n,first,second,result)
+    pointers:=n
+    if bounded{pointers=0}
+    return fmt.Sprintf("%s politica=%s textos_modificados=%d punteros_modificados=%d primera=%s segunda=%s resultado=%s",
+        prefix,rc.PatchPolicy,n,pointers,first,second,result)
 }
