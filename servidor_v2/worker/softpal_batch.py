@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import stat
 import time
+import stat
 
 SCHEMA="ia-softpal-prepare-v1"
 RESULT="ia-softpal-results-v1"
@@ -119,7 +120,50 @@ def convert_one(text,translator,cache_get,cache_put,quality):
         return None
     return result
 
-def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality):
+
+class WorkerLock:
+    """One preparation worker per game; OS-owned byte lock, not stale JSON."""
+    def __init__(self,batch):
+        import sys
+        self.batch=batch
+        self.file=batch/"worker.lock"
+        if self.file.is_symlink() or (self.file.exists() and not self.file.is_file()):
+            raise ValueError("IA_SOFTPAL_LOCK_AJENO")
+        self.handle=self.file.open("a+b")
+        self.handle.seek(0)
+        if self.handle.read(1)!=b"1":
+            self.handle.seek(0);self.handle.write(b"1");self.handle.flush()
+        self.handle.seek(0)
+        try:
+            if os.name=="nt":
+                import msvcrt
+                msvcrt.locking(self.handle.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(self.handle.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError:
+            self.handle.close()
+            raise ValueError("IA_SOFTPAL_PREPARACION_EN_CURSO") from None
+        self.pidfile=batch/"worker.pid"
+        atomic_json(self.pidfile,{"schema":"ia-softpal-worker-v1","pid":os.getpid()})
+    def close(self):
+        try:
+            if self.pidfile.exists() and not self.pidfile.is_symlink():
+                item=json.loads(self.pidfile.read_text("utf8"))
+                if item.get("schema")=="ia-softpal-worker-v1" and item.get("pid")==os.getpid():
+                    self.pidfile.unlink()
+        except (OSError,ValueError):pass
+        if os.name=="nt":
+            import msvcrt
+            try:self.handle.seek(0);msvcrt.locking(self.handle.fileno(),msvcrt.LK_UNLCK,1)
+            except OSError:pass
+        else:
+            import fcntl
+            try:fcntl.flock(self.handle.fileno(),fcntl.LOCK_UN)
+            except OSError:pass
+        self.handle.close()
+
+def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality, *,game_pid=0,mutex_name=""):
     original=Path(game).absolute()
     if original.is_symlink() or not original.is_dir():
         raise ValueError("IA_SOFTPAL_ROOT_INVALID")
@@ -149,44 +193,68 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality)
     entries=payload.get("entries")
     if not isinstance(entries,list) or not (1<=len(entries)<=MAX_ENTRIES):
         raise ValueError("IA_SOFTPAL_PETICION_INVALIDA")
-    neural=neural_factory(engine)
-    memory=memory_factory(root,namespace="SoftPAL")
-    results=[]
-    translated=0
-    skipped=0
+    guard=None
+    owner=None
+    if game_pid:
+        if os.name!="nt" or not mutex_name.startswith("Local\\IA_SOFTPAL_GAME_"):
+            raise ValueError("IA_SOFTPAL_SESION_INVALIDA")
+        from softpal_finalize import GameLifetime
+        guard=GameLifetime(game_pid,mutex_name)
+        try:owner=WorkerLock(batch)
+        except Exception:
+            guard.close()
+            raise
     try:
-        for n,item in enumerate(entries,1):
-            if not isinstance(item,dict) or item.get("index")!=n-1:
-                raise ValueError("IA_SOFTPAL_INDICE_INVALIDO")
-            source=item.get("raw_b64")
-            if not isinstance(source,str) or len(source)>4096:
-                raise ValueError("IA_SOFTPAL_TEXTO_INVALIDO")
-            try:
-                decoded=base64.b64decode(source,validate=True)
-            except (ValueError,base64.binascii.Error):
-                raise ValueError("IA_SOFTPAL_TEXTO_INVALIDO") from None
-            original_text=text_candidate(decoded)
-            if original_text is not None:
-                proposed=convert_one(original_text,neural.translate,memory.get,memory.put,quality)
-                if proposed is not None:
-                    results.append({"index":n-1,"translated":proposed})
-                    translated+=1
+        neural=neural_factory(engine)
+        memory=memory_factory(root,namespace="SoftPAL")
+        results=[]
+        translated=0
+        skipped=0
+        try:
+            for n,item in enumerate(entries,1):
+                if not isinstance(item,dict) or item.get("index")!=n-1:
+                    raise ValueError("IA_SOFTPAL_INDICE_INVALIDO")
+                source=item.get("raw_b64")
+                if not isinstance(source,str) or len(source)>4096:
+                    raise ValueError("IA_SOFTPAL_TEXTO_INVALIDO")
+                try:
+                    decoded=base64.b64decode(source,validate=True)
+                except (ValueError,base64.binascii.Error):
+                    raise ValueError("IA_SOFTPAL_TEXTO_INVALIDO") from None
+                original_text=text_candidate(decoded)
+                if original_text is not None:
+                    proposed=convert_one(original_text,neural.translate,memory.get,memory.put,quality)
+                    if proposed is not None:
+                        results.append({"index":n-1,"translated":proposed})
+                        translated+=1
+                    else:skipped+=1
                 else:skipped+=1
-            else:skipped+=1
-            if n%32==0 or n==len(entries):
-                atomic_json(batch/"progress.json",{
-                    "schema":"ia-softpal-progress-v1","scanned":n,
-                    "total":len(entries),"translated":translated,"skipped":skipped})
+                if n%32==0 or n==len(entries):
+                    atomic_json(batch/"progress.json",{
+                        "schema":"ia-softpal-progress-v1","scanned":n,
+                        "total":len(entries),"translated":translated,"skipped":skipped})
+        finally:
+            memory.close()
+        if translated==0:
+            raise ValueError("IA_SOFTPAL_SIN_TRADUCCIONES_VALIDAS")
+        atomic_json(batch/"results.json",{
+            "schema":RESULT,
+            "request_sha256":hashlib.sha256(raw).hexdigest(),
+            "text_sha256":payload["text_sha256"],
+            "script_sha256":payload["script_sha256"],
+            "translations":results,
+            "translated":translated,"skipped":skipped
+        })
+        if guard is not None:
+            atomic_json(batch/"progress.json",{
+                "schema":"ia-softpal-progress-v1","phase":"waiting-game",
+                "scanned":len(entries),"total":len(entries),"translated":translated,"skipped":skipped})
+            applied=guard.wait_and_publish(root)
+            atomic_json(batch/"progress.json",{
+                "schema":"ia-softpal-progress-v1","phase":"applied",
+                "scanned":len(entries),"total":len(entries),"translated":applied,
+                "skipped":len(entries)-applied})
+        return translated
     finally:
-        memory.close()
-    if translated==0:
-        raise ValueError("IA_SOFTPAL_SIN_TRADUCCIONES_VALIDAS")
-    atomic_json(batch/"results.json",{
-        "schema":RESULT,
-        "request_sha256":hashlib.sha256(raw).hexdigest(),
-        "text_sha256":payload["text_sha256"],
-        "script_sha256":payload["script_sha256"],
-        "translations":results,
-        "translated":translated,"skipped":skipped
-    })
-    return translated
+        if owner is not None:owner.close()
+        if guard is not None:guard.close()
