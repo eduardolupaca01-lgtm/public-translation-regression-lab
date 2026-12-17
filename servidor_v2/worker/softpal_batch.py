@@ -182,9 +182,24 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
     payload=json.loads(raw.decode("utf-8"))
     if payload.get("schema")!=SCHEMA:
         raise ValueError("IA_SOFTPAL_PETICION_INVALIDA")
+    if game_pid:
+        # Cache-only prelaunch publication may already have installed Spanish
+        # in data/*. Worker must read the immutable verified EN backup instead.
+        receipt=root/".ia-softpal-install-v1"
+        if not regular(receipt,64<<10):
+            raise ValueError("IA_SOFTPAL_RECIBO_INVALIDO")
+        installed=json.loads(receipt.read_text("utf8"))
+        if installed.get("schema")!="ia-softpal-install-v1" or (
+            installed.get("state") not in ("ready","installed")
+        ):
+            raise ValueError("IA_SOFTPAL_RECIBO_INVALIDO")
     for rel,field,limit in (("data/TEXT.DAT","text_sha256",32*1024*1024),
                             ("data/script.src","script_sha256",32*1024*1024)):
-        path=root/rel
+        if game_pid:
+            basename="TEXT.DAT.original" if rel.endswith("TEXT.DAT") else "script.src.original"
+            path=folder/"backup"/basename
+        else:
+            path=root/rel
         if not regular(path,limit):
             raise ValueError("IA_SOFTPAL_ARCHIVO_CAMBIADO")
         if hashlib.sha256(path.read_bytes()).hexdigest()!=payload.get(field):
@@ -236,7 +251,8 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
                 if n%32==0 or n==len(entries):
                     atomic_json(batch/"progress.json",{
                         "schema":"ia-softpal-progress-v1","scanned":n,
-                        "total":len(entries),"translated":translated,"skipped":skipped})
+                        "total":len(entries),"translated":translated,
+                    "skipped":skipped,"phase":"translating"})
         finally:
             memory.close()
         if guard is not None:
