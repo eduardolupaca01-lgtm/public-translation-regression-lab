@@ -309,7 +309,7 @@ static thread_local std::array<std::string, 64> g_bgi_buffers;
 static thread_local unsigned g_bgi_buffer_cursor = 0;
 
 static bool bgi_eligible_text(const std::wstring& value) {
-    if (value.size() < 7 || value.size() > 1536) return false;
+    if (value.empty() || value.size() > 1536) return false;
     unsigned words = 0, japanese = 0;
     bool in_word = false;
     for (wchar_t c : value) {
@@ -322,7 +322,7 @@ static bool bgi_eligible_text(const std::wstring& value) {
     }
     // Single-word names such as Itsuki, MC, and scripted identifiers are NEVER
     // passed to OPUS. Japanese lines may contain no spaces between words.
-    return japanese >= 4 || words >= 2;
+    return japanese >= 4 || (value.size() >= 7 && words >= 2);
 }
 
 static bool bgi_decode_sjis(const std::string& raw, std::wstring& wide) {
