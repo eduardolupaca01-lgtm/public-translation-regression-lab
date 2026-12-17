@@ -27,7 +27,7 @@ def apply():
         '    p.add_argument("--bgi-root",type=Path)\n',
         '    p.add_argument("--bgi-root",type=Path)\n    p.add_argument("--softpal-prepare-root",type=Path)\n',
         "IA_SOFTPAL_PARSER_ANCHOR_INVALID")
-    anchor='        engine=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent\n'
+    anchor='        if args.siglus_live_restore:\n'
     injection='''        if args.softpal_prepare_root is not None:
             if (os.name!="nt" or args.parent_pid!=0 or
                 any(k not in {"softpal_prepare_root","diagnostic_file"} and
@@ -40,7 +40,7 @@ def apply():
             write_startup_code(args.diagnostic_file,"IA_SOFTPAL_PREPARACION_LISTA")
             return
 '''
-    s=once(s,anchor,anchor+injection,"IA_SOFTPAL_DISPATCH_ANCHOR_INVALID")
+    s=once(s,anchor,injection+anchor,"IA_SOFTPAL_DISPATCH_ANCHOR_INVALID")
     s=once(s,
       '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore:',
       '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore or args.softpal_prepare_root is not None:',
