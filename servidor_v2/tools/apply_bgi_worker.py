@@ -208,8 +208,8 @@ def _bgi_worker_root(game):
 
     source = once(
         source,
-        'if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS)_[A-Z0-9_]{1,64}",raw):',
-        'if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS|BGI)_[A-Z0-9_]{1,64}",raw):',
+        '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
+        '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS|BGI)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
         "IA_BGI_WORKER_ERROR_CODE_ANCHOR_MISMATCH",
     )
 
