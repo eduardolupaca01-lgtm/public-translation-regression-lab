@@ -7,6 +7,8 @@ on:
       - 'servidor_v2/cmd/servidor/ui_softpal_windows.go'
       - 'servidor_v2/worker/softpal_batch.py'
       - 'servidor_v2/worker/softpal_finalize.py'
+      - 'servidor_v2/worker/softpal_cache_runtime.py'
+      - 'servidor_v2/cmd/softpal-launcher/worker_job_windows.go'
       - 'servidor_v2/cmd/softpal-launcher/**'
       - 'servidor_v2/tools/apply_softpal_worker.py'
       - 'servidor_v2/tests/test_softpal_batch.py'
