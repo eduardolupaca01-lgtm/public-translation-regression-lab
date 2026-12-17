@@ -282,6 +282,13 @@ class GameLifetime:
         self.handle=self.win.OpenProcess(0x00100000,0,self.pid)
         if not self.handle:
             raise ValueError("IA_SOFTPAL_SESION_JUEGO_CERRADA")
+    def is_alive(self):
+        import ctypes
+        if not self.handle:return False
+        result=self.win.WaitForSingleObject(ctypes.c_void_p(self.handle),0)
+        if result==258:return True  # WAIT_TIMEOUT: exact game process alive
+        if result==0:return False    # WAIT_OBJECT_0: exact game exited
+        raise ValueError("IA_SOFTPAL_SESION_INACCESIBLE")
     def wait_and_publish(self,root):
         import ctypes
         try:
