@@ -12,7 +12,6 @@ from pathlib import Path
 import re
 import stat
 import time
-import stat
 
 SCHEMA="ia-softpal-prepare-v1"
 RESULT="ia-softpal-results-v1"
@@ -212,6 +211,11 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
         skipped=0
         try:
             for n,item in enumerate(entries,1):
+                # Session-owned OPUS must stop when its exact game process
+                # exits, rather than translating thousands of unused lines
+                # and keeping the folder locked after the user leaves.
+                if guard is not None and not guard.is_alive():
+                    break
                 if not isinstance(item,dict) or item.get("index")!=n-1:
                     raise ValueError("IA_SOFTPAL_INDICE_INVALIDO")
                 source=item.get("raw_b64")
@@ -235,6 +239,16 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
                         "total":len(entries),"translated":translated,"skipped":skipped})
         finally:
             memory.close()
+        if guard is not None:
+            # Normal in-game mode only learns/translates into the already
+            # durable SQLite cache. It NEVER replaces the game's resources
+            # after the session. Next start applies the cache first.
+            atomic_json(batch/"progress.json",{
+                "schema":"ia-softpal-progress-v1","phase":"session-ended",
+                "scanned":min(n if entries else 0,len(entries)),
+                "total":len(entries),"translated":translated,
+                "skipped":len(entries)-translated})
+            return translated
         if translated==0:
             raise ValueError("IA_SOFTPAL_SIN_TRADUCCIONES_VALIDAS")
         atomic_json(batch/"results.json",{
@@ -245,15 +259,6 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
             "translations":results,
             "translated":translated,"skipped":skipped
         })
-        if guard is not None:
-            atomic_json(batch/"progress.json",{
-                "schema":"ia-softpal-progress-v1","phase":"waiting-game",
-                "scanned":len(entries),"total":len(entries),"translated":translated,"skipped":skipped})
-            applied=guard.wait_and_publish(root)
-            atomic_json(batch/"progress.json",{
-                "schema":"ia-softpal-progress-v1","phase":"applied",
-                "scanned":len(entries),"total":len(entries),"translated":applied,
-                "skipped":len(entries)-applied})
         return translated
     finally:
         if owner is not None:owner.close()
