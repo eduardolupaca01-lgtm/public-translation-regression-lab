@@ -13,6 +13,7 @@ on:
       - 'servidor_v2/tools/apply_softpal_worker.py'
       - 'servidor_v2/tests/test_softpal_batch.py'
       - 'servidor_v2/tests/test_softpal_finalize.py'
+      - 'servidor_v2/tests/test_softpal_cache_runtime.py'
       - 'servidor_v2/cmd/servidor/ui_windows.go'
       - 'servidor_v2/cmd/servidor/ui_renpy_windows.go'
       - 'servidor_v2/cmd/servidor/ui_theme_windows.go'
