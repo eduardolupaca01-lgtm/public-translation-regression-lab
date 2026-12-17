@@ -43,7 +43,7 @@ func TestBGILiveHookTranslatesTextOutA(t *testing.T) {
 		requests++
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(\`{"translated":"Hola"}\`))
+		_, _ = w.Write([]byte(`{"translated":"Hola"}`))
 	}))
 	defer server.Close()
 	parsed, err := url.Parse(server.URL)
