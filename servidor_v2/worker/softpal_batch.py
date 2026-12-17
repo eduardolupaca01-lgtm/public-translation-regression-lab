@@ -294,3 +294,87 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
     finally:
         if owner is not None:owner.close()
         if guard is not None:guard.close()
+
+
+def live_translate(raw, translate, memory, quality):
+    """Translate the visible dialogue, not a serialized VM instruction.
+    The renderer is external and accepts Unicode; native byte limits do not apply.
+    """
+    original = raw.decode("cp932", "strict")
+    # The browser-style <br> in the English edition is literal text metadata.
+    # No control sequence is ever written back to the game.
+    original = re.sub(r"(?i)<br\s*/?>", " ", original)
+    original = re.sub(r"[\x00-\x1f]", " ", original)
+    original = re.sub(r"\s+", " ", original).strip()
+    if not original or len(original)>512:
+        return None
+    # Use both existing cache key conventions before inferring.
+    keys = [hashlib.sha256((marker+original).encode("utf8")).hexdigest()
+            for marker in ("en\\0","en\0")]
+    for key in keys:
+        output=memory.get(key,"en",original)
+        if output and output.strip()!=original and not quality("en",original,output):
+            return output.strip()
+    output = translate("en",original)
+    if not isinstance(output,str) or not output.strip() or len(output)>2048 or quality("en",original,output):
+        return None
+    output=output.strip()
+    if output==original:
+        # Names, exclamations and untranslated model outputs stay native.
+        return None
+    memory.put(keys[0],"en",original,output)
+    return output
+
+
+def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, mutex_name):
+    root=Path(game).resolve(strict=True)
+    side=directory(root/"IA Traductora",root)
+    local=directory(side/".local",root)
+    folder=directory(local/"SoftPAL",root)
+    batch=directory(folder/"batch",root)
+    if Path(engine).resolve(strict=True)!=directory(folder/"engine",root):
+        raise ValueError("IA_SOFTPAL_MOTOR_FUERA_JUEGO")
+    from softpal_finalize import GameLifetime
+    guard=GameLifetime(game_pid,mutex_name)
+    owner=None
+    memory=None
+    try:
+        owner=WorkerLock(batch)
+        memory=memory_factory(root,namespace="SoftPAL")
+        neural=None
+        def translate(lang,text):
+            nonlocal neural
+            if neural is None:
+                neural=neural_factory(engine)
+            return neural.translate(lang,text)
+        last=""
+        while guard.is_alive():
+            path=batch/"live.request.json"
+            if regular(path,8192):
+                try:
+                    req=json.loads(path.read_text("utf8"))
+                    ident=req["id"]
+                    raw=base64.b64decode(req["raw_b64"],validate=True)
+                    if (req.get("schema")!="ia-softpal-live-request-v1" or
+                        not 0<len(raw)<=512 or hashlib.sha256(raw).hexdigest()!=ident):
+                        raise ValueError("IA_SOFTPAL_LIVE_PETICION_INVALIDA")
+                except (OSError,ValueError,KeyError,TypeError):
+                    time.sleep(.12)
+                    continue
+                if ident!=last:
+                    last=ident
+                    try:
+                        output=live_translate(raw,translate,memory,quality)
+                        status="translated" if output else "unchanged"
+                    except (RuntimeError,ValueError,UnicodeError):
+                        output=None
+                        status="failed"
+                    if guard.is_alive():
+                        atomic_json(batch/"live.result.json",{
+                            "schema":"ia-softpal-live-result-v1","id":ident,
+                            "status":status,"text":output or ""})
+            time.sleep(.12)
+    finally:
+        if memory is not None:memory.close()
+        if owner is not None:owner.close()
+        guard.close()

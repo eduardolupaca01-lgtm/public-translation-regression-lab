@@ -1,0 +1,80 @@
+"""Exercise the installed frozen worker with a live child and real SQLite.
+No game assets are needed, and native scenario checksums must not change.
+"""
+import argparse
+import base64
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+
+from test_softpal_finalize import PublishTests
+from softpal_batch import atomic_json
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--worker",type=Path,required=True)
+    args=parser.parse_args()
+    fixture=PublishTests("test_commit_updates_only_referenced_script_words")
+    fixture.setUp()
+    child=None
+    worker=None
+    try:
+        root=fixture.root
+        side=root/"IA Traductora"/".local"/"SoftPAL"
+        engine=side/"engine"
+        engine.mkdir()
+        target=engine/"IATraductora.exe"
+        shutil.copy2(args.worker.resolve(strict=True),target)
+        cache=side/"cache"
+        cache.mkdir()
+        db=sqlite3.connect(cache/"translation-memory-v2.sqlite3")
+        db.execute("CREATE TABLE translations(key_sha256 TEXT PRIMARY KEY,schema_version INTEGER NOT NULL,source TEXT NOT NULL,original TEXT NOT NULL,translated TEXT NOT NULL,created_unix INTEGER NOT NULL)")
+        lines=[("How are you?","¿Cómo estás?"),("Open the front door.","Abre la puerta principal.")]
+        for en,es in lines:
+            key=hashlib.sha256(("en\\0"+en).encode()).hexdigest()
+            db.execute("INSERT INTO translations VALUES (?,?,?,?,?,0)",(key,2,"en",en,es))
+        db.commit();db.close()
+        batch=side/"batch"
+        status=batch/"worker.status"
+        originals=[(root/"data"/name,(root/"data"/name).read_bytes()) for name in ("script.src","TEXT.DAT")]
+        child=subprocess.Popen([sys.executable,"-c","import time; time.sleep(90)"])
+        mutex="Local\\IA_SOFTPAL_GAME_"+hashlib.sha256(str(root.resolve()).lower().encode()).hexdigest()[:24]
+        worker=subprocess.Popen([str(target),"--softpal-prepare-root",str(root),
+            "--softpal-game-pid",str(child.pid),"--softpal-mutex",mutex,
+            "--softpal-live","--diagnostic-file",str(status)])
+        for original,expected in lines:
+            raw=original.encode()
+            ident=hashlib.sha256(raw).hexdigest()
+            atomic_json(batch/"live.request.json",{"schema":"ia-softpal-live-request-v1","id":ident,"raw_b64":base64.b64encode(raw).decode()})
+            deadline=time.monotonic()+35
+            while time.monotonic()<deadline:
+                if worker.poll() is not None:
+                    raise RuntimeError(f"frozen live worker ended early: {worker.returncode} {status.read_text() if status.exists() else ''}")
+                result_file=batch/"live.result.json"
+                if result_file.is_file():
+                    try:result=json.loads(result_file.read_text("utf8"))
+                    except (OSError,ValueError):result={}
+                    if result.get("id")==ident:
+                        assert result.get("status")=="translated" and result.get("text")==expected, result.get("status")
+                        break
+                time.sleep(.1)
+            else:raise RuntimeError("frozen live worker did not return a current dialogue")
+        child.terminate()
+        child.wait(timeout=10)
+        assert worker.wait(timeout=20)==0
+        for path,data in originals:
+            assert path.read_bytes()==data, "native scenario changed"
+        print("IA_SOFTPAL_FROZEN_LIVE_TWO_DIALOGUES_WITHOUT_RESTART")
+    finally:
+        for proc in (child,worker):
+            if proc is not None and proc.poll() is None:
+                proc.terminate();proc.wait(timeout=10)
+        fixture.tearDown()
+
+if __name__=="__main__":main()

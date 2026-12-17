@@ -2,10 +2,8 @@
 
 package main
 
-// SoftPAL IA.exe launches an already-prepared copy of the game. Spanish text
-// lives in its native SoftPAL scenario windows. This process creates only the
-// small F10 status indicator; it neither patches game memory nor draws a
-// translated subtitle over the original dialogue.
+// SoftPAL IA.exe starts verified original resources and displays read-only
+// dialogue translations externally; it never writes process memory.
 import (
     "crypto/sha256"
     "encoding/hex"
@@ -28,6 +26,8 @@ type receipt struct {
     PatchPolicy string `json:"patch_policy"`
     GameEXE string `json:"game_exe"`
     GameSHA string `json:"game_sha256"`
+    OriginalScript string `json:"original_script_sha256"`
+    OriginalText string `json:"original_text_sha256"`
     NewScript string `json:"new_script_sha256"`
     NewText string `json:"new_text_sha256"`
     LauncherSHA string `json:"launcher_sha256"`
@@ -426,11 +426,11 @@ func applyExistingCache(root string,required bool,baseline bool)error{
 }
 func softpalClearStaleWorkerState()error{
     batch:=filepath.Join(sideDir,"batch")
-    for _,name:=range []string{"progress.json","worker.status"}{
+    for _,name:=range []string{"progress.json","worker.status","live.request.json","live.result.json","live.status.json"}{
         file:=filepath.Join(batch,name)
         info,e:=os.Lstat(file)
         if os.IsNotExist(e){continue}
-        if e!=nil||!info.Mode().IsRegular()||info.Size()>4096 {
+        if e!=nil||!info.Mode().IsRegular()||info.Size()>8192 {
             return fmt.Errorf("IA_SOFTPAL_DIAGNOSTICO_AJENO")
         }
         if e:=os.Remove(file);e!=nil{return fmt.Errorf("IA_SOFTPAL_DIAGNOSTICO_NO_REINICIADO")}
@@ -444,12 +444,12 @@ func startPreparation(root string,pid int,name string)(*softpalJob,error){
     log,e:=softpalLog()
     if e!=nil{return nil,e}
     cmd:=softpalWorkerCommand(worker,"--softpal-prepare-root",root,
-        "--softpal-game-pid",strconv.Itoa(pid),"--softpal-mutex",name,
+        "--softpal-game-pid",strconv.Itoa(pid),"--softpal-mutex",name,"--softpal-live",
         "--diagnostic-file",filepath.Join(sideDir,"batch","worker.status"))
     cmd.Stdout,cmd.Stderr=log,log
     job,e:=startSoftpalJob(cmd,log)
     if e!=nil{return nil,fmt.Errorf("IA_SOFTPAL_OPUS_NO_INICIA")}
-    phase="OPUS: traduciendo durante la partida; se aplicará al cerrar"
+    phase="OPUS: traducción del diálogo actual"
     return job,nil
 }
 // A cold install learns at most 64 entries and waits at most 45 seconds.
@@ -537,7 +537,8 @@ func position() {
     if overlayHWND==0{return}
     gameHWND=0
     enumWindows.Call(syscall.NewCallback(findGame),0)
-    if gameHWND==0{showWindow.Call(overlayHWND,SW_HIDE);return}
+    foreground,_,_:=user32.NewProc("GetForegroundWindow").Call()
+    if gameHWND==0||foreground!=gameHWND{showWindow.Call(overlayHWND,SW_HIDE);return}
     minimized,_,_:=isIconic.Call(gameHWND)
     if minimized!=0{showWindow.Call(overlayHWND,SW_HIDE);return}
     var client rect
@@ -554,10 +555,12 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
     switch message{
     case WM_HOTKEY:
         if wp==1{detail=!detail;position();invalidateRect.Call(hwnd,0,1);return 0}
+        if wp==2&&live!=nil{live.enabled=!live.enabled;live.position();return 0}
     case WM_TIMER:
-        refreshDiagnostic()
+        if live==nil{refreshDiagnostic()}
         refreshWorkerStatus()
         position()
+        if live!=nil{live.poll();live.position();if live.ticks%10==1{live.diagnostic()}}
         invalidateRect.Call(hwnd,0,1)
         return 0
     case WM_NCHITTEST:
@@ -581,6 +584,9 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
             if cacheIssue!="" {
                 text+="\nCaché inicial: "+cacheIssue
             }
+            if live!=nil{
+                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 · F9 subtítulos\nCopia: %s · Original intacto\n%s\nDetectados: %d · Traducciones: %d · Presentadas: %d · Sin resultado: %d\n%s",gameFolderID,live.status,live.captured,live.translated,live.shown,live.failed,phase)
+            }
             flags=DT_WORDBREAK|DT_NOPREFIX
             r.Left+=8;r.Top+=8
         }
@@ -592,6 +598,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
         return 0
     case WM_DESTROY:
         unregisterHotkey.Call(hwnd,1)
+        unregisterHotkey.Call(hwnd,2)
         killTimer.Call(hwnd,1)
         postQuit.Call(0)
         return 0
@@ -628,46 +635,21 @@ func run()error{
     if e!=nil{return e}
     sideDir=filepath.Join(root,"IA Traductora",".local","SoftPAL")
     sourceGame=game
-    // A previous non-zero native exit is NOT a successful translation
-    // session. Reproduce with the verified English backup, with OPUS off,
-    // without deleting SQLite or any saves.
-    last:=readSoftpalSession()
-    baseline:=needsSoftpalBaseline(last,rc)
-    if baseline {
+    // The prior bounded patch still produced a confirmed access violation.
+    // Restore an old installed patch ONCE, then never publish translated game
+    // resources again. A ready receipt must match both original checksums.
+    if rc.State=="installed"{
         if e:=applyExistingCache(root,false,true);e!=nil{return e}
-        if e:=softpalClearStaleWorkerState();e!=nil{return e}
-        phase="Modo diagnóstico: original verificado; OPUS pausado"
-    }else{
-        if e:=applyExistingCache(root,false,false);e!=nil{
-            if strings.Contains(e.Error(),"IA_SOFTPAL_CACHE_EN_CURSO"){return e}
-            checked,_,check:=verify(root)
-            if check!=nil{return check}
-            // An old unbounded patch must not be silently launched when
-            // the safer publisher failed to migrate it.
-            if checked.State=="installed"&&checked.PatchPolicy!="bounded-inplace-v1"{return e}
-            cacheIssue=e.Error()
-        }
-        rc,game,e=verify(root)
-        if e!=nil{return e}
-        if rc.Translated==0{
-            if e:=primeSoftpal(root);e!=nil{cacheIssue=e.Error()}
-            // Even a timed-out primer may have committed durable rows.
-            if e:=applyExistingCache(root,false,false);e!=nil{cacheIssue=e.Error()}
-        }
     }
     rc,game,e=verify(root)
     if e!=nil{return e}
-    applied=rc.Translated
-    total=rc.Translated+rc.Skipped
-    translations=0
-    ignored=0
-    scanned=0
-    if applied>0{
-        phase="Español de caché instalado antes de jugar"
-    }else if phase=="Listo"&&!baseline{
-        phase="OPUS prepara el español para el próximo inicio"
+    if rc.State!="ready"||rc.Translated!=0||rc.NewScript!=rc.OriginalScript||rc.NewText!=rc.OriginalText{
+        return fmt.Errorf("IA_SOFTPAL_ORIGINAL_NO_VERIFICADO")
     }
-    // Only the bounded cold-start primer can run inference before gameplay.
+    if e:=softpalClearStaleWorkerState();e!=nil{return e}
+    total=rc.Skipped
+    phase="Original intacto; OPUS en vivo"
+    // Never delay the game waiting for thousands of translations.
     child:=exec.Command(game)
     child.Dir=root
     if e:=child.Start();e!=nil{
@@ -675,11 +657,13 @@ func run()error{
     }
     gamePID=uint32(child.Process.Pid)
     started:=time.Now()
-    rec:=sessionRecord{Schema:"ia-softpal-game-session-v1",State:"running",Mode:"bounded",
-        CopyID:gameFolderID,Applied:applied,ScriptSHA:rc.NewScript,TextSHA:rc.NewText}
-    if baseline{rec.Mode="baseline"}
+    rec:=sessionRecord{Schema:"ia-softpal-game-session-v1",State:"running",Mode:"read-only-live",
+        CopyID:gameFolderID,Applied:0,ScriptSHA:rc.NewScript,TextSHA:rc.NewText}
     if e:=saveSoftpalSession(rec);e!=nil{cacheIssue="IA_SOFTPAL_SESION_DIAGNOSTICO_FALLO"}
-    if !baseline&&total>applied{
+    live=openSoftpalLive(root,rc,gamePID)
+    defer live.close()
+    live.diagnostic()
+    if live.handle!=0{
         if w,err:=startPreparation(root,child.Process.Pid,mutexName);err==nil{
             worker=w
         }else{
@@ -696,11 +680,13 @@ func run()error{
             uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(utf16("IA Traductora SoftPAL"))),
             WS_POPUP,0,0,220,30,0,0,instance,0)
     }
-    // A failed overlay never bypasses the common process-exit and publish path.
+    live.createWindow(instance)
+    // A failed overlay never bypasses the common process-exit path.
     if overlayHWND!=0{
         setLayered.Call(overlayHWND,0,230,2)
         registerHotkey.Call(overlayHWND,1,0,0x79)
-        setTimer.Call(overlayHWND,1,400,0)
+        registerHotkey.Call(overlayHWND,2,0,0x78)
+        setTimer.Call(overlayHWND,1,150,0)
     }
     gameDone:=make(chan error,1)
     go func(){
@@ -724,26 +710,17 @@ func run()error{
     rec.DurationMS=time.Since(started).Milliseconds()
     rec.PostClose="pending"
     _=saveSoftpalSession(rec)
-    // Hold the SAME game mutex continuously through worker shutdown and
-    // post-close publication. A second launcher or Restore cannot race it.
-    workerStopped:=true
-    if worker!=nil{workerStopped=worker.finish(8*time.Second)}
-    switch{
-    case gameErr!=nil||rec.ExitCode!="0x00000000":
-        rec.PostClose="skipped-game-exit"
+    // No post-close publication: SQLite is durable, the game stays original.
+    if worker!=nil&&!worker.finish(8*time.Second){
+        writeSoftpalCacheCode("IA_SOFTPAL_WORKER_CIERRE_INCOMPLETO")
+    }
+    rec.PostClose="live-no-publication"
+    if gameErr!=nil||rec.ExitCode!="0x00000000"{
+        rec.PostClose="original-exited-abnormally"
         _=saveSoftpalSessionNamed(rec,"game.last-error.json")
         writeSoftpalCacheCode("IA_SOFTPAL_JUEGO_SALIDA_ANORMAL")
-    case baseline:
-        rec.PostClose="baseline-no-publication"
-    case !workerStopped:
-        rec.PostClose="skipped-worker-shutdown"
-        writeSoftpalCacheCode("IA_SOFTPAL_WORKER_CIERRE_INCOMPLETO")
-    default:
-        if e:=applyExistingCache(root,true,false);e!=nil{
-            rec.PostClose=iaSafeSoftpalCode(e.Error())
-            writeSoftpalCacheCode(rec.PostClose)
-        }else{rec.PostClose="published"}
     }
+    live.diagnostic()
     _=saveSoftpalSession(rec)
     return nil
 }

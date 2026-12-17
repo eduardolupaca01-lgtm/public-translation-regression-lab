@@ -21,7 +21,7 @@ func iaCreateSoftpalControls(ui *iaUI) {
     ui.softpalLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
     ui.softpalStatus=iaControl(h,"STATIC","Motor 11 · SoftPAL · traducción OPUS dentro del juego",0,230,664,773,39,0)
     ui.softpalRestore=iaControl(h,"BUTTON","Restaurar SoftPAL",0,501,710,274,36,iaCmdSoftpalRestore)
-    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala IA Traductora sin esperar miles de traducciones. SoftPAL IA.exe publica la memoria antes de abrir; sin memoria prepara un lote inicial limitado. OPUS continúa durante la partida y publica al cerrar normalmente. F10 muestra el diagnóstico.")
+    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala IA Traductora sin esperar miles de traducciones. SoftPAL IA.exe mantiene los recursos originales y traduce el diálogo activo en una capa externa en ediciones verificadas. F9 muestra/oculta los subtítulos, F10 muestra el diagnóstico.")
     iaRefreshSoftpal(ui)
 }
 func iaSoftpalLog(ui *iaUI,line string) {
@@ -199,6 +199,7 @@ func iaSoftpalCopyReport(ui *iaUI)string{
     }
     batch:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch")
     for _,item:=range []struct{file,code string}{
+        {"live.status.json","IA_SOFTPAL_LIVE"},
         {"worker.status","IA_SOFTPAL_TRABAJADOR"},
         {"cache.status","IA_SOFTPAL_CACHE_PREARRANQUE"},
         {"cache.result.json","IA_SOFTPAL_CACHE_RESULTADO"},

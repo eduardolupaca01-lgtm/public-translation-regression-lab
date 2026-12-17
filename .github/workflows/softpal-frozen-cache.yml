@@ -7,6 +7,7 @@ on:
       - 'servidor_v2/worker/softpal_batch.py'
       - 'servidor_v2/tools/apply_softpal_worker.py'
       - 'servidor_v2/tests/probe_softpal_frozen_cache.py'
+      - 'servidor_v2/tests/probe_softpal_frozen_live.py'
       - 'servidor_v2/cmd/softpal-launcher/**'
       - '.github/workflows/softpal-frozen-cache.yml'
   workflow_dispatch:
@@ -51,3 +52,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python servidor_v2/tests/probe_softpal_frozen_cache.py --worker dist/IATraductora.exe
           if ($LASTEXITCODE -ne 0) { throw 'IA_SOFTPAL_CACHE_REAL_EXECUTABLE_FAIL' }
+
+      - name: Test frozen live worker, two dialogues in one session, unchanged native data
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python servidor_v2/tests/probe_softpal_frozen_live.py --worker dist/IATraductora.exe
+          if ($LASTEXITCODE -ne 0) { throw 'IA_SOFTPAL_LIVE_REAL_EXECUTABLE_FAIL' }

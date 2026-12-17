@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"worker"))
-from softpal_batch import run_prepare, text_candidate, progress_record
+from softpal_batch import run_prepare, text_candidate, progress_record, live_translate
 
 class Memory:
     written={}
@@ -48,6 +48,29 @@ class SoftpalBatchTests(unittest.TestCase):
         }
         (self.batch/"request.json").write_text(json.dumps(request),"utf8")
     def tearDown(self):self.temp.cleanup()
+
+    def test_live_translation_can_expand_and_use_unicode_without_reboot(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        calls=[]
+        def neural(lang,text):
+            calls.append(text)
+            return "¿Cómo estás esta mañana?"
+        self.assertEqual(live_translate(b"How are you?",neural,memory,lambda *args:None),"¿Cómo estás esta mañana?")
+        self.assertEqual(live_translate(b"How are you?",neural,memory,lambda *args:None),"¿Cómo estás esta mañana?")
+        self.assertEqual(calls,["How are you?"])
+        self.assertEqual((self.root/"data"/"TEXT.DAT").read_bytes(),self.text)
+        self.assertEqual((self.root/"data"/"script.src").read_bytes(),self.script)
+
+    def test_live_dialogue_handles_long_records_and_markup(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        seen=[]
+        def neural(lang,text):
+            seen.append(text)
+            return "Una traducción española, sin límite de espacio nativo."
+        original=b"Please open the <br> door. "+b"This is a long sentence. "*8
+        self.assertIsNotNone(live_translate(original,neural,memory,lambda *args:None))
+        self.assertNotIn("<br>",seen[0])
+        self.assertGreater(len(original),128)
 
     def test_preparation_atomic_and_does_not_modify_source(self):
         original=(self.root/"data"/"TEXT.DAT").read_bytes()

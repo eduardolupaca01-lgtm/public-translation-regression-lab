@@ -1,23 +1,39 @@
-# Motor 11 SoftPAL — instalación inmediata y diagnóstico F10
+# Motor 11 SoftPAL — modo experimental de lectura en vivo
 
-Rama experimental del Servidor público de Eduardo. El juego de referencia utiliza `ochibo_dl.exe`, `PAL.dll`, `data.pac`, `script.src`, `TEXT.DAT` y `POINT.DAT`.
+El informe de una sesión con el parche de tamaño fijo registró una salida nativa
+`0xC0000005`. La recuperación posterior volvió a los originales. Una salida
+anormal no demuestra por sí sola qué instrucción causó el cierre, pero ya no se
+considera seguro publicar parches en esta ruta de arranque.
 
-## Flujo de arranque y recuperación (modo conservador)
+## Ruta de juego
 
-1. Instalar conserva el escenario inglés verificado, la memoria SQLite local y los respaldos; no espera la traducción de miles de entradas.
-2. Al abrir SoftPAL IA.exe, el lanzador adquiere el mutex de juego, aplica la caché verificada y comprueba ambos archivos antes de iniciar el proceso nativo.
-3. Si no hay traducciones aplicables, se prepara un lote de hasta 64 entradas con OPUS, con espera máxima del trabajador de 45 segundos. Se publican únicamente filas completas y seguras disponibles; si faltan traducciones, el juego conserva su texto original.
-4. Durante la partida OPUS aprende en SQLite y el F10 informa las entradas aceptadas. Solo se publica un nuevo lote tras una salida normal y el cierre del trabajador. El mismo mutex se mantiene hasta el final de esa publicación.
-5. La política `bounded-inplace-v1` prueba el contexto de operandos del escenario antes de considerar una entrada. No modifica script.src, no agrega bytes al TEXT.DAT y conserva las cabeceras, terminadores y presupuestos de bytes por línea. Un texto que no cabe, un marcador incierto o un contexto no reconocido se mantiene en inglés. La política es deliberadamente conservadora; no constituye certificación de todas las variantes o funciones indirectas.
-6. Se registra la identidad de la copia, hashes, número de textos al abrir, duración, modo y código de salida del juego. Si la salida es distinta de cero no se publica otro lote. La próxima apertura de la misma copia y huellas inicia una sesión diagnóstica con el respaldo inglés y OPUS pausado, preservando SQLite y las partidas. Una salida normal de esa sesión permite volver al modo normal en el siguiente arranque. El último error permanece separado.
-7. Restaurar SoftPAL posee el mutex durante toda la operación, recupera los archivos verificados y conserva SQLite y partidas.
+- La instalación deja intactos el escenario y la tabla de texto. Al migrar, un
+  recibo antiguo instalado solo puede volver a originales verificados.
+- El lanzador comprueba los hashes originales y no aplica ninguna traducción a
+  los archivos nativos antes/durante/después de jugar. No hay lote secuencial
+  ni recuperación que deshabilite OPUS al próximo lanzamiento.
+- En la edición analizada, el perfil exige hashes del ejecutable y PAL.dll.
+  Lee únicamente el proceso hijo; identifica el escenario por tamaño y
+  cabeceras verificadas, y consulta el buffer del diálogo actual. No escribe
+  memoria, no inyecta código ni invoca funciones remotas.
+- El trabajador OPUS consulta SQLite, traduce el diálogo actual cuando falta
+  y devuelve Unicode por IPC local. La capa independiente muestra la respuesta
+  solo si corresponde al diálogo activo. F9 oculta/muestra; F10 indica las
+  capturas, resultados y presentaciones por separado.
+- Los recibos nativos deben permanecer en ready/0 aplicadas: no significa que
+  no haya traducción en la capa. Las partidas y SQLite se preservan.
+- Otras ediciones sin perfil comprobado arrancan con los archivos originales
+  y un diagnóstico explícito, en vez de utilizar un parche arriesgado.
 
-## Verificaciones
+## Validación y límites
 
-- La publicación usa registros sintéticos para comprobar que los textos cortos se mantienen dentro de su espacio original, los punteros no cambian y los textos que no caben permanecen intactos.
-- Se verifica migración desde el publicador de tabla ampliada y recuperación diagnóstica sin perder memoria.
-- Se prueban el lote de arranque acotado, la lectura del código de salida y la exclusión de restauración y publicación.
-- El recibo puede mostrar menos textos aplicados que antes: no implica que se hayan eliminado traducciones de SQLite.
-- Se conserva la compilación integrada de los once motores. No se incluyen archivos de juegos en CI.
+El CI prueba un grafo sintético, lectura real de memoria en un proceso hijo de
+Windows, respuesta de caché del ejecutable OPUS congelado para dos diálogos en
+una sesión, y la invariancia de los recursos. No se publican archivos de juegos.
 
-**Limitación:** esta estrategia no es un hook de traducción en vivo. Solo publica durante el prearranque o después de una salida normal. No garantiza que todos los primeros diálogos tengan una versión que quepa en su espacio original. La estabilidad visual y de ejecución requiere prueba de Windows en el videojuego real; un código de salida no nulo no demuestra por sí solo que una traducción haya originado el fallo.
+El texto español es un subtítulo visual, no modificación de la interfaz
+original. La captura real en el juego, posicionamiento, calidad de OPUS para
+líneas nuevas, diálogos dinámicos y las opciones de elección deben verificarse
+en Windows con la edición analizada. El código no certifica estabilidad de un
+juego que también pueda tener errores propios. No promete traducir menús,
+ventanas modales, opciones ni otras ediciones aún no verificadas.
