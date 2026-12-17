@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,11 +77,11 @@ func bgiX86PE(raw []byte) bool {
 	if len(raw) < 128 || string(raw[:2]) != "MZ" {
 		return false
 	}
-	offset := int(binaryUint32(raw[60:64]))
+	offset := int(binary.LittleEndian.Uint32(raw[60:64]))
 	return offset >= 64 && offset+26 <= len(raw) &&
 		string(raw[offset:offset+4]) == "PE\x00\x00" &&
-		binaryUint16(raw[offset+4:offset+6]) == 0x014c &&
-		binaryUint16(raw[offset+24:offset+26]) == 0x010b
+		binary.LittleEndian.Uint16(raw[offset+4:offset+6]) == 0x014c &&
+		binary.LittleEndian.Uint16(raw[offset+24:offset+26]) == 0x010b
 }
 
 func bgiPackageAssets(pkg *packageReader) (map[string][]byte, []byte, []byte, error) {
