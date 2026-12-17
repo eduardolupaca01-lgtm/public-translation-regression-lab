@@ -5,6 +5,9 @@ on:
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-integrado.yml'
+concurrency:
+  group: softpal-integrated-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name == 'feature/engine-11-softpal' }}
 permissions:
   actions: read
   contents: read
