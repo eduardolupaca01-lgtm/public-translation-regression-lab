@@ -32,6 +32,7 @@ type softpalJob struct {
     done chan error
     lock sync.Mutex
     finished bool
+    exitErr error
 }
 
 func newSoftpalJob() (uintptr,error){
@@ -99,7 +100,8 @@ func (r *softpalJob) finish(maxWait time.Duration) bool{
     if r.finished{return true}
     completed:=false
     select {
-    case <-r.done:
+    case err:=<-r.done:
+        r.exitErr=err
         completed=true
     case <-time.After(maxWait):
         // Windows Job Object owns the PyInstaller bootloader and its children.
