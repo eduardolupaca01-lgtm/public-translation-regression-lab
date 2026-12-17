@@ -153,8 +153,8 @@ def _bgi_worker_root(game):
 
     source = once(
         source,
-        '        if namespace not in ("Rpg","SiglusBeta"):',
-        '        if namespace not in ("Rpg","SiglusBeta","BGI"):',
+        '        if namespace not in ("Rpg","SiglusBeta","VisualNovel"):',
+        '        if namespace not in ("Rpg","SiglusBeta","VisualNovel","BGI"):',
         "IA_BGI_WORKER_CACHE_NAMESPACE_MISMATCH",
     )
 
