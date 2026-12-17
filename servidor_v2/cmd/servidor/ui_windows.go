@@ -894,7 +894,6 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         return 0
     case 0x0113: // WM_TIMER: RenPy progress only
         if wparam==0x5245{iaRenpyTick(ui);return 0}
-        if wparam==0x5350{iaSoftpalTick(ui);return 0}
     case iaWMUnityRADone:
         iaUnityRAFinish(ui);return 0
     case iaWMFlashDone:
