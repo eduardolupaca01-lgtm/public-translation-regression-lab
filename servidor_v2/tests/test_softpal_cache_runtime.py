@@ -53,6 +53,11 @@ class CacheTests(unittest.TestCase):
         receipt=json.loads((self.root/".ia-softpal-install-v1").read_text("utf8"))
         self.assertEqual(receipt["state"],"installed")
         self.assertEqual(receipt["translated"],2)
+        report=json.loads((self.engine.parent/"batch"/"cache.result.json").read_text("utf8"))
+        self.assertEqual(report["schema"],"ia-softpal-cache-result-v1")
+        self.assertEqual(report["applied"],2)
+        self.assertEqual(report["cache_rows"],3)
+        self.assertEqual(report["reason"],"applied")
         self.assertEqual(apply_cache(self.root,self.engine),2)
     def test_bad_cache_output_does_not_destroy_scenario(self):
         db=sqlite3.connect(self.database)
@@ -71,6 +76,10 @@ class CacheTests(unittest.TestCase):
     def test_cache_missing_does_not_touch_game(self):
         self.database.unlink()
         self.assertEqual(apply_cache(self.root,self.engine),0)
+        report=json.loads((self.engine.parent/"batch"/"cache.result.json").read_text("utf8"))
+        self.assertEqual(report["applied"],0)
+        self.assertEqual(report["cache_rows"],0)
+        self.assertEqual(report["reason"],"no-valid-cached-translations")
         self.assertEqual((self.root/"data"/"TEXT.DAT").read_bytes(),self.fixture.text)
 
 if __name__=="__main__":unittest.main()
