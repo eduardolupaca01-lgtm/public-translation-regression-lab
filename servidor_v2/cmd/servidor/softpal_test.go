@@ -8,6 +8,20 @@ import (
     "testing"
 )
 
+func softpalTestTextTable() []byte {
+    data:=make([]byte,16)
+    copy(data[:12],"_TEXT_LIST__")
+    binary.LittleEndian.PutUint32(data[12:16],2)
+    for i,entry:=range []string{"Original title","Dialogue with <br> protected"} {
+        block:=make([]byte,4)
+        binary.LittleEndian.PutUint32(block,uint32(i))
+        data=append(data,block...)
+        data=append(data,[]byte(entry)...)
+        data=append(data,0)
+    }
+    // The reference archive appends a second language after the source table.
+    return append(data,[]byte("another locale")...)
+}
 func softpalTestPAC() []byte {
     type entry struct {name string; data []byte}
     all:=[]entry{
@@ -55,12 +69,12 @@ func TestSoftpalLooseOverridesArePaired(t *testing.T){
     root,exe:=softpalTestGame(t)
     if err:=os.Mkdir(filepath.Join(root,"data"),0700);err!=nil{t.Fatal(err)}
     script:=append([]byte("Sv20"),bytes.Repeat([]byte{1},60)...)
-    text:=append([]byte("_TEXT_LIST__"),bytes.Repeat([]byte{2},20)...)
+    text:=softpalTestTextTable()
     if err:=os.WriteFile(filepath.Join(root,"data","script.src"),script,0600);err!=nil{t.Fatal(err)}
     if _,e:=detectSoftpal(exe);e!=softpalBadSource{t.Fatalf("half-patch accepted: %v",e)}
     if err:=os.WriteFile(filepath.Join(root,"data","TEXT.DAT"),text,0600);err!=nil{t.Fatal(err)}
     profile,e:=detectSoftpal(exe)
-    if e!=nil||profile.Source!="loose"||profile.TextSHA256!=softpalHash(text){
+    if e!=nil||profile.Source!="loose"||profile.TextSHA256!=softpalHash(text)||profile.OriginalTextEntries!=2{
         t.Fatalf("unexpected loose profile: %+v, %v",profile,e)
     }
 }
@@ -86,4 +100,20 @@ func TestSoftpalPACRejectsTraversal(t *testing.T){
     pac:=softpalTestPAC()
     copy(pac[0x800+4:],[]byte("../unsafe.dat"))
     if _,e:=softpalPACFiles(pac);e!=softpalBadArchive{t.Fatalf("unsafe index accepted: %v",e)}
+}
+
+func TestSoftpalIndexedTableRejectsBrokenIDs(t *testing.T) {
+    original:=softpalTestTextTable()
+    entries,e:=softpalIndexedTextList(original)
+    if e!=nil||entries!=2{t.Fatalf("valid indexed table rejected: %v, %d",e,entries)}
+    broken:=append([]byte(nil),original...)
+    broken[16]=5
+    if _,e:=softpalIndexedTextList(broken);e!=softpalBadSource{
+        t.Fatalf("bad text index accepted: %v",e)
+    }
+    broken=append([]byte(nil),original...)
+    binary.LittleEndian.PutUint32(broken[12:16],100001)
+    if _,e:=softpalIndexedTextList(broken);e!=softpalBadSource{
+        t.Fatalf("excessive index count accepted: %v",e)
+    }
 }
