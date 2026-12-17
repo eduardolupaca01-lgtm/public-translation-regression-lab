@@ -302,6 +302,10 @@ func writeSoftpalCacheCode(code string){
         "schema":"ia-traductora-startup-v1","code":code,
     })
     temp:=status+".tmp"
+    if info,e:=os.Lstat(status);e==nil{
+        if !info.Mode().IsRegular()||info.Size()>4096{return}
+        if os.Remove(status)!=nil{return}
+    }else if !os.IsNotExist(e){return}
     if e:=os.WriteFile(temp,payload,0600);e==nil{
         _=os.Rename(temp,status)
     }
