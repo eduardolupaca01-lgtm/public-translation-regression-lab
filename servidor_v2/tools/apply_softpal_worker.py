@@ -25,7 +25,7 @@ def apply():
         "IA_SOFTPAL_CACHE_ANCHOR_INVALID")
     s=once(s,
         '    p.add_argument("--bgi-root",type=Path)\n',
-        '    p.add_argument("--bgi-root",type=Path)\n    p.add_argument("--softpal-prepare-root",type=Path)\n    p.add_argument("--softpal-game-pid",type=int,default=0)\n    p.add_argument("--softpal-mutex")\n',
+        '    p.add_argument("--bgi-root",type=Path)\n    p.add_argument("--softpal-prepare-root",type=Path)\n    p.add_argument("--softpal-game-pid",type=int,default=0)\n    p.add_argument("--softpal-mutex")\n    p.add_argument("--softpal-cache-root",type=Path)\n',
         "IA_SOFTPAL_PARSER_ANCHOR_INVALID")
     anchor='        if args.siglus_live_restore:\n'
     injection='''        if args.softpal_prepare_root is not None:
@@ -49,14 +49,26 @@ def apply():
             write_startup_code(args.diagnostic_file,"IA_SOFTPAL_TRADUCCION_APLICADA")
             return
 '''
-    s=once(s,anchor,injection+anchor,"IA_SOFTPAL_DISPATCH_ANCHOR_INVALID")
+    cache_dispatch='''        if args.softpal_cache_root is not None:
+            allowed={"softpal_cache_root","diagnostic_file"}
+            if (os.name!="nt" or args.parent_pid!=0 or
+                any(k not in allowed and v!=p.get_default(k)
+                    for k,v in vars(args).items())):
+                raise ValueError("IA_SOFTPAL_CACHE_ARGUMENTOS_INVALIDOS")
+            from softpal_cache_runtime import apply_cache
+            write_startup_code(args.diagnostic_file,"IA_SOFTPAL_CACHE_VALIDANDO")
+            applied=apply_cache(args.softpal_cache_root,engine)
+            write_startup_code(args.diagnostic_file,"IA_SOFTPAL_CACHE_LISTO")
+            return
+'''
+    s=once(s,anchor,cache_dispatch+injection+anchor,"IA_SOFTPAL_DISPATCH_ANCHOR_INVALID")
     exception_anchor='        if args.bgi_root is not None and re.fullmatch(r"IA_BGI_[A-Z0-9_]{1,64}",str(exc)): code=str(exc)\n'
     s=once(s,exception_anchor,
-        exception_anchor+'        if args.softpal_prepare_root is not None and re.fullmatch(r"IA_SOFTPAL_[A-Z0-9_]{1,64}",str(exc)): code=str(exc)\n',
+        exception_anchor+'        if (args.softpal_prepare_root is not None or args.softpal_cache_root is not None) and re.fullmatch(r"IA_SOFTPAL_[A-Z0-9_]{1,64}",str(exc)): code=str(exc)\n',
         "IA_SOFTPAL_ERROR_CODE_ANCHOR")
     s=once(s,
       '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore:',
-      '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore or args.softpal_prepare_root is not None:',
+      '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore or args.softpal_prepare_root is not None or args.softpal_cache_root is not None:',
       "IA_SOFTPAL_ERRORS_ANCHOR_INVALID")
     compile(s,str(WORKER),"exec")
     WORKER.write_text(s,encoding="utf-8",newline="\n")
