@@ -45,6 +45,8 @@ func TestBGILiveHookTranslatesTextOutA(t *testing.T) {
 			translated = "Hola"
 		case body.Source == "en" && body.Text == "Hello":
 			translated = "Hola mundo"
+		case body.Source == "en" && body.Text == "What do you think about that Lady?":
+			translated = "¿Qué piensas de esa chica?"
 		default:
 			http.Error(w, "unexpected BGI source language or text", http.StatusBadRequest)
 			return
@@ -75,10 +77,11 @@ func TestBGILiveHookTranslatesTextOutA(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	if err != nil { t.Fatalf("BGI native hook probe failed: %v\n%s", err, output) }
 	if !strings.Contains(string(output), "IA_BGI_JA_TEST_PASS: Hola") ||
-		!strings.Contains(string(output), "IA_BGI_EN_TEST_PASS: Hola mundo") {
+		!strings.Contains(string(output), "IA_BGI_EN_TEST_PASS: Hola mundo") ||
+		!strings.Contains(string(output), "IA_BGI_SCENARIO_TEST_PASS: Que piensas de esa chica?") {
 		t.Fatalf("BGI hook did not return both Japanese and English translations: %s", output)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if requests != 2 { t.Fatalf("expected two OPUS requests (Japanese and English), got %d", requests) }
+	if requests != 3 { t.Fatalf("expected three OPUS requests (Japanese, English, BGI scenario), got %d", requests) }
 }

@@ -2,9 +2,11 @@
 #include <windows.h>
 #include <cstdio>
 #include <cwchar>
+#include <cstring>
 
 using GetHookedFn = BOOL (WINAPI*)();
 using GetLastFn = const wchar_t* (WINAPI*)();
+using TranslateScenarioFn = int (WINAPI*)(const char*,char*,int);
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 3) return 2;
@@ -14,7 +16,8 @@ int wmain(int argc, wchar_t** argv) {
     if (!module) return 3;
     auto hooked = (GetHookedFn)GetProcAddress(module, "IA_BGI_GetHooked");
     auto last = (GetLastFn)GetProcAddress(module, "IA_BGI_GetLastTranslation");
-    if (!hooked || !last || !hooked()) return 4;
+    auto scenario = (TranslateScenarioFn)GetProcAddress(module, "IA_BGI_TranslateScenarioTest");
+    if (!hooked || !last || !scenario || !hooked()) return 4;
 
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc) return 5;
@@ -34,6 +37,11 @@ int wmain(int argc, wchar_t** argv) {
     translated = last();
     if (!translated || wcscmp(translated, L"Hola mundo") != 0) return 10;
     wprintf(L"IA_BGI_EN_TEST_PASS: %ls\n", translated);
+    char translatedScenario[1024] = {};
+    if (scenario("Itsuki", translatedScenario, sizeof(translatedScenario))) return 11;
+    if (!scenario("What do you think about that Lady?", translatedScenario, sizeof(translatedScenario))) return 12;
+    if (strcmp(translatedScenario, "Que piensas de esa chica?") != 0) return 13;
+    printf("IA_BGI_SCENARIO_TEST_PASS: %s\n", translatedScenario);
     SelectObject(dc, old);
     DeleteObject(font);
     DeleteDC(dc);
