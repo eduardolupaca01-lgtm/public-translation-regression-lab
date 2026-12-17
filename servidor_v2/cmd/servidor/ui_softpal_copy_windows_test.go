@@ -17,6 +17,7 @@ func TestSoftpalCopyDiagnosticUsesOwnEngineSession(t *testing.T){
     for name,source:=range map[string]string{
         "worker.status": `{"schema":"ia-traductora-startup-v1","code":"IA_SOFTPAL_SESION_FINALIZADA"}`,
         "cache.status": `{"schema":"ia-traductora-startup-v1","code":"IA_SOFTPAL_CACHE_NO_APLICADA"}`,
+        "cache.result.json": `{"schema":"ia-softpal-cache-result-v1","applied":529,"cache_rows":765,"entries":8093,"reason":"applied"}`,
         "progress.json": `{"schema":"ia-softpal-progress-v1","phase":"session-ended","scanned":320,"total":8093,"translated":196,"skipped":124}`,
     }{
         if e:=os.WriteFile(filepath.Join(batch,name),[]byte(source),0600);e!=nil{t.Fatal(e)}
@@ -24,7 +25,8 @@ func TestSoftpalCopyDiagnosticUsesOwnEngineSession(t *testing.T){
     copied:=iaSoftpalCopyReport(ui)
     for _,want:=range []string{
         "[IA_SOFTPAL_INSTALADO]","IA_SOFTPAL_SESION_FINALIZADA",
-        "IA_SOFTPAL_CACHE_NO_APLICADA","IA_SOFTPAL_PROGRESO",
+        "IA_SOFTPAL_CACHE_NO_APLICADA","IA_SOFTPAL_CACHE_RESULTADO",
+        "\"applied\":529","IA_SOFTPAL_PROGRESO",
         "\"scanned\":320",
     }{
         if !strings.Contains(copied,want){
