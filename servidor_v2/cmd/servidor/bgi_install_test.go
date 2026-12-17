@@ -91,7 +91,7 @@ func TestBGIInstallCreatesDedicatedLauncherWithoutChangingGame(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(bgiEngineRelative), "bgi_live.dll")); err != nil {
 		t.Fatal("BGI hook was not installed")
 	}
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(bgiBridgeRelative)); err != nil {
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(bgiBridgeRelative))); err != nil {
 		t.Fatal("BGI bridge placeholder was not installed")
 	}
 	if status, err := bgiInspectInstall(root); err != nil || status == "" {
