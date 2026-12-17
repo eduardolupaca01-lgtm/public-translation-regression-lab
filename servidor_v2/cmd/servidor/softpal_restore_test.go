@@ -3,6 +3,7 @@ package main
 import (
     "os"
     "path/filepath"
+    "strings"
     "testing"
 )
 
@@ -99,5 +100,32 @@ func TestSoftpalRestoreResumesInterruptedCleanup(t *testing.T){
     if e:=softpalRestore(root);e!=nil{t.Fatalf("cannot resume cleanup: %v",e)}
     if _,e:=os.Lstat(softpalReceiptPath(root));!os.IsNotExist(e){
         t.Fatal("receipt survived successful resumed cleanup")
+    }
+}
+
+func TestSoftpalReadyInstallRestoresWithoutRunningOPUS(t *testing.T){
+    root,scriptOriginal,textOriginal:=softpalRestoreFixture(t,false)
+    script,text:=softpalDataFiles(root)
+    if e:=os.WriteFile(script,scriptOriginal,0600);e!=nil{t.Fatal(e)}
+    if e:=os.WriteFile(text,textOriginal,0600);e!=nil{t.Fatal(e)}
+    receipt,e:=softpalReadReceipt(root)
+    if e!=nil{t.Fatal(e)}
+    receipt.State="ready"
+    receipt.NewScript=receipt.OriginalScript
+    receipt.NewText=receipt.OriginalText
+    receipt.Translated=0
+    receipt.Skipped=8093
+    if e:=softpalWriteReceipt(root,receipt,true);e!=nil{t.Fatal(e)}
+    if state,e:=softpalInspect(root);e!=nil||!strings.Contains(state,"SoftPAL instalado"){
+        t.Fatalf("ready state should permit playing without OPUS preparation: %s, %v",state,e)
+    }
+    batch:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch")
+    if e:=os.MkdirAll(batch,0700);e!=nil{t.Fatal(e)}
+    if e:=os.WriteFile(filepath.Join(batch,"worker.lock"),[]byte("1"),0600);e!=nil{t.Fatal(e)}
+    if e:=softpalRestore(root);e!=nil{t.Fatal(e)}
+    if data,_:=os.ReadFile(script);string(data)!=string(scriptOriginal){t.Fatal("script changed")}
+    if data,_:=os.ReadFile(text);string(data)!=string(textOriginal){t.Fatal("text changed")}
+    if _,e:=os.Lstat(filepath.Join(batch,"worker.lock"));!os.IsNotExist(e){
+        t.Fatal("owned lock file still exists after restoring completed session")
     }
 }
