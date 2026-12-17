@@ -38,7 +38,7 @@ def apply():
             write_startup_code(args.diagnostic_file,"IA_SOFTPAL_PREPARANDO_OPUS")
             import hashlib
             expected="Local\\IA_SOFTPAL_GAME_"+hashlib.sha256(
-                str(args.softpal_prepare_root.resolve(strict=True)).casefold().encode("utf8")
+                str(args.softpal_prepare_root.resolve(strict=True)).lower().encode("utf8")
             ).hexdigest()[:24]
             if args.softpal_mutex!=expected:
                 raise ValueError("IA_SOFTPAL_MUTEX_NO_VERIFICADO")
