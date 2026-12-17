@@ -379,16 +379,45 @@ func launchGame(game, root, worker, hook, statusPath, bridgePath, logPath string
 		strconv.FormatUint(uint64(process.ProcessID), 10), "--diagnostic-file", statusPath)
 	workerCommand.Dir = root
 	workerCommand.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	logMarker := []byte("IA_BGI_WORKER_LOG_V1\n")
 	if info, statErr := os.Lstat(logPath); statErr == nil {
 		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || isReparse(info) {
 			procTerminateProcess.Call(uintptr(process.Process), 1)
 			return errors.New("IA_BGI_LOG_AJENO")
 		}
-	} else if !os.IsNotExist(statErr) {
+		existing, openErr := os.Open(logPath)
+		if openErr != nil {
+			procTerminateProcess.Call(uintptr(process.Process), 1)
+			return errors.New("IA_BGI_LOG_INVALIDO")
+		}
+		marker := make([]byte, len(logMarker))
+		n, readErr := existing.Read(marker)
+		_ = existing.Close()
+		if readErr != nil || n != len(logMarker) || string(marker) != string(logMarker) {
+			procTerminateProcess.Call(uintptr(process.Process), 1)
+			return errors.New("IA_BGI_LOG_AJENO")
+		}
+	} else if os.IsNotExist(statErr) {
+		created, createErr := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if createErr != nil {
+			procTerminateProcess.Call(uintptr(process.Process), 1)
+			return errors.New("IA_BGI_LOG_NO_DISPONIBLE")
+		}
+		_, writeErr := created.Write(logMarker)
+		if writeErr == nil {
+			writeErr = created.Sync()
+		}
+		closeErr := created.Close()
+		if writeErr != nil || closeErr != nil {
+			_ = os.Remove(logPath)
+			procTerminateProcess.Call(uintptr(process.Process), 1)
+			return errors.New("IA_BGI_LOG_NO_DISPONIBLE")
+		}
+	} else {
 		procTerminateProcess.Call(uintptr(process.Process), 1)
 		return errors.New("IA_BGI_LOG_INVALIDO")
 	}
-	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	log, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		procTerminateProcess.Call(uintptr(process.Process), 1)
 		return errors.New("IA_BGI_LOG_NO_DISPONIBLE")

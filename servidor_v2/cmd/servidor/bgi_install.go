@@ -165,7 +165,8 @@ func bgiInstallPackage(gameEXE string, pkg *packageReader) error {
 	receiptPath := filepath.Join(root, bgiReceiptName)
 	for _, path := range []string{receiptPath, filepath.Join(root, bgiLauncherName),
 		filepath.Join(root, filepath.FromSlash(bgiBridgeRelative)),
-		filepath.Join(root, filepath.FromSlash(bgiStatusRelative))} {
+		filepath.Join(root, filepath.FromSlash(bgiStatusRelative)),
+		filepath.Join(root, filepath.FromSlash(bgiLogRelative))} {
 		if _, err := os.Lstat(path); err == nil {
 			return errors.New("IA_BGI_INSTALACION_PREVIA_O_ARCHIVO_AJENO")
 		} else if !os.IsNotExist(err) {
@@ -438,11 +439,17 @@ func bgiRestore(root string) error {
 	if err := bgiVerifyEngine(absolute, receipt); err != nil {
 		return err
 	}
-	for _, relative := range []string{bgiBridgeRelative, bgiStatusRelative} {
+	for _, relative := range []string{bgiBridgeRelative, bgiStatusRelative, bgiLogRelative} {
 		path := filepath.Join(absolute, filepath.FromSlash(relative))
 		if _, err := os.Lstat(path); err == nil {
-			raw, readErr := visualNovelRegularNoLink(path, 4096)
-			if readErr != nil || relative == bgiBridgeRelative && string(raw) != "{}" && !bgiWorkerSessionOwned(raw) {
+			limit := int64(4096)
+			if relative == bgiLogRelative {
+				limit = 64 << 20
+			}
+			raw, readErr := visualNovelRegularNoLink(path, limit)
+			if readErr != nil ||
+				(relative == bgiBridgeRelative && string(raw) != "{}" && !bgiWorkerSessionOwned(raw)) ||
+				(relative == bgiLogRelative && !strings.HasPrefix(string(raw), "IA_BGI_WORKER_LOG_V1\n")) {
 				return errors.New("IA_BGI_ARCHIVO_AJENO")
 			}
 		} else if !os.IsNotExist(err) {
@@ -453,7 +460,7 @@ func bgiRestore(root string) error {
 	if err := os.RemoveAll(engineDir); err != nil {
 		return errors.New("IA_BGI_ENGINE_NO_RESTAURADO")
 	}
-	for _, relative := range []string{bgiBridgeRelative, bgiStatusRelative, bgiLauncherName, bgiReceiptName} {
+	for _, relative := range []string{bgiBridgeRelative, bgiStatusRelative, bgiLogRelative, bgiLauncherName, bgiReceiptName} {
 		path := filepath.Join(absolute, filepath.FromSlash(relative))
 		if _, err := os.Lstat(path); err == nil {
 			if err := os.Remove(path); err != nil {
