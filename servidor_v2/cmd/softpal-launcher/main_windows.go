@@ -268,6 +268,24 @@ func softpalWorkerExe()(string,error){
     }
     return executable,nil
 }
+func softpalCacheFailure(status string)string{
+    info,e:=os.Lstat(status)
+    if e!=nil||!info.Mode().IsRegular()||info.Size()>1024{return ""}
+    blob,e:=os.ReadFile(status)
+    if e!=nil{return ""}
+    var record struct{
+        Schema string `json:"schema"`
+        Code string `json:"code"`
+    }
+    if json.Unmarshal(blob,&record)!=nil||
+        record.Schema!="ia-traductora-startup-v1"||
+        !strings.HasPrefix(record.Code,"IA_SOFTPAL_")||
+        len(record.Code)>90{return ""}
+    for _,r:=range record.Code {
+        if (r<'A'||r>'Z')&&(r<'0'||r>'9')&&r!='_'{return ""}
+    }
+    return record.Code
+}
 func applyExistingCache(root string)error{
     status:=filepath.Join(sideDir,"batch","cache.status")
     if info,e:=os.Lstat(status);e==nil{
@@ -300,6 +318,9 @@ func applyExistingCache(root string)error{
     completed:=job.finish(25*time.Second)
     if !completed{return fmt.Errorf("IA_SOFTPAL_CACHE_TIEMPO_AGOTADO")}
     if job.exitErr!=nil{
+        if code:=softpalCacheFailure(status);code!=""{
+            return fmt.Errorf("%s",code)
+        }
         return fmt.Errorf("IA_SOFTPAL_CACHE_ERROR")
     }
     return nil
