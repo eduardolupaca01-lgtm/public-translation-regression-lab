@@ -5,6 +5,7 @@ package main
 // prepares a Spanish table before either game file is replaced.
 import (
     "encoding/base64"
+    "encoding/binary"
     "encoding/json"
     "errors"
     "fmt"
@@ -149,6 +150,14 @@ func softpalModelAssetPaths(root string)map[string]string {
     }
     return ret
 }
+func softpalX64PE(raw []byte)bool{
+    if len(raw)<128||string(raw[:2])!="MZ"{return false}
+    offset:=int(binary.LittleEndian.Uint32(raw[60:64]))
+    return offset>=64&&offset+26<=len(raw)&&
+        string(raw[offset:offset+4])=="PE\\x00\\x00"&&
+        binary.LittleEndian.Uint16(raw[offset+4:offset+6])==0x8664&&
+        binary.LittleEndian.Uint16(raw[offset+24:offset+26])==0x20b
+}
 func softpalReadWorkerAssets(pkg *packageReader)(map[string][]byte,[]byte,error){
     assets:=make(map[string][]byte,len(bgiModelAssets))
     for _,name:=range bgiModelAssets{
@@ -162,7 +171,7 @@ func softpalReadWorkerAssets(pkg *packageReader)(map[string][]byte,[]byte,error)
         assets[name]=raw
     }
     launcher,e:=bgiReadPackageAsset(pkg,"softpal/SoftPAL IA.exe",32<<20)
-    if e!=nil||len(launcher)<1024||string(launcher[:2])!="MZ"{
+    if e!=nil||!softpalX64PE(launcher){
         return nil,nil,errors.New("IA_SOFTPAL_LANZADOR_NO_EMPAQUETADO")
     }
     return assets,launcher,nil
