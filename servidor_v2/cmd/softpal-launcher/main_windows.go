@@ -421,7 +421,7 @@ func startPreparation(root string,pid int,name string)(*softpalJob,error){
     cmd.Stdout,cmd.Stderr=log,log
     job,e:=startSoftpalJob(cmd,log)
     if e!=nil{return nil,fmt.Errorf("IA_SOFTPAL_OPUS_NO_INICIA")}
-    phase="OPUS: creando caché para próximo inicio"
+    phase="OPUS: traduciendo durante la partida; se aplicará al cerrar"
     return job,nil
 }
 func findGame(hwnd,unused uintptr)uintptr{
