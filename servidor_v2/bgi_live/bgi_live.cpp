@@ -468,7 +468,12 @@ static LRESULT CALLBACK overlay_proc(HWND hwnd, UINT message, WPARAM wparam, LPA
 }
 
 static DWORD WINAPI overlay_thread(void*) {
-    EnumWindows(find_game_window, 0);
+    // The launcher injects this DLL while the game's primary thread is
+    // suspended. Wait for the actual game window after the launcher resumes it.
+    for (int attempt = 0; attempt < 300 && !g_game_window; ++attempt) {
+        EnumWindows(find_game_window, 0);
+        if (!g_game_window) Sleep(100);
+    }
     if (!g_game_window) return 0;
     const wchar_t* class_name = L"IA_BGI_STATUS_OVERLAY";
     WNDCLASSW cls = {};
