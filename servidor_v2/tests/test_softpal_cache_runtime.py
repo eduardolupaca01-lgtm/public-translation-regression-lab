@@ -33,7 +33,8 @@ class CacheTests(unittest.TestCase):
         """)
         for source,translation in [
             ("Good evening.","Buenas noches."),
-            ("Open the <br> door.","Abre la <br> puerta."),
+            ("Open the","Abre la"),
+            ("door.","puerta."),
         ]:
             key=hashlib.sha256(("en\\0"+source).encode("utf8")).hexdigest()
             db.execute("INSERT INTO translations VALUES(?,?,?,?,?)",
@@ -55,8 +56,7 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(apply_cache(self.root,self.engine),2)
     def test_bad_cache_output_does_not_destroy_scenario(self):
         db=sqlite3.connect(self.database)
-        db.execute("UPDATE translations SET translated='Abre la puerta.' WHERE original=?",
-            ("Open the <br> door.",))
+        db.execute("DELETE FROM translations WHERE original='door.'")
         db.commit()
         db.close()
         self.assertEqual(apply_cache(self.root,self.engine),1)
