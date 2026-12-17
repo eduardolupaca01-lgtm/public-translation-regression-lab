@@ -81,9 +81,13 @@ class PublishTests(unittest.TestCase):
             "translations":[{"index":0,"translated":"Buenas noches."},
                             {"index":1,"translated":"Abre la <br> puerta."}]}
         (self.batch/"results.json").write_text(json.dumps(self.result),"utf8")
+        game=bytes(b"MZ")+bytes(510)
+        (self.root/"trial.exe").write_bytes(game)
         self.receipt={
             "schema":"ia-softpal-install-v1",
             "state":"ready",
+            "game_exe":"trial.exe",
+            "game_sha256":digest(game),
             "original_script_sha256":digest(self.patched),
             "original_text_sha256":digest(self.text),
             "new_script_sha256":digest(self.patched),
@@ -110,6 +114,10 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(ValueError):commit(self.root)
         self.assertEqual((self.root/"data"/"script.src").read_bytes(),self.patched)
         self.assertEqual(json.loads((self.root/".ia-softpal-install-v1").read_text())["state"],"ready")
+    def test_game_executable_hash_must_match(self):
+        (self.root/"trial.exe").write_bytes(b"MZ"+bytes(512))
+        with self.assertRaises(ValueError):commit(self.root)
+        self.assertEqual((self.root/"data"/"script.src").read_bytes(),self.patched)
     def test_rejected_markup_retains_original_english_reference(self):
         self.result["translations"][1]["translated"]="Abre la puerta."
         (self.batch/"results.json").write_text(json.dumps(self.result),"utf8")
