@@ -175,6 +175,11 @@ func gameMutexName(root string)(string,error){
     sum:=sha256.Sum256([]byte(strings.ToLower(canonical)))
     return "Local\\IA_SOFTPAL_GAME_"+hex.EncodeToString(sum[:])[:24],nil
 }
+func cacheMutexName(root string)(string,error){
+    name,e:=gameMutexName(root)
+    if e!=nil{return "",e}
+    return strings.Replace(name,"IA_SOFTPAL_GAME_","IA_SOFTPAL_CACHE_",1),nil
+}
 func ownGameMutex(name string)(func(),error){
     h,_,_:=kernel32.NewProc("CreateMutexW").Call(
         0,0,uintptr(unsafe.Pointer(utf16(name))))
@@ -339,6 +344,14 @@ func applyExistingCache(root string,required bool)error{
         writeSoftpalCacheCode("IA_SOFTPAL_CACHE_INVALIDA")
         return fmt.Errorf("IA_SOFTPAL_CACHE_INVALIDA")
     }
+    cacheName,e:=cacheMutexName(root)
+    if e!=nil{writeSoftpalCacheCode("IA_SOFTPAL_CACHE_MUTEX_INVALIDO");return fmt.Errorf("IA_SOFTPAL_CACHE_MUTEX_INVALIDO")}
+    releaseCache,e:=ownGameMutex(cacheName)
+    if e!=nil{
+        writeSoftpalCacheCode("IA_SOFTPAL_CACHE_EN_CURSO")
+        return fmt.Errorf("IA_SOFTPAL_CACHE_EN_CURSO")
+    }
+    defer releaseCache()
     worker,e:=softpalWorkerExe()
     if e!=nil{writeSoftpalCacheCode("IA_SOFTPAL_TRABAJADOR_NO_INSTALADO");return e}
     log,e:=softpalLog()
@@ -538,6 +551,9 @@ func run()error{
     // are translated here. It allows saved Spanish, including the intro,
     // to appear in the native SoftPAL boxes before the game starts.
     if e:=applyExistingCache(root,false);e!=nil{
+        // A concurrent cache publication must finish before another copy
+        // of the game can open these two native scenario resources.
+        if strings.Contains(e.Error(),"IA_SOFTPAL_CACHE_EN_CURSO"){return e}
         // Never run the game if an interrupted cache commit left the receipt
         // at "prepared" or the pair of original files changed.
         if _,_,check:=verify(root);check!=nil{return check}
