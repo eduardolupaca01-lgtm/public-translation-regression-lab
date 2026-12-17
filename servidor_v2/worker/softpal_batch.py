@@ -120,6 +120,21 @@ def convert_one(text,translator,cache_get,cache_put,quality):
     return result
 
 
+def progress_record(scanned,total,translated,phase):
+    """Use observed work only; unfinished entries are PENDING, not skipped."""
+    if not (0<=translated<=scanned<=total<=MAX_ENTRIES):
+        raise ValueError("IA_SOFTPAL_PROGRESO_INVALIDO")
+    return {
+        "schema":"ia-softpal-progress-v1",
+        "phase":phase,
+        "scanned":scanned,
+        "total":total,
+        "translated":translated,
+        "skipped":scanned-translated,
+        "pending":total-scanned,
+    }
+
+
 class WorkerLock:
     """One preparation worker per game; OS-owned byte lock, not stale JSON."""
     def __init__(self,batch):
@@ -224,6 +239,7 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
         results=[]
         translated=0
         skipped=0
+        scanned_count=0
         try:
             for n,item in enumerate(entries,1):
                 # Session-owned OPUS must stop when its exact game process
@@ -248,22 +264,18 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
                         translated+=1
                     else:skipped+=1
                 else:skipped+=1
+                scanned_count=n
                 if n%32==0 or n==len(entries):
-                    atomic_json(batch/"progress.json",{
-                        "schema":"ia-softpal-progress-v1","scanned":n,
-                        "total":len(entries),"translated":translated,
-                    "skipped":skipped,"phase":"translating"})
+                    atomic_json(batch/"progress.json",
+                                progress_record(n,len(entries),translated,"translating"))
         finally:
             memory.close()
         if guard is not None:
             # Normal in-game mode only learns/translates into the already
             # durable SQLite cache. It NEVER replaces the game's resources
             # after the session. Next start applies the cache first.
-            atomic_json(batch/"progress.json",{
-                "schema":"ia-softpal-progress-v1","phase":"session-ended",
-                "scanned":min(n if entries else 0,len(entries)),
-                "total":len(entries),"translated":translated,
-                "skipped":len(entries)-translated})
+            atomic_json(batch/"progress.json",
+                        progress_record(scanned_count,len(entries),translated,"session-ended"))
             return translated
         if translated==0:
             raise ValueError("IA_SOFTPAL_SIN_TRADUCCIONES_VALIDAS")
