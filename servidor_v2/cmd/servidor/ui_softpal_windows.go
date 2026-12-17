@@ -200,6 +200,7 @@ func iaSoftpalCopyReport(ui *iaUI)string{
     for _,item:=range []struct{file,code string}{
         {"worker.status","IA_SOFTPAL_TRABAJADOR"},
         {"cache.status","IA_SOFTPAL_CACHE_PREARRANQUE"},
+        {"cache.result.json","IA_SOFTPAL_CACHE_RESULTADO"},
         {"progress.json","IA_SOFTPAL_PROGRESO"},
     }{
         path:=filepath.Join(batch,item.file)
