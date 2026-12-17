@@ -48,26 +48,28 @@ def _bgi_worker_archive(path):
             return False
         with path.open("rb") as stream:
             header = stream.read(16)
-            if len(header) != 16:
-                return False
-            if header[:4] == b"Pack" and header[4:12] == b"File    ":
-                count = int.from_bytes(header[12:16], "little")
-                entry_size = 0x20
-            elif header[:12] == b"BURIKO ARC20":
-                count = int.from_bytes(header[12:16], "little")
-                entry_size = 0x80
-            else:
-                return False
-            if not 0 < count <= 0xfffff:
-                return False
-            return 16 + count * entry_size <= info.st_size
+        if len(header) != 16:
+            return False
+        if header[:4] == b"Pack" and header[4:12] == b"File    ":
+            entry_size = 0x20
+        elif header[:12] == b"BURIKO ARC20":
+            entry_size = 0x80
+        else:
+            return False
+        count = int.from_bytes(header[12:16], "little")
+        return 0 < count <= 0xfffff and 16 + count * entry_size <= info.st_size
     except OSError:
         return False
 
 
 def _bgi_worker_root(game):
     root = Path(game)
-    if root.is_symlink() or not root.is_dir():
+    try:
+        root_info = root.lstat()
+    except OSError:
+        raise ValueError("IA_BGI_ROOT_INVALID") from None
+    if (root.is_symlink() or not stat.S_ISDIR(root_info.st_mode)
+            or getattr(root_info, "st_file_attributes", 0) & 0x400):
         raise ValueError("IA_BGI_ROOT_INVALID")
     root = root.resolve(strict=True)
     receipt_path = root / ".ia-bgi-install-v1"
@@ -154,6 +156,13 @@ def _bgi_worker_root(game):
         '        if namespace not in ("Rpg","SiglusBeta","VisualNovel"):',
         '        if namespace not in ("Rpg","SiglusBeta","VisualNovel","BGI"):',
         "IA_BGI_WORKER_CACHE_NAMESPACE_MISMATCH",
+    )
+
+    source = once(
+        source,
+        '        if namespace=="VisualNovel":',
+        '        if namespace in ("VisualNovel","BGI"):',
+        "IA_BGI_WORKER_CACHE_PATH_SAFETY_MISMATCH",
     )
 
     publish_anchor = 'def publish(service,port):\n    folder=service.game/"IA Traductora"/".local"/"Rpg" if (getattr(service,"halva",False) or getattr(service,"vxace",False) or getattr(service,"rpgxp",False)) else service.content/"data"/"IATraductora"\n'
