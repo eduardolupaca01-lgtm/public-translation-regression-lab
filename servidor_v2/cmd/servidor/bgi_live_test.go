@@ -35,15 +35,25 @@ func TestBGILiveHookTranslatesTextOutA(t *testing.T) {
 			Target string
 			Text   string
 		}
-		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Source != "ja" || body.Target != "es" || body.Text != "こんにちは" {
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body.Target != "es" {
 			http.Error(w, "unexpected BGI text payload", http.StatusBadRequest)
+			return
+		}
+		var translated string
+		switch {
+		case body.Source == "ja" && body.Text == "こんにちは":
+			translated = "Hola"
+		case body.Source == "en" && body.Text == "Hello":
+			translated = "Hola mundo"
+		default:
+			http.Error(w, "unexpected BGI source language or text", http.StatusBadRequest)
 			return
 		}
 		mu.Lock()
 		requests++
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"translated":"Hola"}`))
+		_ = json.NewEncoder(w).Encode(map[string]string{"translated": translated})
 	}))
 	defer server.Close()
 	parsed, err := url.Parse(server.URL)
@@ -64,10 +74,11 @@ func TestBGILiveHookTranslatesTextOutA(t *testing.T) {
 	cmd := exec.Command(probe, hook, bridgePath)
 	output, err := cmd.CombinedOutput()
 	if err != nil { t.Fatalf("BGI native hook probe failed: %v\n%s", err, output) }
-	if !strings.Contains(string(output), "IA_BGI_HOOK_TEST_PASS: Hola") {
-		t.Fatalf("BGI hook did not return the translated text: %s", output)
+	if !strings.Contains(string(output), "IA_BGI_JA_TEST_PASS: Hola") ||
+		!strings.Contains(string(output), "IA_BGI_EN_TEST_PASS: Hola mundo") {
+		t.Fatalf("BGI hook did not return both Japanese and English translations: %s", output)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if requests != 1 { t.Fatalf("expected one OPUS request, got %d", requests) }
+	if requests != 2 { t.Fatalf("expected two OPUS requests (Japanese and English), got %d", requests) }
 }

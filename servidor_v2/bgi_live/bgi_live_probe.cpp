@@ -28,7 +28,12 @@ int wmain(int argc, wchar_t** argv) {
     if (!TextOutA(dc, 0, 0, source, count - 1)) return 7;
     const wchar_t* translated = last();
     if (!translated || wcscmp(translated, L"Hola") != 0) return 8;
-    wprintf(L"IA_BGI_HOOK_TEST_PASS: %ls\n", translated);
+    wprintf(L"IA_BGI_JA_TEST_PASS: %ls\n", translated);
+    count = WideCharToMultiByte(932, 0, L"Hello", -1, source, sizeof(source), nullptr, nullptr);
+    if (count <= 1 || !TextOutA(dc, 0, 24, source, count - 1)) return 9;
+    translated = last();
+    if (!translated || wcscmp(translated, L"Hola mundo") != 0) return 10;
+    wprintf(L"IA_BGI_EN_TEST_PASS: %ls\n", translated);
     SelectObject(dc, old);
     DeleteObject(font);
     DeleteDC(dc);
