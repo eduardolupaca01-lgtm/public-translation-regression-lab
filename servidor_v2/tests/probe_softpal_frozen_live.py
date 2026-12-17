@@ -39,7 +39,8 @@ def main():
         cache.mkdir()
         db=sqlite3.connect(cache/"translation-memory-v2.sqlite3")
         db.execute("CREATE TABLE translations(key_sha256 TEXT PRIMARY KEY,schema_version INTEGER NOT NULL,source TEXT NOT NULL,original TEXT NOT NULL,translated TEXT NOT NULL,created_unix INTEGER NOT NULL)")
-        lines=[("How are you?","¿Cómo estás?"),("Open the front door.","Abre la puerta principal.")]
+        lines=[("How are you?","¿Cómo estás?"),("Open the front door.","Abre la puerta principal."),
+               ("The train - and the bus are here.","El tren y el autobús están aquí.")]
         for en,es in lines:
             key=hashlib.sha256(("en\\0"+en).encode()).hexdigest()
             db.execute("INSERT INTO translations VALUES (?,?,?,?,?,0)",(key,2,"en",en,es))
@@ -49,16 +50,20 @@ def main():
         originals=[(root/"data"/name,(root/"data"/name).read_bytes()) for name in ("script.src","TEXT.DAT")]
         lines.append(("Hehe... How are you?♪ Open the front door.♪",
                       "Je, je... ¿Cómo estás? Abre la puerta principal."))
+        lines.extend([("Eh...?",""),("Ah! How are you?♪ No! Open the front door.",
+                    "Ah! ¿Cómo estás? No! Abre la puerta principal."),
+                    (b"The train \x81\x01 and the bus are here.","El tren y el autobús están aquí.")])
         if args.models is not None:
             lines.append(("Thank you for your help.",None))
             lines.append(("Hehe... The train is here.♪ Please bring the blue bag.♪",None))
+            lines.append((b"The red train \x81\x01 and the blue bus are here.",None))
         child=subprocess.Popen([sys.executable,"-c","import time; time.sleep(180)"])
         mutex="Local\\IA_SOFTPAL_GAME_"+hashlib.sha256(str(root.resolve()).lower().encode()).hexdigest()[:24]
         worker=subprocess.Popen([str(target),"--softpal-prepare-root",str(root),
             "--softpal-game-pid",str(child.pid),"--softpal-mutex",mutex,
             "--softpal-live","--diagnostic-file",str(status)])
         for original,expected in lines:
-            raw=original.encode("cp932")
+            raw=original if isinstance(original,bytes) else original.encode("cp932")
             ident=hashlib.sha256(raw).hexdigest()
             atomic_json(batch/"live.request.json",{"schema":"ia-softpal-live-request-v1","id":ident,"raw_b64":base64.b64encode(raw).decode()})
             deadline=time.monotonic()+60
@@ -70,10 +75,15 @@ def main():
                     try:result=json.loads(result_file.read_text("utf8"))
                     except (OSError,ValueError):result={}
                     if result.get("id")==ident:
-                        assert result.get("status")=="translated", result.get("status")
                         actual=result.get("text","")
+                        if expected=="":
+                            assert result.get("status")=="preserved" and result.get("reason")=="already-local" and actual=="", "neutral expression incorrectly counted"
+                            break
+                        assert result.get("status")=="translated", (result.get("status"),result.get("reason"))
                         if expected is not None:
                             assert actual==expected
+                        elif isinstance(original,bytes):
+                            assert re.search(r"\btren\b",actual,re.I) and re.search(r"\b(autobús|autobúses|bus|autocar)\b",actual,re.I) and re.search(r"\bazul\b",actual,re.I), "malformed separator prevented new OPUS inference"
                         elif original.startswith("Hehe..."):
                             assert re.search(r"\btren\b",actual,re.I) and re.search(r"\b(bolsa|bolso|maleta|mochila)\b",actual,re.I) and re.search(r"\bazul\b",actual,re.I), "the full multipart dialogue was not translated"
                             assert "♪" not in actual and "Hehe" not in actual
@@ -88,6 +98,7 @@ def main():
         for path,data in originals:
             assert path.read_bytes()==data, "native scenario changed"
         print("IA_SOFTPAL_FROZEN_LIVE_TWO_DIALOGUES_WITHOUT_RESTART")
+        print("IA_SOFTPAL_FROZEN_LIVE_NEUTRAL_AND_MALFORMED_SEPARATOR")
         if args.models is not None:
             db=sqlite3.connect(cache/"translation-memory-v2.sqlite3")
             try:

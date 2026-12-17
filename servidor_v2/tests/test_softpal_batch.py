@@ -149,6 +149,65 @@ class SoftpalBatchTests(unittest.TestCase):
             memory,native_quality_reason,detail))
         self.assertEqual(detail["reason"],"target-control")
 
+    def test_live_neutral_segment_does_not_discard_the_rest(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        calls=[]
+        def neural(lang,text):
+            calls.append(text)
+            return {"The train is here.":"El tren está aquí.",
+                    "Please bring the blue bag.":"Por favor, trae la bolsa azul."}[text]
+        self.assertEqual(live_translate(b"Ah! The train is here. No! Please bring the blue bag.",
+            neural,memory,native_quality_reason),
+            "Ah! El tren está aquí. No! Por favor, trae la bolsa azul.")
+        self.assertEqual(calls,["The train is here.","Please bring the blue bag."])
+        detail={}
+        self.assertIsNone(live_translate(b"Eh...?",neural,memory,native_quality_reason,detail))
+        self.assertEqual(detail["reason"],"already-local")
+        self.assertEqual(len(calls),2)
+        self.assertEqual(len(memory.written),3) # two changed spans and whole
+
+    def test_live_exact_malformed_separator_not_general_control_allowlist(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        raw=b"The train \x81\x01 and the bus are here."
+        def neural(lang,text):
+            self.assertEqual(text,"The train - and the bus are here.")
+            return "El tren y el autobús están aquí."
+        self.assertEqual(live_translate(raw,neural,memory,native_quality_reason),
+            "El tren y el autobús están aquí.")
+        for unsupported in (b"Open \x01 the door.",b"Open \x81\x02 the door.",
+                            b"\x81\x01Open the door.",b"Open <cmd>door."):
+            detail={}
+            self.assertIsNone(live_translate(unsupported,lambda *_:self.fail("unsafe source sent to model"),
+                memory,native_quality_reason,detail))
+            self.assertIn(detail["reason"],("source-decode","source-control"))
+
+    def test_live_stutter_echo_is_retried_as_complete_word(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        calls=[]
+        def neural(lang,text):
+            calls.append(text)
+            if text=="W-Wait!":
+                return "W-Wait !"
+            return "Espera!" if text=="Wait!" else "El autobús está aquí."
+        self.assertEqual(live_translate(b"W-Wait! The bus is here.",neural,memory,native_quality_reason),
+            "E-Espera! El autobús está aquí.")
+        self.assertEqual(calls,["W-Wait!","Wait!","The bus is here."])
+
+    def test_live_context_retry_requires_each_clause_and_never_caches_partial(self):
+        raw=b"The train is here. Please bring the blue bag."
+        for target,expected in (
+            ("El tren está aquí. Por favor, trae la bolsa azul.","El tren está aquí. Por favor, trae la bolsa azul."),
+            ("El tren está aquí.",None)):
+            memory=Memory(self.root,namespace="SoftPAL")
+            def neural(lang,text):
+                return target if text==raw.decode() else text+" "
+            detail={}
+            self.assertEqual(live_translate(raw,neural,memory,native_quality_reason,detail),expected)
+            key=hashlib.sha256(("en\\0"+raw.decode()).encode()).hexdigest()
+            self.assertEqual(key in memory.written,expected is not None)
+            if expected is None:
+                self.assertEqual(detail["reason"],"segment-unchanged")
+
     def test_preparation_atomic_and_does_not_modify_source(self):
         original=(self.root/"data"/"TEXT.DAT").read_bytes()
         num=run_prepare(self.root,self.engine,FakeNeural,Memory,lambda *args:None)

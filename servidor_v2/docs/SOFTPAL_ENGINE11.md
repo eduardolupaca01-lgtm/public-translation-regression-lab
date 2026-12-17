@@ -64,6 +64,27 @@ trabajador y codificación final, sin guardar textos en el diagnóstico.
 La cifra de dibujos no representa líneas únicas ni certifica calidad
 semántica. La última salida anormal se conserva como historial separado.
 
+## Cobertura de diálogo (draw-call-v2.2)
+
+En una sesión real se registraron 102 capturas, 91 sustituciones y 11
+resultados sin cambio léxico. El último rechazo fue una interjección
+válida en ambos idiomas. Las expresiones neutrales autónomas se
+conservan sin contarlas como traducción ni como fallo; pueden formar
+parte de una frase compuesta traducida íntegramente. El informe
+distingue `preserved` de `failed`. Un eco léxico no neutral sigue siendo
+un rechazo; se admite un reintento contextual limitado únicamente cuando
+cada segmento de salida corresponde y pasa la validación.
+
+Se verificó estructuralmente en el recurso English una secuencia de
+puntuación inválida CP932 `81 01` (cinco entradas). Se permite únicamente
+esa secuencia entre caracteres ASCII imprimibles, normalizada a un
+separador ASCII en la copia lingüística. No se reemplaza ningún byte
+del recurso ni se amplía la lista de otros controles. Los códigos de
+control restantes se distinguen sin publicar textos. Los stutters
+de una sola palabra pueden reintentarse sin duplicar la inicial y
+reconstruirla después de validar la salida. La ejecución nativa y la
+restauración permanecen idénticas a la versión anterior.
+
 ## Validación y límites
 
 El CI usa un grafo de escenario sintético y un ejecutable neutro x86 para

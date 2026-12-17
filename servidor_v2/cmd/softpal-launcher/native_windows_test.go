@@ -30,12 +30,20 @@ func TestSoftpalNativeEncoding(t *testing.T){
     if nativeSource([]byte("Open <c>door</c>")){t.Fatal("unsupported control accepted")}
     if !nativeSource([]byte("Open the <br> door.")){t.Fatal("known break rejected")}
     if !nativeSource([]byte("Open the door.\x81\xf4")){t.Fatal("known note glyph rejected")}
+    if !nativeSource([]byte("Open \x81\x01 the door.")){t.Fatal("verified malformed separator rejected")}
+    if !nativeSource([]byte("Open \x81\x01<br>the door.")){t.Fatal("separator before break rejected")}
+    for _,raw:=range []string{"Open \x01 the door.","Open \x81\x02 the door.","\x81\x01Open the door."}{
+        if nativeSource([]byte(raw)){t.Fatal("unknown control accepted")}
+    }
+    if nativeSourceReason([]byte("Open \x01 the door."))!="source-control-01"{t.Fatal("control code not diagnosed")}
     if nativeSourceReason([]byte("..."))!="source-nonlexical"{t.Fatal("punctuation not distinguished")}
     if nativeSourceReason([]byte("Open <c>door</c>"))!="source-markup"{t.Fatal("markup not distinguished")}
     if nativeWorkerReason("model-rejected")!="worker-model-rejected"||nativeWorkerReason("game text 123")!="worker-unspecified"{t.Fatal("invalid diagnostic code accepted")}
     l:=liveSession{}
     l.fail("worker-model-rejected","original conserved")
     if l.failed!=1||l.unsupported!=0||l.rejects["worker-model-rejected"]!=1{t.Fatal("failure classification lost")}
+    l.preserve()
+    if l.preserved!=1||l.failed!=1||l.translated!=0||l.shown!=0{t.Fatal("neutral expression counted as translation or failure")}
 }
 
 func TestSoftpalNativeBufferBinding(t *testing.T){

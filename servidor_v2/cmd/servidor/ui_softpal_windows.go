@@ -22,7 +22,7 @@ func iaCreateSoftpalControls(ui *iaUI) {
     ui.softpalLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
     ui.softpalStatus=iaControl(h,"STATIC","Motor 11 · SoftPAL · traducción OPUS dentro del juego",0,230,664,773,39,0)
     ui.softpalRestore=iaControl(h,"BUTTON","Restaurar SoftPAL",0,501,710,274,36,iaCmdSoftpalRestore)
-    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala IA Traductora sin esperar miles de traducciones. SoftPAL IA.exe conserva los archivos originales y sustituye el diálogo en la llamada nativa de dibujo (draw-call-v2.1). F10 muestra el diagnóstico.")
+    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala IA Traductora sin esperar miles de traducciones. SoftPAL IA.exe conserva los archivos originales y sustituye el diálogo en la llamada nativa de dibujo (draw-call-v2.2). F10 muestra el diagnóstico.")
     iaRefreshSoftpal(ui)
 }
 func iaSoftpalLog(ui *iaUI,line string) {
@@ -229,7 +229,9 @@ func iaSoftpalCopyReport(ui *iaUI)string{
             continue
         }
         var payload map[string]any
-        if json.Unmarshal(data,&payload)!=nil||len(payload)>16{
+        maxFields:=16
+        if item.file=="live.status.json"{maxFields=17}
+        if json.Unmarshal(data,&payload)!=nil||len(payload)>maxFields{
             report=append(report,"["+item.code+"_NO_VALIDO]")
             continue
         }

@@ -584,7 +584,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
                 text+="\nCaché inicial: "+cacheIssue
             }
             if live!=nil{
-                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 · draw-call-v2.1\nCopia: %s · Archivos originales\n%s\nBúferes verificados: %d · Capturas: %d\nTraducciones: %d · Dibujados: %d · Restaurados: %d\nSin resultado: %d · No compatibles: %d\n%s",gameFolderID,live.status,live.bound,live.captured,live.translated,live.shown,live.restored,live.failed,live.unsupported,phase)
+                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 · draw-call-v2.2\nCopia: %s · Archivos originales\n%s\nBúferes verificados: %d · Capturas: %d\nTraducciones: %d · Dibujados: %d · Restaurados: %d\nSin resultado: %d · No compatibles: %d\nYa válidas: %d · %s",gameFolderID,live.status,live.bound,live.captured,live.translated,live.shown,live.restored,live.failed,live.unsupported,live.preserved,phase)
             }
             flags=DT_WORDBREAK|DT_NOPREFIX
             r.Left+=8;r.Top+=8

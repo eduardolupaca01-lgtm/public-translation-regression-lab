@@ -304,7 +304,21 @@ _LIVE_GLYPHS = str.maketrans({"？":"?", "！":"!", "―":"-", "—":"-",
     "”":'"', "…":"...", "；":";", "：":":"})
 _LIVE_INTERJECTIONS = {"hehe":"Je, je", "heh":"Je", "haha":"Ja, ja",
     "hahaha":"Jajaja", "hoho":"Jo, jo", "huh":"Eh",
-    "hmm":"Mmm", "hm":"Mmm"}
+    "hmm":"Mmm", "hm":"Mmm", "ha":"Ja", "uh":"Eh", "um":"Mmm",
+    "hey":"Oye", "wow":"Vaya", "okay":"De acuerdo"}
+# These standalone interjections/answers are valid in both languages.
+# Preservation is not a translation and is never written to SQLite.
+_LIVE_ALREADY_LOCAL=frozenset(("ah","oh","eh","no","ok","mm","mmm"))
+_LIVE_SHORT_FALLBACK={"wait":"Espera", "stop":"Alto", "what":"Qué", "yes":"Sí"}
+_LIVE_SENTENCES=re.compile(r"(?<=[.!?;])\s+(?=[A-Za-zÁÉÍÓÚÜÑáéíóúüñ¿¡])")
+# Malformed pair verified in the original English resource, between
+# printable ASCII characters. Repair at the linguistic boundary only;
+# the resource and temporary native original bytes remain untouched.
+_LIVE_BAD_PUNCT=re.compile(rb"(?<=[ -~])\x81\x01(?=[ -~]|$)")
+
+def live_neutral(text):
+    match=re.fullmatch(r"([A-Za-z]+)[.!?]*",text)
+    return bool(match and match[1].lower() in _LIVE_ALREADY_LOCAL)
 
 
 def live_normalize(value):
@@ -326,7 +340,7 @@ def live_translate(raw, translate, memory, quality, detail=None):
         return None
 
     try:
-        decoded=raw.decode("cp932","strict")
+        decoded=_LIVE_BAD_PUNCT.sub(b" - ",raw).decode("cp932","strict")
     except UnicodeError:
         return failure("source-decode")
     if re.search(r"[\x00-\x1f]",decoded) or re.search(r"[<>]",re.sub(r"(?i)<br\s*/?>","",decoded)):
@@ -363,6 +377,7 @@ def live_translate(raw, translate, memory, quality, detail=None):
         dst_lower=[w.casefold() for w in dst_words]
         if len(src_words)>=6 and any(
             src_lower[i:i+4]==dst_lower[j:j+4]
+            and not all(word in _LIVE_ALREADY_LOCAL for word in src_lower[i:i+4])
             for i in range(len(src_lower)-3) for j in range(len(dst_lower)-3)
         ):
             return "english-residual"
@@ -379,31 +394,58 @@ def live_translate(raw, translate, memory, quality, detail=None):
         return None
     def save(text,output):
         memory.put(keys_for(text)[0],"en",text,output)
-    def infer(text):
+    def infer(text,save_result=True,allow_cache=True):
+        if live_neutral(text):
+            return text,"already-local"
         # Short, pure vocalizations are handled locally. They must not
         # cause a complete dialogue to be discarded when OPUS echoes them.
         match=re.fullmatch(r"([A-Za-z]+)([.!?]+)?",text)
         if match and match[1].lower() in _LIVE_INTERJECTIONS:
             output=_LIVE_INTERJECTIONS[match[1].lower()]+(match[2] or "")
             if not invalid(text,output):
-                save(text,output)
+                if save_result:
+                    save(text,output)
                 return output,""
-        hit=cached(text)
+        hit=cached(text) if allow_cache else None
         if hit:
             return hit,""
-        try:
-            result=translate("en",text)
-        except RuntimeError as exc:
-            if str(exc)!="IA_QUALITY_ALL_CANDIDATES_REJECTED":
+        def model(value):
+            try:
+                result=translate("en",value)
+            except RuntimeError as exc:
+                if str(exc)!="IA_QUALITY_ALL_CANDIDATES_REJECTED":
+                    return None,"model-error"
+                return None,"model-rejected"
+            except (ValueError,OSError,UnicodeError):
                 return None,"model-error"
-            return None,"model-rejected"
-        except (ValueError,OSError,UnicodeError):
-            return None,"model-error"
-        reason=invalid(text,result)
-        if reason:
+            why=invalid(value,result)
+            return (None,why) if why else (live_normalize(result),"")
+
+        output,reason=model(text)
+        if output is None and reason!="model-error":
+            # Only standalone short exclamations on the exact whitelist.
+            short=re.fullmatch(r"([A-Za-z]+)([.!?]+)",text)
+            if short and short[1].lower() in _LIVE_SHORT_FALLBACK:
+                candidate=_LIVE_SHORT_FALLBACK[short[1].lower()]+short[2]
+                if not invalid(text,candidate):
+                    output=candidate
+            # Retry stuttered single words as their lexical form, then
+            # restore the hesitation on the translated initial.
+            stutter=re.fullmatch(r"([A-Za-z])-([A-Za-z]+)([.!?]+)",text)
+            if output is None and stutter and stutter[1].lower()==stutter[2][0].lower():
+                simple=stutter[2]+stutter[3]
+                recovered,why=infer(simple)
+                if recovered and why!="already-local":
+                    marker=re.search(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]",recovered)
+                    if marker:
+                        pos=marker.start()
+                        candidate=recovered[:pos]+recovered[pos].upper()+"-"+recovered[pos:]
+                        if not invalid(text,candidate):
+                            output=candidate
+        if output is None:
             return None,reason
-        output=live_normalize(result)
-        save(text,output)
+        if save_result:
+            save(text,output)
         return output,""
     def segment(text):
         output,reason=infer(text)
@@ -430,13 +472,29 @@ def live_translate(raw, translate, memory, quality, detail=None):
     # Keep independently complete sentences, with no silent omission. The
     # formatter removed only known glyphs; every remaining lexical span must
     # receive a vetted translation.
-    sentences=[part.strip() for part in re.split(r"(?<=[.!?;])\s+(?=[A-Za-z])",original) if part.strip()]
+    sentences=[part.strip() for part in _LIVE_SENTENCES.split(original) if part.strip()]
     if len(sentences)>1:
+        if all(live_neutral(part) for part in sentences):
+            return failure("already-local")
         outputs=[]
         for part in sentences:
             output,reason=segment(part)
             if output is None:
-                return failure(reason)
+                # Context can resolve a literal echo. Accept a whole-line
+                # retry ONLY when every original clause has a corresponding
+                # validated target clause, including approved neutral spans.
+                if reason!="model-error" and len(sentences)<=8:
+                    whole,why=infer(original,save_result=False,allow_cache=False)
+                    if whole:
+                        target=_LIVE_SENTENCES.split(whole)
+                        if len(target)==len(sentences) and all(
+                            (live_neutral(src) and (src.casefold()==dst.casefold() or not invalid(src,dst)))
+                            or (not live_neutral(src) and not invalid(src,dst))
+                            for src,dst in zip(sentences,target)
+                        ) and not invalid(original,whole):
+                            save(original,whole)
+                            return whole
+                return failure("segment-"+reason)
             outputs.append(output)
         output=" ".join(outputs)
         reason=invalid(original,output)
@@ -444,6 +502,8 @@ def live_translate(raw, translate, memory, quality, detail=None):
             return failure(reason)
         save(original,output)
         return output
+    if live_neutral(original):
+        return failure("already-local")
 
     # Previously saved translations may use the original display glyphs as
     # a cache key. Revalidate against the normalized text before reusing.
@@ -515,7 +575,7 @@ def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, 
                     try:
                         detail={}
                         output=live_translate(raw,translate,memory,quality,detail)
-                        status="translated" if output else "unchanged"
+                        status="translated" if output else ("preserved" if detail.get("reason")=="already-local" else "unchanged")
                     except (RuntimeError,ValueError,UnicodeError,OSError):
                         output=None
                         status="failed"

@@ -137,12 +137,24 @@ func nativeEncode(text string,capacity int)[]byte{
     return append([]byte(text),0)
 }
 func nativeSourceReason(raw []byte)string{
+    // The verified English table contains five malformed 81 01 separator
+    // pairs. Permit only that pair between printable ASCII characters;
+    // the worker repairs its textual copy, never the original native bytes.
+    printable:=func(c byte)bool{return c>=0x20&&c<=0x7e}
+    checked:=make([]byte,0,len(raw))
+    for i:=0;i<len(raw);i++{
+        if i>0&&i+1<len(raw)&&raw[i]==0x81&&raw[i+1]==0x01&&
+            printable(raw[i-1])&&(i+2==len(raw)||printable(raw[i+2])){
+            checked=append(checked,' ');i++;continue
+        }
+        checked=append(checked,raw[i])
+    }
     // Unknown native tags are not ordinary dialogue and must survive intact.
-    raw=bytes.ReplaceAll(raw,[]byte("<br>"),[]byte(" "))
+    raw=bytes.ReplaceAll(checked,[]byte("<br>"),[]byte(" "))
     alpha:=false
     for _,c:=range raw{
         if c=='<'||c=='>'{return "source-markup"}
-        if c<0x20{return "source-control"}
+        if c<0x20{return fmt.Sprintf("source-control-%02x",c)}
         if c>='A'&&c<='Z'||c>='a'&&c<='z'{alpha=true}
     }
     if !alpha{return "source-nonlexical"}
@@ -191,6 +203,10 @@ func (l *liveSession) request(raw []byte)string{
             var r struct{Schema,ID,Status,Text,Reason string}
             if e==nil&&json.Unmarshal(data,&r)==nil&&r.Schema=="ia-softpal-live-result-v1"&&r.ID==id{
                 if r.Status=="translated"&&r.Text!=""{l.translated++;return r.Text}
+                if r.Status=="preserved"&&r.Reason=="already-local"&&r.Text==""{
+                    l.preserve()
+                    return ""
+                }
                 reason:=nativeWorkerReason(r.Reason)
                 l.fail(reason,"OPUS: sin resultado ("+reason+")");return ""
             }
