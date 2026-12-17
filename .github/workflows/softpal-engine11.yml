@@ -44,6 +44,7 @@ jobs:
           python tools/apply_bgi_worker.py
           python tools/apply_bgi_pack.py
           python tools/apply_softpal_worker.py
+          python tools/apply_softpal_pack.py
       - name: Check SoftPAL OPUS batch preparation without game modification
         shell: bash
         run: |
@@ -59,3 +60,9 @@ jobs:
         run: |
           set -e
           go test ./cmd/servidor -run '^TestEngineMenu' -count=1 -timeout=5m
+      - name: Cross-compile actual SoftPAL IA Windows launcher
+        shell: bash
+        run: |
+          set -e
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o softpal-e2e-launcher.exe ./cmd/softpal-launcher
+          test -s softpal-e2e-launcher.exe
