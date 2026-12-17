@@ -13,8 +13,8 @@ func bgiTestPE() []byte {
 	binary.LittleEndian.PutUint32(raw[0x3c:0x40], 0x80)
 	copy(raw[0x80:0x84], "PE\x00\x00")
 	binary.LittleEndian.PutUint16(raw[0x84:0x86], 0x014c)
-	raw[0x86:0x88] = []byte{1, 0}
-	raw[0x94:0x96] = []byte{0xe0, 0}
+	binary.LittleEndian.PutUint16(raw[0x86:0x88], 1)
+	binary.LittleEndian.PutUint16(raw[0x94:0x96], 0xe0)
 	binary.LittleEndian.PutUint16(raw[0x98:0x9a], 0x010b)
 	copy(raw[0x100:], "Ethornell - Buriko General Interpreter ver 1.69 ( build : 480 )\x00gdi32.dll\x00TextOutA\x00")
 	return raw

@@ -117,7 +117,7 @@ func readPackage(filename string)(*packageReader,error){
    raCount++
   }else if strings.HasPrefix(strings.ToLower(item.Name),"bgi/"){
    allowed:=map[string]uint64{"bgi/BGI IA.exe":16<<20,"bgi/bgi_live.dll":32<<20}
-   limit,ok:=allowed[item.Name()]
+   limit,ok:=allowed[item.Name]
    if !ok||!item.Mode().IsRegular()||item.UncompressedSize64<1024||item.UncompressedSize64>limit{return nil,errors.New("IA_BGI_PAQUETE_INVALIDO")}
    bgiCount++
   }else{ordinaryCount++}
