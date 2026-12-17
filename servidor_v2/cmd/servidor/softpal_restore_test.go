@@ -80,3 +80,24 @@ func TestSoftpalRestoreRejectsThirdPartyChange(t *testing.T){
         t.Fatal("foreign change must preserve receipt")
     }
 }
+
+func TestSoftpalRestoreResumesInterruptedCleanup(t *testing.T){
+    root,origScript,origText:=softpalRestoreFixture(t,false)
+    rc,e:=softpalReadReceipt(root)
+    if e!=nil{t.Fatal(e)}
+    rc.State="restoring"
+    if e:=softpalWriteReceipt(root,rc,true);e!=nil{t.Fatal(e)}
+    script,text:=softpalDataFiles(root)
+    if e:=os.WriteFile(script,origScript,0600);e!=nil{t.Fatal(e)}
+    if e:=os.WriteFile(text,origText,0600);e!=nil{t.Fatal(e)}
+    model:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"engine",
+        filepath.FromSlash(bgiModelAssets[0]))
+    if e:=os.Remove(model);e!=nil{t.Fatal(e)}
+    if e:=os.Remove(filepath.Join(root,softpalLauncherName));e!=nil{t.Fatal(e)}
+    if e:=os.Remove(filepath.Join(root,filepath.FromSlash(softpalSideRelative),
+        "backup","TEXT.DAT.original"));e!=nil{t.Fatal(e)}
+    if e:=softpalRestore(root);e!=nil{t.Fatalf("cannot resume cleanup: %v",e)}
+    if _,e:=os.Lstat(softpalReceiptPath(root));!os.IsNotExist(e){
+        t.Fatal("receipt survived successful resumed cleanup")
+    }
+}
