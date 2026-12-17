@@ -208,10 +208,10 @@ func bgiInstallPackage(gameEXE string, pkg *packageReader) error {
 		rollback()
 		return errors.New("IA_BGI_ENGINE_DIR_INVALIDO")
 	}
-	engineDir, err = bgiEnsureDirectory(root, bgiEngineRelative, &createdDirs)
-	if err != nil {
+	engineDir = enginePath
+	if err := os.Mkdir(engineDir, 0700); err != nil {
 		rollback()
-		return err
+		return errors.New("IA_BGI_ENGINE_DIR_NO_CREADO")
 	}
 	engineCreated = true
 	engineInfo, err := os.Lstat(engineDir)
