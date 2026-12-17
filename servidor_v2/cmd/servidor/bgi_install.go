@@ -416,6 +416,11 @@ func bgiInspectInstall(root string) (string, error) {
 		if json.Unmarshal(status, &startup) == nil &&
 			startup.Schema == "ia-traductora-startup-v1" &&
 			strings.HasPrefix(startup.Code, "IA_") {
+			if startup.Code == "IA_BGI_SESSION_READY" {
+				// A previous READY marker is not evidence of a running worker.
+				// bgiWorkerActive above checks the currently live bridge.
+				return "BGI instalado · sesión anterior finalizada; abre BGI IA.exe para iniciar OPUS", nil
+			}
 			return "BGI instalado · " + startup.Code, nil
 		}
 		return "BGI instalado · " + strings.TrimSpace(string(status)), nil

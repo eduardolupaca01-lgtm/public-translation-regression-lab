@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -159,5 +160,19 @@ func TestBGIInstallRefusesForeignLauncher(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(foreign); string(got) != "foreign" {
 		t.Fatal("installer modified foreign launcher")
+	}
+}
+
+func TestBGIStatusNeverPresentsStaleReadyAsActive(t *testing.T) {
+	exe, _, _ := makeBGIGame(t)
+	root := filepath.Dir(exe)
+	if err := bgiInstallPackage(exe, bgiTestPackage(t)); err != nil { t.Fatal(err) }
+	stale := []byte(`{"schema":"ia-traductora-startup-v1","code":"IA_BGI_SESSION_READY"}`)
+	statusFile := filepath.Join(root, filepath.FromSlash(bgiStatusRelative))
+	if err := os.WriteFile(statusFile, stale, 0600); err != nil { t.Fatal(err) }
+	got, err := bgiInspectInstall(root)
+	if err != nil { t.Fatal(err) }
+	if !strings.Contains(got, "sesión anterior finalizada") {
+		t.Fatalf("stale ready marker reported as an active session: %q", got)
 	}
 }
