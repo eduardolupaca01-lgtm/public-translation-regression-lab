@@ -35,6 +35,7 @@ type softpalProfile struct {
     Source string // "loose" or "packaged": never mix scripts from two editions
     ScriptSize int
     TextSize int
+    OriginalTextEntries int // indexed text entries detected without modification
     PointSize int
     ScriptSHA256 string
     TextSHA256 string
@@ -47,8 +48,8 @@ type softpalProfile struct {
 func (p softpalProfile) summary() string {
     ready := "no: falta verificar el parche de ambos archivos y OPUS"
     if p.ReadyForPatch { ready = "sí" }
-    return fmt.Sprintf("SoftPAL | recursos=%s | archivos PAC=%d | script=%d B | textos=%d B | puntos=%d B | instalación certificada=%s",
-        p.Source,p.PACEntries,p.ScriptSize,p.TextSize,p.PointSize,ready)
+    return fmt.Sprintf("SoftPAL | recursos=%s | archivos PAC=%d | script=%d B | textos=%d B | entradas legibles=%d | puntos=%d B | instalación certificada=%s",
+        p.Source,p.PACEntries,p.ScriptSize,p.TextSize,p.OriginalTextEntries,p.PointSize,ready)
 }
 
 func softpalHash(data []byte) string {
@@ -74,6 +75,29 @@ func softpalChoice(paths ...string) (string,error) {
         return p,nil
     }
     return "",softpalBadSource
+}
+
+// softpalIndexedTextList validates the unencrypted indexed TEXT.DAT original
+// table. Only read-only inventory is performed: any appended locale table must
+// be interpreted separately before a future OPUS activation.
+func softpalIndexedTextList(blob []byte) (int,error) {
+    if len(blob)<20||string(blob[:12])!="_TEXT_LIST__" {
+        return 0,softpalBadSource
+    }
+    count:=binary.LittleEndian.Uint32(blob[12:16])
+    if count==0||count>100000 {return 0,softpalBadSource}
+    cursor:=uint64(16)
+    for i:=uint32(0);i<count;i++ {
+        if cursor+4>=uint64(len(blob)) {return 0,softpalBadSource}
+        if binary.LittleEndian.Uint32(blob[cursor:cursor+4])!=i {
+            return 0,softpalBadSource
+        }
+        cursor+=4
+        end:=bytes.IndexByte(blob[cursor:],0)
+        if end<1||end>8192 {return 0,softpalBadSource}
+        cursor+=uint64(end)+1
+    }
+    return int(count),nil
 }
 
 // SoftPAL PAC's directory begins at 0x800; the first payload begins after
@@ -170,9 +194,14 @@ func detectSoftpal(exe string) (softpalProfile,error) {
     if len(script)>softpalMaxScript||len(text)>softpalMaxText||len(point)>softpalMaxPoint {
         return profile,softpalBadSource
     }
+    entryCount:=0
+    if source=="loose" {
+        entryCount,err=softpalIndexedTextList(text)
+        if err!=nil{return profile,err}
+    }
     profile=softpalProfile{
         Root:root,Executable:absolute,Library:library,Package:pacPath,Source:source,
-        ScriptSize:len(script),TextSize:len(text),PointSize:len(point),
+        ScriptSize:len(script),TextSize:len(text),OriginalTextEntries:entryCount,PointSize:len(point),
         ScriptSHA256:softpalHash(script),TextSHA256:softpalHash(text),
         PointSHA256:softpalHash(point),TextMarker:string(text[:12]),PACEntries:len(entries),
         ReadyForPatch:false,
