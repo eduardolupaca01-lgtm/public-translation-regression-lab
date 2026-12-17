@@ -437,20 +437,26 @@ func waitForWorker(statusPath, bridgePath string, workerPID int, timeout time.Du
 	for time.Now().Before(deadline) {
 		statusRaw, statusErr := readLimited(statusPath, 1024)
 		if statusErr == nil {
-			status := strings.TrimSpace(string(statusRaw))
-			if strings.HasPrefix(status, "IA_BGI_") && status != "IA_BGI_WORKER_VALIDADO" && status != "IA_BGI_SESSION_READY" {
-				return errors.New(status)
+			var status struct {
+				Schema string "json:\"schema\""
+				Code string "json:\"code\""
 			}
-			if status == "IA_BGI_SESSION_READY" {
-				raw, err := readLimited(bridgePath, 4096)
-				var session bridge
-				if err != nil || json.Unmarshal(raw, &session) != nil ||
-					session.Schema != "ia-traductora-bridge-v1" || !validSHA(session.Token) ||
-					session.Port <= 0 || session.Port > 65535 || session.PID != workerPID ||
-					session.StartUnix <= 0 {
-					return errors.New("IA_BGI_SESION_INVALIDA")
+			if json.Unmarshal(statusRaw, &status) == nil && status.Schema == "ia-traductora-startup-v1" {
+				if strings.HasPrefix(status.Code, "IA_BGI_") &&
+					status.Code != "IA_BGI_WORKER_VALIDADO" && status.Code != "IA_BGI_SESSION_READY" {
+					return errors.New(status.Code)
 				}
-				return nil
+				if status.Code == "IA_BGI_SESSION_READY" {
+					raw, err := readLimited(bridgePath, 4096)
+					var session bridge
+					if err != nil || json.Unmarshal(raw, &session) != nil ||
+						session.Schema != "ia-traductora-bridge-v1" || !validSHA(session.Token) ||
+						session.Port <= 0 || session.Port > 65535 || session.PID != workerPID ||
+						session.StartUnix <= 0 {
+						return errors.New("IA_BGI_SESION_INVALIDA")
+					}
+					return nil
+				}
 			}
 		}
 		time.Sleep(250 * time.Millisecond)
