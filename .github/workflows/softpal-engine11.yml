@@ -16,6 +16,9 @@ on:
       - 'servidor_v2/cmd/servidor/ui_theme_windows.go'
       - '.github/workflows/softpal-engine11.yml'
   workflow_dispatch:
+concurrency:
+  group: softpal-tests-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
