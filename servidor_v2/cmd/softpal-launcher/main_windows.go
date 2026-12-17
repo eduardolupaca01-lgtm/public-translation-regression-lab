@@ -207,7 +207,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
             flags=DT_WORDBREAK|DT_NOPREFIX
             r.Left+=8;r.Top+=8
         }
-        drawText.Call(dc,uintptr(unsafe.Pointer(utf16(text))),uintptr(int32(-1)),uintptr(unsafe.Pointer(&r)),flags)
+        drawText.Call(dc,uintptr(unsafe.Pointer(utf16(text))),^uintptr(0),uintptr(unsafe.Pointer(&r)),flags)
         endPaint.Call(hwnd,uintptr(unsafe.Pointer(&ps)))
         return 0
     case WM_CLOSE:
