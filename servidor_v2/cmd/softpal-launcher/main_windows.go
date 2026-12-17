@@ -36,12 +36,14 @@ const (
     WS_EX_TOPMOST=0x00000008
     WS_EX_LAYERED=0x00080000
     WS_EX_TOOLWINDOW=0x00000080
+    WS_EX_TRANSPARENT=0x00000020
     WS_EX_NOACTIVATE=0x08000000
     WM_PAINT=0x000F
     WM_TIMER=0x0113
     WM_HOTKEY=0x0312
     WM_CLOSE=0x0010
     WM_DESTROY=0x0002
+    WM_NCHITTEST=0x0084
     SW_HIDE=0
     SW_SHOW=5
     SWP_NOACTIVATE=0x0010
@@ -189,6 +191,9 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
         position()
         invalidateRect.Call(hwnd,0,1)
         return 0
+    case WM_NCHITTEST:
+        // Status/F10 must never intercept game clicks or controls.
+        return ^uintptr(0) // HTTRANSPARENT
     case WM_PAINT:
         var ps paintStruct
         dc,_,_:=beginPaint.Call(hwnd,uintptr(unsafe.Pointer(&ps)))
@@ -242,7 +247,7 @@ func run()error{
         _=child.Wait()
         return nil
     }
-    overlayHWND,_,_=createWindow.Call(WS_EX_TOPMOST|WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
+    overlayHWND,_,_=createWindow.Call(WS_EX_TOPMOST|WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
         uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(utf16("IA Traductora SoftPAL"))),
         WS_POPUP,0,0,220,30,0,0,instance,0)
     if overlayHWND==0{_=child.Wait();return nil}
