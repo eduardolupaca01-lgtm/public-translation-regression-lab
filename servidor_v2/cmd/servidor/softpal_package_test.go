@@ -2,6 +2,7 @@ package main
 
 import (
     "encoding/json"
+    "encoding/binary"
     "os"
     "testing"
 )
@@ -50,4 +51,41 @@ func TestSoftpalBatchResultRejectedWithoutMatchingSource(t *testing.T){
         results,n,_,e:=softpalReadResults(path,request,script,text,3)
         if e!=nil||n!=1||results[0]!="Buenas noches."{t.Fatalf("valid result rejected: %v",e)}
     })
+}
+
+func TestSoftpalPEHeaderVerifiesRealNulBytes(t *testing.T) {
+    exe:=make([]byte,512)
+    copy(exe[:2],"MZ")
+    binary.LittleEndian.PutUint32(exe[60:64],0x80)
+    copy(exe[0x80:0x84],[]byte{'P','E',0,0})
+    binary.LittleEndian.PutUint16(exe[0x84:0x86],0x8664)
+    binary.LittleEndian.PutUint16(exe[0x80+24:0x80+26],0x20b)
+    if !softpalX64PE(exe) {
+        t.Fatal("valid Windows x64 PE rejected: actual PE header has two NUL bytes")
+    }
+    modified:=append([]byte(nil),exe...)
+    copy(modified[0x80:0x84],[]byte{'P','E','\\','x'})
+    if softpalX64PE(modified) {
+        t.Fatal("escaped text must not masquerade as binary Windows PE magic")
+    }
+    modified=append([]byte(nil),exe...)
+    binary.LittleEndian.PutUint16(modified[0x84:0x86],0x14c)
+    if softpalX64PE(modified) {
+        t.Fatal("x86 PE rejected by x64 launcher validator")
+    }
+    modified=append([]byte(nil),exe...)
+    binary.LittleEndian.PutUint16(modified[0x80+24:0x80+26],0x10b)
+    if softpalX64PE(modified) {
+        t.Fatal("PE32 optional header not supported for this launcher")
+    }
+}
+
+func TestSoftpalRealLauncherPEHeader(t *testing.T) {
+    path:=os.Getenv("IA_SOFTPAL_BUILT_LAUNCHER")
+    if path=="" { t.Skip("requires x64 SoftPAL IA.exe built by Windows CI") }
+    raw,err:=os.ReadFile(path)
+    if err!=nil { t.Fatal(err) }
+    if !softpalX64PE(raw) {
+        t.Fatalf("newly built x64 SoftPAL IA.exe fails signed package PE validation: %s",path)
+    }
 }
