@@ -36,7 +36,7 @@ def apply():
    if raw[:2]!=b"MZ":
     raise ValueError("IA_BGI_PE_INVALIDO")
    offset=int.from_bytes(raw[0x3c:0x40],"little")
-   if offset<64 or offset+26>len(raw) or raw[offset:offset+4]!=b"PE\\\\0\\\\0" or int.from_bytes(raw[offset+4:offset+6],"little")!=0x14c or int.from_bytes(raw[offset+24:offset+26],"little")!=0x10b:
+   if offset<64 or offset+26>len(raw) or raw[offset:offset+4]!=b"PE\\0\\0" or int.from_bytes(raw[offset+4:offset+6],"little")!=0x14c or int.from_bytes(raw[offset+24:offset+26],"little")!=0x10b:
     raise ValueError("IA_BGI_X86_INVALIDO")
   files["bgi/BGI IA.exe"]=bgi_launcher
   files["bgi/bgi_live.dll"]=bgi_hook

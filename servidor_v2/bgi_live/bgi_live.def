@@ -1,0 +1,4 @@
+LIBRARY bgi_live
+EXPORTS
+    IA_BGI_GetHooked=_IA_BGI_GetHooked@0
+    IA_BGI_GetLastTranslation=_IA_BGI_GetLastTranslation@0
