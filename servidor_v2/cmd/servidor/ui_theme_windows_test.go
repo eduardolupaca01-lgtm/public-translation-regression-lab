@@ -91,3 +91,21 @@ func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
         t.Fatalf("+ must remain a disabled placeholder, got %#v", plus)
     }
 }
+
+func TestSoftpalOwnerDrawCaptions(t *testing.T) {
+    labels:=map[int]string{
+        iaCmdSoftpalBrowse:"EXE",
+        iaCmdSoftpalInstall:"INSTALAR IA TRADUCTORA",
+        iaCmdSoftpalStatus:"Estado / Diagnóstico",
+        iaCmdSoftpalRestore:"Restaurar SoftPAL",
+    }
+    for id,expected:=range labels{
+        if !iaIsSoftpalButton(id){t.Fatalf("SoftPAL command %d missing ownerdraw registration",id)}
+        if caption,ok:=iaSoftpalButtonCaption(id);!ok||caption!=expected{
+            t.Fatalf("SoftPAL command %d caption=%q enabled=%v want %q",id,caption,ok,expected)
+        }
+    }
+    if _,ok:=iaSoftpalButtonCaption(iaCmdBGIInstall);ok{
+        t.Fatal("SoftPAL must not override the independent BGI command caption")
+    }
+}
