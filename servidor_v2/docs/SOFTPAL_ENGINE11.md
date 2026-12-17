@@ -85,6 +85,36 @@ de una sola palabra pueden reintentarse sin duplicar la inicial y
 reconstruirla después de validar la salida. La ejecución nativa y la
 restauración permanecen idénticas a la versión anterior.
 
+## Continuidad de sesión (draw-call-v3)
+
+La sesión anterior terminó con 348 sustituciones restauradas, 9 esperas
+agotadas y un trabajador que dejó de responder. El último ID solicitado
+no coincidía con el último resultado. El código histórico de error
+`IA_MODELO_INACCESIBLE` agrupaba también errores generales de archivos;
+no basta para afirmar que los pesos OPUS se dañaron.
+
+El dibujo no espera el arranque ni la inferencia durante 8/30 segundos.
+Las respuestas listas se leen por el SHA del texto exacto desde un
+canal de sesión separado. Si no están listas, la espera prevista es
+750 ms como máximo; se reanuda el juego con el original y OPUS sigue
+trabajando. Los resultados pendientes son distintos de un rechazo.
+El trabajador anticipa hasta doce entradas siguientes de la tabla
+verificada cuando la posición se identifica, con lectura prioritaria
+de la petición actual después de cada inferencia. Los resultados
+positivos de la sesión se publican como archivos nuevos, sin depender
+de sustituir el buzón de diagnóstico. Los errores de acceso al buzón
+se reintentan sin repetir la inferencia ni finalizar el proceso.
+Se permite hasta tres intentos de relanzamiento del trabajador
+propio, fuera de una llamada de dibujo y conservando SQLite.
+
+El nuevo directorio de sesión se limita a 4096 respuestas y se limpia
+por nombres de archivo verificados al iniciar o restaurar. No se elimina
+la memoria persistente. El perfil sigue utilizando los mismos cuatro
+puntos de dibujo y restauración; el historial nativo almacena el texto
+original, por diseño. Una traducción anticipada no es garantía de que
+la siguiente rama narrativa coincida ni de que toda entrada nueva se
+muestre traducida al primer dibujo en un equipo lento.
+
 ## Validación y límites
 
 El CI usa un grafo de escenario sintético y un ejecutable neutro x86 para

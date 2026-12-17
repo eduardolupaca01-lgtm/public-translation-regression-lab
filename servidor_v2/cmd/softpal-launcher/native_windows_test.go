@@ -4,6 +4,8 @@ package main
 
 import (
     "bytes"
+    "crypto/sha256"
+    "encoding/hex"
     "debug/pe"
     "os"
     "os/exec"
@@ -46,6 +48,32 @@ func TestSoftpalNativeEncoding(t *testing.T){
     if l.preserved!=1||l.failed!=1||l.translated!=0||l.shown!=0{t.Fatal("neutral expression counted as translation or failure")}
 }
 
+func TestSoftpalNativeLiveNeverWaitsForDeadWorker(t *testing.T){
+    previous:=sideDir
+    sideDir=t.TempDir()
+    defer func(){sideDir=previous}()
+    batch:=filepath.Join(sideDir,"batch")
+    if e:=os.Mkdir(batch,0700);e!=nil{t.Fatal(e)}
+    if e:=clearLiveReady(batch);e!=nil{t.Fatal(e)}
+    l:=liveSession{workerRunning:func()bool{return false}}
+    started:=time.Now()
+    if got:=l.request([]byte("Please open the door."));got!=""{t.Fatal("unexpected translation")}
+    if time.Since(started)>500*time.Millisecond||l.deferred!=1||l.failed!=0{t.Fatal("dead OPUS blocked the draw")}
+    // Exact ready responses remain usable even when the worker has died.
+    raw:=[]byte("Good morning.")
+    hash:=sha256.Sum256(raw)
+    id:=hex.EncodeToString(hash[:])
+    if e:=liveJSON(filepath.Join(batch,liveReadyFolder,id+".json"),map[string]any{
+        "schema":"ia-softpal-live-result-v1","id":id,"status":"translated","text":"Buenos dias.","reason":"",
+    });e!=nil{t.Fatal(e)}
+    if got:=l.request(raw);got!="Buenos dias."||l.readyHits!=1{t.Fatal("ready response not reused")}
+    l.workerRunning=func()bool{return true}
+    started=time.Now()
+    if got:=l.request([]byte("The bus is here."));got!=""{t.Fatal("unexpected result")}
+    if time.Since(started)>1500*time.Millisecond||l.timedOut!=1||l.deferred!=2||l.failed!=0{
+        t.Fatal("unresponsive OPUS exceeded bounded draw wait")
+    }
+}
 func TestSoftpalNativeBufferBinding(t *testing.T){
     mem:=map[uint32]byte{}
     write:=func(a uint32,b []byte){for i,v:=range b{mem[a+uint32(i)]=v}}

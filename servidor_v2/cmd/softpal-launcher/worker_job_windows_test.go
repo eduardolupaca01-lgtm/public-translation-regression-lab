@@ -19,6 +19,9 @@ func TestSoftpalJobObjectReleasesWindowsProcess(t *testing.T) {
     cmd.Stdout,cmd.Stderr=log,log
     job,e:=startSoftpalJob(cmd,log)
     if e!=nil{t.Fatalf("Windows Job Object failed to own suspended child process: %v",e)}
+    deadline:=time.Now().Add(6*time.Second)
+    for job.alive()&&time.Now().Before(deadline){time.Sleep(20*time.Millisecond)}
+    if job.alive(){t.Fatal("worker exit not observable")}
     if !job.finish(6*time.Second){t.Fatal("worker failed to exit promptly")}
     if job.exitErr!=nil{t.Fatalf("worker exited abnormally: %v",job.exitErr)}
     if job.job!=0{t.Fatal("Windows Job Object handle not released")}

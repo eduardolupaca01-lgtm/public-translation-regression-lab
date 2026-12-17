@@ -305,7 +305,7 @@ _LIVE_GLYPHS = str.maketrans({"？":"?", "！":"!", "―":"-", "—":"-",
 _LIVE_INTERJECTIONS = {"hehe":"Je, je", "heh":"Je", "haha":"Ja, ja",
     "hahaha":"Jajaja", "hoho":"Jo, jo", "huh":"Eh",
     "hmm":"Mmm", "hm":"Mmm", "ha":"Ja", "uh":"Eh", "um":"Mmm",
-    "hey":"Oye", "wow":"Vaya", "okay":"De acuerdo"}
+    "hey":"Oye", "wow":"Vaya", "okay":"De acuerdo", "ugh":"Uf"}
 # These standalone interjections/answers are valid in both languages.
 # Preservation is not a translation and is never written to SQLite.
 _LIVE_ALREADY_LOCAL=frozenset(("ah","oh","eh","no","ok","mm","mmm"))
@@ -318,7 +318,12 @@ _LIVE_BAD_PUNCT=re.compile(rb"(?<=[ -~])\x81\x01(?=[ -~]|$)")
 
 def live_neutral(text):
     match=re.fullmatch(r"([A-Za-z]+)[.!?]*",text)
-    return bool(match and match[1].lower() in _LIVE_ALREADY_LOCAL)
+    if not match:
+        return False
+    word=match[1].lower()
+    # Only standalone nonlexical vocalizations or the shared negative.
+    return word in _LIVE_ALREADY_LOCAL or bool(re.fullmatch(
+        r"(?:a{1,6}h{1,6}|o{1,6}h{1,6}|e{1,6}h{1,6}|no{2,6}|m{2,8})",word))
 
 
 def live_normalize(value):
@@ -525,7 +530,109 @@ def live_translate(raw, translate, memory, quality, detail=None):
     return output if output is not None else failure(reason)
 
 
-def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, mutex_name):
+# The live channel is intentionally separate from resource transactions.
+# A sharing violation on the diagnostic response must not terminate OPUS.
+LIVE_READY_NAME="live-ready-v3"
+LIVE_READY_MAX=4096
+LIVE_LOOKAHEAD=12
+
+def live_atomic(path, payload, sleep=time.sleep):
+    for delay in (0,.015,.035,.075,.12):
+        if delay:
+            sleep(delay)
+        try:
+            atomic_json(path,payload)
+            return True
+        except OSError:
+            # On Windows a reader/AV can temporarily deny os.replace.
+            # Retry the already computed response, not neural inference.
+            pass
+    return False
+
+class LivePrefetch:
+    """Bounded lookahead in verified source-table order, never a game patch."""
+    def __init__(self, entries):
+        self.entries=entries
+        self.positions={}
+        self.anchor=None
+        self.pending=[]
+        self.seen=set()
+        for i,raw in enumerate(entries):
+            if raw is not None:
+                self.positions.setdefault(hashlib.sha256(raw).hexdigest(),[]).append(i)
+
+    def observe(self,ident):
+        matches=self.positions.get(ident,[])
+        if len(matches)==1:
+            pos=matches[0]
+        elif matches and self.anchor is not None:
+            close=[i for i in matches if self.anchor-4<=i<=self.anchor+64]
+            if not close:
+                self.pending=[]
+                return
+            pos=min(close,key=lambda i:(abs(i-self.anchor),i<self.anchor))
+        else:
+            self.pending=[]
+            return
+        self.anchor=pos
+        self.pending=[raw for raw in self.entries[pos+1:pos+1+LIVE_LOOKAHEAD] if raw is not None]
+
+    def next(self):
+        while self.pending:
+            raw=self.pending.pop(0)
+            ident=hashlib.sha256(raw).hexdigest()
+            if ident not in self.seen:
+                self.seen.add(ident)
+                return ident,raw
+        return None
+
+def live_prefetch_entries(root,batch):
+    # The initial installer request is only a hint for scheduling. Require
+    # the bounded verified originals, and disable prefetch if not available.
+    try:
+        request=batch/"request.json"
+        if not regular(request,MAX_INPUT):
+            return []
+        payload=json.loads(request.read_text("utf8"))
+        if not isinstance(payload,dict) or payload.get("schema")!=SCHEMA:
+            return []
+        for name,key in (("TEXT.DAT","text_sha256"),("script.src","script_sha256")):
+            path=root/"data"/name
+            if not regular(path,32<<20) or hashlib.sha256(path.read_bytes()).hexdigest()!=payload.get(key):
+                return []
+        entries=payload.get("entries")
+        if not isinstance(entries,list) or not 1<=len(entries)<=MAX_ENTRIES:
+            return []
+        out=[]
+        for i,item in enumerate(entries):
+            if not isinstance(item,dict) or item.get("index")!=i:
+                return []
+            raw=base64.b64decode(item["raw_b64"],validate=True)
+            out.append(raw if 0<len(raw)<=255 and re.search(rb"[A-Za-z]",raw) else None)
+        return out
+    except (OSError,ValueError,KeyError,TypeError):
+        return []
+
+def live_ready_path(folder,ident):
+    if re.fullmatch(r"[0-9a-f]{64}",ident) is None:
+        raise ValueError("IA_SOFTPAL_LIVE_PETICION_INVALIDA")
+    return folder/(ident+".json")
+
+def live_ready_read(folder,ident):
+    path=live_ready_path(folder,ident)
+    if regular(path,8192):
+        try:
+            item=json.loads(path.read_text("utf8"))
+            if (isinstance(item,dict) and item.get("schema")=="ia-softpal-live-result-v1" and item.get("id")==ident
+                and ((item.get("status")=="translated" and isinstance(item.get("text"),str) and item["text"])
+                     or (item.get("status")=="preserved" and item.get("reason")=="already-local" and item.get("text")==""))):
+                return item
+        except (OSError,ValueError,TypeError):
+            pass
+    return None
+
+
+def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, mutex_name, checkpoint=lambda code:None):
     root=Path(game).resolve(strict=True)
     side=directory(root/"IA Traductora",root)
     local=directory(side/".local",root)
@@ -533,6 +640,9 @@ def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, 
     batch=directory(folder/"batch",root)
     if Path(engine).resolve(strict=True)!=directory(folder/"engine",root):
         raise ValueError("IA_SOFTPAL_MOTOR_FUERA_JUEGO")
+    ready=batch/LIVE_READY_NAME
+    ready.mkdir(exist_ok=True)
+    ready=directory(ready,root)
     from softpal_finalize import GameLifetime
     guard=GameLifetime(game_pid,mutex_name)
     owner=None
@@ -540,14 +650,26 @@ def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, 
     try:
         owner=WorkerLock(batch)
         memory=memory_factory(root,namespace="SoftPAL")
+        scheduler=LivePrefetch(live_prefetch_entries(root,batch))
+        ready_count=sum(1 for p in ready.iterdir() if re.fullmatch(r"[0-9a-f]{64}\.json",p.name))
         neural=None
+        retry_model_at=0
         def translate(lang,text):
-            nonlocal neural
-            if neural is None:
-                neural=neural_factory(engine)
-            return neural.translate(lang,text)
-        # Warm the local English model while the game is opening; cache-only
-        # installations still work if the model is unavailable.
+            nonlocal neural,retry_model_at
+            if neural is None and time.monotonic()<retry_model_at:
+                raise RuntimeError("IA_SOFTPAL_MODELO_REINTENTO")
+            try:
+                if neural is None:
+                    neural=neural_factory(engine)
+                return neural.translate(lang,text)
+            except (RuntimeError,OSError,ValueError) as exc:
+                if str(exc)!="IA_QUALITY_ALL_CANDIDATES_REJECTED":
+                    neural=None
+                    retry_model_at=time.monotonic()+2
+                    checkpoint("IA_SOFTPAL_MODELO_REINTENTO")
+                raise
+        # Warm the local English model while the game opens, but never make
+        # the game debugger wait for warm-up.
         if (Path(engine)/"models").is_dir():
             try:
                 neural=neural_factory(engine)
@@ -556,36 +678,77 @@ def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, 
                     warm("en")
             except (RuntimeError,OSError,ValueError):
                 neural=None
+                retry_model_at=time.monotonic()+2
+                checkpoint("IA_SOFTPAL_MODELO_CARGA_FALLO")
+
+        def compute(ident,raw):
+            detail={}
+            try:
+                output=live_translate(raw,translate,memory,quality,detail)
+                status="translated" if output else ("preserved" if detail.get("reason")=="already-local" else "unchanged")
+            except (RuntimeError,ValueError,UnicodeError,OSError):
+                output=None
+                status="failed"
+                detail={"reason":"worker-error"}
+            return {"schema":"ia-softpal-live-result-v1","id":ident,
+                    "status":status,"text":output or "","reason":detail.get("reason","")}
+
+        def publish_ready(ident,item):
+            nonlocal ready_count
+            if item["status"] not in ("translated","preserved") or ready_count>=LIVE_READY_MAX:
+                return
+            path=live_ready_path(ready,ident)
+            if live_ready_read(ready,ident) is not None:
+                return
+            # This is a new file; no reader can hold an old replacement
+            # handle. Successful entries are immutable for this session.
+            if not path.exists() and live_atomic(path,item):
+                ready_count+=1
+
         last=""
+        pending=None
         while guard.is_alive():
             path=batch/"live.request.json"
+            ident=""
+            raw=None
             if regular(path,8192):
                 try:
                     req=json.loads(path.read_text("utf8"))
                     ident=req["id"]
                     raw=base64.b64decode(req["raw_b64"],validate=True)
-                    if (req.get("schema")!="ia-softpal-live-request-v1" or
+                    if (not isinstance(req,dict) or req.get("schema")!="ia-softpal-live-request-v1" or
                         not 0<len(raw)<=512 or hashlib.sha256(raw).hexdigest()!=ident):
                         raise ValueError("IA_SOFTPAL_LIVE_PETICION_INVALIDA")
                 except (OSError,ValueError,KeyError,TypeError):
-                    time.sleep(.12)
-                    continue
-                if ident!=last:
-                    last=ident
-                    try:
-                        detail={}
-                        output=live_translate(raw,translate,memory,quality,detail)
-                        status="translated" if output else ("preserved" if detail.get("reason")=="already-local" else "unchanged")
-                    except (RuntimeError,ValueError,UnicodeError,OSError):
-                        output=None
-                        status="failed"
-                        detail={"reason":"worker-error"}
+                    ident=""
+                    raw=None
+            if raw is not None and ident!=last:
+                last=ident
+                scheduler.observe(ident)
+                scheduler.seen.add(ident)
+                pending=live_ready_read(ready,ident) or compute(ident,raw)
+                if not guard.is_alive():
+                    break
+                publish_ready(ident,pending)
+            if pending is not None:
+                # Compatibility/diagnostic mailbox. A denied replace is
+                # recoverable, and only the response publication is retried.
+                if live_atomic(batch/"live.result.json",pending):
+                    failure=pending.get("reason","")
+                    pending=None
+                    checkpoint("IA_SOFTPAL_MODELO_REINTENTO" if failure in ("model-error","segment-model-error","worker-error") else "IA_SOFTPAL_LIVE_LISTO")
+                else:
+                    checkpoint("IA_SOFTPAL_IPC_RESULTADO_FALLO")
+            # A current request always wins over speculative work. At most
+            # one lookahead inference is in flight before the next check.
+            next_item=scheduler.next() if pending is None else None
+            if next_item is not None and guard.is_alive():
+                ahead,source=next_item
+                if live_ready_read(ready,ahead) is None and ready_count<LIVE_READY_MAX:
+                    result=compute(ahead,source)
                     if guard.is_alive():
-                        atomic_json(batch/"live.result.json",{
-                            "schema":"ia-softpal-live-result-v1","id":ident,
-                            "status":status,"text":output or "",
-                            "reason":detail.get("reason","")})
-            time.sleep(.12)
+                        publish_ready(ahead,result)
+            time.sleep(.03 if pending is None else .12)
     finally:
         if memory is not None:memory.close()
         if owner is not None:owner.close()

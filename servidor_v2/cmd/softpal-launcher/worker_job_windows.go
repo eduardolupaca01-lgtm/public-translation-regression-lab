@@ -33,6 +33,7 @@ type softpalJob struct {
     job uintptr
     cmd *exec.Cmd
     done chan error
+    exited chan struct{}
     lock sync.Mutex
     finished bool
     exitErr error
@@ -138,13 +139,20 @@ func startSoftpalJob(cmd *exec.Cmd, log *os.File)(*softpalJob,error){
         _=log.Close()
         return nil,err
     }
-    r:=&softpalJob{job:job,cmd:cmd,done:make(chan error,1)}
+    r:=&softpalJob{job:job,cmd:cmd,done:make(chan error,1),exited:make(chan struct{})}
     go func(){
         err:=cmd.Wait()
         _=log.Close()
         r.done<-err
+        close(r.exited)
     }()
     return r,nil
+}
+
+// Observe process exit without consuming the completion channel used by finish.
+func (r *softpalJob) alive()bool{
+    if r==nil||r.exited==nil{return false}
+    select{case <-r.exited:return false;default:return true}
 }
 
 // finish always closes the job object (and therefore all child processes),

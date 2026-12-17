@@ -185,36 +185,65 @@ func nativePump(){
         dispatch.Call(uintptr(unsafe.Pointer(&m)))
     }
 }
+const nativeWaitBudget=750*time.Millisecond
+type nativeLiveResult struct{Schema,ID,Status,Text,Reason string}
+
+func readNativeLiveResult(path,id string)(nativeLiveResult,bool){
+    var r nativeLiveResult
+    info,e:=os.Lstat(path)
+    if e!=nil||!info.Mode().IsRegular()||!liveNoReparse(info)||info.Size()>8192{return r,false}
+    data,e:=os.ReadFile(path)
+    if e!=nil||json.Unmarshal(data,&r)!=nil||r.Schema!="ia-softpal-live-result-v1"||r.ID!=id{return r,false}
+    switch r.Status{
+    case "translated":return r,r.Text!=""
+    case "preserved":return r,r.Reason=="already-local"&&r.Text==""
+    case "unchanged","failed":return r,r.Text==""
+    }
+    return r,false
+}
+func (l *liveSession) useResult(r nativeLiveResult)string{
+    if r.Status=="translated"{l.translated++;return r.Text}
+    if r.Status=="preserved"{l.preserve();return ""}
+    reason:=nativeWorkerReason(r.Reason)
+    l.fail(reason,"OPUS: sin resultado ("+reason+")")
+    return ""
+}
+func (l *liveSession) deferDraw(reason string,timeout bool){
+    l.deferred++
+    if timeout{l.timedOut++}
+    l.countReason(reason)
+    l.status="OPUS pendiente; juego reanudado con texto original"
+}
 func (l *liveSession) request(raw []byte)string{
+    started:=time.Now()
     h:=sha256.Sum256(raw);id:=hex.EncodeToString(h[:])
     l.captured++
+    readyPath:=filepath.Join(sideDir,"batch",liveReadyFolder,id+".json")
+    readyResult,ready:=readNativeLiveResult(readyPath,id)
+    ready=ready&&(readyResult.Status=="translated"||readyResult.Status=="preserved")
+    // Notify OPUS even on a ready hit: the exact current line advances the
+    // bounded background lookahead. The native draw never waits on a hit.
+    request:=map[string]any{"schema":"ia-softpal-live-request-v1","id":id,"raw_b64":raw}
+    var sent bool
+    for attempt:=0;attempt<3;attempt++{
+        if e:=liveJSON(filepath.Join(sideDir,"batch","live.request.json"),request);e==nil{sent=true;break}
+        if ready||time.Since(started)>=nativeWaitBudget{break}
+        time.Sleep(10*time.Millisecond)
+    }
+    if ready{l.readyHits++;return l.useResult(readyResult)}
+    if !sent{l.deferDraw("request-write",false);return ""}
+    if l.workerRunning!=nil&&!l.workerRunning(){l.deferDraw("worker-restarting",false);return ""}
     l.status="OPUS: preparando diálogo nativo"
     l.diagnostic()
-    if e:=liveJSON(filepath.Join(sideDir,"batch","live.request.json"),map[string]any{
-        "schema":"ia-softpal-live-request-v1","id":id,"raw_b64":raw});e!=nil{
-        l.fail("request-write","No se pudo enviar diálogo");return ""
-    }
-    delay:=8*time.Second
-    if l.captured==1{delay=30*time.Second}
-    path:=filepath.Join(sideDir,"batch","live.result.json")
-    for deadline:=time.Now().Add(delay);time.Now().Before(deadline);{
-        if info,e:=os.Lstat(path);e==nil&&info.Mode().IsRegular()&&info.Size()<=8192{
-            data,e:=os.ReadFile(path)
-            var r struct{Schema,ID,Status,Text,Reason string}
-            if e==nil&&json.Unmarshal(data,&r)==nil&&r.Schema=="ia-softpal-live-result-v1"&&r.ID==id{
-                if r.Status=="translated"&&r.Text!=""{l.translated++;return r.Text}
-                if r.Status=="preserved"&&r.Reason=="already-local"&&r.Text==""{
-                    l.preserve()
-                    return ""
-                }
-                reason:=nativeWorkerReason(r.Reason)
-                l.fail(reason,"OPUS: sin resultado ("+reason+")");return ""
-            }
-        }
+    mailbox:=filepath.Join(sideDir,"batch","live.result.json")
+    for deadline:=started.Add(nativeWaitBudget);time.Now().Before(deadline);{
+        if r,ok:=readNativeLiveResult(readyPath,id);ok&&(r.Status=="translated"||r.Status=="preserved"){return l.useResult(r)}
+        if r,ok:=readNativeLiveResult(mailbox,id);ok{return l.useResult(r)}
+        if l.workerRunning!=nil&&!l.workerRunning(){l.deferDraw("worker-restarting",false);return ""}
         nativePump()
-        time.Sleep(30*time.Millisecond)
+        time.Sleep(15*time.Millisecond)
     }
-    l.timedOut++;l.fail("worker-timeout","OPUS: tiempo agotado, original conservado")
+    l.deferDraw("worker-deferred",true)
     return ""
 }
 func (d *nativeDebugger) hit(tid uint32,c nativeWOWContext,site int)error{
@@ -305,6 +334,9 @@ func (d *nativeDebugger) run(pid uint32)error{
     cont:=kernel32.NewProc("ContinueDebugEvent")
     var fatal error
     for{
+        // The child is not stopped in an outstanding debug event here.
+        // Restart a dead owned worker outside the renderer call.
+        if d.l.maintainWorker!=nil{d.l.maintainWorker()}
         nativePump()
         var ev nativeDebugEvent
         ok,_,e:=wait.Call(uintptr(unsafe.Pointer(&ev)),50)

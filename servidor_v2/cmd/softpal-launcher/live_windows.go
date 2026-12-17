@@ -13,6 +13,7 @@ import (
     "path/filepath"
     "strings"
     "syscall"
+    "time"
     "unsafe"
 )
 
@@ -117,6 +118,10 @@ type liveSession struct{
     captured,translated,shown,failed,restored,timedOut,unsupported,bound,preserved int
     rejects map[string]int
     status,nativeFiles string
+    workerRunning func()bool
+    maintainWorker func()
+    readyHits,deferred,restarts int
+    lastWorkerCode string
 }
 var live *liveSession
 
@@ -143,6 +148,51 @@ func(l *liveSession) read(addr uint32,n int)[]byte{
     ok,_,_:=kernel32.NewProc("ReadProcessMemory").Call(l.handle,uintptr(addr),uintptr(unsafe.Pointer(&out[0])),uintptr(n),uintptr(unsafe.Pointer(&actual)))
     if ok==0||actual!=uintptr(n){return nil}
     return out
+}
+const liveReadyFolder="live-ready-v3"
+
+func liveNoReparse(info os.FileInfo)bool{
+    if info==nil{return false}
+    if info.Mode()&os.ModeSymlink!=0{return false}
+    if data,ok:=info.Sys().(*syscall.Win32FileAttributeData);ok&&data.FileAttributes&0x400!=0{return false}
+    return true
+}
+func liveHexName(name string,n int)bool{
+    if len(name)!=n{return false}
+    for _,c:=range name{if (c<'0'||c>'9')&&(c<'a'||c>'f'){return false}}
+    return true
+}
+// Only remove session-owned ready responses and bounded abandoned temp
+// files. Never delete a directory tree or the durable SQLite memory.
+func clearLiveReady(batch string)error{
+    folder:=filepath.Join(batch,liveReadyFolder)
+    info,e:=os.Lstat(folder)
+    if os.IsNotExist(e){return os.Mkdir(folder,0700)}
+    if e!=nil||!info.IsDir()||!liveNoReparse(info){return fmt.Errorf("IA_SOFTPAL_LIVE_CACHE_AJENA")}
+    entries,e:=os.ReadDir(folder)
+    if e!=nil||len(entries)>8192{return fmt.Errorf("IA_SOFTPAL_LIVE_CACHE_INVALIDA")}
+    for _,entry:=range entries{
+        name:=entry.Name()
+        owned:=(strings.HasSuffix(name,".json")&&liveHexName(strings.TrimSuffix(name,".json"),64))||
+            (strings.HasPrefix(name,".ia-")&&strings.HasSuffix(name,".tmp")&&liveHexName(strings.TrimSuffix(strings.TrimPrefix(name,".ia-"),".tmp"),24))
+        path:=filepath.Join(folder,name)
+        st,err:=os.Lstat(path)
+        if !owned||err!=nil||!st.Mode().IsRegular()||!liveNoReparse(st)||st.Size()>8192{return fmt.Errorf("IA_SOFTPAL_LIVE_CACHE_AJENA")}
+    }
+    for _,entry:=range entries{
+        if e:=os.Remove(filepath.Join(folder,entry.Name()));e!=nil{return fmt.Errorf("IA_SOFTPAL_LIVE_CACHE_NO_REINICIADA")}
+    }
+    return nil
+}
+func readLiveWorkerCode(path string)string{
+    info,e:=os.Lstat(path)
+    if e!=nil||!info.Mode().IsRegular()||!liveNoReparse(info)||info.Size()>1024{return ""}
+    data,e:=os.ReadFile(path)
+    var rec struct{Schema,Code string}
+    if e!=nil||json.Unmarshal(data,&rec)!=nil||rec.Schema!="ia-traductora-startup-v1"||
+        !strings.HasPrefix(rec.Code,"IA_")||len(rec.Code)>90{return ""}
+    for _,r:=range rec.Code{if (r<'A'||r>'Z')&&(r<'0'||r>'9')&&r!='_'{return ""}}
+    return rec.Code
 }
 func liveJSON(path string,value any)error{
     if info,e:=os.Lstat(path);e==nil&&(!info.Mode().IsRegular()||info.Size()>8192){return fmt.Errorf("IA_SOFTPAL_LIVE_ARCHIVO_AJENO")}
@@ -179,9 +229,10 @@ func (l *liveSession) preserve(){
 }
 func (l *liveSession) diagnostic(){
     _=liveJSON(filepath.Join(sideDir,"batch","live.status.json"),map[string]any{
-        "schema":"ia-softpal-live-status-v1","mode":"native-dialogue","profile":"draw-call-v2.2","captured":l.captured,
+        "schema":"ia-softpal-live-status-v1","mode":"native-dialogue","profile":"draw-call-v3","captured":l.captured,
         "bound":l.bound,"reject_reasons":l.rejects,
         "translated_results":l.translated,"native_replacements":l.shown,"restored":l.restored,
         "failed":l.failed,"timeouts":l.timedOut,"unsupported":l.unsupported,"preserved":l.preserved,
+        "recovery":map[string]any{"ready_hits":l.readyHits,"deferred":l.deferred,"worker_restarts":l.restarts,"last_worker_code":l.lastWorkerCode,"wait_limit_ms":int(nativeWaitBudget/time.Millisecond)},
         "status":l.status,"pal_verified":l.palBase!=0,"scenario_verified":l.context!=0,"native_files":l.nativeFiles})
 }

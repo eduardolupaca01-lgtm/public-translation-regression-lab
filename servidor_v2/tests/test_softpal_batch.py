@@ -4,11 +4,12 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"worker"))
-from softpal_batch import run_prepare, text_candidate, progress_record, live_translate
+from softpal_batch import run_prepare, text_candidate, progress_record, live_translate, live_atomic, LivePrefetch, live_prefetch_entries, live_ready_read, live_ready_path
 from IATraductora import native_quality_reason
 
 class Memory:
@@ -207,6 +208,53 @@ class SoftpalBatchTests(unittest.TestCase):
             self.assertEqual(key in memory.written,expected is not None)
             if expected is None:
                 self.assertEqual(detail["reason"],"segment-unchanged")
+
+    def test_live_transient_result_sharing_violation_retries_same_payload(self):
+        item={"schema":"ia-softpal-live-result-v1","id":"a"*64,"status":"translated","text":"Hola.","reason":""}
+        path=self.batch/"live.result.json"
+        delays=[]
+        with patch("softpal_batch.atomic_json",side_effect=[PermissionError("sharing"),PermissionError("sharing"),None]) as write:
+            self.assertTrue(live_atomic(path,item,delays.append))
+            self.assertEqual(write.call_count,3)
+            self.assertTrue(all(call.args==(path,item) for call in write.call_args_list))
+        self.assertEqual(delays,[.015,.035])
+        with patch("softpal_batch.atomic_json",side_effect=PermissionError("sharing")):
+            self.assertFalse(live_atomic(path,item,lambda _:None))
+
+    def test_live_prefetch_priority_bounded_and_verified(self):
+        entries=live_prefetch_entries(self.root,self.batch)
+        self.assertEqual(entries,self.entries)
+        scheduler=LivePrefetch(entries)
+        scheduler.observe(hashlib.sha256(entries[0]).hexdigest())
+        self.assertEqual(scheduler.next()[1],entries[1])
+        scheduler.observe(hashlib.sha256(entries[2]).hexdigest())
+        self.assertEqual(scheduler.next()[1],entries[3])
+        self.assertIsNone(scheduler.next())
+        (self.root/"data"/"TEXT.DAT").write_bytes(b"changed")
+        self.assertEqual(live_prefetch_entries(self.root,self.batch),[])
+
+    def test_live_ready_accepts_only_exact_success_and_preserved(self):
+        folder=self.batch/"live-ready-v3"
+        folder.mkdir()
+        ident="a"*64
+        path=live_ready_path(folder,ident)
+        payload={"schema":"ia-softpal-live-result-v1","id":ident,"status":"translated","text":"Hola.","reason":""}
+        self.assertTrue(live_atomic(path,payload))
+        self.assertEqual(live_ready_read(folder,ident),payload)
+        payload["status"]="unchanged"
+        self.assertTrue(live_atomic(path,payload))
+        self.assertIsNone(live_ready_read(folder,ident))
+        with self.assertRaises(ValueError):
+            live_ready_path(folder,"../external")
+
+    def test_live_elongated_neutral_vocalization_does_not_drop_clause(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        raw=b"Ugh... Nooo! The bus is here."
+        def neural(lang,text):
+            self.assertEqual(text,"The bus is here.")
+            return "El autobús está aquí."
+        self.assertEqual(live_translate(raw,neural,memory,native_quality_reason),
+            "Uf... Nooo! El autobús está aquí.")
 
     def test_preparation_atomic_and_does_not_modify_source(self):
         original=(self.root/"data"/"TEXT.DAT").read_bytes()

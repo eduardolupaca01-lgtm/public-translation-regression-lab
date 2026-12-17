@@ -440,7 +440,8 @@ func softpalClearStaleWorkerState()error{
 func startPreparation(root string,pid int,name string)(*softpalJob,error){
     worker,e:=softpalWorkerExe()
     if e!=nil{return nil,e}
-    if e:=softpalClearStaleWorkerState();e!=nil{return nil,e}
+    // The initial run clears session state once. A worker restart keeps the
+    // active request, ready translations, diagnostic counters and SQLite.
     log,e:=softpalLog()
     if e!=nil{return nil,e}
     cmd:=softpalWorkerCommand(worker,"--softpal-prepare-root",root,
@@ -584,7 +585,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
                 text+="\nCaché inicial: "+cacheIssue
             }
             if live!=nil{
-                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 · draw-call-v2.2\nCopia: %s · Archivos originales\n%s\nBúferes verificados: %d · Capturas: %d\nTraducciones: %d · Dibujados: %d · Restaurados: %d\nSin resultado: %d · No compatibles: %d\nYa válidas: %d · %s",gameFolderID,live.status,live.bound,live.captured,live.translated,live.shown,live.restored,live.failed,live.unsupported,live.preserved,phase)
+                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 · draw-call-v3\nCopia: %s · Archivos originales\n%s\nBúferes verificados: %d · Capturas: %d\nTraducciones: %d · Dibujados: %d · Restaurados: %d\nSin resultado: %d · No compatibles: %d\nYa válidas: %d · En espera: %d\nListas: %d · Reinicios OPUS: %d",gameFolderID,live.status,live.bound,live.captured,live.translated,live.shown,live.restored,live.failed,live.unsupported,live.preserved,live.deferred,live.readyHits,live.restarts)
             }
             flags=DT_WORDBREAK|DT_NOPREFIX
             r.Left+=8;r.Top+=8
@@ -646,6 +647,7 @@ func run()error{
         return fmt.Errorf("IA_SOFTPAL_ORIGINAL_NO_VERIFICADO")
     }
     if e:=softpalClearStaleWorkerState();e!=nil{return e}
+    if e:=clearLiveReady(filepath.Join(sideDir,"batch"));e!=nil{return e}
     total=rc.Skipped
     phase="Original intacto; OPUS en vivo"
     // Never delay the game waiting for thousands of translations.
@@ -667,10 +669,30 @@ func run()error{
     defer live.close()
     live.diagnostic()
     if nativeMode&&live.handle!=0{
-        if w,err:=startPreparation(root,child.Process.Pid,mutexName);err==nil{
+        launch:=func()(*softpalJob,error){return startPreparation(root,child.Process.Pid,mutexName)}
+        if w,err:=launch();err==nil{
             worker=w
         }else{
-            phase=err.Error(); live.status="OPUS no disponible; diálogo original"
+            phase=err.Error();live.status="OPUS no disponible; diálogo original"
+        }
+        live.workerRunning=func()bool{return worker!=nil&&worker.alive()}
+        nextRestart:=time.Now().Add(time.Second)
+        live.maintainWorker=func(){
+            if live.workerRunning()||time.Now().Before(nextRestart)||live.restarts>=3{return}
+            if worker!=nil{
+                live.lastWorkerCode=readLiveWorkerCode(filepath.Join(sideDir,"batch","worker.status"))
+                worker.finish(100*time.Millisecond)
+                worker=nil
+            }
+            live.restarts++
+            nextRestart=time.Now().Add(3*time.Second)
+            if w,err:=launch();err==nil{
+                worker=w
+                live.status="OPUS reiniciado; memoria conservada"
+            }else{
+                live.status="OPUS no disponible; juego sin bloqueo de traducción"
+            }
+            live.diagnostic()
         }
     }
     instance,_,_:=getModule.Call(0)
@@ -692,8 +714,9 @@ func run()error{
     var gameErr error
     if nativeMode{
         debugger:=nativeDebugger{l:live,threads:map[uint32]bool{},pending:map[uint32]nativePending{}}
-        // Only arm if OPUS and the verified read/write handle are available.
-        if worker==nil&&live.handle!=0{live.close()}
+        // Keep the verified draw adapter active even if OPUS initially
+        // fails. Ready responses work without waiting and the monitor may
+        // recover its owned worker while the game continues.
         if err:=debugger.run(gamePID);err!=nil{
             live.status=err.Error()
             live.diagnostic()

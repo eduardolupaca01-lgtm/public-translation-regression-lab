@@ -453,6 +453,7 @@ func softpalRestore(root string)error{
             if e:=os.Remove(file);e!=nil{return errors.New("IA_SOFTPAL_BATCH_NO_RESTAURADO")}
         }else if !os.IsNotExist(e){return e}
     }
+    if e:=softpalRemoveLiveReady(batchDir);e!=nil{return e}
     if e:=os.Remove(batchDir);e!=nil&&!os.IsNotExist(e){
         return errors.New("IA_SOFTPAL_BATCH_AJENO")
     }
@@ -463,6 +464,37 @@ func softpalRestore(root string)error{
         return errors.New("IA_SOFTPAL_RECIBO_NO_RESTAURADO")
     }
     // Preserved: IA Traductora/.local/SoftPAL/cache and every save file.
+    return nil
+}
+// Session-only ready responses are new in the native live adapter. Validate
+// every owned filename before removing anything; the persistent cache is
+// outside this directory and must never be removed by Restore.
+func softpalRemoveLiveReady(batch string)error{
+    folder:=filepath.Join(batch,"live-ready-v3")
+    st,e:=os.Lstat(folder)
+    if os.IsNotExist(e){return nil}
+    if e!=nil||!st.IsDir()||st.Mode()&os.ModeSymlink!=0{return errors.New("IA_SOFTPAL_BATCH_AJENO")}
+    actual,e:=filepath.EvalSymlinks(folder)
+    if e!=nil||!strings.EqualFold(filepath.Clean(actual),filepath.Clean(folder)){return errors.New("IA_SOFTPAL_BATCH_AJENO")}
+    entries,e:=os.ReadDir(folder)
+    if e!=nil||len(entries)>8192{return errors.New("IA_SOFTPAL_BATCH_AJENO")}
+    isHex:=func(s string,n int)bool{
+        if len(s)!=n{return false}
+        for _,c:=range s{if (c<'0'||c>'9')&&(c<'a'||c>'f'){return false}}
+        return true
+    }
+    for _,entry:=range entries{
+        name:=entry.Name()
+        owned:=(strings.HasSuffix(name,".json")&&isHex(strings.TrimSuffix(name,".json"),64))||
+            (strings.HasPrefix(name,".ia-")&&strings.HasSuffix(name,".tmp")&&isHex(strings.TrimSuffix(strings.TrimPrefix(name,".ia-"),".tmp"),24))
+        p:=filepath.Join(folder,name)
+        info,err:=os.Lstat(p)
+        if !owned||err!=nil||!info.Mode().IsRegular()||info.Size()>8192{return errors.New("IA_SOFTPAL_BATCH_AJENO")}
+    }
+    for _,entry:=range entries{
+        if e:=os.Remove(filepath.Join(folder,entry.Name()));e!=nil{return errors.New("IA_SOFTPAL_BATCH_NO_RESTAURADO")}
+    }
+    if e:=os.Remove(folder);e!=nil{return errors.New("IA_SOFTPAL_BATCH_NO_RESTAURADO")}
     return nil
 }
 func sortedSoftpalAssetNames(values map[string]string)[]string{

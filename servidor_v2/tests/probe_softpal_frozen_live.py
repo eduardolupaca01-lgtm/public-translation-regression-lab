@@ -14,7 +14,7 @@ import sys
 import time
 
 from test_softpal_finalize import PublishTests
-from softpal_batch import atomic_json
+from softpal_batch import live_atomic, LIVE_READY_NAME
 
 
 def main():
@@ -39,7 +39,8 @@ def main():
         cache.mkdir()
         db=sqlite3.connect(cache/"translation-memory-v2.sqlite3")
         db.execute("CREATE TABLE translations(key_sha256 TEXT PRIMARY KEY,schema_version INTEGER NOT NULL,source TEXT NOT NULL,original TEXT NOT NULL,translated TEXT NOT NULL,created_unix INTEGER NOT NULL)")
-        lines=[("How are you?","¿Cómo estás?"),("Open the front door.","Abre la puerta principal."),
+        lines=[("Good evening, friend.","Buenas tardes, amigo."),
+               ("How are you?","¿Cómo estás?"),("Open the front door.","Abre la puerta principal."),
                ("The train - and the bus are here.","El tren y el autobús están aquí.")]
         for en,es in lines:
             key=hashlib.sha256(("en\\0"+en).encode()).hexdigest()
@@ -65,7 +66,7 @@ def main():
         for original,expected in lines:
             raw=original if isinstance(original,bytes) else original.encode("cp932")
             ident=hashlib.sha256(raw).hexdigest()
-            atomic_json(batch/"live.request.json",{"schema":"ia-softpal-live-request-v1","id":ident,"raw_b64":base64.b64encode(raw).decode()})
+            assert live_atomic(batch/"live.request.json",{"schema":"ia-softpal-live-request-v1","id":ident,"raw_b64":base64.b64encode(raw).decode()})
             deadline=time.monotonic()+60
             while time.monotonic()<deadline:
                 if worker.poll() is not None:
@@ -92,6 +93,34 @@ def main():
                         break
                 time.sleep(.1)
             else:raise RuntimeError("frozen live worker did not return a current dialogue")
+            if original=="Good evening, friend.":
+                # The next table entry must become ready WITHOUT drawing it.
+                next_raw=b"Open the <br> front door."
+                ahead_id=hashlib.sha256(next_raw).hexdigest()
+                ahead=batch/LIVE_READY_NAME/(ahead_id+".json")
+                deadline=time.monotonic()+15
+                while time.monotonic()<deadline and not ahead.is_file():
+                    if worker.poll() is not None:raise RuntimeError("worker exited before prefetch")
+                    time.sleep(.05)
+                assert ahead.is_file(), "verified lookahead did not publish its ready response"
+                assert json.loads(ahead.read_text("utf8"))["text"]=="Abre la puerta principal."
+                # On Windows, retain a read handle to the old mailbox. The
+                # new immutable response must still publish without ending
+                # the worker, even if ReplaceFile/MoveFileEx is denied.
+                raw2=b"How are you?"
+                id2=hashlib.sha256(raw2).hexdigest()
+                ready2=batch/LIVE_READY_NAME/(id2+".json")
+                with (batch/"live.result.json").open("rb"):
+                    assert live_atomic(batch/"live.request.json",{"schema":"ia-softpal-live-request-v1","id":id2,"raw_b64":base64.b64encode(raw2).decode()})
+                    deadline=time.monotonic()+15
+                    while time.monotonic()<deadline and not ready2.is_file():
+                        if worker.poll() is not None:raise RuntimeError("worker died while mailbox was held")
+                        time.sleep(.05)
+                    assert ready2.is_file(), "ready response blocked by held mailbox"
+                    time.sleep(.35)
+                    assert worker.poll() is None
+                assert json.loads(ready2.read_text("utf8"))["text"]=="¿Cómo estás?"
+                print("IA_SOFTPAL_FROZEN_LIVE_LOOKAHEAD_AND_HELD_MAILBOX")
         child.terminate()
         child.wait(timeout=10)
         assert worker.wait(timeout=20)==0

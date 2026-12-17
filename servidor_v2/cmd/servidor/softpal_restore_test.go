@@ -122,12 +122,16 @@ func TestSoftpalReadyInstallRestoresWithoutRunningOPUS(t *testing.T){
     batch:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch")
     if e:=os.MkdirAll(batch,0700);e!=nil{t.Fatal(e)}
     if e:=os.WriteFile(filepath.Join(batch,"worker.lock"),[]byte("1"),0600);e!=nil{t.Fatal(e)}
+    ready:=filepath.Join(batch,"live-ready-v3")
+    if e:=os.Mkdir(ready,0700);e!=nil{t.Fatal(e)}
+    if e:=os.WriteFile(filepath.Join(ready,strings.Repeat("a",64)+".json"),[]byte("{}"),0600);e!=nil{t.Fatal(e)}
     if e:=softpalRestore(root);e!=nil{t.Fatal(e)}
     if data,_:=os.ReadFile(script);string(data)!=string(scriptOriginal){t.Fatal("script changed")}
     if data,_:=os.ReadFile(text);string(data)!=string(textOriginal){t.Fatal("text changed")}
     if _,e:=os.Lstat(filepath.Join(batch,"worker.lock"));!os.IsNotExist(e){
         t.Fatal("owned lock file still exists after restoring completed session")
     }
+    if _,e:=os.Lstat(ready);!os.IsNotExist(e){t.Fatal("session ready cache remains after Restore")}
 }
 
 func TestSoftpalRestorePreservesGameLocalTranslationMemory(t *testing.T){

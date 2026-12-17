@@ -48,7 +48,8 @@ def apply():
                 run_live(args.softpal_prepare_root,engine,
                          lambda folder:NeuralOPUS(folder,pilot_threads=2),
                          TranslationMemory,native_quality_reason,
-                         game_pid=args.softpal_game_pid,mutex_name=args.softpal_mutex)
+                         game_pid=args.softpal_game_pid,mutex_name=args.softpal_mutex,
+                         checkpoint=lambda code:write_startup_code(args.diagnostic_file,code))
                 write_startup_code(args.diagnostic_file,"IA_SOFTPAL_SESION_FINALIZADA")
                 return
             run_prepare(args.softpal_prepare_root,engine,
