@@ -25,27 +25,32 @@ TEXT ·probe(SB),NOSPLIT|NOFRAME,$0-8
     MOVL 8(BP), AX
     LEAL 0x208(AX), BX
     LEAL -0x104(BP), CX
-    PUSHL CX
-    PUSHL BX
+    SUBL $8, SP
+    MOVL BX, 0(SP)
+    MOVL CX, 4(SP)
     CALL ·advance(SB)
+    MOVL 0(SP), CX
+    SUBL BX, CX
+    MOVB CL, ·advanced(SB)
     ADDL $8, SP
 
     // Construct fresh draw arguments, not the modified expansion slots.
     MOVL 12(BP), DX
-    LEAL 0x1cc(DX), CX
-    PUSHL CX
-    LEAL 0x1e8(DX), CX
-    PUSHL CX
-    PUSHL $8
-    PUSHL $16
-    PUSHL $120
-    PUSHL $640
-    LEAL 0x40(DX), CX
-    PUSHL CX
+    SUBL $0x28, SP
+    MOVL $1, 0(SP)
+    MOVL BX, 4(SP)
     LEAL 0x3c(DX), CX
-    PUSHL CX
-    PUSHL BX
-    PUSHL $1
+    MOVL CX, 8(SP)
+    LEAL 0x40(DX), CX
+    MOVL CX, 12(SP)
+    MOVL $640, 16(SP)
+    MOVL $120, 20(SP)
+    MOVL $16, 24(SP)
+    MOVL $8, 28(SP)
+    LEAL 0x1e8(DX), CX
+    MOVL CX, 32(SP)
+    LEAL 0x1cc(DX), CX
+    MOVL CX, 36(SP)
     MOVL $0x67142319, CX
     CALL ·renderProbe(SB)
     MOVL $0x6714231a, CX
@@ -66,26 +71,31 @@ TEXT ·appendProbe(SB),NOSPLIT|NOFRAME,$0-8
     MOVL $0x6c726f57, 0(BX)
     MOVW $0x0064, 4(BX)
     LEAL -0x104(BP), CX
-    PUSHL CX
-    PUSHL BX
+    SUBL $8, SP
+    MOVL BX, 0(SP)
+    MOVL CX, 4(SP)
     CALL ·advance(SB)
+    MOVL 0(SP), CX
+    SUBL BX, CX
+    MOVB CL, ·advanced(SB)
     ADDL $8, SP
 
     MOVL 12(BP), DX
-    LEAL 0x1cc(DX), CX
-    PUSHL CX
-    LEAL 0x1e8(DX), CX
-    PUSHL CX
-    PUSHL $8
-    PUSHL $16
-    PUSHL $120
-    PUSHL $640
-    LEAL 0x40(DX), CX
-    PUSHL CX
+    SUBL $0x28, SP
+    MOVL $1, 0(SP)
+    MOVL BX, 4(SP)
     LEAL 0x3c(DX), CX
-    PUSHL CX
-    PUSHL BX
-    PUSHL $1
+    MOVL CX, 8(SP)
+    LEAL 0x40(DX), CX
+    MOVL CX, 12(SP)
+    MOVL $640, 16(SP)
+    MOVL $120, 20(SP)
+    MOVL $16, 24(SP)
+    MOVL $8, 28(SP)
+    LEAL 0x1e8(DX), CX
+    MOVL CX, 32(SP)
+    LEAL 0x1cc(DX), CX
+    MOVL CX, 36(SP)
     MOVL $0x6714231b, CX
     CALL ·renderProbe(SB)
     MOVL $0x6714231c, CX
