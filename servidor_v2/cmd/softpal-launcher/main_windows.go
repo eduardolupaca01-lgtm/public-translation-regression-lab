@@ -408,7 +408,7 @@ func run()error{
     var worker *softpalJob
     defer func(){
         if locked{releaseMutex()}
-        if worker!=nil{worker.finish(3*time.Second)}
+        if worker!=nil{worker.finish(350*time.Millisecond)}
     }()
     sideDir=filepath.Join(root,"IA Traductora",".local","SoftPAL")
     sourceGame=game
@@ -483,7 +483,7 @@ func run()error{
     // model/SQLite file handles so the user can delete the folder.
     releaseMutex()
     locked=false
-    if worker!=nil {worker.finish(4*time.Second)}
+    if worker!=nil {worker.finish(350*time.Millisecond)}
     return nil
 }
 func main(){
