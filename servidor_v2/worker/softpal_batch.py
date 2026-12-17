@@ -1,0 +1,176 @@
+"""SoftPAL batch adapter for the existing local OPUS engine.
+
+Input / output is an owned, game-local JSON transaction. This module never
+writes script.src, TEXT.DAT, POINT.DAT or the game's save files. The Go host
+verifies the pair and performs the two-file transaction only after QA.
+"""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import time
+
+SCHEMA="ia-softpal-prepare-v1"
+RESULT="ia-softpal-results-v1"
+MAX_INPUT=4*1024*1024
+MAX_ENTRIES=100000
+
+def regular(file:Path,limit:int) -> bool:
+    try:
+        info=file.lstat()
+        return (stat.S_ISREG(info.st_mode) and
+                not (getattr(info,"st_file_attributes",0)&0x400) and
+                0<info.st_size<=limit)
+    except OSError:
+        return False
+
+def directory(folder:Path, root:Path) -> Path:
+    info=folder.lstat()
+    if (not stat.S_ISDIR(info.st_mode)
+        or getattr(info,"st_file_attributes",0)&0x400
+        or not folder.resolve(strict=True).is_relative_to(root)):
+        raise ValueError("IA_SOFTPAL_RUTA_INSEGURA")
+    return folder
+
+def atomic_json(path:Path,content:dict):
+    import secrets
+    temp=path.parent/(".ia-"+secrets.token_hex(12)+".tmp")
+    try:
+        with temp.open("x",encoding="utf8") as stream:
+            json.dump(content,stream,ensure_ascii=False,separators=(",",":"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp,path)
+    finally:
+        if temp.exists():
+            temp.unlink()
+
+def text_candidate(raw:bytes):
+    try:
+        original=raw.decode("cp932","strict")
+    except UnicodeError:
+        return None
+    if len(raw)>128 or len(original)<7:
+        return None
+    # Korean/Chinese font mappings, native names, ruby and engine commands
+    # are not presumed translatable by English OPUS.
+    if any(ch>=128 or ch<32 for ch in raw):
+        return None
+    if re.search(r"<(?!br>)[^>]*>",original,re.I):
+        return None
+    if original.count("<br>")>8:
+        return None
+    if not re.search("[A-Za-z]{2,}",original):
+        return None
+    return original
+
+def convert_one(text,translator,cache_get,cache_put,quality):
+    chunks=text.split("<br>")
+    converted=[]
+    changed=False
+    for part in chunks:
+        if not part.strip() or not re.search(r"[A-Za-z]{2,}",part):
+            converted.append(part)
+            continue
+        # Short one-word labels can be translated, but do not guess speaker
+        # identity, script variable names or format strings.
+        if re.fullmatch(r"[A-Za-z_]+[0-9]*",part.strip()):
+            converted.append(part)
+            continue
+        if "%" in part or "{" in part or "}" in part or "\\" in part:
+            converted.append(part)
+            continue
+        key=hashlib.sha256(("en\\0"+part).encode()).hexdigest()
+        output=cache_get(key,"en",part)
+        if output is None:
+            try:
+                output=translator("en",part)
+                if not isinstance(output,str) or quality("en",part,output):
+                    raise ValueError("IA_SOFTPAL_CALIDAD")
+                cache_put(key,"en",part,output)
+            except (RuntimeError,ValueError,UnicodeError):
+                output=None
+        if output is None:
+            converted.append(part)
+        else:
+            converted.append(output.strip())
+            changed=changed or output.strip()!=part
+    result="<br>".join(converted)
+    if result.count("<br>")!=text.count("<br>") or not changed:
+        return None
+    return result
+
+def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality):
+    original=Path(game).absolute()
+    if original.is_symlink() or not original.is_dir():
+        raise ValueError("IA_SOFTPAL_ROOT_INVALID")
+    root=original.resolve(strict=True)
+    side=directory(root/"IA Traductora",root)
+    local=directory(side/".local",root)
+    folder=directory(local/"SoftPAL",root)
+    batch=directory(folder/"batch",root)
+    engine=Path(engine).resolve(strict=True)
+    if engine != folder/"engine":
+        raise ValueError("IA_SOFTPAL_MOTOR_FUERA_JUEGO")
+    directory(engine,root)
+    request_file=batch/"request.json"
+    if not regular(request_file,MAX_INPUT):
+        raise ValueError("IA_SOFTPAL_PETICION_INVALIDA")
+    raw=request_file.read_bytes()
+    payload=json.loads(raw.decode("utf-8"))
+    if payload.get("schema")!=SCHEMA:
+        raise ValueError("IA_SOFTPAL_PETICION_INVALIDA")
+    for rel,field,limit in (("data/TEXT.DAT","text_sha256",32*1024*1024),
+                            ("data/script.src","script_sha256",32*1024*1024)):
+        path=root/rel
+        if not regular(path,limit):
+            raise ValueError("IA_SOFTPAL_ARCHIVO_CAMBIADO")
+        if hashlib.sha256(path.read_bytes()).hexdigest()!=payload.get(field):
+            raise ValueError("IA_SOFTPAL_ARCHIVO_CAMBIADO")
+    entries=payload.get("entries")
+    if not isinstance(entries,list) or not (1<=len(entries)<=MAX_ENTRIES):
+        raise ValueError("IA_SOFTPAL_PETICION_INVALIDA")
+    neural=neural_factory(engine)
+    memory=memory_factory(root,namespace="SoftPAL")
+    results=[]
+    translated=0
+    skipped=0
+    try:
+        for n,item in enumerate(entries,1):
+            if not isinstance(item,dict) or item.get("index")!=n-1:
+                raise ValueError("IA_SOFTPAL_INDICE_INVALIDO")
+            source=item.get("raw_b64")
+            if not isinstance(source,str) or len(source)>4096:
+                raise ValueError("IA_SOFTPAL_TEXTO_INVALIDO")
+            try:
+                decoded=base64.b64decode(source,validate=True)
+            except (ValueError,base64.binascii.Error):
+                raise ValueError("IA_SOFTPAL_TEXTO_INVALIDO") from None
+            original_text=text_candidate(decoded)
+            if original_text is not None:
+                proposed=convert_one(original_text,neural.translate,memory.get,memory.put,quality)
+                if proposed is not None:
+                    results.append({"index":n-1,"translated":proposed})
+                    translated+=1
+                else:skipped+=1
+            else:skipped+=1
+            if n%32==0 or n==len(entries):
+                atomic_json(batch/"progress.json",{
+                    "schema":"ia-softpal-progress-v1","scanned":n,
+                    "total":len(entries),"translated":translated,"skipped":skipped})
+    finally:
+        memory.close()
+    if translated==0:
+        raise ValueError("IA_SOFTPAL_SIN_TRADUCCIONES_VALIDAS")
+    atomic_json(batch/"results.json",{
+        "schema":RESULT,
+        "request_sha256":hashlib.sha256(raw).hexdigest(),
+        "text_sha256":payload["text_sha256"],
+        "script_sha256":payload["script_sha256"],
+        "translations":results,
+        "translated":translated,"skipped":skipped
+    })
+    return translated
