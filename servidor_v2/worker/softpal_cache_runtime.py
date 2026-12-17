@@ -151,13 +151,25 @@ def cached_plan(root,engine):
 def apply_cache(root,engine):
     (root,receipt_path,receipt,script_path,text_path,
      script,text,count,total)=cached_plan(root,engine)
-    if count==0:return 0
+    game_dir=root/"IA Traductora"/".local"/"SoftPAL"
+    batch=game_dir/"batch"
+    result_path=batch/"cache.result.json"
+    cache_rows=len(_read_cache(game_dir))
+    def report(applied,reason):
+        _atomic_json(result_path,{
+            "schema":"ia-softpal-cache-result-v1",
+            "applied":applied,"cache_rows":cache_rows,
+            "entries":total,"reason":reason,
+        })
+    if count==0:
+        report(0,"no-valid-cached-translations")
+        return 0
     script_sha=_sha(script)
     text_sha=_sha(text)
     if (script_sha==receipt["new_script_sha256"] and
         text_sha==receipt["new_text_sha256"]):
+        report(count,"already-applied")
         return count
-    batch=root/"IA Traductora"/".local"/"SoftPAL"/"batch"
     stage_script=batch/"script.stage"
     stage_text=batch/"text.stage"
     if stage_script.exists() or stage_text.exists():
@@ -179,4 +191,5 @@ def apply_cache(root,engine):
     os.replace(stage_text,text_path)
     receipt["state"]="installed"
     _atomic_json(receipt_path,receipt)
+    report(count,"applied")
     return count
