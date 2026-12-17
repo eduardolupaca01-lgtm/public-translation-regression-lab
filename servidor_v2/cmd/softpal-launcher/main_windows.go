@@ -105,6 +105,7 @@ var ignored int
 var scanned int
 var total int
 var phase string="Listo"
+var cacheIssue string
 var sideDir string
 var sourceGame string
 var mutexName string
@@ -268,6 +269,17 @@ func softpalWorkerExe()(string,error){
     return executable,nil
 }
 func applyExistingCache(root string)error{
+    status:=filepath.Join(sideDir,"batch","cache.status")
+    if info,e:=os.Lstat(status);e==nil{
+        if !info.Mode().IsRegular()||info.Size()>1024{
+            return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_AJENO")
+        }
+        if e:=os.Remove(status);e!=nil{
+            return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_NO_REINICIADO")
+        }
+    }else if !os.IsNotExist(e){
+        return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_INVALIDO")
+    }
     filename:=filepath.Join(sideDir,"cache","translation-memory-v2.sqlite3")
     info,e:=os.Lstat(filename)
     if os.IsNotExist(e){return nil}
@@ -278,13 +290,18 @@ func applyExistingCache(root string)error{
     if e!=nil{return e}
     log,e:=softpalLog()
     if e!=nil{return e}
-    cmd:=softpalWorkerCommand(worker,"--softpal-cache-root",root)
+    cmd:=softpalWorkerCommand(worker,"--softpal-cache-root",root,
+        "--diagnostic-file",status)
     cmd.Stdout,cmd.Stderr=log,log
     job,e:=startSoftpalJob(cmd,log)
     if e!=nil{return fmt.Errorf("IA_SOFTPAL_CACHE_NO_INICIA")}
-    completed:=job.finish(10*time.Second)
+    // This is a cache-only, bounded read/verification, NOT a neural
+    // translation batch. Allow PyInstaller cold extraction on slow HDDs.
+    completed:=job.finish(25*time.Second)
     if !completed{return fmt.Errorf("IA_SOFTPAL_CACHE_TIEMPO_AGOTADO")}
-    if job.exitErr!=nil{return fmt.Errorf("IA_SOFTPAL_CACHE_ERROR")}
+    if job.exitErr!=nil{
+        return fmt.Errorf("IA_SOFTPAL_CACHE_ERROR")
+    }
     return nil
 }
 func softpalClearStaleWorkerState()error{
@@ -339,7 +356,7 @@ func position() {
     if ok,_,_:=getClientRect.Call(gameHWND,uintptr(unsafe.Pointer(&client)));ok==0{return}
     clientToScreen.Call(gameHWND,uintptr(unsafe.Pointer(&pt)))
     w,h:=220,30
-    if detail{w=420;h=152}
+    if detail{w=470;h=174}
     x,y:=int(pt.X)+int(client.Right)-w-10,int(pt.Y)+10
     if x<int(pt.X){x=int(pt.X)}
     setWindowPos.Call(overlayHWND,uintptr(^uintptr(0)),uintptr(x),uintptr(y),uintptr(w),uintptr(h),SWP_SHOWWINDOW|SWP_NOACTIVATE)
@@ -371,7 +388,10 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
         text:="IA Traductora | SoftPAL | F10"
         flags:=uintptr(DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
         if detail{
-            text=fmt.Sprintf("IA Traductora | SoftPAL | F10\nEn el juego: %d frases en español\n%s\nOPUS: %d/%d · Caché: %d · Omitidas: %d",applied,phase,scanned,total,translations,ignored)
+            text=fmt.Sprintf("IA Traductora | SoftPAL | F10\nAplicadas al juego: %d frases\n%s\nOPUS: %d/%d · nuevas: %d · omitidas: %d",applied,phase,scanned,total,translations,ignored)
+            if cacheIssue!="" {
+                text+="\nCaché inicial: "+cacheIssue
+            }
             flags=DT_WORDBREAK|DT_NOPREFIX
             r.Left+=8;r.Top+=8
         }
@@ -419,7 +439,8 @@ func run()error{
         // Never run the game if an interrupted cache commit left the receipt
         // at "prepared" or the pair of original files changed.
         if _,_,check:=verify(root);check!=nil{return check}
-        phase=e.Error()
+        cacheIssue=e.Error()
+        phase="OPUS iniciará durante el juego; caché inicial no aplicada"
     }
     rc,game,e=verify(root)
     if e!=nil{return e}
