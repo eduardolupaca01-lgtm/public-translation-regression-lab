@@ -306,7 +306,7 @@ func softpalInspect(root string)(string,error){
 func softpalRestore(root string)error{
     rc,e:=softpalReadReceipt(root)
     if e!=nil{return e}
-    if softpalGameActive(root)||softpalWorkerActive(root){
+    if softpalGameActive(root)||softpalWorkerActive(root)||softpalCacheActive(root){
         return errors.New("IA_SOFTPAL_CIERRA_EL_JUEGO_Y_LA_TRADUCCION")
     }
     if e:=softpalVerifyReceiptGame(root,rc);e!=nil{return e}
