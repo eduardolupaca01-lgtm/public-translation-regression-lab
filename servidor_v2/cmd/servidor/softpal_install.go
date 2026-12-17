@@ -305,7 +305,10 @@ func softpalVerifyReceiptGame(root string,rc softpalReceipt)error{
     if e!=nil||softpalHash(raw)!=rc.GameSHA{return errors.New("IA_SOFTPAL_JUEGO_CAMBIADO")}
     launcher,e:=softpalReadRegular(filepath.Join(root,softpalLauncherName),32<<20)
     if e!=nil {
-        if rc.State!="restoring"||!os.IsNotExist(e){return errors.New("IA_SOFTPAL_LANZADOR_AJENO")}
+        _,statErr:=os.Lstat(filepath.Join(root,softpalLauncherName))
+        if rc.State!="restoring"||!os.IsNotExist(statErr){
+            return errors.New("IA_SOFTPAL_LANZADOR_AJENO")
+        }
     }else if softpalHash(launcher)!=rc.LauncherSHA{
         return errors.New("IA_SOFTPAL_LANZADOR_AJENO")
     }
@@ -361,8 +364,10 @@ func softpalRestore(root string)error{
     // files under .local/SoftPAL/engine, even if a previous cleanup stopped.
     engineRoot:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"engine")
     expected:=make(map[string]string,len(rc.EngineFiles))
+    permitted:=make(map[string]bool,len(bgiModelAssets))
+    for _,name:=range bgiModelAssets{permitted[name]=true}
     for name,sha:=range rc.EngineFiles{
-        if len(sha)!=64||!strings.Contains(strings.Join(bgiModelAssets,"|"),name){
+        if len(sha)!=64||!permitted[name]{
             return errors.New("IA_SOFTPAL_RECIBO_ASSETS_INVALIDOS")
         }
         expected[filepath.Clean(filepath.FromSlash(name))]=sha
@@ -407,7 +412,8 @@ func softpalRestore(root string)error{
         path:=filepath.Join(engineRoot,filepath.FromSlash(name))
         raw,e:=softpalReadRegular(path,512<<20)
         if e!=nil {
-            if rc.State!="restoring"||!os.IsNotExist(e){
+            _,statErr:=os.Lstat(path)
+            if rc.State!="restoring"||!os.IsNotExist(statErr){
                 return errors.New("IA_SOFTPAL_ENGINE_FALTANTE")
             }
         }else if softpalHash(raw)!=rc.EngineFiles[name]{
