@@ -1,0 +1,49 @@
+name: SoftPAL - prueba ejecutable real de caché OPUS
+on:
+  push:
+    branches: [feature/engine-11-softpal]
+    paths:
+      - 'servidor_v2/worker/softpal_cache_runtime.py'
+      - 'servidor_v2/worker/softpal_batch.py'
+      - 'servidor_v2/tools/apply_softpal_worker.py'
+      - 'servidor_v2/tests/probe_softpal_frozen_cache.py'
+      - 'servidor_v2/cmd/softpal-launcher/**'
+      - '.github/workflows/softpal-frozen-cache.yml'
+  workflow_dispatch:
+concurrency:
+  group: softpal-frozen-cache-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  real-cache:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose SoftPAL with existing shared OPUS worker
+        shell: pwsh
+        working-directory: servidor_v2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tools/apply_visual_novel_worker.py
+          python tools/apply_bgi_worker.py
+          python tools/apply_softpal_worker.py
+          if ($LASTEXITCODE -ne 0) { throw 'IA_SOFTPAL_ASSEMBLY_FAIL' }
+      - name: Compile frozen worker without mock substitutions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1
+          if ($LASTEXITCODE -ne 0) { throw 'IA_SOFTPAL_PYTHON_DEPS_FAIL' }
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw 'IA_SOFTPAL_PYINSTALLER_FAIL' }
+      - name: Open real SQLite, publish native Spanish, verify 0 English intro
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python servidor_v2/tests/probe_softpal_frozen_cache.py --worker dist/IATraductora.exe
+          if ($LASTEXITCODE -ne 0) { throw 'IA_SOFTPAL_CACHE_REAL_EXECUTABLE_FAIL' }
