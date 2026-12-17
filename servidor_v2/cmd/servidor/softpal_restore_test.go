@@ -129,3 +129,31 @@ func TestSoftpalReadyInstallRestoresWithoutRunningOPUS(t *testing.T){
         t.Fatal("owned lock file still exists after restoring completed session")
     }
 }
+
+func TestSoftpalRestorePreservesGameLocalTranslationMemory(t *testing.T){
+    root,_,_:=softpalRestoreFixture(t,false)
+    folder:=filepath.Join(root,"IA Traductora",".local","SoftPAL","cache")
+    if e:=os.MkdirAll(folder,0700);e!=nil{t.Fatal(e)}
+    for _,item:=range []struct{name string; contents string}{
+        {"translation-memory-v2.sqlite3","SQLite game-local memory"},
+        {"translation-memory-v2.sqlite3-wal","game-local pending writes"},
+        {"translation-memory-v2.sqlite3-shm","game-local shared memory"},
+    }{
+        path:=filepath.Join(folder,item.name)
+        if e:=os.WriteFile(path,[]byte(item.contents),0600);e!=nil{t.Fatal(e)}
+    }
+    if e:=softpalRestore(root);e!=nil{t.Fatal(e)}
+    for _,item:=range []struct{name string; contents string}{
+        {"translation-memory-v2.sqlite3","SQLite game-local memory"},
+        {"translation-memory-v2.sqlite3-wal","game-local pending writes"},
+        {"translation-memory-v2.sqlite3-shm","game-local shared memory"},
+    }{
+        bytes,e:=os.ReadFile(filepath.Join(folder,item.name))
+        if e!=nil||string(bytes)!=item.contents{
+            t.Fatalf("restore erased or changed saved OPUS translations %s: %v",item.name,e)
+        }
+    }
+    if _,e:=os.Stat(filepath.Join(root,"IA Traductora",".local","Rpg","cache","translation-memory-v2.sqlite3"));!os.IsNotExist(e){
+        t.Fatal("SoftPAL must not write translation memory in the RPG engine")
+    }
+}
