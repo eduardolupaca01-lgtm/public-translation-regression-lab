@@ -199,12 +199,22 @@ def _bgi_worker_root(game):
 '''
     source = once(source, dispatch_anchor, dispatch, "IA_BGI_WORKER_DISPATCH_ANCHOR_MISMATCH")
 
-    source = once(
-        source,
-        '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
-        '    if re.fullmatch(r"IA_(?:MV_JSON|GODOT|UNITY_RA|SIGLUS|BGI)_[A-Z0-9_]{1,64}",str(error)):return str(error)',
-        "IA_BGI_WORKER_ERROR_CODE_ANCHOR_MISMATCH",
-    )
+    diagnostic_anchor = '''        code=safe_startup_code(exc)
+        if args.visual_novel_root is not None and re.fullmatch(r"IA_VISUAL_NOVEL_[A-Z0-9_]{1,64}",str(exc)): code=str(exc)
+        write_startup_code(args.diagnostic_file,code)
+        if args.visual_novel_root is not None and sys.stderr is not None:
+            sys.stderr.write(code+"\\n")
+            sys.stderr.flush()
+'''
+    diagnostic_new = '''        code=safe_startup_code(exc)
+        if args.visual_novel_root is not None and re.fullmatch(r"IA_VISUAL_NOVEL_[A-Z0-9_]{1,64}",str(exc)): code=str(exc)
+        if args.bgi_root is not None and re.fullmatch(r"IA_BGI_[A-Z0-9_]{1,64}",str(exc)): code=str(exc)
+        write_startup_code(args.diagnostic_file,code)
+        if (args.visual_novel_root is not None or args.bgi_root is not None) and sys.stderr is not None:
+            sys.stderr.write(code+"\\n")
+            sys.stderr.flush()
+'''
+    source = once(source, diagnostic_anchor, diagnostic_new, "IA_BGI_WORKER_ERROR_DIAGNOSTIC_ANCHOR_MISMATCH")
 
     status_anchor = '        if getattr(service,"visual_novel",False):\n            write_startup_code(diagnostic_file,"IA_VISUAL_NOVEL_SESSION_READY")\n'
     status_new = '        if getattr(service,"bgi",False):\n            write_startup_code(diagnostic_file,"IA_BGI_SESSION_READY")\n        elif getattr(service,"visual_novel",False):\n            write_startup_code(diagnostic_file,"IA_VISUAL_NOVEL_SESSION_READY")\n'
