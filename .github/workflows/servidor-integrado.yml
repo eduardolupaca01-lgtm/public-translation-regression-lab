@@ -5,6 +5,7 @@ on:
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-integrado.yml'
+  workflow_dispatch:
 concurrency:
   group: servidor-integrado-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_name == 'feature/engine-11-softpal' }}
