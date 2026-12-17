@@ -3,11 +3,9 @@
 package main
 
 import (
-    "encoding/json"
     "fmt"
     "os"
     "path/filepath"
-    "strconv"
     "unsafe"
 )
 
@@ -21,8 +19,7 @@ func iaCreateSoftpalControls(ui *iaUI) {
     ui.softpalLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
     ui.softpalStatus=iaControl(h,"STATIC","Motor 11 · SoftPAL · traducción OPUS dentro del juego",0,230,664,773,39,0)
     ui.softpalRestore=iaControl(h,"BUTTON","Restaurar SoftPAL",0,501,710,274,36,iaCmdSoftpalRestore)
-    iaUser32.NewProc("SetTimer").Call(h,0x5350,1000,0)
-    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11 · OPUS en español · instalación reversible. El texto se prepara antes de jugar y aparece en los cuadros propios de SoftPAL; F10 abre el diagnóstico.")
+    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala el complemento sin esperar miles de traducciones. Abre SoftPAL IA.exe para jugar inmediatamente; OPUS traduce en segundo plano y F10 muestra su diagnóstico.")
     iaRefreshSoftpal(ui)
 }
 func iaSoftpalLog(ui *iaUI,line string) {
@@ -54,7 +51,7 @@ func iaSoftpalUpdateState(ui *iaUI) {
     ui.softpalInstalled=false
     if ui.softpalFile==""{return}
     root:=filepath.Dir(ui.softpalFile)
-    if rc,e:=softpalReadReceipt(root);e==nil&&(rc.State=="installed"||rc.State=="prepared"||rc.State=="restoring"){
+    if rc,e:=softpalReadReceipt(root);e==nil&&(rc.State=="ready"||rc.State=="installed"||rc.State=="prepared"||rc.State=="restoring"){
         ui.softpalInstalled=true
         return
     }
@@ -89,9 +86,9 @@ func iaSoftpalSelect(ui *iaUI) {
     iaSoftpalLog(ui,"[IA_SOFTPAL_DETECTADO] "+profile.summary())
     iaSoftpalUpdateState(ui)
     if ui.softpalInstalled{
-        iaSet(ui.softpalStatus,"SoftPAL instalado. Abre SoftPAL IA.exe; F10 muestra el estado.")
+        iaSet(ui.softpalStatus,"SoftPAL instalado. Abre SoftPAL IA.exe para jugar; F10: diagnóstico OPUS.")
     }else if ui.softpalReady{
-        iaSet(ui.softpalStatus,"Escenario comprobado. Listo para preparar español con OPUS.")
+        iaSet(ui.softpalStatus,"Juego reconocido. Listo para instalar IA Traductora.")
     }else{
         iaSet(ui.softpalStatus,"Perfil detectado; todavía no hay pareja de escenarios reubicable.")
     }
@@ -122,7 +119,7 @@ func iaSoftpalBegin(ui *iaUI,restore bool){
     if ui==nil||!ui.softpalActive||ui.busy||ui.softpalFile==""{return}
     if restore&&!ui.softpalInstalled{return}
     if !restore&&!ui.softpalReady{return}
-    text:="Se preparará el español con OPUS dentro de esta COPIA del juego. Los escenarios se publicarán solo después de validar índices, marcadores y respaldos. Puede tardar porque hay miles de frases. ¿Continuar?"
+    text:="Se instalará IA Traductora y su lanzador en esta copia cerrada. Podrás abrir SoftPAL IA.exe inmediatamente. OPUS preparará el español mientras juegas y aplicará las traducciones al cerrar el juego; estarán disponibles en la siguiente apertura. ¿Instalar?"
     if restore{
         text="Se restaurarán los dos archivos anteriores guardados con SHA-256. La memoria SQLite y las partidas permanecerán intactas. Cierra el juego antes de restaurar. ¿Continuar?"
     }
@@ -133,7 +130,7 @@ func iaSoftpalBegin(ui *iaUI,restore bool){
     ui.busy=true
     ui.softpalProgress=""
     iaRefreshSoftpal(ui)
-    iaSet(ui.softpalStatus,"Preparando el motor OPUS dentro de la carpeta del juego...")
+    iaSet(ui.softpalStatus,"Instalando IA Traductora y el lanzador SoftPAL IA.exe...")
     game:=ui.softpalFile
     go func(){
         result:="IA_SOFTPAL_OPERACION_FALLO"
@@ -178,31 +175,10 @@ func iaSoftpalFinish(ui *iaUI){
         if s,e:=softpalInspect(filepath.Dir(ui.softpalFile));e==nil {
             iaSoftpalLog(ui,"[IA_SOFTPAL_COMPLETO] "+s)
         }
-        iaSet(ui.softpalStatus,"Instalado. Abre SoftPAL IA.exe en la misma carpeta del juego. F10: estado.")
+        iaSet(ui.softpalStatus,"Instalación completa. Abre SoftPAL IA.exe para jugar; F10: diagnóstico.")
     case "IA_SOFTPAL_RESTAURADO":
         iaSet(ui.softpalStatus,"Original restaurado. Memoria y partidas conservadas.")
     default:
         iaSet(ui.softpalStatus,"Operación detenida. Revisa el código y restaura si hay una operación incompleta.")
-    }
-}
-func iaSoftpalTick(ui *iaUI){
-    if ui==nil||!ui.softpalActive||!ui.busy||ui.softpalFile==""{return}
-    p:=filepath.Join(filepath.Dir(ui.softpalFile),filepath.FromSlash(softpalSideRelative),"batch","progress.json")
-    raw,e:=visualNovelRegularNoLink(p,4096)
-    if e!=nil{return}
-    var data struct{
-        Schema string `json:"schema"`
-        Scanned int `json:"scanned"`
-        Total int `json:"total"`
-        Translated int `json:"translated"`
-        Skipped int `json:"skipped"`
-    }
-    if json.Unmarshal(raw,&data)!=nil||data.Schema!="ia-softpal-progress-v1"||
-        data.Scanned<0||data.Total<1||data.Scanned>data.Total{return}
-    text:="SoftPAL · OPUS: "+strconv.Itoa(data.Scanned)+"/"+strconv.Itoa(data.Total)+
-        " · español: "+strconv.Itoa(data.Translated)+" · sin cambio: "+strconv.Itoa(data.Skipped)
-    if text!=ui.softpalProgress{
-        ui.softpalProgress=text
-        iaSet(ui.softpalStatus,text)
     }
 }
