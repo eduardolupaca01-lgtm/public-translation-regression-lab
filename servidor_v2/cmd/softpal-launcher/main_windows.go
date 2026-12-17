@@ -106,6 +106,7 @@ var scanned int
 var total int
 var phase string="Listo"
 var cacheIssue string
+var gameFolderID string
 var sideDir string
 var sourceGame string
 var mutexName string
@@ -465,7 +466,7 @@ func position() {
     if ok,_,_:=getClientRect.Call(gameHWND,uintptr(unsafe.Pointer(&client)));ok==0{return}
     clientToScreen.Call(gameHWND,uintptr(unsafe.Pointer(&pt)))
     w,h:=220,30
-    if detail{w=470;h=174}
+    if detail{w=470;h=194}
     x,y:=int(pt.X)+int(client.Right)-w-10,int(pt.Y)+10
     if x<int(pt.X){x=int(pt.X)}
     setWindowPos.Call(overlayHWND,uintptr(^uintptr(0)),uintptr(x),uintptr(y),uintptr(w),uintptr(h),SWP_SHOWWINDOW|SWP_NOACTIVATE)
@@ -497,7 +498,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
         text:="IA Traductora | SoftPAL | F10"
         flags:=uintptr(DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
         if detail{
-            text=fmt.Sprintf("IA Traductora | SoftPAL | F10\nAplicadas al juego: %d frases\n%s\nOPUS: %d/%d · nuevas: %d · omitidas: %d",applied,phase,scanned,total,translations,ignored)
+            text=fmt.Sprintf("IA Traductora | SoftPAL | F10\nCopia: %s · Español al abrir: %d\n%s\nOPUS: %d/%d · nuevas: %d · omitidas: %d",gameFolderID,applied,phase,scanned,total,translations,ignored)
             if cacheIssue!="" {
                 text+="\nCaché inicial: "+cacheIssue
             }
@@ -537,6 +538,8 @@ func run()error{
     if e!=nil{return e}
     mutexName,e=gameMutexName(root)
     if e!=nil{return fmt.Errorf("IA_SOFTPAL_MUTEX_INVALIDO")}
+    gameFolderID=strings.TrimPrefix(mutexName,"Local\\IA_SOFTPAL_GAME_")
+    if len(gameFolderID)>12{gameFolderID=gameFolderID[:12]}
     releaseMutex,e:=ownGameMutex(mutexName)
     if e!=nil{return e}
     locked:=true
