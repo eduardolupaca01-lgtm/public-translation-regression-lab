@@ -84,7 +84,7 @@ func readPackage(filename string)(*packageReader,error){
  zr,err:=zip.NewReader(io.NewSectionReader(f,stat.Size()-56-size,size),size)
  if err!=nil{return nil,errors.New("IA_PAQUETE_ZIP_INVALIDO")}
  files:=map[string]*zip.File{};var sum int64
- ordinaryCount,offlineCount,raCount,siglusCount,siglusLiveCount:=0,0,0,0,0
+ ordinaryCount,offlineCount,raCount,siglusCount,siglusLiveCount,bgiCount:=0,0,0,0,0,0
  offlineNames:=map[string]mvJSONRuntimePathEntry{}
  for _,item:=range zr.File{
   if !safeFile(item.Name)||item.FileInfo().IsDir()||item.Mode()&os.ModeSymlink!=0||
@@ -115,9 +115,14 @@ func readPackage(filename string)(*packageReader,error){
    pin,e:=unityra.InstallProfileByID(id)
    if e!=nil||item.Name!=unityra.ArchiveName(pin)||!item.Mode().IsRegular()||item.UncompressedSize64==0||item.UncompressedSize64>128<<20{return nil,errors.New("IA_UNITY_RA_PAQUETE_INVALIDO")}
    raCount++
+  }else if strings.HasPrefix(strings.ToLower(item.Name()),"bgi/"){
+   allowed:=map[string]uint64{"bgi/BGI IA.exe":16<<20,"bgi/bgi_live.dll":32<<20}
+   limit,ok:=allowed[item.Name()]
+   if !ok||!item.Mode().IsRegular()||item.UncompressedSize64<1024||item.UncompressedSize64>limit{return nil,errors.New("IA_BGI_PAQUETE_INVALIDO")}
+   bgiCount++
   }else{ordinaryCount++}
   sum+=int64(item.UncompressedSize64)
-  if sum>maxArchive||ordinaryCount>66||offlineCount>1024||raCount>8||siglusCount>4||siglusLiveCount>3{return nil,errors.New("IA_PAQUETE_EXPANSION")}
+  if sum>maxArchive||ordinaryCount>66||offlineCount>1024||raCount>8||siglusCount>4||siglusLiveCount>3||bgiCount>2{return nil,errors.New("IA_PAQUETE_EXPANSION")}
   files[item.Name]=item
  }
  mf:=files["manifest.json"]
@@ -133,6 +138,16 @@ func readPackage(filename string)(*packageReader,error){
   if strings.HasPrefix(filename,"unity-ra/"){
    pin,e:=unityra.InstallProfileByID(strings.TrimSuffix(strings.TrimPrefix(filename,"unity-ra/"),".zip"))
    if e!=nil||sha!=pin.ArchiveSHA256{return nil,errors.New("IA_UNITY_RA_SHA_NO_CERTIFICADO")}
+  }
+ }
+ if bgiCount!=0{
+  if bgiCount!=2||files["bgi/BGI IA.exe"]==nil||files["bgi/bgi_live.dll"]==nil{
+   return nil,errors.New("IA_BGI_PAQUETE_INCOMPLETO")
+  }
+  for _,name:=range []string{"bgi/BGI IA.exe","bgi/bgi_live.dll"}{
+   if len(manifest.Files[name])!=64{return nil,errors.New("IA_BGI_MANIFIESTO_INVALIDO")}
+   raw,e:=readZip(files[name],32<<20)
+   if e!=nil||!bgiX86PE(raw){return nil,errors.New("IA_BGI_ASSET_X86_INVALIDO")}
   }
  }
  if siglusCount!=0{
