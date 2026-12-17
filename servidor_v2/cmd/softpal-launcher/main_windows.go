@@ -380,7 +380,7 @@ func applyExistingCache(root string,required bool)error{
         writeSoftpalCacheCode("IA_SOFTPAL_CACHE_RESULTADO_INVALIDO")
         return fmt.Errorf("IA_SOFTPAL_CACHE_RESULTADO_INVALIDO")
     }
-    if required&&report.Applied==0{
+    if report.Applied==0&&(required||report.CacheRows>0){
         code:="IA_SOFTPAL_CACHE_SIN_TRADUCCIONES_APLICABLES"
         if report.CacheRows==0{code="IA_SOFTPAL_CACHE_MEMORIA_VACIA"}
         writeSoftpalCacheCode(code)
