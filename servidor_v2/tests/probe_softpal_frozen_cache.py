@@ -61,7 +61,10 @@ def main():
                 except (OSError,ValueError):code="STATUS_INVALID"
             raise RuntimeError(f"IA_SOFTPAL_PACKAGED_CACHE_FAILED exit={outcome.returncode} code={code}")
         receipt=json.loads((root/".ia-softpal-install-v1").read_text("utf8"))
+        result=json.loads((root/"IA Traductora"/".local"/"SoftPAL"/"batch"/"cache.result.json").read_text("utf8"))
         text=(root/"data"/"TEXT.DAT").read_bytes()
+        if result.get("schema")!="ia-softpal-cache-result-v1" or result.get("applied")!=2:
+            raise RuntimeError("IA_SOFTPAL_PACKAGED_CACHE_RESULT_INVALID")
         if receipt.get("state")!="installed" or receipt.get("translated")!=2 or (
             b"Buenas noches." not in text or b"Abre la <br> puerta." not in text
         ):
