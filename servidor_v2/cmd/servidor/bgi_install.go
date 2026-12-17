@@ -180,9 +180,14 @@ func bgiInstallPackage(gameEXE string, pkg *packageReader) error {
 
 	createdFiles := make([]string, 0, len(assets)+4)
 	createdDirs := make([]string, 0, 8)
+	engineDir := ""
+	engineCreated := false
 	rollback := func() {
 		for i := len(createdFiles) - 1; i >= 0; i-- {
 			_ = os.Remove(createdFiles[i])
+		}
+		if engineCreated && engineDir != "" {
+			_ = os.RemoveAll(engineDir)
 		}
 		for i := len(createdDirs) - 1; i >= 0; i-- {
 			_ = os.Remove(createdDirs[i])
@@ -195,11 +200,20 @@ func bgiInstallPackage(gameEXE string, pkg *packageReader) error {
 			return err
 		}
 	}
-	engineDir, err := bgiEnsureDirectory(root, bgiEngineRelative, &createdDirs)
+	enginePath := filepath.Join(root, filepath.FromSlash(bgiEngineRelative))
+	if _, statErr := os.Lstat(enginePath); statErr == nil {
+		rollback()
+		return errors.New("IA_BGI_ENGINE_DIR_AJENO")
+	} else if !os.IsNotExist(statErr) {
+		rollback()
+		return errors.New("IA_BGI_ENGINE_DIR_INVALIDO")
+	}
+	engineDir, err = bgiEnsureDirectory(root, bgiEngineRelative, &createdDirs)
 	if err != nil {
 		rollback()
 		return err
 	}
+	engineCreated = true
 	engineInfo, err := os.Lstat(engineDir)
 	if err != nil || !engineInfo.IsDir() || engineInfo.Mode()&os.ModeSymlink != 0 {
 		rollback()
