@@ -474,8 +474,12 @@ func softpalRemoveLiveReady(batch string)error{
     st,e:=os.Lstat(folder)
     if os.IsNotExist(e){return nil}
     if e!=nil||!st.IsDir()||st.Mode()&os.ModeSymlink!=0{return errors.New("IA_SOFTPAL_BATCH_AJENO")}
+    // Windows TempDir can contain a shortened (8.3) parent path. Compare
+    // the canonical child to the canonical parent, not to its alias.
+    parent,e:=filepath.EvalSymlinks(batch)
+    if e!=nil{return errors.New("IA_SOFTPAL_BATCH_AJENO")}
     actual,e:=filepath.EvalSymlinks(folder)
-    if e!=nil||!strings.EqualFold(filepath.Clean(actual),filepath.Clean(folder)){return errors.New("IA_SOFTPAL_BATCH_AJENO")}
+    if e!=nil||!strings.EqualFold(filepath.Clean(actual),filepath.Join(parent,"live-ready-v3")){return errors.New("IA_SOFTPAL_BATCH_AJENO")}
     entries,e:=os.ReadDir(folder)
     if e!=nil||len(entries)>8192{return errors.New("IA_SOFTPAL_BATCH_AJENO")}
     isHex:=func(s string,n int)bool{
