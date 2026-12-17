@@ -106,6 +106,14 @@ func softpalAsciiSpanish(value string) (string,bool) {
         case '‘','’':out.WriteByte('\'');continue
         case '—','–':out.WriteByte('-');continue
         case '…':out.WriteString("...");continue
+        // The native SoftPAL font recognizes these Shift-JIS symbols.
+        // Only these exact CP932 byte pairs are permitted in new text.
+        case '♪':out.WriteString("\x81\xf4");continue
+        case '？':out.WriteString("\x81\x48");continue
+        case '―':out.WriteString("\x81\x5c");continue
+        case '（':out.WriteString("\x81\x69");continue
+        case '）':out.WriteString("\x81\x6a");continue
+        case '　':out.WriteString("\x81\x40");continue
         }
         if r>=32&&r<=126 {out.WriteByte(byte(r));continue}
         found:=false
@@ -140,15 +148,37 @@ func softpalTags(s string) ([]string,bool) {
     return tags,true
 }
 
+// Return the original byte-exact native symbols in encounter order.
+// Unknown multibyte control data and speaker-name brackets are rejected.
+func softpalNativeSymbols(source []byte) (string,bool) {
+    var symbols strings.Builder
+    for i:=0;i<len(source);i++ {
+        current:=source[i]
+        if current>=32&&current<=126 {continue}
+        if current<32||i+1>=len(source) {return "",false}
+        pair:=string(source[i:i+2])
+        switch pair {
+        case "\x81\xf4","\x81\x48","\x81\x5c",
+             "\x81\x69","\x81\x6a","\x81\x40":
+            symbols.WriteString(pair)
+            i++
+        default:return "",false
+        }
+    }
+    return symbols.String(),true
+}
+
 func softpalSafeSpanish(source []byte, candidate string) (string,bool) {
     if len(source)==0||len(source)>128||len(candidate)==0||len(candidate)>512{return "",false}
-    // Do not alter native non-ASCII speaker markers or formatting.
-    for _,c:=range source {if c<32||c>126{return "",false}}
+    // Keep native CP932 symbols, but never alter speaker markers or opcodes.
+    sourceSymbols,okSource:=softpalNativeSymbols(source)
+    if !okSource{return "",false}
     original:=string(source)
     before,ok1:=softpalTags(original)
     ascii,ok2:=softpalAsciiSpanish(candidate)
     after,ok3:=softpalTags(ascii)
-    if !ok1||!ok2||!ok3||len(before)!=len(after) {return "",false}
+    candidateSymbols,okSymbols:=softpalNativeSymbols([]byte(ascii))
+    if !ok1||!ok2||!ok3||!okSymbols||sourceSymbols!=candidateSymbols||len(before)!=len(after) {return "",false}
     for i:=range before {if before[i]!=after[i] {return "",false}}
     // Protect parameter format strings and SoftPAL layout controls.
     for _,marker:=range []string{"%d","%s","%02d","%03d","\\n","\\t","[","]","{","}"} {
