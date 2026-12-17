@@ -1,7 +1,9 @@
 name: Servidor integrado para Windows x64
 on:
   push:
-    branches: [migration/ra16-siglus-visual-novel-into-ra15]
+    branches:
+      - migration/ra16-siglus-visual-novel-into-ra15
+      - feature/engine-10-bgi-ethornell
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-integrado.yml'
