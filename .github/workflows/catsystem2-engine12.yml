@@ -1,0 +1,59 @@
+name: Motor 12 CatSystem2 - KIF y escenarios nativos
+on:
+  push:
+    branches: [feature/engine-12-catsystem2]
+    paths:
+      - 'servidor_v2/**'
+      - '.github/workflows/catsystem2-engine12.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: catsystem2-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: servidor_v2/go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose engine interfaces
+        shell: bash
+        run: |
+          set -e
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python tools/apply_visual_novel_pack.py
+          python tools/apply_bgi_worker.py
+          python tools/apply_bgi_pack.py
+          python tools/apply_softpal_worker.py
+          python tools/apply_softpal_pack.py
+          python tools/apply_catsystem2_worker.py
+          python tools/apply_catsystem2_pack.py
+          python -m pip install cryptography==45.0.7
+      - name: Test encrypted and plain KIF, native CST, safe overlay and restoration
+        shell: bash
+        run: |
+          set -e
+          python -m unittest discover -s tests -p 'test_catsystem2.py' -v
+          python -m unittest discover -s tests -p 'test_softpal*.py' -v
+      - name: Compile menu, verify new engine slot and existing navigation
+        shell: bash
+        run: |
+          set -e
+          go test ./cmd/servidor -run 'TestCatSystem2|TestEngineMenu|TestNavigation' -count=1 -v -timeout=5m
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o catsystem2-launcher.exe ./cmd/catsystem2-launcher
+          test -s catsystem2-launcher.exe

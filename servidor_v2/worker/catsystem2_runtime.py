@@ -1,0 +1,324 @@
+"""Motor 12: local OPUS preparation and reversible native KIF overlay.
+No game process hook, remote service or archive replacement. Publish only while closed.
+"""
+from __future__ import annotations
+from collections import Counter
+import contextlib
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import sys
+import time
+import unicodedata
+
+from catsystem2_format import Kif, Scene, PATCH, bad, build_kif, catalog, digest, regular
+
+SIDE=Path("IA Traductora")/".local"/"CatSystem2"
+INSTALL=".ia-catsystem2-install-v1"
+PROFILE="kif-overlay-v1"
+CONTROL=re.compile(rb"(\\fn|\\fs|\\n|\\r)")
+SCENE_SHA="8d3789ef96093f8d4bc12e6af75fa44fa80d7e5c251b433932908c3944661b7c"
+GAME_SHA="c638df3e1b0f27ed726e77f5c094e92d8bd54ae366b3814383a86466b2ba46dd"
+
+def safe_directory(root,path):
+    root=root.resolve(strict=True)
+    p=root
+    for part in path.parts:
+        if part in ("",".","..") or (p/part).is_symlink():bad("RUTA_INVALIDA")
+        p=p/part
+        if not p.is_dir() or not p.resolve(strict=True).is_relative_to(root):bad("RUTA_INVALIDA")
+    return p
+
+def load_json(path,limit=65536):
+    data=regular(path).read_bytes()
+    if len(data)>limit:bad("RECIBO_INVALIDO")
+    return json.loads(data)
+
+def atomic(path,data):
+    if path.is_symlink():bad("RUTA_INVALIDA")
+    fd,name=tempfile.mkstemp(prefix=path.name+".",suffix=".tmp",dir=path.parent)
+    tmp=Path(name)
+    try:
+        with os.fdopen(fd,"wb") as f:f.write(data);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        if tmp.exists():tmp.unlink()
+
+def save_json(path,payload):
+    atomic(path,json.dumps(payload,ensure_ascii=True,separators=(",",":"),sort_keys=True).encode("ascii"))
+
+def hash_file(path):
+    h=hashlib.sha256()
+    with regular(path).open("rb") as f:
+        for chunk in iter(lambda:f.read(1<<20),b""):h.update(chunk)
+    return h.hexdigest()
+
+def installed(root, engine):
+    side=safe_directory(root,SIDE)
+    rc=load_json(root/INSTALL)
+    if rc.get("schema")!="ia-catsystem2-install-v1" or rc.get("profile")!=PROFILE:bad("RECIBO_INVALIDO")
+    name=rc.get("game_exe")
+    if not isinstance(name,str) or Path(name).name!=name or not name.lower().endswith(".exe"):bad("RECIBO_INVALIDO")
+    exe=root/name
+    if hash_file(exe)!=rc.get("game_sha256") or rc["game_sha256"]!=GAME_SHA:bad("PERFIL_NO_VERIFICADO")
+    if engine.resolve()!=safe_directory(root,SIDE/"engine").resolve():bad("WORKER_NO_VERIFICADO")
+    return side,exe
+
+def safe_message(raw):
+    # Native formatting tokens never enter OPUS. Unknown scripting syntax
+    # stays original; names/commands/input blocks are never candidates.
+    parts=CONTROL.split(raw)
+    result=[]
+    for i,part in enumerate(parts):
+        if i%2:result.append((True,part));continue
+        if re.search(rb"[\\\x00-\x1f<>$%#]",part):return None
+        if not part:result.append((True,part));continue
+        try:
+            text=part.decode("ascii")
+            lang="en"
+        except UnicodeDecodeError:
+            try:text=part.decode("cp932")
+            except UnicodeDecodeError:return None
+            if not re.search(r"[\u3040-\u30ff\u3400-\u9fff]",text):return None
+            lang="ja"
+        core=text.strip()
+        if lang=="en" and not re.search(r"[A-Za-z]{2}",core):
+            result.append((True,part));continue
+        if lang=="ja" and not re.search(r"[\u3040-\u30ff\u3400-\u9fff]",core):
+            result.append((True,part));continue
+        if not 1<=len(core)<=420:return None
+        # Keep leading/trailing ASCII whitespace byte-identical.
+        before=part[:len(part)-len(part.lstrip(b" "))]
+        after=part[len(part.rstrip(b" ")):]
+        result.append((False,(lang,core,before,after)))
+    return result if any(not flag for flag,_ in result) else None
+
+def render_text(text):
+    # This English build's scene text uses ASCII/CP932. Do not insert
+    # unsupported single-byte Western accents or alter the engine codepage.
+    text=text.translate(str.maketrans({"¿":"","¡":"","…":"...","’":"'","‘":"'","“":'"',"”":'"',"—":"-","–":"-"," ":" "}))
+    text="".join(c for c in unicodedata.normalize("NFKD",text) if not unicodedata.combining(c))
+    try:raw=text.encode("ascii")
+    except UnicodeEncodeError:return None
+    if not raw or len(raw)>512 or re.search(rb"[\x00-\x1f\\<>$%#]",raw):return None
+    return raw
+
+def key(lang,text):
+    return digest(("catsystem2-message-v1\0"+lang+"\0"+text).encode("utf8"))
+
+def assemble_message(parts,memory,quality):
+    out=[]
+    for literal,value in parts:
+        if literal:out.append(value);continue
+        lang,text,before,after=value
+        translated=memory.get(key(lang,text),lang,text)
+        if not translated or quality(lang,text,translated):return None
+        raw=render_text(translated)
+        if raw is None:return None
+        out.extend((before,raw,after))
+    return b"".join(out)
+
+def closed(exe):
+    if os.name!="nt":return
+    # Conservative by basename: a second running copy also blocks publication.
+    result=subprocess.run(["tasklist.exe","/FI","IMAGENAME eq "+exe.name,"/FO","CSV","/NH"],
+                          capture_output=True,timeout=12,creationflags=0x08000000)
+    if result.returncode!=0:bad("PROCESOS_NO_VERIFICADOS")
+    rows=list(csv.reader(result.stdout.decode("mbcs",errors="replace").splitlines()))
+    if any(row and row[0].casefold()==exe.name.casefold() for row in rows):bad("JUEGO_ABIERTO")
+
+@contextlib.contextmanager
+def locked(side):
+    p=side/"session.lock"
+    if p.is_symlink():bad("RUTA_INVALIDA")
+    with p.open("a+b") as f:
+        if os.name=="nt":
+            import msvcrt
+            f.seek(0);f.write(b"\0");f.flush();f.seek(0)
+            try:msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+            except OSError:bad("SESION_ACTIVA")
+            try:yield
+            finally:
+                f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
+        else:yield
+
+def patch_state(root,side):
+    path=side/"patch.json"
+    marker=next((p for p in root.iterdir() if p.name.casefold()==PATCH),None)
+    if marker is not None and marker.name!=PATCH:bad("PARCHE_AJENO")
+    status=load_json(path) if path.exists() else {"schema":"ia-catsystem2-patch-v1","sha256":"","previous":"","state":"ready"}
+    if status.get("schema")!="ia-catsystem2-patch-v1":bad("RECIBO_PARCHE_INVALIDO")
+    current=hash_file(marker) if marker else ""
+    if current not in {status.get("sha256",""),status.get("previous","")}:
+        bad("PARCHE_AJENO")
+    # Reconcile an interrupted transaction, using only known hashes.
+    return status,current
+
+def publish(root,side,scenes,report,exe):
+    closed(exe)
+    state,current=patch_state(root,side)
+    if not scenes:
+        if current:bad("PARCHE_EXISTENTE_SIN_CAMBIOS")
+        return
+    if current and current==state.get("sha256") and report["applied"]<state.get("applied",0):bad("COBERTURA_REGRESIVA")
+    blob=build_kif(scenes)
+    new=digest(blob)
+    # Read-back: all unchanged command/name/control bytes verified by Scene.rebuild;
+    # native KIF offsets and every entry checked before exposing it to the game.
+    fd,name=tempfile.mkstemp(prefix="overlay.",suffix=".verify",dir=side)
+    candidate=Path(name)
+    try:
+        with os.fdopen(fd,"wb") as f:f.write(blob);f.flush();os.fsync(f.fileno())
+        reader=Kif(candidate)
+        if len(reader.scenes)!=len(scenes):bad("PARCHE_RELECTURA")
+        for name,data in scenes.items():
+            if reader.read(name.lower())!=data:bad("PARCHE_RELECTURA")
+        if hash_file(candidate)!=new:bad("PARCHE_RELECTURA")
+        closed(exe)
+        # Do not overwrite a third-party patch, and recheck ownership before publication.
+        _,actual=patch_state(root,side)
+        if actual!=current:bad("PARCHE_CAMBIO_CONCURRENTE")
+        state={"schema":"ia-catsystem2-patch-v1","state":"publishing","sha256":new,"previous":current,
+               "applied":report["applied"],"scenes":report["patched_scenes"]}
+        save_json(side/"patch.json",state)
+        if not current and (root/PATCH).exists():bad("PARCHE_AJENO")
+        if current:os.replace(candidate,root/PATCH)
+        elif os.name=="nt":os.rename(candidate,root/PATCH)
+        else:os.link(candidate,root/PATCH);candidate.unlink()
+        state["state"]="installed";state["previous"]=""
+        save_json(side/"patch.json",state)
+    finally:
+        if candidate.exists():candidate.unlink()
+
+def restore(root,side,exe):
+    closed(exe)
+    _,current=patch_state(root,side)
+    if current:(root/PATCH).unlink()
+    save_json(side/"patch.json",{"schema":"ia-catsystem2-patch-v1","state":"ready","sha256":"","previous":""})
+    save_json(side/"status.json",{"schema":"ia-catsystem2-status-v1","state":"restored","applied":0,"profile":PROFILE})
+
+def prepare(root,side,exe,engine,model_factory,memory_factory,quality,*,budget=0,cache_only=False):
+    closed(exe)
+    effective,order,archives=catalog(root,exe)
+    fingerprint=hashlib.sha256()
+    for name in sorted(effective):
+        fingerprint.update(name+b"\0"+hashlib.sha256(effective[name].read(name)).digest())
+    if fingerprint.hexdigest()!=SCENE_SHA:bad("ESCENARIOS_NO_VERIFICADOS")
+    # Counts describe actual effective scenes, not duplicate older archive entries.
+    report={"schema":"ia-catsystem2-status-v1","profile":PROFILE,"state":"preparing",
+            "archives":len(archives),"scenes":len(order),"scanned_scenes":0,
+            "dialogues":0,"eligible":0,"unsupported":0,"applied":0,"patched_scenes":0,
+            "new_segments":0,"rejected_segments":0,"pending":0,"elapsed_ms":0}
+    started=time.monotonic()
+    def checkpoint(state):
+        report["state"]=state;report["elapsed_ms"]=round((time.monotonic()-started)*1000)
+        save_json(side/"status.json",report)
+    checkpoint("preparing")
+    memory=memory_factory(root,namespace="CatSystem2")
+    model=None; attempted=set();patches={}
+    try:
+        for name in order:
+            original=effective[name].read(name)
+            scene=Scene(original); candidates={};needed={"en":[],"ja":[]}
+            for i,line in enumerate(scene.lines):
+                if line[:2]!=b"\x01\x20":continue
+                report["dialogues"]+=1
+                parts=safe_message(line[2:-1])
+                if parts is None:report["unsupported"]+=1;continue
+                report["eligible"]+=1;candidates[i]=parts
+                for literal,value in parts:
+                    if literal:continue
+                    lang,text,_,_=value;k=key(lang,text)
+                    if k in attempted or memory.get(k,lang,text):continue
+                    attempted.add(k);needed[lang].append((k,text))
+            if not cache_only:
+                for lang,items in needed.items():
+                    for i in range(0,len(items),6):
+                        if budget and time.monotonic()-started>=budget:break
+                        if model is None:model=model_factory(engine)
+                        batch=items[i:i+6]
+                        outputs=model.translate_many(lang,[text for _,text in batch])
+                        if len(outputs)!=len(batch):bad("OPUS_RESPUESTA")
+                        for (k,text),out in zip(batch,outputs):
+                            if out and not quality(lang,text,out) and render_text(out) and memory.put(k,lang,text,out):
+                                report["new_segments"]+=1
+                            else:report["rejected_segments"]+=1
+                        if report["new_segments"]%30<6:checkpoint("preparing")
+            replacements={}
+            for i,parts in candidates.items():
+                out=assemble_message(parts,memory,quality)
+                if out is None:report["pending"]+=1
+                elif out!=scene.lines[i][2:-1]:replacements[i]=out
+            if replacements:
+                patches[name]=scene.rebuild(replacements)
+                report["applied"]+=len(replacements);report["patched_scenes"]+=1
+            report["scanned_scenes"]+=1
+            if report["scanned_scenes"]%8==0:checkpoint("preparing")
+        publish(root,side,patches,report,exe)
+        checkpoint("ready" if patches else "no-translations")
+        return report
+    finally:memory.close()
+
+def run(root,engine,action,model_factory,memory_factory,quality):
+    root=root.resolve(strict=True);side,exe=installed(root,engine)
+    with locked(side):
+        if action=="restore":restore(root,side,exe);return
+        if action=="prepare":
+            prepare(root,side,exe,engine,model_factory,memory_factory,quality);return
+        if action not in {"launch","launch-fast"}:bad("ACCION_INVALIDA")
+        state,current=patch_state(root,side)
+        if action=="launch":
+            prepare(root,side,exe,engine,model_factory,memory_factory,quality)
+        elif not current:
+            prepare(root,side,exe,engine,model_factory,memory_factory,quality,budget=75)
+        else:
+            # Cache can be reused without rerunning OPUS before gameplay.
+            prepare(root,side,exe,engine,model_factory,memory_factory,quality,cache_only=True)
+        state,current=patch_state(root,side);closed(exe)
+        if not current:bad("SIN_TRADUCCIONES_VALIDAS")
+        start=time.monotonic()
+        if os.name=="nt" and getattr(sys,"frozen",False):
+            # PyInstaller changes DLL search directories; the original engine
+            # must start with its own normal system/game library search path.
+            import ctypes
+            setdir=ctypes.windll.kernel32.SetDllDirectoryW
+            setdir(None)
+            try:game=subprocess.Popen([str(exe)],cwd=root)
+            finally:setdir(str(getattr(sys,"_MEIPASS","")) or None)
+        else:game=subprocess.Popen([str(exe)],cwd=root)
+        code=game.wait()
+        save_json(side/"session.json",{"schema":"ia-catsystem2-session-v1",
+            "profile":PROFILE,"patch_sha256":current,"applied_at_start":state.get("applied",0),
+            "exit_code":f"0x{code&0xffffffff:08X}","duration_ms":round((time.monotonic()-start)*1000)})
+
+
+def neutral_scene():
+    import struct,zlib
+    lines=[b"\x01\x21Guide\0",b"\x01\x20\\fnThank you for your help.\\fn\0",
+           b"\x01\x30wait 10\0",b"\x01\x02\0"]
+    offsets=[];cursor=0
+    for line in lines:offsets.append(cursor);cursor+=len(line)
+    block=struct.pack("<II",len(lines),0)
+    body=struct.pack("<IIII",len(block)+4*len(lines)+cursor,1,len(block),len(block)+4*len(lines))+block+struct.pack("<"+"I"*len(lines),*offsets)+b"".join(lines)
+    payload=zlib.compress(body)
+    return b"CatScene"+struct.pack("<II",len(payload),len(body))+payload
+
+def selftest(engine,model_factory,quality):
+    original=Scene(neutral_scene())
+    parts=safe_message(original.lines[1][2:-1])
+    lang,text,_,_=next(v for literal,v in parts if not literal)
+    output=model_factory(engine).translate_many(lang,[text])[0]
+    if not output or quality(lang,text,output) or not re.search(r"gracias|agradezco|ayuda",output,re.I):bad("OPUS_PRUEBA_FALLO")
+    class Memory:
+        def get(self,k,l,t):return output if l==lang and t==text else None
+    rebuilt=original.rebuild({1:assemble_message(parts,Memory(),quality)})
+    check=Scene(rebuilt)
+    if check.lines[0]!=original.lines[0] or check.lines[2:]!=original.lines[2:] or check.inputs!=original.inputs:bad("CST_PRUEBA_FALLO")
+    with tempfile.TemporaryDirectory() as d:
+        p=Path(d)/"neutral.int";p.write_bytes(build_kif({b"neutral.cst":rebuilt}))
+        if Kif(p).read(b"neutral.cst")!=rebuilt:bad("KIF_PRUEBA_FALLO")
