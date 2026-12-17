@@ -214,6 +214,37 @@ func refreshDiagnostic(){
     default:phase="OPUS: traduciendo en segundo plano"
     }
 }
+func refreshWorkerStatus(){
+    if sideDir==""{return}
+    path:=filepath.Join(sideDir,"batch","worker.status")
+    info,e:=os.Lstat(path)
+    if e!=nil||!info.Mode().IsRegular()||info.Size()>1024{return}
+    raw,e:=os.ReadFile(path)
+    if e!=nil{return}
+    var data struct {
+        Schema string `json:"schema"`
+        Code string `json:"code"`
+    }
+    if json.Unmarshal(raw,&data)!=nil||data.Schema!="ia-traductora-startup-v1"||
+        !strings.HasPrefix(data.Code,"IA_SOFTPAL_")||len(data.Code)>90{return}
+    switch data.Code {
+    case "IA_SOFTPAL_PREPARANDO_OPUS":
+        if scanned==0{phase="OPUS iniciando los modelos"}
+    case "IA_SOFTPAL_PREPARACION_EN_CURSO":
+        if scanned==0{phase="OPUS trabajando en otra sesión"}
+    case "IA_SOFTPAL_TRADUCCION_APLICADA":
+        phase="OPUS: traducciones instaladas"
+    default:
+        // If translation fails, show the actual stable error code under F10,
+        // never in the Servidor installer status bar.
+        if strings.Contains(data.Code,"FALLO")||
+            strings.Contains(data.Code,"ERROR")||
+            strings.Contains(data.Code,"INVALID")||
+            strings.Contains(data.Code,"SIN_TRADUCCIONES"){
+            phase=data.Code
+        }
+    }
+}
 func startPreparation(root string,pid int,name string)error{
     executable:=filepath.Join(sideDir,"engine","IATraductora.exe")
     info,e:=os.Lstat(executable)
@@ -260,7 +291,7 @@ func position() {
     if ok,_,_:=getClientRect.Call(gameHWND,uintptr(unsafe.Pointer(&client)));ok==0{return}
     clientToScreen.Call(gameHWND,uintptr(unsafe.Pointer(&pt)))
     w,h:=220,30
-    if detail{w=340;h=118}
+    if detail{w=380;h=144}
     x,y:=int(pt.X)+int(client.Right)-w-10,int(pt.Y)+10
     if x<int(pt.X){x=int(pt.X)}
     setWindowPos.Call(overlayHWND,uintptr(^uintptr(0)),uintptr(x),uintptr(y),uintptr(w),uintptr(h),SWP_SHOWWINDOW|SWP_NOACTIVATE)
@@ -271,6 +302,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
         if wp==1{detail=!detail;position();invalidateRect.Call(hwnd,0,1);return 0}
     case WM_TIMER:
         refreshDiagnostic()
+        refreshWorkerStatus()
         position()
         invalidateRect.Call(hwnd,0,1)
         return 0
