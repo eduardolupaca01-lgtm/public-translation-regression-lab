@@ -24,7 +24,7 @@ func TestSoftpalNativeProbeDistinguishesEnglishAndInstalledSpanish(t *testing.T)
     }
     // A valid receipt and file hash cannot substitute for pointer validation.
     tampered:=append([]byte(nil),spanish...)
-    tampered[24:28]=[]byte{0xff,0xff,0xff,0xff}
+    copy(tampered[24:28],[]byte{0xff,0xff,0xff,0xff})
     _,_,_,ok=softpalProbePointers(plan,tampered,newTable)
     if ok{t.Fatal("invalid native SoftPAL text pointer escaped verification")}
 }
