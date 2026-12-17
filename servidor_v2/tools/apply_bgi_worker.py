@@ -146,15 +146,15 @@ def _bgi_worker_root(game):
 
     source = once(
         source,
-        '        self.memory=TranslationMemory(self.game,namespace="VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")\n',
-        '        self.memory=TranslationMemory(self.game,namespace="BGI" if bgi_mode else "VisualNovel" if visual_novel_mode else "SiglusBeta" if getattr(self,"siglus",False) else "Rpg")\n',
+        '        self.memory=TranslationMemory(self.game)\n',
+        '        self.memory=TranslationMemory(self.game,namespace="BGI" if bgi_mode else "Rpg")\n',
         "IA_BGI_WORKER_NAMESPACE_MISMATCH",
     )
 
     source = once(
         source,
-        '        if namespace not in ("Rpg","SiglusBeta","VisualNovel"):',
-        '        if namespace not in ("Rpg","SiglusBeta","VisualNovel","BGI"):',
+        '        if namespace not in ("Rpg","SiglusBeta"):',
+        '        if namespace not in ("Rpg","SiglusBeta","BGI"):',
         "IA_BGI_WORKER_CACHE_NAMESPACE_MISMATCH",
     )
 
