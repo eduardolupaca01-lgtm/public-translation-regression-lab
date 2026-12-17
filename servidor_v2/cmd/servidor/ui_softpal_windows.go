@@ -54,7 +54,7 @@ func iaSoftpalUpdateState(ui *iaUI) {
     ui.softpalInstalled=false
     if ui.softpalFile==""{return}
     root:=filepath.Dir(ui.softpalFile)
-    if rc,e:=softpalReadReceipt(root);e==nil&&(rc.State=="installed"||rc.State=="prepared"){
+    if rc,e:=softpalReadReceipt(root);e==nil&&(rc.State=="installed"||rc.State=="prepared"||rc.State=="restoring"){
         ui.softpalInstalled=true
         return
     }
