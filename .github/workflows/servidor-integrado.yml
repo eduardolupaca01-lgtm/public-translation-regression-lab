@@ -263,9 +263,9 @@ jobs:
           $launcher=Join-Path $env:RUNNER_TEMP "BGI IA.exe"
           Push-Location servidor_v2
           try {
-            cl /nologo /O2 /MT /EHsc /std:c++17 /LD bgi_live\bgi_live.cpp /link "/DEF:bgi_live\bgi_live.def" "/OUT:$hook" winhttp.lib user32.lib gdi32.lib
+            cl /nologo /utf-8 /O2 /MT /EHsc /std:c++17 /LD bgi_live\bgi_live.cpp /link "/DEF:bgi_live\bgi_live.def" "/OUT:$hook" winhttp.lib user32.lib gdi32.lib
             if ($LASTEXITCODE -ne 0) { throw "IA_BGI_HOOK_BUILD_FAIL" }
-            cl /nologo /O2 /MT /EHsc /std:c++17 bgi_live\bgi_live_probe.cpp /link "/OUT:$probe" user32.lib gdi32.lib
+            cl /nologo /utf-8 /O2 /MT /EHsc /std:c++17 bgi_live\bgi_live_probe.cpp /link "/OUT:$probe" user32.lib gdi32.lib
             if ($LASTEXITCODE -ne 0) { throw "IA_BGI_PROBE_BUILD_FAIL" }
             $env:IA_BGI_LIVE_HOOK=$hook
             $env:IA_BGI_LIVE_PROBE=$probe
