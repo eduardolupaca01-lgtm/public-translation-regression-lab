@@ -386,7 +386,7 @@ func bgiInspectInstall(root string) (string, error) {
 	if err != nil {
 		return "", errors.New("IA_BGI_ROOT_INVALIDO")
 	}
-	if _, err := visualNovelRegularDir(absolute); err != nil {
+	if err := visualNovelRegularDir(absolute); err != nil {
 		return "", errors.New("IA_BGI_ROOT_INVALIDO")
 	}
 	receipt, err := bgiReadReceipt(absolute)

@@ -173,7 +173,7 @@ func detectBGI(gameEXE string) (bgiDetection, error) {
 		return result, bgiErrExecutable
 	}
 	root := filepath.Dir(absolute)
-	if _, err := visualNovelRegularDir(root); err != nil {
+	if err := visualNovelRegularDir(root); err != nil {
 		return result, bgiErrExecutable
 	}
 	if _, err := visualNovelRegularFile(root, filepath.Base(absolute), bgiMaxExecutableBytes); err != nil {
