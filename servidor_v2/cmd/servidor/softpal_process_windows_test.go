@@ -14,6 +14,8 @@ import (
 )
 
 func TestSoftpalCacheMutexProtectsGameFolderDuringPublication(t *testing.T){
+    runtime.LockOSThread()
+    defer runtime.UnlockOSThread()
     root:=t.TempDir()
     absolute,e:=filepath.Abs(root)
     if e!=nil{t.Fatal(e)}
