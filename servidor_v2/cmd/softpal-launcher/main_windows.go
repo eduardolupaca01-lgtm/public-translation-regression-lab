@@ -14,6 +14,7 @@ import (
     "os"
     "os/exec"
     "path/filepath"
+    "strconv"
     "runtime"
     "strings"
     "syscall"
@@ -99,6 +100,13 @@ var gamePID uint32
 var detail bool
 var translations int
 var ignored int
+var scanned int
+var total int
+var phase string="Listo"
+var sideDir string
+var sourceGame string
+var mutexName string
+
 
 type point struct{X,Y int32}
 type rect struct{Left,Top,Right,Bottom int32}
@@ -134,9 +142,11 @@ func verify(root string)(receipt,string,error){
     var rc receipt
     raw,e:=os.ReadFile(filepath.Join(root,".ia-softpal-install-v1"))
     if e!=nil||len(raw)>65536||json.Unmarshal(raw,&rc)!=nil||
-        rc.Schema!="ia-softpal-install-v1"||rc.State!="installed"||
+        rc.Schema!="ia-softpal-install-v1"||(rc.State!="ready"&&rc.State!="installed")||
         rc.GameEXE==""||filepath.Base(rc.GameEXE)!=rc.GameEXE||
-        rc.Translated<1 {return rc,"",fmt.Errorf("IA_SOFTPAL_INSTALACION_NO_VERIFICADA")}
+        (rc.State=="installed"&&rc.Translated<1)||(rc.State=="ready"&&rc.Translated!=0) {
+        return rc,"",fmt.Errorf("IA_SOFTPAL_INSTALACION_NO_VERIFICADA")
+    }
     game:=filepath.Join(root,rc.GameEXE)
     for _,it:=range []struct{file string;expected string;limit int64}{
         {game,rc.GameSHA,64<<20},
@@ -153,6 +163,78 @@ func verify(root string)(receipt,string,error){
     actual,e:=hashFile(executable,32<<20)
     if e!=nil||actual!=rc.LauncherSHA{return rc,"",fmt.Errorf("IA_SOFTPAL_LANZADOR_MODIFICADO")}
     return rc,game,nil
+}
+func gameMutexName(root string)(string,error){
+    absolute,err:=filepath.Abs(root)
+    if err!=nil{return "",err}
+    canonical,err:=filepath.EvalSymlinks(absolute)
+    if err!=nil{return "",err}
+    sum:=sha256.Sum256([]byte(strings.ToLower(canonical)))
+    return "Local\\IA_SOFTPAL_GAME_"+hex.EncodeToString(sum[:])[:24],nil
+}
+func ownGameMutex(name string)(func(),error){
+    h,_,_:=kernel32.NewProc("CreateMutexW").Call(
+        0,0,uintptr(unsafe.Pointer(utf16(name))))
+    if h==0{return nil,fmt.Errorf("IA_SOFTPAL_MUTEX_INVALIDO")}
+    v,_,_:=kernel32.NewProc("WaitForSingleObject").Call(h,0)
+    if v!=0&&v!=0x80{
+        kernel32.NewProc("CloseHandle").Call(h)
+        if v==258{return nil,fmt.Errorf("IA_SOFTPAL_JUEGO_YA_ABIERTO")}
+        return nil,fmt.Errorf("IA_SOFTPAL_MUTEX_NO_DISPONIBLE")
+    }
+    return func(){
+        kernel32.NewProc("ReleaseMutex").Call(h)
+        kernel32.NewProc("CloseHandle").Call(h)
+    },nil
+}
+func refreshDiagnostic(){
+    if sideDir==""{return}
+    // Only the in-game overlay reads this file; the Servidor installer
+    // never displays raw OPUS progress in its installation status bar.
+    path:=filepath.Join(sideDir,"batch","progress.json")
+    info,e:=os.Lstat(path)
+    if e!=nil||!info.Mode().IsRegular()||info.Size()>4096{return}
+    raw,e:=os.ReadFile(path)
+    if e!=nil{return}
+    var data struct {
+        Schema string `json:"schema"`
+        Phase string `json:"phase"`
+        Scanned int `json:"scanned"`
+        Total int `json:"total"`
+        Translated int `json:"translated"`
+        Skipped int `json:"skipped"`
+    }
+    if json.Unmarshal(raw,&data)!=nil||data.Schema!="ia-softpal-progress-v1"||
+        data.Scanned<0||data.Total<1||data.Scanned>data.Total||
+        data.Translated<0||data.Skipped<0{return}
+    scanned,total,translations,ignored=data.Scanned,data.Total,data.Translated,data.Skipped
+    switch data.Phase {
+    case "waiting-game":phase="OPUS preparado · se aplicará al cerrar"
+    case "applied":phase="Traducción aplicada al juego"
+    default:phase="OPUS: traduciendo en segundo plano"
+    }
+}
+func startPreparation(root string,pid int,name string)error{
+    executable:=filepath.Join(sideDir,"engine","IATraductora.exe")
+    info,e:=os.Lstat(executable)
+    if e!=nil||!info.Mode().IsRegular(){return fmt.Errorf("IA_SOFTPAL_TRABAJADOR_NO_INSTALADO")}
+    logPath:=filepath.Join(sideDir,"batch","worker.log")
+    if info,e:=os.Lstat(logPath);e==nil&&
+        (!info.Mode().IsRegular()||info.Size()>8<<20){
+        return fmt.Errorf("IA_SOFTPAL_LOG_AJENO")
+    }else if e!=nil&&!os.IsNotExist(e){return fmt.Errorf("IA_SOFTPAL_LOG_INVALIDO")}
+    log,e:=os.OpenFile(logPath,os.O_WRONLY|os.O_APPEND|os.O_CREATE,0600)
+    if e!=nil{return fmt.Errorf("IA_SOFTPAL_LOG_INVALIDO")}
+    cmd:=exec.Command(executable,"--softpal-prepare-root",root,
+        "--softpal-game-pid",strconv.Itoa(pid),"--softpal-mutex",name,
+        "--diagnostic-file",filepath.Join(sideDir,"batch","worker.status"))
+    cmd.Dir=root
+    cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
+    cmd.Stdout,cmd.Stderr=log,log
+    if e:=cmd.Start();e!=nil{log.Close();return fmt.Errorf("IA_SOFTPAL_OPUS_NO_INICIA")}
+    go func(){_ =cmd.Wait();_ =log.Close()}()
+    phase="OPUS: inicio en segundo plano"
+    return nil
 }
 func findGame(hwnd,unused uintptr)uintptr{
     var pid uint32
@@ -178,7 +260,7 @@ func position() {
     if ok,_,_:=getClientRect.Call(gameHWND,uintptr(unsafe.Pointer(&client)));ok==0{return}
     clientToScreen.Call(gameHWND,uintptr(unsafe.Pointer(&pt)))
     w,h:=220,30
-    if detail{w=310;h=108}
+    if detail{w=340;h=118}
     x,y:=int(pt.X)+int(client.Right)-w-10,int(pt.Y)+10
     if x<int(pt.X){x=int(pt.X)}
     setWindowPos.Call(overlayHWND,uintptr(^uintptr(0)),uintptr(x),uintptr(y),uintptr(w),uintptr(h),SWP_SHOWWINDOW|SWP_NOACTIVATE)
@@ -188,6 +270,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
     case WM_HOTKEY:
         if wp==1{detail=!detail;position();invalidateRect.Call(hwnd,0,1);return 0}
     case WM_TIMER:
+        refreshDiagnostic()
         position()
         invalidateRect.Call(hwnd,0,1)
         return 0
@@ -208,7 +291,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
         text:="IA Traductora | SoftPAL | F10"
         flags:=uintptr(DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)
         if detail{
-            text=fmt.Sprintf("IA Traductora | SoftPAL - F10\nOPUS preparado antes de iniciar\nTextos espanoles: %d\nSin sustituir: %d\nSin ventanas de subtitulos",translations,ignored)
+            text=fmt.Sprintf("IA Traductora | SoftPAL | F10\n%s\nCapturadas: %d/%d\nTraducidas: %d | Sin cambios: %d",phase,scanned,total,translations,ignored)
             flags=DT_WORDBREAK|DT_NOPREFIX
             r.Left+=8;r.Top+=8
         }
@@ -232,11 +315,25 @@ func run()error{
     root:=filepath.Dir(exe)
     rc,game,e:=verify(root)
     if e!=nil{return e}
+    mutexName,e=gameMutexName(root)
+    if e!=nil{return fmt.Errorf("IA_SOFTPAL_MUTEX_INVALIDO")}
+    releaseMutex,e:=ownGameMutex(mutexName)
+    if e!=nil{return e}
+    defer releaseMutex()
+    sideDir=filepath.Join(root,"IA Traductora",".local","SoftPAL")
+    sourceGame=game
     translations,ignored=rc.Translated,rc.Skipped
+    if rc.State=="installed"{phase="Traducción lista para jugar"}else{phase="OPUS pendiente · juego original disponible"}
+    // Launch the real game FIRST. Preparing 8,093 lines cannot delay gameplay.
     child:=exec.Command(game)
     child.Dir=root
     if e:=child.Start();e!=nil{return fmt.Errorf("IA_SOFTPAL_JUEGO_NO_INICIA: %w",e)}
     gamePID=uint32(child.Process.Pid)
+    if rc.State=="ready"{
+        if e:=startPreparation(root,child.Process.Pid,mutexName);e!=nil{
+            phase=e.Error() // game still runs if the translation worker fails
+        }
+    }
     runtime.LockOSThread()
     defer runtime.UnlockOSThread()
     instance,_,_:=getModule.Call(0)
