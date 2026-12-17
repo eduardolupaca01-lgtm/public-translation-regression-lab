@@ -50,6 +50,10 @@ def apply():
             return
 '''
     s=once(s,anchor,injection+anchor,"IA_SOFTPAL_DISPATCH_ANCHOR_INVALID")
+    exception_anchor='        if args.bgi_root is not None and re.fullmatch(r"IA_BGI_[A-Z0-9_]{1,64}",str(exc)): code=str(exc)\n'
+    s=once(s,exception_anchor,
+        exception_anchor+'        if args.softpal_prepare_root is not None and re.fullmatch(r"IA_SOFTPAL_[A-Z0-9_]{1,64}",str(exc)): code=str(exc)\n',
+        "IA_SOFTPAL_ERROR_CODE_ANCHOR")
     s=once(s,
       '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore:',
       '        if args.siglus_batch or args.siglus_live or args.siglus_live_restore or args.softpal_prepare_root is not None:',
