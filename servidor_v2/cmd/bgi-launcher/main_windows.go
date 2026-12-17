@@ -441,7 +441,7 @@ func waitForWorker(statusPath, bridgePath string, workerPID int, timeout time.Du
 				Schema string "json:\"schema\""
 				Code string "json:\"code\""
 			}
-			if json.Unmarshal(statusRaw, &status) == nil && status.Schema == "ia-traductora-startup-v1" {
+			if json.Unmarshal(statusRaw, &status) == nil && status.Schema == "ia-traductora-bridge-v1" {
 				if strings.HasPrefix(status.Code, "IA_BGI_") &&
 					status.Code != "IA_BGI_WORKER_VALIDADO" && status.Code != "IA_BGI_SESSION_READY" {
 					return errors.New(status.Code)
