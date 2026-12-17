@@ -596,10 +596,15 @@ func run()error{
     // model/SQLite file handles so the user can delete the folder.
     releaseMutex()
     locked=false
+    workerStopped:=true
     if worker!=nil {
         // Wait for the session-bound OPUS process to close SQLite cleanly.
         // It stops as soon as the original game process exits.
-        worker.finish(8*time.Second)
+        workerStopped=worker.finish(8*time.Second)
+    }
+    if !workerStopped{
+        writeSoftpalCacheCode("IA_SOFTPAL_WORKER_CIERRE_INCOMPLETO")
+        return nil
     }
     // Publish the phrases learned in this session after the game has closed.
     // This is a cache-only operation: no neural inference and no live game
