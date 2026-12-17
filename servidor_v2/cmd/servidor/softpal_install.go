@@ -303,6 +303,9 @@ func softpalInspect(root string)(string,error){
 func softpalRestore(root string)error{
     rc,e:=softpalReadReceipt(root)
     if e!=nil{return e}
+    if softpalGameActive(root)||softpalWorkerActive(root){
+        return errors.New("IA_SOFTPAL_CIERRA_EL_JUEGO_Y_LA_TRADUCCION")
+    }
     if e:=softpalVerifyReceiptGame(root,rc);e!=nil{return e}
     script,text:=softpalDataFiles(root)
     bDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"backup")
@@ -432,7 +435,7 @@ func softpalRestore(root string)error{
     // Leave SQLite untouched. Remove only own verified result/diagnostic
     // files; stale status/log files must not be mistaken for a new session.
     batchDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch")
-    for _,name:=range []string{"request.json","results.json","progress.json","worker.status","worker.log"}{
+    for _,name:=range []string{"request.json","results.json","progress.json","worker.status","worker.log","worker.lock","worker.pid","script.stage","text.stage"}{
         file:=filepath.Join(batchDir,name)
         if info,e:=os.Lstat(file);e==nil{
             if !info.Mode().IsRegular()||info.Size()>8<<20{
@@ -463,4 +466,17 @@ func softpalInstallSummary(root string)string{
     s,e:=softpalInspect(root)
     if e!=nil{return "["+strings.TrimSpace(e.Error())+"]"}
     return "[IA_SOFTPAL_ESTADO] "+s
+}
+
+func softpalWorkerActive(root string)bool{
+    filename:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch","worker.pid")
+    raw,e:=visualNovelRegularNoLink(filename,512)
+    if e!=nil{return false}
+    var owner struct{
+        Schema string `json:"schema"`
+        PID int `json:"pid"`
+    }
+    if json.Unmarshal(raw,&owner)!=nil||owner.Schema!="ia-softpal-worker-v1"||
+        owner.PID<1{return false}
+    return bgiPIDAlive(owner.PID)
 }
