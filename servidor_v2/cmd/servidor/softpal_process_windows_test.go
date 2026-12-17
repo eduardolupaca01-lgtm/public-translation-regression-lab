@@ -6,6 +6,7 @@ import (
     "crypto/sha256"
     "encoding/hex"
     "path/filepath"
+    "runtime"
     "strings"
     "syscall"
     "testing"
@@ -25,11 +26,21 @@ func TestSoftpalCacheMutexProtectsGameFolderDuringPublication(t *testing.T){
         uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(name))))
     if handle==0{t.Fatalf("create cache mutex: %v",callErr)}
     defer kernel.NewProc("CloseHandle").Call(handle)
-    if !softpalCacheActive(root){
+    probe:=func()bool{
+        result:=make(chan bool,1)
+        go func(){
+            runtime.LockOSThread()
+            defer runtime.UnlockOSThread()
+            result<-softpalCacheActive(root)
+        }()
+        return <-result
+    }
+    // Probe from another OS thread; Windows mutex ownership is thread-based.
+    if !probe(){
         t.Fatal("Restore safety check did not see the active cache publisher")
     }
     kernel.NewProc("ReleaseMutex").Call(handle)
-    if softpalCacheActive(root){
+    if probe(){
         t.Fatal("completed cache publisher still blocks game folder")
     }
 }
