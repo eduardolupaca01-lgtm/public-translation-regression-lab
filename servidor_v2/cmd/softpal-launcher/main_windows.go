@@ -355,7 +355,14 @@ func run()error{
     sideDir=filepath.Join(root,"IA Traductora",".local","SoftPAL")
     sourceGame=game
     translations,ignored=rc.Translated,rc.Skipped
-    if rc.State=="installed"{phase="Traducción lista para jugar"}else{phase="OPUS pendiente · juego original disponible"}
+    total=rc.Translated+rc.Skipped
+    if rc.State=="installed"{
+        scanned=total
+        phase="Traducción lista para jugar"
+    }else{
+        scanned=0
+        phase="OPUS pendiente · juego original disponible"
+    }
     // Launch the real game FIRST. Preparing 8,093 lines cannot delay gameplay.
     child:=exec.Command(game)
     child.Dir=root
