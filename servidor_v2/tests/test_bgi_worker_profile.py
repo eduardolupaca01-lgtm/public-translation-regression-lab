@@ -16,6 +16,8 @@ def fake_pe():
     raw[0x3c:0x40] = (0x80).to_bytes(4, "little")
     raw[0x80:0x84] = b"PE\0\0"
     raw[0x84:0x86] = (0x14c).to_bytes(2, "little")
+    raw[0x86:0x88] = (1).to_bytes(2, "little")
+    raw[0x94:0x96] = (0xe0).to_bytes(2, "little")
     raw[0x98:0x9a] = (0x10b).to_bytes(2, "little")
     marker = b"Ethornell - Buriko General Interpreter ver 1.69 ( build : 480 )\0gdi32.dll\0TextOutA\0"
     raw[0x100:0x100+len(marker)] = marker
