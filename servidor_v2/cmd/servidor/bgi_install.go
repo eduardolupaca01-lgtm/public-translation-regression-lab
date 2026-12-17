@@ -449,6 +449,7 @@ func bgiRestore(root string) error {
 			raw, readErr := visualNovelRegularNoLink(path, limit)
 			if readErr != nil ||
 				(relative == bgiBridgeRelative && string(raw) != "{}" && !bgiWorkerSessionOwned(raw)) ||
+				(relative == bgiStatusRelative && !bgiWorkerStatusOwned(raw)) ||
 				(relative == bgiLogRelative && !strings.HasPrefix(string(raw), "IA_BGI_WORKER_LOG_V1\n")) {
 				return errors.New("IA_BGI_ARCHIVO_AJENO")
 			}
@@ -472,6 +473,20 @@ func bgiRestore(root string) error {
 	}
 	// IA Traductora/.local/BGI/cache is deliberately preserved.
 	return nil
+}
+
+func bgiWorkerStatusOwned(raw []byte) bool {
+	if string(raw) == "IA_BGI_NO_INICIADO" {
+		return true
+	}
+	var status struct {
+		Schema string "json:\"schema\""
+		Code string "json:\"code\""
+	}
+	return json.Unmarshal(raw, &status) == nil &&
+		status.Schema == "ia-traductora-startup-v1" &&
+		len(status.Code) > 3 && len(status.Code) <= 90 &&
+		strings.HasPrefix(status.Code, "IA_")
 }
 
 func bgiWorkerSessionOwned(raw []byte) bool {
