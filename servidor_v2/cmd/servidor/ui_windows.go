@@ -877,7 +877,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
                         iaBGILog(ui,"[IA_BGI_COPIAR_DIAGNOSTICO_ERROR]")
                     }else{iaSet(ui.bgiStatus,"Diagnóstico BGI copiado.")}
                 }else if ui.softpalActive{
-                    if err:=iaCopyDiagnostics(hwnd,iaSoftpalCopyReport(ui));err!=nil{
+                    if err:=iaSoftpalCopyCurrentDiagnostic(ui,hwnd);err!=nil{
                         iaSoftpalLog(ui,"[IA_SOFTPAL_COPIAR_DIAGNOSTICO_ERROR] "+iaSafeInstallCode(err.Error()))
                         iaSet(ui.softpalStatus,"No se pudo copiar el diagnóstico SoftPAL.")
                     }else{iaSet(ui.softpalStatus,"Diagnóstico SoftPAL copiado. Puedes pegarlo en el chat.")}

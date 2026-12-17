@@ -2,21 +2,17 @@
 
 package main
 
-// Read-only dialogue adapter for the verified 32-bit SoftPAL build.
-// The original executable and scenario files remain unchanged. No injection,
-// memory writing, hooks or remote function calls are used.
+// Verified scenario discovery and bounded native dialogue IPC.
+// The original executable and scenario files remain unchanged.
 import (
     "bytes"
-    "crypto/sha256"
     "encoding/binary"
-    "encoding/hex"
     "encoding/json"
     "fmt"
     "os"
     "path/filepath"
     "strings"
     "syscall"
-    "unicode/utf8"
     "unsafe"
 )
 
@@ -118,20 +114,15 @@ type liveSession struct{
     handle uintptr
     palBase,context uint32
     script,table []byte
-    lastCandidate,requestID,display,renderedID string
-    captured,translated,shown,failed int
-    status string
-    nativeFiles string
-    window uintptr
-    enabled bool
-    ticks int
+    captured,translated,shown,failed,restored,timedOut,unsupported int
+    status,nativeFiles string
 }
 var live *liveSession
 
 func openSoftpalLive(root string,rc receipt,pid uint32)*liveSession{
-    l:=&liveSession{enabled:true,status:"Esperando el motor SoftPAL",nativeFiles:"verified-at-start"}
+    l:=&liveSession{status:"Esperando el motor SoftPAL",nativeFiles:"verified-at-start"}
     if rc.GameSHA!=liveGameSHA{
-        l.status="Edición sin perfil de lectura; juego original"
+        l.status="Edición sin perfil nativo; juego original"
         return l
     }
     var e error
@@ -139,9 +130,9 @@ func openSoftpalLive(root string,rc receipt,pid uint32)*liveSession{
     if e!=nil{return l}
     l.table,e=os.ReadFile(filepath.Join(root,"data","TEXT.DAT"))
     if e!=nil{return l}
-    // PROCESS_VM_READ|PROCESS_QUERY_LIMITED_INFORMATION; deliberately no write.
-    l.handle,_,_=kernel32.NewProc("OpenProcess").Call(0x1010,0,uintptr(pid))
-    if l.handle==0{l.status="No se pudo abrir lectura del juego"}
+    // Only the verified child: TERMINATE (fatal restoration only) | VM_OPERATION | VM_READ | VM_WRITE | QUERY_LIMITED_INFORMATION.
+    l.handle,_,_=kernel32.NewProc("OpenProcess").Call(0x1039,0,uintptr(pid))
+    if l.handle==0{l.status="No se pudo abrir el proceso nativo"}
     return l
 }
 func(l *liveSession) read(addr uint32,n int)[]byte{
@@ -163,110 +154,11 @@ func liveJSON(path string,value any)error{
 }
 func (l *liveSession) close(){
     if l.handle!=0{kernel32.NewProc("CloseHandle").Call(l.handle);l.handle=0}
-    if l.window!=0{user32.NewProc("DestroyWindow").Call(l.window);l.window=0}
 }
 func (l *liveSession) diagnostic(){
     _=liveJSON(filepath.Join(sideDir,"batch","live.status.json"),map[string]any{
-        "schema":"ia-softpal-live-status-v1","captured":l.captured,"translated_results":l.translated,"subtitle_presentations":l.shown,"failed":l.failed,
+        "schema":"ia-softpal-live-status-v1","mode":"native-dialogue","captured":l.captured,
+        "translated_results":l.translated,"native_replacements":l.shown,"restored":l.restored,
+        "failed":l.failed,"timeouts":l.timedOut,"unsupported":l.unsupported,
         "status":l.status,"pal_verified":l.palBase!=0,"scenario_verified":l.context!=0,"native_files":l.nativeFiles})
-}
-func(l *liveSession) poll(){
-    if l.handle==0{return}
-    l.ticks++
-    if l.palBase==0&&l.ticks%5==1{
-        if base,ok:=livePalBase(gamePID);ok{l.palBase=base}else{l.status="Esperando PAL.dll verificado"}
-    }
-    if l.palBase==0{return}
-    // Revalidate the scheduler task as it may be destroyed on navigation.
-    if l.ticks%5==1||l.context==0{
-        l.context=liveContext(l.read,l.palBase,l.script,l.table)
-        if l.context==0{l.status="Esperando escenario nativo"}
-    }
-    raw:=liveDialogue(l.read,l.context,l.table)
-    if len(raw)==0{
-        l.lastCandidate="";l.requestID="";l.display="";l.renderedID=""
-        if l.context!=0{l.status="Escenario verificado; esperando diálogo activo"}
-        return
-    }
-    candidate:=string(raw)
-    if candidate!=l.lastCandidate{
-        l.lastCandidate=candidate;l.requestID="";l.display="";l.renderedID="";return
-    }
-    digest:=sha256.Sum256(raw)
-    id:=hex.EncodeToString(digest[:])
-    if id!=l.requestID{
-        if e:=liveJSON(filepath.Join(sideDir,"batch","live.request.json"),map[string]any{
-            "schema":"ia-softpal-live-request-v1","id":id,"raw_b64":raw});e!=nil{
-            l.status="No se pudo enviar diálogo";return
-        }
-        l.requestID=id;l.captured++;l.display="";l.status="OPUS: traduciendo diálogo actual"
-        l.diagnostic()
-    }
-    path:=filepath.Join(sideDir,"batch","live.result.json")
-    info,e:=os.Lstat(path)
-    if e!=nil||!info.Mode().IsRegular()||info.Size()>8192{return}
-    data,e:=os.ReadFile(path);if e!=nil{return}
-    var result struct{Schema string `json:"schema"`; ID string `json:"id"`; Status string `json:"status"`; Text string `json:"text"`}
-    if json.Unmarshal(data,&result)!=nil||result.Schema!="ia-softpal-live-result-v1"||result.ID!=l.requestID{return}
-    if result.Status=="translated"&&result.Text!=""&&utf8.ValidString(result.Text)&&len(result.Text)<=8192&&!strings.ContainsRune(result.Text,0){
-        if l.display!=result.Text{l.translated++;l.display=result.Text;l.status="Español en vivo";l.diagnostic()}
-    }else if l.status=="OPUS: traduciendo diálogo actual"{
-        l.failed++;l.status="Diálogo sin traducción válida";l.diagnostic()
-    }
-}
-
-func liveWndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
-    switch message{
-    case WM_NCHITTEST:return ^uintptr(0)
-    case WM_PAINT:
-        var ps paintStruct
-        dc,_,_:=beginPaint.Call(hwnd,uintptr(unsafe.Pointer(&ps)))
-        if dc==0{return 0}
-        var r rect
-        getClientRect.Call(hwnd,uintptr(unsafe.Pointer(&r)))
-        brush,_,_:=createBrush.Call(0x000000)
-        fillRect.Call(dc,uintptr(unsafe.Pointer(&r)),brush);deleteObject.Call(brush)
-        setBkMode.Call(dc,TRANSPARENT);setTextColor.Call(dc,0x00F1F5F9)
-        r.Left+=10;r.Top+=5;r.Right-=10;r.Bottom-=5
-        if live!=nil&&live.display!=""{
-            height:=int32((r.Bottom-r.Top)/4);if height<14{height=14};if height>25{height=25}
-            font,_,_:=gdi32.NewProc("CreateFontW").Call(uintptr(-int64(height)),0,0,0,400,0,0,0,1,0,0,5,0,uintptr(unsafe.Pointer(utf16("Segoe UI"))))
-            old:=uintptr(0)
-            if font!=0{old,_,_=gdi32.NewProc("SelectObject").Call(dc,font)}
-            drawText.Call(dc,uintptr(unsafe.Pointer(utf16(live.display))),^uintptr(0),uintptr(unsafe.Pointer(&r)),DT_WORDBREAK|DT_NOPREFIX)
-            if font!=0{gdi32.NewProc("SelectObject").Call(dc,old);deleteObject.Call(font)}
-        }
-        endPaint.Call(hwnd,uintptr(unsafe.Pointer(&ps)))
-        return 0
-    }
-    result,_,_:=defWndProc.Call(hwnd,uintptr(message),wp,lp);return result
-}
-func (l *liveSession) createWindow(instance uintptr){
-    name:=utf16("IA_SOFTPAL_LIVE_V1")
-    class:=windowClass{Size:uint32(unsafe.Sizeof(windowClass{})),Proc:syscall.NewCallback(liveWndProc),Instance:instance,ClassName:name}
-    if ok,_,_:=registerClass.Call(uintptr(unsafe.Pointer(&class)));ok!=0{
-        l.window,_,_=createWindow.Call(WS_EX_TOPMOST|WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
-            uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(utf16("SoftPAL: español"))),WS_POPUP,0,0,200,80,0,0,instance,0)
-        if l.window!=0{setLayered.Call(l.window,0,255,2)}
-    }
-}
-func(l *liveSession) position(){
-    if l.window==0{return}
-    fg,_,_:=user32.NewProc("GetForegroundWindow").Call()
-    if !l.enabled||l.display==""||gameHWND==0||fg!=gameHWND{
-        showWindow.Call(l.window,SW_HIDE);return
-    }
-    // Do not cover the game's buttons/choice controls: subtitles appear above
-    // the original dialogue, and F9 toggles this independent window.
-    var client rect;var pt point
-    if ok,_,_:=getClientRect.Call(gameHWND,uintptr(unsafe.Pointer(&client)));ok==0{return}
-    clientToScreen.Call(gameHWND,uintptr(unsafe.Pointer(&pt)))
-    w:=int(client.Right)*80/100;h:=int(client.Bottom)*17/100
-    if w<240||h<45{return}
-    x:=int(pt.X)+(int(client.Right)-w)/2
-    y:=int(pt.Y)+int(client.Bottom)*57/100
-    ok,_,_:=setWindowPos.Call(l.window,^uintptr(0),uintptr(x),uintptr(y),uintptr(w),uintptr(h),SWP_SHOWWINDOW|SWP_NOACTIVATE)
-    if ok==0{return}
-    invalidateRect.Call(l.window,0,1)
-    if l.renderedID!=l.requestID{l.renderedID=l.requestID;l.shown++;l.diagnostic()}
 }

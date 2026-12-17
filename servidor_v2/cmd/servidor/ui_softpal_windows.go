@@ -8,6 +8,7 @@ import (
     "path/filepath"
     "encoding/json"
     "strings"
+    "time"
     "unsafe"
 )
 
@@ -21,7 +22,7 @@ func iaCreateSoftpalControls(ui *iaUI) {
     ui.softpalLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
     ui.softpalStatus=iaControl(h,"STATIC","Motor 11 · SoftPAL · traducción OPUS dentro del juego",0,230,664,773,39,0)
     ui.softpalRestore=iaControl(h,"BUTTON","Restaurar SoftPAL",0,501,710,274,36,iaCmdSoftpalRestore)
-    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala IA Traductora sin esperar miles de traducciones. SoftPAL IA.exe mantiene los recursos originales y traduce el diálogo activo en una capa externa en ediciones verificadas. F9 muestra/oculta los subtítulos, F10 muestra el diagnóstico.")
+    iaSoftpalLog(ui,"[IA_SOFTPAL] Motor 11. Instala IA Traductora sin esperar miles de traducciones. SoftPAL IA.exe conserva los archivos originales y sustituye temporalmente el diálogo en el cuadro nativo de ediciones verificadas. F10 muestra el diagnóstico.")
     iaRefreshSoftpal(ui)
 }
 func iaSoftpalLog(ui *iaUI,line string) {
@@ -105,6 +106,7 @@ func iaSoftpalStatus(ui *iaUI){
         ui.softpalInstalled=true
         ui.softpalReady=false
         iaRefreshSoftpal(ui)
+        if ui.softpalLogs!=0{iaSet(ui.softpalLogs,iaSoftpalCopyReport(ui))}
         return
     }
     profile,err:=detectSoftpal(ui.softpalFile)
@@ -188,7 +190,19 @@ func iaSoftpalFinish(ui *iaUI){
 func iaSoftpalCopyReport(ui *iaUI)string{
     if ui==nil{return "[IA_SOFTPAL_DIAGNOSTICO_NO_DISPONIBLE]"}
     var report []string
-    report=append(report,ui.softpalLogText)
+    seen:=map[string]bool{}
+    // Build a fresh snapshot; never copy an older appended diagnostic block.
+    for _,line:=range strings.Split(strings.ReplaceAll(ui.softpalLogText,"\r\n","\n"),"\n"){
+        line=strings.TrimSpace(line)
+        if line==""||seen[line]{continue}
+        structured:=false
+        for _,prefix:=range []string{"LECTURA_NATIVA","RECIBO","LIVE","TRABAJADOR","CACHE_PREARRANQUE","CACHE_RESULTADO","PROGRESO","SESION_JUEGO","ULTIMO_CIERRE_ANORMAL"}{
+            if strings.HasPrefix(line,"[IA_SOFTPAL_"+prefix+"]"){structured=true;break}
+        }
+        if structured{continue}
+        seen[line]=true
+        report=append(report,line)
+    }
     if ui.softpalFile==""{
         return strings.Join(report,"\r\n")
     }
@@ -219,7 +233,22 @@ func iaSoftpalCopyReport(ui *iaUI)string{
             report=append(report,"["+item.code+"_NO_VALIDO]")
             continue
         }
-        report=append(report,"["+item.code+"] "+string(data))
+        report=append(report,"["+item.code+"] "+strings.TrimSpace(string(data)))
     }
     return strings.Join(report,"\r\n")
+}
+
+func iaSoftpalCopyCurrentDiagnostic(ui *iaUI,hwnd uintptr)error{
+    report:=iaSoftpalCopyReport(ui)
+    if ui!=nil&&ui.softpalLogs!=0{iaSet(ui.softpalLogs,report)}
+    // Clipboard managers may briefly lock Windows' clipboard. Retry the same
+    // immutable, current snapshot; don't append to previously copied text.
+    var err error
+    for attempt:=0;attempt<4;attempt++{
+        err=iaCopyDiagnostics(hwnd,report)
+        if err==nil{return nil}
+        if err.Error()!="IA_PORTAPAPELES_OCUPADO"{break}
+        time.Sleep(40*time.Millisecond)
+    }
+    return err
 }

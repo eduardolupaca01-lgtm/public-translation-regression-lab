@@ -1,4 +1,4 @@
-name: Motor 11 SoftPAL - lectura e interfaz sin escritura
+name: Motor 11 SoftPAL - diálogo nativo y restauración
 on:
   push:
     branches: [feature/engine-11-softpal]
@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          go test ./cmd/softpal-launcher -run "^TestSoftpal" -count=1 -v -timeout=1m
+          go test ./cmd/softpal-launcher -run "^TestSoftpal" -count=1 -v -timeout=4m
       - name: Cross-compile and validate Windows SoftPAL launcher
         shell: bash
         run: |

@@ -297,50 +297,92 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
 
 
 def live_translate(raw, translate, memory, quality):
-    """Translate the visible dialogue, not a serialized VM instruction.
-    The renderer is external and accepts Unicode; native byte limits do not apply.
-    """
+    """Translate complete visible phrases. Never accept a partial cache hit."""
     decoded = raw.decode("cp932", "strict")
+
     def normalize(value):
-        value=re.sub(r"(?i)<br\s*/?>", " ", value)
-        value=re.sub(r"[\x00-\x1f]", " ", value)
+        value = re.sub(r"(?i)<br\s*/?>", " ", value)
+        value = re.sub(r"[\x00-\x1f]", " ", value)
+        value = re.sub(r"[・･·]{2,}", "... ", value)
         return re.sub(r"\s+", " ", value).strip()
+
+    def valid(text, output):
+        if not isinstance(output, str) or not output.strip():
+            return False
+        output = normalize(output)
+        if len(output)>2048 or output.casefold()==text.casefold() or quality("en",text,output):
+            return False
+        if "<" in output or ">" in output:
+            return False
+        src_words=re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?",text)
+        dst_words=re.findall(r"[^\W\d_]+",output,re.UNICODE)
+        # A compact Spanish sentence can be shorter, but not a fragment of a
+        # long English clause. This is a heuristic, not semantic certification.
+        if len(src_words)>=6 and (len(dst_words)*2<len(src_words) or len(output)*3<len(text)):
+            return False
+        # Reject a retained English four-word span in a substantial line.
+        src_lower=[w.casefold() for w in src_words]
+        dst_lower=[w.casefold() for w in dst_words]
+        if len(src_words)>=6 and any(
+            src_lower[i:i+4]==dst_lower[j:j+4]
+            for i in range(len(src_lower)-3) for j in range(len(dst_lower)-3)
+        ):
+            return False
+        return True
+
     original=normalize(decoded)
     if not original or len(original)>512:
         return None
+
     def keys_for(text):
         return [hashlib.sha256((marker+text).encode("utf8")).hexdigest()
                 for marker in ("en\\0","en\0")]
     def cached(text):
         for key in keys_for(text):
             output=memory.get(key,"en",text)
-            if output and output.strip()!=text and not quality("en",text,output):
-                return output.strip()
+            if valid(text,output):
+                return normalize(output)
         return None
-    keys=keys_for(original)
-    # Reuse earlier native/cache rows, including complete authored fragments;
-    # do not display a half-translated line when any fragment is missing.
+
+    # Translate sentence by sentence; an old short whole-dialogue cache hit
+    # may have dropped subsequent sentences. Line breaks within a sentence
+    # are presentation only and do not force independent inference.
+    sentences=[part.strip() for part in re.split(r"(?<=[.!?;])\s+(?=[A-Za-z])",original) if part.strip()]
+    if len(sentences)>1:
+        outputs=[]
+        for segment in sentences:
+            output=cached(segment)
+            if output is None:
+                output=translate("en",segment)
+                if not valid(segment,output):
+                    return None
+                output=normalize(output)
+                memory.put(keys_for(segment)[0],"en",segment,output)
+            outputs.append(output)
+        output=" ".join(outputs)
+        if not valid(original,output):
+            return None
+        memory.put(keys_for(original)[0],"en",original,output)
+        return output
+
     for variant in dict.fromkeys((original,decoded.strip())):
         hit=cached(variant)
-        if hit:
-            return normalize(hit)
+        if hit and valid(original,hit):
+            return hit
     fragments=[normalize(part) for part in re.split(r"(?i)<br\s*/?>|[\r\n]+",decoded)]
     fragments=[part for part in fragments if part]
     if len(fragments)>1:
         hits=[cached(part) for part in fragments]
         if all(hits):
             output=" ".join(hits)
-            if not quality("en",original,output):
-                memory.put(keys[0],"en",original,output)
+            if valid(original,output):
+                memory.put(keys_for(original)[0],"en",original,output)
                 return output
-    output = translate("en",original)
-    if not isinstance(output,str) or not output.strip() or len(output)>2048 or quality("en",original,output):
+    output=translate("en",original)
+    if not valid(original,output):
         return None
-    output=output.strip()
-    if output==original:
-        # Names, exclamations and untranslated model outputs stay native.
-        return None
-    memory.put(keys[0],"en",original,output)
+    output=normalize(output)
+    memory.put(keys_for(original)[0],"en",original,output)
     return output
 
 
@@ -365,6 +407,16 @@ def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, 
             if neural is None:
                 neural=neural_factory(engine)
             return neural.translate(lang,text)
+        # Warm the local English model while the game is opening; cache-only
+        # installations still work if the model is unavailable.
+        if (Path(engine)/"models").is_dir():
+            try:
+                neural=neural_factory(engine)
+                warm=getattr(neural,"_ready",None)
+                if callable(warm):
+                    warm("en")
+            except (RuntimeError,OSError,ValueError):
+                neural=None
         last=""
         while guard.is_alive():
             path=batch/"live.request.json"

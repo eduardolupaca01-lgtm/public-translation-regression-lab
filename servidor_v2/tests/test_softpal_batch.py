@@ -81,6 +81,29 @@ class SoftpalBatchTests(unittest.TestCase):
         self.assertNotIn("<br>",seen[0])
         self.assertGreater(len(original),128)
 
+    def test_live_ignores_incomplete_whole_dialogue_cache(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        original="Please open the front door. Then bring the red book to me."
+        key=hashlib.sha256(("en\\0"+original).encode()).hexdigest()
+        memory.put(key,"en",original,"Abre la puerta.")
+        calls=[]
+        def neural(lang,text):
+            calls.append(text)
+            return {"Please open the front door.":"Por favor, abre la puerta principal.",
+                    "Then bring the red book to me.":"Luego, tráeme el libro rojo."}[text]
+        self.assertEqual(live_translate(original.encode(),neural,memory,lambda *args:None),
+            "Por favor, abre la puerta principal. Luego, tráeme el libro rojo.")
+        self.assertEqual(len(calls),2)
+
+    def test_live_rejects_partial_sentence_and_does_not_publish_half(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        original=b"Open the door. Then bring every red book to the round table."
+        def neural(lang,text):
+            return "Abre la puerta." if text=="Open the door." else "Libro."
+        self.assertIsNone(live_translate(original,neural,memory,lambda *args:None))
+        key=hashlib.sha256(("en\\0"+original.decode()).encode()).hexdigest()
+        self.assertNotIn(key,memory.written)
+
     def test_preparation_atomic_and_does_not_modify_source(self):
         original=(self.root/"data"/"TEXT.DAT").read_bytes()
         num=run_prepare(self.root,self.engine,FakeNeural,Memory,lambda *args:None)

@@ -3,6 +3,7 @@ package main
 
 import (
     "os"
+    "fmt"
     "path/filepath"
     "strings"
     "testing"
@@ -36,4 +37,26 @@ func TestSoftpalCopyDiagnosticUsesOwnEngineSession(t *testing.T){
     if strings.Contains(copied,"IA_TRADUCTORA_LISTA"){
         t.Fatal("SoftPAL copy unexpectedly used global RPG diagnostics")
     }
+}
+
+func TestSoftpalCopyDiagnosticDoesNotRepeatOldSnapshots(t *testing.T){
+    ui:=&iaUI{softpalLogText:"[IA_SOFTPAL_INSTALADO]\r\n[IA_SOFTPAL_INSTALADO]\r\n[IA_SOFTPAL_LIVE] obsolete"}
+    report:=iaSoftpalCopyReport(ui)
+    if strings.Count(report,"[IA_SOFTPAL_INSTALADO]")!=1||strings.Contains(report,"obsolete"){
+        t.Fatal("stale or duplicate diagnostics in clipboard")
+    }
+}
+
+func TestSoftpalCopyDiagnosticRetriesClipboardBusy(t *testing.T){
+    original:=iaCopyDiagnostics
+    defer func(){iaCopyDiagnostics=original}()
+    calls:=0
+    iaCopyDiagnostics=func(_ uintptr,s string)error{
+        calls++
+        if s!="[IA_SOFTPAL_INSTALADO]"{t.Fatal("wrong clipboard snapshot")}
+        if calls==1{return fmt.Errorf("IA_PORTAPAPELES_OCUPADO")}
+        return nil
+    }
+    ui:=&iaUI{softpalLogText:"[IA_SOFTPAL_INSTALADO]"}
+    if e:=iaSoftpalCopyCurrentDiagnostic(ui,0);e!=nil||calls!=2{t.Fatal("clipboard retry failed",e,calls)}
 }

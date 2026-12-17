@@ -1,39 +1,44 @@
-# Motor 11 SoftPAL — modo experimental de lectura en vivo
+# Motor 11 SoftPAL — sustitución nativa experimental
 
-El informe de una sesión con el parche de tamaño fijo registró una salida nativa
-`0xC0000005`. La recuperación posterior volvió a los originales. Una salida
-anormal no demuestra por sí sola qué instrucción causó el cierre, pero ya no se
-considera seguro publicar parches en esta ruta de arranque.
+El parche persistente anterior produjo una salida 0xC0000005. El siguiente
+adaptador de lectura y subtítulos tuvo una sesión con siete capturas, siete
+resultados y salida normal, pero no sustituyó el texto del cuadro original.
+Este cambio retira esa ventana de traducción.
 
 ## Ruta de juego
 
-- La instalación deja intactos el escenario y la tabla de texto. Al migrar, un
-  recibo antiguo instalado solo puede volver a originales verificados.
-- El lanzador comprueba los hashes originales y no aplica ninguna traducción a
-  los archivos nativos antes/durante/después de jugar. No hay lote secuencial
-  ni recuperación que deshabilite OPUS al próximo lanzamiento.
-- En la edición analizada, el perfil exige hashes del ejecutable y PAL.dll.
-  Lee únicamente el proceso hijo; identifica el escenario por tamaño y
-  cabeceras verificadas, y consulta el buffer del diálogo actual. No escribe
-  memoria, no inyecta código ni invoca funciones remotas.
-- El trabajador OPUS consulta SQLite, traduce el diálogo actual cuando falta
-  y devuelve Unicode por IPC local. La capa independiente muestra la respuesta
-  solo si corresponde al diálogo activo. F9 oculta/muestra; F10 indica las
-  capturas, resultados y presentaciones por separado.
-- Los recibos nativos deben permanecer en ready/0 aplicadas: no significa que
-  no haya traducción en la capa. Las partidas y SQLite se preservan.
-- Otras ediciones sin perfil comprobado arrancan con los archivos originales
-  y un diagnóstico explícito, en vez de utilizar un parche arriesgado.
+- Script.src, TEXT.DAT, POINT.DAT, ejecutable y partidas no se publican ni
+  modifican. Un recibo antiguo instalado solo puede migrar restaurando los
+  dos originales verificados.
+- El perfil experimental es exclusivo de la edición x86 verificada por SHA
+  del ejecutable y de PAL.dll, firmas de cuatro sitios de ejecución y contexto
+  nativo del escenario. El launcher controla únicamente su proceso hijo.
+- Se interceptan dos rutas de dibujo (nuevo diálogo y fragmento añadido).
+  Antes del dibujo se consulta OPUS/SQLite y se sustituye temporalmente
+  el búfer acotado de diálogo; el dibujo lo hace SoftPAL. Inmediatamente
+  después del dibujo se restaura y verifica el contenido anterior, antes
+  de que el motor continúe. No hay modificación de código ni inyección DLL.
+- Las frases compuestas se traducen por oraciones; se rechazan resultados
+  incompletos, códigos de control desconocidos, bytes no representables y
+  textos que exceden el búfer. El motor de fuente de esta edición solo usa
+  ASCII seguro por ahora, por lo que se transliteran los acentos y la ñ.
+- Una falta de respuesta tiene tiempo máximo y conserva el original. No se
+  exige abrir el juego dos veces. F10 solo muestra diagnóstico; el UI de
+  Servidor copia una sola instantánea actualizada, sin duplicar registros.
+- El recibo permanece ready/0: significa que no hay cambios en archivos,
+  no que no se dibujó español. Las métricas native_replacements y restored
+  contabilizan dibujos con reemplazo y devolución del búfer.
 
 ## Validación y límites
 
-El CI prueba un grafo sintético, lectura real de memoria en un proceso hijo de
-Windows, respuesta de caché del ejecutable OPUS congelado para dos diálogos en
-una sesión, y la invariancia de los recursos. No se publican archivos de juegos.
+El CI usa un grafo de escenario sintético y un ejecutable neutro x86 para
+verificar la sustitución temporal y restauración con APIs WOW64 en Windows,
+además de las pruebas del trabajador congelado e invariancia de recursos.
+No se distribuyen archivos originales del juego.
 
-El texto español es un subtítulo visual, no modificación de la interfaz
-original. La captura real en el juego, posicionamiento, calidad de OPUS para
-líneas nuevas, diálogos dinámicos y las opciones de elección deben verificarse
-en Windows con la edición analizada. El código no certifica estabilidad de un
-juego que también pueda tener errores propios. No promete traducir menús,
-ventanas modales, opciones ni otras ediciones aún no verificadas.
+Requiere validación visual en la edición real: no se certifica que todos los
+diálogos ajusten al cuadro, que todas las traducciones sean semánticamente
+perfectas, ni que otras rutas como opciones, historial, menú o ventanas modales
+estén traducidas. La lógica de restauración evita agrandar la tabla nativa y
+mantener textos alterados entre llamadas. El modo es experimental; la presencia
+de métricas sin verificar una sesión del juego no basta para certificarlo.

@@ -2,8 +2,8 @@
 
 package main
 
-// SoftPAL IA.exe starts verified original resources and displays read-only
-// dialogue translations externally; it never writes process memory.
+// SoftPAL IA.exe preserves original resources and substitutes verified
+// dialogue buffers only during native drawing.
 import (
     "crypto/sha256"
     "encoding/hex"
@@ -555,12 +555,11 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
     switch message{
     case WM_HOTKEY:
         if wp==1{detail=!detail;position();invalidateRect.Call(hwnd,0,1);return 0}
-        if wp==2&&live!=nil{live.enabled=!live.enabled;live.position();return 0}
     case WM_TIMER:
         if live==nil{refreshDiagnostic()}
         refreshWorkerStatus()
         position()
-        if live!=nil{live.poll();live.position();if live.ticks%10==1{live.diagnostic()}}
+
         invalidateRect.Call(hwnd,0,1)
         return 0
     case WM_NCHITTEST:
@@ -585,7 +584,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
                 text+="\nCaché inicial: "+cacheIssue
             }
             if live!=nil{
-                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 · F9 subtítulos\nCopia: %s · Original intacto\n%s\nDetectados: %d · Traducciones: %d · Presentadas: %d · Sin resultado: %d\n%s",gameFolderID,live.status,live.captured,live.translated,live.shown,live.failed,phase)
+                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 diagnóstico\nCopia: %s · Archivos originales\n%s\nDetectados: %d · Traducciones: %d · Dibujados: %d\nSin resultado: %d · No compatibles: %d · Restaurados: %d\n%s",gameFolderID,live.status,live.captured,live.translated,live.shown,live.failed,live.unsupported,live.restored,phase)
             }
             flags=DT_WORDBREAK|DT_NOPREFIX
             r.Left+=8;r.Top+=8
@@ -652,22 +651,26 @@ func run()error{
     // Never delay the game waiting for thousands of translations.
     child:=exec.Command(game)
     child.Dir=root
+    nativeMode:=rc.GameSHA==liveGameSHA
+    // DEBUG_ONLY_THIS_PROCESS: debug the exact child only (never other apps).
+    if nativeMode{child.SysProcAttr=&syscall.SysProcAttr{CreationFlags:0x2}}
     if e:=child.Start();e!=nil{
         return fmt.Errorf("IA_SOFTPAL_JUEGO_NO_INICIA: %w",e)
     }
     gamePID=uint32(child.Process.Pid)
     started:=time.Now()
-    rec:=sessionRecord{Schema:"ia-softpal-game-session-v1",State:"running",Mode:"read-only-live",
+    rec:=sessionRecord{Schema:"ia-softpal-game-session-v1",State:"running",Mode:"original-no-profile",
         CopyID:gameFolderID,Applied:0,ScriptSHA:rc.NewScript,TextSHA:rc.NewText}
+    if nativeMode{rec.Mode="native-dialogue"}
     if e:=saveSoftpalSession(rec);e!=nil{cacheIssue="IA_SOFTPAL_SESION_DIAGNOSTICO_FALLO"}
     live=openSoftpalLive(root,rc,gamePID)
     defer live.close()
     live.diagnostic()
-    if live.handle!=0{
+    if nativeMode&&live.handle!=0{
         if w,err:=startPreparation(root,child.Process.Pid,mutexName);err==nil{
             worker=w
         }else{
-            phase=err.Error()  // game continues if OPUS fails
+            phase=err.Error(); live.status="OPUS no disponible; diálogo original"
         }
     }
     instance,_,_:=getModule.Call(0)
@@ -680,31 +683,45 @@ func run()error{
             uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(utf16("IA Traductora SoftPAL"))),
             WS_POPUP,0,0,220,30,0,0,instance,0)
     }
-    live.createWindow(instance)
     // A failed overlay never bypasses the common process-exit path.
     if overlayHWND!=0{
         setLayered.Call(overlayHWND,0,230,2)
         registerHotkey.Call(overlayHWND,1,0,0x79)
-        registerHotkey.Call(overlayHWND,2,0,0x78)
         setTimer.Call(overlayHWND,1,150,0)
     }
-    gameDone:=make(chan error,1)
-    go func(){
-        err:=child.Wait()
-        if overlayHWND!=0{postMessage.Call(overlayHWND,WM_CLOSE,0,0)}
-        gameDone<-err
-    }()
-    if overlayHWND!=0{
-        var m msg
-        for{
-            result,_,_:=getMessage.Call(uintptr(unsafe.Pointer(&m)),0,0,0)
-            if int32(result)<=0{break}
-            translateMessage.Call(uintptr(unsafe.Pointer(&m)))
-            dispatch.Call(uintptr(unsafe.Pointer(&m)))
+    var gameErr error
+    if nativeMode{
+        debugger:=nativeDebugger{l:live,threads:map[uint32]bool{},pending:map[uint32]nativePending{}}
+        // Only arm if OPUS and the verified read/write handle are available.
+        if worker==nil&&live.handle!=0{live.close()}
+        if err:=debugger.run(gamePID);err!=nil{
+            live.status=err.Error()
+            live.diagnostic()
+            // Terminate only the child if its debugger cannot safely resume.
+            _=child.Process.Kill()
+            kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(gamePID))
+            gameErr=err
         }
+        if err:=child.Wait();err!=nil{gameErr=err}
+        if overlayHWND!=0{user32.NewProc("DestroyWindow").Call(overlayHWND)}
+    }else{
+        gameDone:=make(chan error,1)
+        go func(){
+            err:=child.Wait()
+            if overlayHWND!=0{postMessage.Call(overlayHWND,WM_CLOSE,0,0)}
+            gameDone<-err
+        }()
+        if overlayHWND!=0{
+            var m msg
+            for{
+                result,_,_:=getMessage.Call(uintptr(unsafe.Pointer(&m)),0,0,0)
+                if int32(result)<=0{break}
+                translateMessage.Call(uintptr(unsafe.Pointer(&m)))
+                dispatch.Call(uintptr(unsafe.Pointer(&m)))
+            }
+        }
+        gameErr=<-gameDone
     }
-    // Even if F10's window closes first, wait for the actual game process.
-    gameErr:=<-gameDone
     rec.State="exited"
     rec.ExitCode=softpalExitCode(child)
     rec.DurationMS=time.Since(started).Milliseconds()
@@ -714,9 +731,9 @@ func run()error{
     if worker!=nil&&!worker.finish(8*time.Second){
         writeSoftpalCacheCode("IA_SOFTPAL_WORKER_CIERRE_INCOMPLETO")
     }
-    rec.PostClose="live-no-publication"
+    rec.PostClose="native-no-publication"
     if gameErr!=nil||rec.ExitCode!="0x00000000"{
-        rec.PostClose="original-exited-abnormally"
+        rec.PostClose="game-exited-abnormally"
         _=saveSoftpalSessionNamed(rec,"game.last-error.json")
         writeSoftpalCacheCode("IA_SOFTPAL_JUEGO_SALIDA_ANORMAL")
     }
