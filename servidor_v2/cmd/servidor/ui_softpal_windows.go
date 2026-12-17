@@ -6,6 +6,8 @@ import (
     "fmt"
     "os"
     "path/filepath"
+    "encoding/json"
+    "strings"
     "unsafe"
 )
 
@@ -181,4 +183,37 @@ func iaSoftpalFinish(ui *iaUI){
     default:
         iaSet(ui.softpalStatus,"Operación detenida. Revisa el código y restaura si hay una operación incompleta.")
     }
+}
+
+func iaSoftpalCopyReport(ui *iaUI)string{
+    if ui==nil{return "[IA_SOFTPAL_DIAGNOSTICO_NO_DISPONIBLE]"}
+    var report []string
+    report=append(report,ui.softpalLogText)
+    if ui.softpalFile==""{
+        return strings.Join(report,"\r\n")
+    }
+    root:=filepath.Dir(ui.softpalFile)
+    if rc,e:=softpalReadReceipt(root);e==nil{
+        report=append(report,fmt.Sprintf("[IA_SOFTPAL_RECIBO] Estado=%s · Aplicadas=%d · Pendientes=%d · Memoria=IA Traductora/.local/SoftPAL/cache/translation-memory-v2.sqlite3",rc.State,rc.Translated,rc.Skipped))
+    }
+    batch:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch")
+    for _,item:=range []struct{file,code string}{
+        {"worker.status","IA_SOFTPAL_TRABAJADOR"},
+        {"progress.json","IA_SOFTPAL_PROGRESO"},
+    }{
+        path:=filepath.Join(batch,item.file)
+        data,e:=visualNovelRegularNoLink(path,4096)
+        if e!=nil{continue}
+        if !json.Valid(data){
+            report=append(report,"["+item.code+"_NO_VALIDO]")
+            continue
+        }
+        var payload map[string]any
+        if json.Unmarshal(data,&payload)!=nil||len(payload)>16{
+            report=append(report,"["+item.code+"_NO_VALIDO]")
+            continue
+        }
+        report=append(report,"["+item.code+"] "+string(data))
+    }
+    return strings.Join(report,"\r\n")
 }
