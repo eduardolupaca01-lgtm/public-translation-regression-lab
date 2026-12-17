@@ -155,7 +155,8 @@ func softpalX64PE(raw []byte)bool{
     if len(raw)<128||string(raw[:2])!="MZ"{return false}
     offset:=int(binary.LittleEndian.Uint32(raw[60:64]))
     return offset>=64&&offset+26<=len(raw)&&
-        string(raw[offset:offset+4])=="PE\\x00\\x00"&&
+        raw[offset]=='P'&&raw[offset+1]=='E'&&
+        raw[offset+2]==0&&raw[offset+3]==0&&
         binary.LittleEndian.Uint16(raw[offset+4:offset+6])==0x8664&&
         binary.LittleEndian.Uint16(raw[offset+24:offset+26])==0x20b
 }
