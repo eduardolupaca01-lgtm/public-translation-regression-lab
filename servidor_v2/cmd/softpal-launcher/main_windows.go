@@ -426,7 +426,7 @@ func applyExistingCache(root string,required bool,baseline bool)error{
 }
 func softpalClearStaleWorkerState()error{
     batch:=filepath.Join(sideDir,"batch")
-    for _,name:=range []string{"progress.json","worker.status","live.request.json","live.result.json","live.status.json"}{
+    for _,name:=range []string{"progress.json","worker.status","live.request.json","live.result.json","live.status.json","cache.status"}{
         file:=filepath.Join(batch,name)
         info,e:=os.Lstat(file)
         if os.IsNotExist(e){continue}
@@ -584,7 +584,7 @@ func wndProc(hwnd uintptr,message uint32,wp,lp uintptr)uintptr{
                 text+="\nCaché inicial: "+cacheIssue
             }
             if live!=nil{
-                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 · draw-call-v2\nCopia: %s · Archivos originales\n%s\nBúferes verificados: %d · Capturas: %d\nTraducciones: %d · Dibujados: %d · Restaurados: %d\nSin resultado: %d · No compatibles: %d\n%s",gameFolderID,live.status,live.bound,live.captured,live.translated,live.shown,live.restored,live.failed,live.unsupported,phase)
+                text=fmt.Sprintf("IA Traductora | SoftPAL | F10 · draw-call-v2.1\nCopia: %s · Archivos originales\n%s\nBúferes verificados: %d · Capturas: %d\nTraducciones: %d · Dibujados: %d · Restaurados: %d\nSin resultado: %d · No compatibles: %d\n%s",gameFolderID,live.status,live.bound,live.captured,live.translated,live.shown,live.restored,live.failed,live.unsupported,phase)
             }
             flags=DT_WORDBREAK|DT_NOPREFIX
             r.Left+=8;r.Top+=8

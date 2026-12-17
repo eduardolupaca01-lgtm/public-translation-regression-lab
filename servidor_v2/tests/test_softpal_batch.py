@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"worker"))
 from softpal_batch import run_prepare, text_candidate, progress_record, live_translate
+from IATraductora import native_quality_reason
 
 class Memory:
     written={}
@@ -103,6 +104,50 @@ class SoftpalBatchTests(unittest.TestCase):
         self.assertIsNone(live_translate(original,neural,memory,lambda *args:None))
         key=hashlib.sha256(("en\\0"+original.decode()).encode()).hexdigest()
         self.assertNotIn(key,memory.written)
+
+    def test_live_note_glyph_cannot_hide_a_sentence_boundary(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        calls=[]
+        raw="Hehe... The train is here.♪ Please bring the <br> blue bag.♪".encode("cp932")
+        def neural(lang,text):
+            calls.append(text)
+            return {"The train is here.":"El tren está aquí.",
+                    "Please bring the blue bag.":"Por favor, trae la bolsa azul."}[text]
+        self.assertEqual(live_translate(raw,neural,memory,native_quality_reason),
+            "Je, je... El tren está aquí. Por favor, trae la bolsa azul.")
+        self.assertEqual(calls,["The train is here.","Please bring the blue bag."])
+
+    def test_live_note_glyph_legacy_cache_revalidated(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        en="The red train is here.♪"
+        key=hashlib.sha256(("en\\0"+en).encode()).hexdigest()
+        memory.put(key,"en",en,"El tren rojo está aquí.")
+        self.assertEqual(live_translate(en.encode("cp932"),
+            lambda *_:self.fail("legacy cache should work"),memory,native_quality_reason),
+            "El tren rojo está aquí.")
+
+    def test_live_bounded_clause_recovery_and_reasons(self):
+        memory=Memory(self.root,namespace="SoftPAL")
+        raw=b"Please open the door, then bring the blue bag."
+        def neural(lang,text):
+            if text==raw.decode():
+                raise RuntimeError("IA_QUALITY_ALL_CANDIDATES_REJECTED")
+            return {"Please open the door,":"Por favor, abre la puerta,",
+                    "then bring the blue bag.":"luego trae la bolsa azul."}[text]
+        self.assertEqual(live_translate(raw,neural,memory,native_quality_reason),
+            "Por favor, abre la puerta, luego trae la bolsa azul.")
+        detail={}
+        self.assertIsNone(live_translate(b"Please <unknown> open it.",neural,memory,
+            native_quality_reason,detail))
+        self.assertEqual(detail["reason"],"source-control")
+        detail={}
+        self.assertIsNone(live_translate(b"Please wait for me.",lambda *_:"Please wait for me!",
+            memory,native_quality_reason,detail))
+        self.assertEqual(detail["reason"],"unchanged")
+        detail={}
+        self.assertIsNone(live_translate(b"Please return soon.",lambda *_:"<br>Regresa pronto.",
+            memory,native_quality_reason,detail))
+        self.assertEqual(detail["reason"],"target-control")
 
     def test_preparation_atomic_and_does_not_modify_source(self):
         original=(self.root/"data"/"TEXT.DAT").read_bytes()

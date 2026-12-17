@@ -296,43 +296,77 @@ def run_prepare(game:Path, engine:Path, neural_factory, memory_factory, quality,
         if guard is not None:guard.close()
 
 
-def live_translate(raw, translate, memory, quality):
-    """Translate complete visible phrases. Never accept a partial cache hit."""
-    decoded = raw.decode("cp932", "strict")
+# Format glyphs in SoftPAL's expanded English dialogue, not source words.
+# 0x81F4 is the CP932 musical-note glyph. It occurs after punctuation and
+# between clauses; feeding it to OPUS can glue two independent sentences.
+_LIVE_GLYPHS = str.maketrans({"？":"?", "！":"!", "―":"-", "—":"-",
+    "–":"-", "（":"(", "）":")", "　":" ", "’":"'", "‘":"'", "“":'"',
+    "”":'"', "…":"...", "；":";", "：":":"})
+_LIVE_INTERJECTIONS = {"hehe":"Je, je", "heh":"Je", "haha":"Ja, ja",
+    "hahaha":"Jajaja", "hoho":"Jo, jo", "huh":"Eh",
+    "hmm":"Mmm", "hm":"Mmm"}
 
-    def normalize(value):
-        value = re.sub(r"(?i)<br\s*/?>", " ", value)
-        value = re.sub(r"[\x00-\x1f]", " ", value)
-        value = re.sub(r"[・･·]{2,}", "... ", value)
-        return re.sub(r"\s+", " ", value).strip()
 
-    def valid(text, output):
-        if not isinstance(output, str) or not output.strip():
-            return False
-        output = normalize(output)
-        if len(output)>2048 or output.casefold()==text.casefold() or quality("en",text,output):
-            return False
-        if "<" in output or ">" in output:
-            return False
+def live_normalize(value):
+    value = re.sub(r"(?i)<br\s*/?>", " ", value)
+    value = value.translate(_LIVE_GLYPHS)
+    value = re.sub(r"[・･·]{2,}", "... ", value)
+    # Keep the pause without letting the note hide a sentence boundary.
+    value = re.sub(r"(?<=[.!?;,:])\s*♪+\s*", " ", value)
+    value = re.sub(r"\s*♪+\s*", "... ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def live_translate(raw, translate, memory, quality, detail=None):
+    """Translate every linguistic span or leave the original draw untouched."""
+    if detail is None:
+        detail={}
+    def failure(reason):
+        detail["reason"]=reason
+        return None
+
+    try:
+        decoded=raw.decode("cp932","strict")
+    except UnicodeError:
+        return failure("source-decode")
+    if re.search(r"[\x00-\x1f]",decoded) or re.search(r"[<>]",re.sub(r"(?i)<br\s*/?>","",decoded)):
+        return failure("source-control")
+    original=live_normalize(decoded)
+    if not original or len(original)>512 or not re.search(r"[A-Za-z]",original):
+        return failure("source-empty")
+    # Unknown native glyphs / speaker delimiters are not model input.
+    if any(ord(c)>127 for c in original):
+        return failure("source-glyph")
+
+    def invalid(text, output):
+        if not isinstance(output,str) or not output.strip():
+            return "empty-result"
+        if re.search(r"[<>\x00-\x1f]",output):
+            return "target-control"
+        output=live_normalize(output)
+        # Punctuation-only changes are not translations.
+        letters=lambda s: re.sub(r"[^\w]+","",s.casefold())
+        if letters(output)==letters(text):
+            return "unchanged"
+        if len(output)>2048:
+            return "length"
+        if "<" in output or ">" in output or re.search(r"[\x00-\x1f]",output):
+            return "target-control"
+        reason=quality("en",text,output)
+        if reason:
+            return "quality-"+str(reason).removeprefix("IA_QUALITY_").lower().replace("_","-")
         src_words=re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?",text)
         dst_words=re.findall(r"[^\W\d_]+",output,re.UNICODE)
-        # A compact Spanish sentence can be shorter, but not a fragment of a
-        # long English clause. This is a heuristic, not semantic certification.
         if len(src_words)>=6 and (len(dst_words)*2<len(src_words) or len(output)*3<len(text)):
-            return False
-        # Reject a retained English four-word span in a substantial line.
+            return "partial"
         src_lower=[w.casefold() for w in src_words]
         dst_lower=[w.casefold() for w in dst_words]
         if len(src_words)>=6 and any(
             src_lower[i:i+4]==dst_lower[j:j+4]
             for i in range(len(src_lower)-3) for j in range(len(dst_lower)-3)
         ):
-            return False
-        return True
-
-    original=normalize(decoded)
-    if not original or len(original)>512:
-        return None
+            return "english-residual"
+        return ""
 
     def keys_for(text):
         return [hashlib.sha256((marker+text).encode("utf8")).hexdigest()
@@ -340,50 +374,95 @@ def live_translate(raw, translate, memory, quality):
     def cached(text):
         for key in keys_for(text):
             output=memory.get(key,"en",text)
-            if valid(text,output):
-                return normalize(output)
+            if not invalid(text,output):
+                return live_normalize(output)
         return None
+    def save(text,output):
+        memory.put(keys_for(text)[0],"en",text,output)
+    def infer(text):
+        # Short, pure vocalizations are handled locally. They must not
+        # cause a complete dialogue to be discarded when OPUS echoes them.
+        match=re.fullmatch(r"([A-Za-z]+)([.!?]+)?",text)
+        if match and match[1].lower() in _LIVE_INTERJECTIONS:
+            output=_LIVE_INTERJECTIONS[match[1].lower()]+(match[2] or "")
+            if not invalid(text,output):
+                save(text,output)
+                return output,""
+        hit=cached(text)
+        if hit:
+            return hit,""
+        try:
+            result=translate("en",text)
+        except RuntimeError as exc:
+            if str(exc)!="IA_QUALITY_ALL_CANDIDATES_REJECTED":
+                return None,"model-error"
+            return None,"model-rejected"
+        except (ValueError,OSError,UnicodeError):
+            return None,"model-error"
+        reason=invalid(text,result)
+        if reason:
+            return None,reason
+        output=live_normalize(result)
+        save(text,output)
+        return output,""
+    def segment(text):
+        output,reason=infer(text)
+        if output or reason=="model-error":
+            return output,reason
+        # A rejected compound clause gets one bounded recovery pass. No
+        # arbitrary word splitting or replacement with an English fragment.
+        pieces=re.split(r"(?<=[,;:])\s+(?=[A-Za-z])",text)
+        if not 2<=len(pieces)<=3 or not all(len(re.findall(r"[A-Za-z]+",p))>=2 for p in pieces):
+            return None,reason
+        parts=[]
+        for piece in pieces:
+            translated,why=infer(piece)
+            if translated is None:
+                return None,why
+            parts.append(translated)
+        combined=" ".join(parts)
+        why=invalid(text,combined)
+        if why:
+            return None,why
+        save(text,combined)
+        return combined,""
 
-    # Translate sentence by sentence; an old short whole-dialogue cache hit
-    # may have dropped subsequent sentences. Line breaks within a sentence
-    # are presentation only and do not force independent inference.
+    # Keep independently complete sentences, with no silent omission. The
+    # formatter removed only known glyphs; every remaining lexical span must
+    # receive a vetted translation.
     sentences=[part.strip() for part in re.split(r"(?<=[.!?;])\s+(?=[A-Za-z])",original) if part.strip()]
     if len(sentences)>1:
         outputs=[]
-        for segment in sentences:
-            output=cached(segment)
+        for part in sentences:
+            output,reason=segment(part)
             if output is None:
-                output=translate("en",segment)
-                if not valid(segment,output):
-                    return None
-                output=normalize(output)
-                memory.put(keys_for(segment)[0],"en",segment,output)
+                return failure(reason)
             outputs.append(output)
         output=" ".join(outputs)
-        if not valid(original,output):
-            return None
-        memory.put(keys_for(original)[0],"en",original,output)
+        reason=invalid(original,output)
+        if reason:
+            return failure(reason)
+        save(original,output)
         return output
 
+    # Previously saved translations may use the original display glyphs as
+    # a cache key. Revalidate against the normalized text before reusing.
     for variant in dict.fromkeys((original,decoded.strip())):
         hit=cached(variant)
-        if hit and valid(original,hit):
+        if hit and not invalid(original,hit):
+            save(original,hit)
             return hit
-    fragments=[normalize(part) for part in re.split(r"(?i)<br\s*/?>|[\r\n]+",decoded)]
+    fragments=[live_normalize(part) for part in re.split(r"(?i)<br\s*/?>",decoded)]
     fragments=[part for part in fragments if part]
     if len(fragments)>1:
         hits=[cached(part) for part in fragments]
         if all(hits):
             output=" ".join(hits)
-            if valid(original,output):
-                memory.put(keys_for(original)[0],"en",original,output)
+            if not invalid(original,output):
+                save(original,output)
                 return output
-    output=translate("en",original)
-    if not valid(original,output):
-        return None
-    output=normalize(output)
-    memory.put(keys_for(original)[0],"en",original,output)
-    return output
+    output,reason=segment(original)
+    return output if output is not None else failure(reason)
 
 
 def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, mutex_name):
@@ -434,15 +513,18 @@ def run_live(game, engine, neural_factory, memory_factory, quality, *,game_pid, 
                 if ident!=last:
                     last=ident
                     try:
-                        output=live_translate(raw,translate,memory,quality)
+                        detail={}
+                        output=live_translate(raw,translate,memory,quality,detail)
                         status="translated" if output else "unchanged"
-                    except (RuntimeError,ValueError,UnicodeError):
+                    except (RuntimeError,ValueError,UnicodeError,OSError):
                         output=None
                         status="failed"
+                        detail={"reason":"worker-error"}
                     if guard.is_alive():
                         atomic_json(batch/"live.result.json",{
                             "schema":"ia-softpal-live-result-v1","id":ident,
-                            "status":status,"text":output or ""})
+                            "status":status,"text":output or "",
+                            "reason":detail.get("reason","")})
             time.sleep(.12)
     finally:
         if memory is not None:memory.close()

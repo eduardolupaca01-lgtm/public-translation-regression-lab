@@ -136,15 +136,27 @@ func nativeEncode(text string,capacity int)[]byte{
     for _,c:=range text{if c<0x20||c>0x7e{return nil}}
     return append([]byte(text),0)
 }
-func nativeSource(raw []byte)bool{
+func nativeSourceReason(raw []byte)string{
     // Unknown native tags are not ordinary dialogue and must survive intact.
     raw=bytes.ReplaceAll(raw,[]byte("<br>"),[]byte(" "))
     alpha:=false
     for _,c:=range raw{
-        if c=='<'||c=='>'||c<0x20{return false}
+        if c=='<'||c=='>'{return "source-markup"}
+        if c<0x20{return "source-control"}
         if c>='A'&&c<='Z'||c>='a'&&c<='z'{alpha=true}
     }
-    return alpha
+    if !alpha{return "source-nonlexical"}
+    return ""
+}
+func nativeSource(raw []byte)bool{return nativeSourceReason(raw)==""}
+
+// Reasons are descriptive codes, never dialogue contents or unbounded keys.
+func nativeWorkerReason(reason string)string{
+    if len(reason)==0||len(reason)>64{return "worker-unspecified"}
+    for _,c:=range reason{
+        if (c<'a'||c>'z')&&c!='-'{return "worker-unspecified"}
+    }
+    return "worker-"+reason
 }
 func (l *liveSession) write(addr uint32,data []byte)bool{
     if l.handle==0||addr<0x10000||len(data)<1||len(data)>260||uint64(addr)+uint64(len(data))>1<<32{return false}
@@ -168,7 +180,7 @@ func (l *liveSession) request(raw []byte)string{
     l.diagnostic()
     if e:=liveJSON(filepath.Join(sideDir,"batch","live.request.json"),map[string]any{
         "schema":"ia-softpal-live-request-v1","id":id,"raw_b64":raw});e!=nil{
-        l.failed++;l.status="No se pudo enviar diálogo";return ""
+        l.fail("request-write","No se pudo enviar diálogo");return ""
     }
     delay:=8*time.Second
     if l.captured==1{delay=30*time.Second}
@@ -176,16 +188,17 @@ func (l *liveSession) request(raw []byte)string{
     for deadline:=time.Now().Add(delay);time.Now().Before(deadline);{
         if info,e:=os.Lstat(path);e==nil&&info.Mode().IsRegular()&&info.Size()<=8192{
             data,e:=os.ReadFile(path)
-            var r struct{Schema,ID,Status,Text string}
+            var r struct{Schema,ID,Status,Text,Reason string}
             if e==nil&&json.Unmarshal(data,&r)==nil&&r.Schema=="ia-softpal-live-result-v1"&&r.ID==id{
                 if r.Status=="translated"&&r.Text!=""{l.translated++;return r.Text}
-                l.failed++;l.status="OPUS: sin resultado completo";return ""
+                reason:=nativeWorkerReason(r.Reason)
+                l.fail(reason,"OPUS: sin resultado ("+reason+")");return ""
             }
         }
         nativePump()
         time.Sleep(30*time.Millisecond)
     }
-    l.timedOut++;l.failed++;l.status="OPUS: tiempo agotado, original conservado"
+    l.timedOut++;l.fail("worker-timeout","OPUS: tiempo agotado, original conservado")
     return ""
 }
 func (d *nativeDebugger) hit(tid uint32,c nativeWOWContext,site int)error{
@@ -207,16 +220,16 @@ func (d *nativeDebugger) hit(tid uint32,c nativeWOWContext,site int)error{
     l.bound++
 
     end:=bytes.IndexByte(original,0)
-    if !nativeSource(original[:end]){l.reject("source");return nil}
+    if why:=nativeSourceReason(original[:end]);why!=""{l.reject(why);return nil}
     translated:=l.request(original[:end])
     if translated==""{l.diagnostic();return nil}
     encoded:=nativeEncode(translated,len(original))
-    if encoded==nil{l.failed++;l.status="Traducción no compatible con el buffer nativo";l.diagnostic();return nil}
+    if encoded==nil{l.fail("target-encoding-or-capacity","Traducción no compatible con el buffer nativo");l.diagnostic();return nil}
     // Write only the changed prefix and terminating NUL, not unrelated bytes.
     before:=append([]byte(nil),original[:len(encoded)]...)
     if !l.write(addr,encoded){
         if !l.write(addr,before){return fmt.Errorf("IA_SOFTPAL_RESTAURACION_BUFFER_FALLO")}
-        l.failed++;l.status="No se pudo sustituir el texto";l.diagnostic();return nil
+        l.fail("buffer-write","No se pudo sustituir el texto");l.diagnostic();return nil
     }
     d.pending[tid]=nativePending{addr,before,site}
     return nil

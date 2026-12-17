@@ -158,14 +158,24 @@ func (l *liveSession) close(){
 }
 func (l *liveSession) reject(reason string){
     l.unsupported++
-    if l.rejects==nil{l.rejects=map[string]int{}}
-    l.rejects[reason]++
+    l.countReason(reason)
     l.status="Diálogo no sustituido ("+reason+")"
     l.diagnostic()
 }
+func (l *liveSession) countReason(reason string){
+    if l.rejects==nil{l.rejects=map[string]int{}}
+    // Keep the copied diagnostic bounded, even with a malformed result.
+    if _,ok:=l.rejects[reason];!ok&&len(l.rejects)>=32{reason="other"}
+    l.rejects[reason]++
+}
+func (l *liveSession) fail(reason,status string){
+    l.failed++
+    l.countReason(reason)
+    l.status=status
+}
 func (l *liveSession) diagnostic(){
     _=liveJSON(filepath.Join(sideDir,"batch","live.status.json"),map[string]any{
-        "schema":"ia-softpal-live-status-v1","mode":"native-dialogue","profile":"draw-call-v2","captured":l.captured,
+        "schema":"ia-softpal-live-status-v1","mode":"native-dialogue","profile":"draw-call-v2.1","captured":l.captured,
         "bound":l.bound,"reject_reasons":l.rejects,
         "translated_results":l.translated,"native_replacements":l.shown,"restored":l.restored,
         "failed":l.failed,"timeouts":l.timedOut,"unsupported":l.unsupported,

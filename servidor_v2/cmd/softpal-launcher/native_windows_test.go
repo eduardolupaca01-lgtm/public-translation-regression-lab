@@ -29,6 +29,13 @@ func TestSoftpalNativeEncoding(t *testing.T){
     if nativeEncode("12345",5)!=nil{t.Fatal("buffer overflow accepted")}
     if nativeSource([]byte("Open <c>door</c>")){t.Fatal("unsupported control accepted")}
     if !nativeSource([]byte("Open the <br> door.")){t.Fatal("known break rejected")}
+    if !nativeSource([]byte("Open the door.\x81\xf4")){t.Fatal("known note glyph rejected")}
+    if nativeSourceReason([]byte("..."))!="source-nonlexical"{t.Fatal("punctuation not distinguished")}
+    if nativeSourceReason([]byte("Open <c>door</c>"))!="source-markup"{t.Fatal("markup not distinguished")}
+    if nativeWorkerReason("model-rejected")!="worker-model-rejected"||nativeWorkerReason("game text 123")!="worker-unspecified"{t.Fatal("invalid diagnostic code accepted")}
+    l:=liveSession{}
+    l.fail("worker-model-rejected","original conserved")
+    if l.failed!=1||l.unsupported!=0||l.rejects["worker-model-rejected"]!=1{t.Fatal("failure classification lost")}
 }
 
 func TestSoftpalNativeBufferBinding(t *testing.T){

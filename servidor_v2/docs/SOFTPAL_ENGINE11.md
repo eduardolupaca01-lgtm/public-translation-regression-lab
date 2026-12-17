@@ -48,6 +48,22 @@ privados). La prueba x86 de Windows simula el avance de los argumentos
 de expansión y usa los diez argumentos reales de un renderer neutro,
 para ambas rutas, con la misma función de validación que el lanzador.
 
+## Cobertura de diálogo (draw-call-v2.1)
+
+El punto de dibujo y los límites de memoria de draw-call-v2 no cambian.
+El trabajador separa los glifos CP932 de pausa de las palabras: una nota
+tras puntuación ya no oculta el límite de una frase. Normaliza signos
+conocidos, revalida entradas antiguas de SQLite y recupera interjecciones
+puras sin tratar un eco de puntuación como traducción. Una cláusula
+rechazada puede reintentarse en hasta tres segmentos con límites
+naturales; todos deben pasar la validación antes de dibujar el conjunto.
+Los controles desconocidos, caracteres no verificados y salidas que no
+caben conservan el original. No se amplían ni se escriben los recursos.
+El contador de rechazos incluye códigos diferenciados de origen,
+trabajador y codificación final, sin guardar textos en el diagnóstico.
+La cifra de dibujos no representa líneas únicas ni certifica calidad
+semántica. La última salida anormal se conserva como historial separado.
+
 ## Validación y límites
 
 El CI usa un grafo de escenario sintético y un ejecutable neutro x86 para

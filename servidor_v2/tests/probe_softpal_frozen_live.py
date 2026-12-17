@@ -47,15 +47,18 @@ def main():
         batch=side/"batch"
         status=batch/"worker.status"
         originals=[(root/"data"/name,(root/"data"/name).read_bytes()) for name in ("script.src","TEXT.DAT")]
+        lines.append(("Hehe... How are you?♪ Open the front door.♪",
+                      "Je, je... ¿Cómo estás? Abre la puerta principal."))
         if args.models is not None:
             lines.append(("Thank you for your help.",None))
+            lines.append(("Hehe... The train is here.♪ Please bring the blue bag.♪",None))
         child=subprocess.Popen([sys.executable,"-c","import time; time.sleep(180)"])
         mutex="Local\\IA_SOFTPAL_GAME_"+hashlib.sha256(str(root.resolve()).lower().encode()).hexdigest()[:24]
         worker=subprocess.Popen([str(target),"--softpal-prepare-root",str(root),
             "--softpal-game-pid",str(child.pid),"--softpal-mutex",mutex,
             "--softpal-live","--diagnostic-file",str(status)])
         for original,expected in lines:
-            raw=original.encode()
+            raw=original.encode("cp932")
             ident=hashlib.sha256(raw).hexdigest()
             atomic_json(batch/"live.request.json",{"schema":"ia-softpal-live-request-v1","id":ident,"raw_b64":base64.b64encode(raw).decode()})
             deadline=time.monotonic()+60
@@ -71,6 +74,9 @@ def main():
                         actual=result.get("text","")
                         if expected is not None:
                             assert actual==expected
+                        elif original.startswith("Hehe..."):
+                            assert re.search(r"\btren\b",actual,re.I) and re.search(r"\b(bolsa|bolso|maleta|mochila)\b",actual,re.I) and re.search(r"\bazul\b",actual,re.I), "the full multipart dialogue was not translated"
+                            assert "♪" not in actual and "Hehe" not in actual
                         else:
                             assert re.search(r"\b(gracias|agradezco|agradecemos|ayuda|asistencia)\b",actual,re.I), "new dialogue failed actual OPUS inference"
                         break
