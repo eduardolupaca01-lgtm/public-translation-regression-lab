@@ -438,7 +438,7 @@ func softpalRestore(root string)error{
     // Leave SQLite untouched. Remove only own verified result/diagnostic
     // files; stale status/log files must not be mistaken for a new session.
     batchDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"batch")
-    for _,name:=range []string{"request.json","results.json","progress.json","worker.status","cache.status","worker.log","worker.lock","worker.pid","script.stage","text.stage"}{
+    for _,name:=range []string{"request.json","results.json","progress.json","worker.status","cache.status","cache.result.json","worker.log","worker.lock","worker.pid","script.stage","text.stage"}{
         file:=filepath.Join(batchDir,name)
         if info,e:=os.Lstat(file);e==nil{
             if !info.Mode().IsRegular()||info.Size()>8<<20{
