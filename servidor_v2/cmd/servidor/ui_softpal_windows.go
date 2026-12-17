@@ -193,6 +193,7 @@ func iaSoftpalCopyReport(ui *iaUI)string{
         return strings.Join(report,"\r\n")
     }
     root:=filepath.Dir(ui.softpalFile)
+    report=append(report,softpalNativeReport(root))
     if rc,e:=softpalReadReceipt(root);e==nil{
         report=append(report,fmt.Sprintf("[IA_SOFTPAL_RECIBO] Estado=%s · Aplicadas=%d · Pendientes=%d · Memoria=IA Traductora/.local/SoftPAL/cache/translation-memory-v2.sqlite3",rc.State,rc.Translated,rc.Skipped))
     }
