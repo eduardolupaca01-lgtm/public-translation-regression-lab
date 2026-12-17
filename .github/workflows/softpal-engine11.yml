@@ -70,25 +70,18 @@ jobs:
         run: |
           set -e
           go test ./cmd/servidor -run '^TestEngineMenu' -count=1 -timeout=5m
-      - name: Verify independent PyInstaller worker job lifetime on Windows
+      - name: Verify Windows worker process-tree ownership
         if: matrix.os == 'windows-2022'
         shell: bash
         run: |
           set -e
-          go test ./cmd/softpal-launcher -run '^TestSoftpalJobObjectReleasesWindowsProcess
+          go test ./cmd/softpal-launcher -run TestSoftpalJobObjectReleasesWindowsProcess -count=1 -v -timeout=1m
+      - name: Cross-compile and validate Windows SoftPAL launcher
         shell: bash
         run: |
           set -e
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o softpal-e2e-launcher.exe ./cmd/softpal-launcher
           test -s softpal-e2e-launcher.exe
           export IA_SOFTPAL_BUILT_LAUNCHER="$(python -c 'from pathlib import Path; print(Path("softpal-e2e-launcher.exe").resolve())')"
-          go test ./cmd/servidor -run 'TestSoftpal(PEHeaderVerifiesRealNulBytes|RealLauncherPEHeader)' -count=1 -v -timeout=2m
- -count=1 -v -timeout=1m
-      - name: Cross-compile actual SoftPAL IA Windows launcher
-        shell: bash
-        run: |
-          set -e
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o softpal-e2e-launcher.exe ./cmd/softpal-launcher
-          test -s softpal-e2e-launcher.exe
-          export IA_SOFTPAL_BUILT_LAUNCHER="$(python -c 'from pathlib import Path; print(Path("softpal-e2e-launcher.exe").resolve())')"
-          go test ./cmd/servidor -run 'TestSoftpal(PEHeaderVerifiesRealNulBytes|RealLauncherPEHeader)' -count=1 -v -timeout=2m
+          go test ./cmd/servidor -run TestSoftpalPEHeaderVerifiesRealNulBytes -count=1 -v -timeout=2m
+          go test ./cmd/servidor -run TestSoftpalRealLauncherPEHeader -count=1 -v -timeout=2m
