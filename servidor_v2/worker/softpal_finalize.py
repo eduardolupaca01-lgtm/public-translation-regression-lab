@@ -182,6 +182,12 @@ def commit(game_root):
     receipt=json.loads(_regular(receipt_path,65536).decode("utf8"))
     if receipt.get("schema")!="ia-softpal-install-v1" or receipt.get("state")!="ready":
         _fail()
+    game_name=receipt.get("game_exe")
+    if (not isinstance(game_name,str) or not game_name.lower().endswith(".exe")
+        or Path(game_name).name!=game_name or game_name in (".","..")):
+        _fail()
+    if _sha(_regular(root/game_name,64<<20))!=receipt.get("game_sha256"):
+        _fail()
     script_path=root/"data"/"script.src"
     text_path=root/"data"/"TEXT.DAT"
     script=_regular(script_path,32<<20)
