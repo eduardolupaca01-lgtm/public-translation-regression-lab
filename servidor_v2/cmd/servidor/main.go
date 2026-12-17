@@ -84,7 +84,7 @@ func readPackage(filename string)(*packageReader,error){
  zr,err:=zip.NewReader(io.NewSectionReader(f,stat.Size()-56-size,size),size)
  if err!=nil{return nil,errors.New("IA_PAQUETE_ZIP_INVALIDO")}
  files:=map[string]*zip.File{};var sum int64
- ordinaryCount,offlineCount,raCount,siglusCount,siglusLiveCount,bgiCount:=0,0,0,0,0,0
+ ordinaryCount,offlineCount,raCount,siglusCount,siglusLiveCount,bgiCount,softpalCount:=0,0,0,0,0,0,0
  offlineNames:=map[string]mvJSONRuntimePathEntry{}
  for _,item:=range zr.File{
   if !safeFile(item.Name)||item.FileInfo().IsDir()||item.Mode()&os.ModeSymlink!=0||
@@ -120,9 +120,15 @@ func readPackage(filename string)(*packageReader,error){
    limit,ok:=allowed[item.Name]
    if !ok||!item.Mode().IsRegular()||item.UncompressedSize64<1024||item.UncompressedSize64>limit{return nil,errors.New("IA_BGI_PAQUETE_INVALIDO")}
    bgiCount++
+  }else if strings.HasPrefix(strings.ToLower(item.Name),"softpal/"){
+   if item.Name!="softpal/SoftPAL IA.exe"||!item.Mode().IsRegular()||
+      item.UncompressedSize64<1024||item.UncompressedSize64>32<<20{
+    return nil,errors.New("IA_SOFTPAL_PAQUETE_INVALIDO")
+   }
+   softpalCount++
   }else{ordinaryCount++}
   sum+=int64(item.UncompressedSize64)
-  if sum>maxArchive||ordinaryCount>66||offlineCount>1024||raCount>8||siglusCount>4||siglusLiveCount>3||bgiCount>2{return nil,errors.New("IA_PAQUETE_EXPANSION")}
+  if sum>maxArchive||ordinaryCount>66||offlineCount>1024||raCount>8||siglusCount>4||siglusLiveCount>3||bgiCount>2||softpalCount>1{return nil,errors.New("IA_PAQUETE_EXPANSION")}
   files[item.Name]=item
  }
  mf:=files["manifest.json"]
@@ -149,6 +155,14 @@ func readPackage(filename string)(*packageReader,error){
    raw,e:=readZip(files[name],32<<20)
    if e!=nil||!bgiX86PE(raw){return nil,errors.New("IA_BGI_ASSET_X86_INVALIDO")}
   }
+ }
+ if softpalCount!=0{
+  item:=files["softpal/SoftPAL IA.exe"]
+  if softpalCount!=1||item==nil||len(manifest.Files["softpal/SoftPAL IA.exe"])!=64{
+   return nil,errors.New("IA_SOFTPAL_PAQUETE_INCOMPLETO")
+  }
+  raw,e:=readZip(item,32<<20)
+  if e!=nil||!softpalX64PE(raw){return nil,errors.New("IA_SOFTPAL_LANZADOR_INVALIDO")}
  }
  if siglusCount!=0{
   if siglusCount!=4{return nil,errors.New("IA_SIGLUS_PAQUETE_INCOMPLETO")}
