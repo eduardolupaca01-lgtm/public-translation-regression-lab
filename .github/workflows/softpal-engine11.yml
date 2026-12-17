@@ -1,0 +1,52 @@
+name: Motor 11 SoftPAL - lectura e interfaz sin escritura
+on:
+  push:
+    branches: [feature/engine-11-softpal]
+    paths:
+      - 'servidor_v2/cmd/servidor/softpal*.go'
+      - 'servidor_v2/cmd/servidor/ui_softpal_windows.go'
+      - 'servidor_v2/cmd/servidor/ui_windows.go'
+      - 'servidor_v2/cmd/servidor/ui_renpy_windows.go'
+      - 'servidor_v2/cmd/servidor/ui_theme_windows.go'
+      - '.github/workflows/softpal-engine11.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  softpal-identity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: servidor_v2/go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose existing engine worker interfaces without changing installed games
+        shell: bash
+        run: |
+          set -e
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python tools/apply_visual_novel_pack.py
+          python tools/apply_bgi_worker.py
+          python tools/apply_bgi_pack.py
+      - name: Test SoftPAL PAC reader and authentic engine boundaries
+        shell: bash
+        run: |
+          set -e
+          go test ./cmd/servidor -run '^TestSoftpal' -count=1 -v -timeout=5m
+      - name: Verify all Go source parses and compiler accepts engine 11
+        shell: bash
+        run: |
+          set -e
+          go test ./cmd/servidor -run '^TestEngineMenu' -count=1 -timeout=5m
