@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cwchar>
+#include <cstring>
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "gdi32.lib")

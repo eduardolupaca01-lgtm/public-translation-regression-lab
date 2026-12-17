@@ -149,6 +149,13 @@ def _bgi_worker_root(game):
         "IA_BGI_WORKER_NAMESPACE_MISMATCH",
     )
 
+    source = once(
+        source,
+        '        if namespace not in ("Rpg","SiglusBeta","VisualNovel"):',
+        '        if namespace not in ("Rpg","SiglusBeta","VisualNovel","BGI"):',
+        "IA_BGI_WORKER_CACHE_NAMESPACE_MISMATCH",
+    )
+
     publish_anchor = 'def publish(service,port):\n    folder=service.game/"IA Traductora"/".local"/"Rpg" if (getattr(service,"halva",False) or getattr(service,"vxace",False) or getattr(service,"rpgxp",False)) else service.content/"data"/"IATraductora"\n'
     publish_new = 'def publish(service,port):\n    folder=(service.game/"IA Traductora"/".local"/"BGI" if getattr(service,"bgi",False) else service.game/"IA Traductora"/".local"/"Rpg" if (getattr(service,"halva",False) or getattr(service,"vxace",False) or getattr(service,"rpgxp",False)) else service.content/"data"/"IATraductora")\n'
     source = once(source, publish_anchor, publish_new, "IA_BGI_WORKER_PUBLISH_ANCHOR_MISMATCH")
