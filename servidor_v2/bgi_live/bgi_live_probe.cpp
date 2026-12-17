@@ -32,7 +32,7 @@ int wmain(int argc, wchar_t** argv) {
     const wchar_t* translated = last();
     if (!translated || wcscmp(translated, L"Hola") != 0) return 8;
     wprintf(L"IA_BGI_JA_TEST_PASS: %ls\n", translated);
-    count = WideCharToMultiByte(932, 0, L"Hello", -1, source, sizeof(source), nullptr, nullptr);
+    count = WideCharToMultiByte(932, 0, L"Hello there", -1, source, sizeof(source), nullptr, nullptr);
     if (count <= 1 || !TextOutA(dc, 0, 24, source, count - 1)) return 9;
     translated = last();
     if (!translated || wcscmp(translated, L"Hola mundo") != 0) return 10;
@@ -41,7 +41,7 @@ int wmain(int argc, wchar_t** argv) {
     if (scenario("Itsuki", translatedScenario, sizeof(translatedScenario))) return 11;
     if (!scenario("What do you think about that Lady?", translatedScenario, sizeof(translatedScenario))) return 12;
     if (strcmp(translatedScenario, "Que piensas de esa chica?") != 0) return 13;
-    printf("IA_BGI_SCENARIO_TEST_PASS: %s\n", translatedScenario);
+    wprintf(L"IA_BGI_SCENARIO_TEST_PASS: %hs\n", translatedScenario);
     SelectObject(dc, old);
     DeleteObject(font);
     DeleteDC(dc);

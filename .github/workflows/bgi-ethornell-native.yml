@@ -1,0 +1,77 @@
+name: BGI / Ethornell native regression
+
+on:
+  push:
+    branches: [feature/engine-10-bgi-ethornell]
+    paths:
+      - 'servidor_v2/bgi_live/**'
+      - 'servidor_v2/cmd/bgi-launcher/**'
+      - 'servidor_v2/cmd/servidor/bgi*.go'
+      - 'servidor_v2/cmd/servidor/ui_bgi_windows.go'
+      - 'servidor_v2/cmd/servidor/ui_windows.go'
+      - 'servidor_v2/cmd/servidor/ui_theme_windows.go'
+      - 'servidor_v2/cmd/servidor/ui_renpy_windows.go'
+      - '.github/workflows/bgi-ethornell-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bgi-x86:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: servidor_v2/go.mod
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Compile native BGI hook and probe x86
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $build = Join-Path $env:RUNNER_TEMP 'bgi-fast'
+          New-Item -Path $build -ItemType Directory -Force | Out-Null
+          $hook = Join-Path $build 'bgi_live.dll'
+          $probe = Join-Path $build 'bgi_live_probe.exe'
+          Push-Location servidor_v2
+          try {
+            & cl.exe /nologo /utf-8 /O2 /MT /EHsc /std:c++17 /LD bgi_live\bgi_live.cpp /link '/DEF:bgi_live\bgi_live.def' "/OUT:$hook" winhttp.lib user32.lib gdi32.lib
+            if ($LASTEXITCODE -ne 0) { throw "IA_BGI_X86_HOOK_BUILD_FAILED" }
+            & cl.exe /nologo /utf-8 /O2 /MT /EHsc /std:c++17 bgi_live\bgi_live_probe.cpp /link "/OUT:$probe" user32.lib gdi32.lib
+            if ($LASTEXITCODE -ne 0) { throw "IA_BGI_X86_PROBE_BUILD_FAILED" }
+          } finally { Pop-Location }
+          "IA_BGI_LIVE_HOOK=$hook" >> $env:GITHUB_ENV
+          "IA_BGI_LIVE_PROBE=$probe" >> $env:GITHUB_ENV
+      - name: Test native GDI and scenario OPUS bridge without game modification
+        shell: pwsh
+        working-directory: servidor_v2
+        run: |
+          $env:GOOS = 'windows'
+          $env:GOARCH = '386'
+          $env:CGO_ENABLED = '0'
+          go test ./cmd/servidor -run '^TestBGILiveHookTranslatesTextOutA$' -count=1 -v -timeout=3m
+          if ($LASTEXITCODE -ne 0) { throw "IA_BGI_NATIVE_TRANSLATION_TEST_FAILED" }
+      - name: Build and test BGI launcher and session checks
+        shell: pwsh
+        working-directory: servidor_v2
+        run: |
+          $env:GOOS = 'windows'
+          $env:GOARCH = '386'
+          $env:CGO_ENABLED = '0'
+          go test ./cmd/bgi-launcher -count=1 -v -timeout=2m
+          if ($LASTEXITCODE -ne 0) { throw "IA_BGI_LAUNCHER_SESSION_TEST_FAILED" }
+          go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP 'BGI IA.exe') ./cmd/bgi-launcher
+          if ($LASTEXITCODE -ne 0) { throw "IA_BGI_LAUNCHER_BUILD_FAILED" }
+      - name: Test BGI install, restore and UI compatibility
+        shell: pwsh
+        working-directory: servidor_v2
+        run: |
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          $env:CGO_ENABLED = '0'
+          go test ./cmd/servidor -run 'TestBGI|TestEngineMenu|TestNavigation' -count=1 -v -timeout=5m
+          if ($LASTEXITCODE -ne 0) { throw "IA_BGI_UI_OR_INSTALL_TEST_FAILED" }

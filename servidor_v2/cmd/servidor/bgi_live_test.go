@@ -43,7 +43,7 @@ func TestBGILiveHookTranslatesTextOutA(t *testing.T) {
 		switch {
 		case body.Source == "ja" && body.Text == "こんにちは":
 			translated = "Hola"
-		case body.Source == "en" && body.Text == "Hello":
+		case body.Source == "en" && body.Text == "Hello there":
 			translated = "Hola mundo"
 		case body.Source == "en" && body.Text == "What do you think about that Lady?":
 			translated = "¿Qué piensas de esa chica?"

@@ -356,8 +356,7 @@ static bool bgi_ascii_for_engine(const std::wstring& text, std::string& out) {
         case L'Ó': case L'Ò': case L'Ö': case L'Ô': mapped = 'O'; break;
         case L'Ú': case L'Ù': case L'Ü': case L'Û': mapped = 'U'; break;
         case L'Ñ': mapped = 'N'; break;
-        case L'¿': mapped = '?'; break;
-        case L'¡': mapped = '!'; break;
+        case L'¿': case L'¡': continue; // punctuation remains at phrase end
         case L'“': case L'”': mapped = '"'; break;
         case L'‘': case L'’': mapped = '\''; break;
         case L'–': case L'—': mapped = '-'; break;
