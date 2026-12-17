@@ -1,0 +1,82 @@
+package main
+
+import (
+    "os"
+    "path/filepath"
+    "testing"
+)
+
+func softpalRestoreFixture(t *testing.T,partial bool)(string,[]byte,[]byte){
+    t.Helper()
+    root:=t.TempDir()
+    script0:=[]byte("Sv20\x00\x01\x02\x03original")
+    text0:=[]byte("_TEXT_LIST__example original")
+    script1:=[]byte("Sv20\x00\x01\x02\x03spanish!")
+    text1:=[]byte("_TEXT_LIST__example original,translated")
+    dataDir:=filepath.Join(root,"data")
+    if e:=os.MkdirAll(dataDir,0700);e!=nil{t.Fatal(e)}
+    game:=append([]byte("MZ"),make([]byte,256)...)
+    if e:=os.WriteFile(filepath.Join(root,"trial.exe"),game,0600);e!=nil{t.Fatal(e)}
+    appliedText:=text1
+    if partial{appliedText=text0}
+    for _,it:=range []struct{n string;b []byte}{
+        {"script.src",script1},{"TEXT.DAT",appliedText},
+    }{
+        if e:=os.WriteFile(filepath.Join(dataDir,it.n),it.b,0600);e!=nil{t.Fatal(e)}
+    }
+    softpalRoot:=filepath.Join(root,filepath.FromSlash(softpalSideRelative))
+    backup:=filepath.Join(softpalRoot,"backup")
+    if e:=os.MkdirAll(backup,0700);e!=nil{t.Fatal(e)}
+    os.WriteFile(filepath.Join(backup,"script.src.original"),script0,0600)
+    os.WriteFile(filepath.Join(backup,"TEXT.DAT.original"),text0,0600)
+    launcher:=append([]byte("MZ"),make([]byte,1024)...)
+    os.WriteFile(filepath.Join(root,softpalLauncherName),launcher,0600)
+    hashes:=make(map[string]string)
+    for _,name:=range bgiModelAssets{
+        path:=filepath.Join(softpalRoot,"engine",filepath.FromSlash(name))
+        if e:=os.MkdirAll(filepath.Dir(path),0700);e!=nil{t.Fatal(e)}
+        contents:=[]byte("fixture "+name)
+        if e:=os.WriteFile(path,contents,0600);e!=nil{t.Fatal(e)}
+        hashes[name]=softpalHash(contents)
+    }
+    rc:=softpalReceipt{
+        Schema:"ia-softpal-install-v1",
+        State:"installed",GameEXE:"trial.exe",GameSHA:softpalHash(game),
+        OriginalScript:softpalHash(script0),OriginalText:softpalHash(text0),
+        NewScript:softpalHash(script1),NewText:softpalHash(text1),
+        LauncherSHA:softpalHash(launcher),
+        EngineFiles:hashes,Translated:3,Skipped:2,
+    }
+    if partial{rc.State="prepared"}
+    if e:=softpalWriteReceipt(root,rc,false);e!=nil{t.Fatal(e)}
+    return root,script0,text0
+}
+
+func TestSoftpalRestoreExactAndPartial(t *testing.T){
+    for _,partial:=range []bool{false,true}{
+        name:="installed"
+        if partial{name="prepared"}
+        t.Run(name,func(t *testing.T){
+            root,origScript,origText:=softpalRestoreFixture(t,partial)
+            if e:=softpalRestore(root);e!=nil{t.Fatal(e)}
+            script,e:=os.ReadFile(filepath.Join(root,"data","script.src"));if e!=nil{t.Fatal(e)}
+            text,e:=os.ReadFile(filepath.Join(root,"data","TEXT.DAT"));if e!=nil{t.Fatal(e)}
+            if string(script)!=string(origScript)||string(text)!=string(origText){
+                t.Fatal("original game data did not survive restoration")
+            }
+            if _,e:=os.Lstat(softpalReceiptPath(root));!os.IsNotExist(e){t.Fatal("receipt not cleared")}
+            if _,e:=os.Lstat(filepath.Join(root,softpalLauncherName));!os.IsNotExist(e){
+                t.Fatal("launcher not cleared")
+            }
+        })
+    }
+}
+func TestSoftpalRestoreRejectsThirdPartyChange(t *testing.T){
+    root,_,_:=softpalRestoreFixture(t,false)
+    changed:=filepath.Join(root,"data","TEXT.DAT")
+    os.WriteFile(changed,[]byte("modified externally"),0600)
+    if e:=softpalRestore(root);e==nil{t.Fatal("foreign change must block restore")}
+    if _,e:=os.Lstat(softpalReceiptPath(root));e!=nil{
+        t.Fatal("foreign change must preserve receipt")
+    }
+}
