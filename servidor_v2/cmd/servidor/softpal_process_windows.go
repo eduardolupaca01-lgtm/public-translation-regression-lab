@@ -21,9 +21,12 @@ func softpalGameActive(root string)bool{
     name:="Local\\IA_SOFTPAL_GAME_"+hex.EncodeToString(h[:])[:24]
     kernel:=syscall.NewLazyDLL("kernel32.dll")
     open:=kernel.NewProc("OpenMutexW")
-    handle,_,_:=open.Call(0x00100001,0,
+    handle,_,callErr:=open.Call(0x00100001,0,
         uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(name))))
-    if handle==0{return false} // no game session mutex exists
+    if handle==0{
+        if callErr==syscall.Errno(2){return false}
+        return true // fail closed if the mutex state cannot be inspected
+    }
     defer kernel.NewProc("CloseHandle").Call(handle)
     result,_,_:=kernel.NewProc("WaitForSingleObject").Call(handle,0)
     if result==258{return true}
@@ -42,9 +45,12 @@ func softpalCacheActive(root string)bool{
     h:=sha256.Sum256([]byte(strings.ToLower(canonical)))
     name:="Local\\IA_SOFTPAL_CACHE_"+hex.EncodeToString(h[:])[:24]
     kernel:=syscall.NewLazyDLL("kernel32.dll")
-    handle,_,_:=kernel.NewProc("OpenMutexW").Call(0x00100001,0,
+    handle,_,callErr:=kernel.NewProc("OpenMutexW").Call(0x00100001,0,
         uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(name))))
-    if handle==0{return false}
+    if handle==0{
+        if callErr==syscall.Errno(2){return false}
+        return true // fail closed if the mutex state cannot be inspected
+    }
     defer kernel.NewProc("CloseHandle").Call(handle)
     result,_,_:=kernel.NewProc("WaitForSingleObject").Call(handle,0)
     if result==258{return true}
