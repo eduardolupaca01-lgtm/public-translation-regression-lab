@@ -66,5 +66,5 @@ jobs:
           set -e
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o softpal-e2e-launcher.exe ./cmd/softpal-launcher
           test -s softpal-e2e-launcher.exe
-          IA_SOFTPAL_BUILT_LAUNCHER=softpal-e2e-launcher.exe go test ./cmd/servidor -run '^TestSoftpal(PEHeaderVerifiesRealNulBytes|RealLauncherPEHeader)
- -count=1 -v -timeout=2m
+          export IA_SOFTPAL_BUILT_LAUNCHER="$(python -c 'from pathlib import Path; print(Path("softpal-e2e-launcher.exe").resolve())')"
+          go test ./cmd/servidor -run 'TestSoftpal(PEHeaderVerifiesRealNulBytes|RealLauncherPEHeader)' -count=1 -v -timeout=2m
