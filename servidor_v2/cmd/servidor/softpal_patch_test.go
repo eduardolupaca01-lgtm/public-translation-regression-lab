@@ -100,3 +100,20 @@ func TestSoftpalSpanishCharacters(t *testing.T){
     result,ok:=softpalSafeSpanish(original,"Abre la <br> puerta.")
     if !ok||!strings.Contains(result,"<br>"){t.Fatal("line break not preserved")}
 }
+
+func TestSoftpalCP932MusicSymbolIsPreserved(t *testing.T){
+    source:=[]byte("Do it!\x81\xf4 Come here!\x81\xf4")
+    translated,ok:=softpalSafeSpanish(source,"Hazlo!♪ Ven aqui!♪")
+    if !ok {
+        t.Fatal("legitimate native musical marks should be retained")
+    }
+    if translated!="Hazlo!\x81\xf4 Ven aqui!\x81\xf4"{
+        t.Fatalf("SoftPAL music symbol bytes were not preserved: %x",translated)
+    }
+    if _,ok:=softpalSafeSpanish(source,"Hazlo! Ven aqui!");ok{
+        t.Fatal("translation dropped a native musical note")
+    }
+    if _,ok:=softpalSafeSpanish([]byte("Name\x81\x79Alice\x81\x7a"),"Nombre Alice");ok{
+        t.Fatal("speaker control cannot be translated")
+    }
+}
