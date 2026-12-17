@@ -8,10 +8,8 @@ import (
     "encoding/binary"
     "encoding/json"
     "errors"
-    "fmt"
     "io/fs"
     "os"
-    "os/exec"
     "path/filepath"
     "sort"
     "strconv"
@@ -71,12 +69,12 @@ func softpalReadReceipt(root string)(softpalReceipt,error){
     raw,e:=visualNovelRegularNoLink(softpalReceiptPath(root),64<<10)
     if e!=nil{return rc,softpalNotInstalled}
     if json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-softpal-install-v1"||
-        (rc.State!="prepared"&&rc.State!="installed"&&rc.State!="restoring")||
+        (rc.State!="ready"&&rc.State!="prepared"&&rc.State!="installed"&&rc.State!="restoring")||
         rc.GameEXE==""||filepath.Base(rc.GameEXE)!=rc.GameEXE||
         len(rc.OriginalScript)!=64||len(rc.OriginalText)!=64||
         len(rc.NewScript)!=64||len(rc.NewText)!=64||
         len(rc.GameSHA)!=64||len(rc.LauncherSHA)!=64||
-        rc.Translated<1||len(rc.EngineFiles)!=len(bgiModelAssets){
+        (rc.Translated<0||(rc.State=="ready"&&rc.Translated!=0)||(rc.State=="installed"&&rc.Translated<1))||len(rc.EngineFiles)!=len(bgiModelAssets){
         return softpalReceipt{},errors.New("IA_SOFTPAL_RECIBO_INVALIDO")
     }
     return rc,nil
@@ -236,37 +234,10 @@ func softpalInstallPackage(gameExe string,pkg *packageReader) error{
     requestPath:=filepath.Join(batchDir,"request.json")
     if e:=bgiWriteExclusive(requestPath,request,0600);e!=nil{cleanup();return e}
     created=append(created,requestPath)
-    workerPath:=filepath.Join(engineRoot,"IATraductora.exe")
-    diagnostic:=filepath.Join(batchDir,"worker.status")
-    command:=exec.Command(workerPath,"--softpal-prepare-root",root,"--diagnostic-file",diagnostic)
-    command.Dir=root
-    logPath:=filepath.Join(batchDir,"worker.log")
-    log,e:=os.OpenFile(logPath,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
-    if e!=nil{cleanup();return errors.New("IA_SOFTPAL_LOG_NO_CREADO")}
-    created=append(created,logPath)
-    command.Stdout=log
-    command.Stderr=log
-    runErr:=command.Run()
-    closeErr:=log.Close()
-    if runErr!=nil||closeErr!=nil{
-        // Keep the successful SQLite entries for a later retry only after
-        // a future ownership-safe resume implementation; no game changes.
-        cleanup()
-        return fmt.Errorf("IA_SOFTPAL_OPUS_FALLO: %v",runErr)
-    }
-    translated,reported,skipped,e:=softpalReadResults(
-        filepath.Join(batchDir,"results.json"),request,script,table,len(plan.Entries))
-    if e!=nil{cleanup();return e}
-    patchedScript,patchedText,approved,e:=softpalComposeSpanish(script,table,plan,translated)
-    if e!=nil||approved<1||approved>reported{
-        cleanup()
-        return errors.New("IA_SOFTPAL_RECONSTRUCCION_RECHAZADA")
-    }
-    scriptPath,textPath:=softpalDataFiles(root)
-    checkScript,e:=softpalReadRegular(scriptPath,softpalMaxScript)
-    if e!=nil||softpalHash(checkScript)!=softpalHash(script){cleanup();return errors.New("IA_SOFTPAL_ESCENARIO_CAMBIADO")}
-    checkText,e:=softpalReadRegular(textPath,softpalMaxText)
-    if e!=nil||softpalHash(checkText)!=softpalHash(table){cleanup();return errors.New("IA_SOFTPAL_TEXTOS_CAMBIADOS")}
+    // As in the BGI installer, installation writes only verified engine assets.
+    // Do NOT start OPUS or modify the game while Servidor is installing.
+    // SoftPAL IA.exe starts the game immediately and launches preparation in
+    // a separate game-local process. All diagnostics belong to its F10 panel.
     backupDir:=filepath.Join(root,filepath.FromSlash(softpalSideRelative),"backup")
     backupScript:=filepath.Join(backupDir,"script.src.original")
     backupText:=filepath.Join(backupDir,"TEXT.DAT.original")
@@ -274,29 +245,17 @@ func softpalInstallPackage(gameExe string,pkg *packageReader) error{
     created=append(created,backupScript)
     if e:=bgiWriteExclusive(backupText,table,0600);e!=nil{cleanup();return e}
     created=append(created,backupText)
-    stageScript:=filepath.Join(batchDir,"script.stage")
-    stageText:=filepath.Join(batchDir,"text.stage")
-    if e:=bgiWriteExclusive(stageScript,patchedScript,0600);e!=nil{cleanup();return e}
-    created=append(created,stageScript)
-    if e:=bgiWriteExclusive(stageText,patchedText,0600);e!=nil{cleanup();return e}
-    created=append(created,stageText)
     gameRaw,e:=os.ReadFile(profile.Executable)
     if e!=nil{cleanup();return e}
     receipt:=softpalReceipt{
-        Schema:"ia-softpal-install-v1",State:"prepared",
+        Schema:"ia-softpal-install-v1",State:"ready",
         GameEXE:filepath.Base(profile.Executable),GameSHA:softpalHash(gameRaw),
         OriginalScript:softpalHash(script),OriginalText:softpalHash(table),
-        NewScript:softpalHash(patchedScript),NewText:softpalHash(patchedText),
+        NewScript:softpalHash(script),NewText:softpalHash(table),
         LauncherSHA:softpalHash(launcher),EngineFiles:hashes,
-        Translated:approved,Skipped:len(plan.Entries)-approved,
+        Translated:0,Skipped:len(plan.Entries),
     }
     if e:=softpalWriteReceipt(root,receipt,false);e!=nil{cleanup();return e}
-    // Receipt protects every interruption point, including one file replaced.
-    if e:=os.Rename(stageScript,scriptPath);e!=nil{return errors.New("IA_SOFTPAL_PUBLICACION_SCRIPT_FALLO")}
-    if e:=os.Rename(stageText,textPath);e!=nil{return errors.New("IA_SOFTPAL_PUBLICACION_TEXT_FALLO")}
-    receipt.State="installed"
-    if e:=softpalWriteReceipt(root,receipt,true);e!=nil{return errors.New("IA_SOFTPAL_COMMIT_PENDIENTE")}
-    _ =skipped
     return nil
 }
 
@@ -332,6 +291,12 @@ func softpalInspect(root string)(string,error){
         if rc.State=="installed"&&current!=entry.new{
             return "",errors.New("IA_SOFTPAL_INSTALACION_INCOMPLETA")
         }
+    }
+    if rc.State=="ready"{
+        return "SoftPAL instalado · abre SoftPAL IA.exe para jugar · OPUS se prepara en segundo plano y se aplica al cerrar el juego.",nil
+    }
+    if rc.State=="prepared"{
+        return "SoftPAL pendiente de completar · juego bloqueado hasta restaurar los originales.",nil
     }
     return "SoftPAL instalado · estado="+rc.State+" · textos españoles="+strconv.Itoa(rc.Translated)+" · omitidos="+strconv.Itoa(rc.Skipped),nil
 }
