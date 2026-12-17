@@ -409,6 +409,15 @@ func bgiInspectInstall(root string) (string, error) {
 	}
 	statusPath := filepath.Join(absolute, filepath.FromSlash(bgiStatusRelative))
 	if status, readErr := visualNovelRegularNoLink(statusPath, 1024); readErr == nil {
+		var startup struct {
+			Schema string "json:\"schema\""
+			Code string "json:\"code\""
+		}
+		if json.Unmarshal(status, &startup) == nil &&
+			startup.Schema == "ia-traductora-startup-v1" &&
+			strings.HasPrefix(startup.Code, "IA_") {
+			return "BGI instalado · " + startup.Code, nil
+		}
 		return "BGI instalado · " + strings.TrimSpace(string(status)), nil
 	}
 	return "BGI instalado · listo para usar BGI IA.exe", nil
