@@ -29,6 +29,25 @@ Este cambio retira esa ventana de traducción.
   no que no se dibujó español. Las métricas native_replacements y restored
   contabilizan dibujos con reemplazo y devolución del búfer.
 
+## Regresión corregida: preparación frente a dibujo (draw-call-v2)
+
+La edición comprobada informó 113 eventos rechazados, cero capturas y
+recursos originales intactos. En la función de expansión se incrementan
+las dos ranuras de argumentos del llamador hasta los terminadores NUL.
+La validación anterior esperaba allí el puntero de inicio y rechazaba las
+frases válidas. El adaptador ahora intercepta ambas llamadas de dibujo
+justo antes de entrar al renderer, cuando se han apilado sus diez
+argumentos nuevos, y restaura en los puntos de retorno ya verificados.
+Valida la geometría exacta del frame, el escenario y el objeto del
+diálogo, los cuatro punteros del objeto y el búfer esperado. No se
+relajan las comprobaciones de memoria ni se restauran parches persistentes.
+
+El diagnóstico agrega `profile=draw-call-v2`, `bound` (búferes
+validados) y `reject_reasons` (contadores por causa, sin textos ni datos
+privados). La prueba x86 de Windows simula el avance de los argumentos
+de expansión y usa los diez argumentos reales de un renderer neutro,
+para ambas rutas, con la misma función de validación que el lanzador.
+
 ## Validación y límites
 
 El CI usa un grafo de escenario sintético y un ejecutable neutro x86 para

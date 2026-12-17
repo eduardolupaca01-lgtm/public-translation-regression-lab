@@ -3,7 +3,7 @@
 package main
 
 // Native dialogue adapter for the verified x86 executable ONLY. Four CPU
-// execution breakpoints bracket the two known text preparation/render calls.
+// execution breakpoints bracket the two verified native renderer calls.
 // A temporary buffer is restored before the original game appends/logs it.
 // No code, resource tables, instructions, choice values or saves are patched.
 import (
@@ -30,11 +30,11 @@ const (
     nativeWX86Breakpoint = 0x4000001f
     nativeWX86SingleStep = 0x4000001e
 )
-var nativeSites = [4]uint32{0x223d2,0x22445,0x221da,0x2223f}
+var nativeSites = [4]uint32{0x22440,0x22445,0x2223a,0x2223f}
 var nativeSignatures = [4][]byte{
-    {0x83,0xc4,0x08,0x8b,0x45,0x0c,0xc7,0x40,0x24,0,0,0,0},
+    {0xe8,0x2b,0xf4,0xff,0xff,0x83,0xc4,0x28},
     {0x83,0xc4,0x28,0x8b,0x4d,0x0c,0x89,0x41,0x2c},
-    {0x83,0xc4,0x08,0x8b,0x4d,0x0c,0x51,0xe8,0x7a,0xda,0xff,0xff},
+    {0xe8,0x31,0xf6,0xff,0xff,0x83,0xc4,0x28},
     {0x83,0xc4,0x28,0x8b,0x4d,0x0c,0x03,0x41,0x2c},
 }
 type nativeWOWContext struct{
@@ -94,20 +94,34 @@ func nativeCheckSites(read liveRead,base uint32)bool{
     }
     return true
 }
-// Return the exact renderer buffer, only from the two verified callers.
-// The append path has a 256-byte local buffer between EBP-0x208 and EBP-0x108.
-func nativeBuffer(read liveRead,ctx uint32,c nativeWOWContext,site int)(uint32,[]byte){
-    if ctx<0x10000||ctx>0xffe00000||c.Ebp<0x10208||c.Ebp>0xfffffff0{return 0,nil}
-    if c.Esp<0x10000||c.Esp>=c.Ebp||c.Ebp-c.Esp>0x300{return 0,nil}
-    args:=read(c.Ebp+8,8)
-    if len(args)!=8||liveU32(args,0)!=ctx||liveU32(args,4)!=ctx+8{return 0,nil}
-    target,cap:=ctx+0x208,260
-    if site==2{target,cap=c.Ebp-0x208,256}else if site!=0{return 0,nil}
-    if livePtr(read,c.Esp)!=target{return 0,nil}
-    raw:=read(target,cap)
-    if len(raw)!=cap{return 0,nil}
-    n:=bytes.IndexByte(raw,0);if n<1||n>255{return 0,nil}
-    return target,raw
+// Bind to the actual DRAW call, before its first instruction. The preceding
+// expansion routine advances its destination and source arguments in-place,
+// so reading the first stack argument after that call returns the END of the
+// string, not its start. The renderer instead receives 10 fresh cdecl args:
+// sprite, text, &object.x, &object.y, width, height, size, ruby size,
+// &object.runs, &object.metrics. Read only the expected buffer, not arbitrary
+// pointers. Exact frame geometry follows the verified two callers.
+func nativeBuffer(read liveRead,ctx uint32,c nativeWOWContext,site int)(uint32,[]byte,string){
+    if ctx<0x10000||ctx>0xffe00000 {return 0,nil,"scenario"}
+    if c.Ebp<0x10254||c.Ebp>0xfffffff0||c.Esp<0x10000||c.Esp>=c.Ebp{return 0,nil,"frame"}
+    target,capacity,frame:=ctx+0x208,260,uint32(0x130)
+    if site==2{target,capacity,frame=c.Ebp-0x208,256,0x254}else if site!=0{return 0,nil,"site"}
+    if c.Ebp-c.Esp!=frame{return 0,nil,"frame"}
+    caller:=read(c.Ebp+8,8)
+    if len(caller)!=8||liveU32(caller,0)!=ctx{return 0,nil,"scenario-argument"}
+    obj:=liveU32(caller,4)
+    if obj!=ctx+8{return 0,nil,"dialogue-object"}
+    args:=read(c.Esp,40)
+    if len(args)!=40{return 0,nil,"draw-arguments"}
+    if liveU32(args,4)!=target{return 0,nil,"draw-text-pointer"}
+    if liveU32(args,8)!=obj+0x3c||liveU32(args,12)!=obj+0x40||
+        liveU32(args,32)!=obj+0x1e8||liveU32(args,36)!=obj+0x1cc{return 0,nil,"draw-object-arguments"}
+    raw:=read(target,capacity)
+    if len(raw)!=capacity{return 0,nil,"buffer-read"}
+    n:=bytes.IndexByte(raw,0)
+    if n==0{return 0,nil,"empty"}
+    if n<0||n>255{return 0,nil,"unterminated"}
+    return target,raw,""
 }
 // PAL's ANSI glyph path maps ASCII to its native font. Use safe Latin
 // transliteration until this exact engine's accented glyphs are verified.
@@ -185,13 +199,15 @@ func (d *nativeDebugger) hit(tid uint32,c nativeWOWContext,site int)error{
     }
     if _,ok:=d.pending[tid];ok{return fmt.Errorf("IA_SOFTPAL_BUFFER_REENTRANTE")}
     if l.palBase==0{
-        if base,ok:=livePalBase(gamePID);ok{l.palBase=base}else{l.status="PAL.dll no verificado";l.unsupported++;l.diagnostic();return nil}
+        if base,ok:=livePalBase(gamePID);ok{l.palBase=base}else{l.reject("pal");return nil}
     }
     l.context=liveContext(l.read,l.palBase,l.script,l.table)
-    addr,original:=nativeBuffer(l.read,l.context,c,site)
-    if addr==0{l.unsupported++;l.status="Contexto de diálogo no verificado";l.diagnostic();return nil}
+    addr,original,reason:=nativeBuffer(l.read,l.context,c,site)
+    if addr==0{l.reject(reason);return nil}
+    l.bound++
+
     end:=bytes.IndexByte(original,0)
-    if !nativeSource(original[:end]){l.unsupported++;l.diagnostic();return nil}
+    if !nativeSource(original[:end]){l.reject("source");return nil}
     translated:=l.request(original[:end])
     if translated==""{l.diagnostic();return nil}
     encoded:=nativeEncode(translated,len(original))

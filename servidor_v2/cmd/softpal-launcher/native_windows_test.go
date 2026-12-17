@@ -36,15 +36,38 @@ func TestSoftpalNativeBufferBinding(t *testing.T){
     write:=func(a uint32,b []byte){for i,v:=range b{mem[a+uint32(i)]=v}}
     read:=func(a uint32,n int)[]byte{b:=make([]byte,n);for i:=range b{b[i]=mem[a+uint32(i)]};return b}
     put:=func(a,v uint32){write(a,[]byte{byte(v),byte(v>>8),byte(v>>16),byte(v>>24)})}
-    ctx:=uint32(0x100000);c:=nativeWOWContext{Ebp:0x200000,Esp:0x1ffef0}
-    put(c.Ebp+8,ctx);put(c.Ebp+12,ctx+8);put(c.Esp,ctx+0x208)
-    write(ctx+0x208,[]byte("Hello\x00"))
-    if a,b:=nativeBuffer(read,ctx,c,0);a!=ctx+0x208||len(b)!=260{t.Fatal("main buffer rejected")}
-    put(c.Esp,c.Ebp-0x208);c.Esp=c.Ebp-0x234;put(c.Esp,c.Ebp-0x208)
-    write(c.Ebp-0x208,[]byte("World\x00"))
-    if a,b:=nativeBuffer(read,ctx,c,2);a!=c.Ebp-0x208||len(b)!=256{t.Fatal("append buffer rejected")}
+    ctx:=uint32(0x100000)
+    c:=nativeWOWContext{Ebp:0x200000}
+    obj:=ctx+8
+    put(c.Ebp+8,ctx);put(c.Ebp+12,obj)
+    setup:=func(site int,target uint32){
+        frame:=uint32(0x130);if site==2{frame=0x254}
+        c.Esp=c.Ebp-frame
+        for i,v:=range []uint32{1,target,obj+0x3c,obj+0x40,640,120,16,8,obj+0x1e8,obj+0x1cc}{
+            put(c.Esp+uint32(i*4),v)
+        }
+    }
+    target:=ctx+0x208
+    write(target,[]byte("Hello\x00"))
+    setup(0,target)
+    if a,b,r:=nativeBuffer(read,ctx,c,0);a!=target||len(b)!=260||r!=""{t.Fatalf("main buffer rejected: %s",r)}
+    // Regression: the expansion routine modifies its arguments. The old
+    // site would see the NUL/end pointer, not the beginning.
+    c.Esp=c.Ebp-0x110;put(c.Esp,target+5)
+    if a,_,r:=nativeBuffer(read,ctx,c,0);a!=0||r!="frame"{t.Fatal("preparation frame accepted as draw frame")}
+    setup(0,target+5)
+    if a,_,r:=nativeBuffer(read,ctx,c,0);a!=0||r!="draw-text-pointer"{t.Fatal("advanced cursor accepted")}
+    setup(0,target);put(c.Esp+8,obj+0x40)
+    if a,_,r:=nativeBuffer(read,ctx,c,0);a!=0||r!="draw-object-arguments"{t.Fatal("foreign draw object accepted")}
+    target=c.Ebp-0x208
+    write(target,[]byte("World\x00"))
+    setup(2,target)
+    if a,b,r:=nativeBuffer(read,ctx,c,2);a!=target||len(b)!=256||r!=""{t.Fatalf("append buffer rejected: %s",r)}
     put(c.Ebp+12,ctx+16)
-    if a,_:=nativeBuffer(read,ctx,c,2);a!=0{t.Fatal("unrelated object accepted")}
+    if a,_,r:=nativeBuffer(read,ctx,c,2);a!=0||r!="dialogue-object"{t.Fatal("unrelated object accepted")}
+    put(c.Ebp+12,obj)
+    write(target,bytes.Repeat([]byte("x"),256))
+    if a,_,r:=nativeBuffer(read,ctx,c,2);a!=0||r!="unterminated"{t.Fatal("unterminated text accepted")}
 }
 
 // Real Windows x64->WOW64 debugger round trip; a neutral x86 program reads
@@ -58,8 +81,8 @@ func TestSoftpalNativeWindowsRoundTrip(t *testing.T){
     p,e:=pe.Open(fixture);if e!=nil{t.Fatal(e)}
     section:=p.Section(".text");if section==nil{p.Close();t.Fatal("fixture text section")}
     code,e:=section.Data();rva:=section.VirtualAddress;p.Close();if e!=nil{t.Fatal(e)}
-    markers:=[2][]byte{{0xb9,0x19,0x23,0x14,0x67},{0xb9,0x1a,0x23,0x14,0x67}}
-    var sites [2]uint32
+    markers:=[4][]byte{{0xb9,0x19,0x23,0x14,0x67},{0xb9,0x1a,0x23,0x14,0x67},{0xb9,0x1b,0x23,0x14,0x67},{0xb9,0x1c,0x23,0x14,0x67}}
+    var sites [4]uint32
     for i,m:=range markers{
         at:=bytes.Index(code,m)
         if at<0||bytes.Count(code,m)!=1{t.Fatal("fixture marker not unique")}
@@ -83,7 +106,7 @@ func TestSoftpalNativeWindowsRoundTrip(t *testing.T){
         thread:=nativeThread(tid);if thread==0{return}
         defer kernel32.NewProc("CloseHandle").Call(thread)
         c,ok:=nativeGet(thread);if !ok{return}
-        c.DR[0]=base+sites[0];c.DR[1]=base+sites[1];c.DR7=(c.DR7&0xff00)|5;c.DR6&^=0xf
+        for i,site:=range sites{c.DR[i]=base+site};c.DR7=(c.DR7&0xff00)|0x55;c.DR6&^=0xf
         nativeSet(thread,&c)
     }
     var original []byte
@@ -109,11 +132,20 @@ func TestSoftpalNativeWindowsRoundTrip(t *testing.T){
                 if h==0{t.Fatal("fixture thread")}
                 c,ok:=nativeGet(h)
                 if !ok{t.Fatal("fixture context")}
-                if c.Eip==base+sites[0]&&c.DR6&1!=0{
-                    buffer=c.Eax;original=l.read(buffer,6)
-                    if string(original)!="Hello\x00"||!l.write(buffer,[]byte("Salve\x00")){t.Fatal("fixture substitute")}
+                site:=-1
+                for i,rva:=range sites{if c.Eip==base+rva&&c.DR6&(1<<uint(i))!=0{site=i;break}}
+                if site==0||site==2{
+                    ctx:=livePtr(l.read,c.Ebp+8)
+                    var originalFull []byte
+                    var reason string
+                    buffer,originalFull,reason=nativeBuffer(l.read,ctx,c,site)
+                    if reason!=""{t.Fatalf("real x86 draw frame rejected: %s (site=%d)",reason,site)}
+                    expected,replacement:="Hello\x00","Salve\x00"
+                    if site==2{expected,replacement="World\x00","Mundo\x00"}
+                    original=append([]byte(nil),originalFull[:len(replacement)]...)
+                    if string(original)!=expected||!l.write(buffer,[]byte(replacement)){t.Fatal("fixture substitute")}
                     hits++
-                }else if c.Eip==base+sites[1]&&c.DR6&2!=0{
+                }else if site==1||site==3{
                     if !l.write(buffer,original){t.Fatal("fixture restore")}
                     hits++
                 }else{status=nativeUnhandled}
@@ -124,7 +156,7 @@ func TestSoftpalNativeWindowsRoundTrip(t *testing.T){
         if ok,_,err:=kernel32.NewProc("ContinueDebugEvent").Call(uintptr(ev.PID),uintptr(ev.TID),status);ok==0{t.Fatal(err)}
         if ev.Code==5{
             e:=child.Wait();exited=true
-            if e!=nil||hits!=2{t.Fatalf("native render/restore fixture: hits=%d, exit=%v",hits,e)}
+            if e!=nil||hits!=4{t.Fatalf("native render/restore fixture: hits=%d, exit=%v",hits,e)}
             return
         }
     }

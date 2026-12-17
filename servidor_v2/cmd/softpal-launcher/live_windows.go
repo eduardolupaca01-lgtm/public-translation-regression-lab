@@ -114,7 +114,8 @@ type liveSession struct{
     handle uintptr
     palBase,context uint32
     script,table []byte
-    captured,translated,shown,failed,restored,timedOut,unsupported int
+    captured,translated,shown,failed,restored,timedOut,unsupported,bound int
+    rejects map[string]int
     status,nativeFiles string
 }
 var live *liveSession
@@ -155,9 +156,17 @@ func liveJSON(path string,value any)error{
 func (l *liveSession) close(){
     if l.handle!=0{kernel32.NewProc("CloseHandle").Call(l.handle);l.handle=0}
 }
+func (l *liveSession) reject(reason string){
+    l.unsupported++
+    if l.rejects==nil{l.rejects=map[string]int{}}
+    l.rejects[reason]++
+    l.status="Diálogo no sustituido ("+reason+")"
+    l.diagnostic()
+}
 func (l *liveSession) diagnostic(){
     _=liveJSON(filepath.Join(sideDir,"batch","live.status.json"),map[string]any{
-        "schema":"ia-softpal-live-status-v1","mode":"native-dialogue","captured":l.captured,
+        "schema":"ia-softpal-live-status-v1","mode":"native-dialogue","profile":"draw-call-v2","captured":l.captured,
+        "bound":l.bound,"reject_reasons":l.rejects,
         "translated_results":l.translated,"native_replacements":l.shown,"restored":l.restored,
         "failed":l.failed,"timeouts":l.timedOut,"unsupported":l.unsupported,
         "status":l.status,"pal_verified":l.palBase!=0,"scenario_verified":l.context!=0,"native_files":l.nativeFiles})
