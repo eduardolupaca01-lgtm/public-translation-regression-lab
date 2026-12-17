@@ -268,6 +268,15 @@ func softpalWorkerExe()(string,error){
     }
     return executable,nil
 }
+func iaSafeSoftpalCode(value string)string{
+    if strings.HasPrefix(value,"IA_SOFTPAL_")&&len(value)<=90{
+        for _,r:=range value{
+            if (r<'A'||r>'Z')&&(r<'0'||r>'9')&&r!='_'{return "IA_SOFTPAL_CACHE_ERROR"}
+        }
+        return value
+    }
+    return "IA_SOFTPAL_CACHE_ERROR"
+}
 func softpalCacheFailure(status string)string{
     info,e:=os.Lstat(status)
     if e!=nil||!info.Mode().IsRegular()||info.Size()>1024{return ""}
@@ -286,42 +295,104 @@ func softpalCacheFailure(status string)string{
     }
     return record.Code
 }
-func applyExistingCache(root string)error{
+func writeSoftpalCacheCode(code string){
+    if !strings.HasPrefix(code,"IA_SOFTPAL_")||len(code)>90{return}
     status:=filepath.Join(sideDir,"batch","cache.status")
-    if info,e:=os.Lstat(status);e==nil{
-        if !info.Mode().IsRegular()||info.Size()>1024{
-            return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_AJENO")
+    payload,_:=json.Marshal(map[string]string{
+        "schema":"ia-traductora-startup-v1","code":code,
+    })
+    temp:=status+".tmp"
+    if e:=os.WriteFile(temp,payload,0600);e==nil{
+        _=os.Rename(temp,status)
+    }
+}
+func applyExistingCache(root string,required bool)error{
+    batch:=filepath.Join(sideDir,"batch")
+    status:=filepath.Join(batch,"cache.status")
+    resultPath:=filepath.Join(batch,"cache.result.json")
+    for _,path:=range []string{status,resultPath}{
+        if info,e:=os.Lstat(path);e==nil{
+            if !info.Mode().IsRegular()||info.Size()>4096{
+                return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_AJENO")
+            }
+            if e:=os.Remove(path);e!=nil{
+                return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_NO_REINICIADO")
+            }
+        }else if !os.IsNotExist(e){
+            return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_INVALIDO")
         }
-        if e:=os.Remove(status);e!=nil{
-            return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_NO_REINICIADO")
-        }
-    }else if !os.IsNotExist(e){
-        return fmt.Errorf("IA_SOFTPAL_CACHE_ESTADO_INVALIDO")
     }
     filename:=filepath.Join(sideDir,"cache","translation-memory-v2.sqlite3")
     info,e:=os.Lstat(filename)
-    if os.IsNotExist(e){return nil}
+    if os.IsNotExist(e){
+        if required{
+            writeSoftpalCacheCode("IA_SOFTPAL_CACHE_NO_ENCONTRADA_AL_CERRAR")
+            return fmt.Errorf("IA_SOFTPAL_CACHE_NO_ENCONTRADA_AL_CERRAR")
+        }
+        return nil
+    }
     if e!=nil||!info.Mode().IsRegular()||info.Size()>32<<20{
+        writeSoftpalCacheCode("IA_SOFTPAL_CACHE_INVALIDA")
         return fmt.Errorf("IA_SOFTPAL_CACHE_INVALIDA")
     }
     worker,e:=softpalWorkerExe()
-    if e!=nil{return e}
+    if e!=nil{writeSoftpalCacheCode("IA_SOFTPAL_TRABAJADOR_NO_INSTALADO");return e}
     log,e:=softpalLog()
-    if e!=nil{return e}
+    if e!=nil{writeSoftpalCacheCode("IA_SOFTPAL_LOG_INVALIDO");return e}
     cmd:=softpalWorkerCommand(worker,"--softpal-cache-root",root,
         "--diagnostic-file",status)
     cmd.Stdout,cmd.Stderr=log,log
     job,e:=startSoftpalJob(cmd,log)
-    if e!=nil{return fmt.Errorf("IA_SOFTPAL_CACHE_NO_INICIA")}
-    // This is a cache-only, bounded read/verification, NOT a neural
-    // translation batch. Allow PyInstaller cold extraction on slow HDDs.
-    completed:=job.finish(25*time.Second)
-    if !completed{return fmt.Errorf("IA_SOFTPAL_CACHE_TIEMPO_AGOTADO")}
+    if e!=nil{writeSoftpalCacheCode("IA_SOFTPAL_CACHE_NO_INICIA");return fmt.Errorf("IA_SOFTPAL_CACHE_NO_INICIA")}
+    completed:=job.finish(30*time.Second)
+    if !completed{
+        writeSoftpalCacheCode("IA_SOFTPAL_CACHE_TIEMPO_AGOTADO")
+        return fmt.Errorf("IA_SOFTPAL_CACHE_TIEMPO_AGOTADO")
+    }
     if job.exitErr!=nil{
         if code:=softpalCacheFailure(status);code!=""{
             return fmt.Errorf("%s",code)
         }
+        writeSoftpalCacheCode("IA_SOFTPAL_CACHE_ERROR")
         return fmt.Errorf("IA_SOFTPAL_CACHE_ERROR")
+    }
+    code:=softpalCacheFailure(status)
+    if code!="IA_SOFTPAL_CACHE_LISTO"{
+        writeSoftpalCacheCode("IA_SOFTPAL_CACHE_DIAGNOSTICO_FALTANTE")
+        return fmt.Errorf("IA_SOFTPAL_CACHE_DIAGNOSTICO_FALTANTE")
+    }
+    raw,e:=os.ReadFile(resultPath)
+    if e!=nil||len(raw)>4096{
+        writeSoftpalCacheCode("IA_SOFTPAL_CACHE_RESULTADO_FALTANTE")
+        return fmt.Errorf("IA_SOFTPAL_CACHE_RESULTADO_FALTANTE")
+    }
+    var report struct{
+        Schema string `json:"schema"`
+        Applied int `json:"applied"`
+        CacheRows int `json:"cache_rows"`
+        Entries int `json:"entries"`
+        Reason string `json:"reason"`
+    }
+    if json.Unmarshal(raw,&report)!=nil||
+        report.Schema!="ia-softpal-cache-result-v1"||
+        report.Applied<0||report.CacheRows<0||report.Entries<1||
+        report.Applied>report.Entries||len(report.Reason)>64{
+        writeSoftpalCacheCode("IA_SOFTPAL_CACHE_RESULTADO_INVALIDO")
+        return fmt.Errorf("IA_SOFTPAL_CACHE_RESULTADO_INVALIDO")
+    }
+    if required&&report.Applied==0{
+        code:="IA_SOFTPAL_CACHE_SIN_TRADUCCIONES_APLICABLES"
+        if report.CacheRows==0{code="IA_SOFTPAL_CACHE_MEMORIA_VACIA"}
+        writeSoftpalCacheCode(code)
+        return fmt.Errorf("%s",code)
+    }
+    if report.Applied>0{
+        rc,_,err:=verify(root)
+        if err!=nil{return err}
+        if rc.State!="installed"||rc.Translated!=report.Applied{
+            writeSoftpalCacheCode("IA_SOFTPAL_CACHE_RECIBO_NO_COINCIDE")
+            return fmt.Errorf("IA_SOFTPAL_CACHE_RECIBO_NO_COINCIDE")
+        }
     }
     return nil
 }
@@ -449,14 +520,14 @@ func run()error{
     var worker *softpalJob
     defer func(){
         if locked{releaseMutex()}
-        if worker!=nil{worker.finish(350*time.Millisecond)}
+        if worker!=nil{worker.finish(8*time.Second)}
     }()
     sideDir=filepath.Join(root,"IA Traductora",".local","SoftPAL")
     sourceGame=game
     // A cache-only reader is fast: no OPUS models load and no new sentences
     // are translated here. It allows saved Spanish, including the intro,
     // to appear in the native SoftPAL boxes before the game starts.
-    if e:=applyExistingCache(root);e!=nil{
+    if e:=applyExistingCache(root,false);e!=nil{
         // Never run the game if an interrupted cache commit left the receipt
         // at "prepared" or the pair of original files changed.
         if _,_,check:=verify(root);check!=nil{return check}
@@ -525,7 +596,17 @@ func run()error{
     // model/SQLite file handles so the user can delete the folder.
     releaseMutex()
     locked=false
-    if worker!=nil {worker.finish(350*time.Millisecond)}
+    if worker!=nil {
+        // Wait for the session-bound OPUS process to close SQLite cleanly.
+        // It stops as soon as the original game process exits.
+        worker.finish(8*time.Second)
+    }
+    // Publish the phrases learned in this session after the game has closed.
+    // This is a cache-only operation: no neural inference and no live game
+    // files are touched while the game owns its scenario resources.
+    if e:=applyExistingCache(root,true);e!=nil{
+        writeSoftpalCacheCode(iaSafeSoftpalCode(e.Error()))
+    }
     return nil
 }
 func main(){
