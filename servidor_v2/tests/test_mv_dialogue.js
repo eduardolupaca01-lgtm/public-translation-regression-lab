@@ -12,7 +12,7 @@ r42Notice.selfTest();
 
 function fixture(translationDelay=0,options={}){
     const posts=[],delivered=[],batches=[],jsonParseSizes=options.jsonParseSizes||[],state=options.fsState||{files:{},dirs:{}};
-    const read=state.files,dirs=state.dirs;
+    const read=state.files,dirs=state.dirs,completedReads=new Set();
     const source=fs.readFileSync(
         path.join(__dirname,"..","plugin","IATraductora.js"),"utf8");
     const root=options.root||path.join("/tmp","servidor-qa-juego-日本語");
@@ -54,7 +54,7 @@ function fixture(translationDelay=0,options={}){
         readFileSync(p){if(!(p in read))throw Error("missing");return read[p];},
         readdir(p,callback){
             setTimeout(()=>callback(null,Array.from(new Set(Object.keys(read).concat(Object.keys(dirs)).filter(k=>path.dirname(k)===p)
-                .map(k=>path.basename(k))))),0);
+                .map(k=>path.basename(k))))),p===path.join(content,"data")?(options.inventoryReadDelay||0):0);
         },
         readFile(p,encoding,callback){
             setTimeout(()=>{
@@ -63,6 +63,7 @@ function fixture(translationDelay=0,options={}){
                     callback(e);return;
                 }
                 callback(null,read[p]);
+                completedReads.add(p);
             },p.endsWith(".jsonl")?(options.cacheReadDelay||0):0);
         },
         appendFile(p,value,opts,callback){
@@ -277,7 +278,8 @@ function fixture(translationDelay=0,options={}){
     if(persistent)context.PluginManager={parameters(name){return name==="IATraductora"?{iaHalvaRoot:persistent}:{};}};
     if(options.configure)options.configure(context);
     vm.runInNewContext(source,context,{filename:"IATraductora.js"});
-    return {context,posts,delivered,batches,$gameMessage,jsonParseSizes,spawnCount:()=>spawnCount};
+    return {context,posts,delivered,batches,$gameMessage,jsonParseSizes,
+        readCompleted:p=>completedReads.has(p),spawnCount:()=>spawnCount};
 }
 const wait=t=>new Promise(resolve=>setTimeout(resolve,t));
 
@@ -1251,7 +1253,8 @@ async function testR4P5QuestOverrideAndCaptionAlias(){
         {name:"GALV_TimedMessagePopups",status:true,parameters:{}}
     ];
     const before=JSON.stringify(plugins);
-    const f=fixture(2,{fsState:state,plugins,disconnected:true,configure(c){
+    const f=fixture(2,{fsState:state,plugins,disconnected:true,testHooks:true,
+        inventoryReadDelay:280,cacheReadDelay:40,configure(c){
         c.Window_Base.prototype.convertEscapeCharacters=function(v){return v;};
         function Window_QuestData(){this.initialize(0,0,600,500);}
         Window_QuestData.prototype=Object.create(c.Window_Base.prototype);
@@ -1276,7 +1279,20 @@ async function testR4P5QuestOverrideAndCaptionAlias(){
         };
         c.Game_Interpreter=Game_Interpreter;
     }});
-    await wait(100);
+    // The cache and authored quest metadata are independent asynchronous
+    // reads. A fixed 100 ms sleep can restore the title and description but
+    // draw the location before its typed metadata is registered (CI load).
+    // Make that ordering deterministic and wait for both real prerequisites,
+    // with a bounded failure. The assertions below still check the very first
+    // native paint; no extra draw or translation request manufactures a hit.
+    const probe=f.context.window.__IA_TRADUCTORA_TEST__;
+    const journal=path.join(folder,"translations-ja-en-es-v2.jsonl");
+    const deadline=Date.now()+5000;
+    while(Date.now()<deadline&&(!f.readCompleted(journal)||!probe.done()||
+        !probe.has("en","Castle Westbridge")))await wait(20);
+    assert.ok(f.readCompleted(journal),"warm quest cache was not read");
+    assert.ok(probe.done(),"quest inventory did not finish");
+    assert.ok(probe.has("en","Castle Westbridge"),"typed location metadata was not inventoried");
     const c=f.context,scene=new c.Scene_Map();c.SceneManager._scene=scene;
     const w=new c.window.Window_QuestData();
     const original="\\c[15]<WordWrap>\\{"+questTitle+"\\}\\n<br>From: Baroness\\n<br>Location: Castle Westbridge\\n<br>Description:\\n<br>"+desc+"\\c[0]";
