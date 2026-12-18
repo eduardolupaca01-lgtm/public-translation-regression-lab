@@ -35,7 +35,7 @@ type install struct{ Schema string `json:"schema"`;Profile string `json:"profile
 func main(){
  path,e:=os.Executable();if e!=nil{return};root:=filepath.Dir(path)
  raw,e:=os.ReadFile(filepath.Join(root,receipt));var rc install
- if e!=nil||len(raw)>65536||json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-catsystem2-install-v1"||rc.Profile!=nativeProfile||filepath.Base(rc.GameEXE)!=rc.GameEXE||rc.GameSHA!="c638df3e1b0f27ed726e77f5c094e92d8bd54ae366b3814383a86466b2ba46dd"||digest(filepath.Join(root,rc.GameEXE))!=rc.GameSHA||digest(path)!=rc.LauncherSHA{msg("IA_CATSYSTEM2_INSTALACION_NO_VERIFICADA",0x10);return}
+ if e!=nil||len(raw)>65536||json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-catsystem2-install-v1"||rc.Profile!=sceneProfile||filepath.Base(rc.GameEXE)!=rc.GameEXE||rc.GameSHA!="c638df3e1b0f27ed726e77f5c094e92d8bd54ae366b3814383a86466b2ba46dd"||digest(filepath.Join(root,rc.GameEXE))!=rc.GameSHA||digest(path)!=rc.LauncherSHA{msg("IA_CATSYSTEM2_INSTALACION_NO_VERIFICADA",0x10);return}
  engine:=filepath.Join(root,filepath.FromSlash(side),"engine")
  worker:=filepath.Join(engine,"IATraductora.exe")
  if len(rc.EngineFiles)<2||digest(worker)==""{msg("IA_CATSYSTEM2_WORKER_NO_VERIFICADO",0x10);return}
@@ -57,22 +57,23 @@ func launchNative(root string,rc install,worker string)error{
  defer os.RemoveAll(ipc)
  jsonFile(filepath.Join(ipc,"owner.json"),map[string]any{"schema":"ia-catsystem2-live-owner-v1","pid":os.Getpid()})
  diag:=filepath.Join(folder,"worker.json")
- cmd:=exec.Command(worker,"--catsystem2-root",root,"--catsystem2-action","live","--catsystem2-live-session",name,"--diagnostic-file",diag)
+ cmd:=exec.Command(worker,"--catsystem2-root",root,"--catsystem2-action","auto","--catsystem2-live-session",name,"--diagnostic-file",diag)
  cmd.Dir=root;cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
  if e:=cmd.Start();e!=nil{return e}
  done:=make(chan error,1);go func(){done<-cmd.Wait();close(done)}()
  defer func(){
-  _=os.WriteFile(filepath.Join(ipc,"stop"),nil,0600)
-  select{case <-done:case <-time.After(3*time.Second):_ =cmd.Process.Kill();<-done}
+  if _,e:=os.Stat(filepath.Join(ipc,"stop.json"));os.IsNotExist(e){jsonFile(filepath.Join(ipc,"stop.json"),map[string]bool{"normal":false})}
+  select{case <-done:case <-time.After(45*time.Second):_ =cmd.Process.Kill();<-done}
  }()
- deadline:=time.Now().Add(60*time.Second)
- var ready struct{Schema,Profile string;Eligible,Unsupported int}
+ d:=&debugger{ipc:ipc,folder:folder}
+ d.initBadge();defer d.closeBadge()
+ deadline:=time.Now().Add(180*time.Second)
+ var ready sceneReady
  for{
   select{case <-done:return catError("IA_CATSYSTEM2_WORKER_NO_LISTO");default:}
-  b,e:=os.ReadFile(filepath.Join(ipc,"ready.json"))
-  if e==nil&&len(b)<4096&&json.Unmarshal(b,&ready)==nil&&ready.Schema=="ia-catsystem2-live-ready-v1"&&ready.Profile==nativeProfile&&ready.Eligible>0{break}
+  if readJSON(filepath.Join(ipc,"ready.json"),4096,&ready)&&ready.Schema=="ia-catsystem2-auto-ready-v2"&&ready.Profile==sceneProfile&&ready.Eligible>0&&ready.Applied>=0&&ready.Applied<=ready.Eligible&&(ready.Applied==0||validID(ready.PatchSHA)){break}
   if time.Now().After(deadline){return catError("IA_CATSYSTEM2_INDICE_NO_LISTO")}
-  time.Sleep(40*time.Millisecond)
+  d.pump();time.Sleep(40*time.Millisecond)
  }
- return debugGame(root,rc,ipc,folder,ready.Eligible,ready.Unsupported,done)
+ return debugGame(root,rc,d,ready)
 }

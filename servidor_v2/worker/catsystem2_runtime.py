@@ -65,7 +65,7 @@ def hash_file(path):
 def installed(root, engine):
     side=safe_directory(root,SIDE)
     rc=load_json(root/INSTALL)
-    if rc.get("schema")!="ia-catsystem2-install-v1" or rc.get("profile") not in (PROFILE,LIVE_PROFILE):bad("RECIBO_INVALIDO")
+    if rc.get("schema")!="ia-catsystem2-install-v1" or rc.get("profile") not in (PROFILE,LIVE_PROFILE,"kif-scene-v2"):bad("RECIBO_INVALIDO")
     name=rc.get("game_exe")
     if not isinstance(name,str) or Path(name).name!=name or not name.lower().endswith(".exe"):bad("RECIBO_INVALIDO")
     exe=root/name
@@ -279,6 +279,9 @@ def prepare(root,side,exe,engine,model_factory,memory_factory,quality,*,budget=0
 def run(root,engine,action,model_factory,memory_factory,quality,session=None):
     root=root.resolve(strict=True);side,exe=installed(root,engine)
     with locked(side):
+        if action=="auto":
+            from catsystem2_auto import auto_session
+            auto_session(root,side,exe,engine,session,model_factory,memory_factory,quality);return
         if action=="live":
             live_session(root,side,exe,engine,session,model_factory,memory_factory,quality);return
         if action=="restore":restore(root,side,exe);return

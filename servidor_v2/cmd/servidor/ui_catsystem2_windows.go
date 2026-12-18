@@ -23,7 +23,7 @@ func iaCreateCatControls(ui *iaUI){
  ui.catLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.catStatus=iaControl(h,"STATIC","Motor 12 · CatSystem2 · traducción OPUS dentro del juego",0,230,664,773,39,0)
  ui.catRestore=iaControl(h,"BUTTON","Restaurar CatSystem2",0,501,710,274,36,iaCmdCatRestore)
- iaCatLog(ui,"[IA_CATSYSTEM2] Motor 12. Instala o actualiza IA Traductora. Abre CatSystem2 IA.exe para traducir el diálogo nativo por OPUS; archivos originales y partidas conservados. F10 muestra el diagnóstico. Perfil native-string-v1.")
+ iaCatLog(ui,"[IA_CATSYSTEM2] Motor 12. Instala o actualiza IA Traductora. Abre CatSystem2 IA.exe: inicio automático CST/KIF y OPUS por escenas. Sin subtítulos externos ni preparación desde Servidor. Archivos originales y partidas conservados. F10 muestra el diagnóstico. Perfil kif-scene-v2.")
  iaRefreshCat(ui)
 }
 func iaCatLog(ui *iaUI,s string){
@@ -47,7 +47,7 @@ func iaCatSelect(ui *iaUI){
  if e!=nil{iaCatLog(ui,"["+iaSafeInstallCode(e.Error())+"]");iaSet(ui.catStatus,"Motor o archivos no reconocidos.");iaRefreshCat(ui);return}
  ui.catFile=profile.Executable;ui.catReady=profile.Verified
  rc,e:=catVerifyInstall(profile.Root);ui.catInstalled=e==nil
- if ui.catInstalled{ui.catReady=rc.Profile==catLegacyProfile}
+ if ui.catInstalled{ui.catReady=rc.Profile!=catProfile}
  iaSet(ui.catInput,p);iaCatLog(ui,"[IA_CATSYSTEM2_DETECTADO] "+profile.summary())
  if !profile.Verified{iaSet(ui.catStatus,"CatSystem2 detectado, pero la edición no está certificada. No se instalará.")}
  if profile.Verified&&!ui.catInstalled{iaSet(ui.catStatus,"Edición reconocida. Lista para instalar el traductor.")}
@@ -107,7 +107,7 @@ func iaCatStart(ui *iaUI,action string){
 }
 func iaCatFinish(ui *iaUI){
  ui.mu.Lock();r:=ui.catResult;ui.catResult="";ui.mu.Unlock()
- ui.busy=false;rc,e:=catVerifyInstall(filepath.Dir(ui.catFile));ui.catInstalled=e==nil;ui.catReady=!ui.catInstalled||rc.Profile==catLegacyProfile
+ ui.busy=false;rc,e:=catVerifyInstall(filepath.Dir(ui.catFile));ui.catInstalled=e==nil;ui.catReady=!ui.catInstalled||rc.Profile!=catProfile
  iaCatLog(ui,"["+r+"]");iaRefreshCat(ui);iaCatStatus(ui)
  switch r{
  case "IA_CATSYSTEM2_INSTALADO":iaSet(ui.catStatus,"Instalación lista. Abre CatSystem2 IA.exe; F10: diagnóstico.")

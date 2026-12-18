@@ -10,7 +10,6 @@ import (
  "os"
  "path/filepath"
  "syscall"
- "strings"
  "time"
  "unsafe"
 )
@@ -20,10 +19,12 @@ const (
  catContinue=0x10002
  catUnhandled=0x80010001
 )
-var sites=[2]uint32{0x1111e0,0x111212}
-var signatures=[2][]byte{
- {0xbe,0xd8,0xd6,0x89,0x00,0x8b,0xc8,0x2b,0xf0,0x8d,0xa4,0x24,0,0,0,0},
- {0xb8,2,0,0,0,0x5e,0xc2,0x10,0},
+// Exact parser and both verified return sites, not the short string copier.
+var sites=[3]uint32{0x1b8580,0x1b8158,0x1b824e}
+var signatures=[3][]byte{
+ {0x56,0x57,0x8b,0x7c,0x24,0x0c,0x8b,0xf1,0x85,0xff,0x75,0x07},
+ {0x8b,0xf8,0x85,0xff,0x75,0x1c},
+ {0x8b,0xd8,0x85,0xdb,0x75,0x1c},
 }
 type wowContext struct{
  Flags uint32
@@ -36,31 +37,41 @@ type wowContext struct{
  Extended [512]byte
 }
 type debugEvent struct{Code,PID,TID uint32;_ uint32;Data [160]byte}
-type pendingWrite struct{address uint32; data []byte}
+type pendingScene struct{remote,stack,ret,instance uint32;original []byte;applied int}
 type liveStatus struct{
  Schema string `json:"schema"`
  Profile string `json:"profile"`
  State string `json:"state"`
  Status string `json:"status"`
  Eligible int `json:"eligible"`
- Captured int `json:"captured"`
- Translated int `json:"translated"`
- Applied int `json:"native_replacements"`
- Deferred int `json:"deferred"`
- Unsupported int `json:"unsupported"`
- TooLong int `json:"capacity_rejected"`
+ StartApplied int `json:"applied_at_start"`
+ Loaded int `json:"scenes_loaded"`
+ NativeScenes int `json:"native_scenes"`
+ NativeRecords int `json:"native_records"`
+ Pending int `json:"scenes_pending"`
+ Unrecognized int `json:"unrecognized_scenes"`
  Failed int `json:"failed"`
  Verified bool `json:"native_verified"`
+}
+type autoProgress struct{
+ State string
+ Eligible,Cached int
+ InitialReady int `json:"initial_ready"`
+ InitialTarget int `json:"initial_target"`
+ New int `json:"new_segments"`
+ Rejected int `json:"rejected_segments"`
+ OPError bool `json:"op_error"`
 }
 type debugger struct{
  handle uintptr;pid,base uint32
  ipc,folder string
- done <-chan error
  status liveStatus
- known,unsupported,requested map[string]bool
- pending map[uint32]pendingWrite
+ mapping map[string]sceneEntry
+ pending map[uint32]pendingScene
+ retry map[uint32]bool
  initial,wxinitial bool
- lastTimeout time.Time
+ progress autoProgress
+ lastProgress time.Time
 }
 func getContext(h uintptr)(wowContext,bool){
  c:=wowContext{Flags:0x10017} // CONTROL | INTEGER | DEBUG_REGISTERS
@@ -78,11 +89,11 @@ func (d *debugger) arm(tid uint32)bool{
  c,ok:=getContext(h);if !ok{return false}
  for i,rva:=range sites{if c.DR7&(3<<uint(2*i))!=0&&c.DR[i]!=d.base+rva{return false}}
  for i,rva:=range sites{c.DR[i]=d.base+rva}
- c.DR7=(c.DR7&^uint32(0x00ff000f))|5;c.DR6&^=3
+ c.DR7=(c.DR7&^uint32(0x0fff003f))|0x15;c.DR6&^=7
  return setContext(h,&c)
 }
 func (d *debugger) read(addr uint32,n int)[]byte{
- if addr<0x10000||n<1||n>maxSource+1||uint64(addr)+uint64(n)>1<<32{return nil}
+ if addr<0x10000||n<1||n>maxScene+16||uint64(addr)+uint64(n)>1<<32{return nil}
  b:=make([]byte,n);var got uintptr
  ok,_,_:=kernel32.NewProc("ReadProcessMemory").Call(d.handle,uintptr(addr),uintptr(unsafe.Pointer(&b[0])),uintptr(n),uintptr(unsafe.Pointer(&got)))
  if ok==0||got!=uintptr(n){return nil};return b
@@ -104,6 +115,7 @@ func (d *debugger) writable(addr uint32,n int)bool{
  return ok==unsafe.Sizeof(m)&&m.State==0x1000&&(m.Protect==4||m.Protect==8)&&uintptr(addr)>=m.Base&&uintptr(addr)+uintptr(n)<=m.Base+m.RegionSize
 }
 func (d *debugger) write(addr uint32,b []byte)bool{
+ if len(b)==0{return false}
  var n uintptr
  ok,_,_:=kernel32.NewProc("WriteProcessMemory").Call(d.handle,uintptr(addr),uintptr(unsafe.Pointer(&b[0])),uintptr(len(b)),uintptr(unsafe.Pointer(&n)))
  return ok!=0&&n==uintptr(len(b))&&bytes.Equal(d.read(addr,len(b)),b)
@@ -113,38 +125,72 @@ func jsonFile(path string,v any){
  temp:=path+".tmp";if os.WriteFile(temp,b,0600)==nil{_ =os.Rename(temp,path)}
 }
 func (d *debugger) report(){jsonFile(filepath.Join(d.folder,"live-status.json"),d.status)}
-type liveResult struct{Schema,ID,Status,Reason,Hex string}
-func (d *debugger) result(path,id string)(liveResult,bool){
- var r liveResult
- b,e:=os.ReadFile(path);if e!=nil||len(b)>16384||json.Unmarshal(b,&r)!=nil||r.Schema!="ia-catsystem2-live-result-v1"||r.ID!=id{return r,false}
- return r,r.Status=="translated"||r.Status=="original"
+func readJSON(path string,limit int,v any)bool{
+ st,e:=os.Lstat(path);if e!=nil||!st.Mode().IsRegular()||st.Size()>int64(limit){return false}
+ b,e:=os.ReadFile(path);return e==nil&&len(b)<=limit&&json.Unmarshal(b,v)==nil
 }
-func (d *debugger) translate(raw []byte)[]byte{
- id:=sourceID(raw);if !d.known[id]{return nil};d.status.Captured++;result:=filepath.Join(d.ipc,"result-"+id+".json")
- r,ok:=d.result(result,id)
- if !ok{
-  if d.requested[id]{d.status.Deferred++;return nil}
-  d.requested[id]=true
-  // A single bounded wait for an active line, never an entire scene/model.
-  req:=filepath.Join(d.ipc,"request-"+id+".json")
-  jsonFile(req,map[string]string{"schema":"ia-catsystem2-live-request-v1","id":id})
-  if time.Since(d.lastTimeout)<3*time.Second{d.status.Deferred++;return nil}
-  deadline:=time.Now().Add(900*time.Millisecond)
-  for !ok&&time.Now().Before(deadline){
-   select{case <-d.done:d.status.Failed++;d.status.Status="OPUS no disponible";return nil;default:}
-   d.pump();time.Sleep(15*time.Millisecond);r,ok=d.result(result,id)
-  }
+func (d *debugger) release(addr uint32){
+ if addr!=0{kernel32.NewProc("VirtualFreeEx").Call(d.handle,uintptr(addr),0,0x8000)}
+}
+func (d *debugger) redirect(c *wowContext,original,blob []byte,applied int)(pendingScene,error){
+ var p pendingScene
+ if len(original)!=12||!validSceneBlob(blob){return p,nil}
+ addr,_,_:=kernel32.NewProc("VirtualAllocEx").Call(d.handle,0,uintptr(len(blob)),0x3000,4)
+ if addr==0{return p,nil}
+ if addr>0xffffffff{kernel32.NewProc("VirtualFreeEx").Call(d.handle,addr,0,0x8000);return p,nil}
+ remote:=uint32(addr)
+ args:=sceneArguments(remote,len(blob))
+ if args==nil||!d.write(remote,blob){d.release(remote);return p,nil}
+ // Only the two verified parser arguments are replaced. The caller still
+ // owns its original pointer. The engine allocates its own decoded scene.
+ if !d.write(c.Esp+4,args){
+  d.release(remote)
+  if !d.write(c.Esp+4,original[4:]){return p,catError("IA_CATSYSTEM2_RESTAURACION_FALLO")}
+  return p,nil
  }
- if !ok{d.lastTimeout=time.Now();d.status.Deferred++;d.status.Status="OPUS: pendiente; original conservado";return nil}
- if r.Status!="translated"{
-  switch r.Reason{case "not-dialogue":d.status.Unsupported++;return nil
-  case "native-capacity":d.status.TooLong++;d.status.Status="Texto mayor que el bufer nativo"
-  default:d.status.Failed++;d.status.Status="OPUS: original conservado"}
+ return pendingScene{remote:remote,stack:c.Esp,ret:binary.LittleEndian.Uint32(original),instance:c.Ecx,original:original,applied:applied},nil
+}
+func (d *debugger) loadScene(tid uint32,c *wowContext)error{
+ if d.retry[tid]{delete(d.retry,tid);return nil}
+ if _,ok:=d.pending[tid];ok{return catError("IA_CATSYSTEM2_PARSER_REENTRANTE")}
+ original:=d.read(c.Esp,12);if len(original)!=12{return nil}
+ ret,ptr,n:=binary.LittleEndian.Uint32(original),binary.LittleEndian.Uint32(original[4:]),binary.LittleEndian.Uint32(original[8:])
+ if (ret!=d.base+sites[1]&&ret!=d.base+sites[2])||ptr<0x10008||n<32||n>maxScene+16{return nil}
+ raw:=d.read(ptr-8,int(n));if !validSceneBlob(raw){d.status.Unrecognized++;return nil}
+ entry,ok:=d.mapping[sourceID(raw)];if !ok{d.status.Unrecognized++;return nil}
+ d.status.Loaded++
+ jsonFile(filepath.Join(d.ipc,"active.json"),map[string]string{"id":entry.ID})
+ var r sceneResult
+ if !readJSON(filepath.Join(d.ipc,"result-"+entry.ID+".json"),4096,&r)||r.ID!=entry.ID||!validID(r.SHA256)||r.Applied<=entry.Applied||r.Size<32||r.Size>maxScene+16{
+  if entry.Applied==0{d.status.Pending++;d.status.Status="Escena original; OPUS preparando siguientes"}else{d.status.Status="Espanol cargado desde KIF"}
   return nil
  }
- d.status.Translated++
- b:=nativeReplacement(raw,r.Hex);if b==nil{d.status.Failed++;return nil}
- return b
+ path:=filepath.Join(d.ipc,"scene-"+r.ID+"-"+r.SHA256+".cst")
+ st,e:=os.Lstat(path);if e!=nil||!st.Mode().IsRegular()||st.Size()!=int64(r.Size){d.status.Failed++;return nil}
+ blob,e:=os.ReadFile(path)
+ if e!=nil||!acceptSceneResult(entry,r,blob){d.status.Failed++;return nil}
+ p,e:=d.redirect(c,original,blob,r.Applied)
+ if e!=nil{return e}
+ if p.remote==0{d.status.Failed++;return nil}
+ d.pending[tid]=p
+ return nil
+}
+func (d *debugger) returned(tid uint32,c *wowContext)error{
+ p,ok:=d.pending[tid];if !ok{delete(d.retry,tid);return nil}
+ if c.Eip!=p.ret||c.Esp!=p.stack+12{return catError("IA_CATSYSTEM2_PARSER_RETORNO")}
+ delete(d.pending,tid);d.release(p.remote)
+ if c.Eax==1{
+  d.status.NativeScenes++;d.status.NativeRecords+=p.applied;d.status.Status="Espanol cargado por parser CatSystem2"
+  return nil
+ }
+ // The parser rejected the alternate CST. Repeat the original call with
+ // the unmodified input and instance instead of letting the caller fail.
+ d.status.Failed++
+ if !d.write(p.stack,p.original){return catError("IA_CATSYSTEM2_RESTAURACION_FALLO")}
+ c.Esp=p.stack;c.Eip=d.base+sites[0];c.Ecx=p.instance
+ d.retry[tid]=true
+ d.status.Status="CST alternativo rechazado; KIF original"
+ return nil
 }
 func (d *debugger) step(e debugEvent)(uintptr,error){
  switch e.Code{
@@ -158,13 +204,13 @@ func (d *debugger) step(e debugEvent)(uintptr,error){
   for i,rva:=range sites{d.status.Verified=d.status.Verified&&bytes.Equal(d.read(d.base+rva,len(signatures[i])),signatures[i])}
   if d.status.Verified{d.arm(e.TID)}else{d.status.Status="Firma nativa no verificada; original conservado"}
  case 2:if d.status.Verified{d.arm(e.TID)}
- case 4:delete(d.pending,e.TID)
+ case 4:if p,ok:=d.pending[e.TID];ok{d.release(p.remote);delete(d.pending,e.TID)};delete(d.retry,e.TID)
  case 6:closeHandle(uintptr(binary.LittleEndian.Uint64(e.Data[:8])))
  case 1:
   code:=binary.LittleEndian.Uint32(e.Data[:4])
   if (code==0x80000003&&!d.initial)||(code==0x4000001f&&!d.wxinitial){
    if code==0x80000003{d.initial=true}else{d.wxinitial=true}
-   if d.status.Verified{if d.arm(e.TID){d.status.Status="OPUS: esperando dialogo nativo"}else{d.status.Status="Hilo nativo no disponible"}}
+   if d.status.Verified{if d.arm(e.TID){d.status.Status="CST/KIF: esperando escena nativa"}else{d.status.Status="Hilo nativo no disponible"}}
    return catContinue,nil
   }
   if !d.status.Verified||(code!=0x80000004&&code!=0x4000001e){return catUnhandled,nil}
@@ -173,50 +219,32 @@ func (d *debugger) step(e debugEvent)(uintptr,error){
   site:=-1
   for i,rva:=range sites{if c.Eip==d.base+rva&&c.DR6&(1<<uint(i))!=0{site=i}}
   if site<0{return catUnhandled,nil}
-  c.EFlags|=0x10000;c.DR6&^=3
+  c.EFlags|=0x10000;c.DR6&^=7
+  var err error
+  if site==0{err=d.loadScene(e.TID,&c)}else{err=d.returned(e.TID,&c)}
+  if err!=nil{return catContinue,err}
   if !setContext(h,&c){return catContinue,catError("IA_CATSYSTEM2_HILO_NO_REANUDADO")}
-  if site==0{
-   delete(d.pending,e.TID)
-   raw:=d.cstring(c.Eax)
-   if len(raw)<2{return catContinue,nil}
-   id:=sourceID(raw)
-   if d.unsupported[id]{d.status.Unsupported++;d.report();return catContinue,nil}
-   if !d.known[id]{return catContinue,nil}
-   if !d.writable(c.Eax,len(raw)+1){d.status.Unsupported++;d.report();return catContinue,nil}
-   // Only a catalogued full message is translated by the worker. Do not
-   // redirect EAX: downstream expansion writes to this original pointer.
-   b:=d.translate(raw)
-   if b!=nil{
-    before:=d.read(c.Eax,len(b));if len(before)!=len(b)||!bytes.Equal(d.cstring(c.Eax),raw){d.status.Failed++;return catContinue,nil}
-    if !d.write(c.Eax,b){
-     if !d.write(c.Eax,before){return catContinue,catError("IA_CATSYSTEM2_RESTAURACION_FALLO")}
-     d.status.Failed++;return catContinue,nil
-    }
-    d.pending[e.TID]=pendingWrite{c.Eax,b}
-   }
-  }else if p,ok:=d.pending[e.TID];ok{
-   delete(d.pending,e.TID)
-   if bytes.Equal(d.read(p.address,len(p.data)),p.data){d.status.Applied++;d.status.Status="Espanol en texto nativo"}else{d.status.Failed++;d.status.Status="Motor modifico la cadena"}
-  }else{return catContinue,nil}
+
   d.report()
  }
  return catContinue,nil
 }
-func debugGame(root string,rc install,ipc,folder string,eligible,unsupportedCount int,done <-chan error)error{
- hashes,err:=os.ReadFile(filepath.Join(ipc,"catalog.sha256"));if err!=nil||len(hashes)>8<<20{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
- known:=map[string]bool{};for _,id:=range strings.Fields(string(hashes)){if len(id)!=64{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")};known[id]=true};if len(known)!=eligible{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
- rejected,err:=os.ReadFile(filepath.Join(ipc,"unsupported.sha256"));if err!=nil||len(rejected)>8<<20{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
- unsupported:=map[string]bool{};for _,id:=range strings.Fields(string(rejected)){if len(id)!=64||known[id]{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")};unsupported[id]=true};if len(unsupported)!=unsupportedCount{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
+func debugGame(root string,rc install,d *debugger,ready sceneReady)error{
+ var manifest struct{Schema string;Scenes map[string]sceneEntry}
+ if !readJSON(filepath.Join(d.ipc,"manifest.json"),1<<20,&manifest)||manifest.Schema!="ia-catsystem2-scene-map-v2"||len(manifest.Scenes)==0||len(manifest.Scenes)>4096{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
+ for k,v:=range manifest.Scenes{if !validID(k)||!validID(v.ID)||v.Applied<0||v.Applied>ready.Eligible{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}}
+ d.mapping=manifest.Scenes
  game:=filepath.Join(root,rc.GameEXE)
  app:=syscall.StringToUTF16Ptr(game);command,_:=syscall.UTF16FromString("\""+game+"\"")
  si:=syscall.StartupInfo{Cb:uint32(unsafe.Sizeof(syscall.StartupInfo{}))};var pi syscall.ProcessInformation
  if err:=syscall.CreateProcess(app,&command[0],nil,nil,false,2,nil,syscall.StringToUTF16Ptr(root),&si,&pi);err!=nil{return catError("IA_CATSYSTEM2_JUEGO_NO_ABRIO")}
  defer closeHandle(uintptr(pi.Process));defer closeHandle(uintptr(pi.Thread))
- d:=&debugger{handle:uintptr(pi.Process),pid:pi.ProcessId,ipc:ipc,folder:folder,done:done,known:known,unsupported:unsupported,requested:map[string]bool{},pending:map[uint32]pendingWrite{},status:liveStatus{Schema:"ia-catsystem2-live-status-v1",Profile:nativeProfile,State:"running",Status:"Verificando motor nativo",Eligible:eligible}}
+ d.handle=uintptr(pi.Process);d.pid=pi.ProcessId
+ d.pending=map[uint32]pendingScene{};d.retry=map[uint32]bool{}
+ d.status=liveStatus{Schema:"ia-catsystem2-scene-live-v2",Profile:sceneProfile,State:"running",Status:"Verificando parser nativo",Eligible:ready.Eligible,StartApplied:ready.Applied}
  start:=time.Now()
- session:=map[string]any{"schema":"ia-catsystem2-session-v1","state":"running","pid":pi.ProcessId,"started_unix":start.Unix(),"profile":nativeProfile,"applied_at_start":0}
- jsonFile(filepath.Join(folder,"session.json"),session)
- d.initBadge();defer d.closeBadge()
+ session:=map[string]any{"schema":"ia-catsystem2-session-v1","state":"running","pid":pi.ProcessId,"started_unix":start.Unix(),"profile":sceneProfile,"applied_at_start":ready.Applied,"patch_sha256":ready.PatchSHA}
+ jsonFile(filepath.Join(d.folder,"session.json"),session)
  d.report()
  wait:=kernel32.NewProc("WaitForDebugEvent");cont:=kernel32.NewProc("ContinueDebugEvent")
  var fatal error
@@ -233,7 +261,9 @@ func debugGame(root string,rc install,ipc,folder string,eligible,unsupportedCoun
   if e.Code==5{
    d.status.State="exited";d.report()
    session["state"]="exited";session["exit_code"]=fmt.Sprintf("0x%08X",binary.LittleEndian.Uint32(e.Data[:4]));session["duration_ms"]=time.Since(start).Milliseconds()
-   jsonFile(filepath.Join(folder,"session.json"),session);return fatal
+   jsonFile(filepath.Join(d.folder,"session.json"),session)
+   kernel32.NewProc("WaitForSingleObject").Call(d.handle,5000)
+   jsonFile(filepath.Join(d.ipc,"stop.json"),map[string]bool{"normal":fatal==nil&&binary.LittleEndian.Uint32(e.Data[:4])==0});return fatal
   }
  }
 }

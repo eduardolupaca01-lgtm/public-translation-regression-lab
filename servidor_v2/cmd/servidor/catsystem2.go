@@ -18,7 +18,8 @@ const catReceiptName=".ia-catsystem2-install-v1"
 const catSide="IA Traductora/.local/CatSystem2"
 const catLauncher="CatSystem2 IA.exe"
 const catAsset="catsystem2/CatSystem2 IA.exe"
-const catProfile="native-string-v1"
+const catProfile="kif-scene-v2"
+const catPreviousProfile="native-string-v1"
 const catLegacyProfile="kif-overlay-v1"
 
 type catDetection struct { Root,Executable,SHA string; Archives,BaseEntries int; Verified bool }
@@ -61,7 +62,7 @@ type catReceipt struct {
 func catReadReceipt(root string)(catReceipt,error){
  var rc catReceipt
  raw,e:=visualNovelRegularNoLink(filepath.Join(root,catReceiptName),64<<10)
- if e!=nil||json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-catsystem2-install-v1"||(rc.Profile!=catProfile&&rc.Profile!=catLegacyProfile)||filepath.Base(rc.GameEXE)!=rc.GameEXE||rc.GameSHA!=catGameSHA||len(rc.EngineFiles)!=len(bgiModelAssets){return rc,errors.New("IA_CATSYSTEM2_NO_INSTALADO")}
+ if e!=nil||json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-catsystem2-install-v1"||(rc.Profile!=catProfile&&rc.Profile!=catLegacyProfile&&rc.Profile!=catPreviousProfile)||filepath.Base(rc.GameEXE)!=rc.GameEXE||rc.GameSHA!=catGameSHA||len(rc.EngineFiles)!=len(bgiModelAssets){return rc,errors.New("IA_CATSYSTEM2_NO_INSTALADO")}
  return rc,nil
 }
 func catVerifyInstall(root string)(catReceipt,error){
@@ -78,7 +79,7 @@ func catInstallPackage(game string,pkg *packageReader)error{
  if e:=catRequireClosed(p.Executable);e!=nil{return e}
  if e:=catRequireClosed(filepath.Join(root,catLauncher));e!=nil{return e}
  if old,e:=catVerifyInstall(root);e==nil{
-  if old.Profile!=catLegacyProfile{return errors.New("IA_CATSYSTEM2_YA_INSTALADO")}
+  if old.Profile==catProfile{return errors.New("IA_CATSYSTEM2_YA_INSTALADO")}
   return catUpgrade(root,pkg,old)
  }
  for _,name:=range []string{catReceiptName,catLauncher,"update99.int",catSide+"/engine"}{
@@ -108,12 +109,13 @@ func catDiagnostic(root string)string{
  if e!=nil{return "["+e.Error()+"]"}
  lines:=[]string{fmt.Sprintf("[IA_CATSYSTEM2_INSTALADO] perfil=%s | juego=%s | copia=%s | originales sin modificar por el instalador",rc.Profile,rc.GameEXE,rc.GameSHA[:12])}
  for _,item:=range []struct{file,tag,schema string}{
-  {"live-status.json","LIVE","ia-catsystem2-live-status-v1"},{"patch.json","PARCHE","ia-catsystem2-patch-v1"},{"worker.json","WORKER","ia-traductora-startup-v1"},{"session.json","SESION","ia-catsystem2-session-v1"},
+  {"auto-status.json","OPUS","ia-catsystem2-auto-status-v2"},{"live-status.json","LIVE","ia-catsystem2-scene-live-v2"},{"patch.json","PARCHE","ia-catsystem2-patch-v1"},{"worker.json","WORKER","ia-traductora-startup-v1"},{"session.json","SESION","ia-catsystem2-session-v1"},
  }{
   raw,e:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(catSide),item.file),64<<10)
   if e!=nil{continue}
   var v map[string]interface{}
   if json.Unmarshal(raw,&v)!=nil||v["schema"]!=item.schema{continue}
+  if profile,ok:=v["profile"].(string);ok&&profile!=rc.Profile{continue}
   // Only numeric counters, stable enum strings and hashes; never game dialogue.
   ok:=true
   for k,val:=range v{

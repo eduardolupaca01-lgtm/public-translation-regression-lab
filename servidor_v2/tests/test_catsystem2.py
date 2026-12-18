@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"worker"))
 import catsystem2_format as fmt
 import catsystem2_runtime as rt
+import catsystem2_auto as auto
 
 class Memory:
     def __init__(self,*a,**k):self.values={}
@@ -21,6 +22,85 @@ class Model:
     def translate_many(self,lang,texts):return ["Gracias por tu ayuda." for _ in texts]
 
 class CatSystem2Tests(unittest.TestCase):
+    def test_scene_plan_longer_than_english_and_legacy_upgrade(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);side=root/"worker";side.mkdir();ipc=side/"ipc";ipc.mkdir()
+            src=rt.neutral_scene();name=b"op.cst";exe=root/"neutral.exe"
+            arc=root/"scene.int";original=fmt.build_kif({name:src});arc.write_bytes(original)
+            fp=hashlib.sha256(name+b"\0"+hashlib.sha256(src).digest()).hexdigest()
+            memory=Memory()
+            english="Thank you for your help."
+            spanish="Te agradezco muchisimo toda la ayuda que me has ofrecido."
+            class Long:
+                def translate_many(self,lang,texts):return [spanish for _ in texts]
+            with patch.object(rt,"catalog",return_value=({name:fmt.Kif(arc)},[name],[])),patch.object(rt,"SCENE_SHA",fp),patch.object(rt,"closed"):
+                plan=auto.Plan(root,side,exe,memory,quality)
+                self.assertEqual(plan.batch(plan.initial_keys,Long),1)
+                patches,applied=plan.all_patches();self.assertEqual(applied,1)
+                blob=patches[name]
+                self.assertGreater(len(spanish),len(english))
+                self.assertEqual(fmt.Scene(blob).lines[1],b"\x01\x20\\fn"+spanish.encode()+b"\\fn\0")
+                self.assertEqual(fmt.Scene(blob).inputs,fmt.Scene(src).inputs)
+                self.assertEqual(fmt.Scene(blob).lines[2:],fmt.Scene(src).lines[2:])
+                plan.publish(patches,applied)
+                disk=(root/fmt.PATCH).read_bytes()
+                plan.ready_scene(ipc,name)
+                sid=fmt.digest(name);r=rt.load_json(ipc/("result-"+sid+".json"))
+                self.assertEqual(r["applied"],1)
+                self.assertEqual((ipc/("scene-"+sid+"-"+r["sha256"]+".cst")).read_bytes(),blob)
+                self.assertEqual((root/fmt.PATCH).read_bytes(),disk)
+                # No cache at all: the owned predecessor must survive migration.
+                plan2=auto.Plan(root,side,exe,Memory(),quality)
+                self.assertEqual(plan2.all_patches(),(patches,applied))
+                self.assertEqual(arc.read_bytes(),original)
+                self.assertFalse(plan.valid_target(b"\\fnHello!\\fn",b"Hello!"))
+                self.assertFalse(plan.valid_target(b"Hello!",b"Hola $unknown"))
+
+    def test_auto_session_publishes_only_before_open_and_after_normal_exit(self):
+        import threading,time
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);side=root/"worker";side.mkdir();ipc=side/"ipc";ipc.mkdir()
+            exe=root/"neutral.exe";name=b"op.cst";src=rt.neutral_scene()
+            arc=root/"scene.int";arc.write_bytes(fmt.build_kif({name:src}))
+            fp=hashlib.sha256(name+b"\0"+hashlib.sha256(src).digest()).hexdigest()
+            failure=[];published=[]
+            real_publish=rt.publish
+            def publish(*args,**kwargs):
+                self.assertTrue(not (ipc/"ready.json").exists() or rt.load_json(ipc/"stop.json")["normal"])
+                published.append(True);return real_publish(*args,**kwargs)
+            def worker():
+                try:auto.run_session(root,side,exe,side,ipc,lambda _:Model(),Memory,quality)
+                except BaseException as e:failure.append(e)
+            with patch.object(rt,"catalog",return_value=({name:fmt.Kif(arc)},[name],[])),patch.object(rt,"SCENE_SHA",fp),patch.object(rt,"closed"),patch.object(rt,"publish",side_effect=publish):
+                thread=threading.Thread(target=worker,daemon=True);thread.start()
+                try:
+                    limit=time.monotonic()+5
+                    while not (ipc/"ready.json").exists() and not failure and time.monotonic()<limit:time.sleep(.02)
+                    self.assertFalse(failure)
+                    ready=rt.load_json(ipc/"ready.json")
+                    self.assertEqual(ready["applied"],1)
+                    mapping=rt.load_json(ipc/"manifest.json")["scenes"]
+                    self.assertEqual(mapping[fmt.digest(src)]["applied"],0)
+                    self.assertEqual(len(mapping),2)
+                    self.assertEqual(len(published),1)
+                finally:
+                    rt.save_json(ipc/"stop.json",{"normal":True})
+                    thread.join(5)
+                self.assertFalse(thread.is_alive());self.assertFalse(failure)
+                self.assertEqual(len(published),2)
+                self.assertTrue(rt.load_json(side/"auto-status.json")["published_after_exit"])
+
+    def test_batch_transient_error_is_retryable(self):
+        plan=auto.Plan.__new__(auto.Plan)
+        plan.segments={"k":("en","Hello!")};plan.cache={};plan.attempted=set()
+        plan.memory=Memory();plan.quality=quality;plan.new=0;plan.rejected=0
+        class Broken:
+            def translate_many(self,*a):raise RuntimeError("temporary")
+        with self.assertRaises(RuntimeError):plan.batch(["k"],Broken)
+        self.assertEqual(plan.attempted,set())
+        self.assertEqual(plan.batch(["k"],Model),1)
+        self.assertIn("k",plan.cache)
+
     def test_live_translation_cached_and_capacity(self):
         raw=b"Thank you for your help."
         parts=rt.safe_message(raw)

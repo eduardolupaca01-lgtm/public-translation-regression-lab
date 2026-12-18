@@ -4,6 +4,7 @@ import (
  "bytes"
  "crypto/sha256"
  "encoding/hex"
+ "encoding/binary"
  "regexp"
 )
 
@@ -22,4 +23,31 @@ func nativeReplacement(raw []byte,encoded string)[]byte{
  check:=control.ReplaceAll(b,nil)
  for _,c:=range check{if c<0x20||c>0x7e||bytes.ContainsRune([]byte("\\<>$%#"),rune(c)){return nil}}
  return append(b,0)
+}
+
+const sceneProfile="kif-scene-v2"
+const maxScene=32<<20
+type sceneEntry struct{ID string `json:"id"`;Applied int `json:"applied"`}
+type sceneResult struct{Schema,ID,SHA256 string;Applied,Size int}
+type sceneReady struct{
+ Schema,Profile string
+ Eligible,Applied int
+ PatchSHA string `json:"patch_sha256"`
+}
+func validID(s string)bool{
+ if len(s)!=64{return false};for _,c:=range s{if !(c>='0'&&c<='9'||c>='a'&&c<='f'){return false}};return true
+}
+func validSceneBlob(b []byte)bool{
+ if len(b)<32||len(b)>maxScene+16||string(b[:8])!="CatScene"{return false}
+ packed,unpacked:=binary.LittleEndian.Uint32(b[8:]),binary.LittleEndian.Uint32(b[12:])
+ if unpacked<16||unpacked>maxScene{return false}
+ if packed==0{packed=unpacked}
+ return int(packed)==len(b)-16
+}
+func sceneArguments(addr uint32,n int)[]byte{
+ if addr<0x10000||n<32||n>maxScene+16||uint64(addr)+uint64(n)>1<<32{return nil}
+ b:=make([]byte,8);binary.LittleEndian.PutUint32(b,addr+8);binary.LittleEndian.PutUint32(b[4:],uint32(n));return b
+}
+func acceptSceneResult(s sceneEntry,r sceneResult,b []byte)bool{
+ return r.Schema=="ia-catsystem2-scene-result-v2"&&validID(s.ID)&&s.ID==r.ID&&validID(r.SHA256)&&r.Applied>s.Applied&&r.Size==len(b)&&validSceneBlob(b)&&sourceID(b)==r.SHA256
 }

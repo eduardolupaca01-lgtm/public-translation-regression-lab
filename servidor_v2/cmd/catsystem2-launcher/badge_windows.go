@@ -5,6 +5,8 @@ package main
 import (
  "fmt"
  "syscall"
+ "path/filepath"
+ "time"
  "unsafe"
 )
 
@@ -61,6 +63,18 @@ func(d *debugger) pump(){
   user32.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&m)));user32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
  }
  if badge==0{return}
+ if time.Since(d.lastProgress)>500*time.Millisecond{
+  readJSON(filepath.Join(d.ipc,"progress.json"),4096,&d.progress);d.lastProgress=time.Now()
+ }
+ if d.pid==0{
+  p:=d.progress;text:="IA Traductora | CatSystem2 | Preparando inicio..."
+  if p.InitialTarget>0{text=fmt.Sprintf("IA Traductora | OPUS: %d/%d textos iniciales",p.InitialReady,p.InitialTarget)}
+  if p.OPError{text="IA Traductora | OPUS no disponible; usando memoria"}
+  width,_,_:=user32.NewProc("GetSystemMetrics").Call(0)
+  user32.NewProc("SetWindowPos").Call(badge,^uintptr(0),width-410,32,390,36,0x50)
+  if text!=badgeText{badgeText=text;user32.NewProc("InvalidateRect").Call(badge,0,1)}
+  return
+ }
  fg,_,_:=user32.NewProc("GetForegroundWindow").Call();var pid uint32
  if fg!=0{user32.NewProc("GetWindowThreadProcessId").Call(fg,uintptr(unsafe.Pointer(&pid)))}
  k,_,_:=user32.NewProc("GetAsyncKeyState").Call(0x79)
@@ -73,9 +87,11 @@ func(d *debugger) pump(){
  w,h:=250,32
  text:="IA Traductora | CatSystem2 | F10"
  if detail{
-  w,h=470,174
+  w,h=500,180
   s:=d.status
-  text=fmt.Sprintf("IA Traductora | CatSystem2 | F10\n%s\nCatalogo verificado: %d entradas distintas\nCapturas: %d · Traducciones: %d · Sustituidas: %d\nEn espera: %d · Sin resultado: %d\nLongitud no compatible: %d · No compatibles: %d\nArchivos originales · OPUS local",s.Status,s.Eligible,s.Captured,s.Translated,s.Applied,s.Deferred,s.Failed,s.TooLong,s.Unsupported)
+  p:=d.progress
+  text=fmt.Sprintf("IA Traductora | CatSystem2 | F10\n%s\nInicio en KIF: %d / %d dialogos\nOPUS: memoria %d · nuevas %d · omitidas %d\nEscenas leidas: %d · actualizadas: %d (%d textos)\nPendientes: %d · no verificadas: %d · fallos: %d\nArchivos originales · OPUS local",s.Status,s.StartApplied,s.Eligible,p.Cached,p.New,p.Rejected,s.Loaded,s.NativeScenes,s.NativeRecords,s.Pending,s.Unrecognized,s.Failed)
+  if p.OPError{text+="\nOPUS temporalmente no disponible; reintentando"}
  }
  if w>int(r.Right)-20{w=int(r.Right)-20}
  user32.NewProc("SetWindowPos").Call(badge,^uintptr(0),uintptr(int(pt.X)+int(r.Right)-w-10),uintptr(int(pt.Y)+10),uintptr(w),uintptr(h),0x50)
