@@ -82,7 +82,76 @@ class TestRealLive(unittest.TestCase):
                     self.assertEqual(bytes.fromhex(choice_result["text_hex"]),b"Sigue adelante")
                 finally:r.save(ipc/"stop.json",{});t.join(5)
                 self.assertFalse(t.is_alive())
-                saved=r.load(side/"cache"/"native-ready-v3.json")
+                saved=r.load(side/"cache"/"native-ready-v4.json")
                 self.assertEqual(saved["revision"],r.REVISION)
                 self.assertEqual(set(saved["results"]),set(ids))
+    def test_large_queue_respects_actual_opus_limit(self):
+        # Replicates the full v3 failure: any seven-or-eight-item call
+        # triggers the same IA_LOTE_INVALIDO raised by the real NeuralOPUS.
+        rows=[(b'"Example sentence '+str(i).encode()+b'."',i>=10) for i in range(16)]
+        records={};ids=[];choices=set()
+        for raw,is_choice in rows:
+            id=r.choice_key(r.literal(raw)) if is_choice else r.sha(raw)
+            records[id]=(raw,r.source(raw));ids.append(id)
+            if is_choice:choices.add(id)
+        cat=(records,{414:ids},{id:[(414,i)] for i,id in enumerate(ids)},16,0,choices,6,0)
+        sizes=[];mem={}
+        class StrictModel:
+            def translate_many(self,l,t):
+                sizes.append(len(t))
+                if not 1<=len(t)<=6:raise ValueError("IA_LOTE_INVALIDO")
+                return [x.replace("Example sentence","Frase de ejemplo") for x in t]
+        with tempfile.TemporaryDirectory() as tmp:
+            side=Path(tmp)/"side";ipc=side/"test"
+            for p in (ipc/"requests",ipc/"results",side/"cache"):p.mkdir(parents=True)
+            # Four actual requests plus ahead, choices, and backlog at once.
+            for n,id in enumerate(ids[:4]):r.save(ipc/"requests"/(id+".json"),{"id":id,"seq":n+1})
+            t=threading.Thread(target=r.run_catalog,args=(Path(tmp),Path(tmp),side,ipc,{"pid":os.getpid()},cat,lambda _:StrictModel(),lambda *_:Memory(mem),lambda *_:None,lambda m,t:[[] for _ in t]),daemon=True);t.start()
+            try:
+                end=time.monotonic()+6
+                while time.monotonic()<end:
+                    try:
+                        v=r.load(side/"opus.json")
+                        if v["ready"]==16:break
+                    except (OSError,ValueError):pass
+                    time.sleep(.02)
+                else:self.fail("full queue did not translate")
+                self.assertGreaterEqual(len(sizes),3)
+                self.assertEqual(max(sizes),6)
+                self.assertEqual(v["max_batch"],6)
+                self.assertEqual(v["errors"],0)
+                self.assertEqual(v["choice_ready"],6)
+                self.assertEqual(v["captured_ready"],4)
+                self.assertEqual(v["rejected"],0)
+            finally:r.save(ipc/"stop.json",{});t.join(5)
+            self.assertFalse(t.is_alive())
+    def test_transient_model_failure_is_not_permanent_rejection(self):
+        raw=b'"Please wait here."';id=r.sha(raw)
+        cat=({id:(raw,r.source(raw))},{414:[id]},{id:[(414,0)]},1,0)
+        attempts=[]
+        class Flaky:
+            def translate_many(self,l,t):
+                attempts.append(len(t))
+                if len(attempts)==1:raise RuntimeError("IA_MODEL_TEMPORARIO")
+                return ["Por favor espera aqui."]
+        with tempfile.TemporaryDirectory() as tmp:
+            side=Path(tmp)/"side";ipc=side/"test"
+            for p in (ipc/"requests",ipc/"results",side/"cache"):p.mkdir(parents=True)
+            r.save(ipc/"requests"/(id+".json"),{"id":id,"seq":1})
+            t=threading.Thread(target=r.run_catalog,args=(Path(tmp),Path(tmp),side,ipc,{"pid":os.getpid()},cat,lambda _:Flaky(),lambda *_:Memory({}),lambda *_:None,lambda m,t:[[] for _ in t]),daemon=True);t.start()
+            try:
+                end=time.monotonic()+7
+                while time.monotonic()<end:
+                    try:
+                        v=r.load(side/"opus.json")
+                        if v["ready"]==1:break
+                    except (OSError,ValueError):pass
+                    time.sleep(.02)
+                else:self.fail("temporary error did not recover")
+                self.assertEqual(len(attempts),2)
+                self.assertEqual(v["rejected"],0)
+                self.assertEqual(v["captured_ready"],1)
+                self.assertEqual(v["last_error"],"OPUS_BATCH_IA_MODEL_TEMPORARIO")
+            finally:r.save(ipc/"stop.json",{});t.join(5)
+            self.assertFalse(t.is_alive())
 if __name__=="__main__":unittest.main()

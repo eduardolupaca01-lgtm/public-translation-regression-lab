@@ -2,7 +2,7 @@ package main
 
 import("bytes";"crypto/sha256";"encoding/hex")
 const profile="reallive-quoted-slot-v1"
-const revision="native-choices-v3"
+const revision="native-choices-v4"
 const maxSource=1024
 var suffix=[]byte{'#',0,3,0x11,0,0,0,0}
 // Exact verified command boundaries. These bytes always remain intact.

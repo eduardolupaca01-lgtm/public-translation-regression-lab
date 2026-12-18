@@ -104,6 +104,7 @@ func(d *debugger) pump(){
   text+=fmt.Sprintf("\nLargos: %d aplicados · %d listos\nPendientes OPUS: %d · rechazados: %d\nLimite: %d · errores OPUS: %d",s.Expanded,p.ExpandedReady,p.CapturedPending,s.TargetRejected,p.CapacityRejected,p.Errors)
   text+=fmt.Sprintf("\nOpciones: %d/%d · listas %d/%d",s.ChoiceApplied,s.ChoiceCaptured,p.ChoiceReady,p.ChoiceUnique)
   if !s.ChoiceVerified{text+=" · sin verificar"}
+  if s.ChoiceHits>0{text+=fmt.Sprintf("\nMenu nativo: %d · filtros: %d",s.ChoiceHits,s.ChoiceGuards+s.ChoiceUnknown)}
   if s.ChoiceFallback>0{text+=fmt.Sprintf(" · resguardo %d",s.ChoiceFallback)}
   if s.ExpansionFallback>0{text+=fmt.Sprintf("\nResguardo nativo: %d",s.ExpansionFallback)}
   text+="\nConexion nativa: "+s.AttachState
@@ -112,6 +113,7 @@ func(d *debugger) pump(){
   case "model-error","worker-error":
    text+="\nOPUS: reintento automatico"
    if p.Reason!=""{text+="\n"+p.Reason}
+   if p.LastError!=""{text+="\n"+p.LastError}
   case "exited":text+="\nOPUS: trabajador finalizado"
   }
   w,h=detailSize(text,int(r.Right)-20,int(r.Bottom)-20)

@@ -6,7 +6,9 @@ import hashlib, json, os, re, struct, time, unicodedata
 from mages_runtime import good_file, load, save, owner_alive
 
 PROFILE="reallive-quoted-slot-v1"
-REVISION="native-choices-v3"
+REVISION="native-choices-v4"
+# NeuralOPUS.translate_many has a hard upper bound of six inputs.
+OPUS_BATCH_LIMIT=6
 # Only punctuation and fullwidth Latin glyphs observed in verified dialogue.
 PAIRS={bytes.fromhex(h) for h in ("849f","81f4","8189","8140","818a","817c","826f","8169","816a","8160","8267","8260","8278","8264","826d","8263")}
 EXE_SHA="92cd33cdca4cac6958548a84368e6bb5706ad21f5ffa934ddd7edfbe1033fee4"
@@ -150,16 +152,25 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
     choices,choice_count,extra=catalog[5:] if len(catalog)>5 else (set(),0,0)
     memory=memory_factory(root,"RealLive");model=None
     ordered=list(dict.fromkeys(id for sc in order_scenes(scenes) for id in scenes[sc]))
-    background=deque(ordered);priority_choices=deque(id for id in ordered if id in choices);urgent=deque();ahead=deque();looked=set();seen=set();done=set();rejected=set();too_long=set();expanded=set();attempts={};active_scene=None
+    background=deque(ordered);priority_choices=deque(id for id in ordered if id in choices);urgent=deque();ahead=deque();looked=set();seen=set();done=set();rejected=set();too_long=set();expanded=set();active_scene=None
     cached=new=errors=0;reason="";state="restoring"
+    batch_calls=max_batch=cache_entries=0;last_error="";consecutive_errors=0
     ready_choices=set();snapshot={};last_snapshot=0.;snapshot_count=0;restored=False
-    cache_dir=side/"cache";snapshot_path=cache_dir/"native-ready-v3.json"
+    cache_dir=side/"cache";snapshot_path=cache_dir/"native-ready-v4.json"
     def alive():return not (ipc/"stop.json").exists() and owner_alive(owner["pid"])
     def report(s=None):
-        v=dict(schema="ia-reallive-opus-v1",profile=PROFILE,revision=REVISION,state=s or state,reason=reason,scenes=len(scenes),eligible=eligible,unique=len(records),unsupported=unsupported,cached=cached,new=new,ready=len(done),captured=len(seen),capacity_rejected=len(too_long),expanded_ready=len(expanded),choice_catalog=choice_count,choice_unique=len(choices),choice_ready=len(ready_choices),extra_dialogues=extra,captured_ready=len(done&seen),captured_pending=len(seen-done-rejected-too_long),rejected=len(rejected),errors=errors)
+        v=dict(schema="ia-reallive-opus-v1",profile=PROFILE,revision=REVISION,state=s or state,reason=reason,scenes=len(scenes),eligible=eligible,unique=len(records),unsupported=unsupported,cached=cached,new=new,ready=len(done),captured=len(seen),capacity_rejected=len(too_long),expanded_ready=len(expanded),choice_catalog=choice_count,choice_unique=len(choices),choice_ready=len(ready_choices),extra_dialogues=extra,captured_ready=len(done&seen),captured_pending=len(seen-done-rejected-too_long),rejected=len(rejected),errors=errors,cache_entries=cache_entries,opus_batches=batch_calls,max_batch=max_batch,last_error=last_error)
         for p in (side/"opus.json",ipc/"progress.json"):
             try:save(p,v)
             except OSError:pass
+    def fault(stage,exc):
+        nonlocal errors,last_error
+        errors+=1
+        # Never emit path names, dialogue text or external exception details.
+        code=str(exc)
+        if not re.fullmatch(r"IA_[A-Z0-9_]{1,70}",code):
+            code=type(exc).__name__
+        last_error=(stage+"_"+code)[:96]
     def usable(id,t):
         raw,s=records[id]
         body=display(t)
@@ -193,7 +204,7 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
         try:
             t=memory.get(id,"en",records[id][1])
             if usable(id,t):publish(id,t);cached+=1
-        except Exception:errors+=1
+        except Exception as exc:fault("CACHE_LOOKUP",exc)
     def capture():
         nonlocal active_scene
         found=[]
@@ -229,6 +240,7 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
         if hasattr(memory,"db"):
             try:
                 with memory.lock:keys={row[0] for row in memory.db.execute("SELECT key_sha256 FROM translations")}
+                cache_entries=len(keys)
                 warm=list(dict.fromkeys([id for id in ordered if id in choices and id in keys]+[id for id in ordered if id in keys]))
                 for i,id in enumerate(warm):
                     if not alive():return
@@ -237,32 +249,37 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
                         for q in list(urgent)[:32]+list(ahead)[:32]:
                             if q in keys:lookup(q)
                     lookup(id)
-            except Exception:errors+=1
+            except Exception as exc:fault("CACHE_RESTORE",exc)
         restored=True;flush_snapshot(True)
         # Service active requests before each background batch.
         while alive():
             capture()
             group=[]
             def take(q,limit):
-                while q and len(group)<limit:
+                while q and len(group)<min(limit,OPUS_BATCH_LIMIT):
                     id=q.popleft()
                     if id in done or id in rejected or id in too_long or id in group:continue
                     lookup(id)
                     if id not in done:group.append(id)
             # Serve visible dialogue immediately, then prepare the next
             # lines in that scene before unrelated background stories.
-            take(urgent,4);take(ahead,6);take(priority_choices,8);take(urgent,8);take(background,8)
+            # Four immediate sources, one forward line, one literal choice.
+            # Fill unused slots normally, but never call OPUS with >6.
+            take(urgent,4);take(ahead,5);take(priority_choices,OPUS_BATCH_LIMIT)
+            take(urgent,OPUS_BATCH_LIMIT);take(ahead,OPUS_BATCH_LIMIT);take(background,OPUS_BATCH_LIMIT)
             if not group:
                 state="running";report();flush_snapshot();time.sleep(.25);continue
             texts=[records[id][1] for id in group]
             try:
                 if model is None:model=model_factory(engine)
+                batch_calls+=1;max_batch=max(max_batch,len(texts))
+                if not 1<=len(texts)<=OPUS_BATCH_LIMIT:fail("LOTE_LIMITE")
                 answers=model.translate_many("en",texts)
                 if len(answers)!=len(group):fail("LOTE")
                 retry=[i for i,(id,t) in enumerate(zip(group,answers)) if not usable(id,t)]
                 try:extras=alternatives(model,[texts[i] for i in retry]) if retry else []
-                except Exception:
-                    errors+=1
+                except Exception as exc:
+                    fault("OPUS_ALTERNATIVES",exc)
                     extras=[[] for _ in retry]
                 if len(extras)!=len(retry):fail("LOTE")
                 more=dict(zip(retry,extras))
@@ -273,23 +290,24 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
                     if chosen:
                         publish(id,chosen);new+=1
                         try:memory.put(id,"en",texts[i],chosen)
-                        except Exception:errors+=1
+                        except Exception as exc:fault("CACHE_WRITE",exc)
                     elif any(x and not quality("en",texts[i],x) and display(x) is None and len(x)>1024 for x in pool):
                         too_long.add(id);publish_reject(id,"capacity")
                     else:
                         rejected.add(id);publish_reject(id,"quality")
-                state="running";reason=""
-            except Exception:
-                errors+=1;reason="OPUS_REINTENTO";state="model-error"
+                state="running";reason="";consecutive_errors=0
+            except Exception as exc:
+                fault("OPUS_BATCH",exc)
+                reason="OPUS_REINTENTO";state="model-error"
+                consecutive_errors=min(4,consecutive_errors+1)
                 for id in group:
                     if id in done or id in rejected or id in too_long:continue
-                    attempts[id]=attempts.get(id,0)+1
-                    if attempts[id]>=3:
-                        rejected.add(id)
-                        try:publish_reject(id,"inference")
-                        except OSError:pass
-                    else:urgent.append(id)
-                report();time.sleep(min(8,2**min(3,max(attempts.values(),default=1))))
+                    # A model/IPC exception is not a quality rejection.
+                    # Keep work available for retry instead of poisoning the cache.
+                    (urgent if id in seen else priority_choices if id in choices else background).append(id)
+                report()
+                end=time.monotonic()+min(8,2**consecutive_errors)
+                while alive() and time.monotonic()<end:time.sleep(.1)
             report();flush_snapshot()
     finally:
         flush_snapshot(True);report("exited")
@@ -311,22 +329,63 @@ def run(root,engine,session,model_factory,memory_factory,quality):
     run_catalog(root,engine,side,ipc,owner,cat,model_factory,memory_factory,quality)
 def selftest(engine,model_factory,memory_factory,quality):
     import tempfile,threading
-    # Generic synthetic probe; no game text is bundled.
-    raw=b'"Thank you for your help."';id=sha(raw)
-    cat=({id:(raw,source(raw))},{9030:[id]},{id:[(9030,0)]},1,0)
+    # A realistic queue is essential: a one-entry probe missed the v3
+    # regression. Exercise the frozen model with >6 distinct sources,
+    # choices, ordinary dialogue, and the existing persistent cache.
+    labels=(
+        "Thank you for your help.", "We are going home.", "She lives near the school.",
+        "The weather is beautiful today.", "I have a new book.", "The door is open.",
+        "We will meet tomorrow.", "Please wait here.", "Open the window.",
+        "Close the door.", "Keep walking.")
+    records={};ids=[];choices=set()
+    for i,label in enumerate(labels):
+        raw=b'"'+label.encode("ascii")+b'"'
+        id=choice_key(literal(raw)) if i>=8 else sha(raw)
+        records[id]=(raw,source(raw));ids.append(id)
+        if i>=8:choices.add(id)
+    cat=(records,{9030:ids},{id:[(9030,i)] for i,id in enumerate(ids)},len(ids),0,choices,len(choices),0)
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp);side=root/"IA Traductora"/".local"/"RealLive";ipc=side/"probe"
         for p in (ipc/"requests",ipc/"results"):p.mkdir(parents=True)
+        ready_ids=set()
         for warm in (False,True):
-            (ipc/"stop.json").unlink(missing_ok=True);(ipc/"results"/(id+".json")).unlink(missing_ok=True)
+            (ipc/"stop.json").unlink(missing_ok=True)
+            for id in ids:(ipc/"results"/(id+".json")).unlink(missing_ok=True)
             def factory(e):
                 if warm:fail("SELFTEST_CACHE")
                 return model_factory(e)
-            t=threading.Thread(target=run_catalog,args=(root,engine,side,ipc,{"pid":os.getpid()},cat,factory,memory_factory,quality),daemon=True);t.start()
+            # Warm probe only the previously verified translations, since
+            # genuine quality QA can reject a phrase; never cheat with seeds.
+            probe=cat if not warm else (
+                {id:records[id] for id in ids if id in ready_ids},
+                {9030:[id for id in ids if id in ready_ids]},
+                {id:[(9030,i)] for i,id in enumerate(id for id in ids if id in ready_ids)},
+                len(ready_ids),0,choices&ready_ids,len(choices&ready_ids),0)
+            t=threading.Thread(target=run_catalog,args=(root,engine,side,ipc,{"pid":os.getpid()},probe,factory,memory_factory,quality),daemon=True);t.start()
             try:
                 end=time.monotonic()+120
-                while t.is_alive() and not (ipc/"results"/(id+".json")).exists() and time.monotonic()<end:time.sleep(.1)
-                v=load(ipc/"results"/(id+".json"));dst=bytes.fromhex(v["hex"])
-                if not bytes.fromhex(v["text_hex"]) or (dst and (len(dst)!=len(raw) or dst==raw or not dst.startswith(b'"'))):fail("SELFTEST")
+                while t.is_alive() and time.monotonic()<end:
+                    try:
+                        v=load(side/"opus.json")
+                        if v["state"]=="running" and v["ready"]+v["rejected"]+v["capacity_rejected"]==len(probe[0]):break
+                    except (OSError,ValueError):pass
+                    time.sleep(.1)
+                else:fail("SELFTEST_TIMEOUT")
+                if v["errors"] or v["ready"]<8 or not v["choice_ready"]:fail("SELFTEST_BATCH")
+                if warm:
+                    if v["cached"]!=len(ready_ids) or v["opus_batches"]!=0:fail("SELFTEST_CACHE")
+                elif v["max_batch"]!=OPUS_BATCH_LIMIT or v["opus_batches"]<2:fail("SELFTEST_BATCH")
+                got=set()
+                for id in probe[0]:
+                    p=ipc/"results"/(id+".json")
+                    if not p.exists():continue
+                    row=load(p)
+                    if row.get("rejected"):continue
+                    dst=bytes.fromhex(row["hex"])
+                    raw=records[id][0]
+                    if not bytes.fromhex(row["text_hex"]) or (dst and (len(dst)!=len(raw) or dst==raw or not dst.startswith(b'"'))) or (id in choices and dst):fail("SELFTEST")
+                    got.add(id)
+                if warm and got!=ready_ids:fail("SELFTEST_CACHE")
+                ready_ids=got
             finally:save(ipc/"stop.json",{"normal":True});t.join(20)
             if t.is_alive():fail("SELFTEST_STOP")

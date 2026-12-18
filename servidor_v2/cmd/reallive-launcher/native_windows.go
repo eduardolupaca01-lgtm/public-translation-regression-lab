@@ -20,10 +20,11 @@ type liveStatus struct{
  Schema string `json:"schema"`;Revision string `json:"revision"`;Profile string `json:"profile"`;State string `json:"state"`;Status string `json:"status"`;GamePID uint32 `json:"game_pid"`
  Verified bool `json:"native_verified"`;WorkerStarted bool `json:"worker_requested"`;Calls int `json:"captured"`;Applied int `json:"native_replacements"`;Pending int `json:"pending"`;Unsupported int `json:"unsupported"`;Failed int `json:"failed"`
  ExpansionVerified bool `json:"native_expansion_verified"`;Expanded int `json:"native_expanded"`;ExpansionFallback int `json:"expansion_fallback"`;TargetRejected int `json:"target_rejected"`
+ ChoiceHits int `json:"choice_breakpoint_hits"`;ChoiceGuards int `json:"choice_guard_skipped"`;ChoiceUnknown int `json:"choice_uncatalogued"`;ChoiceLastGuard string `json:"choice_last_guard"`;ChoiceArmConflicts int `json:"choice_slot_conflicts"`
  ChoiceVerified bool `json:"native_choices_verified"`;ChoiceCaptured int `json:"choice_captured"`;ChoiceApplied int `json:"choice_applied"`;ChoicePending int `json:"choice_pending"`;ChoiceFallback int `json:"choice_fallback"`
  WindowReady bool `json:"window_ready"`;AttachState string `json:"attach_state"`;ThreadNames int `json:"thread_name_events"`;UnhandledEvents int `json:"unhandled_exceptions"`
 }
-type progress struct{Scenes,Eligible,Unique,Cached,New,Ready,Rejected,Errors int;CapacityRejected int `json:"capacity_rejected"`;ExpandedReady int `json:"expanded_ready"`;CapturedReady int `json:"captured_ready"`;CapturedPending int `json:"captured_pending"`;ChoiceCatalog int `json:"choice_catalog"`;ChoiceUnique int `json:"choice_unique"`;ChoiceReady int `json:"choice_ready"`;ExtraDialogues int `json:"extra_dialogues"`;State,Reason string}
+type progress struct{Scenes,Eligible,Unique,Cached,New,Ready,Rejected,Errors int;CapacityRejected int `json:"capacity_rejected"`;ExpandedReady int `json:"expanded_ready"`;CapturedReady int `json:"captured_ready"`;CapturedPending int `json:"captured_pending"`;ChoiceCatalog int `json:"choice_catalog"`;ChoiceUnique int `json:"choice_unique"`;ChoiceReady int `json:"choice_ready"`;ExtraDialogues int `json:"extra_dialogues"`;MaxBatch int `json:"max_batch"`;LastError string `json:"last_error"`;CacheEntries int `json:"cache_entries"`;State,Reason string}
 type translationResult struct{ID,Hex string;TextHex string `json:"text_hex"`;Rejected string `json:"rejected"`}
 type warmResults struct{Revision string `json:"revision"`;GameSHA string `json:"game_sha"`;Results map[string]translationResult `json:"results"`}
 type debugger struct{
@@ -117,7 +118,7 @@ func(d *debugger) arm(tid uint32)bool{
  c.DR[0]=d.base+hookRVA;c.DR7=(c.DR7&^uint32(0x000f0003))|1;c.DR6&^=1
  if d.status.ChoiceVerified&&c.DR7&12==0{
   c.DR[1]=d.base+choiceRVA;c.DR7=(c.DR7&^uint32(0x00f0000c))|4;c.DR6&^=2
- }
+ }else if d.status.ChoiceVerified&&c.DR[1]!=d.base+choiceRVA&&c.DR[1]!=d.base+choiceLengthRVA{d.status.ChoiceArmConflicts++}
  return setContext(h,&c)
 }
 // MEMORY_BASIC_INFORMATION for the 64-bit supervisor. Never change page
@@ -395,7 +396,7 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  idle:=func(){
   if !d.warmChecked{
    d.warmChecked=true;var w warmResults
-   if readJSON(filepath.Join(d.folder,"cache","native-ready-v3.json"),64<<20,&w)&&w.Revision==revision&&w.GameSHA==exeSHA&&len(w.Results)<=100000{d.warm=w.Results}
+   if readJSON(filepath.Join(d.folder,"cache","native-ready-v4.json"),64<<20,&w)&&w.Revision==revision&&w.GameSHA==exeSHA&&len(w.Results)<=100000{d.warm=w.Results}
   }
   if d.catalog==nil&&time.Since(d.catalogCheck)>500*time.Millisecond{
    d.catalogCheck=time.Now()

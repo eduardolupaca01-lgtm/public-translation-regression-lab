@@ -39,16 +39,19 @@ func(d *debugger) choiceBuffer(tid uint32)uint32{
  d.choiceScratch[tid]=uint32(p);return uint32(p)
 }
 func(d *debugger) choiceEnter(tid uint32,c *wowContext)(choiceCopy,bool){
+ d.status.ChoiceHits++
  var no choiceCopy
- if d.disabled||!d.status.ChoiceVerified||c.Eax<0x10004||c.Esi<2||c.Esi>maxSource+1||c.Edx>0xffffffeb||c.Ebp<0x10000||c.Ebp>0xfffffff8||c.Ecx!=c.Edx+8||c.Ebx!=c.Edx+12{return no,false}
+ skip:=func(why string)(choiceCopy,bool){d.status.ChoiceGuards++;d.status.ChoiceLastGuard=why;return no,false}
+ if d.disabled||!d.status.ChoiceVerified||c.Eax<0x10004||c.Esi<2||c.Esi>maxSource+1||c.Edx>0xffffffeb||c.Ebp<0x10000||c.Ebp>0xfffffff8||c.Ecx!=c.Edx+8||c.Ebx!=c.Edx+12{return skip("registers")}
  caller:=d.read(c.Ebp+4,4)
- if len(caller)!=4||(u32(caller,0)!=d.base+0x12d9c9&&u32(caller,0)!=d.base+0xeaad7){return no,false}
+ if len(caller)!=4||(u32(caller,0)!=d.base+0x12d9c9&&u32(caller,0)!=d.base+0xeaad7){return skip("caller")}
  src:=d.read(c.Eax-4,8)
- if len(src)!=8||u32(src,0)!=c.Edi||u32(src,4)!=c.Esi||d.privateSpan(c.Edi)<int(c.Esi)||d.privateSpan(c.Edx+8)<12{return no,false}
- if !bytes.Equal(d.read(c.Edx+8,8),make([]byte,8)){return no,false}
+ if len(src)!=8||u32(src,0)!=c.Edi||u32(src,4)!=c.Esi||d.privateSpan(c.Edi)<int(c.Esi)||d.privateSpan(c.Edx+8)<12{return skip("source-memory")}
+ if !bytes.Equal(d.read(c.Edx+8,8),make([]byte,8)){return skip("destination")}
  raw:=d.read(c.Edi,int(c.Esi))
- if !choiceSource(raw){return no,false}
+ if !choiceSource(raw){return skip("literal")}
  id:=choiceKey(raw[:len(raw)-1])
+ if d.catalog!=nil&&!d.catalog[id]{d.status.ChoiceUnknown++;return no,false}
  v,ok:=d.findResult(id,true);if !ok{return no,false}
  body,ok:=decodeBody(v)
  if !ok||!choiceTarget(body)||v.Hex!=""||bytes.Equal(body,raw[:len(raw)-1]){d.rejectText(id);return no,false}
