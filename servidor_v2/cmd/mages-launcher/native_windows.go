@@ -216,7 +216,7 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
   // The original launcher (including the settings/update UI) executes
   // unchanged. Consume only the initial debugger breakpoints per process.
   if e.Code==3{passive[e.PID]=&initialBreaks{}}
-  code:=continueEvent
+  code:=uintptr(continueEvent)
   if e.Code==1{
    if b:=passive[e.PID];b!=nil{code=b.exception(binary.LittleEndian.Uint32(e.Data[:4]))}else{code=unhandledEvent}
   }
