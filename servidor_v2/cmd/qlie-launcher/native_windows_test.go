@@ -34,6 +34,24 @@ func TestQLIEWow64RemoteString(t *testing.T){
  if _,e:=os.Stat(filepath.Join(ipc,"req-"+k+".json"));e!=nil{t.Fatal("first mailbox lost")}
  if _,e:=os.Stat(filepath.Join(ipc,"req-"+k2+"-"+k+".json"));e!=nil{t.Fatal("second mailbox lost")}
  if !bytes.Equal(d.read(second,len(raw2)),raw2){t.Fatal("second source modified")}
+ // The second line begins with a literal brace (previously rejected).
+ third:=a+1536
+ raw3:=delphiString([]byte("{Meet me tomorrow}.\x81\x76"))
+ if !d.write(third,raw3){t.Fatal("third source")}
+ k3:=key("'Meet me tomorrow'.")
+ jsonFile(filepath.Join(ipc,"out-"+k3+".json"),map[string]string{"schema":"ia-qlie-result-v1","id":k3,"text":"'Nos vemos manana'."})
+ ctx=wowContext{Esp:stack,Edx:third+8,Edi:object}
+ d.translate(&ctx)
+ if string(d.cstring(ctx.Edx))!="'Nos vemos manana'.\x81\x76"||d.status.LiteralQuotes!=1||d.status.FormatRejected!=0{t.Fatal("literal quote substitution failed")}
+ if !bytes.Equal(d.read(third,len(raw3)),raw3){t.Fatal("third source modified")}
+ unchanged:=a+2048
+ raw4:=delphiString([]byte("OK."))
+ if !d.write(unchanged,raw4){t.Fatal("unchanged source")}
+ k4:=key("OK.")
+ jsonFile(filepath.Join(ipc,"out-"+k4+".json"),map[string]string{"schema":"ia-qlie-result-v1","id":k4,"text":"OK."})
+ ctx=wowContext{Esp:stack,Edx:unchanged+8,Edi:object}
+ d.translate(&ctx)
+ if ctx.Edx!=unchanged+8||d.status.Preserved!=1||d.status.Pending!=0||d.status.TargetRejected!=0{t.Fatal("valid unchanged fragment misclassified")}
 }
 
 func TestQLIEBadgeMeasuresContent(t *testing.T){

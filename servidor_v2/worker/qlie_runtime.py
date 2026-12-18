@@ -8,15 +8,15 @@ from pathlib import Path
 from collections import OrderedDict, deque
 
 PROFILE="qlie-ansi-draw-v1"
-REVISION="physical-lines-v2"
+REVISION="literal-quotes-v3"
 EXE_SHA="aec925897646253f1e03d8dd90158735559afcf6bd05b5a18cb6d10b0c132a6f"
 PACK_SHA="9c9d8b358833972adf055f88c905aab1e3bf73e4778cb836311de0b335277225"
 MAX_PACK=32*1024*1024
 # NeuralOPUS.translate_many accepts at most six independent inputs.
 OPUS_BATCH=6
 VOICE=re.compile(r"^(?:none|[A-Za-z0-9]+_[A-Za-z0-9_]+\d{3}),[^,\r\n]{1,100},")
-PUNCT=str.maketrans({"､":",","「":'"',"」":'"',"『":'"',"』":'"',"“":'"',"”":'"',"‘":"'","’":"'","…":"...","―":"-","─":"-","ー":"-","～":"~","　":" ","♪":" "})
-BAD_START=("^","@","\\","//","*","#","$",";","[","{","|","<",">","!")
+PUNCT=str.maketrans({"､":",","「":'"',"」":'"',"『":'"',"』":'"',"“":'"',"”":'"',"‘":"'","’":"'","…":"...","―":"-","─":"-","ー":"-","～":"~","　":" ","♪":" ","＆":"&","{":"'","}":"'"})
+BAD_START=("^","@","\\","//","*","#","$",";","[","|","<",">","!")
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def abort(reason):raise ValueError("IA_QLIE_"+reason)
 def good_file(p,limit):
@@ -39,12 +39,18 @@ def save_json(p,v):
             time.sleep(.025*(attempt+1))
 def source_key(text):return sha(text.encode("ascii"))
 def cache_key(text):return sha(("qlie-en-v1\0"+text).encode("ascii"))
+# In the verified English edition curly braces are printed as emphasis/
+# quotations, even across physical lines. Convert them to ordinary single
+# quotes BEFORE validating; never send raw script syntax or emit braces.
+def lexical(text):
+    return bool(re.search(r"[A-Za-z]{2}",text) or re.fullmatch(r"[ '\".,!?():;\-]*[AIaiYyOoEe][ '\".,!?():;\-]*",text))
+
 def normalize(text):
     text=" ".join(text.translate(PUNCT).split())
     if text.startswith('"') and text.endswith('"') and len(text)>2:text=text[1:-1].strip()
     if not 1<=len(text)<=650 or any(ord(c)<32 or ord(c)>126 for c in text):return None
     if text.startswith(BAD_START) or re.search(r"[\[\]{}\\<>|^@]",text):return None
-    if not re.search(r"[A-Za-z]{2}",text):return None
+    if not lexical(text):return None
     return text
 def filepack(raw):
     # FilePackVer1.0 with hashed v2 index layout. This profile accepts only
@@ -198,16 +204,49 @@ def split_rendered(out,lines):
                 -(2 if words[j-1][-1] in ",.;:!?" else 0))
         pieces.append(" ".join(words[used:cut]));used=cut
     pieces.append(" ".join(words[used:]))
-    if any(not re.search(r"[A-Za-z]{2}",part) or len(part)>650 for part in pieces):return None
+    if any(not lexical(part) or len(part)>650 for part in pieces):return None
     return pieces if " ".join(pieces)==out else None
 
 def rendered(out):
     if not isinstance(out,str):return None
-    out=out.translate(str.maketrans({"¿":"","¡":"","“":'"',"”":'"',"‘":"'","’":"'","…":"...","–":"-","—":"-"}))
+    out=out.translate(str.maketrans({"¿":"","¡":"","“":'"',"”":'"',"‘":"'","’":"'","…":"...","–":"-","—":"-","{":"'","}":"'"}))
     out=unicodedata.normalize("NFKD",out)
     out=" ".join("".join(c for c in out if not unicodedata.combining(c)).split())
-    if not 1<=len(out)<=650 or any(ord(c)<32 or ord(c)>126 for c in out) or any(c in out for c in "[]{}\\<>|^@"):return None
+    if not 1<=len(out)<=650 or not lexical(out) or any(ord(c)<32 or ord(c)>126 for c in out) or any(c in out for c in "[]{}\\<>|^@"):return None
     return out
+# The shared OPUS quality gate checks double quotation marks. A model
+# can prefer them even when the QLIE source used apostrophe-style emphasis.
+# Retry only failed quoted segments, never ordinary contractions.
+EMPHASIS=re.compile(r"(?<![A-Za-z0-9])'(?=[A-Za-z0-9])(.+?)(?<!\s)'(?![A-Za-z0-9])")
+def quote_variant(text,plain=False):
+    if '"' in text:return text
+    return EMPHASIS.sub(lambda m:m[1] if plain else '"'+m[1]+'"',text)
+
+def quote_output(text):
+    return text.translate(str.maketrans({'"':"'",'“':"'",'”':"'",'«':"'",'»':"'"})) if isinstance(text,str) else None
+
+def valid_output(source,out,quality):
+    return bool(out and not quality("en",source,out) and rendered(out))
+
+def translate_quoted(model,items,quality):
+    outputs=model.translate_many("en",items)
+    if len(outputs)!=len(items):abort("OPUS_RESPUESTA")
+    # Keep the original source and its cache key. A quoted-source variant
+    # is exclusively an inference fallback; neither raw braces nor tags
+    # are published, and all results pass the original quality gate.
+    retries=0
+    for plain in (False,True):
+        indices=[i for i,src in enumerate(items) if not valid_output(src,outputs[i],quality) and quote_variant(src,plain)!=src]
+        if not indices:continue
+        variants=[quote_variant(items[i],plain) for i in indices]
+        translated=model.translate_many("en",variants)
+        if len(translated)!=len(indices):abort("OPUS_RESPUESTA")
+        retries+=len(indices)
+        for i,out in zip(indices,translated):
+            out=quote_output(out)
+            if valid_output(items[i],out,quality):outputs[i]=out
+    return outputs,retries
+
 def owner_alive(pid):
     if os.name!="nt":return True
     import ctypes
@@ -245,12 +284,12 @@ def run_catalog(root,engine,side,ipc,owner,scenes,texts,order,model_factory,memo
     seen_requests=set()
     active=deque();active_set=set();done=set();attempted=set()
     memory=memory_factory(root,"QLIE")
-    model=None;cached=new=rejected=captures=0
+    model=None;cached=new=rejected=captures=quote_retries=0
     failures=0;streak=0;retry_at=0
     phase="loading";reason=""
     report={"schema":"ia-qlie-opus-v1","profile":PROFILE,"revision":REVISION,"state":"loading","scenes":scenes,"eligible":len(order)}
     def status(state=None):
-        report.update(state=state or phase,reason=reason,errors=failures,cached=cached,new=new,rejected=rejected,captured=captures,ready=len(done)-len(alias_done),fragments_ready=len(alias_done),fragment_keys=len(alias_parent),context_ready=len(pair_done))
+        report.update(state=state or phase,reason=reason,errors=failures,cached=cached,new=new,rejected=rejected,captured=captures,ready=len(done)-len(alias_done),fragments_ready=len(alias_done),fragment_keys=len(alias_parent),context_ready=len(pair_done),quote_retries=quote_retries)
         # A temporarily busy diagnostics file must not stop inference.
         for target in (side/"opus.json",ipc/"progress.json"):
             try:save_json(target,report)
@@ -337,7 +376,9 @@ def run_catalog(root,engine,side,ipc,owner,scenes,texts,order,model_factory,memo
             else:
                 batch=[];k=None;stage="CACHE"
                 try:
-                    while len(batch)<OPUS_BATCH and (active or next_index<len(order)):
+                    swept=0
+                    while len(batch)<OPUS_BATCH and swept<64 and (active or next_index<len(order)):
+                        swept+=1
                         if active:k=active.popleft();active_set.discard(k)
                         else:k=order[next_index];next_index+=1
                         if k in done or k in attempted or k in batch:continue
@@ -348,8 +389,8 @@ def run_catalog(root,engine,side,ipc,owner,scenes,texts,order,model_factory,memo
                         if model is None:
                             stage="MODEL_LOAD";model=model_factory(engine)
                         stage="INFERENCE"
-                        outputs=model.translate_many("en",[texts[k] for k in batch])
-                        if len(outputs)!=len(batch):abort("OPUS_RESPUESTA")
+                        outputs,retries=translate_quoted(model,[texts[k] for k in batch],quality)
+                        quote_retries+=retries
                         stage="CACHE_IPC"
                         for k,out in zip(batch,outputs):
                             s=texts[k];display=rendered(out) if out else None
@@ -364,8 +405,9 @@ def run_catalog(root,engine,side,ipc,owner,scenes,texts,order,model_factory,memo
                             attempted.add(k)
                         phase="running";reason="";streak=0
                     else:
-                        if not active and next_index>=len(order) and not reason:phase="running"
-                        time.sleep(.08)
+                        if not active and next_index>=len(order):
+                            if not reason:phase="running"
+                            time.sleep(.08)
                 except Exception as exc:
                     # A failed load can be retried; an already initialized
                     # model is retained rather than loaded over and over.
@@ -385,16 +427,20 @@ def selftest(engine,model_factory,memory_factory,quality):
              "The garden is very beautiful. We will visit it tomorrow.","I will see you tomorrow.",
              "Please close the door.","The train leaves in the evening.",
              "We are going to the library.","The weather is very pleasant."]
+    quoted=list(script_records("none,A,「She said､\r\n{The garden is beautiful}.」".encode("cp932")))
+    if len(quoted)!=1 or not quoted[0][0] or len(quoted[0][1])!=2:abort("SELFTEST_LITERAL_QUOTES")
+    phrases.append(quoted[0][0])
     with tempfile.TemporaryDirectory(prefix="ia-qlie probe ") as tmp:
         root=Path(tmp);side=root/"IA Traductora"/".local"/"QLIE"
         ipc=side/("live-"+"a"*32);ipc.mkdir(parents=True)
         texts=OrderedDict((source_key(s),s) for s in phrases)
         order=list(texts);errors=[]
-        lines=("The garden is very beautiful.","We will visit it tomorrow.")
-        keys=tuple(source_key(line) for line in lines)
-        parent=source_key(phrases[2])
-        layouts={parent:[(lines,keys,(None,(keys[0],keys[1])))]}
-        texts.update(zip(keys,lines))
+        layouts={}
+        for full,lines in [(phrases[2],("The garden is very beautiful.","We will visit it tomorrow.")),quoted[0]]:
+            keys=tuple(source_key(line) for line in lines)
+            parent=source_key(full)
+            layouts[parent]=[(lines,keys,(None,(keys[0],keys[1])))]
+            texts.update(zip(keys,lines))
         def work():
             try:run_catalog(root,engine,side,ipc,{"pid":os.getpid()},1,texts,order,model_factory,memory_factory,quality,layouts)
             except Exception as exc:errors.append(exc)
@@ -402,9 +448,11 @@ def selftest(engine,model_factory,memory_factory,quality):
             (ipc/"stop.json").unlink(missing_ok=True)
             for p in ipc.glob("out-*.json"):p.unlink()
             (ipc/"progress.json").unlink(missing_ok=True)
-            for i,(key,line) in enumerate(zip(keys,lines)):
-                previous=keys[i-1] if i else ""
-                save_json(ipc/("req-"+key+("-"+previous if previous else "")+".json"),{"schema":"ia-qlie-request-v1","id":key,"previous":previous,"text":line})
+            for records in layouts.values():
+                for lines,keys,_ in records:
+                    for i,(key,line) in enumerate(zip(keys,lines)):
+                        previous=keys[i-1] if i else ""
+                        save_json(ipc/("req-"+key+("-"+previous if previous else "")+".json"),{"schema":"ia-qlie-request-v1","id":key,"previous":previous,"text":line})
             worker=threading.Thread(target=work,daemon=True);worker.start()
             try:
                 deadline=time.monotonic()+120
@@ -421,13 +469,15 @@ def selftest(engine,model_factory,memory_factory,quality):
                 else:abort("SELFTEST_TIMEOUT")
                 if progress["cached"]!=expect_cached or progress["new"]!=len(phrases)-expect_cached:
                     abort("SELFTEST_CACHE")
-                if progress["fragments_ready"]!=2 or progress["context_ready"]!=1 or progress["captured"]!=2:
+                if progress["fragments_ready"]!=4 or progress["context_ready"]!=2 or progress["captured"]!=4:
                     abort("SELFTEST_PHYSICAL_LINES")
-                whole=load_json(ipc/("out-"+parent+".json"))["text"]
-                parts=[load_json(ipc/("out-"+key+".json"))["text"] for key in keys]
-                context=load_json(ipc/("out-"+keys[0]+"-"+keys[1]+".json"))
-                if " ".join(parts)!=whole or context["text"]!=parts[1] or context["previous"]!=keys[0]:
-                    abort("SELFTEST_PHYSICAL_LINES")
+                for parent,records in layouts.items():
+                    for _,keys,_ in records:
+                        whole=load_json(ipc/("out-"+parent+".json"))["text"]
+                        parts=[load_json(ipc/("out-"+key+".json"))["text"] for key in keys]
+                        context=load_json(ipc/("out-"+keys[0]+"-"+keys[1]+".json"))
+                        if " ".join(parts)!=whole or context["text"]!=parts[1] or context["previous"]!=keys[0]:
+                            abort("SELFTEST_PHYSICAL_LINES")
                 for k,s in texts.items():
                     result=load_json(ipc/("out-"+k+".json"))
                     if result["id"]!=k or not result["text"] or result["text"]==s:abort("SELFTEST_RESULT")

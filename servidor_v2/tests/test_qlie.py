@@ -157,6 +157,101 @@ class Tests(unittest.TestCase):
         self.assertEqual(q.normalize_piece("「This isn’t a problem…"),"This isn't a problem...")
         self.assertEqual(q.normalize_piece("A second line.」"),"A second line.")
         self.assertEqual(q.normalize("「This isn’t a problem… A second line.」"),"This isn't a problem... A second line.")
+    def test_quote_inference_fallback(self):
+        source="I don't know what 'right now' means."
+        other="The train leaves soon."
+        self.assertEqual(q.quote_variant(source), "I don't know what \"right now\" means.")
+        self.assertEqual(q.quote_variant(source,True),"I don't know what right now means.")
+        self.assertEqual(q.quote_variant("I don't know."),"I don't know.")
+        calls=[]
+        class Model:
+            def translate_many(self,lang,items):
+                calls.append(items)
+                if len(calls)==1:return [None,"El tren sale pronto."]
+                return ['No se que significa "ahora mismo".']
+        result,retries=q.translate_quoted(Model(),[source,other],lambda *a:None)
+        self.assertEqual(retries,1)
+        self.assertEqual(result,["No se que significa 'ahora mismo'.","El tren sale pronto."])
+        self.assertEqual(calls[1],[q.quote_variant(source)])
+        class PlainModel:
+            def translate_many(self,lang,items):
+                return ["No se que significa ahora mismo." if s==q.quote_variant(source,True) else None for s in items]
+        result,retries=q.translate_quoted(PlainModel(),[source],lambda *a:None)
+        self.assertEqual(retries,2)
+        self.assertEqual(result,["No se que significa ahora mismo."])
+    def test_literal_quote_paragraphs_and_continuation(self):
+        # Neutral examples reproduce the fan-script conventions: emphasis,
+        # a brace on the first line, a continuation starting with a brace,
+        # and a quote that crosses physical-line boundaries.
+        groups=[
+            ("none,A,「We {really} need to go.","We can return tomorrow.」"),
+            ("none,A,「She said､","{Meet me tomorrow}.」"),
+            ("none,A,「That {we can visit","the garden tomorrow}.」"),
+            ("none,A,「What does {right now} mean?」",),
+        ]
+        blob=("\r\n\r\n".join("\r\n".join(group) for group in groups)+"\r\n").encode("cp932")
+        scenes,texts,order,layouts=q.catalogue_details(pack([("シナリオ\\kyo_000.s",blob)]))
+        records=list(q.script_records(blob))
+        expected=[
+            ("We 'really' need to go. We can return tomorrow.",("We 'really' need to go.","We can return tomorrow.")),
+            ("She said, 'Meet me tomorrow'.",("She said,","'Meet me tomorrow'.")),
+            ("That 'we can visit the garden tomorrow'.",("That 'we can visit","the garden tomorrow'.")),
+            ("What does 'right now' mean?",("What does 'right now' mean?",)),
+        ]
+        self.assertEqual(records,expected)
+        self.assertEqual(len(order),4)
+        for x in ("{[unknown]Text}","{^command}","{@file}","<unknown>","{path\\file}"):
+            self.assertIsNone(q.normalize(x))
+        self.assertEqual(q.rendered("Dijo {ven ahora}."),"Dijo 'ven ahora'.")
+        self.assertEqual(q.normalize_piece("「I」"),"I")
+        self.assertEqual(q.rendered("Y."),"Y.")
+        targets=["Debemos irnos de verdad. Podemos regresar manana.",
+                 "Ella dijo, 'Nos vemos manana'.",
+                 "Que 'podemos visitar el jardin manana'.",
+                 "Que significa 'ahora mismo'?"]
+        outputs=dict(zip((item[0] for item in expected),targets))
+        class Memory:
+            def __init__(self,*a):self.data={}
+            def get(self,k,*a):return self.data.get(k)
+            def put(self,k,lang,s,t):self.data[k]=t;return True
+        class Model:
+            def translate_many(self,lang,items):return [outputs[s] for s in items]
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);side=root/"IA Traductora"/".local"/"QLIE";ipc=side/("live-"+"c"*32);ipc.mkdir(parents=True)
+            requests=0
+            for _,lines in expected:
+                previous=""
+                for line in lines:
+                    k=q.source_key(line)
+                    self.assertEqual(q.normalize(line),line)
+                    q.save_json(ipc/("req-"+k+("-"+previous if previous else "")+".json"),{"schema":"ia-qlie-request-v1","id":k,"previous":previous,"text":line})
+                    previous=k;requests+=1
+            errors=[]
+            def work():
+                try:q.run_catalog(root,root,side,ipc,{"pid":123},scenes,texts,order,lambda _:Model(),Memory,lambda *x:None,layouts)
+                except Exception as e:errors.append(e)
+            with patch.object(q,"owner_alive",return_value=True):
+                th=threading.Thread(target=work);th.start()
+                try:
+                    deadline=time.monotonic()+8
+                    while time.monotonic()<deadline:
+                        try:progress=q.load_json(ipc/"progress.json")
+                        except (ValueError,OSError):time.sleep(.02);continue
+                        if progress["captured"]==requests and progress["ready"]==4 and progress["context_ready"]==3:break
+                        time.sleep(.02)
+                    else:self.fail(f"literal continuation queue incomplete: {progress}")
+                    self.assertEqual(progress["fragments_ready"],6)
+                    for (full,lines),target in zip(expected,targets):
+                        keys=tuple(q.source_key(line) for line in lines)
+                        result=[q.load_json(ipc/("out-"+k+".json"))["text"] for k in keys]
+                        self.assertEqual(" ".join(result),target)
+                        self.assertEqual(q.load_json(ipc/("out-"+q.source_key(full)+".json"))["text"],target)
+                        if len(keys)>1:
+                            self.assertEqual(q.load_json(ipc/("out-"+keys[0]+"-"+keys[1]+".json"))["text"],result[1])
+                    self.assertFalse(list(ipc.glob("req-*.json")))
+                finally:
+                    q.save_json(ipc/"stop.json",{});th.join(3)
+                self.assertFalse(th.is_alive());self.assertFalse(errors)
     def test_async_cache_and_source_unchanged(self):
         src=pack([("シナリオ\\kyo.s",b"Hello there.\r\n\r\nGood morning.\r\n")])
         class Memory:

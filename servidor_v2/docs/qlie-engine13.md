@@ -1,4 +1,4 @@
-# Motor 13: QLIE (physical-lines-v2)
+# Motor 13: QLIE (literal-quotes-v3)
 
 La edición inglesa aportada de Walkure Romanze se identifica por su ejecutable
 PE32 y el archivo `GameData/data10.pack` (FilePackVer1.0, 500 entradas incluidas
@@ -41,6 +41,24 @@ memoria v2 y el recibo de instalación para actualizar sin borrar traducciones.
 Los contadores distinguen líneas preparadas, contextos, solicitudes y
 rechazos de formato. La prueba congelada ahora también exige reconstrucción
 de un párrafo de dos líneas y recepción de las dos solicitudes simultáneas.
+
+La revisión literal-quotes-v3 admite las llaves de énfasis visibles de la
+edición inglesa: ambos lectores las convierten a comillas simples ASCII,
+incluso cuando la apertura o cierre se encuentra al principio o final de
+una línea física. El lector no interrumpe el párrafo si la segunda línea
+comienza con una llave. Las etiquetas nativas permitidas se conservan, y
+controles desconocidos de corchetes, rutas y demás sintaxis siguen excluidos.
+Si OPUS rechaza una cita, se prueba primero una variante con comillas
+normales y después el contenido sin el énfasis, solo para el segmento
+rechazado. La clave canónica, las validaciones y la memoria existente
+permanecen. Una palabra idéntica válida se conserva sin contabilizarla
+como error de formato; las citas y las conservaciones se muestran en F10.
+Los barridos de memoria se limitan por tanda para volver a atender nuevas
+solicitudes aun cuando se dispone de miles de traducciones previas.
+Las pruebas neutrales verifican citas en línea única, citas que cruzan
+líneas, una segunda línea que empieza con llave, controles excluidos,
+y publicación contextual. El probe congelado incluye una cita de dos
+líneas en sesiones con y sin memoria previa.
 
 El perfil necesita una prueba con el juego real. Las pruebas del repositorio
 usan archivos y procesos sintéticos, sin contenido de terceros. La primera

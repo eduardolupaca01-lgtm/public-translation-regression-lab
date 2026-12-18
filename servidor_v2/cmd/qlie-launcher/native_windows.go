@@ -38,7 +38,7 @@ type liveStatus struct{
  Schema string `json:"schema"`; Profile string `json:"profile"`; Revision string `json:"revision"`; State string `json:"state"`; Status string `json:"status"`
  Verified bool `json:"native_verified"`; WorkerStarted bool `json:"worker_requested"`
  Calls int `json:"captured"`; Applied int `json:"native_replacements"`; Pending int `json:"pending"`; Unsupported int `json:"unsupported"`; Failed int `json:"failed"`
- Submitted int `json:"requests_submitted"`; RequestQueue int `json:"request_queue"`; RoleExcluded int `json:"role_excluded"`; FormatRejected int `json:"format_rejected"`; TargetRejected int `json:"target_rejected"`
+ Submitted int `json:"requests_submitted"`; RequestQueue int `json:"request_queue"`; RoleExcluded int `json:"role_excluded"`; FormatRejected int `json:"format_rejected"`; TargetRejected int `json:"target_rejected"`; LiteralQuotes int `json:"literal_quotes"`; Preserved int `json:"unchanged_preserved"`
 }
 type progress struct{ Scenes,Eligible,Cached,New,Rejected,Ready,Errors int; State,Reason string; FragmentsReady int `json:"fragments_ready"`; FragmentKeys int `json:"fragment_keys"`; ContextReady int `json:"context_ready"` }
 type debugger struct{
@@ -46,7 +46,7 @@ type debugger struct{
  status liveStatus;progress progress;lastProgress,lastReport time.Time
  initial,wxinitial bool;callers map[uint32]bool
  strings map[string]uint32;arena,next,arenaBytes uint32
- results map[string]string;lastKey,lastContext string;lastApplied bool
+ results map[string]string;lastKey,lastContext string;lastApplied,lastPreserved,lastRejected bool
  requests []drawRequest;requested,pending map[string]bool;lastRequest time.Time
 }
 func getContext(h uintptr)(wowContext,bool){
@@ -176,7 +176,8 @@ func(d *debugger) translate(c *wowContext){
  b:=d.read(c.Edx,int(count)+1);if len(b)!=int(count)+1||b[count]!=0{return}
  src,ok:=parseDisplay(b[:count]);if !ok{d.status.Unsupported++;d.status.FormatRejected++;return}
  k:=key(src.text);fresh:=k!=d.lastKey
- if fresh{d.lastContext=d.lastKey;d.lastKey=k;d.lastApplied=false;d.status.Calls++
+ if fresh{d.lastContext=d.lastKey;d.lastKey=k;d.lastApplied=false;d.lastPreserved=false;d.lastRejected=false;d.status.Calls++
+  if src.literalQuotes{d.status.LiteralQuotes++}
   d.enqueueRequest(k,src.text,d.lastContext)
   d.flushRequest()
  }
@@ -203,7 +204,18 @@ func(d *debugger) translate(c *wowContext){
   if !d.pending[k]{d.pending[k]=true;d.status.Pending=len(d.pending)}
   return
  }
- target:=src.target(out);if target==nil{if fresh{d.status.Unsupported++;d.status.TargetRejected++};return}
+ // A contextual fragment can legitimately be identical (e.g. a name).
+ // Do not report that as a missing translation or leave it pending forever.
+ if out==src.text{
+  delete(d.pending,k);d.status.Pending=len(d.pending)
+  if !d.lastPreserved{d.status.Preserved++;d.lastPreserved=true}
+  return
+ }
+ target:=src.target(out);if target==nil{
+  if !d.lastRejected{d.status.Unsupported++;d.status.TargetRejected++;d.lastRejected=true}
+  delete(d.pending,k);d.status.Pending=len(d.pending)
+  return
+ }
  if a:=d.keepString(delphiString(target));a!=0{
   c.Edx=a+8
   delete(d.pending,k);d.status.Pending=len(d.pending)
@@ -246,7 +258,7 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  if err:=syscall.CreateProcess(app,&command[0],nil,nil,false,2,nil,syscall.StringToUTF16Ptr(root),&si,&pi);err!=nil{return fmt.Errorf("IA_QLIE_JUEGO_NO_ABRIO")}
  defer closeHandle(uintptr(pi.Process));defer closeHandle(uintptr(pi.Thread))
  d.handle=uintptr(pi.Process);d.pid=pi.ProcessId;d.results=map[string]string{}
- d.status=liveStatus{Schema:"ia-qlie-live-v1",Profile:profile,Revision:"physical-lines-v2",State:"running",Status:"OPUS en segundo plano"}
+ d.status=liveStatus{Schema:"ia-qlie-live-v1",Profile:profile,Revision:"literal-quotes-v3",State:"running",Status:"OPUS en segundo plano"}
  start:=time.Now()
  session:=map[string]any{"schema":"ia-qlie-session-v1","state":"running","pid":pi.ProcessId,"started_unix":start.Unix(),"profile":profile}
  jsonFile(filepath.Join(d.folder,"session.json"),session)
