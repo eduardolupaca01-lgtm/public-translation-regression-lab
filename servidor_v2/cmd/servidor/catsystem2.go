@@ -76,6 +76,7 @@ func catInstallPackage(game string,pkg *packageReader)error{
  p,e:=detectCatSystem2(game);if e!=nil{return e};if !p.Verified{return errors.New("IA_CATSYSTEM2_PERFIL_NO_VERIFICADO")}
  root:=p.Root
  if e:=catRequireClosed(p.Executable);e!=nil{return e}
+ if e:=catRequireClosed(filepath.Join(root,catLauncher));e!=nil{return e}
  if old,e:=catVerifyInstall(root);e==nil{
   if old.Profile!=catLegacyProfile{return errors.New("IA_CATSYSTEM2_YA_INSTALADO")}
   return catUpgrade(root,pkg,old)

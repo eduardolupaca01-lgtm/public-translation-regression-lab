@@ -350,6 +350,7 @@ def live_catalog(root,exe):
     fingerprint=hashlib.sha256()
     originals={}
     scenes={}
+    unsupported=set()
     for name in sorted(effective):
         data=effective[name].read(name)
         fingerprint.update(name+b"\0"+hashlib.sha256(data).digest())
@@ -361,13 +362,13 @@ def live_catalog(root,exe):
             raw=line[2:-1]
             if not 1<=len(raw)<=4095:continue
             parts=safe_message(raw)
-            if parts is None:continue
             ident=digest(raw)
+            if parts is None:unsupported.add(ident);continue
             originals[ident]=(raw,parts)
             messages.append(ident)
         for i,ident in enumerate(messages):
             scenes.setdefault(ident,tuple(messages[i+1:i+7]))
-    return originals,scenes
+    return originals,scenes,unsupported-set(originals)
 
 def live_result(raw,parts,memory,model,quality):
     needed={"en":{},"ja":{}}
@@ -394,13 +395,47 @@ def live_result(raw,parts,memory,model,quality):
     if CONTROL.findall(translated)!=CONTROL.findall(raw):return None,"native-controls"
     return translated,""
 
+@contextlib.contextmanager
+def live_owner(ipc):
+    # PyInstaller's bootloader may be the immediate parent. Use the owning
+    # launcher PID and a process handle rather than testing a recycled PID.
+    owner=load_json(ipc/"owner.json",4096)
+    pid=owner.get("pid")
+    if owner.get("schema")!="ia-catsystem2-live-owner-v1" or type(pid) is not int or not 1<=pid<=0xffffffff:bad("SESION_INVALIDA")
+    if os.name!="nt":yield;return
+    import ctypes
+    import threading
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    kernel.OpenProcess.argtypes=(wintypes.DWORD,wintypes.BOOL,wintypes.DWORD)
+    kernel.OpenProcess.restype=wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes=(wintypes.HANDLE,wintypes.DWORD)
+    kernel.WaitForSingleObject.restype=wintypes.DWORD
+    kernel.CloseHandle.argtypes=(wintypes.HANDLE,)
+    handle=kernel.OpenProcess(0x00100000,False,pid)
+    if not handle:bad("SESION_INVALIDA")
+    stop=threading.Event()
+    def watch():
+        while not stop.wait(.5):
+            if kernel.WaitForSingleObject(handle,0)!=0x102:
+                # SQLite commits atomically. A dead launcher must not leave
+                # model inference or the exclusive session lock orphaned.
+                os._exit(0)
+    watcher=threading.Thread(target=watch,daemon=True);watcher.start()
+    try:yield
+    finally:stop.set();watcher.join();kernel.CloseHandle(handle)
+
 def live_session(root,side,exe,engine,session,model_factory,memory_factory,quality):
     if not re.fullmatch(r"live-[0-9a-f]{32}",session or ""):bad("SESION_INVALIDA")
     ipc=safe_directory(root,SIDE/ session)
+    with live_owner(ipc):
+        return live_loop(root,side,exe,engine,ipc,model_factory,memory_factory,quality)
+
+def live_loop(root,side,exe,engine,ipc,model_factory,memory_factory,quality):
     closed(exe)
     # Migrate only our own old KIF patch. A foreign patch blocks the migration.
     restore(root,side,exe)
-    originals,neighbors=live_catalog(root,exe)
+    originals,neighbors,unsupported=live_catalog(root,exe)
     memory=memory_factory(root,namespace="CatSystem2")
     model=None
     def get_model():
@@ -408,7 +443,8 @@ def live_session(root,side,exe,engine,session,model_factory,memory_factory,quali
         if model is None:model=model_factory(engine)
         return model
     atomic(ipc/"catalog.sha256",("\n".join(originals)+"\n").encode("ascii"))
-    save_json(ipc/"ready.json",{"schema":"ia-catsystem2-live-ready-v1","profile":LIVE_PROFILE,"eligible":len(originals)})
+    atomic(ipc/"unsupported.sha256",("\n".join(sorted(unsupported))+"\n").encode("ascii"))
+    save_json(ipc/"ready.json",{"schema":"ia-catsystem2-live-ready-v1","profile":LIVE_PROFILE,"eligible":len(originals),"unsupported":len(unsupported)})
     pending=list(originals)[:6];seen=set()
     try:
         while not (ipc/"stop").exists():

@@ -55,6 +55,7 @@ func launchNative(root string,rc install,worker string)error{
  folder:=filepath.Join(root,filepath.FromSlash(side));ipc:=filepath.Join(folder,name)
  if e:=os.Mkdir(ipc,0700);e!=nil{return e}
  defer os.RemoveAll(ipc)
+ jsonFile(filepath.Join(ipc,"owner.json"),map[string]any{"schema":"ia-catsystem2-live-owner-v1","pid":os.Getpid()})
  diag:=filepath.Join(folder,"worker.json")
  cmd:=exec.Command(worker,"--catsystem2-root",root,"--catsystem2-action","live","--catsystem2-live-session",name,"--diagnostic-file",diag)
  cmd.Dir=root;cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
@@ -65,7 +66,7 @@ func launchNative(root string,rc install,worker string)error{
   select{case <-done:case <-time.After(3*time.Second):_ =cmd.Process.Kill();<-done}
  }()
  deadline:=time.Now().Add(60*time.Second)
- var ready struct{Schema,Profile string;Eligible int}
+ var ready struct{Schema,Profile string;Eligible,Unsupported int}
  for{
   select{case <-done:return catError("IA_CATSYSTEM2_WORKER_NO_LISTO");default:}
   b,e:=os.ReadFile(filepath.Join(ipc,"ready.json"))
@@ -73,5 +74,5 @@ func launchNative(root string,rc install,worker string)error{
   if time.Now().After(deadline){return catError("IA_CATSYSTEM2_INDICE_NO_LISTO")}
   time.Sleep(40*time.Millisecond)
  }
- return debugGame(root,rc,ipc,folder,ready.Eligible,done)
+ return debugGame(root,rc,ipc,folder,ready.Eligible,ready.Unsupported,done)
 }

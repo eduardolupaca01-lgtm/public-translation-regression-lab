@@ -57,9 +57,10 @@ type debugger struct{
  ipc,folder string
  done <-chan error
  status liveStatus
- known,requested map[string]bool
+ known,unsupported,requested map[string]bool
  pending map[uint32]pendingWrite
  initial,wxinitial bool
+ lastTimeout time.Time
 }
 func getContext(h uintptr)(wowContext,bool){
  c:=wowContext{Flags:0x10017} // CONTROL | INTEGER | DEBUG_REGISTERS
@@ -127,13 +128,14 @@ func (d *debugger) translate(raw []byte)[]byte{
   // A single bounded wait for an active line, never an entire scene/model.
   req:=filepath.Join(d.ipc,"request-"+id+".json")
   jsonFile(req,map[string]string{"schema":"ia-catsystem2-live-request-v1","id":id})
+  if time.Since(d.lastTimeout)<3*time.Second{d.status.Deferred++;return nil}
   deadline:=time.Now().Add(900*time.Millisecond)
   for !ok&&time.Now().Before(deadline){
    select{case <-d.done:d.status.Failed++;d.status.Status="OPUS no disponible";return nil;default:}
    d.pump();time.Sleep(15*time.Millisecond);r,ok=d.result(result,id)
   }
  }
- if !ok{d.status.Deferred++;d.status.Status="OPUS: pendiente; original conservado";return nil}
+ if !ok{d.lastTimeout=time.Now();d.status.Deferred++;d.status.Status="OPUS: pendiente; original conservado";return nil}
  if r.Status!="translated"{
   switch r.Reason{case "not-dialogue":d.status.Unsupported++;return nil
   case "native-capacity":d.status.TooLong++;d.status.Status="Texto mayor que el bufer nativo"
@@ -176,7 +178,11 @@ func (d *debugger) step(e debugEvent)(uintptr,error){
   if site==0{
    delete(d.pending,e.TID)
    raw:=d.cstring(c.Eax)
-   if len(raw)<2||!d.writable(c.Eax,len(raw)+1)||!d.known[sourceID(raw)]{return catContinue,nil}
+   if len(raw)<2{return catContinue,nil}
+   id:=sourceID(raw)
+   if d.unsupported[id]{d.status.Unsupported++;d.report();return catContinue,nil}
+   if !d.known[id]{return catContinue,nil}
+   if !d.writable(c.Eax,len(raw)+1){d.status.Unsupported++;d.report();return catContinue,nil}
    // Only a catalogued full message is translated by the worker. Do not
    // redirect EAX: downstream expansion writes to this original pointer.
    b:=d.translate(raw)
@@ -196,15 +202,17 @@ func (d *debugger) step(e debugEvent)(uintptr,error){
  }
  return catContinue,nil
 }
-func debugGame(root string,rc install,ipc,folder string,eligible int,done <-chan error)error{
+func debugGame(root string,rc install,ipc,folder string,eligible,unsupportedCount int,done <-chan error)error{
  hashes,err:=os.ReadFile(filepath.Join(ipc,"catalog.sha256"));if err!=nil||len(hashes)>8<<20{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
  known:=map[string]bool{};for _,id:=range strings.Fields(string(hashes)){if len(id)!=64{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")};known[id]=true};if len(known)!=eligible{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
+ rejected,err:=os.ReadFile(filepath.Join(ipc,"unsupported.sha256"));if err!=nil||len(rejected)>8<<20{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
+ unsupported:=map[string]bool{};for _,id:=range strings.Fields(string(rejected)){if len(id)!=64||known[id]{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")};unsupported[id]=true};if len(unsupported)!=unsupportedCount{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
  game:=filepath.Join(root,rc.GameEXE)
  app:=syscall.StringToUTF16Ptr(game);command,_:=syscall.UTF16FromString("\""+game+"\"")
  si:=syscall.StartupInfo{Cb:uint32(unsafe.Sizeof(syscall.StartupInfo{}))};var pi syscall.ProcessInformation
  if err:=syscall.CreateProcess(app,&command[0],nil,nil,false,2,nil,syscall.StringToUTF16Ptr(root),&si,&pi);err!=nil{return catError("IA_CATSYSTEM2_JUEGO_NO_ABRIO")}
  defer closeHandle(uintptr(pi.Process));defer closeHandle(uintptr(pi.Thread))
- d:=&debugger{handle:uintptr(pi.Process),pid:pi.ProcessId,ipc:ipc,folder:folder,done:done,known:known,requested:map[string]bool{},pending:map[uint32]pendingWrite{},status:liveStatus{Schema:"ia-catsystem2-live-status-v1",Profile:nativeProfile,State:"running",Status:"Verificando motor nativo",Eligible:eligible}}
+ d:=&debugger{handle:uintptr(pi.Process),pid:pi.ProcessId,ipc:ipc,folder:folder,done:done,known:known,unsupported:unsupported,requested:map[string]bool{},pending:map[uint32]pendingWrite{},status:liveStatus{Schema:"ia-catsystem2-live-status-v1",Profile:nativeProfile,State:"running",Status:"Verificando motor nativo",Eligible:eligible}}
  start:=time.Now()
  session:=map[string]any{"schema":"ia-catsystem2-session-v1","state":"running","pid":pi.ProcessId,"started_unix":start.Unix(),"profile":nativeProfile,"applied_at_start":0}
  jsonFile(filepath.Join(folder,"session.json"),session)

@@ -40,12 +40,20 @@ class CatSystem2Tests(unittest.TestCase):
         name=b"neutral.cst"
         expected=hashlib.sha256(name+b"\0"+hashlib.sha256(scene).digest()).hexdigest()
         with patch.object(rt,"catalog",return_value=({name:K()},[name],[])),patch.object(rt,"SCENE_SHA",expected):
-            originals,neighbors=rt.live_catalog(None,None)
+            originals,neighbors,unsupported=rt.live_catalog(None,None)
         raw=b"\\fnThank you for your help.\\fn"
         self.assertEqual(set(originals),{fmt.digest(raw)})
         self.assertNotIn(fmt.digest(b"Guide"),originals)
         self.assertNotIn(fmt.digest(b"wait 10"),originals)
         self.assertEqual(neighbors[fmt.digest(raw)],())
+        self.assertFalse(unsupported)
+
+    def test_live_owner_validation(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            rt.save_json(p/"owner.json",{"schema":"ia-catsystem2-live-owner-v1","pid":0})
+            with self.assertRaises(ValueError):
+                with rt.live_owner(p):self.fail("invalid launcher accepted")
 
     def test_native_roundtrip(self):
         a=fmt.Scene(rt.neutral_scene())

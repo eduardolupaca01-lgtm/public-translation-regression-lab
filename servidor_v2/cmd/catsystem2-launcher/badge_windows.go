@@ -75,7 +75,7 @@ func(d *debugger) pump(){
  if detail{
   w,h=470,174
   s:=d.status
-  text=fmt.Sprintf("IA Traductora | CatSystem2 | F10\n%s\nCatalogo verificado: %d entradas distintas\nCapturas: %d · Traducciones: %d · Sustituidas: %d\nEn espera: %d · Sin resultado: %d\nLongitud no compatible: %d · Otros textos: %d\nArchivos originales · OPUS local",s.Status,s.Eligible,s.Captured,s.Translated,s.Applied,s.Deferred,s.Failed,s.TooLong,s.Unsupported)
+  text=fmt.Sprintf("IA Traductora | CatSystem2 | F10\n%s\nCatalogo verificado: %d entradas distintas\nCapturas: %d · Traducciones: %d · Sustituidas: %d\nEn espera: %d · Sin resultado: %d\nLongitud no compatible: %d · No compatibles: %d\nArchivos originales · OPUS local",s.Status,s.Eligible,s.Captured,s.Translated,s.Applied,s.Deferred,s.Failed,s.TooLong,s.Unsupported)
  }
  if w>int(r.Right)-20{w=int(r.Right)-20}
  user32.NewProc("SetWindowPos").Call(badge,^uintptr(0),uintptr(int(pt.X)+int(r.Right)-w-10),uintptr(int(pt.Y)+10),uintptr(w),uintptr(h),0x50)
