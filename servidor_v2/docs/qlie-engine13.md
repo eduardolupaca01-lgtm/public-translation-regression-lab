@@ -1,4 +1,4 @@
-# Motor 13: QLIE (perfil inicial)
+# Motor 13: QLIE (physical-lines-v2)
 
 La edición inglesa aportada de Walkure Romanze se identifica por su ejecutable
 PE32 y el archivo `GameData/data10.pack` (FilePackVer1.0, 500 entradas incluidas
@@ -27,7 +27,20 @@ El trabajador admite lotes de hasta seis segmentos (límite real de
 NeuralOPUS). Los errores se clasifican por fase y conservan las solicitudes
 pendientes, con espera progresiva de hasta 20 segundos. La prueba del
 ejecutable OPUS congelado usa ocho frases neutrales y valida publicación IPC
-y recuperación persistente de la memoria en una segunda sesión.
+y recuperación persistente de la memoria en una segunda sesión. 
+   
+La revisión physical-lines-v2 corrige un desajuste entre catálogos de
+párrafos completos y la llamada nativa, que recibe líneas físicas separadas.
+El lector conserva ambos niveles: el mismo resultado OPUS completo se divide
+en límites de palabra, sin truncar ni duplicar, y se publica con las claves
+exactas de cada línea. Si una línea se repite en varios párrafos, una pareja
+adyacente inequívoca identifica su contexto; si no se verifica esa pareja,
+se traduce el fragmento de modo independiente. Los buzones por clave y
+contexto evitan perder capturas de líneas consecutivas. Se conserva la
+memoria v2 y el recibo de instalación para actualizar sin borrar traducciones.
+Los contadores distinguen líneas preparadas, contextos, solicitudes y
+rechazos de formato. La prueba congelada ahora también exige reconstrucción
+de un párrafo de dos líneas y recepción de las dos solicitudes simultáneas.
 
 El perfil necesita una prueba con el juego real. Las pruebas del repositorio
 usan archivos y procesos sintéticos, sin contenido de terceros. La primera

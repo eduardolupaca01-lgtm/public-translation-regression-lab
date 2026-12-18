@@ -1,6 +1,6 @@
 //go:build windows && amd64
 package main
-import("bytes";"encoding/binary";"os";"path/filepath";"syscall";"testing";"unsafe")
+import("bytes";"encoding/binary";"os";"path/filepath";"syscall";"testing";"time";"unsafe")
 func TestQLIEWow64RemoteString(t *testing.T){
  var ctx wowContext;var event debugEvent
  if unsafe.Sizeof(ctx)!=716||unsafe.Offsetof(ctx.Edx)!=168||unsafe.Offsetof(ctx.Eip)!=184||unsafe.Offsetof(event.Data)!=16{t.Fatal("ABI mismatch")}
@@ -20,6 +20,20 @@ func TestQLIEWow64RemoteString(t *testing.T){
  d.translate(&ctx)
  if ctx.Edx==source+8||d.status.Applied!=1||!bytes.Equal(d.read(source,len(raw)),raw){t.Fatal("late result not applied or source modified")}
  if string(d.cstring(ctx.Edx))!="Muchas gracias por tu ayuda."{t.Fatal("wrong text")}
+ // Two physical calls in quick succession must preserve separate
+ // request files, and a contextual suffix must override a generic one.
+ second:=a+1024
+ raw2:=delphiString([]byte("At last."));if !d.write(second,raw2){t.Fatal("second source")}
+ k2:=key("At last.")
+ jsonFile(filepath.Join(ipc,"out-"+k2+".json"),map[string]string{"schema":"ia-qlie-result-v1","id":k2,"text":"Al fin."})
+ jsonFile(filepath.Join(ipc,"out-"+k+"-"+k2+".json"),map[string]string{"schema":"ia-qlie-result-v1","id":k2,"previous":k,"text":"Finalmente."})
+ ctx=wowContext{Esp:stack,Edx:second+8,Edi:object}
+ d.translate(&ctx)
+ if string(d.cstring(ctx.Edx))!="Finalmente."||d.status.Pending!=0{t.Fatal("contextual physical substitution failed")}
+ d.lastRequest=time.Time{};d.flushRequest()
+ if _,e:=os.Stat(filepath.Join(ipc,"req-"+k+".json"));e!=nil{t.Fatal("first mailbox lost")}
+ if _,e:=os.Stat(filepath.Join(ipc,"req-"+k2+"-"+k+".json"));e!=nil{t.Fatal("second mailbox lost")}
+ if !bytes.Equal(d.read(second,len(raw2)),raw2){t.Fatal("second source modified")}
 }
 
 func TestQLIEBadgeMeasuresContent(t *testing.T){

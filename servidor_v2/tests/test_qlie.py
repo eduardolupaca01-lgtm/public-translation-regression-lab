@@ -94,6 +94,69 @@ class Tests(unittest.TestCase):
                 q.save_json(p,{"ready":6})
             self.assertEqual(len(calls),3)
             self.assertEqual(q.load_json(p),{"ready":6})
+    def test_physical_lines_and_context_burst(self):
+        # The verified edition stores long dialogue as separate physical
+        # lines. Their full translation must be available under each exact
+        # native key, with contextual delivery for a shared suffix.
+        first="A thoughtful visitor walks slowly through the sunny garden."
+        second="A different visitor enters the quiet library."
+        suffix="At last."
+        third="The weather is very pleasant and the sky is clear."
+        fourth="We can go outside."
+        groups=[(first,suffix),(second,suffix),(third,fourth)]
+        blob=("\r\n\r\n".join("\r\n".join(g) for g in groups)+"\r\n").encode("cp932")
+        src=pack([("シナリオ\\kyo.s",blob)])
+        scenes,texts,order,layouts=q.catalogue_details(src)
+        originals=[" ".join(g) for g in groups]
+        translations=["Un visitante reflexivo camina despacio por el jardin. Finalmente.",
+                      "Otro visitante entra en la biblioteca silenciosa. Por fin.",
+                      "El clima es agradable y el cielo esta despejado. Podemos salir."]
+        prepared={q.cache_key(o):t for o,t in zip(originals,translations)}
+        calls=[]
+        class Memory:
+            def __init__(self,*a):pass
+            def get(self,k,*a):return prepared.get(k)
+            def put(self,k,lang,s,t):prepared[k]=t;return True
+        class Model:
+            def translate_many(self,lang,items):
+                calls.extend(items)
+                return ["Al fin." for s in items]
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);side=root/"IA Traductora"/".local"/"QLIE";ipc=side/("live-"+"f"*32);ipc.mkdir(parents=True)
+            # Four quick captures, including the same suffix from two
+            # different paragraphs. All must survive one OPUS iteration.
+            for line,previous in [(first,""),(suffix,first),(second,suffix),(suffix,second)]:
+                key=q.source_key(line);prev=q.source_key(previous) if previous else ""
+                q.save_json(ipc/("req-"+key+("-"+prev if prev else "")+".json"),{"schema":"ia-qlie-request-v1","id":key,"previous":prev,"text":line})
+            errors=[]
+            def work():
+                try:q.run_catalog(root,root,side,ipc,{"pid":123},scenes,texts,order,lambda _:Model(),Memory,lambda *x:None,layouts)
+                except Exception as e:errors.append(e)
+            with patch.object(q,"owner_alive",return_value=True):
+                th=threading.Thread(target=work);th.start()
+                try:
+                    deadline=time.monotonic()+8
+                    while time.monotonic()<deadline:
+                        try:progress=q.load_json(ipc/"progress.json")
+                        except (ValueError,OSError):time.sleep(.02);continue
+                        if progress["captured"]==4 and progress["ready"]>=len(order) and progress["context_ready"]==3:break
+                        time.sleep(.02)
+                    else:self.fail(f"incomplete physical queue: {progress}")
+                    self.assertEqual(progress["fragments_ready"],4)
+                    for i,(a,b) in enumerate(groups):
+                        key1,key2=q.source_key(a),q.source_key(b)
+                        p1=q.load_json(ipc/("out-"+key1+".json"))["text"]
+                        p2=q.load_json(ipc/("out-"+key1+"-"+key2+".json"))["text"]
+                        self.assertEqual(p1+" "+p2,translations[i])
+                    self.assertEqual(calls,[suffix])
+                    self.assertFalse(list(ipc.glob("req-*.json")))
+                finally:
+                    q.save_json(ipc/"stop.json",{});th.join(3)
+                self.assertFalse(th.is_alive());self.assertFalse(errors)
+    def test_physical_punctuation_normalization(self):
+        self.assertEqual(q.normalize_piece("「This isn’t a problem…"),"This isn't a problem...")
+        self.assertEqual(q.normalize_piece("A second line.」"),"A second line.")
+        self.assertEqual(q.normalize("「This isn’t a problem… A second line.」"),"This isn't a problem... A second line.")
     def test_async_cache_and_source_unchanged(self):
         src=pack([("シナリオ\\kyo.s",b"Hello there.\r\n\r\nGood morning.\r\n")])
         class Memory:

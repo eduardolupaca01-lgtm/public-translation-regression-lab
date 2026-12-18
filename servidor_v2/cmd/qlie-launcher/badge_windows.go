@@ -101,6 +101,8 @@ func(d *debugger) pump(){
   s:=d.status
   p:=d.progress
   text=fmt.Sprintf("IA Traductora | QLIE | F10\n%s\nEscenas: %d · catalogo: %d\nOPUS: memoria %d · nuevas %d · listas %d\nCapturas: %d · sustituidas: %d · pendientes: %d\nNo compatibles: %d · fallos: %d\nOriginales intactos · OPUS local",s.Status,p.Scenes,p.Eligible,p.Cached,p.New,p.Ready,s.Calls,s.Applied,s.Pending,s.Unsupported,s.Failed)
+  text+=fmt.Sprintf("\nLineas: %d · contexto: %d\nSolicitudes: %d",p.FragmentsReady,p.ContextReady,s.Submitted)
+  if s.FormatRejected>0{text+=fmt.Sprintf(" · formato: %d",s.FormatRejected)}
   switch p.State{
   case "loading":text+="\nOPUS: cargando en segundo plano"
   case "model-error","worker-error":

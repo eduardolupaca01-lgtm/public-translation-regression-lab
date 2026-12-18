@@ -35,18 +35,19 @@ type wowContext struct{
 type debugEvent struct{Code,PID,TID uint32;_ uint32;Data [160]byte}
 
 type liveStatus struct{
- Schema string `json:"schema"`; Profile string `json:"profile"`; State string `json:"state"`; Status string `json:"status"`
+ Schema string `json:"schema"`; Profile string `json:"profile"`; Revision string `json:"revision"`; State string `json:"state"`; Status string `json:"status"`
  Verified bool `json:"native_verified"`; WorkerStarted bool `json:"worker_requested"`
  Calls int `json:"captured"`; Applied int `json:"native_replacements"`; Pending int `json:"pending"`; Unsupported int `json:"unsupported"`; Failed int `json:"failed"`
+ Submitted int `json:"requests_submitted"`; RequestQueue int `json:"request_queue"`; RoleExcluded int `json:"role_excluded"`; FormatRejected int `json:"format_rejected"`; TargetRejected int `json:"target_rejected"`
 }
-type progress struct{ Scenes,Eligible,Cached,New,Rejected,Ready,Errors int; State,Reason string }
+type progress struct{ Scenes,Eligible,Cached,New,Rejected,Ready,Errors int; State,Reason string; FragmentsReady int `json:"fragments_ready"`; FragmentKeys int `json:"fragment_keys"`; ContextReady int `json:"context_ready"` }
 type debugger struct{
  handle uintptr;pid,base uint32;ipc,folder string
  status liveStatus;progress progress;lastProgress,lastReport time.Time
  initial,wxinitial bool;callers map[uint32]bool
  strings map[string]uint32;arena,next,arenaBytes uint32
- results map[string]string;lastKey string;lastApplied bool
- requestKey,requestText string;lastRequest time.Time
+ results map[string]string;lastKey,lastContext string;lastApplied bool
+ requests []drawRequest;requested,pending map[string]bool;lastRequest time.Time
 }
 func getContext(h uintptr)(wowContext,bool){
  c:=wowContext{Flags:0x10017} // CONTROL | INTEGER | DEBUG_REGISTERS
@@ -86,12 +87,29 @@ func jsonFile(path string,v any)bool{
  temp:=path+".tmp";if os.WriteFile(temp,b,0600)!=nil{return false}
  return os.Rename(temp,path)==nil
 }
+type drawRequest struct{ key,text,previous string }
+func(d *debugger) enqueueRequest(k,text,previous string){
+ if d.requested==nil{d.requested=map[string]bool{}}
+ id:=previous+"-"+k
+ if d.requested[id]{return}
+ d.requested[id]=true
+ d.requests=append(d.requests,drawRequest{k,text,previous})
+ d.status.RequestQueue=len(d.requests)
+}
+func requestSuffix(previous string)string{if previous==""{return ""};return "-"+previous}
 func(d *debugger) flushRequest(){
- if d.requestKey==""||time.Since(d.lastRequest)<50*time.Millisecond{return}
+ if len(d.requests)==0||time.Since(d.lastRequest)<25*time.Millisecond{return}
  d.lastRequest=time.Now()
- if jsonFile(filepath.Join(d.ipc,"request.json"),map[string]string{"schema":"ia-qlie-request-v1","id":d.requestKey,"text":d.requestText}){
-  d.requestKey="";d.requestText=""
+ // Atomic per-key files: a burst of physical lines no longer overwrites
+ // the previous one. Limit each UI pump's disk work and retry busy writes.
+ for i:=0;i<8&&len(d.requests)>0;i++{
+  req:=d.requests[0]
+  if !jsonFile(filepath.Join(d.ipc,"req-"+req.key+requestSuffix(req.previous)+".json"),map[string]string{"schema":"ia-qlie-request-v1","id":req.key,"text":req.text,"previous":req.previous}){break}
+  d.status.Submitted++
+  d.requests[0]=drawRequest{}
+  d.requests=d.requests[1:]
  }
+ d.status.RequestQueue=len(d.requests)
 }
 func readJSON(path string,limit int,v any)bool{
  st,e:=os.Lstat(path);if e!=nil||!st.Mode().IsRegular()||st.Size()>int64(limit){return false}
@@ -151,26 +169,44 @@ func(d *debugger) role(c *wowContext)bool{
 func(d *debugger) translate(c *wowContext){
  ret:=d.read(c.Esp,4);if len(ret)!=4{return}
  r:=binary.LittleEndian.Uint32(ret);if r<d.base||!d.callers[r-d.base]{return}
- if !d.role(c){d.status.Unsupported++;return}
+ if !d.role(c){d.status.Unsupported++;d.status.RoleExcluded++;return}
  if c.Edx<0x10008{return};head:=d.read(c.Edx-8,8);if len(head)!=8{return}
  count:=binary.LittleEndian.Uint32(head[4:]);refs:=int32(binary.LittleEndian.Uint32(head[:4]))
  if count==0||count>maxSource||refs< -1||refs==0{return}
  b:=d.read(c.Edx,int(count)+1);if len(b)!=int(count)+1||b[count]!=0{return}
- src,ok:=parseDisplay(b[:count]);if !ok{d.status.Unsupported++;return}
+ src,ok:=parseDisplay(b[:count]);if !ok{d.status.Unsupported++;d.status.FormatRejected++;return}
  k:=key(src.text);fresh:=k!=d.lastKey
- if fresh{d.lastKey=k;d.lastApplied=false;d.status.Calls++
-  d.requestKey=k;d.requestText=src.text
+ if fresh{d.lastContext=d.lastKey;d.lastKey=k;d.lastApplied=false;d.status.Calls++
+  d.enqueueRequest(k,src.text,d.lastContext)
   d.flushRequest()
  }
- out,ok:=d.results[k]
- if !ok{
-  var v struct{Schema,ID,Text string}
-  if readJSON(filepath.Join(d.ipc,"out-"+k+".json"),4096,&v)&&v.Schema=="ia-qlie-result-v1"&&v.ID==k&&safeText(v.Text){out=v.Text;d.results[k]=out;ok=true}
+ out,ok:="",false
+ // When a repeated fragment belongs to several paragraphs, use the
+ // result keyed by the immediately preceding physical line if verified.
+ if d.lastContext!=""{
+  ctxKey:=d.lastContext+"-"+k
+  out,ok=d.results[ctxKey]
+  if !ok{
+   var v struct{Schema,ID,Previous,Text string}
+   if readJSON(filepath.Join(d.ipc,"out-"+ctxKey+".json"),4096,&v)&&v.Schema=="ia-qlie-result-v1"&&v.ID==k&&v.Previous==d.lastContext&&safeText(v.Text){out=v.Text;d.results[ctxKey]=out;ok=true}
+  }
  }
- if !ok{if fresh{d.status.Pending++};return}
- target:=src.target(out);if target==nil{if fresh{d.status.Unsupported++};return}
+ if !ok{
+  out,ok=d.results[k]
+  if !ok{
+   var v struct{Schema,ID,Text string}
+   if readJSON(filepath.Join(d.ipc,"out-"+k+".json"),4096,&v)&&v.Schema=="ia-qlie-result-v1"&&v.ID==k&&safeText(v.Text){out=v.Text;d.results[k]=out;ok=true}
+  }
+ }
+ if !ok{
+  if d.pending==nil{d.pending=map[string]bool{}}
+  if !d.pending[k]{d.pending[k]=true;d.status.Pending=len(d.pending)}
+  return
+ }
+ target:=src.target(out);if target==nil{if fresh{d.status.Unsupported++;d.status.TargetRejected++};return}
  if a:=d.keepString(delphiString(target));a!=0{
   c.Edx=a+8
+  delete(d.pending,k);d.status.Pending=len(d.pending)
   if !d.lastApplied{d.status.Applied++;d.lastApplied=true}
   d.status.Status="Espanol en dibujo nativo"
  }else{d.status.Failed++}
@@ -210,7 +246,7 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  if err:=syscall.CreateProcess(app,&command[0],nil,nil,false,2,nil,syscall.StringToUTF16Ptr(root),&si,&pi);err!=nil{return fmt.Errorf("IA_QLIE_JUEGO_NO_ABRIO")}
  defer closeHandle(uintptr(pi.Process));defer closeHandle(uintptr(pi.Thread))
  d.handle=uintptr(pi.Process);d.pid=pi.ProcessId;d.results=map[string]string{}
- d.status=liveStatus{Schema:"ia-qlie-live-v1",Profile:profile,State:"running",Status:"OPUS en segundo plano"}
+ d.status=liveStatus{Schema:"ia-qlie-live-v1",Profile:profile,Revision:"physical-lines-v2",State:"running",Status:"OPUS en segundo plano"}
  start:=time.Now()
  session:=map[string]any{"schema":"ia-qlie-session-v1","state":"running","pid":pi.ProcessId,"started_unix":start.Unix(),"profile":profile}
  jsonFile(filepath.Join(d.folder,"session.json"),session)

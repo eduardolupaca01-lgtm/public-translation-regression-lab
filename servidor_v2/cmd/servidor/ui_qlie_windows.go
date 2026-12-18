@@ -10,7 +10,7 @@ func iaCreateQLIEControls(ui *iaUI){
  ui.qlieCheck=iaControl(h,"BUTTON","Estado / Diagnóstico",0,617,302,395,59,iaCmdQLIEStatus)
  ui.qlieLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.qlieStatus=iaControl(h,"STATIC","Motor 13 · QLIE · OPUS en segundo plano",0,230,664,773,39,0)
- iaQLIELog(ui,"[IA_QLIE] Motor 13 · Perfil inicial qlie-ansi-draw-v1. Instala o actualiza IA Traductora; luego abre QLIE IA.exe. El juego abre normalmente, OPUS prepara escenas en segundo plano. F10 muestra diagnóstico. Solo edición inglesa verificada; originales y partidas intactos.")
+ iaQLIELog(ui,"[IA_QLIE] Motor 13 · Perfil qlie-ansi-draw-v1 · revisión physical-lines-v2. Instala o actualiza IA Traductora; luego abre QLIE IA.exe. El juego abre normalmente, OPUS prepara diálogos completos y sus líneas físicas en segundo plano. F10 muestra diagnóstico. Solo edición inglesa verificada; originales y partidas intactos.")
  iaRefreshQLIE(ui)
 }
 func iaQLIELog(ui *iaUI,s string){if ui.qlieLogText!=""{ui.qlieLogText+="\r\n"};ui.qlieLogText+=s;iaSet(ui.qlieLogs,ui.qlieLogText);iaSendMessage.Call(ui.qlieLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.qlieLogs,0x00B7,0,0)}
