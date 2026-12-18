@@ -65,7 +65,7 @@ def hash_file(path):
 def installed(root, engine):
     side=safe_directory(root,SIDE)
     rc=load_json(root/INSTALL)
-    if rc.get("schema")!="ia-catsystem2-install-v1" or rc.get("profile") not in (PROFILE,LIVE_PROFILE,"kif-scene-v2"):bad("RECIBO_INVALIDO")
+    if rc.get("schema")!="ia-catsystem2-install-v1" or rc.get("profile") not in (PROFILE,LIVE_PROFILE,"kif-scene-v2","kif-scene-v3"):bad("RECIBO_INVALIDO")
     name=rc.get("game_exe")
     if not isinstance(name,str) or Path(name).name!=name or not name.lower().endswith(".exe"):bad("RECIBO_INVALIDO")
     exe=root/name
@@ -73,34 +73,46 @@ def installed(root, engine):
     if engine.resolve()!=safe_directory(root,SIDE/"engine").resolve():bad("WORKER_NO_VERIFICADO")
     return side,exe
 
-def safe_message(raw):
-    # Native formatting tokens never enter OPUS. Unknown scripting syntax
-    # stays original; names/commands/input blocks are never candidates.
+def safe_message_details(raw):
+    # Native controls stay out of OPUS. Do not guess at other engine syntax.
     parts=CONTROL.split(raw)
     result=[]
+    typography=str.maketrans({"’":"'","‘":"'","“":'"',"”":'"',"…":"...","—":"-","–":"-","　":" "," ":" "})
     for i,part in enumerate(parts):
         if i%2:result.append((True,part));continue
-        if re.search(rb"[\\\x00-\x1f<>$%#]",part):return None
+        if re.search(rb"[\\\x00-\x1f<>$%#]",part):return None,"control"
         if not part:result.append((True,part));continue
         try:
-            text=part.decode("ascii")
-            lang="en"
+            text=part.decode("ascii");lang="en"
         except UnicodeDecodeError:
             try:text=part.decode("cp932")
-            except UnicodeDecodeError:return None
-            if not re.search(r"[\u3040-\u30ff\u3400-\u9fff]",text):return None
-            lang="ja"
+            except UnicodeDecodeError:
+                # Western punctuation bytes are occasionally present in
+                # English records. Only fall back for these exact bytes.
+                if any(b>=128 and b not in (0x85,0x91,0x92,0x93,0x94,0x96,0x97,0xa0) for b in part):
+                    return None,"encoding"
+                try:text=part.decode("cp1252")
+                except UnicodeDecodeError:return None,"encoding"
+            if re.search(r"[\u3040-\u30ff\u3400-\u9fff]",text):lang="ja"
+            else:
+                # Accept English containing known typographic punctuation
+                # (previously rejected as non-ASCII and not Japanese).
+                text=unicodedata.normalize("NFKC",text).translate(typography)
+                if any(ord(c)>126 or ord(c)<32 for c in text):return None,"encoding"
+                lang="en"
         core=text.strip()
         if lang=="en" and not re.search(r"[A-Za-z]{2}",core):
             result.append((True,part));continue
         if lang=="ja" and not re.search(r"[\u3040-\u30ff\u3400-\u9fff]",core):
             result.append((True,part));continue
-        if not 1<=len(core)<=420:return None
-        # Keep leading/trailing ASCII whitespace byte-identical.
+        if not 1<=len(core)<=420:return None,"length"
         before=part[:len(part)-len(part.lstrip(b" "))]
         after=part[len(part.rstrip(b" ")):]
         result.append((False,(lang,core,before,after)))
-    return result if any(not flag for flag,_ in result) else None
+    return (result,"") if any(not flag for flag,_ in result) else (None,"nontext")
+
+def safe_message(raw):
+    return safe_message_details(raw)[0]
 
 def render_text(text):
     # This English build's scene text uses ASCII/CP932. Do not insert

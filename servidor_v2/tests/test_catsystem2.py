@@ -56,40 +56,72 @@ class CatSystem2Tests(unittest.TestCase):
                 self.assertFalse(plan.valid_target(b"\\fnHello!\\fn",b"Hello!"))
                 self.assertFalse(plan.valid_target(b"Hello!",b"Hola $unknown"))
 
-    def test_auto_session_publishes_only_before_open_and_after_normal_exit(self):
+    def test_auto_session_never_publishes_until_normal_exit(self):
         import threading,time
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);side=root/"worker";side.mkdir();ipc=side/"ipc";ipc.mkdir()
             exe=root/"neutral.exe";name=b"op.cst";src=rt.neutral_scene()
             arc=root/"scene.int";arc.write_bytes(fmt.build_kif({name:src}))
             fp=hashlib.sha256(name+b"\0"+hashlib.sha256(src).digest()).hexdigest()
-            failure=[];published=[]
+            failure=[];published=[];model_started=threading.Event();unblock=threading.Event()
             real_publish=rt.publish
             def publish(*args,**kwargs):
-                self.assertTrue(not (ipc/"ready.json").exists() or rt.load_json(ipc/"stop.json")["normal"])
+                self.assertTrue(rt.load_json(ipc/"stop.json")["normal"])
                 published.append(True);return real_publish(*args,**kwargs)
+            class Slow:
+                def translate_many(self,lang,texts):
+                    model_started.set()
+                    if not unblock.wait(5):raise RuntimeError("test timeout")
+                    return Model().translate_many(lang,texts)
             def worker():
-                try:auto.run_session(root,side,exe,side,ipc,lambda _:Model(),Memory,quality)
+                try:auto.run_session(root,side,exe,side,ipc,lambda _:Slow(),Memory,quality)
                 except BaseException as e:failure.append(e)
             with patch.object(rt,"catalog",return_value=({name:fmt.Kif(arc)},[name],[])),patch.object(rt,"SCENE_SHA",fp),patch.object(rt,"closed"),patch.object(rt,"publish",side_effect=publish):
+                rt.save_json(ipc/"active.json",{"scene":fmt.digest(src)})
+                rt.save_json(ipc/"line.json",{"scene":fmt.digest(src),"record":1})
                 thread=threading.Thread(target=worker,daemon=True);thread.start()
                 try:
-                    limit=time.monotonic()+5
-                    while not (ipc/"ready.json").exists() and not failure and time.monotonic()<limit:time.sleep(.02)
-                    self.assertFalse(failure)
+                    self.assertTrue(model_started.wait(5))
                     ready=rt.load_json(ipc/"ready.json")
-                    self.assertEqual(ready["applied"],1)
+                    self.assertEqual(ready["applied"],0)
+                    self.assertEqual(ready["profile"],auto.PROFILE)
                     mapping=rt.load_json(ipc/"manifest.json")["scenes"]
                     self.assertEqual(mapping[fmt.digest(src)]["applied"],0)
-                    self.assertEqual(len(mapping),2)
-                    self.assertEqual(len(published),1)
+                    self.assertEqual(len(mapping),1)
+                    self.assertFalse((root/fmt.PATCH).exists())
+                    self.assertEqual(published,[])
+                    sid=fmt.digest(name);path=ipc/("messages-"+sid+".json")
+                    self.assertFalse(path.exists())
+                    # Scene is already loaded, OPUS finishes afterwards.
+                    unblock.set();limit=time.monotonic()+5
+                    while not path.exists() and not failure and time.monotonic()<limit:time.sleep(.02)
+                    self.assertFalse(failure)
+                    data=rt.load_json(path)["records"]["1"]
+                    self.assertEqual(data["source"],fmt.digest(fmt.Scene(src).lines[1][2:-1]))
+                    self.assertEqual(bytes.fromhex(data["hex"]),b"\\fnGracias por tu ayuda.\\fn")
+                    self.assertFalse((root/fmt.PATCH).exists())
+                    self.assertEqual(published,[])
                 finally:
+                    unblock.set()
                     rt.save_json(ipc/"stop.json",{"normal":True})
                     thread.join(5)
                 self.assertFalse(thread.is_alive());self.assertFalse(failure)
-                self.assertEqual(len(published),2)
+                self.assertEqual(len(published),1)
                 self.assertTrue(rt.load_json(side/"auto-status.json")["published_after_exit"])
+                self.assertEqual(fmt.Kif(root/fmt.PATCH).read(name),fmt.Scene(src).rebuild({1:b"\\fnGracias por tu ayuda.\\fn"}))
 
+    def test_focus_uses_active_record_not_next_scene(self):
+        plan=auto.Plan.__new__(auto.Plan)
+        name=b"example.cst";other=b"next.cst"
+        plan.order=[name,other];plan.byid={fmt.digest(name):name}
+        scene=fmt.Scene(rt.neutral_scene())
+        texts={0:"First message",1:"Second message",2:"Third message"}
+        plan.scenes={name:{"parts":{i:rt.safe_message(t.encode()) for i,t in texts.items()},"source":scene},other:{}}
+        hash=fmt.digest(b"synthetic scene")
+        plan.mapping={hash:{"id":fmt.digest(name),"applied":0}}
+        self.assertEqual(plan.locate({"scene":hash,"record":1}),(name,1))
+        self.assertEqual(plan.focus_keys(name,1),[rt.key("en",texts[i]) for i in (1,2)])
+        self.assertEqual(plan.priority(name)[0],name)
     def test_batch_transient_error_is_retryable(self):
         plan=auto.Plan.__new__(auto.Plan)
         plan.segments={"k":("en","Hello!")};plan.cache={};plan.attempted=set()
@@ -155,6 +187,15 @@ class CatSystem2Tests(unittest.TestCase):
         self.assertIsNone(rt.assemble_message(parts,m,quality))
         self.assertEqual(rt.render_text("¡Sí, mañana!"),b"Si, manana!")
         self.assertIsNone(rt.render_text("Hola \\unknown"))
+    def test_english_typography_and_skip_diagnostics(self):
+        raw="Hello — my friend.".encode("cp1252")
+        parts,reason=rt.safe_message_details(raw)
+        self.assertEqual(reason,"")
+        self.assertEqual(parts[0][1][:2],("en","Hello - my friend."))
+        self.assertEqual(rt.safe_message("We’re here.".encode("cp932"))[0][1][:2],("en","We're here."))
+        self.assertEqual(rt.safe_message_details(b"Hello $variable"),(None,"control"))
+        self.assertEqual(rt.safe_message_details(b"..."),(None,"nontext"))
+
     def test_kif_plain_and_bounds(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"scene.int";scene=rt.neutral_scene();p.write_bytes(fmt.build_kif({b"hello.cst":scene}))

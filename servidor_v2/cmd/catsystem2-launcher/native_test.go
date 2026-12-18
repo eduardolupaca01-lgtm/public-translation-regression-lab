@@ -34,3 +34,15 @@ func TestCatSystem2SceneReplacement(t *testing.T){
     if acceptSceneResult(entry,r,translated){t.Fatal("modified buffer accepted")}
     if validSceneBlob(original[:len(original)-1]){t.Fatal("invalid scene length accepted")}
 }
+
+func TestCatSystem2VerifiedLiveLine(t *testing.T){
+ raw:=[]byte("\\fnShort original.\\fn")
+ out:=[]byte("\\fnUna traduccion bastante mas larga que el original.\\fn")
+ r:=lineEntry{Source:sourceID(raw),Hex:hex.EncodeToString(out)}
+ if actual:=verifiedLine(raw,r);!bytes.Equal(actual,append(out,0)){t.Fatal("valid long dialogue rejected")}
+ for _,bad:=range []string{"\\fnTexto sin cierre", "\\fnTexto $variable\\fn","\\fnTexto\\n\\fn","\\fnTexto\x00\\fn"}{
+  r.Hex=hex.EncodeToString([]byte(bad));if verifiedLine(raw,r)!=nil{t.Fatal("invalid result accepted")}
+ }
+ r.Hex=hex.EncodeToString(out);r.Source=sourceID([]byte("different record"))
+ if verifiedLine(raw,r)!=nil{t.Fatal("wrong record accepted")}
+}

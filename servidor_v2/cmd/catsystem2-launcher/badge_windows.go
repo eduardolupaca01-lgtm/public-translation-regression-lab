@@ -66,15 +66,7 @@ func(d *debugger) pump(){
  if time.Since(d.lastProgress)>500*time.Millisecond{
   readJSON(filepath.Join(d.ipc,"progress.json"),4096,&d.progress);d.lastProgress=time.Now()
  }
- if d.pid==0{
-  p:=d.progress;text:="IA Traductora | CatSystem2 | Preparando inicio..."
-  if p.InitialTarget>0{text=fmt.Sprintf("IA Traductora | OPUS: %d/%d textos iniciales",p.InitialReady,p.InitialTarget)}
-  if p.OPError{text="IA Traductora | OPUS no disponible; usando memoria"}
-  width,_,_:=user32.NewProc("GetSystemMetrics").Call(0)
-  user32.NewProc("SetWindowPos").Call(badge,^uintptr(0),width-410,32,390,36,0x50)
-  if text!=badgeText{badgeText=text;user32.NewProc("InvalidateRect").Call(badge,0,1)}
-  return
- }
+ if d.pid==0{user32.NewProc("ShowWindow").Call(badge,0);return}
  fg,_,_:=user32.NewProc("GetForegroundWindow").Call();var pid uint32
  if fg!=0{user32.NewProc("GetWindowThreadProcessId").Call(fg,uintptr(unsafe.Pointer(&pid)))}
  k,_,_:=user32.NewProc("GetAsyncKeyState").Call(0x79)
@@ -87,10 +79,10 @@ func(d *debugger) pump(){
  w,h:=250,32
  text:="IA Traductora | CatSystem2 | F10"
  if detail{
-  w,h=500,180
+  w,h=540,190
   s:=d.status
   p:=d.progress
-  text=fmt.Sprintf("IA Traductora | CatSystem2 | F10\n%s\nInicio en KIF: %d / %d dialogos\nOPUS: memoria %d · nuevas %d · omitidas %d\nEscenas leidas: %d · actualizadas: %d (%d textos)\nPendientes: %d · no verificadas: %d · fallos: %d\nArchivos originales · OPUS local",s.Status,s.StartApplied,s.Eligible,p.Cached,p.New,p.Rejected,s.Loaded,s.NativeScenes,s.NativeRecords,s.Pending,s.Unrecognized,s.Failed)
+  text=fmt.Sprintf("IA Traductora | CatSystem2 | F10\n%s\nKIF al iniciar: %d / %d · listas ahora: %d\nOPUS: memoria %d · nuevas %d · omitidas %d\nEscenas cargadas: %d · actualizadas: %d\nDialogos: %d consultas · %d en vivo · %d pendientes\nConservados KIF: %d · fallos: %d · no verificadas: %d\nArchivos originales · OPUS local",s.Status,s.StartApplied,s.Eligible,p.ReadyRecords,p.Cached,p.New,p.Rejected,s.Loaded,s.NativeScenes,s.LineRequests,s.LineApplied,s.LinePending,s.LinePreserved,s.Failed,s.Unrecognized)
   if p.OPError{text+="\nOPUS temporalmente no disponible; reintentando"}
  }
  if w>int(r.Right)-20{w=int(r.Right)-20}

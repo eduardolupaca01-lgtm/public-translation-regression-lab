@@ -25,7 +25,7 @@ func nativeReplacement(raw []byte,encoded string)[]byte{
  return append(b,0)
 }
 
-const sceneProfile="kif-scene-v2"
+const sceneProfile="kif-scene-v3"
 const maxScene=32<<20
 type sceneEntry struct{ID string `json:"id"`;Applied int `json:"applied"`}
 type sceneResult struct{Schema,ID,SHA256 string;Applied,Size int}
@@ -50,4 +50,22 @@ func sceneArguments(addr uint32,n int)[]byte{
 }
 func acceptSceneResult(s sceneEntry,r sceneResult,b []byte)bool{
  return r.Schema=="ia-catsystem2-scene-result-v2"&&validID(s.ID)&&s.ID==r.ID&&validID(r.SHA256)&&r.Applied>s.Applied&&r.Size==len(b)&&validSceneBlob(b)&&sourceID(b)==r.SHA256
+}
+
+// A line is tied to its exact original record, not just matching English.
+type lineEntry struct{Source,Hex string}
+type lineTable struct{Schema,ID string;Records map[int]lineEntry}
+func verifiedLine(raw []byte,r lineEntry)[]byte{
+ if !validID(r.Source)||sourceID(raw)!=r.Source{return nil}
+ b,e:=hex.DecodeString(r.Hex)
+ if e!=nil||len(b)==0||len(b)>1024||len(raw)>1024||bytes.Equal(b,raw)||bytes.IndexByte(b,0)>=0{return nil}
+ if !bytes.Equal(bytes.Join(control.FindAll(raw,-1),nil),bytes.Join(control.FindAll(b,-1),nil)){return nil}
+ old,next:=control.Split(string(raw),-1),control.Split(string(b),-1)
+ if len(old)!=len(next){return nil}
+ for i,part:=range next{
+  if part==old[i]{continue}
+  if len(part)==0{return nil}
+  for _,c:=range []byte(part){if c<0x20||c>0x7e||bytes.ContainsRune([]byte("\\<>$%#"),rune(c)){return nil}}
+ }
+ return append(b,0)
 }

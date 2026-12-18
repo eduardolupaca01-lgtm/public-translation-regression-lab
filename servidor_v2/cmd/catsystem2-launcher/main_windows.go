@@ -59,21 +59,31 @@ func launchNative(root string,rc install,worker string)error{
  diag:=filepath.Join(folder,"worker.json")
  cmd:=exec.Command(worker,"--catsystem2-root",root,"--catsystem2-action","auto","--catsystem2-live-session",name,"--diagnostic-file",diag)
  cmd.Dir=root;cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
- if e:=cmd.Start();e!=nil{return e}
- done:=make(chan error,1);go func(){done<-cmd.Wait();close(done)}()
+ var done chan error
+ startWorker:=func()error{
+  if e:=cmd.Start();e!=nil{return e}
+  done=make(chan error,1);go func(){done<-cmd.Wait();close(done)}()
+  return nil
+ }
  defer func(){
+  if done==nil{return}
   if _,e:=os.Stat(filepath.Join(ipc,"stop.json"));os.IsNotExist(e){jsonFile(filepath.Join(ipc,"stop.json"),map[string]bool{"normal":false})}
   select{case <-done:case <-time.After(45*time.Second):_ =cmd.Process.Kill();<-done}
  }()
+ // Retain the previous verified archive. Never prepare or republish it
+ // before opening. Reject foreign KIFs instead of overwriting them.
+ var prior struct{Schema,SHA256,Previous string;Applied int}
+ var ready sceneReady
+ patchPath:=filepath.Join(root,"update99.int")
+ if _,e:=os.Lstat(patchPath);e==nil{
+  if !readJSON(filepath.Join(folder,"patch.json"),65536,&prior)||prior.Schema!="ia-catsystem2-patch-v1"{return catError("IA_CATSYSTEM2_PARCHE_AJENO")}
+  current:=digest(patchPath)
+  if !validID(current)||(current!=prior.SHA256&&current!=prior.Previous){return catError("IA_CATSYSTEM2_PARCHE_AJENO")}
+  ready.PatchSHA=current
+  if current==prior.SHA256&&prior.Applied>=0{ready.Applied=prior.Applied}
+ }else if !os.IsNotExist(e){return catError("IA_CATSYSTEM2_PARCHE_AJENO")}
  d:=&debugger{ipc:ipc,folder:folder}
  d.initBadge();defer d.closeBadge()
- deadline:=time.Now().Add(180*time.Second)
- var ready sceneReady
- for{
-  select{case <-done:return catError("IA_CATSYSTEM2_WORKER_NO_LISTO");default:}
-  if readJSON(filepath.Join(ipc,"ready.json"),4096,&ready)&&ready.Schema=="ia-catsystem2-auto-ready-v2"&&ready.Profile==sceneProfile&&ready.Eligible>0&&ready.Applied>=0&&ready.Applied<=ready.Eligible&&(ready.Applied==0||validID(ready.PatchSHA)){break}
-  if time.Now().After(deadline){return catError("IA_CATSYSTEM2_INDICE_NO_LISTO")}
-  d.pump();time.Sleep(40*time.Millisecond)
- }
- return debugGame(root,rc,d,ready)
+ // Create the real game and then start OPUS; no READY wait, no startup overlay.
+ return debugGame(root,rc,d,ready,startWorker)
 }

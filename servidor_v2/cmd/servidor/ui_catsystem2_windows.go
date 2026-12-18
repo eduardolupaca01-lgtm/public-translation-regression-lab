@@ -23,7 +23,7 @@ func iaCreateCatControls(ui *iaUI){
  ui.catLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.catStatus=iaControl(h,"STATIC","Motor 12 · CatSystem2 · traducción OPUS dentro del juego",0,230,664,773,39,0)
  ui.catRestore=iaControl(h,"BUTTON","Restaurar CatSystem2",0,501,710,274,36,iaCmdCatRestore)
- iaCatLog(ui,"[IA_CATSYSTEM2] Motor 12. Instala o actualiza IA Traductora. Abre CatSystem2 IA.exe: inicio automático CST/KIF y OPUS por escenas. Sin subtítulos externos ni preparación desde Servidor. Archivos originales y partidas conservados. F10 muestra el diagnóstico. Perfil kif-scene-v2.")
+ iaCatLog(ui,"[IA_CATSYSTEM2] Motor 12. Instala o actualiza IA Traductora. Abre CatSystem2 IA.exe: el juego abre normalmente y OPUS traduce en segundo plano por escenas y diálogos. Sin espera inicial ni subtítulos externos. Archivos originales y partidas conservados. F10 muestra el diagnóstico. Perfil kif-scene-v3.")
  iaRefreshCat(ui)
 }
 func iaCatLog(ui *iaUI,s string){

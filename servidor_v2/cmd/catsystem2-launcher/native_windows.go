@@ -5,6 +5,7 @@ package main
 import (
  "bytes"
  "encoding/binary"
+ "encoding/hex"
  "encoding/json"
  "fmt"
  "os"
@@ -20,11 +21,12 @@ const (
  catUnhandled=0x80010001
 )
 // Exact parser and both verified return sites, not the short string copier.
-var sites=[3]uint32{0x1b8580,0x1b8158,0x1b824e}
-var signatures=[3][]byte{
+var sites=[4]uint32{0x1b8580,0x1b8158,0x1b824e,0x1b82ea}
+var signatures=[4][]byte{
  {0x56,0x57,0x8b,0x7c,0x24,0x0c,0x8b,0xf1,0x85,0xff,0x75,0x07},
  {0x8b,0xf8,0x85,0xff,0x75,0x1c},
  {0x8b,0xd8,0x85,0xdb,0x75,0x1c},
+ {0xc2,8,0},
 }
 type wowContext struct{
  Flags uint32
@@ -38,6 +40,17 @@ type wowContext struct{
 }
 type debugEvent struct{Code,PID,TID uint32;_ uint32;Data [160]byte}
 type pendingScene struct{remote,stack,ret,instance uint32;original []byte;applied int}
+// The four native consumers below copy the returned dialogue into their
+// existing game-owned text destinations. No script/command caller is altered.
+// The actual record type, scene allocation, table position and original hash
+// are checked independently before changing the accessor's return value.
+var lineCallers=map[uint32][]byte{
+ 0x11554a:{0x8b,0xc8,0x85,0xc9,0x74,0xd8},
+ 0x11a1fa:{0x8b,0xd6,0x2b,0xd0,0x8b,0xff},
+ 0x11c727:{0x8b,0xf0,0x8d,0xa4,0x24,0,0,0,0},
+ 0x0f5c2e:{0x85,0xc0,0x74,0x2d,0x8b,0xf0},
+}
+type cachedLineTable struct{stamp time.Time;size int64;table lineTable}
 type liveStatus struct{
  Schema string `json:"schema"`
  Profile string `json:"profile"`
@@ -52,6 +65,12 @@ type liveStatus struct{
  Unrecognized int `json:"unrecognized_scenes"`
  Failed int `json:"failed"`
  Verified bool `json:"native_verified"`
+ LineVerified bool `json:"line_verified"`
+ LineRequests int `json:"line_requests"`
+ LineApplied int `json:"line_applied"`
+ LinePending int `json:"line_pending"`
+ LinePreserved int `json:"line_preserved"`
+ WorkerStarted bool `json:"worker_started"`
 }
 type autoProgress struct{
  State string
@@ -59,6 +78,7 @@ type autoProgress struct{
  InitialReady int `json:"initial_ready"`
  InitialTarget int `json:"initial_target"`
  New int `json:"new_segments"`
+ ReadyRecords int `json:"ready_records"`
  Rejected int `json:"rejected_segments"`
  OPError bool `json:"op_error"`
 }
@@ -71,7 +91,15 @@ type debugger struct{
  retry map[uint32]bool
  initial,wxinitial bool
  progress autoProgress
- lastProgress time.Time
+ lastProgress,lastManifest,lastReport time.Time
+ scenes map[uint32]string
+ tables map[string]cachedLineTable
+ callers map[uint32]bool
+ lastLine string
+ lastLineApplied bool
+ // Owned immutable text buffers remain valid for the game's lifetime.
+ strings map[string]uint32
+ arena,next,arenaBytes uint32
 }
 func getContext(h uintptr)(wowContext,bool){
  c:=wowContext{Flags:0x10017} // CONTROL | INTEGER | DEBUG_REGISTERS
@@ -87,9 +115,10 @@ func closeHandle(h uintptr){if h!=0{kernel32.NewProc("CloseHandle").Call(h)}}
 func (d *debugger) arm(tid uint32)bool{
  h:=thread(tid);if h==0{return false};defer closeHandle(h)
  c,ok:=getContext(h);if !ok{return false}
- for i,rva:=range sites{if c.DR7&(3<<uint(2*i))!=0&&c.DR[i]!=d.base+rva{return false}}
- for i,rva:=range sites{c.DR[i]=d.base+rva}
- c.DR7=(c.DR7&^uint32(0x0fff003f))|0x15;c.DR6&^=7
+ n:=3;if d.status.LineVerified{n=4}
+ for i,rva:=range sites[:n]{if c.DR7&(3<<uint(2*i))!=0&&c.DR[i]!=d.base+rva{return false}}
+ for i,rva:=range sites[:n]{c.DR[i]=d.base+rva}
+ if n==4{c.DR7=(c.DR7&^uint32(0xffff00ff))|0x55;c.DR6&^=15}else{c.DR7=(c.DR7&^uint32(0x0fff003f))|0x15;c.DR6&^=7}
  return setContext(h,&c)
 }
 func (d *debugger) read(addr uint32,n int)[]byte{
@@ -157,9 +186,20 @@ func (d *debugger) loadScene(tid uint32,c *wowContext)error{
  ret,ptr,n:=binary.LittleEndian.Uint32(original),binary.LittleEndian.Uint32(original[4:]),binary.LittleEndian.Uint32(original[8:])
  if (ret!=d.base+sites[1]&&ret!=d.base+sites[2])||ptr<0x10008||n<32||n>maxScene+16{return nil}
  raw:=d.read(ptr-8,int(n));if !validSceneBlob(raw){d.status.Unrecognized++;return nil}
- entry,ok:=d.mapping[sourceID(raw)];if !ok{d.status.Unrecognized++;return nil}
+ hash:=sourceID(raw)
+ if d.scenes==nil{d.scenes=map[uint32]string{}}
+ d.scenes[c.Ecx]=hash
  d.status.Loaded++
- jsonFile(filepath.Join(d.ipc,"active.json"),map[string]string{"id":entry.ID})
+ d.refreshManifest()
+ entry,ok:=d.mapping[hash]
+ // Notify OPUS even before its catalogue is ready, or on a KIF hit.
+ d.lastLine="";d.lastLineApplied=false
+ jsonFile(filepath.Join(d.ipc,"line.json"),map[string]any{"scene":hash,"record":-1})
+ jsonFile(filepath.Join(d.ipc,"active.json"),map[string]string{"scene":hash})
+ if !ok{
+  if d.mapping==nil{d.status.Pending++;d.status.Status="OPUS indexando en segundo plano"}else{d.status.Unrecognized++}
+  return nil
+ }
  var r sceneResult
  if !readJSON(filepath.Join(d.ipc,"result-"+entry.ID+".json"),4096,&r)||r.ID!=entry.ID||!validID(r.SHA256)||r.Applied<=entry.Applied||r.Size<32||r.Size>maxScene+16{
   if entry.Applied==0{d.status.Pending++;d.status.Status="Escena original; OPUS preparando siguientes"}else{d.status.Status="Espanol cargado desde KIF"}
@@ -192,6 +232,113 @@ func (d *debugger) returned(tid uint32,c *wowContext)error{
  d.status.Status="CST alternativo rechazado; KIF original"
  return nil
 }
+// Asynchronously acquire the catalog. Missing worker/index never delays
+// startup or gameplay, and never prevents loading the retained KIF.
+func (d *debugger) refreshManifest(){
+ if d.mapping!=nil||time.Since(d.lastManifest)<200*time.Millisecond{return}
+ d.lastManifest=time.Now()
+ var manifest struct{Schema string;Scenes map[string]sceneEntry}
+ if !readJSON(filepath.Join(d.ipc,"manifest.json"),1<<20,&manifest)||manifest.Schema!="ia-catsystem2-scene-map-v2"||len(manifest.Scenes)==0||len(manifest.Scenes)>4096{return}
+ for k,v:=range manifest.Scenes{if !validID(k)||!validID(v.ID)||v.Applied<0||v.Applied>100000{return}}
+ d.mapping=manifest.Scenes
+}
+func (d *debugger) refreshProgress(){
+ if d.status.Eligible>0{return}
+ var ready sceneReady
+ if readJSON(filepath.Join(d.ipc,"ready.json"),4096,&ready)&&ready.Schema=="ia-catsystem2-auto-ready-v3"&&ready.Profile==sceneProfile&&ready.Eligible>0&&ready.Applied>=0&&ready.Applied<=ready.Eligible{
+  d.status.Eligible=ready.Eligible
+ }
+}
+// Recompute the record index and verify the complete record against the
+// engine's own scene table. The returned pointer must be exactly record+2.
+func (d *debugger) lineRecord(c *wowContext)(int,[]byte,bool){
+ if c.Ecx<0x10000||uint64(c.Ecx)+2!=uint64(c.Eax){return 0,nil,false}
+ obj:=d.read(c.Edx,0x28);args:=d.read(c.Esp,12)
+ if len(obj)!=0x28||len(args)!=12{return 0,nil,false}
+ u:=func(b []byte,i int)uint32{return binary.LittleEndian.Uint32(b[i:])}
+ block,record:=int32(u(args,4)),int32(u(args,8))
+ if block<0{block=int32(u(obj,0x20))};if record<0{record=int32(u(obj,0x24))}
+ blocks,allocation,table,offsets,data,size:=u(obj,4),u(obj,0xc),u(obj,0x10),u(obj,0x14),u(obj,0x18),u(obj,0x1c)
+ if block<0||record<0||blocks==0||blocks>100000||uint32(block)>=blocks||allocation<0x10000||table<allocation||offsets<table||data<offsets||size==0||size>maxScene||uint64(data)+uint64(size)>1<<32{return 0,nil,false}
+ if uint64(table)+uint64(blocks)*8>uint64(offsets)||uint64(data)-uint64(offsets)>400000||(data-offsets)%4!=0{return 0,nil,false}
+ b:=d.read(table+uint32(block)*8,8);if len(b)!=8||uint32(record)>=u(b,0){return 0,nil,false}
+ idx:=uint64(u(b,4))+uint64(record);n:=uint64(data-offsets)/4
+ if idx>=n{return 0,nil,false}
+ row:=d.read(offsets+uint32(idx)*4,4);if len(row)!=4{return 0,nil,false}
+ start:=u(row,0);end:=size
+ if idx+1<n{row=d.read(offsets+uint32(idx+1)*4,4);if len(row)!=4{return 0,nil,false};end=u(row,0)}
+ if start>=end||end>size||end-start<3||end-start>1027||uint64(data)+uint64(start)!=uint64(c.Ecx){return 0,nil,false}
+ raw:=d.read(c.Ecx,int(end-start))
+ if len(raw)<3||raw[0]!=1||raw[1]!=0x20||raw[len(raw)-1]!=0||bytes.IndexByte(raw[2:len(raw)-1],0)>=0{return 0,nil,false}
+ return int(idx),raw[2:len(raw)-1],true
+}
+func (d *debugger) lookupLine(id string,index int)(lineEntry,bool){
+ path:=filepath.Join(d.ipc,"messages-"+id+".json")
+ st,e:=os.Lstat(path)
+ if e!=nil||!st.Mode().IsRegular()||st.Size()>8<<20{return lineEntry{},false}
+ if d.tables==nil{d.tables=map[string]cachedLineTable{}}
+ c,ok:=d.tables[id]
+ if !ok||c.size!=st.Size()||!c.stamp.Equal(st.ModTime()){
+  var t lineTable
+  if !readJSON(path,8<<20,&t)||t.Schema!="ia-catsystem2-line-map-v3"||t.ID!=id||len(t.Records)>100000{return lineEntry{},false}
+  c=cachedLineTable{st.ModTime(),st.Size(),t};d.tables[id]=c
+  // Bound cached metadata if the player visits many scenes.
+  if len(d.tables)>16{for k:=range d.tables{if k!=id{delete(d.tables,k);break}}}
+ }
+ r,ok:=c.table.Records[index];return r,ok
+}
+func (d *debugger) keepLine(b []byte)uint32{
+ if len(b)==0||len(b)>1025{return 0}
+ if d.strings==nil{d.strings=map[string]uint32{}}
+ key:=sourceID(b);if a:=d.strings[key];a!=0{return a}
+ used:=uint32((len(b)+3)&^3)
+ const block=64<<10
+ if d.arena==0||d.next+used>block{
+  if d.arenaBytes+block>64<<20{return 0}
+  h,_,_:=kernel32.NewProc("VirtualAllocEx").Call(d.handle,0,block,0x3000,4)
+  if h==0{return 0}
+  if h>0xffffffff||uint64(h)+block>1<<32{kernel32.NewProc("VirtualFreeEx").Call(d.handle,h,0,0x8000);return 0}
+  d.arena=uint32(h);d.next=0;d.arenaBytes+=block
+ }
+ addr:=d.arena+d.next
+ if !d.write(addr,b){return 0}
+ d.next+=used;d.strings[key]=addr
+ return addr
+}
+func (d *debugger) dialogue(c *wowContext){
+ ret:=d.read(c.Esp,4);if len(ret)!=4{return}
+ caller:=binary.LittleEndian.Uint32(ret)
+ if caller<d.base||!d.callers[caller-d.base]{return}
+ hash:=d.scenes[c.Edx];if !validID(hash){return}
+ index,raw,ok:=d.lineRecord(c);if !ok||len(raw)==0{return}
+ d.refreshManifest()
+ entry,known:=d.mapping[hash]
+ // Report the latest position even if the scene already has Spanish.
+ // This keeps OPUS ahead of the dialogue instead of a fixed scene queue.
+ key:=fmt.Sprintf("%s:%d:%s",hash,index,sourceID(raw))
+ fresh:=key!=d.lastLine
+ if fresh{
+  d.lastLine=key;d.lastLineApplied=false;d.status.LineRequests++
+  jsonFile(filepath.Join(d.ipc,"line.json"),map[string]any{"scene":hash,"record":index,"source":sourceID(raw)})
+ }
+ if !known{if fresh{d.status.LinePending++};return}
+ r,ok:=d.lookupLine(entry.ID,index)
+ if !ok{if fresh{d.status.LinePending++};return}
+ if b:=verifiedLine(raw,r);b!=nil{
+  if addr:=d.keepLine(b);addr!=0{
+   c.Eax=addr
+   if !d.lastLineApplied{d.status.LineApplied++;d.lastLineApplied=true}
+   d.status.Status="Espanol en dialogo nativo"
+   return
+  }
+  d.status.Failed++
+ }else if fresh{
+  // If this record already equals the KIF translation, don't translate it
+  // again or count it as missing. A hash mismatch is never overwritten.
+  if sourceID(raw)!=r.Source&&(entry.Applied>0||hex.EncodeToString(raw)==r.Hex){d.status.LinePreserved++;return}
+ }
+ if fresh{d.status.LinePending++}
+}
 func (d *debugger) step(e debugEvent)(uintptr,error){
  switch e.Code{
  case 3:
@@ -201,7 +348,10 @@ func (d *debugger) step(e debugEvent)(uintptr,error){
   // This verified PE is fixed-base; reject rebasing/changed bytes rather
   // than assuming that the absolute destination operand is relocatable.
   d.status.Verified=d.base==0x400000
-  for i,rva:=range sites{d.status.Verified=d.status.Verified&&bytes.Equal(d.read(d.base+rva,len(signatures[i])),signatures[i])}
+  for i,rva:=range sites[:3]{d.status.Verified=d.status.Verified&&bytes.Equal(d.read(d.base+rva,len(signatures[i])),signatures[i])}
+  d.status.LineVerified=d.status.Verified&&bytes.Equal(d.read(d.base+sites[3]-6,9),[]byte{0x0f,0xb6,0x01,0x40,0x03,0xc1,0xc2,8,0})
+  d.callers=map[uint32]bool{}
+  if d.status.LineVerified{for rva,sig:=range lineCallers{if bytes.Equal(d.read(d.base+rva,len(sig)),sig){d.callers[rva]=true}};d.status.LineVerified=len(d.callers)==len(lineCallers)}
   if d.status.Verified{d.arm(e.TID)}else{d.status.Status="Firma nativa no verificada; original conservado"}
  case 2:if d.status.Verified{d.arm(e.TID)}
  case 4:if p,ok:=d.pending[e.TID];ok{d.release(p.remote);delete(d.pending,e.TID)};delete(d.retry,e.TID)
@@ -217,23 +367,19 @@ func (d *debugger) step(e debugEvent)(uintptr,error){
   h:=thread(e.TID);if h==0{return catUnhandled,nil};defer closeHandle(h)
   c,ok:=getContext(h);if !ok{return catUnhandled,nil}
   site:=-1
-  for i,rva:=range sites{if c.Eip==d.base+rva&&c.DR6&(1<<uint(i))!=0{site=i}}
+  n:=3;if d.status.LineVerified{n=4};for i,rva:=range sites[:n]{if c.Eip==d.base+rva&&c.DR6&(1<<uint(i))!=0{site=i}}
   if site<0{return catUnhandled,nil}
-  c.EFlags|=0x10000;c.DR6&^=7
+  c.EFlags|=0x10000;if n==4{c.DR6&^=15}else{c.DR6&^=7}
   var err error
-  if site==0{err=d.loadScene(e.TID,&c)}else{err=d.returned(e.TID,&c)}
+  if site==0{err=d.loadScene(e.TID,&c)}else if site==3{d.dialogue(&c)}else{err=d.returned(e.TID,&c)}
   if err!=nil{return catContinue,err}
   if !setContext(h,&c){return catContinue,catError("IA_CATSYSTEM2_HILO_NO_REANUDADO")}
 
-  d.report()
+  if site!=3||time.Since(d.lastReport)>300*time.Millisecond{d.report();d.lastReport=time.Now()}
  }
  return catContinue,nil
 }
-func debugGame(root string,rc install,d *debugger,ready sceneReady)error{
- var manifest struct{Schema string;Scenes map[string]sceneEntry}
- if !readJSON(filepath.Join(d.ipc,"manifest.json"),1<<20,&manifest)||manifest.Schema!="ia-catsystem2-scene-map-v2"||len(manifest.Scenes)==0||len(manifest.Scenes)>4096{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}
- for k,v:=range manifest.Scenes{if !validID(k)||!validID(v.ID)||v.Applied<0||v.Applied>ready.Eligible{return catError("IA_CATSYSTEM2_INDICE_INVALIDO")}}
- d.mapping=manifest.Scenes
+func debugGame(root string,rc install,d *debugger,ready sceneReady,startWorker func()error)error{
  game:=filepath.Join(root,rc.GameEXE)
  app:=syscall.StringToUTF16Ptr(game);command,_:=syscall.UTF16FromString("\""+game+"\"")
  si:=syscall.StartupInfo{Cb:uint32(unsafe.Sizeof(syscall.StartupInfo{}))};var pi syscall.ProcessInformation
@@ -241,15 +387,16 @@ func debugGame(root string,rc install,d *debugger,ready sceneReady)error{
  defer closeHandle(uintptr(pi.Process));defer closeHandle(uintptr(pi.Thread))
  d.handle=uintptr(pi.Process);d.pid=pi.ProcessId
  d.pending=map[uint32]pendingScene{};d.retry=map[uint32]bool{}
- d.status=liveStatus{Schema:"ia-catsystem2-scene-live-v2",Profile:sceneProfile,State:"running",Status:"Verificando parser nativo",Eligible:ready.Eligible,StartApplied:ready.Applied}
+ d.status=liveStatus{Schema:"ia-catsystem2-scene-live-v3",Profile:sceneProfile,State:"running",Status:"OPUS en segundo plano",Eligible:ready.Eligible,StartApplied:ready.Applied}
  start:=time.Now()
  session:=map[string]any{"schema":"ia-catsystem2-session-v1","state":"running","pid":pi.ProcessId,"started_unix":start.Unix(),"profile":sceneProfile,"applied_at_start":ready.Applied,"patch_sha256":ready.PatchSHA}
  jsonFile(filepath.Join(d.folder,"session.json"),session)
+ if e:=startWorker();e==nil{d.status.WorkerStarted=true}else{d.status.Status="OPUS no disponible; KIF conservado"}
  d.report()
  wait:=kernel32.NewProc("WaitForDebugEvent");cont:=kernel32.NewProc("ContinueDebugEvent")
  var fatal error
  for{
-  d.pump()
+  d.refreshManifest();d.refreshProgress();d.pump()
   var e debugEvent
   ok,_,err:=wait.Call(uintptr(unsafe.Pointer(&e)),50)
   if ok==0{if err==syscall.Errno(121)||err==syscall.Errno(258){continue};return catError("IA_CATSYSTEM2_DEBUG_EVENT")}
