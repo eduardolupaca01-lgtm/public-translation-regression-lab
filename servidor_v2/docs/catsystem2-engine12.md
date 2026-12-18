@@ -1,46 +1,43 @@
-# Motor 12 — CatSystem2 (perfil KIF overlay v1)
+# Motor 12: CatSystem2 (native-string-v1)
 
-Nueva hoja debajo de SoftPAL. Identificación mediante PE x86, la biblioteca
-cs2conf.dll, firma CatScene y la cabecera KIF. No es Ren'Py ni SoftPAL.
+## Flujo
 
-Perfil inicial: una edición examinada de The Fruit of Grisaia. El hash del EXE
-y el hash combinado de todos los escenarios efectivos se comprueban antes de
-publicar. Otras ediciones se detectan, pero no se instalan automáticamente.
+1. Cierra el juego y selecciona su EXE principal en Servidor > CATSYSTEM2.
+2. Instala IA Traductora. Si ya tienes el perfil anterior, el botón permite
+   actualizarlo; conserva la memoria SQLite y las partidas.
+3. Abre `CatSystem2 IA.exe`. No se pregunta por una preparación completa o un
+   lote parcial. El lanzador verifica el catálogo local y arranca el juego.
+4. El indicador de IA Traductora aparece arriba a la derecha únicamente cuando
+   el juego tiene el foco. F10 alterna el diagnóstico no modal. Las traducciones
+   se intentan en el texto nativo, sin ventana de subtítulos.
+5. Servidor conserva Estado / Diagnóstico, Copiar diagnóstico, Restaurar
+   CatSystem2 y Cerrar. No controla lotes OPUS durante una sesión del juego.
 
-## Evidencia local, sin redistribuir recursos
-* 16 volúmenes RAR5, 6 archivos base/actualizaciones con índices reconocidos.
-* 384 escenarios efectivos después de aplicar prioridades de actualización.
-* 78 258 registros de mensaje (0x20), de los cuales 66 018 candidatos del
-  perfil conservador de controles. No equivale a traducciones aceptadas.
-* Todos los escenarios efectivos pasan lectura y reconstrucción estructural
-  sin cambios, conservando sus tablas de bloques y registros.
+## Seguridad y alcance
 
-## Operación
-1. Seleccionar el EXE principal de una copia cerrada.
-2. Instalar IA Traductora; no se inicia OPUS ni cambia un recurso original.
-3. Abrir CatSystem2 IA.exe. Si no hay parche, permite preparar todo o un lote
-   inicial con límite nominal de 75 s de inferencia, más análisis/reconstrucción.
-   El lote inicial no cubre toda la historia.
-4. Para mayor cobertura, usar Preparar traducción completa en Servidor con el
-   juego cerrado. La memoria SQLite evita recalcular traducciones validadas.
-   El mismo botón permite pausar en el límite del lote actual sin perder memoria.
-5. F10 durante el juego informa cuántos diálogos fueron preparados al abrir,
-   no cuántos se dibujaron. Estado / Diagnóstico y Copiar diagnóstico muestran el perfil, progreso,
-   resultado OPUS, recibo del paquete y último código de salida del juego.
-6. Restaurar original elimina solo update99.int si coincide con el recibo;
-   conserva la memoria, el traductor y los originales del juego.
+- Solo la edición x86 con el SHA-256 certificado; se coteja también el catálogo
+  efectivo de escenas. Las firmas del punto de entrada y retorno de la rutina
+  de expansión de cadenas se verifican en memoria.
+- La antigua copia española adicional `update99.int` se retira al iniciar
+  el perfil nuevo **solo si** coincide con su recibo. Un paquete ajeno bloquea
+  la migración. El instalador no modifica recursos del juego.
+- OPUS usa la memoria existente y anticipa hasta seis mensajes cercanos en
+  segundo plano. Una petición activa tiene espera acotada; el juego conserva
+  el original si no hay resultado. Los comandos, nombres y textos no incluidos
+  en el catálogo de diálogos no se escriben en memoria.
+- Únicamente se admite una sustitución completa que conserve los controles y
+  quepa en los bytes del mensaje original, en una región de memoria escribible.
+  No hay truncamiento ni ampliación de buffers. Esto limita la cobertura,
+  particularmente las traducciones españolas más largas y los controles no
+  reconocidos. La normalización ASCII es conservadora y no preserva tildes.
+- Los contadores de sustituciones representan cadenas comprobadas al retornar
+  de la rutina, **no** una inspección de píxeles dibujados. El historial de
+  conversación y las opciones no están certificados. El perfil requiere prueba
+  real en Windows para determinar cobertura y estabilidad.
+- No se incorporan juegos, escenas, voces, imágenes, claves de un título o
+  partidas al repositorio ni a GitHub Actions. Pruebas con recursos sintéticos
+  neutrales y verificaciones de formato, memoria, límites y ABI.
 
-La implementación prepara un paquete KIF adicional **antes del inicio**.
-La enumeración update??.INT y el número de prioridad se observaron en el EXE.
-No se vuelve a escribir scene.int, update*.int existentes, ni se modifica
-memoria del proceso. No es traducción en vivo: las líneas nuevas requieren
-preparación previa. No se ha verificado la prioridad efectiva en una ejecución
-visual del juego real en Windows. El primer perfil es una beta conservadora,
-no traducción completa certificada. El español se normaliza a ASCII por
-seguridad de la codificación nativa; opciones, nombres, comandos, gráficos
-y marcadores desconocidos permanecen intactos.
-
-Pruebas públicas: archivos sintéticos neutrales para KIF cifrado/sin cifrar,
-CST, reconstrucción selectiva, OPUS congelado, transacción y restauración.
-No se incorporan juegos, escenas, voces, fuentes, claves de un título o
-partidas al repositorio o a GitHub Actions.
+El modo anterior de KIF queda disponible internamente para las pruebas de
+regresión y la restauración de instalaciones antiguas; la interfaz del nuevo
+lanzador no inicia ese modo.

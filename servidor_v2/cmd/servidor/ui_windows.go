@@ -98,7 +98,6 @@ const(
     iaCmdCatBrowse=169
     iaCmdCatInstall=170
     iaCmdCatStatus=171
-    iaCmdCatPrepare=172
     iaCmdCatRestore=173
     iaCmdMenuCat=312
 )
@@ -213,8 +212,8 @@ type iaUI struct{
     bgiInfo,bgiInput,bgiBrowse,bgiInstall,bgiCheck,bgiRestore,bgiLogs,bgiStatus uintptr
     bgiFile,bgiLogText,bgiResult string
     catBtn uintptr
-    catActive,catReady,catInstalled,catPreparing bool
-    catInfo,catInput,catBrowse,catInstall,catCheck,catPrepare,catRestore,catLogs,catStatus uintptr
+    catActive,catReady,catInstalled bool
+    catInfo,catInput,catBrowse,catInstall,catCheck,catRestore,catLogs,catStatus uintptr
     catFile,catLogText,catResult string
     softpalBtn uintptr
     softpalActive bool
@@ -737,8 +736,6 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.catInstall{iaCatStart(ui,"install")}
         case iaCmdCatStatus:
             if lparam==ui.catCheck&&ui.catActive{iaCatStatus(ui)}
-        case iaCmdCatPrepare:
-            if lparam==ui.catPrepare{iaCatStart(ui,"prepare")}
         case iaCmdCatRestore:
             if lparam==ui.catRestore{iaCatStart(ui,"restore")}
         case iaCmdSoftpalBrowse:
@@ -901,7 +898,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
                         iaBGILog(ui,"[IA_BGI_COPIAR_DIAGNOSTICO_ERROR]")
                     }else{iaSet(ui.bgiStatus,"Diagnóstico BGI copiado.")}
                 }else if ui.catActive{
-                    if err:=iaCopyDiagnostics(hwnd,iaCatReport(ui));err!=nil{iaCatLog(ui,"[IA_CATSYSTEM2_COPIAR_ERROR]")}else{iaSet(ui.catStatus,"Diagnóstico CatSystem2 copiado.")}
+                    if err:=iaCatCopyDiagnostic(ui,hwnd);err!=nil{iaCatLog(ui,"[IA_CATSYSTEM2_COPIAR_ERROR]")}else{iaSet(ui.catStatus,"Diagnóstico CatSystem2 copiado.")}
                 }else if ui.softpalActive{
                     if err:=iaSoftpalCopyCurrentDiagnostic(ui,hwnd);err!=nil{
                         iaSoftpalLog(ui,"[IA_SOFTPAL_COPIAR_DIAGNOSTICO_ERROR] "+iaSafeInstallCode(err.Error()))
@@ -925,7 +922,6 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         return 0
     case 0x0113: // WM_TIMER: RenPy progress only
         if wparam==0x5245{iaRenpyTick(ui);return 0}
-        if wparam==0x5246{iaCatTick(ui);return 0}
     case iaWMUnityRADone:
         iaUnityRAFinish(ui);return 0
     case iaWMFlashDone:

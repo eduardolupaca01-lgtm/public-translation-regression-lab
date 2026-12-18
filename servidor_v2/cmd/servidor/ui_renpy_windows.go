@@ -75,7 +75,7 @@ func iaSwitchProgram(ui *iaUI,section int){
     for _,h:=range []uintptr{ui.visualNovelInfo,ui.visualNovelInput,ui.visualNovelBrowse,ui.visualNovelInstall,ui.visualNovelCheck,ui.visualNovelRestore,ui.visualNovelLogs,ui.visualNovelStatus}{show(h,section==8)}
     for _,h:=range []uintptr{ui.bgiInfo,ui.bgiInput,ui.bgiBrowse,ui.bgiInstall,ui.bgiCheck,ui.bgiRestore,ui.bgiLogs,ui.bgiStatus}{show(h,section==9)}
     for _,h:=range []uintptr{ui.softpalInfo,ui.softpalInput,ui.softpalBrowse,ui.softpalInstall,ui.softpalCheck,ui.softpalRestore,ui.softpalLogs,ui.softpalStatus}{show(h,section==10)}
-    for _,h:=range []uintptr{ui.catInfo,ui.catInput,ui.catBrowse,ui.catInstall,ui.catCheck,ui.catPrepare,ui.catRestore,ui.catLogs,ui.catStatus}{show(h,section==11)}
+    for _,h:=range []uintptr{ui.catInfo,ui.catInput,ui.catBrowse,ui.catInstall,ui.catCheck,ui.catRestore,ui.catLogs,ui.catStatus}{show(h,section==11)}
     if ui.sectionLabel!=0{iaSet(ui.sectionLabel,iaEngineSectionName(section))}
     iaRefreshEngineMenu(ui)
     iaRefreshRPGActions(ui)

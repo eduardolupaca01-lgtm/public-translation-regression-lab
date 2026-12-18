@@ -264,7 +264,7 @@ func iaDrawButton(param uintptr)bool{
     default: return false
     }}
     activeNav:=iaNavigationActive(id,&iaCurrentUI)
-    if id==iaCmdSoftpalRestore{
+    if id==iaCmdSoftpalRestore||id==iaCmdCatRestore{
         background=iaRGB(221,230,244)
         foreground=iaRGB(12,45,82)
     }else if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||iaIsBGIButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||activeNav{
@@ -334,9 +334,8 @@ func iaIsCatButton(id int)bool{return id>=iaCmdCatBrowse&&id<=iaCmdCatRestore}
 func iaCatButtonCaption(id int)(string,bool){
  switch id{
  case iaCmdCatBrowse:return "EXE",true
- case iaCmdCatInstall:return "INSTALAR IA TRADUCTORA",true
+ case iaCmdCatInstall:if iaCurrentUI.catReady&&iaCurrentUI.catInstalled{return "ACTUALIZAR IA TRADUCTORA",true};return "INSTALAR IA TRADUCTORA",true
  case iaCmdCatStatus:return "Estado / Diagnóstico",true
- case iaCmdCatPrepare:if iaCurrentUI.catPreparing{return "Pausar preparación",true};return "Preparar traducción completa",true
- case iaCmdCatRestore:return "Restaurar original",true
+ case iaCmdCatRestore:return "Restaurar CatSystem2",true
  };return "",false
 }

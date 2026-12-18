@@ -12,7 +12,7 @@ def apply():
                 'if namespace not in ("Rpg","SiglusBeta","VisualNovel","BGI","SoftPAL","CatSystem2"):')
     s=replace(s,'        if namespace in ("VisualNovel","BGI","SoftPAL"):','        if namespace in ("VisualNovel","BGI","SoftPAL","CatSystem2"):')
     s=replace(s,'    p.add_argument("--softpal-baseline",action="store_true")\n',
-                '    p.add_argument("--softpal-baseline",action="store_true")\n    p.add_argument("--catsystem2-root",type=Path)\n    p.add_argument("--catsystem2-action",choices=("prepare","restore","launch","launch-fast"))\n    p.add_argument("--catsystem2-selftest",action="store_true")\n')
+                '    p.add_argument("--softpal-baseline",action="store_true")\n    p.add_argument("--catsystem2-root",type=Path)\n    p.add_argument("--catsystem2-action",choices=("prepare","restore","launch","launch-fast","live"))\n    p.add_argument("--catsystem2-live-session")\n    p.add_argument("--catsystem2-selftest",action="store_true")\n')
     anchor='        if args.softpal_cache_root is not None:\n'
     dispatch='''        if args.catsystem2_selftest:
             if any(k not in {"catsystem2_selftest","diagnostic_file"} and v!=p.get_default(k) for k,v in vars(args).items()):
@@ -23,14 +23,14 @@ def apply():
             return
         if args.catsystem2_root is not None:
             if (os.name!="nt" or args.catsystem2_action is None or
-                any(k not in {"catsystem2_root","catsystem2_action","diagnostic_file"} and
+                any(k not in {"catsystem2_root","catsystem2_action","catsystem2_live_session","diagnostic_file"} and
                     v!=p.get_default(k) for k,v in vars(args).items())):
                 raise ValueError("IA_CATSYSTEM2_ARGUMENTOS_INVALIDOS")
             from catsystem2_runtime import run as run_catsystem2
             write_startup_code(args.diagnostic_file,"IA_CATSYSTEM2_INICIADO")
             run_catsystem2(args.catsystem2_root,engine,args.catsystem2_action,
                 lambda folder:NeuralOPUS(folder,pilot_threads=2),
-                TranslationMemory,native_quality_reason)
+                TranslationMemory,native_quality_reason,session=args.catsystem2_live_session)
             write_startup_code(args.diagnostic_file,"IA_CATSYSTEM2_FINALIZADO")
             return
 '''

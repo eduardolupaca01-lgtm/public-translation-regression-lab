@@ -7,6 +7,8 @@ import (
  "errors"
  "fmt"
  "os"
+ "os/exec"
+ "runtime"
  "path/filepath"
  "strings"
 )
@@ -16,7 +18,8 @@ const catReceiptName=".ia-catsystem2-install-v1"
 const catSide="IA Traductora/.local/CatSystem2"
 const catLauncher="CatSystem2 IA.exe"
 const catAsset="catsystem2/CatSystem2 IA.exe"
-const catProfile="kif-overlay-v1"
+const catProfile="native-string-v1"
+const catLegacyProfile="kif-overlay-v1"
 
 type catDetection struct { Root,Executable,SHA string; Archives,BaseEntries int; Verified bool }
 func (p catDetection) summary() string {
@@ -58,7 +61,7 @@ type catReceipt struct {
 func catReadReceipt(root string)(catReceipt,error){
  var rc catReceipt
  raw,e:=visualNovelRegularNoLink(filepath.Join(root,catReceiptName),64<<10)
- if e!=nil||json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-catsystem2-install-v1"||rc.Profile!=catProfile||filepath.Base(rc.GameEXE)!=rc.GameEXE||rc.GameSHA!=catGameSHA||len(rc.EngineFiles)!=len(bgiModelAssets){return rc,errors.New("IA_CATSYSTEM2_NO_INSTALADO")}
+ if e!=nil||json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-catsystem2-install-v1"||(rc.Profile!=catProfile&&rc.Profile!=catLegacyProfile)||filepath.Base(rc.GameEXE)!=rc.GameEXE||rc.GameSHA!=catGameSHA||len(rc.EngineFiles)!=len(bgiModelAssets){return rc,errors.New("IA_CATSYSTEM2_NO_INSTALADO")}
  return rc,nil
 }
 func catVerifyInstall(root string)(catReceipt,error){
@@ -72,6 +75,11 @@ func catVerifyInstall(root string)(catReceipt,error){
 func catInstallPackage(game string,pkg *packageReader)error{
  p,e:=detectCatSystem2(game);if e!=nil{return e};if !p.Verified{return errors.New("IA_CATSYSTEM2_PERFIL_NO_VERIFICADO")}
  root:=p.Root
+ if e:=catRequireClosed(p.Executable);e!=nil{return e}
+ if old,e:=catVerifyInstall(root);e==nil{
+  if old.Profile!=catLegacyProfile{return errors.New("IA_CATSYSTEM2_YA_INSTALADO")}
+  return catUpgrade(root,pkg,old)
+ }
  for _,name:=range []string{catReceiptName,catLauncher,"update99.int",catSide+"/engine"}{
   if _,e:=os.Lstat(filepath.Join(root,filepath.FromSlash(name)));!os.IsNotExist(e){return errors.New("IA_CATSYSTEM2_ARCHIVO_PREVIO")}
  }
@@ -99,7 +107,7 @@ func catDiagnostic(root string)string{
  if e!=nil{return "["+e.Error()+"]"}
  lines:=[]string{fmt.Sprintf("[IA_CATSYSTEM2_INSTALADO] perfil=%s | juego=%s | copia=%s | originales sin modificar por el instalador",rc.Profile,rc.GameEXE,rc.GameSHA[:12])}
  for _,item:=range []struct{file,tag,schema string}{
-  {"status.json","PROGRESO","ia-catsystem2-status-v1"},{"patch.json","PARCHE","ia-catsystem2-patch-v1"},{"worker.json","WORKER","ia-traductora-startup-v1"},{"session.json","SESION","ia-catsystem2-session-v1"},
+  {"live-status.json","LIVE","ia-catsystem2-live-status-v1"},{"patch.json","PARCHE","ia-catsystem2-patch-v1"},{"worker.json","WORKER","ia-traductora-startup-v1"},{"session.json","SESION","ia-catsystem2-session-v1"},
  }{
   raw,e:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(catSide),item.file),64<<10)
   if e!=nil{continue}
@@ -114,4 +122,61 @@ func catDiagnostic(root string)string{
   if ok{lines=append(lines,"[IA_CATSYSTEM2_"+item.tag+"] "+string(raw))}
  }
  return strings.Join(lines,"\r\n")
+}
+
+
+// Only closed copies may be upgraded. Reuse the verified package asset
+// manifest, preserve the translation memory, and publish the receipt last.
+func catRequireClosed(game string)error{
+ if runtime.GOOS!="windows"{return nil}
+ raw,e:=exec.Command("tasklist.exe","/FI","IMAGENAME eq "+filepath.Base(game),"/FO","CSV","/NH").Output()
+ if e!=nil{return errors.New("IA_CATSYSTEM2_PROCESOS_NO_VERIFICADOS")}
+ if strings.Contains(strings.ToLower(string(raw)),"\""+strings.ToLower(filepath.Base(game))+"\","){return errors.New("IA_CATSYSTEM2_JUEGO_ABIERTO")}
+ return nil
+}
+type catSwap struct{path,stage,backup string; moved,published bool}
+func catUpgrade(root string,pkg *packageReader,old catReceipt)error{
+ launcher,e:=bgiReadPackageAsset(pkg,catAsset,32<<20)
+ if e!=nil||!softpalX64PE(launcher){return errors.New("IA_CATSYSTEM2_LANZADOR_NO_EMPAQUETADO")}
+ next:=old;next.Profile=catProfile;next.LauncherSHA=hash(launcher);next.EngineFiles=map[string]string{}
+ // A verified legacy install is the only permitted overwrite.
+ for _,name:=range bgiModelAssets{
+  raw,e:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(catSide+"/engine/"+name)),512<<20)
+  if e!=nil||hash(raw)!=old.EngineFiles[name]{return errors.New("IA_CATSYSTEM2_ASSET_CAMBIADO")}
+ }
+ swaps:=[]catSwap{}
+ committed:=false
+ defer func(){
+  for i:=len(swaps)-1;i>=0;i--{
+   v:=swaps[i]
+   if committed{_ =os.Remove(v.backup)}else if v.moved{
+    if v.published{_ =os.Remove(v.path)}
+    _ =os.Rename(v.backup,v.path) // keep backup if Windows denies rollback
+   }
+   _ =os.Remove(v.stage)
+  }
+ }()
+ stage:=func(path string,raw []byte)error{
+  v:=catSwap{path:path,stage:path+".cat12-new",backup:path+".cat12-old"}
+  if _,e:=os.Lstat(v.backup);!os.IsNotExist(e){return errors.New("IA_CATSYSTEM2_ACTUALIZACION_PENDIENTE")}
+  if e:=bgiWriteExclusive(v.stage,raw,0600);e!=nil{return e}
+  swaps=append(swaps,v);return nil
+ }
+ for _,name:=range bgiModelAssets{
+  raw,e:=bgiReadPackageAsset(pkg,name,512<<20);if e!=nil{return e}
+  next.EngineFiles[name]=hash(raw)
+  if next.EngineFiles[name]!=old.EngineFiles[name]{
+   if e:=stage(filepath.Join(root,filepath.FromSlash(catSide+"/engine/"+name)),raw);e!=nil{return e}
+  }
+ }
+ if next.LauncherSHA!=old.LauncherSHA{if e:=stage(filepath.Join(root,catLauncher),launcher);e!=nil{return e}}
+ raw,e:=json.Marshal(next);if e!=nil{return e}
+ if e:=stage(filepath.Join(root,catReceiptName),raw);e!=nil{return e}
+ if e:=catRequireClosed(filepath.Join(root,old.GameEXE));e!=nil{return e}
+ for i:=range swaps{
+  v:=&swaps[i]
+  if e:=os.Rename(v.path,v.backup);e!=nil{return e};v.moved=true
+  if e:=os.Rename(v.stage,v.path);e!=nil{return e};v.published=true
+ }
+ committed=true;return nil
 }

@@ -1,4 +1,4 @@
-name: Motor 12 CatSystem2 - KIF y escenarios nativos
+name: Motor 12 CatSystem2 - texto nativo y OPUS
 on:
   push:
     branches: [feature/engine-12-catsystem2]
@@ -57,5 +57,6 @@ jobs:
         run: |
           set -e
           go test ./cmd/servidor -run 'TestCatSystem2|TestEngineMenu|TestNavigation' -count=1 -v -timeout=5m
+          go test ./cmd/catsystem2-launcher -run TestCatSystem2 -count=1 -v -timeout=5m
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o catsystem2-launcher.exe ./cmd/catsystem2-launcher
           test -s catsystem2-launcher.exe

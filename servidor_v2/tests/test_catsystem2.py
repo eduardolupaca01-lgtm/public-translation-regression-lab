@@ -21,6 +21,32 @@ class Model:
     def translate_many(self,lang,texts):return ["Gracias por tu ayuda." for _ in texts]
 
 class CatSystem2Tests(unittest.TestCase):
+    def test_live_translation_cached_and_capacity(self):
+        raw=b"Thank you for your help."
+        parts=rt.safe_message(raw)
+        m=Memory()
+        out,why=rt.live_result(raw,parts,m,lambda:Model(),quality)
+        self.assertEqual((out,why),(b"Gracias por tu ayuda.",""))
+        out,why=rt.live_result(raw,parts,m,lambda:self.fail("cached result called model"),quality)
+        self.assertEqual((out,why),(b"Gracias por tu ayuda.",""))
+        class Long:
+            def translate_many(self,lang,texts):return ["Esta frase es extremadamente larga para el lugar disponible."]*len(texts)
+        self.assertEqual(rt.live_result(b"Hello!",rt.safe_message(b"Hello!"),Memory(),lambda:Long(),quality),(None,"native-capacity"))
+
+    def test_live_catalog_only_message_records(self):
+        scene=rt.neutral_scene()
+        class K:
+            def read(self,name):return scene
+        name=b"neutral.cst"
+        expected=hashlib.sha256(name+b"\0"+hashlib.sha256(scene).digest()).hexdigest()
+        with patch.object(rt,"catalog",return_value=({name:K()},[name],[])),patch.object(rt,"SCENE_SHA",expected):
+            originals,neighbors=rt.live_catalog(None,None)
+        raw=b"\\fnThank you for your help.\\fn"
+        self.assertEqual(set(originals),{fmt.digest(raw)})
+        self.assertNotIn(fmt.digest(b"Guide"),originals)
+        self.assertNotIn(fmt.digest(b"wait 10"),originals)
+        self.assertEqual(neighbors[fmt.digest(raw)],())
+
     def test_native_roundtrip(self):
         a=fmt.Scene(rt.neutral_scene())
         m=Memory();t="Thank you for your help.";m.put(rt.key("en",t),"en",t,"Gracias por tu ayuda.")

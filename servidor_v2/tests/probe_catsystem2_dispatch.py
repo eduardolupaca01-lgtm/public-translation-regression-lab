@@ -61,10 +61,24 @@ def main():
             args = native_run.call_args.args
             assert args[:3] == (root, Path(worker.__file__).resolve().parent, "prepare")
             assert args[4:] == (worker.TranslationMemory, worker.native_quality_reason)
+            assert native_run.call_args.kwargs == {"session": None}
             shared_run.assert_not_called()
             assert [c.args[1] for c in status.call_args_list] == [
                 "IA_CATSYSTEM2_INICIADO", "IA_CATSYSTEM2_FINALIZADO"]
         print("IA_CATSYSTEM2_NATIVE_DISPATCH_PASS")
+        with patch.object(worker, "os", windows), \
+             patch.object(catsystem2_runtime, "run") as native_run, \
+             patch.object(worker, "run") as shared_run, \
+             patch.object(worker, "write_startup_code"), \
+             patch.object(sys, "argv", ["IATraductora", "--catsystem2-root", str(root),
+                          "--catsystem2-action", "live", "--catsystem2-live-session", "live-"+"a"*32,
+                          "--diagnostic-file", str(diagnostic)]):
+            worker.main()
+            assert native_run.call_args.args[:3] == (root, Path(worker.__file__).resolve().parent, "live")
+            assert native_run.call_args.kwargs == {"session":"live-"+"a"*32}
+            shared_run.assert_not_called()
+        print("IA_CATSYSTEM2_LIVE_DISPATCH_PASS")
+
 
 
 if __name__ == "__main__":

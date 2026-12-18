@@ -65,7 +65,7 @@ def hash_file(path):
 def installed(root, engine):
     side=safe_directory(root,SIDE)
     rc=load_json(root/INSTALL)
-    if rc.get("schema")!="ia-catsystem2-install-v1" or rc.get("profile")!=PROFILE:bad("RECIBO_INVALIDO")
+    if rc.get("schema")!="ia-catsystem2-install-v1" or rc.get("profile") not in (PROFILE,LIVE_PROFILE):bad("RECIBO_INVALIDO")
     name=rc.get("game_exe")
     if not isinstance(name,str) or Path(name).name!=name or not name.lower().endswith(".exe"):bad("RECIBO_INVALIDO")
     exe=root/name
@@ -276,9 +276,11 @@ def prepare(root,side,exe,engine,model_factory,memory_factory,quality,*,budget=0
         return report
     finally:memory.close()
 
-def run(root,engine,action,model_factory,memory_factory,quality):
+def run(root,engine,action,model_factory,memory_factory,quality,session=None):
     root=root.resolve(strict=True);side,exe=installed(root,engine)
     with locked(side):
+        if action=="live":
+            live_session(root,side,exe,engine,session,model_factory,memory_factory,quality);return
         if action=="restore":restore(root,side,exe);return
         if action=="prepare":
             prepare(root,side,exe,engine,model_factory,memory_factory,quality);return
@@ -339,3 +341,104 @@ def selftest(engine,model_factory,quality):
     with tempfile.TemporaryDirectory() as d:
         p=Path(d)/"neutral.int";p.write_bytes(build_kif({b"neutral.cst":rebuilt}))
         if Kif(p).read(b"neutral.cst")!=rebuilt:bad("KIF_PRUEBA_FALLO")
+
+# Live mode is separate from the legacy KIF publisher. Only exact dialogue
+# records from the verified effective scenario catalogue are eligible.
+LIVE_PROFILE="native-string-v1"
+def live_catalog(root,exe):
+    effective,order,_=catalog(root,exe)
+    fingerprint=hashlib.sha256()
+    originals={}
+    scenes={}
+    for name in sorted(effective):
+        data=effective[name].read(name)
+        fingerprint.update(name+b"\0"+hashlib.sha256(data).digest())
+    if fingerprint.hexdigest()!=SCENE_SHA:bad("ESCENARIOS_NO_VERIFICADOS")
+    for name in order:
+        messages=[]
+        for line in Scene(effective[name].read(name)).lines:
+            if line[:2]!=b"\x01\x20":continue
+            raw=line[2:-1]
+            if not 1<=len(raw)<=4095:continue
+            parts=safe_message(raw)
+            if parts is None:continue
+            ident=digest(raw)
+            originals[ident]=(raw,parts)
+            messages.append(ident)
+        for i,ident in enumerate(messages):
+            scenes.setdefault(ident,tuple(messages[i+1:i+7]))
+    return originals,scenes
+
+def live_result(raw,parts,memory,model,quality):
+    needed={"en":{},"ja":{}}
+    for literal,v in parts:
+        if literal:continue
+        lang,text,_,_=v;k=key(lang,text)
+        cached=memory.get(k,lang,text)
+        if not cached or quality(lang,text,cached) or not render_text(cached):
+            needed[lang][k]=text
+    for lang,items in needed.items():
+        pairs=list(items.items())
+        for start in range(0,len(pairs),4):
+            batch=pairs[start:start+4]
+            outs=model().translate_many(lang,[text for _,text in batch])
+            if len(outs)!=len(batch):return None,"model-response"
+            for (k,text),out in zip(batch,outs):
+                if out and not quality(lang,text,out) and render_text(out):
+                    memory.put(k,lang,text,out)
+    translated=assemble_message(parts,memory,quality)
+    if not translated or translated==raw:return None,"unchanged"
+    # The original allocated string's capacity is not known beyond its
+    # first terminator. Never expand, truncate or partly translate a record.
+    if len(translated)>len(raw):return None,"native-capacity"
+    if CONTROL.findall(translated)!=CONTROL.findall(raw):return None,"native-controls"
+    return translated,""
+
+def live_session(root,side,exe,engine,session,model_factory,memory_factory,quality):
+    if not re.fullmatch(r"live-[0-9a-f]{32}",session or ""):bad("SESION_INVALIDA")
+    ipc=safe_directory(root,SIDE/ session)
+    closed(exe)
+    # Migrate only our own old KIF patch. A foreign patch blocks the migration.
+    restore(root,side,exe)
+    originals,neighbors=live_catalog(root,exe)
+    memory=memory_factory(root,namespace="CatSystem2")
+    model=None
+    def get_model():
+        nonlocal model
+        if model is None:model=model_factory(engine)
+        return model
+    atomic(ipc/"catalog.sha256",("\n".join(originals)+"\n").encode("ascii"))
+    save_json(ipc/"ready.json",{"schema":"ia-catsystem2-live-ready-v1","profile":LIVE_PROFILE,"eligible":len(originals)})
+    pending=list(originals)[:6];seen=set()
+    try:
+        while not (ipc/"stop").exists():
+            requests=sorted(ipc.glob("request-*.json"),key=lambda p:p.stat().st_mtime_ns)
+            if requests:
+                for request in requests:
+                    if (ipc/"stop").exists():break
+                    ident=request.name[8:-5]
+                    if not re.fullmatch(r"[0-9a-f]{64}",ident):continue
+                    try:
+                        req=load_json(request,4096)
+                        if req!={"schema":"ia-catsystem2-live-request-v1","id":ident}:continue
+                        entry=originals.get(ident)
+                        out,why=live_result(*entry,memory,get_model,quality) if entry else (None,"not-dialogue")
+                        result={"schema":"ia-catsystem2-live-result-v1","id":ident,"status":"translated" if out else "original","reason":why,"hex":out.hex() if out else ""}
+                        save_json(ipc/("result-"+ident+".json"),result)
+                        if entry:
+                            pending=list(neighbors.get(ident,()))
+                            seen.add(ident)
+                    except Exception:
+                        save_json(ipc/("result-"+ident+".json"),{"schema":"ia-catsystem2-live-result-v1","id":ident,"status":"original","reason":"model-error","hex":""})
+                    finally:
+                        request.unlink(missing_ok=True)
+            elif pending:
+                ident=pending.pop(0)
+                if ident in seen or (ipc/("result-"+ident+".json")).exists():continue
+                seen.add(ident)
+                try:
+                    out,why=live_result(*originals[ident],memory,get_model,quality)
+                    save_json(ipc/("result-"+ident+".json"),{"schema":"ia-catsystem2-live-result-v1","id":ident,"status":"translated" if out else "original","reason":why,"hex":out.hex() if out else ""})
+                except Exception:pass
+            else:time.sleep(.025)
+    finally:memory.close()
