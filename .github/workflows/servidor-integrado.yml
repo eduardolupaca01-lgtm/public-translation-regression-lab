@@ -112,6 +112,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_visual_novel*.py' -v
           python -m unittest discover -s tests -p 'test_softpal*.py' -v
           python -m unittest discover -s tests -p 'test_catsystem2.py' -v
+          python tests/probe_catsystem2_dispatch.py
           python -m unittest discover -s tests -p 'test_siglus*.py'
           python -m unittest discover -s tests -p 'test_pack_siglus_assets.py'
           python -m unittest discover -s tests -p 'test_flash_ra16.py'
@@ -239,6 +240,12 @@ jobs:
           if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $diag)) { throw "IA_CATSYSTEM2_FROZEN_OPUS_FAILED" }
           if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_CATSYSTEM2_OPUS_NATIVO_VERIFICADO") { throw "IA_CATSYSTEM2_FROZEN_OPUS_FAILED" }
           Remove-Item -LiteralPath $worker
+      - name: Verify shared frozen worker still launches Visual Novel with real OPUS
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python servidor_v2/tests/probe_visual_novel_real_worker.py --worker dist/IATraductora.exe --launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models")
+          if ($LASTEXITCODE -ne 0) { throw "IA_CATSYSTEM2_SHARED_FROZEN_DISPATCH_FAIL" }
       - name: Test BGI worker profile after OPUS dependencies are installed
         shell: pwsh
         run: |

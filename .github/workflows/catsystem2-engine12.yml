@@ -49,6 +49,7 @@ jobs:
         run: |
           set -e
           python -m unittest discover -s tests -p 'test_catsystem2.py' -v
+          python tests/probe_catsystem2_dispatch.py
           python -m unittest discover -s tests -p 'test_softpal*.py' -v
       - name: Compile menu, verify new engine slot and existing navigation
         shell: bash
