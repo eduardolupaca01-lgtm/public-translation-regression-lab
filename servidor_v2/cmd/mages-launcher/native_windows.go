@@ -25,7 +25,12 @@ type liveStatus struct{
  WindowReady bool `json:"window_ready"`;AttachState string `json:"attach_state"`
  ThreadNames int `json:"thread_name_events"`;UnhandledEvents int `json:"unhandled_exceptions"`;LastUnhandled string `json:"last_unhandled_exception,omitempty"`;LastChance string `json:"last_chance_exception,omitempty"`
 }
-type progress struct{Scenes,Eligible,Cached,New,Rejected,Ready,Errors int;State,Reason string}
+type progress struct{
+ Scenes,Eligible,Cached,New,Rejected,Ready,Errors,Restored int
+ StoryReady int `json:"story_ready"`;AuxReady int `json:"aux_ready"`;CapturedReady int `json:"captured_ready"`
+ InferenceErrors int `json:"inference_errors"`;CacheErrors int `json:"cache_errors"`;IPCErrors int `json:"ipc_errors"`
+ State,Reason string
+}
 type returnCall struct{addr,esp,fid,index uint32;rec record}
 type debugger struct{
  handle uintptr;pid,base,launcherPID uint32;ipc,folder,root string
@@ -182,7 +187,7 @@ func(d *debugger) leave(tid uint32,c *wowContext){
  id:=r.rec.id
  if a:=d.nativePointers[id];a!=0{c.Eax=a;return}
  if !d.requested[id]{
-  if jsonFile(filepath.Join(d.ipc,"requests",id+".json"),map[string]any{"id":id,"file":r.fid,"index":r.index}){
+  if jsonFile(filepath.Join(d.ipc,"requests",id+".json"),map[string]any{"id":id,"file":r.fid,"index":r.index,"seq":d.status.Calls+1}){
    d.requested[id]=true;d.status.Calls++
   }
  }

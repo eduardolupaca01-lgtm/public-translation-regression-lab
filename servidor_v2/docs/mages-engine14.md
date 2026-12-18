@@ -57,3 +57,24 @@ hablantes, cola, inferencia simulada, reapertura SQLite/OPUS real en CI,
 menú y paquete. La prueba Windows usa un launcher neutro que crea un hijo detached y se cierra. Ambos comprueban que no están bajo depuración al iniciar; se verifica el inicio normal, identidad del hijo, espera de disponibilidad, cierre prematuro, cancelación y rechazo de otro EXE con el mismo nombre. Se requiere prueba en Windows con la copia verificada
 para confirmar que el retorno nativo y el renderizado real funcionan;
 el análisis estático de archivos no sustituye esa prueba. Se añade un proceso de prueba x86 neutro que emite el aviso real de nombre de hilo después de la conexión, exige que continúe hasta cerrar con código cero y comprueba que avisos malformados y excepciones reales no se silencien.
+
+## Revisión story-priority-v5
+Se conserva íntegro el método de arranque v4 y la validación nativa SC3.
+Los accesos a cadenas por el juego pueden ser precargas, no necesariamente
+diálogo visible. TIPS, correo y adjuntos ya no desplazan al capítulo activo:
+las peticiones de historia conservan su orden de captura, y se adelantan
+hasta 24 entradas de la escena. Una tanda de auxiliares solicitados recibe
+turno cada cinco tandas de historia; al agotarse la historia se procesan
+también los demás auxiliares. La lectura de SQLite y la publicación de todas
+las cadenas reutilizables se hacen antes de cargar el modelo, sin esperar a
+que termine una traducción nueva. No se borra la memoria existente.
+
+Los errores de inferencia por lote se aíslan y las respuestas válidas se
+conservan incluso si falla una escritura de memoria. Un texto que falla
+repetidamente conserva el original y puede volver a intentarse en otra
+sesión. Las métricas distinguen cadenas de historia, auxiliares, recuperación
+de caché, capturas con traducción lista, errores de inferencia, caché e IPC.
+Una cadena lista no equivale a una sustitución nativa: la próxima lectura
+verificada del juego debe consumirla. La primera sesión con caché fría
+puede seguir mostrando texto original mientras OPUS trabaja; no hay espera
+obligatoria ni modificación de los archivos del juego.

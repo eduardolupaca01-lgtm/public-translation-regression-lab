@@ -190,85 +190,220 @@ def run(root,engine,session,model_factory,memory_factory,quality):
     if sha(b)!=PACK_SHA:abort("MPK_CAMBIADO")
     records,order,scenes=catalogue(b)
     return run_catalog(root,engine,side,ipc,owner,records,order,scenes,model_factory,memory_factory,quality)
+# File IDs 12..189 are the story scripts of the hash-pinned edition.
+# The three auxiliary script IDs are mail, attachments and TIPS.
+STORY_START=12
+REVISION="story-priority-v5"
+def is_story(r):return r[0]>=STORY_START
+
+class StoryQueue:
+    """Separate live story, short scene lookahead and auxiliary preloads."""
+    def __init__(self,records,order):
+        self.records=records
+        self.story=deque(r for r in order if is_story(r))
+        self.aux=deque(r for r in order if not is_story(r))
+        self.live={};self.near={};self.aux_live=deque()
+        self.requested=set();self.lookahead=set();self.active=None
+        self.retry_story=deque();self.retry_aux=deque()
+    def capture(self,r):
+        if r in self.requested:return
+        self.requested.add(r)
+        fid,idx=r
+        if not is_story(r):
+            self.aux_live.append(r);return
+        self.active=fid
+        self.live.setdefault(fid,deque()).append(r)
+        # Never enqueue dozens of TIPS for each preload. Story prefetch
+        # follows the current scene only, with a bounded window per hint.
+        q=self.near.setdefault(fid,deque())
+        for i in range(1,25):
+            next_r=(fid,idx+i)
+            if next_r in self.records and next_r not in self.lookahead:
+                self.lookahead.add(next_r);q.append(next_r)
+    def defer(self,r):
+        (self.retry_story if is_story(r) else self.retry_aux).append(r)
+    def pop(self,aux_turn,skip):
+        def take(q):
+            while q:
+                r=q.popleft()
+                if not skip(r):return r
+            return None
+        # Aux live gets at most one batch after five story batches. No
+        # uncaptured auxiliary background is allowed to jump the story.
+        if aux_turn:
+            r=take(self.aux_live) or take(self.retry_aux)
+            if r is not None:return r
+        if self.active is not None:
+            r=take(self.live[self.active]) or take(self.near[self.active])
+            if r is not None:return r
+        for fid,q in self.live.items():
+            if fid!=self.active:
+                r=take(q)
+                if r is not None:return r
+        r=take(self.retry_story) or take(self.story)
+        if r is not None:return r
+        return take(self.aux_live) or take(self.retry_aux) or take(self.aux)
+
 def run_catalog(root,engine,side,ipc,owner,records,order,scenes,model_factory,memory_factory,quality):
     memory=memory_factory(root,"MAGES")
-    completed=set();rejected=set();seen=set();priority=deque();queued=set();trans={};model=None
-    position=0;cached=new=errors=0;phase="loading";reason="";retry=0;streak=0
+    completed=set();rejected=set();seen=set();trans={};looked_up=set();model=None
+    scheduler=StoryQueue(records,order)
+    story_ids={records[r][0] for r in order if is_story(r)}
+    cached=new=errors=restored=inference_errors=cache_errors=ipc_errors=0
+    story_requests=aux_requests=story_batches=0
+    phase="restoring";reason="";retry=0;streak=0
+    term_errors={};publish_errors={};held=None
     def alive():return not (ipc/"stop.json").exists() and owner_alive(owner["pid"])
     def report(state=None):
-        v={"schema":"ia-mages-opus-v1","profile":PROFILE,"state":state or phase,"reason":reason,"scenes":scenes,"eligible":len(records),"cached":cached,"new":new,"rejected":len(rejected),"ready":len(completed),"errors":errors,"captured":len(seen)}
+        story_ready=len(completed&story_ids)
+        v={"schema":"ia-mages-opus-v1","profile":PROFILE,"revision":REVISION,"state":state or phase,"reason":reason,"scenes":scenes,"eligible":len(records),"cached":cached,"new":new,"rejected":len(rejected),"ready":len(completed),"errors":errors,"captured":len(seen),"restored":restored,"story_ready":story_ready,"aux_ready":len(completed)-story_ready,"story_requests":story_requests,"aux_requests":aux_requests,"captured_ready":len(completed&seen),"inference_errors":inference_errors,"cache_errors":cache_errors,"ipc_errors":ipc_errors}
         for p in (side/"opus.json",ipc/"progress.json"):
             try:save(p,v)
             except OSError:pass
-    def queue(r):
-        if r in records and r not in queued:
-            queued.add(r);priority.append(r)
     def requests():
+        nonlocal story_requests,aux_requests
+        found=[]
         for p in (ipc/"requests").glob("*.json"):
-            if p.name in seen:continue
+            if p.stem in seen:continue
             try:v=load(p,512)
             except (OSError,ValueError):continue
             r=(v.get("file"),v.get("index"))
             if any(type(x)!=int for x in r) or r not in records or v.get("id")!=records[r][0] or p.stem!=v["id"]:continue
-            seen.add(p.name)
-            # Current line, then next records from the same scene.
-            if r not in queued:queued.add(r);priority.appendleft(r)
-            for i in range(1,80):queue((r[0],r[1]+i))
+            seq=v.get("seq",0)
+            if type(seq)!=int or seq<0:seq=0
+            found.append((seq,p.stem,r))
+        for _,id,r in sorted(found):
+            if id in seen:continue
+            seen.add(id);scheduler.capture(r)
+            if is_story(r):story_requests+=1
+            else:aux_requests+=1
     def mkey(t):return sha(("mages-sc3-en-v1\0"+t).encode("utf8"))
     def accepted(t,o):
         return bool(o and len(o)<=1600 and not quality("en",t,o) and encode(o))
-    def fail(exc):
-        nonlocal errors,phase,reason,retry,streak
-        errors+=1;streak+=1;phase="model-error";code=str(exc)
-        reason=code if re.fullmatch(r"IA_[A-Z0-9_]{1,64}",code) else "OPUS_REINTENTO"
-        retry=time.monotonic()+min(20,2**min(streak,4))
+    def terms(r):return list(dict.fromkeys(t for _,t,_,_ in records[r][2] if t))
+    def lookup(t):
+        nonlocal cached,cache_errors,errors
+        if t in trans or t in looked_up:return
+        looked_up.add(t)
+        try:
+            old=memory.get(mkey(t),"en",t)
+            if accepted(t,old):trans[t]=old;cached+=1
+        except Exception:
+            errors+=1;cache_errors+=1
+    def publish(r,restore=False):
+        nonlocal restored,errors,ipc_errors
+        id,raw,parts=records[r]
+        if id in completed:return True
+        dst=repack(raw,parts,trans)
+        if dst is None:return False
+        try:save(ipc/"results"/(id+".json"),{"id":id,"hex":dst.hex()})
+        except OSError:
+            errors+=1;ipc_errors+=1
+            publish_errors[id]=publish_errors.get(id,0)+1
+            if publish_errors[id]<3:scheduler.defer(r)
+            else:rejected.add(id)
+            return False
+        completed.add(id)
+        if restore:restored+=1
+        return True
+    def fail(exc,default):
+        nonlocal phase,reason,retry,streak
+        streak+=1;phase="model-error";code=str(exc)
+        reason=code if re.fullmatch(r"IA_[A-Z0-9_]{1,64}",code) else default
+        retry=time.monotonic()+min(16,2**min(streak,4))
+    def infer(batch):
+        # A failing item must not repeatedly poison the other five. Split
+        # only on a batch exception and keep every accepted result.
+        nonlocal errors,inference_errors,cache_errors,new
+        try:
+            answers=model.translate_many("en",batch)
+            if len(answers)!=len(batch):abort("LOTE_INVALIDO")
+        except Exception as exc:
+            errors+=1;inference_errors+=1
+            if len(batch)>1:
+                mid=len(batch)//2
+                a,ea=infer(batch[:mid]);b,eb=infer(batch[mid:])
+                return a or b,eb or ea or exc
+            t=batch[0];term_errors[t]=term_errors.get(t,0)+1
+            return False,exc
+        for t,o in zip(batch,answers):
+            if not accepted(t,o):
+                # NeuralOPUS has already performed its quality retry.
+                term_errors[t]=3;continue
+            trans[t]=o;new+=1
+            try:memory.put(mkey(t),"en",t,o)
+            except Exception:
+                # An on-disk failure must not discard an in-memory result.
+                errors+=1;cache_errors+=1
+        return True,None
+    def unavailable(r):return records[r][0] in completed or records[r][0] in rejected
     try:
         report()
+        # All reusable records become visible to the native getter BEFORE
+        # loading the model or generating anything new. Story first.
+        for i,r in enumerate(order):
+            if i%128==0 and not alive():return
+            if unavailable(r):continue
+            ts=terms(r)
+            for t in ts:lookup(t)
+            if all(t in trans for t in ts):publish(r,restore=True)
+        phase="running";report()
         while alive():
             requests()
             if time.monotonic()<retry:report();time.sleep(.25);continue
-            if model is None:
-                try:model=model_factory(engine);phase="running";reason=""
-                except Exception as exc:fail(exc);report();continue
-            group=[];needed=[]
+            group=[];needed=[];selected=set()
+            aux_turn=story_batches>=5
+            def skip(r):
+                return unavailable(r) or records[r][0] in selected
             while len(group)<6:
-                if priority:
-                    r=priority.popleft();queued.discard(r)
-                elif position<len(order):
-                    r=order[position];position+=1
-                else:break
-                id,raw,parts=records[r]
-                if id in completed or id in rejected:continue
-                if any(r==x[0] for x in group):continue
-                terms=list(dict.fromkeys(t for _,t,_,_ in parts if t))
-                for t in terms:
-                    if t in trans:continue
-                    old=memory.get(mkey(t),"en",t)
-                    if accepted(t,old):trans[t]=old;cached+=1
-                fresh=[t for t in terms if t not in trans and t not in needed]
+                if held is not None:
+                    r=held;held=None
+                    if skip(r):continue
+                    # A deferred auxiliary cannot leak into a story batch.
+                    if not is_story(r) and not aux_turn:
+                        scheduler.defer(r);continue
+                else:r=scheduler.pop(aux_turn,skip)
+                if r is None:break
+                # Keep story/aux batches separate so the quota is explicit.
+                if group and is_story(r)!=is_story(group[0]):
+                    held=r;break
+                ts=terms(r)
+                if any(t not in trans and term_errors.get(t,0)>=3 for t in ts):
+                    rejected.add(records[r][0]);continue
+                fresh=[t for t in ts if t not in trans and t not in needed]
                 if group and len(needed)+len(fresh)>6:
-                    priority.appendleft(r);queued.add(r);break
-                group.append((r,id,raw,parts));needed.extend(fresh)
+                    held=r;break
+                group.append(r);selected.add(records[r][0]);needed.extend(fresh)
             if not group:
                 report();time.sleep(.25);continue
-            try:
-                for offset in range(0,len(needed),6):
-                    batch=needed[offset:offset+6]
-                    answers=model.translate_many("en",batch)
-                    if len(answers)!=len(batch):abort("LOTE_INVALIDO")
-                    for t,o in zip(batch,answers):
-                        if accepted(t,o):
-                            trans[t]=o;new+=1;memory.put(mkey(t),"en",t,o)
-                for r,id,raw,parts in group:
-                    dst=repack(raw,parts,trans)
-                    if dst is None:rejected.add(id);continue
-                    save(ipc/"results"/(id+".json"),{"id":id,"hex":dst.hex()})
-                    completed.add(id)
+            if is_story(group[0]):story_batches+=1
+            else:story_batches=0
+            if needed and model is None:
+                try:model=model_factory(engine)
+                except Exception as exc:
+                    errors+=1;inference_errors+=1
+                    for r in group:scheduler.defer(r)
+                    fail(exc,"OPUS_CARGA");report();continue
+            worked=False;last_error=None
+            for offset in range(0,len(needed),6):
+                if not alive():break
+                ok,exc=infer(needed[offset:offset+6])
+                worked=worked or ok
+                if exc is not None:last_error=exc
+            for r in group:
+                ts=terms(r)
+                if any(t not in trans and term_errors.get(t,0)>=3 for t in ts):
+                    rejected.add(records[r][0]);continue
+                if not all(t in trans for t in ts):
+                    scheduler.defer(r);continue
+                if not publish(r) and records[r][0] not in publish_errors:
+                    rejected.add(records[r][0])
+            if last_error is not None and not worked:
+                # Only total inference failures slow the worker, never a
+                # single bad input or a disk/IPC error.
+                fail(last_error,"OPUS_INFERENCIA")
+            else:
                 phase="running";reason="";streak=0;retry=0
-            except Exception as exc:
-                for r,*_ in reversed(group):
-                    if r not in queued:queued.add(r);priority.appendleft(r)
-                fail(exc)
             report()
     finally:
         report("exited")
