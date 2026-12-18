@@ -15,6 +15,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from probe_r51_nw_runtime import get_runtime, qa_directory
+from visual_novel_probe_cleanup import wait_for_file_release
 
 ENGINE = """window.Renderer=function(){};window.Renderer_Canvas=function(){};"""
 SCENE = r"""
@@ -125,6 +126,13 @@ def exercise(root):
         time.sleep(.1)
     if bridge.exists():
         raise RuntimeError("IA_VNM_NW_SESSION_NOT_WITHDRAWN")
+    engine = root / "IA Traductora/.local/VisualNovel/engine"
+    # Do not race the OPUS bootloader or Chromium's renderer cleanup when the
+    # Go integration test restores the installation and removes its fixture.
+    wait_for_file_release((engine/"IATraductora.exe", engine/"worker.log",
+                           root/"Visual Novel IA.exe", root/"Game.exe",
+                           root/"nw.dll", root/"node.dll"))
+    print("IA_VNM_NW_WORKER_FILES_RELEASED")
     print("IA_VNM_NW_RENDERER_DIALOGUE_AND_CHOICES_PASS", json.dumps(result))
 
 if __name__ == "__main__":

@@ -120,6 +120,50 @@ jobs:
           go test ./cmd/servidor -run '^TestSoftpal' -count=1 -v -timeout=5m
           if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_GO_TEST_FAIL" }
           go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") ./cmd/visual-novel-launcher
+      - name: Freeze the existing shared OPUS worker
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1 cryptography==45.0.7
+          if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
+          python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
+          python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
+          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
+      - name: Prove real frozen SoftPAL OPUS cache applies Spanish before gameplay
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python servidor_v2/tests/probe_softpal_frozen_cache.py --worker dist/IATraductora.exe
+          if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_CACHE_NO_APLICA_TRADUCCION_REAL" }
+      - name: Prove SoftPAL live mode translates cached AND new dialogue without reopening
+        if: github.ref_name == 'feature/engine-11-softpal' || github.ref_name == 'feature/engine-12-catsystem2'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $models=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models"
+          python servidor_v2/tests/probe_softpal_frozen_live.py --worker dist/IATraductora.exe --models $models
+          if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_LIVE_REAL_OPUS_FAILED" }
+      - name: Prove frozen CatSystem2 OPUS builds a native neutral KIF
+        shell: pwsh
+        run: |
+          $engine=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root"
+          $worker=Join-Path $engine "CatSystem2Probe.exe"
+          Copy-Item dist/IATraductora.exe $worker
+          $diag=Join-Path $engine "catsystem2-probe.json"
+          $p=Start-Process -FilePath $worker -ArgumentList @('--catsystem2-selftest','--diagnostic-file',('"' + $diag + '"')) -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $diag)) { throw "IA_CATSYSTEM2_FROZEN_OPUS_FAILED" }
+          if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_CATSYSTEM2_OPUS_NATIVO_VERIFICADO") { throw "IA_CATSYSTEM2_FROZEN_OPUS_FAILED" }
+          Remove-Item -LiteralPath $worker
+      - name: Verify shared frozen worker still launches Visual Novel with real OPUS
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python servidor_v2/tests/probe_visual_novel_real_worker.py --worker dist/IATraductora.exe --launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models")
+          if ($LASTEXITCODE -ne 0) { throw "IA_CATSYSTEM2_SHARED_FROZEN_DISPATCH_FAIL" }
       - &nw-runtime
         name: Acquire pinned NW.js 0.114.0 before costly packaging
         shell: pwsh
@@ -202,50 +246,6 @@ jobs:
         run: |
           servidor_v2/tools/build_srpg_ra02.ps1 -Output (Join-Path $env:RUNNER_TEMP "srpg-native")
           if ($LASTEXITCODE -ne 0) { throw "SRPG_NATIVE_BUILD_FAILED" }
-      - name: Freeze the existing shared OPUS worker
-        shell: pwsh
-        run: |
-          python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1 cryptography==45.0.7
-          if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
-          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
-          python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
-          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
-          python servidor_v2/tests/audit_pyinstaller_warnings.py build/IATraductora/warn-IATraductora.txt
-          if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_WARNINGS" }
-          python servidor_v2/tests/audit_pyinstaller_warnings.py build-json/IATraductora/warn-IATraductora.txt
-          if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_WARNINGS" }
-      - name: Prove real frozen SoftPAL OPUS cache applies Spanish before gameplay
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          python servidor_v2/tests/probe_softpal_frozen_cache.py --worker dist/IATraductora.exe
-          if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_CACHE_NO_APLICA_TRADUCCION_REAL" }
-      - name: Prove SoftPAL live mode translates cached AND new dialogue without reopening
-        if: github.ref_name == 'feature/engine-11-softpal' || github.ref_name == 'feature/engine-12-catsystem2'
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $models=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models"
-          python servidor_v2/tests/probe_softpal_frozen_live.py --worker dist/IATraductora.exe --models $models
-          if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_LIVE_REAL_OPUS_FAILED" }
-      - name: Prove frozen CatSystem2 OPUS builds a native neutral KIF
-        shell: pwsh
-        run: |
-          $engine=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root"
-          $worker=Join-Path $engine "CatSystem2Probe.exe"
-          Copy-Item dist/IATraductora.exe $worker
-          $diag=Join-Path $engine "catsystem2-probe.json"
-          $p=Start-Process -FilePath $worker -ArgumentList @('--catsystem2-selftest','--diagnostic-file',('"' + $diag + '"')) -PassThru -Wait
-          if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $diag)) { throw "IA_CATSYSTEM2_FROZEN_OPUS_FAILED" }
-          if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_CATSYSTEM2_OPUS_NATIVO_VERIFICADO") { throw "IA_CATSYSTEM2_FROZEN_OPUS_FAILED" }
-          Remove-Item -LiteralPath $worker
-      - name: Verify shared frozen worker still launches Visual Novel with real OPUS
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          python servidor_v2/tests/probe_visual_novel_real_worker.py --worker dist/IATraductora.exe --launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models")
-          if ($LASTEXITCODE -ne 0) { throw "IA_CATSYSTEM2_SHARED_FROZEN_DISPATCH_FAIL" }
       - name: Test BGI worker profile after OPUS dependencies are installed
         shell: pwsh
         run: |

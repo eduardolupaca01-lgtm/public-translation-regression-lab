@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Real OPUS acceptance for the Visual Novel worker and dedicated launcher."""
 from __future__ import annotations
-import argparse, json, shutil, subprocess, tempfile, time, urllib.request
+import argparse, json, shutil, subprocess, time, urllib.request
 from pathlib import Path
+from visual_novel_probe_cleanup import owned_fixture, wait_for_file_release
 
 def request(port, token, source, text):
     payload=json.dumps({"source":source,"target":"es","texts":[text]},ensure_ascii=False).encode("utf-8")
@@ -33,8 +34,8 @@ def main():
         for name in ("model.bin","source.spm","target.spm","config.json","shared_vocabulary.json","source_vocabulary.json","target_vocabulary.json","OPUS_LICENSE.txt"):
             f=a.models/lang/name
             if f.is_symlink() or not f.is_file() or f.stat().st_size<=0: raise SystemExit("IA_VISUAL_NOVEL_REAL_MODEL_ASSET_MISSING")
-    with tempfile.TemporaryDirectory(prefix="ia-vnm-real-") as tmp:
-        root=Path(tmp);data=root/"data";(data/"lib").mkdir(parents=True)
+    with owned_fixture("ia-vnm-real-") as root:
+        data=root/"data";(data/"lib").mkdir(parents=True)
         engine=root/"IA Traductora"/".local"/"VisualNovel"/"engine";(engine/"models").mkdir(parents=True)
         (data/"IATraductora").mkdir(parents=True)
         (data/"ENGINE.js").write_text("window.Renderer=function(){};window.Renderer_Canvas=function(){};","utf-8")
@@ -50,6 +51,7 @@ def main():
         game_exe=root/"Game.exe"
         subprocess.run(["go","build","-ldflags","-H=windowsgui","-o",str(game_exe),str(game_source)],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         probe(root)
+    print("IA_VISUAL_NOVEL_REAL_TEMPORARY_FILES_REMOVED")
 
 def probe(root, electron=False):
     content_root=(root/"resources"/"app") if electron else root
@@ -84,6 +86,13 @@ def probe(root, electron=False):
             if not (data/"IATraductora"/"bridge.json").exists(): break
             time.sleep(.1)
         if (data/"IATraductora"/"bridge.json").exists(): raise RuntimeError("IA_VISUAL_NOVEL_REAL_SESSION_NOT_WITHDRAWN")
+        # Bridge withdrawal closes SQLite, but the one-file PyInstaller child
+        # and its bootloader may still be shutting down and map the same EXE.
+        # In installed mode Go restores immediately after this probe, so both
+        # modes must wait for the actual files to be available for removal.
+        wait_for_file_release((engine/"IATraductora.exe", engine/"worker.log",
+                               root/"Game.exe",root/"Visual Novel IA.exe"))
+        print("IA_VISUAL_NOVEL_REAL_WORKER_FILES_RELEASED")
         memory=root/"IA Traductora"/".local"/"VisualNovel"/"cache"/"translation-memory-v2.sqlite3"
         if not memory.is_file() or memory.stat().st_size<=0: raise RuntimeError("IA_VISUAL_NOVEL_REAL_MEMORY_NOT_PERSISTED")
         import sqlite3
