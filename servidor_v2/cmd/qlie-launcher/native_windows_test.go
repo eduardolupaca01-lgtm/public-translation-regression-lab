@@ -21,3 +21,14 @@ func TestQLIEWow64RemoteString(t *testing.T){
  if ctx.Edx==source+8||d.status.Applied!=1||!bytes.Equal(d.read(source,len(raw)),raw){t.Fatal("late result not applied or source modified")}
  if string(d.cstring(ctx.Edx))!="Muchas gracias por tu ayuda."{t.Fatal("wrong text")}
 }
+
+func TestQLIEBadgeMeasuresContent(t *testing.T){
+ dc,_,_:=user32.NewProc("GetDC").Call(0)
+ if dc==0{t.Skip("no Windows display DC")}
+ user32.NewProc("ReleaseDC").Call(0,dc)
+ shortW,shortH:=detailSize("IA Traductora | QLIE | F10",520,200)
+ longW,longH:=detailSize("IA Traductora | QLIE | F10\nOPUS: traduccion en segundo plano\nCapturas: 21 · sustituidas: 12 · pendientes: 9",520,200)
+ if shortW<=16||shortH<=16||longW<=shortW||longH<=shortH||longW>520||longH>200{t.Fatalf("incorrect text size: %dx%d / %dx%d",shortW,shortH,longW,longH)}
+ w,h:=detailSize("IA Traductora | QLIE | F10\nOPUS: traduccion en segundo plano",140,150)
+ if w>140||h>150||w<32||h<16{t.Fatal("panel outside client area")}
+}

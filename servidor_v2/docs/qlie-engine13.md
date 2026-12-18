@@ -21,7 +21,13 @@ sustituye únicamente el puntero del argumento; los nuevos buffers tienen
 cabecera de cadena literal Delphi y permanecen válidos durante la sesión.
 Controles de formato y bytes desconocidos se conservan. El contrato CP932 del
 juego requiere inicialmente texto español ASCII sin tildes para evitar glifos
-inválidos; no se modifican fuentes. F10 muestra contadores, no diálogos.
+inválidos; no se modifican fuentes. F10 muestra contadores, no diálogos. El panel ampliado calcula el tamaño
+con la fuente real del dibujo, sin mantener un rectángulo fijo de 540×190.
+El trabajador admite lotes de hasta seis segmentos (límite real de
+NeuralOPUS). Los errores se clasifican por fase y conservan las solicitudes
+pendientes, con espera progresiva de hasta 20 segundos. La prueba del
+ejecutable OPUS congelado usa ocho frases neutrales y valida publicación IPC
+y recuperación persistente de la memoria en una segunda sesión.
 
 El perfil necesita una prueba con el juego real. Las pruebas del repositorio
 usan archivos y procesos sintéticos, sin contenido de terceros. La primera

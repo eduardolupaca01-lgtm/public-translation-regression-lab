@@ -38,7 +38,7 @@ func badgeProc(h uintptr,m uint32,w,l uintptr)uintptr{
   font,_,_:=gdi32.NewProc("GetStockObject").Call(17)
   old,_,_:=gdi32.NewProc("SelectObject").Call(dc,font)
   flags:=uintptr(0x800|1|4|0x20)
-  if detail{flags=0x800|0x10;r.Left+=8;r.Top+=8}
+  if detail{flags=0x800|0x10;r.Left+=8;r.Top+=8;r.Right-=8;r.Bottom-=8}
   user32.NewProc("DrawTextW").Call(dc,uintptr(unsafe.Pointer(syscall.StringToUTF16Ptr(badgeText))),^uintptr(0),uintptr(unsafe.Pointer(&r)),flags)
   if old!=0{gdi32.NewProc("SelectObject").Call(dc,old)}
   user32.NewProc("EndPaint").Call(h,uintptr(unsafe.Pointer(&ps)));return 0
@@ -55,6 +55,24 @@ func (d *debugger) initBadge(){
  if badge!=0{user32.NewProc("SetLayeredWindowAttributes").Call(badge,0,230,2)}
 }
 func(d *debugger) closeBadge(){if badge!=0{user32.NewProc("DestroyWindow").Call(badge);badge=0};badgeOwner=nil}
+// Measure with the same stock font and wrapping rules as WM_PAINT.
+func detailSize(text string, maxWidth,maxHeight int)(int,int){
+ dc,_,_:=user32.NewProc("GetDC").Call(badge)
+ if dc==0{return min(310,maxWidth),min(128,maxHeight)}
+ defer user32.NewProc("ReleaseDC").Call(badge,dc)
+ font,_,_:=gdi32.NewProc("GetStockObject").Call(17)
+ old,_,_:=gdi32.NewProc("SelectObject").Call(dc,font)
+ if old!=0{defer gdi32.NewProc("SelectObject").Call(dc,old)}
+ ptr:=syscall.StringToUTF16Ptr(text)
+ var r rectangle
+ draw:=user32.NewProc("DrawTextW")
+ draw.Call(dc,uintptr(unsafe.Pointer(ptr)),^uintptr(0),uintptr(unsafe.Pointer(&r)),0x400|0x800)
+ w:=min(int(r.Right-r.Left)+16,maxWidth)
+ if w<32{w=32}
+ r=rectangle{Right:int32(w-16)}
+ draw.Call(dc,uintptr(unsafe.Pointer(ptr)),^uintptr(0),uintptr(unsafe.Pointer(&r)),0x400|0x800|0x10)
+ return w,min(int(r.Bottom-r.Top)+16,maxHeight)
+}
 func(d *debugger) pump(){
  var m message
  for{
@@ -62,6 +80,7 @@ func(d *debugger) pump(){
   if ok==0{break}
   user32.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&m)));user32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
  }
+ d.flushRequest()
  if badge==0{return}
  if time.Since(d.lastProgress)>500*time.Millisecond{
   readJSON(filepath.Join(d.ipc,"progress.json"),4096,&d.progress);d.lastProgress=time.Now()
@@ -79,13 +98,22 @@ func(d *debugger) pump(){
  w,h:=250,32
  text:="IA Traductora | QLIE | F10"
  if detail{
-  w,h=540,190
   s:=d.status
   p:=d.progress
   text=fmt.Sprintf("IA Traductora | QLIE | F10\n%s\nEscenas: %d · catalogo: %d\nOPUS: memoria %d · nuevas %d · listas %d\nCapturas: %d · sustituidas: %d · pendientes: %d\nNo compatibles: %d · fallos: %d\nOriginales intactos · OPUS local",s.Status,p.Scenes,p.Eligible,p.Cached,p.New,p.Ready,s.Calls,s.Applied,s.Pending,s.Unsupported,s.Failed)
-  if p.State=="model-error"{text+="\nOPUS temporalmente no disponible"}
+  switch p.State{
+  case "loading":text+="\nOPUS: cargando en segundo plano"
+  case "model-error","worker-error":
+   text+="\nOPUS: reintento automatico"
+   if p.Reason!=""{text+="\n"+p.Reason}
+  case "exited":text+="\nOPUS: trabajador finalizado"
+  }
+  w,h=detailSize(text,int(r.Right)-20,int(r.Bottom)-20)
  }
  if w>int(r.Right)-20{w=int(r.Right)-20}
+
+ changed:=text!=badgeText
+ badgeText=text
  user32.NewProc("SetWindowPos").Call(badge,^uintptr(0),uintptr(int(pt.X)+int(r.Right)-w-10),uintptr(int(pt.Y)+10),uintptr(w),uintptr(h),0x50)
- if text!=badgeText{badgeText=text;user32.NewProc("InvalidateRect").Call(badge,0,1)}
+ if changed{user32.NewProc("InvalidateRect").Call(badge,0,1)}
 }

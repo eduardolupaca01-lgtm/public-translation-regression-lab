@@ -3,6 +3,7 @@ import json,struct,sys,tempfile,threading,time,unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"worker"))
 import qlie_runtime as q
+from IATraductora import NeuralOPUS
 def pack(entries):
     data=bytearray();index=bytearray()
     for n,b in entries:
@@ -24,6 +25,75 @@ class Tests(unittest.TestCase):
         p=pack([("シナリオ\\kyo.s",b"hello")])
         for b in (p[:-1],p[:-28]+b"FilePackVer3.0\0\0"+p[-12:],pack([("../bad.s",b"hello")])):
             with self.assertRaises(ValueError):q.filepack(b)
+    def test_batch_limit_and_transient_error(self):
+        # Real shared API rejects eight; a fixture with more than six items
+        # must therefore split, even when the full catalogue is available.
+        with self.assertRaisesRegex(ValueError,"IA_LOTE_INVALIDO"):
+            NeuralOPUS.translate_many(None,"en",["Hello"]*8)
+        phrases=["Neutral sentence "+str(i)+"." for i in range(15)]
+        class Memory:
+            data={}
+            def __init__(self,*a):pass
+            def get(self,k,*a):return self.data.get(k)
+            def put(self,k,lang,s,t):self.data[k]=t;return True
+        calls=[];factory_calls=[]
+        class Model:
+            def translate_many(self,lang,items):
+                calls.append(len(items))
+                if len(items)>6:raise ValueError("IA_LOTE_INVALIDO")
+                if len(calls)==1:raise RuntimeError("IA_PROBE_TRANSIENT")
+                return ["Texto traducido." for _ in items]
+        def factory(engine):factory_calls.append(engine);return Model()
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);side=root/"IA Traductora"/".local"/"QLIE";ipc=side/("live-"+"b"*32);ipc.mkdir(parents=True)
+            texts={q.source_key(s):s for s in phrases}
+            errors=[]
+            def work():
+                try:q.run_catalog(root,root,side,ipc,{"pid":123},1,texts,list(texts),factory,Memory,lambda *x:None)
+                except Exception as e:errors.append(e)
+            with patch.object(q,"owner_alive",return_value=True):
+                th=threading.Thread(target=work);th.start()
+                try:
+                    deadline=time.monotonic()+8
+                    while time.monotonic()<deadline:
+                        try:progress=q.load_json(ipc/"progress.json")
+                        except (ValueError,OSError):time.sleep(.03);continue
+                        if progress["state"]=="model-error":break
+                        time.sleep(.03)
+                    else:self.fail("No stable error diagnostic")
+                    self.assertEqual(progress["reason"],"INFERENCE:IA_PROBE_TRANSIENT")
+                    time.sleep(.65)
+                    self.assertEqual(len(calls),1)
+                    self.assertEqual(q.load_json(ipc/"progress.json")["state"],"model-error")
+                    # Prioritize a new uncatalogued dialogue during backoff.
+                    req="The new dialogue."
+                    q.save_json(ipc/"request.json",{"schema":"ia-qlie-request-v1","id":q.source_key(req),"text":req})
+                    while time.monotonic()<deadline:
+                        progress=q.load_json(ipc/"progress.json")
+                        if progress["ready"]==len(phrases)+1:break
+                        time.sleep(.04)
+                    else:self.fail("Queue did not recover")
+                    self.assertEqual(progress["state"],"running")
+                    self.assertEqual(progress["errors"],1)
+                    self.assertEqual(progress["captured"],1)
+                    self.assertEqual(len(factory_calls),1)
+                    self.assertTrue(all(1<=n<=6 for n in calls))
+                    self.assertTrue((ipc/("out-"+q.source_key(req)+".json")).exists())
+                finally:
+                    q.save_json(ipc/"stop.json",{});th.join(3)
+                self.assertFalse(th.is_alive());self.assertFalse(errors)
+    def test_atomic_sharing_retry(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"progress.json"
+            replace=q.os.replace;calls=[]
+            def busy(a,b):
+                calls.append(1)
+                if len(calls)<=2:raise PermissionError("simulated busy Windows file")
+                return replace(a,b)
+            with patch.object(q.os,"replace",side_effect=busy):
+                q.save_json(p,{"ready":6})
+            self.assertEqual(len(calls),3)
+            self.assertEqual(q.load_json(p),{"ready":6})
     def test_async_cache_and_source_unchanged(self):
         src=pack([("シナリオ\\kyo.s",b"Hello there.\r\n\r\nGood morning.\r\n")])
         class Memory:

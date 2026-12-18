@@ -11,6 +11,8 @@ PROFILE="qlie-ansi-draw-v1"
 EXE_SHA="aec925897646253f1e03d8dd90158735559afcf6bd05b5a18cb6d10b0c132a6f"
 PACK_SHA="9c9d8b358833972adf055f88c905aab1e3bf73e4778cb836311de0b335277225"
 MAX_PACK=32*1024*1024
+# NeuralOPUS.translate_many accepts at most six independent inputs.
+OPUS_BATCH=6
 VOICE=re.compile(r"^(?:none|[A-Za-z0-9]+_[A-Za-z0-9_]+\d{3}),[^,\r\n]{1,100},")
 PUNCT=str.maketrans({"､":",","「":'"',"」":'"',"『":'"',"』":'"',"―":"-","─":"-","ー":"-","～":"~","　":" ","♪":" "})
 BAD_START=("^","@","\\","//","*","#","$",";","[","{","|","<",">","!")
@@ -24,7 +26,16 @@ def save_json(p,v):
     t=p.with_name(p.name+".tmp")
     if t.is_symlink():abort("IPC_INVALIDO")
     t.write_text(json.dumps(v,ensure_ascii=True,separators=(",",":")),encoding="utf8")
-    os.replace(t,p)
+    # Windows readers (including antivirus and the native badge) may briefly
+    # retain a handle. The previous single rename could terminate the worker
+    # and misclassify a progress-file sharing error as a missing model.
+    for attempt in range(6):
+        try:
+            os.replace(t,p)
+            return
+        except PermissionError:
+            if attempt==5:raise
+            time.sleep(.025*(attempt+1))
 def source_key(text):return sha(text.encode("ascii"))
 def cache_key(text):return sha(("qlie-en-v1\0"+text).encode("ascii"))
 def normalize(text):
@@ -120,14 +131,23 @@ def run(root,engine,session,model_factory,memory_factory,quality):
     raw=good_file(root/"GameData"/"data10.pack",MAX_PACK)
     if sha(raw)!=PACK_SHA:abort("PACK_CAMBIADO")
     scenes,texts,order=catalog(raw); del raw
+    return run_catalog(root,engine,side,ipc,owner,scenes,texts,order,model_factory,memory_factory,quality)
+
+def run_catalog(root,engine,side,ipc,owner,scenes,texts,order,model_factory,memory_factory,quality):
+    """The real queue, used after production validation and by the neutral probe."""
     pos={k:i for i,k in enumerate(order)}
     active=deque();active_set=set();done=set();attempted=set()
     memory=memory_factory(root,"QLIE")
     model=None;cached=new=rejected=captures=0
-    report={"schema":"ia-qlie-opus-v1","profile":PROFILE,"state":"running","scenes":scenes,"eligible":len(order),"cached":0,"new":0,"rejected":0,"captured":0,"ready":0}
-    def status(state="running"):
-        report.update(state=state,cached=cached,new=new,rejected=rejected,captured=captures,ready=len(done))
-        save_json(side/"opus.json",report);save_json(ipc/"progress.json",report)
+    failures=0;streak=0;retry_at=0
+    phase="loading";reason=""
+    report={"schema":"ia-qlie-opus-v1","profile":PROFILE,"state":"loading","scenes":scenes,"eligible":len(order)}
+    def status(state=None):
+        report.update(state=state or phase,reason=reason,errors=failures,cached=cached,new=new,rejected=rejected,captured=captures,ready=len(done))
+        # A temporarily busy diagnostics file must not stop inference.
+        for target in (side/"opus.json",ipc/"progress.json"):
+            try:save_json(target,report)
+            except PermissionError:pass
     def publish(k,out):
         if k not in done:
             save_json(ipc/("out-"+k+".json"),{"schema":"ia-qlie-result-v1","id":k,"text":out});done.add(k)
@@ -139,12 +159,26 @@ def run(root,engine,session,model_factory,memory_factory,quality):
             publish(k,out);cached+=1;return True
         return False
     def alive():return not (ipc/"stop.json").exists() and owner_alive(owner["pid"])
+    def queue_front(keys):
+        for k in reversed(keys):
+            if k not in done and k not in attempted and k not in active_set:
+                active.appendleft(k);active_set.add(k)
+    def error(stage,exc):
+        nonlocal phase,reason,failures,streak,retry_at
+        failures+=1;streak+=1
+        phase="model-error" if stage in ("MODEL_LOAD","INFERENCE") else "worker-error"
+        # Only safe category codes, never paths or dialogue from exceptions.
+        code=str(exc)
+        if not re.fullmatch(r"IA_[A-Z0-9_]{1,64}",code):
+            code="ACCESS" if isinstance(exc,OSError) else "MEMORY" if isinstance(exc,MemoryError) else "FAILED"
+        reason=stage+":"+code
+        retry_at=time.monotonic()+min(20,2**min(streak,5))
+        status()
     next_index=0;last_stat=0;last_req=""
     status()
     try:
         while alive():
-            # Priority is exact current dialogue then 120 following catalogue
-            # records. One overwritten mailbox prevents a file backlog on skip.
+            # Prioritize the current dialogue and its nearest catalogue entries.
             try:
                 req=load_json(ipc/"request.json")
                 key=req.get("id","");s=req.get("text","")
@@ -154,37 +188,98 @@ def run(root,engine,session,model_factory,memory_factory,quality):
                     texts.setdefault(key,s)
                     requested=[key]
                     if key in pos:requested+=order[pos[key]+1:pos[key]+121]
-                    active.clear();active_set.clear()
-                    for k in requested:
-                        if k not in done and k not in attempted:active.append(k);active_set.add(k)
+                    # Preserve deferred work when the player changes scenes.
+                    # Move the latest request first, without losing earlier misses.
+                    wanted=set(requested)
+                    active=deque(k for k in active if k not in wanted)
+                    active_set=set(active);queue_front(requested)
             except (OSError,ValueError,TypeError):pass
-            batch=[]
-            while len(batch)<8 and (active or next_index<len(order)):
-                if active:k=active.popleft();active_set.discard(k)
-                else:k=order[next_index];next_index+=1
-                if k in done or k in attempted or k in batch:continue
-                if prior(k):continue
-                batch.append(k)
-            if batch:
+            # Keep the failure state visible until a real successful operation.
+            if time.monotonic()<retry_at:
+                time.sleep(.08)
+            else:
+                batch=[];k=None;stage="CACHE"
                 try:
-                    if model is None:model=model_factory(engine)
-                    outputs=model.translate_many("en",[texts[k] for k in batch])
-                    if len(outputs)!=len(batch):abort("OPUS_RESPUESTA")
-                    for k,out in zip(batch,outputs):
-                        attempted.add(k);s=texts[k]
-                        if not out or quality("en",s,out) or not rendered(out):rejected+=1;continue
-                        if memory.put(cache_key(s),"en",s,out):
-                            publish(k,rendered(out));new+=1
-                        else:rejected+=1
-                except Exception:
-                    # Preserve originals and retry after a short delay, not in
-                    # the game's native call. Keep outstanding keys available.
-                    model=None
-                    for k in reversed(batch):
-                        if k not in done and k not in attempted:active.appendleft(k)
-                    status("model-error");time.sleep(.8)
-            else:time.sleep(.08)
-            if time.monotonic()-last_stat>.4:status();last_stat=time.monotonic()
+                    while len(batch)<OPUS_BATCH and (active or next_index<len(order)):
+                        if active:k=active.popleft();active_set.discard(k)
+                        else:k=order[next_index];next_index+=1
+                        if k in done or k in attempted or k in batch:continue
+                        if prior(k):continue
+                        batch.append(k)
+                    k=None
+                    if batch:
+                        if model is None:
+                            stage="MODEL_LOAD";model=model_factory(engine)
+                        stage="INFERENCE"
+                        outputs=model.translate_many("en",[texts[k] for k in batch])
+                        if len(outputs)!=len(batch):abort("OPUS_RESPUESTA")
+                        stage="CACHE_IPC"
+                        for k,out in zip(batch,outputs):
+                            s=texts[k];display=rendered(out) if out else None
+                            if not out or quality("en",s,out) or not display:
+                                attempted.add(k);rejected+=1;continue
+                            if memory.put(cache_key(s),"en",s,out):
+                                publish(k,display);new+=1
+                            else:rejected+=1
+                            attempted.add(k)
+                        phase="running";reason="";streak=0
+                    else:
+                        if not active and next_index>=len(order) and not reason:phase="running"
+                        time.sleep(.08)
+                except Exception as exc:
+                    # A failed load can be retried; an already initialized
+                    # model is retained rather than loaded over and over.
+                    queue_front(batch+([k] if k is not None else []))
+                    error(stage,exc)
+            if time.monotonic()-last_stat>.5:status();last_stat=time.monotonic()
     finally:
         status("exited")
-        if hasattr(memory,"db"):memory.db.close()
+        if hasattr(memory,"close"):memory.close()
+        elif hasattr(memory,"db"):memory.db.close()
+
+def selftest(engine,model_factory,memory_factory,quality):
+    """Exercise the same full queue with actual frozen OPUS and SQLite.
+    Neutral authored phrases only; no bypass of production edition checks."""
+    import tempfile,threading
+    phrases=["Thank you for your help.","Good morning, my friend.",
+             "The garden is very beautiful.","I will see you tomorrow.",
+             "Please close the door.","The train leaves in the evening.",
+             "We are going to the library.","The weather is very pleasant."]
+    with tempfile.TemporaryDirectory(prefix="ia-qlie probe ") as tmp:
+        root=Path(tmp);side=root/"IA Traductora"/".local"/"QLIE"
+        ipc=side/("live-"+"a"*32);ipc.mkdir(parents=True)
+        texts=OrderedDict((source_key(s),s) for s in phrases)
+        order=list(texts);errors=[]
+        def work():
+            try:run_catalog(root,engine,side,ipc,{"pid":os.getpid()},1,texts,order,model_factory,memory_factory,quality)
+            except Exception as exc:errors.append(exc)
+        def session(expect_cached):
+            (ipc/"stop.json").unlink(missing_ok=True)
+            for p in ipc.glob("out-*.json"):p.unlink()
+            (ipc/"progress.json").unlink(missing_ok=True)
+            worker=threading.Thread(target=work,daemon=True);worker.start()
+            try:
+                deadline=time.monotonic()+120
+                while time.monotonic()<deadline and worker.is_alive() and not errors:
+                    try:
+                        progress=load_json(ipc/"progress.json")
+                        if progress.get("errors"):abort("SELFTEST_OPUS_ERROR")
+                        if progress.get("ready")==len(phrases):
+                            break
+                    except FileNotFoundError:pass
+                    except ValueError as exc:
+                        if str(exc).startswith("IA_QLIE_SELFTEST"):raise
+                    time.sleep(.1)
+                else:abort("SELFTEST_TIMEOUT")
+                if progress["cached"]!=expect_cached or progress["new"]!=len(phrases)-expect_cached:
+                    abort("SELFTEST_CACHE")
+                for k,s in texts.items():
+                    result=load_json(ipc/("out-"+k+".json"))
+                    if result["id"]!=k or not result["text"] or result["text"]==s:abort("SELFTEST_RESULT")
+                if "gracias" not in load_json(ipc/("out-"+order[0]+".json"))["text"].lower():abort("SELFTEST_SPANISH")
+            finally:
+                save_json(ipc/"stop.json",{})
+                worker.join(15)
+                if worker.is_alive() or errors:abort("SELFTEST_WORKER")
+        session(0)
+        session(len(phrases))

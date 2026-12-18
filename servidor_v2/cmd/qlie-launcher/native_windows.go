@@ -6,6 +6,7 @@ import (
  "encoding/binary"
  "encoding/json"
  "fmt"
+ "io"
  "os"
  "path/filepath"
  "strings"
@@ -38,13 +39,14 @@ type liveStatus struct{
  Verified bool `json:"native_verified"`; WorkerStarted bool `json:"worker_requested"`
  Calls int `json:"captured"`; Applied int `json:"native_replacements"`; Pending int `json:"pending"`; Unsupported int `json:"unsupported"`; Failed int `json:"failed"`
 }
-type progress struct{ Scenes,Eligible,Cached,New,Rejected,Ready int; State string }
+type progress struct{ Scenes,Eligible,Cached,New,Rejected,Ready,Errors int; State,Reason string }
 type debugger struct{
  handle uintptr;pid,base uint32;ipc,folder string
  status liveStatus;progress progress;lastProgress,lastReport time.Time
  initial,wxinitial bool;callers map[uint32]bool
  strings map[string]uint32;arena,next,arenaBytes uint32
  results map[string]string;lastKey string;lastApplied bool
+ requestKey,requestText string;lastRequest time.Time
 }
 func getContext(h uintptr)(wowContext,bool){
  c:=wowContext{Flags:0x10017} // CONTROL | INTEGER | DEBUG_REGISTERS
@@ -79,13 +81,24 @@ func (d *debugger) write(addr uint32,b []byte)bool{
  ok,_,_:=kernel32.NewProc("WriteProcessMemory").Call(d.handle,uintptr(addr),uintptr(unsafe.Pointer(&b[0])),uintptr(len(b)),uintptr(unsafe.Pointer(&n)))
  return ok!=0&&n==uintptr(len(b))&&bytes.Equal(d.read(addr,len(b)),b)
 }
-func jsonFile(path string,v any){
- b,e:=json.Marshal(v);if e!=nil{return}
- temp:=path+".tmp";if os.WriteFile(temp,b,0600)==nil{_ =os.Rename(temp,path)}
+func jsonFile(path string,v any)bool{
+ b,e:=json.Marshal(v);if e!=nil{return false}
+ temp:=path+".tmp";if os.WriteFile(temp,b,0600)!=nil{return false}
+ return os.Rename(temp,path)==nil
+}
+func(d *debugger) flushRequest(){
+ if d.requestKey==""||time.Since(d.lastRequest)<50*time.Millisecond{return}
+ d.lastRequest=time.Now()
+ if jsonFile(filepath.Join(d.ipc,"request.json"),map[string]string{"schema":"ia-qlie-request-v1","id":d.requestKey,"text":d.requestText}){
+  d.requestKey="";d.requestText=""
+ }
 }
 func readJSON(path string,limit int,v any)bool{
  st,e:=os.Lstat(path);if e!=nil||!st.Mode().IsRegular()||st.Size()>int64(limit){return false}
- b,e:=os.ReadFile(path);return e==nil&&len(b)<=limit&&json.Unmarshal(b,v)==nil
+ h,e:=syscall.CreateFile(syscall.StringToUTF16Ptr(path),syscall.GENERIC_READ,syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,nil,syscall.OPEN_EXISTING,syscall.FILE_ATTRIBUTE_NORMAL,0)
+ if e!=nil{return false}
+ f:=os.NewFile(uintptr(h),path);if f==nil{syscall.CloseHandle(h);return false};defer f.Close()
+ b,e:=io.ReadAll(io.LimitReader(f,int64(limit)+1));return e==nil&&len(b)<=limit&&json.Unmarshal(b,v)==nil
 }
 func (d *debugger) keepString(b []byte)uint32{
  if len(b)==0||len(b)>maxSource+10{return 0}
@@ -146,7 +159,8 @@ func(d *debugger) translate(c *wowContext){
  src,ok:=parseDisplay(b[:count]);if !ok{d.status.Unsupported++;return}
  k:=key(src.text);fresh:=k!=d.lastKey
  if fresh{d.lastKey=k;d.lastApplied=false;d.status.Calls++
-  jsonFile(filepath.Join(d.ipc,"request.json"),map[string]string{"schema":"ia-qlie-request-v1","id":k,"text":src.text})
+  d.requestKey=k;d.requestText=src.text
+  d.flushRequest()
  }
  out,ok:=d.results[k]
  if !ok{

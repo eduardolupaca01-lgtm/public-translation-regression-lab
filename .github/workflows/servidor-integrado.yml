@@ -161,6 +161,19 @@ jobs:
           if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $diag)) { throw "IA_CATSYSTEM2_FROZEN_OPUS_FAILED" }
           if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_CATSYSTEM2_OPUS_NATIVO_VERIFICADO") { throw "IA_CATSYSTEM2_FROZEN_OPUS_FAILED" }
           Remove-Item -LiteralPath $worker
+      - name: Verify QLIE real frozen OPUS batches and persistent memory
+        if: github.ref_name == 'feature/engine-13-qlie'
+        shell: pwsh
+        run: |
+          $engine=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root"
+          $worker=Join-Path $engine "QLIEProbe.exe"
+          Copy-Item dist/IATraductora.exe $worker
+          $diag=Join-Path $engine "qlie-probe.json"
+          Remove-Item -LiteralPath $diag -ErrorAction SilentlyContinue
+          $p=Start-Process -FilePath $worker -ArgumentList @('--qlie-selftest','--diagnostic-file',('"' + $diag + '"')) -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $diag)) { throw "IA_QLIE_FROZEN_OPUS_FAILED" }
+          if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_QLIE_OPUS_REAL_VERIFICADO") { throw "IA_QLIE_FROZEN_OPUS_FAILED" }
+          Remove-Item -LiteralPath $worker
       - name: Verify shared frozen worker still launches Visual Novel with real OPUS
         shell: pwsh
         run: |
