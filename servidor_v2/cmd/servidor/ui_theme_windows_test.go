@@ -18,6 +18,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         iaCmdMenuBGI: "BGI",
         iaCmdMenuSoftpal: "SOFTPAL",
         iaCmdMenuCat: "CATSYSTEM2",
+        iaCmdMenuQLIE: "QLIE",
         iaCmdMenuMore: "+",
     }
     for id, expected := range want {
@@ -41,6 +42,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         {iaCmdMenuBGI, iaUI{bgiActive:true}},
         {iaCmdMenuSoftpal, iaUI{softpalActive:true}},
         {iaCmdMenuCat, iaUI{catActive:true}},
+        {iaCmdMenuQLIE, iaUI{qlieActive:true}},
     }
     for i := range cases {
         test := &cases[i]
@@ -55,8 +57,8 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
 
 func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     layout := iaEngineMenuLayout()
-    if len(layout) != 13 {
-        t.Fatalf("expected twelve engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
+    if len(layout) != 14 {
+        t.Fatalf("expected thirteen engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
     }
     byName := map[string]iaEngineMenuItem{}
     for _, item := range layout {
@@ -90,6 +92,7 @@ func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
         t.Fatalf("SOFTPAL must occupy the fourth first-column slot beneath BGI: %#v", softpal)
     }
     if cat,exists:=byName["CATSYSTEM2"];!exists||cat.Command!=iaCmdMenuCat||cat.X!=20||cat.Y!=407||cat.Disabled{t.Fatalf("CatSystem2 wrong slot: %#v",cat)}
+    if q,ok:=byName["QLIE"];!ok||q.X!=20||q.Y!=477||q.Disabled||q.Command!=iaCmdMenuQLIE{t.Fatalf("QLIE wrong slot: %#v",q)}
     if plus := byName["+"]; !plus.Disabled || plus.Command != iaCmdMenuMore {
         t.Fatalf("+ must remain a disabled placeholder, got %#v", plus)
     }

@@ -1,0 +1,35 @@
+# Motor 13: QLIE (perfil inicial)
+
+La edición inglesa aportada de Walkure Romanze se identifica por su ejecutable
+PE32 y el archivo `GameData/data10.pack` (FilePackVer1.0, 500 entradas incluidas
+499 escenas de diálogo). El paquete base data0 tiene FilePackVer3.0. El detector
+acepta la familia QLIE pero solo instala con ambos hashes exactos de la edición
+analizada. No se distribuye ningún archivo del juego ni texto extraído.
+
+El instalador agrega únicamente `QLIE IA.exe`, su recibo y el motor OPUS local;
+el botón QLIE queda debajo de CatSystem2. El ejecutable original sigue siendo
+utilizable sin traducción. El lanzamiento normal no espera la carga de OPUS.
+Se valida el modelo de forma independiente en segundo plano. La memoria SQLite
+de QLIE se conserva entre sesiones. El worker lee la tabla de escenarios inglesa
+y prioriza la ruta común, y luego el diálogo actual y los 120 siguientes.
+La versión no reescribe ni desempaqueta en disco los PACK originales.
+
+La ruta de texto nativo se restringe a la firma de dibujo x86 localizada
+estáticamente (EDX, Delphi AnsiString), retornos verificados y descriptor de
+mensaje. La respuesta se obtiene de un buzón privado sin esperar a OPUS. Se
+sustituye únicamente el puntero del argumento; los nuevos buffers tienen
+cabecera de cadena literal Delphi y permanecen válidos durante la sesión.
+Controles de formato y bytes desconocidos se conservan. El contrato CP932 del
+juego requiere inicialmente texto español ASCII sin tildes para evitar glifos
+inválidos; no se modifican fuentes. F10 muestra contadores, no diálogos.
+
+El perfil necesita una prueba con el juego real. Las pruebas del repositorio
+usan archivos y procesos sintéticos, sin contenido de terceros. La primera
+línea puede permanecer en inglés si OPUS todavía no terminó o si el descriptor
+no se reconoce, sin bloquear la partida. No se promete cobertura completa de
+todas las ediciones QLIE ni de recursos gráficos/UI.
+
+Referencia del formato: GARbro, morkt, MIT,
+ArcFormats/Qlie/Encryption.cs. Rutina QLIE1 de dibujo documentada en
+LunaHook/engine32/QLIE.cpp; las direcciones y bytes del perfil son de la
+inspección independiente del ejecutable aportado.

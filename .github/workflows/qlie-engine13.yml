@@ -1,0 +1,59 @@
+name: Motor 13 QLIE - perfil inglés y diálogo nativo
+on:
+  push:
+    branches: [feature/engine-13-qlie]
+    paths:
+      - 'servidor_v2/**'
+      - '.github/workflows/qlie-engine13.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qlie-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: servidor_v2/go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compose the thirteen engine interfaces
+        shell: bash
+        run: |
+          set -e
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python tools/apply_visual_novel_pack.py
+          python tools/apply_bgi_worker.py
+          python tools/apply_bgi_pack.py
+          python tools/apply_softpal_worker.py
+          python tools/apply_softpal_pack.py
+          python tools/apply_catsystem2_worker.py
+          python tools/apply_catsystem2_pack.py
+          python tools/apply_qlie_worker.py
+          python tools/apply_qlie_pack.py
+          python -m pip install cryptography==45.0.7
+      - name: QLIE catalogue, late OPUS delivery, existing engine regression
+        shell: bash
+        run: |
+          set -e
+          python -m unittest discover -s tests -p test_qlie.py -v
+          python -m unittest discover -s tests -p test_catsystem2.py -v
+          python tests/probe_catsystem2_dispatch.py
+          go test ./cmd/servidor -run 'TestQLIE|TestCatSystem2|TestEngineMenu|TestNavigation' -count=1 -v -timeout=5m
+          go test ./cmd/qlie-launcher -run TestQLIE -count=1 -v -timeout=5m
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o qlie-launcher.exe ./cmd/qlie-launcher
+          test -s qlie-launcher.exe

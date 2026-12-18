@@ -111,6 +111,7 @@ func iaNavigationCaption(id int) (string, bool) {
     case iaCmdMenuVisualNovel: return "VISUAL NOVEL", true
     case iaCmdMenuBGI: return "BGI", true
     case iaCmdMenuCat: return "CATSYSTEM2", true
+    case iaCmdMenuQLIE: return "QLIE", true
     case iaCmdMenuSoftpal: return "SOFTPAL", true
     case iaCmdMenuMore: return "+", true
     default: return "", false
@@ -122,7 +123,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
     switch id {
     case iaCmdMenuRenpy: return ui.renpyActive
     case iaCmdMenuRPG:
-        return !ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive&&!ui.bgiActive&&!ui.softpalActive&&!ui.catActive
+        return !ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive&&!ui.bgiActive&&!ui.softpalActive&&!ui.catActive&&!ui.qlieActive
     case iaCmdMenuWEB: return ui.webActive
     case iaCmdMenuGodot: return ui.godotActive
     case iaCmdMenuUnity: return ui.unityRAActive
@@ -132,6 +133,7 @@ func iaNavigationActive(id int, ui *iaUI) bool {
     case iaCmdMenuVisualNovel: return ui.visualNovelActive
     case iaCmdMenuBGI: return ui.bgiActive
     case iaCmdMenuCat: return ui.catActive
+    case iaCmdMenuQLIE: return ui.qlieActive
     case iaCmdMenuSoftpal: return ui.softpalActive
     default: return false
     }
@@ -140,13 +142,13 @@ func iaNavigationActive(id int, ui *iaUI) bool {
 
 func iaApplyControlFont(window uintptr,klass string,id int,title string){
     var font=iaThemeFontNormal
-    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)||id==iaCmdMenuBGI||iaIsBGIButton(id)||id==iaCmdMenuSoftpal||id==iaCmdMenuCat||iaIsCatButton(id)||(id>=iaCmdSoftpalBrowse&&id<=iaCmdSoftpalRestore){
+    if id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||id==iaCmdBrowse||id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdClose||id==iaCmdCopy||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)||id==iaCmdMenuBGI||iaIsBGIButton(id)||id==iaCmdMenuSoftpal||id==iaCmdMenuCat||id==iaCmdMenuQLIE||iaIsCatButton(id)||iaIsQLIEButton(id)||(id>=iaCmdSoftpalBrowse&&id<=iaCmdSoftpalRestore){
         font=iaThemeFontButton
     }
     if klass=="STATIC"&&font!=0{
         font=iaThemeFontBold
         if title=="Servidor"||title=="Servidor FLASH RA16"{font=iaThemeFontTitle}
-        if title=="RPG"||title=="REN'PY"||title=="UNITY"||title=="FLASH"||title=="SRPG"||title=="SIGLUS"||title=="VISUAL NOVEL"||title=="BGI"||title=="SOFTPAL"||title=="CATSYSTEM2"{font=iaThemeFontSection}
+        if title=="RPG"||title=="REN'PY"||title=="UNITY"||title=="FLASH"||title=="SRPG"||title=="SIGLUS"||title=="VISUAL NOVEL"||title=="BGI"||title=="SOFTPAL"||title=="CATSYSTEM2"||title=="QLIE"{font=iaThemeFontSection}
         if title=="Listo para instalar el traductor."||title=="Listo para seleccionar un juego WEB."{font=iaThemeFontNormal}
     }
     if font!=0{iaSendMessage.Call(window,iaWMSetFont,font,1)}
@@ -180,14 +182,14 @@ func iaColorControl(device,window uintptr)uintptr{
         iaSetTextColor.Call(device,iaRGB(255,255,255))
         return iaThemeBrushHeader
     }
-    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.godotStatus||window==ui.unityRAStatus||window==ui.flashStatus||window==ui.srpgStatus||window==ui.siglusStatus||window==ui.visualNovelStatus||window==ui.bgiStatus||window==ui.softpalStatus||window==ui.catStatus{
+    if window==ui.statusLabel||window==ui.webStatus||window==ui.renpyStatus||window==ui.godotStatus||window==ui.unityRAStatus||window==ui.flashStatus||window==ui.srpgStatus||window==ui.siglusStatus||window==ui.visualNovelStatus||window==ui.bgiStatus||window==ui.softpalStatus||window==ui.catStatus||window==ui.qlieStatus{
         iaSetTextColor.Call(device,iaRGB(6,53,128))
         return iaThemeBrushStatus
     }
     if window==ui.input||window==ui.logs||window==ui.webInput||window==ui.webLogs||
         window==ui.renpyInput||window==ui.renpyLogs||window==ui.godotInput||window==ui.godotLogs||
         window==ui.unityRAInput||window==ui.unityRALogs||window==ui.flashInput||window==ui.flashLogs||
-        window==ui.srpgInput||window==ui.srpgLogs||window==ui.siglusInput||window==ui.siglusLogs||window==ui.visualNovelInput||window==ui.visualNovelLogs||window==ui.bgiInput||window==ui.bgiLogs||window==ui.softpalInput||window==ui.softpalLogs||window==ui.catLogs||window==ui.catInput{
+        window==ui.srpgInput||window==ui.srpgLogs||window==ui.siglusInput||window==ui.siglusLogs||window==ui.visualNovelInput||window==ui.visualNovelLogs||window==ui.bgiInput||window==ui.bgiLogs||window==ui.softpalInput||window==ui.softpalLogs||window==ui.catLogs||window==ui.catInput||window==ui.qlieInput||window==ui.qlieLogs{
         iaSetTextColor.Call(device,iaRGB(19,42,75))
         return iaThemeBrushWhite
     }
@@ -211,6 +213,8 @@ func iaDrawButton(param uintptr)bool{
     var background uintptr
     var foreground uintptr=iaRGB(255,255,255)
     if caption,ok:=iaNavigationCaption(id);ok{
+        text=caption
+    }else if caption,ok:=iaQLIEButtonCaption(id);ok{
         text=caption
     }else if caption,ok:=iaCatButtonCaption(id);ok{
         text=caption
@@ -267,7 +271,7 @@ func iaDrawButton(param uintptr)bool{
     if id==iaCmdSoftpalRestore||id==iaCmdCatRestore{
         background=iaRGB(221,230,244)
         foreground=iaRGB(12,45,82)
-    }else if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||iaIsBGIButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||activeNav{
+    }else if id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||iaIsBGIButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||iaIsQLIEButton(id)||activeNav{
         background=iaRGB(0,96,225)
     }else if id==iaCmdClose||id==iaCmdCopy||id==iaCmdRecover||id==iaCmdSoftpalRestore{
         background=iaRGB(221,230,244)
@@ -276,7 +280,7 @@ func iaDrawButton(param uintptr)bool{
         background=iaRGB(21,51,88)
         foreground=iaRGB(205,219,240)
     }
-    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||iaIsBGIButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)||id==iaCmdMenuBGI||id==iaCmdMenuSoftpal||id==iaCmdMenuCat||iaIsCatButton(id)){
+    if data.ItemState&4!=0&&(id==iaCmdInstall||id==iaCmdClone||id==iaCmdJSONCopy||id==iaCmdRecover||id==iaCmdBrowse||id==iaCmdGodotBrowse||id==iaCmdGodotInstall||id==iaCmdGodotRecover||id==iaCmdGodotStatus||id==iaCmdGodotPrepare||id==iaCmdGodotPlay||id==iaCmdRenpyBrowse||id==iaCmdRenpyInstall||id==iaCmdRenpyRecover||id==iaCmdRenpyStatus||id==iaCmdWebBrowse||id==iaCmdWebInstall||iaIsUnityRAButton(id)||iaIsFlashButton(id)||iaIsSRPGButton(id)||(id>=iaCmdSiglusBrowse&&id<=iaCmdSiglusRestore)||iaIsVisualNovelButton(id)||iaIsBGIButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||iaIsQLIEButton(id)||(id>=iaCmdMenuRenpy&&id<=iaCmdMenuMore)||id==iaCmdMenuBGI||id==iaCmdMenuSoftpal||id==iaCmdMenuCat||id==iaCmdMenuQLIE||iaIsCatButton(id)||iaIsQLIEButton(id)){
         // Win32 ODS_DISABLED: visibly unavailable, not merely unclickable.
         background=iaRGB(219,227,238);foreground=iaRGB(91,106,127)
     }else if data.ItemState&1!=0{
@@ -291,7 +295,7 @@ func iaDrawButton(param uintptr)bool{
     iaSetTextColor.Call(data.Device,foreground)
     label:=syscall.StringToUTF16(text)
     var previousFont uintptr
-    if iaIsVisualNovelButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id){previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontButton)}
+    if iaIsVisualNovelButton(id)||iaIsSoftpalButton(id)||iaIsCatButton(id)||iaIsQLIEButton(id){previousFont,_,_=iaGdi.NewProc("SelectObject").Call(data.Device,iaThemeFontButton)}
     iaDrawText.Call(data.Device,uintptr(unsafe.Pointer(&label[0])),uintptr(^uint32(0)),
         uintptr(unsafe.Pointer(&data.Rectangle)),iaDTCenter|iaDTVCenter|iaDTSingleLine)
     if previousFont!=0{iaGdi.NewProc("SelectObject").Call(data.Device,previousFont)}
@@ -337,5 +341,14 @@ func iaCatButtonCaption(id int)(string,bool){
  case iaCmdCatInstall:if iaCurrentUI.catReady&&iaCurrentUI.catInstalled{return "ACTUALIZAR IA TRADUCTORA",true};return "INSTALAR IA TRADUCTORA",true
  case iaCmdCatStatus:return "Estado / Diagnóstico",true
  case iaCmdCatRestore:return "Restaurar CatSystem2",true
+ };return "",false
+}
+
+func iaIsQLIEButton(id int)bool{return id>=iaCmdQLIEBrowse&&id<=iaCmdQLIEStatus}
+func iaQLIEButtonCaption(id int)(string,bool){
+ switch id{
+ case iaCmdQLIEBrowse:return "EXE",true
+ case iaCmdQLIEInstall:if iaCurrentUI.qlieInstalled{return "ACTUALIZAR IA TRADUCTORA",true};return "INSTALAR IA TRADUCTORA",true
+ case iaCmdQLIEStatus:return "Estado / Diagnóstico",true
  };return "",false
 }
