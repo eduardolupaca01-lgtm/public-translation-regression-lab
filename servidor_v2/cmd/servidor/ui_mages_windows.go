@@ -3,14 +3,14 @@ package main
 import("os";"path/filepath";"strings";"time";"unsafe")
 func iaCreateMAGESControls(ui *iaUI){
  h:=ui.hwnd
- ui.magesInfo=iaControl(h,"STATIC","1. Selecciona el EXE principal del juego MAGES cerrado:",0,230,187,780,34,0)
+ ui.magesInfo=iaControl(h,"STATIC","1. Selecciona Launcher.exe o Game.exe con el juego cerrado:",0,230,187,780,34,0)
  ui.magesInput=iaControl(h,"EDIT","",iaWSBorder|iaESReadOnly,230,227,597,44,0)
  ui.magesBrowse=iaControl(h,"BUTTON","EXE",0,843,226,169,46,iaCmdMAGESBrowse)
  ui.magesInstall=iaControl(h,"BUTTON","INSTALAR IA TRADUCTORA",0,230,302,375,59,iaCmdMAGESInstall)
  ui.magesCheck=iaControl(h,"BUTTON","Estado / Diagnóstico",0,617,302,395,59,iaCmdMAGESStatus)
  ui.magesLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.magesStatus=iaControl(h,"STATIC","Motor 14 · MAGES · OPUS en segundo plano",0,230,664,773,39,0)
- iaMAGESLog(ui,"[IA_MAGES] Motor 14 · Perfil mages-sc3-native-v1. Instala o actualiza IA Traductora; luego abre MAGES IA.exe. El juego abre normalmente, OPUS traduce cadenas SC3 y prioriza el diálogo actual en segundo plano. F10 muestra diagnóstico. Solo edición inglesa y parche CoZ verificados; originales y partidas intactos.")
+ iaMAGESLog(ui,"[IA_MAGES] Motor 14 · Perfil mages-sc3-native-v1. Instala o actualiza IA Traductora; luego abre MAGES IA.exe. Se abre el Launcher.exe original; pulsa Start Game. OPUS inicia antes de entrar y traduce cadenas SC3 y prioriza el diálogo actual en segundo plano. F10 muestra diagnóstico. Solo edición inglesa y parche CoZ verificados; originales y partidas intactos.")
  iaRefreshMAGES(ui)
 }
 func iaMAGESLog(ui *iaUI,s string){if ui.magesLogText!=""{ui.magesLogText+="\r\n"};ui.magesLogText+=s;iaSet(ui.magesLogs,ui.magesLogText);iaSendMessage.Call(ui.magesLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.magesLogs,0x00B7,0,0)}
@@ -21,12 +21,12 @@ func iaRefreshMAGES(ui *iaUI){
 }
 func iaMAGESSelect(ui *iaUI){
  if !ui.magesActive||ui.busy{return}
- p,e:=iaChooseFile(ui.hwnd,iaExeFilterUTF16(),"Selecciona el EXE principal de una copia cerrada de MAGES");if e!=nil||p==""{return}
+ p,e:=iaChooseFile(ui.hwnd,iaExeFilterUTF16(),"Selecciona Launcher.exe o Game.exe de una copia cerrada de MAGES");if e!=nil||p==""{return}
  ui.magesFile="";ui.magesReady=false;ui.magesInstalled=false;iaSet(ui.magesInput,"")
  d,e:=detectMAGES(p);if e!=nil{iaMAGESLog(ui,"["+iaSafeInstallCode(e.Error())+"]");iaSet(ui.magesStatus,"Motor o archivos no reconocidos.");iaRefreshMAGES(ui);return}
  ui.magesFile=d.Executable;ui.magesReady=d.Verified
  _,e=magesVerifyInstall(d.Root);ui.magesInstalled=e==nil;iaSet(ui.magesInput,p);iaMAGESLog(ui,"[IA_MAGES_DETECTADO] "+d.summary())
- if !d.Verified{iaSet(ui.magesStatus,"MAGES detectado, edición no verificada. No se instalará.")}else if ui.magesInstalled{iaSet(ui.magesStatus,"MAGES instalado. Puede actualizarse sin borrar memoria.")}else{iaSet(ui.magesStatus,"Edición reconocida. Lista para instalar.")}
+ if !d.Verified{iaSet(ui.magesStatus,"Edición o Launcher.exe no verificados. No se instalará.")}else if ui.magesInstalled{iaSet(ui.magesStatus,"MAGES instalado. Puede actualizarse sin borrar memoria.")}else{iaSet(ui.magesStatus,"Edición reconocida. Lista para instalar.")}
  iaRefreshMAGES(ui)
 }
 func iaMAGESReport(ui *iaUI)string{if ui.magesFile==""||!ui.magesInstalled{return ui.magesLogText};seen:=map[string]bool{};var lines []string;for _,l:=range strings.Split(ui.magesLogText,"\r\n"){if !seen[l]&&l!=""{seen[l]=true;lines=append(lines,l)}};return strings.Join(lines,"\r\n")+"\r\n"+magesDiagnostic(filepath.Dir(ui.magesFile))}
@@ -43,5 +43,5 @@ func iaMAGESStart(ui *iaUI){
   if e==nil{result="IA_MAGES_INSTALADO"}else{result=iaSafeInstallCode(e.Error())}
  }()
 }
-func iaMAGESFinish(ui *iaUI){ui.mu.Lock();r:=ui.magesResult;ui.magesResult="";ui.mu.Unlock();ui.busy=false;_,e:=magesVerifyInstall(filepath.Dir(ui.magesFile));ui.magesInstalled=e==nil;iaMAGESLog(ui,"["+r+"]");iaRefreshMAGES(ui);iaMAGESStatus(ui);if r=="IA_MAGES_INSTALADO"{iaSet(ui.magesStatus,"Listo. Abre MAGES IA.exe; F10: diagnóstico.")}else{iaSet(ui.magesStatus,"Operación detenida. Copia el diagnóstico.")}}
+func iaMAGESFinish(ui *iaUI){ui.mu.Lock();r:=ui.magesResult;ui.magesResult="";ui.mu.Unlock();ui.busy=false;_,e:=magesVerifyInstall(filepath.Dir(ui.magesFile));ui.magesInstalled=e==nil;iaMAGESLog(ui,"["+r+"]");iaRefreshMAGES(ui);iaMAGESStatus(ui);if r=="IA_MAGES_INSTALADO"{iaSet(ui.magesStatus,"Listo. Abre MAGES IA.exe, pulsa Start Game; F10 en el juego.")}else{iaSet(ui.magesStatus,"Operación detenida. Copia el diagnóstico.")}}
 func iaMAGESCopyDiagnostic(ui *iaUI,hwnd uintptr)error{report:=iaMAGESReport(ui);iaSet(ui.magesLogs,report);var e error;for i:=0;i<4;i++{e=iaCopyDiagnostics(hwnd,report);if e==nil||e.Error()!="IA_PORTAPAPELES_OCUPADO"{return e};time.Sleep(40*time.Millisecond)};return e}

@@ -18,7 +18,7 @@ type wowContext struct{
 type debugEvent struct{Code,PID,TID uint32;_ uint32;Data [160]byte}
 
 type liveStatus struct{
- Schema string `json:"schema"`;Profile string `json:"profile"`;State string `json:"state"`;Status string `json:"status"`
+ Schema string `json:"schema"`;Profile string `json:"profile"`;State string `json:"state"`;Status string `json:"status"`;LaunchMode string `json:"launch_mode"`;LauncherPID uint32 `json:"launcher_pid"`;GamePID uint32 `json:"game_pid"`
  Verified bool `json:"native_verified"`;WorkerStarted bool `json:"worker_requested"`
  Calls int `json:"captured"`;Applied int `json:"native_replacements"`;Pending int `json:"pending"`;Unsupported int `json:"unsupported"`;Failed int `json:"failed"`
  VerifiedReturns int `json:"verified_returns"`;Mismatched int `json:"source_mismatch"`
@@ -26,7 +26,7 @@ type liveStatus struct{
 type progress struct{Scenes,Eligible,Cached,New,Rejected,Ready,Errors int;State,Reason string}
 type returnCall struct{addr,esp,fid,index uint32;rec record}
 type debugger struct{
- handle uintptr;pid,base uint32;ipc,folder string
+ handle uintptr;pid,base,launcherPID uint32;ipc,folder string
  status liveStatus;progress progress;lastProgress,lastReport time.Time
  initial,wxinitial bool;catalog catalog;returns map[uint32]returnCall
  requested,pending,applied map[string]bool; nativePointers map[string]uint32
@@ -145,13 +145,11 @@ func(d *debugger) leave(tid uint32,c *wowContext){
 func(d *debugger) step(e debugEvent)uintptr{
  switch e.Code{
  case 3:
-  closeHandle(uintptr(binary.LittleEndian.Uint64(e.Data[:8])))
   base:=binary.LittleEndian.Uint64(e.Data[24:32]);if base<=0xffffffff{d.base=uint32(base)}
   d.status.Verified=d.verify()
   if d.status.Verified{if !d.arm(e.TID){d.status.Failed++}}else{d.status.Status="Firma no verificada; original intacto"}
  case 2:if d.status.Verified{if !d.arm(e.TID){d.status.Failed++}}
  case 4:delete(d.returns,e.TID)
- case 6:closeHandle(uintptr(binary.LittleEndian.Uint64(e.Data[:8])))
  case 1:
   code:=binary.LittleEndian.Uint32(e.Data[:4])
   if (code==0x80000003&&!d.initial)||(code==0x4000001f&&!d.wxinitial){
@@ -175,31 +173,62 @@ func(d *debugger) step(e debugEvent)uintptr{
  }
  return continueEvent
 }
+// A restarted game gets new process-owned addresses. The OPUS worker and
+// catalogue are session-scoped; remote pointers never survive a game exit.
+func(d *debugger) resetGame(){
+ d.handle=0;d.pid=0;d.base=0;d.initial=false;d.wxinitial=false
+ d.returns=map[uint32]returnCall{};d.nativePointers=nil
+ d.strings=nil;d.arena=0;d.next=0;d.arenaBytes=0
+}
 func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
- game:=filepath.Join(root,rc.GameEXE);app:=syscall.StringToUTF16Ptr(game);command,_:=syscall.UTF16FromString("\""+game+"\"")
- si:=syscall.StartupInfo{Cb:uint32(unsafe.Sizeof(syscall.StartupInfo{}))};var pi syscall.ProcessInformation
- if err:=syscall.CreateProcess(app,&command[0],nil,nil,false,2,nil,syscall.StringToUTF16Ptr(root),&si,&pi);err!=nil{return fmt.Errorf("IA_MAGES_JUEGO_NO_ABRIO")}
- defer closeHandle(uintptr(pi.Process));defer closeHandle(uintptr(pi.Thread))
- d.handle=uintptr(pi.Process);d.pid=pi.ProcessId;
- d.status=liveStatus{Schema:"ia-mages-live-v1",Profile:profile,State:"running",Status:"OPUS en segundo plano"}
+ game:=filepath.Join(root,rc.GameEXE)
+ original:=filepath.Join(root,originalLauncher)
+ if digest(original)!=originalLauncherSHA{return fmt.Errorf("IA_MAGES_LAUNCHER_ORIGINAL_NO_VERIFICADO")}
+ d.status=liveStatus{Schema:"ia-mages-live-v1",Profile:profile,State:"launcher",Status:"OPUS: esperando Start Game",LaunchMode:"original-launcher-v2"}
  start:=time.Now()
- session:=map[string]any{"schema":"ia-mages-session-v1","state":"running","pid":pi.ProcessId,"started_unix":start.Unix(),"profile":profile}
- jsonFile(filepath.Join(d.folder,"session.json"),session)
- if e:=startWorker();e==nil{d.status.WorkerStarted=true}else{d.status.Status="OPUS no disponible; original conservado"}
- d.report()
- wait:=kernel32.NewProc("WaitForDebugEvent");cont:=kernel32.NewProc("ContinueDebugEvent")
- for{
-  d.pump();if time.Since(d.lastReport)>500*time.Millisecond{d.report();d.lastReport=time.Now()}
-  var e debugEvent
-  ok,_,err:=wait.Call(uintptr(unsafe.Pointer(&e)),50)
-  if ok==0{if err==syscall.Errno(121)||err==syscall.Errno(258){continue};return fmt.Errorf("IA_MAGES_DEBUG_EVENT")}
-  if e.PID!=pi.ProcessId{return fmt.Errorf("IA_MAGES_PROCESO_INESPERADO")}
-  code:=d.step(e)
-  if ok,_,_:=cont.Call(uintptr(e.PID),uintptr(e.TID),code);ok==0{return fmt.Errorf("IA_MAGES_CONTINUE")}
-  if e.Code==5{
-   d.status.State="exited";d.report()
-   session["state"]="exited";session["exit_code"]=fmt.Sprintf("0x%08X",binary.LittleEndian.Uint32(e.Data[:4]));session["duration_ms"]=time.Since(start).Milliseconds()
-   jsonFile(filepath.Join(d.folder,"session.json"),session);return nil
-  }
+ session:=map[string]any{"schema":"ia-mages-session-v1","state":"launcher","started_unix":start.Unix(),"profile":profile,"launch_mode":"original-launcher-v2","game_started":false}
+ // Only the verified Game.exe child may receive native SC3 breakpoints.
+ // All other descendants are passed through with the normal exception policy.
+ passive:=map[uint32]*initialBreaks{}
+ startedGame:=false
+ reportSession:=func(){jsonFile(filepath.Join(d.folder,"session.json"),session)}
+ onStart:=func(pid uint32){
+  d.launcherPID=pid;d.status.LauncherPID=pid;session["launcher_pid"]=pid;session["pid"]=pid
+  if e:=startWorker();e==nil{d.status.WorkerStarted=true}else{d.status.Status="OPUS no disponible; original conservado"}
+  reportSession();d.report()
  }
+ onEvent:=func(e debugEvent)uintptr{
+  if e.Code==3&&e.PID!=d.launcherPID&&d.pid==0&&verifiedGameEvent(e,game,exeSHA){
+   d.resetGame();d.handle=uintptr(binary.LittleEndian.Uint64(e.Data[8:16]));d.pid=e.PID
+   d.status.GamePID=e.PID;d.status.Verified=false;d.status.State="running";d.status.Status="OPUS en segundo plano"
+   startedGame=true;session["state"]="running";session["game_started"]=true;session["pid"]=e.PID;session["game_pid"]=e.PID
+   reportSession();d.report()
+  }
+  if d.pid!=0&&e.PID==d.pid{
+   code:=d.step(e)
+   if e.Code==5{
+    session["exit_code"]=fmt.Sprintf("0x%08X",binary.LittleEndian.Uint32(e.Data[:4]))
+    d.resetGame();d.status.State="launcher";d.status.Status="Juego cerrado"
+    session["state"]="game-exited";reportSession();d.report()
+   }
+   return code
+  }
+  // The original launcher (including the settings/update UI) executes
+  // unchanged. Consume only the initial debugger breakpoints per process.
+  if e.Code==3{passive[e.PID]=&initialBreaks{}}
+  code:=continueEvent
+  if e.Code==1{
+   if b:=passive[e.PID];b!=nil{code=b.exception(binary.LittleEndian.Uint32(e.Data[:4]))}else{code=unhandledEvent}
+  }
+  if e.Code==5{delete(passive,e.PID);if e.PID==d.launcherPID{
+   session["launcher_exit_code"]=fmt.Sprintf("0x%08X",binary.LittleEndian.Uint32(e.Data[:4]));reportSession()
+  }}
+  return code
+ }
+ idle:=func(){d.pump();if time.Since(d.lastReport)>500*time.Millisecond{d.report();d.lastReport=time.Now()}}
+ err:=superviseDebugTree(original,nil,root,3*time.Second,onStart,onEvent,idle)
+ d.status.State="exited";session["state"]="exited"
+ if err!=nil{d.status.Status="Error de supervision; original conservado";d.status.Failed++;session["state"]="error";session["error"]=err.Error()}else if !startedGame{d.status.Status="Launcher cerrado sin iniciar juego";session["state"]="launcher-closed"}
+ session["duration_ms"]=time.Since(start).Milliseconds();reportSession();d.report()
+ return err
 }

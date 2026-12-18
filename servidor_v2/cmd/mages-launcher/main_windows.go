@@ -17,6 +17,8 @@ import(
  "unsafe"
 )
 const side="IA Traductora/.local/MAGES"
+const originalLauncher="Launcher.exe"
+const originalLauncherSHA="70e86ddffcc9579c9fa3ad9a97aa6c5321d82182143358338b2546657d7bb5b0"
 const exeSHA="a1a685068d017b34b08a15c4ea702e5507ce0c2c39be95652cb3aadb9b18c4cd"
 var user32=syscall.NewLazyDLL("user32.dll")
 type install struct{Schema,Profile string;GameEXE string `json:"game_exe"`;GameSHA string `json:"game_sha256"`;LauncherSHA string `json:"launcher_sha256"`;EngineFiles map[string]string `json:"engine_files"`}
@@ -34,6 +36,7 @@ func main(){
  var rc install;raw,e:=os.ReadFile(filepath.Join(root,".ia-mages-install-v1"))
  if e!=nil||len(raw)>65536||json.Unmarshal(raw,&rc)!=nil||rc.Schema!="ia-mages-install-v1"||rc.Profile!=profile||filepath.Base(rc.GameEXE)!=rc.GameEXE||rc.GameSHA!=exeSHA||digest(filepath.Join(root,rc.GameEXE))!=exeSHA||digest(path)!=rc.LauncherSHA{showError("IA_MAGES_INSTALACION_NO_VERIFICADA");return}
  if rc.GameEXE!="Game.exe"||digest(filepath.Join(root,"GATE","dinput8.dll"))!=cozSHA||digest(filepath.Join(root,"USRDIR","script.mpk"))!=baseSHA{showError("IA_MAGES_EDICION_NO_VERIFICADA");return}
+ if digest(filepath.Join(root,originalLauncher))!=originalLauncherSHA{showError("IA_MAGES_LAUNCHER_ORIGINAL_NO_VERIFICADO");return}
  runtime.LockOSThread();defer runtime.UnlockOSThread()
  if e:=launch(root,rc);e!=nil{showError(e.Error()+"\nConsulta Estado / Diagnóstico en Servidor.")}
 }

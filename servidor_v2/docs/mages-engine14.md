@@ -2,15 +2,14 @@
 
 Perfil inicial para la edición inglesa de STEINS;GATE HD analizada, con el
 parche CoZ 2.1 ya instalado. No se admiten otras ediciones por similitud
-de nombres: se validan SHA-256 del EXE, los dos MPK de scripts y el DLL
+de nombres: se validan SHA-256 de Game.exe, Launcher.exe, los dos MPK de scripts y el DLL
 existente. No se distribuye contenido del juego ni se instala el parche
 inglés. El instalador solo crea los componentes propios y su recibo.
 
 ## Uso
-1. Cerrar el juego y seleccionar `Game.exe` en MAGES, debajo de QLIE.
+1. Cerrar el juego y el launcher; seleccionar `Launcher.exe` o `Game.exe` en MAGES, debajo de QLIE.
 2. Instalar o actualizar IA Traductora y abrir `MAGES IA.exe`.
-3. OPUS local se inicia en segundo plano al crear el proceso; no hay
-   confirmación de preparación completa ni subtítulo externo.
+3. Se abre el **Launcher.exe original** (CoZ 2.1); el usuario ajusta sus opciones y pulsa **Start Game**. OPUS local se inicia en segundo plano al abrir este launcher. La IA identifica por archivo y SHA el proceso Game.exe que el launcher crea. No se ejecuta Game.exe directamente ni se imitan sus argumentos o comprobaciones.
 4. F10 alterna el panel compacto de diagnóstico. Si no hay traducción
    válida aún, el diálogo original sigue apareciendo.
 5. Copiar diagnóstico desde el Servidor después de probar.
@@ -26,6 +25,8 @@ incluidos los mensajes y TIPS. Se excluyen recursos internos, nombres
 de archivos y comandos; no se prometen traducciones de imágenes o menús.
 La fuente nativa no ofrece todos los caracteres del español: el perfil
 inicial translitera únicamente los acentos que no puede representar.
+
+La supervisión usa DEBUG_PROCESS y conserva el proceso hijo aunque el launcher original se cierre. Los procesos ajenos al Game.exe verificado no reciben breakpoints ni sustituciones. Cerrar el launcher sin pulsar Start Game finaliza normalmente.
 
 El lanzador utiliza los puntos de interrupción de hardware WOW64 en
 la rutina de obtención SC3 y su retorno verificado, sobre la base real
@@ -45,6 +46,6 @@ antes del uso nativo. La cola no bloquea la ejecución por inferencia.
 ## Verificación
 Pruebas sin recursos del juego: límites MPK, SC3, glifos, comandos,
 hablantes, cola, inferencia simulada, reapertura SQLite/OPUS real en CI,
-menú y paquete. Se requiere prueba en Windows con la copia verificada
+menú y paquete. La prueba Windows usa un launcher neutro que crea un hijo detached y se cierra, comprobando identidad, continuidad del hijo y cierre sin iniciar. Se requiere prueba en Windows con la copia verificada
 para confirmar que el retorno nativo y el renderizado real funcionan;
 el análisis estático de archivos no sustituye esa prueba.

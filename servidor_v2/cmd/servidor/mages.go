@@ -10,6 +10,8 @@ import(
  "path/filepath"
  "strings"
 )
+const magesOriginalLauncher="Launcher.exe"
+const magesOriginalLauncherSHA="70e86ddffcc9579c9fa3ad9a97aa6c5321d82182143358338b2546657d7bb5b0"
 const magesGameSHA="a1a685068d017b34b08a15c4ea702e5507ce0c2c39be95652cb3aadb9b18c4cd"
 const magesPackSHA="1cc9ecf37b5dd0d6607d396336ab58370a15f57b58b7574a5e78149ee6db1ec1"
 const magesReceiptName=".ia-mages-install-v1"
@@ -19,8 +21,8 @@ const magesAsset="mages/MAGES IA.exe"
 const magesProfile="mages-sc3-native-v1"
 const magesCoZSHA="574d8fad95f586ae79f7bb2a010cf4b7528f442b3fa401cbfb58a5c18b7a0788"
 const magesBaseSHA="c80d5e67ad8d4c899c7b39b29d67f6d8f251a9618b6af73105982559baf195a5"
-type magesDetection struct{Root,Executable,SHA string;Archives,Entries int;Verified bool}
-func(p magesDetection)summary()string{return fmt.Sprintf("MAGES | MPK=%d | SC3=%d | EXE x86 | perfil=%s | parche ingles verificado=%t",p.Archives,p.Entries,magesProfile,p.Verified)}
+type magesDetection struct{Root,Executable,SHA string;Archives,Entries int;Verified bool;LauncherVerified bool}
+func(p magesDetection)summary()string{return fmt.Sprintf("MAGES | MPK=%d | SC3=%d | EXE x86 | perfil=%s | parche ingles verificado=%t | Launcher.exe verificado=%t",p.Archives,p.Entries,magesProfile,p.Verified,p.LauncherVerified)}
 func magesMPKCount(b []byte)(int,bool){
  if len(b)<64||!bytes.Equal(b[:4],[]byte{'M','P','K',0})||binary.LittleEndian.Uint32(b[4:])!=0x20000{return 0,false}
  n:=int(binary.LittleEndian.Uint32(b[8:]));return n,n>0&&n<=1024&&64+n*256<=len(b)
@@ -28,6 +30,9 @@ func magesMPKCount(b []byte)(int,bool){
 func detectMAGES(exe string)(magesDetection,error){
  var p magesDetection
  abs,e:=filepath.Abs(exe);if e!=nil{return p,e};root:=filepath.Dir(abs)
+ if strings.EqualFold(filepath.Base(abs),magesOriginalLauncher){abs=filepath.Join(root,"Game.exe")}
+ if !strings.EqualFold(filepath.Base(abs),"Game.exe"){return p,errors.New("IA_MAGES_MOTOR_NO_RECONOCIDO")}
+ abs=filepath.Join(root,"Game.exe")
  raw,e:=visualNovelRegularNoLink(abs,64<<20)
  if e!=nil||!bgiX86PE(raw){return p,errors.New("IA_MAGES_MOTOR_NO_RECONOCIDO")}
  base,e:=visualNovelRegularNoLink(filepath.Join(root,"USRDIR","script.mpk"),32<<20)
@@ -38,7 +43,10 @@ func detectMAGES(exe string)(magesDetection,error){
  if e!=nil||!valid{return p,errors.New("IA_MAGES_PARCHE_INGLES_AUSENTE")}
  dll,e:=visualNovelRegularNoLink(filepath.Join(root,"GATE","dinput8.dll"),32<<20)
  sha:=hash(raw)
- return magesDetection{Root:root,Executable:abs,SHA:sha,Archives:2,Entries:ne,Verified:filepath.Base(abs)=="Game.exe"&&sha==magesGameSHA&&e==nil&&hash(dll)==magesCoZSHA&&n==190&&ne==190&&hash(base)==magesBaseSHA&&hash(eng)==magesPackSHA},nil
+ cozOK:=e==nil&&hash(dll)==magesCoZSHA
+ original,e:=visualNovelRegularNoLink(filepath.Join(root,magesOriginalLauncher),8<<20)
+ launcherOK:=e==nil&&bgiX86PE(original)&&hash(original)==magesOriginalLauncherSHA
+ return magesDetection{Root:root,Executable:abs,SHA:sha,Archives:2,Entries:ne,LauncherVerified:launcherOK,Verified:sha==magesGameSHA&&cozOK&&launcherOK&&n==190&&ne==190&&hash(base)==magesBaseSHA&&hash(eng)==magesPackSHA},nil
 }
 type magesReceipt struct{Schema string `json:"schema"`;Profile string `json:"profile"`;GameEXE string `json:"game_exe"`;GameSHA string `json:"game_sha256"`;LauncherSHA string `json:"launcher_sha256"`;EngineFiles map[string]string `json:"engine_files"`}
 func magesReadReceipt(root string)(magesReceipt,error){
@@ -59,6 +67,7 @@ func magesVerifyInstall(root string)(magesReceipt,error){
 func magesClosed(p magesDetection)error{
  // Use the common Windows closed-process verifier.
  if e:=catRequireClosed(p.Executable);e!=nil{return errors.New("IA_MAGES_JUEGO_ABIERTO")}
+ if e:=catRequireClosed(filepath.Join(p.Root,magesOriginalLauncher));e!=nil{return errors.New("IA_MAGES_LAUNCHER_ABIERTO")}
  if e:=catRequireClosed(filepath.Join(p.Root,magesLauncher));e!=nil{return errors.New("IA_MAGES_JUEGO_ABIERTO")}
  return nil
 }
@@ -83,7 +92,7 @@ func magesInstallPackage(game string,pkg *packageReader)error{
 }
 func magesDiagnostic(root string)string{
  rc,e:=magesVerifyInstall(root);if e!=nil{return "["+e.Error()+"]"}
- lines:=[]string{fmt.Sprintf("[IA_MAGES_INSTALADO] perfil=%s | juego=%s | copia=%s | archivos originales intactos",rc.Profile,rc.GameEXE,rc.GameSHA[:12])}
+ lines:=[]string{fmt.Sprintf("[IA_MAGES_INSTALADO] perfil=%s | juego=%s | copia=%s | inicio=Launcher.exe | archivos originales intactos",rc.Profile,rc.GameEXE,rc.GameSHA[:12])}
  for _,item:=range []struct{file,tag,schema string}{{"live.json","LIVE","ia-mages-live-v1"},{"opus.json","OPUS","ia-mages-opus-v1"},{"worker.json","WORKER","ia-traductora-startup-v1"},{"session.json","SESION","ia-mages-session-v1"}}{
   raw,e:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(magesSide),item.file),64<<10);if e!=nil{continue}
   var v map[string]interface{};if json.Unmarshal(raw,&v)!=nil||v["schema"]!=item.schema{continue}
@@ -132,6 +141,7 @@ func magesUpgrade(root string,pkg *packageReader,old magesReceipt)error{
  raw,e:=json.Marshal(next);if e!=nil{return e}
  if e:=stage(filepath.Join(root,magesReceiptName),raw);e!=nil{return e}
  if e:=catRequireClosed(filepath.Join(root,old.GameEXE));e!=nil{return e}
+ if e:=catRequireClosed(filepath.Join(root,magesOriginalLauncher));e!=nil{return errors.New("IA_MAGES_LAUNCHER_ABIERTO")}
  for i:=range swaps{
   v:=&swaps[i]
   if e:=os.Rename(v.path,v.backup);e!=nil{return e};v.moved=true
