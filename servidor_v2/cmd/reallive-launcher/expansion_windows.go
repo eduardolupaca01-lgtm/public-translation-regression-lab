@@ -17,7 +17,7 @@ const postTextRVA uint32=0xe9fa5
 type expansion struct{
  original wowContext
  id string
- raw,body []byte
+ raw,body,tail []byte
  frameAddr uint32
  frameOld []byte
  cleaning bool
@@ -46,7 +46,7 @@ func getFullContext(h uintptr)(wowContext,bool){
 func u32(b []byte,i int)uint32{return binary.LittleEndian.Uint32(b[i:])}
 func put32(b []byte,i int,v uint32){binary.LittleEndian.PutUint32(b[i:],v)}
 func(d *debugger) sameScript(e expansion)bool{
- return bytes.Equal(d.read(e.original.Edx,len(e.raw)+len(suffix)),append(append([]byte{},e.raw...),suffix...))
+ return bytes.Equal(d.read(e.original.Edx,len(e.raw)+len(suffix)),append(append([]byte{},e.raw...),e.tail...))
 }
 func(d *debugger) validInterpreter(obj uint32)bool{
  if obj<d.base{return false}
@@ -57,8 +57,8 @@ func(d *debugger) validInterpreter(obj uint32)bool{
  n,_,_:=kernel32.NewProc("VirtualQueryEx").Call(d.handle,addr,uintptr(unsafe.Pointer(&m)),unsafe.Sizeof(m))
  return n==unsafe.Sizeof(m)&&m.State==0x1000&&m.Type==0x1000000&&m.AllocationBase==uintptr(d.base)&&(m.Protect==4||m.Protect==8)&&addr>=m.Base&&addr-m.Base+20<=m.RegionSize
 }
-func(d *debugger) beginExpansion(tid uint32,h uintptr,c *wowContext,id string,raw,body []byte)bool{
- if !d.status.ExpansionVerified||d.expansionDisabled||!validText(body)||c.Edi>0xffffffc8||c.Esi!=c.Edi+0x20||c.Esp<0x1000c{return false}
+func(d *debugger) beginExpansion(tid uint32,h uintptr,c *wowContext,id string,raw,body,tail []byte)bool{
+ if !d.status.ExpansionVerified||d.expansionDisabled||!validText(body)||!knownTail(tail)||c.Edi>0xffffffc8||c.Esi!=c.Edi+0x20||c.Esp<0x1000c{return false}
  if _,ok:=d.expansions[tid];ok{return false}
  // The verified interpreter's single active object lies in the writable .data
  // section of the image. Do not permit writes to any other image address.
@@ -75,7 +75,7 @@ func(d *debugger) beginExpansion(tid uint32,h uintptr,c *wowContext,id string,ra
  old:=d.read(addr,12);if len(old)!=12{return false}
  frame:=make([]byte,12);put32(frame,0,d.base+hookRVA);put32(frame,4,uint32(len(body)+1));put32(frame,8,d.base+allocTagRVA)
  if !d.write(addr,frame){d.write(addr,old);return false}
- e:=expansion{original:full,id:id,raw:append([]byte{},raw...),body:append([]byte{},body...),frameAddr:addr,frameOld:old}
+ e:=expansion{original:full,id:id,raw:append([]byte{},raw...),body:append([]byte{},body...),tail:append([]byte{},tail...),frameAddr:addr,frameOld:old}
  if d.expansions==nil{d.expansions=map[uint32]expansion{}}
  d.expansions[tid]=e
  full.Eip=d.base+allocRVA;full.Esp=addr;full.Ecx=full.Edi+0x28;full.Edx=full.Edi+0x2c

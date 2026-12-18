@@ -102,6 +102,9 @@ func(d *debugger) pump(){
   p:=d.progress
   text=fmt.Sprintf("IA Traductora | REALLIVE | F10\n%s\nEscenas: %d · catalogo: %d\nOPUS: memoria %d · nuevas %d · listas %d\nCapturas: %d · sustituidas: %d · sin sustituir: %d\nNo compatibles: %d · fallos: %d\nOriginales intactos · OPUS local",s.Status,p.Scenes,p.Eligible,p.Cached,p.New,p.Ready,s.Calls,s.Applied,s.Pending,s.Unsupported,s.Failed)
   text+=fmt.Sprintf("\nLargos: %d aplicados · %d listos\nPendientes OPUS: %d · rechazados: %d\nLimite: %d · errores OPUS: %d",s.Expanded,p.ExpandedReady,p.CapturedPending,s.TargetRejected,p.CapacityRejected,p.Errors)
+  text+=fmt.Sprintf("\nOpciones: %d/%d · listas %d/%d",s.ChoiceApplied,s.ChoiceCaptured,p.ChoiceReady,p.ChoiceUnique)
+  if !s.ChoiceVerified{text+=" · sin verificar"}
+  if s.ChoiceFallback>0{text+=fmt.Sprintf(" · resguardo %d",s.ChoiceFallback)}
   if s.ExpansionFallback>0{text+=fmt.Sprintf("\nResguardo nativo: %d",s.ExpansionFallback)}
   text+="\nConexion nativa: "+s.AttachState
   switch p.State{

@@ -20,14 +20,19 @@ type liveStatus struct{
  Schema string `json:"schema"`;Revision string `json:"revision"`;Profile string `json:"profile"`;State string `json:"state"`;Status string `json:"status"`;GamePID uint32 `json:"game_pid"`
  Verified bool `json:"native_verified"`;WorkerStarted bool `json:"worker_requested"`;Calls int `json:"captured"`;Applied int `json:"native_replacements"`;Pending int `json:"pending"`;Unsupported int `json:"unsupported"`;Failed int `json:"failed"`
  ExpansionVerified bool `json:"native_expansion_verified"`;Expanded int `json:"native_expanded"`;ExpansionFallback int `json:"expansion_fallback"`;TargetRejected int `json:"target_rejected"`
+ ChoiceVerified bool `json:"native_choices_verified"`;ChoiceCaptured int `json:"choice_captured"`;ChoiceApplied int `json:"choice_applied"`;ChoicePending int `json:"choice_pending"`;ChoiceFallback int `json:"choice_fallback"`
  WindowReady bool `json:"window_ready"`;AttachState string `json:"attach_state"`;ThreadNames int `json:"thread_name_events"`;UnhandledEvents int `json:"unhandled_exceptions"`
 }
-type progress struct{Scenes,Eligible,Unique,Cached,New,Ready,Rejected,Errors int;CapacityRejected int `json:"capacity_rejected"`;ExpandedReady int `json:"expanded_ready"`;CapturedReady int `json:"captured_ready"`;CapturedPending int `json:"captured_pending"`;State,Reason string}
+type progress struct{Scenes,Eligible,Unique,Cached,New,Ready,Rejected,Errors int;CapacityRejected int `json:"capacity_rejected"`;ExpandedReady int `json:"expanded_ready"`;CapturedReady int `json:"captured_ready"`;CapturedPending int `json:"captured_pending"`;ChoiceCatalog int `json:"choice_catalog"`;ChoiceUnique int `json:"choice_unique"`;ChoiceReady int `json:"choice_ready"`;ExtraDialogues int `json:"extra_dialogues"`;State,Reason string}
+type translationResult struct{ID,Hex string;TextHex string `json:"text_hex"`;Rejected string `json:"rejected"`}
+type warmResults struct{Revision string `json:"revision"`;GameSHA string `json:"game_sha"`;Results map[string]translationResult `json:"results"`}
 type debugger struct{
  handle uintptr;pid,base uint32;ipc,folder,root string
  status liveStatus;progress progress;lastProgress,lastReport time.Time
  initial,wxinitial,disabled bool
  requested,pending,applied map[string]bool;rejected,fallback,expandedApplied map[string]bool;expansions map[uint32]expansion;expansionDisabled bool;lastWait time.Time;catalog map[string]bool;catalogCheck time.Time
+ choiceScratch map[uint32]uint32;choiceCopies map[uint32]choiceCopy;choiceRequests,choiceApplied,choiceFailed map[string]bool
+ warm map[string]translationResult;warmChecked bool
 }
 func getContext(h uintptr)(wowContext,bool){
  c:=wowContext{Flags:0x10017} // CONTROL | INTEGER | DEBUG_REGISTERS
@@ -110,6 +115,9 @@ func(d *debugger) arm(tid uint32)bool{
  c,ok:=getContext(h);if !ok{return false}
  if c.DR7&3!=0&&c.DR[0]!=d.base+hookRVA{return false}
  c.DR[0]=d.base+hookRVA;c.DR7=(c.DR7&^uint32(0x000f0003))|1;c.DR6&^=1
+ if d.status.ChoiceVerified&&c.DR7&12==0{
+  c.DR[1]=d.base+choiceRVA;c.DR7=(c.DR7&^uint32(0x00f0000c))|4;c.DR6&^=2
+ }
  return setContext(h,&c)
 }
 // MEMORY_BASIC_INFORMATION for the 64-bit supervisor. Never change page
@@ -123,7 +131,7 @@ func(d *debugger) privateSpan(addr uint32)int{
 }
 // Update counts by unique verified source, not debugger event count.
 func(d *debugger) appliedText(id string,expanded bool){
- delete(d.pending,id);d.status.Pending=len(d.pending)
+ d.clearPending(id)
  if !d.applied[id]{d.applied[id]=true;d.status.Applied++}
  if expanded{
   if d.expandedApplied==nil{d.expandedApplied=map[string]bool{}}
@@ -134,42 +142,58 @@ func(d *debugger) appliedText(id string,expanded bool){
 func(d *debugger) rejectText(id string){
  if d.rejected==nil{d.rejected=map[string]bool{}}
  if !d.rejected[id]{d.rejected[id]=true;d.status.TargetRejected++}
+ d.clearPending(id)
+}
+func(d *debugger) clearPending(id string){
+ if d.pending[id]&&d.choiceRequests[id]{d.status.ChoicePending--}
  delete(d.pending,id);d.status.Pending=len(d.pending)
 }
+func(d *debugger) findResult(id string,choice bool)(translationResult,bool){
+ var v translationResult
+ if (d.catalog!=nil&&!d.catalog[id])||d.rejected[id]{return v,false}
+ fresh:=!d.requested[id]
+ if fresh{
+  // Early captures are queued, never applied without a verified result.
+  if d.catalog==nil&&len(d.requested)>=16384{return v,false}
+  if !jsonFile(filepath.Join(d.ipc,"requests",id+".json"),map[string]any{"id":id,"seq":d.status.Calls+1}){return v,false}
+  d.requested[id]=true;d.status.Calls++
+  if choice{if d.choiceRequests==nil{d.choiceRequests=map[string]bool{}};d.choiceRequests[id]=true;d.status.ChoiceCaptured++}
+ }
+ if cached,ok:=d.warm[id];ok&&cached.ID==id&&cached.Rejected==""{return cached,true}
+ path:=filepath.Join(d.ipc,"results",id+".json")
+ ready:=func()bool{return d.catalog!=nil&&readJSON(path,maxSource*4+512,&v)&&v.ID==id}
+ found:=ready()
+ // Give an active menu a slightly longer opportunity once OPUS is ready.
+ // No startup gate, no indefinite waits, no model load on the game thread.
+ if !found&&fresh&&d.progress.State=="running"&&d.progress.Ready>0&&time.Since(d.lastWait)>time.Second{
+  d.lastWait=time.Now();delay:=150*time.Millisecond;if choice{delay=500*time.Millisecond};deadline:=d.lastWait.Add(delay)
+  for time.Now().Before(deadline){time.Sleep(25*time.Millisecond);if ready(){found=true;break}}
+ }
+ if !found{
+  if !d.pending[id]&&choice{d.status.ChoicePending++}
+  d.pending[id]=true;d.status.Pending=len(d.pending);return v,false
+ }
+ if v.Rejected!=""{d.rejectText(id);return v,false}
+ return v,true
+}
+func decodeBody(v translationResult)([]byte,bool){
+ body,e:=hex.DecodeString(v.TextHex);return body,e==nil&&validText(body)
+}
 func(d *debugger) enter(tid uint32,h uintptr,c *wowContext)bool{
- if d.disabled||d.catalog==nil||c.Eax&255!=0x22||c.Edi>0xffffffd0||c.Esi!=c.Edi+0x20{return false}
+ if d.disabled||c.Eax&255!=0x22||c.Edi>0xffffffd0||c.Esi!=c.Edi+0x20{return false}
  pc:=d.read(c.Esi,4);q:=d.read(c.Edi+0x24,4)
  if len(pc)!=4||len(q)!=4||binary.LittleEndian.Uint32(pc)!=c.Edx||binary.LittleEndian.Uint32(q)!=0{return false}
  span:=d.privateSpan(c.Edx);if span<12{return false}
  b:=d.read(c.Edx,span);raw:=sourceSlot(b)
  if raw==nil{return false}
  id:=key(raw)
- if !d.catalog[id]||d.rejected[id]{return false}
- fresh:=!d.requested[id]
- if fresh{
-  if !jsonFile(filepath.Join(d.ipc,"requests",id+".json"),map[string]any{"id":id,"seq":d.status.Calls+1}){return false}
-  d.requested[id]=true;d.status.Calls++
- }
- var v struct{ID,Hex string;TextHex string `json:"text_hex"`;Rejected string `json:"rejected"`}
- path:=filepath.Join(d.ipc,"results",id+".json")
- ready:=func()bool{return readJSON(path,maxSource*4+512,&v)&&v.ID==id}
- found:=ready()
- // Brief foreground opportunity only after OPUS is already producing
- // results. Never gate startup or freeze a scene waiting for the model.
- if !found&&fresh&&d.progress.State=="running"&&d.progress.Ready>0&&time.Since(d.lastWait)>time.Second{
-  d.lastWait=time.Now();deadline:=d.lastWait.Add(150*time.Millisecond)
-  for time.Now().Before(deadline){time.Sleep(25*time.Millisecond);if ready(){found=true;break}}
- }
- if !found{
-  d.pending[id]=true;d.status.Pending=len(d.pending);return false
- }
- if v.Rejected!=""{d.rejectText(id);return false}
+ v,ok:=d.findResult(id,false);if !ok{return false}
  target,e:=hex.DecodeString(v.Hex)
- body,err:=hex.DecodeString(v.TextHex)
- if e!=nil||err!=nil||!validText(body){d.rejectText(id);d.status.Unsupported++;return false}
+ body,ok:=decodeBody(v)
+ if e!=nil||!ok{d.rejectText(id);d.status.Unsupported++;return false}
  if !bytes.Equal(d.read(c.Edx,len(raw)+len(suffix)),b[:len(raw)+len(suffix)]){return false}
  if len(target)==0{
-  if d.beginExpansion(tid,h,c,id,raw,body){return true}
+  if d.beginExpansion(tid,h,c,id,raw,body,b[len(raw):len(raw)+len(suffix)]){return true}
   if d.fallback==nil{d.fallback=map[string]bool{}}
   if !d.fallback[id]{d.fallback[id]=true;d.status.ExpansionFallback++}
   d.rejectText(id);return false
@@ -201,8 +225,8 @@ func(d *debugger) step(e debugEvent)uintptr{
  switch e.Code{
  case 3:
   base:=binary.LittleEndian.Uint64(e.Data[24:32]);if base<=0xffffffff{d.base=uint32(base)}
-  d.status.Verified=d.verify();d.status.ExpansionVerified=d.verifyExpansion();if d.status.Verified&&!d.arm(e.TID){d.status.Failed++}
- case 4:delete(d.expansions,e.TID)
+  d.status.Verified=d.verify();d.status.ExpansionVerified=d.verifyExpansion();d.status.ChoiceVerified=d.verifyChoices();if d.status.Verified&&!d.arm(e.TID){d.status.Failed++}
+ case 4:delete(d.expansions,e.TID);delete(d.choiceCopies,e.TID)
  case 2:if d.status.Verified&&!d.arm(e.TID){d.status.Failed++}
  case 1:
   code:=binary.LittleEndian.Uint32(e.Data[:4])
@@ -215,6 +239,34 @@ func(d *debugger) step(e debugEvent)uintptr{
   if d.status.Verified&&(code==0x80000004||code==0x4000001e){
    h:=thread(e.TID);if h==0{return unhandledEvent};defer closeHandle(h)
    c,ok:=getContext(h)
+   if ok&&d.status.ChoiceVerified&&c.DR6&2!=0&&c.DR[1]==c.Eip&&(c.Eip==d.base+choiceRVA||c.Eip==d.base+choiceLengthRVA){
+    if c.DR6&0xd!=0{return unhandledEvent}
+    original:=c
+    var p choiceCopy;var begun,finished bool
+    if c.Eip==d.base+choiceRVA{
+     p,begun=d.choiceEnter(e.TID,&c)
+    }else{
+     if saved,exists:=d.choiceCopies[e.TID];exists{p=saved;finished=d.choiceFinish(p,&c)}
+     delete(d.choiceCopies,e.TID);c.DR[1]=d.base+choiceRVA
+    }
+    c.EFlags|=0x10000;c.DR6&^=2
+    if setContext(h,&c){
+     if begun{if d.choiceCopies==nil{d.choiceCopies=map[uint32]choiceCopy{}};d.choiceCopies[e.TID]=p}
+     if finished{
+      if d.choiceApplied==nil{d.choiceApplied=map[string]bool{}}
+      if !d.choiceApplied[p.id]{d.choiceApplied[p.id]=true;d.status.ChoiceApplied++}
+      d.appliedText(p.id,false)
+     }else if !begun&&p.id!=""{d.choiceFallback(p.id)}
+     return continueEvent
+    }
+    // On failure, resume the unmodified copy or its normal metadata
+    // instruction. Both paths have a capacity of at least the old length.
+    d.status.Failed++;if p.id!=""{d.choiceFallback(p.id)}
+    original.EFlags|=0x10000;original.DR6&^=2;original.DR[1]=d.base+choiceRVA
+    if setContext(h,&original){return continueEvent}
+    original.DR7&^=12;if setContext(h,&original){return continueEvent}
+    return unhandledEvent
+   }
    if ok&&c.Eip==d.base+hookRVA&&c.DR6&1!=0{
     // Do not suppress somebody else's simultaneous breakpoint.
     if c.DR6&0xe!=0{return unhandledEvent}
@@ -273,7 +325,7 @@ func (d *debugger) attachRunningGame(g gameProcess,idle func())string{
    if !processRunning(g.handle){return "game-exited"}
    // An unexpected debug API failure is reported, not retried on the
    // game or its launcher. Windows owns event handles.
-   d.status.Failed++;if len(d.expansions)>0{continue};d.disarmThreads()
+   d.status.Failed++;if len(d.expansions)>0||len(d.choiceCopies)>0{continue};d.disarmThreads()
    kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "event-error"
   }
   code:=uintptr(continueEvent)
@@ -290,7 +342,7 @@ func (d *debugger) attachRunningGame(g gameProcess,idle func())string{
    kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "event-error"
   }
   if e.Code==5&&e.PID==g.pid{return "game-exited"}
-  if e.Code==1&&len(d.expansions)==0&&(!d.status.Verified||d.disabled)&&(d.initial||d.wxinitial){
+  if e.Code==1&&len(d.expansions)==0&&len(d.choiceCopies)==0&&(!d.status.Verified||d.disabled)&&(d.initial||d.wxinitial){
    d.disarmThreads()
    if ok,_,_:=kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));ok!=0{return "signature-unverified"}
    // If Windows cannot detach yet, continue normal events without hooks.
@@ -313,7 +365,7 @@ func(d *debugger) disarmThreads(){
     if uint32(suspended)!=0xffffffff{
      if c,ok:=getContext(h);ok{
       if c.DR[0]==d.base+hookRVA{c.DR7&^=3;c.DR[0]=0;c.DR6&^=1}
-      
+      if c.DR[1]==d.base+choiceRVA||c.DR[1]==d.base+choiceLengthRVA{c.DR7&^=12;c.DR[1]=0;c.DR6&^=2}
       setContext(h,&c)
      }
      kernel32.NewProc("ResumeThread").Call(h)
@@ -341,12 +393,17 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  if !regularSameFile(processImage(h),game){return fmt.Errorf("IA_REALLIVE_PROCESO_NO_VERIFICADO")}
  d.status.WorkerStarted=startWorker()==nil;report()
  idle:=func(){
+  if !d.warmChecked{
+   d.warmChecked=true;var w warmResults
+   if readJSON(filepath.Join(d.folder,"cache","native-ready-v3.json"),64<<20,&w)&&w.Revision==revision&&w.GameSHA==exeSHA&&len(w.Results)<=100000{d.warm=w.Results}
+  }
   if d.catalog==nil&&time.Since(d.catalogCheck)>500*time.Millisecond{
    d.catalogCheck=time.Now()
    path:=filepath.Join(d.ipc,"catalog.bin")
    if st,e:=os.Lstat(path);e==nil&&st.Mode().IsRegular()&&st.Size()>0&&st.Size()<=4<<20&&st.Size()%32==0{
     if b,e:=os.ReadFile(path);e==nil&&len(b)==int(st.Size()){
      m:=make(map[string]bool,len(b)/32);for i:=0;i<len(b);i+=32{m[hex.EncodeToString(b[i:i+32])]=true};d.catalog=m
+     for id:=range d.pending{if !m[id]{d.clearPending(id);d.status.Unsupported++}}
     }
    }
   }

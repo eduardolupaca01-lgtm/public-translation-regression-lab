@@ -2,9 +2,41 @@ package main
 
 import("bytes";"crypto/sha256";"encoding/hex")
 const profile="reallive-quoted-slot-v1"
-const revision="native-expansion-v2"
+const revision="native-choices-v3"
 const maxSource=1024
 var suffix=[]byte{'#',0,3,0x11,0,0,0,0}
+// Exact verified command boundaries. These bytes always remain intact.
+var extraTails=[]string{
+ "\x23\x00\x01\x0c\x00\x02\x00\x01",
+ "\x23\x00\x01\x12\x00\x01\x00\x00",
+ "\x23\x01\x21\x20\x00\x01\x00\x00",
+ "\x23\x00\x03\xcd\x00\x00\x00\x00",
+ "\x23\x01\x04\x7a\x00\x01\x00\x00",
+ "\x23\x00\x03\x65\x00\x00\x00\x01",
+ "\x23\x00\x03\x03\x00\x00\x00\x00",
+ "\x23\x01\x04\x64\x00\x01\x00\x00",
+ "\x23\x01\x15\x00\x00\x01\x00\x00",
+ "\x23\x01\x14\x69\x00\x01\x00\x00",
+ "\x23\x01\x21\x1f\x00\x04\x00\x00",
+}
+func knownTail(b []byte)bool{
+ if bytes.Equal(b,suffix){return true}
+ for _,t:=range extraTails{if string(b)==t{return true}}
+ return false
+}
+func choiceKey(b []byte)string{return key(append([]byte("choice\x00"),b...))}
+func choiceSource(b []byte)bool{
+ if len(b)<2||len(b)>maxSource+1||b[len(b)-1]!=0{return false}
+ letter:=false
+ for i:=0;i<len(b)-1;i++{
+  c:=b[i]
+  if c>=128{if i+1>=len(b)-1||!sourcePair(c,b[i+1]){return false};i++;continue}
+  if c<32||c>126{return false}
+  if c>='A'&&c<='Z'||c>='a'&&c<='z'{letter=true}
+ }
+ return letter
+}
+func choiceTarget(b []byte)bool{return validText(b)&&!bytes.ContainsAny(b,"#\\")}
 func key(b []byte)string{v:=sha256.Sum256(b);return hex.EncodeToString(v[:])}
 // Only verified punctuation/fullwidth Latin pairs present in this edition.
 func sourcePair(a,b byte)bool{
@@ -27,7 +59,7 @@ func quoteEnd(b []byte)int{
  return 0
 }
 func sourceSlot(b []byte)[]byte{
- n:=quoteEnd(b);if n<3||n>maxSource||len(b)<n+len(suffix)||!bytes.Equal(b[n:n+len(suffix)],suffix){return nil}
+ n:=quoteEnd(b);if n<3||n>maxSource||len(b)<n+len(suffix)||!knownTail(b[n:n+len(suffix)]){return nil}
  for _,c:=range b[1:n-1]{if c>='A'&&c<='Z'||c>='a'&&c<='z'{return b[:n]}}
  return nil
 }

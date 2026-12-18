@@ -10,7 +10,7 @@ func iaCreateREALLIVEControls(ui *iaUI){
  ui.realliveCheck=iaControl(h,"BUTTON","Estado / Diagnóstico",0,617,302,395,59,iaCmdREALLIVEStatus)
  ui.realliveLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.realliveStatus=iaControl(h,"STATIC","Motor 15 · REALLIVE · OPUS en segundo plano",0,230,664,773,39,0)
- iaREALLIVELog(ui,"[IA_REALLIVE] Motor 15 · Perfil reallive-quoted-slot-v1 · revisión native-expansion-v2. Piloto CLANNAD English HD: instala o actualiza IA Traductora; abre REALLIVE IA.exe. Inicio original, OPUS en segundo plano, F10 compacto. Sustituye diálogos verificados sin cambiar archivos ni partidas; usa el búfer nativo verificado para diálogos largos y prioriza las próximas líneas de la escena activa.")
+ iaREALLIVELog(ui,"[IA_REALLIVE] Motor 15 · Perfil reallive-quoted-slot-v1 · revisión native-choices-v3. Piloto CLANNAD English HD: instala o actualiza IA Traductora; abre REALLIVE IA.exe. Inicio original, OPUS en segundo plano, F10 compacto. Sustituye diálogos verificados sin cambiar archivos ni partidas; incluye opciones de decisión literales verificadas, más diálogos, búfer nativo para textos largos y recuperación anticipada de memoria OPUS.")
  iaRefreshREALLIVE(ui)
 }
 func iaREALLIVELog(ui *iaUI,s string){if ui.realliveLogText!=""{ui.realliveLogText+="\r\n"};ui.realliveLogText+=s;iaSet(ui.realliveLogs,ui.realliveLogText);iaSendMessage.Call(ui.realliveLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.realliveLogs,0x00B7,0,0)}

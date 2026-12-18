@@ -20,3 +20,14 @@ func TestREALLIVEExpandedText(t *testing.T){
  raw:=append([]byte(`"Song `),0x81,0xf4,'"')
  if !bytes.Equal(sourceSlot(append(append([]byte{},raw...),suffix...)),raw){t.Fatal("verified punctuation rejected")}
 }
+func TestREALLIVEChoicesAndBoundaries(t *testing.T){
+ raw:=[]byte(`"Another example."`)
+ for _,tail:=range extraTails{
+  if got:=sourceSlot(append(append([]byte{},raw...),[]byte(tail)...));!bytes.Equal(got,raw){t.Fatal("verified extra tail rejected")}
+ }
+ if sourceSlot(append(append([]byte{},raw...),[]byte("#UNKNOWN")...))!=nil{t.Fatal("unknown tail")}
+ body:=[]byte("Choose a path")
+ if !choiceSource(append(append([]byte{},body...),0))||choiceSource(body)||choiceSource([]byte("A\x00B\x00")){t.Fatal("native label bounds")}
+ if choiceKey(body)==key(body){t.Fatal("choice role collision")}
+ if !choiceTarget([]byte("Elige otro camino"))||choiceTarget([]byte("###PRINT option"))||choiceTarget([]byte("Bad\\command")){t.Fatal("choice output guard")}
+}
