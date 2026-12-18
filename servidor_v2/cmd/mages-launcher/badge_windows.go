@@ -103,6 +103,8 @@ func(d *debugger) pump(){
   text=fmt.Sprintf("IA Traductora | MAGES | F10\n%s\nEscenas: %d · catalogo: %d\nOPUS: memoria %d · nuevas %d · listas %d\nCapturas: %d · sustituidas: %d · pendientes: %d\nNo compatibles: %d · fallos: %d\nOriginales intactos · OPUS local",s.Status,p.Scenes,p.Eligible,p.Cached,p.New,p.Ready,s.Calls,s.Applied,s.Pending,s.Unsupported,s.Failed)
   text+=fmt.Sprintf("\nCadenas verificadas: %d · distintas: %d",s.VerifiedReturns,s.Mismatched)
   text+="\nConexion SC3: "+s.AttachState
+  text+=fmt.Sprintf(" · avisos hilo: %d",s.ThreadNames)
+  if s.LastChance!=""{text+="\nExcepcion final: "+s.LastChance}
   switch p.State{
   case "loading":text+="\nOPUS: cargando en segundo plano"
   case "model-error","worker-error":

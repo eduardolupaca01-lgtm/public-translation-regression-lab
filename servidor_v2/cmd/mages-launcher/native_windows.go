@@ -2,7 +2,7 @@
 package main
 import("debug/pe";"bytes";"encoding/binary";"encoding/hex";"encoding/json";"fmt";"io";"os";"path/filepath";"syscall";"time";"unsafe")
 var kernel32=syscall.NewLazyDLL("kernel32.dll")
-const (continueEvent=0x10002;unhandledEvent=0x80010001)
+const (continueEvent=0x10002;unhandledEvent=0x80010001;msVCThreadName=0x406d1388)
 const hookRVA uint32=0x62d40
 const fileIDsRVA uint32=0x9335d0
 type wowContext struct{
@@ -23,6 +23,7 @@ type liveStatus struct{
  Calls int `json:"captured"`;Applied int `json:"native_replacements"`;Pending int `json:"pending"`;Unsupported int `json:"unsupported"`;Failed int `json:"failed"`
  VerifiedReturns int `json:"verified_returns"`;Mismatched int `json:"source_mismatch"`
  WindowReady bool `json:"window_ready"`;AttachState string `json:"attach_state"`
+ ThreadNames int `json:"thread_name_events"`;UnhandledEvents int `json:"unhandled_exceptions"`;LastUnhandled string `json:"last_unhandled_exception,omitempty"`;LastChance string `json:"last_chance_exception,omitempty"`
 }
 type progress struct{Scenes,Eligible,Cached,New,Rejected,Ready,Errors int;State,Reason string}
 type returnCall struct{addr,esp,fid,index uint32;rec record}
@@ -198,7 +199,27 @@ func(d *debugger) leave(tid uint32,c *wowContext){
   d.status.Status="Espanol en cadenas SC3 nativas"
  }else{d.status.Failed++}
 }
-func(d *debugger) step(e debugEvent)uintptr{
+// WaitForDebugEvent is called from our 64-bit process, even for the
+// verified 32-bit (WOW64) game. Its EXCEPTION_RECORD uses 64-bit slots.
+// FirstChance follows the 152-byte record. Only the documented,
+// continuable MSVC thread-name notification is ours to acknowledge.
+// Do not read or persist the supplied thread name, or suppress any other
+// exception, including malformed notifications and actual faults.
+func firstChance(e debugEvent)bool{
+ return e.Code==1&&binary.LittleEndian.Uint32(e.Data[152:156])==1
+}
+func threadNameNotification(e debugEvent)bool{
+ if !firstChance(e)||binary.LittleEndian.Uint32(e.Data[:4])!=msVCThreadName||
+  binary.LittleEndian.Uint32(e.Data[4:8])!=0||binary.LittleEndian.Uint32(e.Data[24:28])!=4{return false}
+ typ:=binary.LittleEndian.Uint64(e.Data[32:40])
+ name:=binary.LittleEndian.Uint64(e.Data[40:48])
+ tid:=binary.LittleEndian.Uint64(e.Data[48:56])
+ flags:=binary.LittleEndian.Uint64(e.Data[56:64])
+ // WOW64 may sign-extend the special thread id -1 to 64 bits.
+ return typ==0x1000&&name>=0x10000&&name<=0xffffffff&&
+  (tid<=0xffffffff||tid==^uint64(0))&&flags==0
+}
+func(d *debugger) step(e debugEvent)(decision uintptr){
  switch e.Code{
  case 3:
   base:=binary.LittleEndian.Uint64(e.Data[24:32]);if base<=0xffffffff{d.base=uint32(base)}
@@ -208,6 +229,19 @@ func(d *debugger) step(e debugEvent)uintptr{
  case 4:delete(d.returns,e.TID)
  case 1:
   code:=binary.LittleEndian.Uint32(e.Data[:4])
+  defer func(){
+   if decision!=unhandledEvent{return}
+   d.status.UnhandledEvents++
+   d.status.LastUnhandled=fmt.Sprintf("0x%08X",code)
+   if !firstChance(e){
+    d.status.LastChance=d.status.LastUnhandled
+    d.report()
+   }
+  }()
+  if threadNameNotification(e){
+   d.status.ThreadNames++
+   return continueEvent
+  }
   if (code==0x80000003&&!d.initial)||(code==0x4000001f&&!d.wxinitial){
    if code==0x80000003{d.initial=true}else{d.wxinitial=true}
    if d.status.Verified&&d.arm(e.TID){d.status.Status="OPUS: esperando cadena SC3"}
@@ -321,11 +355,12 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  original:=filepath.Join(root,originalLauncher)
  if digest(original)!=originalLauncherSHA{return fmt.Errorf("IA_MAGES_LAUNCHER_ORIGINAL_NO_VERIFICADO")}
  d.root=root
- const mode="original-launcher-normal-v3"
+ const mode="original-launcher-normal-v4"
  d.status=liveStatus{Schema:"ia-mages-live-v1",Profile:profile,State:"launcher",Status:"OPUS: esperando Start Game",LaunchMode:mode,AttachState:"not-attempted"}
  start:=time.Now()
  session:=map[string]any{"schema":"ia-mages-session-v1","state":"launcher","started_unix":start.Unix(),"profile":profile,"launch_mode":mode,"game_started":false,"window_ready":false}
  startedGame:=false
+ abnormalExit:=false
  reportSession:=func(){jsonFile(filepath.Join(d.folder,"session.json"),session)}
  idle:=func(){d.pump();if time.Since(d.lastReport)>500*time.Millisecond{d.report();d.lastReport=time.Now()}}
  cb:=launchCallbacks{
@@ -352,8 +387,14 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
   },
   gameExit:func(code string){
    session["exit_code"]=code
+   session["thread_name_events"]=d.status.ThreadNames
+   if d.status.LastChance!=""{session["last_chance_exception"]=d.status.LastChance}
    d.resetGame();d.status.State="exited"
-   if !d.status.WindowReady{d.status.Status="Juego salio antes de abrir su ventana"}else if d.status.AttachState=="attached"{d.status.Status="Juego cerrado"}else{d.status.Status="Juego cerrado; traduccion nativa no disponible"}
+   abnormalExit=code!=""&&code!="0x00000000"
+   if abnormalExit{
+    session["state"]="game-error"
+    d.status.Status="Juego termino con codigo "+code
+   }else if !d.status.WindowReady{d.status.Status="Juego salio antes de abrir su ventana"}else if d.status.AttachState=="attached"{d.status.Status="Juego cerrado"}else{d.status.Status="Juego cerrado; traduccion nativa no disponible"}
    reportSession();d.report()
   },
   launcherExit:func(code string){session["launcher_exit_code"]=code;reportSession()},
@@ -361,6 +402,7 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  }
  err:=observeOriginalLauncher(original,nil,root,game,exeSHA,20*time.Second,time.Second,gameWindow,cb)
  d.status.State="exited";session["state"]="exited"
+ if abnormalExit{session["state"]="game-error"}
  if err!=nil{d.status.Status="Error de inicio; original conservado";d.status.Failed++;session["state"]="error";session["error"]=err.Error()}else if !startedGame{d.status.Status="Launcher cerrado sin iniciar juego";session["state"]="launcher-closed"}
  session["duration_ms"]=time.Since(start).Milliseconds();reportSession();d.report()
  return err

@@ -26,7 +26,15 @@ de archivos y comandos; no se prometen traducciones de imágenes o menús.
 La fuente nativa no ofrece todos los caracteres del español: el perfil
 inicial translitera únicamente los acentos que no puede representar.
 
-Revisión original-launcher-normal-v3: el launcher se ejecuta normalmente, sin DEBUG_PROCESS ni suspensión. No se depura el launcher. El observador identifica el Game.exe nuevo aunque su padre termine, y espera una ventana de juego visible y estable. La conexión nativa se intenta una sola vez sobre el juego ya abierto, únicamente si la firma SC3 (o su salto hacia el DLL CoZ verificado) es reconocida. Si la conexión no está disponible, se conserva el juego tal como se abrió y se registra el motivo; nunca se intenta evadir controles del ejecutable. Cerrar el launcher sin pulsar Start Game finaliza normalmente.
+Revisión original-launcher-normal-v4: el launcher se ejecuta normalmente, sin DEBUG_PROCESS ni suspensión. No se depura el launcher. El observador identifica el Game.exe nuevo aunque su padre termine, y espera una ventana de juego visible y estable. La conexión nativa se intenta una sola vez sobre el juego ya abierto, únicamente si la firma SC3 (o su salto hacia el DLL CoZ verificado) es reconocida. Si la conexión no está disponible, se conserva el juego tal como se abrió y se registra el motivo; nunca se intenta evadir controles del ejecutable. Cerrar el launcher sin pulsar Start Game finaliza normalmente.
+
+La revisión v4 reconoce el aviso estándar MSVC de nombre de hilo
+(0x406D1388) de primera oportunidad con cuatro parámetros x86 válidos.
+Se confirma como un aviso de depuración, no como fallo de ejecución.
+No se ocultan otras excepciones ni se omiten comprobaciones del juego.
+El diagnóstico registra los avisos atendidos, excepciones no atendidas,
+última oportunidad y salida anormal. El nombre y la dirección del hilo
+no se guardan.
 
 El lanzador utiliza los puntos de interrupción de hardware WOW64 en
 la rutina de obtención SC3 y su retorno verificado, sobre la base real
@@ -48,4 +56,4 @@ Pruebas sin recursos del juego: límites MPK, SC3, glifos, comandos,
 hablantes, cola, inferencia simulada, reapertura SQLite/OPUS real en CI,
 menú y paquete. La prueba Windows usa un launcher neutro que crea un hijo detached y se cierra. Ambos comprueban que no están bajo depuración al iniciar; se verifica el inicio normal, identidad del hijo, espera de disponibilidad, cierre prematuro, cancelación y rechazo de otro EXE con el mismo nombre. Se requiere prueba en Windows con la copia verificada
 para confirmar que el retorno nativo y el renderizado real funcionan;
-el análisis estático de archivos no sustituye esa prueba.
+el análisis estático de archivos no sustituye esa prueba. Se añade un proceso de prueba x86 neutro que emite el aviso real de nombre de hilo después de la conexión, exige que continúe hasta cerrar con código cero y comprueba que avisos malformados y excepciones reales no se silencien.
