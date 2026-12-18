@@ -85,7 +85,7 @@ func(d *debugger) pump(){
  if time.Since(d.lastProgress)>500*time.Millisecond{
   readJSON(filepath.Join(d.ipc,"progress.json"),4096,&d.progress);d.lastProgress=time.Now()
  }
- if d.pid==0{user32.NewProc("ShowWindow").Call(badge,0);return}
+ if d.pid==0||!d.status.WindowReady{user32.NewProc("ShowWindow").Call(badge,0);return}
  fg,_,_:=user32.NewProc("GetForegroundWindow").Call();var pid uint32
  if fg!=0{user32.NewProc("GetWindowThreadProcessId").Call(fg,uintptr(unsafe.Pointer(&pid)))}
  k,_,_:=user32.NewProc("GetAsyncKeyState").Call(0x79)
@@ -102,6 +102,7 @@ func(d *debugger) pump(){
   p:=d.progress
   text=fmt.Sprintf("IA Traductora | MAGES | F10\n%s\nEscenas: %d · catalogo: %d\nOPUS: memoria %d · nuevas %d · listas %d\nCapturas: %d · sustituidas: %d · pendientes: %d\nNo compatibles: %d · fallos: %d\nOriginales intactos · OPUS local",s.Status,p.Scenes,p.Eligible,p.Cached,p.New,p.Ready,s.Calls,s.Applied,s.Pending,s.Unsupported,s.Failed)
   text+=fmt.Sprintf("\nCadenas verificadas: %d · distintas: %d",s.VerifiedReturns,s.Mismatched)
+  text+="\nConexion SC3: "+s.AttachState
   switch p.State{
   case "loading":text+="\nOPUS: cargando en segundo plano"
   case "model-error","worker-error":

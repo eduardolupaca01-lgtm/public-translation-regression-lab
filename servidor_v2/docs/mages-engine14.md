@@ -9,7 +9,7 @@ inglés. El instalador solo crea los componentes propios y su recibo.
 ## Uso
 1. Cerrar el juego y el launcher; seleccionar `Launcher.exe` o `Game.exe` en MAGES, debajo de QLIE.
 2. Instalar o actualizar IA Traductora y abrir `MAGES IA.exe`.
-3. Se abre el **Launcher.exe original** (CoZ 2.1); el usuario ajusta sus opciones y pulsa **Start Game**. OPUS local se inicia en segundo plano al abrir este launcher. La IA identifica por archivo y SHA el proceso Game.exe que el launcher crea. No se ejecuta Game.exe directamente ni se imitan sus argumentos o comprobaciones.
+3. Se abre el **Launcher.exe original** (CoZ 2.1); el usuario ajusta sus opciones y pulsa **Start Game**. OPUS local se inicia en segundo plano al abrir este launcher. La IA identifica por ascendencia, identidad del archivo, instante de creación y SHA el proceso Game.exe que el launcher crea. Se espera a que el juego muestre su propia ventana antes de conectar la traducción nativa. No se ejecuta Game.exe directamente ni se imitan sus argumentos o comprobaciones.
 4. F10 alterna el panel compacto de diagnóstico. Si no hay traducción
    válida aún, el diálogo original sigue apareciendo.
 5. Copiar diagnóstico desde el Servidor después de probar.
@@ -26,7 +26,7 @@ de archivos y comandos; no se prometen traducciones de imágenes o menús.
 La fuente nativa no ofrece todos los caracteres del español: el perfil
 inicial translitera únicamente los acentos que no puede representar.
 
-La supervisión usa DEBUG_PROCESS y conserva el proceso hijo aunque el launcher original se cierre. Los procesos ajenos al Game.exe verificado no reciben breakpoints ni sustituciones. Cerrar el launcher sin pulsar Start Game finaliza normalmente.
+Revisión original-launcher-normal-v3: el launcher se ejecuta normalmente, sin DEBUG_PROCESS ni suspensión. No se depura el launcher. El observador identifica el Game.exe nuevo aunque su padre termine, y espera una ventana de juego visible y estable. La conexión nativa se intenta una sola vez sobre el juego ya abierto, únicamente si la firma SC3 (o su salto hacia el DLL CoZ verificado) es reconocida. Si la conexión no está disponible, se conserva el juego tal como se abrió y se registra el motivo; nunca se intenta evadir controles del ejecutable. Cerrar el launcher sin pulsar Start Game finaliza normalmente.
 
 El lanzador utiliza los puntos de interrupción de hardware WOW64 en
 la rutina de obtención SC3 y su retorno verificado, sobre la base real
@@ -46,6 +46,6 @@ antes del uso nativo. La cola no bloquea la ejecución por inferencia.
 ## Verificación
 Pruebas sin recursos del juego: límites MPK, SC3, glifos, comandos,
 hablantes, cola, inferencia simulada, reapertura SQLite/OPUS real en CI,
-menú y paquete. La prueba Windows usa un launcher neutro que crea un hijo detached y se cierra, comprobando identidad, continuidad del hijo y cierre sin iniciar. Se requiere prueba en Windows con la copia verificada
+menú y paquete. La prueba Windows usa un launcher neutro que crea un hijo detached y se cierra. Ambos comprueban que no están bajo depuración al iniciar; se verifica el inicio normal, identidad del hijo, espera de disponibilidad, cierre prematuro, cancelación y rechazo de otro EXE con el mismo nombre. Se requiere prueba en Windows con la copia verificada
 para confirmar que el retorno nativo y el renderizado real funcionan;
 el análisis estático de archivos no sustituye esa prueba.

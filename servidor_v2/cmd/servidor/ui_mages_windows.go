@@ -10,7 +10,7 @@ func iaCreateMAGESControls(ui *iaUI){
  ui.magesCheck=iaControl(h,"BUTTON","Estado / Diagnóstico",0,617,302,395,59,iaCmdMAGESStatus)
  ui.magesLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.magesStatus=iaControl(h,"STATIC","Motor 14 · MAGES · OPUS en segundo plano",0,230,664,773,39,0)
- iaMAGESLog(ui,"[IA_MAGES] Motor 14 · Perfil mages-sc3-native-v1. Instala o actualiza IA Traductora; luego abre MAGES IA.exe. Se abre el Launcher.exe original; pulsa Start Game. OPUS inicia antes de entrar y traduce cadenas SC3 y prioriza el diálogo actual en segundo plano. F10 muestra diagnóstico. Solo edición inglesa y parche CoZ verificados; originales y partidas intactos.")
+ iaMAGESLog(ui,"[IA_MAGES] Motor 14 · Perfil mages-sc3-native-v1. Instala o actualiza IA Traductora; luego abre MAGES IA.exe. Revisión inicio normal v3: abre Launcher.exe sin depuración; pulsa Start Game. OPUS inicia en segundo plano y la conexión SC3 se intenta cuando el juego ya muestra su ventana. F10 muestra diagnóstico. Solo edición inglesa y parche CoZ verificados; originales y partidas intactos.")
  iaRefreshMAGES(ui)
 }
 func iaMAGESLog(ui *iaUI,s string){if ui.magesLogText!=""{ui.magesLogText+="\r\n"};ui.magesLogText+=s;iaSet(ui.magesLogs,ui.magesLogText);iaSendMessage.Call(ui.magesLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.magesLogs,0x00B7,0,0)}

@@ -1,6 +1,6 @@
 //go:build windows && amd64
 package main
-import("bytes";"encoding/binary";"encoding/hex";"encoding/json";"fmt";"io";"os";"path/filepath";"syscall";"time";"unsafe")
+import("debug/pe";"bytes";"encoding/binary";"encoding/hex";"encoding/json";"fmt";"io";"os";"path/filepath";"syscall";"time";"unsafe")
 var kernel32=syscall.NewLazyDLL("kernel32.dll")
 const (continueEvent=0x10002;unhandledEvent=0x80010001)
 const hookRVA uint32=0x62d40
@@ -22,11 +22,12 @@ type liveStatus struct{
  Verified bool `json:"native_verified"`;WorkerStarted bool `json:"worker_requested"`
  Calls int `json:"captured"`;Applied int `json:"native_replacements"`;Pending int `json:"pending"`;Unsupported int `json:"unsupported"`;Failed int `json:"failed"`
  VerifiedReturns int `json:"verified_returns"`;Mismatched int `json:"source_mismatch"`
+ WindowReady bool `json:"window_ready"`;AttachState string `json:"attach_state"`
 }
 type progress struct{Scenes,Eligible,Cached,New,Rejected,Ready,Errors int;State,Reason string}
 type returnCall struct{addr,esp,fid,index uint32;rec record}
 type debugger struct{
- handle uintptr;pid,base,launcherPID uint32;ipc,folder string
+ handle uintptr;pid,base,launcherPID uint32;ipc,folder,root string
  status liveStatus;progress progress;lastProgress,lastReport time.Time
  initial,wxinitial bool;catalog catalog;returns map[uint32]returnCall
  requested,pending,applied map[string]bool; nativePointers map[string]uint32
@@ -87,10 +88,65 @@ func (d *debugger) keepString(b []byte)uint32{
 }
 
 func(d *debugger) report(){jsonFile(filepath.Join(d.folder,"live.json"),d.status)}
+// On this verified edition the installed CoZ library can detour the SC3
+// getter before the game window appears. Recognize either the original
+// function or a jump into the already-installed, verified CoZ module.
+// No modifications to its code or startup checks are made.
+type moduleEntry struct {
+ Size,ModuleID,ProcessID,GlobalUsage,ProcessUsage uint32
+ Base uintptr
+ BaseSize uint32
+ Module uintptr
+ Name [256]uint16
+ Path [260]uint16
+}
+func modules(pid uint32) []moduleEntry {
+ var snap syscall.Handle
+ var e error
+ for i:=0;i<4;i++ {
+  snap,e=syscall.CreateToolhelp32Snapshot(0x18,pid)
+  if e==nil{break}
+  if e!=syscall.Errno(24){return nil}
+  time.Sleep(15*time.Millisecond)
+ }
+ if e!=nil{return nil};defer syscall.CloseHandle(snap)
+ var m moduleEntry;m.Size=uint32(unsafe.Sizeof(m))
+ first:=kernel32.NewProc("Module32FirstW");next:=kernel32.NewProc("Module32NextW")
+ if ok,_,_:=first.Call(uintptr(snap),uintptr(unsafe.Pointer(&m)));ok==0{return nil}
+ var out []moduleEntry
+ for {
+  out=append(out,m)
+  if ok,_,_:=next.Call(uintptr(snap),uintptr(unsafe.Pointer(&m)));ok==0{break}
+ }
+ return out
+}
+func (d *debugger) imageBase()uint32{
+ for _,m:=range modules(d.pid){
+  if m.Base<=0xffffffff&&regularSameFile(syscall.UTF16ToString(m.Path[:]),filepath.Join(d.root,"Game.exe")){return uint32(m.Base)}
+ }
+ return 0
+}
+func (d *debugger) verifiedCoZTarget(target uint32)bool{
+ expected:=filepath.Join(d.root,"GATE","dinput8.dll")
+ for _,m:=range modules(d.pid){
+  if uint64(target)<uint64(m.Base)||uint64(target)>=uint64(m.Base)+uint64(m.BaseSize){continue}
+  if !regularSameFile(syscall.UTF16ToString(m.Path[:]),expected)||digest(expected)!=cozSHA{return false}
+  rva:=uint64(target)-uint64(m.Base)
+  image,e:=pe.Open(expected);if e!=nil{return false};defer image.Close()
+  for _,section:=range image.Sections{
+   if section.Characteristics&0x20000000!=0&&rva>=uint64(section.VirtualAddress)&&rva<uint64(section.VirtualAddress)+uint64(section.VirtualSize){return true}
+  }
+  return false
+ }
+ return false
+}
 func(d *debugger) verify()bool{
  if d.base==0||d.base>0xff000000{return false}
  b:=d.read(d.base+hookRVA,22)
- return len(b)==22&&bytes.Equal(b[:8],[]byte{0x55,0x8b,0xec,0x8b,0x45,0x08,0x56,0x8b})&&bytes.Equal(b[14:],[]byte{0x0f,0xb6,0x4e,0x07,0x0f,0xb6,0x46,0x06})
+ if len(b)!=22||!bytes.Equal(b[14:],[]byte{0x0f,0xb6,0x4e,0x07,0x0f,0xb6,0x46,0x06}){return false}
+ if bytes.Equal(b[:8],[]byte{0x55,0x8b,0xec,0x8b,0x45,0x08,0x56,0x8b}){return true}
+ if b[0]!=0xe9{return false}
+ return d.verifiedCoZTarget(d.base+hookRVA+5+binary.LittleEndian.Uint32(b[1:5]))
 }
 func(d *debugger) arm(tid uint32)bool{
  h:=thread(tid);if h==0{return false};defer closeHandle(h)
@@ -180,55 +236,132 @@ func(d *debugger) resetGame(){
  d.returns=map[uint32]returnCall{};d.nativePointers=nil
  d.strings=nil;d.arena=0;d.next=0;d.arenaBytes=0
 }
+// Attach is attempted only once, after an actual game window has appeared.
+// A preflight can reject the native profile without ever attaching. No
+// attempts to evade an application's debugger policy are made.
+func (d *debugger) attachRunningGame(g gameProcess,idle func())string{
+ h:=openProcess(g.pid,queryProcess|0x10)
+ if h==0{return "read-unavailable"}
+ d.handle=h;d.base=d.imageBase()
+ verified:=d.verify()
+ d.handle=0;closeHandle(h)
+ if !verified{return "signature-unverified"}
+ if !processRunning(g.handle){return "game-exited"}
+ // Keep the game alive if the translator exits; do not start debugging its
+ // launcher or any descendants. Only this existing process is attached.
+ ok,_,_:=kernel32.NewProc("DebugActiveProcess").Call(uintptr(g.pid))
+ if ok==0{return "attach-unavailable"}
+ if ok,_,_:=kernel32.NewProc("DebugSetProcessKillOnExit").Call(0);ok==0{
+  kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "attach-unavailable"
+ }
+ d.status.AttachState="attached"
+ d.status.Status="OPUS: esperando cadena SC3";d.report()
+ wait:=kernel32.NewProc("WaitForDebugEvent");cont:=kernel32.NewProc("ContinueDebugEvent")
+ for{
+  idle()
+  var e debugEvent
+  ok,_,err:=wait.Call(uintptr(unsafe.Pointer(&e)),50)
+  if ok==0{
+   if err==syscall.Errno(121)||err==syscall.Errno(258){if !processRunning(g.handle){return "game-exited"};continue}
+   if !processRunning(g.handle){return "game-exited"}
+   // An unexpected debug API failure is reported, not retried on the
+   // game or its launcher. Windows owns event handles.
+   d.status.Failed++;d.disarmThreads()
+   kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "event-error"
+  }
+  code:=uintptr(continueEvent)
+  if e.PID==g.pid{
+   if e.Code==3{d.handle=uintptr(binary.LittleEndian.Uint64(e.Data[8:16]))}
+   code=d.step(e)
+  }else if e.Code==1{code=unhandledEvent}
+  if e.Code==3||e.Code==6{
+   f:=uintptr(binary.LittleEndian.Uint64(e.Data[:8]));if f!=^uintptr(0){closeHandle(f)}
+  }
+  ok,_,_ =cont.Call(uintptr(e.PID),uintptr(e.TID),code)
+  if ok==0{
+   d.status.Failed++;d.disarmThreads()
+   kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "event-error"
+  }
+  if e.Code==5&&e.PID==g.pid{return "game-exited"}
+  if e.Code==1&&!d.status.Verified&&(d.initial||d.wxinitial){
+   if ok,_,_:=kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));ok!=0{return "signature-unverified"}
+   // If Windows cannot detach yet, continue normal events without hooks.
+  }
+ }
+}
+// Clear only owned hardware slots on exceptional detach; never change the
+// target's unrelated breakpoints. This runs only on a debug API failure.
+func(d *debugger) disarmThreads(){
+ snap,e:=syscall.CreateToolhelp32Snapshot(4,0);if e!=nil{return};defer syscall.CloseHandle(snap)
+ type threadEntry struct{Size,Usage,ID,Owner uint32;Base,Delta int32;Flags uint32}
+ var t threadEntry;t.Size=uint32(unsafe.Sizeof(t))
+ first:=kernel32.NewProc("Thread32First");next:=kernel32.NewProc("Thread32Next")
+ if ok,_,_:=first.Call(uintptr(snap),uintptr(unsafe.Pointer(&t)));ok==0{return}
+ for{
+  if t.Owner==d.pid{
+   h,_,_:=kernel32.NewProc("OpenThread").Call(0x5a,0,uintptr(t.ID))
+   if h!=0{
+    suspended,_,_:=kernel32.NewProc("SuspendThread").Call(h)
+    if uint32(suspended)!=0xffffffff{
+     if c,ok:=getContext(h);ok{
+      if c.DR[0]==d.base+hookRVA{c.DR7&^=3;c.DR[0]=0;c.DR6&^=1}
+      if r,ok:=d.returns[t.ID];ok&&c.DR[1]==r.addr{c.DR7&^=12;c.DR[1]=0;c.DR6&^=2}
+      setContext(h,&c)
+     }
+     kernel32.NewProc("ResumeThread").Call(h)
+    }
+    closeHandle(h)
+   }
+  }
+  if ok,_,_:=next.Call(uintptr(snap),uintptr(unsafe.Pointer(&t)));ok==0{break}
+ }
+}
 func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  game:=filepath.Join(root,rc.GameEXE)
  original:=filepath.Join(root,originalLauncher)
  if digest(original)!=originalLauncherSHA{return fmt.Errorf("IA_MAGES_LAUNCHER_ORIGINAL_NO_VERIFICADO")}
- d.status=liveStatus{Schema:"ia-mages-live-v1",Profile:profile,State:"launcher",Status:"OPUS: esperando Start Game",LaunchMode:"original-launcher-v2"}
+ d.root=root
+ const mode="original-launcher-normal-v3"
+ d.status=liveStatus{Schema:"ia-mages-live-v1",Profile:profile,State:"launcher",Status:"OPUS: esperando Start Game",LaunchMode:mode,AttachState:"not-attempted"}
  start:=time.Now()
- session:=map[string]any{"schema":"ia-mages-session-v1","state":"launcher","started_unix":start.Unix(),"profile":profile,"launch_mode":"original-launcher-v2","game_started":false}
- // Only the verified Game.exe child may receive native SC3 breakpoints.
- // All other descendants are passed through with the normal exception policy.
- passive:=map[uint32]*initialBreaks{}
+ session:=map[string]any{"schema":"ia-mages-session-v1","state":"launcher","started_unix":start.Unix(),"profile":profile,"launch_mode":mode,"game_started":false,"window_ready":false}
  startedGame:=false
  reportSession:=func(){jsonFile(filepath.Join(d.folder,"session.json"),session)}
- onStart:=func(pid uint32){
-  d.launcherPID=pid;d.status.LauncherPID=pid;session["launcher_pid"]=pid;session["pid"]=pid
-  if e:=startWorker();e==nil{d.status.WorkerStarted=true}else{d.status.Status="OPUS no disponible; original conservado"}
-  reportSession();d.report()
- }
- onEvent:=func(e debugEvent)uintptr{
-  if e.Code==3&&e.PID!=d.launcherPID&&d.pid==0&&verifiedGameEvent(e,game,exeSHA){
-   d.resetGame();d.handle=uintptr(binary.LittleEndian.Uint64(e.Data[8:16]));d.pid=e.PID
-   d.status.GamePID=e.PID;d.status.Verified=false;d.status.State="running";d.status.Status="OPUS en segundo plano"
-   startedGame=true;session["state"]="running";session["game_started"]=true;session["pid"]=e.PID;session["game_pid"]=e.PID
-   reportSession();d.report()
-  }
-  if d.pid!=0&&e.PID==d.pid{
-   code:=d.step(e)
-   if e.Code==5{
-    session["exit_code"]=fmt.Sprintf("0x%08X",binary.LittleEndian.Uint32(e.Data[:4]))
-    d.resetGame();d.status.State="launcher";d.status.Status="Juego cerrado"
-    session["state"]="game-exited";reportSession();d.report()
-   }
-   return code
-  }
-  // The original launcher (including the settings/update UI) executes
-  // unchanged. Consume only the initial debugger breakpoints per process.
-  if e.Code==3{passive[e.PID]=&initialBreaks{}}
-  code:=uintptr(continueEvent)
-  if e.Code==1{
-   if b:=passive[e.PID];b!=nil{code=b.exception(binary.LittleEndian.Uint32(e.Data[:4]))}else{code=unhandledEvent}
-  }
-  if e.Code==5{delete(passive,e.PID);if e.PID==d.launcherPID{
-   session["launcher_exit_code"]=fmt.Sprintf("0x%08X",binary.LittleEndian.Uint32(e.Data[:4]));reportSession()
-  }}
-  return code
- }
  idle:=func(){d.pump();if time.Since(d.lastReport)>500*time.Millisecond{d.report();d.lastReport=time.Now()}}
- err:=superviseDebugTree(original,nil,root,3*time.Second,onStart,onEvent,idle)
+ cb:=launchCallbacks{
+  started:func(pid uint32){
+   d.launcherPID=pid;d.status.LauncherPID=pid;session["launcher_pid"]=pid;session["pid"]=pid
+   if e:=startWorker();e==nil{d.status.WorkerStarted=true}else{d.status.Status="OPUS no disponible; original conservado"}
+   reportSession();d.report()
+  },
+  detected:func(g gameProcess){
+   d.resetGame();d.pid=g.pid;d.status.GamePID=g.pid;d.status.Verified=false;d.status.State="game-starting";d.status.Status="Juego detectado; esperando su ventana"
+   startedGame=true;session["state"]="game-starting";session["game_started"]=true;session["pid"]=g.pid;session["game_pid"]=g.pid
+   reportSession();d.report()
+  },
+  ready:func(g gameProcess){
+   d.status.WindowReady=true;d.status.State="running";d.status.Status="Juego abierto; comprobando SC3"
+   session["window_ready"]=true;session["state"]="running";reportSession();d.report()
+   outcome:=d.attachRunningGame(g,idle)
+   session["attach_result"]=outcome
+   if outcome!="game-exited"{
+    d.status.AttachState=outcome;d.status.Verified=false
+    d.status.Status="Traduccion nativa no disponible; juego original activo"
+    d.handle=0;d.report();reportSession()
+   }
+  },
+  gameExit:func(code string){
+   session["exit_code"]=code
+   d.resetGame();d.status.State="exited"
+   if !d.status.WindowReady{d.status.Status="Juego salio antes de abrir su ventana"}else if d.status.AttachState=="attached"{d.status.Status="Juego cerrado"}else{d.status.Status="Juego cerrado; traduccion nativa no disponible"}
+   reportSession();d.report()
+  },
+  launcherExit:func(code string){session["launcher_exit_code"]=code;reportSession()},
+  idle:idle,
+ }
+ err:=observeOriginalLauncher(original,nil,root,game,exeSHA,20*time.Second,time.Second,gameWindow,cb)
  d.status.State="exited";session["state"]="exited"
- if err!=nil{d.status.Status="Error de supervision; original conservado";d.status.Failed++;session["state"]="error";session["error"]=err.Error()}else if !startedGame{d.status.Status="Launcher cerrado sin iniciar juego";session["state"]="launcher-closed"}
+ if err!=nil{d.status.Status="Error de inicio; original conservado";d.status.Failed++;session["state"]="error";session["error"]=err.Error()}else if !startedGame{d.status.Status="Launcher cerrado sin iniciar juego";session["state"]="launcher-closed"}
  session["duration_ms"]=time.Since(start).Milliseconds();reportSession();d.report()
  return err
 }
