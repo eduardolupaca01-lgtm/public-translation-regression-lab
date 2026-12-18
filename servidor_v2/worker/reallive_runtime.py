@@ -1,18 +1,21 @@
 """Verified RealLive English HD profile. Only read original files; native
-slot replacements preserve script offsets and command bytes."""
+slot replacements or the engine-owned temporary text buffer preserve script offsets and command bytes."""
 from pathlib import Path
 from collections import deque
 import hashlib, json, os, re, struct, time, unicodedata
 from mages_runtime import good_file, load, save, owner_alive
 
 PROFILE="reallive-quoted-slot-v1"
+REVISION="native-expansion-v2"
+# Only punctuation and fullwidth Latin glyphs observed in verified dialogue.
+PAIRS={bytes.fromhex(h) for h in ("849f","81f4","8189","8140","818a","817c","826f","8169","816a","8160","8267","8260","8278","8264","826d","8263")}
 EXE_SHA="92cd33cdca4cac6958548a84368e6bb5706ad21f5ffa934ddd7edfbe1033fee4"
 SEEN_SHA="cd5cfc47d3010076f0ca4dbcc78f3b7ef5c7176758564b1bb428fbc0445fb59a"
 MASK_OFFSET=2161776
 SUFFIX=b"#\x00\x03\x11\x00\x00\x00\x00"
 QUOTE=rb'"(?:[^"\\\x00-\x1f]|\\["\\])*"'
 RECORD=re.compile(rb'@[\s\S]{2}(?:\x81\x79[^\x00-\x1f]{0,128}?\x81\x7a)?('+QUOTE+rb')'+re.escape(SUFFIX))
-ASCII_QUOTE=re.compile(rb'"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\["\\])*"')
+DIRECT=re.compile(rb'('+QUOTE+rb')'+re.escape(SUFFIX))
 def sha(data):return hashlib.sha256(data).hexdigest()
 def fail(code):raise ValueError("IA_REALLIVE_"+code)
 def decode_scene(raw,mask):
@@ -39,16 +42,34 @@ def decode_scene(raw,mask):
     if i!=len(data):fail("LZ_RESTOS")
     return bytes(out)
 def source(raw):
-    if len(raw)>1024 or not ASCII_QUOTE.fullmatch(raw):return None
-    s=re.sub(rb'\\(["\\])',rb'\1',raw[1:-1]).decode("ascii")
+    if len(raw)>1024 or len(raw)<3 or raw[0]!=34 or raw[-1]!=34:return None
+    buf=bytearray();i=1
+    while i<len(raw)-1:
+        c=raw[i]
+        if c==92:
+            i+=1
+            if i>=len(raw)-1 or raw[i] not in (34,92):return None
+            buf.append(raw[i]);i+=1
+        elif 32<=c<=126 and c!=34:
+            buf.append(c);i+=1
+        elif raw[i:i+2] in PAIRS:
+            buf.extend(raw[i:i+2]);i+=2
+        else:return None
+    try:s=unicodedata.normalize("NFKC",buf.decode("cp932")).replace("─","—")
+    except UnicodeError:return None
     return s if re.search(r"[A-Za-z]",s) and s.strip() else None
-def slot(raw,translation):
+def display(translation):
     if not translation or not isinstance(translation,str):return None
     text=translation.translate(str.maketrans({"¿":"","¡":"","“":'"',"”":'"',"‘":"'","’":"'","—":"-","–":"-","…":"...","«":'"',"»":'"'}))
     text="".join(x for x in unicodedata.normalize("NFKD",text) if not unicodedata.combining(x))
-    try:body=text.encode("ascii")
-    except UnicodeEncodeError:return None
-    if not body.strip() or any(x<32 or x>126 for x in body):return None
+    # The English HD interpreter accepts printable ASCII and the exact
+    # existing music-note glyph. Do not emit arbitrary control/DBCS bytes.
+    if not re.search(r"[A-Za-z]",text) or any((ord(c)<32 or ord(c)>126) and c!="♪" for c in text):return None
+    body=text.encode("cp932")
+    return body if len(body)<=1024 else None
+def slot(raw,translation):
+    body=display(translation)
+    if not body:return None
     quoted=b'"'+body.replace(b'\\',b'\\\\').replace(b'"',b'\\"')+b'"'
     if len(quoted)>len(raw):return None
     return quoted+b","*(len(raw)-len(quoted))
@@ -64,7 +85,7 @@ def catalogue(archive,mask):
     for scene,off,n in entries:
         data=decode_scene(archive[off:off+n],mask)
         ids=[];matched=0
-        for m in RECORD.finditer(data):
+        for m in DIRECT.finditer(data):
             matched+=1
             raw=m.group(1);s=source(raw)
             if s is None:unsupported+=1;continue
@@ -90,21 +111,28 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
     records,scenes,locations,eligible,unsupported=catalog
     memory=memory_factory(root,"RealLive");model=None
     ordered=list(dict.fromkeys(id for sc in order_scenes(scenes) for id in scenes[sc]))
-    background=deque(ordered);urgent=deque();looked=set();seen=set();done=set();rejected=set();too_long=set();attempts={}
+    background=deque(ordered);urgent=deque();ahead=deque();looked=set();seen=set();done=set();rejected=set();too_long=set();expanded=set();attempts={};active_scene=None
     cached=new=errors=0;reason="";state="restoring"
     def alive():return not (ipc/"stop.json").exists() and owner_alive(owner["pid"])
     def report(s=None):
-        v=dict(schema="ia-reallive-opus-v1",profile=PROFILE,state=s or state,reason=reason,scenes=len(scenes),eligible=eligible,unique=len(records),unsupported=unsupported,cached=cached,new=new,ready=len(done),captured=len(seen),capacity_rejected=len(too_long),rejected=len(rejected),errors=errors)
+        v=dict(schema="ia-reallive-opus-v1",profile=PROFILE,revision=REVISION,state=s or state,reason=reason,scenes=len(scenes),eligible=eligible,unique=len(records),unsupported=unsupported,cached=cached,new=new,ready=len(done),captured=len(seen),capacity_rejected=len(too_long),expanded_ready=len(expanded),captured_ready=len(done&seen),captured_pending=len(seen-done-rejected-too_long),rejected=len(rejected),errors=errors)
         for p in (side/"opus.json",ipc/"progress.json"):
             try:save(p,v)
             except OSError:pass
     def usable(id,t):
         raw,s=records[id]
-        return bool(t and not quality("en",s,t) and slot(raw,t) and slot(raw,t)!=raw)
+        body=display(t)
+        # Previously rejected merely because Spanish required more bytes.
+        # Store complete valid translations rather than forcing a short one.
+        return bool(body and not quality("en",s,t) and body!=display(s))
     def publish(id,t):
         raw,s=records[id]
-        save(ipc/"results"/(id+".json"),{"id":id,"hex":slot(raw,t).hex()})
+        body=display(t);fit=slot(raw,t)
+        save(ipc/"results"/(id+".json"),{"id":id,"hex":fit.hex() if fit else "","text_hex":body.hex()})
+        if not fit:expanded.add(id)
         done.add(id)
+    def publish_reject(id,reason):
+        save(ipc/"results"/(id+".json"),{"id":id,"rejected":reason})
     def lookup(id):
         nonlocal cached,errors
         if id in looked:return
@@ -114,6 +142,7 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
             if usable(id,t):publish(id,t);cached+=1
         except Exception:errors+=1
     def capture():
+        nonlocal active_scene
         found=[]
         for p in (ipc/"requests").glob("*.json"):
             if p.stem in seen:continue
@@ -122,14 +151,22 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
             id=v.get("id")
             if id!=p.stem or id not in records or type(v.get("seq"))!=int:continue
             found.append((v["seq"],id))
+        latest=None
         for _,id in sorted(found):
             seen.add(id)
-            ahead=[id]
-            # Duplicate utterances may appear in many scenes. Only a unique
-            # location is evidence for prefetching adjacent records.
-            if len(locations[id])==1:
-                scene,pos=locations[id][0];ahead+=scenes[scene][pos+1:pos+25]
-            for item in reversed(ahead):urgent.appendleft(item)
+            urgent.appendleft(id)
+            loc=locations[id]
+            if len(loc)==1:latest=loc[0]
+            elif active_scene is not None:
+                same=[x for x in loc if x[0]==active_scene[0]]
+                if same:latest=min(same,key=lambda x:abs(x[1]-active_scene[1]))
+            if latest is not None:active_scene=latest
+        if latest is not None:
+            scene,pos=latest
+            # Actual requests never compete with an unbounded backlog of
+            # speculative requests. Refresh the active scene's lookahead.
+            ahead.clear()
+            ahead.extend(scenes[scene][pos+1:pos+65])
     try:
         report()
         # Restore only recorded cache keys; avoid 79,000 useless cache
@@ -145,13 +182,15 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
         while alive():
             capture()
             group=[]
-            while len(group)<6:
-                q=urgent if urgent else background
-                if not q:break
-                id=q.popleft()
-                if id in done or id in rejected or id in too_long or id in group:continue
-                lookup(id)
-                if id not in done:group.append(id)
+            def take(q,limit):
+                while q and len(group)<limit:
+                    id=q.popleft()
+                    if id in done or id in rejected or id in too_long or id in group:continue
+                    lookup(id)
+                    if id not in done:group.append(id)
+            # Serve visible dialogue immediately, then prepare the next
+            # lines in that scene before unrelated background stories.
+            take(urgent,4);take(ahead,6);take(urgent,6);take(background,6)
             if not group:
                 state="running";report();time.sleep(.25);continue
             texts=[records[id][1] for id in group]
@@ -174,15 +213,20 @@ def run_catalog(root,engine,side,ipc,owner,catalog,model_factory,memory_factory,
                         publish(id,chosen);new+=1
                         try:memory.put(id,"en",texts[i],chosen)
                         except Exception:errors+=1
-                    elif any(x and not quality("en",texts[i],x) for x in pool):too_long.add(id)
-                    else:rejected.add(id)
+                    elif any(x and not quality("en",texts[i],x) and display(x) is None and len(x)>1024 for x in pool):
+                        too_long.add(id);publish_reject(id,"capacity")
+                    else:
+                        rejected.add(id);publish_reject(id,"quality")
                 state="running";reason=""
             except Exception:
                 errors+=1;reason="OPUS_REINTENTO";state="model-error"
                 for id in group:
                     if id in done or id in rejected or id in too_long:continue
                     attempts[id]=attempts.get(id,0)+1
-                    if attempts[id]>=3:rejected.add(id)
+                    if attempts[id]>=3:
+                        rejected.add(id)
+                        try:publish_reject(id,"inference")
+                        except OSError:pass
                     else:urgent.append(id)
                 report();time.sleep(min(8,2**min(3,max(attempts.values(),default=1))))
             report()
@@ -222,6 +266,6 @@ def selftest(engine,model_factory,memory_factory,quality):
                 end=time.monotonic()+120
                 while t.is_alive() and not (ipc/"results"/(id+".json")).exists() and time.monotonic()<end:time.sleep(.1)
                 v=load(ipc/"results"/(id+".json"));dst=bytes.fromhex(v["hex"])
-                if len(dst)!=len(raw) or dst==raw or not dst.startswith(b'"'):fail("SELFTEST")
+                if not bytes.fromhex(v["text_hex"]) or (dst and (len(dst)!=len(raw) or dst==raw or not dst.startswith(b'"'))):fail("SELFTEST")
             finally:save(ipc/"stop.json",{"normal":True});t.join(20)
             if t.is_alive():fail("SELFTEST_STOP")

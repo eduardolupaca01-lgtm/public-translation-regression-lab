@@ -30,6 +30,14 @@ class TestRealLive(unittest.TestCase):
         self.assertIsNone(r.slot(b'"Hi"', "Demasiado largo"))
         self.assertIsNone(r.slot(raw,"Bad\ntext"))
         self.assertEqual(r.source(b'"A \\"quote\\"."'),'A "quote".')
+    def test_extended_punctuation_and_unmarked_dialogue(self):
+        raw=b'"A '+bytes.fromhex("849f") + b' song '+bytes.fromhex("81f4")+b'."'
+        self.assertEqual(r.source(raw),"A — song ♪.")
+        self.assertEqual(r.display("Una canción ♪."),b"Una cancion "+bytes.fromhex("81f4")+b".")
+        self.assertIsNone(r.display("!?"))
+        mask=bytes(range(256));scene=literal_scene(raw+r.SUFFIX,mask)
+        archive=bytearray(80000);struct.pack_into("<II",archive,0,len(archive),len(scene));archive+=scene
+        cat=r.catalogue(archive,mask);self.assertEqual(cat[3:],(1,0))
     def test_worker_cache_and_capacity(self):
         entries=[b'"Good morning, friend."',b'"I run."']
         records={r.sha(x):(x,r.source(x)) for x in entries};ids=list(records)
@@ -41,18 +49,21 @@ class TestRealLive(unittest.TestCase):
             for p in (ipc/"requests",ipc/"results"):p.mkdir(parents=True)
             mem={};quality=lambda l,s,t:None
             for warm in (False,True):
-                (ipc/"stop.json").unlink(missing_ok=True);(ipc/"results"/(ids[0]+".json")).unlink(missing_ok=True)
-                t=threading.Thread(target=r.run_catalog,args=(root,root,side,ipc,{"pid":os.getpid()},cat,lambda _:Model(),lambda *_:Memory(mem),quality,lambda m,t:[[] for _ in t]),daemon=True);t.start()
+                (ipc/"stop.json").unlink(missing_ok=True);[(ipc/"results"/(id+".json")).unlink(missing_ok=True) for id in ids]
+                t=threading.Thread(target=r.run_catalog,args=(root,root,side,ipc,{"pid":os.getpid()},cat,lambda _: (_ for _ in ()).throw(AssertionError("warm cache must not infer")) if warm else Model(),lambda *_:Memory(mem),quality,lambda m,t:[[] for _ in t]),daemon=True);t.start()
                 try:
                     end=time.monotonic()+5
                     while time.monotonic()<end:
                         try:
                             v=r.load(side/"opus.json")
-                            if v["ready"]==1 and v["capacity_rejected"]==1 and v["cached"]==int(warm):break
+                            if v["ready"]==2 and v["expanded_ready"]==1 and v["capacity_rejected"]==0 and v["cached"]==2*int(warm):break
                         except (OSError,ValueError):pass
                         time.sleep(.02)
                     else:self.fail("runtime did not publish expected state")
                     self.assertEqual(len(bytes.fromhex(r.load(ipc/"results"/(ids[0]+".json"))["hex"])),len(entries[0]))
+                    long=r.load(ipc/"results"/(ids[1]+".json"))
+                    self.assertEqual(long["hex"],"")
+                    self.assertEqual(bytes.fromhex(long["text_hex"]),b"Yo corro muy rapido.")
                 finally:r.save(ipc/"stop.json",{});t.join(5)
                 self.assertFalse(t.is_alive())
 if __name__=="__main__":unittest.main()

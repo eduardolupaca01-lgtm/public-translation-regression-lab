@@ -17,16 +17,17 @@ type wowContext struct{
 type debugEvent struct{Code,PID,TID uint32;_ uint32;Data [160]byte}
 
 type liveStatus struct{
- Schema string `json:"schema"`;Profile string `json:"profile"`;State string `json:"state"`;Status string `json:"status"`;GamePID uint32 `json:"game_pid"`
+ Schema string `json:"schema"`;Revision string `json:"revision"`;Profile string `json:"profile"`;State string `json:"state"`;Status string `json:"status"`;GamePID uint32 `json:"game_pid"`
  Verified bool `json:"native_verified"`;WorkerStarted bool `json:"worker_requested"`;Calls int `json:"captured"`;Applied int `json:"native_replacements"`;Pending int `json:"pending"`;Unsupported int `json:"unsupported"`;Failed int `json:"failed"`
+ ExpansionVerified bool `json:"native_expansion_verified"`;Expanded int `json:"native_expanded"`;ExpansionFallback int `json:"expansion_fallback"`;TargetRejected int `json:"target_rejected"`
  WindowReady bool `json:"window_ready"`;AttachState string `json:"attach_state"`;ThreadNames int `json:"thread_name_events"`;UnhandledEvents int `json:"unhandled_exceptions"`
 }
-type progress struct{Scenes,Eligible,Unique,Cached,New,Ready,Rejected,Errors int;CapacityRejected int `json:"capacity_rejected"`;State,Reason string}
+type progress struct{Scenes,Eligible,Unique,Cached,New,Ready,Rejected,Errors int;CapacityRejected int `json:"capacity_rejected"`;ExpandedReady int `json:"expanded_ready"`;CapturedReady int `json:"captured_ready"`;CapturedPending int `json:"captured_pending"`;State,Reason string}
 type debugger struct{
  handle uintptr;pid,base uint32;ipc,folder,root string
  status liveStatus;progress progress;lastProgress,lastReport time.Time
  initial,wxinitial,disabled bool
- requested,pending,applied map[string]bool;catalog map[string]bool;catalogCheck time.Time
+ requested,pending,applied map[string]bool;rejected,fallback,expandedApplied map[string]bool;expansions map[uint32]expansion;expansionDisabled bool;lastWait time.Time;catalog map[string]bool;catalogCheck time.Time
 }
 func getContext(h uintptr)(wowContext,bool){
  c:=wowContext{Flags:0x10017} // CONTROL | INTEGER | DEBUG_REGISTERS
@@ -120,36 +121,67 @@ func(d *debugger) privateSpan(addr uint32)int{
  if n!=unsafe.Sizeof(m)||m.State!=0x1000||m.Type!=0x20000||m.Protect!=4||uintptr(addr)<m.Base||uintptr(addr)-m.Base>=m.RegionSize{return 0}
  rem:=m.RegionSize-(uintptr(addr)-m.Base);if rem>uintptr(maxSource+len(suffix)){rem=uintptr(maxSource+len(suffix))};return int(rem)
 }
-func(d *debugger) enter(c *wowContext){
- if d.disabled||d.catalog==nil||c.Eax&255!=0x22||c.Edi>0xffffffd0{return}
+// Update counts by unique verified source, not debugger event count.
+func(d *debugger) appliedText(id string,expanded bool){
+ delete(d.pending,id);d.status.Pending=len(d.pending)
+ if !d.applied[id]{d.applied[id]=true;d.status.Applied++}
+ if expanded{
+  if d.expandedApplied==nil{d.expandedApplied=map[string]bool{}}
+  if !d.expandedApplied[id]{d.expandedApplied[id]=true;d.status.Expanded++}
+ }
+ d.status.Status="Espanol en texto nativo"
+}
+func(d *debugger) rejectText(id string){
+ if d.rejected==nil{d.rejected=map[string]bool{}}
+ if !d.rejected[id]{d.rejected[id]=true;d.status.TargetRejected++}
+ delete(d.pending,id);d.status.Pending=len(d.pending)
+}
+func(d *debugger) enter(tid uint32,h uintptr,c *wowContext)bool{
+ if d.disabled||d.catalog==nil||c.Eax&255!=0x22||c.Edi>0xffffffd0||c.Esi!=c.Edi+0x20{return false}
  pc:=d.read(c.Esi,4);q:=d.read(c.Edi+0x24,4)
- if len(pc)!=4||len(q)!=4||binary.LittleEndian.Uint32(pc)!=c.Edx||binary.LittleEndian.Uint32(q)!=0{return}
- span:=d.privateSpan(c.Edx);if span<12{return}
+ if len(pc)!=4||len(q)!=4||binary.LittleEndian.Uint32(pc)!=c.Edx||binary.LittleEndian.Uint32(q)!=0{return false}
+ span:=d.privateSpan(c.Edx);if span<12{return false}
  b:=d.read(c.Edx,span);raw:=sourceSlot(b)
- if raw==nil{return}
+ if raw==nil{return false}
  id:=key(raw)
- if !d.catalog[id]{return}
- if !d.requested[id]{
-  if !jsonFile(filepath.Join(d.ipc,"requests",id+".json"),map[string]any{"id":id,"seq":d.status.Calls+1}){return}
+ if !d.catalog[id]||d.rejected[id]{return false}
+ fresh:=!d.requested[id]
+ if fresh{
+  if !jsonFile(filepath.Join(d.ipc,"requests",id+".json"),map[string]any{"id":id,"seq":d.status.Calls+1}){return false}
   d.requested[id]=true;d.status.Calls++
  }
- var v struct{ID,Hex string}
- if !readJSON(filepath.Join(d.ipc,"results",id+".json"),maxSource*2+512,&v)||v.ID!=id{
-  d.pending[id]=true;d.status.Pending=len(d.pending);return
+ var v struct{ID,Hex string;TextHex string `json:"text_hex"`;Rejected string `json:"rejected"`}
+ path:=filepath.Join(d.ipc,"results",id+".json")
+ ready:=func()bool{return readJSON(path,maxSource*4+512,&v)&&v.ID==id}
+ found:=ready()
+ // Brief foreground opportunity only after OPUS is already producing
+ // results. Never gate startup or freeze a scene waiting for the model.
+ if !found&&fresh&&d.progress.State=="running"&&d.progress.Ready>0&&time.Since(d.lastWait)>time.Second{
+  d.lastWait=time.Now();deadline:=d.lastWait.Add(150*time.Millisecond)
+  for time.Now().Before(deadline){time.Sleep(25*time.Millisecond);if ready(){found=true;break}}
  }
+ if !found{
+  d.pending[id]=true;d.status.Pending=len(d.pending);return false
+ }
+ if v.Rejected!=""{d.rejectText(id);return false}
  target,e:=hex.DecodeString(v.Hex)
- if e!=nil||!validSlot(raw,target){d.status.Unsupported++;return}
- // All debuggee threads are stopped for this event. The interpreter's
- // pointer and command address stay unchanged. Restore on a short write.
- if !bytes.Equal(d.read(c.Edx,len(raw)+len(suffix)),b[:len(raw)+len(suffix)]){return}
+ body,err:=hex.DecodeString(v.TextHex)
+ if e!=nil||err!=nil||!validText(body){d.rejectText(id);d.status.Unsupported++;return false}
+ if !bytes.Equal(d.read(c.Edx,len(raw)+len(suffix)),b[:len(raw)+len(suffix)]){return false}
+ if len(target)==0{
+  if d.beginExpansion(tid,h,c,id,raw,body){return true}
+  if d.fallback==nil{d.fallback=map[string]bool{}}
+  if !d.fallback[id]{d.fallback[id]=true;d.status.ExpansionFallback++}
+  d.rejectText(id);return false
+ }
+ if !validSlot(raw,target){d.rejectText(id);d.status.Unsupported++;return false}
+ // All debuggee threads are stopped. Preserve every scene offset.
  if !d.write(c.Edx,target){
   d.status.Failed++;d.disabled=true
   if !d.write(c.Edx,raw){d.status.Status="Error de restauracion en memoria"}else{d.status.Status="Escritura no verificada; original conservado"}
-  return
+  return false
  }
- delete(d.pending,id);d.status.Pending=len(d.pending)
- if !d.applied[id]{d.applied[id]=true;d.status.Applied++}
- d.status.Status="Espanol en texto nativo"
+ d.appliedText(id,false);return false
 }
 func firstChance(e debugEvent)bool{
  return e.Code==1&&binary.LittleEndian.Uint32(e.Data[152:156])==1
@@ -169,7 +201,8 @@ func(d *debugger) step(e debugEvent)uintptr{
  switch e.Code{
  case 3:
   base:=binary.LittleEndian.Uint64(e.Data[24:32]);if base<=0xffffffff{d.base=uint32(base)}
-  d.status.Verified=d.verify();if d.status.Verified&&!d.arm(e.TID){d.status.Failed++}
+  d.status.Verified=d.verify();d.status.ExpansionVerified=d.verifyExpansion();if d.status.Verified&&!d.arm(e.TID){d.status.Failed++}
+ case 4:delete(d.expansions,e.TID)
  case 2:if d.status.Verified&&!d.arm(e.TID){d.status.Failed++}
  case 1:
   code:=binary.LittleEndian.Uint32(e.Data[:4])
@@ -185,9 +218,28 @@ func(d *debugger) step(e debugEvent)uintptr{
    if ok&&c.Eip==d.base+hookRVA&&c.DR6&1!=0{
     // Do not suppress somebody else's simultaneous breakpoint.
     if c.DR6&0xe!=0{return unhandledEvent}
-    d.enter(&c);c.EFlags|=0x10000;c.DR6&^=1
-    if setContext(h,&c){return continueEvent}
-    d.status.Failed++;c.DR7&^=3;if setContext(h,&c){return continueEvent}
+    p,inFlight:=d.expansions[e.TID]
+    handled,expanded:=false,false
+    begun:=false
+    if inFlight{handled,expanded=d.expansionReturn(e.TID,&c)}else{begun=d.enter(e.TID,h,&c)}
+    c.EFlags|=0x10000;c.DR6&^=1
+    if setContext(h,&c)||(c.Flags==0x1003f&&func()bool{c.Flags=0x10017;return setContext(h,&c)}()){
+     if handled{
+      if expanded{d.appliedText(p.id,true)}else if _,still:=d.expansions[e.TID];!still{d.rejectText(p.id)}
+     }
+     return continueEvent
+    }
+    d.status.Failed++
+    if begun{
+     // Allocation has not been run: cancel the synthetic call entirely.
+     p=d.expansions[e.TID];delete(d.expansions,e.TID)
+     d.write(p.frameAddr,p.frameOld);d.expansionDisabled=true;d.status.ExpansionFallback++;d.rejectText(p.id)
+     c=d.resumeExpansion(p,false);c.Flags=0x10017
+     if setContext(h,&c){return continueEvent}
+    }
+    // Never disarm our return breakpoint in the middle of a native call.
+    if inFlight{return unhandledEvent}
+    c.DR7&^=3;if setContext(h,&c){return continueEvent}
    }
   }
   d.status.UnhandledEvents++;return unhandledEvent
@@ -221,7 +273,7 @@ func (d *debugger) attachRunningGame(g gameProcess,idle func())string{
    if !processRunning(g.handle){return "game-exited"}
    // An unexpected debug API failure is reported, not retried on the
    // game or its launcher. Windows owns event handles.
-   d.status.Failed++;d.disarmThreads()
+   d.status.Failed++;if len(d.expansions)>0{continue};d.disarmThreads()
    kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "event-error"
   }
   code:=uintptr(continueEvent)
@@ -238,7 +290,7 @@ func (d *debugger) attachRunningGame(g gameProcess,idle func())string{
    kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "event-error"
   }
   if e.Code==5&&e.PID==g.pid{return "game-exited"}
-  if e.Code==1&&(!d.status.Verified||d.disabled)&&(d.initial||d.wxinitial){
+  if e.Code==1&&len(d.expansions)==0&&(!d.status.Verified||d.disabled)&&(d.initial||d.wxinitial){
    d.disarmThreads()
    if ok,_,_:=kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));ok!=0{return "signature-unverified"}
    // If Windows cannot detach yet, continue normal events without hooks.
@@ -274,9 +326,9 @@ func(d *debugger) disarmThreads(){
 }
 func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  game:=filepath.Join(root,rc.GameEXE);d.root=root
- d.status=liveStatus{Schema:"ia-reallive-live-v1",Profile:profile,State:"starting",Status:"Juego iniciando normalmente",AttachState:"not-attempted"}
+ d.status=liveStatus{Schema:"ia-reallive-live-v1",Revision:revision,Profile:profile,State:"starting",Status:"Juego iniciando normalmente",AttachState:"not-attempted"}
  start:=time.Now()
- session:=map[string]any{"schema":"ia-reallive-session-v1","state":"starting","profile":profile,"started_unix":start.Unix(),"window_ready":false}
+ session:=map[string]any{"schema":"ia-reallive-session-v1","state":"starting","profile":profile,"revision":revision,"started_unix":start.Unix(),"window_ready":false}
  report:=func(){jsonFile(filepath.Join(d.folder,"session.json"),session);d.report()}
  list,e:=processList();if e!=nil{return fmt.Errorf("IA_REALLIVE_LISTA_PROCESOS")}
  for _,p:=range list{if p.name=="SiglusEngine_Steam.exe"{h:=openProcess(p.pid,queryProcess);if h!=0{same:=regularSameFile(processImage(h),game);closeHandle(h);if same{return fmt.Errorf("IA_REALLIVE_JUEGO_ABIERTO")}}}}

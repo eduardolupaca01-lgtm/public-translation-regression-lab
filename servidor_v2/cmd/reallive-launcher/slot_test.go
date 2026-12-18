@@ -10,3 +10,13 @@ func TestREALLIVESlot(t *testing.T){
  dst[len(dst)-1]='#';if validSlot(src,dst){t.Fatal("command padding accepted")}
  if sourceSlot([]byte(`"unknown"`))!=nil{t.Fatal("missing suffix accepted")}
 }
+
+func TestREALLIVEExpandedText(t *testing.T){
+ if !validText([]byte("Una traduccion mas larga que el original.")){t.Fatal("long valid text rejected")}
+ if !validText(append([]byte("Musica "),0x81,0xf4)){t.Fatal("music glyph rejected")}
+ for _,bad:=range [][]byte{nil,[]byte("!?"),[]byte("Hello\x00world"),[]byte("Line\nnext"),{0x82,0xa0,'A'}}{
+  if validText(bad){t.Fatalf("unsafe text accepted: %q",bad)}
+ }
+ raw:=append([]byte(`"Song `),0x81,0xf4,'"')
+ if !bytes.Equal(sourceSlot(append(append([]byte{},raw...),suffix...)),raw){t.Fatal("verified punctuation rejected")}
+}
