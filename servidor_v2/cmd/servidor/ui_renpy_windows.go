@@ -33,7 +33,7 @@ func iaRefreshRenpy(ui *iaUI){
  }
 }
 func iaRefreshEngineMenu(ui *iaUI) {
-    for _,handle:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn,ui.bgiBtn,ui.softpalBtn,ui.catBtn,ui.qlieBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn}{
+    for _,handle:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn,ui.bgiBtn,ui.softpalBtn,ui.catBtn,ui.qlieBtn,ui.magesBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn}{
         if handle==0{continue}
         iaShowWindow.Call(handle,5)
         iaInvalidateRect.Call(handle,0,1)
@@ -59,6 +59,7 @@ func iaSwitchProgram(ui *iaUI,section int){
     ui.softpalActive=section==10
     ui.catActive=section==11
     ui.qlieActive=section==12
+    ui.magesActive=section==13
     show:=func(h uintptr,visible bool){
         if h==0{return}
         v:=uintptr(0)
@@ -78,6 +79,7 @@ func iaSwitchProgram(ui *iaUI,section int){
     for _,h:=range []uintptr{ui.softpalInfo,ui.softpalInput,ui.softpalBrowse,ui.softpalInstall,ui.softpalCheck,ui.softpalRestore,ui.softpalLogs,ui.softpalStatus}{show(h,section==10)}
     for _,h:=range []uintptr{ui.catInfo,ui.catInput,ui.catBrowse,ui.catInstall,ui.catCheck,ui.catRestore,ui.catLogs,ui.catStatus}{show(h,section==11)}
     for _,h:=range []uintptr{ui.qlieInfo,ui.qlieInput,ui.qlieBrowse,ui.qlieInstall,ui.qlieCheck,ui.qlieLogs,ui.qlieStatus}{show(h,section==12)}
+    for _,h:=range []uintptr{ui.magesInfo,ui.magesInput,ui.magesBrowse,ui.magesInstall,ui.magesCheck,ui.magesLogs,ui.magesStatus}{show(h,section==13)}
     if ui.sectionLabel!=0{iaSet(ui.sectionLabel,iaEngineSectionName(section))}
     iaRefreshEngineMenu(ui)
     iaRefreshRPGActions(ui)
@@ -93,7 +95,8 @@ func iaSwitchProgram(ui *iaUI,section int){
     iaRefreshSoftpal(ui)
     iaRefreshCat(ui)
     iaRefreshQLIE(ui)
-    for _,h:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn,ui.bgiBtn,ui.softpalBtn,ui.catBtn,ui.qlieBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn,ui.hwnd}{
+    iaRefreshMAGES(ui)
+    for _,h:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn,ui.bgiBtn,ui.softpalBtn,ui.catBtn,ui.qlieBtn,ui.magesBtn,ui.renpyBtn,ui.rpgBtn,ui.webBtn,ui.godotBtn,ui.unityRABtn,ui.flashBtn,ui.srpgBtn,ui.moreEnginesBtn,ui.hwnd}{
         if h!=0{iaInvalidateRect.Call(h,0,1)}
     }
 }
