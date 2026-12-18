@@ -2,7 +2,7 @@ package main
 
 import("bytes";"crypto/sha256";"encoding/hex")
 const profile="reallive-quoted-slot-v1"
-const revision="native-choices-v4"
+const revision="native-parser-choices-v5"
 const maxSource=1024
 var suffix=[]byte{'#',0,3,0x11,0,0,0,0}
 // Exact verified command boundaries. These bytes always remain intact.
@@ -35,6 +35,22 @@ func choiceSource(b []byte)bool{
   if c>='A'&&c<='Z'||c>='a'&&c<='z'{letter=true}
  }
  return letter
+}
+// The selection parser strips literal quotes and escapes. This inversion
+// is used solely to verify the exact original script bytes; never write
+// this reconstructed literal into the script.
+func choiceLiteral(raw []byte)[]byte{
+ if !choiceSource(raw){return nil}
+ b:=[]byte{'"'}
+ for i:=0;i<len(raw)-1;i++{
+  x:=raw[i]
+  if x>=128{b=append(b,x,raw[i+1]);i++;continue}
+  if x=='"'||x=='\\'{b=append(b,'\\')}
+  b=append(b,x)
+ }
+ b=append(b,'"')
+ if len(b)>maxSource{return nil}
+ return b
 }
 func choiceTarget(b []byte)bool{return validText(b)&&!bytes.ContainsAny(b,"#\\")}
 func key(b []byte)string{v:=sha256.Sum256(b);return hex.EncodeToString(v[:])}

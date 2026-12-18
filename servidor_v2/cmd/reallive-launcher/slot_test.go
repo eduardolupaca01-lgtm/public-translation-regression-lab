@@ -31,3 +31,16 @@ func TestREALLIVEChoicesAndBoundaries(t *testing.T){
  if choiceKey(body)==key(body){t.Fatal("choice role collision")}
  if !choiceTarget([]byte("Elige otro camino"))||choiceTarget([]byte("###PRINT option"))||choiceTarget([]byte("Bad\\command")){t.Fatal("choice output guard")}
 }
+
+func TestREALLIVEChoiceLiteralRoundTrip(t *testing.T){
+ for _,v:=range []struct{raw,want []byte}{
+  {[]byte("Choose a path\x00"),[]byte(`"Choose a path"`)},
+  {[]byte("A \"quote\" and \\ path\x00"),[]byte(`"A \"quote\" and \\ path"`)},
+  {[]byte{'A',0x81,0xf4,0},[]byte{'"','A',0x81,0xf4,'"'}},
+ }{
+  if got:=choiceLiteral(v.raw);!bytes.Equal(got,v.want){t.Fatalf("literal: %x != %x",got,v.want)}
+ }
+ for _,bad:=range [][]byte{[]byte("A"),[]byte("A\x00B\x00"),[]byte("A\nB\x00")}{
+  if choiceLiteral(bad)!=nil{t.Fatal("invalid literal accepted")}
+ }
+}

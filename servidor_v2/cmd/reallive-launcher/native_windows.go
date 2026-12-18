@@ -21,6 +21,7 @@ type liveStatus struct{
  Verified bool `json:"native_verified"`;WorkerStarted bool `json:"worker_requested"`;Calls int `json:"captured"`;Applied int `json:"native_replacements"`;Pending int `json:"pending"`;Unsupported int `json:"unsupported"`;Failed int `json:"failed"`
  ExpansionVerified bool `json:"native_expansion_verified"`;Expanded int `json:"native_expanded"`;ExpansionFallback int `json:"expansion_fallback"`;TargetRejected int `json:"target_rejected"`
  ChoiceHits int `json:"choice_breakpoint_hits"`;ChoiceGuards int `json:"choice_guard_skipped"`;ChoiceUnknown int `json:"choice_uncatalogued"`;ChoiceLastGuard string `json:"choice_last_guard"`;ChoiceArmConflicts int `json:"choice_slot_conflicts"`
+ ChoiceArmVerified int `json:"choice_arm_verified"`;ChoiceCountPass int `json:"choice_count_pass"`;ChoiceMenuMain int `json:"choice_menu_main"`;ChoiceMenuOther int `json:"choice_menu_other"`;ChoiceMenuWindow int `json:"choice_menu_window"`
  ChoiceVerified bool `json:"native_choices_verified"`;ChoiceCaptured int `json:"choice_captured"`;ChoiceApplied int `json:"choice_applied"`;ChoicePending int `json:"choice_pending"`;ChoiceFallback int `json:"choice_fallback"`
  WindowReady bool `json:"window_ready"`;AttachState string `json:"attach_state"`;ThreadNames int `json:"thread_name_events"`;UnhandledEvents int `json:"unhandled_exceptions"`
 }
@@ -32,7 +33,7 @@ type debugger struct{
  status liveStatus;progress progress;lastProgress,lastReport time.Time
  initial,wxinitial,disabled bool
  requested,pending,applied map[string]bool;rejected,fallback,expandedApplied map[string]bool;expansions map[uint32]expansion;expansionDisabled bool;lastWait time.Time;catalog map[string]bool;catalogCheck time.Time
- choiceScratch map[uint32]uint32;choiceCopies map[uint32]choiceCopy;choiceRequests,choiceApplied,choiceFailed map[string]bool
+ choiceRequests,choiceApplied,choiceFailed map[string]bool
  warm map[string]translationResult;warmChecked bool
 }
 func getContext(h uintptr)(wowContext,bool){
@@ -118,8 +119,12 @@ func(d *debugger) arm(tid uint32)bool{
  c.DR[0]=d.base+hookRVA;c.DR7=(c.DR7&^uint32(0x000f0003))|1;c.DR6&^=1
  if d.status.ChoiceVerified&&c.DR7&12==0{
   c.DR[1]=d.base+choiceRVA;c.DR7=(c.DR7&^uint32(0x00f0000c))|4;c.DR6&^=2
- }else if d.status.ChoiceVerified&&c.DR[1]!=d.base+choiceRVA&&c.DR[1]!=d.base+choiceLengthRVA{d.status.ChoiceArmConflicts++}
- return setContext(h,&c)
+ }else if d.status.ChoiceVerified&&c.DR[1]!=d.base+choiceRVA{d.status.ChoiceArmConflicts++}
+ if !setContext(h,&c){return false}
+ if d.status.ChoiceVerified&&c.DR[1]==d.base+choiceRVA&&c.DR7&12!=0{
+  if actual,ok:=getContext(h);ok&&actual.DR[1]==d.base+choiceRVA&&actual.DR7&12!=0{d.status.ChoiceArmVerified++}
+ }
+ return true
 }
 // MEMORY_BASIC_INFORMATION for the 64-bit supervisor. Never change page
 // protections or write executable/mapped data, even if the text matches.
@@ -227,7 +232,7 @@ func(d *debugger) step(e debugEvent)uintptr{
  case 3:
   base:=binary.LittleEndian.Uint64(e.Data[24:32]);if base<=0xffffffff{d.base=uint32(base)}
   d.status.Verified=d.verify();d.status.ExpansionVerified=d.verifyExpansion();d.status.ChoiceVerified=d.verifyChoices();if d.status.Verified&&!d.arm(e.TID){d.status.Failed++}
- case 4:delete(d.expansions,e.TID);delete(d.choiceCopies,e.TID)
+ case 4:delete(d.expansions,e.TID)
  case 2:if d.status.Verified&&!d.arm(e.TID){d.status.Failed++}
  case 1:
   code:=binary.LittleEndian.Uint32(e.Data[:4])
@@ -240,30 +245,27 @@ func(d *debugger) step(e debugEvent)uintptr{
   if d.status.Verified&&(code==0x80000004||code==0x4000001e){
    h:=thread(e.TID);if h==0{return unhandledEvent};defer closeHandle(h)
    c,ok:=getContext(h)
-   if ok&&d.status.ChoiceVerified&&c.DR6&2!=0&&c.DR[1]==c.Eip&&(c.Eip==d.base+choiceRVA||c.Eip==d.base+choiceLengthRVA){
+   if ok&&d.status.ChoiceVerified&&c.DR6&2!=0&&c.DR[1]==c.Eip&&c.Eip==d.base+choiceRVA{
     if c.DR6&0xd!=0{return unhandledEvent}
     original:=c
-    var p choiceCopy;var begun,finished bool
-    if c.Eip==d.base+choiceRVA{
-     p,begun=d.choiceEnter(e.TID,&c)
-    }else{
-     if saved,exists:=d.choiceCopies[e.TID];exists{p=saved;finished=d.choiceFinish(p,&c)}
-     delete(d.choiceCopies,e.TID);c.DR[1]=d.base+choiceRVA
-    }
+    p,edited:=d.choiceEnter(&c)
     c.EFlags|=0x10000;c.DR6&^=2
     if setContext(h,&c){
-     if begun{if d.choiceCopies==nil{d.choiceCopies=map[uint32]choiceCopy{}};d.choiceCopies[e.TID]=p}
-     if finished{
+     if edited{
       if d.choiceApplied==nil{d.choiceApplied=map[string]bool{}}
       if !d.choiceApplied[p.id]{d.choiceApplied[p.id]=true;d.status.ChoiceApplied++}
       d.appliedText(p.id,false)
-     }else if !begun&&p.id!=""{d.choiceFallback(p.id)}
+     }
      return continueEvent
     }
-    // On failure, resume the unmodified copy or its normal metadata
-    // instruction. Both paths have a capacity of at least the old length.
-    d.status.Failed++;if p.id!=""{d.choiceFallback(p.id)}
-    original.EFlags|=0x10000;original.DR6&^=2;original.DR[1]=d.base+choiceRVA
+    // If register commit fails, restore the parser's original bytes
+    // before resuming its original instruction and original length.
+    d.status.Failed++
+    if edited{
+     if !d.rollbackChoice(p){d.disabled=true;return unhandledEvent}
+     d.choiceFallback(p.id)
+    }
+    original.EFlags|=0x10000;original.DR6&^=2
     if setContext(h,&original){return continueEvent}
     original.DR7&^=12;if setContext(h,&original){return continueEvent}
     return unhandledEvent
@@ -326,7 +328,7 @@ func (d *debugger) attachRunningGame(g gameProcess,idle func())string{
    if !processRunning(g.handle){return "game-exited"}
    // An unexpected debug API failure is reported, not retried on the
    // game or its launcher. Windows owns event handles.
-   d.status.Failed++;if len(d.expansions)>0||len(d.choiceCopies)>0{continue};d.disarmThreads()
+   d.status.Failed++;if len(d.expansions)>0{continue};d.disarmThreads()
    kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "event-error"
   }
   code:=uintptr(continueEvent)
@@ -343,7 +345,7 @@ func (d *debugger) attachRunningGame(g gameProcess,idle func())string{
    kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));return "event-error"
   }
   if e.Code==5&&e.PID==g.pid{return "game-exited"}
-  if e.Code==1&&len(d.expansions)==0&&len(d.choiceCopies)==0&&(!d.status.Verified||d.disabled)&&(d.initial||d.wxinitial){
+  if e.Code==1&&len(d.expansions)==0&&(!d.status.Verified||d.disabled)&&(d.initial||d.wxinitial){
    d.disarmThreads()
    if ok,_,_:=kernel32.NewProc("DebugActiveProcessStop").Call(uintptr(g.pid));ok!=0{return "signature-unverified"}
    // If Windows cannot detach yet, continue normal events without hooks.
@@ -366,7 +368,7 @@ func(d *debugger) disarmThreads(){
     if uint32(suspended)!=0xffffffff{
      if c,ok:=getContext(h);ok{
       if c.DR[0]==d.base+hookRVA{c.DR7&^=3;c.DR[0]=0;c.DR6&^=1}
-      if c.DR[1]==d.base+choiceRVA||c.DR[1]==d.base+choiceLengthRVA{c.DR7&^=12;c.DR[1]=0;c.DR6&^=2}
+      if c.DR[1]==d.base+choiceRVA{c.DR7&^=12;c.DR[1]=0;c.DR6&^=2}
       setContext(h,&c)
      }
      kernel32.NewProc("ResumeThread").Call(h)
@@ -396,7 +398,7 @@ func debugGame(root string,rc install,d *debugger,startWorker func()error)error{
  idle:=func(){
   if !d.warmChecked{
    d.warmChecked=true;var w warmResults
-   if readJSON(filepath.Join(d.folder,"cache","native-ready-v4.json"),64<<20,&w)&&w.Revision==revision&&w.GameSHA==exeSHA&&len(w.Results)<=100000{d.warm=w.Results}
+   if readJSON(filepath.Join(d.folder,"cache","native-ready-v4.json"),64<<20,&w)&&(w.Revision==revision||w.Revision=="native-choices-v4")&&w.GameSHA==exeSHA&&len(w.Results)<=100000{d.warm=w.Results}
   }
   if d.catalog==nil&&time.Since(d.catalogCheck)>500*time.Millisecond{
    d.catalogCheck=time.Now()

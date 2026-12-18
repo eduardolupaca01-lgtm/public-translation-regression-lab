@@ -6,7 +6,7 @@ import hashlib, json, os, re, struct, time, unicodedata
 from mages_runtime import good_file, load, save, owner_alive
 
 PROFILE="reallive-quoted-slot-v1"
-REVISION="native-choices-v4"
+REVISION="native-parser-choices-v5"
 # NeuralOPUS.translate_many has a hard upper bound of six inputs.
 OPUS_BATCH_LIMIT=6
 # Only punctuation and fullwidth Latin glyphs observed in verified dialogue.
