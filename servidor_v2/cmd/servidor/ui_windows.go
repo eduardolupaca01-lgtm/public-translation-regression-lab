@@ -44,6 +44,7 @@ const(
     iaWMCatDone=0x8010
     iaWMQLIEDone=0x8011
     iaWMMAGESDone=0x8012
+    iaWMREALLIVEDone=0x8013
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -110,6 +111,10 @@ const(
     iaCmdMAGESBrowse=177
     iaCmdMAGESInstall=178
     iaCmdMAGESStatus=179
+    iaCmdMenuREALLIVE=315
+    iaCmdREALLIVEBrowse=180
+    iaCmdREALLIVEInstall=181
+    iaCmdREALLIVEStatus=182
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -233,6 +238,10 @@ type iaUI struct{
     magesActive,magesReady,magesInstalled bool
     magesInfo,magesInput,magesBrowse,magesInstall,magesCheck,magesLogs,magesStatus uintptr
     magesFile,magesLogText,magesResult string
+    realliveBtn uintptr
+    realliveActive,realliveReady,realliveInstalled bool
+    realliveInfo,realliveInput,realliveBrowse,realliveInstall,realliveCheck,realliveLogs,realliveStatus uintptr
+    realliveFile,realliveLogText,realliveResult string
     softpalBtn uintptr
     softpalActive bool
     softpalReady,softpalInstalled bool
@@ -272,7 +281,7 @@ var iaCurrentUI iaUI
 
 // The first five engines stay visible. The + control expands the independent
 // Flash, SRPG and SIGLUS pages; it never routes to RPG or to another engine.
-var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS","VISUAL NOVEL","BGI","SOFTPAL","CATSYSTEM2","QLIE","MAGES"}
+var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS","VISUAL NOVEL","BGI","SOFTPAL","CATSYSTEM2","QLIE","MAGES","REALLIVE"}
 
 type iaEngineMenuItem struct {
     Label string
@@ -292,6 +301,7 @@ func iaEngineMenuLayout() []iaEngineMenuItem {
         {Label:"CATSYSTEM2",X:20,Y:407,Width:160,Height:54,Command:iaCmdMenuCat},
         {Label:"QLIE",X:20,Y:477,Width:160,Height:54,Command:iaCmdMenuQLIE},
         {Label:"MAGES",X:20,Y:547,Width:160,Height:54,Command:iaCmdMenuMAGES},
+        {Label:"REALLIVE",X:20,Y:617,Width:160,Height:54,Command:iaCmdMenuREALLIVE},
         {Label:"REN'PY",X:200,Y:127,Width:160,Height:54,Command:iaCmdMenuRenpy},
         {Label:"RPG",X:200,Y:197,Width:160,Height:54,Command:iaCmdMenuRPG},
         {Label:"WEB",X:200,Y:267,Width:160,Height:54,Command:iaCmdMenuWEB},
@@ -495,7 +505,7 @@ func iaChooseFile(owner uintptr,filter []uint16,caption string)(selected string,
 // Keep action availability independent from control captions. In particular,
  // a recognized offline-only layout must never dispatch the normal installer.
 func iaRPGActionAllowed(ui *iaUI,command int)bool{
-    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.flashActive||ui.srpgActive||ui.siglusActive||ui.visualNovelActive||ui.bgiActive||ui.softpalActive||ui.catActive||ui.qlieActive||ui.magesActive||ui.gameFile==""{return false}
+    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.flashActive||ui.srpgActive||ui.siglusActive||ui.visualNovelActive||ui.bgiActive||ui.softpalActive||ui.catActive||ui.qlieActive||ui.magesActive||ui.realliveActive||ui.gameFile==""{return false}
     if ui.jsonPilot{
         switch command{
         case iaCmdInstall,iaCmdJSONCopy:return !ui.jsonRecovery
@@ -732,6 +742,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.catBtn{iaSwitchProgram(ui,11)}
         case iaCmdMenuMAGES:
             if lparam==ui.magesBtn{iaSwitchProgram(ui,13)}
+        case iaCmdMenuREALLIVE:
+            if lparam==ui.realliveBtn{iaSwitchProgram(ui,14)}
         case iaCmdMenuQLIE:
             if lparam==ui.qlieBtn{iaSwitchProgram(ui,12)}
         case iaCmdMenuSoftpal:
@@ -774,6 +786,12 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.magesInstall{iaMAGESStart(ui)}
         case iaCmdMAGESStatus:
             if lparam==ui.magesCheck&&ui.magesActive{iaMAGESStatus(ui)}
+        case iaCmdREALLIVEBrowse:
+            if lparam==ui.realliveBrowse&&ui.realliveActive&&!ui.busy{iaREALLIVESelect(ui)}
+        case iaCmdREALLIVEInstall:
+            if lparam==ui.realliveInstall{iaREALLIVEStart(ui)}
+        case iaCmdREALLIVEStatus:
+            if lparam==ui.realliveCheck&&ui.realliveActive{iaREALLIVEStatus(ui)}
         case iaCmdSoftpalBrowse:
             if lparam==ui.softpalBrowse&&ui.softpalActive&&!ui.busy{iaSoftpalSelect(ui)}
         case iaCmdSoftpalStatus:
@@ -839,7 +857,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdWebInstall:
             if lparam==ui.webInstall&&iaWebActionAllowed(ui){iaWebInstallAction()}
         case iaCmdBrowse:
-            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.flashActive || ui.srpgActive || ui.siglusActive || ui.visualNovelActive||ui.bgiActive||ui.softpalActive||ui.catActive||ui.qlieActive||ui.magesActive{return 0}
+            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.flashActive || ui.srpgActive || ui.siglusActive || ui.visualNovelActive||ui.bgiActive||ui.softpalActive||ui.catActive||ui.qlieActive||ui.magesActive||ui.realliveActive{return 0}
             file,err:=iaSelectFile(hwnd)
             if err!=nil{
                 iaLog("[IA_SELECTOR_ERROR] "+err.Error())
@@ -937,6 +955,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
                     if err:=iaQLIECopyDiagnostic(ui,hwnd);err!=nil{iaQLIELog(ui,"[IA_QLIE_COPIAR_ERROR]")}else{iaSet(ui.qlieStatus,"Diagnóstico QLIE copiado.")}
                 }else if ui.magesActive{
                     if err:=iaMAGESCopyDiagnostic(ui,hwnd);err!=nil{iaMAGESLog(ui,"[IA_MAGES_COPIAR_ERROR]")}else{iaSet(ui.magesStatus,"Diagnóstico MAGES copiado.")}
+                }else if ui.realliveActive{
+                    if err:=iaREALLIVECopyDiagnostic(ui,hwnd);err!=nil{iaREALLIVELog(ui,"[IA_REALLIVE_COPIAR_ERROR]")}else{iaSet(ui.realliveStatus,"Diagnóstico REALLIVE copiado.")}
                 }else if ui.catActive{
                     if err:=iaCatCopyDiagnostic(ui,hwnd);err!=nil{iaCatLog(ui,"[IA_CATSYSTEM2_COPIAR_ERROR]")}else{iaSet(ui.catStatus,"Diagnóstico CatSystem2 copiado.")}
                 }else if ui.softpalActive{
@@ -983,6 +1003,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         iaQLIEFinish(ui);return 0
     case iaWMMAGESDone:
         iaMAGESFinish(ui);return 0
+    case iaWMREALLIVEDone:
+        iaREALLIVEFinish(ui);return 0
     case iaWMSoftpalDone:
         iaSoftpalFinish(ui)
         return 0
@@ -1089,6 +1111,7 @@ func iaCreateEngineMenu(ui *iaUI) {
         case "CATSYSTEM2":ui.catBtn=handle
         case "QLIE":ui.qlieBtn=handle
         case "MAGES":ui.magesBtn=handle
+        case "REALLIVE":ui.realliveBtn=handle
         case "REN'PY":ui.renpyBtn=handle
         case "RPG":ui.rpgBtn=handle
         case "WEB":ui.webBtn=handle
@@ -1153,9 +1176,10 @@ func runUI(){
     iaCreateCatControls(ui)
     iaCreateQLIEControls(ui)
     iaCreateMAGESControls(ui)
+    iaCreateREALLIVEControls(ui)
     iaRefreshEngineMenu(ui)
     iaSwitchSection(ui,false)
-    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG, SIGLUS, Visual Novel Maker y BGI / Ethornell. SoftPAL motor 11 CatSystem2 motor 12 y QLIE motor 13 y MAGES motor 14. Menú de dos columnas; cada motor conserva su página independiente.")
+    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG, SIGLUS, Visual Novel Maker y BGI / Ethornell. SoftPAL motor 11 CatSystem2 motor 12 y QLIE motor 13 y MAGES motor 14 y REALLIVE motor 15. Menú de dos columnas; cada motor conserva su página independiente.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
     var msg iaMsg
     for {
@@ -1163,7 +1187,7 @@ func runUI(){
         if int32(success)<=0{break}
         // F10 is local to this UI message loop. No global hotkey,
         // hooks, process injection, or interception inside a game.
-        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive&&!ui.bgiActive&&!ui.softpalActive&&!ui.catActive&&!ui.qlieActive&&!ui.magesActive{
+        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive&&!ui.bgiActive&&!ui.softpalActive&&!ui.catActive&&!ui.qlieActive&&!ui.magesActive&&!ui.realliveActive{
             if msg.LParam&(1<<30)==0{
                 iaUser32.NewProc("MessageBoxW").Call(hwnd,uintptr(unsafe.Pointer(iaUTF16(ui.jsonSummary))),uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Estado JSON"))),0x40)
             }

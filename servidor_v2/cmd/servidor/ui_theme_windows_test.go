@@ -20,6 +20,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         iaCmdMenuCat: "CATSYSTEM2",
         iaCmdMenuQLIE: "QLIE",
         iaCmdMenuMAGES: "MAGES",
+        iaCmdMenuREALLIVE: "REALLIVE",
         iaCmdMenuMore: "+",
     }
     for id, expected := range want {
@@ -45,6 +46,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         {iaCmdMenuCat, iaUI{catActive:true}},
         {iaCmdMenuQLIE, iaUI{qlieActive:true}},
         {iaCmdMenuMAGES, iaUI{magesActive:true}},
+        {iaCmdMenuREALLIVE, iaUI{realliveActive:true}},
     }
     for i := range cases {
         test := &cases[i]
@@ -59,8 +61,8 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
 
 func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     layout := iaEngineMenuLayout()
-    if len(layout) != 15 {
-        t.Fatalf("expected fourteen engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
+    if len(layout) != 16 {
+        t.Fatalf("expected fifteen engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
     }
     byName := map[string]iaEngineMenuItem{}
     for _, item := range layout {
@@ -96,6 +98,7 @@ func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     if cat,exists:=byName["CATSYSTEM2"];!exists||cat.Command!=iaCmdMenuCat||cat.X!=20||cat.Y!=407||cat.Disabled{t.Fatalf("CatSystem2 wrong slot: %#v",cat)}
     if q,ok:=byName["QLIE"];!ok||q.X!=20||q.Y!=477||q.Disabled||q.Command!=iaCmdMenuQLIE{t.Fatalf("QLIE wrong slot: %#v",q)}
     if m,ok:=byName["MAGES"];!ok||m.X!=20||m.Y!=547||m.Disabled||m.Command!=iaCmdMenuMAGES{t.Fatalf("MAGES wrong slot: %#v",m)}
+    if r,ok:=byName["REALLIVE"];!ok||r.X!=20||r.Y!=617||r.Disabled||r.Command!=iaCmdMenuREALLIVE{t.Fatalf("REALLIVE wrong slot: %#v",r)}
     if plus := byName["+"]; !plus.Disabled || plus.Command != iaCmdMenuMore {
         t.Fatalf("+ must remain a disabled placeholder, got %#v", plus)
     }
