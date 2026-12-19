@@ -1,14 +1,14 @@
 name: Servidor integrado para Windows x64
 on:
   push:
-    branches: [migration/ra16-siglus-visual-novel-into-ra15, feature/engine-10-bgi-ethornell, feature/engine-11-softpal, feature/engine-12-catsystem2, feature/engine-13-qlie, feature/engine-14-mages, feature/engine-15-reallive, feature/engine-16-tyrano]
+    branches: [migration/ra16-siglus-visual-novel-into-ra15, feature/engine-10-bgi-ethornell, feature/engine-11-softpal, feature/engine-12-catsystem2, feature/engine-13-qlie, feature/engine-14-mages, feature/engine-15-reallive, feature/engine-16-tyrano, feature/engine-17-nexas]
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-integrado.yml'
   workflow_dispatch:
 concurrency:
   group: servidor-integrado-${{ github.ref }}
-  cancel-in-progress: ${{ (github.ref_name == 'feature/engine-11-softpal' || github.ref_name == 'feature/engine-12-catsystem2' || github.ref_name == 'feature/engine-13-qlie' || github.ref_name == 'feature/engine-14-mages' || github.ref_name == 'feature/engine-15-reallive' || github.ref_name == 'feature/engine-16-tyrano') }}
+  cancel-in-progress: ${{ (github.ref_name == 'feature/engine-11-softpal' || github.ref_name == 'feature/engine-12-catsystem2' || github.ref_name == 'feature/engine-13-qlie' || github.ref_name == 'feature/engine-14-mages' || github.ref_name == 'feature/engine-15-reallive' || github.ref_name == 'feature/engine-16-tyrano' || github.ref_name == 'feature/engine-17-nexas') }}
 permissions:
   actions: read
   contents: read
@@ -40,7 +40,7 @@ jobs:
   windows:
     needs: inputs
     if: needs.inputs.outputs.verify_only != 'true'
-    name: Servidor de dieciséis motores
+    name: Servidor de diecisiete motores
     runs-on: windows-2022
     timeout-minutes: 75
     steps:
@@ -86,14 +86,14 @@ jobs:
         timeout-minutes: 6
         with:
           go-version: '1.23.2'
-          cache: ${{ github.ref_name != 'feature/engine-16-tyrano' }}
+          cache: ${{ github.ref_name != 'feature/engine-16-tyrano' && github.ref_name != 'feature/engine-17-nexas' }}
           cache-dependency-path: servidor_v2/go.sum
       - &node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
       - &compose
-        name: Componer y probar los dieciséis motores
+        name: Componer y probar los diecisiete motores
         working-directory: servidor_v2
         shell: pwsh
         run: |
@@ -114,6 +114,9 @@ jobs:
           python tools/apply_mages_pack.py
           python tools/apply_reallive_worker.py
           python tools/apply_reallive_pack.py
+          python tools/apply_nexas_worker.py
+          python tools/apply_nexas_pack.py
+          python -m unittest discover -s tests -p "test_nexas*.py" -v
           python -m pip install fonttools==4.58.5 cryptography==45.0.7
           python tools/flash_ra_glyph_build.py
           node --test worker/visual_novel_live.test.cjs
@@ -129,7 +132,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_siglus*.py'
           python -m unittest discover -s tests -p 'test_pack_siglus_assets.py'
           python -m unittest discover -s tests -p 'test_flash_ra16.py'
-          go test ./cmd/servidor -run 'TestTYRANO|TestREALLIVE|TestMAGES|TestQLIE|TestCatSystem2|TestBGI|TestVisualNovel|TestNavigation|TestEngineMenu|TestSiglus' -count=1 -timeout=10m
+          go test ./cmd/servidor -run 'TestNEXAS|TestTYRANO|TestREALLIVE|TestMAGES|TestQLIE|TestCatSystem2|TestBGI|TestVisualNovel|TestNavigation|TestEngineMenu|TestSiglus' -count=1 -timeout=10m
           go test ./cmd/servidor -run '^TestSoftpal' -count=1 -v -timeout=5m
           if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_GO_TEST_FAIL" }
           go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") ./cmd/visual-novel-launcher
@@ -138,7 +141,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1 cryptography==45.0.7
           if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --hidden-import catsystem2_auto --hidden-import qlie_runtime --hidden-import mages_runtime --hidden-import reallive_runtime --hidden-import tyrano_runtime --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --hidden-import catsystem2_auto --hidden-import qlie_runtime --hidden-import mages_runtime --hidden-import reallive_runtime --hidden-import tyrano_runtime --hidden-import nexas_runtime --hidden-import nexas_session --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
           python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
@@ -198,7 +201,7 @@ jobs:
           if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_MAGES_OPUS_REAL_VERIFICADO") { throw "IA_MAGES_FROZEN_OPUS_FAILED" }
           Remove-Item -LiteralPath $worker
       - name: Verify REALLIVE real frozen OPUS batches and persistent memory
-        if: github.ref_name == 'feature/engine-15-reallive' || github.ref_name == 'feature/engine-16-tyrano'
+        if: github.ref_name == 'feature/engine-15-reallive' || github.ref_name == 'feature/engine-16-tyrano' || github.ref_name == 'feature/engine-17-nexas'
         shell: pwsh
         run: |
           $engine=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root"
@@ -210,6 +213,16 @@ jobs:
           if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $diag)) { throw "IA_REALLIVE_FROZEN_OPUS_FAILED" }
           if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_REALLIVE_OPUS_REAL_VERIFICADO") { throw "IA_REALLIVE_FROZEN_OPUS_FAILED" }
           Remove-Item -LiteralPath $worker
+      - name: Verify NEXAS real frozen OPUS
+        if: github.ref_name == 'feature/engine-17-nexas'
+        shell: pwsh
+        run: |
+          $engine=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root"
+          $worker=(Resolve-Path dist/IATraductora.exe).Path
+          $diag=Join-Path $engine "nexas-probe.json"
+          $p=Start-Process -FilePath $worker -ArgumentList @('--nexas-session','--selftest-engine',('"' + $engine + '"'),'--diagnostic-file',('"' + $diag + '"')) -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $diag)) { throw "IA_NEXAS_FROZEN_OPUS_FAILED" }
+          if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_NEXAS_OPUS_REAL_VERIFICADO") { throw "IA_NEXAS_FROZEN_OPUS_FAILED" }
       - name: Verify shared frozen worker still launches Visual Novel with real OPUS
         shell: pwsh
         run: |
@@ -441,6 +454,15 @@ jobs:
           go build -trimpath -ldflags '-H=windowsgui' -o $launcher ./cmd/reallive-launcher
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $launcher -PathType Leaf)) { throw "IA_REALLIVE_EXE_BUILD_FAIL" }
           "IA_REALLIVE_LAUNCHER=$launcher" >> $env:GITHUB_ENV
+      - name: Build NeXAS IA launcher
+        shell: pwsh
+        working-directory: servidor_v2
+        run: |
+          $env:GOOS="windows"; $env:GOARCH="amd64"; $env:CGO_ENABLED="0"
+          $launcher=Join-Path $env:RUNNER_TEMP "NeXAS IA.exe"
+          go build -trimpath -o $launcher ./cmd/nexas-launcher
+          if ($LASTEXITCODE -ne 0) { throw "IA_NEXAS_LAUNCHER_BUILD_FAILED" }
+          "IA_NEXAS_LAUNCHER=$launcher" >> $env:GITHUB_ENV
       - name: Bind Flash launcher to the actual worker and seal assets
         shell: pwsh
         run: |
@@ -454,13 +476,13 @@ jobs:
           } finally { Pop-Location }
           python servidor_v2/tools/flash_ra_build.py --out (Join-Path $env:RUNNER_TEMP "flash-native") --seal (Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe")
           if ($LASTEXITCODE -ne 0) { throw "FLASH_ASSET_SEAL" }
-      - name: Empaquetar Servidor.exe con dieciséis motores
+      - name: Empaquetar Servidor.exe con diecisiete motores
         shell: pwsh
         run: |
           $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
           $boot=Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe"
           $ra=Join-Path $env:RUNNER_TEMP "ra08-native\archives"
-          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --siglus-worker (Join-Path $env:RUNNER_TEMP "siglus-dist\IATraductoraSiglus.exe") --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --siglus-live-probe $env:IA_SIGLUS_LIVE_PROBE --siglus-live-hook $env:IA_SIGLUS_LIVE_HOOK --visual-novel-bridge servidor_v2/worker/visual_novel_live.js --visual-novel-launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --bgi-launcher "$env:IA_BGI_LAUNCHER" --bgi-hook "$env:IA_BGI_LIVE_HOOK" --softpal-launcher "$env:IA_SOFTPAL_LAUNCHER" --catsystem2-launcher "$env:IA_CATSYSTEM2_LAUNCHER" --qlie-launcher "$env:IA_QLIE_LAUNCHER" --mages-launcher "$env:IA_MAGES_LAUNCHER" --reallive-launcher "$env:IA_REALLIVE_LAUNCHER" --out $out
+          python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --siglus-worker (Join-Path $env:RUNNER_TEMP "siglus-dist\IATraductoraSiglus.exe") --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --siglus-live-probe $env:IA_SIGLUS_LIVE_PROBE --siglus-live-hook $env:IA_SIGLUS_LIVE_HOOK --visual-novel-bridge servidor_v2/worker/visual_novel_live.js --visual-novel-launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --bgi-launcher "$env:IA_BGI_LAUNCHER" --bgi-hook "$env:IA_BGI_LIVE_HOOK" --softpal-launcher "$env:IA_SOFTPAL_LAUNCHER" --catsystem2-launcher "$env:IA_CATSYSTEM2_LAUNCHER" --qlie-launcher "$env:IA_QLIE_LAUNCHER" --mages-launcher "$env:IA_MAGES_LAUNCHER" --reallive-launcher "$env:IA_REALLIVE_LAUNCHER" --nexas-launcher "$env:IA_NEXAS_LAUNCHER" --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out -PathType Leaf)) { throw "RA08_FIX11_PACKAGE_BUILD" }
       - name: Probar la instalación de Visual Novel y los recursos BGI del paquete
         shell: pwsh
@@ -480,7 +502,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "IA_MAGES_PACKAGED_ASSETS_FAIL" }
           $env:IA_TYRANO_PACKAGE=$env:IA_VISUAL_NOVEL_PACKAGE
           go test ./cmd/servidor -run TestTYRANOPackagedAssets -count=1 -v -timeout=8m
-          if ($LASTEXITCODE -ne 0) { throw "IA_TYRANO_PACKAGED_ASSETS_FAIL" }
+          if ($LASTEXITCODE -ne 0) { throw "IA_TYRANO_PACKAGE_TEST_FAILED" }
+          $env:IA_NEXAS_PACKAGE=$env:IA_VISUAL_NOVEL_PACKAGE
+          go test ./cmd/servidor -run TestNEXASPackagedAssets -count=1 -v -timeout=8m
+          if ($LASTEXITCODE -ne 0) { throw "IA_NEXAS_PACKAGED_ASSETS_FAIL" }
           $env:IA_REALLIVE_PACKAGE=$env:IA_VISUAL_NOVEL_PACKAGE
           go test ./cmd/servidor -run TestREALLIVEPackagedAssets -count=1 -v
           if ($LASTEXITCODE -ne 0) { throw "IA_REALLIVE_PACKAGED_ASSETS_FAIL" }
@@ -586,7 +611,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
 
-          name: Servidor-Windows-x64-TYRANO-16
+          name: Servidor-Windows-x64-NEXAS-17
           path: |
             ${{ runner.temp }}/Servidor.7z
             ${{ runner.temp }}/SHA256.txt

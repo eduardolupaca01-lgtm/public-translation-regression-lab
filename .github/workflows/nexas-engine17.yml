@@ -1,0 +1,63 @@
+name: Motor 17 NEXAS - PAC/BIN y menú integrado
+on:
+  push:
+    branches: [feature/engine-17-nexas]
+    paths:
+      - 'servidor_v2/**'
+      - '.github/workflows/nexas-engine17.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pilot:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: servidor_v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compose engine sources
+        run: |
+          python tools/apply_flash_ra16.py
+          python tools/apply_flash_ra16.py
+          python tools/apply_visual_novel_worker.py
+          python tools/apply_visual_novel_pack.py
+          python tools/apply_bgi_worker.py
+          python tools/apply_bgi_pack.py
+          python tools/apply_softpal_worker.py
+          python tools/apply_softpal_pack.py
+          python tools/apply_catsystem2_worker.py
+          python tools/apply_catsystem2_pack.py
+          python tools/apply_qlie_worker.py
+          python tools/apply_qlie_pack.py
+          python tools/apply_mages_worker.py
+          python tools/apply_mages_pack.py
+          python tools/apply_reallive_worker.py
+          python tools/apply_reallive_pack.py
+          python tools/apply_nexas_worker.py
+          python tools/apply_nexas_pack.py
+          python -m pip install cryptography==45.0.7
+      - name: NEXAS PAC/BIN and UI regressions
+        run: |
+          python -m unittest discover -s tests -p "test_nexas*.py" -v
+          python -m unittest discover -s tests -p test_tyrano_runtime.py -v
+          python -m unittest discover -s tests -p test_web_runtime.py -v
+          go test ./cmd/servidor -run 'TestNEXAS|TestTYRANO|TestEngineMenu|TestNavigation|TestR44Web' -count=1 -v -timeout=5m
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o nexas-bootstrap.exe ./cmd/servidor
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "NeXAS IA.exe" ./cmd/nexas-launcher

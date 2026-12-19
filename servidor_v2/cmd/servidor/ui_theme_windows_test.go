@@ -22,6 +22,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         iaCmdMenuMAGES: "MAGES",
         iaCmdMenuREALLIVE: "REALLIVE",
         iaCmdMenuTYRANO: "TYRANO",
+        iaCmdMenuNEXAS: "NEXAS",
         iaCmdMenuMore: "+",
     }
     for id, expected := range want {
@@ -49,6 +50,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         {iaCmdMenuMAGES, iaUI{magesActive:true}},
         {iaCmdMenuREALLIVE, iaUI{realliveActive:true}},
         {iaCmdMenuTYRANO, iaUI{tyranoActive:true}},
+        {iaCmdMenuNEXAS, iaUI{nexasActive:true}},
     }
     for i := range cases {
         test := &cases[i]
@@ -63,8 +65,8 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
 
 func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     layout := iaEngineMenuLayout()
-    if len(layout) != 17 {
-        t.Fatalf("expected sixteen engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
+    if len(layout) != 18 {
+        t.Fatalf("expected seventeen engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
     }
     byName := map[string]iaEngineMenuItem{}
     for _, item := range layout {
@@ -102,6 +104,7 @@ func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     if m,ok:=byName["MAGES"];!ok||m.X!=20||m.Y!=547||m.Disabled||m.Command!=iaCmdMenuMAGES{t.Fatalf("MAGES wrong slot: %#v",m)}
     if r,ok:=byName["REALLIVE"];!ok||r.X!=20||r.Y!=617||r.Disabled||r.Command!=iaCmdMenuREALLIVE{t.Fatalf("REALLIVE wrong slot: %#v",r)}
     if t16,ok:=byName["TYRANO"];!ok||t16.X!=20||t16.Y!=687||t16.Disabled||t16.Command!=iaCmdMenuTYRANO{t.Fatalf("TYRANO wrong slot: %#v",t16)}
+    if n,ok:=byName["NEXAS"];!ok||n.X!=20||n.Y!=757||n.Disabled||n.Command!=iaCmdMenuNEXAS{t.Fatalf("NEXAS wrong slot: %#v",n)}
     if plus := byName["+"]; !plus.Disabled || plus.Command != iaCmdMenuMore {
         t.Fatalf("+ must remain a disabled placeholder, got %#v", plus)
     }

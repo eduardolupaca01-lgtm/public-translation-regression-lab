@@ -46,6 +46,7 @@ const(
     iaWMMAGESDone=0x8012
     iaWMREALLIVEDone=0x8013
     iaWMTYRANODone=0x8014
+    iaWMNEXASDone=0x8015
     iaWMDrawItem=0x002B
     iaWMPaint=0x000F
     iaWMEraseBk=0x0014
@@ -120,6 +121,10 @@ const(
     iaCmdTYRANOBrowse=183
     iaCmdTYRANOInstall=184
     iaCmdTYRANOStatus=185
+    iaCmdMenuNEXAS=317
+    iaCmdNEXASBrowse=186
+    iaCmdNEXASInstall=187
+    iaCmdNEXASStatus=188
 )
 var(
     iaUser32=syscall.NewLazyDLL("user32.dll")
@@ -247,6 +252,10 @@ type iaUI struct{
     realliveActive,realliveReady,realliveInstalled bool
     realliveInfo,realliveInput,realliveBrowse,realliveInstall,realliveCheck,realliveLogs,realliveStatus uintptr
     realliveFile,realliveLogText,realliveResult string
+    nexasBtn uintptr
+    nexasActive bool
+    nexasInfo,nexasInput,nexasBrowse,nexasInstall,nexasCheck,nexasLogs,nexasStatus uintptr
+    nexasFile,nexasLogText,nexasResult,nexasOutput,nexasPendingOutput string
     tyranoBtn uintptr
     tyranoActive bool
     tyranoInfo,tyranoInput,tyranoBrowse,tyranoInstall,tyranoCheck,tyranoLogs,tyranoStatus uintptr
@@ -290,7 +299,7 @@ var iaCurrentUI iaUI
 
 // The first five engines stay visible. The + control expands the independent
 // Flash, SRPG and SIGLUS pages; it never routes to RPG or to another engine.
-var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS","VISUAL NOVEL","BGI","SOFTPAL","CATSYSTEM2","QLIE","MAGES","REALLIVE","TYRANO"}
+var iaEngineMenuLabels=[]string{"REN'PY","RPG","WEB","GODOT","UNITY","FLASH","SRPG","SIGLUS","VISUAL NOVEL","BGI","SOFTPAL","CATSYSTEM2","QLIE","MAGES","REALLIVE","TYRANO","NEXAS"}
 
 type iaEngineMenuItem struct {
     Label string
@@ -312,6 +321,7 @@ func iaEngineMenuLayout() []iaEngineMenuItem {
         {Label:"MAGES",X:20,Y:547,Width:160,Height:54,Command:iaCmdMenuMAGES},
         {Label:"REALLIVE",X:20,Y:617,Width:160,Height:54,Command:iaCmdMenuREALLIVE},
         {Label:"TYRANO",X:20,Y:687,Width:160,Height:54,Command:iaCmdMenuTYRANO},
+        {Label:"NEXAS",X:20,Y:757,Width:160,Height:54,Command:iaCmdMenuNEXAS},
         {Label:"REN'PY",X:200,Y:127,Width:160,Height:54,Command:iaCmdMenuRenpy},
         {Label:"RPG",X:200,Y:197,Width:160,Height:54,Command:iaCmdMenuRPG},
         {Label:"WEB",X:200,Y:267,Width:160,Height:54,Command:iaCmdMenuWEB},
@@ -515,7 +525,7 @@ func iaChooseFile(owner uintptr,filter []uint16,caption string)(selected string,
 // Keep action availability independent from control captions. In particular,
  // a recognized offline-only layout must never dispatch the normal installer.
 func iaRPGActionAllowed(ui *iaUI,command int)bool{
-    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.flashActive||ui.srpgActive||ui.siglusActive||ui.visualNovelActive||ui.bgiActive||ui.softpalActive||ui.catActive||ui.qlieActive||ui.magesActive||ui.realliveActive||ui.tyranoActive||ui.gameFile==""{return false}
+    if ui.busy||ui.webActive||ui.renpyActive||ui.godotActive||ui.unityRAActive||ui.flashActive||ui.srpgActive||ui.siglusActive||ui.visualNovelActive||ui.bgiActive||ui.softpalActive||ui.catActive||ui.qlieActive||ui.magesActive||ui.realliveActive||ui.tyranoActive||ui.nexasActive||ui.gameFile==""{return false}
     if ui.jsonPilot{
         switch command{
         case iaCmdInstall,iaCmdJSONCopy:return !ui.jsonRecovery
@@ -756,6 +766,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.realliveBtn{iaSwitchProgram(ui,14)}
         case iaCmdMenuTYRANO:
             if lparam==ui.tyranoBtn{iaSwitchProgram(ui,15)}
+        case iaCmdMenuNEXAS:
+            if lparam==ui.nexasBtn{iaSwitchProgram(ui,16)}
         case iaCmdMenuQLIE:
             if lparam==ui.qlieBtn{iaSwitchProgram(ui,12)}
         case iaCmdMenuSoftpal:
@@ -810,6 +822,12 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
             if lparam==ui.tyranoInstall{iaTYRANOStart(ui)}
         case iaCmdTYRANOStatus:
             if lparam==ui.tyranoCheck{iaTYRANOStatus(ui)}
+        case iaCmdNEXASBrowse:
+            if lparam==ui.nexasBrowse{iaNEXASSelect(ui)}
+        case iaCmdNEXASInstall:
+            if lparam==ui.nexasInstall{iaNEXASStart(ui)}
+        case iaCmdNEXASStatus:
+            if lparam==ui.nexasCheck{iaNEXASStatus(ui)}
         case iaCmdSoftpalBrowse:
             if lparam==ui.softpalBrowse&&ui.softpalActive&&!ui.busy{iaSoftpalSelect(ui)}
         case iaCmdSoftpalStatus:
@@ -875,7 +893,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdWebInstall:
             if lparam==ui.webInstall&&iaWebActionAllowed(ui){iaWebInstallAction()}
         case iaCmdBrowse:
-            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.flashActive || ui.srpgActive || ui.siglusActive || ui.visualNovelActive||ui.bgiActive||ui.softpalActive||ui.catActive||ui.qlieActive||ui.magesActive||ui.realliveActive||ui.tyranoActive{return 0}
+            if lparam!=ui.browse || ui.busy || ui.webActive || ui.renpyActive || ui.godotActive || ui.unityRAActive || ui.flashActive || ui.srpgActive || ui.siglusActive || ui.visualNovelActive||ui.bgiActive||ui.softpalActive||ui.catActive||ui.qlieActive||ui.magesActive||ui.realliveActive||ui.tyranoActive||ui.nexasActive{return 0}
             file,err:=iaSelectFile(hwnd)
             if err!=nil{
                 iaLog("[IA_SELECTOR_ERROR] "+err.Error())
@@ -973,6 +991,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
                     if err:=iaQLIECopyDiagnostic(ui,hwnd);err!=nil{iaQLIELog(ui,"[IA_QLIE_COPIAR_ERROR]")}else{iaSet(ui.qlieStatus,"Diagnóstico QLIE copiado.")}
                 }else if ui.magesActive{
                     if err:=iaMAGESCopyDiagnostic(ui,hwnd);err!=nil{iaMAGESLog(ui,"[IA_MAGES_COPIAR_ERROR]")}else{iaSet(ui.magesStatus,"Diagnóstico MAGES copiado.")}
+                }else if ui.nexasActive{
+                    if err:=iaCopyDiagnostics(hwnd,iaNEXASReport(ui));err!=nil{iaNEXASLog(ui,"[IA_NEXAS_COPIAR_ERROR]")}else{iaSet(ui.nexasStatus,"Diagnóstico NEXAS copiado.")}
                 }else if ui.tyranoActive{
                     if err:=iaCopyDiagnostics(hwnd,iaTYRANOReport(ui));err!=nil{iaTYRANOLog(ui,"[IA_TYRANO_COPIAR_ERROR]")}else{iaSet(ui.tyranoStatus,"Diagnóstico TYRANO copiado.")}
                 }else if ui.realliveActive{
@@ -1027,6 +1047,8 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         iaREALLIVEFinish(ui);return 0
     case iaWMTYRANODone:
         iaTYRANOFinish(ui);return 0
+    case iaWMNEXASDone:
+        iaNEXASFinish(ui);return 0
     case iaWMSoftpalDone:
         iaSoftpalFinish(ui)
         return 0
@@ -1135,6 +1157,7 @@ func iaCreateEngineMenu(ui *iaUI) {
         case "MAGES":ui.magesBtn=handle
         case "REALLIVE":ui.realliveBtn=handle
         case "TYRANO":ui.tyranoBtn=handle
+        case "NEXAS":ui.nexasBtn=handle
         case "REN'PY":ui.renpyBtn=handle
         case "RPG":ui.rpgBtn=handle
         case "WEB":ui.webBtn=handle
@@ -1161,7 +1184,7 @@ func runUI(){
     if reg==0{fmt.Fprintln(os.Stderr,"IA_VENTANA_NO_REGISTRADA");return}
     hwnd,_,_:=iaCreateWindow.Call(0,uintptr(unsafe.Pointer(className)),
         uintptr(unsafe.Pointer(iaUTF16("Servidor FLASH RA16 — motores múltiples"))),iaWSOverlappedWindow,
-        100,60,1240,800,0,0,instance,0)
+        100,60,1240,880,0,0,instance,0)
     if hwnd==0{fmt.Fprintln(os.Stderr,"IA_NO_SE_PUEDE_ABRIR_VENTANA");return}
     ui:=&iaCurrentUI;ui.hwnd=hwnd
     ui.titleLabel=iaControl(hwnd,"STATIC","Servidor FLASH RA16",0,30,20,460,55,0)
@@ -1201,9 +1224,10 @@ func runUI(){
     iaCreateMAGESControls(ui)
     iaCreateREALLIVEControls(ui)
     iaCreateTYRANOControls(ui)
+    iaCreateNEXASControls(ui)
     iaRefreshEngineMenu(ui)
     iaSwitchSection(ui,false)
-    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG, SIGLUS, Visual Novel Maker y BGI / Ethornell. SoftPAL motor 11 CatSystem2 motor 12 y QLIE motor 13 y MAGES motor 14 y REALLIVE motor 15 y TYRANO motor 16. Menú de dos columnas; cada motor conserva su página independiente.")
+    iaLog("[IA_TRADUCTORA_LISTA] "+packageBuildID+". RPG Maker, Ren'Py, WEB, Godot, Unity RA, Flash RA16, SRPG, SIGLUS, Visual Novel Maker y BGI / Ethornell. SoftPAL motor 11 CatSystem2 motor 12 y QLIE motor 13 y MAGES motor 14 y REALLIVE motor 15 y TYRANO motor 16 y NEXAS motor 17. Menú de dos columnas; cada motor conserva su página independiente.")
     iaShowWindow.Call(hwnd,5);iaUpdateWindow.Call(hwnd)
     var msg iaMsg
     for {
@@ -1211,7 +1235,7 @@ func runUI(){
         if int32(success)<=0{break}
         // F10 is local to this UI message loop. No global hotkey,
         // hooks, process injection, or interception inside a game.
-        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive&&!ui.bgiActive&&!ui.softpalActive&&!ui.catActive&&!ui.qlieActive&&!ui.magesActive&&!ui.realliveActive&&!ui.tyranoActive{
+        if msg.Message==0x0100&&msg.WParam==0x79&&ui.jsonSummary!=""&&!ui.busy&&!ui.webActive&&!ui.renpyActive&&!ui.godotActive&&!ui.unityRAActive&&!ui.flashActive&&!ui.srpgActive&&!ui.siglusActive&&!ui.visualNovelActive&&!ui.bgiActive&&!ui.softpalActive&&!ui.catActive&&!ui.qlieActive&&!ui.magesActive&&!ui.realliveActive&&!ui.tyranoActive&&!ui.nexasActive{
             if msg.LParam&(1<<30)==0{
                 iaUser32.NewProc("MessageBoxW").Call(hwnd,uintptr(unsafe.Pointer(iaUTF16(ui.jsonSummary))),uintptr(unsafe.Pointer(iaUTF16("IA Traductora · Estado JSON"))),0x40)
             }
