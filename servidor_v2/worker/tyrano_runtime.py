@@ -64,7 +64,7 @@ def tyrano_profile(folder):
 TAG=re.compile(r'\[(?:glink|button|ptext|text)\b([^\]\r\n]*)\]',re.I)
 LABEL=re.compile(r'\b(?:text|val)\s*=\s*(?:"([^"\r\n]*)"|\'([^\'\r\n]*)\')',re.I)
 def language(s):
-    if not 1<=len(s)<=1800 or any(c in s for c in "<>[]{}\\\x00") or re.search(r"(?i)(?:https?://|file:|data:|\.ks\b)",s):
+    if not 1<=len(s)<=1800 or s.lstrip().startswith(("&","%")) or any(c in s for c in "<>[]{}\\\x00") or re.search(r"(?i)(?:https?://|file:|data:|\.ks\b)",s):
         return None
     if re.search(r"[\u3040-\u30ff\u3400-\u9fff]",s):return "ja"
     if re.search(r"[A-Za-z]",s):return "en"
@@ -129,7 +129,7 @@ const memo=new Map(), jobs=new Map(), rejected=new Set();
 const live=[], warm=[];
 let busy=false, hooks=0, dialogs=0, choices=0, fallback=0, failures=0, ready=0, catalog=0, catalogChoices=0;
 function language(s) {
- if(typeof s!=="string"||s.length<1||s.length>1800||/[<>\[\]{}\\\x00]/.test(s)||/https?:\/\/|file:|data:|\.ks\b/i.test(s))return null;
+ if(typeof s!=="string"||s.length<1||s.length>1800||/^\s*[&%]/.test(s)||/[<>\[\]{}\\\x00]/.test(s)||/https?:\/\/|file:|data:|\.ks\b/i.test(s))return null;
  if(/[\u3040-\u30ff\u3400-\u9fff]/.test(s))return "ja";
  return /[A-Za-z]/.test(s)?"en":null;
 }

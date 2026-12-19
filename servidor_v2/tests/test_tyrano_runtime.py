@@ -16,7 +16,7 @@ class TyranoTests(unittest.TestCase):
         return scenes
     def test_catalog_and_route_boundaries(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);scenes=self.fixture(root)
+            root=Path(tmp).resolve();scenes=self.fixture(root)
             _,_,found=tyrano_profile(root);self.assertEqual(found,scenes)
             items=catalog_tyrano(root,scenes)
             self.assertEqual([x["text"] for x in items["items"]],["Choose a path","Hello there."])
