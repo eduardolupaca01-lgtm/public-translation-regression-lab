@@ -21,6 +21,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         iaCmdMenuQLIE: "QLIE",
         iaCmdMenuMAGES: "MAGES",
         iaCmdMenuREALLIVE: "REALLIVE",
+        iaCmdMenuTYRANO: "TYRANO",
         iaCmdMenuMore: "+",
     }
     for id, expected := range want {
@@ -47,6 +48,7 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
         {iaCmdMenuQLIE, iaUI{qlieActive:true}},
         {iaCmdMenuMAGES, iaUI{magesActive:true}},
         {iaCmdMenuREALLIVE, iaUI{realliveActive:true}},
+        {iaCmdMenuTYRANO, iaUI{tyranoActive:true}},
     }
     for i := range cases {
         test := &cases[i]
@@ -61,8 +63,8 @@ func TestNavigationCaptionAndActiveState(t *testing.T) {
 
 func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     layout := iaEngineMenuLayout()
-    if len(layout) != 16 {
-        t.Fatalf("expected fifteen engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
+    if len(layout) != 17 {
+        t.Fatalf("expected sixteen engines plus the disabled add placeholder, got %d: %#v", len(layout), layout)
     }
     byName := map[string]iaEngineMenuItem{}
     for _, item := range layout {
@@ -99,6 +101,7 @@ func TestEngineMenuLayoutUsesTwoColumnsAndKeepsSiglusBesideRenpy(t *testing.T) {
     if q,ok:=byName["QLIE"];!ok||q.X!=20||q.Y!=477||q.Disabled||q.Command!=iaCmdMenuQLIE{t.Fatalf("QLIE wrong slot: %#v",q)}
     if m,ok:=byName["MAGES"];!ok||m.X!=20||m.Y!=547||m.Disabled||m.Command!=iaCmdMenuMAGES{t.Fatalf("MAGES wrong slot: %#v",m)}
     if r,ok:=byName["REALLIVE"];!ok||r.X!=20||r.Y!=617||r.Disabled||r.Command!=iaCmdMenuREALLIVE{t.Fatalf("REALLIVE wrong slot: %#v",r)}
+    if t16,ok:=byName["TYRANO"];!ok||t16.X!=20||t16.Y!=687||t16.Disabled||t16.Command!=iaCmdMenuTYRANO{t.Fatalf("TYRANO wrong slot: %#v",t16)}
     if plus := byName["+"]; !plus.Disabled || plus.Command != iaCmdMenuMore {
         t.Fatalf("+ must remain a disabled placeholder, got %#v", plus)
     }
@@ -121,3 +124,4 @@ func TestSoftpalOwnerDrawCaptions(t *testing.T) {
         t.Fatal("SoftPAL must not override the independent BGI command caption")
     }
 }
+

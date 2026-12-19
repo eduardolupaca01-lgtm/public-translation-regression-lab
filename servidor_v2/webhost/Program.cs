@@ -69,11 +69,15 @@ namespace IAWebPlayer {
       if(File.Exists(Path.Combine(Root,"IA_COPIA_WEB_INCOMPLETA.txt")))
         throw new InvalidOperationException("IA_WEB_COPIA_INCOMPLETA");
       var r=Json.Deserialize<Receipt>(ReadSmall(Path.Combine(Root,"web-copy-v1.json"),16384));
-      if(r==null||r.schema!="ia-web-desktop-v1"||r.port<1024||r.port>65535||
+      if(r==null||(r.schema!="ia-web-desktop-v1"&&r.schema!="ia-tyrano-desktop-v1")||r.port<1024||r.port>65535||
          r.host_sha256==null||r.host_sha256.Count!=Hosts.Length||r.engine_sha256==null||
          r.engine_sha256.Count>65)
         throw new InvalidOperationException("IA_WEB_DESKTOP_MANIFIESTO_INVALIDO");
-      foreach(var name in Hosts) {
+      var player=r.schema=="ia-tyrano-desktop-v1"?"TYRANO IA.exe":"Jugar-IA.exe";
+      if(!String.Equals(Path.GetFileName(Application.ExecutablePath),player,StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("IA_WEB_DESKTOP_MANIFIESTO_INVALIDO");
+      foreach(var original in Hosts) {
+        var name=original=="Jugar-IA.exe"?player:original=="Jugar-IA.exe.config"?player+".config":original;
         if(!r.host_sha256.ContainsKey(name)||Hash(Path.Combine(Root,name))!=r.host_sha256[name])
           throw new InvalidOperationException("IA_WEB_HOST_SHA_INVALIDO");
       }
@@ -96,7 +100,7 @@ namespace IAWebPlayer {
       try {
         if(args.Length!=0&&!qa)throw new InvalidOperationException("IA_WEB_DESKTOP_ARGUMENTOS_INVALIDOS");
         var receipt=Validate();
-        if(qa&&!ReadSmall(Path.Combine(Root,"assets","main.js"),32768).Contains("fixture-save"))
+        if(qa&&(receipt.schema!="ia-web-desktop-v1"||!ReadSmall(Path.Combine(Root,"assets","main.js"),32768).Contains("fixture-save")))
           throw new InvalidOperationException("IA_WEB_DESKTOP_QA_FIXTURE_INVALIDO");
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         using(var form=new Player(receipt,qa?args[0]:"")) {
@@ -127,7 +131,7 @@ namespace IAWebPlayer {
     public Player(Receipt r,string qaMode){
       receipt=r;qa=qaMode;origin="http://127.0.0.1:"+r.port;
       startupFile=Path.Combine(Program.Rpg,"web-native-"+Guid.NewGuid().ToString("N")+".json");
-      Text="Juego · IA Traductora";Width=1120;Height=760;MinimumSize=new Size(640,400);
+      Text=r.schema=="ia-tyrano-desktop-v1"?"TYRANO · IA Traductora":"Juego · IA Traductora";Width=1120;Height=760;MinimumSize=new Size(640,400);
       StartPosition=FormStartPosition.CenterScreen;
       Controls.Add(view);Controls.Add(notice);
       http.Timeout=TimeSpan.FromSeconds(3);
@@ -293,3 +297,4 @@ namespace IAWebPlayer {
     }
   }
 }
+

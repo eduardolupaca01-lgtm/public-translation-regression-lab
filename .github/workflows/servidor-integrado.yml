@@ -1,14 +1,14 @@
 name: Servidor integrado para Windows x64
 on:
   push:
-    branches: [migration/ra16-siglus-visual-novel-into-ra15, feature/engine-10-bgi-ethornell, feature/engine-11-softpal, feature/engine-12-catsystem2, feature/engine-13-qlie, feature/engine-14-mages, feature/engine-15-reallive]
+    branches: [migration/ra16-siglus-visual-novel-into-ra15, feature/engine-10-bgi-ethornell, feature/engine-11-softpal, feature/engine-12-catsystem2, feature/engine-13-qlie, feature/engine-14-mages, feature/engine-15-reallive, feature/engine-16-tyrano]
     paths:
       - 'servidor_v2/**'
       - '.github/workflows/servidor-integrado.yml'
   workflow_dispatch:
 concurrency:
   group: servidor-integrado-${{ github.ref }}
-  cancel-in-progress: ${{ (github.ref_name == 'feature/engine-11-softpal' || github.ref_name == 'feature/engine-12-catsystem2' || github.ref_name == 'feature/engine-13-qlie' || github.ref_name == 'feature/engine-14-mages' || github.ref_name == 'feature/engine-15-reallive') }}
+  cancel-in-progress: ${{ (github.ref_name == 'feature/engine-11-softpal' || github.ref_name == 'feature/engine-12-catsystem2' || github.ref_name == 'feature/engine-13-qlie' || github.ref_name == 'feature/engine-14-mages' || github.ref_name == 'feature/engine-15-reallive' || github.ref_name == 'feature/engine-16-tyrano') }}
 permissions:
   actions: read
   contents: read
@@ -40,7 +40,7 @@ jobs:
   windows:
     needs: inputs
     if: needs.inputs.outputs.verify_only != 'true'
-    name: Servidor de quince motores
+    name: Servidor de dieciséis motores
     runs-on: windows-2022
     timeout-minutes: 75
     steps:
@@ -91,7 +91,7 @@ jobs:
         with:
           node-version: '22'
       - &compose
-        name: Componer y probar los quince motores
+        name: Componer y probar los dieciséis motores
         working-directory: servidor_v2
         shell: pwsh
         run: |
@@ -122,10 +122,12 @@ jobs:
           python -m unittest discover -s tests -p 'test_qlie.py' -v
           python -m unittest discover -s tests -p 'test_mages.py' -v
           python -m unittest discover -s tests -p 'test_reallive.py' -v
+          python -m unittest discover -s tests -p 'test_tyrano_runtime.py' -v
+          python -m unittest discover -s tests -p 'test_web_runtime.py' -v
           python -m unittest discover -s tests -p 'test_siglus*.py'
           python -m unittest discover -s tests -p 'test_pack_siglus_assets.py'
           python -m unittest discover -s tests -p 'test_flash_ra16.py'
-          go test ./cmd/servidor -run 'TestREALLIVE|TestMAGES|TestQLIE|TestCatSystem2|TestBGI|TestVisualNovel|TestNavigation|TestEngineMenu|TestSiglus' -count=1 -timeout=10m
+          go test ./cmd/servidor -run 'TestTYRANO|TestREALLIVE|TestMAGES|TestQLIE|TestCatSystem2|TestBGI|TestVisualNovel|TestNavigation|TestEngineMenu|TestSiglus' -count=1 -timeout=10m
           go test ./cmd/servidor -run '^TestSoftpal' -count=1 -v -timeout=5m
           if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_GO_TEST_FAIL" }
           go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") ./cmd/visual-novel-launcher
@@ -134,7 +136,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1 cryptography==45.0.7
           if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --hidden-import catsystem2_auto --hidden-import qlie_runtime --hidden-import mages_runtime --hidden-import reallive_runtime --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --hidden-import catsystem2_auto --hidden-import qlie_runtime --hidden-import mages_runtime --hidden-import reallive_runtime --hidden-import tyrano_runtime --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
           python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
@@ -194,7 +196,7 @@ jobs:
           if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_MAGES_OPUS_REAL_VERIFICADO") { throw "IA_MAGES_FROZEN_OPUS_FAILED" }
           Remove-Item -LiteralPath $worker
       - name: Verify REALLIVE real frozen OPUS batches and persistent memory
-        if: github.ref_name == 'feature/engine-15-reallive'
+        if: github.ref_name == 'feature/engine-15-reallive' || github.ref_name == 'feature/engine-16-tyrano'
         shell: pwsh
         run: |
           $engine=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root"
@@ -450,7 +452,7 @@ jobs:
           } finally { Pop-Location }
           python servidor_v2/tools/flash_ra_build.py --out (Join-Path $env:RUNNER_TEMP "flash-native") --seal (Join-Path $env:RUNNER_TEMP "ra08-fix11-bootstrap.exe")
           if ($LASTEXITCODE -ne 0) { throw "FLASH_ASSET_SEAL" }
-      - name: Empaquetar Servidor.exe con quince motores
+      - name: Empaquetar Servidor.exe con dieciséis motores
         shell: pwsh
         run: |
           $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
@@ -474,6 +476,9 @@ jobs:
           $env:IA_MAGES_PACKAGE=$env:IA_VISUAL_NOVEL_PACKAGE
           go test ./cmd/servidor -run TestMAGESPackagedAssets -count=1 -v
           if ($LASTEXITCODE -ne 0) { throw "IA_MAGES_PACKAGED_ASSETS_FAIL" }
+          $env:IA_TYRANO_PACKAGE=$env:IA_VISUAL_NOVEL_PACKAGE
+          go test ./cmd/servidor -run TestTYRANOPackagedAssets -count=1 -v -timeout=8m
+          if ($LASTEXITCODE -ne 0) { throw "IA_TYRANO_PACKAGED_ASSETS_FAIL" }
           $env:IA_REALLIVE_PACKAGE=$env:IA_VISUAL_NOVEL_PACKAGE
           go test ./cmd/servidor -run TestREALLIVEPackagedAssets -count=1 -v
           if ($LASTEXITCODE -ne 0) { throw "IA_REALLIVE_PACKAGED_ASSETS_FAIL" }
@@ -579,7 +584,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
 
-          name: Servidor-Windows-x64-REALLIVE-15
+          name: Servidor-Windows-x64-TYRANO-16
           path: |
             ${{ runner.temp }}/Servidor.7z
             ${{ runner.temp }}/SHA256.txt
@@ -629,3 +634,4 @@ jobs:
           $env:IA_SIGLUS_REAL_PACKAGE=$env:IA_INTEGRATED_SOURCE
           go test ./cmd/servidor -run '^TestSiglusLiveRealPackageAssets$' -count=1 -v
           python tests/probe_siglus_packaged_worker.py --package $env:IA_INTEGRATED_SOURCE --cache (Join-Path $env:RUNNER_TEMP "siglus-packaged-cache")
+

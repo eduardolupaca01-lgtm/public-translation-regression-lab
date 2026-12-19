@@ -1340,7 +1340,9 @@ class Service:
         elif web_mode:
             if self.halva:raise ValueError("IA_WEB_ARGUMENTOS_INVALIDOS")
             from web_runtime import web_profile
-            self.game,_,_=web_profile(game)
+            from tyrano_runtime import is_tyrano_copy, tyrano_profile
+            self.tyrano=is_tyrano_copy(game)
+            self.game,_,_=(tyrano_profile(game) if self.tyrano else web_profile(game))
             self.content=self.game
         elif self.halva:
             self.game,self.content=verified_halva_runtime(game,halva_content)
@@ -2107,3 +2109,4 @@ def main():
         raise SystemExit(1)
 
 if __name__=="__main__":main()
+

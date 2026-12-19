@@ -328,13 +328,21 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 """
 
 def make_web_handler(service,base_factory):
-    root,index,modules=web_profile(service.content)
-    inventory=catalog(modules)
+    tyrano=getattr(service,"tyrano",False)
+    if tyrano:
+        from tyrano_runtime import tyrano_profile, catalog_tyrano, tyrano_path, TYRANO_ADAPTER, TYRANO_CSP
+        root,index,scenes=tyrano_profile(service.content)
+        inventory=catalog_tyrano(root,scenes)
+        adapter,policy=TYRANO_ADAPTER,TYRANO_CSP
+    else:
+        root,index,modules=web_profile(service.content)
+        inventory=catalog(modules)
+        adapter,policy=WEB_ADAPTER,CSP
     # Inject only in the served response; never write the user's HTML.
     head=re.search(r"<head\b[^>]*>",index,re.I)
     insertion='<meta name="google" content="notranslate"><script src="/__ia/adapter.js"></script>'
     page=(index[:head.end()]+insertion+index[head.end():]).encode("utf8")
-    script=WEB_ADAPTER.replace("__IA_WEB_TOKEN__",json.dumps(service.token)).encode("utf8")
+    script=adapter.replace("__IA_WEB_TOKEN__",json.dumps(service.token)).encode("utf8")
     Base=base_factory(service)
     class Handler(Base):
         timeout=10
@@ -347,7 +355,7 @@ def make_web_handler(service,base_factory):
             self.send_header("X-Content-Type-Options","nosniff")
             self.send_header("Referrer-Policy","no-referrer")
             self.send_header("Cross-Origin-Resource-Policy","same-origin")
-            self.send_header("Content-Security-Policy",CSP)
+            self.send_header("Content-Security-Policy",policy)
             self.send_header("X-Frame-Options","DENY")
             super().end_headers()
         def bytes_response(self,body,mime,head=False):
@@ -373,7 +381,7 @@ def make_web_handler(service,base_factory):
                         self.send_header("Content-Length","0");self.end_headers();return
                     code=206
                 length=max(0,end-start+1)
-                mime=CONTENT_TYPES.get(file.suffix.lower()) or mimetypes.guess_type(str(file))[0] or "application/octet-stream"
+                mime=("text/plain; charset=utf-8" if tyrano and file.suffix.lower()==".ks" else CONTENT_TYPES.get(file.suffix.lower())) or mimetypes.guess_type(str(file))[0] or "application/octet-stream"
                 self.send_response(code);self.send_header("Content-Type",mime)
                 self.send_header("Accept-Ranges","bytes");self.send_header("Content-Length",str(length))
                 self.send_header("Cache-Control","no-store")
@@ -400,7 +408,9 @@ def make_web_handler(service,base_factory):
                     if not self.allowed():return self.send(403,{"error":"IA_TOKEN_INVALIDO"})
                     if route.endswith("/catalog"):return self.send(200,inventory)
                     self.path="/status";return super().do_GET()
-                if route.startswith("/assets/"):
+                if tyrano and route.startswith("/") and not route.startswith("/__ia/"):
+                    return self.static_file(tyrano_path(root,route[1:]),head)
+                if not tyrano and route.startswith("/assets/"):
                     return self.static_file(asset_path(root,route[1:]),head)
             except (OSError,ValueError,UnicodeError):
                 pass
@@ -437,3 +447,4 @@ def run_web(service,port,no_browser,parent_pid,diagnostic_file,base_factory,moni
             if server is not None:server.server_close()
         finally:service.close()
     write_code(diagnostic_file,"IA_WEB_CERRADO")
+
