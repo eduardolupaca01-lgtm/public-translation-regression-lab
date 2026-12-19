@@ -111,6 +111,7 @@ class TyranoTests(unittest.TestCase):
             setTimeout(()=>window.TYRANO.kag.ftag.master_tag.text.start({val:"A test line."}),50);
             setTimeout(()=>{
               const frame=document.querySelector(".message_outer"),logo=document.querySelector("#logo");
+              document.body.setAttribute("data-metrics",[before,msg.offsetWidth,msg.scrollHeight,msg.clientHeight,frame.offsetWidth,msg.getBoundingClientRect().right,logo.getBoundingClientRect().left,window.__iaTyranoSnapshot().layout].join(","));
               if(msg.offsetWidth>before*1.7&&msg.scrollHeight<=msg.clientHeight&&frame.offsetWidth===980&&
                  msg.getBoundingClientRect().right<logo.getBoundingClientRect().left&&window.__iaTyranoSnapshot().layout===1)
                 document.body.setAttribute("data-result","TYRANO_LAYOUT_PASS");
@@ -120,7 +121,7 @@ class TyranoTests(unittest.TestCase):
             fixture=root/"fixture.html";fixture.write_text(html,encoding="utf8")
             result=subprocess.run([chrome,"--headless","--no-sandbox","--disable-gpu","--disable-dev-shm-usage","--no-first-run","--dump-dom","--virtual-time-budget=1500","--user-data-dir="+str(root/"profile"),fixture.as_uri()],capture_output=True,text=True,timeout=40)
             self.assertEqual(result.returncode,0,result.stderr[-1500:])
-            self.assertIn('data-result="TYRANO_LAYOUT_PASS"',result.stdout[-6000:])
+            self.assertIn('data-result="TYRANO_LAYOUT_PASS"',result.stdout, re.search(r'<body[^>]*>',result.stdout).group(0) if re.search(r'<body[^>]*>',result.stdout) else "no body")
     @unittest.skipUnless(shutil.which("node"),"Node.js not installed")
     def test_native_tags_and_branch_metadata(self):
         script=TYRANO_ADAPTER.replace("__IA_WEB_TOKEN__",json.dumps("a"*64))

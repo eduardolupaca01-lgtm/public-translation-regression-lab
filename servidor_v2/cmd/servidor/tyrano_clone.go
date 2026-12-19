@@ -302,7 +302,7 @@ func tyranoInstall(source string,pkg *packageReader)(string,error){
   if e=os.Rename(dest,backup);e!=nil{return "",tyranoErr("CIERRA_TYRANO_ANTES_DE_ACTUALIZAR")}
  }
  if e=os.Rename(stage,dest);e!=nil{if backup!=""{_ = os.Rename(backup,dest)};return "",tyranoErr("PUBLICACION_FALLO")}
- if hadOld{e=os.Rename(filepath.Join(dest,".public-launcher.tmp"),launcher)}else{e=vxaceCloneFile(filepath.Join(dest,".public-launcher.tmp"),launcher)}
+ if hadOld{e=vxaceReplaceOnce(filepath.Join(dest,".public-launcher.tmp"),launcher,oldLauncher)}else{e=vxaceCloneFile(filepath.Join(dest,".public-launcher.tmp"),launcher)}
  if e!=nil{
   // Restore the previous installation, or remove only our newly staged
   // private payload. Do not remove any original game file.
