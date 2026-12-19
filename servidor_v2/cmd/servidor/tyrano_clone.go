@@ -18,12 +18,14 @@ import (
  "path"
  "sort"
  "strings"
+ "time"
  "unicode/utf16"
  "unicode/utf8"
 )
 
 const tyranoSchema="ia-tyrano-desktop-v1"
-const tyranoRevision="legacy-nw-manifest-v3"
+const tyranoRevision="inplace-dialog-layout-v4"
+const tyranoInstallMode="private-inplace-v4"
 const tyranoAssetsFile="tyrano-assets-v2.json"
 const tyranoPlayer="TYRANO IA.exe"
 const tyranoMaxTotal=uint64(16)*1024*1024*1024
@@ -223,6 +225,8 @@ func(p *tyranoPlan)extract(dest string)error{
 type tyranoWebReceipt struct{
  webReceipt
  AssetsSHA string `json:"tyrano_assets_sha256"`
+ InstallMode string `json:"tyrano_install_mode"`
+ SourceSHA string `json:"tyrano_source_sha256"`
 }
 func(p *tyranoPlan)assetManifest()([]byte,error){
  assets:=make([]string,0,len(p.entries))
@@ -233,20 +237,84 @@ func(p *tyranoPlan)assetManifest()([]byte,error){
  if out.Len()>48*1024*1024{return nil,tyranoErr("INVENTARIO_LIMITES")}
  return out.Bytes(),nil
 }
-func tyranoInstall(source,parent string,pkg *packageReader)(string,error){
+func tyranoPrivateRoot(origin string)string{return filepath.Join(origin,"IA Traductora","TYRANO")}
+func tyranoReceiptAt(dest string)(r tyranoWebReceipt,err error){
+ if vxaceCloneCheckAncestors(dest)!=nil{return r,tyranoErr("INSTALACION_NO_VERIFICADA")}
+ if _,e:=os.Lstat(filepath.Join(dest,webCopyMarker));!os.IsNotExist(e){return r,tyranoErr("INSTALACION_INCOMPLETA")}
+ receipt:=filepath.Join(dest,webCopyReceipt)
+ if !ordinary(receipt)||!vxaceCloneOrdinaryPath(receipt){return r,tyranoErr("INSTALACION_NO_VERIFICADA")}
+ st,e:=os.Stat(receipt);if e!=nil||st.Size()<=0||st.Size()>16384{return r,tyranoErr("INSTALACION_NO_VERIFICADA")}
+ raw,e:=os.ReadFile(receipt)
+ if e!=nil||json.Unmarshal(raw,&r)!=nil||r.Schema!=tyranoSchema||r.InstallMode!=tyranoInstallMode||r.Port<1024||r.Port>65535{return r,tyranoErr("INSTALACION_NO_VERIFICADA")}
+ for n,want:=range map[string]string{tyranoPlayer:r.HostSHA[tyranoPlayer],"index.html":r.IndexSHA,tyranoAssetsFile:r.AssetsSHA}{
+  f:=filepath.Join(dest,n);if !ordinary(f)||!vxaceCloneOrdinaryPath(f){return r,tyranoErr("INSTALACION_NO_VERIFICADA")}
+  got,e:=digestFile(f);if e!=nil||want==""||got!=want{return r,tyranoErr("INSTALACION_NO_VERIFICADA")}
+ }
+ return r,nil
+}
+func tyranoVerifyInstall(origin string)(r tyranoWebReceipt,err error){
+ r,err=tyranoReceiptAt(tyranoPrivateRoot(origin));if err!=nil{return r,err}
+ f:=filepath.Join(origin,tyranoPlayer)
+ if !ordinary(f)||!vxaceCloneOrdinaryPath(f){return r,tyranoErr("LANZADOR_NO_VERIFICADO")}
+ h,e:=digestFile(f);if e!=nil||h!=r.HostSHA[tyranoPlayer]{return r,tyranoErr("LANZADOR_NO_VERIFICADO")}
+ return r,nil
+}
+func tyranoSourceSHA(p *tyranoPlan)(string,error){
+ if p.opened!=nil{return digestFile(p.source)}
+ // A loose export is verified and staged again rather than trusting a
+ // fingerprint of only its entry page.
+ return "",nil
+}
+func tyranoInstall(source string,pkg *packageReader)(string,error){
  p,e:=tyranoDetect(source);if e!=nil{return "",e};defer p.close()
  if pkg==nil{return "",tyranoErr("HOST_NO_INCLUIDO")}
  for _,n:=range webHostFiles{if pkg.files["webhost/"+n]==nil{return "",tyranoErr("HOST_NO_INCLUIDO")}}
- parent,e=filepath.Abs(parent);if e!=nil||vxaceCloneCheckAncestors(parent)!=nil{return "",tyranoErr("DESTINO_INVALIDO")}
- origin:=filepath.Dir(p.source)
- rel,e:=filepath.Rel(strings.ToLower(origin),strings.ToLower(parent))
- if e==nil&&rel!="."&&rel!=".."&&!strings.HasPrefix(rel,".."+string(filepath.Separator)){return "",tyranoErr("DESTINO_DENTRO_DEL_ORIGEN")}
- // A sibling under the source parent is fine for an NW package, but
- // never place a new copy inside an extracted application's directory.
- if rel=="."&&p.mode=="carpeta"{return "",tyranoErr("DESTINO_DENTRO_DEL_ORIGEN")}
- if e=vxaceCheckDiskSpace(parent,p.total+2*1024*1024*1024);e!=nil{return "",e}
- dest,e:=os.MkdirTemp(parent,"Juego-IA-TYRANO-");if e!=nil{return "",tyranoErr("DESTINO_INVALIDO")}
- complete:=false;defer func(){if !complete{os.RemoveAll(dest)}}()
+ origin:=filepath.Dir(p.source);base:=filepath.Join(origin,"IA Traductora");dest:=tyranoPrivateRoot(origin);launcher:=filepath.Join(origin,tyranoPlayer)
+ if strings.EqualFold(p.source,launcher)||vxaceCloneCheckAncestors(origin)!=nil{return "",tyranoErr("DESTINO_INVALIDO")}
+ if _,e=os.Lstat(base);os.IsNotExist(e){if e=os.Mkdir(base,0700);e!=nil{return "",e}}else if e!=nil{return "",e}
+ if vxaceCloneCheckAncestors(base)!=nil{return "",tyranoErr("DESTINO_INVALIDO")}
+ // Do not overwrite a foreign executable or an unrelated directory.
+ oldDest,de:=os.Lstat(dest);oldLauncher,le:=os.Lstat(launcher)
+ var old tyranoWebReceipt;hadOld:=de==nil||le==nil
+ if hadOld{
+  if de!=nil||le!=nil||!oldDest.IsDir()||!oldLauncher.Mode().IsRegular(){return "",tyranoErr("DESTINO_EXISTENTE_NO_VERIFICADO")}
+  old,e=tyranoVerifyInstall(origin);if e!=nil{return "",tyranoErr("DESTINO_EXISTENTE_NO_VERIFICADO")}
+ }else if !os.IsNotExist(de)||!os.IsNotExist(le){return "",tyranoErr("DESTINO_INVALIDO")}
+ sourceSHA,e:=tyranoSourceSHA(p);if e!=nil{return "",e}
+ if hadOld&&sourceSHA!=""&&old.SourceSHA==sourceSHA&&old.EngineSHA["IATraductora.exe"]==pkg.manifest.Files["IATraductora.exe"]&&old.HostSHA[tyranoPlayer]==pkg.manifest.Files["webhost/"+webPlayer]{
+  if iaCheckEngine(filepath.Join(dest,"IA Traductora"),pkg)==nil{return launcher,nil}
+ }
+ if hadOld&&old.SourceSHA!=""&&sourceSHA!=""&&old.SourceSHA!=sourceSHA{return "",tyranoErr("ORIGEN_DISTINTO")}
+ if e=vxaceCheckDiskSpace(base,p.total+2*1024*1024*1024);e!=nil{return "",e}
+ stage,e:=os.MkdirTemp(base,".tyrano-stage-");if e!=nil{return "",tyranoErr("DESTINO_INVALIDO")}
+ defer os.RemoveAll(stage)
+ privateLauncher,e:=tyranoBuildPrivate(p,stage,pkg,sourceSHA,old.Port);if e!=nil{return "",e}
+ // Publish launcher bytes from the verified stage. On a real update,
+ // retain the previous private payload, including its cache/profile.
+ // Never remove the old public launcher until the new private copy exists.
+ publicStage:=filepath.Join(stage,".public-launcher.tmp")
+ if e=vxaceCloneFile(privateLauncher,publicStage);e!=nil{return "",e}
+ var backup string
+ if hadOld{
+  lock:=filepath.Join(dest,"IA Traductora",".local","Rpg","web-desktop.lock")
+  if _,err:=os.Lstat(lock);err==nil{if !ordinary(lock)||!vxaceCloneOrdinaryPath(lock){return "",tyranoErr("DESTINO_INVALIDO")};f,err:=os.OpenFile(lock,os.O_RDWR,0);if err!=nil{return "",tyranoErr("CIERRA_TYRANO_ANTES_DE_ACTUALIZAR")};f.Close()}else if !os.IsNotExist(err){return "",tyranoErr("DESTINO_INVALIDO")}
+  backup=filepath.Join(base,fmt.Sprintf("TYRANO-anterior-%d",time.Now().UnixNano()))
+  if e=os.Rename(dest,backup);e!=nil{return "",tyranoErr("CIERRA_TYRANO_ANTES_DE_ACTUALIZAR")}
+ }
+ if e=os.Rename(stage,dest);e!=nil{if backup!=""{_ = os.Rename(backup,dest)};return "",tyranoErr("PUBLICACION_FALLO")}
+ if hadOld{e=os.Rename(filepath.Join(dest,".public-launcher.tmp"),launcher)}else{e=vxaceCloneFile(filepath.Join(dest,".public-launcher.tmp"),launcher)}
+ if e!=nil{
+  // Restore the previous installation, or remove only our newly staged
+  // private payload. Do not remove any original game file.
+  _ = os.Rename(dest,stage)
+  if backup!=""{_ = os.Rename(backup,dest)}
+  return "",tyranoErr("PUBLICACION_LANZADOR_FALLO")
+ }
+ _ = os.Remove(filepath.Join(dest,".public-launcher.tmp"))
+ return launcher,nil
+}
+func tyranoBuildPrivate(p *tyranoPlan,dest string,pkg *packageReader,sourceSHA string,oldPort int)(string,error){
+ var e error
  marker:=filepath.Join(dest,webCopyMarker);if e=createNew(marker,[]byte("Copia incompleta TYRANO. No ejecutar."));e!=nil{return "",e}
  if e=p.extract(dest);e!=nil{return "",e}
  inventory,e:=p.assetManifest();if e!=nil{return "",e}
@@ -265,13 +333,45 @@ func tyranoInstall(source,parent string,pkg *packageReader)(string,error){
   to:=filepath.Join(dest,target);if e=vxaceCloneFile(filepath.Join(engine,"webhost",name),to);e!=nil{return "",e}
   h,e:=digestFile(to);if e!=nil||h!=hostSHA[target]{return "",tyranoErr("HOST_SHA_INVALIDO")}
  }
- l,e:=net.Listen("tcp4","127.0.0.1:0");if e!=nil{return "",tyranoErr("PUERTO_NO_DISPONIBLE")};port:=l.Addr().(*net.TCPAddr).Port;l.Close()
+ port:=oldPort
+ if port==0{l,err:=net.Listen("tcp4","127.0.0.1:0");if err!=nil{return "",tyranoErr("PUERTO_NO_DISPONIBLE")};port=l.Addr().(*net.TCPAddr).Port;l.Close()}
  sha,e:=digestFile(filepath.Join(dest,"index.html"));if e!=nil{return "",e}
- receipt:=tyranoWebReceipt{webReceipt{tyranoSchema,port,sha,engineSHA,hostSHA},inventorySHA}
+ receipt:=tyranoWebReceipt{webReceipt{tyranoSchema,port,sha,engineSHA,hostSHA},inventorySHA,tyranoInstallMode,sourceSHA}
  b,e:=json.MarshalIndent(receipt,"","  ");if e!=nil{return "",e}
  if e=createNew(filepath.Join(dest,webCopyReceipt),b);e!=nil{return "",e}
  launcher:=filepath.Join(dest,tyranoPlayer);if e=vxaceCloneFile(filepath.Join(engine,"webhost",webPlayer),launcher);e!=nil{return "",e}
  h,e:=digestFile(launcher);if e!=nil||h!=hostSHA[tyranoPlayer]{return "",tyranoErr("HOST_SHA_INVALIDO")}
  if e=os.Remove(marker);e!=nil{return "",tyranoErr("PUBLICACION_FALLO")}
- complete=true;return launcher,nil
+ return launcher,nil
+}
+
+type tyranoLiveState struct{
+ Schema string `json:"schema"`
+ State string `json:"state"`
+ Code string `json:"code"`
+ Hooks int `json:"hooks"`
+ Catalog int `json:"catalog"`
+ CatalogChoices int `json:"catalog_choices"`
+ Ready int `json:"ready"`
+ Dialogs int `json:"dialogs"`
+ Choices int `json:"choices"`
+ Fallback int `json:"fallback"`
+ Failures int `json:"failures"`
+ Layout int `json:"layout"`
+}
+func tyranoDiagnostic(origin string)string{
+ _,e:=tyranoVerifyInstall(origin)
+ if e!=nil{return "[IA_TYRANO_ESTADO] Sin instalación en esta carpeta."}
+ root:=tyranoPrivateRoot(origin)
+ lines:=[]string{"[IA_TYRANO_ESTADO] Instalación verificada | inicio=TYRANO IA.exe | recursos privados | revisión "+tyranoRevision}
+ f:=filepath.Join(root,"IA Traductora",".local","Rpg","tyrano-live-v1.json")
+ if !ordinary(f)||!vxaceCloneOrdinaryPath(f)||vxaceCloneCheckAncestors(filepath.Dir(f))!=nil{return strings.Join(lines,"\r\n")+"\r\n[IA_TYRANO_LIVE] Esperando que abras el juego."}
+ st,e:=os.Stat(f);if e!=nil||st.Size()<=0||st.Size()>4096{return strings.Join(lines,"\r\n")}
+ b,e:=os.ReadFile(f);var live tyranoLiveState
+ if e!=nil||json.Unmarshal(b,&live)!=nil||live.Schema!="ia-tyrano-live-v1"{return strings.Join(lines,"\r\n")}
+ switch live.State{case "starting","running","closed","error":default:return strings.Join(lines,"\r\n")}
+ if len(live.Code)>90||strings.ContainsAny(live.Code,"\r\n"){live.Code=""}
+ for _,c:=range live.Code{if !(c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='_'){live.Code="";break}}
+ out,e:=json.Marshal(live);if e==nil{lines=append(lines,"[IA_TYRANO_LIVE] "+string(out))}
+ return strings.Join(lines,"\r\n")
 }

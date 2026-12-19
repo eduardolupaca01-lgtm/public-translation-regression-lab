@@ -809,7 +809,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
         case iaCmdTYRANOInstall:
             if lparam==ui.tyranoInstall{iaTYRANOStart(ui)}
         case iaCmdTYRANOStatus:
-            if lparam==ui.tyranoCheck{iaTYRANOOpen(ui)}
+            if lparam==ui.tyranoCheck{iaTYRANOStatus(ui)}
         case iaCmdSoftpalBrowse:
             if lparam==ui.softpalBrowse&&ui.softpalActive&&!ui.busy{iaSoftpalSelect(ui)}
         case iaCmdSoftpalStatus:
@@ -974,7 +974,7 @@ func iaWinProc(hwnd uintptr,message uint32,wparam,lparam uintptr)(ret uintptr){
                 }else if ui.magesActive{
                     if err:=iaMAGESCopyDiagnostic(ui,hwnd);err!=nil{iaMAGESLog(ui,"[IA_MAGES_COPIAR_ERROR]")}else{iaSet(ui.magesStatus,"Diagnóstico MAGES copiado.")}
                 }else if ui.tyranoActive{
-                    if err:=iaCopyDiagnostics(hwnd,ui.tyranoLogText);err!=nil{iaTYRANOLog(ui,"[IA_TYRANO_COPIAR_ERROR]")}else{iaSet(ui.tyranoStatus,"Diagnóstico TYRANO copiado.")}
+                    if err:=iaCopyDiagnostics(hwnd,iaTYRANOReport(ui));err!=nil{iaTYRANOLog(ui,"[IA_TYRANO_COPIAR_ERROR]")}else{iaSet(ui.tyranoStatus,"Diagnóstico TYRANO copiado.")}
                 }else if ui.realliveActive{
                     if err:=iaREALLIVECopyDiagnostic(ui,hwnd);err!=nil{iaREALLIVELog(ui,"[IA_REALLIVE_COPIAR_ERROR]")}else{iaSet(ui.realliveStatus,"Diagnóstico REALLIVE copiado.")}
                 }else if ui.catActive{

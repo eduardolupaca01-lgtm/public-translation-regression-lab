@@ -389,6 +389,6 @@ func iaTYRANOButtonCaption(id int)(string,bool){
  switch id{
  case iaCmdTYRANOBrowse:return "ARCHIVO",true
  case iaCmdTYRANOInstall:return "INSTALAR IA TRADUCTORA",true
- case iaCmdTYRANOStatus:return "Abrir carpeta IA",true
+ case iaCmdTYRANOStatus:return "Estado / Diagnóstico",true
  };return "",false
 }

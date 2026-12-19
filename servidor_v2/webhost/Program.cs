@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,6 +20,7 @@ namespace IAWebPlayer {
     public int port {get;set;}
     public string index_sha256 {get;set;}
     public string tyrano_assets_sha256 {get;set;}
+    public string tyrano_install_mode {get;set;}
     public Dictionary<string,string> engine_sha256 {get;set;}
     public Dictionary<string,string> host_sha256 {get;set;}
   }
@@ -103,21 +105,57 @@ namespace IAWebPlayer {
       bool qa=args.Length==1&&(args[0]=="--qa"||args[0]=="--qa-reopen")&&
               Environment.GetEnvironmentVariable("IA_WEB_DESKTOP_QA")=="1";
       try {
-        if(args.Length!=0&&!qa)throw new InvalidOperationException("IA_WEB_DESKTOP_ARGUMENTOS_INVALIDOS");
+        bool relayQA=args.Length==1&&args[0]=="--qa-tyrano-relay"&&Environment.GetEnvironmentVariable("IA_TYRANO_RELAY_QA")=="1";
+        bool childQA=args.Length==1&&args[0]=="--qa-tyrano-child"&&Environment.GetEnvironmentVariable("IA_TYRANO_RELAY_QA")=="1";
+        if(args.Length!=0&&!qa&&!relayQA&&!childQA)throw new InvalidOperationException("IA_WEB_DESKTOP_ARGUMENTOS_INVALIDOS");
+        string privateRoot=Path.Combine(Root,"IA Traductora","TYRANO");
+        bool publicTyrano=String.Equals(Path.GetFileName(Application.ExecutablePath),"TYRANO IA.exe",StringComparison.OrdinalIgnoreCase)&&Directory.Exists(privateRoot);
+        if(publicTyrano){
+          if(qa||childQA)throw new InvalidOperationException("IA_WEB_DESKTOP_ARGUMENTOS_INVALIDOS");
+          return RelayTyrano(privateRoot,relayQA);
+        }
+        if(relayQA)throw new InvalidOperationException("IA_TYRANO_LANZADOR_NO_VERIFICADO");
         var receipt=Validate();
+        if(childQA){
+          if(receipt.schema!="ia-tyrano-desktop-v1"||receipt.tyrano_install_mode!="private-inplace-v4"||
+             ReadSmall(Path.Combine(Root,"tyrano","tyrano.js"),32768)!="/* synthetic engine marker */")
+            throw new InvalidOperationException("IA_TYRANO_QA_FIXTURE_INVALIDO");
+          return 0;
+        }
         if(qa&&(receipt.schema!="ia-web-desktop-v1"||!ReadSmall(Path.Combine(Root,"assets","main.js"),32768).Contains("fixture-save")))
           throw new InvalidOperationException("IA_WEB_DESKTOP_QA_FIXTURE_INVALIDO");
-        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-        using(var form=new Player(receipt,qa?args[0]:"")) {
-          Application.Run(form);return form.ExitCode;
-        }
+        return RunPlayer(receipt,qa?args[0]:"");
       }catch(Exception ex){
         var code=Code(ex);
         if(qa){try{File.WriteAllText(Path.Combine(Rpg,"web-qa-result.txt"),code);}catch{}}
-        else MessageBox.Show("No se pudo abrir la copia web.\n"+code,"IA Traductora",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        else if(Environment.GetEnvironmentVariable("IA_TYRANO_RELAY_QA")!="1") MessageBox.Show("No se pudo abrir la copia web.\n"+code,"IA Traductora",MessageBoxButtons.OK,MessageBoxIcon.Error);
         return 1;
       }
     }
+    // The public launcher is intentionally self-contained: it does not load
+    // WebView assemblies from the original game's folder. Only its fixed,
+    // verified child path may be started.
+    static int RelayTyrano(string root,bool qa){
+      CheckPath(root,true);
+      if(File.Exists(Path.Combine(root,"IA_COPIA_WEB_INCOMPLETA.txt")))throw new InvalidOperationException("IA_WEB_COPIA_INCOMPLETA");
+      var receipt=Json.Deserialize<Receipt>(ReadSmall(Path.Combine(root,"web-copy-v1.json"),16384));
+      var child=Path.Combine(root,"TYRANO IA.exe");
+      if(receipt==null||receipt.schema!="ia-tyrano-desktop-v1"||receipt.tyrano_install_mode!="private-inplace-v4"||
+         receipt.host_sha256==null||!receipt.host_sha256.ContainsKey("TYRANO IA.exe")||
+         Hash(child)!=receipt.host_sha256["TYRANO IA.exe"]||Hash(Application.ExecutablePath)!=receipt.host_sha256["TYRANO IA.exe"])
+        throw new InvalidOperationException("IA_TYRANO_LANZADOR_NO_VERIFICADO");
+      using(var process=Process.Start(new ProcessStartInfo{FileName=child,WorkingDirectory=root,
+           Arguments=qa?"--qa-tyrano-child":"",UseShellExecute=false})){
+        if(process==null)throw new InvalidOperationException("IA_TYRANO_LANZADOR_NO_VERIFICADO");
+        process.WaitForExit();return process.ExitCode;
+      }
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int RunPlayer(Receipt receipt,string qa){
+      Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+      using(var form=new Player(receipt,qa)){Application.Run(form);return form.ExitCode;}
+    }
+
   }
 
   internal sealed class Player:Form {
@@ -131,7 +169,10 @@ namespace IAWebPlayer {
     Process worker;
     FileStream sessionLock;
     string token;
-    bool closing,closed;
+    bool closing,closed,readingTyrano;
+    int tyranoTicks;
+    readonly Dictionary<string,int> tyranoCounters=new Dictionary<string,int>();
+    readonly string[] tyranoKeys={"hooks","catalog","catalog_choices","ready","dialogs","choices","fallback","failures","layout"};
     public int ExitCode {get;private set;}
     public Player(Receipt r,string qaMode){
       receipt=r;qa=qaMode;origin="http://127.0.0.1:"+r.port;
@@ -142,7 +183,18 @@ namespace IAWebPlayer {
       http.Timeout=TimeSpan.FromSeconds(3);
       Shown+=async(s,e)=>await BeginAsync();
       FormClosing+=CloseAsync;
-      lifetime.Tick+=(s,e)=>{if(worker!=null&&worker.HasExited&&!closing)Close();};
+      lifetime.Tick+=async(s,e)=>{
+        if(worker!=null&&worker.HasExited&&!closing){Close();return;}
+        if(receipt.schema=="ia-tyrano-desktop-v1"&&++tyranoTicks%4==0&&!readingTyrano&&!closing&&view.CoreWebView2!=null){
+          readingTyrano=true;
+          try{
+            var snapshot=await view.CoreWebView2.ExecuteScriptAsync("window.__iaTyranoSnapshot ? window.__iaTyranoSnapshot() : null");
+            var values=Program.Json.Deserialize<Dictionary<string,int>>(snapshot);
+            if(values!=null){foreach(var k in tyranoKeys){int v;if(values.TryGetValue(k,out v)&&v>=0&&v<=1000000000)tyranoCounters[k]=v;}}
+            if(!closing)WriteTyrano("running","IA_TYRANO_LISTO");
+          }catch{}finally{readingTyrano=false;}
+        }
+      };
     }
     static string Quote(string value) {
       if(value.IndexOf('"')>=0||value.EndsWith("\\"))throw new InvalidOperationException("IA_WEB_DESKTOP_RUTA_INSEGURA");
@@ -154,6 +206,7 @@ namespace IAWebPlayer {
         if(File.Exists(lockPath))Program.CheckPath(lockPath,false);
         try{sessionLock=new FileStream(lockPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
         catch(IOException){throw new InvalidOperationException("IA_WEB_DESKTOP_YA_ABIERTO");}
+        WriteTyrano("starting","IA_TYRANO_INICIANDO");
         string profile=Path.Combine(Program.Rpg,"webview-profile");
         if(!Directory.Exists(profile))Directory.CreateDirectory(profile);
         Program.CheckPath(profile,true);
@@ -212,17 +265,32 @@ namespace IAWebPlayer {
         };
         notice.Visible=false;view.Visible=true;view.BringToFront();
         core.Navigate(origin+"/#/");
+        WriteTyrano("running","IA_TYRANO_LISTO");
         lifetime.Start();
         if(qa!="")await RunQa(core,c);
       }catch(OperationCanceledException){if(!closing){Fail("IA_WEB_DESKTOP_CANCELADO");Close();}}
        catch(Exception ex){if(!closing){Fail(Program.Code(ex));Close();}}
+    }
+    void WriteTyrano(string state,string code){
+      if(receipt.schema!="ia-tyrano-desktop-v1")return;
+      string tmp=null;
+      try{
+        Program.CheckPath(Program.Rpg,true);
+        var file=Path.Combine(Program.Rpg,"tyrano-live-v1.json");
+        var data=new Dictionary<string,object>{{"schema","ia-tyrano-live-v1"},{"state",state},{"code",code}};
+        foreach(var k in tyranoKeys){int v;data[k]=tyranoCounters.TryGetValue(k,out v)?v:0;}
+        tmp=Path.Combine(Program.Rpg,"tyrano-status-"+Guid.NewGuid().ToString("N")+".tmp");
+        using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        using(var writer=new StreamWriter(stream))writer.Write(Program.Json.Serialize(data));
+        if(File.Exists(file)){Program.CheckPath(file,false);File.Replace(tmp,file,null);}else File.Move(tmp,file);
+      }catch{}finally{try{if(tmp!=null&&File.Exists(tmp))File.Delete(tmp);}catch{}}
     }
     bool Local(string value){
       Uri u;
       return Uri.TryCreate(value,UriKind.Absolute,out u)&&u.Scheme=="http"&&u.Host=="127.0.0.1"&&u.Port==receipt.port&&String.IsNullOrEmpty(u.UserInfo);
     }
     void Fail(string code) {
-      ExitCode=1;
+      ExitCode=1;WriteTyrano("error",code);
       if(qa!=""){try{File.WriteAllText(Path.Combine(Program.Rpg,"web-qa-result.txt"),code);}catch{}}
       else MessageBox.Show(this,"No se pudo iniciar IA Traductora.\n"+code+
        "\nSi el puerto está ocupado, cierra la otra copia. Si falta WebView2, instala el runtime oficial de Microsoft.",
@@ -251,7 +319,7 @@ namespace IAWebPlayer {
         if(worker!=null&&worker.HasExited&&worker.ExitCode!=0)ExitCode=1;
       }catch(Exception){ExitCode=1;}
       finally{
-        if(sessionLock!=null)sessionLock.Dispose();
+        if(sessionLock!=null){WriteTyrano(ExitCode==0?"closed":"error",ExitCode==0?"IA_TYRANO_CERRADO":"IA_TYRANO_FALLO");sessionLock.Dispose();}
         if(worker!=null)worker.Dispose();
         http.Dispose();
         try{if(File.Exists(startupFile))File.Delete(startupFile);}catch(IOException){}

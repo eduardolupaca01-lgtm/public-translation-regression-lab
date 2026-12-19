@@ -124,9 +124,19 @@ func TestTYRANOPackagedAssets(t *testing.T){
  pkg,e:=readPackage(packagePath);if e!=nil{t.Fatal(e)};defer pkg.Close()
  source:=tyranoManifestFixture(t,"package.nw",nil,"\xef\xbb\xbf"+`{"main":"./index.html?legacy=true","name":"fixture"}`,"icon.png","custom_ui/menu.html","legacy.assetbundle")
  before,e:=os.ReadFile(source);if e!=nil{t.Fatal(e)}
- launcher,e:=tyranoInstall(source,t.TempDir(),pkg);if e!=nil{t.Fatal(e)}
+ launcher,e:=tyranoInstall(source,pkg);if e!=nil{t.Fatal(e)}
  if filepath.Base(launcher)!=tyranoPlayer{t.Fatal("wrong player")}
- root:=filepath.Dir(launcher);raw,e:=os.ReadFile(filepath.Join(root,webCopyReceipt));if e!=nil{t.Fatal(e)}
+ originRoot:=filepath.Dir(source)
+ if filepath.Dir(launcher)!=originRoot{t.Fatal("launcher outside original folder")}
+ root:=tyranoPrivateRoot(originRoot);raw,e:=os.ReadFile(filepath.Join(root,webCopyReceipt));if e!=nil{t.Fatal(e)}
+ if _,e:=tyranoVerifyInstall(originRoot);e!=nil{t.Fatal(e)}
+ if other,e:=filepath.Glob(filepath.Join(originRoot,"Juego-IA-TYRANO-*"));e!=nil||len(other)!=0{t.Fatal("external game clone created",other)}
+ if again,e:=tyranoInstall(source,pkg);e!=nil||again!=launcher{t.Fatal("reinstall failed",e)}
+ if runtime.GOOS=="windows"{
+  probe:=exec.Command(launcher,"--qa-tyrano-relay");probe.Dir=originRoot;probe.Env=append(os.Environ(),"IA_TYRANO_RELAY_QA=1")
+  if out,e:=probe.CombinedOutput();e!=nil{t.Fatalf("public launcher relay: %v %s",e,out)}
+ }
+
  var r tyranoWebReceipt;if json.Unmarshal(raw,&r)!=nil||r.Schema!=tyranoSchema{t.Fatal("wrong receipt")}
  if h,e:=digestFile(filepath.Join(root,tyranoAssetsFile));e!=nil||h!=r.AssetsSHA{t.Fatal("inventory hash mismatch")}
  for n,want:=range r.HostSHA{got,e:=digestFile(filepath.Join(root,n));if e!=nil||got!=want{t.Fatal("host hash",n)}}

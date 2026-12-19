@@ -1,4 +1,4 @@
-import hashlib,json,sys,tempfile,unittest,subprocess,shutil,threading
+import hashlib,json,sys,tempfile,unittest,subprocess,shutil,threading,os
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 from pathlib import Path
@@ -86,6 +86,41 @@ class TyranoTests(unittest.TestCase):
                 server.shutdown();thread.join(5);server.server_close();service.close()
             manifest.write_bytes(raw+b" ")
             with self.assertRaisesRegex(ValueError,"IA_TYRANO_INVENTARIO_CAMBIADO"):tyrano_profile(root)
+    def test_native_dialogue_layout_in_chromium(self):
+        # Synthetic panel, not game assets; exercise actual CSS layout when a
+        # browser is installed (the portable VM geometry test also runs).
+        chrome=shutil.which("google-chrome") or shutil.which("chrome")
+        if not chrome:
+            self.skipTest("Chrome unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            html="""<!doctype html><meta charset=utf-8><style>
+            #tyrano_base{position:relative;width:1000px;height:600px;background:#333}
+            .layer{position:absolute;inset:0}
+            .message_outer{position:absolute;left:10px;top:460px;width:980px;height:130px;background:#222}
+            .message_inner{position:absolute;left:49px;top:470px;width:400px;height:110px;overflow:hidden;font:20px/1.35 serif;color:white}
+            .message_inner p{margin:0} #logo{position:absolute;right:20px;top:470px;width:160px;height:100px}
+            </style><div id=tyrano_base><div class=layer><div class=message_outer></div><div class=message_inner><p></p></div><div id=logo></div></div></div>
+            <script>
+            const line="El texto traducido de la historia debe aprovechar el espacio disponible. Esta prueba verifica que el párrafo se muestre completo, conservando el tamaño y la posición del marco y sin tapar el logotipo situado a la derecha del área de diálogo.";
+            window.fetch=async(url,opts)=>url.endsWith("/catalog")?{json:async()=>({schema:"ia-tyrano-catalog-v1",items:[]})}:{ok:true,json:async()=>({results:JSON.parse(opts.body).texts.map(()=>({translated:line}))})};
+            window.TYRANO={kag:{stat:{current_scenario:"a",is_script:false},ftag:{current_order_index:1,master_tag:{text:{start(pm){document.querySelector(".message_inner p").textContent=pm.val;}}}}}};
+            document.querySelector(".message_inner p").textContent=line;
+            const msg=document.querySelector(".message_inner"),before=msg.offsetWidth;
+            </script><script>""" + TYRANO_ADAPTER.replace("__IA_WEB_TOKEN__",json.dumps("a"*64)) + """</script><script>
+            setTimeout(()=>window.TYRANO.kag.ftag.master_tag.text.start({val:"A test line."}),50);
+            setTimeout(()=>{
+              const frame=document.querySelector(".message_outer"),logo=document.querySelector("#logo");
+              if(msg.offsetWidth>before*1.7&&msg.scrollHeight<=msg.clientHeight&&frame.offsetWidth===980&&
+                 msg.getBoundingClientRect().right<logo.getBoundingClientRect().left&&window.__iaTyranoSnapshot().layout===1)
+                document.body.setAttribute("data-result","TYRANO_LAYOUT_PASS");
+              else document.body.setAttribute("data-result","TYRANO_LAYOUT_FAIL");
+            },600);
+            </script>"""
+            fixture=root/"fixture.html";fixture.write_text(html,encoding="utf8")
+            result=subprocess.run([chrome,"--headless","--no-sandbox","--disable-gpu","--disable-dev-shm-usage","--no-first-run","--dump-dom","--virtual-time-budget=1500","--user-data-dir="+str(root/"profile"),fixture.as_uri()],capture_output=True,text=True,timeout=40)
+            self.assertEqual(result.returncode,0,result.stderr[-1500:])
+            self.assertIn('data-result="TYRANO_LAYOUT_PASS"',result.stdout[-6000:])
     @unittest.skipUnless(shutil.which("node"),"Node.js not installed")
     def test_native_tags_and_branch_metadata(self):
         script=TYRANO_ADAPTER.replace("__IA_WEB_TOKEN__",json.dumps("a"*64))

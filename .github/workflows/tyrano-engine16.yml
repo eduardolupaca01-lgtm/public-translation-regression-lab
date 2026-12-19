@@ -57,3 +57,10 @@ jobs:
           python -m unittest discover -s tests -p test_web_runtime.py -v
           go test ./cmd/servidor -run 'TestTYRANO|TestEngineMenu|TestNavigation|TestR44Web' -count=1 -v -timeout=5m
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o tyrano-bootstrap.exe ./cmd/servidor
+      - name: Verify Windows public TYRANO executable and private child
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "tyrano-qa-webhost"
+          ./tools/build_webhost.ps1 -Output $out
+          ./tools/test_tyrano_relay.ps1 -HostDir $out

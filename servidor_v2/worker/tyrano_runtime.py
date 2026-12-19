@@ -184,7 +184,7 @@ const token=__IA_WEB_TOKEN__;
 const headers={"X-IA-Token":token,"Content-Type":"application/json"};
 const memo=new Map(), jobs=new Map(), rejected=new Set();
 const live=[], warm=[];
-let busy=false, hooks=0, dialogs=0, choices=0, fallback=0, failures=0, ready=0, catalog=0, catalogChoices=0;
+let busy=false, hooks=0, dialogs=0, choices=0, fallback=0, failures=0, ready=0, catalog=0, catalogChoices=0, layout=0;
 function language(s) {
  if(typeof s!=="string"||s.length<1||s.length>1800||/^\s*[&%]/.test(s)||/[<>\[\]{}\\\x00]/.test(s)||/https?:\/\/|file:|data:|\.ks\b/i.test(s))return null;
  if(/[\u3040-\u30ff\u3400-\u9fff]/.test(s))return "ja";
@@ -237,17 +237,80 @@ async function pump() {
  }catch(_){failures++;batch.forEach(j=>j.done(null));}
  finally {clearTimeout(deadline);batch.forEach(j=>jobs.delete(j.k));busy=false;refresh();setTimeout(schedule,live.length?0:75);}
 }
+// Use the existing Tyrano message layer; never resize the frame art,
+// choices, character/name plates, or special speech bubbles.  All geometry
+// is measured in rendered coordinates and converted to native CSS pixels.
+const widened=new WeakSet();
+const layoutClass="ia-tyrano-wide";
+function fitDialogue(kag) {
+ if(!document.querySelectorAll||typeof window.getComputedStyle!=="function")return;
+ const state=kag&&kag.stat||{};
+ if((state.fuki&&((state.fuki.active===true||state.fuki.active==="true")||state.fuki.is_fuki===true||state.fuki.is_fuki==="true"))||state.vertical==="true"||state.vertical===true){document.querySelectorAll(".message_inner."+layoutClass).forEach(inner=>inner.classList.remove(layoutClass));return;}
+ const stage=document.querySelector("#tyrano_base, .tyrano_base");
+ if(!stage)return;
+ const screen=stage.getBoundingClientRect();
+ if(!(screen.width>100&&screen.height>100))return;
+ document.querySelectorAll(".message_inner").forEach(inner=>{
+  const parent=inner.parentElement,outer=parent&&parent.querySelector(".message_outer");
+  if(!outer||outer===inner||!inner.classList||!inner.style)return;
+  // Clear only the override that belongs to us. The original inline
+  // width stays intact when the game changes layer/position.
+  inner.classList.remove(layoutClass);
+  const rect=inner.getBoundingClientRect(),frame=outer.getBoundingClientRect();
+  const css=window.getComputedStyle(inner),art=window.getComputedStyle(outer);
+  if(rect.width<=0||rect.height<=0||frame.width<=0||frame.height<=0||
+     css.display==="none"||css.visibility==="hidden"||art.display==="none"||
+     css.writingMode&&css.writingMode.startsWith("vertical"))return;
+  // This is the bottom, left-anchored, landscape dialogue layout. Preserve
+  // centered/NVL/portrait/custom message windows and speech bubbles.
+  if(rect.left<screen.left-2||rect.left>screen.left+screen.width*.22||
+     rect.top<screen.top+screen.height*.55||rect.top>screen.bottom||
+     frame.height>screen.height*.48||rect.width>screen.width*.69)return;
+  let limit=Math.min(screen.left+screen.width*.81,frame.right-frame.width*.16);
+  // Some old Builder scenes embed the full frame in the background and
+  // give the transparent message layer only half of the available width.
+  // For that specific geometry, reserve the right 19% of the stage.
+  const transparent=art.backgroundImage==="none"&&(art.backgroundColor==="transparent"||/^rgba\([^)]*,\s*0\s*\)$/.test(art.backgroundColor)||Number(art.opacity)===0);
+  if(transparent&&frame.left<=screen.left+screen.width*.14&&frame.right<screen.left+screen.width*.70){
+   limit=screen.left+screen.width*.81;
+  }
+  const available=limit-rect.left,scale=rect.width/inner.offsetWidth;
+  if(!Number.isFinite(scale)||scale<=0||available<rect.width*1.12)return;
+  // offsetWidth includes padding and border. Our scoped override sets
+  // border-box, preserving the native text start and art extent.
+  const target=Math.floor(available/scale);
+  if(target<1||target>10000)return;
+  inner.style.setProperty("--ia-tyrano-message-width",target+"px");
+  inner.classList.add(layoutClass);
+  if(!widened.has(inner)){widened.add(inner);layout++;}
+ });
+}
+function scheduleFit(kag){
+ fitDialogue(kag);
+ if(typeof window.requestAnimationFrame==="function")window.requestAnimationFrame(()=>fitDialogue(kag));
+}
+function installLayout(kag,bag){
+ const obj=bag.text;
+ if(!obj||typeof obj.setMessageInnerStyle!=="function"||layoutWrap.get(obj)===obj.setMessageInnerStyle)return;
+ const original=obj.setMessageInnerStyle;
+ const fn=function(){const result=original.apply(this,arguments);fitDialogue(kag);return result;};
+ obj.setMessageInnerStyle=fn;layoutWrap.set(obj,fn);
+}
+const layoutWrap=new WeakMap();
+function snapshot(){return {hooks,catalog,catalog_choices:catalogChoices,ready,dialogs,choices,fallback,failures,layout};}
+window.__iaTyranoSnapshot=snapshot;
 function refresh() {
  const box=document.getElementById("ia-tyrano-debug");
  if(box)box.textContent="IA Traductora | TYRANO | F10\nConexión nativa: "+(hooks?"activa ("+hooks+")":"buscando")+
   "\nCatálogo: "+catalog+" · opciones: "+catalogChoices+"\nOPUS listas: "+ready+
-  "\nDiálogos: "+dialogs+" · opciones: "+choices+"\nOriginales: "+fallback+" · errores: "+failures;
+  "\nDiálogos: "+dialogs+" · opciones: "+choices+"\nOriginales: "+fallback+" · errores: "+failures+"\nCaja ampliada: "+layout;
 }
 const wrapped=new WeakMap();
 const fields={text:"val",glink:"text",button:"text",ptext:"text"};
 function install(kag) {
  if(!kag||!kag.ftag||!kag.ftag.master_tag)return;
  const bag=kag.ftag.master_tag;
+ installLayout(kag,bag);
  Object.keys(fields).forEach(tag=>{
   const obj=bag[tag],field=fields[tag];if(!obj||typeof obj.start!=="function"||wrapped.get(obj)===obj.start)return;
   const original=obj.start;
@@ -255,9 +318,11 @@ function install(kag) {
    const that=this,args=Array.prototype.slice.call(arguments);
    const state=kag.stat||{},ftag=kag.ftag;
    const raw=pm&&pm[field];
+   const draw=()=>{if(tag==="text")fitDialogue(kag);const result=original.apply(that,args);if(tag==="text")scheduleFit(kag);return result;};
    // Script text, ruby/rich markup, expressions and non-literal values
    // always pass through. Only the visible field is ever replaced.
-   if((state.is_script===true||state.is_script==="true")||typeof raw!=="string"||/^\s*[&%]/.test(raw)||!language(raw.trim()))return original.apply(that,args);
+   if(state.is_script===true||state.is_script==="true")return original.apply(that,args);
+   if(typeof raw!=="string"||/^\s*[&%]/.test(raw)||!language(raw.trim()))return draw();
    const source=raw.trim(),lang=language(source),k=key(lang,source);
    const isChoice=tag==="glink"||tag==="button";
    const invoke=t=>{
@@ -267,7 +332,7 @@ function install(kag) {
      const copy=Object.assign({},pm);copy[field]=raw.replace(source,()=>t);args[0]=copy;
      if(isChoice)choices++;else dialogs++;
     }else fallback++;
-    refresh();return original.apply(that,args);
+    const result=draw();refresh();return result;
    };
    if(memo.has(k))return invoke(memo.get(k));
    // Bounded demand pause, followed by original text if OPUS is slow.
@@ -289,9 +354,13 @@ function find(){const t=window.TYRANO||window.tyrano;if(t)install(t.kag||(t.plug
 const watch=setInterval(find,25);
 function ui(){
  if(document.getElementById("ia-tyrano-debug"))return;
+ const style=document.createElement("style");
+ style.textContent=".message_inner.ia-tyrano-wide{box-sizing:border-box!important;width:var(--ia-tyrano-message-width)!important;max-width:var(--ia-tyrano-message-width)!important;overflow-wrap:break-word!important}.message_inner.ia-tyrano-wide > p{width:auto!important;max-width:100%!important;overflow-wrap:break-word!important}";
+ if(document.head)document.head.appendChild(style);
  const box=document.createElement("pre");box.id="ia-tyrano-debug";box.hidden=true;
  box.style.cssText="position:fixed;top:8px;right:8px;z-index:2147483647;background:rgba(5,14,25,.92);color:white;font:12px/1.35 Arial;padding:8px;pointer-events:none;margin:0";
  document.body.appendChild(box);refresh();
+ window.addEventListener("resize",()=>{const t=window.TYRANO||window.tyrano;if(t)scheduleFit(t.kag||(t.plugin&&t.plugin.kag));});
  window.addEventListener("keydown",e=>{if(e.key==="F10"&&!e.repeat&&!e.ctrlKey&&!e.altKey){e.preventDefault();box.hidden=!box.hidden;refresh();}},true);
 }
 function begin(){
