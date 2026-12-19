@@ -3,6 +3,7 @@ package main
 
 import (
  "syscall"
+ "strings"
  "unsafe"
 )
 var gdi=syscall.NewLazyDLL("gdi32.dll")
@@ -12,7 +13,7 @@ type msg struct{Window uintptr;Message uint32;_ uint32;WParam,LParam uintptr;Tim
 type paint struct{DC uintptr;Erase int32;Rect rect;Restore,IncUpdate int32;Reserved [32]byte}
 type windowClass struct{Size,Style uint32;Proc uintptr;ClassExtra,WindowExtra int32;Instance,Icon,Cursor,Background uintptr;Menu,Class *uint16;IconSmall uintptr}
 type surface struct{hwnd uintptr;text string;font int;pad int}
-type overlay struct{badge,subtitle surface;detail,down bool;detailText string}
+type overlay struct{badge surface;detail,down bool;detailText string}
 var surfaces=map[uintptr]*surface{}
 var overlayProc=syscall.NewCallback(surfaceProc)
 func fontAt(px int)uintptr{
@@ -61,7 +62,7 @@ func newOverlay()*overlay{
  name:=syscall.StringToUTF16Ptr("IANEXASLiveOverlay")
  wc:=windowClass{Size:uint32(unsafe.Sizeof(windowClass{})),Proc:overlayProc,Instance:inst,Class:name}
  a,_,_:=u32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&wc)));if a==0{return o}
- for _,s:=range []*surface{&o.badge,&o.subtitle}{
+ for _,s:=range []*surface{&o.badge}{
   s.hwnd,_,_=u32.NewProc("CreateWindowExW").Call(0x080800a8,uintptr(unsafe.Pointer(name)),uintptr(unsafe.Pointer(name)),0x80000000,0,0,240,32,0,0,inst,0)
   if s.hwnd!=0{surfaces[s.hwnd]=s;u32.NewProc("SetLayeredWindowAttributes").Call(s.hwnd,0,255,2)}
  }
@@ -73,34 +74,26 @@ func(s *surface) show(x,y,w,h int,text string,font,pad int){
  u32.NewProc("SetWindowPos").Call(s.hwnd,^uintptr(0),uintptr(x),uintptr(y),uintptr(w),uintptr(h),0x50)
  if changed{u32.NewProc("InvalidateRect").Call(s.hwnd,0,1)}
 }
-func(o *overlay)close(){for _,s:=range []*surface{&o.badge,&o.subtitle}{if s.hwnd!=0{u32.NewProc("DestroyWindow").Call(s.hwnd);delete(surfaces,s.hwnd)}}}
+func(o *overlay)close(){for _,s:=range []*surface{&o.badge}{if s.hwnd!=0{u32.NewProc("DestroyWindow").Call(s.hwnd);delete(surfaces,s.hwnd)}}}
 func(o *overlay)pump(){var m msg;for{ok,_,_:=u32.NewProc("PeekMessageW").Call(uintptr(unsafe.Pointer(&m)),0,0,0,1);if ok==0{return};u32.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&m)));u32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))}}
-func(o *overlay)update(pid uint32,translation string){
+func(o *overlay)update(pid uint32){
  fg,_,_:=u32.NewProc("GetForegroundWindow").Call();var owner uint32
  if fg!=0{u32.NewProc("GetWindowThreadProcessId").Call(fg,uintptr(unsafe.Pointer(&owner)))}
  key,_,_:=u32.NewProc("GetAsyncKeyState").Call(0x79);pressed:=key&0x8000!=0
- if fg==0||owner!=pid{o.badge.hide();o.subtitle.hide();o.down=pressed;return}
+ if fg==0||owner!=pid{o.badge.hide();o.down=pressed;return}
  if pressed&&!o.down{o.detail=!o.detail};o.down=pressed
  var r rect;var p point
  ok,_,_:=u32.NewProc("GetClientRect").Call(fg,uintptr(unsafe.Pointer(&r)))
- if ok==0||r.Right<320||r.Bottom<240{o.badge.hide();o.subtitle.hide();return}
+ if ok==0||r.Right<320||r.Bottom<240{o.badge.hide();return}
  ok,_,_=u32.NewProc("ClientToScreen").Call(fg,uintptr(unsafe.Pointer(&p)));if ok==0{return}
  W,H,X,Y:=int(r.Right),int(r.Bottom),int(p.X),int(p.Y)
  dc,_,_:=u32.NewProc("GetDC").Call(fg);if dc==0{return};defer u32.NewProc("ReleaseDC").Call(fg,dc)
- text:="IA Traductora | NEXAS | F10";w:=min(258,W-20);font:=14
- if o.detail{text=o.detailText;w=min(338,W-20)}
- _,h:=measure(dc,text,w-16,font);h+=16
- if h<H-20{o.badge.show(X+W-w-10,Y+10,w,h,text,font,8)}else{o.badge.hide()}
- if translation==""{o.subtitle.hide();return}
- // Cover the verified game's original dialogue region, never the bottom controls.
- x:=W*19/100;w=W*76/100;bottom:=H*94/100;top:=H*78/100
- pad:=max(8,W/100)
- for font=max(16,min(28,W*23/800));font>=max(13,W*15/800);font--{
-  tw,th:=measure(dc,translation,w-2*pad,font)
-  if tw>w-2*pad||th<=0{continue}
-  // Always cover the original 2-line field; expand up for longer Spanish.
-  h=max(bottom-top,th+2*pad);if h>H*32/100{continue}
-  o.subtitle.show(X+x,Y+bottom-h,w,h,translation,font,pad);return
- }
- o.subtitle.hide()
+ text:="IA Traductora | NEXAS | F10";font:=14; pad:=7
+ if o.detail{text=o.detailText}
+ // Measure the longest line first, then wrap only if the client is too narrow.
+ // DT_WORDBREAK measures the actual text instead of allocating a fixed card.
+ w:=0
+ for _,line:=range strings.Split(text,"\n"){lw,_:=measure(dc,line,W-20-2*pad,font);w=max(w,lw)}
+ w=min(W-20,w+2*pad+2); _,h:=measure(dc,text,w-2*pad,font);h+=2*pad
+ if w>2*pad&&h<H-20{o.badge.show(X+W-w-10,Y+10,w,h,text,font,pad)}else{o.badge.hide()}
 }

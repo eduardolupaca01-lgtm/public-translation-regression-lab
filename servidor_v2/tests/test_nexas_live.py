@@ -2,7 +2,7 @@ import base64, hashlib, json, os, sys, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"worker"))
-from nexas_live import catalog_index, clean_translation, key, process_request
+from nexas_live import catalog_index, clean_translation, key, process_request, native_parts, native_payload, encode_native
 from nexas_runtime import scan, verified_inputs, split_text
 class FakeModel:
     def translate_many(self,lang,lines):return ["¡Mañana nos veremos otra vez!"]*len(lines)
@@ -29,6 +29,21 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(process_request(p,{},FakeModel(),memory,quality)["code"],"unknown")
         self.assertIsNone(clean_translation("test","bad\x00",quality))
         self.assertIsNone(clean_translation("test","bad",lambda *_:"reject"))
+    def test_native_replacement_preserves_tags(self):
+        parts=native_parts("@vA12345678 Hello there@n Again.")
+        translations={"Hello there":"¡Hola, señor!","Again.":"Otra vez."}
+        data=base64.b64decode(native_payload(parts,translations,True))
+        self.assertEqual(data,b"@vA12345678 "+encode_native("¡Hola, señor!",True)+b"@n Otra vez.")
+        self.assertEqual(base64.b64decode(native_payload(parts,translations,False)),b"@vA12345678 Hola, senor!@n Otra vez.")
+        self.assertIsNone(native_parts("Hello @unknown data"))
+        self.assertIsNone(native_parts("protected image.bmp"))
+    def test_unprefixed_visible_prose(self):
+        raw=b"A synthetic story title."
+        scripts=SimpleNamespace(strings=[raw,b"some_asset.bmp",b"ASSET_001"])
+        idx=catalog_index({"synthetic.bin":(scripts,{})})
+        self.assertIn(raw.decode(),idx)
+        self.assertNotIn("some_asset.bmp",idx)
+        self.assertNotIn("ASSET_001",idx)
     @unittest.skipUnless(os.getenv("IA_NEXAS_SAMPLE"),"private local sample not supplied")
     def test_real_catalog(self):
         root=Path(os.environ["IA_NEXAS_SAMPLE"])
