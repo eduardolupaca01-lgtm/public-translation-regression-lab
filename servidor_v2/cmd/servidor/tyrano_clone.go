@@ -7,6 +7,7 @@ import (
  "bytes"
  "debug/pe"
  "encoding/json"
+ "encoding/binary"
  "errors"
  "fmt"
  "io"
@@ -17,17 +18,19 @@ import (
  "path"
  "sort"
  "strings"
+ "unicode/utf16"
+ "unicode/utf8"
 )
 
 const tyranoSchema="ia-tyrano-desktop-v1"
-const tyranoRevision="legacy-nw-resources-v2"
+const tyranoRevision="legacy-nw-manifest-v3"
 const tyranoAssetsFile="tyrano-assets-v2.json"
 const tyranoPlayer="TYRANO IA.exe"
 const tyranoMaxTotal=uint64(16)*1024*1024*1024
 const tyranoMaxFile=uint64(2)*1024*1024*1024
 const tyranoMaxFiles=40000
 type tyranoEntry struct{name string; size uint64; file *zip.File; disk string; info os.FileInfo}
-type tyranoPlan struct{source,mode string;entries []tyranoEntry;total uint64;scenes,skipped,opaque int;opened *os.File;before os.FileInfo}
+type tyranoPlan struct{source,mode,manifestMode string;entries []tyranoEntry;total uint64;scenes,skipped,opaque int;opened *os.File;before os.FileInfo}
 func(p *tyranoPlan)close(){if p.opened!=nil{p.opened.Close()}}
 func tyranoErr(s string)error{return errors.New("IA_TYRANO_"+s)}
 // The original WEB profile is unchanged. NW exports from older
@@ -89,15 +92,50 @@ func(p *tyranoPlan)small(name string,max uint64)([]byte,error){
  for _,e:=range p.entries{if e.name==name{if e.size==0||e.size>max{return nil,tyranoErr("RECURSO_INVALIDO")};r,err:=e.open();if err!=nil{return nil,err};defer r.Close();b,err:=io.ReadAll(io.LimitReader(r,int64(max)+1));if err!=nil||uint64(len(b))!=e.size{return nil,tyranoErr("RECURSO_INVALIDO")};return b,nil}}
  return nil,tyranoErr("RECURSOS_INCOMPLETOS")
 }
+// NW's package.json describes the original native host, not this independent
+// WebView copy. Older exports may use a BOM, nonstandard JSON, legacy values
+// or a different main. Never evaluate or follow any of those settings. The
+// fixed local index.html is validated independently, as with a loose export.
+func tyranoManifestMode(raw []byte)string{
+ b:=raw
+ if bytes.HasPrefix(b,[]byte{0xef,0xbb,0xbf}){
+  b=b[3:]
+ }else if bytes.HasPrefix(b,[]byte{0xff,0xfe})||bytes.HasPrefix(b,[]byte{0xfe,0xff}){
+  var order binary.ByteOrder=binary.LittleEndian
+  if b[0]==0xfe{order=binary.BigEndian}
+  b=b[2:];if len(b)%2!=0{return "legado-no-interpretado"}
+  words:=make([]uint16,len(b)/2)
+  for i:=range words{words[i]=order.Uint16(b[2*i:2*i+2])}
+  b=[]byte(string(utf16.Decode(words)))
+ }
+ b=bytes.TrimSpace(b)
+ if !utf8.Valid(b){return "legado-no-interpretado"}
+ var manifest map[string]json.RawMessage
+ if json.Unmarshal(b,&manifest)!=nil||manifest==nil{return "legado-no-interpretado"}
+ var main string
+ if value,ok:=manifest["main"];!ok||json.Unmarshal(value,&main)!=nil||strings.TrimSpace(main)==""{
+  return "sin-main-utilizable"
+ }
+ main=strings.TrimSpace(main)
+ normalized:=strings.TrimPrefix(strings.ReplaceAll(main,"\\","/"),"./")
+ if strings.EqualFold(normalized,"index.html"){return "index-local"}
+ local,_,_:=strings.Cut(normalized,"?")
+ local,_,_ =strings.Cut(local,"#")
+ if strings.EqualFold(local,"index.html"){return "opciones-de-inicio-ignoradas"}
+ return "main-alternativo-ignorado"
+}
 func(p *tyranoPlan)verify()error{
  raw,e:=p.small("index.html",1024*1024);if e!=nil{return e}
  html:=bytes.ToLower(raw)
  if !bytes.Contains(html,[]byte("<head"))||!bytes.Contains(html,[]byte("tyrano/"))||bytes.Contains(html,[]byte("<base")){return tyranoErr("INDEX_NO_VERIFICADO")}
  if _,e=p.small("tyrano/tyrano.js",16*1024*1024);e!=nil{return e}
  if p.scenes==0{return tyranoErr("ESCENAS_NO_ENCONTRADAS")}
+ p.manifestMode="exportacion-suelta"
  if p.mode!="carpeta"{
   b,e:=p.small("package.json",1024*1024);if e!=nil{return e}
-  var manifest struct{Main string};if json.Unmarshal(b,&manifest)!=nil||strings.TrimPrefix(manifest.Main,"./")!="index.html"{return tyranoErr("MANIFIESTO_NW_NO_ADMITIDO")}
+  // The NW manifest must exist and be readable (including ZIP CRC checks),
+  // but its original launch flags are not a gate for the verified root page.
+  p.manifestMode=tyranoManifestMode(b)
  }
  // Reject a file colliding with a directory (including alternate case).
  names:=map[string]string{};dirs:=map[string]string{}
@@ -167,7 +205,7 @@ func tyranoDetect(source string)(p *tyranoPlan,err error){
  }
  err=p.verify();if err!=nil{return nil,err};return p,nil
 }
-func(p *tyranoPlan)summary()string{return fmt.Sprintf("TYRANO | perfil tyrano-nw-web-v1 | revisión %s | %s | recursos=%d | escenas=%d | datos=%d | metadatos/partidas omitidos=%d",tyranoRevision,p.mode,len(p.entries),p.scenes,p.opaque,p.skipped)}
+func(p *tyranoPlan)summary()string{return fmt.Sprintf("TYRANO | perfil tyrano-nw-web-v1 | revisión %s | %s | recursos=%d | escenas=%d | datos=%d | metadatos/partidas omitidos=%d | manifiesto=%s | inicio=index.html verificado",tyranoRevision,p.mode,len(p.entries),p.scenes,p.opaque,p.skipped,p.manifestMode)}
 func(p *tyranoPlan)extract(dest string)error{
  for _,entry:=range p.entries{
   to:=filepath.Join(dest,filepath.FromSlash(entry.name))

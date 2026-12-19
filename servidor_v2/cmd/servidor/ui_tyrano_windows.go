@@ -13,7 +13,7 @@ func iaCreateTYRANOControls(ui *iaUI){
  ui.tyranoCheck=iaControl(h,"BUTTON","Abrir carpeta IA",0,617,302,395,59,iaCmdTYRANOStatus)
  ui.tyranoLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.tyranoStatus=iaControl(h,"STATIC","Motor 16 · TYRANO · piloto NW.js / WebView2",0,230,664,773,39,0)
- iaTYRANOLog(ui,"[IA_TYRANO] Motor 16 · tyrano-nw-web-v1 · revisión "+tyranoRevision+". Copia independiente, OPUS local y texto de diálogos/opciones en etiquetas TYRANO. F10 muestra diagnóstico. Piloto para exportaciones NW.js con recursos web verificables; no se importan partidas anteriores ni se modifica el original.")
+ iaTYRANOLog(ui,"[IA_TYRANO] Motor 16 · tyrano-nw-web-v1 · revisión "+tyranoRevision+". Copia independiente, OPUS local y texto de diálogos/opciones en etiquetas TYRANO. F10 muestra diagnóstico. Inicio local index.html verificado, sin ejecutar ajustes del manifiesto NW antiguo; no se importan partidas anteriores ni se modifica el original.")
  iaRefreshTYRANO(ui)
 }
 func iaTYRANOLog(ui *iaUI,s string){if ui.tyranoLogText!=""{ui.tyranoLogText+="\r\n"};ui.tyranoLogText+=s;iaSet(ui.tyranoLogs,ui.tyranoLogText);iaSendMessage.Call(ui.tyranoLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.tyranoLogs,0x00B7,0,0)}

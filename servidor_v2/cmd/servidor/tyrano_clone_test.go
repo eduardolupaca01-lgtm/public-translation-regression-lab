@@ -1,6 +1,10 @@
 package main
-import("archive/zip";"bytes";"encoding/json";"os";"path/filepath";"runtime";"testing";"time";"os/exec";"net/http";"regexp";"strconv";"io")
+import("archive/zip";"bytes";"encoding/json";"os";"path/filepath";"runtime";"testing";"time";"os/exec";"net/http";"regexp";"strconv";"io";"strings";"encoding/binary";"unicode/utf16")
 func tyranoFixture(t *testing.T,name string,prefix []byte,extras ...string)string{
+ t.Helper()
+ return tyranoManifestFixture(t,name,prefix,`{"main":"index.html","name":"fixture"}`,extras...)
+}
+func tyranoManifestFixture(t *testing.T,name string,prefix []byte,manifest string,extras ...string)string{
  t.Helper()
  file:=filepath.Join(t.TempDir(),name);f,e:=os.Create(file);if e!=nil{t.Fatal(e)}
  if _,e=f.Write(prefix);e!=nil{t.Fatal(e)}
@@ -8,7 +12,7 @@ func tyranoFixture(t *testing.T,name string,prefix []byte,extras ...string)strin
  // Exercise standard NW appended ZIP offsets, relative to the overlay.
  for _,row:=range [][2]string{
  {"index.html",`<html><head><script src="tyrano/tyrano.js"></script></head><body></body></html>`},
- {"package.json",`{"main":"index.html","name":"fixture"}`},
+ {"package.json",manifest},
  {"tyrano/tyrano.js","/* synthetic engine marker */"},
  {"data/scenario/first.ks","Hello there.\n[glink text=\"Choose a path\" target=\"*route\"]\n*route\n"},
  {"data/system/Config.tjs","; config fixture"},
@@ -69,10 +73,56 @@ func TestTYRANOLegacyResourceInventory(t *testing.T){
   if e.Error()!="IA_TYRANO_RECURSO_NO_ADMITIDO"||tyranoResourceDetail(e)!="Recurso del paquete: "+strconv.Quote(n){t.Fatal("missing resource diagnostic",e,tyranoResourceDetail(e))}
  }
 }
+func TestTYRANOLegacyNWManifest(t *testing.T){
+ utf16Manifest:=[]byte{0xff,0xfe}
+ for _,w:=range utf16.Encode([]rune(`{"main":"index.html","name":"fixture"}`)){
+  var unit [2]byte;binary.LittleEndian.PutUint16(unit[:],w);utf16Manifest=append(utf16Manifest,unit[:]...)
+ }
+ for _,tc:=range []struct{name,raw,mode string}{
+  {"ordinary",`{"main":"index.html"}`,"index-local"},
+  {"bom", "\xef\xbb\xbf"+`{"main":"./index.html"}`,"index-local"},
+  {"utf16",string(utf16Manifest),"index-local"},
+  {"old-trailing-comma",`{"main":"index.html","name":"fixture",}`,"legado-no-interpretado"},
+  {"comments",`{/* old exporter */ "main":"index.html"}`,"legado-no-interpretado"},
+  {"query",`{"main":"index.html?mode=game#start"}`,"opciones-de-inicio-ignoradas"},
+  {"windows-relative",`{"main":".\\INDEX.HTML"}`,"index-local"},
+  {"different-entry",`{"main":"startup.html"}`,"main-alternativo-ignorado"},
+  {"missing-main",`{"name":"fixture"}`,"sin-main-utilizable"},
+  {"non-string-main",`{"main":true}`,"sin-main-utilizable"},
+  {"remote-main",`{"main":"https://example.invalid/start.html"}`,"main-alternativo-ignorado"},
+  {"traversal-main",`{"main":"../../outside.html"}`,"main-alternativo-ignorado"},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   source:=tyranoManifestFixture(t,"old.nw",nil,tc.raw)
+   before,e:=os.ReadFile(source);if e!=nil{t.Fatal(e)}
+   p,e:=tyranoDetect(source);if e!=nil{t.Fatal(e)};defer p.close()
+   if p.manifestMode!=tc.mode||!strings.Contains(p.summary(),"inicio=index.html verificado"){t.Fatal(p.summary())}
+   if strings.Contains(p.summary(),"example.invalid")||strings.Contains(p.summary(),"outside.html"){t.Fatal("manifest content leaked")}
+   dest:=t.TempDir();if e=p.extract(dest);e!=nil{t.Fatal(e)}
+   b,e:=os.ReadFile(filepath.Join(dest,"package.json"));if e!=nil||string(b)!=tc.raw{t.Fatal("manifest changed")}
+   index,e:=os.ReadFile(filepath.Join(dest,"index.html"));if e!=nil||!bytes.Contains(index,[]byte("tyrano/tyrano.js")){t.Fatal("wrong entry")}
+   inventory,e:=p.assetManifest();if e!=nil||bytes.Contains(inventory,[]byte("package.json")){t.Fatal("manifest served",e)}
+   after,e:=os.ReadFile(source);if e!=nil||!bytes.Equal(before,after){t.Fatal("source changed")}
+  })
+ }
+ // A manifest is never enough to recognize a package that lacks the
+ // independently verified TYRANO web entry, engine and scenario.
+ for _,missing:=range []string{"index.html","tyrano/tyrano.js","data/scenario/first.ks","package.json"}{
+  t.Run("missing-"+missing,func(t *testing.T){
+   name:=tyranoManifestFixture(t,"incomplete.nw",nil,`{"main":"index.html"}`)
+   z,e:=zip.OpenReader(name);if e!=nil{t.Fatal(e)};defer z.Close()
+   incomplete:=filepath.Join(t.TempDir(),"incomplete.nw");f,e:=os.Create(incomplete);if e!=nil{t.Fatal(e)}
+   out:=zip.NewWriter(f)
+   for _,member:=range z.File{if member.Name!=missing{if e=out.Copy(member);e!=nil{t.Fatal(e)}}}
+   if e=out.Close();e!=nil{t.Fatal(e)};if e=f.Close();e!=nil{t.Fatal(e)}
+   if p,e:=tyranoDetect(incomplete);e==nil{p.close();t.Fatal("missing resource accepted",missing)}
+  })
+ }
+}
 func TestTYRANOPackagedAssets(t *testing.T){
  packagePath:=os.Getenv("IA_TYRANO_PACKAGE");if packagePath==""{t.Skip("requires integrated delivery package")}
  pkg,e:=readPackage(packagePath);if e!=nil{t.Fatal(e)};defer pkg.Close()
- source:=tyranoFixture(t,"package.nw",nil,"icon.png","custom_ui/menu.html","legacy.assetbundle")
+ source:=tyranoManifestFixture(t,"package.nw",nil,"\xef\xbb\xbf"+`{"main":"./index.html?legacy=true","name":"fixture"}`,"icon.png","custom_ui/menu.html","legacy.assetbundle")
  before,e:=os.ReadFile(source);if e!=nil{t.Fatal(e)}
  launcher,e:=tyranoInstall(source,t.TempDir(),pkg);if e!=nil{t.Fatal(e)}
  if filepath.Base(launcher)!=tyranoPlayer{t.Fatal("wrong player")}
