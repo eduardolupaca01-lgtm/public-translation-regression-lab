@@ -330,9 +330,10 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 def make_web_handler(service,base_factory):
     tyrano=getattr(service,"tyrano",False)
     if tyrano:
-        from tyrano_runtime import tyrano_profile, catalog_tyrano, tyrano_path, TYRANO_ADAPTER, TYRANO_CSP
+        from tyrano_runtime import tyrano_profile, catalog_tyrano, tyrano_path, load_tyrano_assets, tyrano_known_asset, TYRANO_ADAPTER, TYRANO_CSP
         root,index,scenes=tyrano_profile(service.content)
-        inventory=catalog_tyrano(root,scenes)
+        assets=load_tyrano_assets(root)
+        inventory=catalog_tyrano(root,scenes,assets)
         adapter,policy=TYRANO_ADAPTER,TYRANO_CSP
     else:
         root,index,modules=web_profile(service.content)
@@ -381,7 +382,7 @@ def make_web_handler(service,base_factory):
                         self.send_header("Content-Length","0");self.end_headers();return
                     code=206
                 length=max(0,end-start+1)
-                mime=("text/plain; charset=utf-8" if tyrano and file.suffix.lower()==".ks" else CONTENT_TYPES.get(file.suffix.lower())) or mimetypes.guess_type(str(file))[0] or "application/octet-stream"
+                mime=("text/plain; charset=utf-8" if tyrano and file.suffix.lower()==".ks" else "application/octet-stream" if tyrano and not tyrano_known_asset(file.name) else CONTENT_TYPES.get(file.suffix.lower())) or mimetypes.guess_type(str(file))[0] or "application/octet-stream"
                 self.send_response(code);self.send_header("Content-Type",mime)
                 self.send_header("Accept-Ranges","bytes");self.send_header("Content-Length",str(length))
                 self.send_header("Cache-Control","no-store")
@@ -409,7 +410,7 @@ def make_web_handler(service,base_factory):
                     if route.endswith("/catalog"):return self.send(200,inventory)
                     self.path="/status";return super().do_GET()
                 if tyrano and route.startswith("/") and not route.startswith("/__ia/"):
-                    return self.static_file(tyrano_path(root,route[1:]),head)
+                    return self.static_file(tyrano_path(root,route[1:],assets),head)
                 if not tyrano and route.startswith("/assets/"):
                     return self.static_file(asset_path(root,route[1:]),head)
             except (OSError,ValueError,UnicodeError):

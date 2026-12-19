@@ -48,6 +48,44 @@ class TyranoTests(unittest.TestCase):
                 self.assertEqual(scenario.read_bytes(),before)
             finally:
                 server.shutdown();thread.join(5);server.server_close();service.close()
+    def test_legacy_inventory_is_scoped_and_verified(self):
+        from test_worker import ia, FakeNeural
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();scenes=self.fixture(root)
+            additions={"icon.png":b"icon","custom_ui/menu.html":b"<p>menu</p>",
+                       "data/model/legacy.assetbundle":b"opaque", "root.resource":b"opaque"}
+            for name,body in additions.items():
+                f=root/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(body)
+            names=["tyrano/tyrano.js","data/scenario/first.ks",*additions]
+            manifest=root/ASSETS_FILE
+            raw=json.dumps(dict(schema="ia-tyrano-assets-v2",assets=names)).encode()
+            manifest.write_bytes(raw)
+            receipt=root/"web-copy-v1.json";r=json.loads(receipt.read_text())
+            r["tyrano_assets_sha256"]=hashlib.sha256(raw).hexdigest()
+            receipt.write_text(json.dumps(r))
+            self.assertEqual(load_tyrano_assets(root),set(names))
+            (root/"data"/"unlisted.txt").write_text("not in inventory")
+            for name in ["data/../index.html","data/native.node","IA Traductora/x.js","web-copy-v1.json",ASSETS_FILE,"data/save/slot.json"]:
+                self.assertFalse(safe_v2_name(name),name)
+            with self.assertRaises(ValueError):tyrano_path(root,"data/unlisted.txt",set(names))
+            engine=root/"IA Traductora"/".local"/"Rpg"/"engine";engine.mkdir(parents=True)
+            service=ia.Service(root,engine,neural=FakeNeural(),web_mode=True)
+            server=ia.ThreadingHTTPServer(("127.0.0.1",0),make_web_handler(service,ia.make_handler))
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            origin="http://127.0.0.1:"+str(server.server_port)
+            try:
+                for name,body in additions.items():
+                    with urlopen(origin+"/"+name) as res:
+                        self.assertEqual(res.read(),body)
+                        if name.endswith((".assetbundle",".resource")):
+                            self.assertEqual(res.headers["Content-Type"],"application/octet-stream")
+                for path in ["data/unlisted.txt","web-copy-v1.json",ASSETS_FILE,"package.json"]:
+                    with self.assertRaises(HTTPError) as err:urlopen(origin+"/"+path)
+                    self.assertEqual(err.exception.code,404);err.exception.close()
+            finally:
+                server.shutdown();thread.join(5);server.server_close();service.close()
+            manifest.write_bytes(raw+b" ")
+            with self.assertRaisesRegex(ValueError,"IA_TYRANO_INVENTARIO_CAMBIADO"):tyrano_profile(root)
     @unittest.skipUnless(shutil.which("node"),"Node.js not installed")
     def test_native_tags_and_branch_metadata(self):
         script=TYRANO_ADAPTER.replace("__IA_WEB_TOKEN__",json.dumps("a"*64))

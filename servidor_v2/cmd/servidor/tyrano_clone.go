@@ -15,33 +15,72 @@ import (
  "os"
  "path/filepath"
  "path"
+ "sort"
  "strings"
 )
 
 const tyranoSchema="ia-tyrano-desktop-v1"
+const tyranoRevision="legacy-nw-resources-v2"
+const tyranoAssetsFile="tyrano-assets-v2.json"
 const tyranoPlayer="TYRANO IA.exe"
 const tyranoMaxTotal=uint64(16)*1024*1024*1024
 const tyranoMaxFile=uint64(2)*1024*1024*1024
 const tyranoMaxFiles=40000
 type tyranoEntry struct{name string; size uint64; file *zip.File; disk string; info os.FileInfo}
-type tyranoPlan struct{source,mode string;entries []tyranoEntry;total uint64;scenes int;opened *os.File;before os.FileInfo}
+type tyranoPlan struct{source,mode string;entries []tyranoEntry;total uint64;scenes,skipped,opaque int;opened *os.File;before os.FileInfo}
 func(p *tyranoPlan)close(){if p.opened!=nil{p.opened.Close()}}
 func tyranoErr(s string)error{return errors.New("IA_TYRANO_"+s)}
-var tyranoRoots=map[string]bool{"tyrano":true,"data":true,"assets":true,"js":true,"css":true,"images":true,"img":true,"fonts":true,"plugins":true}
-var tyranoExtraExtensions=map[string]bool{".ks":true,".html":true,".htm":true,".xml":true,".csv":true,".anm":true,".atlas":true,".fnt":true,".cur":true,".apng":true,".vtt":true,".tjs":true,".map":true,".m4v":true,".flac":true,".dat":true}
+// The original WEB profile is unchanged. NW exports from older
+// TyranoBuilder commonly also package top-level icons, CSS, docs, and
+// project-specific folders. Permit these only in an inventory of the
+// verified source package, not arbitrary neighboring files.
+var tyranoRoots=map[string]bool{"tyrano":true,"data":true,"assets":true,"js":true,"css":true,"images":true,"img":true,"fonts":true,"plugins":true,"image":true,"sound":true,"bgimage":true,"bgm":true,"video":true,"audio":true,"movie":true,"movies":true,"script":true,"scripts":true,"lib":true,"libs":true,"resource":true,"resources":true,"scenario":true,"system":true,"media":true,"theme":true,"themes":true}
+var tyranoExtraExtensions=map[string]bool{".ks":true,".html":true,".htm":true,".xml":true,".csv":true,".anm":true,".atlas":true,".fnt":true,".cur":true,".apng":true,".vtt":true,".tjs":true,".map":true,".m4v":true,".flac":true,".dat":true,".ini":true,".cfg":true,".conf":true,".md":true,".rst":true,".eot":true,".ttc":true,".jpe":true,".jfif":true,".tif":true,".tiff":true,".m4a":true,".mpg":true,".mpeg":true,".avi":true,".wmv":true,".srt":true,".json5":true,".plist":true,".bin":true,".moc":true,".moc3":true,".mtn":true,".skel":true,".motion":true,".exp":true}
+var tyranoNativeExtensions=map[string]bool{".exe":true,".dll":true,".node":true,".com":true,".scr":true,".msi":true,".msp":true,".bat":true,".cmd":true,".ps1":true,".psm1":true,".vbs":true,".vbe":true,".wsf":true,".wsh":true,".hta":true,".lnk":true,".url":true,".reg":true,".cpl":true,".sys":true,".drv":true,".ocx":true,".jar":true,".class":true,".so":true,".dylib":true,".sh":true,".command":true,".app":true,".apk":true,".pif":true,".msix":true,".appx":true,".jse":true}
+func tyranoKnownAsset(name string)bool{ext:=strings.ToLower(path.Ext(name));return webAssetExtensions[ext]||tyranoExtraExtensions[ext]}
+func tyranoReserved(name string)bool{
+ parts:=strings.Split(strings.ToLower(name),"/");root:=parts[0]
+ if root=="ia traductora"||root=="__ia"||root=="web-copy-v1.json"||root==tyranoAssetsFile||root==strings.ToLower(webCopyMarker)||root=="tyrano ia.exe.config"||root=="jugar-ia.exe.config"||root=="webview2-license.txt"{return true}
+ for _,p:=range parts{if strings.HasPrefix(p,".")||p=="ia traductora"||p=="__ia"{return true}}
+ return false
+}
+func tyranoPackagingMetadata(name string)bool{
+ parts:=strings.Split(strings.ToLower(name),"/");base:=parts[len(parts)-1]
+ if parts[0]=="__macosx"||strings.HasPrefix(base,"._"){return true}
+ for _,part:=range parts{if part==".git"||part==".svn"||part==".hg"{return true}}
+ switch base{case ".ds_store","thumbs.db","desktop.ini",".gitignore",".gitattributes",".npmignore",".editorconfig",".gitkeep",".keep",".nomedia","readme","license","copying","changelog","authors","notice":return true}
+ return false
+}
+func tyranoSavePath(name string)bool{
+ p:=strings.Split(strings.ToLower(name),"/")
+ if len(p)>1&&(p[0]=="save"||p[0]=="saves"||p[0]=="savedata"||p[0]=="userdata"){return true}
+ return len(p)>2&&p[0]=="data"&&(p[1]=="save"||p[1]=="saves"||p[1]=="savedata"||p[1]=="userdata")
+}
 func tyranoAllowed(name string)bool{
- if !webEmbedSafeName(name){return false}
- if name=="index.html"||name=="package.json"||name=="favicon.ico"{return true}
- root,_,ok:=strings.Cut(name,"/");if !ok||!tyranoRoots[root]{return false}
- for _,part:=range strings.Split(name,"/"){if strings.HasPrefix(part,"."){return false}}
- ext:=strings.ToLower(path.Ext(name))
- return webAssetExtensions[ext]||tyranoExtraExtensions[ext]
+ if !webEmbedSafeName(name)||tyranoReserved(name)||tyranoSavePath(name)||tyranoPackagingMetadata(name)||tyranoNativeExtensions[strings.ToLower(path.Ext(name))]{return false}
+ // Other resources in the verified archive are opaque bytes, not
+ // executable web or native code. Loose input keeps its scoped roots.
+ return true
+}
+type tyranoResourceError struct{code,name string}
+func(e *tyranoResourceError)Error()string{return "IA_TYRANO_"+e.code}
+func tyranoResourceDetail(err error)string{
+ var e *tyranoResourceError
+ if !errors.As(err,&e)||!webEmbedSafeName(e.name){return ""}
+ // A relative archive member only; never expose the host path.
+ name:=e.name;if len(name)>300{name=path.Base(name)}
+ return fmt.Sprintf("Recurso del paquete: %q",name)
 }
 func (p *tyranoPlan)add(e tyranoEntry,seen map[string]bool)error{
- if !tyranoAllowed(e.name){return tyranoErr("RECURSO_NO_ADMITIDO")}
+ if !webEmbedSafeName(e.name){return tyranoErr("RUTA_INVALIDA")}
  k:=strings.ToLower(e.name)
- if seen[k]||e.size>tyranoMaxFile||len(p.entries)>=tyranoMaxFiles||e.size>tyranoMaxTotal-p.total{return tyranoErr("PAQUETE_LIMITES_O_DUPLICADO")}
- seen[k]=true;p.total+=e.size;p.entries=append(p.entries,e)
+ if seen[k]||e.size>tyranoMaxFile||len(seen)>=tyranoMaxFiles{return tyranoErr("PAQUETE_LIMITES_O_DUPLICADO")}
+ seen[k]=true
+ if tyranoPackagingMetadata(e.name)||tyranoSavePath(e.name){p.skipped++;return nil}
+ if !tyranoAllowed(e.name){return &tyranoResourceError{code:"RECURSO_NO_ADMITIDO",name:e.name}}
+ if e.size>tyranoMaxTotal-p.total{return tyranoErr("PAQUETE_LIMITES_O_DUPLICADO")}
+ if !tyranoKnownAsset(e.name)&&e.name!="package.json"&&e.name!="index.html"{p.opaque++}
+ p.total+=e.size;p.entries=append(p.entries,e)
  if strings.HasPrefix(e.name,"data/scenario/")&&strings.HasSuffix(strings.ToLower(e.name),".ks")&&e.size>0{p.scenes++}
  return nil
 }
@@ -80,8 +119,12 @@ func tyranoDetect(source string)(p *tyranoPlan,err error){
   p.mode="carpeta";root:=filepath.Dir(source)
   // Only the declared application resources enter the clone. No saves,
   // executables, DLLs, hidden state or external paths are copied.
-  for _,name:=range []string{"index.html","package.json","favicon.ico"}{
-   f:=filepath.Join(root,name);st,e:=os.Lstat(f);if os.IsNotExist(e)&&name!="index.html"{continue};if e!=nil||!st.Mode().IsRegular()||!vxaceCloneOrdinaryPath(f){return nil,tyranoErr("RUTA_INVALIDA")}
+  listing,e:=os.ReadDir(root);if e!=nil{return nil,tyranoErr("NO_LEIBLE")}
+  for _,entry:=range listing{
+   name:=entry.Name()
+   if name!="index.html"&&name!="package.json"&&!tyranoKnownAsset(name){continue}
+   if entry.IsDir()||tyranoReserved(name)||tyranoPackagingMetadata(name){continue}
+   f:=filepath.Join(root,name);st,e:=os.Lstat(f);if e!=nil||!st.Mode().IsRegular()||!vxaceCloneOrdinaryPath(f){return nil,tyranoErr("RUTA_INVALIDA")}
    if err=p.add(tyranoEntry{name:name,size:uint64(st.Size()),disk:f,info:st},seen);err!=nil{return nil,err}
   }
   for sub:=range tyranoRoots{
@@ -90,7 +133,7 @@ func tyranoDetect(source string)(p *tyranoPlan,err error){
     if e!=nil||!vxaceCloneOrdinaryPath(f){return tyranoErr("RUTA_INVALIDA")}
     st,e:=os.Lstat(f);if e!=nil||st.Mode()&os.ModeSymlink!=0{return tyranoErr("RUTA_INVALIDA")}
     rel,e:=filepath.Rel(root,f);if e!=nil||!webEmbedSafeName(filepath.ToSlash(rel)){return tyranoErr("RUTA_INVALIDA")}
-    if st.IsDir(){if strings.HasPrefix(d.Name(),"."){return filepath.SkipDir};return nil}
+    if st.IsDir(){if strings.HasPrefix(d.Name(),".")||tyranoSavePath(filepath.ToSlash(rel)+"/"){return filepath.SkipDir};return nil}
     if !st.Mode().IsRegular(){return tyranoErr("RUTA_INVALIDA")}
     return p.add(tyranoEntry{name:filepath.ToSlash(rel),size:uint64(st.Size()),disk:f,info:st},seen)
    });if err!=nil{return nil,err}
@@ -117,14 +160,14 @@ func tyranoDetect(source string)(p *tyranoPlan,err error){
    name:=strings.TrimSuffix(member.Name,"/")
    if !webEmbedSafeName(name)||member.Flags&1!=0{return nil,tyranoErr("ZIP_RUTA_O_CIFRADO")}
    if member.FileInfo().IsDir(){key:=strings.ToLower(name);if dirs[key]{return nil,tyranoErr("RUTA_DUPLICADA")};dirs[key]=true;continue}
-   if !member.Mode().IsRegular()||(member.Method!=zip.Store&&member.Method!=zip.Deflate){return nil,tyranoErr("ZIP_RECURSO_NO_ADMITIDO")}
+   if !member.Mode().IsRegular()||(member.Method!=zip.Store&&member.Method!=zip.Deflate){return nil,&tyranoResourceError{code:"ZIP_RECURSO_NO_ADMITIDO",name:name}}
    off,e:=member.DataOffset();if e!=nil||off<floor||off>st.Size()||member.CompressedSize64>uint64(st.Size()-off){return nil,tyranoErr("ZIP_OFFSET_INVALIDO")}
    if err=p.add(tyranoEntry{name:name,size:member.UncompressedSize64,file:member},seen);err!=nil{return nil,err}
   }
  }
  err=p.verify();if err!=nil{return nil,err};return p,nil
 }
-func(p *tyranoPlan)summary()string{return fmt.Sprintf("TYRANO | perfil tyrano-nw-web-v1 | %s | recursos=%d | escenas=%d",p.mode,len(p.entries),p.scenes)}
+func(p *tyranoPlan)summary()string{return fmt.Sprintf("TYRANO | perfil tyrano-nw-web-v1 | revisión %s | %s | recursos=%d | escenas=%d | datos=%d | metadatos/partidas omitidos=%d",tyranoRevision,p.mode,len(p.entries),p.scenes,p.opaque,p.skipped)}
 func(p *tyranoPlan)extract(dest string)error{
  for _,entry:=range p.entries{
   to:=filepath.Join(dest,filepath.FromSlash(entry.name))
@@ -138,6 +181,19 @@ func(p *tyranoPlan)extract(dest string)error{
  }
  if p.opened!=nil{st,e:=os.Lstat(p.source);if e!=nil||!vxaceSameReplaceFile(st,p.before){return tyranoErr("ORIGEN_CAMBIADO")}}
  return nil
+}
+type tyranoWebReceipt struct{
+ webReceipt
+ AssetsSHA string `json:"tyrano_assets_sha256"`
+}
+func(p *tyranoPlan)assetManifest()([]byte,error){
+ assets:=make([]string,0,len(p.entries))
+ for _,e:=range p.entries{if e.name!="index.html"&&e.name!="package.json"{assets=append(assets,e.name)}}
+ sort.Strings(assets)
+ var out bytes.Buffer;encoder:=json.NewEncoder(&out);encoder.SetEscapeHTML(false)
+ if e:=encoder.Encode(struct{Schema string `json:"schema"`;Assets []string `json:"assets"`}{"ia-tyrano-assets-v2",assets});e!=nil{return nil,e}
+ if out.Len()>48*1024*1024{return nil,tyranoErr("INVENTARIO_LIMITES")}
+ return out.Bytes(),nil
 }
 func tyranoInstall(source,parent string,pkg *packageReader)(string,error){
  p,e:=tyranoDetect(source);if e!=nil{return "",e};defer p.close()
@@ -155,6 +211,9 @@ func tyranoInstall(source,parent string,pkg *packageReader)(string,error){
  complete:=false;defer func(){if !complete{os.RemoveAll(dest)}}()
  marker:=filepath.Join(dest,webCopyMarker);if e=createNew(marker,[]byte("Copia incompleta TYRANO. No ejecutar."));e!=nil{return "",e}
  if e=p.extract(dest);e!=nil{return "",e}
+ inventory,e:=p.assetManifest();if e!=nil{return "",e}
+ inventoryPath:=filepath.Join(dest,tyranoAssetsFile);if e=createNew(inventoryPath,inventory);e!=nil{return "",e}
+ inventorySHA,e:=digestFile(inventoryPath);if e!=nil{return "",e}
  side,e:=iaPrepareAndPublishSidecar(dest,pkg);if e!=nil{return "",e}
  if e=iaCheckEngine(side,pkg);e!=nil{return "",e}
  engine:=filepath.Join(side,".local","Rpg","engine")
@@ -170,7 +229,7 @@ func tyranoInstall(source,parent string,pkg *packageReader)(string,error){
  }
  l,e:=net.Listen("tcp4","127.0.0.1:0");if e!=nil{return "",tyranoErr("PUERTO_NO_DISPONIBLE")};port:=l.Addr().(*net.TCPAddr).Port;l.Close()
  sha,e:=digestFile(filepath.Join(dest,"index.html"));if e!=nil{return "",e}
- receipt:=webReceipt{tyranoSchema,port,sha,engineSHA,hostSHA}
+ receipt:=tyranoWebReceipt{webReceipt{tyranoSchema,port,sha,engineSHA,hostSHA},inventorySHA}
  b,e:=json.MarshalIndent(receipt,"","  ");if e!=nil{return "",e}
  if e=createNew(filepath.Join(dest,webCopyReceipt),b);e!=nil{return "",e}
  launcher:=filepath.Join(dest,tyranoPlayer);if e=vxaceCloneFile(filepath.Join(engine,"webhost",webPlayer),launcher);e!=nil{return "",e}

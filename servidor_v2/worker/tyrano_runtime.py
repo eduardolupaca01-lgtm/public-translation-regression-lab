@@ -4,13 +4,66 @@ unchanged. A local WebView2 host supplies the browser version of the engine."""
 import hashlib
 import json
 import re
+import unicodedata
 from pathlib import Path
 from web_runtime import (checked_root, ordinary, read_bounded, MAX_INDEX, MAX_MODULE,
                          MAX_ASSET, MAX_CATALOG, EXTENSIONS, CSP)
 
 SCHEMA="ia-tyrano-desktop-v1"
+ASSETS_FILE="tyrano-assets-v2.json"
 ROOTS={"tyrano","data","assets","js","css","images","img","fonts","plugins"}
 EXTRA={".ks",".html",".htm",".xml",".csv",".anm",".atlas",".fnt",".cur",".apng",".vtt",".tjs",".map",".m4v",".flac",".dat"}
+EXTRA_V2=EXTRA|{".ini",".cfg",".conf",".md",".rst",".eot",".ttc",".jpe",".jfif",".tif",".tiff",".m4a",".mpg",".mpeg",".avi",".wmv",".srt",".json5",".plist",".bin",".moc",".moc3",".mtn",".skel",".motion",".exp"}
+NATIVE={".exe",".dll",".node",".com",".scr",".msi",".msp",".bat",".cmd",".ps1",".psm1",".vbs",".vbe",".wsf",".wsh",".hta",".lnk",".url",".reg",".cpl",".sys",".drv",".ocx",".jar",".class",".so",".dylib",".sh",".command",".app",".apk",".pif",".msix",".appx",".jse"}
+def tyrano_known_asset(relative):
+    return Path(relative).suffix.lower() in EXTENSIONS|EXTRA_V2
+
+def safe_v2_name(relative):
+    if not isinstance(relative,str) or not relative or len(relative.encode("utf8"))>1024 or any(c in relative for c in '\\:<>"|?*'):
+        return False
+    pieces=relative.split("/")
+    if any(not p or len(p.encode("utf8"))>240 or p.startswith(".") or p.endswith(("."," ")) or
+           any(unicodedata.category(c)=="Cc" for c in p) for p in pieces):
+        return False
+    folded=[p.lower() for p in pieces];root=folded[0];base=folded[-1]
+    if root in {"ia traductora","__ia","web-copy-v1.json",ASSETS_FILE,"ia_copia_web_incompleta.txt",
+                "tyrano ia.exe.config","jugar-ia.exe.config","webview2-license.txt","index.html","package.json","__macosx"}:
+        return False
+    if any(p in {"ia traductora","__ia"} for p in folded):
+        return False
+    if (len(pieces)>1 and root in {"save","saves","savedata","userdata"}) or (len(pieces)>2 and root=="data" and folded[1] in {"save","saves","savedata","userdata"}):
+        return False
+    if base in {".ds_store","thumbs.db","desktop.ini",".gitignore",".gitattributes",".npmignore",".editorconfig",".gitkeep",".keep",".nomedia","readme","license","copying","changelog","authors","notice"} or base.startswith("._"):
+        return False
+    for piece in folded:
+        stem=piece.split(".",1)[0].strip().upper()
+        if stem in {"CON","PRN","AUX","NUL","CONIN$","CONOUT$"} or re.fullmatch(r"(?:COM|LPT)[1-9¹²³]",stem):
+            return False
+    if Path(relative).suffix.lower() in NATIVE:
+        return False
+    return True
+def load_tyrano_assets(root,receipt=None):
+    if receipt is None:
+        receipt=json.loads(read_bounded(root/"web-copy-v1.json",16384).decode("utf8"))
+    digest=receipt.get("tyrano_assets_sha256")
+    if digest is None:
+        # Keep previously installed v1 copies on their original narrow
+        # route allowlist rather than implicitly granting new access.
+        return None
+    if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):
+        raise ValueError("IA_TYRANO_INVENTARIO_INVALIDO")
+    raw=read_bounded(root/ASSETS_FILE,48*1024*1024)
+    if hashlib.sha256(raw).hexdigest()!=digest:
+        raise ValueError("IA_TYRANO_INVENTARIO_CAMBIADO")
+    data=json.loads(raw.decode("utf8"))
+    if not isinstance(data,dict) or data.get("schema")!="ia-tyrano-assets-v2" or not isinstance(data.get("assets"),list) or not 1<=len(data["assets"])<=40000:
+        raise ValueError("IA_TYRANO_INVENTARIO_INVALIDO")
+    result=set();seen=set()
+    for relative in data["assets"]:
+        if not safe_v2_name(relative) or relative.lower() in seen:
+            raise ValueError("IA_TYRANO_INVENTARIO_INVALIDO")
+        seen.add(relative.lower());result.add(relative)
+    return result
 # Old Tyrano uses inline initialization and evaluates scenario expressions.
 # Restricted to this local-only profile in an isolated WebView with no host
 # objects, remote network, external navigation, or executable resources.
@@ -26,21 +79,24 @@ def is_tyrano_copy(folder):
     except (ValueError,OSError,UnicodeError):
         return False
 
-def tyrano_path(root,relative):
+def tyrano_path(root,relative,assets=None):
     if "\\" in relative or ":" in relative or not relative:
         raise ValueError("IA_TYRANO_RUTA_INVALIDA")
     pieces=relative.split("/")
-    if relative!="favicon.ico" and (len(pieces)<2 or pieces[0] not in ROOTS):
+    if assets is not None:
+        if relative not in assets or not safe_v2_name(relative):
+            raise ValueError("IA_TYRANO_RUTA_INVALIDA")
+    elif relative!="favicon.ico" and (len(pieces)<2 or pieces[0] not in ROOTS):
         raise ValueError("IA_TYRANO_RUTA_INVALIDA")
     if any(not p or p.startswith(".") or p.endswith(("."," ")) or
-           any(ord(c)<32 or ord(c)==127 for c in p) for p in pieces):
+           any(unicodedata.category(c)=="Cc" for c in p) for p in pieces):
         raise ValueError("IA_TYRANO_RUTA_INVALIDA")
     file=root
     for i,piece in enumerate(pieces):
         file=file/piece
         if not ordinary(file,"file" if i==len(pieces)-1 else "dir"):
             raise ValueError("IA_TYRANO_RUTA_INVALIDA")
-    if not file.resolve(strict=True).is_relative_to(root) or file.suffix.lower() not in EXTENSIONS|EXTRA or file.stat().st_size>MAX_ASSET:
+    if not file.resolve(strict=True).is_relative_to(root) or (assets is None and file.suffix.lower() not in EXTENSIONS|EXTRA) or file.stat().st_size>MAX_ASSET:
         raise ValueError("IA_TYRANO_RUTA_INVALIDA")
     return file
 
@@ -55,7 +111,8 @@ def tyrano_profile(folder):
     index=raw.decode("utf-8-sig")
     if not re.search(r"<head\b[^>]*>",index,re.I) or "tyrano/" not in index.lower() or re.search(r"<base\b",index,re.I):
         raise ValueError("IA_TYRANO_INDEX_NO_VERIFICADO")
-    read_bounded(tyrano_path(root,"tyrano/tyrano.js"),MAX_MODULE)
+    assets=load_tyrano_assets(root,receipt)
+    read_bounded(tyrano_path(root,"tyrano/tyrano.js",assets),MAX_MODULE)
     scenes=root/"data"/"scenario"
     if not ordinary(scenes,"dir"):
         raise ValueError("IA_TYRANO_ESCENAS_NO_ENCONTRADAS")
@@ -69,7 +126,7 @@ def language(s):
     if re.search(r"[\u3040-\u30ff\u3400-\u9fff]",s):return "ja"
     if re.search(r"[A-Za-z]",s):return "en"
     return None
-def catalog_tyrano(root,scenes):
+def catalog_tyrano(root,scenes,assets=None):
     choices={};dialogues={};records=0;limited=False
     # Bounded and non-evaluating scan: only literal dialogue lines and
     # quoted visible text of allowlisted tags. Never extract JS or commands.
@@ -78,7 +135,7 @@ def catalog_tyrano(root,scenes):
         count+=1
         if count>4000 or total>128*1024*1024:limited=True;break
         try:
-            file=tyrano_path(root,f.relative_to(root).as_posix())
+            file=tyrano_path(root,f.relative_to(root).as_posix(),assets)
             raw=read_bounded(file,4*1024*1024)
             total+=len(raw)
             text=raw.decode("utf-8-sig")

@@ -18,6 +18,7 @@ namespace IAWebPlayer {
     public string schema {get;set;}
     public int port {get;set;}
     public string index_sha256 {get;set;}
+    public string tyrano_assets_sha256 {get;set;}
     public Dictionary<string,string> engine_sha256 {get;set;}
     public Dictionary<string,string> host_sha256 {get;set;}
   }
@@ -90,6 +91,10 @@ namespace IAWebPlayer {
       }
       if(Hash(Path.Combine(Root,"index.html"))!=r.index_sha256)
         throw new InvalidOperationException("IA_WEB_DESKTOP_RECURSO_CAMBIADO");
+      if(r.schema=="ia-tyrano-desktop-v1"&&r.tyrano_assets_sha256!=null&&
+         (!Regex.IsMatch(r.tyrano_assets_sha256,@"^[a-f0-9]{64}$")||
+          Hash(Path.Combine(Root,"tyrano-assets-v2.json"))!=r.tyrano_assets_sha256))
+        throw new InvalidOperationException("IA_TYRANO_INVENTARIO_CAMBIADO");
       return r;
     }
     [STAThread] static int Main(string[] args) {

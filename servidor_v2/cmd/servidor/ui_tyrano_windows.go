@@ -2,7 +2,7 @@
 
 package main
 
-import ("os";"path/filepath";"syscall";"unsafe")
+import ("os";"path/filepath";"strings";"syscall";"unsafe")
 
 func iaCreateTYRANOControls(ui *iaUI){
  h:=ui.hwnd
@@ -13,7 +13,7 @@ func iaCreateTYRANOControls(ui *iaUI){
  ui.tyranoCheck=iaControl(h,"BUTTON","Abrir carpeta IA",0,617,302,395,59,iaCmdTYRANOStatus)
  ui.tyranoLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
  ui.tyranoStatus=iaControl(h,"STATIC","Motor 16 · TYRANO · piloto NW.js / WebView2",0,230,664,773,39,0)
- iaTYRANOLog(ui,"[IA_TYRANO] Motor 16 · tyrano-nw-web-v1. Copia independiente, OPUS local y texto de diálogos/opciones en etiquetas TYRANO. F10 muestra diagnóstico. Piloto para exportaciones NW.js con recursos web verificables; no se importan partidas anteriores ni se modifica el original.")
+ iaTYRANOLog(ui,"[IA_TYRANO] Motor 16 · tyrano-nw-web-v1 · revisión "+tyranoRevision+". Copia independiente, OPUS local y texto de diálogos/opciones en etiquetas TYRANO. F10 muestra diagnóstico. Piloto para exportaciones NW.js con recursos web verificables; no se importan partidas anteriores ni se modifica el original.")
  iaRefreshTYRANO(ui)
 }
 func iaTYRANOLog(ui *iaUI,s string){if ui.tyranoLogText!=""{ui.tyranoLogText+="\r\n"};ui.tyranoLogText+=s;iaSet(ui.tyranoLogs,ui.tyranoLogText);iaSendMessage.Call(ui.tyranoLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.tyranoLogs,0x00B7,0,0)}
@@ -31,7 +31,7 @@ func iaTYRANOSelect(ui *iaUI){
  if !ui.tyranoActive||ui.busy{return}
  p,e:=iaSelectTyranoFile(ui.hwnd);if e!=nil||p==""{return}
  ui.tyranoFile="";ui.tyranoOutput="";iaSet(ui.tyranoInput,"");defer iaRefreshTYRANO(ui)
- d,e:=tyranoDetect(p);if e!=nil{iaTYRANOLog(ui,"["+iaSafeInstallCode(e.Error())+"]");iaSet(ui.tyranoStatus,"No se verificó un paquete TYRANO compatible.");return}
+ d,e:=tyranoDetect(p);if e!=nil{iaTYRANOLog(ui,"["+iaSafeInstallCode(e.Error())+"]");if detail:=tyranoResourceDetail(e);detail!=""{iaTYRANOLog(ui,detail)};iaSet(ui.tyranoStatus,"No se verificó un paquete TYRANO compatible.");return}
  defer d.close();ui.tyranoFile=d.source;iaSet(ui.tyranoInput,d.source)
  iaTYRANOLog(ui,"[IA_TYRANO_DETECTADO] "+d.summary())
  iaSet(ui.tyranoStatus,"Exportación TYRANO reconocida. Lista para crear copia.")
@@ -46,12 +46,12 @@ func iaTYRANOStart(ui *iaUI){
   result:="IA_TYRANO_OPERACION_FALLO";output:=""
   defer func(){if recover()!=nil{result="IA_TYRANO_OPERACION_FALLO";output=""};ui.mu.Lock();ui.tyranoResult=result;ui.tyranoPendingOutput=output;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMTYRANODone,0,0)}()
   exe,e:=os.Executable();if e==nil{var pkg *packageReader;pkg,e=readPackage(exe);if e==nil{defer pkg.Close();output,e=tyranoInstall(game,filepath.Dir(exe),pkg)}}
-  if e==nil&&output!=""{result="IA_TYRANO_INSTALADO"}else if e!=nil{result=iaSafeInstallCode(e.Error())}
+  if e==nil&&output!=""{result="IA_TYRANO_INSTALADO"}else if e!=nil{result=iaSafeInstallCode(e.Error());if detail:=tyranoResourceDetail(e);detail!=""{result+="\n"+detail}}
  }()
 }
 func iaTYRANOFinish(ui *iaUI){
  ui.mu.Lock();r,out:=ui.tyranoResult,ui.tyranoPendingOutput;ui.tyranoResult="";ui.tyranoPendingOutput="";ui.mu.Unlock()
- ui.busy=false;ui.tyranoOutput=out;iaTYRANOLog(ui,"["+r+"]");iaRefreshTYRANO(ui)
+ ui.busy=false;ui.tyranoOutput=out;code,detail,_:=strings.Cut(r,"\n");r=code;iaTYRANOLog(ui,"["+r+"]");if detail!=""{iaTYRANOLog(ui,detail)};iaRefreshTYRANO(ui)
  if r=="IA_TYRANO_INSTALADO"&&out!=""{iaSet(ui.tyranoStatus,"Listo. Abre TYRANO IA.exe; F10 en el juego.");iaTYRANOOpen(ui)}else{iaSet(ui.tyranoStatus,"Operación detenida. Copia el diagnóstico.")}
 }
 func iaTYRANOOpen(ui *iaUI){

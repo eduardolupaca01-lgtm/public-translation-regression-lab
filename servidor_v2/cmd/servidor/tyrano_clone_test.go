@@ -1,6 +1,6 @@
 package main
 import("archive/zip";"bytes";"encoding/json";"os";"path/filepath";"runtime";"testing";"time";"os/exec";"net/http";"regexp";"strconv";"io")
-func tyranoFixture(t *testing.T,name string,prefix []byte,extra string)string{
+func tyranoFixture(t *testing.T,name string,prefix []byte,extras ...string)string{
  t.Helper()
  file:=filepath.Join(t.TempDir(),name);f,e:=os.Create(file);if e!=nil{t.Fatal(e)}
  if _,e=f.Write(prefix);e!=nil{t.Fatal(e)}
@@ -13,7 +13,7 @@ func tyranoFixture(t *testing.T,name string,prefix []byte,extra string)string{
  {"data/scenario/first.ks","Hello there.\n[glink text=\"Choose a path\" target=\"*route\"]\n*route\n"},
  {"data/system/Config.tjs","; config fixture"},
  }{w,e:=z.Create(row[0]);if e!=nil{t.Fatal(e)};if _,e=w.Write([]byte(row[1]));e!=nil{t.Fatal(e)}}
- if extra!=""{w,e:=z.Create(extra);if e!=nil{t.Fatal(e)};if _,e=w.Write([]byte("test"));e!=nil{t.Fatal(e)}}
+ for _,extra:=range extras{if extra==""{continue};w,e:=z.Create(extra);if e!=nil{t.Fatal(e)};if _,e=w.Write([]byte("test"));e!=nil{t.Fatal(e)}}
  if e=z.Close();e!=nil{t.Fatal(e)};if e=f.Close();e!=nil{t.Fatal(e)}
  return file
 }
@@ -46,15 +46,39 @@ func TestTYRANORejectTraversalDuplicatesNative(t *testing.T){
  if p,e:=tyranoDetect(source);e==nil{p.close();t.Fatal("non-PE accepted")}
 }
 
+func TestTYRANOLegacyResourceInventory(t *testing.T){
+ source:=tyranoFixture(t,"legacy.nw",nil,"icon.png","README.md","style.css","custom_ui/menu.html","data/model/old.unknownformat","tyrano/plugins/old/legacy.dat","legacy.assetbundle","__MACOSX/._index.html","data/Thumbs.db","data/save/slot.json","data/.gitkeep")
+ before,e:=os.ReadFile(source);if e!=nil{t.Fatal(e)}
+ p,e:=tyranoDetect(source);if e!=nil{t.Fatal(e)};defer p.close()
+ if p.skipped!=4||p.opaque!=2{t.Fatal(p.summary())}
+ dest:=t.TempDir();if e=p.extract(dest);e!=nil{t.Fatal(e)}
+ raw,e:=p.assetManifest();if e!=nil{t.Fatal(e)}
+ var m struct{Schema string;Assets []string}
+ if json.Unmarshal(raw,&m)!=nil||m.Schema!="ia-tyrano-assets-v2"{t.Fatal("invalid manifest")}
+ found:=map[string]bool{};for _,n:=range m.Assets{found[n]=true}
+ for _,n:=range []string{"icon.png","README.md","style.css","custom_ui/menu.html","data/model/old.unknownformat","tyrano/plugins/old/legacy.dat","legacy.assetbundle","data/scenario/first.ks"}{
+  if !found[n]{t.Fatal("missing manifest asset",n)}
+  if _,e:=os.Stat(filepath.Join(dest,filepath.FromSlash(n)));e!=nil{t.Fatal(e)}
+ }
+ for _,n:=range []string{"index.html","package.json","__MACOSX/._index.html","data/Thumbs.db","data/save/slot.json","data/.gitkeep","tyrano-assets-v2.json"}{if found[n]{t.Fatal("unexpected inventory asset",n)}}
+ for _,n:=range []string{"__MACOSX/._index.html","data/Thumbs.db","data/save/slot.json","data/.gitkeep"}{if _,e:=os.Stat(filepath.Join(dest,filepath.FromSlash(n)));!os.IsNotExist(e){t.Fatal("metadata or saves copied",n)}}
+ after,e:=os.ReadFile(source);if e!=nil||!bytes.Equal(before,after){t.Fatal("source changed")}
+ for _,n:=range []string{"data/native.node","data/evil.exe","IA Traductora/secret.js","tyrano-assets-v2.json"}{
+  bad:=tyranoFixture(t,"bad.nw",nil,n);q,e:=tyranoDetect(bad)
+  if e==nil{q.close();t.Fatal("unsafe accepted",n)}
+  if e.Error()!="IA_TYRANO_RECURSO_NO_ADMITIDO"||tyranoResourceDetail(e)!="Recurso del paquete: "+strconv.Quote(n){t.Fatal("missing resource diagnostic",e,tyranoResourceDetail(e))}
+ }
+}
 func TestTYRANOPackagedAssets(t *testing.T){
  packagePath:=os.Getenv("IA_TYRANO_PACKAGE");if packagePath==""{t.Skip("requires integrated delivery package")}
  pkg,e:=readPackage(packagePath);if e!=nil{t.Fatal(e)};defer pkg.Close()
- source:=tyranoFixture(t,"package.nw",nil,"")
+ source:=tyranoFixture(t,"package.nw",nil,"icon.png","custom_ui/menu.html","legacy.assetbundle")
  before,e:=os.ReadFile(source);if e!=nil{t.Fatal(e)}
  launcher,e:=tyranoInstall(source,t.TempDir(),pkg);if e!=nil{t.Fatal(e)}
  if filepath.Base(launcher)!=tyranoPlayer{t.Fatal("wrong player")}
  root:=filepath.Dir(launcher);raw,e:=os.ReadFile(filepath.Join(root,webCopyReceipt));if e!=nil{t.Fatal(e)}
- var r webReceipt;if json.Unmarshal(raw,&r)!=nil||r.Schema!=tyranoSchema{t.Fatal("wrong receipt")}
+ var r tyranoWebReceipt;if json.Unmarshal(raw,&r)!=nil||r.Schema!=tyranoSchema{t.Fatal("wrong receipt")}
+ if h,e:=digestFile(filepath.Join(root,tyranoAssetsFile));e!=nil||h!=r.AssetsSHA{t.Fatal("inventory hash mismatch")}
  for n,want:=range r.HostSHA{got,e:=digestFile(filepath.Join(root,n));if e!=nil||got!=want{t.Fatal("host hash",n)}}
  engine:=filepath.Join(root,"IA Traductora",".local","Rpg","engine")
  status:=filepath.Join(filepath.Dir(engine),"tyrano-probe.json")
@@ -70,6 +94,12 @@ func TestTYRANOPackagedAssets(t *testing.T){
   time.Sleep(300*time.Millisecond)
  }
  if token==""{raw,_:=os.ReadFile(status);t.Fatalf("frozen TYRANO worker did not start: %s",raw)}
+ for _,n:=range []string{"/icon.png","/custom_ui/menu.html","/legacy.assetbundle"}{
+  q,e:=client.Get(origin+n);if e!=nil{t.Fatal(e)};b,e:=io.ReadAll(q.Body);q.Body.Close()
+  if e!=nil||q.StatusCode!=200||string(b)!="test"{t.Fatal("missing legacy resource",n,q.StatusCode)}
+  if n=="/legacy.assetbundle"&&q.Header.Get("Content-Type")!="application/octet-stream"{t.Fatal("opaque resource MIME")}
+ }
+ for _,n:=range []string{"/tyrano-assets-v2.json","/web-copy-v1.json","/package.json"}{q,e:=client.Get(origin+n);if e!=nil{t.Fatal(e)};q.Body.Close();if q.StatusCode!=404{t.Fatal("private resource",n)}}
  request,e:=http.NewRequest("POST",origin+"/__ia/translate_batch",bytes.NewBufferString(`{"source":"en","target":"es","texts":["Please open the window."]}`));if e!=nil{t.Fatal(e)}
  request.Header.Set("X-IA-Token",token);request.Header.Set("Origin",origin);request.Header.Set("Content-Type","application/json")
  response,e:=client.Do(request);if e!=nil{t.Fatal(e)}
