@@ -12,8 +12,8 @@ func iaCreateNEXASControls(ui *iaUI){
  ui.nexasInstall=iaControl(h,"BUTTON","INSTALAR IA TRADUCTORA",0,230,302,375,59,iaCmdNEXASInstall)
  ui.nexasCheck=iaControl(h,"BUTTON","Estado / Diagnóstico",0,617,302,395,59,iaCmdNEXASStatus)
  ui.nexasLogs=iaControl(h,"EDIT","",iaWSBorder|iaWSVScroll|iaESMultiline|iaESReadOnly|iaESAutoVScroll,230,414,782,236,0)
- ui.nexasStatus=iaControl(h,"STATIC","Motor 17 · NEXAS · piloto PAC/BIN",0,230,664,773,39,0)
- iaNEXASLog(ui,"[IA_NEXAS] Motor 17 · perfil 1.05 PAC3/BIN · OPUS local. Piloto de preparación previa; originales intactos, traducción en copia privada. No es traducción en vivo.")
+ ui.nexasStatus=iaControl(h,"STATIC","Motor 17 · NEXAS · traducción en vivo",0,230,664,773,39,0)
+ iaNEXASLog(ui,"[IA_NEXAS] Motor 17 · perfil 1.05 PAC3/BIN · OPUS local. Diálogo en vivo, OPUS local y F10. El juego original se abre sin consola.")
  iaRefreshNEXAS(ui)
 }
 func iaNEXASLog(ui *iaUI,s string){if ui.nexasLogText!=""{ui.nexasLogText+="\r\n"};ui.nexasLogText+=s;iaSet(ui.nexasLogs,ui.nexasLogText);iaSendMessage.Call(ui.nexasLogs,0x00B1,^uintptr(0),^uintptr(0));iaSendMessage.Call(ui.nexasLogs,0x00B7,0,0)}
@@ -30,11 +30,11 @@ func iaNEXASSelect(ui *iaUI){
  d,e:=nexasDetect(p);if e!=nil{iaNEXASLog(ui,"["+iaSafeInstallCode(e.Error())+"]");iaSet(ui.nexasStatus,"No se verificó un paquete NEXAS compatible.");return}
  ui.nexasFile=d;iaSet(ui.nexasInput,d)
  iaNEXASLog(ui,"[IA_NEXAS_DETECTADO] "+"Perfil NeXAS 1.05 verificado: 27 BIN, 19 entradas de configuración.")
- if _,err:=nexasVerifyInstall(filepath.Dir(d));err==nil{ui.nexasOutput=filepath.Join(filepath.Dir(d),nexasLauncher);iaSet(ui.nexasStatus,"NEXAS instalado. Abre el lanzador.")}else{iaSet(ui.nexasStatus,"Juego NeXAS reconocido. Lista para instalar.")}
+ if _,err:=nexasVerifyInstall(filepath.Dir(d));err==nil{ui.nexasOutput=filepath.Join(filepath.Dir(d),nexasLauncher);iaSet(ui.nexasStatus,"NEXAS instalado. Puedes actualizar el lanzador.")}else{iaSet(ui.nexasStatus,"Juego NeXAS reconocido. Lista para instalar.")}
 }
 func iaNEXASStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- q:="Instalar NeXAS IA.exe y OPUS local. El piloto prepara una copia privada en el primer inicio y requiere espacio libre. No se modifica el original. Cierra el juego. ¿Continuar?"
+ q:="Instalar NeXAS IA.exe y OPUS local. El juego original se abre directamente. OPUS traduce los diálogos durante la partida. Se conservan los archivos anteriores. Cierra el juego. ¿Continuar?"
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(q))),uintptr(unsafe.Pointer(iaUTF16("Servidor · NEXAS"))),0x24|0x100);if yes!=6{return}
  ui.busy=true;ui.nexasOutput="";iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Extrayendo y verificando recursos NEXAS...")
  game:=ui.nexasFile

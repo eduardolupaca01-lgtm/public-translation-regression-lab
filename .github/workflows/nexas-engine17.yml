@@ -58,6 +58,7 @@ jobs:
           python -m unittest discover -s tests -p "test_nexas*.py" -v
           python -m unittest discover -s tests -p test_tyrano_runtime.py -v
           python -m unittest discover -s tests -p test_web_runtime.py -v
-          go test ./cmd/servidor -run 'TestNEXAS|TestTYRANO|TestEngineMenu|TestNavigation|TestR44Web' -count=1 -v -timeout=5m
+          go test ./cmd/servidor -run 'TestNEXAS|TestTYRANO|TestEngineMenu|TestNavigation|TestR44Web|TestWebManifestIsolation' -count=1 -v -timeout=5m
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o nexas-bootstrap.exe ./cmd/servidor
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "NeXAS IA.exe" ./cmd/nexas-launcher
+          go test ./cmd/nexas-launcher -count=1 -v
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-H=windowsgui' -o "NeXAS IA.exe" ./cmd/nexas-launcher

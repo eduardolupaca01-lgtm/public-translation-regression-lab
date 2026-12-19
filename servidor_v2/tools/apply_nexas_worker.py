@@ -6,7 +6,10 @@ def apply():
     s=p.read_text("utf8")
     anchor='if __name__=="__main__":main()'
     replacement='''if __name__=="__main__":
-    if len(sys.argv)>1 and sys.argv[1]=="--nexas-session":
+    if len(sys.argv)>1 and sys.argv[1]=="--nexas-live":
+        from nexas_live import cli
+        sys.exit(cli(sys.argv[2:],(NeuralOPUS,native_quality_reason)))
+    elif len(sys.argv)>1 and sys.argv[1]=="--nexas-session":
         from nexas_session import cli
         sys.exit(cli(sys.argv[2:],(NeuralOPUS,native_quality_reason)))
     elif len(sys.argv)>1 and sys.argv[1]=="--nexas-adapter":

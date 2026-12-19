@@ -132,8 +132,8 @@ func webCloneInstallProgress(folder,parent string,pkg *packageReader,report webP
  listener.Close()
  indexSHA,e:=digestFile(filepath.Join(dest,"index.html"));if e!=nil{return "",e}
  hostSHA[webPlayer]=pkg.manifest.Files["webhost/"+webPlayer]
- engineSHA:=map[string]string{}
- for _,name:=range iaSortedFiles(pkg){engineSHA[name]=pkg.manifest.Files[name]}
+ engineSHA,e:=webOwnEngineHashes(pkg.manifest.Files)
+ if e!=nil{return "",e}
  webNotify(report,"[IA_WEB_VERIFICANDO_COPIA] Guardando el manifiesto y verificando Jugar-IA.exe.")
  receipt:=webReceipt{"ia-web-desktop-v1",port,indexSHA,engineSHA,hostSHA}
  raw,e:=json.MarshalIndent(receipt,"","  ");if e!=nil{return "",e}
@@ -143,4 +143,22 @@ func webCloneInstallProgress(folder,parent string,pkg *packageReader,report webP
  if d,e:=digestFile(launcher);e!=nil||d!=hostSHA[webPlayer]{return "",errors.New("IA_WEB_HOST_SHA_INVALIDO")}
  if e=os.Remove(marker);e!=nil{return "",errors.New("IA_WEB_COPIA_MARCADOR_FALLO")}
  return launcher,nil
+}
+
+
+// WEB's receipt is intentionally limited to the worker, its local models
+// and its own host. Other motor assets are not part of the WEB ABI.
+func webOwnEngineHashes(all map[string]string)(map[string]string,error){
+ out:=map[string]string{}
+ names:=[]string{"IATraductora.exe"}
+ for _,lang:=range []string{"opus_en_es","opus_ja_es"}{
+  for _,file:=range []string{"model.bin","source.spm","target.spm","config.json","shared_vocabulary.json","source_vocabulary.json","target_vocabulary.json","OPUS_LICENSE.txt"}{names=append(names,"models/"+lang+"/"+file)}
+ }
+ for _,name:=range webHostFiles{names=append(names,"webhost/"+name)}
+ for _,name:=range names{
+  expected:=all[name]
+  if len(expected)!=64{return nil,errors.New("IA_WEB_DESKTOP_MOTOR_INCOMPLETO")}
+  out[name]=expected
+ }
+ return out,nil
 }

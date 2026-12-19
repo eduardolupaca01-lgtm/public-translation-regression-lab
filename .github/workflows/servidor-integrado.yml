@@ -132,7 +132,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_siglus*.py'
           python -m unittest discover -s tests -p 'test_pack_siglus_assets.py'
           python -m unittest discover -s tests -p 'test_flash_ra16.py'
-          go test ./cmd/servidor -run 'TestNEXAS|TestTYRANO|TestREALLIVE|TestMAGES|TestQLIE|TestCatSystem2|TestBGI|TestVisualNovel|TestNavigation|TestEngineMenu|TestSiglus' -count=1 -timeout=10m
+          go test ./cmd/servidor -run 'TestNEXAS|TestTYRANO|TestREALLIVE|TestMAGES|TestQLIE|TestCatSystem2|TestBGI|TestVisualNovel|TestNavigation|TestEngineMenu|TestSiglus|TestR44Web|TestWebManifestIsolation' -count=1 -timeout=10m
           go test ./cmd/servidor -run '^TestSoftpal' -count=1 -v -timeout=5m
           if ($LASTEXITCODE -ne 0) { throw "IA_SOFTPAL_GO_TEST_FAIL" }
           go build -trimpath -ldflags "-H=windowsgui" -o (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") ./cmd/visual-novel-launcher
@@ -141,7 +141,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1 cryptography==45.0.7
           if ($LASTEXITCODE -ne 0) { throw "RA07_DEPENDENCIES" }
-          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --hidden-import catsystem2_auto --hidden-import qlie_runtime --hidden-import mages_runtime --hidden-import reallive_runtime --hidden-import tyrano_runtime --hidden-import nexas_runtime --hidden-import nexas_session --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --hidden-import catsystem2_auto --hidden-import qlie_runtime --hidden-import mages_runtime --hidden-import reallive_runtime --hidden-import tyrano_runtime --hidden-import nexas_runtime --hidden-import nexas_session --hidden-import nexas_live --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0) { throw "RA07_WORKER_BUILD" }
           python -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-json --workpath build-json --specpath spec-json --collect-all ctranslate2 --collect-all sentencepiece servidor_v2/worker/IATraductora.py
           if ($LASTEXITCODE -ne 0) { throw "RA07_JSON_BUILD" }
@@ -220,7 +220,7 @@ jobs:
           $engine=Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root"
           $worker=(Resolve-Path dist/IATraductora.exe).Path
           $diag=Join-Path $engine "nexas-probe.json"
-          $p=Start-Process -FilePath $worker -ArgumentList @('--nexas-session','--selftest-engine',('"' + $engine + '"'),'--diagnostic-file',('"' + $diag + '"')) -PassThru -Wait
+          $p=Start-Process -FilePath $worker -ArgumentList @('--nexas-live','--selftest-engine',('"' + $engine + '"'),'--diagnostic-file',('"' + $diag + '"')) -PassThru -Wait
           if ($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $diag)) { throw "IA_NEXAS_FROZEN_OPUS_FAILED" }
           if ((Get-Content -LiteralPath $diag -Raw | ConvertFrom-Json).code -ne "IA_NEXAS_OPUS_REAL_VERIFICADO") { throw "IA_NEXAS_FROZEN_OPUS_FAILED" }
       - name: Verify shared frozen worker still launches Visual Novel with real OPUS
@@ -460,7 +460,7 @@ jobs:
         run: |
           $env:GOOS="windows"; $env:GOARCH="amd64"; $env:CGO_ENABLED="0"
           $launcher=Join-Path $env:RUNNER_TEMP "NeXAS IA.exe"
-          go build -trimpath -o $launcher ./cmd/nexas-launcher
+          go build -trimpath -ldflags "-H=windowsgui" -o $launcher ./cmd/nexas-launcher
           if ($LASTEXITCODE -ne 0) { throw "IA_NEXAS_LAUNCHER_BUILD_FAILED" }
           "IA_NEXAS_LAUNCHER=$launcher" >> $env:GITHUB_ENV
       - name: Bind Flash launcher to the actual worker and seal assets
@@ -484,6 +484,13 @@ jobs:
           $ra=Join-Path $env:RUNNER_TEMP "ra08-native\archives"
           python servidor_v2/tools/pack.py --bootstrap $boot --worker dist/IATraductora.exe --plugin servidor_v2/plugin/IATraductora.js --models (Join-Path $env:RUNNER_TEMP "ia-v2-verified-model-root\models") --vxace-helper servidor_v2/vxace-helper/target/release/servidor-vxace-helper.exe --vxace-plugin servidor_v2/vxace/IATraductoraVXACE.rb --web-host-dir (Join-Path $env:RUNNER_TEMP "ia-webhost") --rpgxp-launcher $boot --rpgxp-plugin servidor_v2/rpgxp/IATraductoraXP.rb --json-runtime-dir dist-json/IATraductora --unity-ra-dir $ra --experimental-unity-ra --flash-ra-dir (Join-Path $env:RUNNER_TEMP "flash-native\package") --siglus-worker (Join-Path $env:RUNNER_TEMP "siglus-dist\IATraductoraSiglus.exe") --siglus-cli $env:IA_SIGLUS_CLI --siglus-license servidor_v2/siglus/LICENSE.txt --siglus-live-probe $env:IA_SIGLUS_LIVE_PROBE --siglus-live-hook $env:IA_SIGLUS_LIVE_HOOK --visual-novel-bridge servidor_v2/worker/visual_novel_live.js --visual-novel-launcher (Join-Path $env:RUNNER_TEMP "Visual Novel IA.exe") --bgi-launcher "$env:IA_BGI_LAUNCHER" --bgi-hook "$env:IA_BGI_LIVE_HOOK" --softpal-launcher "$env:IA_SOFTPAL_LAUNCHER" --catsystem2-launcher "$env:IA_CATSYSTEM2_LAUNCHER" --qlie-launcher "$env:IA_QLIE_LAUNCHER" --mages-launcher "$env:IA_MAGES_LAUNCHER" --reallive-launcher "$env:IA_REALLIVE_LAUNCHER" --nexas-launcher "$env:IA_NEXAS_LAUNCHER" --out $out
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out -PathType Leaf)) { throw "RA08_FIX11_PACKAGE_BUILD" }
+      - name: Verify WEB creates and reopens a real translated desktop copy
+        if: github.ref_name == 'feature/engine-17-nexas'
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "Servidor.exe"
+          python servidor_v2/tests/probe_web_desktop.py --servidor $out
+          if ($LASTEXITCODE -ne 0) { throw "WEB_DESKTOP_REGRESSION" }
       - name: Probar la instalación de Visual Novel y los recursos BGI del paquete
         shell: pwsh
         working-directory: servidor_v2

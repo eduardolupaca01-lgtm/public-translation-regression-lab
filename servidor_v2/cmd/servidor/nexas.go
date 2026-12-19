@@ -64,7 +64,7 @@ func nexasInstall(game string,pkg *packageReader)(string,error){
  root:=filepath.Dir(game);lp:=filepath.Join(root,nexasLauncher)
  if e=catRequireClosed(game);e!=nil{return "",e}
  if e=catRequireClosed(lp);e!=nil{return "",e}
- if _,e=nexasVerifyInstall(root);e==nil{return lp,nil}
+ if old,err:=nexasVerifyInstall(root);err==nil{if e=nexasUpgrade(root,pkg,old);e!=nil{return "",e};return lp,nil}
  for _,name:=range []string{nexasReceiptName,nexasLauncher,nexasSide}{
   if _,e=os.Lstat(filepath.Join(root,filepath.FromSlash(name)));!os.IsNotExist(e){return "",errors.New("IA_NEXAS_ARCHIVO_PREVIO")}
  }
@@ -89,8 +89,57 @@ func nexasInstall(game string,pkg *packageReader)(string,error){
 }
 func nexasDiagnostic(root string)string{
  rc,e:=nexasVerifyInstall(root);if e!=nil{return "["+e.Error()+"]"}
- out:="[IA_NEXAS_INSTALADO] "+rc.Profile+"\r\nPiloto de preparación; originales verificados."
- raw,e:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(nexasSide),"diagnostic.json"),64<<10)
+ out:="[IA_NEXAS_INSTALADO] "+rc.Profile+"\r\nTraducción de diálogos en vivo; originales verificados."
+ raw,e:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(nexasSide),"live-status.json"),64<<10)
  if e==nil&&json.Valid(raw){out+="\r\n"+string(raw)}
  return out
+}
+
+type nexasSwap struct{path,stage,backup string;moved,published bool}
+func nexasUpgrade(root string,pkg *packageReader,old nexasReceipt)error{
+ launcher,e:=bgiReadPackageAsset(pkg,nexasAsset,32<<20)
+ if e!=nil||!softpalX64PE(launcher){return errors.New("IA_NEXAS_LANZADOR_NO_EMPAQUETADO")}
+ next:=old;next.Profile=nexasProfile;next.LauncherSHA=hash(launcher);next.EngineFiles=map[string]string{}
+ // A verified legacy install is the only permitted overwrite.
+ for _,name:=range bgiModelAssets{
+  raw,e:=visualNovelRegularNoLink(filepath.Join(root,filepath.FromSlash(nexasSide+"/engine/"+name)),512<<20)
+  if e!=nil||hash(raw)!=old.EngineFiles[name]{return errors.New("IA_NEXAS_ASSET_CAMBIADO")}
+ }
+ swaps:=[]nexasSwap{}
+ committed:=false
+ defer func(){
+  for i:=len(swaps)-1;i>=0;i--{
+   v:=swaps[i]
+   if committed{_ =os.Remove(v.backup)}else if v.moved{
+    if v.published{_ =os.Remove(v.path)}
+    _ =os.Rename(v.backup,v.path) // keep backup if Windows denies rollback
+   }
+   _ =os.Remove(v.stage)
+  }
+ }()
+ stage:=func(path string,raw []byte)error{
+  v:=nexasSwap{path:path,stage:path+".nexas17-new",backup:path+".nexas17-old"}
+  if _,e:=os.Lstat(v.backup);!os.IsNotExist(e){return errors.New("IA_NEXAS_ACTUALIZACION_PENDIENTE")}
+  if e:=bgiWriteExclusive(v.stage,raw,0600);e!=nil{return e}
+  swaps=append(swaps,v);return nil
+ }
+ for _,name:=range bgiModelAssets{
+  raw,e:=bgiReadPackageAsset(pkg,name,512<<20);if e!=nil{return e}
+  next.EngineFiles[name]=hash(raw)
+  if next.EngineFiles[name]!=old.EngineFiles[name]{
+   if e:=stage(filepath.Join(root,filepath.FromSlash(nexasSide+"/engine/"+name)),raw);e!=nil{return e}
+  }
+ }
+ if next.LauncherSHA!=old.LauncherSHA{if e:=stage(filepath.Join(root,nexasLauncher),launcher);e!=nil{return e}}
+ if len(swaps)==0{return nil}
+ raw,e:=json.Marshal(next);if e!=nil{return e}
+ if e:=stage(filepath.Join(root,nexasReceiptName),raw);e!=nil{return e}
+ if e:=catRequireClosed(filepath.Join(root,old.GameEXE));e!=nil{return e}
+ if e:=catRequireClosed(filepath.Join(root,nexasLauncher));e!=nil{return e}
+ for i:=range swaps{
+  v:=&swaps[i]
+  if e:=os.Rename(v.path,v.backup);e!=nil{return e};v.moved=true
+  if e:=os.Rename(v.stage,v.path);e!=nil{return e};v.published=true
+ }
+ committed=true;return nil
 }
