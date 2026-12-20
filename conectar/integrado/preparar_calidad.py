@@ -9,7 +9,7 @@ def apply(root):
         nonlocal s
         assert s.count(a)==1,('QUALITY_CONTRACT',a,s.count(a))
         s=s.replace(a,b,1)
-    once('from collections import OrderedDict','from collections import OrderedDict\nfrom calidad_ja import literal as ja_literal, quality_reason as ja_quality_reason')
+    once('from collections import OrderedDict','from collections import OrderedDict\nfrom calidad_ja import literal as ja_literal, quality_reason as ja_quality_reason, context_input as ja_context_input, fragment_input as ja_fragment_input, fragment_output as ja_fragment_output, reflow_context as ja_reflow_context, repair_anchors as ja_repair_anchors')
     once('    reason=quality_reason(lang,original,output)\n', '''    if lang=="ja" and isinstance(output,str):
         additional=ja_quality_reason(original,output,"legacy")
         if additional:return additional
@@ -24,12 +24,43 @@ def apply(root):
                 answers[i]=None
         pending=[i for i,v in enumerate(answers) if v is None]
         if pending:
-            generated=self._translate_many_original(lang,[texts[i] for i in pending])
-            for i,value in zip(pending,generated):answers[i]=value
+            keys=[ja_context_input(texts[i],"legacy") for i in pending]
+            inputs=[ja_fragment_input(key,"legacy") for key in keys]
+            generated=self._translate_many_original(lang,inputs)
+            # N-best con parámetros alternativos probados para omisiones de
+            # términos y rechazos. Solo las entradas que fallaron.
+            retry=[j for j,x in enumerate(generated) if x is None and len(inputs[j])<=800]
+            if retry:
+                with self.lock:
+                    model,source,target=self._ready(lang)
+                    eos=self.source_end_tokens[lang]
+                    try:
+                        results=model.translate_batch([encode_source(source,inputs[j],eos) for j in retry],
+                            beam_size=3,num_hypotheses=3,repetition_penalty=1.10,
+                            no_repeat_ngram_size=3,max_decoding_length=480)
+                        for j,result in zip(retry,results):
+                            for h in result.hypotheses:
+                                value=unicodedata.normalize("NFC",target.decode(h)).strip()
+                                value=ja_repair_anchors(inputs[j],recover_numeric_surface(lang,inputs[j],value))
+                                if native_quality_reason(lang,inputs[j],value) is None:
+                                    generated[j]=value;break
+                    except (RuntimeError,ValueError,TypeError):
+                        pass
+            for i,key,value in zip(pending,keys,generated):
+                if value is not None:
+                    value=ja_fragment_output(key,value,"legacy")
+                    value=ja_reflow_context(texts[i],key,value)
+                if value is not None and native_quality_reason(lang,texts[i],value) is None:
+                    answers[i]=value
         return answers
 
     def _translate_many_original(self, lang: str, texts: list[str]) -> list[str | None]:
 ''')
+    once('                    output=recover_numeric_surface(lang,original,output)', '                    output=recover_numeric_surface(lang,original,output)\n                    if lang=="ja":output=ja_repair_anchors(original,output)')
+    # El caché legado almacena la fuente: elimina de la ruta rápida las versiones
+    # antiguas de fragmentos y bloques contextuales, sin borrar filas.
+    once('        with self.lock:\n            row=self.db.execute(', '        if lang=="ja" and (ja_context_input(text,"legacy")!=text or ja_fragment_input(text,"legacy")!=text):\n            key=hashlib.sha256(("ja-context-v43:"+key).encode()).hexdigest()\n        with self.lock:\n            row=self.db.execute(')
+    once('        with self.lock:\n            self.db.execute("INSERT OR REPLACE INTO translations "', '        if lang=="ja" and (ja_context_input(text,"legacy")!=text or ja_fragment_input(text,"legacy")!=text):\n            key=hashlib.sha256(("ja-context-v43:"+key).encode()).hexdigest()\n        with self.lock:\n            self.db.execute("INSERT OR REPLACE INTO translations "')
     ast.parse(s)
     shutil.copyfile(HERE/'calidad_ja.py',worker.parent/'calidad_ja.py')
     worker.write_text(s,encoding='utf8')

@@ -3,7 +3,7 @@ import sys,tempfile
 from pathlib import Path
 from collections import defaultdict
 sys.path.insert(0,str(Path.cwd()/'worker'))
-from calidad_ja import literal,quality_reason
+from calidad_ja import literal,quality_reason,context_input,fragment_input,reflow_context,repair_anchors
 from IATraductora import NeuralOPUS,native_quality_reason
 from memoria import Bank
 from bakin_texto import BakinBank
@@ -20,6 +20,22 @@ assert engine.translate_many("ja",["やめる"])==["Cancelar"]
 assert native_quality_reason('ja','夜','Es una noche muy bonita.')
 assert quality_reason('今日は図書館へ行く','Voy a la 図書館')
 assert quality_reason('明日は図書館へ','(Risas)')
+assert quality_reason('また、公式ホームページでは','(Risas) (Aplausos)')
+assert quality_reason('また、公式ホームページでは','Un Dúnedain.')
+assert quality_reason('公式ホームページで情報を確認します。','Consultar la información.')
+assert repair_anchors('公式ホームページで情報を確認します。','Consultar la página web.')=='Consultar la página web oficial.'
+assert repair_anchors('公式ホームページと他のサイト','La página web y el sitio web.')=='La página web y el sitio web.'
+assert not quality_reason('笑いと拍手','(Risas) (Aplausos)')
+phrase='また、公式ホームページでは'
+message=phrase+'\n最新情報を確認できます。'
+joined=phrase+'最新情報を確認できます。'
+assert fragment_input(phrase,'legacy')==phrase+'。'
+assert context_input(message)==joined
+assert context_input('こんにちは。\n次の部屋へ行こう。')=='こんにちは。\n次の部屋へ行こう。'
+assert context_input(r'\v[1]また、公式ホームページでは\n最新情報を確認できます。')==r'\v[1]また、公式ホームページでは\n最新情報を確認できます。'
+engine._translate_many_original=lambda lang,texts: ['También en la página web oficial.' if x==phrase+'。' else 'En el sitio web oficial puedes consultar las novedades.' for x in texts]
+a=engine.translate_many('ja',[phrase,message])
+assert a[0]=='También en la página web oficial' and a[1].count('\n')==1 and 'oficial' in a[1]
 assert literal(r'\v[夜]') is None and literal('夜','name') is None
 for kind in (Bank,BakinBank):
     with tempfile.TemporaryDirectory() as tmp:
@@ -32,6 +48,14 @@ for kind in (Bank,BakinBank):
         assert bank.segments('choice','エリア[雪原]へ')==[('choice','雪原')]
         bank.known[('choice','雪原')]='Campo nevado'
         assert bank.lookup('choice','エリア[雪原]へ')=='Ir a zona [Campo nevado]'
+        assert bank.segments('dialogue',message)==[('dialogue',joined)]
+        bank.known[('dialogue',joined)]='En el sitio web oficial puedes consultar las novedades.'
+        assert bank.lookup('dialogue',message).count('\n')==1
+        # Al fallar una frase, no publicar un diálogo mitad japonés mitad español.
+        failed='今日は図書館へ行く。';other='明日も学校へ行く。'
+        bank.known[('dialogue',failed)]=None;bank.rejected.add(('dialogue',failed))
+        bank.known[('dialogue',other)]='Mañana también iré a la escuela.'
+        assert bank.lookup('dialogue',failed+'\n'+other)==failed+'\n'+other
         assert not bank.models
         bank.close()
 print("REGRESION_JA_COMUN_OPUS_WOLF_BAKIN_JS_OK",flush=True)

@@ -249,6 +249,14 @@ def test_bakin_text(root):
             assert "30.000 yenes" in b.lookup("layout","給与 日給3万円")
             assert b.lookup("dialogue","Bienvenido.\n今日は図書館へ行きます。").startswith("Bienvenido.\n")
             assert b.lookup("name","山田 太郎")=="Yamada Tarou"
+            fragment="また、公式ホームページでは"
+            paragraph=fragment+"\n最新情報を確認できます。"
+            grouped=b.segments("dialogue",paragraph)
+            assert grouped==[("dialogue",fragment+"最新情報を確認できます。")]
+            b.infer(b.segments("dialogue",fragment)+grouped)
+            for src in (fragment,paragraph):
+                tr=b.lookup("dialogue",src)
+                assert tr!=src and not JP.search(tr) and "oficial" in tr and tr.count("\n")==src.count("\n"),(src,tr)
             print("BAKIN_FORMATO_NOMBRES_VARIABLES_MENU_OPUS_OK",flush=True)
         finally:b.close()
 

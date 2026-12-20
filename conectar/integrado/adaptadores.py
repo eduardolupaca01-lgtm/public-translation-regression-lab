@@ -6,7 +6,7 @@ from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER
 from bakin_texto import BakinBank,LABELS,JP
-from calidad_ja import CHOICE_JA
+from calidad_ja import CHOICE_JA,target_noise
 from bakin_dic import DictionarySession
 from bakin_inicio import Activation, recognize
 from bakin_espacio import cleanup
@@ -141,7 +141,7 @@ class Adapter:
                 conn=sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True,timeout=.4)
                 try:
                     for k,v in conn.execute('SELECT k,dst FROM traduccion LIMIT 100000'):
-                        if k in stale or not isinstance(k,str) or not re.fullmatch('[0-9a-f]{64}',k) or not isinstance(v,str) or not 1<=len(v)<=2400 or '\0' in v or JP.search(v):continue
+                        if k in stale or not isinstance(k,str) or not re.fullmatch('[0-9a-f]{64}',k) or not isinstance(v,str) or not 1<=len(v)<=2400 or '\0' in v or JP.search(v) or target_noise(v):continue
                         rows.append(f'K\t{k}\t{encode(v)}\n');entries+=1
                 finally:conn.close()
         except (sqlite3.Error,OSError,ValueError):

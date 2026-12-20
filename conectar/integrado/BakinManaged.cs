@@ -120,9 +120,14 @@ namespace IA.Bakin {
     }
     static bool Japanese(string s){return !String.IsNullOrEmpty(s)&&System.Text.RegularExpressions.Regex.IsMatch(s,@"[ぁ-ヿ一-鿿]");}
     static bool PlainCache(string s){return !String.IsNullOrWhiteSpace(s)&&s.Length<=2400&&s.IndexOfAny(new[]{'\\','[',']','{','}','<','>','%','$','\0'})<0;}
+    static bool JaFragment(string role,string text){
+      if(role!="dialogue"||String.IsNullOrEmpty(text))return false;
+      string q=text.Trim();return q.Length>=8&&q.Length<=800&&Japanese(q)&&q.IndexOfAny(new[]{'\\','[',']','{','}','<','>','%','$','@','=','|','^','\0','\r','\n','\t'})<0&&
+        System.Text.RegularExpressions.Regex.IsMatch(q,@"(?:では|には|とは|へは|から|ので|けれど|けど|ため|より|まで|ながら|が|を|に|へ|と|や|の|も|は|て|し|、)$");
+    }
     static string HashKey(string role,string text){
       using(var sha=System.Security.Cryptography.SHA256.Create()){
-        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes("n3/opus-4.6/"+role+"\0"+text))).Replace("-","").ToLowerInvariant();
+        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes((JaFragment(role,text)?"n3/opus-4.7-fragment/":"n3/opus-4.6/")+role+"\0"+text))).Replace("-","").ToLowerInvariant();
       }
     }
     string Cached(string role,string src){
@@ -144,14 +149,14 @@ namespace IA.Bakin {
       }
       string norm=Normal(src);
       if(!Japanese(src)&&startupOutputs.Contains(norm))return src;
-      string[] roles=role=="name"?new[]{role}:Japanese(src)?new[]{role,"layout","glossary","choice","dialogue"}.Distinct().ToArray():role=="layout"||role=="glossary"?new[]{role,role=="layout"?"glossary":"layout"}:new[]{role};
+      string[] roles=(role=="name"||JaFragment(role,src))?new[]{role}:Japanese(src)?new[]{role,"layout","glossary","choice","dialogue"}.Distinct().ToArray():role=="layout"||role=="glossary"?new[]{role,role=="layout"?"glossary":"layout"}:new[]{role};
       foreach(string r in roles){
         if(!startupHashes.TryGetValue(HashKey(r,src),out dst)&&
            (norm==src||!startupHashes.TryGetValue(HashKey(r,norm),out dst)))continue;
         if(!PlainCache(dst)||dst.Length>Math.Max(50,src.Length*(System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]")?4:2)+16))continue;
         RememberVisual(role,src,dst);preCache++;return dst;
       }
-      if(role!="name"&&(visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)||
+      if(role!="name"&&!JaFragment(role,src)&&(visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)||
          (Japanese(src)&&(visualTranslations.TryGetValue(VisualKey("name",src),out dst)||visualTranslations.TryGetValue(VisualKey("choice",src),out dst)||visualTranslations.TryGetValue(VisualKey("dialogue",src),out dst)))))return dst;
       return null;
     }
@@ -296,7 +301,7 @@ namespace IA.Bakin {
       if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return null;
       string key=VisualKey(role,src),dst;
       dst=Cached(role,src);if(dst!=null)return dst==src?null:dst;
-      if((role=="layout"||role=="choice"||role=="dialogue")&&(layoutTranslations.TryGetValue(src,out dst)||visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)))return dst;
+      if(!JaFragment(role,src)&&(role=="layout"||role=="choice"||role=="dialogue")&&(layoutTranslations.TryGetValue(src,out dst)||visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)))return dst;
       if((!Japanese(src)&&visualOutputs.Contains(key))||visualRequests.Count>=60000||!visualRequests.Add(key))return null;
       int id=Interlocked.Increment(ref sequence);
       fields.Add(id,new Campo{Id=id,Kind=role,Source=src,Visual=true});
