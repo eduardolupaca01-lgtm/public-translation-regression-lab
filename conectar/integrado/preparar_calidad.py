@@ -40,18 +40,24 @@ def apply(root):
                 with self.lock:
                     model,source,target=self._ready(lang)
                     eos=self.source_end_tokens[lang]
-                    try:
-                        results=model.translate_batch([encode_source(source,ja_retry_input(keys[j],"legacy"),eos) for j in retry],
-                            beam_size=4,num_hypotheses=4,repetition_penalty=1.10,
-                            no_repeat_ngram_size=3,max_decoding_length=480)
-                        for j,result in zip(retry,results):
-                            for h in result.hypotheses:
-                                value=unicodedata.normalize("NFC",target.decode(h)).strip()
-                                value=restore(j,recover_numeric_surface(lang,keys[j],value),True)
-                                if value is not None:
-                                    generated[j]=value;break
-                    except (RuntimeError,ValueError,TypeError):
-                        pass
+                    # La ruta original comprueba comillas ANTES de recuperar el
+                    # nombre marcado. Probar primero la entrada completa y validar
+                    # DESPUÉS de restaurarlo; solo entonces usar el alias de apellido.
+                    for alias in (False,True):
+                        retry=[j for j in retry if generated[j] is None]
+                        if not retry:break
+                        try:
+                            results=model.translate_batch([encode_source(source,ja_retry_input(keys[j],"legacy") if alias else inputs[j],eos) for j in retry],
+                                beam_size=4,num_hypotheses=4,repetition_penalty=1.10,
+                                no_repeat_ngram_size=3,max_decoding_length=480)
+                            for j,result in zip(retry,results):
+                                for h in result.hypotheses:
+                                    value=unicodedata.normalize("NFC",target.decode(h)).strip()
+                                    value=restore(j,recover_numeric_surface(lang,keys[j],value),alias)
+                                    if value is not None:
+                                        generated[j]=value;break
+                        except (RuntimeError,ValueError,TypeError):
+                            pass
             for i,key,value in zip(pending,keys,generated):
                 if value is not None:answers[i]=value
         return answers

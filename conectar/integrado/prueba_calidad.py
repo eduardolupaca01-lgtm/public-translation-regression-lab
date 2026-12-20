@@ -44,6 +44,17 @@ assert retry_input(r'\v[山田（やまだ）]','legacy')==r'\v[山田（やま�
 assert '"Yamada"' in retry_input(annotated,'dialogue')
 assert repair_candidate(annotated,'Nos hicimos amigos de "Yamada".','dialogue',True)=='Nos hicimos amigos de "Yamada Tarou"'
 assert quality_reason(annotated,'Nos hicimos amigos de otra persona.','dialogue')
+# El motor clásico rechaza comillas omitidas antes de restaurarlas: la
+# recuperación debe conservar el nombre y el delimitador original.
+from threading import RLock
+from types import SimpleNamespace
+engine.lock=RLock();engine.source_end_tokens={'ja':None}
+engine._translate_many_original=lambda lang,texts:[None]*len(texts)
+tokenizer=SimpleNamespace(encode=lambda value,**kw:[value],decode=lambda value:value)
+model=SimpleNamespace(translate_batch=lambda inputs,**kw:[SimpleNamespace(hypotheses=['Nos hicimos amigos de Yamada Tarou.']) for _ in inputs])
+engine._ready=lambda lang:(model,tokenizer,tokenizer)
+assert engine.translate_many('ja',[annotated])==['Nos hicimos amigos de "Yamada Tarou"']
+
 assert dialogue_cache('dialogue',annotated)
 assert not dialogue_cache('choice',annotated)
 assert quality_reason('探索の進行度が上昇します','La exploración continúa.','dialogue')
