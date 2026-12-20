@@ -98,11 +98,10 @@ public final class Biblioteca extends AppCompatActivity {
   if(code==1){recibe(data);return;}
   File f=activo;Uri u=data.getData();if(f==null||u==null||!"content".equals(u.getScheme()))return;
   tarea(()->{if(code==2){try(OutputStream out=getContentResolver().openOutputStream(u,"wt")){exporta(f.getParentFile(),out,motor(f.getName()));}return "Partidas exportadas.";}
-   File prev=new File(getFilesDir(),id(f)+".prev.zip"),tmp=new File(getFilesDir(),id(f)+".tmp");
-   try(OutputStream out=new FileOutputStream(tmp)){exporta(f.getParentFile(),out,motor(f.getName()));}
-   catch(IOException err){if(!String.valueOf(err.getMessage()).startsWith("Sin partidas"))throw err;tmp.delete();}
-   if(tmp.exists())java.nio.file.Files.move(tmp.toPath(),prev.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-   try(InputStream in=getContentResolver().openInputStream(u)){importa(f.getParentFile(),in,motor(f.getName()),new File(getFilesDir(),"recuperacion/"+UUID.randomUUID()));}return "Partidas importadas. Comprueba la carga dentro del juego.";});
+   File prev=new File(getFilesDir(),id(f)+".prev.zip"),temp=new File(getFilesDir(),"recuperacion/"+UUID.randomUUID());
+   try(InputStream in=getContentResolver().openInputStream(u)){importa(f.getParentFile(),in,motor(f.getName()),temp,prev);}
+   try{borra(temp);}catch(IOException ignored){}
+   return "Partidas importadas. Comprueba la carga dentro del juego.";});
  }
  private void tarea(Callable<String> task){
   if(ocupado)return;ocupado=true;aviso.setText("Procesando archivos locales…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -133,13 +132,28 @@ public final class Biblioteca extends AppCompatActivity {
     }
     String entry=extrae(new ArrayList<>(orden.values()),dest);
     exige(db.edit().putString(key,entry).commit(),"No se pudo registrar la copia");
-    return "Importado · "+new File(entry).getName();
+    String estado;
+    try{estado=comprobarJuego(dentro(dest,entry));}
+    catch(Exception e){estado=e instanceof IOException?e.getMessage():"Recibo del juego incompleto.";}
+    db.edit().putString("estado"+key,estado).apply();
+    return "Importado · "+new File(entry).getName()+"\n"+estado;
    }catch(Exception|LinkageError e){borra(dest);throw e;}finally{borra(temp);}
   }));
  }
  private void inicia(File exe){
   if(!nativo()){aviso.setText("No se inició el EXE. Wine y Box64 necesitan Android de 64 bits ARM. Este equipo usa "+Build.SUPPORTED_ABIS[0]+".");return;}
-  activo=exe;ocupado=true;aviso.setText("Preparando Windows local…");
+  activo=exe;ocupado=true;aviso.setText("Verificando el juego y su IA…");
+  hilo.submit(()->{
+   try{comprobarJuego(exe);runOnUiThread(()->{if(!isDestroyed())preparaWindows();});}
+   catch(Exception e){
+    String detalle=e instanceof IOException?e.getMessage():"No se pudo verificar el recibo del IA.exe.";
+    db.edit().putString("estado"+id(exe),detalle).apply();
+    runOnUiThread(()->{ocupado=false;if(!isDestroyed())aviso.setText(detalle);});
+   }
+  });
+ }
+ private void preparaWindows(){
+  aviso.setText("Preparando Windows local…");
   RootFS fs=RootFS.find(this);
   if(!fs.isValid()||fs.getVersion()<RootFSInstaller.LATEST_VERSION)RootFSInstaller.install(this);else preparado(true);
  }

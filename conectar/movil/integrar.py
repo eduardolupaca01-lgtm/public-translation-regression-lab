@@ -11,8 +11,8 @@ def patch(file,old,new):
     file.write_text(t.replace(old,new))
 g=Path('app/build.gradle')
 patch(g,"applicationId 'com.winlator'","applicationId 'pe.conectar.local'")
-patch(g,"versionCode 34","versionCode 202")
-patch(g,'versionName "11.3"','versionName "0.2.2-local"')
+patch(g,"versionCode 34","versionCode 203")
+patch(g,'versionName "11.3"','versionName "0.2.3-local"')
 patch(g,'minifyEnabled true','minifyEnabled false')
 patch(g,'dependencies {',"""dependencies {
     implementation 'me.zhanghai.android.libarchive:library:1.1.6'""")

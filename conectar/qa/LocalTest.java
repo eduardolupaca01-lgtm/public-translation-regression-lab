@@ -81,6 +81,42 @@ public final class LocalTest extends Instrumentation {
    String info=diagnostico(new File(w2,"WOLF RPG IA.exe"));
    exige(info.contains("shown=2")&&info.contains("f10=3")&&!info.contains("PRIVADO"),"DIAGNOSTICO");
    exige(!diagnostico(new File(w2,"RPG Bakin IA.exe")).contains("shown=2"),"PERFIL");
+   List<File> volumes=new ArrayList<>();
+   for(int j=1;j<=2;j++){
+    String nombre="prueba.part"+j+".rar";File vol=new File(dir,nombre);volumes.add(vol);
+    try(InputStream in=getContext().getAssets().open(nombre);OutputStream out=new FileOutputStream(vol)){copia(in,out,2048);}
+   }
+   File multi=new File(dir,"multi");
+   exige(extrae(volumes,multi).equals("RPG IA.exe")&&Arrays.equals(b,Files.readAllBytes(new File(multi,"RPG IA.exe").toPath())),"DOS_VOLUMENES");
+   File prev=new File(dir,"recupera.zip");Files.write(prev.toPath(),new byte[]{47});
+   try{importa(otro,new ByteArrayInputStream(bak.toByteArray()),17,new File(dir,"rechazo2"),prev);throw new AssertionError("NO_COINCIDE");}catch(IOException expected){}
+   exige(Files.readAllBytes(prev.toPath())[0]==47,"RESPALDO_ANTERIOR");
+   Files.write(new File(w2,"Save/SaveData01.sav").toPath(),new byte[]{33});
+   importa(w2,new ByteArrayInputStream(bak.toByteArray()),17,new File(dir,"importa_previo"),prev);
+   exige(Files.readAllBytes(new File(w2,"Save/SaveData01.sav").toPath())[0]==10,"CARGA");
+   try(InputStream in=new FileInputStream(prev)){importa(w2,in,17,new File(dir,"deshacer"));}
+   exige(Files.readAllBytes(new File(w2,"Save/SaveData01.sav").toPath())[0]==33,"RECUPERAR");
+   for(int idx:new int[]{0,1,3,4,17,18,19}){
+    File copy=new File(dir,"instalado"+idx);copy.mkdirs();
+    File launch=new File(copy,nombres[idx]+".exe"),original=new File(copy,"Sample.exe");
+    Files.write(original.toPath(),b);
+    String perfil=idx>=17?"lectura2":"original";
+    org.json.JSONObject receipt=new org.json.JSONObject().put("Motor",nombres[idx].substring(0,nombres[idx].length()-3)).put("Juego","Sample.exe").put("Perfil",perfil).put("Huella",hash(original)).put("Aux",hash(original));
+    byte[] body=receipt.toString().getBytes("UTF-8");
+    try(DataOutputStream out=new DataOutputStream(new FileOutputStream(launch))){out.write(b);out.write(body);out.writeInt(Integer.reverseBytes(body.length));out.writeBytes("IAGAME02");}
+    if(idx>=17){
+     File motorDir=new File(copy,"IA Traductora/.local/"+new String[]{"WOLF","Bakin","JavaScript"}[idx-17]+"/engine");motorDir.mkdirs();
+     Files.write(new File(motorDir,"IATraductora.exe").toPath(),b);
+     try{comprobarJuego(launch);throw new AssertionError("MODELO");}catch(IOException expected){}
+     for(String lang:new String[]{"en","ja"})for(String name:new String[]{"config.json","source.spm","target.spm","model.bin"}){
+      File dummy=new File(motorDir,"models/opus_"+lang+"_es/"+name);dummy.getParentFile().mkdirs();Files.write(dummy.toPath(),new byte[]{1});
+     }
+    }
+    exige(comprobarJuego(launch).contains("verificad"),"RECIBO"+idx);
+    try(FileOutputStream out=new FileOutputStream(original,true)){out.write(4);}
+    try{comprobarJuego(launch);throw new AssertionError("VERSION");}catch(IOException expected){}
+   }
+   result.putString("integridad","RAR_DOS_VOLUMENES_7_RECIBOS_RECUPERACION_OK");
    result.putString("extra","20_ZIP_RUTAS_OCULTAS_WOLF_VERSION_SYSTEM_TITULO_DIAGNOSTICO_PARTES");
    result.putString("result","LOCAL_OK_20_ZIP_RAR_PARTIDAS");finish(-1,result);
   }catch(Throwable e){result.putString("result","FAILED "+Log.getStackTraceString(e));finish(0,result);}
