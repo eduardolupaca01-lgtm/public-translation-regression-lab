@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+    namespace 'pe.conectar'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'pe.conectar.piloto'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '0.1-piloto'
+    }
+}
+dependencies { implementation 'com.journeyapps:zxing-android-embedded:4.3.0' }

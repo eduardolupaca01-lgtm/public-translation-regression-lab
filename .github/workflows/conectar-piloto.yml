@@ -23,3 +23,31 @@ jobs:
           python tools/publication_guard.py
           python servidor_v2/tools/verify_engine_isolation.py --head 3d9515c9cef2f06a1f7d2d26ba0410f8445600b8
           python conectar/base.py
+  android:
+    needs: base
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compilar cliente de prueba y verificar firma
+        working-directory: conectar/android
+        run: |
+          gradle --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk Conectar-Piloto.apk
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose Conectar-Piloto.apk
+          sha256sum Conectar-Piloto.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Conectar-Android-piloto
+          path: conectar/android/Conectar-Piloto.apk
+          if-no-files-found: error
+          retention-days: 14
