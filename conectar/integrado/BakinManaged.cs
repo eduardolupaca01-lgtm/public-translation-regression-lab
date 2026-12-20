@@ -21,9 +21,14 @@ namespace IA.Bakin {
         try{
           folder=Environment.GetEnvironmentVariable("IA_BAKIN_SESSION");
           if(String.IsNullOrEmpty(folder)||!File.Exists(Path.Combine(folder,"ia-session-v3")))return;
-          if(!AppDomain.CurrentDomain.FriendlyName.Equals("bakinplayer.exe",StringComparison.OrdinalIgnoreCase))return;
+          string exe=Process.GetCurrentProcess().ProcessName;
+          if(!exe.Equals("bakinplayer",StringComparison.OrdinalIgnoreCase))return;
+          File.WriteAllText(Path.Combine(folder,"bridge-boot"),"CLR_INICIO");
+          // Solo afecta al proceso del reproductor. No heredar el gestor a aplicaciones ajenas.
+          Environment.SetEnvironmentVariable("APPDOMAIN_MANAGER_ASM",null);
+          Environment.SetEnvironmentVariable("APPDOMAIN_MANAGER_TYPE",null);
           timer=new Timer(Attach,null,100,250);
-        }catch{}
+        }catch(Exception e){try{if(!String.IsNullOrEmpty(folder))File.WriteAllText(Path.Combine(folder,"bridge-error"),"INICIO_"+e.GetType().Name);}catch{} }
     }
     void Attach(object ignored){
         if(Interlocked.Exchange(ref inTimer,1)!=0)return;
@@ -43,6 +48,7 @@ namespace IA.Bakin {
               puente=new Puente(folder,g,t);
               t.GetMethod("pushTask",new[]{typeof(string),typeof(Func<bool>)}).Invoke(g,new object[]{"IA.Traductora.Literales",new Func<bool>(puente.Step)});
               game=g;
+              File.WriteAllText(Path.Combine(folder,"bridge-boot"),"CLR_TAREA");
             }
         }catch(Exception e){ try{File.WriteAllText(Path.Combine(folder,"bridge-error"),"ADJUNTAR_"+e.GetType().Name);}catch{} }
         finally{Interlocked.Exchange(ref inTimer,0);}

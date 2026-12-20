@@ -1,4 +1,4 @@
-"""Prepara la configuración CLR únicamente en una copia del juego."""
+"""Prepara el gestor CLR únicamente en una copia del juego."""
 import json,re
 from pathlib import Path
 LAUNCHER="3ecd1742f907a803800c3213c8473a25b6996391d9045b6355e701bd550fc2ab"
@@ -16,17 +16,17 @@ def setup(home,copy,hashfile,atom,safe):
     target=directory/original.name
     src=Path(__file__).with_name(DLL)
     name=src.with_suffix('.name').read_text('ascii').strip()
-    desired=make_config(original.read_bytes(),name)
-    dll=directory/DLL
+    # Verificar el nombre firmado. El gestor se carga por entorno privado del proceso.
+    make_config(original.read_bytes(),name)
+    if not safe(directory) or not safe(target) or hashfile(target)!=CONFIG:raise ValueError('BAKIN_CONFIG_COPIA')
+    targets=[copy/DLL,directory/DLL]
     receipt=directory/'.ia-bakin-managed.json'
-    if not safe(directory) or not safe(target):raise ValueError('BAKIN_RUTA')
     if receipt.exists():
         if not safe(receipt):raise ValueError('BAKIN_RECIBO')
         previous=json.loads(receipt.read_text('utf8'))
-        if previous.get('config')!=hashfile(target) or previous.get('dll')!=hashfile(dll):
+        if previous.get('config')!=hashfile(target) or any(previous.get('dll')!=hashfile(x) for x in targets):
             raise ValueError('BAKIN_COPIA_MODIFICADA')
-    elif dll.exists() or hashfile(target)!=CONFIG:raise ValueError('BAKIN_CONFIG_COPIA')
-    # Solo dentro de la copia. El ejecutable, paquete y configuración originales no cambian.
-    atom(dll,src.read_bytes())
-    atom(target,desired)
-    atom(receipt,json.dumps(dict(config=hashfile(target),dll=hashfile(dll)),separators=(',',':')).encode())
+    elif any(x.exists() for x in targets):raise ValueError('BAKIN_DLL_EXISTENTE')
+    for x in targets:atom(x,src.read_bytes())
+    atom(receipt,json.dumps(dict(config=hashfile(target),dll=hashfile(targets[1])),separators=(',',':')).encode())
+    return name

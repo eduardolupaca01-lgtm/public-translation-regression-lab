@@ -100,6 +100,8 @@ def test_managed(tool):
         cfg=make_config(b'<configuration><runtime> </runtime></configuration>',(here/'IA.Bakin.Managed.name').read_text('ascii').strip())
         Path(str(exe)+'.config').write_bytes(cfg)
         env=os.environ.copy();env['IA_BAKIN_SESSION']=td
+        env['APPDOMAIN_MANAGER_ASM']=(here/'IA.Bakin.Managed.name').read_text('ascii').strip()
+        env['APPDOMAIN_MANAGER_TYPE']='IA.Bakin.Inicio'
         trans={'Please open the door.':'Por favor, abre la puerta.','Continue':'Continuar','Go back':'Volver',
             'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí'}
         p=subprocess.Popen([str(exe)],cwd=path,env=env)
@@ -119,7 +121,7 @@ def test_managed(tool):
                         if len(a)==2 and a[0]=='A':acks.add(a[1])
                 if p.poll() is not None:break
                 time.sleep(.1)
-            assert p.poll()==0 and rows==set(trans) and len(acks)==5 and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error')
+            assert p.poll()==0 and rows==set(trans) and len(acks)==5 and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
             print((path/'result').read_text(),flush=True)
         finally:
             if p.poll() is None:p.terminate();p.wait(timeout=5)

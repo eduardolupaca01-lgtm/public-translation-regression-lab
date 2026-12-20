@@ -75,7 +75,7 @@ class Adapter:
         self.copy=side/'juego';self.procgame=game;self.bridge=False
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.urgent=deque();self.priority=deque();self.waiting=set();self.pending=deque();self.dirty=set()
-        self.bank=None;self.dictionary=None
+        self.bank=None;self.dictionary=None;self.managed_name=None
         self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
     def prepare(self):
         if self.slug=='Bakin':
@@ -91,7 +91,7 @@ class Adapter:
                 self.worker.update(state='copy',reason='')
                 clone(self.home,self.copy,self.game.name,self.sha)
                 if not recognized(self.copy/'data',digest):raise ValueError('BAKIN_COMPONENTES_COPIA')
-                bakin_setup(self.home,self.copy,digest,atom,safe)
+                self.managed_name=bakin_setup(self.home,self.copy,digest,atom,safe)
                 self.procgame=self.copy/self.game.name
                 self.dictionary=DictionarySession(self,digest,safe,atom)
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_ESPERANDO_CATALOGO',catalog_status='esperando',managed=True)
@@ -236,6 +236,8 @@ class Adapter:
             while not self.s.done.is_set():
                 if self.bridge and not warm:
                     self.poll()
+                    boot=self.exchange/'bridge-boot'
+                    if boot.is_file() and safe(boot):self.worker['bridge_boot']=boot.read_text('utf8')[:100]
                     error=self.exchange/'bridge-error'
                     if error.is_file() and safe(error):
                         self.worker['bridge_error']=error.read_text('utf8')[:100]

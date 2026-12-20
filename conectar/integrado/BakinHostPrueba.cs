@@ -26,6 +26,7 @@ namespace PruebaHost {
  public static class Inicio {
   public static int Main(){
    string folder=Environment.GetEnvironmentVariable("IA_BAKIN_SESSION");
+   var dm=AppDomain.CurrentDomain.DomainManager;File.WriteAllText(Path.Combine(folder,"host-start"),(dm==null?"no manager":dm.GetType().FullName)+" | "+AppDomain.CurrentDomain.FriendlyName);
    var g=new Yukar.Engine.GameMain();Yukar.Engine.GameMain.instance=g;
    var s=new Script();var message=new Script.StringAttr("Please open the door.");
    var choice=new Script.StringAttr("Continue");var other=new Script.StringAttr("Go back");

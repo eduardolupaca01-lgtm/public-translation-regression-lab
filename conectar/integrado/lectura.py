@@ -82,6 +82,9 @@ class Session:
         if ad.bridge:
             env['IA_BAKIN_SESSION' if self.slug=='Bakin' else 'IA_JS_SESSION']=str(exchange)
             (exchange/'ia-session-v3').touch()
+        if ad.managed_name:
+            env['APPDOMAIN_MANAGER_ASM']=ad.managed_name
+            env['APPDOMAIN_MANAGER_TYPE']='IA.Bakin.Inicio'
         args=ad.dictionary.launch(env) if ad.dictionary else [str(ad.procgame)]
         p=subprocess.Popen(args,cwd=ad.procgame.parent,shell=False,env=env)
         self.session.update(pid=p.pid,state='running',private_copy=ad.procgame!=game)
