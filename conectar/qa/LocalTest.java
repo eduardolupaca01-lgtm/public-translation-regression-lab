@@ -28,6 +28,10 @@ public final class LocalTest extends Instrumentation {
    for(String s:new String[]{"../escape","/Windows/archivo","D:/archivo","juego/../x","x\\..\\a","a:stream","NUL.txt"}){
     try{ruta(s);throw new AssertionError(s);}catch(IOException expected){}
    }
+   File link=new File(dir,"atajo");
+   Files.createSymbolicLink(link.toPath(),app.getCacheDir().toPath());
+   try{dentro(dir,"atajo/datos");throw new AssertionError("ENLACE");}catch(IOException expected){}
+   Files.delete(link.toPath());
    File zip=new File(dir,"entrada.zip");byte[] b=new byte[256];b[0]=77;b[1]=90;b[60]=80;b[80]=80;b[81]=69;b[84]=100;b[85]=(byte)134;
    try(ZipOutputStream out=new ZipOutputStream(new FileOutputStream(zip))){
     out.putNextEntry(new ZipEntry("Título/RPG IA.exe"));out.write(b);out.closeEntry();

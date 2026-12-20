@@ -25,8 +25,18 @@ final class Archivos {
   return n;
  }
  static File dentro(File dir,String path)throws IOException{
-  File f=new File(dir,ruta(path));
-  exige(f.getCanonicalPath().equals(f.getAbsolutePath())&&f.getCanonicalPath().startsWith(dir.getCanonicalPath()+"/"),"Enlace no permitido");
+  // Android 8 puede presentar /data/user/0 como alias de /data/data.
+  // Solo la base privada admite ese alias. Ningún componente importado puede ser un enlace.
+  String rel=ruta(path);
+  File base=dir.getCanonicalFile();
+  exige(!Files.isSymbolicLink(dir.toPath()),"Enlace en la base de juego");
+  File f=dir;
+  for(String part:rel.split("/")){
+   f=new File(f,part);
+   exige(!Files.isSymbolicLink(f.toPath()),"Enlace dentro del juego");
+  }
+  File expected=new File(base,rel);
+  exige(f.getCanonicalFile().equals(expected)&&expected.toPath().startsWith(base.toPath()),"Ruta fuera del juego");
   return f;
  }
  static void borra(File f)throws IOException{
