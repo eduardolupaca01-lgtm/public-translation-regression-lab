@@ -4,7 +4,8 @@ from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont,ImageOps
 import psutil,win32gui,win32process,win32ui
 from wolf_text import valid as valido,Catalog,normal
-from pantalla import Keys,Panel
+from pantalla import Keys,Panel,Layers
+from regiones import UI,ui_key,group,script_catalog
 root=Path(sys.executable).resolve().parent
 side=root.parent
 game_dir=side.parents[2]
@@ -74,46 +75,28 @@ def leer(im,ocr,live,idx):
             if float(c)<.68 or not valido(t):
                 live['rejected']+=1;continue
             y=sum(y for x,y in pts)/len(pts)/scale/im.height+offset
-            values.append((y,t))
+            xs=[float(a)/scale/im.width for a,b in pts]
+            ys=[float(b)/scale/im.height+offset for a,b in pts]
+            values.append((float(y),t,min(xs),min(ys),max(xs),max(ys)))
         return sorted(values,key=lambda a:a[0])
     values=filter_rows(rows,0,1)
-    if idx in (18,19) and (not any(y>=.69 for y,_ in values) or idx==18 and im.width<1000):
+    if idx in (18,19) and (not any(y>=.69 for y,*_ in values) or idx==18 and im.width<1000):
         band=ImageOps.autocontrast(im.crop((0,int(im.height*.69),im.width,im.height)).convert('L'))
         if band.resize((1,1)).getpixel((0,0))<140:band=ImageOps.invert(band)
         scale=min(2,1800/im.width)
         band=band.resize((int(im.width*scale),int(band.height*scale)),Image.Resampling.LANCZOS)
         extra,_=ocr(band.convert('RGB'),use_cls=False)
         detail=filter_rows(extra,.69,scale)
-        if sum(len(t) for _,t in detail)>sum(len(t) for y,t in values if y>=.69):
+        if sum(len(t) for _,t,*_ in detail)>sum(len(t) for y,t,*_ in values if y>=.69):
             values=[q for q in values if q[0]<.69]+detail
     return values[:32]
 
-def bloques(rows,cat,live):
-    values=[];i=0
-    while i<len(rows):
-        y,text=rows[i];i+=1
-        hit=cat.lookup(text)
-        if not hit and y>.62:
-            while i<len(rows):
-                ny,t=rows[i]
-                if ny-y>.095 or ny-y<.011 or len(text)+len(t)>400:break
-                if cat.lookup(t) or re.search(r'[!?。！？.]$',text) and not t[0].islower():break
-                if len(text)<27 and not (len(text)>=12 and t[0].islower()):break
-                text+=' '+t;i+=1;y=ny
-                hit=cat.lookup(text)
-                if hit:break
-        if hit:
-            live['matched']+=1
-            kind,text=hit
-        else:kind='dialogue' if y>.65 and len(text)>=22 else 'ui'
-        if kind=='choice':live['choice_matches']+=1
-        values.append((y,text,kind))
-    return values
 def traducir_bloque(text):
     # El nombre que precede a la frase nunca se envía junto a ella.
     m=re.match(r"^([A-Z][a-zA-Z'-]{1,20}(?: [A-Z][a-zA-Z'-]{1,20})?)(\s*:\s+|\s+\(\s*)(.+)$",text)
     prefix=''
     if m:prefix=m[1]+m[2];text=m[3]
+    if ui_key(text) in UI:return prefix+UI[ui_key(text)]
     value=traducir(text)
     if not value or normal(value)==normal(text):return ''
     return prefix+value
@@ -121,7 +104,7 @@ def prueba():
     im=Image.new('RGB',(720,170),'white')
     ImageDraw.Draw(im).text((35,42),'Please open the door.',font=ImageFont.truetype('arial.ttf',45),fill='black')
     found=leer(im,lector(),dict(rejected=0),20)
-    if not found or 'door' not in ' '.join(t for _,t in found).lower():raise ValueError('OCR')
+    if not found or 'door' not in ' '.join(t for _,t,*_ in found).lower():raise ValueError('OCR')
     if not traducir(found[0][1]) or not traducir('ゲームを始めましょう。'):raise ValueError('OPUS')
     if any(traducir(x) for x in ['Heal {name}',r'Go \V[1]','a=2','f(x)','Click %d','var x = 2;','a.js']):raise ValueError('CODE')
     estado('PRUEBA_OCR_OPUS_OK')
@@ -140,10 +123,10 @@ class Session:
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
         self.frame=(0,0,'',.88,'');self.lastshown=0
-        self.common=dict(revision='lectura-v2',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='lectura-v2',build='2.1',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(status='START',frames=0,ocr=0,shown=0,shown_lines=0,rejected=0,no_image=0,matched=0,
-           choice_matches=0,f9=0,f10=0,overlay_visible=False,panel_visible=False,paint_count=0,
+           choice_matches=0,names_kept=0,choice_shown=0,positioned=0,lists=0,f9=0,f10=0,overlay_visible=False,panel_visible=False,paint_count=0,
            native_replacements=0,last_error='',focus_changes=0,clipped=False)
         self.opus=dict(state='loading',ready=False,translated=0,rejected=0,errors=0,last_error='',cached=0)
         self.worker=dict(state='starting',reason='',errors=0,last_error='',messages=0,choices=0)
@@ -172,6 +155,10 @@ class Session:
             self.worker['state']='read_only_index'
             try:cat.load(game_dir);self.worker.update(cat.stats)
             except Exception as e:self.error('INDEX',e)
+        elif self.idx==20:
+            self.worker['state']='html_json'
+            try:script_catalog(game_dir,cat);self.worker.update(cat.stats)
+            except Exception as e:self.error('INDEX',e)
         self.worker['state']='reading';prev=None;last=0
         while not self.done.wait(.32):
             h=ventana()
@@ -189,12 +176,12 @@ class Session:
                 if token==prev and time.monotonic()-last<4:continue
                 phase='OCR';rows=leer(im,ocr,live,self.idx)
                 live['ocr']+=len(rows);live['last_ocr']=len(rows)
-                items=bloques(rows,cat,live)
+                items=group(rows,cat,live)
                 # Prioridad al diálogo y las opciones, incluso con un HUD muy poblado.
                 items.sort(key=lambda item:({'dialogue':0,'choice':1,'ui':2}[item[2]],item[0]))
                 result=[];sample='';anchor=.87
                 phase='OPUS'
-                for y,t,kind in items[:12]:
+                for y,t,kind,area in items[:12]:
                     if self.done.is_set() or ventana()!=h:break
                     try:target=traducir_bloque(t)
                     except Exception as e:
@@ -203,13 +190,13 @@ class Session:
                     if not result:
                         anchor=y if kind=='dialogue' else .84
                         sample=t[:70]+'\n→ '+target[:76]
-                    result.append((y,target))
+                    result.append((y,target,kind,area))
                 if ventana()!=h:prev=None;continue
                 prev=token;last=time.monotonic()
                 opus['cached']=traducir.cache_info().hits
                 opus['translated']+=len(result);opus['last_translated']=len(result)
                 live['status']='READY' if result else ('NO_TEXT' if not rows else 'FILTERED')
-                self.frame=(h,live['frames'],'\n'.join(s for _,s in sorted(result)),anchor,sample)
+                self.frame=(h,live['frames'],sorted(result,key=lambda e:(e[0],e[3][0])),anchor,sample)
             except Exception as e:
                 self.error(phase,e);live['status']='READ_ERROR';prev=None;self.frame=(0,0,'',.88,'')
                 self.done.wait(.8)
@@ -225,7 +212,8 @@ class Session:
             'OPUS '+o['state']+'  ·  '+w['state'],
             f"Capturas {l['frames']}  ·  OCR {l['ocr']}  ·  ES {o['translated']}",
             f"Cuadros con texto {l['shown']}  ·  F10 {l['f10']}",
-            f"Índice {w['messages']} mensajes / {w['choices']} opciones" if self.idx==18 else '',
+            f"Índice {w['messages']} mensajes / {w['choices']} opciones" if self.idx in (18,20) else '',
+            f"Posiciones {l['positioned']}  ·  Opciones {l['choice_shown']}",
             'Usa modo ventana' if l['status']=='NO_IMAGE' else '',
             l['last_error'] or w['last_error'] or o['last_error'],self.frame[4]) if x)
     def run(self,nombre,sha):
@@ -235,7 +223,7 @@ class Session:
         with juego.open('rb') as f:
             if hashlib.file_digest(f,'sha256').hexdigest()!=sha:raise ValueError('CAMBIO')
         user.SetProcessDPIAware()
-        keys=Keys();panel=Panel('F10',keys);overlay=Panel('Texto',keys)
+        keys=Keys();panel=Panel('F10',keys);overlay=Layers(keys)
         p=subprocess.Popen([str(juego)],cwd=game_dir,shell=False)
         self.session.update(pid=p.pid,state='running')
         vivos={psutil.Process(p.pid)};activos={p.pid}
@@ -275,7 +263,10 @@ class Session:
                         l.update(f10_open=self.detail,text_enabled=self.visible,paint_count=overlay.hits,clipped=overlay.cut)
                         if overlay.err or panel.err:l['last_error']=overlay.err or panel.err
                         if l['overlay_visible'] and seq!=self.lastshown:
-                            l['shown']+=1;l['shown_lines']+=len(show.splitlines());self.lastshown=seq
+                            l['shown']+=1;l['shown_lines']+=len(show);self.lastshown=seq
+                            l['choice_shown']+=sum(1 for q in show if q[2]=='choice')
+                            if overlay.mapped:l['positioned']+=len(show)
+                            else:l['lists']+=1
                         if hot:self.persist(True)
                 except Exception as e:
                     l['last_error']='PANEL_'+type(e).__name__;overlay.hide();panel.hide()

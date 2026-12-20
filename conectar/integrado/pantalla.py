@@ -62,17 +62,20 @@ class Panel:
     def hide(self):
         if gui.IsWindowVisible(self.hwnd):gui.ShowWindow(self.hwnd,0)
         self.cache=None;self.drawn=False
-    def show(self,text,rect,anchor=1.0):
+    def show(self,text,rect,anchor=1.0,box=None):
         if not text:self.hide();return False
         x,y,w,h=rect
-        signature=(text,rect,anchor)
+        signature=(text,rect,anchor,box)
         if signature!=self.cache or not gui.IsWindowVisible(self.hwnd) or not self.drawn:
             width=min(w-12,(min(410,max(265,w//3)) if '\n' in text else 268) if self.info else int(.93*w))
             size=(15 if w>850 else 14) if self.info else max(16,min(27,int(h*.032)))
-            self.image,self.cut=render(text,width,int(h*(.61 if self.info else .43)),size,self.info)
+            cap=int(h*(.61 if self.info else .43))
+            if box:dx,dy,width,cap,size=box
+            self.image,self.cut=render(text,width,cap,size,self.info)
             height=self.image.height
             left=x+(w-width-6 if self.info else (w-width)//2)
             top=y+(6 if self.info else max(5,min(h-height-6,int(anchor*h)-height//2)))
+            if box:left,top=x+dx,y+dy+(cap-height)//2
             self.drawn=False
             gui.SetWindowPos(self.hwnd,wc.HWND_TOPMOST,left,top,width,height,wc.SWP_NOACTIVATE|wc.SWP_SHOWWINDOW)
             gui.InvalidateRect(self.hwnd,None,False);gui.UpdateWindow(self.hwnd)
@@ -98,3 +101,27 @@ class Keys:
                 self.down.add(k)
             else:self.down.discard(k)
         return result
+
+class Layers:
+    def __init__(self,keys):
+        self.keys=keys;self.panels=[Panel('Texto',keys)]
+        self.err='';self.cut=False;self.mapped=False
+    @property
+    def hits(self):return sum(p.hits for p in self.panels)
+    def hide(self):
+        for p in self.panels:p.hide()
+    def show(self,items,r,anchor):
+        from regiones import arrange
+        if not items:self.hide();return False
+        boxes=arrange(items,r[2],r[3])
+        self.mapped=bool(boxes)
+        if boxes:
+            while len(self.panels)<len(boxes):self.panels.append(Panel('Texto'+str(len(self.panels)),self.keys))
+            visible=[p.show(q[1],r,anchor,box) for p,q,box in zip(self.panels,items,boxes)]
+            self.mapped=all(visible) and not any(p.cut for p in self.panels[:len(boxes)])
+        if not self.mapped:
+            visible=[self.panels[0].show('\n'.join(q[1] for q in items),r,anchor)]
+        for p in self.panels[len(visible):]:p.hide()
+        self.err=next((p.err for p in self.panels if p.err),'')
+        self.cut=any(p.cut for p in self.panels[:len(visible)])
+        return all(visible)

@@ -22,8 +22,22 @@ func TestIntegrado20(t *testing.T){
    if cnEntrada(game,i,false,false)!="IA_ENTRADA_EXISTENTE_CONSERVADA"||cnHuella(dest)!=hash([]byte("existente")){t.Fatal("COLISION")}
   }else{
    for k:=17;k<20;k++{if (cnDetecta(game,k)!="")!=(k==i){t.Fatal("IDENTIDAD",i,k)}}
+   if i==17{
+    prior:=entradaIA{Juego:filepath.Base(game),Huella:hash(data),Motor:nombresIA[i],Aux:hash([]byte("lector anterior")),Perfil:"lectura2"}
+    put("IA Traductora/.local/WOLF/engine/IATraductora.exe","lector anterior")
+    put("IA Traductora/.local/WOLF/session.json","sesion anterior")
+    put("Save/SaveData01.sav","partida de prueba")
+    put(filepath.Base(dest),string(cnBytes(prior)))
+    put(filepath.Base(cnReceipt(game,i)),string(cnRecord(prior)))
+    if !cnPrevious(dest,cnSide(game,i),cnReceipt(game,i),entradaIA{Juego:prior.Juego,Huella:prior.Huella,Motor:prior.Motor,Aux:hash(lecturaIA),Perfil:"lectura2"}){t.Fatal("MIGRACION")}
+   }
    loc,e:=cnInstala(game,i,pkg);if e!=nil||loc!=dest{t.Fatal("NUEVO",i,e)}
    if _,e=cnInstala(game,i,pkg);e!=nil{t.Fatal("REINSTALAR",i,e)}
+   if i==17{
+    files,_:=filepath.Glob(filepath.Join(filepath.Dir(cnSide(game,i)),"anterior-WOLF-*","session.json"))
+    if len(files)!=1||cnHuella(files[0])!=hash([]byte("sesion anterior"))||cnHuella(filepath.Join(d,"Save","SaveData01.sav"))!=hash([]byte("partida de prueba")){t.Fatal("RESPALDO")}
+    t.Log("MIGRACION_V2_CONSERVA_PARTIDA")
+   }
    cmd:=exec.Command(os.Getenv("CN_PYTHON"),os.Getenv("CN_QA"),dest,cnSlug[i])
    cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
    if e=cmd.Run();e!=nil{t.Fatal("PANEL",i,e)}

@@ -17,6 +17,23 @@ def check_index():
     assert c.lookup("Please open the door.")[0]=='dialogue'
     assert all(not valid(t) for t in ('if(x)','x = 1','call()','<tag>',r'\cself[1]','$player','%d','{name}','@1','x.js'))
     assert valid('Leo ( ... Time to go home...)')
+    from wolf_text import decode_map,printable
+    from regiones import group,arrange
+    assert printable("[Leo]\n"+r"Open the chest\i[12]")=="Open the chest"
+    assert not valid(printable(r"Gold \V[10]"))
+    assert not valid(printable(r"Set \cself[4]"))
+    raw=msg+item("Please open the door.")+b'\0'
+    head=b'\0'*10+b'WOLFM\0U\0\0\0e\0\0\0g'
+    block=b'\xf0'+bytes([len(raw)-15])+raw
+    b=head+struct.pack('<II',len(raw),len(block))+block
+    assert decode_map(b)==head+raw
+    for broken in (b[:-1],head+struct.pack('<II',1<<30,len(block))+block,head+struct.pack('<II',4,3)+b'\0\0\0'):
+        try:decode_map(broken)
+        except ValueError:continue
+        raise AssertionError('MAP_LIMIT')
+    split=[(.8,'The station at the end of the',.1,.775,.9,.82),(.85,'street.',.4,.83,.65,.87)]
+    assert len(group(split,c,dict(names_kept=0,matched=0,choice_matches=0)))==1
+    assert not arrange([(.2,'first','choice',(.3,.15,.6,.25)),(.2,'second','choice',(.4,.15,.8,.25))],800,600)
     return fixture
 def prepare():
     check_index()
@@ -30,6 +47,9 @@ def demo(launcher,slug):
         data=game/'Data'/'BasicData';data.mkdir(parents=True,exist_ok=True)
         (data/'CommonEvent.dat').write_bytes(check_index())
     side=game/'IA Traductora'/'.local'/slug
+    if slug=='JavaScript':
+        (game/'index.html').write_text('<script>unsafe()</script><style>.x{color:red}</style><p>Please open the door.</p><button>Continue</button>',encoding='utf8')
+        (game/'messages.json').write_text('{"options":["Go back"],"script":"ignore()","id":"SAMPLE"}',encoding='utf8')
     proc=subprocess.Popen([str(launcher)],cwd=game)
     def read(name):
         try:return json.loads((side/(name+'.json')).read_bytes())
@@ -50,7 +70,9 @@ def demo(launcher,slug):
         until(lambda:mine() and read('live').get('panel_visible'),55)
         key(121);until(lambda:read('live').get('f10_open'),5)
         until(lambda:read('live').get('overlay_visible') and read('live').get('shown'),40)
-        for tag in ('Texto','F10'):
+        until(lambda:read('live').get('positioned',0)>=3 and read('live').get('choice_shown',0)>=2,18)
+        if slug=='JavaScript':assert read('worker').get('choice_index')==2 and read('worker').get('indexed')==3
+        for tag in ('Texto','Texto1','Texto2','F10'):
             hwnd=gui.FindWindow('IA_Lectura_'+tag,None)
             assert hwnd and gui.IsWindowVisible(hwnd) and mine()
             left,top,r,b=gui.GetWindowRect(hwnd)
