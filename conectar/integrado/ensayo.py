@@ -145,7 +145,7 @@ def test_space():
     from adaptadores import digest,safe
     import tempfile
     with tempfile.TemporaryDirectory() as td:
-        home=Path(td);side=home/'IA Traductora/.local/Bakin';side.mkdir(parents=True)
+        home=Path(td).resolve();side=home/'IA Traductora/.local/Bakin';side.mkdir(parents=True)
         game=home/'game.exe';game.write_bytes(b'original')
         sha=digest(game)
         (home/'data').mkdir();(home/'data/pack').write_bytes(b'x'*500)
@@ -161,7 +161,7 @@ def test_space():
         (old/'recibo-previo.bak').write_text(json.dumps(dict(game_sha256=sha,motor='RPG Bakin',worker_sha256=digest(worker),launcher_sha256=digest(launcher))))
         (old/('memoria-3-'+sha+'.sqlite')).write_bytes(b'cache')
         freed,kept=cleanup(home,side,game,sha,digest,safe)
-        assert freed>500 and kept==1 and not copy.exists() and not old.exists()
+        assert freed>500 and kept==1 and not copy.exists() and not old.exists(),(freed,kept,copy.exists(),old.exists(),[p.relative_to(side).as_posix() for p in side.rglob('*')])
         assert (side/'respaldo-recuperable/partidas-y-archivos/data/save').read_bytes()==b'PROGRESO'
         assert (home/'data/pack').read_bytes()==b'x'*500 and game.read_bytes()==b'original'
         assert (side/('memoria-3-'+sha+'.sqlite')).read_bytes()==b'cache'

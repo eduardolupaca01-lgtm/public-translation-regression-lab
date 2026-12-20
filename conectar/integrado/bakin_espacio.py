@@ -16,6 +16,8 @@ def empty_dirs(root):
         try:Path(folder).rmdir()
         except OSError:pass
 def cleanup(home,side,game,game_sha,digest,safe):
+    if not safe(home) or not safe(side):raise ValueError('RUTA_RESPALDO')
+    home=home.resolve();side=side.resolve()
     parent=side.parent;reclaimed=0;preserved=0
     def remove(p):
         nonlocal reclaimed
