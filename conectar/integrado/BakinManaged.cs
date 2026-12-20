@@ -98,7 +98,7 @@ namespace IA.Bakin {
     readonly HashSet<string> startupOutputs=new HashSet<string>(StringComparer.Ordinal);
     readonly HashSet<string> preUIKeys=new HashSet<string>(StringComparer.Ordinal);
     int ownerThread, preMessages, preChoices, preUI, preMiss, preTimeout, preCache, preRuns;
-    int aliases, dynamicRequests, dynamicApplied, namesApplied;
+    int aliases, dynamicRequests, dynamicApplied, namesApplied, drawApplied;
     bool inNative, loadedCache;
     public bool OnOwner {get {return active&&!Faulted&&Thread.CurrentThread.ManagedThreadId==ownerThread;}}
     void LoadStartup(){
@@ -126,6 +126,9 @@ namespace IA.Bakin {
     string Cached(string role,string src){
       if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return src;
       string exact=role+"\0"+src,key=PlainCache(src)?VisualKey(role,src):exact,dst;
+      // Un literal de UI verificado tiene prioridad sobre una traducción OPUS antigua.
+      if(role!="name"&&Japanese(src)&&startupLabels.TryGetValue(src.Trim(),out dst)&&!Japanese(dst))
+        return src.Trim()==src?dst:src.Replace(src.Trim(),dst);
       if(exactTranslations.TryGetValue(exact,out dst))return dst;
       if((!Japanese(src)&&exactOutputs.Contains(exact))||visualTerminal.Contains(key))return src;
       if(!PlainCache(src))return null;
@@ -210,6 +213,26 @@ namespace IA.Bakin {
       if(value!=src&&src.Contains("主人公"))value=System.Text.RegularExpressions.Regex.Replace(value,@"(?<=Protagonista)(?=[¿¡A-Za-zÀ-ÿ])",", ");
       return value;
     }
+    // Última ruta nativa de dibujo. Sin esperas, sin cambios de geometría ni de objetos de juego.
+    // El diccionario de arranque se publica antes de instalar los hooks y nunca se modifica.
+    public string DrawLiteral(string src){
+      if(!active||Faulted||String.IsNullOrWhiteSpace(src)||src.Length>160||!Japanese(src))return src;
+      try{
+        string label=src.Trim(),dst;
+        if(startupLabels.TryGetValue(label,out dst)&&!Japanese(dst)){
+          if(src!=dst)Interlocked.Increment(ref drawApplied);
+          return src.Replace(label,dst);
+        }
+        // Indicadores compuestos ya formateados: solo fragmentos conocidos, no comandos,
+        // texto parcial de mecanografía, identificadores ni secuencias desconocidas.
+        if(!PlainCache(src)||!System.Text.RegularExpressions.Regex.IsMatch(src,@"\b(?:Lv|HP|MP)\s*\d+",System.Text.RegularExpressions.RegexOptions.IgnoreCase))return src;
+        string v=System.Text.RegularExpressions.Regex.Replace(src,@"[ぁ-ヿ一-鿿々〆ヶー]+",m=>{
+          string tr;return startupLabels.TryGetValue(m.Value,out tr)&&!Japanese(tr)?tr:m.Value;
+        });
+        if(v!=src){Interlocked.Increment(ref drawApplied);return v;}
+      }catch{}
+      return src;
+    }
     public string KnownUI(string src){
       if(!OnOwner||!PlainCache(src))return src;
       try{string dst=Cached("layout",src);if(dst!=null&&dst!=src){if(preUIKeys.Add(VisualKey("layout",src)))preUI++;return dst;}}catch{}
@@ -252,6 +275,7 @@ namespace IA.Bakin {
       try{var b=new StringBuilder();PrefetchRunner(runner,b,true);SendFront(b);preRuns++;}catch{}
     }
     void PresentStats(StringBuilder b){
+      b.Append("DRAW\t").Append(drawApplied).Append('\n');
       b.Append("DYNAMIC\t").Append(aliases).Append('\t').Append(dynamicRequests).Append('\t').Append(dynamicApplied).Append('\t').Append(namesApplied).Append('\n');
       b.Append("PRE\t").Append(preMessages).Append('\t').Append(preChoices).Append('\t').Append(preUI).Append('\t').Append(preMiss).Append('\t').Append(preTimeout).Append('\t').Append(preCache).Append('\t').Append(preRuns).Append('\n');
     }
@@ -650,6 +674,8 @@ namespace IA.Bakin {
     static void Runner(object __instance){
       try{var p=current;if(p!=null&&p.OnOwner)p.RunnerStart(__instance);}catch{}
     }
+    static void Draw0(ref string __0){try{var p=current;if(p!=null)__0=p.DrawLiteral(__0);}catch{}}
+    static void Draw1(ref string __1){try{var p=current;if(p!=null)__1=p.DrawLiteral(__1);}catch{}}
     static void Modal(){
       try{var p=current;if(p!=null&&p.OnOwner)p.Modal();}catch{}
     }
@@ -777,7 +803,7 @@ namespace IA.Bakin {
         Assembly a=Assembly.LoadFrom(lib);
         if(a.GetName().Name!="0Harmony"||a.GetName().Version.Major!=2)throw new InvalidDataException("Harmony");
         Type h=a.GetType("HarmonyLib.Harmony",true),hm=a.GetType("HarmonyLib.HarmonyMethod",true);
-        object instance=Activator.CreateInstance(h,"IA.Traductora.Bakin.Presentacion.41");
+        object instance=Activator.CreateInstance(h,"IA.Traductora.Bakin.Presentacion.42");
         var patch=h.GetMethods().Single(m=>m.Name=="Patch"&&m.GetParameters().Length>=3&&m.GetParameters()[0].ParameterType==typeof(MethodBase));
         Action<string,MethodInfo,string,bool> add=(tag,target,method,post)=>{
           try{
@@ -798,6 +824,19 @@ namespace IA.Bakin {
         add("PLACA",Find(engine,"MessageReader+MessageEntry","separateByCommands",2,null),"EntryAfter",true);
         add("SALIDA",Find(engine,"AskExitView","Show",0,null),"Modal",true);
         add("MODAL",Find(engine,"AskExitView","Update",0,null),"Modal",false);
+        Type drawer=engine.GetType("Yukar.Engine.TextDrawer",false);
+        int drawCount=0;
+        if(drawer!=null){
+          foreach(var method in drawer.GetMethods(All|BindingFlags.Static)){
+            if(method.Name!="DrawString"&&method.Name!="DrawStringSoloColor")continue;
+            var pars=method.GetParameters();
+            if(method.IsAbstract||method.ContainsGenericParameters||method.GetMethodBody()==null)continue;
+            int index=Array.FindIndex(pars,x=>x.ParameterType==typeof(string)&&x.Name=="text");
+            if(index<0||index>1)continue;
+            add("DRAW"+drawCount++,method,index==0?"Draw0":"Draw1",false);
+          }
+        }
+        if(drawCount==0)failed.Add("DRAW_CONTRATO");
       }catch(Exception e){failed.Add((e.InnerException??e).GetType().Name);}
       try{File.WriteAllText(Path.Combine(folder,"bridge-hooks"),"OK:"+String.Join(",",ok.ToArray())+";FALLO:"+String.Join(",",failed.ToArray()));}catch{}
     }

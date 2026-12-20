@@ -136,8 +136,13 @@ namespace PruebaHost {
            var mixed=new MessageEntry("主人公¿Qué pasa contigo?");
            mixed.separateByCommands(1f,3);
            if(mixed.parts[0].text!="Protagonista, ¿Qué pasa contigo?")return 25;
+           var draw=new Yukar.Engine.TextDrawer();
+           draw.DrawString("通常",19);if(draw.last!="Normal"||draw.color!=19)return 26;
+           draw.DrawStringSoloColor(9,"エリア[平原]へ",20);if(draw.last!="Ir a zona [Llanura]"||draw.color!=20)return 27;
+           draw.DrawString("Erosión Lv 1 夜",21);if(draw.last!="Erosión Lv 1 Noche")return 28;
+           draw.DrawString(@"\v[夜]",22);if(draw.last!=@"\v[夜]")return 29;
            string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
-           if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,CONFIG,ENTRADA,PLACA,SALIDA,MODAL;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
+           if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,CONFIG,ENTRADA,PLACA,SALIDA,MODAL,DRAW0,DRAW1;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
            File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_EN_JA_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}
      }
      Thread.Sleep(15);

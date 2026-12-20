@@ -131,7 +131,7 @@ def test_managed(tool):
                ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',
                ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?',('name','山田 太郎'):'Yamada Tarou',
                ('layout','攻撃＋50'):'Ataque+50',('layout','　命中＋45'):' Precisión+45'}
-        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista')]),encoding='ascii')
+        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('エリア[平原]へ','Ir a zona [Llanura]')]),encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
         ver=path/'Version.cs';ver.write_text('[assembly:System.Reflection.AssemblyVersion("1.13.0.0")]',encoding='ascii')
@@ -222,6 +222,10 @@ def test_bakin_text(root):
             assert b.lookup("layout","Keyboard Bindings")=="Teclado"
             assert b.lookup("layout",r"Body: \v[Player Body]")==r"Cuerpo: \v[Player Body]"
             assert b.lookup("choice","Yes")=="Sí"
+            assert b.lookup("choice","エリア[平原]へ")=="Ir a zona [Llanura]"
+            assert b.lookup("layout","夜")=="Noche"
+            assert b.lookup("choice","やめる")=="Cancelar"
+            assert b.lookup("dialogue",r"\v[夜]")==r"\v[夜]"
             assert b.lookup("choice","はい")=="Sí" and b.lookup("choice","いいえ")=="No"
             assert b.lookup("layout","はじめから")=="Nueva partida" and b.lookup("layout","続きから")=="Continuar"
             assert b.lookup("glossary","本当にゲームを終了しますか")=="¿Seguro que quieres salir del juego?"

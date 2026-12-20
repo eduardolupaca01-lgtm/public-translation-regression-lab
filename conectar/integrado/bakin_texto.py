@@ -3,6 +3,7 @@ import re,json
 from pathlib import Path
 from memoria import Bank,JP,SPEAKER
 from regiones import UI
+from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES
 
 LABELS={**UI,**{
  'config':'Ajustes','credits':'Créditos','locations':'Lugares','tasks':'Tareas','profiles':'Perfiles','history':'Historial',
@@ -34,7 +35,7 @@ LABELS={**UI,**{
  '所持数':'Cantidad','種別':'Tipo','種類':'Tipo','武器':'Armas','防具':'Armaduras','購入':'Comprar','売却':'Vender','買う':'Comprar','売る':'Vender',
  'なし':'Ninguno','無し':'Ninguno','個数':'Cantidad','装備品':'Equipo','道具':'Objetos','特技':'Habilidades','能力':'Habilidades','給与':'Salario','日給':'Pago diario','給与 日給':'Salario diario:',
  '地図':'Mapa','場所':'Lugar','ファイル':'Archivo','回復':'Curación','耐性':'Resistencia','戦闘不能':'Fuera de combate','状態':'Estado'
-}}
+},**LABELS_JA,**{'エリア['+place+']へ':'Ir a zona ['+LABELS_JA[place]+']' for place in PLACES}}
 # Solo atributos visuales o literales ya clasificados por el CLR. Un argumento entre
 # corchetes se conserva íntegro, incluso nombre de personaje y variable con espacios.
 BRACKETED=re.compile(r'\\(?:[A-Za-z][A-Za-z0-9_]{0,63}|\$L?|[#])\[')
@@ -152,7 +153,8 @@ def expansion_limit(src,minimum,extra=16):
     return max(minimum,len(src)*(4 if JP.search(src) else 2)+extra)
 
 def valid_visible(src,dst):
-    if not isinstance(dst,str) or not plain_visible(dst) or UNSAFE.search(dst):return False
+    if isinstance(dst,str) and (literal(src)==dst or literal(src,"choice")==dst):return True
+    if not isinstance(dst,str) or not plain_visible(dst) or UNSAFE.search(dst) or quality_reason(src,dst):return False
     if src.casefold()==dst.casefold() or JP.search(dst):return False
     if len(dst)>expansion_limit(src,45) or re.findall(r'\d+',src)!=re.findall(r'\d+',dst):return False
     if re.search(r'(\b\w+\b)(?:\s+\1){3,}',dst,re.I):return False
@@ -202,6 +204,7 @@ def romaji(text):
 
 class BakinBank(Bank):
     def segments(self,role,text):
+        if literal(text,role):return [(role,text)]
         if role=='name':return [(role,text)] if 0<len(text)<=80 and JP.search(text) else []
         if role not in ('choice','dialogue','layout','glossary') or not 0<len(text)<=2400:return []
         if text.casefold() in ('no','normal') or not text.strip():return []
@@ -223,11 +226,11 @@ class BakinBank(Bank):
                 return dst
             self.stats['name_unresolved']=self.stats.get('name_unresolved',0)+1
             return None
-        dst=LABELS.get(text.casefold())
+        dst=literal(text,role) or LABELS.get(text.casefold())
         if not dst and text.endswith(':'):
             label=LABELS.get(text[:-1].strip().casefold())
             if label:dst=label+':'
-        if dst and valid_visible(text,dst):
+        if dst and (literal(text,role)==dst or valid_visible(text,dst)):
             self.stats['dictionary']+=1;self.known[k]=dst;return dst
         row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(*k),)).fetchone()
         canonical=canonical_text(text)
@@ -237,7 +240,7 @@ class BakinBank(Bank):
             for other in alternate:
                 row=self.db.execute('SELECT dst FROM traduccion WHERE k IN (?,?)',(self.key(other,text),self.key(other,canonical))).fetchone()
                 if row:break
-        if row and valid_visible(text,row[0]):
+        if row and valid_visible(text,row[0]) and not quality_reason(text,row[0],role):
             self.stats['cached']+=1;self.known[k]=row[0];self.outputs.add(row[0]);return row[0]
         self.known[k]=None
     def infer(self,items):
@@ -247,11 +250,11 @@ class BakinBank(Bank):
             if not batch:continue
             m,src,dst,eos=self.load(lang)
             def translate(rows,beam):
-                return m.translate_batch([src.encode(t,out_type=str)+eos for _,t in rows],beam_size=beam,max_decoding_length=480,no_repeat_ngram_size=3,repetition_penalty=1.10,max_batch_size=6)
+                return m.translate_batch([src.encode(t,out_type=str)+eos for _,t in rows],beam_size=beam,num_hypotheses=min(beam,3),max_decoding_length=480,no_repeat_ngram_size=3,repetition_penalty=1.10,max_batch_size=6)
             failed=[]
             def accept(item,result):
-                source=item[1];v=dst.decode(result.hypotheses[0]).strip()
-                if not valid_visible(source,v):return False
+                source=item[1];v=candidates(source,(dst.decode(h).strip() for h in result.hypotheses),valid_visible,item[0])
+                if not v:return False
                 self.stats['translated']+=1;self.known[item]=v;self.outputs.add(v)
                 self.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(self.key(*item),v))
                 canon=canonical_text(source)
@@ -265,6 +268,8 @@ class BakinBank(Bank):
                     if not accept(item,res):self.rejected.add(item);self.stats['rejected']+=1
             self.db.commit()
     def lookup(self,role,text):
+        fixed=literal(text,role)
+        if fixed:return self.prior(role,text) or fixed
         if role=='name':return self.prior(role,text) or text
         parts=split_text(text);keys=set(self.segments(role,text))
         if not parts or any(active and UNSAFE.search(t) and t.casefold() not in LABELS for active,t in parts):return text

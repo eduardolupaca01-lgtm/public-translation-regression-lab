@@ -67,6 +67,53 @@ def overlay():
         ('if r=="IA_NEXAS_INSTALADO"','if r=="IA_NATIVA_INSTALADA"&&out!=""{if ui.cnPage==18{iaSet(ui.nexasStatus,"Prueba RPG Bakin IA.exe y comprueba el diálogo original.")}else{iaSet(ui.nexasStatus,"Prueba "+filepath.Base(out)+" y pulsa F10.")};iaNEXASStatus(ui);return}\n if r=="IA_NEXAS_INSTALADO"'))
 def run(*cmd):
     subprocess.run([str(c) for c in cmd],check=True)
+def revised_archive(base,root,output):
+    """Reempaquetar únicamente los tres runtimes OPUS; verificar los demás bytes."""
+    replacements={
+        'IATraductora.exe':root/'dist-quality'/'IATraductora.exe',
+        'siglus/IATraductoraSiglus.exe':root/'dist-quality-siglus'/'IATraductoraSiglus.exe',
+    }
+    jsonroot=root/'dist-quality-json'/'IATraductora'
+    from pack import json_runtime_assets
+    replacements.update(json_runtime_assets(jsonroot))
+    assert {'IATraductora.exe','siglus/IATraductoraSiglus.exe','json-runtime/IATraductora.exe'}<=set(replacements)
+    assert all(f.is_file() and not f.is_symlink() for f in replacements.values())
+    assert all(replacements[n].stat().st_size>0 for n in ('IATraductora.exe','siglus/IATraductoraSiglus.exe'))
+    with zipfile.ZipFile(base) as original, zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=False) as revised:
+        manifest=json.loads(original.read('manifest.json'))
+        old=manifest['files']
+        assert set(replacements)-set(old)<=set(n for n in replacements if n.startswith('json-runtime/'))
+        new={}
+        for info in original.infolist():
+            name=info.filename
+            if name=='manifest.json':continue
+            # All original bytes are checked, even the intentionally superseded runtimes.
+            with original.open(info) as inp:
+                if name in replacements or name.startswith('json-runtime/'):
+                    assert hashlib.file_digest(inp,'sha256').hexdigest()==old[name]
+                    continue
+                sha=hashlib.sha256()
+                with revised.open(info,'w') as out:
+                    while chunk:=inp.read(1024*1024):
+                        sha.update(chunk);out.write(chunk)
+                assert sha.hexdigest()==old[name],name
+                new[name]=old[name]
+        for name,f in sorted(replacements.items()):
+            new[name]=hashlib.file_digest(f.open('rb'),'sha256').hexdigest()
+            # ZipInfo avoids inherited Windows file attributes and timestamps.
+            info=zipfile.ZipInfo(name);info.compress_type=zipfile.ZIP_DEFLATED;info.external_attr=0o100644<<16
+            with f.open('rb') as inp,revised.open(info,'w') as out:shutil.copyfileobj(inp,out)
+        manifest['files']=new
+        raw=json.dumps(manifest,ensure_ascii=False,separators=(',',':')).encode('utf8')
+        assert len(raw)<=256*1024 and sum(i.file_size for i in revised.infolist())+len(raw)<=900<<20
+        revised.writestr('manifest.json',raw)
+    assert all(new[k]==v for k,v in old.items() if k not in replacements and not k.startswith('json-runtime/'))
+    with zipfile.ZipFile(output) as check:
+        assert set(check.namelist())==set(new)|{'manifest.json'}
+        for n,v in new.items():
+            with check.open(n) as stream:assert hashlib.file_digest(stream,'sha256').hexdigest()==v,n
+    return new['IATraductora.exe']
+
 def build():
     base=Path(os.environ['CN_SERVER'])
     assert hashlib.file_digest(base.open('rb'),'sha256').hexdigest()=='371a7008581ca712b42a2f1ac669ac8d2af8534ec924ea507b10d2d295384cd8'
@@ -100,17 +147,23 @@ def build():
                     raise ValueError("IA_ARCHIVO_UNITY")
         pin=m['IATraductora.exe']
     print('CATALOGO_UNITY_ORIGINAL_OK',flush=True)
+    revised=Path(os.environ['RUNNER_TEMP'])/'payload-quality.zip'
+    pin=revised_archive(base,Path.cwd(),revised)
+    size=revised.stat().st_size
+    assert 0<size<=900<<20
+    digest=hashlib.file_digest(revised.open('rb'),'sha256').digest()
+    print('RECURSOS_ORIGINALES_Y_TRES_RUNTIMES_OPUS_VERIFICADOS',flush=True)
     run('go','build','-trimpath','-ldflags','-H=windowsgui -s -w','-o',ui/'inicio.bin',src/'lanzador.go')
     shutil.copyfile(src/'dist/Lectura.exe',ui/'lectura.bin')
     flags=f'-H=windowsgui -X main.flashWorkerPin={pin} -X main.srpgWorkerPin={pin}'
     dest=Path(os.environ['RUNNER_TEMP'])/'Servidor.exe'
     run('go','build','-trimpath','-ldflags',flags,'-o',dest,'./cmd/servidor')
-    with dest.open('ab') as out,base.open('rb') as f:
-        f.seek(off);shutil.copyfileobj(f,out)
+    with dest.open('ab') as out,revised.open('rb') as f:
+        shutil.copyfileobj(f,out);out.write(struct.pack('<Q32s16s',size,digest,b'SERVIDOR2ZIPSHA1'))
     with dest.open('rb') as f:
         f.seek(-size-56,2);assert hashlib.sha256(f.read(size)).digest()==digest
     run(dest,'--unity-ra-package-audit','--package',dest)
-    print('PAQUETE_IDENTICO_AUDITADO',flush=True)
+    print('PAQUETE_CALIDAD_JA_AUDITADO',flush=True)
     os.environ['CN_FINAL']=str(dest)
     shutil.copyfile(src/'verificar_test.go',ui/'conectar20_test.go')
     sys.path.insert(0,str(src))

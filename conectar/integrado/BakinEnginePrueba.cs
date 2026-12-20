@@ -15,6 +15,7 @@ namespace Yukar.Engine {
  public sealed class ScriptRunner {object script;public int cur;public ScriptRunner(Script s){script=s;}[MethodImpl(MethodImplOptions.NoInlining)] public bool Run(){return script!=null;}}
  public sealed class Runner {object script; public int cur;public Runner(Script s,int start=0){script=s;cur=start;} }
  public sealed class Map {public Runner exclusiveRunner;public LayoutMenuController controller=new LayoutMenuController();public LayoutMenuController GetMenuController(){return controller;}}
+ public sealed class TextDrawer {public string last;public int color; [MethodImpl(MethodImplOptions.NoInlining)] public void DrawString(string text,int color){last=text;this.color=color;} [MethodImpl(MethodImplOptions.NoInlining)] public void DrawStringSoloColor(int font,string text,int color){last=text;this.color=color;}}
  public sealed class TextRenderer {string text;public TextRenderer(string s){text=s;}public string Current(){return text;}public void Replace(string s){text=s;InitializeText();}[MethodImpl(MethodImplOptions.NoInlining)] public void InitializeText(){}}
  public sealed class VisualSize {public float X=60;}
  public sealed class VisualMenu {public VisualSize size=new VisualSize();public string text="";}

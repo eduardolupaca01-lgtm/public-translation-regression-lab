@@ -100,7 +100,7 @@ jobs:
     if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-android]')
     needs: base
     runs-on: windows-2022
-    timeout-minutes: 14
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -183,6 +183,22 @@ jobs:
           $fugashiDlls = python -c "import pathlib, fugashi; print(pathlib.Path(fugashi.__file__).parent.parent / 'fugashi.libs' / '*.dll')"
           python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Harmony.dll:." --add-data "IA.Bakin.Harmony.LICENSE.txt:." --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --add-data "bakin_kanji.json:." --add-data "BakinKanji.LICENSE.txt:." --collect-all dnfile --collect-all pefile --copy-metadata dnfile --copy-metadata pefile --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --collect-all fugashi --collect-all ipadic --collect-all jaconv --copy-metadata fugashi --copy-metadata ipadic --copy-metadata jaconv --add-binary "${fugashiDlls}:fugashi.libs" --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
           Write-Output "WORKER_BYTES=$((Get-Item dist/Lectura.exe).Length)"
+      - name: Compilar calidad japonesa compartida para los runtimes OPUS
+        working-directory: servidor_v2
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python ../conectar/integrado/preparar_calidad.py
+          python ../conectar/integrado/prueba_calidad.py
+          python -m venv "$env:RUNNER_TEMP/quality-legacy"
+          $py = "$env:RUNNER_TEMP/quality-legacy/Scripts/python.exe"
+          & $py -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.6.0 sentencepiece==0.2.1 cryptography==45.0.7 fonttools==4.58.5
+          & $py -m PyInstaller --noconfirm --clean --onefile --noconsole --name IATraductora --distpath dist-quality --workpath build-quality --specpath spec-quality --hidden-import softpal_batch --hidden-import softpal_finalize --hidden-import softpal_cache_runtime --hidden-import catsystem2_runtime --hidden-import catsystem2_format --hidden-import catsystem2_auto --hidden-import qlie_runtime --hidden-import mages_runtime --hidden-import reallive_runtime --hidden-import tyrano_runtime --hidden-import nexas_runtime --hidden-import nexas_session --hidden-import nexas_live --collect-all ctranslate2 --collect-all sentencepiece worker/IATraductora.py
+          & $py -m PyInstaller --noconfirm --clean --onedir --console --contents-directory _internal --name IATraductora --distpath dist-quality-json --workpath build-quality-json --specpath spec-quality-json --collect-all ctranslate2 --collect-all sentencepiece worker/IATraductora.py
+          python -m venv "$env:RUNNER_TEMP/quality-siglus"
+          $sig = "$env:RUNNER_TEMP/quality-siglus/Scripts/python.exe"
+          & $sig -m pip install --disable-pip-version-check pyinstaller==6.16.0 ctranslate2==4.8.3 sentencepiece==0.2.1
+          & $sig -m PyInstaller --noconfirm --clean --onefile --console --name IATraductoraSiglus --hidden-import siglus_live_runtime --hidden-import siglus_live_protocol --hidden-import siglus_live_preparation --distpath dist-quality-siglus --workpath build-quality-siglus --specpath spec-quality-siglus --collect-all ctranslate2 --collect-all sentencepiece worker/IATraductora.py
+          Write-Output "CALIDAD_JA_TRES_RUNTIMES_COMPILADOS"
       - name: Integrar en Servidor y validar el paquete y los lanzadores
         working-directory: servidor_v2
         run: python ../conectar/integrado/integrar.py
@@ -199,7 +215,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v4_1-x64
+          name: Servidor-20-Nativo-v4_2-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
