@@ -74,6 +74,7 @@ namespace IA.Bakin {
       public FieldInfo Direct;
       public int Index, Count, Id;
       public string Kind, Source, Last;
+      public bool Visual;
     }
     readonly string folder;
     readonly object game;
@@ -84,6 +85,29 @@ namespace IA.Bakin {
     readonly Dictionary<int,Campo> fields=new Dictionary<int,Campo>();
     readonly Dictionary<object,Dictionary<FieldInfo,Campo>> directSeen=new Dictionary<object,Dictionary<FieldInfo,Campo>>();
     readonly Dictionary<string,string> layoutTranslations=new Dictionary<string,string>(StringComparer.Ordinal);
+    readonly Dictionary<string,string> visualTranslations=new Dictionary<string,string>(StringComparer.Ordinal);
+    readonly HashSet<string> visualRequests=new HashSet<string>(StringComparer.Ordinal);
+    readonly HashSet<string> visualOutputs=new HashSet<string>(StringComparer.Ordinal);
+    BakinVisible liveView;
+    static string Normal(string text){return System.Text.RegularExpressions.Regex.Replace(text.Replace('“','"').Replace('”','"').Replace('’','\''),@"\s+"," ").Trim();}
+    static string VisualKey(string role,string text){return role+"\0"+Normal(text);}
+    void RememberVisual(string role,string src,string dst){
+      if(visualTranslations.Count>60000)return;
+      visualTranslations[VisualKey(role,src)]=dst;
+      visualOutputs.Add(VisualKey(role,dst));
+      if((role=="glossary"||role=="layout")&&src.IndexOfAny(new[]{'\\','[',']','{','}'})<0&&dst.IndexOfAny(new[]{'\\','[',']','{','}'})<0)layoutTranslations[src]=dst;
+    }
+    string VisualText(string role,string src,StringBuilder b){
+      if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return null;
+      string key=VisualKey(role,src),dst;
+      if(visualTranslations.TryGetValue(key,out dst))return dst;
+      if((role=="layout"||role=="choice"||role=="dialogue")&&layoutTranslations.TryGetValue(src,out dst))return dst;
+      if(visualOutputs.Contains(key)||visualRequests.Count>=60000||!visualRequests.Add(key))return null;
+      int id=Interlocked.Increment(ref sequence);
+      fields.Add(id,new Campo{Id=id,Kind=role,Source=src,Visual=true});
+      b.Append("V\t").Append(id).Append('\t').Append(role).Append('\t').Append(Enc(src)).Append('\n');
+      return null;
+    }
     Type layoutType, menuType, glossaryType;
     MethodInfo layoutsList;
     int layoutFields, glossaryFields, layoutApplied, glossaryApplied, renderApplied;
@@ -136,7 +160,7 @@ namespace IA.Bakin {
         layoutsList=layoutType==null?null:m.MakeGenericMethod(layoutType);
         Refresh();
         File.WriteAllText(Path.Combine(folder,"bridge-contract"),"BASE_CATALOGO:"+catalog.Assembly.GetName().Name+";SCRIPT:"+sc.Assembly.GetName().Name);
-        needDisplay=true;ready=true;var msg=new StringBuilder("READY\n");msg.Append("CAT\t").Append(queued.Count).Append('\n');Send(msg);
+        if(liveView==null)liveView=new BakinVisible(game,gameType);needDisplay=true;ready=true;var msg=new StringBuilder("READY\n");msg.Append("CAT\t").Append(queued.Count).Append('\n');Send(msg);
         return true;
     }
     bool IsLoading(){return loading!=null && loading.FieldType==typeof(bool) && (bool)loading.GetValue(loading.IsStatic?null:cat);}
@@ -205,7 +229,7 @@ namespace IA.Bakin {
         var item=new Campo{Slot=owner,Direct=f,Id=id,Kind=kind,Source=s};
         fs[f]=item;fields.Add(id,item);
         if(kind=="layout")layoutFields++;else glossaryFields++;
-        b.Append("P\t").Append(id).Append('\t').Append(kind).Append('\t').Append(Enc(s)).Append('\n');
+        b.Append(kind=="layout"?"Q\t":"P\t").Append(id).Append('\t').Append(kind).Append('\t').Append(Enc(s)).Append('\n');
     }
     void ReadMenuItems(IEnumerable roots,StringBuilder b){
         if(roots==null||menuType==null)return;
@@ -326,6 +350,11 @@ namespace IA.Bakin {
                 if(a.Length!=3||!Int32.TryParse(a[0],out id)||!fields.TryGetValue(id,out c)||c.Last!=null)continue;
                 try{
                   string src=Dec(a[1]),dst=Dec(a[2]);
+                  if(c.Visual){
+                    if(src==c.Source&&!String.IsNullOrWhiteSpace(dst)&&dst!=src&&dst.Length<=4800&&dst.IndexOf('\0')<0){RememberVisual(c.Kind,src,dst);c.Last=dst;b.Append("VA\t").Append(id).Append('\n');}
+                    continue;
+                  }
+                  if(src==c.Source&&!String.IsNullOrWhiteSpace(dst)&&dst!=src&&dst.Length<=4800&&dst.IndexOf('\0')<0)RememberVisual(c.Kind,src,dst);
                   if(src!=c.Source||!Valid(c,dst)){b.Append("SKIP\t").Append(id).Append('\n');continue;}
                   FieldInfo vf=c.Direct??value;
                   vf.SetValue(c.Slot,dst);
@@ -345,7 +374,7 @@ namespace IA.Bakin {
         if(!active||!File.Exists(Path.Combine(folder,"ia-session-v3")))return false;
         try{
             if(!ready&&!Setup())return true;
-            if(!Object.ReferenceEquals(gameType.GetField("catalog").GetValue(game),cat)){ready=false;visited.Clear();queued.Clear();scripts.Clear();priority.Clear();seen.Clear();fields.Clear();bloqueados.Clear();directSeen.Clear();layoutTranslations.Clear();activeScript=null;scanCommands=null;scanned=false;return true;}
+            if(!Object.ReferenceEquals(gameType.GetField("catalog").GetValue(game),cat)){ready=false;visited.Clear();queued.Clear();scripts.Clear();priority.Clear();seen.Clear();fields.Clear();bloqueados.Clear();directSeen.Clear();visualRequests.Clear();activeScript=null;scanCommands=null;scanned=false;return true;}
             if(IsLoading())return true;
             phase="eventos";
             var b=new StringBuilder();
@@ -353,12 +382,203 @@ namespace IA.Bakin {
             if(tick%150==0)Refresh();
             if(needDisplay||tick%600==0){ReadDisplay(b);needDisplay=false;}
             Inspect(b);if(tick%2==0&&scanned)Apply(b);
-            if(tick%40==0)RefreshVisible();
+            if(tick%12==0){
+              RefreshVisible();
+              liveView.Update((role,src)=>VisualText(role,src,b),layoutTranslations);
+            }
+            if(tick%30==0)b.Append("VISIBLE\t").Append(liveView.Dialogues).Append('\t').Append(liveView.Choices).Append('\t').Append(liveView.Labels).Append('\t').Append(liveView.Fit).Append('\t').Append(liveView.Observed).Append('\n');
             if(tick==1||tick%30==0)b.Append("DISPLAY\t").Append(layoutFields).Append('\t').Append(glossaryFields).Append('\t').Append(layoutApplied).Append('\t').Append(glossaryApplied).Append('\t').Append(renderApplied).Append('\n');
             if(tick==1||tick%30==0)b.Append("PROG\t").Append(tick).Append('\t').Append(visited.Count).Append('\t').Append(inspected).Append('\t').Append(scripts.Count).Append('\n');
             Send(b);
             return true;
         }catch(Exception e){Faulted=true;try{File.WriteAllText(Path.Combine(folder,"bridge-error"),"CATALOGO_"+phase+"_"+(e.InnerException??e).GetType().Name);}catch{}return false;}
+    }
+ }
+ // Lee exclusivamente objetos de presentación ya creados. No cambia los resultados de
+ // elecciones, filas seleccionadas, IDs de mensajes, cola, comandos, voz ni estado de evento.
+ sealed class BakinVisible {
+    readonly object game;
+    readonly Type engine;
+    readonly HashSet<string> observed=new HashSet<string>(StringComparer.Ordinal);
+    readonly HashSet<string> noFit=new HashSet<string>(StringComparer.Ordinal);
+    public int Dialogues, Choices, Labels, Fit, Observed;
+    static readonly BindingFlags Flags=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
+    public BakinVisible(object g,Type gt){game=g;engine=gt;}
+    static bool Is(object v,string n){return v!=null&&v.GetType().FullName==n;}
+    static object Field(object v,string n){if(v==null)return null;var f=v.GetType().GetField(n,Flags);return f==null?null:f.GetValue(v);}
+    static object Prop(object v,string n){if(v==null)return null;var p=v.GetType().GetProperty(n,Flags);return p==null?null:p.GetValue(v,null);}
+    static object Call(object v,string n,params object[] a){
+      if(v==null)return null;
+      var m=v.GetType().GetMethods(Flags).Where(x=>x.Name==n&&x.GetParameters().Length==a.Length).ToArray();
+      return m.Length==1?m[0].Invoke(v,a):null;
+    }
+    static bool Set(object v,string n,object value){
+      var f=v.GetType().GetField(n,Flags);if(f==null||f.IsInitOnly)return false;
+      f.SetValue(v,value);return true;
+    }
+    static bool True(object v){return v is bool&&(bool)v;}
+    static bool False(object v){return v is bool&&!(bool)v;}
+    static string Plain(string s){return String.IsNullOrWhiteSpace(s)||s.Length>2400||s.IndexOfAny(new[]{'\\','[',']','{','}','<','>','\0'})>=0?null:s;}
+    static string Norm(string s){return System.Text.RegularExpressions.Regex.Replace(s??"",@"\s+"," ").Trim();}
+    void Seen(string role,string s){if(observed.Count<60000&&observed.Add(role+"\0"+s))Observed++;}
+    void Failed(string role,string s){if(noFit.Count<60000&&noFit.Add(role+"\0"+s))Fit++;}
+    static void Add(IEnumerable seq,Queue<object> q){if(seq!=null)foreach(object o in seq){if(q.Count>=512)break;if(o!=null)q.Enqueue(o);}}
+    static object PanelFor(object lm,object state,string role){
+      try{
+        object drawer=Prop(lm,"LayoutDrawer"),idx=Field(state,"renderObjectIndex");if(drawer==null||!(idx is int))return null;
+        var m=drawer.GetType().GetMethods(Flags).FirstOrDefault(x=>x.Name=="GetTextDrawerObject"&&x.GetParameters().Length==3);
+        if(m==null)return null;
+        var t=m.GetParameters()[1].ParameterType;
+        int usage=role=="choice"?6:0;
+        return m.Invoke(drawer,new[]{idx,t.IsEnum?Enum.ToObject(t,usage):(object)usage,null});
+      }catch{return null;}
+    }
+    static bool SameStyle(object a,object b){
+      foreach(string n in new[]{"size","color","useChangedColor","bold","italic","underline","font","fontRes","speed","namePlateString","namePlatePosition","useNamePlate"})
+        if(!Object.Equals(Field(a,n),Field(b,n)))return false;
+      return true;
+    }
+    List<string> Wrap(object panel,object entry,string dst,int capacity){
+      if(panel==null||capacity<1||capacity>32)return null;
+      object drawer=Call(panel,"GetTextDrawer"),menu=Prop(panel,"MenuItem"),size=Field(menu,"size"),scale=Call(panel,"GetTextScale");
+      object x=Field(size,"X"),sf=Prop(scale,"Item2");
+      if(drawer==null||x==null||sf==null)return null;
+      int width=(int)Convert.ToSingle(x);float factor=Convert.ToSingle(sf);
+      if(width<=0||width>12000||factor<=0||factor>10)return null;
+      Type reader=engine.Assembly.GetType("Yukar.Engine.MessageReader",false);
+      var m=reader==null?null:reader.GetMethods(BindingFlags.Static|BindingFlags.Public).FirstOrDefault(t=>t.Name=="SplitStringInnerWidth"&&t.GetParameters().Length==5);
+      if(m==null)return null;
+      object font=Field(entry,"defaultFont");
+      if(font==null)return null;
+      var rows=m.Invoke(null,new[]{(object)dst,(object)width,drawer,(object)factor,font}) as IEnumerable;
+      if(rows==null)return null;
+      var result=new List<string>();foreach(object row in rows){string z=row as string;if(z==null||result.Count>=capacity)return null;result.Add(z);}
+      return result.Count>0?result:null;
+    }
+    void Entry(object e,object panel,object lm,object state,string role,Func<string,string,string> lookup,HashSet<object> checkedEntries){
+      if(!Is(e,"MessageEntry")||checkedEntries.Contains(e))return;
+      if(panel!=null)checkedEntries.Add(e);
+      try{
+        var parts=Field(e,"parts") as IList;
+        object clock=Field(e,"time");
+        if(parts==null||parts.Count==0||parts.Count>128||!(clock is float))return;
+        float time=(float)clock; var textParts=new List<object>();var lines=new List<string>();
+        int previous=-1;float lastTime=0;bool allRevealed=true;
+        foreach(object p in parts){
+          if(!Is(p,"MessageParts"))return;
+          object end=Field(p,"endTime"),line=Field(p,"line");
+          if(!(end is float)||!(line is int))return;
+          string t=Field(p,"text") as string,command=Field(p,"command") as string;
+          if(String.IsNullOrEmpty(t)){if(!String.IsNullOrEmpty(command)&&command!="NP")return;continue;}
+          if(time<(float)end)allRevealed=false;
+          lastTime=Math.Max(lastTime,(float)end);
+          if(Plain(t)==null||!String.IsNullOrEmpty(command)||True(Field(p,"isIcon"))||True(Field(p,"wait"))||!String.IsNullOrEmpty(Field(p,"ruby") as string))return;
+          int n=(int)line;
+          // No mover texto entre tramos con formato distinto. Los comandos NP y metadatos se dejan intactos.
+          if(n<0||n<=previous||textParts.Count>0&&!SameStyle(textParts[0],p))return;
+          previous=n;textParts.Add(p);lines.Add(t);
+        }
+        if(textParts.Count==0)return;
+        string shown=String.Join(" ",lines.Select(t=>t.Trim()).ToArray()),raw=Field(e,"text") as string;
+        bool whole=Plain(raw)!=null&&Norm(raw)==Norm(shown);
+        string src=whole?raw:shown;
+        if(Plain(src)==null)return;
+        Seen(role,src);
+        string dst=lookup(role,src);
+        if(!allRevealed||Plain(dst)==null||Norm(dst)==Norm(src))return;
+        int capacity=textParts.Count;
+        bool simple=parts.Count==textParts.Count;
+        if(role=="dialogue"&&simple){
+          var d=Prop(lm,"LayoutDrawer");var f=Field(d,"maxLineNum") as Delegate;
+          var idx=Field(state,"renderObjectIndex");
+          if(f!=null&&idx is int){var v=f.Method.GetParameters().Length==0?f.DynamicInvoke():f.DynamicInvoke(idx);if(v is int)capacity=Math.Max(capacity,Math.Min(12,(int)v));}
+        }
+        var result=Wrap(panel,e,dst,capacity);
+        // Sin medida nativa únicamente cambiar un renglón conservando su longitud.
+        if(result==null&&panel==null&&textParts.Count==1&&dst.Length<=src.Length)result=new List<string>{dst};
+        if(result==null||result.Count>textParts.Count&&!simple){Failed(role,src);return;}
+        if(result.Count<=textParts.Count){
+          for(int i=0;i<textParts.Count;i++)
+            Set(textParts[i],"text",i<result.Count?result[i]:"");
+        }else{
+          // Solo una página de texto llano y completamente revelada. No se inserta ni se elimina
+          // ninguna página: se ajusta el contenido visible al número de renglones del layout.
+          if(!whole||parts.IsReadOnly||parts.IsFixedSize){Failed(role,src);return;}
+          var copy=typeof(object).GetMethod("MemberwiseClone",BindingFlags.Instance|BindingFlags.NonPublic);
+          var newParts=new List<object>();
+          for(int i=0;i<result.Count;i++){
+            object p=copy.Invoke(textParts[0],null);
+            Set(p,"text",result[i]);Set(p,"line",i);Set(p,"endTime",lastTime);
+            newParts.Add(p);
+          }
+          parts.Clear();foreach(object p in newParts)parts.Add(p);
+        }
+        if(whole)Set(e,"text",dst);
+        checkedEntries.Add(e);
+        if(role=="choice")Choices++;else Dialogues++;
+      }catch{Failed(role,"CONTRATO_RENDER");}
+    }
+    void VisitPanel(object panel,object lm,object state,string role,Func<string,string,string> lookup,Dictionary<string,string> known,HashSet<object> entries){
+      try{
+        if(!Is(panel,"Yukar.Engine.TextPanel"))return;
+        if(False(Prop(panel,"IsVisible"))||False(Prop(panel,"IsVisibleBySwitchWithParents")))return;
+        object special=Field(panel,"specialTextRenderer"),renderer=Field(panel,"textRenderer");
+        if(Is(special,"Yukar.Engine.SpecialTextRenderer")){
+          object content=Field(special,"renderContent");
+          if(Is(content,"RenderContent"))Entry(Field(content,"MessageEntry"),panel,lm,state,role,lookup,entries);
+        }
+        if(!Is(renderer,"Yukar.Engine.TextRenderer"))return;
+        string src=Field(renderer,"text") as string,dst;
+        if(Plain(src)==null)return;
+        // Un TextPanel normal puede ser un botón con su etiqueta copiada antes de traducir.
+        // No se traducen entradas de usuario ni valores de un renderizador especial.
+        if(!known.TryGetValue(src,out dst)){
+          if(special!=null)return;
+          object menu=Prop(panel,"MenuItem");
+          if(menu==null||!String.Equals(src,Field(menu,"text") as string,StringComparison.Ordinal))return;
+          Seen("layout",src);dst=lookup("layout",src);
+        }
+        if(Plain(dst)==null||dst==src)return;
+        var set=panel.GetType().GetMethod("SetText",new[]{typeof(string)});
+        if(set!=null){set.Invoke(panel,new object[]{dst});Labels++;}
+      }catch{Failed("layout","CONTRATO_PANEL");}
+    }
+    public void Update(Func<string,string,string> lookup,Dictionary<string,string> known){
+      try{
+        var q=new Queue<object>();var visited=new HashSet<object>();
+        Add(Field(game,"freeLayouts") as IEnumerable,q);
+        object map=Field(game,"mapScene"),controller=Call(map,"GetMenuController");
+        if(Is(controller,"Yukar.Engine.LayoutMenuController")){
+          Add(Field(controller,"layouts") as IEnumerable,q);
+          foreach(string name in new[]{"message","dialogue","choices","title","mainMenu","item","save","shop","inn","itemTrash","toast","telop","eventLayout"}){
+            object lm=Field(controller,name);if(lm!=null)q.Enqueue(lm);
+          }
+        }
+        object exit=Field(game,"askExitView"),exitLayout=Field(exit,"layoutManager");if(exitLayout!=null)q.Enqueue(exitLayout);
+        var entries=new HashSet<object>();int panels=0;
+        while(q.Count>0&&visited.Count<128){
+          object lm=q.Dequeue();if(!Is(lm,"Yukar.Engine.LayoutManager")||!visited.Add(lm))continue;
+          object next=Prop(lm,"NextlayoutManager");if(next!=null)q.Enqueue(next);
+          if(False(Call(lm,"IsVisibleLayout")))continue;
+          object state=Prop(lm,"LayoutState"),content=Prop(lm,"GameContent");
+          string role=Is(state,"Yukar.Engine.LayoutStateChoices")?"choice":"dialogue";
+          if(Is(content,"GameContent")){
+            object panel=PanelFor(lm,state,"dialogue");
+            Entry(Prop(content,"MessageEntry"),panel,lm,state,"dialogue",lookup,entries);
+            var choices=Prop(content,"ChoicesString") as IEnumerable;
+            if(choices!=null){object choicePanel=PanelFor(lm,state,"choice");int count=0;foreach(object e in choices){if(++count>64)break;Entry(e,choicePanel,lm,state,"choice",lookup,entries);}}
+          }
+          object drawer=Prop(lm,"LayoutDrawer");
+          if(!Is(drawer,"Yukar.Engine.LayoutDrawer"))continue;
+          var objects=new Queue<object>();Add(Call(drawer,"GetRenderObjects") as IEnumerable,objects);
+          var seen=new HashSet<object>();
+          while(objects.Count>0&&panels<1500){
+            object panel=objects.Dequeue();if(panel==null||!seen.Add(panel))continue;
+            panels++;VisitPanel(panel,lm,state,role,lookup,known,entries);
+            Add(Prop(panel,"Children") as IEnumerable,objects);
+          }
+        }
+      }catch{Failed("layout","CONTRATO_VISUAL");}
     }
  }
 }

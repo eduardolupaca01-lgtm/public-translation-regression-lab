@@ -31,6 +31,24 @@ namespace PruebaHost {
    cfg.subItems.Add(child);node.MenuSettings.items.Add(cfg);g.catalog.layouts.AllLayoutNodes.Add(node);
    var panel=new Yukar.Engine.TextPanel("Options");
    var manager=new Yukar.Engine.LayoutManager();manager.LayoutDrawer.items.Add(panel);g.freeLayouts.Add(manager);
+   // Copias ya materializadas por el lector real ANTES de que la IA toque el catálogo.
+   var visibleMessage=new MessageEntry("Please open the door.");
+   var visibleChoice=new MessageEntry("Continue");
+   var visibleChoice2=new MessageEntry("Go back");
+   var messageLayout=new Yukar.Engine.LayoutManager{LayoutState=new Yukar.Engine.LayoutStateMessage()};
+   messageLayout.LayoutDrawer.items.Add(new Yukar.Engine.TextPanel(""));
+   messageLayout.GameContent.MessageEntry=visibleMessage;
+   var choiceState=new Yukar.Engine.LayoutStateChoices();
+   var choiceLayout=new Yukar.Engine.LayoutManager{LayoutState=choiceState};
+   choiceLayout.LayoutDrawer.items.Add(new Yukar.Engine.TextPanel(""));
+   choiceLayout.GameContent.ChoicesString.Add(visibleChoice);
+   choiceLayout.GameContent.ChoicesString.Add(visibleChoice2);
+   // Etiqueta copiada por el controlador principal (no está en freeLayouts).
+   var quitPanel=new Yukar.Engine.TextPanel("Do you really want to quit the game?");
+   choiceLayout.LayoutDrawer.items.Add(quitPanel);
+   g.mapScene.controller.message=messageLayout;g.mapScene.controller.choices=choiceLayout;
+   g.mapScene.controller.layouts.Add(messageLayout);g.mapScene.controller.layouts.Add(choiceLayout);
+   var dynamicMessage=new MessageEntry("The train arrives soon.");
    s.commands.Add(new Script.Command(Kind.DIALOGUE,message,actor));
    s.commands.Add(new Script.Command(Kind.CHOICES,count,choice,other));
    s.commands.Add(new Script.Command(Kind.OTHER,code));
@@ -48,16 +66,16 @@ namespace PruebaHost {
    for(int i=0;i<3500;i++){
      g.taskManager.Update();
      if(!reset&&File.Exists(Path.Combine(folder,"bridge-contract"))){g.taskManager.Clear();reset=true;}
-     if(actor.value!="Tomoya"||code.value!="Continue"||count.value!=2||index.value!=3||cfg.name!="KEEP_BUTTON"||cfg.actionTargetVariable!="KEEP_BUTTON"||child.name!="KEEP_BINDINGS"||g.catalog.settings.glossary.unknownControl!="CONTROL_KEEP")return 2;
-     if(reset&&!advanced&&message.value=="Por favor, abre la puerta."&&choice.value=="Continuar"&&other.value=="Volver"&&named.value==@"\NPL[Alex]Por favor, cierra la puerta."&&telop.value=="Bienvenido al pueblo."&&sprite.value=="Mapa del pueblo"&&cfg.text=="Opciones"&&child.text=="Teclado"&&panel.Current()=="Opciones"&&g.catalog.settings.glossary.askExitGame=="¿Seguro que quieres salir del juego?"&&g.catalog.settings.glossary.yes=="Sí"&&g.catalog.settings.glossary.no=="No"){
-       advanced=true;g.taskManager.Clear();g.catalog.items.Add(future);g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(future);
+     if(choiceState.selected!=1||visibleMessage.id!=77||visibleMessage.time!=10||visibleChoice.id!=77||visibleChoice2.id!=77||actor.value!="Tomoya"||code.value!="Continue"||count.value!=2||index.value!=3||cfg.name!="KEEP_BUTTON"||cfg.actionTargetVariable!="KEEP_BUTTON"||child.name!="KEEP_BINDINGS"||g.catalog.settings.glossary.unknownControl!="CONTROL_KEEP")return 2;
+     if(reset&&!advanced&&visibleMessage.parts[0].text=="Por favor, abre la puerta."&&visibleChoice.parts[0].text=="Continuar"&&visibleChoice2.parts[0].text=="Volver"&&quitPanel.Current()=="¿Seguro que quieres salir del juego?"&&message.value=="Por favor, abre la puerta."&&choice.value=="Continuar"&&other.value=="Volver"&&named.value==@"\NPL[Alex]Por favor, cierra la puerta."&&telop.value=="Bienvenido al pueblo."&&sprite.value=="Mapa del pueblo"&&cfg.text=="Opciones"&&child.text=="Teclado"&&panel.Current()=="Opciones"&&g.catalog.settings.glossary.askExitGame=="¿Seguro que quieres salir del juego?"&&g.catalog.settings.glossary.yes=="Sí"&&g.catalog.settings.glossary.no=="No"){
+       advanced=true;messageLayout.GameContent.MessageEntry=dynamicMessage;g.taskManager.Clear();g.catalog.items.Add(future);g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(future);
      }
-     if(advanced&&!changed&&next.value=="¿Dónde está la puerta?"&&answer.value=="Quedarse aquí"){
+     if(advanced&&!changed&&dynamicMessage.parts[0].text=="El tren llega pronto."&&next.value=="¿Dónde está la puerta?"&&answer.value=="Quedarse aquí"){
        changed=true;g.taskManager.Clear();var oldSettings=g.catalog.settings;g.catalog=new Yukar.Engine.LocalizedCatalog();g.catalog.settings=oldSettings;g.catalog.items.Add(third);
        g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(third);
      }
      if(changed&&thirdMsg.value=="Cierra la ventana."&&thirdChoice.value=="Espera aquí"){
-       if(++checks>20){if(Int32.Parse(File.ReadAllText(Path.Combine(folder,"bridge-attach")))<4)return 4;File.WriteAllText(Path.Combine(folder,"result"),"LOCALIZEDCATALOG_TRES_REINICIOS_TELOP_SPRITE_MENUS_GLOSARIO_OK");return 0;}
+       if(++checks>20){if(Int32.Parse(File.ReadAllText(Path.Combine(folder,"bridge-attach")))<4)return 4;File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_CATALOGO_Y_TEXTO_PRESENTADO_TRES_ESCENAS_OK");return 0;}
      }
      Thread.Sleep(15);
    }

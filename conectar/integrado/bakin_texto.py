@@ -11,7 +11,7 @@ LABELS={**UI,**{
  'bushes':'Arbustos','particles':'Partículas','sound effects':'Efectos de sonido','bgm':'Música','camera u/d op.':'Cámara vertical',
  'camera l/r op.':'Cámara horizontal','message speed':'Velocidad del texto','camera sensitivity':'Sensibilidad',
  'camera smoothness':'Suavizado de cámara','vibration':'Vibración','keyboard bindings':'Teclado',
- 'gamepad bindings':'Mando','restore defaults':'Restablecer','body':'Cuerpo','mind':'Mente','charm':'Encanto',
+ 'gamepad bindings':'Mando','restore defaults':'Restablecer','yes':'Sí','no':'No','ok':'Aceptar','cancel':'Cancelar','exit':'Salir','continue':'Continuar','options':'Opciones','body':'Cuerpo','mind':'Mente','charm':'Encanto',
  'do you really want to quit the game?':'¿Seguro que quieres salir del juego?',
  'turn on xray':'Activar rayos X','turn off xray':'Desactivar rayos X','x-ray':'Rayos X'
 }}
@@ -20,7 +20,7 @@ LABELS={**UI,**{
 BRACKETED=re.compile(r'\\(?:[A-Za-z][A-Za-z0-9_]{0,63}|\$L?|[#])\[')
 SIMPLE=re.compile(r'\\(?:mappreview|minimappreview2|minimappreview|currentpage|maximumpage|money|currency|map|time|title|subtitle|steps|NP[CLR]?|blink|blspd|blrate|lipspd|lip|[nrtE])(?=$|[^A-Za-z0-9_])|\\[.!|><^+\-\\]')
 OTHER=re.compile(r'\r\n|[\r\n]|%\d*\$?[dsif]|\{\d+\}|\{[A-Za-z_]\w{0,32}\}')
-UNSAFE=re.compile(r'[\\\[\]{}$<>_@=|^\x60\x00-\x1f]|(?:https?|file|data):|\b[A-Za-z]:[/\\]|\b(?:function|var|const|let|return|import|class|eval|goto|switch|call|script|cmd)\s+[a-zA-Z_]\w*|\b[A-Za-z_]\w*\(|\b\w+[.](?:exe|dll|png|jpg|webp|wav|ogg|json|js|cs|rbr|rbpack)\b',re.I)
+UNSAFE=re.compile(r'[\\\[\]{}$<>_@=|^\x60\x00-\x1f]|(?:https?|file|data):|\b[A-Za-z]:[/\\]|\b(?:function|var|const|import|class|eval|goto|switch|script|cmd)\s+[a-zA-Z_]\w*|\b[A-Za-z_]\w*\(|\b\w+[.](?:exe|dll|png|jpg|webp|wav|ogg|json|js|cs|rbr|rbpack)\b',re.I)
 WORD=re.compile(r'[A-Za-zぁ-ヿ一-鿿À-ÿ]')
 def protected(text):
     """Devuelve tramos intactos; rechaza escapes desconocidos o mal cerrados."""
@@ -93,7 +93,8 @@ def valid_visible(src,dst):
 class BakinBank(Bank):
     def segments(self,role,text):
         if role not in ('choice','dialogue','layout','glossary') or not 1<len(text)<=2400:return []
-        if text in self.outputs and text.casefold() not in LABELS:return []
+        if text.casefold() in ('no','normal') or not text.strip():return []
+        if text in self.outputs and text.casefold() not in LABELS and not self.db.execute('SELECT 1 FROM traduccion WHERE k=?',(self.key(role,text),)).fetchone():return []
         parts=split_text(text)
         if parts is None:return []
         if any(active and UNSAFE.search(t) and t.casefold() not in LABELS for active,t in parts):return []
@@ -109,6 +110,8 @@ class BakinBank(Bank):
         if dst and valid_visible(text,dst):
             self.stats['dictionary']+=1;self.known[k]=dst;return dst
         row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(*k),)).fetchone()
+        canonical=re.sub(r'\s+',' ',text.translate(str.maketrans({'“':'"','”':'"','’':"'",'‘':"'"}))).strip()
+        if not row and canonical!=text:row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(role,canonical),)).fetchone()
         if row and valid_visible(text,row[0]):
             self.stats['cached']+=1;self.known[k]=row[0];self.outputs.add(row[0]);return row[0]
         self.known[k]=None

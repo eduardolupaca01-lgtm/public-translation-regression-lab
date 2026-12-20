@@ -76,7 +76,7 @@ class Adapter:
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
         self.copy=side/'juego';self.procgame=game;self.bridge=False
         self.docs={};self.ready={};self.slots=defaultdict(list)
-        self.answers={};self.read=0;self.urgent=deque();self.priority=deque();self.waiting=set();self.pending=deque();self.dirty=set()
+        self.answers={};self.read=0;self.urgent=deque();self.priority=deque();self.visible=deque();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
         self.bank=None;self.dictionary=None;self.activation=None
         self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
     def prepare(self):
@@ -196,22 +196,27 @@ class Adapter:
                     self.worker.update(bridge_ticks=int(a[1]),catalog_scanned=int(a[2]),catalog_commands=int(a[3]),catalog_remaining=int(a[4]))
                 elif self.slug=='Bakin' and len(a)==6 and a[0]=='DISPLAY' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(layout_fields=int(a[1]),glossary_fields=int(a[2]),layout_applied=int(a[3]),glossary_applied=int(a[4]),render_refreshed=int(a[5]))
-                elif len(a)==2 and a[0]=='H' and a[1].isdigit():
+                elif self.slug=='Bakin' and len(a)==6 and a[0]=='VISIBLE' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(visible_dialogues=int(a[1]),visible_choices=int(a[2]),visible_labels=int(a[3]),visible_fit=int(a[4]),visible_observed=int(a[5]))
+                    self.live['native_visible']=sum(map(int,a[1:4]))
+                elif len(a)==2 and a[0]=='H'  and a[1].isdigit():
                     k=int(a[1])
                     if k in self.waiting:self.priority.append(k)
-                elif len(a)==4 and a[0] in ('Q','P') and a[2] in (('choice','dialogue','layout','glossary') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
+                elif len(a)==4 and a[0] in (('Q','P','V') if self.slug=='Bakin' else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
                     k=int(a[1]);item=(a[2],decode(a[3]))
                     if not 0<k<=1000000 or k in self.answers or len(self.answers)>160000:continue
                     self.answers[k]=item
+                    visual=a[0]=='V'
+                    if visual:self.worker['visible_requests']=self.worker.get('visible_requests',0)+1
                     bucket={'choice':'choices','dialogue':'messages','layout':'layout_requests','glossary':'glossary_requests'}[a[2]]
-                    self.worker[bucket]=self.worker.get(bucket,0)+1
+                    if not visual:self.worker[bucket]=self.worker.get(bucket,0)+1
                     keys=self.bank.segments(*item)
                     if not keys:self.worker['filtered']+=1;self.worker['filtered_'+a[2]]=self.worker.get('filtered_'+a[2],0)+1;continue
                     if self.bank.lookup(*item)!=item[1]:self.reply(k)
                     else:
                         self.waiting.add(k)
-                        (self.priority if a[0]=='P' else self.urgent).append(k)
-                elif len(a)==2 and a[0] in ('A','SKIP'):
+                        (self.visible if visual else self.priority if a[0]=='P' else self.layouts if self.slug=='Bakin' and item[0]=='layout' else self.urgent).append(k)
+                elif len(a)==2 and a[0] in ('A','SKIP','VA'):
                     k=int(a[1])
                     if k not in self.issued:continue
                     self.issued.remove(k)
@@ -219,7 +224,7 @@ class Adapter:
                         self.live['native_replacements']+=1
                         if self.answers[k][0]=='choice':self.live['native_choices']+=1
                         if self.answers[k][0] in ('layout','glossary'):self.live['native_ui']=self.live.get('native_ui',0)+1
-                    else:self.live['skipped_fit']+=1
+                    elif a[0]=='SKIP':self.live['skipped_fit']+=1
             except (ValueError,UnicodeError):self.worker['skipped']+=1
     def reply(self,k):
         item=self.answers[k];target=self.bank.lookup(*item)
@@ -270,7 +275,7 @@ class Adapter:
                         self.worker['bridge_error']=error.read_text('utf8')[:100]
                 if warm and (time.monotonic()>=until or not self.pending):break
                 ids=[]
-                for queue in (self.priority,self.urgent):
+                for queue in (self.visible,self.priority,self.urgent,self.layouts):
                     while queue and len(ids)<6:
                         k=queue.popleft()
                         if k in self.waiting:

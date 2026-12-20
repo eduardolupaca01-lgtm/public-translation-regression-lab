@@ -187,7 +187,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v3_5-x64
+          name: Servidor-20-Nativo-v3_6-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
