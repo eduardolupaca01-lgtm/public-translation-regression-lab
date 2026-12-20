@@ -116,7 +116,7 @@ def test_managed(tool):
             'Welcome to the village.':'Bienvenido al pueblo.','Village map':'Mapa del pueblo','Options':'Opciones','Keyboard Bindings':'Teclado',
             'Do you really want to quit the game?':'¿Seguro que quieres salir del juego?','Yes':'Sí','No':'No'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
-        rows=set();acks=set();sent=set()
+        rows=set();acks=set();sent=set();unchanged=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
         try:
             restored=False
@@ -129,14 +129,15 @@ def test_managed(tool):
                         a=line.split('\t')
                         if len(a)==4 and a[0] in ('P','Q'):
                             k,role,src=a[1:];word=base64.b64decode(src).decode('utf8')
-                            if word not in trans.values():rows.add(word)
+                            if word in trans or word not in trans.values():rows.add(word)
                             if word in trans and k not in sent:
                                 with (path/'answers').open('a',encoding='ascii',newline='') as f:f.write(k+'\t'+src+'\t'+enc(trans[word])+'\n')
                                 sent.add(k)
+                                if trans[word]==word:unchanged.add(word)
                         if len(a)==2 and a[0]=='A':acks.add(a[1])
                 if p.poll() is not None:break
                 time.sleep(.1)
-            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans) and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
+            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-1 and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
             assert restored and (path/'bridge-contract').read_text()=='BASE_CATALOGO:common;SCRIPT:common'
             assert int((path/'bridge-attach').read_text())>=4 and 'PROG\t' in (path/'requests').read_text()
             print((path/'result').read_text(),flush=True)
