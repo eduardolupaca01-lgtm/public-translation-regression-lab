@@ -10,7 +10,7 @@ func TestIntegrado20(t *testing.T){
   put:=func(p,s string){q:=filepath.Join(d,p);os.MkdirAll(filepath.Dir(q),0700);if e:=os.WriteFile(q,[]byte(s),0600);e!=nil{t.Fatal(e)}}
   if i>=17{data,e=os.ReadFile(os.Getenv("CN_MUESTRA"));if e!=nil{t.Fatal(e)}}
   if i==17{data=append(data,[]byte("WOLF RPG Editor")...);put("Data/BasicData/CommonEvent.dat","neutral")}
-  if i==18{put("data/data.rbpack","BKNPAK\x00\x01");put("data/bakinengine.dll","neutral")}
+  if i==18{put("data/data.rbpack","BKNPAK\x00\x01");put("data/bakinengine.dll","neutral");put("data/common.dll","neutral")}
   if i==19{put("nw.dll","neutral");put("package.json",`{"name":"neutral","main":"index.html"}`);put("index.html","<html></html>")}
   put(filepath.Base(game),string(data));dest:=filepath.Join(d,nombresIA[i]+" IA.exe")
   if i<17{

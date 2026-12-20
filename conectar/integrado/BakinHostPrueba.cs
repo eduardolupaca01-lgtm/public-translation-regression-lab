@@ -128,8 +128,16 @@ namespace PruebaHost {
            rich.renderContent.DrawText="攻撃＋50　命中＋45";rich.renderContent.DrawTextParams.Add(Tuple.Create("攻撃＋50",123));rich.renderContent.DrawTextParams.Add(Tuple.Create("　命中＋45",456));
            rich.InitializeText();
            if(rich.cached!="Ataque+50 Precisión+45"||((Tuple<string,int>)rich.renderContent.DrawTextParams[0]).Item2!=123||((Tuple<string,int>)rich.renderContent.DrawTextParams[1]).Item2!=456)return 21;
+           // Valores de configuración independientes de MenuItem.text.
+           var cfgValue=new Yukar.Engine.TextPanel("Cámara vertical");
+           cfgValue.SetText("通常");if(cfgValue.Current()!="Normal")return 22;
+           cfgValue.SetText("記憶する");if(cfgValue.Current()!="Recordar")return 23;
+           var direct=new Yukar.Engine.TextRenderer("速い");direct.InitializeText();if(direct.Current()!="Rápido")return 24;
+           var mixed=new MessageEntry("主人公¿Qué pasa contigo?");
+           mixed.separateByCommands(1f,3);
+           if(mixed.parts[0].text!="Protagonista, ¿Qué pasa contigo?")return 25;
            string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
-           if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,ENTRADA,PLACA,SALIDA,MODAL;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
+           if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,CONFIG,ENTRADA,PLACA,SALIDA,MODAL;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
            File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_EN_JA_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}
      }
      Thread.Sleep(15);

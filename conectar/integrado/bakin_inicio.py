@@ -17,9 +17,26 @@ PROFILES={
         "bakinengine.dll":"af857e8f4eb907c039a4b188535e2f91ea4a1ae617e209d1c14ff70034ca53ce",
         "common.dll":"09cfe58cfe5fbf833431a2ed52ad651b94895b90ec1bfb8068eade30cdc21e8d"},config=CONFIG),
 }
-def recognize(data,launcher,hashfile):
+def recognize(data,launcher,hashfile,launcher_path=None,journal=None):
     profile=PROFILES.get(launcher)
-    if profile is None:return None,"BAKIN_EDICION_NO_VERIFICADA"
+    if profile is None:
+        if launcher_path is None:return None,"BAKIN_EDICION_NO_VERIFICADA"
+        from bakin_probe import probe,ordinary
+        profile,reason=probe(data,launcher_path,hashfile)
+        if not profile:return None,reason
+        try:
+            cfg=data/'bakinplayer.exe.config'
+            if not ordinary(cfg,512<<10):return None,"BAKIN_CONFIG_DISTINTA"
+            raw=cfg.read_bytes()
+            if journal is not None and journal.exists():
+                if not ordinary(journal,2<<20):return None,"BAKIN_RECIBO"
+                rec=json.loads(journal.read_text('utf8'));original=base64.b64decode(rec['original'],validate=True)
+                if sha(make_config(original,rec['assembly']))!=rec['active'] or sha(raw) not in (sha(original),rec['active']):return None,"BAKIN_RECIBO"
+                raw=original
+            make_config(raw,"IA.Bakin.Managed, Version=1.0.0.0, Culture=neutral, PublicKeyToken=0000000000000000")
+            profile['config']=sha(raw)
+            return profile,""
+        except (OSError,ValueError,KeyError,TypeError):return None,"BAKIN_CONFIG_NO_COMPATIBLE"
     for name,expected in profile["files"].items():
         try:actual=hashfile(data/name)
         except (OSError,ValueError):return None,"BAKIN_COMPONENTE_AUSENTE_"+name
@@ -31,9 +48,19 @@ POINTER=".ia-bakin-session-v4"
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def make_config(raw,asm):
     if not re.fullmatch(r"IA\.Bakin\.Managed, Version=1\.0\.0\.0, Culture=neutral, PublicKeyToken=[0-9a-f]{16}",asm):raise ValueError("BAKIN_ASM")
-    if raw.count(b'</runtime>')!=1 or b'appDomainManager' in raw or b'<!DOCTYPE' in raw.upper():raise ValueError("BAKIN_CONFIG")
+    if len(raw)>512<<10 or b'appdomainmanager' in raw.lower() or b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():raise ValueError("BAKIN_CONFIG")
+    from xml.etree import ElementTree
+    try:root=ElementTree.fromstring(raw)
+    except ElementTree.ParseError:raise ValueError("BAKIN_CONFIG")
+    if root.tag!='configuration' or len(root.findall('runtime'))>1:raise ValueError("BAKIN_CONFIG")
     line=('    <appDomainManagerAssembly value="'+asm+'" />\r\n    <appDomainManagerType value="IA.Bakin.Inicio" />\r\n  ').encode('ascii')
-    return raw.replace(b'</runtime>',line+b'</runtime>')
+    if raw.count(b'</runtime>')==1:return raw.replace(b'</runtime>',line+b'</runtime>')
+    if len(root.findall('runtime'))==0 and raw.count(b'</configuration>')==1:
+        return raw.replace(b'</configuration>',b'<runtime>\r\n'+line+b'</runtime>\r\n</configuration>')
+    if len(root.findall('runtime'))==1:
+        match=re.search(rb'<runtime\s*/>',raw)
+        if match:return raw[:match.start()]+b'<runtime>\r\n'+line+b'</runtime>'+raw[match.end():]
+    raise ValueError("BAKIN_CONFIG")
 class Activation:
     def __init__(self,home,parent,digest,atom,safe,config_hash=CONFIG):
         self.dir=home/'data';self.config=self.dir/'bakinplayer.exe.config'

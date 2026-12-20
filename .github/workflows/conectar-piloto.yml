@@ -139,6 +139,7 @@ jobs:
           & $sn.FullName -vf IA.Bakin.Managed.dll
           Remove-Item $key
           [IO.File]::WriteAllText((Join-Path (Get-Location) "IA.Bakin.Managed.name"), [Reflection.AssemblyName]::GetAssemblyName((Join-Path (Get-Location) "IA.Bakin.Managed.dll")).FullName)
+          python -m pip install dnfile==0.18.0 pefile==2024.8.26
           python -c "from pathlib import Path; from ensayo import test_managed, test_space, test_bakin_profiles; import os; test_bakin_profiles(); test_managed(Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'); test_space()"
       - name: Obtener exclusivamente la referencia de 17 motores
         env:
@@ -180,7 +181,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
           $fugashiDlls = python -c "import pathlib, fugashi; print(pathlib.Path(fugashi.__file__).parent.parent / 'fugashi.libs' / '*.dll')"
-          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Harmony.dll:." --add-data "IA.Bakin.Harmony.LICENSE.txt:." --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --collect-all fugashi --collect-all ipadic --collect-all jaconv --copy-metadata fugashi --copy-metadata ipadic --copy-metadata jaconv --add-binary "${fugashiDlls}:fugashi.libs" --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
+          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Harmony.dll:." --add-data "IA.Bakin.Harmony.LICENSE.txt:." --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --add-data "bakin_kanji.json:." --add-data "BakinKanji.LICENSE.txt:." --collect-all dnfile --collect-all pefile --copy-metadata dnfile --copy-metadata pefile --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --collect-all fugashi --collect-all ipadic --collect-all jaconv --copy-metadata fugashi --copy-metadata ipadic --copy-metadata jaconv --add-binary "${fugashiDlls}:fugashi.libs" --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
           Write-Output "WORKER_BYTES=$((Get-Item dist/Lectura.exe).Length)"
       - name: Integrar en Servidor y validar el paquete y los lanzadores
         working-directory: servidor_v2
@@ -198,7 +199,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v4_0-x64
+          name: Servidor-20-Nativo-v4_1-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

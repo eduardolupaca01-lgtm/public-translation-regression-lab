@@ -27,6 +27,7 @@ namespace IA.Bakin {
           if(!File.Exists(pointer))return;
           folder=File.ReadAllText(pointer,Encoding.UTF8).Trim();
           if(!Path.IsPathRooted(folder)||!File.Exists(Path.Combine(folder,"ia-session-v3")))return;
+          File.WriteAllText(Path.Combine(folder,"bridge-pid"),Process.GetCurrentProcess().Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
           File.WriteAllText(Path.Combine(folder,"bridge-boot"),"CLR_INICIO");
           // Solo afecta al proceso del reproductor. No heredar el gestor a aplicaciones ajenas.
           Environment.SetEnvironmentVariable("APPDOMAIN_MANAGER_ASM",null);
@@ -189,6 +190,26 @@ namespace IA.Bakin {
         return result;
       }catch{return src;}finally{inNative=false;}
     }
+    static readonly HashSet<string> configValues=new HashSet<string>(("通常 速い 遅い 瞬時 普通 最速 最遅 一瞬 記憶する 記憶しない 記憶 無効にする 有効にする 無効 有効 反転 逆 逆転 標準 オン オフ する しない").Split(' '),StringComparer.Ordinal);
+    public string FixedConfig(string src){
+      if(!OnOwner||String.IsNullOrWhiteSpace(src))return src;
+      string label=src.Trim(),dst;
+      if(configValues.Contains(label)&&startupLabels.TryGetValue(label,out dst)&&!Japanese(dst)){
+        if(preUIKeys.Add("config:"+label))dynamicApplied++;
+        return src.Replace(label,dst);
+      }
+      return src;
+    }
+    string FixedFragments(string role,string src){
+      if(role=="name"||!PlainCache(src)||!Japanese(src)||!System.Text.RegularExpressions.Regex.IsMatch(src,@"[A-Za-zÀ-ÿ]"))return src;
+      // No reemplazar subcadenas dentro de palabras japonesas: solo tramos completos
+      // del texto compuesto que ya llegó a presentación.
+      string value=System.Text.RegularExpressions.Regex.Replace(src,@"[ぁ-ヿ一-鿿々〆ヶー]+",m=>{
+        string dst;return startupLabels.TryGetValue(m.Value,out dst)&&!Japanese(dst)?dst:m.Value;
+      });
+      if(value!=src&&src.Contains("主人公"))value=System.Text.RegularExpressions.Regex.Replace(value,@"(?<=Protagonista)(?=[¿¡A-Za-zÀ-ÿ])",", ");
+      return value;
+    }
     public string KnownUI(string src){
       if(!OnOwner||!PlainCache(src))return src;
       try{string dst=Cached("layout",src);if(dst!=null&&dst!=src){if(preUIKeys.Add(VisualKey("layout",src)))preUI++;return dst;}}catch{}
@@ -199,6 +220,10 @@ namespace IA.Bakin {
     public string DynamicUI(string role,string src){
       if(!OnOwner||String.IsNullOrWhiteSpace(src)||src.Length>2400)return src;
       try{
+        string fixedValue=role=="layout"?FixedConfig(src):src;
+        if(fixedValue!=src)return fixedValue;
+        string fragment=FixedFragments(role,src);
+        if(fragment!=src&&!Japanese(fragment)){if(preUIKeys.Add("mixed:"+src))dynamicApplied++;return fragment;}
         string dst=Cached(role,src);
         if(dst==null&&Japanese(src)){
           var b=new StringBuilder();dst=VisualText(role,src,b);
@@ -635,6 +660,39 @@ namespace IA.Bakin {
         object menu=Prop(__instance,"MenuItem");
         if(menu!=null&&String.Equals(Read(menu,"text") as string,__0,StringComparison.Ordinal))
           __0=p.DynamicUI("layout",__0);
+        else __0=p.FixedConfig(__0);
+      }catch{}
+    }
+    static void ConfigText(object __instance){
+      try{
+        var p=current;if(p==null||!p.OnOwner)return;
+        var f=__instance.GetType().GetField("text",All);
+        if(f==null||f.FieldType!=typeof(string)||f.IsInitOnly)return;
+        string src=f.GetValue(__instance) as string,dst=p.FixedConfig(src);
+        if(dst!=null&&dst!=src)f.SetValue(__instance,dst);
+      }catch{}
+    }
+    // Tras sustituir variables y construir partes del diálogo, traducir tramos
+    // residuales. No tocar comandos, iconos, rubíes ni la duración de la línea.
+    static void RenderedParts(object entry,Puente p){
+      try{
+        var parts=Read(entry,"parts") as IList;if(parts==null||parts.Count>128)return;
+        foreach(object part in parts){
+          if(Flag(part,"isIcon")||Flag(part,"wait")||!String.IsNullOrEmpty(Read(part,"command") as string)||!String.IsNullOrEmpty(Read(part,"ruby") as string))continue;
+          var f=part.GetType().GetField("text",All);if(f==null||f.FieldType!=typeof(string)||f.IsInitOnly)continue;
+          string src=f.GetValue(part) as string;
+          if(String.IsNullOrWhiteSpace(src)||src.Length>2400||src.IndexOfAny(new[]{'\\','[',']','{','}','<','>','\0','\n','\r'})>=0||!System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]"))continue;
+          // Para evitar aplicar texto tarde o romper ajuste, aquí solo fragmentos
+          // bilingües ya generados y términos exactos genéricos.
+          if(!System.Text.RegularExpressions.Regex.IsMatch(src,@"[A-Za-zÀ-ÿ]")&&src!="主人公")continue;
+          string dst=p.DynamicUI("dialogue",src);
+          if(dst==src||String.IsNullOrWhiteSpace(dst)||dst.IndexOfAny(new[]{'\r','\n'})>=0||dst.Length>Math.Max(50,src.Length*4))continue;
+          var speed=part.GetType().GetField("speed",All);
+          if(speed!=null&&!speed.IsInitOnly&&speed.FieldType==typeof(float)){
+            float old=(float)speed.GetValue(part);if(old>0&&!Single.IsNaN(old)&&!Single.IsInfinity(old))speed.SetValue(part,old*src.Length/dst.Length);
+          }
+          f.SetValue(part,dst);
+        }
       }catch{}
     }
     static void NamePlates(object entry,Puente p){
@@ -659,14 +717,14 @@ namespace IA.Bakin {
         }
       }catch{}
     }
-    static void EntryAfter(object __instance){try{var p=current;if(p!=null&&p.OnOwner)NamePlates(__instance,p);}catch{}}
+    static void EntryAfter(object __instance){try{var p=current;if(p!=null&&p.OnOwner){NamePlates(__instance,p);RenderedParts(__instance,p);}}catch{}}
     static void Special(object __instance){
       try{
         var p=current;if(p==null||!p.OnOwner)return;
         object c=Read(__instance,"renderContent");
         if(c==null||c.GetType().FullName!="Yukar.Engine.GameContentCreator+RenderContent"||
            Read(c,"inputStringRenderer")!=null||Read(c,"outputStringRenderer")!=null)return;
-        object entry=Read(c,"MessageEntry");if(entry!=null){NamePlates(entry,p);return;}
+        object entry=Read(c,"MessageEntry");if(entry!=null){NamePlates(entry,p);RenderedParts(entry,p);return;}
         var draw=c.GetType().GetField("DrawText",All);var colors=c.GetType().GetField("DrawTextParams",All);
         if(draw==null||colors==null||draw.FieldType!=typeof(string)||draw.IsInitOnly)return;
         string src=draw.GetValue(c) as string;if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return;
@@ -681,8 +739,18 @@ namespace IA.Bakin {
             original.Append(part);string tr=p.DynamicUI(role,part);translated.Append(tr);
             list.Add(tr==part?row:Activator.CreateInstance(row.GetType(),tr,Prop(row,"Item2")));
           }
-          if(original.ToString()!=src)return;
-          dst=translated.ToString();if(dst==src)return;replacement=list;
+          if(original.ToString()!=src){
+            // Algunas versiones conservan marcadores en DrawText y filas ya
+            // evaluadas. Solo tocar valores de configuración exactos.
+            string config=p.FixedConfig(src);
+            if(config==src)return;
+            list.Clear();
+            foreach(object row in rows){
+              string part=Prop(row,"Item1") as string,tr=p.FixedConfig(part);
+              list.Add(tr==part?row:Activator.CreateInstance(row.GetType(),tr,Prop(row,"Item2")));
+            }
+            dst=config;
+          }else dst=translated.ToString();if(dst==src)return;replacement=list;
         }else dst=p.DynamicUI(role,src);
         if(dst==src||String.IsNullOrWhiteSpace(dst)||dst.Length>4800)return;
         if(replacement!=null)colors.SetValue(c,replacement);
@@ -693,7 +761,12 @@ namespace IA.Bakin {
       Type t=a.GetType("Yukar.Engine."+type,false);if(t==null)return null;
       var matches=t.GetMethods(All).Where(m=>m.Name==name&&!m.IsStatic&&m.GetParameters().Length==count&&
             (first==null||m.GetParameters()[0].ParameterType==first)).ToArray();
-      return matches.Length==1?matches[0]:null;
+      if(matches.Length==1)return matches[0];
+      if(matches.Length==0&&first!=null){
+        var compatible=t.GetMethods(All).Where(m=>m.Name==name&&!m.IsStatic&&m.GetParameters().Length>0&&m.GetParameters().Length<=12&&m.GetParameters()[0].ParameterType==first).ToArray();
+        if(compatible.Length==1)return compatible[0];
+      }
+      return null;
     }
     public static void Install(Puente p,Assembly engine,string folder){
       current=p;if(attempted)return;attempted=true;
@@ -704,7 +777,7 @@ namespace IA.Bakin {
         Assembly a=Assembly.LoadFrom(lib);
         if(a.GetName().Name!="0Harmony"||a.GetName().Version.Major!=2)throw new InvalidDataException("Harmony");
         Type h=a.GetType("HarmonyLib.Harmony",true),hm=a.GetType("HarmonyLib.HarmonyMethod",true);
-        object instance=Activator.CreateInstance(h,"IA.Traductora.Bakin.Presentacion.40");
+        object instance=Activator.CreateInstance(h,"IA.Traductora.Bakin.Presentacion.41");
         var patch=h.GetMethods().Single(m=>m.Name=="Patch"&&m.GetParameters().Length>=3&&m.GetParameters()[0].ParameterType==typeof(MethodBase));
         Action<string,MethodInfo,string,bool> add=(tag,target,method,post)=>{
           try{
@@ -720,6 +793,7 @@ namespace IA.Bakin {
         add("EVENTO",Find(engine,"ScriptRunner","Run",0,null),"Runner",false);
         add("ETIQUETA",Find(engine,"TextPanel","SetText",1,typeof(string)),"Label",false);
         add("ESPECIAL",Find(engine,"SpecialTextRenderer","InitializeText",0,null),"Special",false);
+        add("CONFIG",Find(engine,"TextRenderer","InitializeText",0,null),"ConfigText",false);
         add("ENTRADA",Find(engine,"MessageReader+MessageEntry","separateByCommands",2,null),"EntryBefore",false);
         add("PLACA",Find(engine,"MessageReader+MessageEntry","separateByCommands",2,null),"EntryAfter",true);
         add("SALIDA",Find(engine,"AskExitView","Show",0,null),"Modal",true);

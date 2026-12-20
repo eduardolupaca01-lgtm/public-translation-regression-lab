@@ -35,7 +35,7 @@ def check():
         assert n==c==2 and result==src.replace(b'["Continue","Go back"]',b'["Continuar","Volver"]')
         b.close()
 def test_bakin_profiles():
-    from bakin_inicio import PROFILES, recognize, CONFIG
+    from bakin_inicio import PROFILES, recognize, CONFIG,make_config
     from bakin_texto import LABELS, valid_visible, expansion_limit
     assert {p['version'] for p in PROFILES.values()}=={'2.6.0.4','2.7.0.4'}
     assert {p['lang'] for p in PROFILES.values()}=={'en','ja'}
@@ -54,6 +54,10 @@ def test_bakin_profiles():
         for name in files:assert files[name]!=other['files'][name]
         files['common.dll']=other['files']['common.dll']
         assert recognize(Path('data'),launcher,fake)[0] is None
+    asm="IA.Bakin.Managed, Version=1.0.0.0, Culture=neutral, PublicKeyToken=0000000000000000"
+    for config in (b'<configuration></configuration>',b'<configuration><runtime /></configuration>',b'<configuration><runtime></runtime></configuration>'):
+        active=make_config(config,asm)
+        assert active.count(b'appDomainManagerType')==1
     assert LABELS['はじめから']=='Nueva partida' and LABELS['はい']=='Sí' and LABELS['いいえ']=='No'
     assert valid_visible('図書館へ行きます。','Voy a ir a la biblioteca del pueblo.')
     assert expansion_limit('日本語の文章'*20,50)>expansion_limit('a'*120,50)
@@ -127,17 +131,28 @@ def test_managed(tool):
                ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',
                ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?',('name','山田 太郎'):'Yamada Tarou',
                ('layout','攻撃＋50'):'Ataque+50',('layout','　命中＋45'):' Precisión+45'}
-        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No')]),encoding='ascii')
+        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista')]),encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
-        subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(common),str(here/'BakinCommonPrueba.cs')],check=True)
-        subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(engine),'/r:'+str(common),str(here/'BakinEnginePrueba.cs')],check=True)
+        ver=path/'Version.cs';ver.write_text('[assembly:System.Reflection.AssemblyVersion("1.13.0.0")]',encoding='ascii')
+        subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(common),str(here/'BakinCommonPrueba.cs'),str(ver)],check=True)
+        subprocess.run([str(tool),'/nologo','/target:library','/platform:x64','/out:'+str(engine),'/r:'+str(common),str(here/'BakinEnginePrueba.cs'),str(ver)],check=True)
         # El lanzador no tiene referencias a las bibliotecas del motor.
-        subprocess.run([str(tool),'/nologo','/target:exe','/out:'+str(launcher),str(here/'BakinLauncherPrueba.cs')],check=True)
-        subprocess.run([str(tool),'/nologo','/target:exe','/out:'+str(exe),'/r:'+str(common),'/r:'+str(engine),str(here/'BakinHostPrueba.cs')],check=True)
+        candidate=game/'bakinplayer_launcher.exe'
+        subprocess.run([str(tool),'/nologo','/target:exe','/platform:x64','/out:'+str(candidate),str(here/'BakinLauncherPrueba.cs'),str(ver)],check=True);candidate.rename(launcher)
+        subprocess.run([str(tool),'/nologo','/target:exe','/platform:x64','/out:'+str(exe),'/r:'+str(common),'/r:'+str(engine),str(here/'BakinHostPrueba.cs'),str(ver)],check=True)
         cfg=b'\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?>\r\n<configuration><startup><supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.6.2" /></startup><runtime> </runtime></configuration>'
         cfgpath=Path(str(exe)+'.config');cfgpath.write_bytes(cfg)
         initial=digest(exe)
+        from bakin_inicio import recognize
+        from zipfile import ZipFile,ZIP_DEFLATED
+        with ZipFile(data/'bakinplayer.pak','w',ZIP_DEFLATED) as z:z.write(exe,'bakinplayer.exe')
+        dynamic,why=recognize(data,digest(launcher),digest,launcher)
+        assert dynamic and dynamic['version']=='1.13.0.0' and dynamic['mode']=='contrato',(dynamic,why)
+        with ZipFile(data/'bakinplayer.pak','w') as z:z.writestr('bakinplayer.exe',b'invalid')
+        assert recognize(data,digest(launcher),digest,launcher)[1]=='BAKIN_PAK_REPRODUCTOR_DISTINTO'
+        (data/'bakinplayer.pak').unlink()
+        print('BAKIN_CONTRATO_VERSION_FICTICIA_RECHAZO_PAK_OK',flush=True)
         activation=Activation(game,side,digest,atom,safe,sha(cfg))
         activation.begin(exchange)
         env=os.environ.copy()
@@ -218,7 +233,8 @@ def test_bakin_text(root):
                 assert cached.lookup("dialogue","The village has 2000 inhabitants.")!= "The village has 2000 inhabitants."
                 assert not cached.models and cached.stats['cached']>0
             from bakin_texto import romaji,JP
-            assert romaji("山田 太郎")=="Yamada Tarou"
+            assert romaji("山田 太郎")=="Yamada Tarou" and romaji("矢葺 ナオ")=="Yabuki Nao" and romaji("Ya葺 Nao")=="Yabuki Nao"
+            assert b.lookup("dialogue","主人公¿Qué pasa contigo?")=="Protagonista, ¿Qué pasa contigo?"
             extra=[("layout","種別:Armas"),("layout","攻撃＋50　命中＋45"),("choice","買う（-５万円）"),("layout","給与 日給3万円"),("dialogue","Bienvenido.\n今日は図書館へ行きます。"),("layout","鉄の剣")]
             b.infer([k for r,t in extra for k in b.segments(r,t)])
             for r,t in extra:

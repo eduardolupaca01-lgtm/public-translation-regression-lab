@@ -1,5 +1,6 @@
 """Literales de presentación Bakin: traducción y lectura de nombres sin tocar controles."""
-import re
+import re,json
+from pathlib import Path
 from memoria import Bank,JP,SPEAKER
 from regiones import UI
 
@@ -20,9 +21,9 @@ LABELS={**UI,**{
  'はい':'Sí','いいえ':'No','決定':'Aceptar','キャンセル':'Cancelar','戻る':'Volver','セーブ':'Guardar','ロード':'Cargar','タイトルへ戻る':'Volver al título',
  '本当にゲームを終了しますか':'¿Seguro que quieres salir del juego?','本当にゲームを終了しますか？':'¿Seguro que quieres salir del juego?',
  'アイテム':'Objetos','装備':'Equipo','スキル':'Habilidades','ステータス':'Estado','メニュー':'Menú','音量':'Volumen','言語':'Idioma','ウィンドウ':'Ventana',
- '全画面':'Pantalla completa','メッセージ速度':'Velocidad del texto','ゲームオーバー':'Fin de partida','所持金':'Dinero',
+ '全画面':'Pantalla completa','メッセージ速度':'Veloc. texto','ゲームオーバー':'Fin de partida','所持金':'Dinero',
  'カメラ上下操作':'Cámara vertical','カメラ左右操作':'Cámara horizontal','通常':'Normal','速い':'Rápido','遅い':'Lento','瞬時':'Instantáneo',
- '記憶する':'Recordar','記憶しない':'No recordar','無効にする':'Desactivar','有効にする':'Activar','自動ダッシュ':'Correr auto.',
+ '記憶する':'Recordar','記憶しない':'No recordar','無効にする':'Desactivar','有効にする':'Activar','自動ダッシュ':'Correr auto.','主人公':'Protagonista','反転':'Invertido','逆':'Invertido','逆転':'Invertido','標準':'Normal','普通':'Normal','最速':'Máximo','最遅':'Mínimo','一瞬':'Instantáneo','記憶':'Recordar','記憶しない':'No recordar','しない':'No','する':'Sí','無効':'Desactivado','有効':'Activado','オン':'Activado','オフ':'Desactivado',
  'コントローラ振動':'Vibración','キーコンフィグ: キーボード':'Teclado','キーコンフィグ：キーボード':'Teclado',
  'キーコンフィグ: ゲームパッド':'Mando','キーコンフィグ：ゲームパッド':'Mando','キーコンフィグ':'Controles','キーボード':'Teclado','ゲームパッド':'Mando',
  'カーソル位置':'Cursor','初期設定に戻す':'Restablecer','初期状態に戻す':'Restablecer','音楽':'Música','効果音':'Efectos',
@@ -82,6 +83,7 @@ MONEY=re.compile(r'(?P<sign>[+＋−-]?)[ \u3000]*(?P<num>[0-9０-９]+)(?P<unit
 DIGITS=str.maketrans('０１２３４５６７８９＋−','0123456789+-')
 # Los fragmentos de configuración/estado suelen yuxtaponer un literal y un número.
 STRUCT=re.compile(r'([：:]|[（(）)]|[ \u3000]+(?=[+＋−-]?[0-9０-９])|[+＋−-]?[0-9０-９]+(?:[.,．][0-9０-９]+)?(?:[%％])?)')
+JP_RUN=re.compile(r'[ぁ-ヿ一-鿿々〆ヶー]+(?:[、。！？…・「」『』　]+[ぁ-ヿ一-鿿々〆ヶー]+)*')
 SPANISH=re.compile(r'(?i)\b(?:el|la|los|las|del|de|una|uno|por|para|con|que|no|además|sí|donde|está|hoy)\b|[áéíóúñ¿¡]')
 def currency(m):
     value=int(m['num'].translate(DIGITS))*{'':1,'千':1000,'万':10000,'億':100000000}[m['unit']]
@@ -106,8 +108,11 @@ def visual_chunks(t):
                 if v:out.append((i%2==0 and bool(JP.search(v)),v.translate(DIGITS).translate(str.maketrans('（）：','():')) if i%2 else v))
         elif JP.search(chunk) and SPANISH.search(chunk) and re.search('[A-Za-zÀ-ÿ]{2,}',chunk):
             # El tramo japonés restante de un texto ya bilingüe se solicita independientemente.
-            for part in re.split(r'([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ \t,.!?¿¡:;\-]*[A-Za-zÀ-ÿ])',chunk):
-                if part:out.append((bool(JP.search(part)),part))
+            cursor=0
+            for m in JP_RUN.finditer(chunk):
+                if m.start()>cursor:out.append((False,chunk[cursor:m.start()]))
+                out.append((True,m.group()));cursor=m.end()
+            if cursor<len(chunk):out.append((False,chunk[cursor:]))
         else:out.append((True,chunk))
     return out
 
@@ -154,9 +159,20 @@ def valid_visible(src,dst):
     return True
 
 _reader=None
+_kanji=None
+# Lecturas de apellidos documentadas, no identidades del juego. Las grafías
+# infrecuentes no siempre figuran en IPADIC.
+_SURNAMES={'矢葺':'ヤブキ'}
+def kanji_reading(text):
+    global _kanji
+    if _kanji is None:
+        try:_kanji=json.loads(Path(__file__).with_name('bakin_kanji.json').read_text('utf8'))
+        except (OSError,ValueError):_kanji={}
+    return ''.join(_kanji.get(c,c) for c in text)
 def romaji(text):
     global _reader
     if not JP.search(text):return text
+    if text.strip()=='主人公':return 'Protagonista'
     if not re.fullmatch(r"[ぁ-ヿ一-鿿A-Za-zÀ-ÿ ・･　ー.'’\-]{1,80}",text):return text
     try:
         import fugashi,ipadic,jaconv
@@ -164,16 +180,24 @@ def romaji(text):
         # Mantener separadores y orden del nombre. Conservar la grafía si no hay lectura.
         def word(s):
             out=[]
+            if s in _SURNAMES:
+                return jaconv.kata2alphabet(_SURNAMES[s]).capitalize()
+            for surname,read in _SURNAMES.items():
+                # Recuperar también una placa que ya perdió el primer kanji.
+                for n in range(1,len(surname)):
+                    if s.endswith(surname[n:]) and s[:-len(surname[n:])].casefold()==jaconv.kata2alphabet(jaconv.hira2kata(kanji_reading(surname[:n]))).casefold():
+                        return jaconv.kata2alphabet(read).capitalize()
             for w in _reader(s):
                 surface=w.surface;feature=tuple(w.feature)
-                reading=feature[7] if len(feature)>7 and feature[7]!='*' else surface
+                reading=feature[7] if len(feature)>7 and feature[7]!='*' else kanji_reading(surface)
                 term=jaconv.kata2alphabet(jaconv.hira2kata(reading))
                 term=re.sub(r'([aeiou])ー',r'\1\1',term)
                 out.append(term)
             value=''.join(out)
             if not value:return s
             return value[:1].upper()+value[1:]
-        return ''.join(word(x) if JP.search(x) else x for x in re.split(r'([ ・･　]+)',text))
+        result=''.join(word(x) if JP.search(x) else x for x in re.split(r'([ ・･　]+)',text))
+        return text if JP.search(result) else result
     except Exception:return text
 
 class BakinBank(Bank):
@@ -255,6 +279,7 @@ class BakinBank(Bank):
                 out.append(dst)
             else:out.append(t)
         v=''.join(out)
+        if JP.search(text) and '主人公' in text:v=re.sub(r'(?<=Protagonista)(?=[¿¡A-Za-zÀ-ÿ])',', ',v)
         if [t for a,t in protected(text) if not a]!=[t for a,t in (protected(v) or []) if not a]:return text
         if len(v)>expansion_limit(text,50,10) or len(v)>4800:return text
         return v

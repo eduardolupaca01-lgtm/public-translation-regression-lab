@@ -84,10 +84,10 @@ class Adapter:
             # El complemento de proyecto se distribuye por separado. La mera presencia de un archivo no lo activa.
             adapter=Path(__file__).with_name('IATraductoraBakin.cs')
             dst=self.side/adapter.name
-            self.bakin_profile,self.bakin_rejection=recognize(self.home/'data',self.sha,digest)
+            self.bakin_profile,self.bakin_rejection=recognize(self.home/'data',self.sha,digest,self.game,self.side.parent/'bakin-activacion-v4.json')
             if self.bakin_profile:
                 profile=self.bakin_profile
-                self.worker.update(runtime_version=profile['version'],language_hint=profile['lang'],runtime_verified=True)
+                self.worker.update(runtime_version=profile['version'],language_hint=profile['lang'],runtime_verified=profile.get('mode')!='contrato',runtime_mode=profile.get('mode','huella'))
                 import psutil
                 old=self.side.parent/('bakin-juego-'+self.sha[:16])
                 for proc in psutil.process_iter(['name']):
@@ -106,7 +106,8 @@ class Adapter:
                     self.worker.update(reclaimed_bytes=freed,preserved_files=kept)
                 except (OSError,ValueError) as e:
                     self.worker['cleanup_error']='RESPALDO_CONSERVADO'
-                self.dictionary=DictionarySession(self,digest,safe,atom)
+                if profile.get('mode')!='contrato':self.dictionary=DictionarySession(self,digest,safe,atom)
+                else:self.worker.update(dictionary_mode=False,catalog_status='esperando')
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_ESPERANDO_CATALOGO',catalog_status='esperando',managed=True)
             else:
                 if not dst.exists():atom(dst,adapter.read_bytes())
@@ -221,6 +222,7 @@ class Adapter:
                 a=line.decode('ascii').split('\t')
                 if a==['READY']:
                     self.live['connected']=True;self.worker.update(state='active',reason='',catalog_status='conectado')
+                    if self.bakin_profile:self.worker['runtime_verified']=True
                 elif len(a)==2 and a[0] in ('CAT','SCAN') and a[1].isdigit():
                     self.worker['catalog_scripts' if a[0]=='CAT' else 'catalog_scanned']=min(100000,int(a[1]))
                 elif len(a)==5 and a[0]=='PROG' and all(v.isdigit() for v in a[1:]):
@@ -339,7 +341,7 @@ class Adapter:
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch:
                     if self.slug=='Bakin' and self.dictionary and not self.s.opus.get('ready'):
-                        self.bank.load(self.bakin_profile['lang'] if self.bakin_profile else 'en')
+                        self.bank.load(self.bakin_profile['lang'] if self.bakin_profile and self.bakin_profile['lang'] in ('en','ja') else 'ja')
                     if self.bridge and not self.live['connected'] and time.monotonic()-self.s.t0>20:
                         self.worker.update(state='unconfirmed',reason=('BAKIN_CLR_'+('SIN_CATALOGO' if self.worker.get('bridge_boot') else 'SIN_ARRANQUE')) if self.activation else (self.bakin_rejection or self.slug.upper()+'_SIN_PUENTE'),catalog_status='sin_conexion')
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'

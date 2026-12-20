@@ -35,7 +35,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.0',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.1',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -89,6 +89,10 @@ class Session:
         if ad.activation:
             ad.prepare_presentation()
             for k in ('APPDOMAIN_MANAGER_ASM','APPDOMAIN_MANAGER_TYPE','IA_BAKIN_SESSION'):env.pop(k,None)
+            # Fijar el conjunto inspeccionado antes de activar temporalmente el puente.
+            for name,expected in ad.bakin_profile['files'].items():
+                if digest(ad.home/'data'/name)!=expected:raise ValueError('BAKIN_COMPONENTE_CAMBIADO')
+            if digest(game)!=sha:raise ValueError('BAKIN_LANZADOR_CAMBIADO')
             ad.activation.begin(exchange)
             self.worker['activation']='config_explicita'
         try:
@@ -119,19 +123,23 @@ class Session:
                                 except (OSError,psutil.Error):pass
                         except psutil.Error:vivos.discard(q)
                     activos={q.pid for q in vivos}
-                    if not vivos and ad.dictionary and not self.session.get('player_ready'):
+                    if not vivos and ad.activation and not self.session.get('player_ready'):
                         # El lanzador dura poco. Solo aceptar al reproductor de esta carpeta y esta sesión.
                         for child in psutil.process_iter():
                             try:
                                 if child.name().lower()!='bakinplayer.exe' or Path(child.exe()).resolve()!=ad.procgame.parent/'data'/'bakinplayer.exe':continue
-                                if not any(str(ad.dictionary.ready).casefold() in a.casefold() for a in child.cmdline() if a.startswith('/TMP=')):continue
+                                if ad.dictionary:
+                                    if not any(str(ad.dictionary.ready).casefold() in a.casefold() for a in child.cmdline() if a.startswith('/TMP=')):continue
+                                else:
+                                    marker=exchange/'bridge-pid'
+                                    if not marker.is_file() or marker.read_text('ascii').strip()!=str(child.pid):continue
                                 vivos.add(child);activos.add(child.pid);self.session['player_ready']=True;break
                             except (OSError,psutil.Error):pass
                     if ad.activation and not config_restored and (exchange/'bridge-boot').is_file():
                         ad.activation.restore_config();config_restored=True
                         self.worker['activation']='config_restaurada'
                     if not vivos:
-                        if ad.dictionary and not self.session.get('player_ready') and time.monotonic()<child_deadline:
+                        if ad.activation and not self.session.get('player_ready') and time.monotonic()<child_deadline:
                             self.persist();time.sleep(.1);continue
                         break
                 try:
