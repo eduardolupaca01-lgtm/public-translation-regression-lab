@@ -115,6 +115,21 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
+      - name: Verificar arranque CLR de Bakin y dos escenas
+        working-directory: conectar/integrado
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $sdk = Join-Path ${env:ProgramFiles(x86)} "Microsoft SDKs/Windows"
+          $sn = Get-ChildItem -Path $sdk -Filter sn.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($null -eq $sn) { throw "No se encontró la herramienta de firma de .NET Framework" }
+          $key = "$env:RUNNER_TEMP/ia-bakin.snk"
+          & $sn.FullName -k $key
+          & $csc /nologo /target:library /optimize+ "/keyfile:$key" "/out:IA.Bakin.Managed.dll" BakinManaged.cs
+          & $sn.FullName -vf IA.Bakin.Managed.dll
+          Remove-Item $key
+          [IO.File]::WriteAllText((Join-Path (Get-Location) "IA.Bakin.Managed.name"), [Reflection.AssemblyName]::GetAssemblyName((Join-Path (Get-Location) "IA.Bakin.Managed.dll")).FullName)
+          python -c "from pathlib import Path; from ensayo import test_managed; import os; test_managed(Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe')"
       - name: Obtener exclusivamente la referencia de 17 motores
         env:
           GH_TOKEN: ${{ github.token }}
@@ -154,15 +169,6 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
-          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider -ArgumentList 2048
-          $key = "$env:RUNNER_TEMP/ia-bakin.snk"
-          [IO.File]::WriteAllBytes($key, $rsa.ExportCspBlob($true))
-          $rsa.Dispose()
-          & $csc /nologo /target:library /optimize+ "/keyfile:$key" "/out:IA.Bakin.Managed.dll" BakinManaged.cs
-          if ($LASTEXITCODE -ne 0) { throw "BAKIN_MANAGED_BUILD" }
-          [IO.File]::WriteAllText((Join-Path (Get-Location) "IA.Bakin.Managed.name"), [Reflection.AssemblyName]::GetAssemblyName((Join-Path (Get-Location) "IA.Bakin.Managed.dll")).FullName)
-          Remove-Item $key
           python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --collect-all ctranslate2 --collect-all sentencepiece --hidden-import lz4.block lectura.py
       - name: Integrar en Servidor y validar el paquete y los lanzadores
         working-directory: servidor_v2
