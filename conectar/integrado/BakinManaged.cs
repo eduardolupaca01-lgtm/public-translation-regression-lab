@@ -94,6 +94,7 @@ namespace IA.Bakin {
     readonly HashSet<string> exactOutputs=new HashSet<string>(StringComparer.Ordinal);
     readonly Dictionary<string,int> foregroundIds=new Dictionary<string,int>(StringComparer.Ordinal);
     readonly Dictionary<string,string> startupHashes=new Dictionary<string,string>(StringComparer.Ordinal);
+    readonly Dictionary<string,string> startupChoices=new Dictionary<string,string>(StringComparer.Ordinal);
     readonly Dictionary<string,string> startupLabels=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> startupOutputs=new HashSet<string>(StringComparer.Ordinal);
     readonly HashSet<string> preUIKeys=new HashSet<string>(StringComparer.Ordinal);
@@ -111,6 +112,7 @@ namespace IA.Bakin {
           string dst=Dec(a[2]);if(String.IsNullOrWhiteSpace(dst)||dst.Length>2400||dst.IndexOf('\0')>=0)continue;
           if(a[0]=="K"&&a[1].Length==64)startupHashes[a[1]]=dst;
           else if(a[0]=="D")startupLabels[Dec(a[1])]=dst;
+          else if(a[0]=="C")startupChoices[Dec(a[1])]=dst;
           else continue;
           startupOutputs.Add(Normal(dst));
         }
@@ -127,6 +129,7 @@ namespace IA.Bakin {
       if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return src;
       string exact=role+"\0"+src,key=PlainCache(src)?VisualKey(role,src):exact,dst;
       // Un literal de UI verificado tiene prioridad sobre una traducción OPUS antigua.
+      if((role=="choice"||role=="layout"||role=="glossary")&&startupChoices.TryGetValue(src.Trim(),out dst))return src.Replace(src.Trim(),dst);
       if(role!="name"&&Japanese(src)&&startupLabels.TryGetValue(src.Trim(),out dst)&&!Japanese(dst))
         return src.Trim()==src?dst:src.Replace(src.Trim(),dst);
       if(exactTranslations.TryGetValue(exact,out dst))return dst;

@@ -128,10 +128,10 @@ def test_managed(tool):
         shutil.copyfile(here/'IA.Bakin.Harmony.dll',exchange/'IA.Bakin.Harmony.dll')
         def b64(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
         cache={('dialogue','The bus leaves at noon.'):'El autobús sale al mediodía.',
-               ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',
+               ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',('choice','やめる'):'Para.',
                ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?',('name','山田 太郎'):'Yamada Tarou',
                ('layout','攻撃＋50'):'Ataque+50',('layout','　命中＋45'):' Precisión+45'}
-        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('エリア[平原]へ','Ir a zona [Llanura]')]),encoding='ascii')
+        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('エリア[平原]へ','Ir a zona [Llanura]')])+'C\t'+b64('やめる')+'\t'+b64('Cancelar')+'\n',encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
         ver=path/'Version.cs';ver.write_text('[assembly:System.Reflection.AssemblyVersion("1.13.0.0")]',encoding='ascii')

@@ -6,6 +6,7 @@ from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER
 from bakin_texto import BakinBank,LABELS,JP
+from calidad_ja import CHOICE_JA
 from bakin_dic import DictionarySession
 from bakin_inicio import Activation, recognize
 from bakin_espacio import cleanup
@@ -131,6 +132,8 @@ class Adapter:
         if helper.is_file() and safe(helper) and helper.stat().st_size<=8<<20:
             atom(self.exchange/'IA.Bakin.Harmony.dll',helper.read_bytes())
         rows=[f'D\t{encode(k)}\t{encode(v)}\n' for k,v in LABELS.items()]
+        rows.extend(f'C\t{encode(k)}\t{encode(v)}\n' for k,v in CHOICE_JA.items())
+        stale={hashlib.sha256(('n3/opus-4.6/'+r+'\0'+t).encode()).hexdigest() for r in ('choice','layout','glossary') for t in CHOICE_JA}
         entries=0
         db=self.side/('memoria-3-'+self.sha+'.sqlite')
         try:
@@ -138,7 +141,7 @@ class Adapter:
                 conn=sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True,timeout=.4)
                 try:
                     for k,v in conn.execute('SELECT k,dst FROM traduccion LIMIT 100000'):
-                        if not isinstance(k,str) or not re.fullmatch('[0-9a-f]{64}',k) or not isinstance(v,str) or not 1<=len(v)<=2400 or '\0' in v or JP.search(v):continue
+                        if k in stale or not isinstance(k,str) or not re.fullmatch('[0-9a-f]{64}',k) or not isinstance(v,str) or not 1<=len(v)<=2400 or '\0' in v or JP.search(v):continue
                         rows.append(f'K\t{k}\t{encode(v)}\n');entries+=1
                 finally:conn.close()
         except (sqlite3.Error,OSError,ValueError):
@@ -314,7 +317,7 @@ class Adapter:
                     contract=self.exchange/'bridge-contract'
                     if contract.is_file() and safe(contract):self.worker['bridge_contract']=contract.read_text('utf8')[:100]
                     hooks=self.exchange/'bridge-hooks'
-                    if hooks.is_file() and safe(hooks):self.worker['presentation_hooks']=hooks.read_text('utf8')[:350]
+                    if hooks.is_file() and safe(hooks):self.worker['presentation_hooks']=hooks.read_text('utf8')[:1600]
                     display_error=self.exchange/'bridge-display-error'
                     if display_error.is_file() and safe(display_error):self.worker['display_error']=display_error.read_text('utf8')[:100]
                     error=self.exchange/'bridge-error'

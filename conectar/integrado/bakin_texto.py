@@ -3,7 +3,7 @@ import re,json
 from pathlib import Path
 from memoria import Bank,JP,SPEAKER
 from regiones import UI
-from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES
+from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value
 
 LABELS={**UI,**{
  'config':'Ajustes','credits':'Créditos','locations':'Lugares','tasks':'Tareas','profiles':'Perfiles','history':'Historial',
@@ -205,6 +205,8 @@ def romaji(text):
 class BakinBank(Bank):
     def segments(self,role,text):
         if literal(text,role):return [(role,text)]
+        area=area_name(text,role)
+        if area:return [(role,area)]
         if role=='name':return [(role,text)] if 0<len(text)<=80 and JP.search(text) else []
         if role not in ('choice','dialogue','layout','glossary') or not 0<len(text)<=2400:return []
         if text.casefold() in ('no','normal') or not text.strip():return []
@@ -270,6 +272,8 @@ class BakinBank(Bank):
     def lookup(self,role,text):
         fixed=literal(text,role)
         if fixed:return self.prior(role,text) or fixed
+        area=area_name(text,role)
+        if area:return area_value(text,self.prior(role,area))
         if role=='name':return self.prior(role,text) or text
         parts=split_text(text);keys=set(self.segments(role,text))
         if not parts or any(active and UNSAFE.search(t) and t.casefold() not in LABELS for active,t in parts):return text

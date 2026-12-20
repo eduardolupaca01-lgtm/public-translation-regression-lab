@@ -2,7 +2,7 @@
 import hashlib,json,re,sqlite3
 from pathlib import Path
 from regiones import UI
-from calidad_ja import JP,literal,quality_reason,candidates
+from calidad_ja import JP,literal,quality_reason,candidates,area_name,area_value
 CONTROL=re.compile(r'(\r\n|[\r\n]|\\(?:[a-zA-Z]{1,12}\[[0-9,+\- :]{1,36}\]|[.!|><^]|E(?![A-Za-z[]))|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|@[0-9]+(?=\r?\n))')
 SPEAKER=re.compile(r"^(?:\[([A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{1,35})\][ \t]*\r?\n|([A-Z][a-zA-Z'-]{1,20}(?: [A-Z][a-zA-Z'-]{1,20})?)(?:\s*:\s+|\s+\(\s*))")
 BAD=re.compile(r'[\\/\[\]{}$%<>_@#=|;^\x60\x00-\x1f]|\w+\.\w{2,5}\b|[A-Za-z0-9_]\(|\b(?:https?|data|file):|\b(?:function|var|const|let|return|import|class|eval|goto|switch|call|script|cmd)\s+[a-zA-Z_]\w*',re.I)
@@ -45,6 +45,8 @@ class Bank:
         return hashlib.sha256(('n3/opus-4.6/'+role+'\0'+text).encode()).hexdigest()
     def segments(self,role,text):
         if role in ('choice','dialogue') and literal(text,role):return [(role,text)]
+        area=area_name(text,role)
+        if area:return [(role,area)]
         if role not in ('choice','dialogue') or not 1<len(text)<=1200 or text in self.outputs:return []
         parts=list(pieces(text))
         if any(active and BAD.search(t) for active,t in parts):return []
@@ -79,6 +81,8 @@ class Bank:
     def lookup(self,role,text):
         fixed=literal(text,role)
         if fixed:return self.prior(role,text) or fixed
+        area=area_name(text,role)
+        if area:return area_value(text,self.prior(role,area))
         keys=set(self.segments(role,text))
         if not keys:return text
         out=[]

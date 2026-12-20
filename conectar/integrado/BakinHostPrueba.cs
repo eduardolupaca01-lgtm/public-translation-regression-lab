@@ -117,6 +117,11 @@ namespace PruebaHost {
            g.mapScene.controller.ShowChoices(jaLabels,4,true,2,jaEnabled);
            var jaShown=g.mapScene.controller.LastChoices;
            if(jaShown==null||jaShown.Length!=3||jaShown[0]!="Sí"||jaShown[1]!="No"||jaShown[2]!="Ir al parque"||jaLabels[0]!="はい"||g.mapScene.controller.Selected!=2||!Object.ReferenceEquals(jaEnabled,g.mapScene.controller.Enabled)||jaEnabled[1])return 19;
+           var staleChoice=new[]{"やめる","エリア[平原]へ"};
+           var staleEnabled=new[]{true,false};
+           g.mapScene.controller.ShowChoices(staleChoice,4,true,0,staleEnabled);
+           var corrected=g.mapScene.controller.LastChoices;
+           if(corrected[0]!="Cancelar"||corrected[1]!="Ir a zona [Llanura]"||staleChoice[0]!="やめる"||staleEnabled[1])return 30;
            var rr=new Yukar.Engine.ScriptRunner(third);if(!rr.Run())return 14;
            g.askExitView=new Yukar.Engine.AskExitView();g.taskManager.Clear();
            g.askExitView.Show();g.askExitView.Update();

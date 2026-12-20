@@ -11,14 +11,14 @@ def apply(root):
         s=s.replace(a,b,1)
     once('from collections import OrderedDict','from collections import OrderedDict\nfrom calidad_ja import literal as ja_literal, quality_reason as ja_quality_reason')
     once('    reason=quality_reason(lang,original,output)\n', '''    if lang=="ja" and isinstance(output,str):
-        additional=ja_quality_reason(original,output)
+        additional=ja_quality_reason(original,output,"legacy")
         if additional:return additional
     reason=quality_reason(lang,original,output)
 ''')
     once('    def translate_many(self, lang: str, texts: list[str]) -> list[str | None]:\n', '''    def translate_many(self, lang: str, texts: list[str]) -> list[str | None]:
         if lang!="ja" or not texts or len(texts)>6:
             return self._translate_many_original(lang,texts)
-        answers=[ja_literal(t) for t in texts]
+        answers=[ja_literal(t,"legacy") for t in texts]
         for i,value in enumerate(answers):
             if value is not None and native_quality_reason(lang,texts[i],value):
                 answers[i]=None

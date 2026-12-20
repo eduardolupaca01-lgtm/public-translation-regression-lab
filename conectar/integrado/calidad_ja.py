@@ -29,6 +29,16 @@ LABELS_JA = {
 CHOICE_JA={'やめる':'Cancelar','止める':'Cancelar','買う':'Comprar','売る':'Vender','逃げる':'Huir'}
 AREA = re.compile(r'エリア\[([^\[\]\\\r\n]{1,24})\]へ')
 PLACES = ('平原','森','洞窟','砂漠','山','町','村','港')
+
+def area_name(text,role):
+    if role not in ('choice','layout','glossary'):return None
+    m=AREA.fullmatch(text.strip())
+    if m and re.fullmatch(r'[ぁ-ヿ一-鿿々〆ヶー・ 　]{1,24}',m[1]):return m[1]
+    return None
+
+def area_value(text,translated):
+    if not translated or JP.search(translated) or re.search(r'[\\\[\]{}<>%$@=|\r\n]',translated):return text
+    return 'Ir a zona ['+translated+']'
 # Los corchetes SOLO se permiten en esta gramática de pantalla, nunca en códigos.
 def literal(text, role=''):
     if not isinstance(text,str) or role=='name':return None
@@ -36,7 +46,7 @@ def literal(text, role=''):
     if not JP.search(s):return None
     normalized=unicodedata.normalize('NFKC',s)
     v=LABELS_JA.get(normalized)
-    if not v and role in ('choice','layout','glossary'):v=CHOICE_JA.get(normalized)
+    if not v and role in ('choice','layout','glossary','legacy'):v=CHOICE_JA.get(normalized)
     if not v and role in ('choice','layout','glossary'):
         m=AREA.fullmatch(normalized)
         if m and m[1] in PLACES:v='Ir a zona ['+LABELS_JA[m[1]]+']'
