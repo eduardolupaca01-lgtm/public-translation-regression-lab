@@ -4,6 +4,7 @@ using System.IO;
 using System.Diagnostics;
 using System.Threading;
 using System.Collections.Generic;
+using MessageEntry=Yukar.Engine.MessageReader.MessageEntry;
 using Script=Yukar.Common.Rom.Script;
 using Kind=Yukar.Common.Rom.Script.Command.FuncType;
 namespace Yukar.Engine {
@@ -46,6 +47,11 @@ namespace PruebaHost {
    // Etiqueta copiada por el controlador principal (no está en freeLayouts).
    var quitPanel=new Yukar.Engine.TextPanel("Do you really want to quit the game?");
    choiceLayout.LayoutDrawer.items.Add(quitPanel);
+   var specialPanel=new Yukar.Engine.TextPanel("");
+   specialPanel.specialTextRenderer=new Yukar.Engine.SpecialTextRenderer();
+   specialPanel.specialTextRenderer.renderContent.DrawText="Yes";
+   specialPanel.specialTextRenderer.InitializeText();
+   choiceLayout.LayoutDrawer.items.Add(specialPanel);
    g.mapScene.controller.message=messageLayout;g.mapScene.controller.choices=choiceLayout;
    g.mapScene.controller.layouts.Add(messageLayout);g.mapScene.controller.layouts.Add(choiceLayout);
    var dynamicMessage=new MessageEntry("The train arrives soon.");
@@ -67,7 +73,7 @@ namespace PruebaHost {
      g.taskManager.Update();
      if(!reset&&File.Exists(Path.Combine(folder,"bridge-contract"))){g.taskManager.Clear();reset=true;}
      if(choiceState.selected!=1||visibleMessage.id!=77||visibleMessage.time!=10||visibleChoice.id!=77||visibleChoice2.id!=77||actor.value!="Tomoya"||code.value!="Continue"||count.value!=2||index.value!=3||cfg.name!="KEEP_BUTTON"||cfg.actionTargetVariable!="KEEP_BUTTON"||child.name!="KEEP_BINDINGS"||g.catalog.settings.glossary.unknownControl!="CONTROL_KEEP")return 2;
-     if(reset&&!advanced&&visibleMessage.parts[0].text=="Por favor, abre la puerta."&&visibleChoice.parts[0].text=="Continuar"&&visibleChoice2.parts[0].text=="Volver"&&quitPanel.Current()=="¿Seguro que quieres salir del juego?"&&message.value=="Por favor, abre la puerta."&&choice.value=="Continuar"&&other.value=="Volver"&&named.value==@"\NPL[Alex]Por favor, cierra la puerta."&&telop.value=="Bienvenido al pueblo."&&sprite.value=="Mapa del pueblo"&&cfg.text=="Opciones"&&child.text=="Teclado"&&panel.Current()=="Opciones"&&g.catalog.settings.glossary.askExitGame=="¿Seguro que quieres salir del juego?"&&g.catalog.settings.glossary.yes=="Sí"&&g.catalog.settings.glossary.no=="No"){
+     if(reset&&!advanced&&visibleMessage.parts[0].text=="Por favor, abre la puerta."&&visibleChoice.parts[0].text=="Continuar"&&visibleChoice2.parts[0].text=="Volver"&&specialPanel.specialTextRenderer.cached=="Sí"&&quitPanel.Current()=="¿Seguro que quieres salir del juego?"&&message.value=="Por favor, abre la puerta."&&choice.value=="Continuar"&&other.value=="Volver"&&named.value==@"\NPL[Alex]Por favor, cierra la puerta."&&telop.value=="Bienvenido al pueblo."&&sprite.value=="Mapa del pueblo"&&cfg.text=="Opciones"&&child.text=="Teclado"&&panel.Current()=="Opciones"&&g.catalog.settings.glossary.askExitGame=="¿Seguro que quieres salir del juego?"&&g.catalog.settings.glossary.yes=="Sí"&&g.catalog.settings.glossary.no=="No"){
        advanced=true;messageLayout.GameContent.MessageEntry=dynamicMessage;g.taskManager.Clear();g.catalog.items.Add(future);g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(future);
      }
      if(advanced&&!changed&&dynamicMessage.parts[0].text=="El tren llega pronto."&&next.value=="¿Dónde está la puerta?"&&answer.value=="Quedarse aquí"){

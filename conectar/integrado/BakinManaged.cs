@@ -456,7 +456,7 @@ namespace IA.Bakin {
       return result.Count>0?result:null;
     }
     void Entry(object e,object panel,object lm,object state,string role,Func<string,string,string> lookup,HashSet<object> checkedEntries){
-      if(!Is(e,"MessageEntry")||checkedEntries.Contains(e))return;
+      if(!Is(e,"Yukar.Engine.MessageReader+MessageEntry")||checkedEntries.Contains(e))return;
       if(panel!=null)checkedEntries.Add(e);
       try{
         var parts=Field(e,"parts") as IList;
@@ -465,7 +465,7 @@ namespace IA.Bakin {
         float time=(float)clock; var textParts=new List<object>();var lines=new List<string>();
         int previous=-1;float lastTime=0;bool allRevealed=true;
         foreach(object p in parts){
-          if(!Is(p,"MessageParts"))return;
+          if(!Is(p,"Yukar.Engine.MessageReader+MessageEntry+MessageParts"))return;
           object end=Field(p,"endTime"),line=Field(p,"line");
           if(!(end is float)||!(line is int))return;
           string t=Field(p,"text") as string,command=Field(p,"command") as string;
@@ -525,7 +525,22 @@ namespace IA.Bakin {
         object special=Field(panel,"specialTextRenderer"),renderer=Field(panel,"textRenderer");
         if(Is(special,"Yukar.Engine.SpecialTextRenderer")){
           object content=Field(special,"renderContent");
-          if(Is(content,"RenderContent"))Entry(Field(content,"MessageEntry"),panel,lm,state,role,lookup,entries);
+          if(Is(content,"Yukar.Engine.GameContentCreator+RenderContent")){
+            Entry(Field(content,"MessageEntry"),panel,lm,state,role,lookup,entries);
+            // Etiquetas generadas por contenido especial (p. ej. el glosario del menú).
+            // Solo coincidencia exacta de un literal ya clasificado; sin variables ni formato compuesto.
+            string display=Field(content,"DrawText") as string,tr;
+            var rich=Field(content,"DrawTextParams") as IList;
+            if(Plain(display)!=null&&known.TryGetValue(display,out tr)&&Plain(tr)!=null&&display!=tr&&
+               !True(Field(content,"HasVariable"))&&!True(Field(content,"HasNamePlate"))&&(rich==null||rich.Count==0)&&
+               !Is(state,"Yukar.Engine.LayoutStateTelop")&&Field(content,"MessageEntry")==null){
+              var init=special.GetType().GetMethod("InitializeText",Type.EmptyTypes);
+              if(init!=null&&Set(content,"DrawText",tr)){
+                try{init.Invoke(special,null);Labels++;}
+                catch{Set(content,"DrawText",display);init.Invoke(special,null);}
+              }
+            }
+          }
         }
         if(!Is(renderer,"Yukar.Engine.TextRenderer"))return;
         string src=Field(renderer,"text") as string,dst;
@@ -562,7 +577,7 @@ namespace IA.Bakin {
           if(False(Call(lm,"IsVisibleLayout")))continue;
           object state=Prop(lm,"LayoutState"),content=Prop(lm,"GameContent");
           string role=Is(state,"Yukar.Engine.LayoutStateChoices")?"choice":"dialogue";
-          if(Is(content,"GameContent")){
+          if(Is(content,"Yukar.Engine.AbstractRenderObject+GameContent")){
             object panel=PanelFor(lm,state,"dialogue");
             Entry(Prop(content,"MessageEntry"),panel,lm,state,"dialogue",lookup,entries);
             var choices=Prop(content,"ChoicesString") as IEnumerable;
