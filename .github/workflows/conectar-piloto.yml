@@ -1,0 +1,25 @@
+name: Conectar · piloto aislado
+on:
+  push:
+    branches: [dev/conectar-piloto-20261220]
+    paths: ['conectar/**', '.github/workflows/conectar-piloto.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  base:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verificar aislamiento y contrato de la revisión
+        run: |
+          set -eu
+          git merge-base --is-ancestor 3d9515c9cef2f06a1f7d2d26ba0410f8445600b8 HEAD
+          git diff --exit-code 3d9515c9cef2f06a1f7d2d26ba0410f8445600b8 HEAD -- . ':!conectar/**' ':!.github/workflows/conectar-piloto.yml'
+          python tools/publication_guard.py
+          python servidor_v2/tools/verify_engine_isolation.py --head 3d9515c9cef2f06a1f7d2d26ba0410f8445600b8
+          python conectar/base.py
