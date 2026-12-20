@@ -46,7 +46,17 @@ Conectar compara los nombres sin distinguir mayúsculas, verifica la cabecera PE
 - Los tres pilotos capturan únicamente la ventana activa que pertenece al juego iniciado o a procesos hijos dentro del directorio. Usan RapidOCR y OPUS con caché de sesión. Filtran símbolos de código, plantillas y cambios numéricos. Al leer píxeles no escriben en scripts, tablas de eventos ni archivos empaquetados. La lectura visual puede confundir nombres, cortarse o no obtener una imagen en renderizadores acelerados. El reconocimiento japonés requiere más pruebas.
 - **F10** abre o cierra el diagnóstico del piloto, con conteos de lectura y traducción. **F9** oculta o muestra el texto superpuesto. La superposición puede tapar contenido y no equivale a sustitución nativa. Los perfiles anteriores conservan su diagnóstico particular. En algunas variantes RPG la consulta sigue en el Servidor. La revisión lectura-v2 coloca el indicador arriba a la derecha. El detalle ofrece una muestra local y breve del original y el resultado.
 
-### Revisión de WOLF, Bakin y JavaScript
+### Lectura 2.1 para WOLF, Bakin y JavaScript
+
+La revisión 2.1 mantiene el esquema de diagnóstico lectura-v2. El campo build distingue la versión. Al pasar desde la 2.0 se cotejan la huella del juego, el recibo, el lector y el lanzador. Una actualización verificada deja los archivos anteriores en IA Traductora/.local/anterior-… junto con copias de su entrada y recibo. Esta copia adicional puede requerir espacio.
+
+La traducción utiliza la región del texto. Cuando los cuadros chocan o faltaría espacio se usa una lista. F9 permite ver el original. Los campos positioned y lists cuentan textos colocados por región y grupos en lista, respectivamente. choice_shown cuenta elementos de menú reconocidos y presentados, incluidas opciones por diccionario. translated cuenta resultados aceptados y puede incluir términos frecuentes del menú. Los contadores son acumulados y pueden incluir repeticiones de una misma escena.
+
+En WOLF se reconocen algunos mapas MPS comprimidos con LZ4. Se limitan las longitudes y se comprueba el tamaño del bloque descomprimido. El índice en memoria separa el nombre en una línea entre corchetes y marcas de estilo o iconos conocidas. Si quedan controles o variables se omite la frase. Los contadores compressed_maps, filtered, speakers y choice_index permiten verificar la lectura. El índice no incluye los paquetes cerrados.
+
+En Bakin se usa la imagen del área cliente y se mantienen los paquetes BKNPAK intactos. En JavaScript se consultan textos de archivos HTML de inicio y campos de texto o de opciones en archivos JSON externos identificados. Se excluyen los bloques de scripts, las hojas de estilo y el código. El índice ayuda cuando el texto aparece en pantalla. No se reescriben los archivos de origen.
+
+### Instalación y diagnóstico
 
 Elige el EXE original en el Servidor con el juego cerrado. En instalaciones del piloto inicial, si el recibo interno del IA.exe y el lector anterior coinciden, el instalador conserva la carpeta anterior, respalda el lanzador como entrada-v1.bak y crea la nueva entrada. Si aparece IA_INSTALACION_DISTINTA_CONSERVADA, usa una copia limpia y guarda por separado tus partidas. El recibo nuevo está junto al juego y el lector se instala en IA Traductora/.local dentro del perfil WOLF, Bakin o JavaScript.
 
@@ -71,7 +81,11 @@ Importa la nueva copia como otro juego y haz un primer guardado para que se cree
 
 Se cubren algunos archivos de guardado bajo la carpeta del juego, como game/saves, save, www/save y SAVEDATA. Las partidas de AppData, del registro, de un perfil WebView, de la nube o con formatos ajenos a la lista de extensiones pueden quedar en el dispositivo. Una exportación parcial no garantiza que se hayan rescatado todos los datos. No retires una copia sin comprobar el respaldo.
 
-En Conectar 0.2.2 se reconocen también Save/System.sav para WOLF y la numeración de volúmenes con sufijos de copia. Copiar diagnóstico muestra contadores locales de la revisión v2, separados por copia.
+En Conectar 0.2.3 se comprueba el recibo interno donde existe. En Ren’Py, RPG, Godot, Unity y los tres perfiles nuevos se contrasta el EXE original con la huella que registró el instalador. En los tres nuevos se comprueban también la huella del lector y la presencia de los recursos de cada idioma. Es una comprobación de integridad de la copia, no una certificación del origen de los ejecutables. Los 13 lanzadores anteriores conservan su detección de nombre y cabecera.
+
+El respaldo previo se actualiza después de validar y aplicar la importación de partidas. Se prueban el rechazo de copias de otro juego, la recuperación y la extracción de un archivo repartido entre dos volúmenes RAR de prueba sin compresión. Una prueba con estos dos volúmenes no garantiza compatibilidad con todos los RAR.
+
+Desde Conectar 0.2.2 se reconocen también Save/System.sav para WOLF y la numeración de volúmenes con sufijos de copia. Copiar diagnóstico muestra contadores locales de la revisión v2, separados por copia.
 
 En Windows usa la restauración propia del motor donde exista. En los tres pilotos, cierra el juego y conserva una copia de tus partidas. Para retirar la revisión aparta únicamente el IA.exe creado, su recibo .ia-…-install-v2 y su subcarpeta específica en IA Traductora/.local. Conserva las carpetas compartidas y los respaldos. El servidor de prueba no reescribe los archivos de esos tres juegos. En caso de duda conserva la copia original de todo el directorio.
 
