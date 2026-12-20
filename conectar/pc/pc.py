@@ -2,7 +2,8 @@
 import ctypes,ipaddress,os,queue,secrets,socket,subprocess,sys,threading,time
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog as fd, messagebox,ttk
+from tkinter import filedialog as fd, messagebox,ttk,simpledialog
+from preview import fields,translate,BASE_SHA
 import json,psutil,qrcode
 from PIL import ImageTk
 import win32crypt,win32gui,win32process
@@ -12,7 +13,6 @@ from profiles import ENGINES,ENTRY,control_id,scan
 from session import Game
 from registered import Registered,route,target
 
-BASE_SHA='371a7008581ca712b42a2f1ac669ac8d2af8534ec924ea507b10d2d295384cd8'
 DARK='#081b34';PANEL='#202836';BUTTON='#18395d';BLUE='#0865d8';TEXT='#f2f7ff';MUTED='#b9cce2';AQUA='#67e4cf'
 LOCAL=Path(os.environ['LOCALAPPDATA'])/'ConectarPiloto'
 def key():
@@ -151,6 +151,7 @@ class Panel:
         self.qr.config(image=self.photo)
         self.state.set('Escanea el QR en 3 minutos · Un solo teléfono')
     def page(self,i):
+        self.win.unbind('<F10>')
         self.index=i
         for c in self.main.winfo_children():c.destroy()
         for j,b in enumerate(self.buttons):b.config(bg=BLUE if i==j else BUTTON)
@@ -216,7 +217,43 @@ class Panel:
         row.winfo_children()[-1].config(state='disabled')
         report.pack(fill='x',pady=15)
         show('Selecciona un archivo para iniciar el diagnóstico.\nLa instalación queda en pausa hasta validar la traducción nativa.')
-        button(box,'Copiar diagnóstico',copy).pack(anchor='w')
+        def preview():
+            import itertools
+            options=None
+            if i==18:
+                path=fd.askopenfilename(title='Hoja exportada por el autor · solo lectura',filetypes=[('Excel','*.xlsx')])
+                if not path:return
+                ask=simpledialog.askstring('Solo texto visible','Primera hoja. Indica columna numérica, primera y última fila de diálogos. Máx. 100 filas.',initialvalue='2,2,20')
+                if not ask:return
+                col,first,last=map(int,ask.split(','))
+                options=('dialogue',col,(first,last))
+            else:
+                path=fd.askopenfilename(title='Selecciona el juego',filetypes=[('Juego','index.html' if i==19 else '*.exe')])
+                if not path:return
+                require(scan(Path(path))[0]==ENGINES[i],'OTRO_MOTOR')
+            server=fd.askopenfilename(title='Servidor.exe de referencia · modelos locales',filetypes=[('Servidor','*.exe')])
+            if not server:return
+            show('Leyendo una muestra en memoria. Los originales se mantienen intactos.')
+            def worker():
+                try:
+                    items=list(itertools.islice(fields(i,Path(path),options),12))
+                    require(items,'SIN_MUESTRA_COMPATIBLE')
+                    result=translate(Path(server),items)
+                    lines=['Revisión OPUS · Hasta 12 campos · Sin aplicar al juego']
+                    for (key,role,value),out in zip(items,result):
+                        lines.append(key+'  ·  '+role+'\n'+value+'\n→ '+(out if out!=value else 'Se conserva el original'))
+                    msg='\n\n'.join(lines)
+                except Exception as e:msg='Sin vista previa compatible · '+(str(e) if isinstance(e,ValueError) else type(e).__name__)[:100]
+                self.win.after(0,lambda:show(msg) if report.winfo_exists() else None)
+            threading.Thread(target=worker,daemon=True).start()
+        tools=tk.Frame(box,bg=PANEL);tools.pack(fill='x')
+        button(tools,'Copiar diagnóstico',copy).pack(side='left')
+        button(tools,'Vista previa OPUS',preview).pack(side='left',padx=8)
+        def f10(event):
+            if report.winfo_ismapped():report.pack_forget()
+            else:report.pack(fill='x',pady=15,before=tools)
+        self.win.bind('<F10>',f10)
+        label(box,'F10 muestra u oculta este diagnóstico. La vista previa no instala cambios.',10,MUTED,wraplength=530).pack(fill='x',pady=10)
 
 if __name__=='__main__':
     ctypes.windll.user32.SetProcessDPIAware()

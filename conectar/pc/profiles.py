@@ -39,7 +39,7 @@ class Reader:
     def strings(self):
         for _ in range(self.count(4096)):self.string()
 
-def commands(r,counts,encoding,extra=False):
+def commands(r,counts,encoding,extra=False,review=None):
     for line in range(r.count(200000)):
         n=r.one()
         require(n>0,'PARAMETROS')
@@ -59,9 +59,12 @@ def commands(r,counts,encoding,extra=False):
                 counts[role]+=1
                 try:source=field.decode(encoding)
                 except UnicodeError:continue
-                if candidate(source,role):counts['review']+=1
+                if candidate(source,role):
+                    counts['review']+=1
+                    if review is not None and len(review)<100:
+                        review.append((str(counts['commands'])+'.'+str(counts[role]),role,source))
 
-def map_events(data):
+def map_events(data,review=None):
     r=Reader(data);r.expect(b'\0'*10+b'WOLFM\0')
     fmt=r.u();version=r.u();mode=r.one()
     if fmt==85 and (version,mode) in ((101,103),(103,105)):
@@ -82,7 +85,7 @@ def map_events(data):
             r.expect(b'y');r.u();r.string();r.take(41+6)
             for _ in range(r.count(65536)):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
-            commands(r,counts,'utf8' if fmt else 'cp932',mode==105)
+            commands(r,counts,'utf8' if fmt else 'cp932',mode==105,review)
             require(r.u()==3,'PAGINA');r.take(3);r.expect(b'z')
         r.expect(b'p')
     r.expect(b'f');require(r.p==len(data),'COLA')
@@ -97,7 +100,7 @@ def unpack(block,expected):
     require(len(raw)==expected,'TAMAÑO')
     return raw
 
-def common_events(data):
+def common_events(data,review=None):
     r=Reader(data)
     if data.startswith(b'\0W\0\0OLUFC\0\xcc'):
         r.take(11);expected=r.u();size=r.u();require(size+19==len(data),'TAMAÑO')
@@ -112,7 +115,7 @@ def common_events(data):
         require(r.u()==event,'INDICE')
         r.take(11)
         r.string()
-        commands(r,counts,encoding,encoding=='utf8')
+        commands(r,counts,encoding,encoding=='utf8',review)
         r.expect(b'\x01\0\0\0\0')
         r.string();r.expect(b'\x8f')
         r.strings();r.take(r.count(4096))
@@ -163,8 +166,15 @@ def scan(path):
                 except ValueError:
                     msg+='\nVariante de eventos sin lector aprobado. Se mantiene el original.'
                 return 'WOLF RPG',msg
-        if (b'RPG Developer Bakin' in buf or 'RPG Developer Bakin'.encode('utf-16le') in buf) and any(root.glob('*.rbpack')):
-            return 'RPG BAKIN','Indicios de Bakin · '+arch+' · falta verificar la edición.'
+        packs=[]
+        for d in (root,root/'data',root/'Data'):
+            if d.is_dir():
+                for item in ordinary(d,True).glob('*.rbpack'):
+                    with ordinary(item).open('rb') as f:
+                        if f.read(6)==b'BKNPAK':packs.append(item)
+        if packs and (b'RPG Developer Bakin' in buf or 'RPG Developer Bakin'.encode('utf-16le') in buf):
+            return 'RPG BAKIN','Firma Bakin y paquetes BKNPAK · '+arch+' · edición sin confirmar. Paquetes intactos.'
+        if packs:return 'SIN CONFIRMAR','Paquete BKNPAK sin firma de motor concordante.'
     if path.name.lower()=='index.html':
         html=small(path,2<<20).decode('utf8',errors='replace').lower()
         if any((root/x).is_file() or x in html for x in ('js/rpg_core.js','js/rmmz_core.js','js/rpg_managers.js')):return 'RPG','MV o MZ'

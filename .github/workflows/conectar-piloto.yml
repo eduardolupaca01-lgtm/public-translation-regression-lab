@@ -82,7 +82,7 @@ jobs:
           python-version: '3.12'
       - name: Dependencias del complemento
         run: |
-          python -m pip install pyinstaller==6.16.0 pywin32==311 pillow==11.3.0 qrcode==8.2 psutil==7.1.3 cryptography==46.0.5 proc-tap==1.1.1 lz4==4.4.4
+          python -m pip install pyinstaller==6.16.0 pywin32==311 pillow==11.3.0 qrcode==8.2 psutil==7.1.3 cryptography==46.0.5 proc-tap==1.1.1 lz4==4.4.4 ctranslate2==4.6.0 sentencepiece==0.2.1 openpyxl==3.1.5 defusedxml==0.7.1
       - name: Pruebas de sesión y restauración
         run: python -m unittest -v
       - name: Compilar panel de Windows
@@ -90,7 +90,11 @@ jobs:
           $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           & $csc /nologo /target:winexe /out:Entry.exe /reference:System.Security.dll /reference:System.Windows.Forms.dll Entry.cs
           if ($LASTEXITCODE -ne 0) { throw 'ENTRY_BUILD' }
-          python -m PyInstaller --add-binary "Entry.exe;." --noconfirm --clean --onedir --windowed --name Conectar-PC --collect-all proctap pc.py
+          & $csc /nologo /target:winexe /out:Neutral.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll ../qa/Neutral.cs
+          if ($LASTEXITCODE -ne 0) { throw 'FIXTURE_BUILD' }
+          python check_routes.py
+          if ($LASTEXITCODE -ne 0) { throw 'ROUTE_TEST' }
+          python -m PyInstaller --add-binary "Entry.exe;." --noconfirm --clean --onedir --windowed --name Conectar-PC --collect-all proctap --collect-all ctranslate2 pc.py
       - name: Abrir la ventana de práctica, capturarla y verificar recuperación
         run: python smoke.py dist/Conectar-PC/Conectar-PC.exe
       - uses: actions/upload-artifact@v4
@@ -140,7 +144,7 @@ jobs:
         working-directory: servidor_v2
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pip install fonttools==4.58.5 cryptography==46.0.5 pywin32==311 pillow==11.3.0 psutil==7.1.3
+          python -m pip install fonttools==4.58.5 cryptography==46.0.5 pywin32==311 pillow==11.3.0 psutil==7.1.3 ctranslate2==4.6.0 sentencepiece==0.2.1 openpyxl==3.1.5 defusedxml==0.7.1
           python tools/apply_flash_ra16.py
           foreach($name in @("visual_novel","bgi","softpal","catsystem2","qlie","mages","reallive","nexas")){
             python "tools/apply_${name}_worker.py"
@@ -152,3 +156,5 @@ jobs:
           go test ./cmd/servidor -run '^TestConectarProfile$' -v -count=1
       - name: Verificar el host de Windows, OPUS y la recuperación
         run: python conectar/pc/real_host.py
+      - name: Probar las tres lecturas con OPUS local en datos neutrales
+        run: python conectar/pc/test_extra.py
