@@ -1,4 +1,4 @@
-// Arranque CLR optativo de una copia privada. No intercepta funciones ni escribe archivos del juego.
+// Arranque CLR optativo y reversible. No intercepta funciones ni escribe archivos del juego.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -19,10 +19,12 @@ namespace IA.Bakin {
     int inTimer;
     public override void InitializeNewDomain(AppDomainSetup setup){
         try{
-          folder=Environment.GetEnvironmentVariable("IA_BAKIN_SESSION");
-          if(String.IsNullOrEmpty(folder)||!File.Exists(Path.Combine(folder,"ia-session-v3")))return;
           string exe=Process.GetCurrentProcess().ProcessName;
           if(!exe.Equals("bakinplayer",StringComparison.OrdinalIgnoreCase))return;
+          string pointer=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".ia-bakin-session-v4");
+          if(!File.Exists(pointer))return;
+          folder=File.ReadAllText(pointer,Encoding.UTF8).Trim();
+          if(!Path.IsPathRooted(folder)||!File.Exists(Path.Combine(folder,"ia-session-v3")))return;
           File.WriteAllText(Path.Combine(folder,"bridge-boot"),"CLR_INICIO");
           // Solo afecta al proceso del reproductor. No heredar el gestor a aplicaciones ajenas.
           Environment.SetEnvironmentVariable("APPDOMAIN_MANAGER_ASM",null);

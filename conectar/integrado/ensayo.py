@@ -87,28 +87,38 @@ namespace Yukar.Common {
 def test_managed(tool):
     """Comprueba el arranque real CLR y la segunda escena con un catálogo de prueba."""
     import tempfile,base64
-    from bakin_inicio import make_config,DLL
+    from bakin_inicio import Activation,DLL,POINTER,sha
+    from adaptadores import digest,atom,safe
     here=Path(__file__).parent
     with tempfile.TemporaryDirectory() as td:
-        path=Path(td);exe=path/'bakinplayer.exe'
-        (path/'ia-session-v3').touch()
-        subprocess.run([str(tool),'/nologo','/target:exe','/main:PruebaHost.Inicio','/out:'+str(exe),
-            '/r:System.Windows.Forms.dll','/r:System.Drawing.dll',str(here/'Consulta.cs'),
-            str(here/'IATraductoraBakin.cs'),str(here/'BakinHostPrueba.cs')],check=True)
-        import shutil
-        shutil.copyfile(here/DLL,path/DLL)
-        cfg=make_config(b'<configuration><runtime> </runtime></configuration>',(here/'IA.Bakin.Managed.name').read_text('ascii').strip())
-        Path(str(exe)+'.config').write_bytes(cfg)
-        env=os.environ.copy();env['IA_BAKIN_SESSION']=td
-        env['APPDOMAIN_MANAGER_ASM']=(here/'IA.Bakin.Managed.name').read_text('ascii').strip()
-        env['APPDOMAIN_MANAGER_TYPE']='IA.Bakin.Inicio'
+        path=Path(td);game=path/'game';data=game/'data';data.mkdir(parents=True)
+        side=path/'local';side.mkdir()
+        exchange=path/'exchange';exchange.mkdir()
+        (exchange/'ia-session-v3').touch()
+        exe=data/'bakinplayer.exe';launcher=game/'Launcher.exe'
+        sources=[str(here/'Consulta.cs'),str(here/'IATraductoraBakin.cs'),str(here/'BakinHostPrueba.cs')]
+        for main,out in [('PruebaHost.Inicio',exe),('PruebaHost.Lanzador',launcher)]:
+            subprocess.run([str(tool),'/nologo','/target:exe','/main:'+main,'/out:'+str(out),
+                '/r:System.Windows.Forms.dll','/r:System.Drawing.dll',*sources],check=True)
+        cfg=b'\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?>\r\n<configuration><startup><supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.6.2" /></startup><runtime> </runtime></configuration>'
+        cfgpath=Path(str(exe)+'.config');cfgpath.write_bytes(cfg)
+        initial=digest(exe)
+        activation=Activation(game,side,digest,atom,safe,sha(cfg))
+        activation.begin(exchange)
+        env=os.environ.copy()
+        for k in ('IA_BAKIN_SESSION','APPDOMAIN_MANAGER_ASM','APPDOMAIN_MANAGER_TYPE'):env.pop(k,None)
+        path=exchange
         trans={'Please open the door.':'Por favor, abre la puerta.','Continue':'Continuar','Go back':'Volver',
             'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí'}
-        p=subprocess.Popen([str(exe)],cwd=path,env=env)
+        p=subprocess.Popen([str(launcher)],cwd=game,env=env)
         rows=set();acks=set();sent=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
         try:
-            for _ in range(250):
+            restored=False
+            for _ in range(350):
+                if not restored and (path/'bridge-boot').exists():
+                    activation.restore_config();restored=True
+                    assert cfgpath.read_bytes()==cfg
                 if (path/'requests').is_file():
                     for line in (path/'requests').read_text('ascii').splitlines():
                         a=line.split('\t')
@@ -122,15 +132,48 @@ def test_managed(tool):
                 if p.poll() is not None:break
                 time.sleep(.1)
             assert p.poll()==0 and rows==set(trans) and len(acks)==5 and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
+            assert restored
             print((path/'result').read_text(),flush=True)
         finally:
             if p.poll() is None:p.terminate();p.wait(timeout=5)
+            activation.recover()
+            assert cfgpath.read_bytes()==cfg and digest(exe)==initial and not (data/DLL).exists() and not (data/POINTER).exists() and not activation.journal.exists()
+            print('LANZADOR_REPRODUCTOR_CONFIG_RESTAURADA_OK',flush=True)
+
+def test_space():
+    from bakin_espacio import cleanup
+    from adaptadores import digest,safe
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        home=Path(td);side=home/'IA Traductora/.local/Bakin';side.mkdir(parents=True)
+        game=home/'game.exe';game.write_bytes(b'original')
+        sha=digest(game)
+        (home/'data').mkdir();(home/'data/pack').write_bytes(b'x'*500)
+        copy=side.parent/('bakin-juego-'+sha[:16]);(copy/'data').mkdir(parents=True)
+        (copy/'.ia-copia-3').write_text(sha);(copy/game.name).write_bytes(game.read_bytes())
+        (copy/'data/pack').write_bytes(b'x'*500);(copy/'data/save').write_bytes(b'PROGRESO')
+        old=side.parent/'anterior-Bakin-prueba';(old/'engine/models').mkdir(parents=True)
+        (side/'engine/models').mkdir(parents=True)
+        (old/'engine/models/model.bin').write_bytes(b'weights')
+        (side/'engine/models/model.bin').write_bytes(b'weights')
+        worker=old/'engine/IATraductora.exe';worker.write_bytes(b'worker')
+        launcher=old/'lanzador-previo.bak';launcher.write_bytes(b'launcher')
+        (old/'recibo-previo.bak').write_text(json.dumps(dict(game_sha256=sha,motor='RPG Bakin',worker_sha256=digest(worker),launcher_sha256=digest(launcher))))
+        (old/('memoria-3-'+sha+'.sqlite')).write_bytes(b'cache')
+        freed,kept=cleanup(home,side,game,sha,digest,safe)
+        assert freed>500 and kept==1 and not copy.exists() and not old.exists()
+        assert (side/'respaldo-recuperable/partidas-y-archivos/data/save').read_bytes()==b'PROGRESO'
+        assert (home/'data/pack').read_bytes()==b'x'*500 and game.read_bytes()==b'original'
+        assert (side/('memoria-3-'+sha+'.sqlite')).read_bytes()==b'cache'
+        assert cleanup(home,side,game,sha,digest,safe)==(0,0)
+        print('ESPACIO_DUPLICADOS_Y_PARTIDAS_CONSERVADAS_OK',flush=True)
 
 def prepare():
     check()
     tool=Path(os.environ['SystemRoot'])/'Microsoft.NET'/'Framework64'/'v4.0.30319'/'csc.exe'
     test_native_dictionary(tool)
     test_managed(tool)
+    test_space()
     exe=Path(os.environ['RUNNER_TEMP'])/'Consulta.exe'
     subprocess.run([str(tool),'/nologo','/target:winexe','/out:'+str(exe),'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',str(Path(__file__).with_name('Consulta.cs')),str(Path(__file__).with_name('IATraductoraBakin.cs'))],check=True)
     return str(exe)
@@ -167,6 +210,9 @@ def demo(launcher,slug):
     try:
         until(lambda:mine() and read('session').get('window_ready'),55)
         until(lambda:read('live').get('badge_visible') and not read('live')['panel_visible'],6)
+        badge=gui.FindWindow('IA_Lectura_F10',None)
+        x1,y1,x2,y2=gui.GetWindowRect(badge)
+        assert x2-x1<245 and y2-y1==24,(slug,gui.GetWindowRect(badge))
         assert not any(gui.FindWindow('IA_Lectura_'+t,None) for t in ('Texto','Texto1','Texto2'))
         f10();until(lambda:read('live')['panel_visible'] and not read('live').get('badge_visible'),6)
         assert mine()

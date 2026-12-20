@@ -1,6 +1,7 @@
 // Datos y escenas ficticias para probar el mecanismo CLR de arranque y el catálogo vivo.
 using System;
 using System.IO;
+using System.Diagnostics;
 using System.Threading;
 using System.Collections.Generic;
 using Script=Yukar.Common.Rom.Script;
@@ -23,9 +24,19 @@ namespace Yukar.Engine {
  }
 }
 namespace PruebaHost {
+ public static class Lanzador {
+  public static int Main(){
+   // Misma relación lanzador -> reproductor; no variables APPDOMAIN_MANAGER ni IA_BAKIN_SESSION.
+   Environment.SetEnvironmentVariable("APPDOMAIN_MANAGER_ASM",null);
+   Environment.SetEnvironmentVariable("APPDOMAIN_MANAGER_TYPE",null);
+   Environment.SetEnvironmentVariable("IA_BAKIN_SESSION",null);
+   var p=Process.Start(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"data","bakinplayer.exe"),"/Dic");
+   p.WaitForExit();return p.ExitCode;
+  }
+ }
  public static class Inicio {
   public static int Main(){
-   string folder=Environment.GetEnvironmentVariable("IA_BAKIN_SESSION");
+   string folder=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".ia-bakin-session-v4"));
    var dm=AppDomain.CurrentDomain.DomainManager;File.WriteAllText(Path.Combine(folder,"host-start"),(dm==null?"no manager":dm.GetType().FullName)+" | "+AppDomain.CurrentDomain.FriendlyName);
    var g=new Yukar.Engine.GameMain();Yukar.Engine.GameMain.instance=g;
    var s=new Script();var message=new Script.StringAttr("Please open the door.");

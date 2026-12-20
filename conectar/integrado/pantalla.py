@@ -1,6 +1,6 @@
 """Diagnóstico F10 opcional. No hay ventanas para traducir."""
 import ctypes as c
-import time
+import time,math
 from functools import lru_cache
 from PIL import Image,ImageDraw,ImageFont,ImageWin
 import win32api as api,win32gui as gui,win32con as wc
@@ -68,8 +68,20 @@ class Panel:
         x,y,w,h=rect
         signature=(text,rect,detail)
         if signature!=self.cache or not gui.IsWindowVisible(self.hwnd) or not self.drawn:
-            width=min(w-12,310 if detail else 245)
-            self.image,self.cut=render(text,width,int(h*.70),14 if detail else 12,True)
+            if detail:
+                width=min(w-12,310,max(180,math.ceil(max(font(14).getlength(t) for t in text.splitlines()))+24))
+                self.image,self.cut=render(text,width,int(h*.70),14,True)
+            else:
+                f=font(12)
+                width=min(w-12,math.ceil(f.getlength(text))+22)
+                self.image=Image.new('RGB',(width,24),'#06182e')
+                draw=ImageDraw.Draw(self.image)
+                draw.rectangle((0,0,2,23),fill='#47decb')
+                label=text
+                while label and f.getlength(label)>width-18:label=label[:-1]
+                if label!=text:label=label[:-1]+'…'
+                draw.text((10,4),label,fill='#8ff4df',font=f)
+                self.cut=label!=text
             height=self.image.height
             left=x+w-width-6
             top=y+6

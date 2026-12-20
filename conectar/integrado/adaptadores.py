@@ -6,7 +6,8 @@ from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER
 from bakin_dic import recognized,DictionarySession
-from bakin_inicio import setup as bakin_setup, LAUNCHER, CONFIG
+from bakin_inicio import Activation, LAUNCHER, CONFIG
+from bakin_espacio import cleanup
 def safe(path):
     s=path.lstat()
     return not (stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
@@ -75,27 +76,36 @@ class Adapter:
         self.copy=side/'juego';self.procgame=game;self.bridge=False
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.urgent=deque();self.priority=deque();self.waiting=set();self.pending=deque();self.dirty=set()
-        self.bank=None;self.dictionary=None;self.managed_name=None
+        self.bank=None;self.dictionary=None;self.activation=None
         self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
     def prepare(self):
         if self.slug=='Bakin':
             # El complemento de proyecto se distribuye por separado. La mera presencia de un archivo no lo activa.
             adapter=Path(__file__).with_name('IATraductoraBakin.cs')
             dst=self.side/adapter.name
-            if not dst.exists():atom(dst,adapter.read_bytes())
             if recognized(self.home/'data',digest) and self.sha==LAUNCHER:
+                import psutil
+                old=self.side.parent/('bakin-juego-'+self.sha[:16])
+                for proc in psutil.process_iter(['name']):
+                    if (proc.info['name'] or '').lower() not in (self.game.name.lower(),'bakinplayer.exe'):continue
+                    try:loc=Path(proc.exe()).resolve()
+                    except (psutil.NoSuchProcess,psutil.ZombieProcess):continue
+                    except psutil.AccessDenied:raise ValueError('BAKIN_CERRAR_JUEGO')
+                    if loc.is_relative_to(self.home) or loc.is_relative_to(old):raise ValueError('BAKIN_CERRAR_JUEGO')
+                self.activation=Activation(self.home,self.side.parent,digest,atom,safe)
+                self.activation.recover()
                 if digest(self.home/'data/bakinplayer.exe.config')!=CONFIG:
-                    self.worker.update(state='unsupported',reason='BAKIN_CONFIG_DISTINTA');return
-                # Ubicación estable entre revisiones del instalador; copia privada del juego y sus partidas.
-                self.copy=self.side.parent/('bakin-juego-'+self.sha[:16])
-                self.worker.update(state='copy',reason='')
-                clone(self.home,self.copy,self.game.name,self.sha)
-                if not recognized(self.copy/'data',digest):raise ValueError('BAKIN_COMPONENTES_COPIA')
-                self.managed_name=bakin_setup(self.home,self.copy,digest,atom,safe)
-                self.procgame=self.copy/self.game.name
+                    self.worker.update(state='unsupported',reason='BAKIN_CONFIG_DISTINTA');self.activation=None;return
+                self.worker.update(state='ordenando',reason='')
+                try:
+                    freed,kept=cleanup(self.home,self.side,self.game,self.sha,digest,safe)
+                    self.worker.update(reclaimed_bytes=freed,preserved_files=kept)
+                except (OSError,ValueError) as e:
+                    self.worker['cleanup_error']='RESPALDO_CONSERVADO'
                 self.dictionary=DictionarySession(self,digest,safe,atom)
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_ESPERANDO_CATALOGO',catalog_status='esperando',managed=True)
             else:
+                if not dst.exists():atom(dst,adapter.read_bytes())
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR')
             return
         if self.slug=='WOLF' and (not (self.home/'Data/BasicData/CommonEvent.dat').is_file() or
@@ -261,7 +271,7 @@ class Adapter:
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch:
                     if self.bridge and not self.live['connected'] and time.monotonic()-self.s.t0>20:
-                        self.worker.update(state='unconfirmed',reason=self.slug.upper()+'_SIN_PUENTE',catalog_status='sin_conexion')
+                        self.worker.update(state='unconfirmed',reason=('BAKIN_CLR_'+('SIN_CATALOGO' if self.worker.get('bridge_boot') else 'SIN_ARRANQUE')) if self.activation else self.slug.upper()+'_SIN_PUENTE',catalog_status='sin_conexion')
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'
                     self.s.done.wait(.065 if self.bridge else .4)
             if warm:self.flush()

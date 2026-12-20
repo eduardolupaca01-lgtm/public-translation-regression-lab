@@ -35,7 +35,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v3.1',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v3.2',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -60,7 +60,7 @@ class Session:
             'OPUS '+o['state']+' · '+w['state'],
             f"Índice {w['indexed']} · En cola {w['pending']}",
             f"Memoria {o['cached']} · Nuevas {o['translated']}",
-            f"En recursos {l['resource_replacements']} · Opciones {l['resource_choices']}",
+            f"En recursos {l['resource_replacements']} · Opciones {l['resource_choices']}" if self.slug!='Bakin' else '',
             f"En motor {l['native_replacements']} · Opciones {l['native_choices']}",
             f"Escenas {w.get('catalog_scripts',0)} · Leídas {w.get('catalog_scanned',0)}" if self.slug=='Bakin' else '', 
             w.get('bridge_error') or w['reason'] or l['last_error']) if t)
@@ -82,15 +82,20 @@ class Session:
         if ad.bridge:
             env['IA_BAKIN_SESSION' if self.slug=='Bakin' else 'IA_JS_SESSION']=str(exchange)
             (exchange/'ia-session-v3').touch()
-        if ad.managed_name:
-            env['APPDOMAIN_MANAGER_ASM']=ad.managed_name
-            env['APPDOMAIN_MANAGER_TYPE']='IA.Bakin.Inicio'
-        args=ad.dictionary.launch(env) if ad.dictionary else [str(ad.procgame)]
-        p=subprocess.Popen(args,cwd=ad.procgame.parent,shell=False,env=env)
+        if ad.activation:
+            for k in ('APPDOMAIN_MANAGER_ASM','APPDOMAIN_MANAGER_TYPE','IA_BAKIN_SESSION'):env.pop(k,None)
+            ad.activation.begin(exchange)
+            self.worker['activation']='config_explicita'
+        try:
+            args=ad.dictionary.launch(env) if ad.dictionary else [str(ad.procgame)]
+            p=subprocess.Popen(args,cwd=ad.procgame.parent,shell=False,env=env)
+        except BaseException:
+            if ad.activation:ad.activation.recover()
+            raise
         self.session.update(pid=p.pid,state='running',private_copy=ad.procgame!=game)
         vivos={psutil.Process(p.pid)};activos={p.pid}
         task=threading.Thread(target=ad.work,daemon=True);task.start()
-        refresh=0;l=self.live
+        refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90
         try:
             while True:
                 win32gui.PumpWaitingMessages()
@@ -117,7 +122,13 @@ class Session:
                                 if not any(str(ad.dictionary.ready).casefold() in a.casefold() for a in child.cmdline() if a.startswith('/TMP=')):continue
                                 vivos.add(child);activos.add(child.pid);self.session['player_ready']=True;break
                             except (OSError,psutil.Error):pass
-                    if not vivos:break
+                    if ad.activation and not config_restored and (exchange/'bridge-boot').is_file():
+                        ad.activation.restore_config();config_restored=True
+                        self.worker['activation']='config_restaurada'
+                    if not vivos:
+                        if ad.dictionary and not self.session.get('player_ready') and time.monotonic()<child_deadline:
+                            self.persist();time.sleep(.1);continue
+                        break
                 try:
                     h=ventana();r=rect(h) if h else None
                     hot=keys.read(panel.hwnd if r else None)
@@ -136,7 +147,13 @@ class Session:
             keys.read(None);self.done.set();panel.hide();task.join(5)
             l['panel_visible']=False;l['badge_visible']=False
             self.session.update(state='exited',exit_code=str(p.poll()))
-            if ad.bridge and not l['connected']:self.worker['reason']=self.slug.upper()+'_SIN_PUENTE'
+            if ad.activation:
+                try:
+                    ad.activation.recover()
+                    self.worker['activation']='restaurada'
+                except (OSError,ValueError):
+                    self.worker['activation']='restauracion_pendiente'
+            if ad.bridge and not l['connected'] and self.worker.get('reason','') in ('','BAKIN_ESPERANDO_CATALOGO'):self.worker['reason']=self.slug.upper()+'_SIN_PUENTE'
             self.persist(True)
 
 def main(args):
