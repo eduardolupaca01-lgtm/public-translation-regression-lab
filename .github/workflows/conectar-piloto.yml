@@ -79,7 +79,7 @@ jobs:
         with:
           api-level: 33
           arch: x86_64
-          target: google_apis
+          target: default
           working-directory: android-local
           script: bash ../conectar/qa/local.sh
       - uses: actions/upload-artifact@v4
@@ -88,6 +88,14 @@ jobs:
           name: Inicio-pruebas
           path: Inicio.png
           retention-days: 14
+      - name: Probar la versión mínima en Android 8
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 26
+          arch: x86
+          target: default
+          working-directory: android-local
+          script: bash ../conectar/qa/local.sh
   windows:
     if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-android]')
     needs: base

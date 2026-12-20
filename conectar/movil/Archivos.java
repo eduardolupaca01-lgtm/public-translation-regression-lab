@@ -56,6 +56,7 @@ final class Archivos {
   for(int i=0;i<names.length;i++)names[i]=partes.get(i).getAbsolutePath().getBytes(StandardCharsets.UTF_8);
   long a=Archive.readNew(),total=0;
   try{
+   Archive.setCharset(a,StandardCharsets.UTF_8.name().getBytes(StandardCharsets.UTF_8));
    Archive.readSupportFormatZip(a);Archive.readSupportFormatRar(a);Archive.readSupportFormatRar5(a);
    if(names.length==1)Archive.readOpenFileName(a,names[0],131072);
    else Archive.readOpenFileNames(a,names,131072);
