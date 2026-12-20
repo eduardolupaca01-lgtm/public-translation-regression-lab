@@ -65,6 +65,11 @@ jobs:
           target: default
           working-directory: conectar/android
           script: bash check.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Inicio-sin-datos
+          path: conectar/android/Inicio.png
+          retention-days: 14
   windows:
     needs: base
     runs-on: windows-2022
@@ -97,6 +102,11 @@ jobs:
           python -m PyInstaller --add-binary "Entry.exe;." --noconfirm --clean --onedir --windowed --name Conectar-PC --collect-all proctap --collect-all ctranslate2 --collect-all sentencepiece pc.py
       - name: Abrir la ventana de práctica, capturarla y verificar recuperación
         run: python smoke.py dist/Conectar-PC/Conectar-PC.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Panel-sin-datos
+          path: conectar/pc/Panel.jpg
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: Conectar-Windows-piloto

@@ -23,6 +23,11 @@ def sample():
     return rows
 
 class Review(unittest.TestCase):
+    def test_process_pcm(self):
+        import struct
+        from session import pcm16
+        self.assertEqual(struct.unpack('<4h',pcm16(struct.pack('<4f',-1.,0.,.5,2.))),(-32767,0,16383,32767))
+        with self.assertRaises(ValueError):pcm16(b'odd')
     def test_review(self):
         self.assertEqual(len(sample()),7)
         with self.assertRaises(ValueError):list(js_fields(b'{"menus":{},"menus":{}}'))

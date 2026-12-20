@@ -145,6 +145,8 @@ class Panel:
             detail+='Copia · '+(str(game.folder) if game.vault else 'Solo guardado del juego')
             if not messagebox.askyesno('Confirma los archivos de confianza',detail+'\n¿Has comprobado la instalación y autorizas este juego?',default='no'):return
         if not messagebox.askyesno('Compartir por Wi-Fi','¿Autorizar '+game.title+' en '+ip+'?\nEl teléfono podrá iniciar, ver y controlar este juego y solicitar copias. Usa solo una red privada.',default='no'):return
+        if self.exe:
+            game.audio_enabled=messagebox.askyesno('Audio del juego','¿Transmitir también el sonido del proceso autorizado? Función experimental.',default='no')
         stamp=self.epoch
         self.s=Server(ip,game,lambda m:self.events.put((stamp,m)))
         qr=qrcode.QRCode(box_size=4,border=4);qr.add_data(self.s.qr);qr.make(fit=True)

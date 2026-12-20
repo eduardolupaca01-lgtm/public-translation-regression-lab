@@ -36,4 +36,22 @@ def probe(exe):
             print('DEMO_CLOSE_RESTORE_OK')
         finally:
             if p.poll() is None:p.terminate()
-if __name__=='__main__':probe(Path(sys.argv[1]).resolve())
+def panel():
+    from pc import Panel,tk
+    from proctap import ProcessAudioCapture,STANDARD_SAMPLE_RATE,STANDARD_CHANNELS
+    import inspect
+    assert (STANDARD_SAMPLE_RATE,STANDARD_CHANNELS)==(48000,2)
+    assert 'on_data' in inspect.signature(ProcessAudioCapture).parameters
+    app=tk.Tk()
+    try:
+        ui=Panel(app)
+        for i in range(20):
+            ui.page(i);app.update()
+            assert not ui.s
+        ui.page(17);app.update();time.sleep(.5)
+        # Authored empty diagnostics page. No device addresses or QR codes.
+        hwnd=game_window(os.getpid(),'Conectar   /   Servidor IA Traductora · Piloto 02')
+        Path('Panel.jpg').write_bytes(frame(hwnd,os.getpid()))
+        print('PANEL_20_OK')
+    finally:app.destroy()
+if __name__=='__main__':probe(Path(sys.argv[1]).resolve());panel()

@@ -17,6 +17,15 @@ public class PilotTest extends Instrumentation {
             Home home=(Home)startActivitySync(intent);
             waitForIdleSync();
             check(home!=null && home.getWindow().getDecorView().isShown());
+            // Blank, pre-pairing UI on a fresh emulator. Never record a session or a QR.
+            runOnMainSync(()->{
+                android.view.View view=home.findViewById(android.R.id.content);
+                android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(view.getWidth(),view.getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
+                view.draw(new android.graphics.Canvas(image));
+                try(java.io.OutputStream file=home.openFileOutput("inicio.png",0)){
+                    image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,file);
+                }catch(Exception e){throw new AssertionError(e);}
+            });
             String qr=new String(Base64.decode(args.getString("pilot"),Base64.DEFAULT),StandardCharsets.UTF_8);
             JSONObject tampered=new JSONObject(qr).put("pin",new String(new char[64]).replace((char)0,'0'));
             boolean blocked=false;

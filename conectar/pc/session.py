@@ -5,6 +5,12 @@ from collections import deque
 from core import Vault,ordinary,digest,small,require,sha,b64,pack
 from profiles import ENTRY
 
+def pcm16(buf):
+    import array,math
+    require(len(buf)%8==0,'AUDIO_NO_VALIDO')
+    return array.array('h',(int(max(-1,min(1,x))*32767) if math.isfinite(x) else 0
+                            for x in array.array('f',buf))).tobytes()
+
 def verify(exe):
     ordinary(exe)
     require(exe.name==ENTRY[15],'SELECCIONA_TYRANO_IA')
@@ -174,13 +180,13 @@ class Game:
                                 '\nSe conservará el estado anterior en el equipo.') and not self.revoked
         self.vault.restore(data,ask)
     def start(self):
-        if self.current():return
         require(not self.revoked,'REVOCADO')
+        if not self.demo:require(sha(pack(verify(self.exe)[2]))==self.registered,'VOLVER_A_REGISTRAR')
+        if self.current():return
         if self.demo:
             args=[sys.executable]+([] if getattr(sys,'frozen',False) else [str(Path(__file__).with_name('pc.py'))])+['--demo']
         else:
             require(not list(processes([self.exe])),'INICIO_EN_CURSO')
-            require(sha(pack(verify(self.exe)[2]))==self.registered,'VOLVER_A_REGISTRAR')
             args=[str(self.exe)]
         require(not self.revoked,'REVOCADO')
         self.proc=subprocess.Popen(args,cwd=self.local if self.demo else self.exe.parent,shell=False)
@@ -193,15 +199,14 @@ class Game:
         self.audio='En espera'
     def listen(self,pid):
         if self.demo or self.tap or self.audio=='Sin audio de proceso':return
+        if not getattr(self,'audio_enabled',False):self.audio='Desactivado';return
         try:
-            from proctap import ProcTap,StreamConfig
-            def callback(buf,frames):
-                if len(buf)==frames*8:
-                    import array
-                    samples=array.array('f',buf)
-                    self.pcm.append(array.array('h',(int(max(-1,min(1,x))*32767) for x in samples)).tobytes())
-                elif len(buf)==frames*4:self.pcm.append(bytes(buf))
-            self.tap=ProcTap(pid,StreamConfig(),on_data=callback)
+            from proctap import ProcessAudioCapture,STANDARD_SAMPLE_RATE,STANDARD_CHANNELS
+            require(STANDARD_SAMPLE_RATE==48000 and STANDARD_CHANNELS==2)
+            def callback(buf,_frames):
+                if not self.revoked and self.tap is tap:self.pcm.append(pcm16(buf))
+            tap=ProcessAudioCapture(pid,on_data=callback)
+            self.tap=tap
             self.tap.start()
             self.audio='Captura solicitada'
         except Exception:
