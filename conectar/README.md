@@ -1,46 +1,68 @@
-# Conectar · piloto 02
+# Servidor y Conectar · prueba local con 20 perfiles
 
-Esta rama de pruebas añade un cliente Android y un panel opcional de Windows. El servidor de referencia permanece en la revisión `3d9515c9cef2f06a1f7d2d26ba0410f8445600b8`. Los archivos de juegos, partidas y modelos quedan en la PC.
+Se distribuyen dos archivos cifrados en GitHub Actions, uno para Windows y otro para Android. El Servidor instala y diagnostica. Una vez instalado el juego se puede cerrar el Servidor. Conectar contiene una adaptación de Winlator para ejecutar el lanzador en el propio teléfono. La modalidad local sustituye al ensayo anterior de transmisión por red. Las fuentes de ese ensayo siguen en el historial y las carpetas de referencia. Esta compilación no genera Conectar-PC, no solicita un QR y no usa una cuenta remota.
 
-## Prueba inicial
+## Instalación en una copia de prueba
 
-1. Extrae por completo el artefacto Windows x64. Mantén `Conectar-PC.exe` y `_internal` juntos. El APK de depuración requiere Android 10 o posterior. La firma temporal puede cambiar entre compilaciones.
-2. En una red privada de confianza, abre **Vincular Android → Usar práctica**, selecciona la IPv4 que comparte red con el teléfono y activa el QR. Comprueba el juego y la carpeta en Windows. Evita exponer el servicio a Internet.
-3. En Conectar, escanea el QR y entra en **Juegos → Iniciar o continuar**. Deja la ventana del juego visible y en primer plano. Toca para hacer clic, mantén pulsado para el clic derecho o utiliza los controles. F10 envía esa tecla al juego. El sistema puede denegar entradas o devolver una imagen negra en ciertos motores.
-4. Avanza, guarda en el juego y pulsa **Salir** en el teléfono. Esto conserva la ejecución de Windows. Al volver a entrar, comprueba el mismo progreso. Usa **Solicitar cierre en la PC** y confirma allí. Espera a que termine el proceso antes de exportar.
-5. En **Partidas** exporta un .cns, cambia el paso guardado y cierra otra vez. Importa la copia y confirma en Windows. Vuelve a abrir y comprueba el paso. Para terminar el acceso usa **Revocar** en la PC, incluso si ya desvinculaste el teléfono.
+1. En Windows x64 extrae el ZIP de Actions y después **Servidor.7z** con la contraseña configurada. Abre **Servidor.exe**. Los nombres de las acciones de RPG y sus opciones de copias se conservan.
+2. Elige el motor que corresponde, selecciona el EXE original con el juego cerrado y usa la acción de instalación. Si el registro dice que el archivo de entrada ya existe, el instalador lo conserva. Usa **Estado / Diagnóstico** y **Copiar diagnóstico** para revisar el resultado antes de jugar. El estado de instalación no acredita una sesión de traducción.
+3. Prueba el lanzador de la tabla con el Servidor cerrado. En WEB y en los perfiles RPG que crean copias, trabaja en la carpeta resultante. No mezcles el original y dos versiones en un mismo archivo.
+4. Exporta una copia de tus partidas. Cierra el juego y comprime la **carpeta completa con el nombre del título**, su IA.exe, el EXE original cuando corresponda, sus datos y los recursos de IA. Conserva archivos ocultos y directorios. Usa ZIP o RAR sin contraseña. No incluyas archivos personales, claves de distribución ni juegos ajenos. Una instalación con rutas absolutas o licencias vinculadas al equipo podría requerir otra preparación.
+5. En el teléfono, extrae el ZIP de Actions y después **Conectar.7z**. Instala **Conectar.apk**. El APK es de prueba. Se identifica como pe.conectar.local y tiene un certificado de desarrollo. No desinstales una versión con datos sin exportar antes las partidas. La distribución estable requiere conservar una clave de firma propia en un almacén protegido.
+6. En **Importar ZIP o RAR**, elige el archivo. Para un RAR dividido selecciona todas las partes numeradas en la misma operación. Espera la validación y pulsa el nombre del IA.exe. Confirma solo juegos propios o de fuentes de confianza. La firma PE y el nombre de archivo identifican un formato, no garantizan la seguridad del juego.
+7. En Android ARM64 se prepara un entorno de Windows por copia. En el menú lateral del juego están los controles de entrada, el teclado y las acciones F10 y F9. Algunas ventanas a pantalla completa, tecnologías gráficas, motores y versiones de .NET o WebView2 podrían ser incompatibles. El estado «Inicio solicitado» no indica que OPUS esté conectado.
 
-## Juegos autorizados
+## Qué se ejecuta
 
-Empieza con una copia de prueba y usa el diagnóstico del Servidor original. Solo registra ejecutables de origen confiable. Un recibo local y su huella detectan cambios respecto al registro, pero no acreditan al distribuidor. Se registra un juego en cada sesión.
+| N.º | Motor | Entrada del juego | Comportamiento |
+|---|---|---|---|
+| 01 | Ren’Py | RenPy IA.exe | Arranque ordinario o perfil clásico con los archivos propios verificados |
+| 02 | RPG Maker | RPG IA.exe | EXE de la instalación o de la copia aprobada por su subperfil, incluidos XP, VX Ace y las rutas MV/MZ |
+| 03 | WEB | Jugar-IA.exe | Anfitrión de la copia de WEB |
+| 04 | Godot | Godot IA.exe | EXE con el complemento o arranque anterior verificado de 1.x y 2.x. Un proyecto sin EXE requiere una exportación para Windows |
+| 05 | Unity | Unity IA.exe | EXE con el perfil que admite el instalador existente |
+| 06 | Flash | Flash IA.exe | Lanzador existente |
+| 07 | SRPG Studio | SRPG IA.exe | Ruta LIVE existente |
+| 08 | SIGLUS | SIGLUS IA.exe | Proceso de traducción dedicado |
+| 09 | Visual Novel Maker | Visual Novel IA.exe | Puente propio |
+| 10 | BGI | BGI IA.exe | Adaptador de dibujo existente |
+| 11 | SoftPAL | SoftPAL IA.exe | Adaptador existente |
+| 12 | CatSystem2 | CatSystem2 IA.exe | Adaptador existente |
+| 13 | QLIE | QLIE IA.exe | Adaptador existente |
+| 14 | MAGES | MAGES IA.exe | Conserva la secuencia del lanzador del proveedor |
+| 15 | RealLive | REALLIVE IA.exe | Adaptador existente |
+| 16 | Tyrano | TYRANO IA.exe | Anfitrión y datos privados del perfil |
+| 17 | NeXAS | NeXAS IA.exe | Perfil 1.05 del paquete de referencia |
+| 18 | WOLF RPG Editor | WOLF RPG IA.exe | Piloto visual para datos sueltos o empaquetados con firma reconocida |
+| 19 | RPG Developer Bakin | RPG Bakin IA.exe | Piloto visual para data/bakinengine.dll y data/data.rbpack con cabecera BKNPAK 1 |
+| 20 | JavaScript | JavaScript IA.exe | Piloto visual para EXE NW.js o Electron con archivos reconocidos. Un HTML suelto se revisa en WEB |
 
-* Ren’Py moderno, RPG Maker MV/MZ, Godot con PCK integrado y Unity RA08 Mono ofrecen una entrada opcional por usuario. Se crea después de instalar la IA desde el perfil correspondiente. Las entradas y recibos están en `%LOCALAPPDATA%\ConectarPiloto\entradas`. Al cambiar el juego, conserva aparte la entrada anterior y su .cnr antes de crear otra.
-* WEB conserva su copia jugable. SIGLUS, Visual Novel, BGI, SoftPAL, CatSystem2, QLIE, MAGES, RealLive y NeXAS leen el recibo de su instalador. Para Flash y SRPG selecciona también el ejecutable que posee la ventana. La selección queda limitada al directorio del juego. Tyrano v4 valida el lanzador público y la copia privada. Un perfil sin coincidencia se detiene.
-* El botón **Abrir sección en Servidor.exe** requiere el servidor de referencia original. El panel no modifica su selector. Los nuevos perfiles aparecen bajo SRPG en el panel adicional.
-* WOLF RPG lee 101 y 102 en variantes admitidas de mapas y eventos comunes sueltos. Bakin trabaja con una selección explícita de filas de diálogo en la primera hoja XLSX de un autor. Phaser 3 local busca secciones dialogue, choices, menus y descriptions en archivos en.json o ja.json de i18n o locales, también bajo assets. La vista previa usa hasta doce candidatos y los modelos del Servidor verificado en memoria. No instala ni escribe en el juego. F10 alterna el informe del panel. Una vista previa no acredita integración jugable.
+Conectar compara los nombres sin distinguir mayúsculas, verifica la cabecera PE y exige una sola entrada reconocida por archivo. Las versiones antiguas con nombres distintos pueden requerir una instalación nueva sobre una copia limpia. Seleccionar el perfil equivocado puede impedir el inicio. Esta lista describe el contrato de entrada y no certifica que los 20 motores funcionen en Android.
 
-## Contrato de sesión v1
+## Traducción y diagnóstico
 
-TCP en una IPv4 privada elegida en Windows y puerto efímero. TLS 1.3 con verificación por huella SHA-256 del certificado presentado en el QR. El código de un uso caduca en 180 segundos. El token de sesión en memoria dura hasta dos horas. Los mensajes son JSON UTF-8 precedidos por tamaño de cuatro bytes en orden de red. El primer mensaje incluye v y auth. Windows devuelve el token y los datos del juego. El cliente reintenta la conexión al interrumpirse. El QR se trata como un secreto.
+- Los motores existentes conservan los recursos de la [compilación de referencia](https://github.com/eduardolupaca01-lgtm/public-translation-regression-lab/actions/runs/50458357554). El instalador se recompila en una copia temporal. La compilación comprueba el archivo y el EXE de referencia, el catálogo Unity, cada entrada del manifiesto y la huella del bloque de recursos anexado.
+- Los modelos OPUS EN→ES y JA→ES son comunes. El trabajador de 16 motores emplea CTranslate2 4.6.0. SIGLUS tiene un trabajador dedicado con 4.8.3. Los modos de extracción, segmentación de frases, comillas y presentación cambian por adaptador. No se intercambiaron modelos ni se extendió una regla global.
+- Los tres pilotos capturan únicamente la ventana activa que pertenece al juego iniciado o a procesos hijos dentro del directorio. Usan RapidOCR y OPUS con caché de sesión. Filtran símbolos de código, plantillas y cambios numéricos. Al leer píxeles no escriben en scripts, tablas de eventos ni archivos empaquetados. La lectura visual puede confundir nombres, cortarse o no obtener una imagen en renderizadores acelerados. El reconocimiento japonés requiere más pruebas.
+- **F10** abre o cierra el diagnóstico del piloto, con conteos de lectura y traducción. **F9** oculta o muestra el texto superpuesto. La superposición puede tapar contenido y no equivale a sustitución nativa. Los perfiles anteriores conservan su diagnóstico particular. En algunas variantes RPG la consulta sigue en el Servidor. El último estado de los pilotos se encuentra en la carpeta de la IA, archivo estado.txt.
 
-| Operación | Efecto |
-| --- | --- |
-| start, status | Abrir el registro autorizado o continuar el proceso. Consultar estado. |
-| frame | JPEG de ventana y, si se autoriza y está disponible, PCM estéreo de 48 kHz y 16 bits. |
-| input | Flechas, Intro, Escape, F10 y clics normalizados dentro de la ventana activa. |
-| detach, close | Dejar la vista o solicitar cierre normal con confirmación en la PC. |
-| export, import | Copia cifrada en base64. Importar requiere un segundo mensaje con los datos y confirmación local. |
+## Partidas y recuperación
 
-La llamada ordinaria tiene un límite de 4096 bytes. Los mensajes de datos tienen un máximo de 24 MiB. Ninguna operación acepta una ruta o un comando del teléfono. La red arranca apagada. El audio de proceso es opcional y experimental.
+Guarda desde el menú del juego y sal de la sesión antes de usar **Partidas y diagnóstico**. El botón **Exportar partidas** guarda un ZIP con un manifiesto y huellas SHA-256 de las partidas reconocidas. El ZIP de partidas contiene datos personales sin contraseña. Guárdalo en un lugar privado.
 
-## Recuperación y retirada
+Importa la nueva copia como otro juego y haz un primer guardado para que se creen las carpetas necesarias. Usa **Importar partidas de otra versión** solo si el título y el formato son compatibles. Se comprueban motor, nombre normalizado, rutas, límites y huellas. Dos ediciones con el mismo nombre pueden usar formatos diferentes. Conserva la primera copia hasta cargar el guardado y comprobar el progreso. **Recuperar respaldo previo** repone los archivos anteriores de la última copia automática disponible.
 
-Se respaldan carpetas completas reconocidas de práctica, game/saves de Ren’Py, save o www/save de RPG Maker y Local Storage de perfiles WEB y Tyrano compatibles. El uso de IndexedDB, AppData alternativo o guardado externo puede dejar partidas fuera. Verifica primero una ranura desechable. Al detectar un archivo inesperado la copia queda bloqueada. Límite de 12 MiB de contenido y 512 entradas. Vuelve a vincular después de crear la primera partida si la carpeta no existía.
+Se cubren algunos archivos de guardado bajo la carpeta del juego, como game/saves, save, www/save y SAVEDATA. Las partidas de AppData, del registro, de un perfil WebView, de la nube o con formatos ajenos a la lista de extensiones pueden quedar en el dispositivo. Una exportación parcial no garantiza que se hayan rescatado todos los datos. No retires una copia sin comprobar el respaldo.
 
-El manifiesto incluye fecha, perfil, identidad, edición y huellas de archivo. El cifrado AES-GCM usa una clave local protegida por DPAPI. Conserva `cuenta.dpapi` y la misma cuenta y equipo. Se exige el mismo directorio y, para WebView2, origen y puerto. Una edición distinta requiere confirmación. No se garantiza conversión de formatos ni traslado de PC. Cada recuperación compara el estado antes y después y conserva una carpeta hermana `conectar-anterior-*`. Si falla la verificación se intenta revertir el cambio. Con el juego cerrado, aparta la carpeta actual y devuelve a la anterior el nombre original para una reversión manual.
+En Windows usa la restauración propia del motor donde exista. En los tres pilotos, cierra el juego y aparta únicamente el IA.exe creado y su carpeta IA Traductora del mismo motor, después de conservar las partidas. El servidor de prueba no reescribe los archivos de esos tres juegos. En caso de duda conserva la copia original de todo el directorio.
 
-Revoca la red y cierra el panel. Retira solo el complemento y sus entradas, conservando la clave y copias mientras las necesites. Usa la restauración propia del Servidor para cada instalación anterior. No borres directorios del juego.
+## Pruebas y distribución
 
-## Repetición y límites
+La contraseña de cada 7z procede del secreto EDUARDO_RPG_SOURCE_TOKEN. Este nombre identifica una configuración de Actions. No se incorpora su valor al código, al APK ni al juego. La autorización actual cubre la rama de pruebas y sus artefactos temporales. No hay una publicación estable.
 
-El flujo `.github/workflows/conectar-piloto.yml` comprueba aislamiento, pruebas de unidad, registro con ventanas propias, APK, emulador, instalación de un proyecto Tyrano neutral y revisión OPUS. El trabajo de integración requiere que el artefacto de referencia 50458357554 siga disponible y que el repositorio tenga configurado el acceso habitual al paquete. Ningún recurso de ese artefacto forma parte de las descargas nuevas. La aprobación sigue pendiente de pruebas jugables por edición, móvil físico, audio y restauración efectiva de las ranuras reales.
+- [Integración del Servidor](integrado/integrar.py) y [pruebas del paquete](integrado/verificar_test.go).
+- [Integración de Conectar](movil/integrar.py), [lector y partidas](movil/Archivos.java) y [pruebas Android](qa/LocalTest.java).
+- [Flujo reproducible](../.github/workflows/conectar-piloto.yml). Para reproducirlo se necesita acceso al artefacto de referencia y a la contraseña ya configurada.
+- [Winlator 11.3 y licencia LGPL 2.1](https://github.com/brunodev85/winlator-app/tree/dce5d3f6486ad36981ec0d74e780f99e5a0a4530). La adaptación de Winlator está en movil y se distribuye bajo la misma licencia. Incluye componentes de terceros como Wine, Box64, Mesa y DXVK con sus propias licencias. [libarchive para Android](https://github.com/zhanghai/libarchive-android/tree/v1.1.6).
+- Referencias de formato y lectura [NW.js](https://docs.nwjs.io/For%20Users/Package%20and%20Distribute/), [Phaser](https://docs.phaser.io/phaser/concepts/loader/cache), [Bakin](https://rpgbakin.com/en/products/localization-toolkit/) y [RapidOCR](https://pypi.org/project/rapidocr-onnxruntime/1.4.4/).
+

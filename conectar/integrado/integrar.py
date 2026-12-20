@@ -69,8 +69,10 @@ def build():
     catalog=read_experimental_catalog(dst.parent)
     with zipfile.ZipFile(base) as z:
         m=json.loads(z.read('manifest.json'))['files']
-        print('ARCHIVOS_ORIGINALES',len(m),'PERFILES',len(catalog),flush=True)
-        if len(m)+1!=len(z.infolist()) or len(catalog)!=2:raise ValueError("IA_MANIFIESTO_ORIGINAL")
+        print('ARCHIVOS_ORIGINALES',len(m),flush=True)
+        if set(m)|{"manifest.json"}!=set(z.namelist()) or len(m)+1!=len(z.infolist()):raise ValueError("IA_MANIFIESTO_ORIGINAL")
+        # read_experimental_catalog ya valida el esquema, las arquitecturas y el tamaño.
+        if {"unity-ra/"+item['ID']+'.zip' for item in catalog}!={n for n in m if n.startswith("unity-ra/")}:raise ValueError("IA_PERFILES_DISTINTOS")
         for item in catalog:
             member='unity-ra/'+item['ID']+'.zip'
             with z.open(member) as stream:
