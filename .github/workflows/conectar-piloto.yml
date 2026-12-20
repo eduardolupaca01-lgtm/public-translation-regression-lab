@@ -99,3 +99,56 @@ jobs:
           path: conectar/pc/dist/Conectar-PC/
           if-no-files-found: error
           retention-days: 14
+  tyrano:
+    if: github.ref == 'refs/heads/dev/conectar-piloto-20261220'
+    needs: base
+    runs-on: windows-2022
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Obtener exclusivamente la referencia de 17 motores
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50458357554 --name Servidor-Windows-x64-NEXAS-17 --dir "$env:RUNNER_TEMP/ref"
+          if ((Get-FileHash "$env:RUNNER_TEMP/ref/Servidor.7z").Hash -ne 'e894c74a0c2530e71ec41c77563ef9b5ea7de9ca53a3b758740e90e40de8a1af') { throw "archive" }
+      - name: Verificar ejecutable dentro del entorno temporal
+        env:
+          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:IA_PASSWORD)) { throw "locked" }
+          & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$env:RUNNER_TEMP/ref" -y "$env:RUNNER_TEMP/ref/Servidor.7z" Servidor.exe | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "archive" }
+          $exe = "$env:RUNNER_TEMP/ref/Servidor.exe"
+          if ((Get-FileHash $exe).Hash -ne '371a7008581ca712b42a2f1ac669ac8d2af8534ec924ea507b10d2d295384cd8') { throw "binary" }
+          "CN_SERVER=$exe" >> $env:GITHUB_ENV
+          "CN_DATA=$env:RUNNER_TEMP/neutral" >> $env:GITHUB_ENV
+          Write-Output "VERIFIED_BASE_17"
+      - name: Probar el instalador auténtico sobre datos neutrales
+        working-directory: servidor_v2
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install fonttools==4.58.5 cryptography==46.0.5 pywin32==311 pillow==11.3.0 psutil==7.1.3
+          python tools/apply_flash_ra16.py
+          foreach($name in @("visual_novel","bgi","softpal","catsystem2","qlie","mages","reallive","nexas")){
+            python "tools/apply_${name}_worker.py"
+            python "tools/apply_${name}_pack.py"
+          }
+          python tools/apply_engine_compatibility.py
+          python tools/flash_ra_glyph_build.py
+          Copy-Item ../conectar/qa/conectar_test.go cmd/servidor/conectar_test.go
+          go test ./cmd/servidor -run '^TestConectarProfile$' -v -count=1
+      - name: Verificar el host de Windows, OPUS y la recuperación
+        run: python conectar/pc/real_host.py
