@@ -41,6 +41,20 @@ func cnEntrada(game string,i int,legacy,retirar bool)string{
  x:=entradaIA{Juego:base,Perfil:"original",Motor:name,Huella:cnHuella(game)}
  if x.Huella==""{return "IA_ENTRADA_ORIGINAL_NO_VERIFICADO"}
  dst:=filepath.Join(dir,name+" IA.exe")
+ if retirar{
+  st,e:=os.Lstat(dst);if e!=nil{return "IA_ENTRADA_AUSENTE"}
+  if !st.Mode().IsRegular()||st.Size()>int64(len(inicioIA)+8204)||st.Size()<=int64(len(inicioIA)+12){return "IA_ENTRADA_EXISTENTE_CONSERVADA"}
+  b,e:=os.ReadFile(dst);var v entradaIA
+  if e!=nil||len(b)<=len(inicioIA)+12||json.Unmarshal(b[len(inicioIA):len(b)-12],&v)!=nil||v.Motor!=name||v.Juego!=x.Juego||v.Huella!=x.Huella||!bytes.Equal(b,cnBytes(v)){return "IA_ENTRADA_EXISTENTE_CONSERVADA"}
+  if os.Remove(dst)!=nil{return "IA_ENTRADA_NO_RETIRADA"};return "IA_ENTRADA_RETIRADA"
+ }
+ if i==0{
+  if d,e:=detectRenpy(game);e==nil&&renpyNeedsLegacyStart(d){
+   if _,e=renpyLaunchCommand(game);e!=nil{return "IA_RENPY_VERIFICAR_INICIO"}
+   x.Perfil="classic";x.Pack,e=filepath.Rel(dir,d.gameDir());if e!=nil||!filepath.IsLocal(x.Pack){return "IA_RENPY_RUTA_NO_LOCAL"}
+   x.Aux=hash(renpyClassicEntry);x.Puente=hash(renpyClassicStart);x.Ajustes=hash(renpyClassicClient)
+  }
+ }
  if legacy&&i==3{
   x.Perfil="legacy";x.Aux=cnHuella(filepath.Join(dir,godotSide,"engine","IATraductora.exe"));x.Puente=cnHuella(filepath.Join(dir,godotHook,"bridge.gd"));x.Ajustes=cnHuella(filepath.Join(dir,"override.cfg"))
   if x.Aux==""||x.Puente==""||x.Ajustes==""{return "IA_GODOT_REVISAR_LEGACY"}
@@ -48,9 +62,9 @@ func cnEntrada(game string,i int,legacy,retirar bool)string{
  data:=cnBytes(x)
  if _,e:=os.Lstat(dst);e==nil{
   if cnHuella(dst)!=hash(data){return "IA_ENTRADA_EXISTENTE_CONSERVADA"}
-  if retirar{if os.Remove(dst)!=nil{return "IA_ENTRADA_NO_RETIRADA"};return "IA_ENTRADA_RETIRADA"}
+
  }else{
-  if retirar{return "IA_ENTRADA_AUSENTE"}
+
   if cnEscribe(dst,data)!=nil{return "IA_ENTRADA_NO_CREADA"}
  }
  return "IA_ENTRADA_LISTA · "+filepath.Base(dst)

@@ -57,18 +57,26 @@ def build():
         off=base.stat().st_size-size-56
         f.seek(0);bootstrap=f.read(off)
     # Recuperar el catálogo original íntegro con sus hashes de evidencia.
-    catalogs=re.findall(rb'\[\{"ArchiveSHA256":"[a-f0-9]{64}","Arch":[^\x00\n\]]{80,1900}\}\]',bootstrap)
-    if not catalogs:
-        catalogs=[m.group() for m in re.finditer(rb'\[\{"Arch":"x(?:86|64)","ArchiveSHA256":[^\x00\n\]]{80,1900}\}\]',bootstrap)]
-    assert len(set(catalogs))==1,('CATALOGO_UNITY',len(catalogs))
-    catalog=json.loads(catalogs[0])
+    sys.path.insert(0,str(Path('tools').resolve()))
+    from unity_ra_experimental import read_experimental_catalog
+    key=b'[{"Arch":"x86","ArchiveSHA256":'
+    if bootstrap.count(key)!=1: raise ValueError("IA_DELIVERY_CATALOG_COUNT")
+    start=bootstrap.index(key)
+    end=bootstrap.index(b"]\n",start,start+4096)
+    dst=Path("unity_ra/experimental_profiles.json")
+    if json.loads(dst.read_bytes())!=[]:raise ValueError("IA_CATALOGO_YA_PRESENTE")
+    dst.write_bytes(bootstrap[start:end+2])
+    catalog=read_experimental_catalog(dst.parent)
     with zipfile.ZipFile(base) as z:
         m=json.loads(z.read('manifest.json'))['files']
-        assert len(m)==225 and len(catalog)==2
+        print('ARCHIVOS_ORIGINALES',len(m),'PERFILES',len(catalog),flush=True)
+        if len(m)+1!=len(z.infolist()) or len(catalog)!=2:raise ValueError("IA_MANIFIESTO_ORIGINAL")
         for item in catalog:
-            assert item['ArchiveSHA256']==m['unity-ra/'+item['ID']+'.zip']
+            member='unity-ra/'+item['ID']+'.zip'
+            with z.open(member) as stream:
+                if item['ArchiveSHA256']!=m[member] or hashlib.file_digest(stream,"sha256").hexdigest()!=m[member]:
+                    raise ValueError("IA_ARCHIVO_UNITY")
         pin=m['IATraductora.exe']
-    Path('unity_ra/experimental_profiles.json').write_bytes(catalogs[0]+b'\n')
     print('CATALOGO_UNITY_ORIGINAL_OK',flush=True)
     run('go','build','-trimpath','-ldflags','-H=windowsgui -s -w','-o',ui/'inicio.bin',src/'lanzador.go')
     shutil.copyfile(src/'dist/Lectura.exe',ui/'lectura.bin')
@@ -80,7 +88,7 @@ def build():
     with dest.open('rb') as f:
         f.seek(-size-56,2);assert hashlib.sha256(f.read(size)).digest()==digest
     run(dest,'--unity-ra-package-audit','--package',dest)
-    print('PAQUETE_225_IDENTICO_AUDITADO',flush=True)
+    print('PAQUETE_IDENTICO_AUDITADO',flush=True)
     os.environ['CN_FINAL']=str(dest)
     shutil.copyfile(src/'verificar_test.go',ui/'conectar20_test.go')
     run('go','test','./cmd/servidor','-run','^TestIntegrado20','-count=1','-v')

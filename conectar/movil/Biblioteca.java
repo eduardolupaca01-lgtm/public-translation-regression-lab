@@ -71,10 +71,14 @@ public final class Biblioteca extends AppCompatActivity {
  }
  private void opciones(File f){
   activo=f;
-  new AlertDialog.Builder(this).setTitle(f.getName()).setItems(new String[]{"Exportar partidas","Importar partidas de otra versión","Copiar diagnóstico","Quitar esta copia"},(d,i)->{
+  new AlertDialog.Builder(this).setTitle(f.getName()).setItems(new String[]{"Exportar partidas","Importar partidas de otra versión","Copiar diagnóstico","Recuperar respaldo previo","Quitar esta copia"},(d,i)->{
    if(i==0)elige(2);else if(i==1)confirma("Usa una copia del mismo título y motor. Se sustituirán los archivos del mismo nombre. Exporta primero tu progreso.",()->elige(3));
    else if(i==2){String info="Conectar local · API "+Build.VERSION.SDK_INT+" · "+Build.SUPPORTED_ABIS[0]+"\n"+f.getName()+" · perfil "+(motor(f.getName())+1)+"\n"+db.getString("estado","Sin inicio registrado")+"\nPara comprobar OPUS pulsa F10 dentro del juego si lo admite.";
     ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Conectar",info));aviso.setText(info);}
+   else if(i==3)confirma("Se restaurarán los archivos del respaldo automático más reciente de esta copia.",()->tarea(()->{
+    File copia=new File(getFilesDir(),id(f)+".prev.zip");exige(copia.isFile(),"Aún no hay respaldo previo para esta copia.");
+    try(InputStream in=new FileInputStream(copia)){importa(f.getParentFile(),in,motor(f.getName()),new File(getFilesDir(),"recuperacion/"+UUID.randomUUID()));}
+    return "Respaldo recuperado."; }));
    else confirma("Se quitará esta versión con sus partidas de la carpeta del juego. Exporta antes de continuar.",()->tarea(()->{
     String id=id(f);borra(new File(raiz,id));db.edit().remove(id).commit();return "Copia retirada."; }));
   }).show();
@@ -91,6 +95,10 @@ public final class Biblioteca extends AppCompatActivity {
   if(code==1){recibe(data);return;}
   File f=activo;Uri u=data.getData();if(f==null||u==null||!"content".equals(u.getScheme()))return;
   tarea(()->{if(code==2){try(OutputStream out=getContentResolver().openOutputStream(u,"wt")){exporta(f.getParentFile(),out,motor(f.getName()));}return "Partidas exportadas.";}
+   File prev=new File(getFilesDir(),id(f)+".prev.zip"),tmp=new File(getFilesDir(),id(f)+".tmp");
+   try(OutputStream out=new FileOutputStream(tmp)){exporta(f.getParentFile(),out,motor(f.getName()));}
+   catch(IOException err){if(!String.valueOf(err.getMessage()).startsWith("Sin partidas"))throw err;tmp.delete();}
+   if(tmp.exists())java.nio.file.Files.move(tmp.toPath(),prev.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
    try(InputStream in=getContentResolver().openInputStream(u)){importa(f.getParentFile(),in,motor(f.getName()),new File(getFilesDir(),"recuperacion/"+UUID.randomUUID()));}return "Partidas importadas. Comprueba la carga dentro del juego.";});
  }
  private void tarea(Callable<String> task){

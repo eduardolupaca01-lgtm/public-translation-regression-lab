@@ -37,6 +37,17 @@ func iniciar()error{
  dir:=filepath.Dir(self);game:=filepath.Join(dir,c.Juego)
  if !comprobar(game,c.Huella){return errors.New("IA_JUEGO_CAMBIADO. Vuelve a instalar la IA para esta versión.")}
  cmd:=exec.Command(game);cmd.Dir=dir
+ if c.Perfil=="classic"{
+  side:=filepath.Join(dir,"IA Traductora RenPy");entry:=filepath.Join(side,"classic_entry.py")
+  if !filepath.IsLocal(c.Pack)||!comprobar(entry,c.Aux)||!comprobar(filepath.Join(side,"classic_start.py"),c.Puente)||!comprobar(filepath.Join(side,"client.py"),c.Ajustes){return errors.New("IA_RENPY_VERIFICAR_CLASICO")}
+  cmd=exec.Command(game,"--python",entry);cmd.Dir=dir
+  for _,v:=range os.Environ(){
+   k:=strings.ToUpper(strings.SplitN(v,"=",2)[0])
+   if !strings.HasPrefix(k,"IA_RENPY_CLASSIC_")&&k!="PYTHONHOME"&&k!="PYTHONPATH"{cmd.Env=append(cmd.Env,v)}
+  }
+  cmd.Env=append(cmd.Env,"IA_RENPY_CLASSIC_ROOT="+dir,"IA_RENPY_CLASSIC_GAME="+filepath.Join(dir,c.Pack))
+  return cmd.Run()
+ }
  if c.Perfil=="legacy"{
   side:=filepath.Join(dir,"IA Traductora Godot");worker:=filepath.Join(side,"engine","IATraductora.exe")
   if !comprobar(worker,c.Aux)||!comprobar(filepath.Join(dir,"override.cfg"),c.Ajustes)||!comprobar(filepath.Join(dir,"ia_godot_bridge","bridge.gd"),c.Puente){return errors.New("IA_GODOT_REVISAR_INSTALACION")}

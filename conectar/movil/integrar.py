@@ -62,3 +62,17 @@ test=Path('app/src/androidTest/java/com/winlator')
 test.mkdir(exist_ok=True,parents=True)
 shutil.copy(src.parent/'qa/LocalTest.java',test/'LocalTest.java')
 patch(g,"minSdkVersion 26","minSdkVersion 26\n        testInstrumentationRunner 'com.winlator.LocalTest'")
+display=j/'XServerDisplayActivity.java'
+patch(display,'Menu menu = navigationView.getMenu();','''Menu menu = navigationView.getMenu();
+        menu.add(0, 902010, 0, "IA · Diagnóstico F10");
+        menu.add(0, 902009, 1, "IA · Texto F9");''')
+patch(display,'case R.id.menu_item_keyboard:', '''case 902010:
+            case 902009:
+                final com.winlator.xserver.XKeycode cnKey = item.getItemId() == 902010 ? com.winlator.xserver.XKeycode.KEY_F10 : com.winlator.xserver.XKeycode.KEY_F9;
+                drawerLayout.closeDrawers();
+                drawerLayout.postDelayed(() -> {
+                    xServer.injectKeyPress(cnKey);
+                    drawerLayout.postDelayed(() -> xServer.injectKeyRelease(cnKey), 180);
+                }, 290);
+                break;
+            case R.id.menu_item_keyboard:''')

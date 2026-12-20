@@ -149,6 +149,8 @@ jobs:
       - name: Integrar en Servidor y validar el paquete y los lanzadores
         working-directory: servidor_v2
         run: python ../conectar/integrado/integrar.py
+      - name: Abrir el Servidor integrado y recorrer sus veinte botones
+        run: python conectar/qa/ventana.py
       - name: Proteger la compilación de prueba
         env:
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}

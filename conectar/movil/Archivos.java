@@ -86,36 +86,68 @@ final class Archivos {
       || n.matches("(?i)(?:save|savedata|data/save)/(?:save|file|slot|auto|quick)[-_0-9]{1,32}\\.dat")
       || n.matches("(?i)game/saves/(?:persistent|[-a-z0-9_ .]{1,100}\\.save)");
  }
+ static String hash(File f)throws Exception{
+  java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
+  try(InputStream in=new FileInputStream(f)){
+   byte[] b=new byte[65536];int n;while((n=in.read(b))>0)sha.update(b,0,n);
+  }
+  StringBuilder h=new StringBuilder();for(byte v:sha.digest())h.append(String.format(Locale.ROOT,"%02x",v&255));return h.toString();
+ }
+ static String titulo(File root,int motor)throws IOException{
+  String name=root.getName();List<String> games=new ArrayList<>();
+  File[] all=root.listFiles();exige(all!=null,"Falta la carpeta del juego");
+  for(File f:all){
+   String n=f.getName().toLowerCase(Locale.ROOT);
+   if(n.endsWith(".exe")&&motor(n)<0&&!n.matches(".*(unins|setup|config|crash|install|launcher|redist).*"))games.add(n.substring(0,n.length()-4));
+  }
+  if(games.size()==1&&!games.get(0).matches("game|start|nw|player|index|main|app|app32|app64|siglusengine.*"))name=games.get(0);
+  String key=name.toLowerCase(Locale.ROOT).replaceAll("(?i)[ _-]+(?:v(?:er(?:sion)?)?\\.?\\s*)?\\d+(?:[._]\\d+)+[a-z]?$","").trim();
+  exige(!key.isEmpty()&&!key.matches("[0-9a-f-]{36}|data|game|www|juego|bin|windows|win64|win32"),"Comprime la carpeta con el nombre del juego para identificar sus partidas.");
+  return motor+"-"+key;
+ }
  static void exporta(File root,OutputStream target,int motor)throws Exception{
+  org.json.JSONObject manifest=new org.json.JSONObject();
+  org.json.JSONObject hashes=new org.json.JSONObject();
+  manifest.put("formato",2).put("motor",motor).put("titulo",titulo(root,motor)).put("carpeta",root.getName()).put("fecha",System.currentTimeMillis()).put("archivos",hashes);
   try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(target))){
-   zip.putNextEntry(new ZipEntry("perfil-"+motor));zip.closeEntry();
    int count=0;long total=0;
    for(String folder:new String[]{"","game/saves","save","saves","savedata","save_data","www/save","data/save","Save","SaveData","SAVEDATA","Data/Save"}){
     File d=folder.isEmpty()?root:dentro(root,folder);
     File[] l=d.listFiles();if(l==null)continue;
     for(File p:l){String n=(folder.isEmpty()?"":folder+"/")+p.getName();
      if(!slot(n)||!Files.isRegularFile(p.toPath(),LinkOption.NOFOLLOW_LINKS))continue;
-     exige(++count<=1024,"Demasiadas partidas");
+     exige(++count<=1024&&p.length()<=SAVE-total,"Demasiadas partidas o tamaño excesivo");
+     File f=dentro(root,n);String sha=hash(f);
      zip.putNextEntry(new ZipEntry(n));
-     try(InputStream in=new FileInputStream(dentro(root,n))){total+=copia(in,zip,SAVE-total);}zip.closeEntry();
+     try(InputStream in=new FileInputStream(f)){total+=copia(in,zip,SAVE-total);}zip.closeEntry();
+     exige(sha.equals(hash(f)),"Partida en uso. Cierra el juego.");hashes.put(n,sha);
     }
    }
    exige(count>0,"Sin partidas locales reconocidas. Se conservan los datos del contenedor.");
+   zip.putNextEntry(new ZipEntry("conectar.json"));zip.write(manifest.toString().getBytes(StandardCharsets.UTF_8));zip.closeEntry();
   }
  }
  static void importa(File root,InputStream source,int motor,File temp)throws Exception{
   File nuevo=new File(temp,"nuevo");exige(nuevo.mkdirs(),"No se puede preparar la restauración");
-  ArrayList<String> names=new ArrayList<>();long z=0;
+  ArrayList<String> names=new ArrayList<>();long z=0;org.json.JSONObject m=null;
   try(ZipInputStream in=new ZipInputStream(new BufferedInputStream(source))){
-   ZipEntry e=in.getNextEntry();exige(e!=null&&e.getName().equals("perfil-"+motor)&&in.read()==-1,"Motor de partida diferente");
+   ZipEntry e;
    while((e=in.getNextEntry())!=null){
-    String n=ruta(e.getName());exige(slot(n)&&names.size()<1024&&!names.contains(n),"Partida no admitida");
+    String n=ruta(e.getName());
+    if(n.equals("conectar.json")){
+     exige(m==null,"Manifiesto repetido");ByteArrayOutputStream json=new ByteArrayOutputStream();
+     copia(in,json,512*1024);m=new org.json.JSONObject(json.toString("UTF-8"));continue;
+    }
+    exige(slot(n)&&names.size()<1024&&!names.contains(n),"Partida no admitida");
     File target=dentro(root,n);exige(target.getParentFile().isDirectory()&&(!target.exists()||target.isFile()),"Ruta de guardado diferente. Guarda una vez en esta versión.");
     File f=dentro(nuevo,n);Files.createDirectories(f.getParentFile().toPath());
     try(OutputStream out=Files.newOutputStream(f.toPath(),StandardOpenOption.CREATE_NEW)){z+=copia(in,out,SAVE-z);}names.add(n);
    }
   }
-  exige(!names.isEmpty(),"Copia vacía");
+  exige(m!=null&&m.optInt("formato")==2&&m.optInt("motor")==motor&&titulo(root,motor).equals(m.optString("titulo")),"Juego, motor o formato diferente");
+  org.json.JSONObject hashes=m.getJSONObject("archivos");
+  exige(!names.isEmpty()&&hashes.length()==names.size(),"Manifiesto incompleto");
+  for(String n:names)exige(hash(dentro(nuevo,n)).equals(hashes.optString(n)),"Copia alterada");
   File undo=new File(temp,"anterior");List<String> applied=new ArrayList<>();
   try{
    for(String n:names){
