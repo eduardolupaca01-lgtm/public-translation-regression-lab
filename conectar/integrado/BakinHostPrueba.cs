@@ -121,8 +121,15 @@ namespace PruebaHost {
            g.askExitView=new Yukar.Engine.AskExitView();g.taskManager.Clear();
            g.askExitView.Show();g.askExitView.Update();
            if(g.askExitView.label.Current()!="¿Seguro que quieres salir del juego?"||g.askExitView.special.cached!="Sí")return 15;
+           var plate=new MessageEntry("Hola");
+           plate.parts[0].useNamePlate=true;plate.parts[0].namePlateString="山田 太郎";plate.separateByCommands(1f,3);
+           if(plate.parts[0].namePlateString!="Yamada Tarou")return 20;
+           var rich=new Yukar.Engine.SpecialTextRenderer();rich.renderContent.HasVariable=true;
+           rich.renderContent.DrawText="攻撃＋50　命中＋45";rich.renderContent.DrawTextParams.Add(Tuple.Create("攻撃＋50",123));rich.renderContent.DrawTextParams.Add(Tuple.Create("　命中＋45",456));
+           rich.InitializeText();
+           if(rich.cached!="Ataque+50 Precisión+45"||((Tuple<string,int>)rich.renderContent.DrawTextParams[0]).Item2!=123||((Tuple<string,int>)rich.renderContent.DrawTextParams[1]).Item2!=456)return 21;
            string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
-           if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,SALIDA,MODAL;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
+           if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,ENTRADA,PLACA,SALIDA,MODAL;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
            File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_EN_JA_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}
      }
      Thread.Sleep(15);

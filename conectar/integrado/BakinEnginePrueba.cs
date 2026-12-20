@@ -38,6 +38,7 @@ namespace Yukar.Engine {
    public sealed class MessageParts {public string text,command,ruby,namePlateString;public float endTime=1,speed=1;public int line=0,size=10;public bool isIcon,wait,useNamePlate;}
    public int id=77;public string text;public float time=10;public object defaultFont=new object();public List<MessageParts> parts=new List<MessageParts>();
    public MessageEntry(string t){text=t;parts.Add(new MessageParts{text=t});}
+   [MethodImpl(MethodImplOptions.NoInlining)] public void separateByCommands(float speed,int color){parts[0].text=text;}
   }
  }
  public class AbstractRenderObject {

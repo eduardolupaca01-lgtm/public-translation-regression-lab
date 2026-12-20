@@ -125,7 +125,8 @@ def test_managed(tool):
         def b64(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
         cache={('dialogue','The bus leaves at noon.'):'El autobús sale al mediodía.',
                ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',
-               ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?'}
+               ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?',('name','山田 太郎'):'Yamada Tarou',
+               ('layout','攻撃＋50'):'Ataque+50',('layout','　命中＋45'):' Precisión+45'}
         (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No')]),encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
@@ -216,6 +217,18 @@ def test_bakin_text(root):
             with __import__('contextlib').closing(BakinBank(Path(root),Path(td),'test-bakin',defaultdict(int))) as cached:
                 assert cached.lookup("dialogue","The village has 2000 inhabitants.")!= "The village has 2000 inhabitants."
                 assert not cached.models and cached.stats['cached']>0
+            from bakin_texto import romaji,JP
+            assert romaji("山田 太郎")=="Yamada Tarou"
+            extra=[("layout","種別:Armas"),("layout","攻撃＋50　命中＋45"),("choice","買う（-５万円）"),("layout","給与 日給3万円"),("dialogue","Bienvenido.\n今日は図書館へ行きます。"),("layout","鉄の剣")]
+            b.infer([k for r,t in extra for k in b.segments(r,t)])
+            for r,t in extra:
+                v=b.lookup(r,t)
+                assert v!=t and not JP.search(v),(t,v)
+            assert b.lookup("layout","種別:Armas")=="Tipo:Armas"
+            assert "50.000 yenes" in b.lookup("choice","買う（-５万円）")
+            assert "30.000 yenes" in b.lookup("layout","給与 日給3万円")
+            assert b.lookup("dialogue","Bienvenido.\n今日は図書館へ行きます。").startswith("Bienvenido.\n")
+            assert b.lookup("name","山田 太郎")=="Yamada Tarou"
             print("BAKIN_FORMATO_NOMBRES_VARIABLES_MENU_OPUS_OK",flush=True)
         finally:b.close()
 

@@ -97,6 +97,7 @@ namespace IA.Bakin {
     readonly HashSet<string> startupOutputs=new HashSet<string>(StringComparer.Ordinal);
     readonly HashSet<string> preUIKeys=new HashSet<string>(StringComparer.Ordinal);
     int ownerThread, preMessages, preChoices, preUI, preMiss, preTimeout, preCache, preRuns;
+    int aliases, dynamicRequests, dynamicApplied, namesApplied;
     bool inNative, loadedCache;
     public bool OnOwner {get {return active&&!Faulted&&Thread.CurrentThread.ManagedThreadId==ownerThread;}}
     void LoadStartup(){
@@ -114,6 +115,7 @@ namespace IA.Bakin {
         }
       }catch{}
     }
+    static bool Japanese(string s){return !String.IsNullOrEmpty(s)&&System.Text.RegularExpressions.Regex.IsMatch(s,@"[ぁ-ヿ一-鿿]");}
     static bool PlainCache(string s){return !String.IsNullOrWhiteSpace(s)&&s.Length<=2400&&s.IndexOfAny(new[]{'\\','[',']','{','}','<','>','%','$','\0'})<0;}
     static string HashKey(string role,string text){
       using(var sha=System.Security.Cryptography.SHA256.Create()){
@@ -124,26 +126,26 @@ namespace IA.Bakin {
       if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return src;
       string exact=role+"\0"+src,key=PlainCache(src)?VisualKey(role,src):exact,dst;
       if(exactTranslations.TryGetValue(exact,out dst))return dst;
-      if(exactOutputs.Contains(exact)||visualTerminal.Contains(key))return src;
+      if((!Japanese(src)&&exactOutputs.Contains(exact))||visualTerminal.Contains(key))return src;
       if(!PlainCache(src))return null;
       if(visualTranslations.TryGetValue(key,out dst))return dst;
-      if(visualOutputs.Contains(key)||visualTerminal.Contains(key))return src;
+      if((!Japanese(src)&&visualOutputs.Contains(key))||visualTerminal.Contains(key))return src;
       if(!PlainCache(src))return null;
       if((role=="layout"||role=="glossary"||role=="choice"||role=="dialogue")&&startupLabels.TryGetValue(src.Trim(),out dst)){
         if(src==dst)return src;
         RememberVisual(role,src,dst);preCache++;return dst;
       }
       string norm=Normal(src);
-      if(startupOutputs.Contains(norm))return src;
-      string[] roles=role=="layout"||role=="glossary"?new[]{role,role=="layout"?"glossary":"layout"}:new[]{role};
+      if(!Japanese(src)&&startupOutputs.Contains(norm))return src;
+      string[] roles=role=="name"?new[]{role}:Japanese(src)?new[]{role,"layout","glossary","choice","dialogue"}.Distinct().ToArray():role=="layout"||role=="glossary"?new[]{role,role=="layout"?"glossary":"layout"}:new[]{role};
       foreach(string r in roles){
         if(!startupHashes.TryGetValue(HashKey(r,src),out dst)&&
            (norm==src||!startupHashes.TryGetValue(HashKey(r,norm),out dst)))continue;
         if(!PlainCache(dst)||dst.Length>Math.Max(50,src.Length*(System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]")?4:2)+16))continue;
         RememberVisual(role,src,dst);preCache++;return dst;
       }
-      if((role=="layout"||role=="choice"||role=="dialogue")&&
-         (visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)))return dst;
+      if(role!="name"&&(visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)||
+         (Japanese(src)&&(visualTranslations.TryGetValue(VisualKey("name",src),out dst)||visualTranslations.TryGetValue(VisualKey("choice",src),out dst)||visualTranslations.TryGetValue(VisualKey("dialogue",src),out dst)))))return dst;
       return null;
     }
     // Entrada en la ruta de presentación ANTES del parser del motor.
@@ -192,6 +194,30 @@ namespace IA.Bakin {
       try{string dst=Cached("layout",src);if(dst!=null&&dst!=src){if(preUIKeys.Add(VisualKey("layout",src)))preUI++;return dst;}}catch{}
       return src;
     }
+    // No esperar a OPUS en cada fotograma: los campos de inventario/combate se
+    // solicitan una vez, con prioridad visual, y se aplican cuando la respuesta llega.
+    public string DynamicUI(string role,string src){
+      if(!OnOwner||String.IsNullOrWhiteSpace(src)||src.Length>2400)return src;
+      try{
+        string dst=Cached(role,src);
+        if(dst==null&&Japanese(src)){
+          var b=new StringBuilder();dst=VisualText(role,src,b);
+          if(b.Length>0){Send(b);dynamicRequests++;}
+        }
+        if(dst!=null&&dst!=src){
+          if(preUIKeys.Add(VisualKey("dyn:"+role,src))){dynamicApplied++;if(role=="name")namesApplied++;}
+          return dst;
+        }
+      }catch{}
+      return src;
+    }
+    void Alias(string role,string src,StringBuilder b){
+      if(!Japanese(src)||!PlainCache(src)||src.Length>160)return;
+      string dst=Cached(role,src);if(dst!=null)return;
+      string key=VisualKey(role,src);if(visualRequests.Count>=60000||fields.Count>=160000||!visualRequests.Add(key))return;
+      int id=Interlocked.Increment(ref sequence);fields.Add(id,new Campo{Id=id,Kind=role,Source=src,Visual=true});
+      b.Append("P\t").Append(id).Append('\t').Append(role).Append('\t').Append(Enc(src)).Append('\n');aliases++;
+    }
     public void Modal(){
       if(!OnOwner||liveView==null||inNative)return;
       try{var b=new StringBuilder();Apply(b,true);liveView.Update((role,src)=>VisualText(role,src,b),layoutTranslations,true);Send(b);}catch{}
@@ -201,6 +227,7 @@ namespace IA.Bakin {
       try{var b=new StringBuilder();PrefetchRunner(runner,b,true);SendFront(b);preRuns++;}catch{}
     }
     void PresentStats(StringBuilder b){
+      b.Append("DYNAMIC\t").Append(aliases).Append('\t').Append(dynamicRequests).Append('\t').Append(dynamicApplied).Append('\t').Append(namesApplied).Append('\n');
       b.Append("PRE\t").Append(preMessages).Append('\t').Append(preChoices).Append('\t').Append(preUI).Append('\t').Append(preMiss).Append('\t').Append(preTimeout).Append('\t').Append(preCache).Append('\t').Append(preRuns).Append('\n');
     }
     BakinVisible liveView;
@@ -210,7 +237,7 @@ namespace IA.Bakin {
       if(visualTranslations.Count>60000)return;
       exactTranslations[role+"\0"+src]=dst;exactOutputs.Add(role+"\0"+dst);
       visualTranslations[VisualKey(role,src)]=dst;
-      visualOutputs.Add(VisualKey(role,dst));
+      if(!Japanese(dst))visualOutputs.Add(VisualKey(role,dst));
       if((role=="glossary"||role=="layout")&&src.IndexOfAny(new[]{'\\','[',']','{','}'})<0&&dst.IndexOfAny(new[]{'\\','[',']','{','}'})<0)layoutTranslations[src]=dst;
     }
     string VisualText(string role,string src,StringBuilder b){
@@ -218,7 +245,7 @@ namespace IA.Bakin {
       string key=VisualKey(role,src),dst;
       dst=Cached(role,src);if(dst!=null)return dst==src?null:dst;
       if((role=="layout"||role=="choice"||role=="dialogue")&&(layoutTranslations.TryGetValue(src,out dst)||visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)))return dst;
-      if(visualOutputs.Contains(key)||visualRequests.Count>=60000||!visualRequests.Add(key))return null;
+      if((!Japanese(src)&&visualOutputs.Contains(key))||visualRequests.Count>=60000||!visualRequests.Add(key))return null;
       int id=Interlocked.Increment(ref sequence);
       fields.Add(id,new Campo{Id=id,Kind=role,Source=src,Visual=true});
       b.Append("V\t").Append(id).Append('\t').Append(role).Append('\t').Append(Enc(src)).Append('\n');
@@ -227,7 +254,7 @@ namespace IA.Bakin {
     Type layoutType, menuType, glossaryType;
     MethodInfo layoutsList;
     int layoutFields, glossaryFields, layoutApplied, glossaryApplied, renderApplied, descriptions, descriptionApplied;
-    static readonly string[] glossaryNames=("innOK innCancel notEnoughMoney buy sell shopCancel tradeComplete sellComplete noItem expendableItem valuableItem weapon attackPower armor defense shield evasion head accessory legs holdNum item skill equipment status save exit use throwaway level ailments normal poison dead skillUser noSkill noCast equipTarget removeItem nothing noSaveData showStatus power vitarity magic speed exp levelGrowthRate nextLevel gameover close decide moveCursor changeCharacter changeSetting saved notFoundCast notFoundItem notFoundSkill askOverwrite askExitGame yes no message_moment message_fast message_normal message_slow config_memory config_not_memory battle_result bgm se message_speed cursor_position restore_defaults config elementAttackPower money playTime saveData autoSave inventoryFull inventoryWitchItemThrowAway inventoryAllOfStackThrowAway inventoryAbandonItem inventoryFullRemoveEquip whoUseItOn shopDecide shopBack member dictionary map member_party member_other").Split(' ');
+    static readonly string[] glossaryNames=("innOK innCancel notEnoughMoney buy sell shopCancel tradeComplete sellComplete noItem expendableItem valuableItem weapon attackPower armor defense shield evasion head accessory legs holdNum item skill equipment status save exit use throwaway level ailments normal poison dead skillUser noSkill noCast equipTarget removeItem nothing noSaveData showStatus power vitarity magic speed exp levelGrowthRate nextLevel gameover close decide moveCursor changeCharacter changeSetting saved notFoundCast notFoundItem notFoundSkill askOverwrite askExitGame yes no message_moment message_fast message_normal message_slow config_memory config_not_memory battle_result bgm se message_speed cursor_position restore_defaults config elementAttackPower money playTime saveData autoSave inventoryFull inventoryWitchItemThrowAway inventoryAllOfStackThrowAway inventoryAbandonItem inventoryFullRemoveEquip whoUseItOn shopDecide shopBack member dictionary map member_party member_other hp mp dexterity skillCostStr shopElement shopCategory itemRange0 skillTotal battle_attacktarget battle_target battle_wait battle_sleep battle_paralysis battle_critical battle_guard battle_charge battle_attack battle_skill battle_item battle_start battle_start_single battle_win battle_lose battle_escape battle_get_money battle_get_item battle_get_exp battle_levelup battle_player_first_attack battle_monster_first_attack battle_use_capture_item battle_capture_success battle_capture_failed battle_escape_command battle_cancel battle_miss battle_back battle_result_continue battle_change_battle battle_nochange_battle battle_change_battle_continue battle_change_enemy_trainer battle_enter_target battle_change_stray_enemy battle_enemy_escape battle_poison battle_confusion battle_fascination battle_recover_sleep battle_recover_paralysis battle_recover_poison battle_recover_fascination battle_recover_confusion battle_recover_dead battle_escape_failed battle_lv battle_exp battle_condition7 battle_condition8 battle_recover_condition7 battle_recover_condition8 terrain_cond_0 terrain_cond_1 terrain_cond_2 terrain_cond_3 terrain_cond_4 terrain_cond_5 terrain_cond_6 terrain_cond_7 terrain_cond_8 battle_skill_failed change_member_party_to_reserve change_member_reserve_to_party battle_positiontarget").Split(' ');
     readonly Queue<object> scripts=new Queue<object>();
     readonly Dictionary<object,Tuple<object,int>> runnerWindows=new Dictionary<object,Tuple<object,int>>();
     readonly Queue<Tuple<Campo,string>> deferred=new Queue<Tuple<Campo,string>>();
@@ -417,15 +444,23 @@ namespace IA.Bakin {
             }
           }
         }
-        // Descripciones de catálogo (no nombres, identificadores ni variables).
+        // Descripciones de catálogo y alias de visualización: nunca escribir RomItem.name,
+        // ni GUID, ni las referencias/colecciones de objetos o actores.
+        // Los aliados/NPC reciben romaji; enemigos, equipo y comandos reciben español.
         if(genericList!=null){
-          foreach(string typeName in new[]{"Cast","Item","Skill"}){
+          foreach(string typeName in new[]{"Cast","Item","Skill","BattleCommand","Monster","Attribute","Map","Job","Condition"}){
             Type t=genericList.DeclaringType.Assembly.GetType("Yukar.Common.Rom."+typeName,false);
             if(t==null)continue;
             var field=t.GetField("description",BindingFlags.Public|BindingFlags.Instance);
-            if(field==null||field.FieldType!=typeof(string))continue;
+            var displayName=t.GetField("name",BindingFlags.Public|BindingFlags.Instance);
+            var castKind=t.GetField("casttype",BindingFlags.Public|BindingFlags.Instance);
             foreach(object rom in (IEnumerable)genericList.MakeGenericMethod(t).Invoke(cat,null)){
-              if(rom!=null&&rom.GetType()==t)RegisterDirect(rom,field,"description",b);
+              if(rom==null||rom.GetType()!=t)continue;
+              if(field!=null&&field.FieldType==typeof(string)&&(typeName=="Cast"||typeName=="Item"||typeName=="Skill"))RegisterDirect(rom,field,"description",b);
+              if(displayName!=null&&displayName.FieldType==typeof(string)){
+                bool person=typeName=="Cast"&&(castKind==null||!String.Equals(Convert.ToString(castKind.GetValue(rom)),"ENEMY",StringComparison.Ordinal));
+                Alias(person?"name":"layout",displayName.GetValue(rom) as string,b);
+              }
             }
           }
         }
@@ -599,30 +634,57 @@ namespace IA.Bakin {
         // Solo una etiqueta del MenuItem, no entrada de jugador ni una placa de nombre.
         object menu=Prop(__instance,"MenuItem");
         if(menu!=null&&String.Equals(Read(menu,"text") as string,__0,StringComparison.Ordinal))
-          __0=p.KnownUI(__0);
+          __0=p.DynamicUI("layout",__0);
       }catch{}
     }
+    static void NamePlates(object entry,Puente p){
+      try{
+        var parts=Read(entry,"parts") as IList;if(parts==null||parts.Count>128)return;
+        foreach(object part in parts){
+          if(!Flag(part,"useNamePlate"))continue;
+          var f=part.GetType().GetField("namePlateString",All);if(f==null||f.FieldType!=typeof(string)||f.IsInitOnly)continue;
+          string src=f.GetValue(part) as string,dst=p.DynamicUI("name",src);
+          if(dst!=null&&dst!=src)f.SetValue(part,dst);
+        }
+      }catch{}
+    }
+    static void EntryBefore(object __instance){
+      try{
+        var p=current;if(p==null||!p.OnOwner)return;
+        var field=__instance.GetType().GetField("text",All);if(field==null||field.FieldType!=typeof(string)||field.IsInitOnly)return;
+        string src=field.GetValue(__instance) as string;
+        if(!String.IsNullOrEmpty(src)&&System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]")){
+          // Objeto de presentación, no el atributo del comando ni el nombre de ROM.
+          string dst=p.DynamicUI("dialogue",src);if(dst!=src)field.SetValue(__instance,dst);
+        }
+      }catch{}
+    }
+    static void EntryAfter(object __instance){try{var p=current;if(p!=null&&p.OnOwner)NamePlates(__instance,p);}catch{}}
     static void Special(object __instance){
       try{
         var p=current;if(p==null||!p.OnOwner)return;
         object c=Read(__instance,"renderContent");
         if(c==null||c.GetType().FullName!="Yukar.Engine.GameContentCreator+RenderContent"||
-           Flag(c,"HasNamePlate")||Flag(c,"HasVariable")||Read(c,"MessageEntry")!=null||
            Read(c,"inputStringRenderer")!=null||Read(c,"outputStringRenderer")!=null)return;
-        var draw=c.GetType().GetField("DrawText",All);
-        var colors=c.GetType().GetField("DrawTextParams",All);
-        if(draw==null||colors==null||draw.FieldType!=typeof(string))return;
-        string src=draw.GetValue(c) as string;
-        var rows=colors.GetValue(c) as IList;object replacement=null;
+        object entry=Read(c,"MessageEntry");if(entry!=null){NamePlates(entry,p);return;}
+        var draw=c.GetType().GetField("DrawText",All);var colors=c.GetType().GetField("DrawTextParams",All);
+        if(draw==null||colors==null||draw.FieldType!=typeof(string)||draw.IsInitOnly)return;
+        string src=draw.GetValue(c) as string;if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return;
+        string role=Flag(c,"HasNamePlate")?"name":"layout";
+        var rows=colors.GetValue(c) as IList;object replacement=null;string dst;
         if(rows!=null&&rows.Count>0){
-          if(rows.Count!=1||!String.Equals(Prop(rows[0],"Item1") as string,src,StringComparison.Ordinal))return;
-        }
-        string dst=p.KnownUI(src);if(dst==src)return;
-        if(rows!=null&&rows.Count==1){
-          var list=Activator.CreateInstance(rows.GetType()) as IList;
-          if(list==null||list.IsReadOnly)return;
-          list.Add(Activator.CreateInstance(rows[0].GetType(),dst,Prop(rows[0],"Item2")));replacement=list;
-        }
+          if(rows.Count>64||rows.IsReadOnly)return;
+          var original=new StringBuilder();var translated=new StringBuilder();
+          var list=Activator.CreateInstance(rows.GetType()) as IList;if(list==null||list.IsReadOnly)return;
+          foreach(object row in rows){
+            string part=Prop(row,"Item1") as string;if(part==null)return;
+            original.Append(part);string tr=p.DynamicUI(role,part);translated.Append(tr);
+            list.Add(tr==part?row:Activator.CreateInstance(row.GetType(),tr,Prop(row,"Item2")));
+          }
+          if(original.ToString()!=src)return;
+          dst=translated.ToString();if(dst==src)return;replacement=list;
+        }else dst=p.DynamicUI(role,src);
+        if(dst==src||String.IsNullOrWhiteSpace(dst)||dst.Length>4800)return;
         if(replacement!=null)colors.SetValue(c,replacement);
         draw.SetValue(c,dst);
       }catch{}
@@ -642,7 +704,7 @@ namespace IA.Bakin {
         Assembly a=Assembly.LoadFrom(lib);
         if(a.GetName().Name!="0Harmony"||a.GetName().Version.Major!=2)throw new InvalidDataException("Harmony");
         Type h=a.GetType("HarmonyLib.Harmony",true),hm=a.GetType("HarmonyLib.HarmonyMethod",true);
-        object instance=Activator.CreateInstance(h,"IA.Traductora.Bakin.Presentacion.39");
+        object instance=Activator.CreateInstance(h,"IA.Traductora.Bakin.Presentacion.40");
         var patch=h.GetMethods().Single(m=>m.Name=="Patch"&&m.GetParameters().Length>=3&&m.GetParameters()[0].ParameterType==typeof(MethodBase));
         Action<string,MethodInfo,string,bool> add=(tag,target,method,post)=>{
           try{
@@ -658,6 +720,8 @@ namespace IA.Bakin {
         add("EVENTO",Find(engine,"ScriptRunner","Run",0,null),"Runner",false);
         add("ETIQUETA",Find(engine,"TextPanel","SetText",1,typeof(string)),"Label",false);
         add("ESPECIAL",Find(engine,"SpecialTextRenderer","InitializeText",0,null),"Special",false);
+        add("ENTRADA",Find(engine,"MessageReader+MessageEntry","separateByCommands",2,null),"EntryBefore",false);
+        add("PLACA",Find(engine,"MessageReader+MessageEntry","separateByCommands",2,null),"EntryAfter",true);
         add("SALIDA",Find(engine,"AskExitView","Show",0,null),"Modal",true);
         add("MODAL",Find(engine,"AskExitView","Update",0,null),"Modal",false);
       }catch(Exception e){failed.Add((e.InnerException??e).GetType().Name);}
@@ -738,6 +802,10 @@ namespace IA.Bakin {
           if(!Is(p,"Yukar.Engine.MessageReader+MessageEntry+MessageParts"))return;
           object end=Field(p,"endTime"),line=Field(p,"line");
           if(!(end is float)||!(line is int))return;
+          string plate=Field(p,"namePlateString") as string;
+          if(True(Field(p,"useNamePlate"))&&!String.IsNullOrEmpty(plate)&&System.Text.RegularExpressions.Regex.IsMatch(plate,@"[ぁ-ヿ一-鿿]")){
+            string name=lookup("name",plate);if(!String.IsNullOrWhiteSpace(name)&&name!=plate)Set(p,"namePlateString",name);
+          }
           string t=Field(p,"text") as string,command=Field(p,"command") as string;
           if(String.IsNullOrEmpty(t)){if(!String.IsNullOrEmpty(command)&&command!="NP")return;continue;}
           if(time<(float)end)allRevealed=false;

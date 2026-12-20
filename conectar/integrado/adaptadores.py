@@ -5,7 +5,7 @@ from collections import deque,defaultdict
 from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER
-from bakin_texto import BakinBank,LABELS
+from bakin_texto import BakinBank,LABELS,JP
 from bakin_dic import DictionarySession
 from bakin_inicio import Activation, recognize
 from bakin_espacio import cleanup
@@ -137,7 +137,7 @@ class Adapter:
                 conn=sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True,timeout=.4)
                 try:
                     for k,v in conn.execute('SELECT k,dst FROM traduccion LIMIT 100000'):
-                        if not isinstance(k,str) or not re.fullmatch('[0-9a-f]{64}',k) or not isinstance(v,str) or not 1<=len(v)<=2400 or '\0' in v:continue
+                        if not isinstance(k,str) or not re.fullmatch('[0-9a-f]{64}',k) or not isinstance(v,str) or not 1<=len(v)<=2400 or '\0' in v or JP.search(v):continue
                         rows.append(f'K\t{k}\t{encode(v)}\n');entries+=1
                 finally:conn.close()
         except (sqlite3.Error,OSError,ValueError):
@@ -232,25 +232,27 @@ class Adapter:
                     self.live['native_visible']=sum(map(int,a[1:4]))
                 elif self.slug=='Bakin' and len(a)==7 and a[0]=='AHEAD' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(ahead_requests=int(a[1]),ahead_applied=int(a[2]),deferred_commands=int(a[3]),description_fields=int(a[4]),description_applied=int(a[5]),visible_early=int(a[6]))
+                elif self.slug=='Bakin' and len(a)==5 and a[0]=='DYNAMIC' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(display_aliases=int(a[1]),dynamic_requests=int(a[2]),dynamic_applied=int(a[3]),names_applied=int(a[4]))
                 elif self.slug=='Bakin' and len(a)==8 and a[0]=='PRE' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(pre_dialogues=int(a[1]),pre_choices=int(a[2]),pre_ui=int(a[3]),pre_misses=int(a[4]),pre_timeouts=int(a[5]),pre_cache_hits=int(a[6]),pre_runs=int(a[7]))
                 elif len(a)==2 and a[0]=='H' and a[1].isdigit():
                     k=int(a[1])
                     if k in self.waiting:self.priority.append(k)
                     elif 0<k<=1000000 and k not in self.answers and len(self.high_requested)<160000:self.high_requested.add(k)
-                elif len(a)==4 and a[0] in (('Q','P','V','F') if self.slug=='Bakin' else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
+                elif len(a)==4 and a[0] in (('Q','P','V','F') if self.slug=='Bakin' else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary','name') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
                     k=int(a[1]);item=(a[2],decode(a[3]))
                     if not 0<k<=1000000 or k in self.answers or len(self.answers)>160000:continue
                     self.answers[k]=item
                     visual=a[0] in ('V','F')
                     if a[0]=='F':self.foreground_ids.add(k)
                     if visual:self.worker['visible_requests']=self.worker.get('visible_requests',0)+1
-                    bucket={'choice':'choices','dialogue':'messages','layout':'layout_requests','glossary':'glossary_requests'}[a[2]]
+                    bucket={'choice':'choices','dialogue':'messages','layout':'layout_requests','glossary':'glossary_requests','name':'name_requests'}[a[2]]
                     if not visual:self.worker[bucket]=self.worker.get(bucket,0)+1
                     keys=self.bank.segments(*item)
                     if not keys:
                         self.worker['filtered']+=1;self.worker['filtered_'+a[2]]=self.worker.get('filtered_'+a[2],0)+1
-                        if k in self.foreground_ids:self.reply(k)
+                        if k in self.foreground_ids or self.bank.lookup(*item)!=item[1]:self.reply(k)
                         continue
                     if self.bank.lookup(*item)!=item[1]:self.reply(k)
                     else:
