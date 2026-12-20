@@ -84,10 +84,51 @@ namespace Yukar.Common {
             print('DICCIONARIO_TEMPORAL_CATALOGO_Y_REAPERTURA_OK',flush=True)
         finally:bakin_dic.COMMON=old
 
+def test_managed(tool):
+    """Comprueba el arranque real CLR y la segunda escena con un catálogo de prueba."""
+    import tempfile,base64
+    from bakin_inicio import make_config,DLL
+    here=Path(__file__).parent
+    with tempfile.TemporaryDirectory() as td:
+        path=Path(td);exe=path/'bakinplayer.exe'
+        (path/'ia-session-v3').touch()
+        subprocess.run([str(tool),'/nologo','/target:exe','/main:PruebaHost.Inicio','/out:'+str(exe),
+            '/r:System.Windows.Forms.dll','/r:System.Drawing.dll',str(here/'Consulta.cs'),
+            str(here/'IATraductoraBakin.cs'),str(here/'BakinHostPrueba.cs')],check=True)
+        import shutil
+        shutil.copyfile(here/DLL,path/DLL)
+        cfg=make_config(b'<configuration><runtime> </runtime></configuration>',(here/'IA.Bakin.Managed.name').read_text('ascii').strip())
+        Path(str(exe)+'.config').write_bytes(cfg)
+        env=os.environ.copy();env['IA_BAKIN_SESSION']=td
+        trans={'Please open the door.':'Por favor, abre la puerta.','Continue':'Continuar','Go back':'Volver',
+            'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí'}
+        p=subprocess.Popen([str(exe)],cwd=path,env=env)
+        rows=set();acks=set();sent=set()
+        def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
+        try:
+            for _ in range(250):
+                if (path/'requests').is_file():
+                    for line in (path/'requests').read_text('ascii').splitlines():
+                        a=line.split('\t')
+                        if len(a)==4 and a[0] in ('P','Q'):
+                            k,role,src=a[1:];word=base64.b64decode(src).decode('utf8')
+                            rows.add(word)
+                            if word in trans and k not in sent:
+                                with (path/'answers').open('a',encoding='ascii',newline='') as f:f.write(k+'\t'+src+'\t'+enc(trans[word])+'\n')
+                                sent.add(k)
+                        if len(a)==2 and a[0]=='A':acks.add(a[1])
+                if p.poll() is not None:break
+                time.sleep(.1)
+            assert p.poll()==0 and rows==set(trans) and len(acks)==5 and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error')
+            print((path/'result').read_text(),flush=True)
+        finally:
+            if p.poll() is None:p.terminate();p.wait(timeout=5)
+
 def prepare():
     check()
     tool=Path(os.environ['SystemRoot'])/'Microsoft.NET'/'Framework64'/'v4.0.30319'/'csc.exe'
     test_native_dictionary(tool)
+    test_managed(tool)
     exe=Path(os.environ['RUNNER_TEMP'])/'Consulta.exe'
     subprocess.run([str(tool),'/nologo','/target:winexe','/out:'+str(exe),'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',str(Path(__file__).with_name('Consulta.cs')),str(Path(__file__).with_name('IATraductoraBakin.cs'))],check=True)
     return str(exe)
@@ -123,11 +164,11 @@ def demo(launcher,slug):
         win32api.keybd_event(121,0,0,0);time.sleep(.14);win32api.keybd_event(121,0,2,0)
     try:
         until(lambda:mine() and read('session').get('window_ready'),55)
-        assert not read('live')['panel_visible']
+        until(lambda:read('live').get('badge_visible') and not read('live')['panel_visible'],6)
         assert not any(gui.FindWindow('IA_Lectura_'+t,None) for t in ('Texto','Texto1','Texto2'))
-        f10();until(lambda:read('live')['panel_visible'],6)
+        f10();until(lambda:read('live')['panel_visible'] and not read('live').get('badge_visible'),6)
         assert mine()
-        f10();until(lambda:read('live').get('f10')==2 and not read('live')['panel_visible'],6)
+        f10();until(lambda:read('live').get('f10')==2 and not read('live')['panel_visible'] and read('live').get('badge_visible'),6)
         if slug=='Bakin':until(lambda:read('live')['native_replacements']==3 and read('live')['native_choices']==2)
         else:until(lambda:read('live')['resource_replacements']==3 and read('live')['resource_choices']==2)
         print('NATIVO_MUESTRA_OK',slug,read('live'),read('opus'),flush=True)

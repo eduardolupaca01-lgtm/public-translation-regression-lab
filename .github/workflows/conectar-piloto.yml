@@ -154,7 +154,16 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
-          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --collect-all ctranslate2 --collect-all sentencepiece --hidden-import lz4.block lectura.py
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider -ArgumentList 2048
+          $key = "$env:RUNNER_TEMP/ia-bakin.snk"
+          [IO.File]::WriteAllBytes($key, $rsa.ExportCspBlob($true))
+          $rsa.Dispose()
+          & $csc /nologo /target:library /optimize+ "/keyfile:$key" "/out:IA.Bakin.Managed.dll" BakinManaged.cs
+          if ($LASTEXITCODE -ne 0) { throw "BAKIN_MANAGED_BUILD" }
+          [IO.File]::WriteAllText((Join-Path (Get-Location) "IA.Bakin.Managed.name"), [Reflection.AssemblyName]::GetAssemblyName((Join-Path (Get-Location) "IA.Bakin.Managed.dll")).FullName)
+          Remove-Item $key
+          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --collect-all ctranslate2 --collect-all sentencepiece --hidden-import lz4.block lectura.py
       - name: Integrar en Servidor y validar el paquete y los lanzadores
         working-directory: servidor_v2
         run: python ../conectar/integrado/integrar.py
@@ -171,7 +180,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v3-x64
+          name: Servidor-20-Nativo-v3_1-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

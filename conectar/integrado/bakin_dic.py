@@ -58,7 +58,7 @@ class DictionarySession:
     def launch(self,env):
         self.ready.mkdir(parents=True)
         env.update(TMP=str(self.temp),TEMP=str(self.temp))
-        return [str(self.ad.game),'/Dic']
+        return [str(getattr(self.ad,'procgame',self.ad.game)),'/Dic']
     def locate(self):
         until=time.monotonic()+55
         while not self.ad.s.done.is_set() and time.monotonic()<until:

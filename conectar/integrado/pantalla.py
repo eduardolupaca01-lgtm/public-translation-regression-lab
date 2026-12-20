@@ -63,13 +63,13 @@ class Panel:
     def hide(self):
         if gui.IsWindowVisible(self.hwnd):gui.ShowWindow(self.hwnd,0)
         self.cache=None;self.drawn=False
-    def show(self,text,rect):
+    def show(self,text,rect,detail=True):
         if not text:self.hide();return False
         x,y,w,h=rect
-        signature=(text,rect)
+        signature=(text,rect,detail)
         if signature!=self.cache or not gui.IsWindowVisible(self.hwnd) or not self.drawn:
-            width=min(w-12,310)
-            self.image,self.cut=render(text,width,int(h*.70),14,True)
+            width=min(w-12,310 if detail else 245)
+            self.image,self.cut=render(text,width,int(h*.70),14 if detail else 12,True)
             height=self.image.height
             left=x+w-width-6
             top=y+6

@@ -1,11 +1,12 @@
 """Sesiones separadas de la instalación original. Sin capturas ni entrada de teclado."""
-import base64,hashlib,json,os,re,shutil,stat,tempfile,time
+import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading
 from pathlib import Path
 from collections import deque,defaultdict
 from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER
 from bakin_dic import recognized,DictionarySession
+from bakin_inicio import setup as bakin_setup, LAUNCHER, CONFIG
 def safe(path):
     s=path.lstat()
     return not (stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
@@ -73,7 +74,7 @@ class Adapter:
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
         self.copy=side/'juego';self.procgame=game;self.bridge=False
         self.docs={};self.ready={};self.slots=defaultdict(list)
-        self.answers={};self.read=0;self.urgent=deque();self.pending=deque();self.dirty=set()
+        self.answers={};self.read=0;self.urgent=deque();self.priority=deque();self.waiting=set();self.pending=deque();self.dirty=set()
         self.bank=None;self.dictionary=None
         self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
     def prepare(self):
@@ -82,8 +83,18 @@ class Adapter:
             adapter=Path(__file__).with_name('IATraductoraBakin.cs')
             dst=self.side/adapter.name
             if not dst.exists():atom(dst,adapter.read_bytes())
-            if recognized(self.home/'data',digest):
+            if recognized(self.home/'data',digest) and self.sha==LAUNCHER:
+                if digest(self.home/'data/bakinplayer.exe.config')!=CONFIG:
+                    self.worker.update(state='unsupported',reason='BAKIN_CONFIG_DISTINTA');return
+                # Ubicación estable entre revisiones del instalador; copia privada del juego y sus partidas.
+                self.copy=self.side.parent/('bakin-juego-'+self.sha[:16])
+                self.worker.update(state='copy',reason='')
+                clone(self.home,self.copy,self.game.name,self.sha)
+                if not recognized(self.copy/'data',digest):raise ValueError('BAKIN_COMPONENTES_COPIA')
+                bakin_setup(self.home,self.copy,digest,atom,safe)
+                self.procgame=self.copy/self.game.name
                 self.dictionary=DictionarySession(self,digest,safe,atom)
+                self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_ESPERANDO_CATALOGO',catalog_status='esperando',managed=True)
             else:
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR')
             return
@@ -167,8 +178,13 @@ class Adapter:
             try:
                 a=line.decode('ascii').split('\t')
                 if a==['READY']:
-                    self.live['connected']=True;self.worker.update(state='active',reason='')
-                elif len(a)==4 and a[0]=='Q' and a[2] in ('choice','dialogue') and len(a[3])<=7000 and a[1].isdigit():
+                    self.live['connected']=True;self.worker.update(state='active',reason='',catalog_status='conectado')
+                elif len(a)==2 and a[0] in ('CAT','SCAN') and a[1].isdigit():
+                    self.worker['catalog_scripts' if a[0]=='CAT' else 'catalog_scanned']=min(100000,int(a[1]))
+                elif len(a)==2 and a[0]=='H' and a[1].isdigit():
+                    k=int(a[1])
+                    if k in self.waiting:self.priority.append(k)
+                elif len(a)==4 and a[0] in ('Q','P') and a[2] in ('choice','dialogue') and len(a[3])<=7000 and a[1].isdigit():
                     k=int(a[1]);item=(a[2],decode(a[3]))
                     if not 0<k<=1000000 or k in self.answers or len(self.answers)>160000:continue
                     self.answers[k]=item
@@ -176,7 +192,9 @@ class Adapter:
                     keys=self.bank.segments(*item)
                     if not keys:self.worker['filtered']+=1;continue
                     if self.bank.lookup(*item)!=item[1]:self.reply(k)
-                    else:self.urgent.append(k)
+                    else:
+                        self.waiting.add(k)
+                        (self.priority if a[0]=='P' else self.urgent).append(k)
                 elif len(a)==2 and a[0] in ('A','SKIP'):
                     k=int(a[1])
                     if k not in self.issued:continue
@@ -197,8 +215,18 @@ class Adapter:
             if self.worker['state']=='unsupported':return
             self.bank=Bank(self.side/'engine',self.side,self.sha,self.s.opus)
             if self.dictionary:
-                if not warm:self.dictionary.run()
-                return
+                if not warm:
+                    # Mantiene la primera frase ya comprobada, pero el catálogo vivo es el origen principal.
+                    self.bank.outputs.update(self.dictionary.data.values())
+                    def seed():
+                        try:
+                            folder=self.dictionary.locate()
+                            if folder:self.dictionary.place(folder)
+                        except (OSError,ValueError):self.worker['seed_error']='BAKIN_DICCIONARIO'
+                    threading.Thread(target=seed,daemon=True).start()
+                    # OPUS listo antes de la primera solicitud; no detiene el juego.
+                    self.bank.load('en')
+                else:return
             self.issued=set()
             self.index()
             if not self.bridge and not self.docs:
@@ -206,24 +234,32 @@ class Adapter:
             if self.slug!='Bakin':self.worker['state']='prefetch'
             until=time.monotonic()+3.0;refresh=time.monotonic()+2
             while not self.s.done.is_set():
-                if self.bridge and not warm:self.poll()
+                if self.bridge and not warm:
+                    self.poll()
+                    error=self.exchange/'bridge-error'
+                    if error.is_file() and safe(error):
+                        self.worker['bridge_error']=error.read_text('utf8')[:100]
                 if warm and (time.monotonic()>=until or not self.pending):break
-                if self.urgent:
-                    ids=[self.urgent.popleft() for i in range(min(6,len(self.urgent)))]
+                ids=[]
+                for queue in (self.priority,self.urgent):
+                    while queue and len(ids)<6:
+                        k=queue.popleft()
+                        if k in self.waiting:
+                            ids.append(k);self.waiting.remove(k)
+                if ids:
                     batch=[t for k in ids for t in self.bank.segments(*self.answers[k])]
-                else:
-                    ids=[];batch=[self.pending.popleft() for i in range(min(6,len(self.pending)))]
+                else:batch=[self.pending.popleft() for i in range(min(6,len(self.pending)))]
                 if batch:
                     self.bank.infer(batch)
                     for k in ids:self.reply(k)
                     for item in batch:
                         self.dirty.update(p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible))
-                self.worker.update(pending=len(self.pending)+len(self.urgent),indexed=len(self.bank.known))
+                self.worker.update(pending=len(self.pending)+len(self.waiting),indexed=len(self.bank.known))
                 if self.dirty and (time.monotonic()>=refresh or not batch):
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch:
                     if self.bridge and not self.live['connected'] and time.monotonic()-self.s.t0>20:
-                        self.worker.update(state='unconfirmed',reason=self.slug.upper()+'_SIN_PUENTE')
+                        self.worker.update(state='unconfirmed',reason=self.slug.upper()+'_SIN_PUENTE',catalog_status='sin_conexion')
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'
                     self.s.done.wait(.065 if self.bridge else .4)
             if warm:self.flush()

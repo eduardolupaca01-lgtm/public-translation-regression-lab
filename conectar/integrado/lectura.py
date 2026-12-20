@@ -35,10 +35,10 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v3',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v3.1',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
-                       skipped_fit=0,f10=0,panel_visible=False,overlay_visible=False,last_error='')
+                       skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
         self.detail=False
@@ -61,8 +61,9 @@ class Session:
             f"Índice {w['indexed']} · En cola {w['pending']}",
             f"Memoria {o['cached']} · Nuevas {o['translated']}",
             f"En recursos {l['resource_replacements']} · Opciones {l['resource_choices']}",
-            f"Diccionario {l['dic_entries']} · Próxima carga {l['dic_next']}" if 'dic_entries' in l else f"En motor {l['native_replacements']} · Opciones {l['native_choices']}", 
-            w['reason'] or l['last_error']) if t)
+            f"En motor {l['native_replacements']} · Opciones {l['native_choices']}",
+            f"Escenas {w.get('catalog_scripts',0)} · Leídas {w.get('catalog_scanned',0)}" if self.slug=='Bakin' else '', 
+            w.get('bridge_error') or w['reason'] or l['last_error']) if t)
     def run(self,game,sha,warm,exchange):
         global activos
         self.persist(True)
@@ -109,7 +110,7 @@ class Session:
                         # El lanzador dura poco. Solo aceptar al reproductor de esta carpeta y esta sesión.
                         for child in psutil.process_iter():
                             try:
-                                if child.name().lower()!='bakinplayer.exe' or Path(child.exe()).resolve()!=game_dir/'data'/'bakinplayer.exe':continue
+                                if child.name().lower()!='bakinplayer.exe' or Path(child.exe()).resolve()!=ad.procgame.parent/'data'/'bakinplayer.exe':continue
                                 if not any(str(ad.dictionary.ready).casefold() in a.casefold() for a in child.cmdline() if a.startswith('/TMP=')):continue
                                 vivos.add(child);activos.add(child.pid);self.session['player_ready']=True;break
                             except (OSError,psutil.Error):pass
@@ -120,14 +121,17 @@ class Session:
                     if r:
                         self.session['window_ready']=True
                         if 121 in hot:self.detail=not self.detail;l['f10']+=1
-                    if r and self.detail:l['panel_visible']=panel.show(self.panel(),r)
-                    else:panel.hide();l['panel_visible']=False
+                    if r:
+                        visible=panel.show(self.panel() if self.detail else 'IA Traductora | '+self.slug+' | F10',r,detail=self.detail)
+                        l['panel_visible']=bool(visible and self.detail)
+                        l['badge_visible']=bool(visible and not self.detail)
+                    else:panel.hide();l['panel_visible']=False;l['badge_visible']=False
                     if hot:self.persist(True)
                 except Exception as e:l['last_error']='F10_'+type(e).__name__;panel.hide()
                 self.persist();time.sleep(.025)
         finally:
             keys.read(None);self.done.set();panel.hide();task.join(5)
-            l['panel_visible']=False
+            l['panel_visible']=False;l['badge_visible']=False
             self.session.update(state='exited',exit_code=str(p.poll()))
             if ad.bridge and not l['connected']:self.worker['reason']=self.slug.upper()+'_SIN_PUENTE'
             self.persist(True)
