@@ -31,14 +31,24 @@ def overlay():
         ('case iaCmdMenuNEXAS: return "NEXAS", true','case 318,319,320: return iaEngineMenuLabels[id-301],true\n    case iaCmdMenuNEXAS: return "NEXAS", true'),
         ('case iaCmdMenuNEXAS: return ui.nexasActive','case 318,319,320: return ui.cnPage==id-301\n    case iaCmdMenuNEXAS: return ui.nexasActive&&ui.cnPage==16'),
         ('title=="NEXAS"{font','title=="NEXAS"||title=="WOLF RPG"||title=="RPG BAKIN"||title=="JAVASCRIPT"{font'),
-        ('iaThemeBrushWhite uintptr','iaThemeBrushWhite uintptr\n    cnPurplePanel,cnPurpleSurface,cnPurpleStatus uintptr'),
-        ('iaThemeBrushWhite=iaBrush(iaRGB(255,255,255))','iaThemeBrushWhite=iaBrush(iaRGB(255,255,255))\n    cnPurplePanel=iaBrush(iaRGB(27,20,38))\n    cnPurpleSurface=iaBrush(iaRGB(35,27,49))\n    cnPurpleStatus=iaBrush(iaRGB(51,33,70))'),
-        ('iaThemeBrushStatus,iaThemeFontNormal,','iaThemeBrushStatus,cnPurplePanel,cnPurpleSurface,cnPurpleStatus,iaThemeFontNormal,'),
-        ('accent:=iaBrush(iaRGB(0,102,233))','accentColor:=iaRGB(0,102,233)\n    panel,status:=iaThemeBrushWhite,iaThemeBrushStatus\n    if iaCurrentUI.cnPage==18&&iaCurrentUI.nexasActive{\n        accentColor=iaRGB(185,107,240);panel,status=cnPurplePanel,cnPurpleStatus\n        iaRectFill(hdc,iaRect{Left:380,Top:105,Right:bounds.Right,Bottom:bounds.Bottom},cnPurpleSurface)\n    }\n    accent:=iaBrush(accentColor)'),
-        ('Bottom:bounds.Bottom-8},iaThemeBrushWhite)','Bottom:bounds.Bottom-8},panel)'),
-        ('Bottom:704},iaThemeBrushStatus)','Bottom:704},status)'),
-        ('    if window==ui.statusLabel||window==ui.webStatus','    if ui.cnPage==18&&ui.nexasActive{\n        if window==ui.nexasStatus{\n            iaSetTextColor.Call(device,iaRGB(233,187,250))\n            iaGdi.NewProc("SetBkColor").Call(device,iaRGB(51,33,70))\n            return cnPurpleStatus\n        }\n        if window==ui.nexasInput||window==ui.nexasLogs{\n            iaSetTextColor.Call(device,iaRGB(243,234,252))\n            iaSetBkMode.Call(device,2)\n            iaGdi.NewProc("SetBkColor").Call(device,iaRGB(35,27,49))\n            return cnPurpleSurface\n        }\n        iaSetTextColor.Call(device,iaRGB(243,234,252))\n        return cnPurplePanel\n    }\n    iaGdi.NewProc("SetBkColor").Call(device,iaRGB(255,255,255))\n    if window==ui.statusLabel||window==ui.webStatus'),
-        ('    brush:=iaBrush(background)','    if iaCurrentUI.cnPage==18&&iaCurrentUI.nexasActive&&(id==319||iaIsNEXASButton(id)||id==iaCmdClose||id==iaCmdCopy){\n        foreground=iaRGB(250,241,255)\n        if id==iaCmdClose||id==iaCmdCopy{background=iaRGB(55,39,74)}else{background=iaRGB(119,57,158)}\n        if data.ItemState&4!=0{background=iaRGB(51,40,65);foreground=iaRGB(159,146,177)}\n        if data.ItemState&1!=0&&data.ItemState&4==0{background=iaRGB(91,38,130)}\n    }\n    brush:=iaBrush(background)'))
+        ('iaThemeBrushHeader=iaBrush(iaRGB(5,22,48))','iaThemeBrushHeader=iaBrush(iaRGB(23,18,34))'),
+        ('iaThemeBrushSide=iaBrush(iaRGB(7,29,59))','iaThemeBrushSide=iaBrush(iaRGB(29,22,42))'),
+        ('iaThemeBrushPanel=iaBrush(iaRGB(245,248,254))','iaThemeBrushPanel=iaBrush(iaRGB(34,25,48))'),
+        ('iaThemeBrushWhite=iaBrush(iaRGB(255,255,255))','iaThemeBrushWhite=iaBrush(iaRGB(35,27,49))'),
+        ('iaThemeBrushStatus=iaBrush(iaRGB(222,236,255))','iaThemeBrushStatus=iaBrush(iaRGB(51,33,70))'),
+        ('accent:=iaBrush(iaRGB(0,102,233))','accent:=iaBrush(iaRGB(185,107,240))'),
+        ('iaSetTextColor.Call(device,iaRGB(6,53,128))','iaSetTextColor.Call(device,iaRGB(233,187,250))\n        iaGdi.NewProc("SetBkColor").Call(device,iaRGB(51,33,70))'),
+        ('iaSetTextColor.Call(device,iaRGB(19,42,75))','iaSetTextColor.Call(device,iaRGB(243,234,252))\n        iaSetBkMode.Call(device,2)\n        iaGdi.NewProc("SetBkColor").Call(device,iaRGB(35,27,49))'),
+        ('iaSetTextColor.Call(device,iaRGB(13,34,63))','iaSetTextColor.Call(device,iaRGB(243,234,252))'),
+        ('    brush:=iaBrush(background)','    brush:=iaBrush(background)'))
+    # Paleta global: no depende del motor activo. Incluye navegación y estados de botones.
+    theme=ui/'ui_theme_windows.go'
+    data=theme.read_text(encoding='utf8')
+    palette={'221,230,244':'55,39,74','12,45,82':'243,234,252','0,96,225':'119,57,158','21,51,88':'45,33,61','205,219,240':'223,206,239','219,227,238':'51,40,65','91,106,127':'159,146,177','194,213,237':'77,50,103','0,72,180':'91,38,130'}
+    for old,new in palette.items():
+        assert f'iaRGB({old})' in data,old
+        data=data.replace(f'iaRGB({old})',f'iaRGB({new})')
+    theme.write_text(data,encoding='utf8')
     edit('renpy',('ui.renpyActive=section==0','cnCambia(ui,section)\n    ui.renpyActive=section==0'),
         ('ui.nexasActive=section==16','ui.nexasActive=section>=16'),
         ('for _,h:=range []uintptr{ui.siglusBtn,ui.visualNovelBtn','for _,h:=range []uintptr{ui.nexasInfo,ui.nexasInput,ui.nexasBrowse,ui.nexasInstall,ui.nexasCheck,ui.nexasLogs,ui.nexasStatus,ui.siglusBtn,ui.visualNovelBtn'),

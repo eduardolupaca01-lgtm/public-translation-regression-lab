@@ -31,19 +31,20 @@ namespace PruebaHost {
    var third=new Script();var thirdMsg=new Script.StringAttr("Close the window.");var thirdChoice=new Script.StringAttr("Wait here");
    third.commands.Add(new Script.Command(Kind.MESSAGE,thirdMsg));
    third.commands.Add(new Script.Command(Kind.CHOICES,new Script.IntAttr{value=1},thirdChoice));
-   bool advanced=false,changed=false;int checks=0;
+   bool reset=false,advanced=false,changed=false;int checks=0;
    for(int i=0;i<3500;i++){
      g.taskManager.Update();
+     if(!reset&&File.Exists(Path.Combine(folder,"bridge-contract"))){g.taskManager.Clear();reset=true;}
      if(actor.value!="Tomoya"||code.value!="Continue"||count.value!=2)return 2;
-     if(!advanced&&message.value=="Por favor, abre la puerta."&&choice.value=="Continuar"&&other.value=="Volver"){
-       advanced=true;g.catalog.items.Add(future);g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(future);
+     if(reset&&!advanced&&message.value=="Por favor, abre la puerta."&&choice.value=="Continuar"&&other.value=="Volver"){
+       advanced=true;g.taskManager.Clear();g.catalog.items.Add(future);g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(future);
      }
      if(advanced&&!changed&&next.value=="¿Dónde está la puerta?"&&answer.value=="Quedarse aquí"){
-       changed=true;g.catalog=new Yukar.Engine.LocalizedCatalog();g.catalog.items.Add(third);
+       changed=true;g.taskManager.Clear();g.catalog=new Yukar.Engine.LocalizedCatalog();g.catalog.items.Add(third);
        g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(third);
      }
      if(changed&&thirdMsg.value=="Cierra la ventana."&&thirdChoice.value=="Espera aquí"){
-       if(++checks>20){File.WriteAllText(Path.Combine(folder,"result"),"LOCALIZEDCATALOG_TRES_ENSAMBLADOS_TRES_ESCENAS_OPCIONES_OK");return 0;}
+       if(++checks>20){if(Int32.Parse(File.ReadAllText(Path.Combine(folder,"bridge-attach")))<4)return 4;File.WriteAllText(Path.Combine(folder,"result"),"LOCALIZEDCATALOG_TRES_REINICIOS_TRES_ESCENAS_OPCIONES_OK");return 0;}
      }
      Thread.Sleep(15);
    }

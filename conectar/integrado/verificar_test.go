@@ -33,6 +33,17 @@ func TestIntegrado20(t *testing.T){
    }
    loc,e:=cnInstala(game,i,pkg);if e!=nil||loc!=dest{t.Fatal("NUEVO",i,e)}
    if _,e=cnInstala(game,i,pkg);e!=nil{t.Fatal("REINSTALAR",i,e)}
+   if i==18{
+    side:=cnSide(game,i)
+    if cnExists(filepath.Join(side,".ia-instalando-bakin")){t.Fatal("MARCADOR_PENDIENTE")}
+    entries,_:=filepath.Glob(filepath.Join(filepath.Dir(side),".instalar-Bakin-*"));if len(entries)!=0{t.Fatal("TEMPORALES")}
+    x:=entradaIA{Juego:filepath.Base(game),Huella:hash(data),Motor:nombresIA[i],Aux:hash(lecturaIA),Perfil:"lectura2"}
+    // Reanudar una publicación interrumpida después de escribir los modelos.
+    if e=os.Remove(dest);e!=nil{t.Fatal(e)}
+    if e=cnEscribe(filepath.Join(side,".ia-instalando-bakin"),cnRecord(x));e!=nil{t.Fatal(e)}
+    if _,e=cnInstala(game,i,pkg);e!=nil||cnHuella(dest)!=hash(cnBytes(x))||cnExists(filepath.Join(side,".ia-instalando-bakin")){t.Fatal("REANUDAR",e)}
+    t.Log("BAKIN_PUBLICACION_DIRECTA_PRIMER_INTENTO_Y_REANUDACION_OK")
+   }
    if i==17{
     files,_:=filepath.Glob(filepath.Join(filepath.Dir(cnSide(game,i)),"anterior-WOLF-*","session.json"))
     if len(files)!=1||cnHuella(files[0])!=hash([]byte("sesion anterior"))||cnHuella(filepath.Join(d,"Save","SaveData01.sav"))!=hash([]byte("partida de prueba")){t.Fatal("RESPALDO")}

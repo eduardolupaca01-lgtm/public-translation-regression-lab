@@ -6,7 +6,9 @@ namespace Yukar.Engine {
  public sealed class TaskManager {
   public object taskListLock=new object();
   List<Func<bool>> tasks=new List<Func<bool>>();
-  public void Add(Func<bool> f){tasks.Add(f);}
+  public void Add(Func<bool> f){if(tasks.Contains(f))throw new InvalidOperationException("Tarea duplicada");tasks.Add(f);}
+  public bool HasTask(Func<bool> f){lock(taskListLock){return tasks.Contains(f);}}
+  public void Clear(){lock(taskListLock){tasks.Clear();}}
   public void Update(){lock(taskListLock){foreach(var task in tasks.ToArray())if(!task())tasks.Remove(task);}}
  }
  public sealed class Runner {object script; public Runner(Script s){script=s;} }

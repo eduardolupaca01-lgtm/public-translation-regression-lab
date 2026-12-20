@@ -14,7 +14,9 @@ namespace IA.Bakin {
  public sealed class Inicio : AppDomainManager {
     Timer timer;
     Puente puente;
-    object game;
+    object game, attachedManager;
+    Func<bool> callback;
+    int attachments;
     string folder;
     int inTimer;
     public override void InitializeNewDomain(AppDomainSetup setup){
@@ -29,7 +31,7 @@ namespace IA.Bakin {
           // Solo afecta al proceso del reproductor. No heredar el gestor a aplicaciones ajenas.
           Environment.SetEnvironmentVariable("APPDOMAIN_MANAGER_ASM",null);
           Environment.SetEnvironmentVariable("APPDOMAIN_MANAGER_TYPE",null);
-          timer=new Timer(Attach,null,100,250);
+          timer=new Timer(Attach,null,80,125);
         }catch(Exception e){try{if(!String.IsNullOrEmpty(folder))File.WriteAllText(Path.Combine(folder,"bridge-error"),"INICIO_"+e.GetType().Name);}catch{} }
     }
     void Attach(object ignored){
@@ -40,18 +42,28 @@ namespace IA.Bakin {
             if(asm==null)return;
             Type t=asm.GetType("Yukar.Engine.GameMain",true);
             object g=t.GetProperty("instance",BindingFlags.Public|BindingFlags.Static).GetValue(null,null);
-            if(g==null||Object.ReferenceEquals(g,game)||t.GetField("catalog").GetValue(g)==null)return;
+            if(g==null||t.GetField("catalog").GetValue(g)==null)return;
             object manager=t.GetField("taskManager").GetValue(g);
             if(manager==null)return;
             object gate=manager.GetType().GetField("taskListLock").GetValue(manager);
             if(gate==null)return;
-            lock(gate){
-              if(puente!=null)puente.Deactivate();
-              puente=new Puente(folder,g,t);
-              t.GetMethod("pushTask",new[]{typeof(string),typeof(Func<bool>)}).Invoke(g,new object[]{"IA.Traductora.Literales",new Func<bool>(puente.Step)});
-              game=g;
-              File.WriteAllText(Path.Combine(folder,"bridge-boot"),"CLR_TAREA");
-            }
+            if(!Monitor.TryEnter(gate))return;
+            try{
+              if(!Object.ReferenceEquals(g,game)||!Object.ReferenceEquals(manager,attachedManager)||puente==null){
+                if(puente!=null)puente.Deactivate();
+                puente=new Puente(folder,g,t);
+                callback=new Func<bool>(puente.Step);
+                game=g;attachedManager=manager;
+              }
+              // GameMain.DoReset/unload ejecutan TaskManager.Clear incluso cuando la instancia sigue igual.
+              var has=manager.GetType().GetMethod("HasTask",new[]{typeof(Func<bool>)});
+              if(has==null||has.ReturnType!=typeof(bool))throw new MissingMethodException("HasTask");
+              if(!puente.Faulted&&!(bool)has.Invoke(manager,new object[]{callback})){
+                t.GetMethod("pushTask",new[]{typeof(string),typeof(Func<bool>)}).Invoke(g,new object[]{"IA.Traductora.Literales",callback});
+                File.WriteAllText(Path.Combine(folder,"bridge-attach"),(++attachments).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                File.WriteAllText(Path.Combine(folder,"bridge-boot"),"CLR_TAREA");
+              }
+            }finally{Monitor.Exit(gate);}
         }catch(Exception e){ try{File.WriteAllText(Path.Combine(folder,"bridge-error"),"ADJUNTAR_"+e.GetType().Name);}catch{} }
         finally{Interlocked.Exchange(ref inTimer,0);}
     }
@@ -80,7 +92,8 @@ namespace IA.Bakin {
     string phase="catalogo";
     Type stringType,intType;
     long pos;
-    int scanIndex, tick;
+    int scanIndex, tick, inspected;
+    public bool Faulted {get; private set;}
     bool ready, active=true, scanned=false;
     static int sequence;
     public Puente(string path,object g,Type gt){folder=path;game=g;gameType=gt;}
@@ -173,7 +186,7 @@ namespace IA.Bakin {
             if(commands.DeclaringType.IsInstanceOfType(running)&&queued.Add(running)){scripts.Enqueue(running);scanned=false;}
         }
         var budget=Stopwatch.StartNew();
-        for(int i=0;i<120&&budget.ElapsedMilliseconds<4;i++){
+        for(int i=0;i<320&&budget.ElapsedMilliseconds<5;i++){
           if(priority.Count>0){Register(priority.Dequeue(),true,b);continue;}
           if(scanCommands==null||scanIndex>=scanCommands.Count){
             scanCommands=null;
@@ -183,7 +196,7 @@ namespace IA.Bakin {
             scanCommands=commands.GetValue(scanScript) as IList;
             if(scanCommands==null||scanCommands.Count==0)continue;
           }
-          Register(scanCommands[scanIndex++],false,b);
+          Register(scanCommands[scanIndex++],false,b);inspected++;
         }
         if(!scanned&&scripts.Count==0&&(scanCommands==null||scanIndex>=scanCommands.Count)){
             scanned=true;b.Append("SCAN\t").Append(visited.Count).Append('\n');
@@ -223,9 +236,11 @@ namespace IA.Bakin {
             phase="eventos";
             var b=new StringBuilder();
             if(++tick%150==0)Refresh();
-            Inspect(b);if(tick%2==0&&scanned)Apply(b);Send(b);
+            Inspect(b);if(tick%2==0&&scanned)Apply(b);
+            if(tick==1||tick%30==0)b.Append("PROG\t").Append(tick).Append('\t').Append(visited.Count).Append('\t').Append(inspected).Append('\t').Append(scripts.Count).Append('\n');
+            Send(b);
             return true;
-        }catch(Exception e){try{File.WriteAllText(Path.Combine(folder,"bridge-error"),"CATALOGO_"+phase+"_"+(e.InnerException??e).GetType().Name);}catch{}return false;}
+        }catch(Exception e){Faulted=true;try{File.WriteAllText(Path.Combine(folder,"bridge-error"),"CATALOGO_"+phase+"_"+(e.InnerException??e).GetType().Name);}catch{}return false;}
     }
  }
 }

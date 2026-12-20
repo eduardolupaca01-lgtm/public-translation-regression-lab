@@ -191,6 +191,8 @@ class Adapter:
                     self.live['connected']=True;self.worker.update(state='active',reason='',catalog_status='conectado')
                 elif len(a)==2 and a[0] in ('CAT','SCAN') and a[1].isdigit():
                     self.worker['catalog_scripts' if a[0]=='CAT' else 'catalog_scanned']=min(100000,int(a[1]))
+                elif len(a)==5 and a[0]=='PROG' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(bridge_ticks=int(a[1]),catalog_scanned=int(a[2]),catalog_commands=int(a[3]),catalog_remaining=int(a[4]))
                 elif len(a)==2 and a[0]=='H' and a[1].isdigit():
                     k=int(a[1])
                     if k in self.waiting:self.priority.append(k)
@@ -248,6 +250,10 @@ class Adapter:
                     self.poll()
                     boot=self.exchange/'bridge-boot'
                     if boot.is_file() and safe(boot):self.worker['bridge_boot']=boot.read_text('utf8')[:100]
+                    attach=self.exchange/'bridge-attach'
+                    if attach.is_file() and safe(attach):
+                        count=attach.read_text('ascii').strip()
+                        if count.isdigit():self.worker['bridge_attachments']=int(count)
                     contract=self.exchange/'bridge-contract'
                     if contract.is_file() and safe(contract):self.worker['bridge_contract']=contract.read_text('utf8')[:100]
                     error=self.exchange/'bridge-error'
