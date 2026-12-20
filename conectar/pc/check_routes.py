@@ -4,7 +4,7 @@ from pathlib import Path
 from core import digest,sha,pack,un64
 from entries import create,NAMES
 from profiles import ENTRY
-from registered import Registered
+from registered import Registered,RECEIPTS
 from PIL import Image
 import win32gui
 def write(path,b=b'fixture'):
@@ -15,8 +15,14 @@ def fixture(i,root,local):
     if i not in NAMES:
         start=root/ENTRY[i]
         if start!=child:shutil.copyfile(child,start)
+        if i in RECEIPTS:
+            schema='ia-'+RECEIPTS[i]+'-install-v1'
+            write(root/('.'+schema),pack(dict(schema=schema,profile='nexas-1.05-pac3-bin-v1' if i==16 else 'mock',game_exe=child.name,game_sha256=digest(child),launcher_sha256=digest(start))))
+        if i==7:write(root/'IA Traductora/SIGLUS/install-v1.json',pack(dict(schema='ia-siglus-live-install-v1',state='active',engine_name=child.name,engine_sha256=digest(child),files={start.name:digest(start)})))
+        if i==8:write(root/'.ia-visual-novel-install-v1',pack(dict(GameEXE=child.name,LauncherSHA256=digest(start))))
         if i==2:
-            write(root/'web-copy-v1.json',pack(dict(schema='ia-web-desktop-v1',port=2000)))
+            write(root/'index.html')
+            write(root/'web-copy-v1.json',pack(dict(schema='ia-web-desktop-v1',port=2000,host_sha256={start.name:digest(start)},index_sha256=digest(root/'index.html'))))
             d=root/'IA Traductora/.local/Rpg/webview-profile/EBWebView/Default/Local Storage/leveldb'
             write(d/'CURRENT',b'MANIFEST-000001\n');write(d/'MANIFEST-000001')
         return start,child

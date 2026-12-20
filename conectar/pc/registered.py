@@ -64,6 +64,7 @@ class Registered(Game):
         self.local=local
         i=self.index=route(entry)
         if i in NAMES:require(target(entry,local)==child)
+        elif i not in (5,6):require(registered_window(entry)==child)
         self.root,self.pins=identity(entry,child,i)
         self.exe,self.child=entry,child
         self.confirm=confirm
@@ -85,6 +86,7 @@ class Registered(Game):
     def validate(self):
         require(not self.revoked and identity(self.exe,self.child,self.index)[1]==self.pins,'VOLVER_A_REGISTRAR')
         if self.index in NAMES:require(target(self.exe,self.local)==self.child)
+        elif self.index not in (5,6):require(registered_window(self.exe)==self.child)
     def current(self):
         import psutil
         if self.active and self.active.is_running():return self.active.pid
@@ -144,3 +146,33 @@ def check_idle(paths):
                 f=win32file.CreateFile(str(path),win32con.GENERIC_READ,0,None,win32con.OPEN_EXISTING,0,None)
                 f.Close()
             except Exception:raise ValueError('PERFIL_OCUPADO') from None
+
+RECEIPTS={9:'bgi',10:'softpal',11:'catsystem2',12:'qlie',13:'mages',14:'reallive',16:'nexas'}
+def registered_window(entry):
+    """Resolve only names from each known installer receipt next to its launcher."""
+    i=route(entry)
+    root=entry.parent
+    def read(n):return json.loads(small(root/n,1<<20))
+    def match(name,game_sha,launch_sha):
+        require(isinstance(name,str) and name==Path(name).name and '/' not in name and '\\' not in name and ':' not in name)
+        child=game_file(root/name)
+        require(child!=entry and digest(entry)==launch_sha and (game_sha is None or digest(child)==game_sha),'INSTALACION_CAMBIADA')
+        return child
+    if i in RECEIPTS:
+        schema='ia-'+RECEIPTS[i]+'-install-v1'
+        m=read('.'+schema)
+        require(m['schema']==schema and len(m['game_sha256'])==64,'RECIBO_NO_COMPATIBLE')
+        if i==16:require(m['profile']=='nexas-1.05-pac3-bin-v1','PERFIL_NEXAS')
+        return match(m['game_exe'],m['game_sha256'],m['launcher_sha256'])
+    if i==8:
+        m=read('.ia-visual-novel-install-v1')
+        return match(m['GameEXE'],None,m['LauncherSHA256'])
+    if i==7:
+        m=read('IA Traductora/SIGLUS/install-v1.json')
+        require(m['schema']=='ia-siglus-live-install-v1' and m['state']=='active' and len(m['engine_sha256'])==64)
+        return match(m['engine_name'],m['engine_sha256'],m['files'][entry.name])
+    if i==2:
+        m=read('web-copy-v1.json')
+        require(m['schema']=='ia-web-desktop-v1' and digest(entry)==m['host_sha256'][entry.name] and digest(root/'index.html')==m['index_sha256'])
+        return entry
+    return None

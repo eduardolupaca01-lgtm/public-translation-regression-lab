@@ -90,11 +90,11 @@ jobs:
           $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
           & $csc /nologo /target:winexe /out:Entry.exe /reference:System.Security.dll /reference:System.Windows.Forms.dll Entry.cs
           if ($LASTEXITCODE -ne 0) { throw 'ENTRY_BUILD' }
-          & $csc /nologo /target:winexe /out:Neutral.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll ../qa/Neutral.cs
+          & $csc /nologo /target:winexe /out:Neutral.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll (Resolve-Path ../qa/Neutral.cs).Path
           if ($LASTEXITCODE -ne 0) { throw 'FIXTURE_BUILD' }
           python check_routes.py
           if ($LASTEXITCODE -ne 0) { throw 'ROUTE_TEST' }
-          python -m PyInstaller --add-binary "Entry.exe;." --noconfirm --clean --onedir --windowed --name Conectar-PC --collect-all proctap --collect-all ctranslate2 pc.py
+          python -m PyInstaller --add-binary "Entry.exe;." --noconfirm --clean --onedir --windowed --name Conectar-PC --collect-all proctap --collect-all ctranslate2 --collect-all sentencepiece pc.py
       - name: Abrir la ventana de práctica, capturarla y verificar recuperación
         run: python smoke.py dist/Conectar-PC/Conectar-PC.exe
       - uses: actions/upload-artifact@v4

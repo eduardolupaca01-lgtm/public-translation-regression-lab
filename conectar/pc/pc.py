@@ -11,7 +11,7 @@ from core import Server,ordinary,small,digest,pack,require,sha
 from entries import create,NAMES
 from profiles import ENGINES,ENTRY,control_id,scan
 from session import Game
-from registered import Registered,route,target
+from registered import Registered,route,target,registered_window
 
 DARK='#081b34';PANEL='#202836';BUTTON='#18395d';BLUE='#0865d8';TEXT='#f2f7ff';MUTED='#b9cce2';AQUA='#67e4cf'
 LOCAL=Path(os.environ['LOCALAPPDATA'])/'ConectarPiloto'
@@ -129,10 +129,11 @@ class Panel:
         require(index is None or i==index,'SELECCIONA_EL_MOTOR_CORRECTO')
         child=entry
         if i in NAMES:child=target(entry,LOCAL)
-        elif i not in (2,15):
+        elif i in (5,6):
             path=fd.askopenfilename(title='Elige el EXE que muestra la ventana del juego, dentro de su carpeta',initialdir=str(entry.parent),filetypes=[('Juego','*.exe')])
             if not path:return
             child=Path(path)
+        elif i!=15:child=registered_window(entry)
         self.stop();self.exe=entry;self.child=child;self.page(-1)
     def enable(self):
         self.stop()
