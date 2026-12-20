@@ -1,12 +1,17 @@
-"""Lectura en memoria del área cliente del juego iniciado. No usa la red."""
+"""Lectura local del área cliente del juego. Los informes no incluyen diálogos."""
 import ctypes,hashlib,json,os,re,sys,subprocess,threading,time,functools
 from pathlib import Path
-import tkinter as tk
-from tkinter import messagebox
-from PIL import Image,ImageDraw,ImageFont
+from PIL import Image,ImageDraw,ImageFont,ImageOps
 import psutil,win32gui,win32process,win32ui
+from wolf_text import valid as valido,Catalog,normal
+from pantalla import Keys,Panel
 root=Path(sys.executable).resolve().parent
+side=root.parent
+game_dir=side.parents[2]
 user=ctypes.windll.user32
+user.PrintWindow.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint]
+for name in ['RegisterHotKey','UnregisterHotKey']:
+    getattr(user,name).argtypes=[ctypes.c_void_p,ctypes.c_int]+([ctypes.c_uint,ctypes.c_uint] if name=='RegisterHotKey' else [])
 def estado(msg):
     try:(root/'estado.txt').write_text('IA_LECTURA '+msg,encoding='utf8')
     except OSError:pass
@@ -19,8 +24,6 @@ def modelo(lang):
     cfg=json.loads((path/'config.json').read_bytes())
     eos=[] if cfg['add_source_eos'] else [cfg['eos_token']]
     return ct.Translator(str(path),device='cpu',compute_type='int8',intra_threads=2,inter_threads=1),src,tgt,eos
-def valido(t):
-    return 2<=len(t)<=224 and bool(re.search('[a-zA-Zぁ-ヿ一-鿿]',t)) and not re.search(r'[\\/\[\]{}$%<>_@#=|;^:\x00-\x1f]|\w\s*\(|\w\.\w{2,5}\b',t)
 @functools.lru_cache(2048)
 def traducir(t):
     if not valido(t):return ''
@@ -28,110 +31,273 @@ def traducir(t):
     r=m.translate_batch([src.encode(t,out_type=str)+eos],beam_size=3,max_decoding_length=160,no_repeat_ngram_size=3,repetition_penalty=1.12)
     ans=tgt.decode(r[0].hypotheses[0]).strip()
     return ans if valido(ans) and re.findall(r'\d+',t)==re.findall(r'\d+',ans) else ''
+PROFILES={'WOLF RPG':(18,'WOLF'),'RPG Bakin':(19,'Bakin'),'JavaScript':(20,'JavaScript')}
+activos=set()
 def ventana():
-    h=win32gui.GetForegroundWindow()
-    if not h or win32gui.IsIconic(h):return 0
-    return h if win32process.GetWindowThreadProcessId(h)[1] in activos else 0
-def cliente(h):
+    try:
+        h=win32gui.GetForegroundWindow()
+        if not h or win32gui.IsIconic(h):return 0
+        return h if win32process.GetWindowThreadProcessId(h)[1] in activos else 0
+    except Exception:return 0
+def rect(h):
     _,_,w,l=win32gui.GetClientRect(h)
-    if not (140<=w<=7680 and 96<=l<=4320):return
-    dc=win32gui.GetDC(h);src=win32ui.CreateDCFromHandle(dc);mem=src.CreateCompatibleDC()
+    if 140<=w<=7680 and 96<=l<=4320:return (*win32gui.ClientToScreen(h,(0,0)),w,l)
+def cliente(h):
+    r=rect(h)
+    if not r:return None,'size'
+    w,l=r[2:];dc=win32gui.GetDC(h);src=win32ui.CreateDCFromHandle(dc);mem=src.CreateCompatibleDC()
     bmp=win32ui.CreateBitmap();bmp.CreateCompatibleBitmap(src,w,l);old=mem.SelectObject(bmp)
     try:
-        if ventana()!=h or not user.PrintWindow(h,mem.GetSafeHdc(),3) or ventana()!=h:return
-        im=Image.frombuffer('RGB',(w,l),bmp.GetBitmapBits(True),'raw','BGRX',0,1).copy()
-        im.thumbnail((1440,900));return im
+        for mode in ('PrintWindow','ClientDC'):
+            if ventana()!=h:return None,'focus'
+            if mode=='PrintWindow':
+                if not user.PrintWindow(h,mem.GetSafeHdc(),3):continue
+            else:mem.BitBlt((0,0),(w,l),src,(0,0),0x00cc0020)
+            if ventana()!=h:return None,'focus'
+            im=Image.frombytes('RGB',(w,l),bmp.GetBitmapBits(True),'raw','BGRX',0,1)
+            im.thumbnail((1600,960))
+            if max(high-low for low,high in im.getextrema())>12:return im,mode
+        return None,'blank'
     finally:
-        mem.SelectObject(old);win32gui.DeleteObject(bmp.GetHandle());mem.DeleteDC();src.DeleteDC();win32gui.ReleaseDC(h,dc)
+        mem.SelectObject(old);win32gui.DeleteObject(bmp.GetHandle());mem.DeleteDC()
+        del src;win32gui.ReleaseDC(h,dc)
 def lector():
     from rapidocr_onnxruntime import RapidOCR
     return RapidOCR(intra_op_num_threads=2,inter_op_num_threads=1)
-def leer(im,ocr):
+def leer(im,ocr,live,idx):
+    # La caja inferior necesita más resolución en juegos WOLF de 800 x 600.
     rows,_=ocr(im,use_cls=False)
-    return [t.strip() for _,t,c in (rows or []) if float(c)>=.78 and valido(t.strip())][:12]
+    def filter_rows(rows,offset,scale):
+        values=[]
+        for pts,t,c in (rows or []):
+            t=t.strip()
+            if float(c)<.68 or not valido(t):
+                live['rejected']+=1;continue
+            y=sum(y for x,y in pts)/len(pts)/scale/im.height+offset
+            values.append((y,t))
+        return sorted(values,key=lambda a:a[0])
+    values=filter_rows(rows,0,1)
+    if idx in (18,19) and (not any(y>=.69 for y,_ in values) or idx==18 and im.width<1000):
+        band=ImageOps.autocontrast(im.crop((0,int(im.height*.69),im.width,im.height)).convert('L'))
+        if band.resize((1,1)).getpixel((0,0))<140:band=ImageOps.invert(band)
+        scale=min(2,1800/im.width)
+        band=band.resize((int(im.width*scale),int(band.height*scale)),Image.Resampling.LANCZOS)
+        extra,_=ocr(band.convert('RGB'),use_cls=False)
+        detail=filter_rows(extra,.69,scale)
+        if sum(len(t) for _,t in detail)>sum(len(t) for y,t in values if y>=.69):
+            values=[q for q in values if q[0]<.69]+detail
+    return values[:32]
+
+def bloques(rows,cat,live):
+    values=[];i=0
+    while i<len(rows):
+        y,text=rows[i];i+=1
+        hit=cat.lookup(text)
+        if not hit and y>.62:
+            while i<len(rows):
+                ny,t=rows[i]
+                if ny-y>.095 or ny-y<.011 or len(text)+len(t)>400:break
+                if cat.lookup(t) or re.search(r'[!?。！？.]$',text) and not t[0].islower():break
+                if len(text)<27 and not (len(text)>=12 and t[0].islower()):break
+                text+=' '+t;i+=1;y=ny
+                hit=cat.lookup(text)
+                if hit:break
+        if hit:
+            live['matched']+=1
+            kind,text=hit
+        else:kind='dialogue' if y>.65 and len(text)>=22 else 'ui'
+        if kind=='choice':live['choice_matches']+=1
+        values.append((y,text,kind))
+    return values
+def traducir_bloque(text):
+    # El nombre que precede a la frase nunca se envía junto a ella.
+    m=re.match(r"^([A-Z][a-zA-Z'-]{1,20}(?: [A-Z][a-zA-Z'-]{1,20})?)(\s*:\s+|\s+\(\s*)(.+)$",text)
+    prefix=''
+    if m:prefix=m[1]+m[2];text=m[3]
+    value=traducir(text)
+    if not value or normal(value)==normal(text):return ''
+    return prefix+value
 def prueba():
     im=Image.new('RGB',(720,170),'white')
     ImageDraw.Draw(im).text((35,42),'Please open the door.',font=ImageFont.truetype('arial.ttf',45),fill='black')
-    found=leer(im,lector())
-    if not found or 'door' not in ' '.join(found).lower():raise ValueError('OCR')
-    if not traducir(found[0]) or not traducir('ゲームを始めましょう。'):raise ValueError('OPUS')
-    if any(traducir(x) for x in ['Heal {name}',r'Go \V[1]','a=2','f(x)','Click %d']):raise ValueError('CODE')
+    found=leer(im,lector(),dict(rejected=0),20)
+    if not found or 'door' not in ' '.join(t for _,t in found).lower():raise ValueError('OCR')
+    if not traducir(found[0][1]) or not traducir('ゲームを始めましょう。'):raise ValueError('OPUS')
+    if any(traducir(x) for x in ['Heal {name}',r'Go \V[1]','a=2','f(x)','Click %d','var x = 2;','a.js']):raise ValueError('CODE')
     estado('PRUEBA_OCR_OPUS_OK')
-def motor():
-    global log,frase
+def write(part,values):
+    tmp=side/(part+'.'+str(os.getpid())+'.tmp')
     try:
-        log='Preparando OPUS y lectura local';ocr=lector()
-        modelo('en');modelo('ja');estado('OPUS_OK · OCR_OK')
-        log='OPUS listo · esperando ventana';prev=None
-        while True:
-            time.sleep(.65)
+        with tmp.open('x',encoding='utf8') as f:json.dump(values,f,ensure_ascii=False,separators=(',',':'))
+        tmp.replace(side/(part+'.json'))
+    except OSError:
+        try:tmp.unlink(missing_ok=True)
+        except OSError:pass
+        return False
+    return True
+class Session:
+    def __init__(self,perfil,sha):
+        self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
+        self.t0=time.monotonic();self.next=0;self.done=threading.Event()
+        self.frame=(0,0,'',.88,'');self.lastshown=0
+        self.common=dict(revision='lectura-v2',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
+        self.live=dict(status='START',frames=0,ocr=0,shown=0,shown_lines=0,rejected=0,no_image=0,matched=0,
+           choice_matches=0,f9=0,f10=0,overlay_visible=False,panel_visible=False,paint_count=0,
+           native_replacements=0,last_error='',focus_changes=0,clipped=False)
+        self.opus=dict(state='loading',ready=False,translated=0,rejected=0,errors=0,last_error='',cached=0)
+        self.worker=dict(state='starting',reason='',errors=0,last_error='',messages=0,choices=0)
+        self.visible=True;self.detail=False
+    def persist(self,force=False):
+        now=time.monotonic()
+        if not force and now<self.next:return
+        self.next=now+.65;self.session['duration_ms']=int((now-self.t0)*1000)
+        for key in ('live','opus','worker','session'):
+            data={**self.common,**getattr(self,key),'schema':'ia-'+self.slug.lower()+'-'+key+'-v2'}
+            if not write(key,data):self.live['last_error']='DIAGNOSTICO_ESCRITURA'
+    def error(self,phase,e):
+        self.worker['errors']+=1
+        self.worker['last_error']=phase+'_'+type(e).__name__
+        self.worker['reason']=self.worker['last_error']
+    def process(self):
+        live=self.live;opus=self.opus;cat=Catalog()
+        try:
+            self.worker['state']='ocr_loading';ocr=lector()
+            self.worker['state']='model_loading'
+            modelo('en');modelo('ja');opus.update(ready=True,state='ready')
+        except Exception as e:
+            self.error(self.worker['state'],e);self.worker['state']='error'
+            opus.update(state='error',errors=1,last_error=self.worker['last_error']);return
+        if self.idx==18:
+            self.worker['state']='read_only_index'
+            try:cat.load(game_dir);self.worker.update(cat.stats)
+            except Exception as e:self.error('INDEX',e)
+        self.worker['state']='reading';prev=None;last=0
+        while not self.done.wait(.32):
             h=ventana()
-            if not h:continue
-            im=cliente(h)
-            if im is None or im.getextrema()==((0,0),(0,0),(0,0)):
-                log='OPUS listo · sin imagen. Prueba modo ventana.';frase='';continue
-            token=hash(im.resize((120,75)).tobytes())
-            if token==prev:continue
-            prev=token;lines=leer(im,ocr);out=list(filter(None,map(traducir,lines)))
-            if ventana()!=h:prev=None;continue
-            frase='\n'.join(out)
-            log=f'OPUS activo · lectura visual · textos {len(lines)} · traducciones {len(out)}'
-            estado('OPUS_OK · OCR '+str(len(lines))+' · ES '+str(len(out)))
-    except Exception as e:
-        log='Error de lectura · '+type(e).__name__;estado('FALLO '+type(e).__name__)
-def sesion(nombre,sha,perfil):
-    global log,frase,activos
-    if Path(nombre).name!=nombre or ':' in nombre or not nombre.lower().endswith('.exe') or nombre.lower().endswith('ia.exe'):raise ValueError('EXE')
-    if perfil not in ('WOLF RPG','RPG Bakin','JavaScript'):raise ValueError('MOTOR')
-    juego=root.parent/nombre
-    with juego.open('rb') as f:
-        if hashlib.file_digest(f,'sha256').hexdigest()!=sha:raise ValueError('CAMBIO')
-    user.SetProcessDPIAware()
-    p=subprocess.Popen([str(juego)],cwd=root.parent,shell=False)
-    vivos={psutil.Process(p.pid)};activos={p.pid};log='Iniciando';frase=''
-    threading.Thread(target=motor,daemon=True).start()
-    win=tk.Tk();win.withdraw();win.overrideredirect(True);win.attributes('-topmost',True)
-    label=tk.Label(win,bg='#071a34',fg='#f3f8ff',font=('Segoe UI',13),justify='left',padx=10,pady=5)
-    label.pack()
-    win.update_idletasks();hwnd=user.GetParent(win.winfo_id())
-    user.SetWindowLongW(hwnd,-20,user.GetWindowLongW(hwnd,-20)|0x08000000|0x80000|0x20|0x80)
-    user.SetLayeredWindowAttributes(hwnd,0,240,2)
-    flags={121:False,120:False};visible=True;detalle=False
-    def update():
-        nonlocal detalle,visible
-        global activos
-        for q in list(vivos):
+            if not h:prev=None;continue
+            phase='CAPTURE'
             try:
-                if not q.is_running():vivos.discard(q);continue
-                for ch in q.children(recursive=True):
-                    try:
-                        if Path(ch.exe()).is_relative_to(root.parent):vivos.add(ch)
-                    except (OSError,psutil.Error):pass
-            except psutil.Error:vivos.discard(q)
-        if not vivos:win.destroy();return
-        activos={q.pid for q in vivos};h=ventana()
-        if h:
-            for k in flags:
-                down=bool(user.GetAsyncKeyState(k)&0x8000)
-                if down and not flags[k]:
-                    if k==121:detalle=not detalle
-                    else:visible=not visible
-                flags[k]=down
-        text=(perfil+' · '+log+' · F9 texto / F10 cerrar' if detalle else (frase if visible else ''))
-        if h and text:
-            left,top=win32gui.ClientToScreen(h,(0,0));_,_,w,l=win32gui.GetClientRect(h)
-            label.config(text=text,wraplength=max(100,w-38));win.update_idletasks()
-            height=min(max(40,l//2),label.winfo_reqheight())
-            user.SetWindowPos(hwnd,-1,left+8,top+(8 if detalle else l-height-8),min(w-16,label.winfo_reqwidth()),height,0x50)
-        else:user.ShowWindow(hwnd,0)
-        win.after(70,update)
-    update();win.mainloop()
+                im,mode=cliente(h);live['capture']=mode
+                if im is None:
+                    if mode!='focus':
+                        live['no_image']+=1;live['status']='NO_IMAGE'
+                        self.frame=(0,0,'',.88,'')
+                    prev=None;continue
+                live['frames']+=1
+                token=(h,hash(im.resize((180,106)).tobytes()))
+                if token==prev and time.monotonic()-last<4:continue
+                phase='OCR';rows=leer(im,ocr,live,self.idx)
+                live['ocr']+=len(rows);live['last_ocr']=len(rows)
+                items=bloques(rows,cat,live)
+                # Prioridad al diálogo y las opciones, incluso con un HUD muy poblado.
+                items.sort(key=lambda item:({'dialogue':0,'choice':1,'ui':2}[item[2]],item[0]))
+                result=[];sample='';anchor=.87
+                phase='OPUS'
+                for y,t,kind in items[:12]:
+                    if self.done.is_set() or ventana()!=h:break
+                    try:target=traducir_bloque(t)
+                    except Exception as e:
+                        opus['errors']+=1;opus['last_error']=type(e).__name__;continue
+                    if not target:opus['rejected']+=1;continue
+                    if not result:
+                        anchor=y if kind=='dialogue' else .84
+                        sample=t[:70]+'\n→ '+target[:76]
+                    result.append((y,target))
+                if ventana()!=h:prev=None;continue
+                prev=token;last=time.monotonic()
+                opus['cached']=traducir.cache_info().hits
+                opus['translated']+=len(result);opus['last_translated']=len(result)
+                live['status']='READY' if result else ('NO_TEXT' if not rows else 'FILTERED')
+                self.frame=(h,live['frames'],'\n'.join(s for _,s in sorted(result)),anchor,sample)
+            except Exception as e:
+                self.error(phase,e);live['status']='READ_ERROR';prev=None;self.frame=(0,0,'',.88,'')
+                self.done.wait(.8)
+    def panel(self):
+        l,o,w=self.live,self.opus,self.worker
+        state={'READY':'Activa','NO_IMAGE':'Sin imagen','NO_TEXT':'Sin texto','FILTERED':'Texto omitido',
+               'START':'Preparando','READ_ERROR':'Error de lectura'}.get(l['status'],'Iniciando')
+        if w['state']=='error':state='Error al iniciar'
+        if not self.visible:state='Texto oculto · F9'
+        title='IA Traductora   ·   '+state+'    F10'
+        if not self.detail:return title
+        return '\n'.join(x for x in (self.perfil+'  ·  F10 cerrar  ·  F9 texto',
+            'OPUS '+o['state']+'  ·  '+w['state'],
+            f"Capturas {l['frames']}  ·  OCR {l['ocr']}  ·  ES {o['translated']}",
+            f"Cuadros con texto {l['shown']}  ·  F10 {l['f10']}",
+            f"Índice {w['messages']} mensajes / {w['choices']} opciones" if self.idx==18 else '',
+            'Usa modo ventana' if l['status']=='NO_IMAGE' else '',
+            l['last_error'] or w['last_error'] or o['last_error'],self.frame[4]) if x)
+    def run(self,nombre,sha):
+        global activos
+        juego=game_dir/nombre
+        self.persist(True)
+        with juego.open('rb') as f:
+            if hashlib.file_digest(f,'sha256').hexdigest()!=sha:raise ValueError('CAMBIO')
+        user.SetProcessDPIAware()
+        keys=Keys();panel=Panel('F10',keys);overlay=Panel('Texto',keys)
+        p=subprocess.Popen([str(juego)],cwd=game_dir,shell=False)
+        self.session.update(pid=p.pid,state='running')
+        vivos={psutil.Process(p.pid)};activos={p.pid}
+        threading.Thread(target=self.process,daemon=True).start()
+        refresh=0;focus=0;l=self.live
+        try:
+            while True:
+                win32gui.PumpWaitingMessages()
+                if time.monotonic()>=refresh:
+                    refresh=time.monotonic()+.18
+                    for q in list(vivos):
+                        try:
+                            if not q.is_running():vivos.discard(q);continue
+                            for ch in q.children(recursive=True):
+                                try:
+                                    if Path(ch.exe()).resolve().is_relative_to(game_dir):vivos.add(ch)
+                                except (OSError,psutil.Error):pass
+                        except psutil.Error:vivos.discard(q)
+                    activos={q.pid for q in vivos}
+                    if not vivos:break
+                try:
+                    h=ventana();r=rect(h) if h else None
+                    if focus!=h:focus=h;l['focus_changes']+=1
+                    hot=keys.read(panel.hwnd if r else None)
+                    if not r:
+                        overlay.hide();panel.hide()
+                        l.update(panel_visible=False,overlay_visible=False)
+                    else:
+                        self.session['window_ready']=True
+                        l.update(width=r[2],height=r[3],hotkey='registered' if 121 in keys.registered else 'poll')
+                        if 121 in hot:self.detail=not self.detail;l['f10']+=1
+                        if 120 in hot:self.visible=not self.visible;l['f9']+=1
+                        target,seq,phrase,anchor,_=self.frame
+                        show=phrase if self.visible and target==h else ''
+                        l['overlay_visible']=overlay.show(show,r,anchor)
+                        l['panel_visible']=panel.show(self.panel(),r)
+                        l.update(f10_open=self.detail,text_enabled=self.visible,paint_count=overlay.hits,clipped=overlay.cut)
+                        if overlay.err or panel.err:l['last_error']=overlay.err or panel.err
+                        if l['overlay_visible'] and seq!=self.lastshown:
+                            l['shown']+=1;l['shown_lines']+=len(show.splitlines());self.lastshown=seq
+                        if hot:self.persist(True)
+                except Exception as e:
+                    l['last_error']='PANEL_'+type(e).__name__;overlay.hide();panel.hide()
+                self.persist();time.sleep(.02)
+        finally:
+            keys.read(None);self.done.set();overlay.hide();panel.hide()
+            self.session.update(state='exited',exit_code=str(p.poll()))
+            if not self.session['window_ready']:self.worker['reason']='NO_GAME_WINDOW'
+            elif not l['shown'] and not self.worker['reason']:self.worker['reason']=l['last_error'] or ('NO_PAINT' if self.opus['translated'] else l['status'])
+            self.persist(True)
 if __name__=='__main__':
+    s=None
     try:
         if sys.argv[1:]==['--prueba']:prueba()
-        elif len(sys.argv)==4:sesion(*sys.argv[1:])
+        elif len(sys.argv)==4:
+            nombre,sha,perfil=sys.argv[1:]
+            if Path(nombre).name!=nombre or ':' in nombre or not nombre.lower().endswith('.exe') or nombre.lower().endswith('ia.exe'):raise ValueError('EXE')
+            if perfil not in PROFILES or side.name!=PROFILES[perfil][1]:raise ValueError('MOTOR')
+            s=Session(perfil,sha);s.run(nombre,sha)
         else:raise ValueError('INICIO')
     except Exception as e:
+        if s:
+            s.error('STARTUP',e);s.session.update(state='error');s.persist(True)
         estado('FALLO '+type(e).__name__+' '+str(e)[:80] if sys.argv[1:]==['--prueba'] else 'FALLO '+type(e).__name__)
-        if sys.argv[1:]!=['--prueba']:messagebox.showerror('IA Traductora','No se pudo iniciar. Revisa Estado / Diagnóstico.')
         sys.exit(1)

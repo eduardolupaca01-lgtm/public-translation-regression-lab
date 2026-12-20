@@ -8,6 +8,7 @@ func TestIntegrado20(t *testing.T){
   d:=t.TempDir();game:=filepath.Join(d,"Muestra prueba.exe")
   data,e:=os.ReadFile(filepath.Join(os.Getenv("SystemRoot"),"System32","whoami.exe"));if e!=nil{t.Fatal(e)}
   put:=func(p,s string){q:=filepath.Join(d,p);os.MkdirAll(filepath.Dir(q),0700);if e:=os.WriteFile(q,[]byte(s),0600);e!=nil{t.Fatal(e)}}
+  if i>=17{data,e=os.ReadFile(os.Getenv("CN_MUESTRA"));if e!=nil{t.Fatal(e)}}
   if i==17{data=append(data,[]byte("WOLF RPG Editor")...);put("Data.wolf","read-only")}
   if i==18{put("data/data.rbpack","BKNPAK\x00\x01");put("data/bakinengine.dll","neutral")}
   if i==19{put("nw.dll","neutral");put("package.json","{}");put("index.html","<html></html>")}
@@ -22,9 +23,15 @@ func TestIntegrado20(t *testing.T){
   }else{
    for k:=17;k<20;k++{if (cnDetecta(game,k)!="")!=(k==i){t.Fatal("IDENTIDAD",i,k)}}
    loc,e:=cnInstala(game,i,pkg);if e!=nil||loc!=dest{t.Fatal("NUEVO",i,e)}
+   if _,e=cnInstala(game,i,pkg);e!=nil{t.Fatal("REINSTALAR",i,e)}
+   cmd:=exec.Command(os.Getenv("CN_PYTHON"),os.Getenv("CN_QA"),dest,cnSlug[i])
+   cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
+   if e=cmd.Run();e!=nil{t.Fatal("PANEL",i,e)}
+   report:=cnReport(&iaUI{cnPage:i,nexasFile:game})
+   for _,k:=range []string{"INSTALADO","LIVE","OPUS","WORKER","SESION","DIBUJO"}{if !strings.Contains(report,cnCode(i)+"_"+k+"]"){t.Fatal(k,report)}}
    if i==18{
-    side:=filepath.Join(d,"IA Traductora "+nombresIA[i]);ctx,cancel:=context.WithTimeout(context.Background(),120*time.Second)
-    cmd:=exec.CommandContext(ctx,filepath.Join(side,"Lectura.exe"),"--prueba");cmd.Dir=side;e=cmd.Run();cancel()
+    side:=filepath.Join(cnSide(game,i),"engine");ctx,cancel:=context.WithTimeout(context.Background(),120*time.Second)
+    cmd:=exec.CommandContext(ctx,filepath.Join(side,"IATraductora.exe"),"--prueba");cmd.Dir=side;e=cmd.Run();cancel()
     b,_:=os.ReadFile(filepath.Join(side,"estado.txt"));if e!=nil||!strings.Contains(string(b),"PRUEBA_OCR_OPUS_OK"){t.Fatal("PRUEBA_VISUAL",e,string(b))}
     t.Log("PRUEBA_OCR_OPUS_OK")
    }

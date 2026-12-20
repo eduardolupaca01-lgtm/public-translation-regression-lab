@@ -19,6 +19,7 @@ def overlay():
         ('{Label:"+",X:200,Y:617,Width:160,Height:54,Command:iaCmdMenuMore,Disabled:true},',
          '\n'.join('{Label:"%s",X:200,Y:%d,Width:160,Height:54,Command:%d},'%(t,617+k*70,318+k) for k,t in enumerate(titles))),
         ('case "+":ui.moreEnginesBtn=handle','\n'.join('case "%s":ui.cnBtns[%d]=handle'%(t,k) for k,t in enumerate(titles))),
+        ('iaSet(ui.nexasStatus,"Diagnóstico NEXAS copiado.")','if ui.cnPage>16{iaSet(ui.nexasStatus,"Diagnóstico de "+nombresIA[ui.cnPage]+" copiado.")}else{iaSet(ui.nexasStatus,"Diagnóstico NEXAS copiado.")}'),
         ('case iaCmdMenuNEXAS:', '\n'.join('case %d:if lparam==ui.cnBtns[%d]{iaSwitchProgram(ui,%d)}'%(318+k,k,k+17) for k in range(3))+'\n        case iaCmdMenuNEXAS:'),
         ('if code=="IA_MV_JSON_DIRECTO_LISTO"&&newGame!=""{','''if code=="IA_INSTALACION_COMPLETADA_VERIFICADA"||((code=="IA_MV_JSON_DIRECTO_LISTO"||code=="IA_MV_JSON_COPIA_LISTA")&&newGame!=""){
             target:=ui.gameFile;if newGame!=""{target=newGame}
@@ -93,6 +94,11 @@ def build():
     print('PAQUETE_IDENTICO_AUDITADO',flush=True)
     os.environ['CN_FINAL']=str(dest)
     shutil.copyfile(src/'verificar_test.go',ui/'conectar20_test.go')
+    sys.path.insert(0,str(src))
+    import ensayo
+    os.environ['CN_MUESTRA']=ensayo.prepare()
+    os.environ['CN_QA']=str(src/'ensayo.py')
+    os.environ['CN_PYTHON']=sys.executable
     run('go','test','./cmd/servidor','-run','^TestIntegrado20','-count=1','-v')
 if __name__=='__main__':
     overlay()

@@ -54,10 +54,11 @@ func iniciar()error{
   cmd=exec.Command(worker,"--godot-root",dir,"--godot-legacy-launch",c.Juego,"--diagnostic-file",filepath.Join(side,"worker-startup.json"));cmd.Dir=dir
   return cmd.Run()
  }
- if c.Perfil=="lectura"{
+ if c.Perfil=="lectura2"{
   if c.Motor!="WOLF RPG"&&c.Motor!="RPG Bakin"&&c.Motor!="JavaScript"{return errors.New("IA_MOTOR")}
-  side:=filepath.Join(dir,"IA Traductora "+c.Motor)
-  worker:=filepath.Join(side,"Lectura.exe")
+  slug:=map[string]string{"WOLF RPG":"WOLF","RPG Bakin":"Bakin","JavaScript":"JavaScript"}[c.Motor]
+  side:=filepath.Join(dir,"IA Traductora",".local",slug,"engine")
+  worker:=filepath.Join(side,"IATraductora.exe")
   if !comprobar(worker,c.Aux){return errors.New("IA_LECTOR_INCOMPLETO. Usa Estado / Diagnóstico.")}
   cmd=exec.Command(worker,c.Juego,c.Huella,c.Motor);cmd.Dir=side
   return cmd.Run()

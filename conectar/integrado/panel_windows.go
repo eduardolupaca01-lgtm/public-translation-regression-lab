@@ -58,7 +58,7 @@ func cnEntrada(game string,i int,legacy,retirar bool)string{
  if legacy&&i==3{
   x.Perfil="legacy";x.Aux=cnHuella(filepath.Join(dir,godotSide,"engine","IATraductora.exe"));x.Puente=cnHuella(filepath.Join(dir,godotHook,"bridge.gd"));x.Ajustes=cnHuella(filepath.Join(dir,"override.cfg"))
   if x.Aux==""||x.Puente==""||x.Ajustes==""{return "IA_GODOT_REVISAR_LEGACY"}
- }else if i>=17{x.Perfil="lectura";x.Aux=hash(lecturaIA)}
+ }else if i>=17{x.Perfil="lectura2";x.Aux=hash(lecturaIA)}
  data:=cnBytes(x)
  if _,e:=os.Lstat(dst);e==nil{
   if cnHuella(dst)!=hash(data){return "IA_ENTRADA_EXISTENTE_CONSERVADA"}
@@ -93,27 +93,73 @@ func cnDetecta(game string,i int)string{
  }
  return ""
 }
+var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
+func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
+func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
+func cnDescription(i int)string{
+ text:=map[int]string{17:"Índice de CommonEvent.dat y mapas MPS en lectura. En paquetes WOLF se usa la ventana.",18:"Lectura del área cliente. Sin cambiar BKNPAK ni complementos.",19:"Lectura visual de NW.js o Electron. Sin cambios de código ni ASAR."}
+ return fmt.Sprintf("[%s] Motor %d · %s · lectura-v2. %s OPUS local en segundo plano. F10 abre o cierra el detalle. F9 muestra u oculta el texto. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
+}
+func cnRecord(x entradaIA)[]byte{
+ b,_:=json.Marshal(map[string]any{"schema":"ia-lectura-install-v2","revision":"lectura-v2","motor":x.Motor,"game_exe":x.Juego,"game_sha256":x.Huella,"launcher_sha256":hash(cnBytes(x)),"worker_sha256":x.Aux});return b
+}
+func cnReceipt(game string,i int)string{return filepath.Join(filepath.Dir(game),".ia-"+strings.ToLower(cnSlug[i])+"-install-v2")}
+func cnExists(p string)bool{_,e:=os.Lstat(p);return !os.IsNotExist(e)}
+func cnLegacy(path,game string,i int,sha string)bool{
+ b,e:=godotRead(path,12<<20);if e!=nil||len(b)<1024||string(b[len(b)-8:])!="IAGAME02"{return false}
+ z:=int(binary.LittleEndian.Uint32(b[len(b)-12:]));if z<1||z>8192||z>len(b)-12{return false}
+ var old entradaIA
+ if json.Unmarshal(b[len(b)-12-z:len(b)-12],&old)!=nil||old.Perfil!="lectura"||old.Juego!=filepath.Base(game)||old.Motor!=nombresIA[i]||old.Huella!=sha{return false}
+ return old.Aux=="ef654194519269498535496a873ae221cb191834489d1b299026e6899cd31456"&&cnHuella(filepath.Join(filepath.Dir(game),"IA Traductora "+old.Motor,"Lectura.exe"))==old.Aux
+}
 func cnInstala(game string,i int,pkg *packageReader)(string,error){
  if cnDetecta(game,i)==""{return "",fmt.Errorf("IA_PERFIL_NO_VALIDO")}
- side:=filepath.Join(filepath.Dir(game),"IA Traductora "+nombresIA[i])
+ if i<17||i>19||!godotFile(game){return "",fmt.Errorf("IA_JUEGO_INVALIDO")}
+ side:=cnSide(game,i);parent:=filepath.Dir(side)
+ x:=entradaIA{Motor:nombresIA[i],Perfil:"lectura2",Aux:hash(lecturaIA),Huella:cnHuella(game),Juego:filepath.Base(game)}
+ if x.Huella==""{return "",fmt.Errorf("IA_ORIGINAL_NO_VERIFICADO")}
+ path:=filepath.Join(filepath.Dir(game),x.Motor+" IA.exe");receipt:=cnReceipt(game,i)
+ for _,d:=range []string{filepath.Dir(parent),parent}{
+  if !cnExists(d){if os.Mkdir(d,0700)!=nil{return "",fmt.Errorf("IA_CARPETA_DENEGADA")}}
+  if !godotDir(d){return "",fmt.Errorf("IA_RUTA_NO_VALIDA")}
+ }
+ if cnExists(side)||cnExists(receipt){
+  if godotDir(side)&&cnHuella(receipt)==hash(cnRecord(x))&&cnHuella(path)==hash(cnBytes(x))&&cnHuella(filepath.Join(side,"engine","IATraductora.exe"))==x.Aux{
+   for name,expected:=range pkg.manifest.Files{
+    if strings.HasPrefix(name,"models/opus_")&&cnHuella(filepath.Join(side,"engine",filepath.FromSlash(name)))!=expected{return "",fmt.Errorf("IA_MODELO_INCOMPLETO")}
+   }
+   return path,nil
+  }
+  return "",fmt.Errorf("IA_INSTALACION_DISTINTA_CONSERVADA")
+ }
+ old:=cnExists(path);if old&&!cnLegacy(path,game,i,x.Huella){return "",fmt.Errorf("IA_ENTRADA_EXISTENTE_CONSERVADA")}
  stage,e:=os.MkdirTemp(filepath.Dir(game),".instalar-");if e!=nil{return "",e};defer os.RemoveAll(stage)
- if e=cnEscribe(filepath.Join(stage,"Lectura.exe"),lecturaIA);e!=nil{return "",e}
+ work:=filepath.Join(stage,"engine");if e=os.Mkdir(work,0700);e!=nil{return "",e}
+ if e=cnEscribe(filepath.Join(work,"IATraductora.exe"),lecturaIA);e!=nil{return "",e}
  count:=0
  for name,expected:=range pkg.manifest.Files{
   if !strings.HasPrefix(name,"models/opus_en_es/")&&!strings.HasPrefix(name,"models/opus_ja_es/"){continue}
   if !safeFile(name)||pkg.files[name]==nil{return "",fmt.Errorf("IA_MODELO_RUTA")}
-  dst:=filepath.Join(stage,filepath.FromSlash(name));if e=os.MkdirAll(filepath.Dir(dst),0700);e!=nil{return "",e}
+  dst:=filepath.Join(work,filepath.FromSlash(name));if e=os.MkdirAll(filepath.Dir(dst),0700);e!=nil{return "",e}
   r,err:=pkg.files[name].Open();if err!=nil{return "",err}
   w,err:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{r.Close();return "",err}
   _,err=io.Copy(w,r);r.Close();closeErr:=w.Close()
   if err!=nil||closeErr!=nil||cnHuella(dst)!=expected{return "",fmt.Errorf("IA_MODELO_HUELLA")};count++
  }
- if count==0||!ordinary(filepath.Join(stage,"models","opus_ja_es","model.bin"))||!ordinary(filepath.Join(stage,"models","opus_en_es","model.bin")){return "",fmt.Errorf("IA_MODELOS_INCOMPLETOS")}
- if _,e=os.Lstat(side);!os.IsNotExist(e){return "",fmt.Errorf("IA_CARPETA_EXISTENTE_CONSERVADA")}
- if e=os.Rename(stage,side);e!=nil{return "",e}
- msg:=cnEntrada(game,i,false,false)
- if !strings.HasPrefix(msg,"IA_ENTRADA_LISTA"){os.Rename(side,stage);return "",fmt.Errorf("%s",msg)}
- return filepath.Join(filepath.Dir(game),nombresIA[i]+" IA.exe"),nil
+ if count==0||!ordinary(filepath.Join(work,"models","opus_ja_es","model.bin"))||!ordinary(filepath.Join(work,"models","opus_en_es","model.bin")){return "",fmt.Errorf("IA_MODELOS_INCOMPLETOS")}
+ if cnHuella(game)!=x.Huella{return "",fmt.Errorf("IA_JUEGO_CAMBIADO")}
+ if e=os.Rename(stage,side);e!=nil{return "",fmt.Errorf("IA_PUBLICAR_FALLO")}
+ previous:=filepath.Join(side,"entrada-v1.bak")
+ if old{
+  if !cnLegacy(path,game,i,x.Huella)||os.Rename(path,previous)!=nil{os.Rename(side,stage);return "",fmt.Errorf("IA_CIERRA_JUEGO_PARA_ACTUALIZAR")}
+ }
+ restore:=func(){
+  if old && (cnExists(path)||os.Rename(previous,path)!=nil){return}
+  os.Rename(side,stage)
+ }
+ if e=cnEscribe(receipt,cnRecord(x));e!=nil{restore();return "",fmt.Errorf("IA_RECIBO_NO_CREADO")}
+ if e=cnEscribe(path,cnBytes(x));e!=nil{os.Remove(receipt);restore();return "",fmt.Errorf("IA_ENTRADA_NO_CREADA")}
+ return path,nil
 }
 type cnTab struct{file,output,log,status string}
 func cnCambia(ui *iaUI,to int){
@@ -122,25 +168,60 @@ func cnCambia(ui *iaUI,to int){
  if to<16{return}
  tab:=ui.cnTab[to-16];label:="NeXAS 1.05"
  if to==16&&tab.log==""{tab.log="[IA_NEXAS] Motor 17 · perfil 1.05 PAC3/BIN · OPUS local y F10.";tab.status="Motor 17 · NEXAS"}
- if to>16{label=nombresIA[to];if tab.log==""{tab.log=fmt.Sprintf("[IA_%d] %s · piloto de lectura visual con OPUS local. F10 muestra el diagnóstico. No cambia comandos ni archivos del juego.",to+1,label);tab.status=fmt.Sprintf("Motor %d · %s · experimental",to+1,label)}}
+ if to>16{label=nombresIA[to];if tab.log==""{tab.log=cnDescription(to);tab.status=fmt.Sprintf("Motor %d · %s · experimental",to+1,label)}}
  ui.nexasFile=tab.file;ui.nexasOutput=tab.output;ui.nexasLogText=tab.log;ui.cnTab[to-16]=tab
  iaSet(ui.nexasInfo,"1. Selecciona el EXE del juego "+label+":");iaSet(ui.nexasInput,tab.file);iaSet(ui.nexasLogs,tab.log);iaSet(ui.nexasStatus,tab.status)
 }
 func cnSelect(ui *iaUI){
  if ui.busy||!ui.nexasActive{return}
  p,e:=iaChooseFile(ui.hwnd,iaExeFilterUTF16(),"Selecciona el EXE de "+nombresIA[ui.cnPage]);if e!=nil||p==""{return}
- ui.nexasOutput="";ui.nexasFile="";ui.nexasLogText="";iaSet(ui.nexasInput,p);defer iaRefreshNEXAS(ui)
+ ui.nexasOutput="";ui.nexasFile="";ui.nexasLogText=cnDescription(ui.cnPage);iaSet(ui.nexasInput,p);defer iaRefreshNEXAS(ui)
  info:=cnDetecta(p,ui.cnPage)
  if info==""{iaNEXASLog(ui,"[IA_PERFIL_NO_RECONOCIDO] Se conserva el juego original. Revisa el motor y copia el diagnóstico.");iaSet(ui.nexasStatus,"No se reconoció un perfil compatible.");return}
- ui.nexasFile=p;iaNEXASLog(ui,"[IA_DETECTADO] "+info);iaSet(ui.nexasStatus,"Juego reconocido. Cierra el juego antes de instalar.")
+ ui.nexasFile=p;iaNEXASLog(ui,"["+cnCode(ui.cnPage)+"_DETECTADO] "+info+" | juego="+filepath.Base(p));iaSet(ui.nexasStatus,"Juego reconocido. Cierra el juego antes de instalar.")
 }
 func cnReport(ui *iaUI)string{
  s:=ui.nexasLogText;if ui.nexasFile==""{return s}
- root:=filepath.Dir(ui.nexasFile);name:=nombresIA[ui.cnPage];side:=filepath.Join(root,"IA Traductora "+name)
- status:="No instalado o incompleto"
- if cnHuella(filepath.Join(side,"Lectura.exe"))==hash(lecturaIA)&&ordinary(filepath.Join(root,name+" IA.exe"))&&ordinary(filepath.Join(side,"models/opus_en_es/model.bin"))&&ordinary(filepath.Join(side,"models/opus_ja_es/model.bin")){status="Archivos detectados. Comprueba la lectura y OPUS en el juego con F10."}
- if b,e:=os.ReadFile(filepath.Join(side,"estado.txt"));e==nil&&len(b)<400&&strings.HasPrefix(string(b),"IA_LECTURA "){status+="\r\n"+string(b)}
- return s+"\r\n"+cnDetecta(ui.nexasFile,ui.cnPage)+" · "+status
+ game,i:=ui.nexasFile,ui.cnPage;name:=nombresIA[i];code:=cnCode(i);side:=cnSide(game,i)
+ line:=func(k,data string){s+="\r\n["+code+"_"+k+"] "+data}
+ x:=entradaIA{Motor:name,Perfil:"lectura2",Aux:hash(lecturaIA),Huella:cnHuella(game),Juego:filepath.Base(game)}
+ path:=filepath.Join(filepath.Dir(game),name+" IA.exe")
+ if !cnExists(cnReceipt(game,i)){
+  if cnLegacy(path,game,i,x.Huella){line("V1","Lectura anterior. Cierra el juego e instala la revisión v2 para habilitar el panel y los informes. La carpeta anterior quedará conservada.")}else{line("SIN_INSTALAR","Falta el recibo de instalación v2.")}
+  return s
+ }
+ if x.Huella==""||cnHuella(cnReceipt(game,i))!=hash(cnRecord(x))||cnHuella(path)!=hash(cnBytes(x)){line("VERIFICAR","La revisión, el EXE del juego o el lanzador difieren del recibo. Usa una copia limpia.");return s}
+ if !godotDir(side)||cnHuella(filepath.Join(side,"engine","IATraductora.exe"))!=x.Aux{line("ERROR","Motor local incompleto o alterado.");return s}
+ for _,lang:=range []string{"en","ja"}{for _,f:=range []string{"model.bin","source.spm","target.spm","config.json"}{
+  if !godotFile(filepath.Join(side,"engine","models","opus_"+lang+"_es",f)){line("ERROR","Falta "+lang+" "+f);return s}
+ }}
+ line("INSTALADO","perfil="+cnSlug[i]+" | revisión=lectura-v2 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | presentación=superpuesta")
+ if cnExists(filepath.Join(side,"entrada-v1.bak")){line("ACTUALIZADO","Se conservan el lanzador v1 como entrada-v1.bak y la carpeta anterior.")}
+ records:=map[string]map[string]any{}
+ missing:=false
+ for _,k:=range []string{"live","opus","worker","session"}{
+  var data map[string]any
+  b,e:=godotRead(filepath.Join(side,k+".json"),8192)
+  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="lectura-v2"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
+  records[k]=data
+  line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
+ }
+ l,o,w,session:=records["live"],records["opus"],records["worker"],records["session"]
+ zero:=float64(0)
+ switch{
+ case missing:line("PENDIENTE","Sin informe completo de esta copia. Abre "+name+" IA.exe y espera el indicador superior derecho.")
+ case session["state"]=="error":line("FALLO",fmt.Sprint("No inició la sesión. ",w["reason"]))
+ case session["window_ready"]!=true:line("SIN_VENTANA","El juego no llegó al primer plano. Comprueba la ventana del juego y los procesos hijos.")
+ case o["ready"]!=true:line("CARGA",fmt.Sprint("OPUS sin confirmar. ",w["reason"]))
+ case l["frames"]==zero:line("SIN_IMAGEN","No se capturó el juego. Usa modo ventana y mantenlo en primer plano.")
+ case l["ocr"]==zero:line("SIN_TEXTO","No hubo texto legible. Detente unos segundos en un diálogo.")
+ case o["translated"]==zero:line("SIN_TRADUCCION","Comprueba filtros, idioma y errores de OPUS.")
+ case l["text_enabled"]==false:line("OCULTA","Texto ocultado con F9.")
+ case l["shown"]==zero:line("SIN_PRESENTACION",fmt.Sprint("Hay traducciones sin dibujo confirmado. ",l["last_error"]," ",w["reason"]))
+ default:line("DIBUJO","Windows confirmó el dibujo de la capa. Verifica el resultado en el juego. No se realizaron sustituciones nativas.")
+ }
+ if l["f10"]==zero&&!missing{line("F10","No se registró F10 con el juego en primer plano. Comprueba F10 o Fn + F10.")}
+ return s
 }
 func cnStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
