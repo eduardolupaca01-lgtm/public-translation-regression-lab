@@ -9,9 +9,9 @@ func TestIntegrado20(t *testing.T){
   data,e:=os.ReadFile(filepath.Join(os.Getenv("SystemRoot"),"System32","whoami.exe"));if e!=nil{t.Fatal(e)}
   put:=func(p,s string){q:=filepath.Join(d,p);os.MkdirAll(filepath.Dir(q),0700);if e:=os.WriteFile(q,[]byte(s),0600);e!=nil{t.Fatal(e)}}
   if i>=17{data,e=os.ReadFile(os.Getenv("CN_MUESTRA"));if e!=nil{t.Fatal(e)}}
-  if i==17{data=append(data,[]byte("WOLF RPG Editor")...);put("Data.wolf","read-only")}
+  if i==17{data=append(data,[]byte("WOLF RPG Editor")...);put("Data/BasicData/CommonEvent.dat","neutral")}
   if i==18{put("data/data.rbpack","BKNPAK\x00\x01");put("data/bakinengine.dll","neutral")}
-  if i==19{put("nw.dll","neutral");put("package.json","{}");put("index.html","<html></html>")}
+  if i==19{put("nw.dll","neutral");put("package.json",`{"name":"neutral","main":"index.html"}`);put("index.html","<html></html>")}
   put(filepath.Base(game),string(data));dest:=filepath.Join(d,nombresIA[i]+" IA.exe")
   if i<17{
    if !strings.HasPrefix(cnEntrada(game,i,false,false),"IA_ENTRADA_LISTA"){t.Fatal("ENTRADA",i)}
@@ -42,13 +42,10 @@ func TestIntegrado20(t *testing.T){
    cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
    if e=cmd.Run();e!=nil{t.Fatal("PANEL",i,e)}
    report:=cnReport(&iaUI{cnPage:i,nexasFile:game})
-   for _,k:=range []string{"INSTALADO","LIVE","OPUS","WORKER","SESION","DIBUJO"}{if !strings.Contains(report,cnCode(i)+"_"+k+"]"){t.Fatal(k,report)}}
-   if i==18{
-    side:=filepath.Join(cnSide(game,i),"engine");ctx,cancel:=context.WithTimeout(context.Background(),120*time.Second)
-    cmd:=exec.CommandContext(ctx,filepath.Join(side,"IATraductora.exe"),"--prueba");cmd.Dir=side;e=cmd.Run();cancel()
-    b,_:=os.ReadFile(filepath.Join(side,"estado.txt"));if e!=nil||!strings.Contains(string(b),"PRUEBA_OCR_OPUS_OK"){t.Fatal("PRUEBA_VISUAL",e,string(b))}
-    t.Log("PRUEBA_OCR_OPUS_OK")
-   }
+   for _,k:=range []string{"INSTALADO","LIVE","OPUS","WORKER","SESION","RESUMEN"}{if !strings.Contains(report,cnCode(i)+"_"+k+"]"){t.Fatal(k,report)}}
+   if strings.Contains(report,"DIBUJO")||strings.Contains(report,"presentación=superpuesta"){t.Fatal("CAPA")}
+   if i==18&&!strings.Contains(report,"_NATIVO]"){t.Fatal("SIN_CONFIRMACION",report)}
+   if i!=18&&!strings.Contains(report,"_RECURSOS]"){t.Fatal("RECURSOS",report)}
   }
   if cnHuella(game)!=hash(data){t.Fatal("CAMBIO")}
   t.Log("VERIFICADO",nombresIA[i])

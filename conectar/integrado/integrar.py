@@ -45,7 +45,7 @@ def overlay():
         ('func iaNEXASSelect(ui *iaUI){','func iaNEXASSelect(ui *iaUI){\n if ui.cnPage>16{cnSelect(ui);return}'),
         ('func iaNEXASStart(ui *iaUI){','func iaNEXASStart(ui *iaUI){\n if ui.cnPage>16{cnStart(ui);return}'),
         ('func iaNEXASReport(ui *iaUI)string{','func iaNEXASReport(ui *iaUI)string{\n if ui.cnPage>16{return cnReport(ui)}'),
-        ('if r=="IA_NEXAS_INSTALADO"','if r=="IA_LECTURA_INSTALADA"&&out!=""{iaSet(ui.nexasStatus,"Prueba "+filepath.Base(out)+" y pulsa F10.");iaNEXASStatus(ui);return}\n if r=="IA_NEXAS_INSTALADO"'))
+        ('if r=="IA_NEXAS_INSTALADO"','if r=="IA_NATIVA_INSTALADA"&&out!=""{if ui.cnPage==18{iaSet(ui.nexasStatus,"Bakin instalado. Falta confirmar el enlace en el juego.")}else{iaSet(ui.nexasStatus,"Prueba "+filepath.Base(out)+" y pulsa F10.")};iaNEXASStatus(ui);return}\n if r=="IA_NEXAS_INSTALADO"'))
 def run(*cmd):
     subprocess.run([str(c) for c in cmd],check=True)
 def build():

@@ -1,4 +1,4 @@
-"""Dos ventanas Win32 independientes sin foco, sin entrada de ratón y sin Tk."""
+"""Diagnóstico F10 opcional. No hay ventanas para traducir."""
 import ctypes as c
 import time
 from functools import lru_cache
@@ -34,13 +34,14 @@ def render(text,w,cap,size,info):
     return im,len(lines)>visible
 
 class Panel:
-    def __init__(self,tag,keys):
+    def __init__(self,keys):
+        tag="F10"
         self.keys=keys;self.image=None;self.cache=None;self.drawn=False
         self.hits=0;self.err='';self.cut=False
         cls=gui.WNDCLASS();cls.hInstance=api.GetModuleHandle(None)
         cls.lpszClassName='IA_Lectura_'+tag;cls.lpfnWndProc=self.proc
         gui.RegisterClass(cls)
-        self.info=tag=='F10'
+        self.info=True
         self.hwnd=gui.CreateWindowEx(0x08000000|0x80000|wc.WS_EX_TRANSPARENT|wc.WS_EX_TOOLWINDOW|wc.WS_EX_TOPMOST,
             cls.lpszClassName,'IA Traductora '+tag,wc.WS_POPUP,0,0,10,10,0,0,cls.hInstance,None)
         gui.SetLayeredWindowAttributes(self.hwnd,0,246,2)
@@ -62,20 +63,16 @@ class Panel:
     def hide(self):
         if gui.IsWindowVisible(self.hwnd):gui.ShowWindow(self.hwnd,0)
         self.cache=None;self.drawn=False
-    def show(self,text,rect,anchor=1.0,box=None):
+    def show(self,text,rect):
         if not text:self.hide();return False
         x,y,w,h=rect
-        signature=(text,rect,anchor,box)
+        signature=(text,rect)
         if signature!=self.cache or not gui.IsWindowVisible(self.hwnd) or not self.drawn:
-            width=min(w-12,(min(410,max(265,w//3)) if '\n' in text else 268) if self.info else int(.93*w))
-            size=(15 if w>850 else 14) if self.info else max(16,min(27,int(h*.032)))
-            cap=int(h*(.61 if self.info else .43))
-            if box:dx,dy,width,cap,size=box
-            self.image,self.cut=render(text,width,cap,size,self.info)
+            width=min(w-12,310)
+            self.image,self.cut=render(text,width,int(h*.70),14,True)
             height=self.image.height
-            left=x+(w-width-6 if self.info else (w-width)//2)
-            top=y+(6 if self.info else max(5,min(h-height-6,int(anchor*h)-height//2)))
-            if box:left,top=x+dx,y+dy+(cap-height)//2
+            left=x+w-width-6
+            top=y+6
             self.drawn=False
             gui.SetWindowPos(self.hwnd,wc.HWND_TOPMOST,left,top,width,height,wc.SWP_NOACTIVATE|wc.SWP_SHOWWINDOW)
             gui.InvalidateRect(self.hwnd,None,False);gui.UpdateWindow(self.hwnd)
@@ -90,11 +87,11 @@ class Keys:
             for k in self.registered:u.UnregisterHotKey(self.h,k)
             self.registered.clear();self.pending.clear();self.down.clear();self.h=hwnd
             if hwnd:
-                for k in (120,121):
+                for k in (121,):
                     if u.RegisterHotKey(hwnd,k,0x4000,k):self.registered.add(k)
         if not hwnd:return set()
         result=self.pending.copy();self.pending.clear()
-        for k in (120,121):
+        for k in (121,):
             if k in self.registered:continue
             if api.GetAsyncKeyState(k)&0x8000:
                 if k not in self.down:result.add(k)
@@ -102,26 +99,3 @@ class Keys:
             else:self.down.discard(k)
         return result
 
-class Layers:
-    def __init__(self,keys):
-        self.keys=keys;self.panels=[Panel('Texto',keys)]
-        self.err='';self.cut=False;self.mapped=False
-    @property
-    def hits(self):return sum(p.hits for p in self.panels)
-    def hide(self):
-        for p in self.panels:p.hide()
-    def show(self,items,r,anchor):
-        from regiones import arrange
-        if not items:self.hide();return False
-        boxes=arrange(items,r[2],r[3])
-        self.mapped=bool(boxes)
-        if boxes:
-            while len(self.panels)<len(boxes):self.panels.append(Panel('Texto'+str(len(self.panels)),self.keys))
-            visible=[p.show(q[1],r,anchor,box) for p,q,box in zip(self.panels,items,boxes)]
-            self.mapped=all(visible) and not any(p.cut for p in self.panels[:len(boxes)])
-        if not self.mapped:
-            visible=[self.panels[0].show('\n'.join(q[1] for q in items),r,anchor)]
-        for p in self.panels[len(visible):]:p.hide()
-        self.err=next((p.err for p in self.panels if p.err),'')
-        self.cut=any(p.cut for p in self.panels[:len(visible)])
-        return all(visible)

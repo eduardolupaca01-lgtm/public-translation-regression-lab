@@ -9,6 +9,8 @@ import (
  "fmt"
  "io"
  "os"
+ "os/exec"
+ "syscall"
  "path/filepath"
  "strings"
  "unsafe"
@@ -79,13 +81,13 @@ func cnDetecta(game string,i int)string{
  switch i{
  case 17:
   if !bytes.Contains(bytes.ToLower(buf),[]byte("wolf rpg editor"))&&!bytes.Contains(buf,[]byte("WOLF\x00")){return ""}
-  if file("Data.wolf")||file("Data/BasicData.wolf")&&file("Data/MapData.wolf"){return "WOLF · datos empaquetados"}
+  if file("Data.wolf")||file("Data/BasicData.wolf")&&file("Data/MapData.wolf"){return "WOLF · paquete cerrado sin sustitución compatible"}
   if file("Data/BasicData/CommonEvent.dat"){return "WOLF · datos sueltos"}
  case 18:
   if !file("data/bakinengine.dll")||!file("data/data.rbpack"){return ""}
   p,e:=os.Open(filepath.Join(root,"data","data.rbpack"));if e!=nil{return ""};defer p.Close()
   var b [8]byte
-  if _,e=io.ReadFull(p,b[:]);e==nil&&string(b[:])=="BKNPAK\x00\x01"{return "Bakin · BKNPAK 1 · archivos de datos intactos"}
+  if _,e=io.ReadFull(p,b[:]);e==nil&&string(b[:])=="BKNPAK\x00\x01"{return "Bakin · BKNPAK 1 · requiere que el juego cargue el complemento de eventos"}
  case 19:
   for _,n:=range []string{"tyrano/tyrano.js","www/tyrano/tyrano.js","www/js/rpg_core.js","www/js/rmmz_core.js","js/rpg_core.js","js/rmmz_core.js","ENGINE.js","data/ENGINE.js","www/data/ENGINE.js"}{if file(n){return ""}}
   if file("resources/app.asar")&&file("resources.pak"){return "JavaScript · Electron · candidato sin inspección del ASAR"}
@@ -97,8 +99,16 @@ var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Índice de CommonEvent.dat y mapas MPS simples o comprimidos. En paquetes WOLF se usa la ventana.",18:"Lectura del área cliente. Sin cambiar BKNPAK ni complementos.",19:"Lectura visual de NW.js o Electron. Índice de HTML y JSON locales. Sin cambios de código ni ASAR."}
- return fmt.Sprintf("[%s] Motor %d · %s · lectura 2.1. %s OPUS local en segundo plano. F10 abre o cierra el detalle. F9 muestra u oculta el texto. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
+ text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Requiere un evento compatible con el adaptador C# de Bakin. El paquete por sí solo no activa el traductor. Sin enlace se conserva el original.",19:"DOM de NW.js y recursos JSON externos compatibles en copia jugable. No modifica scripts ni ASAR."}
+ return fmt.Sprintf("[%s] Motor %d · %s · nativo v3. %s OPUS local y memoria por juego. F10 abre y cierra las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
+}
+func cnPreparar(game string,i int)error{
+ exe:=filepath.Join(cnSide(game,i),"engine","IATraductora.exe")
+ if cnHuella(exe)!=hash(lecturaIA){return fmt.Errorf("IA_TRABAJADOR_INCOMPLETO")}
+ cmd:=exec.Command(exe,"--preparar",filepath.Base(game),cnHuella(game),nombresIA[i])
+ cmd.Dir=filepath.Dir(exe);cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true}
+ if cmd.Run()!=nil{return fmt.Errorf("IA_REVISAR_PREPARACION")}
+ return nil
 }
 func cnRecord(x entradaIA)[]byte{
  b,_:=json.Marshal(map[string]any{"schema":"ia-lectura-install-v2","revision":"lectura-v2","motor":x.Motor,"game_exe":x.Juego,"game_sha256":x.Huella,"launcher_sha256":hash(cnBytes(x)),"worker_sha256":x.Aux});return b
@@ -223,7 +233,7 @@ func cnReport(ui *iaUI)string{
  x:=entradaIA{Motor:name,Perfil:"lectura2",Aux:hash(lecturaIA),Huella:cnHuella(game),Juego:filepath.Base(game)}
  path:=filepath.Join(filepath.Dir(game),name+" IA.exe")
  if !cnExists(cnReceipt(game,i)){
-  if cnLegacy(path,game,i,x.Huella){line("V1","Lectura anterior. Cierra el juego e instala la revisión v2 para habilitar el panel y los informes. La carpeta anterior quedará conservada.")}else{line("SIN_INSTALAR","Falta el recibo de instalación v2.")}
+  if cnLegacy(path,game,i,x.Huella){line("V1","Cierra el juego e instala la revisión nativa. La carpeta anterior quedará conservada.")}else{line("SIN_INSTALAR","Falta el recibo de instalación.")}
   return s
  }
  if x.Huella==""||cnHuella(cnReceipt(game,i))!=hash(cnRecord(x))||cnHuella(path)!=hash(cnBytes(x)){line("VERIFICAR","La revisión, el EXE del juego o el lanzador difieren del recibo. Usa una copia limpia.");return s}
@@ -231,48 +241,44 @@ func cnReport(ui *iaUI)string{
  for _,lang:=range []string{"en","ja"}{for _,f:=range []string{"model.bin","source.spm","target.spm","config.json"}{
   if !godotFile(filepath.Join(side,"engine","models","opus_"+lang+"_es",f)){line("ERROR","Falta "+lang+" "+f);return s}
  }}
- line("INSTALADO","perfil="+cnSlug[i]+" | revisión=lectura-2.1 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | presentación=superpuesta")
+ line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v3 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
  if cnExists(filepath.Join(side,"entrada-v1.bak")){line("ACTUALIZADO","Se conservan el lanzador v1 como entrada-v1.bak y la carpeta anterior.")}
  records:=map[string]map[string]any{}
  missing:=false
  for _,k:=range []string{"live","opus","worker","session"}{
   var data map[string]any
   b,e:=godotRead(filepath.Join(side,k+".json"),8192)
-  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="lectura-v2"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
+  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v3"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
   records[k]=data
   line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
  }
  l,o,w,session:=records["live"],records["opus"],records["worker"],records["session"]
- zero:=float64(0)
  switch{
- case missing:line("PENDIENTE","Sin informe completo de esta copia. Abre "+name+" IA.exe y espera el indicador superior derecho.")
- case session["state"]=="error":line("FALLO",fmt.Sprint("No inició la sesión. ",w["reason"]))
- case session["window_ready"]!=true:line("SIN_VENTANA","El juego no llegó al primer plano. Comprueba la ventana del juego y los procesos hijos.")
- case o["ready"]!=true:line("CARGA",fmt.Sprint("OPUS sin confirmar. ",w["reason"]))
- case l["frames"]==zero:line("SIN_IMAGEN","No se capturó el juego. Usa modo ventana y mantenlo en primer plano.")
- case l["ocr"]==zero:line("SIN_TEXTO","No hubo texto legible. Detente unos segundos en un diálogo.")
- case o["translated"]==zero:line("SIN_TRADUCCION","Comprueba filtros, idioma y errores de OPUS.")
- case l["text_enabled"]==false:line("OCULTA","Texto ocultado con F9.")
- case l["shown"]==zero:line("SIN_PRESENTACION",fmt.Sprint("Hay traducciones sin dibujo confirmado. ",l["last_error"]," ",w["reason"]))
- default:line("DIBUJO","Windows confirmó el dibujo de la capa. Verifica el resultado en el juego. No se realizaron sustituciones nativas.")
+ case missing:line("PENDIENTE","Faltan informes de esta sesión. Abre "+name+" IA.exe.")
+ case session["state"]=="error"||w["state"]=="error":line("FALLO",fmt.Sprint("Revisar preparación. ",w["reason"]))
+ case w["state"]=="unsupported":line("INCOMPATIBLE",fmt.Sprint("Sin sustitución segura. ",w["reason"]))
+ case session["state"]=="prepared":line("PREPARADO","Instalación lista para probar. La presentación en partida sigue sin verificar.")
+ case l["native_replacements"]!=float64(0):line("NATIVO","El adaptador confirmó sustituciones en el motor. Comprueba el resultado y el ajuste de línea.")
+ case i==18&&l["connected"]!=true:line("SIN_PUENTE","El juego no confirmó el complemento C# de Bakin. Se conserva el texto original. No se ha traducido la partida.")
+ case l["resource_replacements"]!=float64(0):line("RECURSOS","Se verificaron textos en la copia privada. Falta comprobar la lectura de esos recursos por el juego.")
+ default:line("PENDIENTE","Todavía no hay sustituciones confirmadas.")
  }
  if !missing{
-  line("RESUMEN",fmt.Sprint("Lecturas OCR=",l["ocr"]," | traducciones aceptadas=",o["translated"]," | textos situados=",l["positioned"]," | opciones mostradas=",l["choice_shown"]," | grupos en lista=",l["lists"]))
-  if i==17{line("INDICE",fmt.Sprint("Mapas comprimidos=",w["compressed_maps"]," | mensajes=",w["messages"]," | opciones=",w["choices"]," | entradas distintas=",w["indexed"]," | nombres protegidos=",w["speakers"]," | omitidos=",w["filtered"]))}
+  line("RESUMEN",fmt.Sprint("En motor=",l["native_replacements"]," | opciones en motor=",l["native_choices"]," | en recursos=",l["resource_replacements"]," | OPUS=",o["translated"]," | memoria=",o["cached"]," | pendientes=",w["pending"]))
  }
- if l["f10"]==zero&&!missing{line("F10","No se registró F10 con el juego en primer plano. Comprueba F10 o Fn + F10.")}
  return s
 }
 func cnStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- question:="Instalar o actualizar en una copia cerrada. La actualización conserva los recursos previos. La lectura experimental analiza la ventana del juego localmente y muestra una traducción superpuesta. No modifica textos ni scripts. ¿Continuar?"
+ question:="Con el juego cerrado se conservará la instalación anterior. WOLF y JavaScript pueden requerir espacio para una copia jugable completa. Las nuevas partidas locales de la copia quedan en IA Traductora/.local dentro del perfil. No se modifican los datos originales. ¿Continuar?"
+ if ui.cnPage==18 {question="Bakin requiere un complemento vinculado a los eventos del juego. Si el juego no lo carga se abrirá en su idioma original. El instalador retira la presentación adicional de la versión anterior y conserva una copia. ¿Continuar?"}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · "+nombresIA[ui.cnPage]))),0x24|0x100);if yes!=6{return}
  game,i:=ui.nexasFile,ui.cnPage;ui.busy=true;iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando y extrayendo OPUS local…")
  go func(){
-  r,out:="IA_LECTURA_FALLO",""
-  defer func(){if recover()!=nil{r="IA_LECTURA_FALLO";out=""};ui.mu.Lock();ui.nexasResult=r;ui.nexasPendingOutput=out;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMNEXASDone,0,0)}()
+  r,out:="IA_NATIVA_FALLO",""
+  defer func(){if recover()!=nil{r="IA_NATIVA_FALLO";out=""};ui.mu.Lock();ui.nexasResult=r;ui.nexasPendingOutput=out;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMNEXASDone,0,0)}()
   exe,e:=os.Executable();if e!=nil{return}
   pkg,e:=readPackage(exe);if e!=nil{r="IA_VERIFICAR_PAQUETE";return};defer pkg.Close()
-  out,e=cnInstala(game,i,pkg);if e==nil{r="IA_LECTURA_INSTALADA"}else{r=iaSafeInstallCode(e.Error())}
+  out,e=cnInstala(game,i,pkg);if e==nil{e=cnPreparar(game,i)};if e==nil{r="IA_NATIVA_INSTALADA"}else{r=iaSafeInstallCode(e.Error())}
  }()
 }

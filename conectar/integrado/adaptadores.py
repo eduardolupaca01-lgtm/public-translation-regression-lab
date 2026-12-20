@@ -1,0 +1,220 @@
+"""Sesiones separadas de la instalación original. Sin capturas ni entrada de teclado."""
+import base64,hashlib,json,os,re,shutil,stat,tempfile,time
+from pathlib import Path
+from collections import deque,defaultdict
+from wolf_text import Resource
+from regiones import Locale,Visible
+from memoria import Bank,SPEAKER
+def safe(path):
+    s=path.lstat()
+    return not (stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
+def digest(path):
+    if not safe(path):raise ValueError('RUTA')
+    with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+def atom(path,data):
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        tmp=Path(f.name);f.write(data)
+    try:tmp.replace(path)
+    finally:tmp.unlink(missing_ok=True)
+def clone(src,dst,exe,sha):
+    receipt=dst/'.ia-copia-3'
+    if dst.exists():
+        if not safe(dst) or not safe(receipt) or receipt.read_text()!=sha or digest(dst/exe)!=sha:raise ValueError('COPIA_DISTINTA')
+        return
+    temp=Path(tempfile.mkdtemp(dir=dst.parent))
+    try:
+        for folder,sub,files in os.walk(src,followlinks=False):
+            parent=Path(folder)
+            if parent==src:
+                sub[:]=[d for d in sub if not d.lower().startswith(('ia traductora','.instalar-','.git'))]
+                files=[n for n in files if not n.lower().endswith(' ia.exe') and not n.startswith('.ia-')]
+            if any(not safe(parent/n) for n in sub+files):raise ValueError('ENLACE')
+            target=temp/parent.relative_to(src);target.mkdir(exist_ok=True)
+            for name in files:shutil.copyfile(parent/name,target/name)
+        if digest(temp/exe)!=sha:raise ValueError('COPIA')
+        (temp/'.ia-copia-3').write_text(sha)
+        temp.rename(dst)
+    finally:
+        if temp.exists():shutil.rmtree(temp)
+def nw_setup(source,copy,adapter):
+    f=source/'package.json'
+    if not (source/'nw.dll').is_file() or not f.is_file() or f.stat().st_size>1<<20:return False
+    cfg=json.loads(f.read_bytes().decode('utf-8-sig'))
+    if type(cfg)!=dict or cfg.get('nodejs') is False or 'inject_js_end' in cfg or 'inject-js-end' in cfg:return False
+    main=str(cfg.get('main','')).removeprefix('./')
+    if not re.fullmatch(r'[\w./ -]+\.html?',main,re.I) or not (source/main).resolve().is_relative_to(source) or not (source/main).is_file():return False
+    hook='ia-traductora-dom-v3.js'
+    if (source/hook).exists():return False
+    cfg['inject_js_end']=hook
+    dst=copy/'package.json'
+    payload=json.dumps(cfg,ensure_ascii=False,indent=2).encode()
+    if dst.read_bytes() not in (f.read_bytes(),payload):raise ValueError('MANIFIESTO_DISTINTO')
+    if (copy/hook).exists() and digest(copy/hook)!=digest(adapter):raise ValueError('ADAPTADOR_DISTINTO')
+    atom(copy/hook,adapter.read_bytes());atom(dst,payload)
+    return True
+def candidates(folder,slug):
+    if slug=='WOLF':
+        yield folder/'Data/BasicData/CommonEvent.dat'
+        d=folder/'Data/MapData'
+        if d.is_dir() and safe(d):yield from sorted(d.glob('*.mps'))[:2048]
+    if slug=='JavaScript':
+        for sub in ('','www','data','assets','resources','resources/app','resources/app/assets','www/data'):
+            for lang in ('','locales','i18n','lang','language'):
+                d=folder/sub/lang
+                if not d.is_dir() or not d.resolve().is_relative_to(folder) or not safe(d):continue
+                for f in sorted(d.iterdir())[:3000]:
+                    if re.fullmatch(r'(?:en(?:-us)?|ja(?:-jp)?|messages|dialogue?s?|ui|choices|strings|localization|scenes?|chapter\d+|scene\d+)\.json|(?:main|index)\.html?',f.name,re.I):yield f
+def decode(s):return base64.b64decode(s,validate=True).decode('utf8')
+def encode(s):return base64.b64encode(s.encode('utf8')).decode('ascii')
+class Adapter:
+    def __init__(self,s,game,side,sha,exchange):
+        self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
+        self.slug=s.slug;self.worker=s.worker;self.live=s.live
+        self.copy=side/'juego';self.procgame=game;self.bridge=False
+        self.docs={};self.ready={};self.slots=defaultdict(list)
+        self.answers={};self.read=0;self.urgent=deque();self.pending=deque();self.dirty=set()
+        self.bank=None
+        self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
+    def prepare(self):
+        if self.slug=='Bakin':
+            # El complemento de proyecto se distribuye por separado. La mera presencia de un archivo no lo activa.
+            adapter=Path(__file__).with_name('IATraductoraBakin.cs')
+            dst=self.side/adapter.name
+            if not dst.exists():atom(dst,adapter.read_bytes())
+            self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR')
+            return
+        if self.slug=='WOLF' and (not (self.home/'Data/BasicData/CommonEvent.dat').is_file() or
+            any((self.home/n).exists() for n in ['Data.wolf','Data/BasicData.wolf','Data/MapData.wolf'])):
+            self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO');return
+        if self.slug=='JavaScript' and not (self.home/'package.json').exists() and not any(p.suffix.lower()=='.json' for p in candidates(self.home,self.slug)):
+            self.worker.update(state='unsupported',reason='JS_SIN_RECURSOS_EXTERNOS');return
+        self.worker.update(state='copy')
+        clone(self.home,self.copy,self.game.name,self.sha)
+        if self.slug=='JavaScript':
+            self.bridge=nw_setup(self.home,self.copy,Path(__file__).with_name('nativo.js'))
+        self.procgame=self.copy/self.game.name;self.worker.update(state='index')
+    def index(self):
+        total=0
+        if self.slug=='Bakin':return
+        for path in candidates(self.home,self.slug):
+            if self.s.done.is_set():return
+            try:
+                if not path.is_file() or not safe(path) or not path.resolve().is_relative_to(self.home):continue
+                size=path.stat().st_size
+                if size>32<<20 or total+size>160<<20:raise ValueError('LIMITE')
+                data=path.read_bytes();total+=size
+                if self.slug=='WOLF':
+                    doc=Resource(data)
+                    if doc.prefix:self.worker['compressed_maps']+=1
+                elif path.suffix.lower()=='.json':doc=Locale(data)
+                else:
+                    doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
+                self.worker['files']+=1
+                if not doc.slots:continue
+                target=self.copy/path.relative_to(self.home)
+                if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
+                self.docs[target]=doc
+                for _,_,role,text in doc.slots:
+                    self.worker['messages' if role=='dialogue' else 'choices']+=1
+                    actor=SPEAKER.match(text)
+                    if actor:self.bank.names.add((actor[1] or actor[2]).casefold())
+            except (ValueError,OSError,RecursionError,IndexError):self.worker['skipped']+=1
+        ordered={}
+        for target,doc in self.docs.items():
+            for _,_,role,text in doc.slots:
+                keys=self.bank.segments(role,text)
+                if not keys:self.worker['filtered']+=1
+                for k in keys:
+                    if not self.bank.prior(*k):
+                        ordered.setdefault(k,None)
+                        if not self.slots[k] or self.slots[k][-1]!=target:self.slots[k].append(target)
+            self.dirty.add(target)
+        self.worker['indexed']=len(self.bank.known)
+        self.pending.extend(ordered)
+        self.flush()
+    def flush(self,limit=None):
+        for target in list(self.dirty)[:limit]:
+            if self.s.done.is_set():return
+            doc=self.docs[target]
+            try:
+                raw,count,options=doc.build(self.bank.lookup)
+                if count and self.ready.get(target)!=(count,options):
+                    if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
+                    if target.read_bytes()!=raw:atom(target,raw)
+                    self.ready[target]=(count,options)
+                self.dirty.discard(target)
+            except PermissionError:
+                self.worker['reason']='ARCHIVO_EN_USO'
+            except (OSError,ValueError,IndexError):
+                self.worker['skipped']+=1;self.dirty.discard(target)
+        self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
+    def poll(self):
+        path=self.exchange/'requests'
+        if not path.exists():return
+        with path.open('rb') as f:
+            f.seek(self.read);block=f.read(512*1024)
+        for line in block.split(b'\n')[:-1]:
+            self.read+=len(line)+1
+            try:
+                a=line.decode('ascii').split('\t')
+                if a==['READY']:
+                    self.live['connected']=True;self.worker.update(state='active',reason='')
+                elif len(a)==4 and a[0]=='Q' and a[2] in ('choice','dialogue') and len(a[3])<=7000 and a[1].isdigit():
+                    k=int(a[1]);item=(a[2],decode(a[3]))
+                    if not 0<k<=1000000 or k in self.answers or len(self.answers)>160000:continue
+                    self.answers[k]=item
+                    self.worker['choices' if a[2]=='choice' else 'messages']+=1
+                    keys=self.bank.segments(*item)
+                    if not keys:self.worker['filtered']+=1;continue
+                    if self.bank.lookup(*item)!=item[1]:self.reply(k)
+                    else:self.urgent.append(k)
+                elif len(a)==2 and a[0] in ('A','SKIP'):
+                    k=int(a[1])
+                    if k not in self.issued:continue
+                    self.issued.remove(k)
+                    if a[0]=='A':
+                        self.live['native_replacements']+=1
+                        if self.answers[k][0]=='choice':self.live['native_choices']+=1
+                    else:self.live['skipped_fit']+=1
+            except (ValueError,UnicodeError):self.worker['skipped']+=1
+    def reply(self,k):
+        item=self.answers[k];target=self.bank.lookup(*item)
+        if target==item[1]:return
+        with (self.exchange/'answers').open('ab') as f:
+            f.write((str(k)+'\t'+encode(item[1])+'\t'+encode(target)+'\n').encode('ascii'))
+        self.issued.add(k)
+    def work(self,warm=False):
+        try:
+            if self.worker['state']=='unsupported':return
+            self.bank=Bank(self.side/'engine',self.side,self.sha,self.s.opus)
+            self.issued=set()
+            self.index()
+            if not self.bridge and not self.docs:
+                self.worker.update(state='unsupported',reason='SIN_RECURSOS_COMPATIBLES');return
+            if self.slug!='Bakin':self.worker['state']='prefetch'
+            until=time.monotonic()+3.0;refresh=time.monotonic()+2
+            while not self.s.done.is_set():
+                if self.bridge and not warm:self.poll()
+                if warm and (time.monotonic()>=until or not self.pending):break
+                if self.urgent:
+                    ids=[self.urgent.popleft() for i in range(min(6,len(self.urgent)))]
+                    batch=[t for k in ids for t in self.bank.segments(*self.answers[k])]
+                else:
+                    ids=[];batch=[self.pending.popleft() for i in range(min(6,len(self.pending)))]
+                if batch:
+                    self.bank.infer(batch)
+                    for k in ids:self.reply(k)
+                    for item in batch:self.dirty.update(self.slots.get(item,()))
+                self.worker.update(pending=len(self.pending)+len(self.urgent),indexed=len(self.bank.known))
+                if self.dirty and (time.monotonic()>=refresh or not batch):
+                    self.flush(8);refresh=time.monotonic()+2
+                if not batch:
+                    if self.bridge and not self.live['connected'] and time.monotonic()-self.s.t0>20:
+                        self.worker.update(state='unconfirmed',reason=self.slug.upper()+'_SIN_PUENTE')
+                    elif self.worker['state']=='prefetch':self.worker['state']='resources'
+                    self.s.done.wait(.065 if self.bridge else .4)
+            if warm:self.flush()
+        except Exception as exc:
+            self.s.error('ADAPTADOR',exc)
+        finally:
+            if self.bank:self.bank.close()

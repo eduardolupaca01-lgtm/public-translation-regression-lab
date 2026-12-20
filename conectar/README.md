@@ -33,9 +33,9 @@ Se distribuyen dos archivos cifrados en GitHub Actions, uno para Windows y otro 
 | 15 | RealLive | REALLIVE IA.exe | Adaptador existente |
 | 16 | Tyrano | TYRANO IA.exe | Anfitrión y datos privados del perfil |
 | 17 | NeXAS | NeXAS IA.exe | Perfil 1.05 del paquete de referencia |
-| 18 | WOLF RPG Editor | WOLF RPG IA.exe | Piloto visual para datos sueltos o empaquetados con firma reconocida |
-| 19 | RPG Developer Bakin | RPG Bakin IA.exe | Piloto visual para data/bakinengine.dll y data/data.rbpack con cabecera BKNPAK 1 |
-| 20 | JavaScript | JavaScript IA.exe | Piloto visual para EXE NW.js o Electron con archivos reconocidos. Un HTML suelto se revisa en WEB |
+| 18 | WOLF RPG Editor | WOLF RPG IA.exe | Mapas y eventos comunes sueltos con estructura reconocida |
+| 19 | RPG Developer Bakin | RPG Bakin IA.exe | Adaptador de eventos C# para ediciones que lo carguen |
+| 20 | JavaScript | JavaScript IA.exe | NW.js con manifiesto abierto y tablas JSON de idioma compatibles |
 
 Conectar compara los nombres sin distinguir mayúsculas, verifica la cabecera PE y exige una sola entrada reconocida por archivo. Las versiones antiguas con nombres distintos pueden requerir una instalación nueva sobre una copia limpia. Seleccionar el perfil equivocado puede impedir el inicio. Esta lista describe el contrato de entrada y no certifica que los 20 motores funcionen en Android.
 
@@ -43,35 +43,29 @@ Conectar compara los nombres sin distinguir mayúsculas, verifica la cabecera PE
 
 - Los motores existentes conservan los recursos de la [compilación de referencia](https://github.com/eduardolupaca01-lgtm/public-translation-regression-lab/actions/runs/50458357554). El instalador se recompila en una copia temporal. La compilación comprueba el archivo y el EXE de referencia, el catálogo Unity, cada entrada del manifiesto y la huella del bloque de recursos anexado.
 - Los modelos OPUS EN→ES y JA→ES son comunes. El trabajador de 16 motores emplea CTranslate2 4.6.0. SIGLUS tiene un trabajador dedicado con 4.8.3. Los modos de extracción, segmentación de frases, comillas y presentación cambian por adaptador. No se intercambiaron modelos ni se extendió una regla global.
-- Los tres pilotos capturan únicamente la ventana activa que pertenece al juego iniciado o a procesos hijos dentro del directorio. Usan RapidOCR y OPUS con caché de sesión. Filtran símbolos de código, plantillas y cambios numéricos. Al leer píxeles no escriben en scripts, tablas de eventos ni archivos empaquetados. La lectura visual puede confundir nombres, cortarse o no obtener una imagen en renderizadores acelerados. El reconocimiento japonés requiere más pruebas.
-- **F10** abre o cierra el diagnóstico del piloto, con conteos de lectura y traducción. **F9** oculta o muestra el texto superpuesto. La superposición puede tapar contenido y no equivale a sustitución nativa. Los perfiles anteriores conservan su diagnóstico particular. En algunas variantes RPG la consulta sigue en el Servidor. La revisión lectura-v2 coloca el indicador arriba a la derecha. El detalle ofrece una muestra local y breve del original y el resultado.
 
-### Lectura 2.1 para WOLF, Bakin y JavaScript
+### Prueba nativa v3 en Windows
 
-La revisión 2.1 mantiene el esquema de diagnóstico lectura-v2. El campo build distingue la versión. Al pasar desde la 2.0 se cotejan la huella del juego, el recibo, el lector y el lanzador. Una actualización verificada deja los archivos anteriores en IA Traductora/.local/anterior-… junto con copias de su entrada y recibo. Esta copia adicional puede requerir espacio.
+En los tres perfiles nuevos se ha retirado el lector por imagen y toda caja de traducción. F10 abre y cierra las estadísticas. El panel empieza cerrado, no incluye fragmentos del guion y no usa F9. El perfil interno lectura2 y el formato del recibo se mantienen para reconocer los lanzadores ya instalados. Los informes de esta revisión se identifican por nativo-v3.
 
-La traducción utiliza la región del texto. Cuando los cuadros chocan o faltaría espacio se usa una lista. F9 permite ver el original. Los campos positioned y lists cuentan textos colocados por región y grupos en lista, respectivamente. choice_shown cuenta elementos de menú reconocidos y presentados, incluidas opciones por diccionario. translated cuenta resultados aceptados y puede incluir términos frecuentes del menú. Los contadores son acumulados y pueden incluir repeticiones de una misma escena.
+Selecciona el EXE original con el juego cerrado. Una actualización válida respalda los recursos anteriores en IA Traductora/.local/anterior-… . La instalación realiza la primera preparación. Al abrir el IA.exe, OPUS continúa en segundo plano y guarda resultados por copia en SQLite. Una escena cargada antes de recibir la traducción puede conservar el texto original hasta la siguiente carga.
 
-En WOLF se reconocen algunos mapas MPS comprimidos con LZ4. Se limitan las longitudes y se comprueba el tamaño del bloque descomprimido. El índice en memoria separa el nombre en una línea entre corchetes y marcas de estilo o iconos conocidas. Si quedan controles o variables se omite la frase. Los contadores compressed_maps, filtered, speakers y choice_index permiten verificar la lectura. El índice no incluye los paquetes cerrados.
+- **WOLF** usa una copia privada y valida archivos completos antes y después de cambiar literales en mensajes y elecciones. No admite paquetes .wolf cerrados. En juegos con codificación japonesa antigua algunos acentos se simplifican para evitar caracteres no representables.
+- **Bakin** necesita que el juego registre el adaptador IATraductoraBakin.cs como evento activo. El instalador deja el adaptador en IA Traductora/.local/Bakin. No modifica el paquete ni los complementos originales. Una edición que solo contiene BKNPAK y no inicia el adaptador conserva el idioma original y registra SIN_PUENTE. No se acredita compatibilidad con un título por detectar su EXE.
+- **JavaScript** reconoce literales de diálogo y opción en recursos JSON externos. El adaptador de NW.js para package.json local utiliza el elemento de texto existente y descarta respuestas desfasadas. Excluye código, entradas, campos de nombre y opciones HTML que usen el texto como valor. ASAR, package.nw cerrados y texto de Canvas o imágenes carecen de adaptador de dibujo en esta prueba.
 
-En Bakin se usa la imagen del área cliente y se mantienen los paquetes BKNPAK intactos. En JavaScript se consultan textos de archivos HTML de inicio y campos de texto o de opciones en archivos JSON externos identificados. Se excluyen los bloques de scripts, las hojas de estilo y el código. El índice ayuda cuando el texto aparece en pantalla. No se reescriben los archivos de origen.
+WOLF y JavaScript pueden ocupar el tamaño completo del juego otra vez. La copia se ubica en IA Traductora/.local/WOLF/juego o IA Traductora/.local/JavaScript/juego. Conserva esas carpetas antes de actualizar o retirar la prueba. Las partidas guardadas allí no se sincronizan automáticamente con el directorio inicial. Una actualización del juego requiere una nueva copia limpia. El guardado en AppData puede ser compartido por el juego y la copia. Esta prueba no certifica importación ni recuperación de esas nuevas partidas en Android.
 
-### Instalación y diagnóstico
+### Interpretación del diagnóstico
 
-Elige el EXE original en el Servidor con el juego cerrado. En instalaciones del piloto inicial, si el recibo interno del IA.exe y el lector anterior coinciden, el instalador conserva la carpeta anterior, respalda el lanzador como entrada-v1.bak y crea la nueva entrada. Si aparece IA_INSTALACION_DISTINTA_CONSERVADA, usa una copia limpia y guarda por separado tus partidas. El recibo nuevo está junto al juego y el lector se instala en IA Traductora/.local dentro del perfil WOLF, Bakin o JavaScript.
-
-Abre el IA.exe. En equipos con teclas multimedia prueba Fn + F10. Si solo ves la ventana del juego usa modo ventana y mantenla en primer plano. Consulta el informe antes de la siguiente sesión.
-
-| Registro | Qué observar |
+| Registro | Qué comprueba |
 |---|---|
-| SESION | Proceso, duración, ventana reconocida y código de salida |
-| WORKER | Estado de carga, último error, índice de diálogos y opciones en WOLF |
-| OPUS | Modelos disponibles, salidas aceptadas, rechazos y caché |
-| LIVE | Capturas, OCR, panel visible, F9, F10, dibujo, recortes y coincidencias |
+| SESION | Estado, proceso, ventana y salida |
+| WORKER | Archivos, entradas, pendientes, omisiones y motivos |
+| OPUS | Inferencias aceptadas, diccionario, rechazos y memoria |
+| LIVE | Cambios en recursos verificados por relectura, confirmaciones del adaptador y F10 |
 
-Una salida en translated puede no llegar a dibujarse. El campo shown cuenta cuadros con dibujo confirmado por la aplicación y no equivale a sustituciones nativas. Vuelve a comprobar el resultado en el juego, especialmente a pantalla completa. Los archivos de sesión generados no incluyen capturas ni diálogos.
-
-WOLF revisa en memoria los registros 101 y 102 de CommonEvent.dat y mapas MPS en variantes reconocidas. Descarta formatos desconocidos, plantillas y órdenes. El índice solo apoya la lectura visual. Los archivos .wolf y BKNPAK permanecen cerrados. Los tres perfiles carecen de sustitución nativa y no aseguran que se traduzca cada texto.
+Los recursos preparados no cuentan como confirmaciones en el motor. Una confirmación del adaptador tampoco garantiza que el jugador visitara esa escena. La prueba automática utiliza un contrato de eventos simulado y recursos neutrales, sin ejecutar juegos de usuarios.
 
 ## Partidas y recuperación
 
@@ -87,7 +81,7 @@ El respaldo previo se actualiza después de validar y aplicar la importación de
 
 Desde Conectar 0.2.2 se reconocen también Save/System.sav para WOLF y la numeración de volúmenes con sufijos de copia. Copiar diagnóstico muestra contadores locales de la revisión v2, separados por copia.
 
-En Windows usa la restauración propia del motor donde exista. En los tres pilotos, cierra el juego y conserva una copia de tus partidas. Para retirar la revisión aparta únicamente el IA.exe creado, su recibo .ia-…-install-v2 y su subcarpeta específica en IA Traductora/.local. Conserva las carpetas compartidas y los respaldos. El servidor de prueba no reescribe los archivos de esos tres juegos. En caso de duda conserva la copia original de todo el directorio.
+En Windows usa la restauración propia del motor donde exista. En Windows v3, guarda por separado la carpeta juego de la copia privada antes de retirar cualquier perfil. Para retirar la revisión aparta únicamente el IA.exe creado, su recibo .ia-…-install-v2 y su subcarpeta específica en IA Traductora/.local. Conserva las carpetas compartidas y los respaldos. El servidor de prueba no reescribe los archivos de esos tres juegos. En caso de duda conserva la copia original de todo el directorio.
 
 ## Pruebas y distribución
 
@@ -97,5 +91,5 @@ La contraseña de cada 7z procede del secreto EDUARDO_RPG_SOURCE_TOKEN. Este nom
 - [Integración de Conectar](movil/integrar.py), [lector y partidas](movil/Archivos.java) y [pruebas Android](qa/LocalTest.java).
 - [Flujo reproducible](../.github/workflows/conectar-piloto.yml). Para reproducirlo se necesita acceso al artefacto de referencia y a la contraseña ya configurada.
 - [Winlator 11.3 y licencia LGPL 2.1](https://github.com/brunodev85/winlator-app/tree/dce5d3f6486ad36981ec0d74e780f99e5a0a4530). La adaptación de Winlator está en movil y se distribuye bajo la misma licencia. Incluye componentes de terceros como Wine, Box64, Mesa y DXVK con sus propias licencias. [libarchive para Android](https://github.com/zhanghai/libarchive-android/tree/v1.1.6).
-- Referencias de formato y lectura [NW.js](https://docs.nwjs.io/For%20Users/Package%20and%20Distribute/), [Phaser](https://docs.phaser.io/phaser/concepts/loader/cache), [Bakin](https://rpgbakin.com/en/products/localization-toolkit/) y [RapidOCR](https://pypi.org/project/rapidocr-onnxruntime/1.4.4/).
+- Referencias de formato y lectura [NW.js](https://docs.nwjs.io/For%20Users/Package%20and%20Distribute/), [Phaser](https://docs.phaser.io/phaser/concepts/loader/cache), [Bakin](https://rpgbakin.com/en/products/localization-toolkit/) y [API de eventos](https://rpgbakin.com/csreference/doc/en/index.html).
 

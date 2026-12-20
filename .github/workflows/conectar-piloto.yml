@@ -149,12 +149,12 @@ jobs:
           go test ./cmd/servidor -run '^TestConectarProfile$' -v -count=1
       - name: Probar OPUS local con datos neutrales
         run: python conectar/pc/test_extra.py
-      - name: Compilar el lector privado de los tres perfiles nuevos
+      - name: Compilar adaptadores nativos sin OCR
         working-directory: conectar/integrado
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pip install pyinstaller==6.16.0 rapidocr-onnxruntime==1.4.4 opencv-python==4.11.0.86 onnxruntime==1.22.1 numpy==1.26.4
-          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --collect-all rapidocr_onnxruntime --collect-all ctranslate2 --collect-all sentencepiece --collect-all onnxruntime lectura.py
+          python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
+          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IATraductoraBakin.cs:." --add-data "nativo.js:." --collect-all ctranslate2 --collect-all sentencepiece --hidden-import lz4.block lectura.py
       - name: Integrar en Servidor y validar el paquete y los lanzadores
         working-directory: servidor_v2
         run: python ../conectar/integrado/integrar.py
@@ -171,7 +171,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-x64
+          name: Servidor-20-Nativo-v3-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
