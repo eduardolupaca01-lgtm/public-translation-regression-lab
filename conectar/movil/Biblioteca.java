@@ -46,10 +46,13 @@ public final class Biblioteca extends AppCompatActivity {
   panel.setPadding(px(24),px(24),px(24),px(36));sc.addView(panel);setContentView(sc);inicio("Elige la carpeta completa comprimida con su IA.exe.");
   if(state==null&&!Intent.ACTION_MAIN.equals(getIntent().getAction()))recibe(getIntent());
  }
+ private boolean nativo(){
+  return Build.SUPPORTED_ABIS.length>0&&Build.SUPPORTED_ABIS[0].equals("arm64-v8a")&&android.os.Process.is64Bit();
+ }
  private void inicio(String mensaje){
   panel.removeAllViews();texto("●   MODO LOCAL   /   PRUEBAS",12,0xff63e8d3);
   texto("Conectar",35,Color.WHITE).setTypeface(Typeface.DEFAULT_BOLD);
-  texto("Juega en este dispositivo con el Servidor cerrado.",16,0xffc2d4f0);
+  texto(nativo()?"Juega en este dispositivo con el Servidor cerrado.":"Modo biblioteca. Este dispositivo admite importación y copias. Para jugar necesitas Android ARM64.",16,0xffc2d4f0);
   boton("＋  Importar ZIP o RAR",true,()->elige(1));
   aviso=texto(mensaje,14,0xff85dfe0);
   texto("Mis juegos",20,Color.WHITE).setTypeface(Typeface.DEFAULT_BOLD);
@@ -67,7 +70,7 @@ public final class Biblioteca extends AppCompatActivity {
    }catch(Exception ignored){}
   }
   if(total==0)texto("Aquí aparecerán tus lanzadores. Si hay varias partes RAR, selecciónalas todas juntas.",15,0xffa9bdd8);
-  boton("Acerca de Conectar",false,()->new AlertDialog.Builder(this).setTitle("Conectar · edición local").setMessage("Android 8+ · ARM64\nWinlator 11.3 modificado · LGPL 2.1\nWine · Box64 · Mesa · DXVK · libarchive\nFuentes y cambios en dev/conectar-piloto-20261220, conectar/movil. La licencia está incluida en assets/Winlator-LICENSE.txt.\n\nCompatible con 20 nombres de entrada. Detectar el EXE no confirma que se ejecute o traduzca.").setPositiveButton("Cerrar",null).show());
+  boton("Acerca de Conectar",false,()->new AlertDialog.Builder(this).setTitle("Conectar · edición local").setMessage("Android 8+ · juego local en ARM64\nWinlator 11.3 modificado · LGPL 2.1\nWine · Box64 · Mesa · DXVK · libarchive\nFuentes y cambios en dev/conectar-piloto-20261220, conectar/movil. La licencia está incluida en assets/Winlator-LICENSE.txt.\n\nCompatible con 20 nombres de entrada. Detectar el EXE no confirma que se ejecute o traduzca.").setPositiveButton("Cerrar",null).show());
  }
  private void opciones(File f){
   activo=f;
@@ -136,6 +139,7 @@ public final class Biblioteca extends AppCompatActivity {
   }));
  }
  private void inicia(File exe){
+  if(!nativo()){aviso.setText("No se inició el EXE. Wine y Box64 necesitan Android de 64 bits ARM. Este equipo usa "+Build.SUPPORTED_ABIS[0]+".");return;}
   activo=exe;ocupado=true;aviso.setText("Preparando Windows local…");
   RootFS fs=RootFS.find(this);
   if(!fs.isValid()||fs.getVersion()<RootFSInstaller.LATEST_VERSION)RootFSInstaller.install(this);else preparado(true);

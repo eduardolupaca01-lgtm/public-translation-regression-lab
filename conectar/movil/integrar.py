@@ -76,3 +76,9 @@ patch(display,'case R.id.menu_item_keyboard:', '''case 902010:
                 }, 290);
                 break;
             case R.id.menu_item_keyboard:''')
+# Solo el renderizador requiere ARM64. La biblioteca y los respaldos son multi-ABI.
+patch(g,"ndk {\n                abiFilters 'arm64-v8a'\n            }","")
+patch(g,"minSdkVersion 26","""minSdkVersion 26
+        externalNativeBuild {
+            cmake { abiFilters 'arm64-v8a' }
+        }""")

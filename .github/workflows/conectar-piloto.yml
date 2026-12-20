@@ -52,6 +52,7 @@ jobs:
           python ../conectar/movil/integrar.py
           python ../conectar/qa/muestra.py
           gradle --no-daemon assembleDebug assembleDebugAndroidTest
+          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -E "lib/(x86_64|x86|arm64-v8a|armeabi-v7a)/libarchive-jni.so"
           cp app/build/outputs/apk/debug/app-debug.apk ../Conectar.apk
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose ../Conectar.apk
           "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging ../Conectar.apk | grep -E "sdkVersion|native-code|package:|launchable-activity"
@@ -67,7 +68,7 @@ jobs:
           sha256sum Conectar.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Conectar-Local-arm64
+          name: Conectar-Local
           path: Conectar.7z
           if-no-files-found: error
           retention-days: 21
@@ -166,7 +167,8 @@ jobs:
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
-          compression-level: 0  regresion:
+          compression-level: 0
+  regresion:
     if: github.ref == 'refs/heads/dev/conectar-piloto-20261220'
     needs: base
     runs-on: windows-2022
