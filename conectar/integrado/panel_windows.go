@@ -87,7 +87,7 @@ func cnDetecta(game string,i int)string{
   if !file("data/bakinengine.dll")||!file("data/data.rbpack"){return ""}
   p,e:=os.Open(filepath.Join(root,"data","data.rbpack"));if e!=nil{return ""};defer p.Close()
   var b [8]byte
-  if _,e=io.ReadFull(p,b[:]);e==nil&&string(b[:])=="BKNPAK\x00\x01"{return "Bakin · BKNPAK 1 · requiere que el juego cargue el complemento de eventos"}
+  if _,e=io.ReadFull(p,b[:]);e==nil&&string(b[:])=="BKNPAK\x00\x01"{return "Bakin · BKNPAK 1 · se comprobará el perfil de diccionario"}
  case 19:
   for _,n:=range []string{"tyrano/tyrano.js","www/tyrano/tyrano.js","www/js/rpg_core.js","www/js/rmmz_core.js","js/rpg_core.js","js/rmmz_core.js","ENGINE.js","data/ENGINE.js","www/data/ENGINE.js"}{if file(n){return ""}}
   if file("resources/app.asar")&&file("resources.pak"){return "JavaScript · Electron · candidato sin inspección del ASAR"}
@@ -99,7 +99,7 @@ var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Requiere un evento compatible con el adaptador C# de Bakin. El paquete por sí solo no activa el traductor. Sin enlace se conserva el original.",19:"DOM de NW.js y recursos JSON externos compatibles en copia jugable. No modifica scripts ni ASAR."}
+ text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Diccionario del reproductor reconocido o complemento de eventos compatible. Las entradas nuevas del diccionario se aplican en la siguiente carga.",19:"DOM de NW.js y recursos JSON externos compatibles en copia jugable. No modifica scripts ni ASAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · nativo v3. %s OPUS local y memoria por juego. F10 abre y cierra las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -259,6 +259,8 @@ func cnReport(ui *iaUI)string{
  case w["state"]=="unsupported":line("INCOMPATIBLE",fmt.Sprint("Sin sustitución segura. ",w["reason"]))
  case session["state"]=="prepared":line("PREPARADO","Instalación lista para probar. La presentación en partida sigue sin verificar.")
  case l["native_replacements"]!=float64(0):line("NATIVO","El adaptador confirmó sustituciones en el motor. Comprueba el resultado y el ajuste de línea.")
+ case i==18&&w["dictionary_mode"]==true:
+  if l["dic_written"]==true{line("DICCIONARIO",fmt.Sprint("Entradas entregadas al directorio de sesión=",l["dic_entries"]," | para la próxima carga=",l["dic_next"]," | catálogo=",w["catalog_status"],". Verifica el resultado en la caja del juego."))}else{line("SIN_DICCIONARIO",fmt.Sprint("No se confirmó la entrega. ",w["reason"]))}
  case i==18&&l["connected"]!=true:line("SIN_PUENTE","El juego no confirmó el complemento C# de Bakin. Se conserva el texto original. No se ha traducido la partida.")
  case l["resource_replacements"]!=float64(0):line("RECURSOS","Se verificaron textos en la copia privada. Falta comprobar la lectura de esos recursos por el juego.")
  default:line("PENDIENTE","Todavía no hay sustituciones confirmadas.")
@@ -271,7 +273,7 @@ func cnReport(ui *iaUI)string{
 func cnStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
  question:="Con el juego cerrado se conservará la instalación anterior. WOLF y JavaScript pueden requerir espacio para una copia jugable completa. Las nuevas partidas locales de la copia quedan en IA Traductora/.local dentro del perfil. No se modifican los datos originales. ¿Continuar?"
- if ui.cnPage==18 {question="Bakin requiere un complemento vinculado a los eventos del juego. Si el juego no lo carga se abrirá en su idioma original. El instalador retira la presentación adicional de la versión anterior y conserva una copia. ¿Continuar?"}
+ if ui.cnPage==18 {question="Se abrirá el juego original. En la edición compatible se usará el diccionario temporal del reproductor. Los textos adicionales se preparan para la próxima apertura. En otras ediciones se requiere el complemento de eventos. Se conserva la instalación anterior. ¿Continuar?"}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · "+nombresIA[ui.cnPage]))),0x24|0x100);if yes!=6{return}
  game,i:=ui.nexasFile,ui.cnPage;ui.busy=true;iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando y extrayendo OPUS local…")
  go func(){

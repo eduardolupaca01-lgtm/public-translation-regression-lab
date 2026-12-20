@@ -154,7 +154,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
-          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IATraductoraBakin.cs:." --add-data "nativo.js:." --collect-all ctranslate2 --collect-all sentencepiece --hidden-import lz4.block lectura.py
+          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --collect-all ctranslate2 --collect-all sentencepiece --hidden-import lz4.block lectura.py
       - name: Integrar en Servidor y validar el paquete y los lanzadores
         working-directory: servidor_v2
         run: python ../conectar/integrado/integrar.py

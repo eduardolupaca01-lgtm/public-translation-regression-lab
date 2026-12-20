@@ -61,7 +61,7 @@ class Session:
             f"Índice {w['indexed']} · En cola {w['pending']}",
             f"Memoria {o['cached']} · Nuevas {o['translated']}",
             f"En recursos {l['resource_replacements']} · Opciones {l['resource_choices']}",
-            f"En motor {l['native_replacements']} · Opciones {l['native_choices']}",
+            f"Diccionario {l['dic_entries']} · Próxima carga {l['dic_next']}" if 'dic_entries' in l else f"En motor {l['native_replacements']} · Opciones {l['native_choices']}", 
             w['reason'] or l['last_error']) if t)
     def run(self,game,sha,warm,exchange):
         global activos
@@ -81,7 +81,8 @@ class Session:
         if ad.bridge:
             env['IA_BAKIN_SESSION' if self.slug=='Bakin' else 'IA_JS_SESSION']=str(exchange)
             (exchange/'ia-session-v3').touch()
-        p=subprocess.Popen([str(ad.procgame)],cwd=ad.procgame.parent,shell=False,env=env)
+        args=ad.dictionary.launch(env) if ad.dictionary else [str(ad.procgame)]
+        p=subprocess.Popen(args,cwd=ad.procgame.parent,shell=False,env=env)
         self.session.update(pid=p.pid,state='running',private_copy=ad.procgame!=game)
         vivos={psutil.Process(p.pid)};activos={p.pid}
         task=threading.Thread(target=ad.work,daemon=True);task.start()
@@ -97,10 +98,21 @@ class Session:
                             for ch in q.children(recursive=True):
                                 try:
                                     exe=Path(ch.exe()).resolve()
-                                    if exe.is_relative_to(game_dir) or (self.slug=='Bakin' and exe.name.lower()=='bakinplayer.exe'):vivos.add(ch)
+                                    if exe.is_relative_to(game_dir):
+                                        vivos.add(ch)
+                                        if self.slug=='Bakin' and exe.name.lower()=='bakinplayer.exe':
+                                            self.session['player_ready']=True
                                 except (OSError,psutil.Error):pass
                         except psutil.Error:vivos.discard(q)
                     activos={q.pid for q in vivos}
+                    if not vivos and ad.dictionary and not self.session.get('player_ready'):
+                        # El lanzador dura poco. Solo aceptar al reproductor de esta carpeta y esta sesión.
+                        for child in psutil.process_iter():
+                            try:
+                                if child.name().lower()!='bakinplayer.exe' or Path(child.exe()).resolve()!=game_dir/'data'/'bakinplayer.exe':continue
+                                if not any(str(ad.dictionary.ready).casefold() in a.casefold() for a in child.cmdline() if a.startswith('/TMP=')):continue
+                                vivos.add(child);activos.add(child.pid);self.session['player_ready']=True;break
+                            except (OSError,psutil.Error):pass
                     if not vivos:break
                 try:
                     h=ventana();r=rect(h) if h else None
@@ -129,7 +141,7 @@ def main(args):
         lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
         s=Session(perfil,sha)
         try:
-            with tempfile.TemporaryDirectory(dir=side,prefix='sesion-',ignore_cleanup_errors=True) as td:
+            with tempfile.TemporaryDirectory(dir=None if perfil=='RPG Bakin' else side,prefix='ia-sesion-',ignore_cleanup_errors=True) as td:
                 s.run(game_dir/nombre,sha,warm,Path(td))
         except Exception as e:
             s.error('INICIO',e);s.session.update(state='error');s.persist(True);return 1

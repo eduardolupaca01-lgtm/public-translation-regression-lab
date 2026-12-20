@@ -5,6 +5,7 @@ from collections import deque,defaultdict
 from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER
+from bakin_dic import recognized,DictionarySession
 def safe(path):
     s=path.lstat()
     return not (stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
@@ -73,7 +74,7 @@ class Adapter:
         self.copy=side/'juego';self.procgame=game;self.bridge=False
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.urgent=deque();self.pending=deque();self.dirty=set()
-        self.bank=None
+        self.bank=None;self.dictionary=None
         self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
     def prepare(self):
         if self.slug=='Bakin':
@@ -81,7 +82,10 @@ class Adapter:
             adapter=Path(__file__).with_name('IATraductoraBakin.cs')
             dst=self.side/adapter.name
             if not dst.exists():atom(dst,adapter.read_bytes())
-            self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR')
+            if recognized(self.home/'data',digest):
+                self.dictionary=DictionarySession(self,digest,safe,atom)
+            else:
+                self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR')
             return
         if self.slug=='WOLF' and (not (self.home/'Data/BasicData/CommonEvent.dat').is_file() or
             any((self.home/n).exists() for n in ['Data.wolf','Data/BasicData.wolf','Data/MapData.wolf'])):
@@ -120,20 +124,25 @@ class Adapter:
                     if actor:self.bank.names.add((actor[1] or actor[2]).casefold())
             except (ValueError,OSError,RecursionError,IndexError):self.worker['skipped']+=1
         ordered={}
+        # Un primer bloque de cada mapa antes de completar los guiones largos.
+        heads={}
         for target,doc in self.docs.items():
+            first=0
             for _,_,role,text in doc.slots:
                 keys=self.bank.segments(role,text)
                 if not keys:self.worker['filtered']+=1
                 for k in keys:
                     if not self.bank.prior(*k):
+                        if first<8:heads.setdefault(k,None);first+=1
                         ordered.setdefault(k,None)
                         if not self.slots[k] or self.slots[k][-1]!=target:self.slots[k].append(target)
-            self.dirty.add(target)
+            if not isinstance(doc,Visible):self.dirty.add(target)
         self.worker['indexed']=len(self.bank.known)
-        self.pending.extend(ordered)
+        self.pending.extend(heads);self.pending.extend(k for k in ordered if k not in heads)
         self.flush()
+        if not self.pending and self.s.opus["cached"]:self.s.opus["state"]="memoria"
     def flush(self,limit=None):
-        for target in list(self.dirty)[:limit]:
+        for target in sorted(self.dirty,key=lambda p:len(self.docs[p].slots))[:limit]:
             if self.s.done.is_set():return
             doc=self.docs[target]
             try:
@@ -187,6 +196,9 @@ class Adapter:
         try:
             if self.worker['state']=='unsupported':return
             self.bank=Bank(self.side/'engine',self.side,self.sha,self.s.opus)
+            if self.dictionary:
+                if not warm:self.dictionary.run()
+                return
             self.issued=set()
             self.index()
             if not self.bridge and not self.docs:
@@ -204,7 +216,8 @@ class Adapter:
                 if batch:
                     self.bank.infer(batch)
                     for k in ids:self.reply(k)
-                    for item in batch:self.dirty.update(self.slots.get(item,()))
+                    for item in batch:
+                        self.dirty.update(p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible))
                 self.worker.update(pending=len(self.pending)+len(self.urgent),indexed=len(self.bank.known))
                 if self.dirty and (time.monotonic()>=refresh or not batch):
                     self.flush(8);refresh=time.monotonic()+2

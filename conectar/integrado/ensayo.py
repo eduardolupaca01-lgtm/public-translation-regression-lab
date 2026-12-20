@@ -34,9 +34,60 @@ def check():
         result,n,c=Locale(src).build(b.lookup)
         assert n==c==2 and result==src.replace(b'["Continue","Go back"]',b'["Continuar","Volver"]')
         b.close()
+def test_native_dictionary(tool):
+    import threading,tempfile,types,collections
+    from adaptadores import atom,safe,digest
+    from bakin_dic import DictionarySession,permitted,dump
+    from memoria import Bank
+    assert not any(permitted(t) for t in ['Go','a=2','return value',r'Hello \V[3]','Tomoya: Message here','file.js','<tag>','{count}'])
+    with tempfile.TemporaryDirectory() as td:
+        folder=Path(td);data=folder/'data';data.mkdir()
+        stub=folder/'Contract.cs'
+        code=Path(__file__).with_name('Consulta.cs').read_text(encoding='utf8')
+        code=code[code.index('namespace Yukar.Common.Rom'):code.index('namespace Neutral')]
+        stub.write_text('using System.Collections.Generic;\n'+code+'''
+namespace Yukar.Common {
+ using Script=Yukar.Common.Rom.Script;
+ public class Catalog {
+  public static bool sEngineMode;
+  public Catalog(bool ignored){}
+  Script s=new Script();
+  public void load(System.IO.Stream f,int rule,bool ignore){
+    s.commands.Add(new Script.Command(Script.Command.FuncType.MESSAGE,new Script.StringAttr("Where is the door?")));
+    s.commands.Add(new Script.Command(Script.Command.FuncType.CHOICES,new Script.IntAttr{value=2},new Script.StringAttr("Go back"),new Script.StringAttr("Stay here")));
+    s.commands.Add(new Script.Command(Script.Command.FuncType.OTHER,new Script.StringAttr("Stay here")));
+  }
+  public List<Script> getFilteredItemList<T>() {return new List<Script>{s};}
+ }
+}''',encoding='utf8')
+        subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(data/'common.dll'),str(stub)],check=True)
+        fake=types.SimpleNamespace(home=folder,side=folder,sha='demo',worker={},live={},exchange=folder,
+             s=types.SimpleNamespace(done=threading.Event(),session={'player_ready':True}),game=folder/'Juego.exe')
+        import bakin_dic
+        old=bakin_dic.COMMON
+        # Solo el módulo sin empaquetar de la prueba utiliza esta biblioteca de muestra.
+        bakin_dic.COMMON=digest(data/'common.dll')
+        try:
+            ad=DictionarySession(fake,digest,safe,atom)
+            env={};assert ad.launch(env)[1:]==['/Dic'] and env['TEMP']==env['TMP']
+            target=ad.ready/'test';target.mkdir()
+            (target/'Script.rbr').write_bytes(b'sample')
+            assert ad.locate()==target and ad.place(target)
+            dic=(target/'dic.txt').read_text(encoding='utf8')
+            assert "What's your name?\t¿Cómo te llamas?" in dic
+            assert not ad.place(target) and (target/'dic.txt').read_text(encoding='utf8')==dic
+            rows=ad.scan(target)
+            assert sorted(rows)==sorted([('choice','Go back'),('dialogue','Where is the door?')]),(rows,ad.worker)
+            ad.data['Where is the door?']='¿Dónde está la puerta?';ad.persist()
+            another=DictionarySession(fake,digest,safe,atom)
+            assert '¿Dónde está la puerta?' in another.payload.decode('utf8')
+            print('DICCIONARIO_TEMPORAL_CATALOGO_Y_REAPERTURA_OK',flush=True)
+        finally:bakin_dic.COMMON=old
+
 def prepare():
     check()
     tool=Path(os.environ['SystemRoot'])/'Microsoft.NET'/'Framework64'/'v4.0.30319'/'csc.exe'
+    test_native_dictionary(tool)
     exe=Path(os.environ['RUNNER_TEMP'])/'Consulta.exe'
     subprocess.run([str(tool),'/nologo','/target:winexe','/out:'+str(exe),'/r:System.Windows.Forms.dll','/r:System.Drawing.dll',str(Path(__file__).with_name('Consulta.cs')),str(Path(__file__).with_name('IATraductoraBakin.cs'))],check=True)
     return str(exe)
