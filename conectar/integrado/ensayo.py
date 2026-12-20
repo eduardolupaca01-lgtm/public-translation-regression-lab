@@ -114,9 +114,13 @@ def test_managed(tool):
             'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí','Close the window.':'Cierra la ventana.','Wait here':'Espera aquí',
             r'\NPL[Alex]Please close the door.':r'\NPL[Alex]Por favor, cierra la puerta.',
             'Welcome to the village.':'Bienvenido al pueblo.','Village map':'Mapa del pueblo','Options':'Opciones','Keyboard Bindings':'Teclado',
-            'Do you really want to quit the game?':'¿Seguro que quieres salir del juego?','Yes':'Sí','No':'No','The train arrives soon.':'El tren llega pronto.'}
+            'Do you really want to quit the game?':'¿Seguro que quieres salir del juego?','Yes':'Sí','No':'No','The train arrives soon.':'El tren llega pronto.',
+            'The next station is near the bridge.':'La próxima estación está cerca del puente.',
+            'The librarian knows all the old stories of the town.':'El bibliotecario conoce todas las historias antiguas del pueblo.',
+            'The library opens every morning and has books about the local history and the nearby mountains.':'La biblioteca abre cada mañana y tiene libros sobre la historia local y las montañas cercanas.',
+            'Shared control':'Control compartido'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
-        rows=set();acks=set();sent=set();unchanged=set();visualacks=set()
+        rows=set();acks=set();sent=set();unchanged=set();visualacks=set();ahead=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
         try:
             restored=False
@@ -130,6 +134,7 @@ def test_managed(tool):
                         if len(a)==4 and a[0] in ('P','Q','V'):
                             k,role,src=a[1:];word=base64.b64decode(src).decode('utf8')
                             if word in trans or word not in trans.values():rows.add(word)
+                            if a[0]=="P":ahead.add(word)
                             if word in trans and k not in sent:
                                 with (path/'answers').open('a',encoding='ascii',newline='') as f:f.write(k+'\t'+src+'\t'+enc(trans[word])+'\n')
                                 sent.add(k)
@@ -138,7 +143,7 @@ def test_managed(tool):
                         if len(a)==2 and a[0]=='VA':visualacks.add(a[1])
                 if p.poll() is not None:break
                 time.sleep(.1)
-            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-2 and visualacks and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),len(visualacks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
+            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-4 and "The next station is near the bridge." in ahead and visualacks and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),len(visualacks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
             assert restored and (path/'bridge-contract').read_text()=='BASE_CATALOGO:common;SCRIPT:common'
             assert int((path/'bridge-attach').read_text())>=4 and 'PROG\t' in (path/'requests').read_text()
             print((path/'result').read_text(),flush=True)
@@ -168,6 +173,10 @@ def test_bakin_text(root):
             assert b.lookup("choice","Yes")=="Sí"
             assert not b.segments("dialogue",r"Hello \v[unterminated")
             assert not b.segments("dialogue","function changeState")
+            # Una sesión nueva debe servir exactamente la memoria anterior sin cargar OPUS.
+            with __import__('contextlib').closing(BakinBank(Path(root),Path(td),'test-bakin',defaultdict(int))) as cached:
+                assert cached.lookup("dialogue","The village has 2000 inhabitants.")!= "The village has 2000 inhabitants."
+                assert not cached.models and cached.stats['cached']>0
             print("BAKIN_FORMATO_NOMBRES_VARIABLES_MENU_OPUS_OK",flush=True)
         finally:b.close()
 

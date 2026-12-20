@@ -34,7 +34,10 @@ namespace PruebaHost {
    var manager=new Yukar.Engine.LayoutManager();manager.LayoutDrawer.items.Add(panel);g.freeLayouts.Add(manager);
    // Copias ya materializadas por el lector real ANTES de que la IA toque el catálogo.
    var visibleMessage=new MessageEntry("Please open the door.");
+   visibleMessage.time=0;
+   visibleMessage.parts[0].endTime=20;
    var visibleChoice=new MessageEntry("Continue");
+   visibleChoice.time=0;
    var visibleChoice2=new MessageEntry("Go back");
    var messageLayout=new Yukar.Engine.LayoutManager{LayoutState=new Yukar.Engine.LayoutStateMessage()};
    messageLayout.LayoutDrawer.items.Add(new Yukar.Engine.TextPanel(""));
@@ -61,7 +64,25 @@ namespace PruebaHost {
    s.commands.Add(new Script.Command(Kind.DIALOGUE,named,actor));
    s.commands.Add(new Script.Command(Kind.TELOP,telop,index));
    s.commands.Add(new Script.Command(Kind.SPTEXT,index,sprite));
-   g.catalog.items.Add(s);g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(s);
+   var advancedLine=new Script.StringAttr("The next station is near the bridge.");
+   // El cursor está más allá de 256; el adelanto debe leer desde el cursor real.
+   for(int j=0;j<310;j++)s.commands.Add(new Script.Command(Kind.OTHER,code));
+   s.commands.Add(new Script.Command(Kind.MESSAGE,advancedLine));
+   g.catalog.items.Add(s);g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(s,310);
+   var profile=new Yukar.Common.Rom.Cast("KEEP_NAME","The librarian knows all the old stories of the town.");
+   g.catalog.casts.Add(profile);
+   var descPanel=new Yukar.Engine.TextPanel("");
+   descPanel.specialTextRenderer=new Yukar.Engine.SpecialTextRenderer();
+   var desc=descPanel.specialTextRenderer.renderContent;
+   desc.DrawText="The library opens every morning and has books about the local history and the nearby mountains.";
+   desc.NeedWordWrap=true;desc.DrawTextParams.Add(Tuple.Create(desc.DrawText,123));
+   descPanel.specialTextRenderer.InitializeText();choiceLayout.LayoutDrawer.items.Add(descPanel);
+   // Conserva las referencias no visuales incluso si el texto coincide.
+   var shared=new Script.StringAttr("Shared control");
+   var bulk=new Script();for(int j=0;j<12000;j++)bulk.commands.Add(new Script.Command(Kind.OTHER,code));
+   bulk.commands.Add(new Script.Command(Kind.OTHER,shared));
+   s.commands.Add(new Script.Command(Kind.MESSAGE,shared));
+   g.catalog.items.Add(bulk);
    var future=new Script();var next=new Script.StringAttr("Where is the door?");var answer=new Script.StringAttr("Stay here");
    future.commands.Add(new Script.Command(Kind.MESSAGE,next));
    future.commands.Add(new Script.Command(Kind.CHOICES,new Script.IntAttr{value=1},answer));
@@ -72,8 +93,8 @@ namespace PruebaHost {
    for(int i=0;i<3500;i++){
      g.taskManager.Update();
      if(!reset&&File.Exists(Path.Combine(folder,"bridge-contract"))){g.taskManager.Clear();reset=true;}
-     if(choiceState.selected!=1||visibleMessage.id!=77||visibleMessage.time!=10||visibleChoice.id!=77||visibleChoice2.id!=77||actor.value!="Tomoya"||code.value!="Continue"||count.value!=2||index.value!=3||cfg.name!="KEEP_BUTTON"||cfg.actionTargetVariable!="KEEP_BUTTON"||child.name!="KEEP_BINDINGS"||g.catalog.settings.glossary.unknownControl!="CONTROL_KEEP")return 2;
-     if(reset&&!advanced&&visibleMessage.parts[0].text=="Por favor, abre la puerta."&&visibleChoice.parts[0].text=="Continuar"&&visibleChoice2.parts[0].text=="Volver"&&specialPanel.specialTextRenderer.cached=="Sí"&&quitPanel.Current()=="¿Seguro que quieres salir del juego?"&&message.value=="Por favor, abre la puerta."&&choice.value=="Continuar"&&other.value=="Volver"&&named.value==@"\NPL[Alex]Por favor, cierra la puerta."&&telop.value=="Bienvenido al pueblo."&&sprite.value=="Mapa del pueblo"&&cfg.text=="Opciones"&&child.text=="Teclado"&&panel.Current()=="Opciones"&&g.catalog.settings.glossary.askExitGame=="¿Seguro que quieres salir del juego?"&&g.catalog.settings.glossary.yes=="Sí"&&g.catalog.settings.glossary.no=="No"){
+     if(choiceState.selected!=1||visibleMessage.id!=77||visibleMessage.time!=0||visibleMessage.parts[visibleMessage.parts.Count-1].endTime!=20||profile.name!="KEEP_NAME"||shared.value!="Shared control"||visibleChoice.id!=77||visibleChoice2.id!=77||actor.value!="Tomoya"||code.value!="Continue"||count.value!=2||index.value!=3||cfg.name!="KEEP_BUTTON"||cfg.actionTargetVariable!="KEEP_BUTTON"||child.name!="KEEP_BINDINGS"||g.catalog.settings.glossary.unknownControl!="CONTROL_KEEP")return 2;
+     if(reset&&!advanced&&advancedLine.value=="La próxima estación está cerca del puente."&&profile.description=="El bibliotecario conoce todas las historias antiguas del pueblo."&&descPanel.specialTextRenderer.cached=="La biblioteca abre cada mañana y tiene libros sobre la historia local y las montañas cercanas."&&((Tuple<string,int>)desc.DrawTextParams[0]).Item2==123&&visibleMessage.parts[0].text=="Por favor, abre la puerta."&&visibleChoice.parts[0].text=="Continuar"&&visibleChoice2.parts[0].text=="Volver"&&specialPanel.specialTextRenderer.cached=="Sí"&&quitPanel.Current()=="¿Seguro que quieres salir del juego?"&&message.value=="Por favor, abre la puerta."&&choice.value=="Continuar"&&other.value=="Volver"&&named.value==@"\NPL[Alex]Por favor, cierra la puerta."&&telop.value=="Bienvenido al pueblo."&&sprite.value=="Mapa del pueblo"&&cfg.text=="Opciones"&&child.text=="Teclado"&&panel.Current()=="Opciones"&&g.catalog.settings.glossary.askExitGame=="¿Seguro que quieres salir del juego?"&&g.catalog.settings.glossary.yes=="Sí"&&g.catalog.settings.glossary.no=="No"){
        advanced=true;messageLayout.GameContent.MessageEntry=dynamicMessage;g.taskManager.Clear();g.catalog.items.Add(future);g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(future);
      }
      if(advanced&&!changed&&dynamicMessage.parts[0].text=="El tren llega pronto."&&next.value=="¿Dónde está la puerta?"&&answer.value=="Quedarse aquí"){
@@ -81,7 +102,7 @@ namespace PruebaHost {
        g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(third);
      }
      if(changed&&thirdMsg.value=="Cierra la ventana."&&thirdChoice.value=="Espera aquí"){
-       if(++checks>20){if(Int32.Parse(File.ReadAllText(Path.Combine(folder,"bridge-attach")))<4)return 4;File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_CATALOGO_Y_TEXTO_PRESENTADO_TRES_ESCENAS_OK");return 0;}
+       if(++checks>20){if(Int32.Parse(File.ReadAllText(Path.Combine(folder,"bridge-attach")))<4)return 4;File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_ANTICIPO_CURSOR_SELECCION_PERFIL_Y_TRES_ESCENAS_OK");return 0;}
      }
      Thread.Sleep(15);
    }

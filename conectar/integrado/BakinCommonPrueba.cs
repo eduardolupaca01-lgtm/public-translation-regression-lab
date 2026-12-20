@@ -5,10 +5,12 @@ namespace Yukar.Common {
   public static bool isLoading;
   public List<Rom.Script> items=new List<Rom.Script>();
   public Rom.LayoutProperties layouts=new Rom.LayoutProperties();
+  public List<Rom.Cast> casts=new List<Rom.Cast>();
   public Rom.GameSettings settings=new Rom.GameSettings();
   public List<T> getFilteredItemList<T>() {
     var result=new List<T>();
     if(typeof(T)==typeof(Rom.Script))foreach(object x in items)result.Add((T)x);
+    if(typeof(T)==typeof(Rom.Cast))foreach(object x in casts)result.Add((T)x);
     if(typeof(T)==typeof(Rom.LayoutProperties))result.Add((T)(object)layouts);
     return result;
   }
@@ -17,6 +19,7 @@ namespace Yukar.Common {
  }
 }
 namespace Yukar.Common.Rom {
+ public class Cast {public string description,name;public Cast(string n,string d){name=n;description=d;}}
  public class MenuSettings {
   public class MenuItem {
    public string text,name,actionTargetVariable;

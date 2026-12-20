@@ -74,7 +74,7 @@ namespace IA.Bakin {
       public FieldInfo Direct;
       public int Index, Count, Id;
       public string Kind, Source, Last;
-      public bool Visual;
+      public bool Visual, High, Answered;
     }
     readonly string folder;
     readonly object game;
@@ -101,7 +101,7 @@ namespace IA.Bakin {
       if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return null;
       string key=VisualKey(role,src),dst;
       if(visualTranslations.TryGetValue(key,out dst))return dst;
-      if((role=="layout"||role=="choice"||role=="dialogue")&&layoutTranslations.TryGetValue(src,out dst))return dst;
+      if((role=="layout"||role=="choice"||role=="dialogue")&&(layoutTranslations.TryGetValue(src,out dst)||visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)))return dst;
       if(visualOutputs.Contains(key)||visualRequests.Count>=60000||!visualRequests.Add(key))return null;
       int id=Interlocked.Increment(ref sequence);
       fields.Add(id,new Campo{Id=id,Kind=role,Source=src,Visual=true});
@@ -110,13 +110,16 @@ namespace IA.Bakin {
     }
     Type layoutType, menuType, glossaryType;
     MethodInfo layoutsList;
-    int layoutFields, glossaryFields, layoutApplied, glossaryApplied, renderApplied;
+    int layoutFields, glossaryFields, layoutApplied, glossaryApplied, renderApplied, descriptions, descriptionApplied;
     static readonly string[] glossaryNames=("innOK innCancel notEnoughMoney buy sell shopCancel tradeComplete sellComplete noItem expendableItem valuableItem weapon attackPower armor defense shield evasion head accessory legs holdNum item skill equipment status save exit use throwaway level ailments normal poison dead skillUser noSkill noCast equipTarget removeItem nothing noSaveData showStatus power vitarity magic speed exp levelGrowthRate nextLevel gameover close decide moveCursor changeCharacter changeSetting saved notFoundCast notFoundItem notFoundSkill askOverwrite askExitGame yes no message_moment message_fast message_normal message_slow config_memory config_not_memory battle_result bgm se message_speed cursor_position restore_defaults config elementAttackPower money playTime saveData autoSave inventoryFull inventoryWitchItemThrowAway inventoryAllOfStackThrowAway inventoryAbandonItem inventoryFullRemoveEquip whoUseItOn shopDecide shopBack member dictionary map member_party member_other").Split(' ');
     readonly Queue<object> scripts=new Queue<object>();
-    readonly Queue<object> priority=new Queue<object>();
+    readonly Dictionary<object,Tuple<object,int>> runnerWindows=new Dictionary<object,Tuple<object,int>>();
+    readonly Queue<Tuple<Campo,string>> deferred=new Queue<Tuple<Campo,string>>();
+    MethodInfo genericList;
+    int aheadRequests, aheadHits;
     readonly HashSet<object> queued=new HashSet<object>();
     readonly UTF8Encoding utf=new UTF8Encoding(false,true);
-    object cat, activeScript, scanScript;
+    object cat, scanScript;
     IList scanCommands;
     FieldInfo commands, attrList, commandType, value, intValue, loading;
     MethodInfo listScripts;
@@ -151,7 +154,7 @@ namespace IA.Bakin {
         if(commands==null||attrList==null||commandType==null||value==null||intValue==null||value.FieldType!=typeof(string)||intValue.FieldType!=typeof(int))throw new MissingFieldException("Script");
         phase="lista";
         var m=catalog.GetMethods(BindingFlags.Public|BindingFlags.Instance).Single(x=>x.Name=="getFilteredItemList"&&x.IsGenericMethodDefinition&&x.GetGenericArguments().Length==1&&x.GetParameters().Length==0);
-        listScripts=m.MakeGenericMethod(sc);
+        genericList=m;listScripts=m.MakeGenericMethod(sc);
         layoutType=catalog.Assembly.GetType("Yukar.Common.Rom.LayoutProperties",false);
         Type ms=catalog.Assembly.GetType("Yukar.Common.Rom.MenuSettings",false);
         menuType=ms==null?null:ms.GetNestedType("MenuItem",BindingFlags.Public|BindingFlags.NonPublic);
@@ -169,16 +172,49 @@ namespace IA.Bakin {
         foreach(var s in (IEnumerable)listScripts.Invoke(cat,null))
             if(s!=null&&commands.DeclaringType.IsInstanceOfType(s)&&queued.Count<100000&&queued.Add(s)){scripts.Enqueue(s);scanned=false;}
     }
-    object Running(){
-        try{
-            var map=gameType.GetField("mapScene").GetValue(game);
-            if(map==null)return null;
-            var f=map.GetType().GetField("exclusiveRunner");var r=f==null?null:f.GetValue(map);
-            if(r==null){f=map.GetType().GetField("currentScriptRunner",BindingFlags.Instance|BindingFlags.NonPublic);r=f==null?null:f.GetValue(map);}
-            if(r==null)return null;
-            f=r.GetType().GetField("script",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
-            return f==null?null:f.GetValue(r);
-        }catch{return null;}
+    static object ReadField(object o,string n){
+      if(o==null)return null;var f=o.GetType().GetField(n,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+      return f==null?null:f.GetValue(o);
+    }
+    // Ventana móvil de comandos del corredor real. No se ejecutan ni se cambian
+    // saltos, índices o estados. También se anticipan corredores activos paralelos.
+    void LookAhead(StringBuilder b){
+      try{
+        object map=ReadField(game,"mapScene");if(map==null)return;
+        var runners=new List<object>();var seenRunners=new HashSet<object>();
+        foreach(string name in new[]{"exclusiveRunner","currentScriptRunner","dialoguePushedRunner"}){
+          object r=ReadField(map,name);if(r!=null&&seenRunners.Add(r))runners.Add(r);
+        }
+        object dic=ReadField(map,"runnerDic");
+        if(dic!=null){
+          var get=dic.GetType().GetMethod("getList",Type.EmptyTypes);
+          var list=get==null?null:get.Invoke(dic,null) as IEnumerable;
+          if(list!=null)foreach(object r in list){
+            if(runners.Count>=16)break;
+            object state=ReadField(r,"state");
+            if(state!=null&&state.ToString()=="Running"&&seenRunners.Add(r))runners.Add(r);
+          }
+        }
+        foreach(object r in runners){
+          object script=ReadField(r,"script");
+          if(script==null||!commands.DeclaringType.IsInstanceOfType(script))continue;
+          var a=commands.GetValue(script) as IList;if(a==null)continue;
+          object cur=ReadField(r,"cur");int at=cur is int?Math.Max(0,(int)cur):0;Tuple<object,int> prior;
+          if(runnerWindows.TryGetValue(r,out prior)&&Object.ReferenceEquals(prior.Item1,script)&&Math.Abs(at-prior.Item2)<8)continue;
+          if(runnerWindows.Count>1024)runnerWindows.Clear();
+          runnerWindows[r]=Tuple.Create(script,at);
+          int last=Math.Min(a.Count,at+768),lines=0;
+          for(int j=at;j<last&&lines<48;j++){
+            object cmd=a[j];if(cmd==null)continue;
+            string type=commandType.GetValue(cmd).ToString();
+            if(type!="MESSAGE"&&type!="DIALOGUE"&&type!="TELOP"&&type!="SPTEXT"&&type!="CHOICES")continue;
+            Register(cmd,true,b);lines++;
+          }
+          if(queued.Count<100000&&queued.Add(script)){scripts.Enqueue(script);scanned=false;}
+        }
+        // Retiene únicamente corredores actuales; cambios de mapa y reinicios no crecen indefinidamente.
+        foreach(object r in runnerWindows.Keys.Where(r=>!seenRunners.Contains(r)).ToArray())runnerWindows.Remove(r);
+      }catch{}
     }
     int ChoiceCount(IList a,string type){
         if(type!="CHOICES"||a.Count<2||a[0]==null||a[0].GetType()!=intType)return 0;
@@ -201,7 +237,7 @@ namespace IA.Bakin {
             if(bloqueados.Contains(slot))continue;
             Campo old;
             if(seen.TryGetValue(slot,out old)){
-                if(high && old.Last==null)b.Append("H\t").Append(old.Id).Append('\n');
+                if(high&&!old.High&&!old.Answered&&old.Last==null){old.High=true;aheadRequests++;b.Append("H\t").Append(old.Id).Append('\n');}
                 continue;
             }
             string s=(string)value.GetValue(slot);
@@ -210,7 +246,8 @@ namespace IA.Bakin {
             var cancel=commands.DeclaringType.GetField("CANCEL_BRANCH_NAME");
             if(cancel!=null&&s==(string)cancel.GetValue(null))continue;
             int id=Interlocked.Increment(ref sequence);
-            var c=new Campo{Command=cmd,Slot=slot,Index=i,Count=n,Id=id,Kind=role,Source=s};
+            var c=new Campo{Command=cmd,Slot=slot,Index=i,Count=n,Id=id,Kind=role,Source=s,High=high};
+            if(high)aheadRequests++;
             seen.Add(slot,c);fields.Add(id,c);
             b.Append(high?"P\t":"Q\t").Append(id).Append('\t').Append(role).Append('\t').Append(Enc(s)).Append('\n');
         }
@@ -228,8 +265,8 @@ namespace IA.Bakin {
         int id=Interlocked.Increment(ref sequence);
         var item=new Campo{Slot=owner,Direct=f,Id=id,Kind=kind,Source=s};
         fs[f]=item;fields.Add(id,item);
-        if(kind=="layout")layoutFields++;else glossaryFields++;
-        b.Append(kind=="layout"?"Q\t":"P\t").Append(id).Append('\t').Append(kind).Append('\t').Append(Enc(s)).Append('\n');
+        if(kind=="layout")layoutFields++;else if(kind=="glossary")glossaryFields++;else descriptions++;
+        b.Append(kind=="glossary"?"P\t":"Q\t").Append(id).Append('\t').Append(kind=="description"?"layout":kind).Append('\t').Append(Enc(s)).Append('\n');
     }
     void ReadMenuItems(IEnumerable roots,StringBuilder b){
         if(roots==null||menuType==null)return;
@@ -257,6 +294,18 @@ namespace IA.Bakin {
               var prop=node.GetType().GetProperty("MenuSettings");object settings=prop==null?null:prop.GetValue(node,null);
               if(settings==null||settings.GetType()!=menuType.DeclaringType)continue;
               var items=settings.GetType().GetField("items");ReadMenuItems(items==null?null:items.GetValue(settings) as IEnumerable,b);
+            }
+          }
+        }
+        // Descripciones de catálogo (no nombres, identificadores ni variables).
+        if(genericList!=null){
+          foreach(string typeName in new[]{"Cast","Item","Skill"}){
+            Type t=genericList.DeclaringType.Assembly.GetType("Yukar.Common.Rom."+typeName,false);
+            if(t==null)continue;
+            var field=t.GetField("description",BindingFlags.Public|BindingFlags.Instance);
+            if(field==null||field.FieldType!=typeof(string))continue;
+            foreach(object rom in (IEnumerable)genericList.MakeGenericMethod(t).Invoke(cat,null)){
+              if(rom!=null&&rom.GetType()==t)RegisterDirect(rom,field,"description",b);
             }
           }
         }
@@ -304,16 +353,9 @@ namespace IA.Bakin {
       }catch(Exception e){try{File.WriteAllText(Path.Combine(folder,"bridge-display-error"),"RENDER_"+(e.InnerException??e).GetType().Name);}catch{}}
     }
     void Inspect(StringBuilder b){
-        object running=Running();
-        if(running!=null&&commands.DeclaringType.IsInstanceOfType(running)&&!Object.ReferenceEquals(running,activeScript)){
-            activeScript=running;
-            var a=commands.GetValue(running) as IList;
-            if(a!=null)for(int j=0;j<a.Count&&j<256&&priority.Count<1024;j++)if(a[j]!=null)priority.Enqueue(a[j]);
-            if(commands.DeclaringType.IsInstanceOfType(running)&&queued.Add(running)){scripts.Enqueue(running);scanned=false;}
-        }
+        if(tick==1||tick%4==0)LookAhead(b);
         var budget=Stopwatch.StartNew();
         for(int i=0;i<320&&budget.ElapsedMilliseconds<5;i++){
-          if(priority.Count>0){Register(priority.Dequeue(),true,b);continue;}
           if(scanCommands==null||scanIndex>=scanCommands.Count){
             scanCommands=null;
             if(scripts.Count==0)break;
@@ -332,40 +374,48 @@ namespace IA.Bakin {
         if(bloqueados.Contains(f.Slot)||String.IsNullOrWhiteSpace(dst)||dst.Length>4800||dst.IndexOf('\0')>=0||dst==f.Source||dst=="CANCEL_BRANCH")return false;
         if(f.Direct!=null){
           Dictionary<FieldInfo,Campo> ds;Campo current;
-          return directSeen.TryGetValue(f.Slot,out ds)&&ds.TryGetValue(f.Direct,out current)&&Object.ReferenceEquals(current,f)&&(f.Kind=="layout"||f.Kind=="glossary")&&f.Direct.FieldType==typeof(string)&&(string)f.Direct.GetValue(f.Slot)==f.Source;
+          return directSeen.TryGetValue(f.Slot,out ds)&&ds.TryGetValue(f.Direct,out current)&&Object.ReferenceEquals(current,f)&&(f.Kind=="layout"||f.Kind=="glossary"||f.Kind=="description")&&f.Direct.FieldType==typeof(string)&&(string)f.Direct.GetValue(f.Slot)==f.Source;
         }
         var a=attrList.GetValue(f.Command) as IList;if(a==null||a.Count<=f.Index||!Object.ReferenceEquals(a[f.Index],f.Slot))return false;
         string type=commandType.GetValue(f.Command).ToString();
         return ChoiceCount(a,type)==f.Count && Role(type,f.Index,f.Count)==f.Kind && (string)value.GetValue(f.Slot)==f.Source;
     }
+    void ApplyField(Campo c,string dst,StringBuilder b){
+      if(!Valid(c,dst)){b.Append("SKIP\t").Append(c.Id).Append('\n');return;}
+      FieldInfo vf=c.Direct??value;
+      vf.SetValue(c.Slot,dst);
+      if((string)vf.GetValue(c.Slot)==dst){
+        c.Last=dst;b.Append("A\t").Append(c.Id).Append('\n');
+        if(c.High)aheadHits++;
+        if(c.Kind=="layout")layoutApplied++;
+        else if(c.Kind=="glossary")glossaryApplied++;
+        else if(c.Kind=="description")descriptionApplied++;
+      }
+    }
     void Apply(StringBuilder b){
+        // Durante el escaneo guardamos las respuestas inmediatamente en la vista;
+        // solo se difiere escribir atributos de comandos hasta validar sus referencias compartidas.
+        if(scanned)for(int i=0;i<160&&deferred.Count>0;i++){
+          var d=deferred.Dequeue();
+          try{ApplyField(d.Item1,d.Item2,b);}catch(ArgumentException){}
+        }
         var p=Path.Combine(folder,"answers");if(!File.Exists(p))return;
         using(var f=new FileStream(p,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)){
             if(f.Length<=pos)return;
             f.Position=pos;byte[] buf=new byte[Math.Min(131072,(int)Math.Min(f.Length-pos,131072))];int len=f.Read(buf,0,buf.Length);
             int start=0,n=0;
-            for(int i=0;i<len&&n<128;i++)if(buf[i]==10){
+            for(int i=0;i<len&&n<192;i++)if(buf[i]==10){
                 int z=i-start;string line=Encoding.ASCII.GetString(buf,start,z);pos+=z+1;start=i+1;n++;
                 string[] a=line.Split('\t');int id;Campo c;
-                if(a.Length!=3||!Int32.TryParse(a[0],out id)||!fields.TryGetValue(id,out c)||c.Last!=null)continue;
+                if(a.Length!=3||!Int32.TryParse(a[0],out id)||!fields.TryGetValue(id,out c)||c.Answered)continue;
                 try{
                   string src=Dec(a[1]),dst=Dec(a[2]);
-                  if(c.Visual){
-                    if(src==c.Source&&!String.IsNullOrWhiteSpace(dst)&&dst!=src&&dst.Length<=4800&&dst.IndexOf('\0')<0){RememberVisual(c.Kind,src,dst);c.Last=dst;b.Append("VA\t").Append(id).Append('\n');}
-                    continue;
-                  }
-                  if(src==c.Source&&!String.IsNullOrWhiteSpace(dst)&&dst!=src&&dst.Length<=4800&&dst.IndexOf('\0')<0)RememberVisual(c.Kind,src,dst);
-                  if(src!=c.Source||!Valid(c,dst)){b.Append("SKIP\t").Append(id).Append('\n');continue;}
-                  FieldInfo vf=c.Direct??value;
-                  vf.SetValue(c.Slot,dst);
-                  if((string)vf.GetValue(c.Slot)==dst){
-                    c.Last=dst;b.Append("A\t").Append(id).Append('\n');
-                    if(c.Kind=="layout"){
-                      layoutApplied++;
-                      // No refrescar los renderizadores dinámicos: se conserva el parser nativo.
-                      if(src.IndexOfAny(new[]{'\\','[',']','{','}'})<0&&dst.IndexOfAny(new[]{'\\','[',']','{','}'})<0)layoutTranslations[src]=dst;
-                    }else if(c.Kind=="glossary")glossaryApplied++;
-                  }
+                  if(src!=c.Source||String.IsNullOrWhiteSpace(dst)||dst==src||dst.Length>4800||dst.IndexOf('\0')>=0)continue;
+                  c.Answered=true;
+                  RememberVisual(c.Kind=="description"?"layout":c.Kind,src,dst);
+                  if(c.Visual){c.Last=dst;b.Append("VA\t").Append(id).Append('\n');continue;}
+                  if(c.Direct==null&&!scanned){deferred.Enqueue(Tuple.Create(c,dst));continue;}
+                  ApplyField(c,dst,b);
                 }catch(ArgumentException){}
             }
         }
@@ -374,19 +424,20 @@ namespace IA.Bakin {
         if(!active||!File.Exists(Path.Combine(folder,"ia-session-v3")))return false;
         try{
             if(!ready&&!Setup())return true;
-            if(!Object.ReferenceEquals(gameType.GetField("catalog").GetValue(game),cat)){ready=false;visited.Clear();queued.Clear();scripts.Clear();priority.Clear();seen.Clear();fields.Clear();bloqueados.Clear();directSeen.Clear();visualRequests.Clear();activeScript=null;scanCommands=null;scanned=false;return true;}
+            if(!Object.ReferenceEquals(gameType.GetField("catalog").GetValue(game),cat)){ready=false;visited.Clear();queued.Clear();scripts.Clear();seen.Clear();fields.Clear();bloqueados.Clear();directSeen.Clear();visualRequests.Clear();runnerWindows.Clear();deferred.Clear();scanCommands=null;scanned=false;return true;}
             if(IsLoading())return true;
             phase="eventos";
             var b=new StringBuilder();
             ++tick;
             if(tick%150==0)Refresh();
+            Inspect(b);Apply(b);
             if(needDisplay||tick%600==0){ReadDisplay(b);needDisplay=false;}
-            Inspect(b);if(tick%2==0&&scanned)Apply(b);
-            if(tick%12==0){
-              RefreshVisible();
+            if(tick%12==0)RefreshVisible();
+            if(tick%3==0){
               liveView.Update((role,src)=>VisualText(role,src,b),layoutTranslations);
             }
             if(tick%30==0)b.Append("VISIBLE\t").Append(liveView.Dialogues).Append('\t').Append(liveView.Choices).Append('\t').Append(liveView.Labels).Append('\t').Append(liveView.Fit).Append('\t').Append(liveView.Observed).Append('\n');
+            if(tick==1||tick%30==0)b.Append("AHEAD\t").Append(aheadRequests).Append('\t').Append(aheadHits).Append('\t').Append(deferred.Count).Append('\t').Append(descriptions).Append('\t').Append(descriptionApplied).Append('\t').Append(liveView.Early).Append('\n');
             if(tick==1||tick%30==0)b.Append("DISPLAY\t").Append(layoutFields).Append('\t').Append(glossaryFields).Append('\t').Append(layoutApplied).Append('\t').Append(glossaryApplied).Append('\t').Append(renderApplied).Append('\n');
             if(tick==1||tick%30==0)b.Append("PROG\t").Append(tick).Append('\t').Append(visited.Count).Append('\t').Append(inspected).Append('\t').Append(scripts.Count).Append('\n');
             Send(b);
@@ -401,7 +452,7 @@ namespace IA.Bakin {
     readonly Type engine;
     readonly HashSet<string> observed=new HashSet<string>(StringComparer.Ordinal);
     readonly HashSet<string> noFit=new HashSet<string>(StringComparer.Ordinal);
-    public int Dialogues, Choices, Labels, Fit, Observed;
+    public int Dialogues, Choices, Labels, Fit, Observed, Early;
     static readonly BindingFlags Flags=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
     public BakinVisible(object g,Type gt){game=g;engine=gt;}
     static bool Is(object v,string n){return v!=null&&v.GetType().FullName==n;}
@@ -463,7 +514,7 @@ namespace IA.Bakin {
         object clock=Field(e,"time");
         if(parts==null||parts.Count==0||parts.Count>128||!(clock is float))return;
         float time=(float)clock; var textParts=new List<object>();var lines=new List<string>();
-        int previous=-1;float lastTime=0;bool allRevealed=true;
+        int previous=-1;float lastTime=0,startTime=0;bool allRevealed=true;
         foreach(object p in parts){
           if(!Is(p,"Yukar.Engine.MessageReader+MessageEntry+MessageParts"))return;
           object end=Field(p,"endTime"),line=Field(p,"line");
@@ -475,8 +526,10 @@ namespace IA.Bakin {
           if(Plain(t)==null||!String.IsNullOrEmpty(command)||True(Field(p,"isIcon"))||True(Field(p,"wait"))||!String.IsNullOrEmpty(Field(p,"ruby") as string))return;
           int n=(int)line;
           // No mover texto entre tramos con formato distinto. Los comandos NP y metadatos se dejan intactos.
-          if(n<0||n<=previous||textParts.Count>0&&!SameStyle(textParts[0],p))return;
-          previous=n;textParts.Add(p);lines.Add(t);
+          if(n<0||n<previous||textParts.Count>0&&!SameStyle(textParts[0],p))return;
+          if(textParts.Count==0){object speed=Field(p,"speed");if(speed is float)startTime=(float)end-(float)speed*t.Length;}
+          if(n==previous&&lines.Count>0)lines[lines.Count-1]+=t;else lines.Add(t);
+          previous=n;textParts.Add(p);
         }
         if(textParts.Count==0)return;
         string shown=String.Join(" ",lines.Select(t=>t.Trim()).ToArray()),raw=Field(e,"text") as string;
@@ -485,8 +538,8 @@ namespace IA.Bakin {
         if(Plain(src)==null)return;
         Seen(role,src);
         string dst=lookup(role,src);
-        if(!allRevealed||Plain(dst)==null||Norm(dst)==Norm(src))return;
-        int capacity=textParts.Count;
+        if(Plain(dst)==null||Norm(dst)==Norm(src))return;
+        int capacity=lines.Count;
         bool simple=parts.Count==textParts.Count;
         if(role=="dialogue"&&simple){
           var d=Prop(lm,"LayoutDrawer");var f=Field(d,"maxLineNum") as Delegate;
@@ -495,24 +548,30 @@ namespace IA.Bakin {
         }
         var result=Wrap(panel,e,dst,capacity);
         // Sin medida nativa únicamente cambiar un renglón conservando su longitud.
-        if(result==null&&panel==null&&textParts.Count==1&&dst.Length<=src.Length)result=new List<string>{dst};
+        if(result==null&&lines.Count==1&&dst.Length<=src.Length&&(panel==null||role=="choice"&&dst.Length<=src.Length*0.85))result=new List<string>{dst};
         if(result==null||result.Count>textParts.Count&&!simple){Failed(role,src);return;}
-        if(result.Count<=textParts.Count){
-          for(int i=0;i<textParts.Count;i++)
-            Set(textParts[i],"text",i<result.Count?result[i]:"");
-        }else{
-          // Solo una página de texto llano y completamente revelada. No se inserta ni se elimina
-          // ninguna página: se ajusta el contenido visible al número de renglones del layout.
-          if(!whole||parts.IsReadOnly||parts.IsFixedSize){Failed(role,src);return;}
+        if(simple&&(whole||result.Count<=lines.Count)&&!parts.IsReadOnly&&!parts.IsFixedSize){
+          // Texto homogéneo sin órdenes: reflujo nativo y redistribución de la
+          // duración original. Conserva el reloj, la duración total y la velocidad relativa.
+          float duration=lastTime-startTime;
+          if(float.IsNaN(duration)||float.IsInfinity(duration)||duration<0){Failed(role,src);return;}
+          int chars=result.Sum(x=>x.Length);if(chars==0)return;
+          float speed=duration/chars;
           var copy=typeof(object).GetMethod("MemberwiseClone",BindingFlags.Instance|BindingFlags.NonPublic);
-          var newParts=new List<object>();
+          var newParts=new List<object>();float elapsed=startTime;
           for(int i=0;i<result.Count;i++){
-            object p=copy.Invoke(textParts[0],null);
-            Set(p,"text",result[i]);Set(p,"line",i);Set(p,"endTime",lastTime);
+            object p=copy.Invoke(textParts[0],null);elapsed+=speed*result[i].Length;
+            Set(p,"text",result[i]);Set(p,"line",i);Set(p,"speed",speed);Set(p,"endTime",i==result.Count-1?lastTime:elapsed);
             newParts.Add(p);
           }
           parts.Clear();foreach(object p in newParts)parts.Add(p);
+        }else{
+          // Si hay marcadores de control o un fragmento de página, no alteramos
+          // el reloj ni la estructura. Solo actualizar texto ya revelado.
+          if(!allRevealed||result.Count>textParts.Count||textParts.Count!=lines.Count){if(!allRevealed)return;Failed(role,src);return;}
+          for(int i=0;i<textParts.Count;i++)Set(textParts[i],"text",i<result.Count?result[i]:"");
         }
+        if(!allRevealed)Early++;
         if(whole)Set(e,"text",dst);
         checkedEntries.Add(e);
         if(role=="choice")Choices++;else Dialogues++;
@@ -531,13 +590,26 @@ namespace IA.Bakin {
             // Solo coincidencia exacta de un literal ya clasificado; sin variables ni formato compuesto.
             string display=Field(content,"DrawText") as string,tr;
             var rich=Field(content,"DrawTextParams") as IList;
-            if(Plain(display)!=null&&known.TryGetValue(display,out tr)&&Plain(tr)!=null&&display!=tr&&
-               !True(Field(content,"HasVariable"))&&!True(Field(content,"HasNamePlate"))&&(rich==null||rich.Count==0)&&
-               !Is(state,"Yukar.Engine.LayoutStateTelop")&&Field(content,"MessageEntry")==null){
-              var init=special.GetType().GetMethod("InitializeText",Type.EmptyTypes);
-              if(init!=null&&Set(content,"DrawText",tr)){
-                try{init.Invoke(special,null);Labels++;}
-                catch{Set(content,"DrawText",display);init.Invoke(special,null);}
+            bool single=rich!=null&&rich.Count==1&&String.Equals(Prop(rich[0],"Item1") as string,display,StringComparison.Ordinal);
+            bool paragraph=Plain(display)!=null&&display.Length>=72&&
+              (True(Field(special,"useMultiLine"))||True(Field(content,"NeedWordWrap"))||True(Field(content,"IsMessageEntryDesc")));
+            if(Plain(display)!=null&&!True(Field(content,"HasNamePlate"))&&
+               Field(content,"inputStringRenderer")==null&&Field(content,"outputStringRenderer")==null&&
+               (rich==null||rich.Count==0||single)&&!Is(state,"Yukar.Engine.LayoutStateTelop")&&Field(content,"MessageEntry")==null){
+              bool found=known.TryGetValue(display,out tr);
+              if(!found&&paragraph){Seen("layout",display);tr=lookup("layout",display);}
+              if(Plain(tr)!=null&&display!=tr&&(!True(Field(content,"HasVariable"))||paragraph)){
+                var init=special.GetType().GetMethod("InitializeText",Type.EmptyTypes);
+                object old=null,replacement=null;
+                if(single){
+                  old=rich[0];object color=Prop(old,"Item2");
+                  try{replacement=Activator.CreateInstance(old.GetType(),tr,color);}catch{return;}
+                  if(rich.IsReadOnly||replacement==null)return;
+                }
+                if(init!=null&&Set(content,"DrawText",tr)){
+                  try{if(single)rich[0]=replacement;init.Invoke(special,null);Labels++;}
+                  catch{Set(content,"DrawText",display);if(single)rich[0]=old;init.Invoke(special,null);}
+                }
               }
             }
           }

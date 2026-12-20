@@ -83,6 +83,9 @@ def split_text(text):
 def plain_visible(t):
     return 1<len(t)<=800 and bool(WORD.search(t)) and (t.casefold() in LABELS or not UNSAFE.search(t))
 
+def canonical_text(text):
+    return re.sub(r'\s+',' ',text.translate(str.maketrans({'“':'"','”':'"','’':"'",'‘':"'"}))).strip()
+
 def valid_visible(src,dst):
     if not isinstance(dst,str) or not plain_visible(dst) or UNSAFE.search(dst):return False
     if src.casefold()==dst.casefold():return False
@@ -110,8 +113,13 @@ class BakinBank(Bank):
         if dst and valid_visible(text,dst):
             self.stats['dictionary']+=1;self.known[k]=dst;return dst
         row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(*k),)).fetchone()
-        canonical=re.sub(r'\s+',' ',text.translate(str.maketrans({'“':'"','”':'"','’':"'",'‘':"'"}))).strip()
+        canonical=canonical_text(text)
         if not row and canonical!=text:row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(role,canonical),)).fetchone()
+        if not row and role in ('layout','dialogue','glossary') and len(text)>=72 and len(text.split())>=9:
+            alternate=('layout',) if role=='dialogue' else ('dialogue',)
+            for other in alternate:
+                row=self.db.execute('SELECT dst FROM traduccion WHERE k IN (?,?)',(self.key(other,text),self.key(other,canonical))).fetchone()
+                if row:break
         if row and valid_visible(text,row[0]):
             self.stats['cached']+=1;self.known[k]=row[0];self.outputs.add(row[0]);return row[0]
         self.known[k]=None
@@ -128,7 +136,11 @@ class BakinBank(Bank):
                 source=item[1];v=dst.decode(result.hypotheses[0]).strip()
                 if not valid_visible(source,v):return False
                 self.stats['translated']+=1;self.known[item]=v;self.outputs.add(v)
-                self.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(self.key(*item),v));return True
+                self.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(self.key(*item),v))
+                canon=canonical_text(source)
+                if canon!=source:
+                    self.db.execute('INSERT OR IGNORE INTO traduccion VALUES (?,?)',(self.key(item[0],canon),v))
+                return True
             for item,res in zip(batch,translate(batch,3)):
                 if not accept(item,res):failed.append(item)
             if failed:

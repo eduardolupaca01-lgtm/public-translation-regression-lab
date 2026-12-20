@@ -11,13 +11,13 @@ namespace Yukar.Engine {
   public void Clear(){lock(taskListLock){tasks.Clear();}}
   public void Update(){lock(taskListLock){foreach(var task in tasks.ToArray())if(!task())tasks.Remove(task);}}
  }
- public sealed class Runner {object script; public Runner(Script s){script=s;} }
+ public sealed class Runner {object script; public int cur;public Runner(Script s,int start=0){script=s;cur=start;} }
  public sealed class Map {public Runner exclusiveRunner;public LayoutMenuController controller=new LayoutMenuController();public LayoutMenuController GetMenuController(){return controller;}}
  public sealed class TextRenderer {string text;public TextRenderer(string s){text=s;}public string Current(){return text;}public void Replace(string s){text=s;}}
  public sealed class VisualSize {public float X=60;}
  public sealed class VisualMenu {public VisualSize size=new VisualSize();public string text="";}
  public sealed class TextPanel {TextRenderer textRenderer;public SpecialTextRenderer specialTextRenderer;public VisualMenu MenuItem{get;set;} public TextPanel(string s){textRenderer=new TextRenderer(s);MenuItem=new VisualMenu{text=s};}public void SetText(string s){textRenderer.Replace(s);}public string Current(){return textRenderer.Current();}public object GetTextDrawer(){return this;}public Tuple<bool,float> GetTextScale(){return Tuple.Create(true,1f);} }
- public sealed class GameContentCreator {public sealed class RenderContent {public string DrawText;public bool HasVariable,HasNamePlate;public List<object> DrawTextParams=new List<object>();public MessageReader.MessageEntry MessageEntry;}}
+ public sealed class GameContentCreator {public sealed class RenderContent {public string DrawText;public bool HasVariable,HasNamePlate,NeedWordWrap;public List<object> DrawTextParams=new List<object>();public MessageReader.MessageEntry MessageEntry;}}
  public sealed class SpecialTextRenderer {public GameContentCreator.RenderContent renderContent=new GameContentCreator.RenderContent();public string cached;public void InitializeText(){cached=renderContent.DrawText;}}
  public sealed class LayoutDrawer {public List<object> items=new List<object>();public Func<int> maxLineNum=()=>3;public List<object> GetRenderObjects(){return items;}public object GetTextDrawerObject(int index,int usage,object child){return items.Count==0?null:items[0];}}
  public sealed class LayoutStateMessage {public int renderObjectIndex=0;}

@@ -199,7 +199,9 @@ class Adapter:
                 elif self.slug=='Bakin' and len(a)==6 and a[0]=='VISIBLE' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(visible_dialogues=int(a[1]),visible_choices=int(a[2]),visible_labels=int(a[3]),visible_fit=int(a[4]),visible_observed=int(a[5]))
                     self.live['native_visible']=sum(map(int,a[1:4]))
-                elif len(a)==2 and a[0]=='H'  and a[1].isdigit():
+                elif self.slug=='Bakin' and len(a)==7 and a[0]=='AHEAD' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(ahead_requests=int(a[1]),ahead_applied=int(a[2]),deferred_commands=int(a[3]),description_fields=int(a[4]),description_applied=int(a[5]),visible_early=int(a[6]))
+                elif len(a)==2 and a[0]=='H' and a[1].isdigit():
                     k=int(a[1])
                     if k in self.waiting:self.priority.append(k)
                 elif len(a)==4 and a[0] in (('Q','P','V') if self.slug=='Bakin' else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
@@ -248,8 +250,7 @@ class Adapter:
                             if folder:self.dictionary.place(folder)
                         except (OSError,ValueError):self.worker['seed_error']='BAKIN_DICCIONARIO'
                     threading.Thread(target=seed,daemon=True).start()
-                    # OPUS listo antes de la primera solicitud; no detiene el juego.
-                    self.bank.load('en')
+                    # Priorizar lecturas de memoria incluso mientras OPUS aún no está cargado.
                 else:return
             self.issued=set()
             self.index()
@@ -276,7 +277,9 @@ class Adapter:
                 if warm and (time.monotonic()>=until or not self.pending):break
                 ids=[]
                 for queue in (self.visible,self.priority,self.urgent,self.layouts):
-                    while queue and len(ids)<6:
+                    # No mezclar textos ya visibles con un lote largo de fondo.
+                    if ids and self.slug=='Bakin':break
+                    while queue and len(ids)<(3 if self.slug=='Bakin' and queue is self.visible else 6):
                         k=queue.popleft()
                         if k in self.waiting:
                             ids.append(k);self.waiting.remove(k)
@@ -284,6 +287,7 @@ class Adapter:
                     batch=[t for k in ids for t in self.bank.segments(*self.answers[k])]
                 else:batch=[self.pending.popleft() for i in range(min(6,len(self.pending)))]
                 if batch:
+                    # Las respuestas de memoria recién completadas no deben esperar a otro lote OPUS.
                     self.bank.infer(batch)
                     for k in ids:self.reply(k)
                     for item in batch:
@@ -292,6 +296,8 @@ class Adapter:
                 if self.dirty and (time.monotonic()>=refresh or not batch):
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch:
+                    if self.slug=='Bakin' and self.dictionary and not self.s.opus.get('ready'):
+                        self.bank.load('en')
                     if self.bridge and not self.live['connected'] and time.monotonic()-self.s.t0>20:
                         self.worker.update(state='unconfirmed',reason=('BAKIN_CLR_'+('SIN_CATALOGO' if self.worker.get('bridge_boot') else 'SIN_ARRANQUE')) if self.activation else self.slug.upper()+'_SIN_PUENTE',catalog_status='sin_conexion')
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'
