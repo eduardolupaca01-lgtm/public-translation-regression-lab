@@ -139,7 +139,7 @@ namespace IA.Bakin {
       foreach(string r in roles){
         if(!startupHashes.TryGetValue(HashKey(r,src),out dst)&&
            (norm==src||!startupHashes.TryGetValue(HashKey(r,norm),out dst)))continue;
-        if(!PlainCache(dst)||dst.Length>Math.Max(50,src.Length*2+16))continue;
+        if(!PlainCache(dst)||dst.Length>Math.Max(50,src.Length*(System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]")?4:2)+16))continue;
         RememberVisual(role,src,dst);preCache++;return dst;
       }
       if((role=="layout"||role=="choice"||role=="dialogue")&&
@@ -642,7 +642,7 @@ namespace IA.Bakin {
         Assembly a=Assembly.LoadFrom(lib);
         if(a.GetName().Name!="0Harmony"||a.GetName().Version.Major!=2)throw new InvalidDataException("Harmony");
         Type h=a.GetType("HarmonyLib.Harmony",true),hm=a.GetType("HarmonyLib.HarmonyMethod",true);
-        object instance=Activator.CreateInstance(h,"IA.Traductora.Bakin.Presentacion.38");
+        object instance=Activator.CreateInstance(h,"IA.Traductora.Bakin.Presentacion.39");
         var patch=h.GetMethods().Single(m=>m.Name=="Patch"&&m.GetParameters().Length>=3&&m.GetParameters()[0].ParameterType==typeof(MethodBase));
         Action<string,MethodInfo,string,bool> add=(tag,target,method,post)=>{
           try{

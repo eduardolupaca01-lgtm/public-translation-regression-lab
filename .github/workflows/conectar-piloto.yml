@@ -139,7 +139,7 @@ jobs:
           & $sn.FullName -vf IA.Bakin.Managed.dll
           Remove-Item $key
           [IO.File]::WriteAllText((Join-Path (Get-Location) "IA.Bakin.Managed.name"), [Reflection.AssemblyName]::GetAssemblyName((Join-Path (Get-Location) "IA.Bakin.Managed.dll")).FullName)
-          python -c "from pathlib import Path; from ensayo import test_managed, test_space; import os; test_managed(Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'); test_space()"
+          python -c "from pathlib import Path; from ensayo import test_managed, test_space, test_bakin_profiles; import os; test_bakin_profiles(); test_managed(Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'); test_space()"
       - name: Obtener exclusivamente la referencia de 17 motores
         env:
           GH_TOKEN: ${{ github.token }}
@@ -197,7 +197,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v3_8-x64
+          name: Servidor-20-Nativo-v3_9-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

@@ -3,6 +3,29 @@ import base64,hashlib,json,re
 from pathlib import Path
 LAUNCHER="3ecd1742f907a803800c3213c8473a25b6996391d9045b6355e701bd550fc2ab"
 CONFIG="6c4df659b675664a57d17f0dd0a3d064be1a6ba538daa9efb5c22e2abc8bd727"
+# Perfiles de reproductores auditados: coincidencia completa, no por nombre de juego,
+# idioma, versión declarada o simple presencia de un archivo .rbpack.
+PROFILES={
+    LAUNCHER:dict(version="2.6.0.4",lang="en",files={
+        "bakinplayer.exe":"aae25170fe832b6e5fc467a8cca97861ba7de0b102a4756bd9a352279b552e32",
+        "bakinplayer.pak":"6701c41d305dddca80c94e879644b1f5d017d0548b462e497c6cdc6bf0c0b449",
+        "bakinengine.dll":"3791fa8bf0628d64c5990fd6c2a7f8468fbb5aeda86da75e7432f4202e26e237",
+        "common.dll":"c892f8d47353c5b27b1cb03fd2686a5af013f7dc861d79da3f01a192085265a3"},config=CONFIG),
+    "3158f751fa026683e947505d8ca5bc27331ef28fde8eff11ec910aab29e96ddd":dict(version="2.7.0.4",lang="ja",files={
+        "bakinplayer.exe":"c7bc693fa4f4a9261aa2ffb7180aa28856f1d9e316bdc112fbf5b28fa7816ae3",
+        "bakinplayer.pak":"1725652324844653a1f28f342f04058c7cd2426ab4b65bb6b8e38453e213ff49",
+        "bakinengine.dll":"af857e8f4eb907c039a4b188535e2f91ea4a1ae617e209d1c14ff70034ca53ce",
+        "common.dll":"09cfe58cfe5fbf833431a2ed52ad651b94895b90ec1bfb8068eade30cdc21e8d"},config=CONFIG),
+}
+def recognize(data,launcher,hashfile):
+    profile=PROFILES.get(launcher)
+    if profile is None:return None,"BAKIN_EDICION_NO_VERIFICADA"
+    for name,expected in profile["files"].items():
+        try:actual=hashfile(data/name)
+        except (OSError,ValueError):return None,"BAKIN_COMPONENTE_AUSENTE_"+name
+        if actual!=expected:return None,"BAKIN_COMPONENTE_DISTINTO_"+name
+    # La configuración se comprueba/restaura aparte mediante el recibo transaccional.
+    return profile,""
 DLL="IA.Bakin.Managed.dll"
 POINTER=".ia-bakin-session-v4"
 def sha(raw):return hashlib.sha256(raw).hexdigest()

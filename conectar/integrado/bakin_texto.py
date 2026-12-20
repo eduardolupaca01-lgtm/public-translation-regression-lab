@@ -13,7 +13,14 @@ LABELS={**UI,**{
  'camera smoothness':'Suavizado de cámara','vibration':'Vibración','keyboard bindings':'Teclado',
  'gamepad bindings':'Mando','restore defaults':'Restablecer','yes':'Sí','no':'No','ok':'Aceptar','cancel':'Cancelar','exit':'Salir','continue':'Continuar','options':'Opciones','body':'Cuerpo','mind':'Mente','charm':'Encanto',
  'do you really want to quit the game?':'¿Seguro que quieres salir del juego?',
- 'turn on xray':'Activar rayos X','turn off xray':'Desactivar rayos X','x-ray':'Rayos X'
+ 'turn on xray':'Activar rayos X','turn off xray':'Desactivar rayos X','x-ray':'Rayos X',
+ 'はじめから':'Nueva partida','初めから':'Nueva partida','最初から':'Nueva partida','ニューゲーム':'Nueva partida','新規ゲーム':'Nueva partida',
+ '続きから':'Continuar','つづきから':'Continuar','コンティニュー':'Continuar','コンフィグ':'Configuración','設定':'Configuración','オプション':'Opciones',
+ 'ゲームをおわる':'Salir del juego','ゲームを終わる':'Salir del juego','ゲームを終了する':'Salir del juego','ゲーム終了':'Salir del juego','終了':'Salir',
+ 'はい':'Sí','いいえ':'No','決定':'Aceptar','キャンセル':'Cancelar','戻る':'Volver','セーブ':'Guardar','ロード':'Cargar','タイトルへ戻る':'Volver al título',
+ '本当にゲームを終了しますか':'¿Seguro que quieres salir del juego?','本当にゲームを終了しますか？':'¿Seguro que quieres salir del juego?',
+ 'アイテム':'Objetos','装備':'Equipo','スキル':'Habilidades','ステータス':'Estado','メニュー':'Menú','音量':'Volumen','言語':'Idioma','ウィンドウ':'Ventana',
+ '全画面':'Pantalla completa','メッセージ速度':'Velocidad del texto','ゲームオーバー':'Fin de partida','所持金':'Dinero'
 }}
 # Solo atributos visuales o literales ya clasificados por el CLR. Un argumento entre
 # corchetes se conserva íntegro, incluso nombre de personaje y variable con espacios.
@@ -86,10 +93,13 @@ def plain_visible(t):
 def canonical_text(text):
     return re.sub(r'\s+',' ',text.translate(str.maketrans({'“':'"','”':'"','’':"'",'‘':"'"}))).strip()
 
+def expansion_limit(src,minimum,extra=16):
+    return max(minimum,len(src)*(4 if JP.search(src) else 2)+extra)
+
 def valid_visible(src,dst):
     if not isinstance(dst,str) or not plain_visible(dst) or UNSAFE.search(dst):return False
     if src.casefold()==dst.casefold():return False
-    if len(dst)>max(45,len(src)*2+16) or re.findall(r'\d+',src)!=re.findall(r'\d+',dst):return False
+    if len(dst)>expansion_limit(src,45) or re.findall(r'\d+',src)!=re.findall(r'\d+',dst):return False
     if re.search(r'(\b\w+\b)(?:\s+\1){3,}',dst,re.I):return False
     return True
 
@@ -161,5 +171,5 @@ class BakinBank(Bank):
             else:out.append(t)
         v=''.join(out)
         if [t for a,t in protected(text) if not a]!=[t for a,t in (protected(v) or []) if not a]:return text
-        if len(v)>max(50,len(text)*2+10) or len(v)>4800:return text
+        if len(v)>expansion_limit(text,50,10) or len(v)>4800:return text
         return v

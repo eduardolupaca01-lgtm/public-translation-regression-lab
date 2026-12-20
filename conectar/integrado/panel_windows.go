@@ -101,8 +101,8 @@ var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Catálogo vivo y traducción previa a la presentación de diálogos y opciones de la edición reconocida sin duplicar el juego; activación temporal y reversible.",19:"DOM de NW.js y recursos JSON externos compatibles en copia jugable. No modifica scripts ni ASAR."}
- return fmt.Sprintf("[%s] Motor %d · %s · nativo v3.8. %s OPUS local y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
+ text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Catálogo vivo y traducción previa a la presentación de diálogos y opciones de las ediciones reconocidas (2.6/2.7) sin duplicar el juego; activación temporal y reversible.",19:"DOM de NW.js y recursos JSON externos compatibles en copia jugable. No modifica scripts ni ASAR."}
+ return fmt.Sprintf("[%s] Motor %d · %s · nativo v3.9. %s OPUS local y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
  exe:=filepath.Join(cnSide(game,i),"engine","IATraductora.exe")
@@ -340,14 +340,14 @@ func cnReport(ui *iaUI)string{
  for _,lang:=range []string{"en","ja"}{for _,f:=range []string{"model.bin","source.spm","target.spm","config.json"}{
   if !godotFile(filepath.Join(side,"engine","models","opus_"+lang+"_es",f)){line("ERROR","Falta "+lang+" "+f);return s}
  }}
- line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v3.8 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
+ line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v3.9 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
  if cnExists(filepath.Join(side,"entrada-v1.bak")){line("ACTUALIZADO","Se conservan el lanzador v1 como entrada-v1.bak y la carpeta anterior.")}
  records:=map[string]map[string]any{}
  missing:=false
  for _,k:=range []string{"live","opus","worker","session"}{
   var data map[string]any
   b,e:=godotRead(filepath.Join(side,k+".json"),8192)
-  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v3.8"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
+  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v3.9"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
   records[k]=data
   line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
  }
@@ -360,7 +360,7 @@ func cnReport(ui *iaUI)string{
  case l["native_replacements"]!=float64(0):line("NATIVO","El adaptador confirmó sustituciones de texto en el motor. Comprueba su presentación y ajuste dentro del juego.")
  case i==18&&w["dictionary_mode"]==true:
   if l["dic_written"]==true{line("DICCIONARIO",fmt.Sprint("Glosario inicial=",l["dic_entries"]," | catálogo vivo=",w["catalog_status"]," | scripts=",w["catalog_scripts"],". Verifica los diálogos y las opciones en el juego."))}else{line("SIN_DICCIONARIO",fmt.Sprint("No se confirmó la entrega. ",w["reason"]))}
- case i==18&&l["connected"]!=true:line("SIN_PUENTE","El juego no confirmó el complemento C# de Bakin. Se conserva el texto original. No se ha traducido la partida.")
+ case i==18&&l["connected"]!=true:line("SIN_PUENTE",fmt.Sprint("El reproductor no confirmó el complemento C# de Bakin. Se conserva el texto original. Causa: ",w["reason"]))
  case l["resource_replacements"]!=float64(0):line("RECURSOS","Se verificaron textos en la copia privada. Falta comprobar la lectura de esos recursos por el juego.")
  default:line("PENDIENTE","Todavía no hay sustituciones confirmadas.")
  }

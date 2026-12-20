@@ -34,6 +34,31 @@ def check():
         result,n,c=Locale(src).build(b.lookup)
         assert n==c==2 and result==src.replace(b'["Continue","Go back"]',b'["Continuar","Volver"]')
         b.close()
+def test_bakin_profiles():
+    from bakin_inicio import PROFILES, recognize, CONFIG
+    from bakin_texto import LABELS, valid_visible, expansion_limit
+    assert {p['version'] for p in PROFILES.values()}=={'2.6.0.4','2.7.0.4'}
+    assert {p['lang'] for p in PROFILES.values()}=={'en','ja'}
+    for launcher,profile in PROFILES.items():
+        files=dict(profile['files'])
+        fake=lambda path:files[path.name]
+        result,reason=recognize(Path('data'),launcher,fake)
+        assert result==profile and reason=='' and profile['config']==CONFIG
+        for name,initial in tuple(files.items()):
+            files[name]='0'*64
+            assert recognize(Path('data'),launcher,fake)==(None,'BAKIN_COMPONENTE_DISTINTO_'+name)
+            files[name]=initial
+        assert recognize(Path('data'),'0'*64,fake)==(None,'BAKIN_EDICION_NO_VERIFICADA')
+        # No admitir un conjunto mixto de bibliotecas 2.6/2.7.
+        other=next(x for x in PROFILES.values() if x is not profile)
+        for name in files:assert files[name]!=other['files'][name]
+        files['common.dll']=other['files']['common.dll']
+        assert recognize(Path('data'),launcher,fake)[0] is None
+    assert LABELS['はじめから']=='Nueva partida' and LABELS['はい']=='Sí' and LABELS['いいえ']=='No'
+    assert valid_visible('図書館へ行きます。','Voy a ir a la biblioteca del pueblo.')
+    assert expansion_limit('日本語の文章'*20,50)>expansion_limit('a'*120,50)
+    print('BAKIN_PERFILES_2_6_2_7_RECHAZO_VARIANTES_JA_OK',flush=True)
+
 def test_native_dictionary(tool):
     import threading,tempfile,types,collections
     from adaptadores import atom,safe,digest
@@ -99,8 +124,9 @@ def test_managed(tool):
         shutil.copyfile(here/'IA.Bakin.Harmony.dll',exchange/'IA.Bakin.Harmony.dll')
         def b64(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
         cache={('dialogue','The bus leaves at noon.'):'El autobús sale al mediodía.',
-               ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín'}
-        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items()),encoding='ascii')
+               ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',
+               ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?'}
+        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No')]),encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
         subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(common),str(here/'BakinCommonPrueba.cs')],check=True)
@@ -124,7 +150,8 @@ def test_managed(tool):
             'The next station is near the bridge.':'La próxima estación está cerca del puente.',
             'The librarian knows all the old stories of the town.':'El bibliotecario conoce todas las historias antiguas del pueblo.',
             'The library opens every morning and has books about the local history and the nearby mountains.':'La biblioteca abre cada mañana y tiene libros sobre la historia local y las montañas cercanas.',
-            'Shared control':'Control compartido','The next ferry leaves at sunset.':'El próximo ferry sale al atardecer.','Visit the library':'Visitar la biblioteca'}
+            'Shared control':'Control compartido','The next ferry leaves at sunset.':'El próximo ferry sale al atardecer.','Visit the library':'Visitar la biblioteca',
+            '明日は図書館へ行きます。':'Mañana iré a la biblioteca.', '公園へ行く':'Ir al parque'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
         rows=set();acks=set();sent=set();unchanged=set();visualacks=set();ahead=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
@@ -150,7 +177,7 @@ def test_managed(tool):
                         if len(a)==2 and a[0]=='VA':visualacks.add(a[1])
                 if p.poll() is not None:break
                 time.sleep(.1)
-            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-6 and "The next station is near the bridge." in ahead and visualacks and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),len(visualacks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
+            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-8 and "The next station is near the bridge." in ahead and visualacks and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),len(visualacks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
             assert restored and (path/'bridge-contract').read_text()=='BASE_CATALOGO:common;SCRIPT:common'
             assert int((path/'bridge-attach').read_text())>=4 and 'PROG\t' in (path/'requests').read_text()
             print((path/'result').read_text(),flush=True)
@@ -169,7 +196,8 @@ def test_bakin_text(root):
         try:
             cases=[("dialogue",r"\NPL[Alex]Please open the door."),("dialogue",r"\NPR[Sam]Welcome to the village.\v[Village Count]"),
                    ("dialogue","The village has 2000 inhabitants."),("layout","Keyboard Bindings"),("layout",r"Body: \v[Player Body]"),
-                   ("glossary","Do you really want to quit the game?"),("choice","Yes")]
+                   ("glossary","Do you really want to quit the game?"),("choice","Yes"),
+                   ("dialogue",r"\NPL[アキ]明日は図書館に行きます。"),("choice","公園へ行く"),("layout","はじめから"),("choice","はい")]
             b.infer([k for r,t in cases for k in b.segments(r,t)])
             for role,raw in cases:
                 dst=b.lookup(role,raw)
@@ -178,6 +206,10 @@ def test_bakin_text(root):
             assert b.lookup("layout","Keyboard Bindings")=="Teclado"
             assert b.lookup("layout",r"Body: \v[Player Body]")==r"Cuerpo: \v[Player Body]"
             assert b.lookup("choice","Yes")=="Sí"
+            assert b.lookup("choice","はい")=="Sí" and b.lookup("choice","いいえ")=="No"
+            assert b.lookup("layout","はじめから")=="Nueva partida" and b.lookup("layout","続きから")=="Continuar"
+            assert b.lookup("glossary","本当にゲームを終了しますか")=="¿Seguro que quieres salir del juego?"
+            assert b.lookup("dialogue",r"\NPL[アキ]明日は図書館に行きます。").startswith(r"\NPL[アキ]") and "ja" in b.models
             assert not b.segments("dialogue",r"Hello \v[unterminated")
             assert not b.segments("dialogue","function changeState")
             # Una sesión nueva debe servir exactamente la memoria anterior sin cargar OPUS.
@@ -218,6 +250,7 @@ def test_space():
 def prepare():
     check()
     tool=Path(os.environ['SystemRoot'])/'Microsoft.NET'/'Framework64'/'v4.0.30319'/'csc.exe'
+    test_bakin_profiles()
     test_native_dictionary(tool)
     test_managed(tool)
     test_space()

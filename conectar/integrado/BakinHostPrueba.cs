@@ -110,13 +110,20 @@ namespace PruebaHost {
            g.mapScene.controller.ShowChoices(labels,4,true,3,enabled);
            var shown=g.mapScene.controller.LastChoices;
            if(shown==null||shown.Length!=5||shown[0]!="Visitar el museo"||shown[1]!="Visitar el jardín"||shown[2]!="Visitar la biblioteca"||shown[3]!="Volver"||shown[4]!="Quedarse aquí"||labels[0]!="Visit the museum"||g.mapScene.controller.Selected!=3||!Object.ReferenceEquals(enabled,g.mapScene.controller.Enabled)||enabled[2])return 13;
+           // Comprobar japonés desde memoria y ante solicitudes nuevas, sin cambiar índices.
+           if(reader.ReadMessage("図書館はどこですか？",null,400,1f,3,Guid.Empty,true)!=17||reader.LastMessage!="¿Dónde está la biblioteca?")return 17;
+           if(reader.ReadMessage("明日は図書館へ行きます。",null,400,1f,3,Guid.Empty,true)!=17||reader.LastMessage!="Mañana iré a la biblioteca.")return 18;
+           var jaLabels=new[]{"はい","いいえ","公園へ行く"};var jaEnabled=new[]{true,false,true};
+           g.mapScene.controller.ShowChoices(jaLabels,4,true,2,jaEnabled);
+           var jaShown=g.mapScene.controller.LastChoices;
+           if(jaShown==null||jaShown.Length!=3||jaShown[0]!="Sí"||jaShown[1]!="No"||jaShown[2]!="Ir al parque"||jaLabels[0]!="はい"||g.mapScene.controller.Selected!=2||!Object.ReferenceEquals(jaEnabled,g.mapScene.controller.Enabled)||jaEnabled[1])return 19;
            var rr=new Yukar.Engine.ScriptRunner(third);if(!rr.Run())return 14;
            g.askExitView=new Yukar.Engine.AskExitView();g.taskManager.Clear();
            g.askExitView.Show();g.askExitView.Update();
            if(g.askExitView.label.Current()!="¿Seguro que quieres salir del juego?"||g.askExitView.special.cached!="Sí")return 15;
            string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
            if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,SALIDA,MODAL;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
-           File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}
+           File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_EN_JA_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}
      }
      Thread.Sleep(15);
    }

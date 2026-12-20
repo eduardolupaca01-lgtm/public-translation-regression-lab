@@ -3,15 +3,9 @@ import base64,hashlib,json,os,re,shutil,subprocess,time
 from pathlib import Path
 from regiones import UI
 from memoria import allowed,plain,SPEAKER,CONTROL
-PLAYER='6701c41d305dddca80c94e879644b1f5d017d0548b462e497c6cdc6bf0c0b449'
-ENGINE='3791fa8bf0628d64c5990fd6c2a7f8468fbb5aeda86da75e7432f4202e26e237'
-COMMON='c892f8d47353c5b27b1cb03fd2686a5af013f7dc861d79da3f01a192085265a3'
-
-def recognized(data,hashfile):
-    try:
-        return all(hashfile(data/n)==sha for n,sha in (
-            ('bakinplayer.pak',PLAYER),('bakinengine.dll',ENGINE),('common.dll',COMMON)))
-    except (OSError,ValueError):return False
+from bakin_inicio import PROFILES,LAUNCHER
+# La herramienta de catálogo usa la biblioteca exacta del perfil activo.
+COMMON=PROFILES[LAUNCHER]['files']['common.dll']
 
 def permitted(t):
     # El diccionario trabaja por coincidencia global. Excluir claves, nombres, etiquetas y mandatos.
@@ -43,6 +37,7 @@ class DictionarySession:
         self.ad=adapter;self.home=adapter.home;self.side=adapter.side
         self.worker=adapter.worker;self.live=adapter.live
         self.safe=safe;self.atom=atom;self.hash=hashfile
+        profile=getattr(adapter,'bakin_profile',None);self.common_hash=profile['files']['common.dll'] if profile else COMMON
         self.temp=adapter.exchange/'temp'
         self.ready=self.temp/'bakin_engine_tmp'
         self.table=self.side/('bakin-'+adapter.sha+'.tsv')
@@ -92,7 +87,7 @@ class DictionarySession:
         if not tool:self.worker['catalog_status']='sin_compilador';return []
         lib=self.home/'data/common.dll'
         shutil.copyfile(lib,runtime/'common.dll')
-        if self.hash(runtime/'common.dll')!=COMMON:raise ValueError('BIBLIOTECA')
+        if self.hash(runtime/'common.dll')!=self.common_hash:raise ValueError('BIBLIOTECA')
         env=os.environ.copy()
         env['PATH']=str(self.home/'data')+os.pathsep+env.get('PATH','')
         # Las dependencias de catálogo se resuelven en el espacio privado, no en el juego.
