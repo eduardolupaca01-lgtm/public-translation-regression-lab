@@ -13,11 +13,16 @@ namespace Yukar.Engine {
  }
  public sealed class Runner {object script; public Runner(Script s){script=s;} }
  public sealed class Map {public Runner exclusiveRunner;}
+ public sealed class TextRenderer {string text;public TextRenderer(string s){text=s;}public string Current(){return text;}public void Replace(string s){text=s;}}
+ public sealed class TextPanel {TextRenderer textRenderer;public TextPanel(string s){textRenderer=new TextRenderer(s);}public void SetText(string s){textRenderer.Replace(s);}public string Current(){return textRenderer.Current();}}
+ public sealed class LayoutDrawer {public List<object> items=new List<object>();public List<object> GetRenderObjects(){return items;}}
+ public sealed class LayoutManager {public LayoutDrawer LayoutDrawer{get;set;}public LayoutManager NextlayoutManager{get;set;}public LayoutManager(){LayoutDrawer=new LayoutDrawer();}}
  public sealed class GameMain {
    public static GameMain instance{get;set;}
    public Yukar.Common.Catalog catalog;
    public TaskManager taskManager=new TaskManager();
    public Map mapScene=new Map();
+   public List<LayoutManager> freeLayouts=new List<LayoutManager>();
    public void pushTask(string name,Func<bool> task){taskManager.Add(task);}
  }
 }

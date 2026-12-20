@@ -43,6 +43,15 @@ func TestIntegrado20(t *testing.T){
     if e=cnEscribe(filepath.Join(side,".ia-instalando-bakin"),cnRecord(x));e!=nil{t.Fatal(e)}
     if _,e=cnInstala(game,i,pkg);e!=nil||cnHuella(dest)!=hash(cnBytes(x))||cnExists(filepath.Join(side,".ia-instalando-bakin")){t.Fatal("REANUDAR",e)}
     t.Log("BAKIN_PUBLICACION_DIRECTA_PRIMER_INTENTO_Y_REANUDACION_OK")
+    // Comprobar la ruta de actualización que conserva el caché y no duplica los modelos.
+    old:=x;old.Aux=hash([]byte("trabajador anterior"))
+    put("IA Traductora/.local/Bakin/engine/IATraductora.exe","trabajador anterior")
+    put(filepath.Base(dest),string(cnBytes(old)));put(filepath.Base(cnReceipt(game,i)),string(cnRecord(old)))
+    put("IA Traductora/.local/Bakin/memoria-prueba.sqlite","cache previo")
+    model:=filepath.Join(side,"engine","models","opus_en_es","model.bin");modelinfo,e:=os.Stat(model);if e!=nil{t.Fatal(e)}
+    if _,e=cnInstala(game,i,pkg);e!=nil{t.Fatal("ACTUALIZAR_BAKIN",e)}
+    after,e:=os.Stat(model);if e!=nil||!after.ModTime().Equal(modelinfo.ModTime())||cnHuella(filepath.Join(side,"memoria-prueba.sqlite"))!=hash([]byte("cache previo"))||cnExists(filepath.Join(side,".actualizando-bakin")){t.Fatal("CONSERVAR_MODELOS_Y_MEMORIA")}
+    t.Log("BAKIN_ACTUALIZA_REUTILIZA_MODELOS_CONSERVA_MEMORIA_OK")
    }
    if i==17{
     files,_:=filepath.Glob(filepath.Join(filepath.Dir(cnSide(game,i)),"anterior-WOLF-*","session.json"))

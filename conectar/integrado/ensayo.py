@@ -111,7 +111,10 @@ def test_managed(tool):
         for k in ('IA_BAKIN_SESSION','APPDOMAIN_MANAGER_ASM','APPDOMAIN_MANAGER_TYPE'):env.pop(k,None)
         path=exchange
         trans={'Please open the door.':'Por favor, abre la puerta.','Continue':'Continuar','Go back':'Volver',
-            'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí','Close the window.':'Cierra la ventana.','Wait here':'Espera aquí'}
+            'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí','Close the window.':'Cierra la ventana.','Wait here':'Espera aquí',
+            r'\NPL[Alex]Please close the door.':r'\NPL[Alex]Por favor, cierra la puerta.',
+            'Welcome to the village.':'Bienvenido al pueblo.','Village map':'Mapa del pueblo','Options':'Opciones','Keyboard Bindings':'Teclado',
+            'Do you really want to quit the game?':'¿Seguro que quieres salir del juego?','Yes':'Sí','No':'No'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
         rows=set();acks=set();sent=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
@@ -126,14 +129,14 @@ def test_managed(tool):
                         a=line.split('\t')
                         if len(a)==4 and a[0] in ('P','Q'):
                             k,role,src=a[1:];word=base64.b64decode(src).decode('utf8')
-                            rows.add(word)
+                            if word not in trans.values():rows.add(word)
                             if word in trans and k not in sent:
                                 with (path/'answers').open('a',encoding='ascii',newline='') as f:f.write(k+'\t'+src+'\t'+enc(trans[word])+'\n')
                                 sent.add(k)
                         if len(a)==2 and a[0]=='A':acks.add(a[1])
                 if p.poll() is not None:break
                 time.sleep(.1)
-            assert p.poll()==0 and rows==set(trans) and len(acks)==7 and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
+            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans) and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
             assert restored and (path/'bridge-contract').read_text()=='BASE_CATALOGO:common;SCRIPT:common'
             assert int((path/'bridge-attach').read_text())>=4 and 'PROG\t' in (path/'requests').read_text()
             print((path/'result').read_text(),flush=True)
@@ -142,6 +145,29 @@ def test_managed(tool):
             activation.recover()
             assert cfgpath.read_bytes()==cfg and digest(exe)==initial and not (data/DLL).exists() and not (data/POINTER).exists() and not activation.journal.exists()
             print('LANZADOR_REPRODUCTOR_CONFIG_RESTAURADA_OK',flush=True)
+
+def test_bakin_text(root):
+    import tempfile
+    from bakin_texto import BakinBank,protected
+    from collections import defaultdict
+    with tempfile.TemporaryDirectory() as td:
+        stats=defaultdict(int);b=BakinBank(Path(root),Path(td),'test-bakin',stats)
+        try:
+            cases=[("dialogue",r"\NPL[Alex]Please open the door."),("dialogue",r"\NPR[Sam]Welcome to the village.\v[Village Count]"),
+                   ("dialogue","The village has 2000 inhabitants."),("layout","Keyboard Bindings"),("layout",r"Body: \v[Player Body]"),
+                   ("glossary","Do you really want to quit the game?"),("choice","Yes")]
+            b.infer([k for r,t in cases for k in b.segments(r,t)])
+            for role,raw in cases:
+                dst=b.lookup(role,raw)
+                assert dst!=raw,(raw,dst)
+                assert [s for a,s in protected(raw) if not a]==[s for a,s in protected(dst) if not a],(raw,dst)
+            assert b.lookup("layout","Keyboard Bindings")=="Teclado"
+            assert b.lookup("layout",r"Body: \v[Player Body]")==r"Cuerpo: \v[Player Body]"
+            assert b.lookup("choice","Yes")=="Sí"
+            assert not b.segments("dialogue",r"Hello \v[unterminated")
+            assert not b.segments("dialogue","function changeState")
+            print("BAKIN_FORMATO_NOMBRES_VARIABLES_MENU_OPUS_OK",flush=True)
+        finally:b.close()
 
 def test_space():
     from bakin_espacio import cleanup
@@ -193,6 +219,7 @@ def demo(launcher,slug):
     sha=hashlib.sha256(main.read_bytes()).hexdigest()
     profile={'Bakin':'RPG Bakin','WOLF':'WOLF RPG','JavaScript':'JavaScript'}[slug]
     worker=side/'engine'/'IATraductora.exe'
+    if slug=='Bakin':test_bakin_text(worker.parent)
     def read(k):
         try:return json.loads((side/(k+'.json')).read_bytes())
         except Exception:return {}

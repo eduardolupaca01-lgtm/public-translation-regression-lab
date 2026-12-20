@@ -5,6 +5,7 @@ from collections import deque,defaultdict
 from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER
+from bakin_texto import BakinBank
 from bakin_dic import recognized,DictionarySession
 from bakin_inicio import Activation, LAUNCHER, CONFIG
 from bakin_espacio import cleanup
@@ -193,16 +194,19 @@ class Adapter:
                     self.worker['catalog_scripts' if a[0]=='CAT' else 'catalog_scanned']=min(100000,int(a[1]))
                 elif len(a)==5 and a[0]=='PROG' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(bridge_ticks=int(a[1]),catalog_scanned=int(a[2]),catalog_commands=int(a[3]),catalog_remaining=int(a[4]))
+                elif self.slug=='Bakin' and len(a)==6 and a[0]=='DISPLAY' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(layout_fields=int(a[1]),glossary_fields=int(a[2]),layout_applied=int(a[3]),glossary_applied=int(a[4]),render_refreshed=int(a[5]))
                 elif len(a)==2 and a[0]=='H' and a[1].isdigit():
                     k=int(a[1])
                     if k in self.waiting:self.priority.append(k)
-                elif len(a)==4 and a[0] in ('Q','P') and a[2] in ('choice','dialogue') and len(a[3])<=7000 and a[1].isdigit():
+                elif len(a)==4 and a[0] in ('Q','P') and a[2] in (('choice','dialogue','layout','glossary') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
                     k=int(a[1]);item=(a[2],decode(a[3]))
                     if not 0<k<=1000000 or k in self.answers or len(self.answers)>160000:continue
                     self.answers[k]=item
-                    self.worker['choices' if a[2]=='choice' else 'messages']+=1
+                    bucket={'choice':'choices','dialogue':'messages','layout':'layout_requests','glossary':'glossary_requests'}[a[2]]
+                    self.worker[bucket]=self.worker.get(bucket,0)+1
                     keys=self.bank.segments(*item)
-                    if not keys:self.worker['filtered']+=1;continue
+                    if not keys:self.worker['filtered']+=1;self.worker['filtered_'+a[2]]=self.worker.get('filtered_'+a[2],0)+1;continue
                     if self.bank.lookup(*item)!=item[1]:self.reply(k)
                     else:
                         self.waiting.add(k)
@@ -214,18 +218,21 @@ class Adapter:
                     if a[0]=='A':
                         self.live['native_replacements']+=1
                         if self.answers[k][0]=='choice':self.live['native_choices']+=1
+                        if self.answers[k][0] in ('layout','glossary'):self.live['native_ui']=self.live.get('native_ui',0)+1
                     else:self.live['skipped_fit']+=1
             except (ValueError,UnicodeError):self.worker['skipped']+=1
     def reply(self,k):
         item=self.answers[k];target=self.bank.lookup(*item)
-        if target==item[1]:return
+        if target==item[1]:
+            self.worker['unresolved_'+item[0]]=self.worker.get('unresolved_'+item[0],0)+1
+            return
         with (self.exchange/'answers').open('ab') as f:
             f.write((str(k)+'\t'+encode(item[1])+'\t'+encode(target)+'\n').encode('ascii'))
         self.issued.add(k)
     def work(self,warm=False):
         try:
             if self.worker['state']=='unsupported':return
-            self.bank=Bank(self.side/'engine',self.side,self.sha,self.s.opus)
+            self.bank=(BakinBank if self.slug=='Bakin' else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
             if self.dictionary:
                 if not warm:
                     # Mantiene la primera frase ya comprobada, pero el catálogo vivo es el origen principal.
@@ -256,6 +263,8 @@ class Adapter:
                         if count.isdigit():self.worker['bridge_attachments']=int(count)
                     contract=self.exchange/'bridge-contract'
                     if contract.is_file() and safe(contract):self.worker['bridge_contract']=contract.read_text('utf8')[:100]
+                    display_error=self.exchange/'bridge-display-error'
+                    if display_error.is_file() and safe(display_error):self.worker['display_error']=display_error.read_text('utf8')[:100]
                     error=self.exchange/'bridge-error'
                     if error.is_file() and safe(error):
                         self.worker['bridge_error']=error.read_text('utf8')[:100]
