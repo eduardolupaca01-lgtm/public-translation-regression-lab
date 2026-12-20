@@ -75,7 +75,9 @@ namespace IA.Bakin {
     readonly UTF8Encoding utf=new UTF8Encoding(false,true);
     object cat, activeScript, scanScript;
     IList scanCommands;
-    FieldInfo commands, attrList, commandType, value, intValue;
+    FieldInfo commands, attrList, commandType, value, intValue, loading;
+    MethodInfo listScripts;
+    string phase="catalogo";
     Type stringType,intType;
     long pos;
     int scanIndex, tick;
@@ -89,25 +91,33 @@ namespace IA.Bakin {
     bool Setup(){
         cat=gameType.GetField("catalog").GetValue(game);
         if(cat==null)return false;
-        var loading=cat.GetType().GetField("isLoading");
-        if(loading!=null && (bool)loading.GetValue(cat))return false;
-        Type sc=cat.GetType().Assembly.GetType("Yukar.Common.Rom.Script",true);
-        Type cmd=sc.GetNestedType("Command"),str=sc.GetNestedType("StringAttr"),num=sc.GetNestedType("IntAttr");
+        // El catálogo localizado vive en el reproductor; Script está definido en la biblioteca de su clase base.
+        phase="base";
+        Type catalog=cat.GetType();
+        while(catalog!=null && catalog.FullName!="Yukar.Common.Catalog")catalog=catalog.BaseType;
+        if(catalog==null)throw new TypeLoadException("Catalog");
+        loading=catalog.GetField("isLoading",BindingFlags.Public|BindingFlags.Static|BindingFlags.Instance);
+        if(IsLoading())return false;
+        phase="tipos";
+        Type sc=catalog.Assembly.GetType("Yukar.Common.Rom.Script",true);
+        Type cmd=sc.GetNestedType("Command",BindingFlags.Public),str=sc.GetNestedType("StringAttr",BindingFlags.Public),num=sc.GetNestedType("IntAttr",BindingFlags.Public);
+        if(cmd==null||str==null||num==null)throw new TypeLoadException("Script");
         commands=sc.GetField("commands");attrList=cmd.GetField("attrList");commandType=cmd.GetField("type");
         value=str.GetField("value");intValue=num.GetField("value");stringType=str;intType=num;
-        if(commands==null||attrList==null||commandType==null||value==null||intValue==null)return false;
-        var m=cat.GetType().GetMethods().Single(x=>x.Name=="getFilteredItemList"&&x.IsGenericMethodDefinition&&x.GetParameters().Length==0);
-        foreach(var s in (IEnumerable)m.MakeGenericMethod(sc).Invoke(cat,null)){
-            if(s!=null&&queued.Count<100000&&queued.Add(s)){scripts.Enqueue(s);scanned=false;}
-        }
+        if(commands==null||attrList==null||commandType==null||value==null||intValue==null||value.FieldType!=typeof(string)||intValue.FieldType!=typeof(int))throw new MissingFieldException("Script");
+        phase="lista";
+        var m=catalog.GetMethods(BindingFlags.Public|BindingFlags.Instance).Single(x=>x.Name=="getFilteredItemList"&&x.IsGenericMethodDefinition&&x.GetGenericArguments().Length==1&&x.GetParameters().Length==0);
+        listScripts=m.MakeGenericMethod(sc);
+        Refresh();
+        File.WriteAllText(Path.Combine(folder,"bridge-contract"),"BASE_CATALOGO:"+catalog.Assembly.GetName().Name+";SCRIPT:"+sc.Assembly.GetName().Name);
         ready=true;var msg=new StringBuilder("READY\n");msg.Append("CAT\t").Append(queued.Count).Append('\n');Send(msg);
         return true;
     }
+    bool IsLoading(){return loading!=null && loading.FieldType==typeof(bool) && (bool)loading.GetValue(loading.IsStatic?null:cat);}
     void Refresh(){
-        if(cat==null)return;
-        var m=cat.GetType().GetMethods().Single(x=>x.Name=="getFilteredItemList"&&x.IsGenericMethodDefinition&&x.GetParameters().Length==0);
-        foreach(var s in (IEnumerable)m.MakeGenericMethod(commands.DeclaringType).Invoke(cat,null))
-            if(s!=null&&queued.Count<100000&&queued.Add(s)){scripts.Enqueue(s);scanned=false;}
+        if(cat==null||listScripts==null)return;
+        foreach(var s in (IEnumerable)listScripts.Invoke(cat,null))
+            if(s!=null&&commands.DeclaringType.IsInstanceOfType(s)&&queued.Count<100000&&queued.Add(s)){scripts.Enqueue(s);scanned=false;}
     }
     object Running(){
         try{
@@ -156,11 +166,11 @@ namespace IA.Bakin {
     }
     void Inspect(StringBuilder b){
         object running=Running();
-        if(running!=null&&!Object.ReferenceEquals(running,activeScript)){
+        if(running!=null&&commands.DeclaringType.IsInstanceOfType(running)&&!Object.ReferenceEquals(running,activeScript)){
             activeScript=running;
             var a=commands.GetValue(running) as IList;
             if(a!=null)for(int j=0;j<a.Count&&j<256&&priority.Count<1024;j++)if(a[j]!=null)priority.Enqueue(a[j]);
-            if(queued.Add(running)){scripts.Enqueue(running);scanned=false;}
+            if(commands.DeclaringType.IsInstanceOfType(running)&&queued.Add(running)){scripts.Enqueue(running);scanned=false;}
         }
         var budget=Stopwatch.StartNew();
         for(int i=0;i<120&&budget.ElapsedMilliseconds<4;i++){
@@ -209,13 +219,13 @@ namespace IA.Bakin {
         try{
             if(!ready&&!Setup())return true;
             if(!Object.ReferenceEquals(gameType.GetField("catalog").GetValue(game),cat)){ready=false;visited.Clear();queued.Clear();scripts.Clear();priority.Clear();seen.Clear();fields.Clear();bloqueados.Clear();activeScript=null;scanCommands=null;scanned=false;return true;}
-            var loading=cat.GetType().GetField("isLoading");
-            if(loading!=null&&(bool)loading.GetValue(cat))return true;
+            if(IsLoading())return true;
+            phase="eventos";
             var b=new StringBuilder();
             if(++tick%150==0)Refresh();
             Inspect(b);if(tick%2==0&&scanned)Apply(b);Send(b);
             return true;
-        }catch(Exception e){try{File.WriteAllText(Path.Combine(folder,"bridge-error"),"CATALOGO_"+e.GetType().Name);}catch{}return false;}
+        }catch(Exception e){try{File.WriteAllText(Path.Combine(folder,"bridge-error"),"CATALOGO_"+phase+"_"+(e.InnerException??e).GetType().Name);}catch{}return false;}
     }
  }
 }

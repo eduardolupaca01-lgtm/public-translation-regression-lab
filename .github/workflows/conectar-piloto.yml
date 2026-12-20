@@ -115,7 +115,7 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
-      - name: Verificar arranque CLR de Bakin desde su lanzador y dos escenas
+      - name: Verificar catálogo localizado de Bakin entre tres ensamblados y tres escenas
         working-directory: conectar/integrado
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -187,7 +187,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v3_2-x64
+          name: Servidor-20-Nativo-v3_3-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

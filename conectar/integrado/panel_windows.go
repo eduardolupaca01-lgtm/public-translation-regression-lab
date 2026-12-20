@@ -6,6 +6,7 @@ import (
  _ "embed"
  "encoding/binary"
  "encoding/json"
+ "errors"
  "fmt"
  "io"
  "os"
@@ -13,6 +14,7 @@ import (
  "syscall"
  "path/filepath"
  "strings"
+ "time"
  "unsafe"
 )
 
@@ -100,7 +102,7 @@ func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
 func cnDescription(i int)string{
  text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Catálogo vivo de la edición reconocida sin duplicar el juego; activación temporal y reversible.",19:"DOM de NW.js y recursos JSON externos compatibles en copia jugable. No modifica scripts ni ASAR."}
- return fmt.Sprintf("[%s] Motor %d · %s · nativo v3.2. %s OPUS local y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
+ return fmt.Sprintf("[%s] Motor %d · %s · nativo v3.3. %s OPUS local y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
  exe:=filepath.Join(cnSide(game,i),"engine","IATraductora.exe")
@@ -134,26 +136,49 @@ func cnPrevious(path,side,receipt string,x entradaIA)bool{
  if cnHuella(path)!=hash(cnBytes(old))||cnHuella(filepath.Join(side,"engine","IATraductora.exe"))!=old.Aux{return false}
  return true
 }
+// Publicación sin sobreescritura y con reintentos breves ante bloqueos transitorios del sistema.
+func cnMoveOnce(from,to string)error{
+ a,e:=syscall.UTF16PtrFromString(from);if e!=nil{return e}
+ b,e:=syscall.UTF16PtrFromString(to);if e!=nil{return e}
+ return syscall.MoveFile(a,b)
+}
+func cnMoveRetryWith(from,to string,move func(string,string)error,pause func(time.Duration))error{
+ var err error
+ for i:=0;i<9;i++{
+  if _,e:=os.Lstat(to);!os.IsNotExist(e){return fmt.Errorf("IA_DESTINO_EXISTENTE")}
+  if err=move(from,to);err==nil{return nil}
+  var code syscall.Errno
+  if !errors.As(err,&code)||(code!=5&&code!=32&&code!=33&&code!=170){return err}
+  if i<8{pause(time.Duration(120+80*i)*time.Millisecond)}
+ }
+ return err
+}
+func cnMove(from,to string)error{return cnMoveRetryWith(from,to,cnMoveOnce,time.Sleep)}
+func cnPublishError(err error)error{
+ var code syscall.Errno
+ if errors.As(err,&code){return fmt.Errorf("IA_PUBLICAR_FALLO_WIN_%d",uint32(code))}
+ return fmt.Errorf("IA_PUBLICAR_FALLO_DESTINO")
+}
 func cnUpgrade(stage,side,path,receipt string,x entradaIA)error{
  if !cnPrevious(path,side,receipt,x){return fmt.Errorf("IA_INSTALACION_DISTINTA_CONSERVADA")}
  sha:=cnHuella(path);if len(sha)!=64{return fmt.Errorf("IA_ENTRADA_NO_VERIFICADA")}
  backup:=filepath.Join(filepath.Dir(side),"anterior-"+filepath.Base(side)+"-"+sha[:12])
  if cnExists(backup){return fmt.Errorf("IA_RESPALDO_ANTERIOR_EXISTENTE")}
- if os.Rename(side,backup)!=nil{return fmt.Errorf("IA_CIERRA_EL_JUEGO")}
+ if cnMove(side,backup)!=nil{return fmt.Errorf("IA_CIERRA_EL_JUEGO")}
  oldEntry:=filepath.Join(backup,"lanzador-previo.bak");oldReceipt:=filepath.Join(backup,"recibo-previo.bak")
  restore:=func()error{
-  if !cnExists(receipt){if os.Rename(oldReceipt,receipt)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO_RECIBO")}}
-  if !cnExists(path){if os.Rename(oldEntry,path)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO_ENTRADA")}}
-  if os.Rename(backup,side)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO_MOTOR")}
+  if !cnExists(receipt){if cnMove(oldReceipt,receipt)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO_RECIBO")}}
+  if !cnExists(path){if cnMove(oldEntry,path)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO_ENTRADA")}}
+  if cnMove(backup,side)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO_MOTOR")}
   return fmt.Errorf("IA_ACTUALIZACION_CANCELADA")
  }
- if cnExists(oldEntry)||cnExists(oldReceipt)||os.Rename(path,oldEntry)!=nil||os.Rename(receipt,oldReceipt)!=nil{return restore()}
- if os.Rename(stage,side)!=nil{return restore()}
+ if cnExists(oldEntry)||cnExists(oldReceipt)||cnMove(path,oldEntry)!=nil||cnMove(receipt,oldReceipt)!=nil{return restore()}
+ if cnMove(stage,side)!=nil{return restore()}
  if cnEscribe(receipt,cnRecord(x))==nil{
   if cnEscribe(path,cnBytes(x))==nil{return nil}
   if os.Remove(receipt)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO")}
  }
- if os.Rename(side,stage)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO")}
+ if cnMove(side,stage)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO")}
  return restore()
 }
 func cnInstala(game string,i int,pkg *packageReader)(string,error){
@@ -178,7 +203,7 @@ func cnInstala(game string,i int,pkg *packageReader)(string,error){
   if !cnPrevious(path,side,receipt,x){return "",fmt.Errorf("IA_INSTALACION_DISTINTA_CONSERVADA")};upgrade=true
  }
  old:=cnExists(path)&&!upgrade;if old&&!cnLegacy(path,game,i,x.Huella){return "",fmt.Errorf("IA_ENTRADA_EXISTENTE_CONSERVADA")}
- stage,e:=os.MkdirTemp(filepath.Dir(game),".instalar-");if e!=nil{return "",e};defer os.RemoveAll(stage)
+ stage,e:=os.MkdirTemp(parent,".instalar-"+cnSlug[i]+"-");if e!=nil{return "",e};defer os.RemoveAll(stage)
  work:=filepath.Join(stage,"engine");if e=os.Mkdir(work,0700);e!=nil{return "",e}
  if e=cnEscribe(filepath.Join(work,"IATraductora.exe"),lecturaIA);e!=nil{return "",e}
  count:=0
@@ -194,14 +219,14 @@ func cnInstala(game string,i int,pkg *packageReader)(string,error){
  if count==0||!ordinary(filepath.Join(work,"models","opus_ja_es","model.bin"))||!ordinary(filepath.Join(work,"models","opus_en_es","model.bin")){return "",fmt.Errorf("IA_MODELOS_INCOMPLETOS")}
  if cnHuella(game)!=x.Huella{return "",fmt.Errorf("IA_JUEGO_CAMBIADO")}
  if upgrade{if e=cnUpgrade(stage,side,path,receipt,x);e!=nil{return "",e};return path,nil}
- if e=os.Rename(stage,side);e!=nil{return "",fmt.Errorf("IA_PUBLICAR_FALLO")}
+ if e=cnMove(stage,side);e!=nil{return "",cnPublishError(e)}
  previous:=filepath.Join(side,"entrada-v1.bak")
  if old{
-  if !cnLegacy(path,game,i,x.Huella)||os.Rename(path,previous)!=nil{os.Rename(side,stage);return "",fmt.Errorf("IA_CIERRA_JUEGO_PARA_ACTUALIZAR")}
+  if !cnLegacy(path,game,i,x.Huella)||cnMove(path,previous)!=nil{cnMove(side,stage);return "",fmt.Errorf("IA_CIERRA_JUEGO_PARA_ACTUALIZAR")}
  }
  restore:=func(){
-  if old && (cnExists(path)||os.Rename(previous,path)!=nil){return}
-  os.Rename(side,stage)
+  if old && (cnExists(path)||cnMove(previous,path)!=nil){return}
+  cnMove(side,stage)
  }
  if e=cnEscribe(receipt,cnRecord(x));e!=nil{restore();return "",fmt.Errorf("IA_RECIBO_NO_CREADO")}
  if e=cnEscribe(path,cnBytes(x));e!=nil{os.Remove(receipt);restore();return "",fmt.Errorf("IA_ENTRADA_NO_CREADA")}
@@ -241,14 +266,14 @@ func cnReport(ui *iaUI)string{
  for _,lang:=range []string{"en","ja"}{for _,f:=range []string{"model.bin","source.spm","target.spm","config.json"}{
   if !godotFile(filepath.Join(side,"engine","models","opus_"+lang+"_es",f)){line("ERROR","Falta "+lang+" "+f);return s}
  }}
- line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v3.2 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
+ line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v3.3 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
  if cnExists(filepath.Join(side,"entrada-v1.bak")){line("ACTUALIZADO","Se conservan el lanzador v1 como entrada-v1.bak y la carpeta anterior.")}
  records:=map[string]map[string]any{}
  missing:=false
  for _,k:=range []string{"live","opus","worker","session"}{
   var data map[string]any
   b,e:=godotRead(filepath.Join(side,k+".json"),8192)
-  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v3.2"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
+  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v3.3"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
   records[k]=data
   line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
  }
@@ -273,9 +298,9 @@ func cnReport(ui *iaUI)string{
 func cnStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
  question:="Con el juego cerrado se conservará la instalación anterior. WOLF y JavaScript pueden requerir espacio para una copia jugable completa. Las nuevas partidas locales de la copia quedan en IA Traductora/.local dentro del perfil. No se modifican los datos originales. ¿Continuar?"
- if ui.cnPage==18 {question="Se abrirá el juego original. En la edición compatible se usará el diccionario temporal del reproductor. Los textos adicionales se preparan para la próxima apertura. En otras ediciones se requiere el complemento de eventos. Se conserva la instalación anterior. ¿Continuar?"}
+ if ui.cnPage==18 {question="Cierra el juego. Se instalará el traductor sin duplicar el juego compatible. El gestor del reproductor leerá los diálogos y opciones durante la partida; su configuración se restaura. Se conservan partidas y archivos únicos. ¿Continuar?"}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · "+nombresIA[ui.cnPage]))),0x24|0x100);if yes!=6{return}
- game,i:=ui.nexasFile,ui.cnPage;ui.busy=true;iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando y extrayendo OPUS local…")
+ game,i:=ui.nexasFile,ui.cnPage;if i==18{ui.nexasLogText=cnDescription(i)+"\r\n["+cnCode(i)+"_DETECTADO] "+cnDetecta(game,i)+" | juego="+filepath.Base(game);iaSet(ui.nexasLogs,ui.nexasLogText)};ui.busy=true;iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando y extrayendo OPUS local…")
  go func(){
   r,out:="IA_NATIVA_FALLO",""
   defer func(){if recover()!=nil{r="IA_NATIVA_FALLO";out=""};ui.mu.Lock();ui.nexasResult=r;ui.nexasPendingOutput=out;ui.mu.Unlock();iaPostMessage.Call(ui.hwnd,iaWMNEXASDone,0,0)}()

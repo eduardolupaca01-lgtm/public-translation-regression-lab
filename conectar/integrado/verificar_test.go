@@ -1,5 +1,5 @@
 package main
-import("os";"path/filepath";"os/exec";"testing";"strings";"time";"context")
+import("os";"path/filepath";"os/exec";"testing";"strings";"time";"context";"syscall")
 func TestIntegrado20(t *testing.T){
  pkg,e:=readPackage(os.Getenv("CN_FINAL"));if e!=nil{t.Fatal(e)};defer pkg.Close()
  if len(iaEngineMenuLayout())!=20||len(iaEngineMenuLabels)!=20{t.Fatal("MENU")}
@@ -50,4 +50,17 @@ func TestIntegrado20(t *testing.T){
   if cnHuella(game)!=hash(data){t.Fatal("CAMBIO")}
   t.Log("VERIFICADO",nombresIA[i])
  }
+}
+
+func TestIntegrado20Publicar(t *testing.T){
+ d:=t.TempDir();src:=filepath.Join(d,".instalar");dst:=filepath.Join(d,"Bakin")
+ if err:=os.Mkdir(src,0700);err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(filepath.Join(src,"test"),[]byte("neutral"),0600);err!=nil{t.Fatal(err)}
+ calls:=0;waits:=0
+ transient:=func(a,b string)error{calls++;if calls<3{return syscall.Errno(32)};return cnMoveOnce(a,b)}
+ if err:=cnMoveRetryWith(src,dst,transient,func(time.Duration){waits++});err!=nil||calls!=3||waits!=2{t.Fatal(err,calls,waits)}
+ if !ordinary(filepath.Join(dst,"test"))||cnExists(src){t.Fatal("PUBLICACION")}
+ if err:=os.Mkdir(src,0700);err!=nil{t.Fatal(err)}
+ if err:=cnMoveRetryWith(src,dst,transient,func(time.Duration){});err==nil||calls!=3||!godotDir(src){t.Fatal("COLISION")}
+ t.Log("PUBLICACION_PRIMER_INTENTO_REINTENTA_BLOQUEO_SIN_SOBREESCRIBIR")
 }

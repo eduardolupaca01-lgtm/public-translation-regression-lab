@@ -248,6 +248,8 @@ class Adapter:
                     self.poll()
                     boot=self.exchange/'bridge-boot'
                     if boot.is_file() and safe(boot):self.worker['bridge_boot']=boot.read_text('utf8')[:100]
+                    contract=self.exchange/'bridge-contract'
+                    if contract.is_file() and safe(contract):self.worker['bridge_contract']=contract.read_text('utf8')[:100]
                     error=self.exchange/'bridge-error'
                     if error.is_file() and safe(error):
                         self.worker['bridge_error']=error.read_text('utf8')[:100]

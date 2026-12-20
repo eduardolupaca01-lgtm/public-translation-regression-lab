@@ -96,10 +96,12 @@ def test_managed(tool):
         exchange=path/'exchange';exchange.mkdir()
         (exchange/'ia-session-v3').touch()
         exe=data/'bakinplayer.exe';launcher=game/'Launcher.exe'
-        sources=[str(here/'Consulta.cs'),str(here/'IATraductoraBakin.cs'),str(here/'BakinHostPrueba.cs')]
-        for main,out in [('PruebaHost.Inicio',exe),('PruebaHost.Lanzador',launcher)]:
-            subprocess.run([str(tool),'/nologo','/target:exe','/main:'+main,'/out:'+str(out),
-                '/r:System.Windows.Forms.dll','/r:System.Drawing.dll',*sources],check=True)
+        common=data/'common.dll';engine=data/'bakinengine.dll'
+        subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(common),str(here/'BakinCommonPrueba.cs')],check=True)
+        subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(engine),'/r:'+str(common),str(here/'BakinEnginePrueba.cs')],check=True)
+        # El lanzador no tiene referencias a las bibliotecas del motor.
+        subprocess.run([str(tool),'/nologo','/target:exe','/out:'+str(launcher),str(here/'BakinLauncherPrueba.cs')],check=True)
+        subprocess.run([str(tool),'/nologo','/target:exe','/out:'+str(exe),'/r:'+str(common),'/r:'+str(engine),str(here/'BakinHostPrueba.cs')],check=True)
         cfg=b'\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?>\r\n<configuration><startup><supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.6.2" /></startup><runtime> </runtime></configuration>'
         cfgpath=Path(str(exe)+'.config');cfgpath.write_bytes(cfg)
         initial=digest(exe)
@@ -109,7 +111,7 @@ def test_managed(tool):
         for k in ('IA_BAKIN_SESSION','APPDOMAIN_MANAGER_ASM','APPDOMAIN_MANAGER_TYPE'):env.pop(k,None)
         path=exchange
         trans={'Please open the door.':'Por favor, abre la puerta.','Continue':'Continuar','Go back':'Volver',
-            'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí'}
+            'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí','Close the window.':'Cierra la ventana.','Wait here':'Espera aquí'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
         rows=set();acks=set();sent=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
@@ -131,8 +133,8 @@ def test_managed(tool):
                         if len(a)==2 and a[0]=='A':acks.add(a[1])
                 if p.poll() is not None:break
                 time.sleep(.1)
-            assert p.poll()==0 and rows==set(trans) and len(acks)==5 and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
-            assert restored
+            assert p.poll()==0 and rows==set(trans) and len(acks)==7 and (path/'result').is_file(),(p.poll(),rows,len(acks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
+            assert restored and (path/'bridge-contract').read_text()=='BASE_CATALOGO:common;SCRIPT:common'
             print((path/'result').read_text(),flush=True)
         finally:
             if p.poll() is None:p.terminate();p.wait(timeout=5)
@@ -213,6 +215,10 @@ def demo(launcher,slug):
         badge=gui.FindWindow('IA_Lectura_F10',None)
         x1,y1,x2,y2=gui.GetWindowRect(badge)
         assert x2-x1<245 and y2-y1==24,(slug,gui.GetWindowRect(badge))
+        if slug=='Bakin':
+            from pantalla import render
+            img,_=render("IA Traductora | Bakin | F10",200,80,14,True,True)
+            assert img.getpixel((1,12))==(185,107,240) and img.getpixel((195,12))==(33,22,46)
         assert not any(gui.FindWindow('IA_Lectura_'+t,None) for t in ('Texto','Texto1','Texto2'))
         f10();until(lambda:read('live')['panel_visible'] and not read('live').get('badge_visible'),6)
         assert mine()
