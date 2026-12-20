@@ -44,7 +44,24 @@ Conectar compara los nombres sin distinguir mayúsculas, verifica la cabecera PE
 - Los motores existentes conservan los recursos de la [compilación de referencia](https://github.com/eduardolupaca01-lgtm/public-translation-regression-lab/actions/runs/50458357554). El instalador se recompila en una copia temporal. La compilación comprueba el archivo y el EXE de referencia, el catálogo Unity, cada entrada del manifiesto y la huella del bloque de recursos anexado.
 - Los modelos OPUS EN→ES y JA→ES son comunes. El trabajador de 16 motores emplea CTranslate2 4.6.0. SIGLUS tiene un trabajador dedicado con 4.8.3. Los modos de extracción, segmentación de frases, comillas y presentación cambian por adaptador. No se intercambiaron modelos ni se extendió una regla global.
 - Los tres pilotos capturan únicamente la ventana activa que pertenece al juego iniciado o a procesos hijos dentro del directorio. Usan RapidOCR y OPUS con caché de sesión. Filtran símbolos de código, plantillas y cambios numéricos. Al leer píxeles no escriben en scripts, tablas de eventos ni archivos empaquetados. La lectura visual puede confundir nombres, cortarse o no obtener una imagen en renderizadores acelerados. El reconocimiento japonés requiere más pruebas.
-- **F10** abre o cierra el diagnóstico del piloto, con conteos de lectura y traducción. **F9** oculta o muestra el texto superpuesto. La superposición puede tapar contenido y no equivale a sustitución nativa. Los perfiles anteriores conservan su diagnóstico particular. En algunas variantes RPG la consulta sigue en el Servidor. El último estado de los pilotos se encuentra en la carpeta de la IA, archivo estado.txt.
+- **F10** abre o cierra el diagnóstico del piloto, con conteos de lectura y traducción. **F9** oculta o muestra el texto superpuesto. La superposición puede tapar contenido y no equivale a sustitución nativa. Los perfiles anteriores conservan su diagnóstico particular. En algunas variantes RPG la consulta sigue en el Servidor. La revisión lectura-v2 coloca el indicador arriba a la derecha. El detalle ofrece una muestra local y breve del original y el resultado.
+
+### Revisión de WOLF, Bakin y JavaScript
+
+Elige el EXE original en el Servidor con el juego cerrado. En instalaciones del piloto inicial, si el recibo interno del IA.exe y el lector anterior coinciden, el instalador conserva la carpeta anterior, respalda el lanzador como entrada-v1.bak y crea la nueva entrada. Si aparece IA_INSTALACION_DISTINTA_CONSERVADA, usa una copia limpia y guarda por separado tus partidas. El recibo nuevo está junto al juego y el lector se instala en IA Traductora/.local dentro del perfil WOLF, Bakin o JavaScript.
+
+Abre el IA.exe. En equipos con teclas multimedia prueba Fn + F10. Si solo ves la ventana del juego usa modo ventana y mantenla en primer plano. Consulta el informe antes de la siguiente sesión.
+
+| Registro | Qué observar |
+|---|---|
+| SESION | Proceso, duración, ventana reconocida y código de salida |
+| WORKER | Estado de carga, último error, índice de diálogos y opciones en WOLF |
+| OPUS | Modelos disponibles, salidas aceptadas, rechazos y caché |
+| LIVE | Capturas, OCR, panel visible, F9, F10, dibujo, recortes y coincidencias |
+
+Una salida en translated puede no llegar a dibujarse. El campo shown cuenta cuadros con dibujo confirmado por la aplicación y no equivale a sustituciones nativas. Vuelve a comprobar el resultado en el juego, especialmente a pantalla completa. Los archivos de sesión generados no incluyen capturas ni diálogos.
+
+WOLF revisa en memoria los registros 101 y 102 de CommonEvent.dat y mapas MPS en variantes reconocidas. Descarta formatos desconocidos, plantillas y órdenes. El índice solo apoya la lectura visual. Los archivos .wolf y BKNPAK permanecen cerrados. Los tres perfiles carecen de sustitución nativa y no aseguran que se traduzca cada texto.
 
 ## Partidas y recuperación
 
@@ -54,7 +71,9 @@ Importa la nueva copia como otro juego y haz un primer guardado para que se cree
 
 Se cubren algunos archivos de guardado bajo la carpeta del juego, como game/saves, save, www/save y SAVEDATA. Las partidas de AppData, del registro, de un perfil WebView, de la nube o con formatos ajenos a la lista de extensiones pueden quedar en el dispositivo. Una exportación parcial no garantiza que se hayan rescatado todos los datos. No retires una copia sin comprobar el respaldo.
 
-En Windows usa la restauración propia del motor donde exista. En los tres pilotos, cierra el juego y aparta únicamente el IA.exe creado y su carpeta IA Traductora del mismo motor, después de conservar las partidas. El servidor de prueba no reescribe los archivos de esos tres juegos. En caso de duda conserva la copia original de todo el directorio.
+En Conectar 0.2.2 se reconocen también Save/System.sav para WOLF y la numeración de volúmenes con sufijos de copia. Copiar diagnóstico muestra contadores locales de la revisión v2, separados por copia.
+
+En Windows usa la restauración propia del motor donde exista. En los tres pilotos, cierra el juego y conserva una copia de tus partidas. Para retirar la revisión aparta únicamente el IA.exe creado, su recibo .ia-…-install-v2 y su subcarpeta específica en IA Traductora/.local. Conserva las carpetas compartidas y los respaldos. El servidor de prueba no reescribe los archivos de esos tres juegos. En caso de duda conserva la copia original de todo el directorio.
 
 ## Pruebas y distribución
 
