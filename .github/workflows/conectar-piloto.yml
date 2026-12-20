@@ -24,7 +24,7 @@ jobs:
           python servidor_v2/tools/verify_engine_isolation.py --head 3d9515c9cef2f06a1f7d2d26ba0410f8445600b8
           python conectar/base.py
   android:
-    if: github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-windows]')
+    if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-windows]')
     needs: base
     runs-on: ubuntu-latest
     timeout-minutes: 23
@@ -88,7 +88,7 @@ jobs:
           path: Inicio.png
           retention-days: 14
   windows:
-    if: github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-android]')
+    if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-android]')
     needs: base
     runs-on: windows-2022
     timeout-minutes: 14
@@ -166,4 +166,39 @@ jobs:
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
-          compression-level: 0
+          compression-level: 0  regresion:
+    if: github.ref == 'refs/heads/dev/conectar-piloto-20261220'
+    needs: base
+    runs-on: windows-2022
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - name: Probar instalación, restauración y conservación de partidas
+        working-directory: servidor_v2
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install fonttools==4.58.5 cryptography==46.0.5
+          python tools/apply_flash_ra16.py
+          foreach($name in @("visual_novel","bgi","softpal","catsystem2","qlie","mages","reallive","nexas")){
+            python "tools/apply_${name}_worker.py"
+            python "tools/apply_${name}_pack.py"
+          }
+          python tools/apply_engine_compatibility.py
+          python tools/flash_ra_glyph_build.py
+          python ../conectar/integrado/integrar.py --check
+          go build -trimpath -ldflags '-H=windowsgui -s -w' -o cmd/servidor/inicio.bin ../conectar/integrado/lanzador.go
+          Set-Content -Path cmd/servidor/lectura.bin -Value 'test-only' -NoNewline
+          go test ./cmd/servidor -run '^Test(RenpyDetectAndInstallRestore|RenpyClassicZipAndFlatRestore|RenpyPreservePriorMemory|RenpyRefusesForeignHookAndSession|RenpyUpgradeAfterSameClientEngineRebuild|GodotR1Detection|GodotR1RecoverPreservesOriginal|GodotR8LegacyProfileAndActivation|NewInstallerWorksOnClosedCopyAndVerifiesNewPaths|MZDetectionAndInstallation|MVSolDataDetectionInstallRestore|MZCompressedNativeDetectionAndInstallation|R51HybridInstallRestore|RPGXPOrdinaryInstallerActivationAndExactRestore|VXAceCloneOriginalPreparedAndInstalled|VXAceClonePlanPreservesSaveAndExcludesOnlyKnownFiles|RecoverGameOriginalRegistryAndPreservePlayerSaves|RA07PackageAudit|RA07PackageAuditRejects|EXEFilterNeverPanicsAndEndsWithDoubleNUL)$' -count=1 -v
+
