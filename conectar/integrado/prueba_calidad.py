@@ -6,7 +6,7 @@ sys.path.insert(0,str(Path.cwd()/'worker'))
 from calidad_ja import literal,quality_reason,context_input,fragment_input,reflow_context,repair_anchors,model_input,retry_input,repair_candidate,dialogue_cache
 from IATraductora import NeuralOPUS,native_quality_reason
 from memoria import Bank
-from bakin_texto import BakinBank
+from bakin_texto import BakinBank,romaji
 pairs=[('通常','Normal'),('速い','Rápido'),('記憶する','Recordar'),
        ('無効にする','Desactivar'),('有効にする','Activar'),('夜','Noche')]
 # Verify actual legacy wrapper without requiring model initialization for known labels.
@@ -38,6 +38,9 @@ a=engine.translate_many('ja',[phrase,message])
 assert a[0]=='También en la página web oficial' and a[1].count('\n')==1 and 'oficial' in a[1]
 annotated='最近の話題は隣の部屋に住む "山田（やまだ） タロウ"と仲良くなったこと'
 assert 'Yamada Tarou' in model_input(annotated,'dialogue')
+assert romaji('山田（やまだ） タロウ')=='Yamada Tarou'
+assert model_input(r'\v[山田（やまだ）]','legacy')==r'\v[山田（やまだ）]'
+assert retry_input(r'\v[山田（やまだ）]','legacy')==r'\v[山田（やまだ）]'
 assert '"Yamada"' in retry_input(annotated,'dialogue')
 assert repair_candidate(annotated,'Nos hicimos amigos de "Yamada".','dialogue',True)=='Nos hicimos amigos de "Yamada Tarou"'
 assert quality_reason(annotated,'Nos hicimos amigos de otra persona.','dialogue')

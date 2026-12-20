@@ -3,7 +3,7 @@ import re,json
 from pathlib import Path
 from memoria import Bank,JP,SPEAKER
 from regiones import UI
-from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value, context_parts, reflow_context, fragment_input, fragment_output, repair_anchors, model_input, retry_input, repair_candidate, dialogue_cache
+from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value, context_parts, reflow_context, fragment_input, fragment_output, repair_anchors, model_input, retry_input, repair_candidate, dialogue_cache, annotated_names
 
 LABELS={**UI,**{
  'config':'Ajustes','credits':'Créditos','locations':'Lugares','tasks':'Tareas','profiles':'Perfiles','history':'Historial',
@@ -135,7 +135,7 @@ def split_text(text,role="layout"):
         chunks=[t] if len(t)<=320 else re.split(r'(?<=[.!?。！？])(?=\s)',t)
         for ch in chunks:
             if not ch:continue
-            for active,part in ([(True,ch)] if role=="dialogue" and JP.search(ch) and len(ch.strip())>=9 and not (SPANISH.search(ch) and re.search(r"[A-Za-zÀ-ÿ]{2,}",ch)) else visual_chunks(ch)):
+            for active,part in ([(True,ch)] if role=="dialogue" and JP.search(ch) and len(ch.strip())>=9 and not MONEY.search(ch) and not (SPANISH.search(ch) and re.search(r"[A-Za-zÀ-ÿ]{2,}",ch)) else visual_chunks(ch)):
                 if not active:result.append((False,part));continue
                 before=part[:len(part)-len(part.lstrip())];after=part[len(part.rstrip()):]
                 if before:result.append((False,before))
@@ -175,6 +175,8 @@ def romaji(text):
     global _reader
     if not JP.search(text):return text
     if text.strip()=='主人公':return 'Protagonista'
+    annotated=list(annotated_names(text.strip()))
+    if len(annotated)==1 and annotated[0][0].group()==text.strip():return annotated[0][1]
     if not re.fullmatch(r"[ぁ-ヿ一-鿿A-Za-zÀ-ÿ ・･　ー.'’\-]{1,80}",text):return text
     try:
         import fugashi,ipadic,jaconv

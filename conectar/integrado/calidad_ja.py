@@ -245,7 +245,7 @@ def dialogue_cache(role,text):
     return role=='dialogue' and bool(JP.search(text)) and (len(text.strip())>=12 or fragment_input(text,role)!=text)
 
 def model_input(text,role):
-    if role not in ('dialogue','legacy'):return text
+    if role not in ('dialogue','legacy') or JP_UNSAFE.search(text):return text
     source=fragment_input(text,role)
     # Normalización lingüística de compuestos y de un modismo de fantasía,
     # sólo en narración; nunca sustituir valores ni comandos.
@@ -256,7 +256,8 @@ def model_input(text,role):
 
 def retry_input(text,role):
     # Cambiar únicamente separadores japoneses, nunca espacios de nombres latinos.
-    prepared=model_names(text,True) if role in ('dialogue','legacy') else text
+    if role not in ('dialogue','legacy') or JP_UNSAFE.search(text):return text
+    prepared=model_names(text,True)
     compact=re.sub(r'(?<=[ぁ-ヿ一-鿿々）]) +(?=[ぁ-ヿ一-鿿々「（])','',prepared)
     return model_input(compact,role)
 
