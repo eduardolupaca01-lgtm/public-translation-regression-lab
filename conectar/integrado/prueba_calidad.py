@@ -84,3 +84,14 @@ for kind in (Bank,BakinBank):
         assert not bank.models
         bank.close()
 print("REGRESION_JA_COMUN_OPUS_WOLF_BAKIN_JS_OK",flush=True)
+
+# Etiquetas, números, nombres con edad y saltos codificados de presentación.
+from calidad_ja import literal,join_visible
+from bakin_texto import BakinBank,protected
+from memoria import CONTROL
+assert literal("0人","layout")=="0 personas"
+assert literal("１回","choice")=="1 vez"
+assert literal("進行度:1","layout")=="Progreso: 1"
+assert join_visible(["Texto",r"\n","siguiente"])==r"Texto\n siguiente"
+assert [v for a,v in protected(r"日本語\n日本語") if not a]==[v for a,v in protected(r"Español\n siguiente") if not a]
+assert CONTROL.findall(r"日本語\n日本語")==CONTROL.findall(r"Español\n siguiente")

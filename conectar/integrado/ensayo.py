@@ -131,7 +131,7 @@ def test_managed(tool):
                ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',('choice','やめる'):'Para.',
                ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?',('name','山田 太郎'):'Yamada Tarou',
                ('layout','攻撃＋50'):'Ataque+50',('layout','　命中＋45'):' Precisión+45'}
-        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256((('n3/opus-4.8-dialogue/' if r=='dialogue' and len(src.strip())>=12 and __import__('re').search(r'[ぁ-ヿ一-鿿]',src) else 'n3/opus-4.6/')+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('エリア[平原]へ','Ir a zona [Llanura]')])+'C\t'+b64('やめる')+'\t'+b64('Cancelar')+'\n',encoding='ascii')
+        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256((('n3/opus-4.8-dialogue/' if r=='dialogue' and len(src.strip())>=12 and __import__('re').search(r'[ぁ-ヿ一-鿿]',src) else 'n3/opus-4.6/')+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('エリア[平原]へ','Ir a zona [Llanura]')])+'C\t'+b64('やめる')+'\t'+b64('Cancelar')+'\n'+''.join(tag+'\t'+b64(k)+'\t'+b64(v)+'\n' for tag,k,v in [('U1','回','vez'),('UN','回','veces'),('U1','人','persona'),('UN','人','personas')]),encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
         ver=path/'Version.cs';ver.write_text('[assembly:System.Reflection.AssemblyVersion("1.13.0.0")]',encoding='ascii')
@@ -167,7 +167,7 @@ def test_managed(tool):
             'The librarian knows all the old stories of the town.':'El bibliotecario conoce todas las historias antiguas del pueblo.',
             'The library opens every morning and has books about the local history and the nearby mountains.':'La biblioteca abre cada mañana y tiene libros sobre la historia local y las montañas cercanas.',
             'Shared control':'Control compartido','The next ferry leaves at sunset.':'El próximo ferry sale al atardecer.','Visit the library':'Visitar la biblioteca',
-            '明日は図書館へ行きます。':'Mañana iré a la biblioteca.', '公園へ行く':'Ir al parque'}
+            '明日は図書館へ行きます。':'Mañana iré a la biblioteca.', '公園へ行く':'Ir al parque','調査状況':'Estado de la investigación'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
         rows=set();acks=set();sent=set();unchanged=set();visualacks=set();ahead=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
@@ -193,7 +193,7 @@ def test_managed(tool):
                         if len(a)==2 and a[0]=='VA':visualacks.add(a[1])
                 if p.poll() is not None:break
                 time.sleep(.1)
-            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-8 and "The next station is near the bridge." in ahead and visualacks and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),len(visualacks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
+            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-9 and "The next station is near the bridge." in ahead and visualacks and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),len(visualacks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
             assert restored and (path/'bridge-contract').read_text()=='BASE_CATALOGO:common;SCRIPT:common'
             assert int((path/'bridge-attach').read_text())>=4 and 'PROG\t' in (path/'requests').read_text()
             print((path/'result').read_text(),flush=True)
@@ -263,6 +263,17 @@ def test_bakin_text(root):
                 b.infer(b.segments('dialogue',source))
                 result=b.lookup('dialogue',source)
                 assert result!=source and not JP.search(result) and result.count('\n')==source.count('\n'),(source,result)
+            for separator in (r"\n",r"\n ","\n ","\r\n"):
+                source=real[0].replace("\n",separator)
+                b.infer(b.segments("dialogue",source))
+                tr=b.lookup("dialogue",source)
+                assert tr!=source and not JP.search(tr) and "Yamada Tarou" in tr,(source,tr)
+                assert [t for a,t in protected(source) if not a]==[t for a,t in protected(tr) if not a]
+            assert b.lookup("layout","0人")=="0 personas"
+            assert b.lookup("layout","０回")=="0 veces"
+            assert b.lookup("name","山田 太郎（29）")=="Yamada Tarou (29)"
+            assert b.lookup("layout","山田 太郎（29）")=="Yamada Tarou (29)"
+            assert b.lookup("layout","進行度:1")=="Progreso: 1"
             assert 'Yamada Tarou' in b.lookup('dialogue',real[0])
             assert re.search(r'progres|avance|grado|nivel',b.lookup('dialogue',real[1]),re.I)
             print("BAKIN_FORMATO_NOMBRES_VARIABLES_MENU_OPUS_OK",flush=True)

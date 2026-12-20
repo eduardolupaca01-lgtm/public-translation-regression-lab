@@ -6,7 +6,7 @@ from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
-from calidad_ja import CHOICE_JA,target_noise
+from calidad_ja import CHOICE_JA,COUNTERS_JA,target_noise
 from bakin_dic import DictionarySession
 from bakin_inicio import Activation, recognize
 from bakin_espacio import cleanup
@@ -133,6 +133,7 @@ class Adapter:
             atom(self.exchange/'IA.Bakin.Harmony.dll',helper.read_bytes())
         rows=[f'D\t{encode(k)}\t{encode(v)}\n' for k,v in LABELS.items()]
         rows.extend(f'C\t{encode(k)}\t{encode(v)}\n' for k,v in CHOICE_JA.items())
+        rows.extend(f'{tag}\t{encode(k)}\t{encode(v[i])}\n' for k,v in COUNTERS_JA.items() for i,tag in enumerate(('U1','UN')))
         stale={hashlib.sha256(('n3/opus-4.6/'+r+'\0'+t).encode()).hexdigest() for r in ('choice','layout','glossary') for t in CHOICE_JA}
         entries=0
         db=self.side/('memoria-3-'+self.sha+'.sqlite')
@@ -237,8 +238,8 @@ class Adapter:
                     self.live['native_visible']=sum(map(int,a[1:4]))
                 elif self.slug=='Bakin' and len(a)==7 and a[0]=='AHEAD' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(ahead_requests=int(a[1]),ahead_applied=int(a[2]),deferred_commands=int(a[3]),description_fields=int(a[4]),description_applied=int(a[5]),visible_early=int(a[6]))
-                elif self.slug=='Bakin' and len(a)==2 and a[0]=='DRAW' and a[1].isdigit():
-                    self.worker['draw_applied']=int(a[1])
+                elif self.slug=='Bakin' and len(a)==4 and a[0]=='DRAW' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(draw_applied=int(a[1]),draw_requests=int(a[2]),draw_dynamic_applied=int(a[3]))
                 elif self.slug=='Bakin' and len(a)==5 and a[0]=='DYNAMIC' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(display_aliases=int(a[1]),dynamic_requests=int(a[2]),dynamic_applied=int(a[3]),names_applied=int(a[4]))
                 elif self.slug=='Bakin' and len(a)==8 and a[0]=='PRE' and all(v.isdigit() for v in a[1:]):
@@ -278,6 +279,10 @@ class Adapter:
     def reply(self,k):
         item=self.answers[k];target=self.bank.lookup(*item)
         if target==item[1]:
+            if JP.search(item[1]):
+                reason=item[0]+":"+self.bank.explain(*item)
+                causes=self.worker.setdefault('unresolved_causes',{})
+                causes[reason]=causes.get(reason,0)+1
             self.worker['unresolved_'+item[0]]=self.worker.get('unresolved_'+item[0],0)+1
             if k not in self.foreground_ids:return
         elif item[0]=='dialogue' and JP.search(item[1]):

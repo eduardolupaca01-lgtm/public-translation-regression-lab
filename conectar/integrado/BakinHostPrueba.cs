@@ -146,6 +146,15 @@ namespace PruebaHost {
            draw.DrawStringSoloColor(9,"エリア[平原]へ",20);if(draw.last!="Ir a zona [Llanura]"||draw.color!=20)return 27;
            draw.DrawString("Erosión Lv 1 夜",21);if(draw.last!="Erosión Lv 1 Noche")return 28;
            draw.DrawString(@"\v[夜]",22);if(draw.last!=@"\v[夜]")return 29;
+           draw.DrawString("0回",23);if(draw.last!="0 veces"||draw.color!=23)return 31;
+           draw.DrawString("１人",24);if(draw.last!="1 persona"||draw.color!=24)return 32;
+           bool late=false;
+           for(int k=0;k<140;k++){
+             draw.DrawString("調査状況",25);g.taskManager.Update();
+             if(draw.last=="Estado de la investigación"&&draw.color==25){late=true;break;}
+             Thread.Sleep(20);
+           }
+           if(!late)return 33;
            string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
            if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,CONFIG,ENTRADA,PLACA,SALIDA,MODAL,DRAW0,DRAW1;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
            File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_EN_JA_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}

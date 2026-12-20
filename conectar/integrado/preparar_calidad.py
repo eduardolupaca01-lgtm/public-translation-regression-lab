@@ -9,7 +9,7 @@ def apply(root):
         nonlocal s
         assert s.count(a)==1,('QUALITY_CONTRACT',a,s.count(a))
         s=s.replace(a,b,1)
-    once('from collections import OrderedDict','from collections import OrderedDict\nfrom calidad_ja import literal as ja_literal, quality_reason as ja_quality_reason, context_input as ja_context_input, fragment_input as ja_fragment_input, fragment_output as ja_fragment_output, reflow_context as ja_reflow_context, repair_anchors as ja_repair_anchors, model_input as ja_model_input, retry_input as ja_retry_input, repair_candidate as ja_repair_candidate')
+    once('from collections import OrderedDict','from collections import OrderedDict\nfrom calidad_ja import literal as ja_literal, quality_reason as ja_quality_reason, context_input as ja_context_input, fragment_input as ja_fragment_input, fragment_output as ja_fragment_output, reflow_context as ja_reflow_context, repair_anchors as ja_repair_anchors, model_input as ja_model_input, retry_input as ja_retry_input, repair_candidate as ja_repair_candidate, recovery_inputs as ja_recovery_inputs, fallback_clauses as ja_fallback_clauses')
     once('    reason=quality_reason(lang,original,output)\n', '''    if lang=="ja" and isinstance(output,str):
         additional=ja_quality_reason(original,output,"legacy")
         if additional:return additional
@@ -58,6 +58,23 @@ def apply(root):
                                         generated[j]=value;break
                         except (RuntimeError,ValueError,TypeError):
                             pass
+            # Última recuperación: variantes sin puntuación añadida y
+            # cláusulas naturales. Solo aceptar un bloque completo que
+            # conserve los delimitadores, cifras y el contenido comprobable.
+            for j,value in enumerate(generated):
+                if value is not None or len(keys[j])>600:continue
+                variants=ja_recovery_inputs(keys[j],"legacy")
+                for variant in variants:
+                    candidate=self._translate_many_original(lang,[variant])[0]
+                    value=restore(j,candidate)
+                    if value is not None:generated[j]=value;break
+                if generated[j] is not None:continue
+                units=ja_fallback_clauses(keys[j])
+                if not units:continue
+                translated=self._translate_many_original(lang,[ja_model_input(t,"legacy") for t in units])
+                values=[ja_repair_candidate(t,v,"legacy") if v is not None else None for t,v in zip(units,translated)]
+                if all(v is not None and native_quality_reason(lang,t,v) is None for t,v in zip(units,values)):
+                    generated[j]=restore(j,' '.join(values))
             for i,key,value in zip(pending,keys,generated):
                 if value is not None:answers[i]=value
         return answers

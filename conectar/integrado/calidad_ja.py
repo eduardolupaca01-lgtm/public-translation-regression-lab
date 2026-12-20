@@ -19,7 +19,7 @@ LABELS_JA = {
     '攻撃力':'Ataque', '防御力':'Defensa', '魔力':'Magia', '素早さ':'Agilidad',
     '命中率':'Precisión', '回避率':'Evasión', '必殺率':'Crítico',
     'アイテム':'Objetos', '装備':'Equipo', 'スキル':'Habilidades',
-    'ステータス':'Estado', 'クエスト':'Misión', 'コマンド':'Comandos', '購入':'Comprar', '売却':'Vender',
+    'ステータス':'Estado', 'クエスト':'Misión', '状況':'Situación', '進行度':'Progreso', '回数':'Número de veces', '人数':'Número de personas', '年齢':'Edad', '合計':'Total', '成功回数':'Éxitos', '失敗回数':'Fallos', 'コマンド':'Comandos', '購入':'Comprar', '売却':'Vender',
     '火':'Fuego', '水':'Agua', '風':'Viento', '土':'Tierra', '光':'Luz', '闇':'Oscuridad',
     '毒':'Veneno', '麻痺':'Parálisis', '睡眠':'Sueño', '混乱':'Confusión', '死亡':'Muerte',
     '戦闘不能':'Fuera de combate', '回復':'Curación', '耐性':'Resistencia', '弱点':'Debilidad',
@@ -30,6 +30,20 @@ LABELS_JA = {
 CHOICE_JA={'やめる':'Cancelar','止める':'Cancelar','買う':'Comprar','売る':'Vender','逃げる':'Huir'}
 AREA = re.compile(r'エリア\[([^\[\]\\\r\n]{1,24})\]へ')
 PLACES = ('平原','森','洞窟','砂漠','山','町','村','港')
+
+# Los contadores de pantalla forman un literal numérico, no dos frases.
+COUNTERS_JA={'回':('vez','veces'),'人':('persona','personas'),'個':('unidad','unidades'),
+    '枚':('unidad','unidades'),'本':('unidad','unidades'),'匹':('individuo','individuos'),
+    '件':('caso','casos'),'日':('día','días'),'時間':('hora','horas'),'分':('minuto','minutos'),
+    '秒':('segundo','segundos'),'歳':('año','años'),'才':('año','años'),'階':('piso','pisos')}
+COUNTER_RE=re.compile(r'([+-]?[0-9０-９]+)[ 　]*('+'|'.join(sorted(COUNTERS_JA,key=len,reverse=True))+r')')
+def numeric_signature(text):
+    return [unicodedata.normalize('NFKC',x) for x in re.findall(r'\d+',text)]
+def counter_value(text):
+    m=COUNTER_RE.fullmatch(text.strip())
+    if not m:return None
+    num=unicodedata.normalize('NFKC',m[1]);unit=COUNTERS_JA[m[2]][0 if abs(int(num))==1 else 1]
+    return num+' '+unit
 
 def area_name(text,role):
     if role not in ('choice','layout','glossary'):return None
@@ -46,8 +60,11 @@ def literal(text, role=''):
     s=text.strip()
     if not JP.search(s):return None
     normalized=unicodedata.normalize('NFKC',s)
-    v=LABELS_JA.get(normalized)
+    v=counter_value(normalized) or LABELS_JA.get(normalized)
     if not v and role in ('choice','layout','glossary','legacy'):v=CHOICE_JA.get(normalized)
+    if not v and role in ('choice','layout','glossary','legacy'):
+        m=re.fullmatch(r'([^:：]+)\s*[:：]\s*([+-]?[0-9]+(?:[.,][0-9]+)?%?)',normalized)
+        if m and m[1].strip() in LABELS_JA:v=LABELS_JA[m[1].strip()]+': '+m[2]
     if not v and role in ('choice','layout','glossary'):
         m=AREA.fullmatch(normalized)
         if m and m[1] in PLACES:v='Ir a zona ['+LABELS_JA[m[1]]+']'
@@ -107,25 +124,40 @@ def can_join(left,right):
     return (len(left.strip())>=5 and len(right.strip())>=3 and bool(JP.search(left)) and bool(JP.search(right))
        and not ENDS_SENTENCE.search(left.strip()) and not JP_UNSAFE.search(left) and not JP_UNSAFE.search(right)
        and not re.search(r'[A-Za-z]{3,}\s+[A-Za-z]{3,}',left+right)
-       and not left.rstrip().endswith(('」','』','】')) and not right.lstrip().startswith(('「','『','【')))
+       and not left.rstrip().endswith(('」','』','】')) and (not right.lstrip().startswith(('「','『','【')) or bool(INCOMPLETE.search(left.strip()))))
 
 def context_parts(parts,role):
-    """Elemento (activo, original, entrada), agrupando solo líneas de una oración."""
+    """Elemento (activo, original, entrada); no cruzar comandos ni páginas."""
     parts=[(active,src) for active,src in parts if src];i=0
     while i<len(parts):
         active,src=parts[i];j=i;key=src
         if active and role=='dialogue':
-            while j+2<len(parts) and not parts[j+1][0] and LINEBREAK.fullmatch(parts[j+1][1]) and parts[j+2][0] and can_join(parts[j][1],parts[j+2][1]) and len(key)+len(parts[j+2][1])<=600:
-                src+=parts[j+1][1]+parts[j+2][1];key+=" "+parts[j+2][1];j+=2
+            while j+2<len(parts):
+                at=j+1;marks=[]
+                while at<len(parts) and not parts[at][0]:
+                    marks.append(parts[at][1]);at+=1
+                separator=''.join(marks)
+                if at>=len(parts) or not re.fullmatch(r'[ \t　]*(?:\r\n|\r|\n|\\n)[ \t　]*',separator):break
+                if not can_join(parts[j][1],parts[at][1]) or len(key)+len(parts[at][1])>600:break
+                src+=separator+parts[at][1];key+=" "+parts[at][1];j=at
         yield active,src,key
         i=j+1
+
+def join_visible(parts):
+    """Un salto codificado necesita un límite antes de texto latino. No tocar
+    escapes desconocidos, identificadores ni contenidos de argumentos."""
+    parts=list(parts);out=[]
+    for i,part in enumerate(parts):
+        out.append(part)
+        if part==r'\n' and i+1<len(parts) and re.match(r'[A-Za-z0-9_]',parts[i+1]):out.append(' ')
+    return ''.join(out)
 
 def context_input(text,role='legacy'):
     """Ruta de los workers clásicos cuando reciben un bloque entero."""
     if role not in ('dialogue','legacy') or not isinstance(text,str) or len(text)>600:return text
     parts=LINEBREAK.split(text)
     if len(parts)>=2 and all(can_join(a,b) for a,b in zip(parts,parts[1:])):
-        return ' '.join(parts)
+        return ' '.join(p.strip() for p in parts)
     return text
 
 def reflow_context(src,key,dst):
@@ -145,7 +177,7 @@ def reflow_context(src,key,dst):
         limit=len(words)-(len(lines)-i-1)
         cut=min(range(at+1,limit+1),key=lambda n:abs(offsets[n]-target))
         out.extend((' '.join(words[at:cut]),mark));at=cut
-    out.append(' '.join(words[at:]));return ''.join(out)
+    out.append(' '.join(words[at:]));return join_visible(out)
 
 # Controla omisiones de contenido inequívoco y cadenas de acotaciones alucinadas.
 # No pretende comprobar toda la semántica de una traducción.
@@ -177,7 +209,7 @@ def repair_anchors(src,dst):
     return dst
 
 # Lectura explícita en el texto: no confundir paréntesis de furigana con UI.
-READING = re.compile(r'([一-鿿々]{1,12})[（(]([ぁ-ゖァ-ヺー]{1,20})[）)](?:[ 　]+([ァ-ヺー]{2,16}))?')
+READING = re.compile(r'([一-鿿々]{1,12})[ 　]*[（(][ 　]*([ぁ-ゖァ-ヺー]{1,20})[ 　]*[）)](?:(?:[ 　]+|(?=[ァ-ヺー]{2,16}["”」』]))([ァ-ヺー]{2,16}))?')
 _KANA_ROWS = (
     ('あいうえお','a i u e o'),('かきくけこ','ka ki ku ke ko'),('がぎぐげご','ga gi gu ge go'),
     ('さしすせそ','sa shi su se so'),('ざじずぜぞ','za ji zu ze zo'),('たちつてと','ta chi tsu te to'),
@@ -245,7 +277,8 @@ def dialogue_cache(role,text):
     return role=='dialogue' and bool(JP.search(text)) and (len(text.strip())>=12 or fragment_input(text,role)!=text)
 
 def model_input(text,role):
-    if role not in ('dialogue','legacy') or JP_UNSAFE.search(text):return text
+    if JP_UNSAFE.search(text):return text
+    if role not in ('dialogue','legacy'):return unicodedata.normalize('NFKC',text)
     source=fragment_input(text,role)
     # Normalización lingüística de compuestos y de un modismo de fantasía,
     # sólo en narración; nunca sustituir valores ni comandos.
@@ -263,3 +296,33 @@ def retry_input(text,role):
 
 def repair_candidate(src,value,role,alias=False):
     return fragment_output(src,repair_names(src,repair_anchors(src,value),alias),role)
+
+def recovery_inputs(text,role):
+    """Variantes lingüísticas acotadas; nunca debilitar las comprobaciones."""
+    if JP_UNSAFE.search(text):return []
+    raw=model_names(text) if role in ('dialogue','legacy') else text
+    normalized=unicodedata.normalize('NFKC',raw)
+    compact=re.sub(r'(?<=[ぁ-ヿ一-鿿々]) +(?=[ぁ-ヿ一-鿿々])','',normalized)
+    seen={model_input(text,role),retry_input(text,role)}
+    out=[]
+    for value in (raw,normalized,compact):
+        if value and value not in seen:seen.add(value);out.append(value)
+    return out[:2]
+
+def fallback_clauses(text):
+    """Separar únicamente cláusulas naturales, fuera de comillas/paréntesis.
+    No publicar una oración incompleta como una traducción completa."""
+    if JP_UNSAFE.search(text) or len(text)<18 or len(text)>600:return []
+    start=0;stack=[];parts=[]
+    pairs={'（':'）','(':')','「':'」','『':'』','“':'”','【':'】'}
+    for i,c in enumerate(text):
+        if c=='"':
+            if stack and stack[-1]=='"':stack.pop()
+            else:stack.append('"')
+        elif c in pairs:stack.append(pairs[c])
+        elif stack and c==stack[-1]:stack.pop()
+        elif not stack and c in '、。！？' and 7<=len(text[start:i+1]) and len(text[i+1:].strip())>=7:
+            parts.append(text[start:i+1].strip());start=i+1
+    if not parts or stack:return []
+    parts.append(text[start:].strip())
+    return parts if 2<=len(parts)<=4 and all(JP.search(p) and len(p)>=7 for p in parts) else []

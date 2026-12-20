@@ -3,7 +3,7 @@ import re,json
 from pathlib import Path
 from memoria import Bank,JP,SPEAKER
 from regiones import UI
-from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value, context_parts, reflow_context, fragment_input, fragment_output, repair_anchors, model_input, retry_input, repair_candidate, dialogue_cache, annotated_names
+from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value, context_parts, reflow_context, fragment_input, fragment_output, repair_anchors, model_input, retry_input, repair_candidate, dialogue_cache, annotated_names, join_visible, numeric_signature, LINEBREAK
 
 LABELS={**UI,**{
  'config':'Ajustes','credits':'Créditos','locations':'Lugares','tasks':'Tareas','profiles':'Perfiles','history':'Historial',
@@ -156,7 +156,7 @@ def valid_visible(src,dst):
     if isinstance(dst,str) and (literal(src)==dst or literal(src,"choice")==dst):return True
     if not isinstance(dst,str) or not plain_visible(dst) or UNSAFE.search(dst) or quality_reason(src,dst):return False
     if src.casefold()==dst.casefold() or JP.search(dst):return False
-    if len(dst)>expansion_limit(src,45) or re.findall(r'\d+',src)!=re.findall(r'\d+',dst):return False
+    if len(dst)>expansion_limit(src,45) or numeric_signature(src)!=numeric_signature(dst):return False
     if re.search(r'(\b\w+\b)(?:\s+\1){3,}',dst,re.I):return False
     return True
 
@@ -171,9 +171,21 @@ def kanji_reading(text):
         try:_kanji=json.loads(Path(__file__).with_name('bakin_kanji.json').read_text('utf8'))
         except (OSError,ValueError):_kanji={}
     return ''.join(_kanji.get(c,c) for c in text)
+# En placas/encabezados, la edad no forma parte del nombre.
+NAME_AGE=re.compile(r'([ぁ-ヿ一-鿿々〆ヶー・]+[ 　]+[ぁ-ヿ一-鿿々〆ヶー・]+)[ 　]*[（(][ 　]*([0-9０-９]{1,3})[ 　]*[）)]')
+def name_age(text):return NAME_AGE.fullmatch(text.strip())
+def presentation_role(role,text):
+    if role=="layout" and name_age(text):return "name"
+    if role=="layout" and JP.search(text) and (len(text)>=28 and bool(list(annotated_names(text))) or len(text)>=16 and len(LINEBREAK.split(text))>1):return "dialogue"
+    return role
 def romaji(text):
     global _reader
     if not JP.search(text):return text
+    age=name_age(text)
+    if age:
+        name=romaji(age[1])
+        if not JP.search(name):return name+' ('+age[2].translate(DIGITS)+')'
+        return text
     if text.strip()=='主人公':return 'Protagonista'
     annotated=list(annotated_names(text.strip()))
     if len(annotated)==1 and annotated[0][0].group()==text.strip():return annotated[0][1]
@@ -206,6 +218,7 @@ def romaji(text):
 
 class BakinBank(Bank):
     def segments(self,role,text):
+        role=presentation_role(role,text)
         if literal(text,role):return [(role,text)]
         area=area_name(text,role)
         if area:return [(role,area)]
@@ -216,6 +229,7 @@ class BakinBank(Bank):
         parts=split_text(text,role)
         if parts is None:return []
         parts=list(context_parts(parts,role))
+        self.remember_context(role,parts)
         if any(active and UNSAFE.search(t) and t.casefold() not in LABELS for active,_,t in parts):return []
         return [(role,t) for active,_,t in parts if active and plain_visible(t) and t.casefold() not in self.names and
           (t.casefold() in LABELS or JP.search(t) or ' ' in t or role in ('layout','glossary') or not re.fullmatch(r'[A-Z][a-z]+',t))]
@@ -274,11 +288,15 @@ class BakinBank(Bank):
                     if not accept(item,res,True):remaining.append(item)
                 if lang=="ja" and remaining:
                     for item,res in zip(remaining,translate(remaining,1)):
-                        if not accept(item,res):self.rejected.add(item);self.stats['rejected']+=1
+                        if not accept(item,res):
+                            value=self.recover(item,valid_visible)
+                            if value:self.save_recovery(item,value)
+                            else:self.rejected.add(item);self.stats['rejected']+=1
                 else:
                     for item in remaining:self.rejected.add(item);self.stats['rejected']+=1
             self.db.commit()
     def lookup(self,role,text):
+        role=presentation_role(role,text)
         fixed=literal(text,role)
         if fixed:return self.prior(role,text) or fixed
         area=area_name(text,role)
@@ -300,7 +318,7 @@ class BakinBank(Bank):
                 if localized is None:return text
                 out.append(localized)
             else:out.append(original)
-        v=''.join(out)
+        v=join_visible(out)
         if JP.search(text) and '主人公' in text:v=re.sub(r'(?<=Protagonista)(?=[¿¡A-Za-zÀ-ÿ])',', ',v)
         if [t for a,t in protected(text) if not a]!=[t for a,t in (protected(v) or []) if not a]:return text
         if len(v)>expansion_limit(text,50,10) or len(v)>4800:return text
