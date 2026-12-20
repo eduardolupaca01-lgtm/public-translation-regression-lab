@@ -3,7 +3,7 @@ import re,json
 from pathlib import Path
 from memoria import Bank,JP,SPEAKER
 from regiones import UI
-from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value, context_parts, reflow_context, fragment_input, fragment_output, repair_anchors
+from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value, context_parts, reflow_context, fragment_input, fragment_output, repair_anchors, model_input, retry_input, repair_candidate, dialogue_cache
 
 LABELS={**UI,**{
  'config':'Ajustes','credits':'Créditos','locations':'Lugares','tasks':'Tareas','profiles':'Perfiles','history':'Historial',
@@ -117,7 +117,7 @@ def visual_chunks(t):
         else:out.append((True,chunk))
     return out
 
-def split_text(text):
+def split_text(text,role="layout"):
     head=SPEAKER.match(text)
     prefix=head[0] if head and head[1] else ''
     parts=protected(text[len(prefix):])
@@ -135,7 +135,7 @@ def split_text(text):
         chunks=[t] if len(t)<=320 else re.split(r'(?<=[.!?。！？])(?=\s)',t)
         for ch in chunks:
             if not ch:continue
-            for active,part in visual_chunks(ch):
+            for active,part in ([(True,ch)] if role=="dialogue" and JP.search(ch) and len(ch.strip())>=9 and not (SPANISH.search(ch) and re.search(r"[A-Za-zÀ-ÿ]{2,}",ch)) else visual_chunks(ch)):
                 if not active:result.append((False,part));continue
                 before=part[:len(part)-len(part.lstrip())];after=part[len(part.rstrip()):]
                 if before:result.append((False,before))
@@ -211,7 +211,7 @@ class BakinBank(Bank):
         if role not in ('choice','dialogue','layout','glossary') or not 0<len(text)<=2400:return []
         if text.casefold() in ('no','normal') or not text.strip():return []
         if not JP.search(text) and text in self.outputs and text.casefold() not in LABELS and not self.db.execute('SELECT 1 FROM traduccion WHERE k=?',(self.key(role,text),)).fetchone():return []
-        parts=split_text(text)
+        parts=split_text(text,role)
         if parts is None:return []
         parts=list(context_parts(parts,role))
         if any(active and UNSAFE.search(t) and t.casefold() not in LABELS for active,_,t in parts):return []
@@ -238,7 +238,7 @@ class BakinBank(Bank):
         row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(*k),)).fetchone()
         canonical=canonical_text(text)
         if not row and canonical!=text:row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(role,canonical),)).fetchone()
-        if not row and role in ('layout','dialogue','glossary','choice') and fragment_input(text,role)==text and (JP.search(text) or len(text)>=72 and len(text.split())>=9):
+        if not row and role in ('layout','dialogue','glossary','choice') and not dialogue_cache(role,text) and (JP.search(text) or len(text)>=72 and len(text.split())>=9):
             alternate=tuple(r for r in ('layout','glossary','choice','dialogue') if r!=role) if JP.search(text) else (('layout',) if role=='dialogue' else ('dialogue',))
             for other in alternate:
                 row=self.db.execute('SELECT dst FROM traduccion WHERE k IN (?,?)',(self.key(other,text),self.key(other,canonical))).fetchone()
@@ -252,11 +252,11 @@ class BakinBank(Bank):
             batch=[t for t in items if bool(JP.search(t[1]))==(lang=='ja')]
             if not batch:continue
             m,src,dst,eos=self.load(lang)
-            def translate(rows,beam):
-                return m.translate_batch([src.encode(fragment_input(t,r) if lang=="ja" else t,out_type=str)+eos for r,t in rows],beam_size=beam,num_hypotheses=min(beam,3),max_decoding_length=480,no_repeat_ngram_size=3,repetition_penalty=1.10,max_batch_size=6)
+            def translate(rows,beam,alt=False):
+                return m.translate_batch([src.encode((retry_input(t,r) if alt else model_input(t,r)) if lang=="ja" else t,out_type=str)+eos for r,t in rows],beam_size=beam,num_hypotheses=min(beam,4),max_decoding_length=480,no_repeat_ngram_size=3,repetition_penalty=1.10,max_batch_size=6)
             failed=[]
-            def accept(item,result):
-                source=item[1];v=candidates(source,(fragment_output(source,repair_anchors(source,dst.decode(h).strip()),item[0]) if lang=="ja" else dst.decode(h).strip() for h in result.hypotheses),valid_visible,item[0])
+            def accept(item,result,alias=False):
+                source=item[1];v=candidates(source,(repair_candidate(source,dst.decode(h).strip(),item[0],alias) if lang=="ja" else dst.decode(h).strip() for h in result.hypotheses),valid_visible,item[0])
                 if not v:return False
                 self.stats['translated']+=1;self.known[item]=v;self.outputs.add(v)
                 self.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(self.key(*item),v))
@@ -267,8 +267,14 @@ class BakinBank(Bank):
             for item,res in zip(batch,translate(batch,3)):
                 if not accept(item,res):failed.append(item)
             if failed:
-                for item,res in zip(failed,translate(failed,1)):
-                    if not accept(item,res):self.rejected.add(item);self.stats['rejected']+=1
+                remaining=[]
+                for item,res in zip(failed,translate(failed,4 if lang=="ja" else 1,True)):
+                    if not accept(item,res,True):remaining.append(item)
+                if lang=="ja" and remaining:
+                    for item,res in zip(remaining,translate(remaining,1)):
+                        if not accept(item,res):self.rejected.add(item);self.stats['rejected']+=1
+                else:
+                    for item in remaining:self.rejected.add(item);self.stats['rejected']+=1
             self.db.commit()
     def lookup(self,role,text):
         fixed=literal(text,role)
@@ -276,7 +282,7 @@ class BakinBank(Bank):
         area=area_name(text,role)
         if area:return area_value(text,self.prior(role,area))
         if role=='name':return self.prior(role,text) or text
-        parts=split_text(text);keys=set(self.segments(role,text))
+        parts=split_text(text,role);keys=set(self.segments(role,text))
         if not parts:return text
         parts=list(context_parts(parts,role))
         if any(active and UNSAFE.search(t) and t.casefold() not in LABELS for active,_,t in parts):return text
@@ -286,10 +292,8 @@ class BakinBank(Bank):
             if active and (role,t) in keys:
                 dst=self.prior(role,t)
                 if not dst:
-                    # No publicar un diálogo japonés parcialmente traducido.
-                    if role=='dialogue' and JP.search(text):return text
                     if (role,t) not in self.rejected:return text
-                    dst=t
+                    out.append(original);continue
                 localized=reflow_context(original,t,dst)
                 if localized is None:return text
                 out.append(localized)

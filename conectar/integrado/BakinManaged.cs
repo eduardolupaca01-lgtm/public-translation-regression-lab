@@ -122,12 +122,12 @@ namespace IA.Bakin {
     static bool PlainCache(string s){return !String.IsNullOrWhiteSpace(s)&&s.Length<=2400&&s.IndexOfAny(new[]{'\\','[',']','{','}','<','>','%','$','\0'})<0;}
     static bool JaFragment(string role,string text){
       if(role!="dialogue"||String.IsNullOrEmpty(text))return false;
-      string q=text.Trim();return q.Length>=8&&q.Length<=800&&Japanese(q)&&q.IndexOfAny(new[]{'\\','[',']','{','}','<','>','%','$','@','=','|','^','\0','\r','\n','\t'})<0&&
-        System.Text.RegularExpressions.Regex.IsMatch(q,@"(?:では|には|とは|へは|から|ので|けれど|けど|ため|より|まで|ながら|が|を|に|へ|と|や|の|も|は|て|し|、)$");
+      string q=text.Trim();return Japanese(q)&&(q.Length>=12||(q.Length>=8&&q.Length<=800&&q.IndexOfAny(new[]{'\\','[',']','{','}','<','>','%','$','@','=','|','^','\0','\r','\n','\t'})<0&&
+        System.Text.RegularExpressions.Regex.IsMatch(q,@"(?:では|には|とは|へは|から|ので|けれど|けど|ため|より|まで|ながら|が|を|に|へ|と|や|の|も|は|て|し|、)$")));
     }
     static string HashKey(string role,string text){
       using(var sha=System.Security.Cryptography.SHA256.Create()){
-        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes((JaFragment(role,text)?"n3/opus-4.7-fragment/":"n3/opus-4.6/")+role+"\0"+text))).Replace("-","").ToLowerInvariant();
+        return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes((JaFragment(role,text)?"n3/opus-4.8-dialogue/":"n3/opus-4.6/")+role+"\0"+text))).Replace("-","").ToLowerInvariant();
       }
     }
     string Cached(string role,string src){
@@ -470,7 +470,7 @@ namespace IA.Bakin {
         var item=new Campo{Slot=owner,Direct=f,Id=id,Kind=kind,Source=s};
         fs[f]=item;fields.Add(id,item);
         if(kind=="layout")layoutFields++;else if(kind=="glossary")glossaryFields++;else descriptions++;
-        b.Append(kind=="glossary"?"P\t":"Q\t").Append(id).Append('\t').Append(kind=="description"?"layout":kind).Append('\t').Append(Enc(s)).Append('\n');
+        b.Append(kind=="glossary"?"P\t":"Q\t").Append(id).Append('\t').Append(kind=="description"?"dialogue":kind).Append('\t').Append(Enc(s)).Append('\n');
     }
     void ReadMenuItems(IEnumerable roots,StringBuilder b){
         if(roots==null||menuType==null)return;

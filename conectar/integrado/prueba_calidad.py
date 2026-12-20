@@ -3,7 +3,7 @@ import sys,tempfile
 from pathlib import Path
 from collections import defaultdict
 sys.path.insert(0,str(Path.cwd()/'worker'))
-from calidad_ja import literal,quality_reason,context_input,fragment_input,reflow_context,repair_anchors
+from calidad_ja import literal,quality_reason,context_input,fragment_input,reflow_context,repair_anchors,model_input,retry_input,repair_candidate,dialogue_cache
 from IATraductora import NeuralOPUS,native_quality_reason
 from memoria import Bank
 from bakin_texto import BakinBank
@@ -28,7 +28,7 @@ assert repair_anchors('公式ホームページと他のサイト','La página w
 assert not quality_reason('笑いと拍手','(Risas) (Aplausos)')
 phrase='また、公式ホームページでは'
 message=phrase+'\n最新情報を確認できます。'
-joined=phrase+'最新情報を確認できます。'
+joined=phrase+' 最新情報を確認できます。'
 assert fragment_input(phrase,'legacy')==phrase+'。'
 assert context_input(message)==joined
 assert context_input('こんにちは。\n次の部屋へ行こう。')=='こんにちは。\n次の部屋へ行こう。'
@@ -36,6 +36,15 @@ assert context_input(r'\v[1]また、公式ホームページでは\n最新情�
 engine._translate_many_original=lambda lang,texts: ['También en la página web oficial.' if x==phrase+'。' else 'En el sitio web oficial puedes consultar las novedades.' for x in texts]
 a=engine.translate_many('ja',[phrase,message])
 assert a[0]=='También en la página web oficial' and a[1].count('\n')==1 and 'oficial' in a[1]
+annotated='最近の話題は隣の部屋に住む "山田（やまだ） タロウ"と仲良くなったこと'
+assert 'Yamada Tarou' in model_input(annotated,'dialogue')
+assert '"Yamada"' in retry_input(annotated,'dialogue')
+assert repair_candidate(annotated,'Nos hicimos amigos de "Yamada".','dialogue',True)=='Nos hicimos amigos de "Yamada Tarou"'
+assert quality_reason(annotated,'Nos hicimos amigos de otra persona.','dialogue')
+assert dialogue_cache('dialogue',annotated)
+assert not dialogue_cache('choice',annotated)
+assert quality_reason('探索の進行度が上昇します','La exploración continúa.','dialogue')
+assert fragment_input('探索の進行度が上昇します','dialogue').endswith('。')
 assert literal(r'\v[夜]') is None and literal('夜','name') is None
 for kind in (Bank,BakinBank):
     with tempfile.TemporaryDirectory() as tmp:
@@ -51,11 +60,13 @@ for kind in (Bank,BakinBank):
         assert bank.segments('dialogue',message)==[('dialogue',joined)]
         bank.known[('dialogue',joined)]='En el sitio web oficial puedes consultar las novedades.'
         assert bank.lookup('dialogue',message).count('\n')==1
-        # Al fallar una frase, no publicar un diálogo mitad japonés mitad español.
+        # Un rechazo no debe borrar una oración independiente ya traducida.
         failed='今日は図書館へ行く。';other='明日も学校へ行く。'
-        bank.known[('dialogue',failed)]=None;bank.rejected.add(('dialogue',failed))
+        bank.known[('dialogue',failed)]=None
         bank.known[('dialogue',other)]='Mañana también iré a la escuela.'
         assert bank.lookup('dialogue',failed+'\n'+other)==failed+'\n'+other
+        bank.rejected.add(('dialogue',failed))
+        assert bank.lookup('dialogue',failed+'\n'+other)==failed+'\nMañana también iré a la escuela.'
         assert not bank.models
         bank.close()
 print("REGRESION_JA_COMUN_OPUS_WOLF_BAKIN_JS_OK",flush=True)

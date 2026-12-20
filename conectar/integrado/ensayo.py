@@ -1,6 +1,6 @@
 """Datos neutrales, un solo juego de prueba, y F10 cerrado por defecto."""
 from pathlib import Path
-import os,sys,subprocess,json,time,struct,hashlib
+import os,sys,subprocess,json,time,struct,hashlib,re
 from wolf_text import Resource
 from regiones import Locale
 def u(n):return struct.pack('<I',n)
@@ -131,7 +131,7 @@ def test_managed(tool):
                ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',('choice','やめる'):'Para.',
                ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?',('name','山田 太郎'):'Yamada Tarou',
                ('layout','攻撃＋50'):'Ataque+50',('layout','　命中＋45'):' Precisión+45'}
-        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('エリア[平原]へ','Ir a zona [Llanura]')])+'C\t'+b64('やめる')+'\t'+b64('Cancelar')+'\n',encoding='ascii')
+        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256((('n3/opus-4.8-dialogue/' if r=='dialogue' and len(src.strip())>=12 and __import__('re').search(r'[ぁ-ヿ一-鿿]',src) else 'n3/opus-4.6/')+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('エリア[平原]へ','Ir a zona [Llanura]')])+'C\t'+b64('やめる')+'\t'+b64('Cancelar')+'\n',encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
         ver=path/'Version.cs';ver.write_text('[assembly:System.Reflection.AssemblyVersion("1.13.0.0")]',encoding='ascii')
@@ -252,11 +252,19 @@ def test_bakin_text(root):
             fragment="また、公式ホームページでは"
             paragraph=fragment+"\n最新情報を確認できます。"
             grouped=b.segments("dialogue",paragraph)
-            assert grouped==[("dialogue",fragment+"最新情報を確認できます。")]
+            assert grouped==[("dialogue",fragment+" 最新情報を確認できます。")]
             b.infer(b.segments("dialogue",fragment)+grouped)
             for src in (fragment,paragraph):
                 tr=b.lookup("dialogue",src)
                 assert tr!=src and not JP.search(tr) and "oficial" in tr and tr.count("\n")==src.count("\n"),(src,tr)
+            # Regresión de párrafo real, sin texto del juego de terceros.
+            real=['最近の話題は隣の部屋に住む\n"山田（やまだ） タロウ"と仲良くなったこと','探索を続けると\nクエストの進行度が上昇します']
+            for source in real:
+                b.infer(b.segments('dialogue',source))
+                result=b.lookup('dialogue',source)
+                assert result!=source and not JP.search(result) and result.count('\n')==source.count('\n'),(source,result)
+            assert 'Yamada Tarou' in b.lookup('dialogue',real[0])
+            assert re.search(r'progres|avance|grado|nivel',b.lookup('dialogue',real[1]),re.I)
             print("BAKIN_FORMATO_NOMBRES_VARIABLES_MENU_OPUS_OK",flush=True)
         finally:b.close()
 

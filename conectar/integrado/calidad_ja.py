@@ -19,7 +19,7 @@ LABELS_JA = {
     '攻撃力':'Ataque', '防御力':'Defensa', '魔力':'Magia', '素早さ':'Agilidad',
     '命中率':'Precisión', '回避率':'Evasión', '必殺率':'Crítico',
     'アイテム':'Objetos', '装備':'Equipo', 'スキル':'Habilidades',
-    'ステータス':'Estado', 'コマンド':'Comandos', '購入':'Comprar', '売却':'Vender',
+    'ステータス':'Estado', 'クエスト':'Misión', 'コマンド':'Comandos', '購入':'Comprar', '売却':'Vender',
     '火':'Fuego', '水':'Agua', '風':'Viento', '土':'Tierra', '光':'Luz', '闇':'Oscuridad',
     '毒':'Veneno', '麻痺':'Parálisis', '睡眠':'Sueño', '混乱':'Confusión', '死亡':'Muerte',
     '戦闘不能':'Fuera de combate', '回復':'Curación', '耐性':'Resistencia', '弱点':'Debilidad',
@@ -64,6 +64,7 @@ def quality_reason(src,dst,role=''):
     if re.search(r'\bD[uú]nedain\b',dst,re.I) and not re.search(r'ド[ゥウュ]ー?ネダ[イィ]ン|D[uú]nedain',src,re.I):return 'IA_QUALITY_JA_INVENTED_ENTITY'
     for anchor,*required in ANCHORS:
         if anchor.search(src) and not all(pattern.search(dst) for pattern in required):return 'IA_QUALITY_JA_MISSING_ANCHOR'
+    if role in ('dialogue','legacy') and any(not re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',dst,re.I) for _,name,_ in annotated_names(src)):return 'IA_QUALITY_JA_NAME_READING'
     expected=literal(src,role)
     if expected and expected.strip().casefold()!=dst.strip().casefold():return 'IA_QUALITY_JA_LITERAL'
     if re.fullmatch(r'[\s(（\[]*(?:risas?|aplausos?|jajaja)[\s.!…）)\]]*',dst,re.I) and not re.search(r'笑|拍手|喝采|パチパチ|ぱちぱち|ハハ|フフ|へへ|[wｗ]{2,}',src):
@@ -89,7 +90,10 @@ def fragment_input(text,role='dialogue'):
     """Añade cierre sintáctico al modelo, no al texto del juego."""
     if role not in ('dialogue','legacy') or not isinstance(text,str):return text
     q=text.strip()
-    if len(q)<8 or not JP.search(q) or len(q)>800 or JP_UNSAFE.search(q) or ENDS_SENTENCE.search(q) or not INCOMPLETE.search(q):return text
+    if len(q)<8 or not JP.search(q) or len(q)>800 or JP_UNSAFE.search(q) or ENDS_SENTENCE.search(q):return text
+    # No convertir etiquetas o nombres cortos en frases; completar narración,
+    # incluso cuando el verbo final no lleva puntuación en el juego.
+    if len(q)<12 and not INCOMPLETE.search(q):return text
     return q.rstrip('、')+'。'
 
 def fragment_output(src,dst,role='dialogue'):
@@ -112,7 +116,7 @@ def context_parts(parts,role):
         active,src=parts[i];j=i;key=src
         if active and role=='dialogue':
             while j+2<len(parts) and not parts[j+1][0] and LINEBREAK.fullmatch(parts[j+1][1]) and parts[j+2][0] and can_join(parts[j][1],parts[j+2][1]) and len(key)+len(parts[j+2][1])<=600:
-                src+=parts[j+1][1]+parts[j+2][1];key+=parts[j+2][1];j+=2
+                src+=parts[j+1][1]+parts[j+2][1];key+=" "+parts[j+2][1];j+=2
         yield active,src,key
         i=j+1
 
@@ -121,7 +125,7 @@ def context_input(text,role='legacy'):
     if role not in ('dialogue','legacy') or not isinstance(text,str) or len(text)>600:return text
     parts=LINEBREAK.split(text)
     if len(parts)>=2 and all(can_join(a,b) for a,b in zip(parts,parts[1:])):
-        return ''.join(parts)
+        return ' '.join(parts)
     return text
 
 def reflow_context(src,key,dst):
@@ -150,6 +154,9 @@ STAGE_ONLY = re.compile(r'^[\s(\[（【「『]*(?:(?:risas?|aplausos?|ovaci[oó]
 STAGE_JA = re.compile(r'笑|わら|拍手|喝采|パチパチ|ぱちぱち|ハハ|フフ|へへ|ふふ|はは|ハッ|フッ|[wｗ]{2,}|音楽|無音|沈黙|静寂')
 ANCHORS = (
     (re.compile(r'公式(?:の)?(?:ホームページ|ウェブサイト|サイト)'), re.compile(r'oficial',re.I), re.compile(r'p[aá]gina|sitio|web|portal',re.I)),
+    (re.compile(r'進行度'), re.compile(r'progres|avance|grado|nivel',re.I)),
+    (re.compile(r'怪異の手にかかる'), re.compile(r'sobrenatural|monstru|criatura|entidad|aparici[oó]n|esp[ií]ritu',re.I)),
+    (re.compile(r'上昇(?:します|する|した|して|しない)'), re.compile(r'aument|sub[ei]|increment|crec|elev|ascend|alza',re.I)),
     (re.compile(r'近しい関係|親しい関係|親密な関係'), re.compile(r'cercan|relaci[oó]n|v[ií]nculo|estrech|intim|pr[oó]xim|allegad',re.I)),
 )
 def target_noise(dst):
@@ -168,3 +175,90 @@ def repair_anchors(src,dst):
             plural=bool(re.match(r'(?:p[aá]ginas|sitios|portales|webs)\b',word,re.I))
             return dst[:m.end()]+(' oficiales' if plural else ' oficial')+dst[m.end():]
     return dst
+
+# Lectura explícita en el texto: no confundir paréntesis de furigana con UI.
+READING = re.compile(r'([一-鿿々]{1,12})[（(]([ぁ-ゖァ-ヺー]{1,20})[）)](?:[ 　]+([ァ-ヺー]{2,16}))?')
+_KANA_ROWS = (
+    ('あいうえお','a i u e o'),('かきくけこ','ka ki ku ke ko'),('がぎぐげご','ga gi gu ge go'),
+    ('さしすせそ','sa shi su se so'),('ざじずぜぞ','za ji zu ze zo'),('たちつてと','ta chi tsu te to'),
+    ('だぢづでど','da ji zu de do'),('なにぬねの','na ni nu ne no'),('はひふへほ','ha hi fu he ho'),
+    ('ばびぶべぼ','ba bi bu be bo'),('ぱぴぷぺぽ','pa pi pu pe po'),('まみむめも','ma mi mu me mo'),
+    ('やゆよ','ya yu yo'),('らりるれろ','ra ri ru re ro'),('わをん','wa o n'),
+    ('ぁぃぅぇぉ','a i u e o'),('ゔ','vu'))
+_KANA = {k:v for ks,vs in _KANA_ROWS for k,v in zip(ks,vs.split())}
+def kana_romaji(s):
+    s=''.join(chr(ord(c)-96) if 'ァ'<=c<='ヶ' else c for c in s)
+    out=[];geminate=False;i=0
+    while i<len(s):
+        c=s[i];i+=1
+        if c=='っ':geminate=True;continue
+        if c=='ー':
+            if not out or out[-1][-1:] not in 'aeiou':return None
+            out.append(out[-1][-1]);continue
+        v=_KANA.get(c)
+        if not v:return None
+        if i<len(s) and s[i] in 'ゃゅょ' and v.endswith('i'):
+            end={'ゃ':'a','ゅ':'u','ょ':'o'}[s[i]];i+=1
+            v=(v[:-1] if v in ('shi','chi','ji') else v[:-1]+'y')+end
+        if geminate:
+            v=('t' if v.startswith('ch') else v[0])+v;geminate=False
+        out.append(v)
+    return ''.join(out).capitalize() if out and not geminate else None
+
+def annotated_names(text):
+    for m in READING.finditer(text):
+        surname=kana_romaji(m[2]);given=kana_romaji(m[3]) if m[3] else None
+        if surname and (not m[3] or given):
+            yield m,surname+(' '+given if given else ''),given
+
+def model_names(text,alias=False):
+    for m,name,given in reversed(list(annotated_names(text))):
+        replacement=name.split(' ')[0] if alias and given else name
+        text=text[:m.start()]+replacement+text[m.end():]
+    return text
+
+def repair_names(src,dst,alias=False):
+    # La lectura del autor, no una suposición de OPUS, tiene prioridad.
+    for mark,name,given in annotated_names(src):
+        full=re.compile(r'(?<!\w)'+re.escape(name)+r'(?!\w)',re.I)
+        if not full.search(dst) and given:
+            if alias:
+                found=list(re.finditer(r'(?<!\w)'+re.escape(name.split(' ')[0])+r'(?!\w)',dst,re.I))
+            else:
+                found=list(re.finditer(r'(?<!\w)'+re.escape(given)+r'(?!\w)',dst,re.I))
+            if len(found)==1:
+                m=found[0];at=m.start()
+                if not alias:
+                    prior=re.search(r'([A-Z][a-z]+)\s+$',dst[:at])
+                    if prior:
+                        from difflib import SequenceMatcher
+                        if SequenceMatcher(None,prior[1].casefold(),name.split(' ')[0].casefold()).ratio()>=0.55:at=prior.start()
+                dst=dst[:at]+name+dst[m.end():]
+        # Conservar comillas explícitas de un nombre anotado sin inventar otras.
+        if mark.start()>0 and mark.end()<len(src) and src[mark.start()-1]==src[mark.end()]=='"' and '"' not in dst:
+            found=list(full.finditer(dst))
+            if len(found)==1:
+                m=found[0];dst=dst[:m.start()]+'"'+name+'"'+dst[m.end():]
+    return dst
+
+def dialogue_cache(role,text):
+    return role=='dialogue' and bool(JP.search(text)) and (len(text.strip())>=12 or fragment_input(text,role)!=text)
+
+def model_input(text,role):
+    if role not in ('dialogue','legacy'):return text
+    source=fragment_input(text,role)
+    # Normalización lingüística de compuestos y de un modismo de fantasía,
+    # sólo en narración; nunca sustituir valores ni comandos.
+    if len(source)>=12 and not JP_UNSAFE.search(source):
+        source=re.sub(r'(?<=[一-鿿])進行度', 'の進行度',source)
+        source=source.replace('怪異の手にかかる','超自然的な存在に襲われる').replace('クエスト','任務')
+    return model_names(source)
+
+def retry_input(text,role):
+    # Cambiar únicamente separadores japoneses, nunca espacios de nombres latinos.
+    prepared=model_names(text,True) if role in ('dialogue','legacy') else text
+    compact=re.sub(r'(?<=[ぁ-ヿ一-鿿々）]) +(?=[ぁ-ヿ一-鿿々「（])','',prepared)
+    return model_input(compact,role)
+
+def repair_candidate(src,value,role,alias=False):
+    return fragment_output(src,repair_names(src,repair_anchors(src,value),alias),role)

@@ -2,7 +2,7 @@
 import hashlib,json,re,sqlite3
 from pathlib import Path
 from regiones import UI
-from calidad_ja import JP,literal,quality_reason,candidates,area_name,area_value,context_parts,reflow_context,fragment_input,fragment_output,repair_anchors
+from calidad_ja import JP,literal,quality_reason,candidates,area_name,area_value,context_parts,reflow_context,fragment_input,fragment_output,repair_anchors,model_input,retry_input,repair_candidate,dialogue_cache
 CONTROL=re.compile(r'(\r\n|[\r\n]|\\(?:[a-zA-Z]{1,12}\[[0-9,+\- :]{1,36}\]|[.!|><^]|E(?![A-Za-z[]))|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|@[0-9]+(?=\r?\n))')
 SPEAKER=re.compile(r"^(?:\[([A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{1,35})\][ \t]*\r?\n|([A-Z][a-zA-Z'-]{1,20}(?: [A-Z][a-zA-Z'-]{1,20})?)(?:\s*:\s+|\s+\(\s*))")
 BAD=re.compile(r'[\\/\[\]{}$%<>_@#=|;^\x60\x00-\x1f]|\w+\.\w{2,5}\b|[A-Za-z0-9_]\(|\b(?:https?|data|file):|\b(?:function|var|const|let|return|import|class|eval|goto|switch|call|script|cmd)\s+[a-zA-Z_]\w*',re.I)
@@ -42,7 +42,7 @@ class Bank:
         self.stats['ready']=True;self.stats['state']='ready'
         return self.models[lang]
     def key(self,role,text):
-        prefix='n3/opus-4.7-fragment/' if fragment_input(text,role)!=text else 'n3/opus-4.6/'
+        prefix='n3/opus-4.8-dialogue/' if dialogue_cache(role,text) else 'n3/opus-4.6/'
         return hashlib.sha256((prefix+role+'\0'+text).encode()).hexdigest()
     def segments(self,role,text):
         if role in ('choice','dialogue') and literal(text,role):return [(role,text)]
@@ -69,15 +69,20 @@ class Bank:
             batch=[t for t in items if bool(JP.search(t[1]))==(lang=='ja')]
             if not batch:continue
             m,src,dst,eos=self.load(lang)
-            inputs=[src.encode(fragment_input(t,r) if lang=="ja" else t,out_type=str)+eos for r,t in batch]
-            results=m.translate_batch(inputs,beam_size=3,num_hypotheses=3,max_decoding_length=192,no_repeat_ngram_size=3,repetition_penalty=1.12,max_batch_size=6)
-            for item,result in zip(batch,results):
-                t=item[1];value=candidates(t,(fragment_output(t,repair_anchors(t,dst.decode(h).strip()),item[0]) if lang=="ja" else dst.decode(h).strip() for h in result.hypotheses),allowed,item[0])
-                if not value:
-                    self.rejected.add(item);self.stats['rejected']+=1;continue
+            inputs=[src.encode(model_input(t,r) if lang=="ja" else t,out_type=str)+eos for r,t in batch]
+            results=m.translate_batch(inputs,beam_size=3,num_hypotheses=3,max_decoding_length=480 if lang=="ja" else 192,no_repeat_ngram_size=3,repetition_penalty=1.12,max_batch_size=6)
+            def accept(item,result,alias=False):
+                t=item[1];value=candidates(t,(repair_candidate(t,dst.decode(h).strip(),item[0],alias) if lang=="ja" else dst.decode(h).strip() for h in result.hypotheses),allowed,item[0])
+                if not value:return False
                 self.stats['translated']+=1
                 self.known[item]=value;self.outputs.add(value)
                 self.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(self.key(*item),value))
+                return True
+            failed=[item for item,result in zip(batch,results) if not accept(item,result)]
+            if lang=="ja" and failed:
+                results=m.translate_batch([src.encode(retry_input(t,r),out_type=str)+eos for r,t in failed],beam_size=4,num_hypotheses=4,max_decoding_length=480,no_repeat_ngram_size=3,repetition_penalty=1.10,max_batch_size=6)
+                failed=[item for item,result in zip(failed,results) if not accept(item,result,True)]
+            for item in failed:self.rejected.add(item);self.stats['rejected']+=1
             self.db.commit()
     def lookup(self,role,text):
         fixed=literal(text,role)
@@ -90,7 +95,9 @@ class Bank:
         for active,original,t in context_parts(pieces(text),role):
             if active and (role,t) in keys:
                 target=self.prior(role,t)
-                if not target:return text
+                if not target:
+                    if role!="dialogue" or not JP.search(text) or (role,t) not in self.rejected:return text
+                    out.append(original);continue
                 localized=reflow_context(original,t,target)
                 if localized is None:return text
                 out.append(localized)

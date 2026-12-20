@@ -4,8 +4,8 @@ from pathlib import Path
 from collections import deque,defaultdict
 from wolf_text import Resource
 from regiones import Locale,Visible
-from memoria import Bank,SPEAKER
-from bakin_texto import BakinBank,LABELS,JP
+from memoria import Bank,SPEAKER,pieces
+from bakin_texto import BakinBank,LABELS,JP,protected
 from calidad_ja import CHOICE_JA,target_noise
 from bakin_dic import DictionarySession
 from bakin_inicio import Activation, recognize
@@ -280,6 +280,11 @@ class Adapter:
         if target==item[1]:
             self.worker['unresolved_'+item[0]]=self.worker.get('unresolved_'+item[0],0)+1
             if k not in self.foreground_ids:return
+        elif item[0]=='dialogue' and JP.search(item[1]):
+            visible_parts=(protected(target) or []) if self.slug=='Bakin' else list(pieces(target))
+            if any(active and JP.search(value) for active,value in visible_parts):
+                self.worker['partial_dialogues']=self.worker.get('partial_dialogues',0)+1
+                self.worker['unresolved_dialogue']=self.worker.get('unresolved_dialogue',0)+1
         with (self.exchange/'answers').open('ab') as f:
             f.write((str(k)+'\t'+encode(item[1])+'\t'+encode(target)+'\n').encode('ascii'))
         self.issued.add(k)
