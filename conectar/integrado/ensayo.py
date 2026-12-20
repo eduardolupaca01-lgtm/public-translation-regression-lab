@@ -95,7 +95,13 @@ def test_managed(tool):
         side=path/'local';side.mkdir()
         exchange=path/'exchange';exchange.mkdir()
         (exchange/'ia-session-v3').touch()
-        exe=data/'bakinplayer.exe';launcher=game/'Launcher.exe'
+        import shutil
+        shutil.copyfile(here/'IA.Bakin.Harmony.dll',exchange/'IA.Bakin.Harmony.dll')
+        def b64(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
+        cache={('dialogue','The bus leaves at noon.'):'El autobús sale al mediodía.',
+               ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín'}
+        (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256(('n3/opus-4.6/'+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items()),encoding='ascii')
+        exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
         subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(common),str(here/'BakinCommonPrueba.cs')],check=True)
         subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(engine),'/r:'+str(common),str(here/'BakinEnginePrueba.cs')],check=True)
@@ -118,7 +124,7 @@ def test_managed(tool):
             'The next station is near the bridge.':'La próxima estación está cerca del puente.',
             'The librarian knows all the old stories of the town.':'El bibliotecario conoce todas las historias antiguas del pueblo.',
             'The library opens every morning and has books about the local history and the nearby mountains.':'La biblioteca abre cada mañana y tiene libros sobre la historia local y las montañas cercanas.',
-            'Shared control':'Control compartido'}
+            'Shared control':'Control compartido','The next ferry leaves at sunset.':'El próximo ferry sale al atardecer.','Visit the library':'Visitar la biblioteca'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
         rows=set();acks=set();sent=set();unchanged=set();visualacks=set();ahead=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
@@ -129,9 +135,10 @@ def test_managed(tool):
                     activation.restore_config();restored=True
                     assert cfgpath.read_bytes()==cfg
                 if (path/'requests').is_file():
-                    for line in (path/'requests').read_text('ascii').splitlines():
+                    allrows=(path/'requests').read_text('ascii')+'\n'+((path/'foreground-requests').read_text('ascii') if (path/'foreground-requests').is_file() else '')
+                    for line in allrows.splitlines():
                         a=line.split('\t')
-                        if len(a)==4 and a[0] in ('P','Q','V'):
+                        if len(a)==4 and a[0] in ('P','Q','V','F'):
                             k,role,src=a[1:];word=base64.b64decode(src).decode('utf8')
                             if word in trans or word not in trans.values():rows.add(word)
                             if a[0]=="P":ahead.add(word)
@@ -143,7 +150,7 @@ def test_managed(tool):
                         if len(a)==2 and a[0]=='VA':visualacks.add(a[1])
                 if p.poll() is not None:break
                 time.sleep(.1)
-            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-4 and "The next station is near the bridge." in ahead and visualacks and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),len(visualacks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
+            assert p.poll()==0 and rows==set(trans) and len(acks)==len(trans)-6 and "The next station is near the bridge." in ahead and visualacks and unchanged=={"No"} and (path/'result').is_file(),(p.poll(),rows,len(acks),len(visualacks),(path/'bridge-error').read_text() if (path/'bridge-error').is_file() else 'sin error', (path/'bridge-boot').read_text() if (path/'bridge-boot').is_file() else 'sin arranque', (path/'host-start').read_text() if (path/'host-start').is_file() else 'sin host')
             assert restored and (path/'bridge-contract').read_text()=='BASE_CATALOGO:common;SCRIPT:common'
             assert int((path/'bridge-attach').read_text())>=4 and 'PROG\t' in (path/'requests').read_text()
             print((path/'result').read_text(),flush=True)

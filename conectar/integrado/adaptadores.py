@@ -1,11 +1,11 @@
 """Sesiones separadas de la instalación original. Sin capturas ni entrada de teclado."""
-import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading
+import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3
 from pathlib import Path
 from collections import deque,defaultdict
 from wolf_text import Resource
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER
-from bakin_texto import BakinBank
+from bakin_texto import BakinBank,LABELS
 from bakin_dic import recognized,DictionarySession
 from bakin_inicio import Activation, LAUNCHER, CONFIG
 from bakin_espacio import cleanup
@@ -76,7 +76,7 @@ class Adapter:
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
         self.copy=side/'juego';self.procgame=game;self.bridge=False
         self.docs={};self.ready={};self.slots=defaultdict(list)
-        self.answers={};self.read=0;self.urgent=deque();self.priority=deque();self.visible=deque();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
+        self.answers={};self.read=0;self.read_foreground=0;self.high_requested=set();self.urgent=deque();self.priority=deque();self.visible=deque();self.foreground=deque();self.foreground_ids=set();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
         self.bank=None;self.dictionary=None;self.activation=None
         self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
     def prepare(self):
@@ -119,6 +119,31 @@ class Adapter:
         if self.slug=='JavaScript':
             self.bridge=nw_setup(self.home,self.copy,Path(__file__).with_name('nativo.js'))
         self.procgame=self.copy/self.game.name;self.worker.update(state='index')
+    def prepare_presentation(self):
+        # Snapshot efímero de las claves de memoria existentes, sin modificar la base.
+        # También permite que los menús básicos funcionen antes de arrancar OPUS.
+        if self.slug!='Bakin' or not self.activation:return
+        helper=Path(__file__).with_name('IA.Bakin.Harmony.dll')
+        if helper.is_file() and safe(helper) and helper.stat().st_size<=8<<20:
+            atom(self.exchange/'IA.Bakin.Harmony.dll',helper.read_bytes())
+        rows=[f'D\t{encode(k)}\t{encode(v)}\n' for k,v in LABELS.items()]
+        entries=0
+        db=self.side/('memoria-3-'+self.sha+'.sqlite')
+        try:
+            if db.is_file() and safe(db) and db.stat().st_size<=64<<20:
+                conn=sqlite3.connect(db.resolve().as_uri()+'?mode=ro',uri=True,timeout=.4)
+                try:
+                    for k,v in conn.execute('SELECT k,dst FROM traduccion LIMIT 100000'):
+                        if not isinstance(k,str) or not re.fullmatch('[0-9a-f]{64}',k) or not isinstance(v,str) or not 1<=len(v)<=2400 or '\0' in v:continue
+                        rows.append(f'K\t{k}\t{encode(v)}\n');entries+=1
+                finally:conn.close()
+        except (sqlite3.Error,OSError,ValueError):
+            self.worker['cache_export_error']='BAKIN_MEMORIA_LECTURA'
+        payload=''.join(rows).encode('ascii')
+        if len(payload)<=24<<20:
+            atom(self.exchange/'presentation-cache',payload)
+            self.worker['startup_cache']=entries
+        else:self.worker['cache_export_error']='BAKIN_MEMORIA_LIMITE'
     def index(self):
         total=0
         if self.slug=='Bakin':return
@@ -180,12 +205,15 @@ class Adapter:
                 self.worker['skipped']+=1;self.dirty.discard(target)
         self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
     def poll(self):
-        path=self.exchange/'requests'
+        if self.slug=='Bakin':self.poll_path('foreground-requests','read_foreground')
+        self.poll_path('requests','read')
+    def poll_path(self,name,offset):
+        path=self.exchange/name
         if not path.exists():return
         with path.open('rb') as f:
-            f.seek(self.read);block=f.read(512*1024)
+            f.seek(getattr(self,offset));block=f.read(512*1024)
         for line in block.split(b'\n')[:-1]:
-            self.read+=len(line)+1
+            setattr(self,offset,getattr(self,offset)+len(line)+1)
             try:
                 a=line.decode('ascii').split('\t')
                 if a==['READY']:
@@ -201,23 +229,30 @@ class Adapter:
                     self.live['native_visible']=sum(map(int,a[1:4]))
                 elif self.slug=='Bakin' and len(a)==7 and a[0]=='AHEAD' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(ahead_requests=int(a[1]),ahead_applied=int(a[2]),deferred_commands=int(a[3]),description_fields=int(a[4]),description_applied=int(a[5]),visible_early=int(a[6]))
+                elif self.slug=='Bakin' and len(a)==8 and a[0]=='PRE' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(pre_dialogues=int(a[1]),pre_choices=int(a[2]),pre_ui=int(a[3]),pre_misses=int(a[4]),pre_timeouts=int(a[5]),pre_cache_hits=int(a[6]),pre_runs=int(a[7]))
                 elif len(a)==2 and a[0]=='H' and a[1].isdigit():
                     k=int(a[1])
                     if k in self.waiting:self.priority.append(k)
-                elif len(a)==4 and a[0] in (('Q','P','V') if self.slug=='Bakin' else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
+                    elif 0<k<=1000000 and k not in self.answers and len(self.high_requested)<160000:self.high_requested.add(k)
+                elif len(a)==4 and a[0] in (('Q','P','V','F') if self.slug=='Bakin' else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
                     k=int(a[1]);item=(a[2],decode(a[3]))
                     if not 0<k<=1000000 or k in self.answers or len(self.answers)>160000:continue
                     self.answers[k]=item
-                    visual=a[0]=='V'
+                    visual=a[0] in ('V','F')
+                    if a[0]=='F':self.foreground_ids.add(k)
                     if visual:self.worker['visible_requests']=self.worker.get('visible_requests',0)+1
                     bucket={'choice':'choices','dialogue':'messages','layout':'layout_requests','glossary':'glossary_requests'}[a[2]]
                     if not visual:self.worker[bucket]=self.worker.get(bucket,0)+1
                     keys=self.bank.segments(*item)
-                    if not keys:self.worker['filtered']+=1;self.worker['filtered_'+a[2]]=self.worker.get('filtered_'+a[2],0)+1;continue
+                    if not keys:
+                        self.worker['filtered']+=1;self.worker['filtered_'+a[2]]=self.worker.get('filtered_'+a[2],0)+1
+                        if k in self.foreground_ids:self.reply(k)
+                        continue
                     if self.bank.lookup(*item)!=item[1]:self.reply(k)
                     else:
                         self.waiting.add(k)
-                        (self.visible if visual else self.priority if a[0]=='P' else self.layouts if self.slug=='Bakin' and item[0]=='layout' else self.urgent).append(k)
+                        (self.foreground if a[0]=='F' else self.visible if visual else self.priority if a[0]=='P' or k in self.high_requested else self.layouts if self.slug=='Bakin' and item[0]=='layout' else self.urgent).append(k)
                 elif len(a)==2 and a[0] in ('A','SKIP','VA'):
                     k=int(a[1])
                     if k not in self.issued:continue
@@ -232,7 +267,7 @@ class Adapter:
         item=self.answers[k];target=self.bank.lookup(*item)
         if target==item[1]:
             self.worker['unresolved_'+item[0]]=self.worker.get('unresolved_'+item[0],0)+1
-            return
+            if k not in self.foreground_ids:return
         with (self.exchange/'answers').open('ab') as f:
             f.write((str(k)+'\t'+encode(item[1])+'\t'+encode(target)+'\n').encode('ascii'))
         self.issued.add(k)
@@ -269,6 +304,8 @@ class Adapter:
                         if count.isdigit():self.worker['bridge_attachments']=int(count)
                     contract=self.exchange/'bridge-contract'
                     if contract.is_file() and safe(contract):self.worker['bridge_contract']=contract.read_text('utf8')[:100]
+                    hooks=self.exchange/'bridge-hooks'
+                    if hooks.is_file() and safe(hooks):self.worker['presentation_hooks']=hooks.read_text('utf8')[:350]
                     display_error=self.exchange/'bridge-display-error'
                     if display_error.is_file() and safe(display_error):self.worker['display_error']=display_error.read_text('utf8')[:100]
                     error=self.exchange/'bridge-error'
@@ -276,7 +313,7 @@ class Adapter:
                         self.worker['bridge_error']=error.read_text('utf8')[:100]
                 if warm and (time.monotonic()>=until or not self.pending):break
                 ids=[]
-                for queue in (self.visible,self.priority,self.urgent,self.layouts):
+                for queue in (self.foreground,self.visible,self.priority,self.urgent,self.layouts):
                     # No mezclar textos ya visibles con un lote largo de fondo.
                     if ids and self.slug=='Bakin':break
                     while queue and len(ids)<(3 if self.slug=='Bakin' and queue is self.visible else 6):

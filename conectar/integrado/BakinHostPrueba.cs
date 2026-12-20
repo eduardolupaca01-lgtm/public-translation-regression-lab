@@ -102,7 +102,21 @@ namespace PruebaHost {
        g.mapScene.exclusiveRunner=new Yukar.Engine.Runner(third);
      }
      if(changed&&thirdMsg.value=="Cierra la ventana."&&thirdChoice.value=="Espera aquí"){
-       if(++checks>20){if(Int32.Parse(File.ReadAllText(Path.Combine(folder,"bridge-attach")))<4)return 4;File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_ANTICIPO_CURSOR_SELECCION_PERFIL_Y_TRES_ESCENAS_OK");return 0;}
+       if(++checks>20){if(Int32.Parse(File.ReadAllText(Path.Combine(folder,"bridge-attach")))<4)return 4;var reader=new Yukar.Engine.MessageReader();
+           if(reader.ReadMessage("The bus leaves at noon.",null,400,1f,3,Guid.Empty,true)!=17||reader.LastMessage!="El autobús sale al mediodía.")return 11;
+           if(reader.ReadMessage("The next ferry leaves at sunset.",null,400,1f,3,Guid.Empty,true)!=17||reader.LastMessage!="El próximo ferry sale al atardecer.")return 12;
+           var labels=new[]{"Visit the museum","Visit the garden","Visit the library","Go back","Stay here"};
+           var enabled=new[]{true,true,false,true,true};
+           g.mapScene.controller.ShowChoices(labels,4,true,3,enabled);
+           var shown=g.mapScene.controller.LastChoices;
+           if(shown==null||shown.Length!=5||shown[0]!="Visitar el museo"||shown[1]!="Visitar el jardín"||shown[2]!="Visitar la biblioteca"||shown[3]!="Volver"||shown[4]!="Quedarse aquí"||labels[0]!="Visit the museum"||g.mapScene.controller.Selected!=3||!Object.ReferenceEquals(enabled,g.mapScene.controller.Enabled)||enabled[2])return 13;
+           var rr=new Yukar.Engine.ScriptRunner(third);if(!rr.Run())return 14;
+           g.askExitView=new Yukar.Engine.AskExitView();g.taskManager.Clear();
+           g.askExitView.Show();g.askExitView.Update();
+           if(g.askExitView.label.Current()!="¿Seguro que quieres salir del juego?"||g.askExitView.special.cached!="Sí")return 15;
+           string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
+           if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,SALIDA,MODAL;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
+           File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}
      }
      Thread.Sleep(15);
    }

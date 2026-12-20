@@ -35,7 +35,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v3.7',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v3.8',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -63,7 +63,8 @@ class Session:
             f"En recursos {l['resource_replacements']} · Opciones {l['resource_choices']}" if self.slug!='Bakin' else '',
             f"En motor {l['native_replacements']} · Opciones {l['native_choices']}",
             f"Menús {l.get('native_ui',0)} · Vista {l.get('native_visible',0)}" if self.slug=='Bakin' else '',
-            f"Anticipadas {w.get('ahead_applied',0)} · Tempranas {w.get('visible_early',0)}" if self.slug=='Bakin' else '',
+            f"Antes: {w.get('pre_dialogues',0)} diálogos · {w.get('pre_choices',0)} opciones" if self.slug=='Bakin' else '',
+            f"Caché inicial {w.get('startup_cache',0)} · Faltas {w.get('pre_misses',0)}" if self.slug=='Bakin' else '',
             f"Escenas {w.get('catalog_scripts',0)} · Leídas {w.get('catalog_scanned',0)}" if self.slug=='Bakin' else '',  
             w.get('bridge_error') or w['reason'] or l['last_error']) if t)
     def run(self,game,sha,warm,exchange):
@@ -85,6 +86,7 @@ class Session:
             env['IA_BAKIN_SESSION' if self.slug=='Bakin' else 'IA_JS_SESSION']=str(exchange)
             (exchange/'ia-session-v3').touch()
         if ad.activation:
+            ad.prepare_presentation()
             for k in ('APPDOMAIN_MANAGER_ASM','APPDOMAIN_MANAGER_TYPE','IA_BAKIN_SESSION'):env.pop(k,None)
             ad.activation.begin(exchange)
             self.worker['activation']='config_explicita'

@@ -119,6 +119,16 @@ jobs:
         working-directory: conectar/integrado
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          nuget install Lib.Harmony -Version 2.3.3 -Source https://api.nuget.org/v3/index.json -OutputDirectory "$env:RUNNER_TEMP/ia-nuget" -NonInteractive -DirectDownload -PackageSaveMode nupkg
+          $pkg = Join-Path "$env:RUNNER_TEMP/ia-nuget" "Lib.Harmony.2.3.3"
+          $nupkg = Get-ChildItem $pkg -Filter '*.nupkg' | Select-Object -First 1
+          if ($null -eq $nupkg) { throw "Harmony package missing" }
+          nuget verify -Signatures $nupkg.FullName
+          Copy-Item (Join-Path $pkg "lib/net452/0Harmony.dll") IA.Bakin.Harmony.dll
+          $license = Get-ChildItem $pkg -Recurse -File | Where-Object { $_.Name -match '^LICENSE(\.txt|\.md)?$' } | Select-Object -First 1
+          if ($null -ne $license) { Copy-Item $license.FullName IA.Bakin.Harmony.LICENSE.txt }
+          else { Invoke-WebRequest -Uri "https://raw.githubusercontent.com/pardeike/Harmony/master/LICENSE" -OutFile IA.Bakin.Harmony.LICENSE.txt }
+          Get-FileHash IA.Bakin.Harmony.dll
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
           $sdk = Join-Path ${env:ProgramFiles(x86)} "Microsoft SDKs/Windows"
           $sn = Get-ChildItem -Path $sdk -Filter sn.exe -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -169,7 +179,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
-          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
+          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Harmony.dll:." --add-data "IA.Bakin.Harmony.LICENSE.txt:." --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
           Write-Output "WORKER_BYTES=$((Get-Item dist/Lectura.exe).Length)"
       - name: Integrar en Servidor y validar el paquete y los lanzadores
         working-directory: servidor_v2
@@ -187,7 +197,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v3_7-x64
+          name: Servidor-20-Nativo-v3_8-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
