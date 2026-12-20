@@ -28,7 +28,7 @@ app.set(a+'allowBackup','false')
 app.set(a+'label','Conectar')
 app.set(a+'icon','@drawable/cn_marca')
 for perm in m.findall('uses-permission'):
-    if perm.get(a+'name').split('.')[-1] in ('INTERNET','WRITE_EXTERNAL_STORAGE','READ_EXTERNAL_STORAGE'):
+    if perm.get(a+'name').split('.')[-1] in ('WRITE_EXTERNAL_STORAGE','READ_EXTERNAL_STORAGE'):
         m.remove(perm)
 main=app.find('activity')
 main.set(a+'exported','false')
@@ -43,6 +43,7 @@ xml.write(p,encoding="utf-8")
 (root/'res/drawable/cn_marca.xml').write_text("""<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96"><path android:fillColor="#071B38" android:pathData="M0,0H96V96H0z"/><path android:fillColor="#62EBDB" android:pathData="M76,23L65,34A22,22 0,1 0,65 62L76,73A37,37 0,1 1,76 23"/><path android:fillColor="#478DFF" android:pathData="M45,35L66,48L45,61Z"/></vector>""")
 for file in src.glob('*.java'):shutil.copy(file,j/file.name)
 for file in j.rglob('*.java'):
+    if '/data/data/com.winlator/' in file.read_text():patch(file,'/data/data/com.winlator/','/data/data/pe.conectar.local/')
     if 'com.winlator.FileProvider' in file.read_text():patch(file,'com.winlator.FileProvider','pe.conectar.local.FileProvider')
 p=j/'xenvironment/RootFSInstaller.java'
 patch(p,'MainActivity activity','AppCompatActivity activity')
@@ -57,3 +58,7 @@ patch(p,'setContentView(R.layout.main_activity);','''if(!getIntent().getBooleanE
 shutil.copy('LICENSE',root/'assets/Winlator-LICENSE.txt')
 print('CONECTAR_LOCAL_ARM64')
 
+test=Path('app/src/androidTest/java/com/winlator')
+test.mkdir(exist_ok=True,parents=True)
+shutil.copy(src.parent/'qa/LocalTest.java',test/'LocalTest.java')
+patch(g,"minSdkVersion 26","minSdkVersion 26\n        testInstrumentationRunner 'com.winlator.LocalTest'")

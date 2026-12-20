@@ -61,7 +61,7 @@ final class Archivos {
    else Archive.readOpenFileNames(a,names,131072);
    long e; ByteBuffer b=ByteBuffer.allocateDirect(131072);
    while((e=Archive.readNextHeader(a))!=0){
-    String n=ruta(ArchiveEntry.pathnameUtf8(e));File f=dentro(dir,n);
+    String decoded=ArchiveEntry.pathnameUtf8(e);if(decoded==null)decoded=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(ArchiveEntry.pathname(e))).toString();String n=ruta(decoded);File f=dentro(dir,n);
     exige(seen.size()<120000&&seen.add(n.toLowerCase(Locale.ROOT)),"Ruta duplicada o demasiados archivos");
     exige(ArchiveEntry.symlink(e)==null&&ArchiveEntry.hardlink(e)==null,"No se aceptan enlaces");
     if(ArchiveEntry.filetype(e)==ArchiveEntry.AE_IFDIR){Files.createDirectories(f.toPath());continue;}
@@ -82,7 +82,8 @@ final class Archivos {
   return entries.get(0);
  }
  static boolean slot(String n){
-  return n.matches("(?i)(?:(?:game/)?(?:save|saves|savedata|save_data|www/save|data/save)/)?(?:save|file|slot|system|global|config|auto|quick|data|persistent|common|[0-9])[-a-z0-9_ .]{0,95}\\.(?:sav|save|rvdata2?|rpgsave|rmmzsave|rxdata|dat|lsd|slt)")
+  return n.matches("(?i)(?:(?:game/)?(?:save|saves|savedata|save_data|www/save|data/save)/)?(?:save|file|slot|global|auto|quick|persistent|common|[0-9])[-a-z0-9_ .]{0,95}\\.(?:sav|save|rvdata2?|rpgsave|rmmzsave|rxdata|lsd|slt)")
+      || n.matches("(?i)(?:save|savedata|data/save)/(?:save|file|slot|auto|quick)[-_0-9]{1,32}\\.dat")
       || n.matches("(?i)game/saves/(?:persistent|[-a-z0-9_ .]{1,100}\\.save)");
  }
  static void exporta(File root,OutputStream target,int motor)throws Exception{
