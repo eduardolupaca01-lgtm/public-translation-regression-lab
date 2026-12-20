@@ -167,7 +167,7 @@ def test_managed(tool):
             'The librarian knows all the old stories of the town.':'El bibliotecario conoce todas las historias antiguas del pueblo.',
             'The library opens every morning and has books about the local history and the nearby mountains.':'La biblioteca abre cada mañana y tiene libros sobre la historia local y las montañas cercanas.',
             'Shared control':'Control compartido','The next ferry leaves at sunset.':'El próximo ferry sale al atardecer.','Visit the library':'Visitar la biblioteca',
-            '明日は図書館へ行きます。':'Mañana iré a la biblioteca.', '公園へ行く':'Ir al parque','調査状況':'Estado de la investigación'}
+            '明日は図書館へ行きます。':'Mañana iré a la biblioteca.', '公園へ行く':'Ir al parque','調査状況':'Estado de investigación'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
         rows=set();acks=set();sent=set();unchanged=set();visualacks=set();ahead=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')

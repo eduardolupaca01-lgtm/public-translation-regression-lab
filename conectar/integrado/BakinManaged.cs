@@ -104,6 +104,7 @@ namespace IA.Bakin {
     readonly ConcurrentDictionary<string,DrawObservation> drawObserved=new ConcurrentDictionary<string,DrawObservation>(StringComparer.Ordinal);
     readonly ConcurrentDictionary<string,byte> drawQueued=new ConcurrentDictionary<string,byte>(StringComparer.Ordinal);
     readonly HashSet<string> entryPreKeys=new HashSet<string>(StringComparer.Ordinal);
+    readonly HashSet<string> drawNoFit=new HashSet<string>(StringComparer.Ordinal);
     int drawRequests, drawDynamic;
     readonly Dictionary<string,string> startupChoices=new Dictionary<string,string>(StringComparer.Ordinal);
     readonly Dictionary<string,string> startupLabels=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -182,9 +183,14 @@ namespace IA.Bakin {
         if(pair.Value.Hits<6||(last-pair.Value.First)*1000/Stopwatch.Frequency<500||(now-last)*1000/Stopwatch.Frequency>500)continue;
         if(!drawObserved.TryRemove(pair.Key,out removed)||!drawQueued.TryAdd(pair.Key,0))continue;
         string dst=VisualText("layout",pair.Key,b);
-        if(!String.IsNullOrEmpty(dst)&&!Japanese(dst)&&dst!=pair.Key)drawResolved[pair.Key]=dst;
+        ResolveDraw(pair.Key,dst);
         drawRequests++;count++;
       }
+    }
+    void ResolveDraw(string src,string dst){
+      if(String.IsNullOrEmpty(dst)||Japanese(dst)||src==dst||!DrawCandidate(src))return;
+      if(dst.Length>Math.Max(24,src.Length*4)){if(drawNoFit.Count<6000)drawNoFit.Add(src);return;}
+      if(drawResolved.Count<6000)drawResolved[src]=dst;
     }
     public string BeforeEntry(string src){
       if(!OnOwner||String.IsNullOrEmpty(src))return src;
@@ -354,7 +360,7 @@ namespace IA.Bakin {
       try{var b=new StringBuilder();PrefetchRunner(runner,b,true);SendFront(b);preRuns++;}catch{}
     }
     void PresentStats(StringBuilder b){
-      b.Append("DRAW\t").Append(drawApplied).Append('\t').Append(drawRequests).Append('\t').Append(drawDynamic).Append('\n');
+      b.Append("DRAW\t").Append(drawApplied).Append('\t').Append(drawRequests).Append('\t').Append(drawDynamic).Append('\t').Append(drawNoFit.Count).Append('\n');
       b.Append("DYNAMIC\t").Append(aliases).Append('\t').Append(dynamicRequests).Append('\t').Append(dynamicApplied).Append('\t').Append(namesApplied).Append('\n');
       b.Append("PRE\t").Append(preMessages).Append('\t').Append(preChoices).Append('\t').Append(preUI).Append('\t').Append(preMiss).Append('\t').Append(preTimeout).Append('\t').Append(preCache).Append('\t').Append(preRuns).Append('\n');
     }
@@ -367,7 +373,7 @@ namespace IA.Bakin {
       visualTranslations[VisualKey(role,src)]=dst;
       if(!Japanese(dst)){
         visualOutputs.Add(VisualKey(role,dst));
-        if(role!="dialogue"&&DrawCandidate(src)&&dst.Length<=Math.Max(24,src.Length*4)&&drawResolved.Count<6000)drawResolved[src]=dst;
+        if(role!="dialogue")ResolveDraw(src,dst);
       }
       if((role=="glossary"||role=="layout")&&src.IndexOfAny(new[]{'\\','[',']','{','}'})<0&&dst.IndexOfAny(new[]{'\\','[',']','{','}'})<0)layoutTranslations[src]=dst;
     }

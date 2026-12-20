@@ -151,7 +151,7 @@ namespace PruebaHost {
            bool late=false;
            for(int k=0;k<140;k++){
              draw.DrawString("調査状況",25);g.taskManager.Update();
-             if(draw.last=="Estado de la investigación"&&draw.color==25){late=true;break;}
+             if(draw.last=="Estado de investigación"&&draw.color==25){late=true;break;}
              Thread.Sleep(20);
            }
            if(!late)return 33;
