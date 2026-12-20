@@ -73,7 +73,7 @@ final class Link implements Closeable {
     }
     JSONObject exchange(JSONObject obj)throws Exception{
         String op=obj.getString("op");
-        socket.setSoTimeout(op.equals("import")||op.equals("close")?90000:op.equals("start")||op.equals("export")?30000:8500);
+        socket.setSoTimeout(op.equals("import")||op.equals("close")?90000:op.equals("start")||op.equals("export")?90000:8500);
         if(op.equals("import")){
             write(new JSONObject().put("op",op));
             write(obj);

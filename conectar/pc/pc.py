@@ -10,6 +10,7 @@ from core import Server,ordinary,small,digest,pack,require,sha
 from entries import create,NAMES
 from profiles import ENGINES,ENTRY,control_id,scan
 from session import Game
+from registered import Registered,route,target
 
 BASE_SHA='371a7008581ca712b42a2f1ac669ac8d2af8534ec924ea507b10d2d295384cd8'
 DARK='#081b34';PANEL='#202836';BUTTON='#18395d';BLUE='#0865d8';TEXT='#f2f7ff';MUTED='#b9cce2';AQUA='#67e4cf'
@@ -79,7 +80,7 @@ def addresses():
 class Panel:
     def __init__(self,win):
         self.win=win;self.s=None;self.epoch=0;self.events=queue.Queue();self.buttons=[]
-        win.title('Conectar   /   Servidor IA Traductora · Piloto 01')
+        win.title('Conectar   /   Servidor IA Traductora · Piloto 02')
         win.geometry('1080x735');win.minsize(945,675);win.configure(bg=PANEL)
         nav=tk.Frame(win,bg=DARK,padx=14,pady=12);nav.pack(side='left',fill='y')
         label(nav,'SERVIDOR    /    IA',15).grid(row=0,columnspan=2,sticky='w',padx=6,pady=(4,16))
@@ -119,14 +120,29 @@ class Panel:
             event.set()
         self.win.after(0,ask)
         return event.wait(60) and stamp==self.epoch and bool(result) and result[0]
-    def select(self):
-        path=fd.askopenfilename(title='Selecciona TYRANO IA.exe',filetypes=[('Lanzador','*.exe')])
-        if path:
-            self.stop();self.exe=Path(path);self.page(-1)
+    def select(self,index=None):
+        name=(ENTRY[index] or NAMES[index]) if index is not None else 'Motor IA.exe'
+        path=fd.askopenfilename(title='Selecciona '+name,filetypes=[('Lanzador IA','*.exe')])
+        if not path:return
+        entry=Path(path)
+        i=route(entry)
+        require(index is None or i==index,'SELECCIONA_EL_MOTOR_CORRECTO')
+        child=entry
+        if i in NAMES:child=target(entry,LOCAL)
+        elif i not in (2,15):
+            path=fd.askopenfilename(title='Elige el EXE que muestra la ventana del juego, dentro de su carpeta',initialdir=str(entry.parent),filetypes=[('Juego','*.exe')])
+            if not path:return
+            child=Path(path)
+        self.stop();self.exe=entry;self.child=child;self.page(-1)
     def enable(self):
         self.stop()
         ip=self.ip.get();require(ip in addresses(),'ELIGE_IP_LOCAL')
-        game=Game(self.exe,LOCAL,key(),self.confirm)
+        game=(Game(self.exe,LOCAL,key(),self.confirm) if not self.exe or route(self.exe)==15
+              else Registered(self.exe,self.child,LOCAL,key(),self.confirm))
+        if self.exe:
+            detail='Entrada · '+str(self.exe)+'\nVentana · '+str(game.child)+'\n'
+            detail+='Copia · '+(str(game.folder) if game.vault else 'Solo guardado del juego')
+            if not messagebox.askyesno('Confirma los archivos de confianza',detail+'\n¿Has comprobado la instalación y autorizas este juego?',default='no'):return
         if not messagebox.askyesno('Compartir por Wi-Fi','¿Autorizar '+game.title+' en '+ip+'?\nEl teléfono podrá iniciar, ver y controlar este juego y solicitar copias. Usa solo una red privada.',default='no'):return
         stamp=self.epoch
         self.s=Server(ip,game,lambda m:self.events.put((stamp,m)))
@@ -139,17 +155,17 @@ class Panel:
         for c in self.main.winfo_children():c.destroy()
         for j,b in enumerate(self.buttons):b.config(bg=BLUE if i==j else BUTTON)
         box=self.main
-        label(box,'PILOTO 01     /     SOLO PRUEBAS',10,AQUA).pack(fill='x')
+        label(box,'PILOTO 02     /     SOLO PRUEBAS',10,AQUA).pack(fill='x')
         label(box,'Conectar' if i<0 else ENGINES[i],24).pack(fill='x',pady=(6,10))
         if i<0:
             label(box,'Abre el mismo juego en tu teléfono',14).pack(fill='x')
             label(box,'Usa el lanzador ya instalado o prueba primero la ventana de práctica.',11,MUTED,wraplength=560).pack(fill='x',pady=(4,12))
             line=tk.Frame(box,bg=PANEL);line.pack(fill='x')
-            button(line,'Elegir TYRANO IA.exe',self.select).pack(side='left')
+            button(line,'Elegir lanzador IA.exe',self.select).pack(side='left')
             def practice():
                 self.stop();self.exe=None;self.page(-1)
             button(line,'Usar práctica',practice).pack(side='left',padx=8)
-            label(box,self.exe.parent.name if self.exe else 'Paseo de prueba · sin juego comercial',12).pack(fill='x',pady=10)
+            label(box,self.exe.name+'  ·  '+self.child.parent.name[:34] if self.exe else 'Paseo de prueba · sin juego comercial',12).pack(fill='x',pady=10)
             row=tk.Frame(box,bg=PANEL);row.pack(fill='x')
             ips=addresses();self.ip=ttk.Combobox(row,state='readonly',values=ips,width=16)
             if ips:self.ip.current(0)
@@ -177,8 +193,8 @@ class Panel:
                     os.startfile(str(new.parent))
                 label(box,'Piloto de entrada local · '+{0:'RenPy moderno',1:'RPG MV / MZ',3:'Godot con PCK integrado',4:'Unity RA08 Mono'}[i],11,AQUA).pack(fill='x',pady=(24,8))
                 button(box,'Crear '+NAMES[i]+' en Conectar',register).pack(anchor='w')
-                label(box,'El lanzador local revisa el recibo y las huellas antes de abrir el juego. La vinculación Android está limitada a TYRANO y práctica.',11,MUTED,wraplength=510).pack(fill='x',pady=12)
-            if i==15:button(box,'Vincular Android',lambda:self.page(-1)).pack(anchor='w',pady=12)
+                label(box,'El lanzador local revisa el recibo y las huellas antes de abrir el juego. Guarda la ubicación para vincular Android.',11,MUTED,wraplength=510).pack(fill='x',pady=12)
+            button(box,'Vincular Android',lambda:self.select(i)).pack(anchor='w',pady=12)
             return
         label(box,'Inspección de solo lectura · Motor '+str(i+1),12,AQUA).pack(fill='x')
         report=tk.Text(box,bg=DARK,fg=TEXT,wrap='word',height=10,padx=14,pady=12,relief='flat',font=('Segoe UI',11))

@@ -144,7 +144,7 @@ class Game:
             ident={'profile':'tyrano-v4','id':sha(os.path.normcase(str(home)).encode()),'engine':16,'port':r['port']}
         self.vault=Vault(self.folder,ident,self.edition,key,self.closed)
     def info(self):
-        return dict(title=self.title,pc=socket.gethostname(),engine=self.engine)
+        return dict(title=self.title,pc=socket.gethostname(),engine=self.engine,saves=bool(self.vault))
     def current(self):
         if self.demo:
             if self.proc and self.proc.poll() is None:return self.proc.pid
@@ -207,6 +207,8 @@ class Game:
         except Exception:
             self.release()
             self.audio='Sin audio de proceso'
+    def window(self,pid):
+        return game_window(pid,'Conectar · Práctica' if self.demo else 'TYRANO · IA Traductora')
     def handle(self,op,msg):
         require(not self.revoked,'REVOCADO')
         if op=='start':
@@ -230,13 +232,13 @@ class Game:
                 except Exception:pass
             return {'diag':info}
         require(pid,'ESPERANDO_JUEGO')
-        hwnd=game_window(pid,'Conectar · Práctica' if self.demo else 'TYRANO · IA Traductora')
+        hwnd=self.window(pid)
         if op=='input':
             control(hwnd,pid,msg)
             return {'ok':True}
         if op=='close':
             require(self.confirm('¿Solicitar el cierre normal de '+self.title+'?\nPrimero guarda desde el juego.'),'CANCELADO_EN_PC')
-            require(not self.revoked and pid==self.current() and hwnd==game_window(pid,'Conectar · Práctica' if self.demo else 'TYRANO · IA Traductora'),'VENTANA_CAMBIADA')
+            require(not self.revoked and pid==self.current() and hwnd==self.window(pid),'VENTANA_CAMBIADA')
             import win32gui
             win32gui.PostMessage(hwnd,16,0,0)
             self.release()

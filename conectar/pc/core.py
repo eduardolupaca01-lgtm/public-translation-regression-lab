@@ -118,7 +118,14 @@ def validate_files(files,kind):
         state=json.loads(files['slot.json'])
         require(type(state) is dict and set(state)=={'step'} and type(state['step']) is int and 0<=state['step']<=999)
         return
-    require(kind=='tyrano-v4' and all(NAME.fullmatch(n) for n in files),'FORMATO_DE_PARTIDA')
+    patterns={'rpg-mv':r'(?:config|global|file[0-9]{1,3})\.rpgsave',
+              'rpg-mz':r'(?:config|global|file[0-9]{1,3})\.rmmzsave',
+              'renpy-saves':r'(?:(?:auto|quick|[0-9]{1,4})-[0-9]{1,3}-[A-Za-z0-9_-]{1,16}\.save|persistent)'}
+    if kind in patterns:
+        require(all(re.fullmatch(patterns[kind],name) and data for name,data in files.items()),'ARCHIVOS_NO_RECONOCIDOS')
+        require(any(k.startswith('file') or k.endswith('.save') for k in files),'FALTA_RANURA')
+        return
+    require(kind in ('tyrano-v4','web-local') and all(NAME.fullmatch(n) for n in files),'FORMATO_DE_PARTIDA')
     ref=files.get('CURRENT',b'').decode('ascii').strip()
     require(re.fullmatch('MANIFEST-\\d{6,12}',ref) and ref in files and files[ref],'MANIFIESTO_INCOMPLETO')
 
@@ -137,7 +144,7 @@ class Vault:
         files={}
         for p in root.iterdir():
             ordinary(p)
-            if p.name=='LOCK' and self.identity['profile']=='tyrano-v4':
+            if p.name=='LOCK' and self.identity['profile'] in ('tyrano-v4','web-local'):
                 require(not p.stat().st_size)
                 continue
             require(len(files)<512)

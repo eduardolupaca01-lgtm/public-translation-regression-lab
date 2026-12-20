@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Home extends Activity {
     private static final int BG=0xff08162b, CARD=0xff152c4a, FG=0xffeff6ff, MUTED=0xffadc4df, HI=0xff64efd1, BLUE=0xff1662c8;
     private volatile Link link;
-    private volatile boolean playing, online;
+    private volatile boolean playing, online, saves;
     private volatile String page="Conexión";
     private String title="",engine="",machine="",status="Sin vincular",diagnosis="Sin lecturas",latency="";
     private LinearLayout body;
@@ -115,10 +115,13 @@ public final class Home extends Activity {
                 add(text("Toca para hacer clic. Mantén pulsado para abrir el menú contextual. Usa F10 para ver el diagnóstico del juego.",15,MUTED));
                 add(button("Solicitar cierre en la PC",false,()->put("close","",0,0)));
             }else if(page.equals("Partidas")){
+                if(!saves)add(text("Guarda desde el propio juego en Windows. Este perfil aún no permite copiar partidas. Si es tu primer guardado, vuelve a vincular después de cerrar el juego.",16,MUTED));
+                else{
                 add(text("Guarda desde el menú del juego y ciérralo antes de copiar. El respaldo incluye todas las ranuras locales compatibles de este perfil.",15,MUTED));
                 add(button("Exportar copia cifrada",true,()->put("export","",0,0)));
                 add(button("Importar y revisar en la PC",false,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),52)));
                 add(text("Conserva la clave de esta cuenta de Windows. La recuperación requiere el mismo perfil y confirmación en la PC.",14,MUTED));
+                }
             }else{
                 stats=text(diagnosis+"\n"+latency,16,MUTED);add(stats);
                 add(button("Actualizar diagnóstico",true,()->put("status","",0,0)));
@@ -196,7 +199,7 @@ public final class Home extends Activity {
                 JSONObject hi=l.open();
                 if(link!=l){l.close();return;}
                 online=true;
-                runOnUiThread(()->{if(link==l){machine=hi.optString("pc");title=hi.optString("title");engine=hi.optString("engine");status="Conectado · "+machine;if(page.equals("Conexión"))page="Juegos";render();}});
+                runOnUiThread(()->{if(link==l){saves=hi.optBoolean("saves",false);machine=hi.optString("pc");title=hi.optString("title");engine=hi.optString("engine");status="Conectado · "+machine;if(page.equals("Conexión"))page="Juegos";render();}});
                 while(link==l){
                     JSONObject q=commands.poll(playing?12:1700,TimeUnit.MILLISECONDS);
                     if(q==null)q=new JSONObject().put("op",playing?"frame":"status");
