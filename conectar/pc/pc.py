@@ -7,6 +7,7 @@ import json,psutil,qrcode
 from PIL import ImageTk
 import win32crypt,win32gui,win32process
 from core import Server,ordinary,small,digest,pack,require,sha
+from entries import create,NAMES
 from profiles import ENGINES,ENTRY,control_id,scan
 from session import Game
 
@@ -166,6 +167,17 @@ class Panel:
             label(box,'Entrada de juego   ·   '+entry,13,AQUA,wraplength=550).pack(fill='x')
             label(box,'La instalación, el diagnóstico y la restauración se mantienen en el Servidor verificado de 17 motores. Selecciona su ejecutable para abrir esta sección.',12,MUTED,wraplength=530).pack(fill='x',pady=22)
             button(box,'Abrir sección en Servidor.exe',lambda:open_original(i),True).pack(anchor='w')
+            if i in NAMES:
+                def register():
+                    selected=fd.askopenfilename(title='Selecciona el juego con IA ya instalada',filetypes=[('Juego','*.exe')])
+                    if not selected:return
+                    if not messagebox.askyesno('Entrada local de prueba','¿Crear '+NAMES[i]+' en la carpeta de Conectar para este juego?\n'+selected+'\nNo se cambia la carpeta del juego. Verifica primero su diagnóstico en Servidor.',default='no'):return
+                    key()
+                    new=create(i,Path(selected),LOCAL)
+                    os.startfile(str(new.parent))
+                label(box,'Piloto de entrada local · '+{0:'RenPy moderno',1:'RPG MV / MZ',3:'Godot con PCK integrado',4:'Unity RA08 Mono'}[i],11,AQUA).pack(fill='x',pady=(24,8))
+                button(box,'Crear '+NAMES[i]+' en Conectar',register).pack(anchor='w')
+                label(box,'El lanzador local revisa el recibo y las huellas antes de abrir el juego. La vinculación Android está limitada a TYRANO y práctica.',11,MUTED,wraplength=510).pack(fill='x',pady=12)
             if i==15:button(box,'Vincular Android',lambda:self.page(-1)).pack(anchor='w',pady=12)
             return
         label(box,'Inspección de solo lectura · Motor '+str(i+1),12,AQUA).pack(fill='x')

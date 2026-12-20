@@ -39,34 +39,80 @@ class Reader:
     def strings(self):
         for _ in range(self.count(4096)):self.string()
 
+def commands(r,counts,encoding,extra=False):
+    for line in range(r.count(200000)):
+        n=r.one()
+        require(n>0,'PARAMETROS')
+        op=r.u();r.take((n-1)*4);r.one()
+        fields=[r.string() for _ in range(r.one())]
+        route=r.one()
+        if route:
+            require(route==1,'RUTA')
+            r.take(6)
+            for _ in range(r.count(65536)):
+                r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
+        if extra:r.take(r.one())
+        counts['commands']+=1
+        if (op==101 and len(fields)==1) or (op==102 and 1<=len(fields)<=8):
+            role='dialogue' if op==101 else 'choice'
+            for field in fields:
+                counts[role]+=1
+                try:source=field.decode(encoding)
+                except UnicodeError:continue
+                if candidate(source,role):counts['review']+=1
+
+def map_events(data):
+    r=Reader(data);r.expect(b'\0'*10+b'WOLFM\0')
+    fmt=r.u();version=r.u();mode=r.one()
+    if fmt==85 and (version,mode) in ((101,103),(103,105)):
+        expected=r.u();size=r.u();require(size+33==len(data),'MAPA_TAMAÑO')
+        data=unpack(r.take(size),expected);r=Reader(data)
+    else:require(fmt in (0,85) and version==100 and mode in (101,102),'MAPA_VERSION')
+    r.string();r.u()
+    w,h,num=r.count(8192),r.count(8192),r.count(10000)
+    layers=3
+    if mode==105:
+        layers=r.count(12);require(layers>0 and r.u()==layers,'CAPAS')
+    if w*h and r.u()!=0xffffffff:r.take(w*h*layers*4-4)
+    counts=collections.Counter(maps=1,map_events=num)
+    for _ in range(num):
+        r.expect(b'o9\x30\0\0')
+        r.u();r.string();r.take(8);pages=r.count(500);r.expect(bytes(4))
+        for _ in range(pages):
+            r.expect(b'y');r.u();r.string();r.take(41+6)
+            for _ in range(r.count(65536)):
+                r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
+            commands(r,counts,'utf8' if fmt else 'cp932',mode==105)
+            require(r.u()==3,'PAGINA');r.take(3);r.expect(b'z')
+        r.expect(b'p')
+    r.expect(b'f');require(r.p==len(data),'COLA')
+    return counts
+
+def unpack(block,expected):
+    require(0<expected<=32<<20,'LIMITE')
+    try:
+        from lz4.block import decompress
+        raw=decompress(block,uncompressed_size=expected)
+    except Exception:raise ValueError('COMPRESION') from None
+    require(len(raw)==expected,'TAMAÑO')
+    return raw
+
 def common_events(data):
     r=Reader(data)
-    r.expect(b'\0W\0\0OL\0FC\0\x8f')
+    if data.startswith(b'\0W\0\0OLUFC\0\xcc'):
+        r.take(11);expected=r.u();size=r.u();require(size+19==len(data),'TAMAÑO')
+        r=Reader(unpack(r.take(size),expected))
+        encoding='utf8'
+    else:
+        r.expect(b'\0W\0\0OL\0FC\0\x8f')
+        encoding='cp932' 
     total=r.count(10000); counts=collections.Counter(events=total)
     for event in range(total):
         r.expect(b'\x8e')
         require(r.u()==event,'INDICE')
         r.take(11)
         r.string()
-        for line in range(r.count(200000)):
-            n=r.one()
-            require(n>0,'PARAMETROS')
-            op=r.u();r.take((n-1)*4);r.one()
-            fields=[r.string() for _ in range(r.one())]
-            route=r.one()
-            if route:
-                require(route==1,'RUTA')
-                r.take(6)
-                for _ in range(r.count(65536)):
-                    r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
-            counts['commands']+=1
-            if (op==101 and len(fields)==1) or (op==102 and 1<=len(fields)<=8):
-                role='dialogue' if op==101 else 'choice'
-                for field in fields:
-                    counts[role]+=1
-                    try:source=field.decode('cp932')
-                    except UnicodeError:continue
-                    if candidate(source,role):counts['review']+=1
+        commands(r,counts,encoding,encoding=='utf8')
         r.expect(b'\x01\0\0\0\0')
         r.string();r.expect(b'\x8f')
         r.strings();r.take(r.count(4096))
@@ -79,7 +125,7 @@ def common_events(data):
         if marker==146:
             r.string();r.u();r.expect(b'\x92')
         else:require(marker==145,'FIN_EVENTO')
-    r.expect(b'\x8f');require(r.p==len(data),'COLA')
+    r.expect(b'\x8f' if encoding=='cp932' else b'\x92');require(r.p==len(r.b),'COLA')
     return counts
 
 def scan(path):
@@ -108,7 +154,12 @@ def scan(path):
                 msg=arch+' · datos sueltos · '+str(len(list((d/'MapData').glob('*.mps'))))+' mapas'
                 try:
                     stats=common_events(b)
-                    msg+='\nEventos comunes {events} · comandos {commands}\nMensajes {dialogue} · campos de opción {choice} · para revisión {review}'.format_map(stats)
+                    paths=list((d/'MapData').glob('*.mps'))
+                    require(len(paths)<=2048,'LIMITE')
+                    for f in paths:
+                        try:stats.update(map_events(small(f,32<<20)))
+                        except (OSError,ValueError):stats['skipped']+=1
+                    msg+='\nMapas leídos {maps} · omitidos {skipped} · eventos de mapa {map_events}\nEventos comunes {events} · comandos {commands}\nMensajes {dialogue} · campos de opción {choice} · para revisión {review}'.format_map(stats)
                 except ValueError:
                     msg+='\nVariante de eventos sin lector aprobado. Se mantiene el original.'
                 return 'WOLF RPG',msg

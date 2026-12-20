@@ -7,6 +7,7 @@ android {
         minSdk 29
         targetSdk 35
         versionCode 1
+        testInstrumentationRunner 'pe.conectar.PilotTest'
         versionName '0.1-piloto'
     }
 }

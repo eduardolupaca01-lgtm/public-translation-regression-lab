@@ -41,7 +41,7 @@ jobs:
       - name: Compilar cliente de prueba y verificar firma
         working-directory: conectar/android
         run: |
-          gradle --no-daemon assembleDebug
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest
           cp app/build/outputs/apk/debug/app-debug.apk Conectar-Piloto.apk
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose Conectar-Piloto.apk
           sha256sum Conectar-Piloto.apk
@@ -51,6 +51,20 @@ jobs:
           path: conectar/android/Conectar-Piloto.apk
           if-no-files-found: error
           retention-days: 14
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Preparar simulador Android
+        run: |
+          python -m pip install cryptography==46.0.5 pillow==11.3.0
+          sudo chown "$USER" /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: default
+          working-directory: conectar/android
+          script: bash check.sh
   windows:
     needs: base
     runs-on: windows-2022
@@ -68,12 +82,15 @@ jobs:
           python-version: '3.12'
       - name: Dependencias del complemento
         run: |
-          python -m pip install pyinstaller==6.16.0 pywin32==311 pillow==11.3.0 qrcode==8.2 psutil==7.1.3 cryptography==46.0.5 proc-tap==1.1.1
+          python -m pip install pyinstaller==6.16.0 pywin32==311 pillow==11.3.0 qrcode==8.2 psutil==7.1.3 cryptography==46.0.5 proc-tap==1.1.1 lz4==4.4.4
       - name: Pruebas de sesión y restauración
         run: python -m unittest -v
       - name: Compilar panel de Windows
         run: |
-          python -m PyInstaller --noconfirm --clean --onedir --windowed --name Conectar-PC --collect-all proctap pc.py
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:winexe /out:Entry.exe /reference:System.Security.dll /reference:System.Windows.Forms.dll Entry.cs
+          if ($LASTEXITCODE -ne 0) { throw 'ENTRY_BUILD' }
+          python -m PyInstaller --add-binary "Entry.exe;." --noconfirm --clean --onedir --windowed --name Conectar-PC --collect-all proctap pc.py
       - name: Abrir la ventana de práctica, capturarla y verificar recuperación
         run: python smoke.py dist/Conectar-PC/Conectar-PC.exe
       - uses: actions/upload-artifact@v4
