@@ -76,7 +76,7 @@ public final class Biblioteca extends AppCompatActivity {
   activo=f;
   new AlertDialog.Builder(this).setTitle(f.getName()).setItems(new String[]{"Exportar partidas","Importar partidas de otra versión","Copiar diagnóstico","Recuperar respaldo previo","Quitar esta copia"},(d,i)->{
    if(i==0)elige(2);else if(i==1)confirma("Usa una copia del mismo título y motor. Se sustituirán los archivos del mismo nombre. Exporta primero tu progreso.",()->elige(3));
-   else if(i==2){String info="Conectar local · API "+Build.VERSION.SDK_INT+" · "+Build.SUPPORTED_ABIS[0]+"\n"+f.getName()+" · perfil "+(motor(f.getName())+1)+"\n"+db.getString("estado","Sin inicio registrado")+"\nPara comprobar OPUS pulsa F10 dentro del juego si lo admite.";
+   else if(i==2){String info="Conectar local · API "+Build.VERSION.SDK_INT+" · "+Build.SUPPORTED_ABIS[0]+"\n"+f.getName()+" · perfil "+(motor(f.getName())+1)+"\n"+db.getString("estado"+id(f),"Sin inicio registrado")+"\nPara comprobar OPUS pulsa F10 dentro del juego si lo admite."+diagnostico(f);
     ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Conectar",info));aviso.setText(info);}
    else if(i==3)confirma("Se restaurarán los archivos del respaldo automático más reciente de esta copia.",()->tarea(()->{
     File copia=new File(getFilesDir(),id(f)+".prev.zip");exige(copia.isFile(),"Aún no hay respaldo previo para esta copia.");
@@ -122,12 +122,11 @@ public final class Biblioteca extends AppCompatActivity {
    String key=UUID.randomUUID().toString();File temp=new File(getCacheDir(),key),dest=new File(raiz,key);
    exige(temp.mkdir(),"No se puede preparar la importación");
    try{
-    TreeMap<Integer,File> orden=new TreeMap<>();long free=Math.min(24*G,temp.getUsableSpace()-256*1024*1024);
+    Set<String> juegos=new HashSet<>();TreeMap<Integer,File> orden=new TreeMap<>();long free=Math.min(24*G,temp.getUsableSpace()-256*1024*1024);
     for(Uri u:list){
      int n=1;
      if(list.size()>1)try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
-      exige(c!=null&&c.moveToFirst(),"Parte sin nombre");java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?i).*\\.part(\\d+)\\.rar").matcher(c.getString(0));
-      exige(m.matches(),"Elige solo las partes RAR de un juego");n=Integer.parseInt(m.group(1));}
+      exige(c!=null&&c.moveToFirst(),"Parte sin nombre");n=parte(c.getString(0),orden.keySet(),list.size(),juegos);}
      exige(n>=1&&n<=list.size()&&!orden.containsKey(n),"Faltan partes RAR o hay duplicadas");
      File part=new File(temp,"juego.part"+n+".rar");orden.put(n,part);
      try(InputStream in=getContentResolver().openInputStream(u);OutputStream out=new FileOutputStream(part)){free-=copia(in,out,free);}
@@ -154,10 +153,10 @@ public final class Biblioteca extends AppCompatActivity {
    manager.createContainerAsync(new JSONObject().put("name","Conectar "+key.substring(0,8)).put("drives",drive),this::jugar);
   }catch(Exception|LinkageError err){fallo();}
  }
- private void fallo(){ocupado=false;aviso.setText("No se pudo preparar Windows local. Comprueba ARM64 y el espacio disponible.");db.edit().putString("estado","Fallo al preparar el entorno local").apply();}
+ private void fallo(){ocupado=false;aviso.setText("No se pudo preparar Windows local. Comprueba ARM64 y el espacio disponible.");if(activo!=null)db.edit().putString("estado"+id(activo),"Fallo al preparar el entorno local").apply();}
  private void jugar(Container c){
   if(c==null||isDestroyed()){fallo();return;}
-  db.edit().putInt("c"+id(activo),c.id).putString("estado","Inicio solicitado a Wine · OPUS sin confirmar").commit();
+  db.edit().putInt("c"+id(activo),c.id).putString("estado"+id(activo),"Inicio solicitado a Wine · OPUS sin confirmar").commit();
   ocupado=false;aviso.setText("Inicio solicitado · comprueba F10 en el juego.");
   startActivity(new Intent(this,XServerDisplayActivity.class).putExtra("container_id",c.id).putExtra("exec_path",activo.getAbsolutePath()));
  }

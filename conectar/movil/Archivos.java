@@ -59,6 +59,37 @@ final class Archivos {
    exige(cpu==332||cpu==34404,"El EXE no es x86 ni x64");
   }
  }
+ static int parte(String nombre,Set<Integer> usadas,int cantidad,Set<String> juegos)throws IOException{
+  java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?i)(.+)\\.part(\\d{1,4})(?:\\s*\\(\\d+\\))?\\.rar").matcher(nombre==null?"":nombre);
+  exige(m.matches(),"Elige todas las partes RAR de un solo juego");
+  juegos.add(m.group(1).toLowerCase(Locale.ROOT));
+  exige(juegos.size()==1,"Las partes RAR pertenecen a juegos distintos");
+  int i=Integer.parseInt(m.group(2));
+  exige(i>=1&&i<=cantidad&&!usadas.contains(i),"Faltan partes RAR o hay duplicadas");
+  return i;
+ }
+ static String diagnostico(File exe){
+  int idx=motor(exe.getName());
+  if(idx<17)return "";
+  String folder="IA Traductora/.local/"+new String[]{"WOLF","Bakin","JavaScript"}[idx-17]+"/";
+  try{
+   StringBuilder s=new StringBuilder();
+   for(String part:new String[]{"session","live","opus","worker"}){
+    File f=dentro(exe.getParentFile(),folder+part+".json");
+    if(!Files.isRegularFile(f.toPath(),LinkOption.NOFOLLOW_LINKS))continue;
+    ByteArrayOutputStream out=new ByteArrayOutputStream();
+    try(InputStream in=new FileInputStream(f)){copia(in,out,8192);}
+    org.json.JSONObject o=new org.json.JSONObject(out.toString("UTF-8"));
+    if(!"lectura-v2".equals(o.optString("revision"))||idx+1!=o.optInt("motor"))continue;
+    s.append("\n").append(part);
+    for(String k:new String[]{"state","status","reason","last_error","duration_ms","window_ready","frames","ocr","ready","translated","shown","f10","f9","rejected","no_image","errors","messages","choices","matched","overlay_visible","panel_visible","native_replacements","exit_code"}){
+     String val=o.optString(k,"");
+     if(val.matches("[A-Za-z0-9_.-]{1,48}"))s.append(" ").append(k).append("=").append(val);
+    }
+   }
+   return s.length()==0?"\nSin sesión v2 de este perfil.":s.toString();
+  }catch(Exception e){return "\nInforme incompleto o no disponible.";}
+ }
  static String extrae(List<File> partes, File dir)throws Exception{
   exige(dir.mkdir(),"No hay espacio para el juego");
   List<String> entries=new ArrayList<>();Set<String> seen=new HashSet<>();
@@ -92,7 +123,8 @@ final class Archivos {
   exige(entries.get(0).split("/").length<=8,"Acorta la ruta del lanzador");
   return entries.get(0);
  }
- static boolean slot(String n){
+ static boolean slot(String n,int motor){
+  if(motor==17&&"Save/System.sav".equalsIgnoreCase(n))return true;
   return n.matches("(?i)(?:(?:game/)?(?:save|saves|savedata|save_data|www/save|data/save)/)?(?:save|file|slot|global|auto|quick|persistent|common|[0-9])[-a-z0-9_ .]{0,95}\\.(?:sav|save|rvdata2?|rpgsave|rmmzsave|rxdata|lsd|slt)")
       || n.matches("(?i)(?:save|savedata|data/save)/(?:save|file|slot|auto|quick)[-_0-9]{1,32}\\.dat")
       || n.matches("(?i)game/saves/(?:persistent|[-a-z0-9_ .]{1,100}\\.save)");
@@ -111,7 +143,7 @@ final class Archivos {
    String n=f.getName().toLowerCase(Locale.ROOT);
    if(n.endsWith(".exe")&&motor(n)<0&&!n.matches(".*(unins|setup|config|crash|install|launcher|redist).*"))games.add(n.substring(0,n.length()-4));
   }
-  if(games.size()==1&&!games.get(0).matches("game|start|nw|player|index|main|app|app32|app64|siglusengine.*"))name=games.get(0);
+  if(games.size()==1&&!games.get(0).matches("game|gamepro|start|nw|player|index|main|app|app32|app64|siglusengine.*"))name=games.get(0);
   String key=name.toLowerCase(Locale.ROOT).replaceAll("(?i)[ _-]+(?:v(?:er(?:sion)?)?\\.?\\s*)?\\d+(?:[._]\\d+)+[a-z]?$","").trim();
   exige(!key.isEmpty()&&!key.matches("[0-9a-f-]{36}|data|game|www|juego|bin|windows|win64|win32"),"Comprime la carpeta con el nombre del juego para identificar sus partidas.");
   return motor+"-"+key;
@@ -126,7 +158,7 @@ final class Archivos {
     File d=folder.isEmpty()?root:dentro(root,folder);
     File[] l=d.listFiles();if(l==null)continue;
     for(File p:l){String n=(folder.isEmpty()?"":folder+"/")+p.getName();
-     if(!slot(n)||!Files.isRegularFile(p.toPath(),LinkOption.NOFOLLOW_LINKS))continue;
+     if(!slot(n,motor)||!Files.isRegularFile(p.toPath(),LinkOption.NOFOLLOW_LINKS))continue;
      exige(++count<=1024&&p.length()<=SAVE-total,"Demasiadas partidas o tamaño excesivo");
      File f=dentro(root,n);String sha=hash(f);
      zip.putNextEntry(new ZipEntry(n));
@@ -149,7 +181,7 @@ final class Archivos {
      exige(m==null,"Manifiesto repetido");ByteArrayOutputStream json=new ByteArrayOutputStream();
      copia(in,json,512*1024);m=new org.json.JSONObject(json.toString("UTF-8"));continue;
     }
-    exige(slot(n)&&names.size()<1024&&!names.contains(n),"Partida no admitida");
+    exige(slot(n,motor)&&names.size()<1024&&!names.contains(n),"Partida no admitida");
     File target=dentro(root,n);exige(target.getParentFile().isDirectory()&&(!target.exists()||target.isFile()),"Ruta de guardado diferente. Guarda una vez en esta versión.");
     File f=dentro(nuevo,n);Files.createDirectories(f.getParentFile().toPath());
     try(OutputStream out=Files.newOutputStream(f.toPath(),StandardOpenOption.CREATE_NEW)){z+=copia(in,out,SAVE-z);}names.add(n);

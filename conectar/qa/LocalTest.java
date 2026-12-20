@@ -50,6 +50,38 @@ public final class LocalTest extends Instrumentation {
    File rar=new File(dir,"prueba.rar");
    try(InputStream src=getContext().getAssets().open("prueba.rar");OutputStream out=new FileOutputStream(rar)){copia(src,out,2048);}
    exige(extrae(Collections.singletonList(rar),new File(dir,"rar")).equals("RPG IA.exe"),"RAR");
+   Set<String> agrupadas=new HashSet<>();Set<Integer> partes=new HashSet<>();
+   partes.add(parte("Título.part02(1).rar",partes,2,agrupadas));
+   try{parte("Otro.part01.rar",partes,2,new HashSet<>(agrupadas));throw new AssertionError("MEZCLA");}catch(IOException expected){}
+   try{parte("Título.part02.rar",partes,2,agrupadas);throw new AssertionError("REPETIDA");}catch(IOException expected){}
+   try{parte("Título.part03.rar",partes,2,agrupadas);throw new AssertionError("FALTA");}catch(IOException expected){}
+   partes.add(parte("Título.part01(1).rar",partes,2,agrupadas));exige(partes.size()==2,"ORDEN");
+   for(int i=0;i<nombres.length;i++){
+    File fichero=new File(dir,"archivo-"+i+".zip");
+    try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(fichero))){
+     z.putNextEntry(new ZipEntry("Nuevo/"+nombres[i]+".exe"));z.write(b);z.closeEntry();
+     z.putNextEntry(new ZipEntry("Nuevo/IA Traductora/.local/lectura.txt"));z.write(1);z.closeEntry();
+    }
+    File temp=new File(dir,"prueba-"+i);String ruta=extrae(Collections.singletonList(fichero),temp);
+    exige(motor(new File(ruta).getName())==i&&new File(temp,"Nuevo/IA Traductora/.local/lectura.txt").exists(),"CARPETA_"+i);
+   }
+   File w=new File(dir,"Aventura 1.2"),w2=new File(dir,"Aventura v2.0"),otro=new File(dir,"Distinto");
+   for(File carpeta:new File[]{w,w2,otro}){
+    new File(carpeta,"Save").mkdirs();Files.write(new File(carpeta,"GamePro.exe").toPath(),b);
+    Files.write(new File(carpeta,"Save/SaveData01.sav").toPath(),new byte[]{(byte)(carpeta==w?10:11)});
+    Files.write(new File(carpeta,"Save/System.sav").toPath(),new byte[]{(byte)(carpeta==w?20:21)});
+   }
+   ByteArrayOutputStream bak=new ByteArrayOutputStream();exporta(w,bak,17);
+   try{importa(otro,new ByteArrayInputStream(bak.toByteArray()),17,new File(dir,"rechazo"));throw new AssertionError("OTRO JUEGO");}catch(IOException expected){}
+   exige(Files.readAllBytes(new File(otro,"Save/SaveData01.sav").toPath())[0]==11,"DATO");
+   importa(w2,new ByteArrayInputStream(bak.toByteArray()),17,new File(dir,"restaurado"));
+   exige(Files.readAllBytes(new File(w2,"Save/System.sav").toPath())[0]==20&&Files.readAllBytes(new File(w2,"Save/SaveData01.sav").toPath())[0]==10,"WOLF_VERSION");
+   File live=new File(w2,"IA Traductora/.local/WOLF/live.json");live.getParentFile().mkdirs();
+   Files.write(live.toPath(),"{\"revision\":\"lectura-v2\",\"motor\":18,\"shown\":2,\"f10\":3,\"text\":\"PRIVADO\"}".getBytes("UTF-8"));
+   String info=diagnostico(new File(w2,"WOLF RPG IA.exe"));
+   exige(info.contains("shown=2")&&info.contains("f10=3")&&!info.contains("PRIVADO"),"DIAGNOSTICO");
+   exige(!diagnostico(new File(w2,"RPG Bakin IA.exe")).contains("shown=2"),"PERFIL");
+   result.putString("extra","20_ZIP_RUTAS_OCULTAS_WOLF_VERSION_SYSTEM_TITULO_DIAGNOSTICO_PARTES");
    result.putString("result","LOCAL_OK_20_ZIP_RAR_PARTIDAS");finish(-1,result);
   }catch(Throwable e){result.putString("result","FAILED "+Log.getStackTraceString(e));finish(0,result);}
  }
