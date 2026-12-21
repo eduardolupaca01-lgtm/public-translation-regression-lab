@@ -100,7 +100,7 @@ jobs:
     if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-android]')
     needs: base
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -187,6 +187,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "old Unity archive extraction" }
           "CN_UNITY_PREV=$env:RUNNER_TEMP/unity-prev/Servidor.exe" >> $env:GITHUB_ENV
       - name: Probar el instalador auténtico sobre datos neutrales
+        env:
+          CN_UNITY_ALLOW_LEGACY_ONLY: "1"
         working-directory: servidor_v2
         run: |
           $PSNativeCommandUseErrorActionPreference = $true

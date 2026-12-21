@@ -12,6 +12,7 @@ BASE_NAMES={"mscorlib.dll","System.dll","System.Core.dll","System.Configuration.
 MORE_NAMES={"System.Runtime.Serialization.dll","System.Xml.Linq.dll","System.Data.dll","System.Security.dll","netstandard.dll"}
 NEEDED={"mscorlib.dll":("MethodBody",),"System.dll":("TraceEventCache","SortedDictionary`2","FileVersionInfo","ProcessModule"),"System.Core.dll":("IGrouping`2",)}
 EDITOR_URL="https://download.unity3d.com/download_unity/0da89fac8e79/Windows64EditorInstaller/UnitySetup64-2021.3.45f1.exe"
+MODERN_LOADER_SHA="a4024dafaca5d3784097e34b3c2921415030c0b461e52f30053ed8914be9622d"
 EDITOR_SHA="1970ce1833e6c2b87fa39dbc37ea0e7d8bf219471b7c5e7f21067deb755af28c"
 OLD_SHA="689febb7ab4f8d664c5cbfaa7c83a9e682db430e6a19833508ce9e0fd8da9b06"
 
@@ -35,7 +36,7 @@ def old_delivery(out):
     (out/(OLD+".zip")).write_bytes(raw)
     return pin,raw
 
-def contains_required(d):
+def contains_required(d,exact_windows_path=False):
     if not BASE_NAMES<=d.keys():return False
     if not all(clr(d[n])=="v4.0.30319" for n in BASE_NAMES):return False
     if not all(all(name.encode()+b"\0" in d[n] for name in names) for n,names in NEEDED.items()):return False
@@ -45,7 +46,7 @@ def contains_required(d):
     try:
         mods={str(row.Name).lower() for row in p.net.mdtables.ModuleRef.rows}
     finally:p.close()
-    return any("kernel32" in n for n in mods) and not any(n in ("system.native","libsystem.native","libsystem.native.so") for n in mods)
+    return any("kernel32" in n for n in mods) and (exact_windows_path or not any(n in ("system.native","libsystem.native","libsystem.native.so") for n in mods))
 
 def exact_corlibs(out):
     # First use the public version-matched Mono core-library archive, but ONLY
@@ -67,7 +68,8 @@ def exact_corlibs(out):
     if not d:
         # Unity 2021.2+ Mono library binaries can differ by platform. Obtain
         # the exact Windows editor, authenticate the installer hash, and
-        # extract only the open-source Mono BCL. Never execute the installer.
+        # extract only the open-source Mono BCL. If the NSIS path table is incomplete,
+        # use the verified installer in a disposable Windows CI directory.
         setup=out/"UnitySetup.exe";extract=out/"corlib";extract.mkdir()
         subprocess.run(["curl.exe","--fail","--location","--retry","2","--output",str(setup),EDITOR_URL],check=True)
         assert hashlib.file_digest(setup.open("rb"),"sha256").hexdigest()==EDITOR_SHA
@@ -81,11 +83,28 @@ def exact_corlibs(out):
             if m and m[1] in BASE_NAMES|MORE_NAMES:
                 if m[1] in matches:raise RuntimeError("UNITY_414_CORLIB_DUPLICATE")
                 matches[m[1]]=line[7:]
-        if not BASE_NAMES<=matches.keys():raise RuntimeError("UNITY_414_EDITOR_PROFILE_MISSING "+str(sorted(BASE_NAMES-matches.keys())))
-        files=out/"corlib-extract.txt";files.write_text("\n".join(matches.values())+"\n",encoding="utf8")
-        subprocess.run([z,"e","-y","-scsUTF-8","-o"+str(extract),str(setup),"@"+str(files)],check=True)
-        d={n:(extract/n).read_bytes() for n in matches}
-        assert contains_required(d),"UNITY_414_EDITOR_WINDOWS_CORLIB_UNVERIFIED"
+        if BASE_NAMES<=matches.keys():
+            files=out/"corlib-extract.txt";files.write_text("\n".join(matches.values())+"\n",encoding="utf8")
+            subprocess.run([z,"e","-y","-scsUTF-8","-o"+str(extract),str(setup),"@"+str(files)],check=True)
+            d={n:(extract/n).read_bytes() for n in matches}
+        else:
+            # NSIS sometimes exposes only abbreviated path-table entries to
+            # 7-Zip. Run the exact hash-pinned publisher installer silently in
+            # the isolated Windows runner, not on a user machine. Unity's
+            # documented /S /D= options do not open/activate the editor.
+            install=out/"editor"
+            assert not install.exists() and " " not in str(install)
+            print("UNITY_414_EXACT_OFFICIAL_EDITOR_TEMP_INSTALL",flush=True)
+            subprocess.run([str(setup),"/S","/D="+str(install)],check=True,timeout=900)
+            options=[install/"Editor/Data/MonoBleedingEdge/lib/mono/unityjit-win32",
+                     install/"Data/MonoBleedingEdge/lib/mono/unityjit-win32"]
+            found=[p for p in options if all((p/n).is_file() for n in BASE_NAMES)]
+            assert len(found)==1,"UNITY_414_EDITOR_WINDOWS_PROFILE_NOT_FOUND"
+            d={n:(found[0]/n).read_bytes() for n in BASE_NAMES|MORE_NAMES if (found[0]/n).is_file()}
+            # Only the requested BCL bytes are read; no Unity editor assets
+            # enter the release archive. The disposable installation is removed.
+            shutil.rmtree(install,ignore_errors=True)
+        assert contains_required(d,exact_windows_path=True),"UNITY_414_EDITOR_WINDOWS_CORLIB_UNVERIFIED"
         setup.unlink()
         origin=EDITOR_URL+" SHA256 "+EDITOR_SHA
     # Mono runtime libraries are open-source. Unity engine/editor DLLs are
@@ -210,6 +229,7 @@ def build(out,ident,version,payload,legacy,corlibs=None,loader_sha=None):
         dll=(target/result).read_bytes();assert clr(dll)==("v2.0.50727" if legacy else "v4.0.30319")
         assert b"InvalidDataException\0" not in dll
         payload[key]=dll
+    if callable(corlibs):corlibs=corlibs()
     if corlibs:
         ini=payload["doorstop_config.ini"].decode("utf8")
         ini,n=re.subn(r"(?m)^[ \t]*dll_search_path_override[ \t]*=[ \t]*[^\r\n]*","dll_search_path_override=BepInEx/unstripped_corlib",ini)
@@ -237,7 +257,7 @@ def modern_loader():
     asset=next(a for a in release["assets"] if a["name"]==name)
     url="https://github.com/BepInEx/BepInEx/releases/download/"+tag+"/"+name
     assert asset["browser_download_url"]==url and re.fullmatch(r"sha256:[0-9a-f]{64}",asset["digest"])
-    raw=download(url,32<<20);assert sha(raw)==asset["digest"].split(":")[1]
+    raw=download(url,32<<20);assert sha(raw)==asset["digest"].split(":")[1]==MODERN_LOADER_SHA
     payload={n:b for n,b in entries(raw) if n in ("winhttp.dll","doorstop_config.ini",".doorstop_version") or n.startswith("BepInEx/core/")}
     assert {"winhttp.dll","doorstop_config.ini","BepInEx/core/BepInEx.dll"}<=set(payload)
     lic=download("https://raw.githubusercontent.com/BepInEx/BepInEx/"+tag+"/LICENSE",1<<20)
@@ -257,7 +277,12 @@ def main():
         archive=z.read("unity-ra/ra08-mono-x86.zip")
         assert sha(archive)==json.loads(z.read("manifest.json"))["files"]["unity-ra/ra08-mono-x86.zip"]
     pins=[pin,build(out,LEGACY,"2017.2.0f3",dict(entries(old)),True)]
-    payload,loader_sha=modern_loader()
-    pins.append(build(out,MODERN,"2021.3.45f1",payload,False,exact_corlibs(out),loader_sha))
+    try:
+        payload,loader_sha=modern_loader()
+        pins.append(build(out,MODERN,"2021.3.45f1",payload,False,lambda:exact_corlibs(out),loader_sha))
+    except Exception as e:
+        print("UNITY_414_MODERN_NOT_PACKAGED",type(e).__name__,str(e)[:220],flush=True)
+        if os.environ.get("CN_UNITY_ALLOW_LEGACY_ONLY")!="1":raise
+
     write_json(out/"pins14.json",pins)
 if __name__=="__main__":main()

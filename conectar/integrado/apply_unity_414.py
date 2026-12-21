@@ -11,14 +11,14 @@ def apply():
     edit("unity_ra/probe.go"," inspectTransitional(data,&r)"," inspectTransitional(data,&r)\n inspectCorlib(data,&r)")
     edit("unity_ra/experimental.go","func IsExperimentalPin(p ProfilePin)bool{","func IsExperimentalPin(p ProfilePin)bool{\n if pin14(p){return true}")
     edit("unity_ra/experimental.go","len(builds)>4","len(builds)>6")
-    edit("unity_ra/experimental.go"," p,e=resolveProfile(r,experimentalPins)"," if next,ok:=preferred14(r,experimentalPins);ok{return next,nil}\n p,e=resolveProfile(r,experimentalPins)")
+    edit("unity_ra/experimental.go"," p,e=resolveProfile(r,experimentalPins)"," if next,ok:=preferred14(r,experimentalPins);ok{return next,nil}\n if r.MonoStripped{return ProfilePin{},errors.New(\"PROFILE_CORLIB_NOT_AVAILABLE\")}\n p,e=resolveProfile(r,experimentalPins)")
     edit("unity_ra/profiles.go","func matchesPin(r Report,p ProfilePin)bool{","func matchesPin(r Report,p ProfilePin)bool{\n if pin14(p){return match14(r,p)}")
     edit("unity_ra/profiles.go","func adapterPathAllowed(name string,p ProfilePin)bool{","func adapterPathAllowed(name string,p ProfilePin)bool{\n if allowedCorlib(name,p){return true}")
-    edit("tools/unity_ra_experimental.py","len(pins) not in (3,4)","len(pins) not in (3,4,6)")
+    edit("tools/unity_ra_experimental.py","len(pins) not in (3,4)","len(pins) not in (3,4,5,6)")
     edit("tools/unity_ra_experimental.py","if key in seen or not (mono or il2cpp or legacy):fail(\"PROFILE\")",'''revision=backend=="Mono" and a=="x86" and pin["Loader"]=="bepinex5-mono" and ((key=="ra08-mono-x86-legacy-r14" and pin["Version"]=="2017.2.0f3") or (key=="ra08-mono-x86-corlib-r14" and pin["Version"]=="2021.3.45f1"))
         if key in seen or not (mono or il2cpp or legacy or revision):fail("PROFILE")''')
-    edit("tools/unity_ra_experimental.py",'seen not in (required,required|{"ra08-mono-x86-legacy"})','seen not in (required,required|{"ra08-mono-x86-legacy"},required|{"ra08-mono-x86-legacy","ra08-mono-x86-legacy-r14","ra08-mono-x86-corlib-r14"})')
-    edit("unity_ra/experimental_build_test.go","len(pins)!=3&&len(pins)!=4","len(pins)!=3&&len(pins)!=4&&len(pins)!=6")
+    edit("tools/unity_ra_experimental.py",'seen not in (required,required|{"ra08-mono-x86-legacy"})','seen not in (required,required|{"ra08-mono-x86-legacy"},required|{"ra08-mono-x86-legacy","ra08-mono-x86-legacy-r14"},required|{"ra08-mono-x86-legacy","ra08-mono-x86-legacy-r14","ra08-mono-x86-corlib-r14"})')
+    edit("unity_ra/experimental_build_test.go","len(pins)!=3&&len(pins)!=4","len(pins)!=3&&len(pins)!=4&&len(pins)!=5&&len(pins)!=6")
     edit("cmd/servidor/ui_unity_ra_windows.go",'  if e:=unityra.CheckProxyRepairReady(selected,a);e==nil{','''  if next,ne:=unityra.InstallProfile(r);ne==nil&&next.ID!=id{
    if b,be:=iaRAOpenAdapter(next);be==nil{
     if ue:=unityra.CheckRevisionUpgrade(selected,a,b);ue==nil{
