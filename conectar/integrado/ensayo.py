@@ -57,7 +57,8 @@ def test_bakin_profiles():
     assert runtime_architecture(x86,x64,anycpu,prefer32)[1]=='BAKIN_BIBLIOTECA_ARQUITECTURA'
     assert runtime_architecture(x64,x64,x86,prefer32)[1]=='BAKIN_BIBLIOTECA_ARQUITECTURA'
     assert runtime_architecture(x64,x64,anycpu,image(flags=0x10))[1]=='BAKIN_LANZADOR_ARQUITECTURA'
-    assert runtime_architecture(x64,x64,anycpu,image(clr=2))[1]=='BAKIN_CLR_NO_COMPATIBLE'
+    assert runtime_architecture(x64,x64,anycpu,image(clr=2))[0]['launcher_arch']=='anycpu'
+    assert runtime_architecture(image(0x8664,0x20b,clr=2),x64,anycpu,prefer32)[1]=='BAKIN_CLR_NO_COMPATIBLE'
     print('BAKIN_ARQUITECTURAS_CLR_X86_X64_ANYCPU_OK',flush=True)
     assert {p['version'] for p in PROFILES.values()}=={'2.6.0.4','2.7.0.4'}
     assert {p['lang'] for p in PROFILES.values()}=={'en','ja'}
@@ -148,7 +149,7 @@ def _test_managed(tool,version,launcher_platform,player_platform):
     """Comprueba el arranque CLR real, opciones y segunda escena neutral."""
     print('BAKIN_PRUEBA_CLR',version,launcher_platform,player_platform,flush=True)
     import tempfile,base64
-    from bakin_inicio import Activation,DLL,POINTER,sha
+    from bakin_inicio import Activation,DLL,POINTER,sha,runtime_manifest
     from adaptadores import digest,atom,safe
     here=Path(__file__).parent
     with tempfile.TemporaryDirectory() as td:
@@ -170,27 +171,76 @@ def _test_managed(tool,version,launcher_platform,player_platform):
         subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(common),str(here/'BakinCommonPrueba.cs'),str(ver)],check=True)
         subprocess.run([str(tool),'/nologo','/target:library','/platform:'+player_platform,'/out:'+str(engine),'/r:'+str(common),str(here/'BakinEnginePrueba.cs'),str(ver)],check=True)
         # El lanzador no tiene referencias a las bibliotecas del motor.
-        candidate=game/'bakinplayer_launcher.exe'
-        subprocess.run([str(tool),'/nologo','/target:exe','/platform:'+launcher_platform,'/out:'+str(candidate),str(here/'BakinLauncherPrueba.cs'),str(ver)],check=True);candidate.rename(launcher)
+        wrapper=version=='1.0.0.0'
+        candidate=game/('NeutralWrapper.exe' if wrapper else 'bakinplayer_launcher.exe')
+        launcher_ver=path/'LauncherVersion.cs'
+        launcher_ver.write_text('[assembly:System.Reflection.AssemblyVersion("9.0.0.0")]',encoding='ascii')
+        subprocess.run([str(tool),'/nologo','/target:exe','/platform:'+launcher_platform,'/out:'+str(candidate),
+            '/r:System.IO.Compression.dll','/r:System.IO.Compression.FileSystem.dll',str(here/'BakinLauncherPrueba.cs'),str(launcher_ver if wrapper else ver)],check=True);candidate.rename(launcher)
         subprocess.run([str(tool),'/nologo','/target:exe','/platform:'+player_platform,'/out:'+str(exe),'/r:'+str(common),'/r:'+str(engine),str(here/'BakinHostPrueba.cs'),str(ver)],check=True)
         cfg=b'\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?>\r\n<configuration><startup><supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.6.2" /></startup><runtime> </runtime></configuration>'
         cfgpath=Path(str(exe)+'.config');cfgpath.write_bytes(cfg)
         initial=digest(exe)
         from bakin_inicio import recognize
         from zipfile import ZipFile,ZIP_DEFLATED
-        with ZipFile(data/'bakinplayer.pak','w',ZIP_DEFLATED) as z:z.write(exe,'bakinplayer.exe')
+        pak=data/'bakinplayer.pak'
+        with ZipFile(pak,'w',ZIP_DEFLATED) as z:z.write(exe,'bakinplayer.exe')
         dynamic,why=recognize(data,digest(launcher),digest,launcher)
         assert dynamic and dynamic['version']==version and dynamic['mode']=='contrato',(dynamic,why)
         assert dynamic['launcher_arch']==('x86' if launcher_platform=='anycpu32bitpreferred' else launcher_platform)
         assert dynamic['player_arch']==player_platform and dynamic['engine_arch']==player_platform and dynamic['common_arch']=='anycpu'
-        with ZipFile(data/'bakinplayer.pak','w') as z:z.writestr('bakinplayer.exe',b'invalid')
+        assert dynamic['player_source']=='archivo'
+        if wrapper:
+            assert dynamic['launcher_kind']=='wrapper_clr' and dynamic['launcher_version']=='9.0.0.0'
+        with ZipFile(pak,'w') as z:z.writestr('bakinplayer.exe',b'invalid')
         assert recognize(data,digest(launcher),digest,launcher)[1]=='BAKIN_PAK_REPRODUCTOR_DISTINTO'
-        (data/'bakinplayer.pak').unlink()
-        print('BAKIN_CONTRATO_VERSION_FICTICIA_RECHAZO_PAK_OK',flush=True)
-        activation=Activation(game,side,digest,atom,safe,sha(cfg))
-        activation.begin(exchange)
+        if version=='1.13.0.0':
+            # El lanzador PE nativo no se ejecuta: basta comprobar que
+            # no bloquea el contrato de un reproductor independiente.
+            native=game/'NativeWrapper.exe'
+            shutil.copyfile(Path(os.environ['SystemRoot'])/'System32'/'where.exe',native)
+            pak.write_bytes(b'opaque archive')
+            native_profile,why=recognize(data,digest(native),digest,native)
+            assert native_profile and native_profile['pak_kind']=='opaco' and not why,(native_profile,why)
+            detail={}
+            without=common.with_suffix('.bak');common.rename(without)
+            try:
+                assert recognize(data,digest(launcher),digest,launcher,diagnostic=detail)[1]=='BAKIN_COMPONENTE_AUSENTE_common.dll'
+                assert detail['phase']=='common.dll'
+            finally:without.rename(common)
+        with ZipFile(pak,'w',ZIP_DEFLATED) as z:
+            z.write(exe,'bakinplayer.exe')
+            z.writestr('readme.txt','Neutral archive')
+        packed=version=='2.4.0.3'
+        if packed:exe.unlink()
+        dynamic,why=recognize(data,digest(launcher),digest,launcher)
+        assert dynamic and not why,(dynamic,why)
+        assert dynamic['player_source']==('pak' if packed else 'archivo') and dynamic['player_sha']==initial
+        assert ('bakinplayer.exe' in dynamic['files'])!=packed
+        if wrapper:
+            cfgpath.unlink()
+            dynamic,why=recognize(data,digest(launcher),digest,launcher)
+            assert dynamic and dynamic['config'] is None and dynamic['config_source']=='temporal',(dynamic,why)
+        print('BAKIN_CONTRATO_LANZADOR_INDEPENDIENTE_PAK_Y_DIAGNOSTICO_OK',flush=True)
+        activation=Activation(game,side,digest,atom,safe,dynamic['config'])
         env=os.environ.copy()
         for k in ('IA_BAKIN_SESSION','APPDOMAIN_MANAGER_ASM','APPDOMAIN_MANAGER_TYPE'):env.pop(k,None)
+        manifest=runtime_manifest(dynamic)
+        if version=='1.13.0.0':
+            atom(exchange/'runtime-manifest',manifest.replace(initial.encode('ascii'),b'0'*64))
+            (exchange/'expect-runtime-reject').touch()
+            activation.begin(exchange)
+            try:
+                subprocess.run([str(launcher)],cwd=game,env=env,check=True,timeout=20)
+                assert (exchange/'bridge-error').read_text()=='REPRODUCTOR_HUELLA_NO_VERIFICADA'
+                assert not (exchange/'bridge-pid').exists()
+            finally:
+                activation.recover()
+                (exchange/'expect-runtime-reject').unlink()
+                (exchange/'bridge-error').unlink(missing_ok=True)
+            print('BAKIN_REPRODUCTOR_HUELLA_RECHAZO_EN_CLR_OK',flush=True)
+        atom(exchange/'runtime-manifest',manifest)
+        activation.begin(exchange)
         path=exchange
         trans={'Please open the door.':'Por favor, abre la puerta.','Continue':'Continuar','Go back':'Volver',
             'Where is the door?':'¿Dónde está la puerta?','Stay here':'Quedarse aquí','Close the window.':'Cierra la ventana.','Wait here':'Espera aquí',
@@ -210,7 +260,7 @@ def _test_managed(tool,version,launcher_platform,player_platform):
             for _ in range(350):
                 if not restored and (path/'bridge-boot').exists():
                     activation.restore_config();restored=True
-                    assert cfgpath.read_bytes()==cfg
+                    assert (not cfgpath.exists()) if wrapper else (cfgpath.read_bytes()==cfg)
                 if (path/'requests').is_file():
                     allrows=(path/'requests').read_text('ascii')+'\n'+((path/'foreground-requests').read_text('ascii') if (path/'foreground-requests').is_file() else '')
                     for line in allrows.splitlines():
@@ -234,7 +284,7 @@ def _test_managed(tool,version,launcher_platform,player_platform):
         finally:
             if p.poll() is None:p.terminate();p.wait(timeout=5)
             activation.recover()
-            assert cfgpath.read_bytes()==cfg and digest(exe)==initial and not (data/DLL).exists() and not (data/POINTER).exists() and not activation.journal.exists()
+            assert ((not cfgpath.exists()) if wrapper else cfgpath.read_bytes()==cfg) and digest(exe)==initial and not (data/DLL).exists() and not (data/POINTER).exists() and not activation.journal.exists()
             print('LANZADOR_REPRODUCTOR_CONFIG_RESTAURADA_OK',flush=True)
 
 def test_bakin_text(root):

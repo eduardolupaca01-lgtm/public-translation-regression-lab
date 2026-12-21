@@ -20,6 +20,28 @@ namespace IA.Bakin {
     int attachments;
     string folder;
     int inTimer;
+    readonly Dictionary<string,string> runtimeHashes=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+    bool runtimeVerified;
+    bool ReadRuntimeManifest(){
+      string manifest=Path.Combine(folder,"runtime-manifest");
+      if(!File.Exists(manifest)||new FileInfo(manifest).Length>1024)return false;
+      foreach(string line in File.ReadAllLines(manifest,Encoding.ASCII)){
+        var parts=line.Split('\t');
+        if(parts.Length!=2||!new[]{"bakinplayer.exe","bakinengine.dll","common.dll"}.Contains(parts[0])||
+           !System.Text.RegularExpressions.Regex.IsMatch(parts[1],@"^[0-9a-f]{64}$")||runtimeHashes.ContainsKey(parts[0]))return false;
+        runtimeHashes.Add(parts[0],parts[1]);
+      }
+      return runtimeHashes.Count==3;
+    }
+    bool RuntimeFile(string key,string path){
+      string expected;
+      if(String.IsNullOrEmpty(path)||!runtimeHashes.TryGetValue(key,out expected)||
+        !String.Equals(Path.GetFullPath(path),Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,key)),StringComparison.OrdinalIgnoreCase))return false;
+      using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+      using(var sha=System.Security.Cryptography.SHA256.Create()){
+        return String.Equals(BitConverter.ToString(sha.ComputeHash(file)).Replace("-",""),expected,StringComparison.OrdinalIgnoreCase);
+      }
+    }
     public override void InitializeNewDomain(AppDomainSetup setup){
         try{
           string exe=Process.GetCurrentProcess().ProcessName;
@@ -28,6 +50,9 @@ namespace IA.Bakin {
           if(!File.Exists(pointer))return;
           folder=File.ReadAllText(pointer,Encoding.UTF8).Trim();
           if(!Path.IsPathRooted(folder)||!File.Exists(Path.Combine(folder,"ia-session-v3")))return;
+          if(!ReadRuntimeManifest()||!RuntimeFile("bakinplayer.exe",Process.GetCurrentProcess().MainModule.FileName)){
+            File.WriteAllText(Path.Combine(folder,"bridge-error"),"REPRODUCTOR_HUELLA_NO_VERIFICADA");return;
+          }
           File.WriteAllText(Path.Combine(folder,"bridge-pid"),Process.GetCurrentProcess().Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
           File.WriteAllText(Path.Combine(folder,"bridge-boot"),"CLR_INICIO");
           // Solo afecta al proceso del reproductor. No heredar el gestor a aplicaciones ajenas.
@@ -42,6 +67,14 @@ namespace IA.Bakin {
             if(!File.Exists(Path.Combine(folder,"ia-session-v3"))){if(timer!=null)timer.Dispose();return;}
             var asm=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a=>a.GetType("Yukar.Engine.GameMain",false)!=null);
             if(asm==null)return;
+            if(!runtimeVerified){
+              var common=AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a=>a.GetName().Name.Equals("common",StringComparison.OrdinalIgnoreCase));
+              if(common==null)return;
+              if(!RuntimeFile("bakinengine.dll",asm.Location)||!RuntimeFile("common.dll",common.Location)){
+                File.WriteAllText(Path.Combine(folder,"bridge-error"),"BIBLIOTECAS_HUELLA_NO_VERIFICADA");timer.Dispose();return;
+              }
+              runtimeVerified=true;
+            }
             Type t=asm.GetType("Yukar.Engine.GameMain",true);
             object g=t.GetProperty("instance",BindingFlags.Public|BindingFlags.Static).GetValue(null,null);
             if(g==null||t.GetField("catalog").GetValue(g)==null)return;

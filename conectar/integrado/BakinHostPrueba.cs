@@ -14,6 +14,10 @@ namespace PruebaHost {
  public static class Inicio {
   public static int Main(){
    string folder=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".ia-bakin-session-v4"));
+   if(File.Exists(Path.Combine(folder,"expect-runtime-reject"))){
+     string err=Path.Combine(folder,"bridge-error");
+     return File.Exists(err)&&File.ReadAllText(err)=="REPRODUCTOR_HUELLA_NO_VERIFICADA"&&!File.Exists(Path.Combine(folder,"bridge-pid"))?0:43;
+   }
    var dm=AppDomain.CurrentDomain.DomainManager;File.WriteAllText(Path.Combine(folder,"host-start"),(dm==null?"no manager":dm.GetType().FullName)+" | "+AppDomain.CurrentDomain.FriendlyName);
    var g=new Yukar.Engine.GameMain();g.catalog=new Yukar.Engine.LocalizedCatalog();
    if(g.catalog.GetType().Assembly.GetType("Yukar.Common.Rom.Script",false)!=null||g.catalog.GetType().BaseType.Assembly!=typeof(Script).Assembly)return 9;

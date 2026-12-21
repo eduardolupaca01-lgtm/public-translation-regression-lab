@@ -8,7 +8,7 @@ from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
 from calidad_ja import CHOICE_JA,COUNTERS_JA,target_noise
 from bakin_dic import DictionarySession
-from bakin_inicio import Activation, recognize
+from bakin_inicio import Activation, recognize, runtime_manifest
 from bakin_espacio import cleanup
 def safe(path):
     s=path.lstat()
@@ -85,11 +85,13 @@ class Adapter:
             # El complemento de proyecto se distribuye por separado. La mera presencia de un archivo no lo activa.
             adapter=Path(__file__).with_name('IATraductoraBakin.cs')
             dst=self.side/adapter.name
-            self.bakin_profile,self.bakin_rejection=recognize(self.home/'data',self.sha,digest,self.game,self.side.parent/'bakin-activacion-v4.json')
+            probe_detail={}
+            self.bakin_profile,self.bakin_rejection=recognize(self.home/'data',self.sha,digest,self.game,self.side.parent/'bakin-activacion-v4.json',probe_detail)
+            if probe_detail:self.worker['probe']=probe_detail
             if self.bakin_profile:
                 profile=self.bakin_profile
                 self.worker.update(runtime_version=profile['version'],language_hint=profile['lang'],runtime_verified=profile.get('mode')!='contrato',runtime_mode=profile.get('mode','huella'))
-                for key in ('launcher_arch','player_arch','engine_arch','common_arch'):
+                for key in ('launcher_arch','player_arch','engine_arch','common_arch','launcher_kind','launcher_version','player_source','pak_kind','config_source'):
                     if key in profile:self.worker['runtime_'+key]=profile[key]
                 import psutil
                 old=self.side.parent/('bakin-juego-'+self.sha[:16])
@@ -101,7 +103,7 @@ class Adapter:
                     if loc.is_relative_to(self.home) or loc.is_relative_to(old):raise ValueError('BAKIN_CERRAR_JUEGO')
                 self.activation=Activation(self.home,self.side.parent,digest,atom,safe,profile['config'])
                 self.activation.recover()
-                if digest(self.home/'data/bakinplayer.exe.config')!=profile['config']:
+                if self.activation.current_config_hash()!=profile['config']:
                     self.worker.update(state='unsupported',reason='BAKIN_CONFIG_DISTINTA');self.activation=None;return
                 self.worker.update(state='ordenando',reason='')
                 try:
@@ -130,6 +132,7 @@ class Adapter:
         # Snapshot efímero de las claves de memoria existentes, sin modificar la base.
         # También permite que los menús básicos funcionen antes de arrancar OPUS.
         if self.slug!='Bakin' or not self.activation:return
+        atom(self.exchange/'runtime-manifest',runtime_manifest(self.bakin_profile))
         helper=Path(__file__).with_name('IA.Bakin.Harmony.dll')
         if helper.is_file() and safe(helper) and helper.stat().st_size<=8<<20:
             atom(self.exchange/'IA.Bakin.Harmony.dll',helper.read_bytes())

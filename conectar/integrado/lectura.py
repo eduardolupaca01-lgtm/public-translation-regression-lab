@@ -35,7 +35,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.7',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.8',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -92,6 +92,9 @@ class Session:
             # Fijar el conjunto inspeccionado antes de activar temporalmente el puente.
             for name,expected in ad.bakin_profile['files'].items():
                 if digest(ad.home/'data'/name)!=expected:raise ValueError('BAKIN_COMPONENTE_CAMBIADO')
+            if ad.bakin_profile.get('player_source')=='pak':
+                player=ad.home/'data'/'bakinplayer.exe'
+                if player.exists() and digest(player)!=ad.bakin_profile['player_sha']:raise ValueError('BAKIN_REPRODUCTOR_CAMBIADO')
             if digest(game)!=sha:raise ValueError('BAKIN_LANZADOR_CAMBIADO')
             ad.activation.begin(exchange)
             self.worker['activation']='config_explicita'
