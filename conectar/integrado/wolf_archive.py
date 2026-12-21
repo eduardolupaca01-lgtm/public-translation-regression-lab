@@ -73,7 +73,8 @@ def provider_run(provider,stage,game):
 def obtain(home,side,game,provider,worker,runner=provider_run):
     packs=archives(home)
     if not packs:return None
-    worker.update(archive_formats={p.name:profile(p) for p in packs},archive_phase='inspect')
+    worker.update(archive_formats={p.name:profile(p) for p in packs},archive_phase='inspect',
+                  archive_auxiliary=[n for n in ('AddLanguage.wolf','Evtext.wolf') if (home/'Data'/n).is_file()])
     if not ordinary(provider) or not provider.is_file():raise ValueError('ARCHIVO_LECTOR_NO_DISPONIBLE')
     identity={'version':1,'game':sha(game),'archives':{p.relative_to(home).as_posix():sha(p) for p in packs}}
     cached=side/'wolf-export-v1'
@@ -89,6 +90,8 @@ def obtain(home,side,game,provider,worker,runner=provider_run):
     worker['archive_phase']='extract_private'
     with tempfile.TemporaryDirectory(prefix='wolf-import-',dir=side,ignore_cleanup_errors=True) as tmp:
         stage=Path(tmp);shutil.copyfile(game,stage/game.name)
+        ini=home/'Game.ini'
+        if ordinary(ini) and ini.is_file() and ini.stat().st_size<=1<<20:shutil.copyfile(ini,stage/'Game.ini')
         for p in packs:
             dst=stage/p.relative_to(home);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,dst)
         # No original path is given to the archive provider.
