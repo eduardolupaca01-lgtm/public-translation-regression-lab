@@ -20,7 +20,7 @@ def demo(launcher):
             time.sleep(.1)
         raise AssertionError((proc.poll(),read('session'),read('worker'),read('live'),read('opus')))
     def f10():
-        win32api.keybd_event(121,0,0,0);time.sleep(.12);win32api.keybd_event(121,0,2,0)
+        win32api.keybd_event(121,0,0,0);time.sleep(.18);win32api.keybd_event(121,0,2,0);time.sleep(.25)
     try:
         until(lambda:hwnd() and read('session').get('java_ready') and read('live').get('connected'),60)
         until(lambda:read('live').get('native_replacements',0)>=2 and read('live').get('native_choices',0)>=1 and read('worker').get('visible_dialogues',0)>=1 and read('worker').get('typing_applied',0)>=1 and read('worker').get('textra_applied',0)>=2)
@@ -39,4 +39,5 @@ def demo(launcher):
     assert read('session').get('state')=='exited'
     assert (hashlib.sha256(jar.read_bytes()).hexdigest(),hashlib.sha256(game.read_bytes()).hexdigest())==before
 if __name__=='__main__':demo(Path(sys.argv[1]))
+
 

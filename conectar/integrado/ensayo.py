@@ -442,9 +442,18 @@ def demo(launcher,slug):
         h=gui.GetForegroundWindow()
         return h and gui.GetWindowText(h)=='DialogSample ES' and win32process.GetWindowThreadProcessId(h)[1]==read('session').get('pid')
     def f10():
-        win32api.keybd_event(121,0,0,0);time.sleep(.14);win32api.keybd_event(121,0,2,0)
+        win32api.keybd_event(121,0,0,0);time.sleep(.18);win32api.keybd_event(121,0,2,0);time.sleep(.25)
     try:
         until(lambda:mine() and read('session').get('window_ready'),55)
+        if slug=='WOLF':
+            # The neutral reader uses the compact Spanish label 'Seguir'.
+            source=Resource(sample())
+            translated=Resource((side/'juego'/'Data/MapData/test.mps').read_bytes())
+            assert source.same_structure(translated)
+            assert [s[3] for s in translated.slots if s[2]=='choice']==['Seguir','Volver']
+            assert translated.slots[0][3]!=source.slots[0][3] and translated.slots[-1][3]==source.slots[-1][3]
+            assert read('worker').get('prelaunch_applied')==3
+            assert not read('live').get('overlay_visible')
         until(lambda:read('live').get('badge_visible') and not read('live')['panel_visible'],6)
         badge=gui.FindWindow('IA_Lectura_F10',None)
         x1,y1,x2,y2=gui.GetWindowRect(badge)
@@ -461,10 +470,18 @@ def demo(launcher,slug):
         else:until(lambda:read('live')['resource_replacements']==3 and read('live')['resource_choices']==2)
         print('NATIVO_MUESTRA_OK',slug,read('live'),read('opus'),flush=True)
     finally:
-        if mine():gui.PostMessage(gui.GetForegroundWindow(),16,0,0)
+        # Clean only the neutral fixture owned by this specific test session,
+        # even if translation failed and its title never changed to ES.
+        pid=read('session').get('pid')
+        def close_owned(h,_):
+            if gui.GetWindowText(h) in ('DialogSample','DialogSample ES') and win32process.GetWindowThreadProcessId(h)[1]==pid:
+                gui.PostMessage(h,16,0,0)
+            return True
+        gui.EnumWindows(close_owned,None)
         try:proc.wait(timeout=12)
-        except subprocess.TimeoutExpired:proc.terminate()
+        except subprocess.TimeoutExpired:proc.terminate();proc.wait(timeout=5)
     assert read('session')['state']=='exited'
     if slug=='WOLF':assert (game/'Data/MapData/test.mps').read_bytes()==sample()
     if slug=='JavaScript':assert 'Continue' in (game/'messages.json').read_text()
 if __name__=='__main__':demo(Path(sys.argv[1]),sys.argv[2])
+

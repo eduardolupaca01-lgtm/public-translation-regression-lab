@@ -63,7 +63,8 @@ namespace Neutral {
         string file=File.Exists("messages.json")?"messages.json":"Data/MapData/test.mps";
         try{
           var raw=Encoding.UTF8.GetString(File.ReadAllBytes(file));
-          if(raw.Contains("Continuar")&&raw.Contains("Volver")&&!raw.Contains(phrase))label.Text="Recurso comprobado";
+          string firstChoice=file.EndsWith(".mps",StringComparison.OrdinalIgnoreCase)?"Seguir":"Continuar";
+          if(raw.Contains(firstChoice)&&raw.Contains("Volver")&&!raw.Contains(phrase))label.Text="Recurso comprobado";
         }catch(IOException){}
       }
       if(label.Text!=phrase)form.Text="DialogSample ES";
@@ -74,3 +75,4 @@ namespace Neutral {
   }
  }
 }
+
