@@ -24,8 +24,8 @@ def old_delivery(out):
         f.seek(0);head=f.read(previous.stat().st_size-size-56)
     key=b'[{"Arch":"x86","ArchiveSHA256":'
     assert head.count(key)==1
-    i=head.index(key);end=head.index(b"]\n",i,i+8192)
-    pins=json.loads(head[i:end+2]);assert len(pins)==4
+    i=head.index(key)
+    pins,_=json.JSONDecoder().raw_decode(head[i:i+8192].decode("utf8","replace"));assert len(pins)==4
     pin=next(p for p in pins if p["ID"]==OLD)
     assert pin["ArchiveSHA256"]==OLD_SHA
     assert len(pin["BuildEvidenceSHA256"])==64
