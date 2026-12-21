@@ -186,9 +186,12 @@ jobs:
             python "tools/apply_${name}_pack.py"
           }
           python tools/apply_engine_compatibility.py
+          python ../conectar/integrado/apply_unity_413.py
           python tools/flash_ra_glyph_build.py
           Copy-Item ../conectar/qa/conectar_test.go cmd/servidor/conectar_test.go
           go test ./cmd/servidor -run '^TestConectarProfile$' -v -count=1
+          go test ./unity_ra -run '^Test(Unity413|Fix11)' -v -count=1
+          python ../conectar/integrado/build_unity_legacy.py
       - name: Probar OPUS local con datos neutrales
         run: python conectar/pc/test_extra.py
       - name: Compilar adaptadores nativos sin OCR
@@ -231,7 +234,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v4_12-x64
+          name: Servidor-20-Nativo-v4_13-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
@@ -266,6 +269,7 @@ jobs:
             python "tools/apply_${name}_pack.py"
           }
           python tools/apply_engine_compatibility.py
+          python ../conectar/integrado/apply_unity_413.py
           python tools/flash_ra_glyph_build.py
           python ../conectar/integrado/integrar.py --check
           go build -trimpath -ldflags '-H=windowsgui -s -w' -o cmd/servidor/inicio.bin ../conectar/integrado/lanzador.go
@@ -273,5 +277,6 @@ jobs:
           go test ./cmd/servidor -run '^Test(RenpyDetectAndInstallRestore|RenpyClassicZipAndFlatRestore|RenpyPreservePriorMemory|RenpyRefusesForeignHookAndSession|RenpyUpgradeAfterSameClientEngineRebuild|GodotR1Detection|GodotR1RecoverPreservesOriginal|GodotR8LegacyProfileAndActivation|NewInstallerWorksOnClosedCopyAndVerifiesNewPaths|MZDetectionAndInstallation|MVSolDataDetectionInstallRestore|MZCompressedNativeDetectionAndInstallation|R51HybridInstallRestore|RPGXPOrdinaryInstallerActivationAndExactRestore|VXAceCloneOriginalPreparedAndInstalled|VXAceClonePlanPreservesSaveAndExcludesOnlyKnownFiles|RecoverGameOriginalRegistryAndPreservePlayerSaves|RA07PackageAudit|RA07PackageAuditRejects|EXEFilterNeverPanicsAndEndsWithDoubleNUL)$' -count=1 -v
           go test ./cmd/servidor -run '^Test(BGIInstallCreatesDedicatedLauncherWithoutChangingGame|BGIRestoreRefusesModifiedOwnedLauncher|BGIInstallRefusesForeignLauncher|CatSystem2KIFHeader|RA07FlashRA02PackageSet|MAGESMPKHeader|NEXASPACHeader|NEXASRejectUnknown|QLIEFooter|REALLIVESeen|SiglusLiveInstallVerifyAndRestoreKeepsGameOriginal|SiglusLiveInstallRejectsForeignLauncher|SoftpalQuickInstallDoesNotTranslateBeforePlay|TYRANOArchiveExtractionAndOriginal|TYRANORejectTraversalDuplicatesNative|VisualNovelInjectLoaderPreservesOriginalAndAddsOneBridge|VisualNovelWriteExclusiveNeverOverwrites|WebClonePlanOnlyIncludesFrontend)$' -count=1 -v
           go test ./srpg_ra -count=1 -v
+          go test ./unity_ra -run '^Test(Unity413|Fix11)' -v -count=1
 
 
