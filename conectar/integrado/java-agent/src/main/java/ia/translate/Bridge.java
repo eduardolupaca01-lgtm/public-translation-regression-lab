@@ -97,6 +97,7 @@ public final class Bridge {
     static String dec(String t){return new String(Base64.getDecoder().decode(t),StandardCharsets.UTF_8);}
     static void answer(String line){
         try{
+            if(line.endsWith("\r"))line=line.substring(0,line.length()-1);
             String[] a=line.split("\t",-1);if(a.length!=3)return;
             Row r=byId.get(Integer.parseInt(a[0]));if(r==null||!r.src.equals(dec(a[1])))return;
             String dst=dec(a[2]);

@@ -107,13 +107,13 @@ def test(agent,folder,internal=False):
                             text=base64.b64decode(a[3]).decode();requests.add(text)
                             if text in answers:
                                 dst=base64.b64encode(answers[text].encode()).decode()
-                                with (side/'answers').open('a',encoding='ascii') as f:f.write(a[1]+'\t'+a[3]+'\t'+dst+'\n')
+                                with (side/'answers').open('a',encoding='ascii',newline='\r\n') as f:f.write(a[1]+'\t'+a[3]+'\t'+dst+'\n')
                         elif len(a)==2 and a[0]=='A':ack.add(a[1])
                 if p.poll() is not None:
                     # ACK writer is asynchronous; wait for the output already flushed by Java.
                     break
                 time.sleep(.025)
-            assert p.wait(timeout=4)==0
+            assert p.wait(timeout=4)==0,(requests,ack,{f.name:f.read_text(encoding="utf8",errors="replace")[:2000] for f in side.iterdir() if f.is_file() and f.name.startswith("bridge-")})
             if reject:
                 assert not (side/'bridge-pid').exists()
                 assert (side/'bridge-error').read_text()=='JAVA_HUELLA_CLASE_DISTINTA'
