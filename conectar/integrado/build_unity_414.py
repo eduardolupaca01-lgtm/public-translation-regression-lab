@@ -96,6 +96,66 @@ def exact_corlibs(out):
     d["SOURCE.txt"]=(origin+"\nMono open-source runtime class libraries, Windows profile only.\nCorresponding source: https://github.com/Unity-Technologies/mono\nUnity engine and game assemblies are not distributed.\n").encode()
     return d
 
+def stripped_surfaces(src):
+    # KoiChoco retains Object.FindObjectsOfType(Type,bool), but removes
+    # Resources.FindObjectsOfTypeAll(Type), SceneManager accessors/events,
+    # Transform.GetSiblingIndex and the TextMesh type. Keep privacy checks
+    # over inactive inputs by using the verified includeInactive overload.
+    p=src/"unity/RuntimeObjectIndex.cs";s=p.read_text("utf8")
+    for line in ["            SceneManager.sceneLoaded+=SceneLoaded;SceneManager.sceneUnloaded+=SceneUnloaded;","            if(started){SceneManager.sceneLoaded-=SceneLoaded;SceneManager.sceneUnloaded-=SceneUnloaded;}"]:
+        assert s.count(line)==1;s=s.replace(line,"")
+    # Actual sceneLoaded delegate exists but its add/remove accessors do not.
+    # Periodic bounded discovery also detects newly created UI objects.
+    s=s.replace("        static volatile bool typesDirty;","        static volatile bool typesDirty;\n        static long nextDiscovery;")
+    old="            if(discovery==null)return;var watch=Stopwatch.StartNew();"
+    assert s.count(old)==1
+    s=s.replace(old,"""            if(discovery==null&&!invalid&&Stopwatch.GetTimestamp()>=nextDiscovery)
+            {
+                privacyReady=false;discovery=Enumerate().GetEnumerator();
+            }
+            if(discovery==null)return;var watch=Stopwatch.StartNew();""")
+    old="discovery=null;privacyReady=true;break;"
+    assert s.count(old)==1
+    s=s.replace(old,"discovery=null;privacyReady=true;nextDiscovery=Stopwatch.GetTimestamp()+2*Stopwatch.Frequency;break;")
+    start=s.index("        static IEnumerable<Component> Enumerate()")
+    end=s.index("        public static void Reset()",start)
+    s=s[:start]+"""        static IEnumerable<Component> Enumerate()
+        {
+            foreach(var name in new[]{"UnityEngine.UI.InputField","TMPro.TMP_InputField","UnityEngine.UI.Text","TMPro.TMP_Text"})
+            {
+                var type=Known(name);if(type==null)continue;
+                GlobalQueries++;
+                var all=UnityEngine.Object.FindObjectsOfType(type,true);
+                if(all.Length>8192)throw new InvalidOperationException("RA14_COMPONENT_LIMIT");
+                yield return null;
+                foreach(var item in all)yield return item as Component;
+            }
+            // A limited optional look-ahead for scenario fields, without
+            // scanning every asset or touching the game's scripts on disk.
+            if(!textsBootstrapped){
+                textsBootstrapped=true;
+                var type=Known("UnityEngine.MonoBehaviour");
+                if(type!=null){
+                    GlobalQueries++;var all=UnityEngine.Object.FindObjectsOfType(type,true);
+                    if(all.Length<=8192){yield return null;foreach(var item in all)yield return item as Component;}
+                }
+            }
+        }
+"""+s[end:]
+    p.write_text(s,encoding="utf8")
+    p=src/"unity/UnitySurfaces.cs";s=p.read_text("utf8")
+    start=s.index("        public static string Context(Component c,int ordinal)")
+    end=s.index("        public static bool SensitiveName",start)
+    s=s[:start]+"""        public static string Context(Component c,int ordinal)
+        {
+            if(c==null||ordinal<0)return null;
+            // The scene API is absent. Do not invent a resource binding:
+            // identify the actual component for this live runtime only.
+            return "runtime-component:"+c.GetInstanceID().ToString(CultureInfo.InvariantCulture)+"|"+ordinal.ToString(CultureInfo.InvariantCulture);
+        }
+"""+s[end:]
+    p.write_text(s,encoding="utf8")
+
 def prepare_source(src,legacy):
     p=src/"common/LocalBridge.cs";s=p.read_text("utf8")
     assert s.count("InvalidDataException")==2
@@ -115,6 +175,7 @@ def prepare_source(src,legacy):
     # layout remain subject to the original native presentation path.
     shutil.copyfile(Path(__file__).parent/"unity414/PurpleHud.cs",src/"unity/LiveHud.cs")
     if legacy:adapt_source(src)
+    else:stripped_surfaces(src)
 
 def build(out,ident,version,payload,legacy,corlibs=None,loader_sha=None):
     folder=out/ident;folder.mkdir()
@@ -143,7 +204,7 @@ def build(out,ident,version,payload,legacy,corlibs=None,loader_sha=None):
         cmd=["dotnet","build",str(source/project),"-c","Release","-o",str(target),
              "-p:LoaderReferences="+str(loader),"-p:GameReferences="+str(refs),
              "-p:ContinuousIntegrationBuild=true","-p:EnableReflectionUI=true","-p:EnableLiveHud=true",
-             "-p:EnableNativeHooks=false","-p:EnableUGUI=false","-p:EnableTMP=false","-p:EnableTextMesh=true",
+             "-p:EnableNativeHooks=false","-p:EnableUGUI=false","-p:EnableTMP=false","-p:EnableTextMesh="+("true" if legacy else "false"),
              "-p:EnableLegacyInput=false","-p:EnableToolkit=false","-p:EnableNgui=false"]
         subprocess.run(cmd,check=True)
         dll=(target/result).read_bytes();assert clr(dll)==("v2.0.50727" if legacy else "v4.0.30319")
