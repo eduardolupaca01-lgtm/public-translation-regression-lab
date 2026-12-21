@@ -11,6 +11,8 @@ def apply():
     edit("unity_ra/probe.go"," inspectTransitional(data,&r)"," inspectTransitional(data,&r)\n inspectCorlib(data,&r)")
     edit("unity_ra/experimental.go","func IsExperimentalPin(p ProfilePin)bool{","func IsExperimentalPin(p ProfilePin)bool{\n if pin14(p){return true}")
     edit("unity_ra/experimental.go","len(builds)>4","len(builds)>10")
+    # R16 adds two authorized archives; keep the bounded package expansion guard.
+    edit("cmd/servidor/main.go","raCount>8","raCount>10")
     edit("unity_ra/experimental.go"," p,e=resolveProfile(r,experimentalPins)"," if next,ok:=preferred14(r,experimentalPins);ok{return next,nil}\n if r.MonoStripped{return ProfilePin{},errors.New(\"PROFILE_CORLIB_NOT_AVAILABLE\")}\n p,e=resolveProfile(r,experimentalPins)")
     edit("unity_ra/profiles.go","func matchesPin(r Report,p ProfilePin)bool{","func matchesPin(r Report,p ProfilePin)bool{\n if pin14(p){return match14(r,p)}")
     edit("unity_ra/profiles.go","func adapterPathAllowed(name string,p ProfilePin)bool{","func adapterPathAllowed(name string,p ProfilePin)bool{\n if allowedCorlib(name,p){return true}")
