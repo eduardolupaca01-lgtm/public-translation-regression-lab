@@ -41,6 +41,10 @@ def adapt_source(root):
         if p.parent.name not in ("common","unity","mono","boot"):continue
         s=p.read_text(encoding="utf8")
         s=s.replace("string.IsNullOrWhiteSpace(", "LegacyText.IsBlank(")
+        if p.name=="RevealLease.cs":
+            old="ConditionalWeakTable<object,RevealLease>"
+            assert s.count(old)==2
+            s=s.replace(old,"LegacyRevealTable")
         s=s.replace('string.Join(" | ",parts)', 'string.Join(" | ",parts.ToArray())')
         s=s.replace('string.Join("/",indices)', 'string.Join("/",indices.ConvertAll(i=>i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray())')
         s=s.replace('Path.Combine(side,"engine","IATraductora.exe")','Path.Combine(Path.Combine(side,"engine"),"IATraductora.exe")')
@@ -48,6 +52,50 @@ def adapt_source(root):
         s=s.replace('Path.Combine(data,"il2cpp_data","Metadata","global-metadata.dat")','Path.Combine(Path.Combine(Path.Combine(data,"il2cpp_data"),"Metadata"),"global-metadata.dat")')
         p.write_text(s,encoding="utf8")
     (root/"common/LegacyText.cs").write_text('namespace UnityRA.Native { internal static class LegacyText { public static bool IsBlank(string s){return s==null||s.Trim().Length==0;} } }',encoding="utf8")
+    # CLR2 lacks ConditionalWeakTable. Both sides are weak references so
+    # the per-scene registry cannot keep destroyed Unity objects alive.
+    (root/"common/LegacyRevealTable.cs").write_text(r"""
+using System;
+using System.Collections.Generic;
+namespace UnityRA.Native
+{
+    internal sealed class LegacyRevealTable
+    {
+        sealed class Entry { internal WeakReference Key, Value; }
+        readonly List<Entry> entries=new List<Entry>();
+        public bool TryGetValue(object key,out RevealLease lease)
+        {
+            lease=null;
+            for(int i=entries.Count-1;i>=0;i--)
+            {
+                object k=entries[i].Key.Target;
+                RevealLease v=entries[i].Value.Target as RevealLease;
+                if(k==null||v==null){entries.RemoveAt(i);continue;}
+                if(object.ReferenceEquals(k,key)){lease=v;return true;}
+            }
+            return false;
+        }
+        public bool Remove(object key)
+        {
+            bool found=false;
+            for(int i=entries.Count-1;i>=0;i--)
+            {
+                object k=entries[i].Key.Target;
+                if(k==null||entries[i].Value.Target==null||object.ReferenceEquals(k,key))
+                {entries.RemoveAt(i);found|=object.ReferenceEquals(k,key);}
+            }
+            return found;
+        }
+        public void Add(object key,RevealLease lease)
+        {
+            Remove(key);
+            // The presentation state keeps active leases alive and handles
+            // release. The lookup is only for reuse and never owns a lease.
+            if(entries.Count<8192)entries.Add(new Entry{Key=new WeakReference(key),Value=new WeakReference(lease)});
+        }
+    }
+}
+""",encoding="utf8")
     for p in (root/"mono/UnityRA.Mono.csproj",root/"boot/UnityRA.Boot.csproj"):
         s=p.read_text(encoding="utf8")
         assert "net46" in s
@@ -61,6 +109,7 @@ def main():
     adapt_source(source)
     raw=download(REF_URL)
     refs_sha=sha(raw);print("UNITY_413_PUBLIC_REFERENCES",refs_sha,flush=True)
+    assert refs_sha=="7914682da55a6353f2005e08bec0927ce1f0af677c782648d753687c94ed48b5"
     seen=set()
     for n,b in entries(raw):
         name=PurePosixPath(n).name
