@@ -1,7 +1,7 @@
 """WOLF presentation and local OPUS; no changes to logic or game process."""
 import re,json
 from memoria import Bank,plain,SPEAKER
-from wolf_text import ESCAPE
+from wolf_text import ESCAPE,LANGUAGE_IDS
 from calidad_ja import JP,reflow_context,context_parts,join_visible
 
 LABELS={
@@ -80,17 +80,18 @@ class WolfBank(Bank):
         return self.models[lang]
     def native_keys(self,role,text):
         return list(dict.fromkeys((role,key) for active,_,key in units(text,role)
-            if active and key.casefold() not in self.names and (role=='choice' and key.casefold() in LABELS or plain(key) and
+            if active and key.strip() not in LANGUAGE_IDS and key.casefold() not in self.names and (role=='choice' and key.casefold() in LABELS or plain(key) and
             (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)))))
     def segments(self,role,text):
-        if not 1<=len(text)<=1200:return []
+        if not 1<=len(text)<=1200 or text.strip() in LANGUAGE_IDS:return []
         new=self.native_keys(role,text)
         old=Bank.segments(self,role,text)
         # A soft-wrapped sentence needs one contextual translation, even if
         # both individual lines already have legacy cached translations.
         if new and all(self.prior(*k) for k in new):return new
-        return list(dict.fromkeys(new+old))
+        return list(dict.fromkeys(k for k in new+old if k[1].strip() not in LANGUAGE_IDS))
     def prior(self,role,text):
+        if text.strip() in LANGUAGE_IDS:return text
         if role=='choice' and text.casefold() in LABELS:
             k=role,text
             if k not in self.known:
@@ -100,6 +101,7 @@ class WolfBank(Bank):
             return self.known[k]
         return super().prior(role,text)
     def lookup(self,role,text):
+        if text.strip() in LANGUAGE_IDS:return text
         keys=set(self.native_keys(role,text))
         actor=speaker(text)
         if keys:

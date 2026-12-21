@@ -32,9 +32,10 @@ class SessionActive(Exception):
     """The lock belongs to a verified live launch of this same game."""
 
 def startup_mode(config,pending,variable_dialogues):
-    """Prepare all verified texts unless the user explicitly chooses fast mode."""
-    if config in ('30s','fast'):return '30s'
-    return 'full'
+    """Default: apply cached resources, then translate asynchronously."""
+    if config=='30s':return '30s'
+    if config=='full':return 'full'
+    return 'cached'
 
 def is_owned_launch(record,game_sha,worker_exe,game_name,lookup):
     """Exclude stale/mismatched PID, warm preparation, or unrelated worker."""

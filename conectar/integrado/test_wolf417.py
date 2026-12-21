@@ -2,7 +2,8 @@
 import collections,struct,tempfile,errno,shutil,subprocess,os,zipfile,json
 from pathlib import Path
 from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands,database_role,translation_role
-from wolf_archive import obtain,apply_export,verify,legacy_aliases
+from wolf_archive import obtain,apply_export,verify,legacy_aliases,install_catalogs,sha
+from wolf_catalog import ExternalCatalog,RESTAURANT
 from wolf_launch import retry_start,session_lock,startup_mode,is_owned_launch,SessionActive
 from wolf_bank import WolfBank
 from lz4.block import compress
@@ -70,6 +71,43 @@ def prep_window_smoke():
         assert session.session.get('preparation_ui_ready') and not session.session.get('preparation_ui_error'),session.session
     finally:window.close()
     assert not window.thread.is_alive()
+
+def catalog_tests(d):
+    import csv,io
+    raw=b'// note\r\n/evcg,1/0\r\nAlex:\r\nOpen the door.\r\n\r\n/fin\r\n'
+    doc=ExternalCatalog(raw,'evtext')
+    assert len(doc.slots)==1 and doc.slots[0][3]=='Open the door.'
+    translated,n,c=doc.build(lambda role,t:'Abre la puerta.')
+    assert (n,c)==(1,0) and b'/evcg,1/0' in translated and b'Alex:' in translated and doc.same_structure(doc.reopen(translated))
+    assert doc.build(lambda role,t:'/fin')[0]==raw
+    tagged=b'\xef\xbb\xbf<<#001Title>>\r\nStart\r\n<</#>>\n<<#001Name>>\nAlex\n<</#>>\n<<#002>>\nOpen the door.\n<</#>>'
+    doc=ExternalCatalog(tagged,'tags')
+    assert len(doc.slots)==2
+    translated,n,c=doc.build(lambda role,t:'Jugar' if role=='choice' else 'Abre la puerta.')
+    assert (n,c)==(2,1) and b'Alex' in translated and doc.same_structure(doc.reopen(translated))
+    stream=io.StringIO(newline='');writer=csv.writer(stream)
+    writer.writerow(RESTAURANT);writer.writerow(['']*21)
+    row=['']*21;row[0]='原文';row[1]='Apple';row[11]='Fresh fruit';row[15]='INTERNAL';writer.writerow(row)
+    doc=ExternalCatalog(stream.getvalue().encode('utf8'),'restaurant')
+    translated,n,c=doc.build(lambda role,t:'Manzana, roja' if role=='choice' else 'Fruta fresca')
+    assert (n,c)==(2,1) and b'"Manzana, roja"' in translated and b'INTERNAL' in translated and doc.same_structure(doc.reopen(translated))
+    host=Path(d)/'aux-original';copy=Path(d)/'aux-copy';side=Path(d)/'aux-side'
+    for p in (host,copy):(p/'Data').mkdir(parents=True)
+    side.mkdir();pack=host/'Data/AddLanguage.wolf';pack.write_bytes(b'DX\x08\0neutral')
+    shutil.copyfile(pack,copy/'Data'/pack.name)
+    bundle=side/'wolf-aux-AddLanguage.zip'
+    with zipfile.ZipFile(bundle,'w') as z:
+        for lang in ('ENG','JPN'):z.writestr('AddLanguage/'+lang+'/GameGuide.txt',tagged)
+    receipt=side/'wolf-aux-receipt-v1.json'
+    record={'AddLanguage':{'identity':{'archive':sha(pack)},'status':{'state':'catalog_unverified','files':2}}}
+    receipt.write_text(json.dumps(record))
+    w={};source=install_catalogs(host,copy,side,w)
+    assert source and w['catalog_imports']['AddLanguage']['state']=='loose_verified'
+    assert pack.exists() and not (copy/'Data'/pack.name).exists()
+    for lang in ('ENG','JPN'):assert (copy/'Data/AddLanguage'/lang/'GameGuide.txt').read_bytes()==tagged
+    # A truncated auxiliary export must retain the intact packed fallback.
+    record['AddLanguage']['status']['files']=3;receipt.write_text(json.dumps(record))
+    assert install_catalogs(host,copy,side,w) is None and (copy/'Data'/pack.name).read_bytes()==pack.read_bytes()
 
 def layout_common():
     events=[]
@@ -171,9 +209,9 @@ def start_tests(d):
         if len(locks)==1:raise PermissionError(errno.EACCES,'sharing')
     with session_lock(Path(d)/'neutral.lock',locking=lock,seconds=1):assert locks==[False,False]
     assert locks[-1] is True
-    assert startup_mode('auto',8532,12464)=='full'
-    assert startup_mode('auto',2000,12464)=='full'
-    assert startup_mode('auto',8001,0)=='full'
+    assert startup_mode('auto',8532,12464)=='cached'
+    assert startup_mode('auto',2000,12464)=='cached'
+    assert startup_mode('auto',8001,0)=='cached'
     assert startup_mode('full',99999,123)=='full'
     assert startup_mode('30s',1,0)=='30s'
     sha='123456789abc'+'0'*52;worker=Path(d)/'IATraductora.exe'
@@ -225,7 +263,23 @@ def run():
         empty,shape=empty_field_database();assert Resource(empty,shape).counts['tables']==1
         try:Resource(empty,shape.replace(st(b'')+u(0)+st(b''),st(b'internal')+u(0)+st(b''),1));raise AssertionError('nonempty phantom field')
         except ValueError:pass
+        assert database_role('【Txt13】イベント会話','英語')=='dialogue'
+        assert database_role('【Txt06】メニュー名','英語')=='choice'
+        assert database_role('【Txt02】キャラ名','英語') is None
+        assert database_role('【Txt13】イベント会話','日本語') is None
+        # Verified newer metadata ID-count variant; preserve the extra string.
+        raw,project=database()
+        body=raw[11:];body=body[:8]+u(120000)+body[12:16]+st(b'NeutralID')+body[16:-1]+b'\xc4'
+        block=compress(body,store_size=False)
+        d4=Resource(raw[:10]+b'\xc4'+u(len(body))+u(len(block))+block,project)
+        localized,n,c=d4.build(bank.lookup);assert n==1 and d4.same_structure(d4.reopen(localized))
         assert database_role('ゲーム内テキスト','Language2')=='choice'
+        assert database_role('ゲーム内テキスト','Language2',0)=='choice'
+        assert database_role('ゲーム内テキスト','Language2',1) is None
+        bank.known[('choice','ENG')]='ESG'
+        for role in ('choice','dialogue'):
+            for token in ('ENG','JPN','ZH-cn','ZH-tw'):
+                assert bank.lookup(role,token)==token and not bank.segments(role,token)
         assert database_role('ゲーム内テキスト','説明1_Language2')=='dialogue'
         assert database_role('ゲーム内テキスト','Language1') is None
         assert database_role('名称テキスト','言語2') is None
@@ -288,6 +342,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF422_TYPED_DATABASE_CUSTOM_CHOICES_LEGACY_PATHS_AND_FULL_PREPARATION_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF423_MULTILINGUAL_CATALOGS_AND_CACHED_START_OK')
 if __name__=='__main__':run()

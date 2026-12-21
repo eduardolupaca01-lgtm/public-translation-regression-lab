@@ -37,7 +37,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event();self.preparation_early=threading.Event()
-        self.common=dict(revision='nativo-v4.22' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.23' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -74,7 +74,9 @@ class Session:
             f"Opciones por BD {w.get('variable_choices',0)}" if w.get('variable_choices') else '',
             "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '', 
             f"Posición {w.get('layout_adjustments',0)} · Sin cambio {sum(w.get('unmodified_candidates',{}).values())}" if self.slug=='WOLF' else '',
-            f"Para próximo inicio {w.get('prelaunch_pending',0)} · Rechazos {w.get('prelaunch_rejected',0)}" if self.slug=='WOLF' else '', 
+            f"Catálogos {w.get('external_catalog_files',0)} · Textos {w.get('external_catalog_slots',0)}" if w.get('external_catalog_files') else '',
+            f"En segundo plano {w.get('background_applied',0)} · BD al reiniciar {w.get('deferred_static_files',0)}" if self.slug=='WOLF' else '',
+            f"Rechazos {o.get('rejected',0)}" if self.slug=='WOLF' else '', 
             f"Textra {w.get('textra_applied',0)} · Diálogos {w.get('typing_applied',0)}" if w.get('runtime_mode')=='contrato_glyph_textra' else '',
             f"Vista: {w.get('visible_dialogues',0)} diálogos · {w.get('visible_choices',0)} opciones" if w.get('engine_family')=='Java/libGDX' else '',
             f"Caché {w.get('startup_hits',0)} · Anticipo {w.get('ahead_requests',0)} · Esperas {w.get('visible_wait_timeouts',0)}" if w.get('engine_family')=='Java/libGDX' else '',
@@ -92,7 +94,7 @@ class Session:
         status=None
         if self.slug=='WOLF' and not warm:
             self.session['state']='preparing';self.persist(True)
-            status=PreparationWindow(self)
+            if ad.wolf_policy in ('full','30s'):status=PreparationWindow(self)
         try:
             ad.prepare()
             if warm:
@@ -273,7 +275,7 @@ def main(args):
             if old.get('game_sha')==sha[:12] and old.get('state')=='running' and proc.create_time()>=old['started_unix']-3 and loc in ((game_dir/nombre).resolve(),(side/'juego'/nombre).resolve()):
                 return 0
         except (OSError,ValueError,KeyError,psutil.Error):pass
-        write('launch',{'revision':'nativo-v4.22','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
+        write('launch',{'revision':'nativo-v4.23','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
         return 1
     return 0
 if __name__=='__main__':

@@ -4,7 +4,8 @@ from pathlib import Path
 from collections import deque,defaultdict
 from wolf_text import Resource, translation_role
 from wolf_bank import WolfBank, ACTOR
-from wolf_archive import archives, obtain, apply_export
+from wolf_archive import archives, obtain, apply_export, install_catalogs
+from wolf_catalog import ExternalCatalog, catalog_kind
 from wolf_launch import startup_mode
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
@@ -83,7 +84,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_source=self.home;self.procgame=game;self.bridge=False;self.wolf_running=False
+        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -94,8 +95,8 @@ class Adapter:
             self.wolf_policy='auto'
             if policy.is_file() and safe(policy) and policy.stat().st_size<64:
                 value=policy.read_text('ascii').strip()
-                if value in ('fast','30s','full'):self.wolf_policy=value
-            self.wolf_full=self.wolf_policy not in ('fast','30s')
+                if value in ('cached','fast','30s','full'):self.wolf_policy=value
+            self.wolf_full=self.wolf_policy=='full'
             self.worker['startup_policy']=self.wolf_policy
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.read_foreground=0;self.high_requested=set();self.urgent=deque();self.priority=deque();self.visible=deque();self.foreground=deque();self.foreground_ids=set();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
@@ -149,6 +150,7 @@ class Adapter:
                     self.wolf_source=obtain(self.home,self.side,self.game,Path(__file__).with_name('UberWolfCli.exe'),self.worker)
                     clone(self.home,self.copy,self.game.name,self.sha)
                     apply_export(self.home,self.copy,self.wolf_source)
+                    self.wolf_catalog_source=install_catalogs(self.home,self.copy,self.side,self.worker)
                     self.worker.update(archive_phase='private_resources',native_status='archive_render_unverified')
                 except (OSError,ValueError,subprocess.TimeoutExpired,RuntimeError) as ex:
                     code=str(ex) if isinstance(ex,ValueError) and re.fullmatch(r'ARCHIVO_[A-Z_]+',str(ex)) else type(ex).__name__
@@ -274,14 +276,24 @@ class Adapter:
             self.worker.update(catalog_entries=0,catalog_scanning=True)
             return
         source=self.wolf_source if self.slug=='WOLF' else self.home
-        for path in candidates(source,self.slug):
+        paths=[(source,p,None) for p in candidates(source,self.slug)]
+        if self.slug=='WOLF' and self.wolf_catalog_source:
+            data=self.wolf_catalog_source/'Data'
+            for p in sorted(data.rglob('*')):
+                rel=p.relative_to(data);kind=catalog_kind(rel)
+                if kind and self.worker.get('catalog_imports',{}).get(rel.parts[0],{}).get('state')=='loose_verified':paths.append((self.wolf_catalog_source,p,kind))
+        for root,path,kind in paths:
             if self.s.done.is_set():return
             try:
-                if not path.is_file() or not safe(path) or not path.resolve().is_relative_to(source):continue
+                if not path.is_file() or not safe(path) or not path.resolve().is_relative_to(root):continue
                 size=path.stat().st_size
                 if size>32<<20 or total+size>160<<20:raise ValueError('LIMITE')
                 data=path.read_bytes();total+=size
-                if self.slug=='WOLF':
+                if self.slug=='WOLF' and kind:
+                    doc=ExternalCatalog(data,kind)
+                    self.worker['external_catalog_files']=self.worker.get('external_catalog_files',0)+1
+                    self.worker['external_catalog_slots']=self.worker.get('external_catalog_slots',0)+len(doc.slots)
+                elif self.slug=='WOLF':
                     project=None
                     if path.suffix.lower()=='.dat' and path.name.lower()!='commonevent.dat':
                         schema=path.with_suffix('.project')
@@ -301,8 +313,8 @@ class Adapter:
                 else:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
                 self.worker['files']+=1
-                if not doc.slots and not (self.slug=='WOLF' and doc.slots.layout):continue
-                target=self.copy/path.relative_to(source)
+                if not doc.slots and not (self.slug=='WOLF' and getattr(doc.slots,'layout',{})):continue
+                target=self.copy/path.relative_to(root)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
                 self.docs[target]=doc
                 for _,_,role,text in doc.slots:
@@ -317,21 +329,22 @@ class Adapter:
                     reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
         ordered={}
         # Un primer bloque de cada mapa antes de completar los guiones largos.
-        heads={};labels={}
+        heads={};labels={};openers={}
         for target,doc in self.docs.items():
             first=0
-            for _,_,role,text in doc.slots:
+            for start,_,role,text in doc.slots:
                 keys=[] if role=='hud' else self.bank.segments(translation_role(role,text,doc.variable_dialogue) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
                 for k in keys:
                     if not self.bank.prior(*k):
+                        if start in getattr(doc.slots,'priority',()):openers.setdefault(k,None)
                         if first<8:heads.setdefault(k,None);first+=1
                         if self.slug=='WOLF' and k[0]=='choice':labels.setdefault(k,None)
                         ordered.setdefault(k,None)
                         if not self.slots[k] or self.slots[k][-1]!=target:self.slots[k].append(target)
             if not isinstance(doc,Visible):self.dirty.add(target)
         self.worker['indexed']=len(self.bank.known)
-        self.pending.extend(heads);self.pending.extend(k for k in labels if k not in heads);self.pending.extend(k for k in ordered if k not in heads and k not in labels)
+        self.pending.extend(dict.fromkeys((*openers,*heads,*labels,*ordered)))
         self.flush()
         if not self.pending and self.s.opus["cached"]:self.s.opus["state"]="memoria"
     def scan_java(self,limit=256):
@@ -362,7 +375,15 @@ class Adapter:
         except OSError:self.worker['audit_error']='JAVA_DIAGNOSTICO_ESCRITURA'
     def flush(self,limit=None):
         if self.slug=='WOLF' and self.wolf_running:
-            self.dirty.clear();return
+            # WOLF commonly holds BasicData in memory. Do not mutate already
+            # loaded databases or promise live renderer updates. External
+            # scripts and non-aliased maps can be atomically replaced for
+            # subsequent reads during the session.
+            deferred={p for p in self.dirty if not isinstance(self.docs[p],ExternalCatalog) and
+                      (p.suffix.lower()!='.mps' or self.worker.get('legacy_path_aliases',0))}
+            self.worker['deferred_static_files']=len(set(getattr(self,'wolf_deferred',set()))|deferred)
+            self.wolf_deferred=set(getattr(self,'wolf_deferred',set()))|deferred
+            self.dirty.difference_update(deferred)
         for target in sorted(self.dirty,key=lambda p:len(self.docs[p].slots))[:limit]:
             if self.s.done.is_set():return
             doc=self.docs[target]
@@ -392,6 +413,7 @@ class Adapter:
             for d in self.docs.values():
                 for k,v in d.misses.items():misses[k]+=v
             self.worker['unmodified_candidates']=dict(misses)
+            if self.wolf_running:self.worker['background_applied']=max(0,self.live['resource_replacements']-self.worker.get('prelaunch_applied',0))
     def poll(self):
         if self.slug=='Bakin' or self.java_profile:self.poll_path('foreground-requests','read_foreground')
         self.poll_path('requests','read')
@@ -521,7 +543,7 @@ class Adapter:
             self.issued=set()
             if self.slug=='WOLF':
                 self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear()
-                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,variable_dialogues=0,variable_choices=0,skip_reasons={})
+                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,variable_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
             self.index()
             if not self.bridge and not self.docs:
                 self.worker.update(state='unsupported',reason='SIN_RECURSOS_COMPATIBLES');return
@@ -530,10 +552,10 @@ class Adapter:
                 self.worker['state']='prefetch'
             if self.slug=='WOLF':
                 self.worker['pending']=len(self.pending)
-                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0)) if warm else self.worker.get('startup_policy','full')
+                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0)) if warm else self.worker.get('startup_policy','cached')
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.s.persist(True)
-            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 30.0 if startup else 3.0);refresh=time.monotonic()+2
+            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 30.0 if startup else 12.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
             while not self.s.done.is_set():
                 if self.bridge and not warm:
                     self.poll()

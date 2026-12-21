@@ -1,0 +1,134 @@
+"""Verified loose multilingual WOLF catalogs; only visible text spans change."""
+import collections,csv,io,re,codecs
+from wolf_text import ESCAPE,compatible,require
+
+TAG=re.compile(r'<<#([A-Za-z0-9][A-Za-z0-9_-]{0,80})>>|<</#>>')
+LINES=re.compile(r'[^\r\n]*(?:\r\n|\r|\n|$)')
+RESTAURANT=['商品名 言語'+str(i) for i in range(1,6)]+['']*5+['説明文 言語'+str(i) for i in range(1,6)]+['']*6
+
+def lines(text,start=0,end=None):
+    for m in LINES.finditer(text,start,len(text) if end is None else end):
+        if m.start()==m.end():continue
+        value=m[0].rstrip('\r\n')
+        yield m.start(),m.start()+len(value),value
+
+def tagged(text):
+    """Translate only complete, nonnested blocks; never repair original tags."""
+    opened=None
+    for m in TAG.finditer(text):
+        if m[1] is not None:
+            opened=m
+            continue
+        if opened is None:continue
+        ident=opened[1]
+        a,b=opened.end(),m.start();opened=None
+        if re.search(r'(?i)(?:name|client)$',ident):continue
+        role='choice' if re.search(r'(?i)(?:title|command\d*|reward|goal)$',ident) else 'dialogue'
+        # The whole block can contain multiple lines and WOLF controls; keep
+        # physical line boundaries, IDs, names and non-dialogue markers.
+        for p,q,v in lines(text,a,b):
+            if v.strip() and not v.lstrip().startswith(('<<','//','@','---')):
+                yield p,q,role,v
+
+def event_lines(text):
+    """Slash commands/comments and the initial actor line of each page are immutable."""
+    actor=True
+    for p,q,v in lines(text):
+        s=v.strip()
+        if not s:
+            actor=True;continue
+        if s.startswith('/'):continue
+        if actor:
+            actor=False;continue
+        yield p,q,'dialogue',v
+
+def csv_fields(text):
+    # Parse the exact physical fields including original quoting. Newlines
+    # inside quotes are supported, delimiters/nonselected fields stay intact.
+    pos=0;row=[];rows=[]
+    while pos<len(text):
+        a=pos
+        if text[pos]=='"':
+            pos+=1
+            while pos<len(text):
+                if text[pos]=='"':
+                    pos+=1
+                    if pos<len(text) and text[pos]=='"':pos+=1;continue
+                    break
+                pos+=1
+            else:raise ValueError('CATALOGO_CSV_COMILLAS')
+        else:
+            while pos<len(text) and text[pos] not in ',\r\n':
+                require(text[pos]!='"','CATALOGO_CSV_COMILLAS');pos+=1
+        raw=text[a:pos]
+        value=next(csv.reader([raw],strict=True))[0] if raw else ''
+        row.append((a,pos,value))
+        if pos==len(text):
+            rows.append(row);break
+        c=text[pos];require(c in ',\r\n','CATALOGO_CSV_DELIMITADOR');pos+=1
+        if c==',':
+            if pos==len(text):row.append((pos,pos,''));rows.append(row)
+            continue
+        if c=='\r' and pos<len(text) and text[pos]=='\n':pos+=1
+        rows.append(row);row=[]
+    require(rows and [x[2] for x in rows[0]]==RESTAURANT and all(len(r)==21 for r in rows),'CATALOGO_CSV_ESQUEMA')
+    require([[x[2] for x in r] for r in rows]==list(csv.reader(io.StringIO(text,newline=''),strict=True)),'CATALOGO_CSV_LECTURA')
+    for row in rows[1:]:
+        # Header and explanatory row are immutable; only actual English columns.
+        if row is rows[1]:continue
+        for j,role in ((1,'choice'),(11,'dialogue')):
+            a,b,v=row[j]
+            if v:yield a,b,role,v
+
+class ExternalCatalog:
+    variable_dialogue=False;compressed=False;layout_applied=0;fit_skipped=0
+    def __init__(self,raw,kind):
+        self.source=raw;self.kind=kind;self.misses=collections.Counter();self.layout={}
+        self.bom=raw.startswith(codecs.BOM_UTF8)
+        self.codec='cp932' if kind=='evtext' else 'utf-8-sig' if self.bom else 'utf8'
+        self.body=raw.decode(self.codec)
+        require(self.body.encode(self.codec)==raw,'CATALOGO_CODEC')
+        if kind=='evtext':
+            require(re.search(r'(?m)^/(?:evcg|bgvv|fin|fout|sese|f|wait|/)',self.body),'CATALOGO_EVENTO')
+            self.slots=list(event_lines(self.body))
+        elif kind=='tags':
+            require(TAG.search(self.body),'CATALOGO_TAGS')
+            self.slots=list(tagged(self.body))
+        elif kind=='restaurant':self.slots=list(csv_fields(self.body))
+        else:raise ValueError('CATALOGO_TIPO')
+        self.counts=collections.Counter(r for _,_,r,_ in self.slots)
+    def reopen(self,raw):return ExternalCatalog(raw,self.kind)
+    def same_structure(self,other):
+        if self.codec!=other.codec or self.kind!=other.kind or len(self.slots)!=len(other.slots):return False
+        a=b=0
+        for (p,q,r,_),(i,j,k,_) in zip(self.slots,other.slots):
+            if r!=k or self.body[a:p]!=other.body[b:i]:return False
+            a,b=q,j
+        return self.body[a:]==other.body[b:]
+    def build(self,lookup):
+        chunks=[];pos=0;changed=choices=0;self.misses.clear()
+        for a,b,role,src in self.slots:
+            dst=lookup(role,src)
+            if not dst or dst==src:
+                if src.strip():self.misses[role]+=1
+                continue
+            if self.codec=='cp932':dst=''.join(p if i%2 else compatible(p) for i,p in enumerate(re.split('('+ESCAPE.pattern+')',dst)))
+            if ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip():
+                self.misses['control']+=1;continue
+            if self.kind!='restaurant' and ('\r' in dst or '\n' in dst):self.misses['control']+=1;continue
+            if self.kind=='restaurant':
+                if '\r' in dst or '\n' in dst:self.misses['control']+=1;continue
+                if self.body[a:b].startswith('"') or any(c in dst for c in ',"'):dst='"'+dst.replace('"','""')+'"'
+            try:dst.encode(self.codec)
+            except UnicodeError:self.misses['encoding']+=1;continue
+            chunks.extend((self.body[pos:a],dst));pos=b;changed+=1;choices+=int(role=='choice')
+        chunks.append(self.body[pos:]);raw=''.join(chunks).encode(self.codec)
+        if changed:require(self.same_structure(self.reopen(raw)),'CATALOGO_RELECTURA')
+        return raw,changed,choices
+
+def catalog_kind(relative):
+    p=relative.parts
+    if len(p)==2 and p[0]=='Evtext' and re.fullmatch(r'\d{3}_(?:\d{2}|end\d+)(?:_\d+|_h)?\.txt',p[1],re.I):return 'evtext'
+    if len(p)==3 and p[:2]==('AddLanguage','ENG') and p[2] in ('EventErotic.txt','EventMasturbation.txt','EventScene.txt','EventSexualContact.txt','GameGuide.txt','MiniEvent.txt','TaskList.txt'):return 'tags'
+    if p==('AddLanguage','Restaurant.csv'):return 'restaurant'
+    return None

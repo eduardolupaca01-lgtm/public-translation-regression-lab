@@ -238,6 +238,9 @@ def apply_export(home,copy,export):
         target.parent.mkdir(parents=True,exist_ok=True)
         if not target.parent.resolve().is_relative_to(copy.resolve()) or (target.exists() and not ordinary(target)):
             raise ValueError('ARCHIVO_DESTINO')
+        if target.exists() and p.suffix.lower() in ('.png','.jpg','.jpeg','.bmp','.ogg','.wav','.edg','.ico','.clip') and target.stat().st_size==p.stat().st_size:
+            # The existing private assets need not be rewritten at every launch.
+            continue
         shutil.copyfile(p,target)
     # Only after full validation/copy, remove the duplicated packed files
     # competing with the loose resources. Original archives never change.
@@ -312,3 +315,58 @@ def legacy_aliases(source,copy,side,worker,decoder=None):
     try:tmp.write_text(json.dumps({'acp':acp,'files':current},ensure_ascii=False),'utf8');tmp.replace(receipt)
     finally:tmp.unlink(missing_ok=True)
     worker.update(legacy_path_aliases=len(current),legacy_path_unresolved=failures)
+
+def install_catalogs(home,copy,side,worker):
+    """Materialize complete auxiliary archives as loose, verified local files."""
+    from wolf_catalog import catalog_kind,ExternalCatalog
+    root=side/'wolf-catalog-source-v1';receipt=side/'wolf-aux-receipt-v1.json'
+    if not ordinary(receipt) or not receipt.is_file():return None
+    records=json.loads(receipt.read_text('utf8'));applied={}
+    for name in ('AddLanguage','Evtext'):
+        pack=home/'Data'/(name+'.wolf');bundle=side/('wolf-aux-'+name+'.zip')
+        if not ordinary(pack) or not pack.is_file() or not ordinary(bundle) or not bundle.is_file():continue
+        record=records.get(name,{});status=record.get('status',{})
+        report={'state':'unverified'};applied[name]=report
+        try:
+            if record.get('identity',{}).get('archive')!=sha(pack) or status.get('state')!='catalog_unverified':raise ValueError('CATALOGO_ORIGEN')
+            with zipfile.ZipFile(bundle) as z:
+                items=z.infolist();total=0;seen=set();selected=0
+                if not items or len(items)!=status.get('files') or len(items)>3000:raise ValueError('CATALOGO_INCOMPLETO')
+                entries=[]
+                for i in items:
+                    rel=Path(i.filename)
+                    if i.is_dir() or rel.is_absolute() or '\\' in i.filename or any(part in ('..','.') or ':' in part for part in rel.parts) or not rel.parts or rel.parts[0]!=name or rel.suffix.lower() not in ('.txt','.csv','.tsv','.json') or i.file_size>4<<20 or (i.external_attr>>16)&0o170000==0o120000 or i.filename.casefold() in seen:
+                        raise ValueError('CATALOGO_RUTA')
+                    seen.add(i.filename.casefold());total+=i.file_size
+                    if total>48<<20:raise ValueError('CATALOGO_LIMITE')
+                    raw=z.read(i);kind=catalog_kind(rel)
+                    if kind:
+                        try:doc=ExternalCatalog(raw,kind);selected+=len(doc.slots)
+                        except (ValueError,UnicodeError):report['unrecognized']=report.get('unrecognized',0)+1
+                    entries.append((rel,raw))
+                # Stage all languages, not just ENG. Original archive remains
+                # in the original game and is removed from private copy only
+                # after every exact file is present at its expected path.
+                for rel,raw in entries:
+                    for base in (root,copy):
+                        target=base/'Data'/rel;target.parent.mkdir(parents=True,exist_ok=True)
+                        if not target.resolve().is_relative_to(base.resolve()) or target.exists() and not ordinary(target):raise ValueError('CATALOGO_DESTINO')
+                        if not target.exists() or target.read_bytes()!=raw:
+                            with tempfile.NamedTemporaryFile(dir=target.parent,delete=False) as f:
+                                temp=Path(f.name);f.write(raw)
+                            try:temp.replace(target)
+                            finally:temp.unlink(missing_ok=True)
+                    if (copy/'Data'/rel).read_bytes()!=raw:raise ValueError('CATALOGO_COPIA')
+                dst=copy/'Data'/pack.name
+                if dst.exists():
+                    if sha(dst)!=sha(pack):raise ValueError('CATALOGO_PAQUETE_DISTINTO')
+                    dst.unlink()
+                report.update(state='loose_verified',files=len(entries),slots=selected,selected_language='ENG' if name=='AddLanguage' else 'original')
+        except (OSError,ValueError,zipfile.BadZipFile,UnicodeError,RuntimeError) as exc:
+            report.update(state='retained_archive',reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'CATALOGO_[A-Z_]+',str(exc)) else type(exc).__name__)
+            # Do not run an incomplete auxiliary copy, preserve the original
+            # package if it was not safely materialized.
+            dst=copy/'Data'/pack.name
+            if not dst.exists():shutil.copyfile(pack,dst)
+    if applied:worker['catalog_imports']=applied
+    return root if any(x['state']=='loose_verified' for x in applied.values()) else None

@@ -158,7 +158,7 @@ def common_events(data,review=None):
 
 
 # Preserve engine escape sequences, variables, format placeholders and line breaks.
-ESCAPE=re.compile(r'\\(?:[A-Za-z]+[0-9]*|[^\w\s])(?:\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]{0,100}\]){0,100}\])?|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|<<[^>\r\n]+>>')
+ESCAPE=re.compile(r'\\(?:[A-Za-z]+[0-9]*(?:[+-](?=\[))?|[^\w\s])(?:\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]{0,100}\]){0,100}\])?|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|<<[^>\r\n]+>>')
 def width(text):
     text=ESCAPE.sub('',text)
     return max((sum(2 if unicodedata.east_asian_width(c) in ('W','F') else 0 if unicodedata.combining(c) else 1 for c in line) for line in text.splitlines()),default=0)
@@ -169,9 +169,11 @@ def translation_role(role,text,detect_picture_dialogue=True):
 def compatible(text):
     text=text.translate(str.maketrans({'—':'-','–':'-','…':'...','“':'"','”':'"','‘':"'",'’':"'",'¿':'','¡':'',' ':' '}))
     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
+LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA','JP','CN','TW'})
+
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={}
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set()
 def read_project(data,codec):
     r=Reader(data);types=[]
     for _ in range(r.count(1000)):
@@ -183,13 +185,20 @@ def read_project(data,codec):
         for _ in range(r.count(500)):r.take(r.count(10000)*4)
         r.take(r.count(500)*4);types.append((name,fields))
     require(r.p==len(data),'PROJECT_COLA');return types
-def database_role(table,field):
+def database_role(table,field,row=None):
     field=unicodedata.normalize('NFKC',field).strip()
     # Typed localization columns: English slot 2 is verified by the
     # project's schema, not inferred from arbitrary strings or file paths.
+    # Explicit English columns of the multilingual catalog. Never localize
+    # character names, spell/layout tokens, IDs, notes or other languages.
+    if field=='英語':
+        m=re.fullmatch(r'【Txt(\d{2})】(.+)',table)
+        if m:
+            allowed={'01':'地名','03':'アイテム名','04':'ワナ名','05':'単語','06':'メニュー名','07':'アイテム仮名','08':'リザルト','09':'ワナ説明','10':'アイテム説明','11':'使用関連','12':'システム文','13':'イベント会話','15':'武器タグ','16':'防具タグ'}
+            if allowed.get(m[1])==m[2]:return 'dialogue' if m[1] in ('09','10','11','12','13') else 'choice'
     if unicodedata.normalize('NFKC',table)=='メイン' and re.fullmatch(r'選択肢文字[1-4]',field):return 'choice'
     if table=='ゲーム内テキスト':
-        if field=='Language2':return 'choice'
+        if field=='Language2':return None if row==1 else 'choice' # immutable language-directory ID
         if re.fullmatch(r'説明[12]_Language2',field):return 'dialogue'
     if table=='料理・特性テキスト':
         if field=='商品名 言語2':return 'choice'
@@ -214,17 +223,22 @@ def database(body,project,codec,fmt,review):
     r=Reader(body);schema=read_project(project,codec);n=r.count(2000)
     require(n==len(schema),'DB_SCHEMA');counts=collections.Counter(database=1,tables=n)
     for table,fields in schema:
-        require(r.u()==0xfffffffe,'DB_TIPO');r.u()
-        ids=[r.u() for _ in range(r.count(512))]
+        require(r.u()==0xfffffffe,'DB_TIPO');id_mode=r.u()
+        fields_count=r.count(512)
+        # WOLF 3.x data ID method 120000 stores a metadata string before
+        # field indices. The string stays byte-identical; EOF is validated.
+        if fmt==196 and id_mode==120000:r.string().decode(codec)
+        ids=[r.u() for _ in range(fields_count)]
         require(len(ids)==len(fields) or (not ids and fields==['']),'DB_CAMPOS')
         ss=[i for i,v in enumerate(ids) if v//1000==2];ii=[i for i,v in enumerate(ids) if v//1000==1]
         require(len(ss)+len(ii)==len(ids) and all([ids[i]%1000 for i in slots]==list(range(len(slots))) for slots in (ss,ii)),'DB_INDICES')
-        for _ in range(r.count(200000)):
+        for row in range(r.count(200000)):
             r.take(len(ii)*4)
             for i in ss:
-                start=r.p;source=r.string().decode(codec);role=database_role(table,fields[i])
+                start=r.p;source=r.string().decode(codec);role=database_role(table,fields[i],row)
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
+                    if table=='【Txt13】イベント会話' and 90<=row<=110 and fields[i]=='英語':review.priority.add(start)
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
@@ -267,6 +281,7 @@ class Resource:
         chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0;self.misses.clear()
         body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
         for start,end,role,src in self.slots:
+            if src.strip() in LANGUAGE_IDS:continue
             if role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
