@@ -89,7 +89,7 @@ class Adapter:
                 value=mode.read_text('ascii').strip();self.wolf_ascii={'ascii':True,'unicode':False}.get(value,self.wolf_ascii)
             self.worker['accent_mode']='ascii-display' if self.wolf_ascii else 'auto-codec'
             policy=side/'wolf-preparation.txt'
-            self.wolf_full=policy.is_file() and safe(policy) and policy.stat().st_size<64 and policy.read_text('ascii').strip()=='full'
+            self.wolf_full=not (policy.is_file() and safe(policy) and policy.stat().st_size<64 and policy.read_text('ascii').strip() in ('fast','30s'))
             self.worker['startup_policy']='full' if self.wolf_full else '30s'
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.read_foreground=0;self.high_requested=set();self.urgent=deque();self.priority=deque();self.visible=deque();self.foreground=deque();self.foreground_ids=set();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
@@ -271,8 +271,10 @@ class Adapter:
                         schema=path.with_suffix('.project')
                         if not safe(schema) or schema.stat().st_size>16<<20:raise ValueError('DB_SCHEMA')
                         project=schema.read_bytes()
-                    character_message=(hashlib.sha256(data).hexdigest()=='7987d5d4aa99ef6a8ee69d215f5a8879a9a88dc5901db755d34d4844d98bfad1')
-                    doc=Resource(data,project,self.wolf_ascii,character_message)
+                    resource_sha=hashlib.sha256(data).hexdigest()
+                    character_message=resource_sha=='7987d5d4aa99ef6a8ee69d215f5a8879a9a88dc5901db755d34d4844d98bfad1'
+                    center_choices=resource_sha=='cb05e74726ac77ed951230d2d9db72890248ec121bcfbea3a843c7297e61dcd2'
+                    doc=Resource(data,project,self.wolf_ascii,character_message,center_choices)
                     if doc.compressed:self.worker['compressed_maps']+=1
                     self.worker['database_files']=self.worker.get('database_files',0)+int(project is not None)
                     self.worker['picture_texts']=self.worker.get('picture_texts',0)+doc.counts['picture']
@@ -280,7 +282,7 @@ class Adapter:
                 else:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
                 self.worker['files']+=1
-                if not doc.slots:continue
+                if not doc.slots and not (self.slug=='WOLF' and doc.slots.layout):continue
                 target=self.copy/path.relative_to(self.home)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
                 self.docs[target]=doc
@@ -363,7 +365,13 @@ class Adapter:
             except (OSError,ValueError,IndexError):
                 self.worker['skipped']+=1;self.dirty.discard(target)
         self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
-        if self.slug=='WOLF':self.live['skipped_fit']=sum(d.fit_skipped for d in self.docs.values())
+        if self.slug=='WOLF':
+            self.live['skipped_fit']=sum(d.fit_skipped for d in self.docs.values())
+            self.worker['layout_adjustments']=sum(d.layout_applied for d in self.docs.values())
+            misses=defaultdict(int)
+            for d in self.docs.values():
+                for k,v in d.misses.items():misses[k]+=v
+            self.worker['unmodified_candidates']=dict(misses)
     def poll(self):
         if self.slug=='Bakin' or self.java_profile:self.poll_path('foreground-requests','read_foreground')
         self.poll_path('requests','read')
@@ -571,7 +579,7 @@ class Adapter:
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'
                     self.s.done.wait(.065 if self.bridge else .4)
             if warm:self.flush()
-            if self.slug=='WOLF' and warm:self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending))
+            if self.slug=='WOLF' and warm:self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected))
         except Exception as exc:
             self.s.error(('WOLF_'+self.s.opus.get('phase','resource').upper()) if self.slug=='WOLF' else 'ADAPTADOR',exc)
         finally:

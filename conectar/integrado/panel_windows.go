@@ -145,9 +145,9 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
-func cnRevision(i int)string{if i==17{return "nativo-v4.17"};return "nativo-v4.13"}
+func cnRevision(i int)string{if i==17{return "nativo-v4.18"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prepara traducciones antes de abrir. Paquetes cerrados: sin sustitución nativa verificada; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; completa la preparación antes de abrir (el primer inicio puede tardar). Paquetes cerrados: sin sustitución nativa verificada; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -246,7 +246,7 @@ func cnUpgrade(stage,side,path,receipt string,x entradaIA)error{
  if cnMove(side,stage)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO")}
  return restore()
 }
-// Bakin y JavaScript publican directamente en el destino final. Un marcador verificado permite
+// WOLF, Bakin y JavaScript publican directamente en el destino final. Un marcador verificado permite
 // reanudar una instalación interrumpida sin adoptar ni sobrescribir archivos ajenos.
 func cnDirect(game,side,path,receipt string,x entradaIA,pkg *packageReader,i int,resume,upgrade,legacy bool)error{
  marker:=filepath.Join(side,".ia-instalando-"+strings.ToLower(cnSlug[i]))
@@ -330,7 +330,7 @@ func cnInstala(game string,i int,pkg *packageReader)(string,error){
   if !godotDir(d){return "",fmt.Errorf("IA_RUTA_NO_VALIDA")}
  }
  upgrade:=false
- pending:=(i==18||i==19)&&godotDir(side)&&cnHuella(filepath.Join(side,".ia-instalando-"+strings.ToLower(cnSlug[i])))==hash(cnRecord(x))&&(!cnExists(receipt)||cnHuella(receipt)==hash(cnRecord(x)))
+ pending:=godotDir(side)&&cnHuella(filepath.Join(side,".ia-instalando-"+strings.ToLower(cnSlug[i])))==hash(cnRecord(x))&&(!cnExists(receipt)||cnHuella(receipt)==hash(cnRecord(x)))
  if !pending&&(cnExists(side)||cnExists(receipt)){
   if godotDir(side)&&cnHuella(receipt)==hash(cnRecord(x))&&cnHuella(path)==hash(cnBytes(x))&&cnHuella(filepath.Join(side,"engine","IATraductora.exe"))==x.Aux{
    for name,expected:=range pkg.manifest.Files{
@@ -341,7 +341,7 @@ func cnInstala(game string,i int,pkg *packageReader)(string,error){
   if !cnPrevious(path,side,receipt,x){return "",fmt.Errorf("IA_INSTALACION_DISTINTA_CONSERVADA")};upgrade=true
  }
  old:=cnExists(path)&&!upgrade&&!(pending&&cnHuella(path)==hash(cnBytes(x)));if old&&!cnLegacy(path,game,i,x.Huella){return "",fmt.Errorf("IA_ENTRADA_EXISTENTE_CONSERVADA")}
- if i==18||i==19{if e:=cnDirect(game,side,path,receipt,x,pkg,i,pending,upgrade,old);e!=nil{return "",e};return path,nil}
+ if i==17||i==18||i==19{if e:=cnDirect(game,side,path,receipt,x,pkg,i,pending,upgrade,old);e!=nil{return "",e};return path,nil}
  stage,e:=os.MkdirTemp(parent,".instalar-"+cnSlug[i]+"-");if e!=nil{return "",e};defer os.RemoveAll(stage)
  work:=filepath.Join(stage,"engine");if e=os.Mkdir(work,0700);e!=nil{return "",e}
  if e=cnEscribe(filepath.Join(work,"IATraductora.exe"),lecturaIA);e!=nil{return "",e}
@@ -420,7 +420,7 @@ func cnReport(ui *iaUI)string{
  switch{
  case missing:line("PENDIENTE","Faltan informes de esta sesión. Abre "+name+" IA.exe.")
  case session["state"]=="error"||w["state"]=="error":line("FALLO",fmt.Sprint("Revisar preparación. ",w["reason"]))
- case w["state"]=="unsupported":line("INCOMPATIBLE",fmt.Sprint("Sin sustitución segura. ",w["reason"]))
+ case w["state"]=="unsupported":line("INCOMPATIBLE",fmt.Sprint("Herramienta instalada, pero juego SIN TRADUCCIÓN. Sin sustitución segura. ",w["reason"]))
  case session["state"]=="prepared":line("PREPARADO","Instalación lista para probar. La presentación en partida sigue sin verificar.")
  case l["native_replacements"]!=float64(0):line("NATIVO","El adaptador confirmó sustituciones de texto en el motor. Comprueba su presentación y ajuste dentro del juego.")
  case i==18&&w["dictionary_mode"]==true:

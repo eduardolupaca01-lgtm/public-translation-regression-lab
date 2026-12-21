@@ -27,6 +27,10 @@ func TestIntegrado20(t *testing.T){
     put("IA Traductora/.local/WOLF/engine/IATraductora.exe","lector anterior")
     put("IA Traductora/.local/WOLF/session.json","sesion anterior")
     put("IA Traductora/.local/WOLF/wolf-layout.txt","unicode")
+    put("IA Traductora/.local/WOLF/memoria-prueba.sqlite","cache previo")
+    put("IA Traductora/.local/WOLF/juego/Save/SaveData01.sav","partida privada")
+    put("IA Traductora/.local/WOLF/juego/.ia-copia-3",prior.Huella)
+    put("IA Traductora/.local/WOLF/juego/"+prior.Juego,string(data))
     put("Save/SaveData01.sav","partida de prueba")
     put(filepath.Base(dest),string(cnBytes(prior)))
     put(filepath.Base(cnReceipt(game,i)),string(cnRecord(prior)))
@@ -55,10 +59,19 @@ func TestIntegrado20(t *testing.T){
     t.Log("BAKIN_ACTUALIZA_REUTILIZA_MODELOS_CONSERVA_MEMORIA_OK")
    }
    if i==17{
-    files,_:=filepath.Glob(filepath.Join(filepath.Dir(cnSide(game,i)),"anterior-WOLF-*","session.json"))
+    files:=[]string{filepath.Join(cnSide(game,i),"session.json")}
     if len(files)!=1||cnHuella(files[0])!=hash([]byte("sesion anterior"))||cnHuella(filepath.Join(d,"Save","SaveData01.sav"))!=hash([]byte("partida de prueba")){t.Fatal("RESPALDO")}
     if cnHuella(filepath.Join(cnSide(game,i),"wolf-layout.txt"))!=hash([]byte("unicode")){t.Fatal("CONFIG_WOLF_MIGRACION")}
-    t.Log("MIGRACION_V2_CONSERVA_PARTIDA_RUTA_UNICODE")
+    side:=cnSide(game,i)
+    if cnHuella(filepath.Join(side,"memoria-prueba.sqlite"))!=hash([]byte("cache previo"))||cnHuella(filepath.Join(side,"juego","Save","SaveData01.sav"))!=hash([]byte("partida privada")){t.Fatal("DATOS_WOLF")}
+    if cnExists(filepath.Join(side,".actualizando-wolf"))||cnExists(filepath.Join(side,".ia-instalando-wolf")){t.Fatal("PUBLICACION_WOLF")}
+    x:=entradaIA{Juego:filepath.Base(game),Huella:hash(data),Motor:nombresIA[i],Aux:hash(lecturaIA),Perfil:"lectura2"}
+    if e=os.Remove(dest);e!=nil{t.Fatal(e)}
+    if e=cnEscribe(filepath.Join(side,".ia-instalando-wolf"),cnRecord(x));e!=nil{t.Fatal(e)}
+    if _,e=cnInstala(game,i,pkg);e!=nil||cnHuella(dest)!=hash(cnBytes(x))||cnExists(filepath.Join(side,".ia-instalando-wolf")){t.Fatal("REANUDAR_WOLF",e)}
+    // This fixture is seeded before the neutral demo writes its synthetic map.
+    if e=os.RemoveAll(filepath.Join(side,"juego"));e!=nil{t.Fatal(e)}
+    t.Log("WOLF_PUBLICACION_DIRECTA_REANUDACION_Y_PARTIDA_PRESERVADA")
    }
    cmd:=exec.Command(os.Getenv("CN_PYTHON"),os.Getenv("CN_QA"),dest,cnSlug[i])
    cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr

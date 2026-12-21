@@ -35,7 +35,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.17' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.18' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -66,6 +66,8 @@ class Session:
             f"En motor {l['native_replacements']} · Opciones {l['native_choices']}",
             f"Antes de abrir {w.get('prelaunch_applied',0)} · Ajuste {l.get('skipped_fit',0)}" if self.slug=='WOLF' else '',
             f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
+            f"Posición {w.get('layout_adjustments',0)} · Sin cambio {sum(w.get('unmodified_candidates',{}).values())}" if self.slug=='WOLF' else '',
+            f"Para próximo inicio {w.get('prelaunch_pending',0)} · Rechazos {w.get('prelaunch_rejected',0)}" if self.slug=='WOLF' else '', 
             f"Textra {w.get('textra_applied',0)} · Diálogos {w.get('typing_applied',0)}" if w.get('runtime_mode')=='contrato_glyph_textra' else '',
             f"Vista: {w.get('visible_dialogues',0)} diálogos · {w.get('visible_choices',0)} opciones" if w.get('engine_family')=='Java/libGDX' else '',
             f"Caché {w.get('startup_hits',0)} · Anticipo {w.get('ahead_requests',0)} · Esperas {w.get('visible_wait_timeouts',0)}" if w.get('engine_family')=='Java/libGDX' else '',
@@ -127,7 +129,10 @@ class Session:
         self.session.update(pid=p.pid,state='running',private_copy=ad.procgame!=game)
         vivos={psutil.Process(p.pid)};activos={p.pid}
         if self.slug=='WOLF':ad.wolf_running=True
-        task=threading.Thread(target=ad.work,daemon=True);task.start()
+        task=None
+        if self.slug!='WOLF' or self.worker.get('prelaunch_pending',0)>0:
+            task=threading.Thread(target=ad.work,daemon=True);task.start()
+        elif self.worker['state']!='unsupported' and self.worker['state']!='error':self.worker['state']='resources'
         refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90
         try:
             while True:
@@ -191,7 +196,8 @@ class Session:
                 except Exception as e:l['last_error']='F10_'+type(e).__name__;panel.hide()
                 self.persist();time.sleep(.025)
         finally:
-            keys.read(None);self.done.set();panel.hide();task.join(5)
+            keys.read(None);self.done.set();panel.hide()
+            if task is not None:task.join(5)
             l['panel_visible']=False;l['badge_visible']=False
             self.session.update(state='exited',exit_code=str(p.poll()))
             if ad.activation:

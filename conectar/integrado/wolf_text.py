@@ -23,6 +23,7 @@ class Reader:
 
 def commands(r,counts,encoding,extra=False,review=None):
     for line in range(r.count(200000)):
+        argument_at=r.p+5
         n=r.one()
         require(n>0,'PARAMETROS')
         op=r.u();args=[r.u() for _ in range(n-1)];r.one()
@@ -39,6 +40,11 @@ def commands(r,counts,encoding,extra=False,review=None):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
         if extra:r.take(r.one())
         counts['commands']+=1
+        if getattr(review,'center_choices',False) and getattr(review,'event',-1)==63 and line==48:
+            # The validated message-window initializer sets Sys3 from a scale
+            # which can be zero. -1 selects WOLF's native default center.
+            require(op==121 and args in ([9000003,16,1600088,8192],[9000003,0xffffffff,0,0]) and not fields,'LAYOUT_CONTRATO')
+            review.layout[argument_at+4]=struct.pack('<III',0xffffffff,0,0)
         role=None;selected=fields
         if op==101 and len(fields)==1:role='dialogue'
         elif op==102 and 1<=len(fields)<=20:role='choice'
@@ -48,7 +54,10 @@ def commands(r,counts,encoding,extra=False,review=None):
             role='picture'
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and line in (3,7) and args==[1600005,0,0] and len(fields)==1:
             role='hud'
-        elif op==210 and getattr(review,'character_message',False) and len(args)==4 and args[0]==500246 and args[1]==4113 and len(fields)==2:
+        elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==245 and line==36 and args==[1600005,0,0] and len(fields)==1:
+            # Local variable 5 is directly displayed in the following choice.
+            role='choice'
+        elif op==210 and getattr(review,'character_message',False) and ((len(args)==4 and args[:2]==[500246,4113]) or (len(args)==5 and args[:2]==[500246,4114])) and len(fields)==2:
             role='dialogue';selected=fields[1:]
         if role:
             group=max((width(v.decode(encoding,errors='replace')) for _,_,v in selected),default=0)
@@ -141,8 +150,8 @@ def compatible(text):
     text=text.translate(str.maketrans({'—':'-','–':'-','…':'...','“':'"','”':'"','‘':"'",'’':"'",'¿':'','¡':'',' ':' '}))
     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
 class Slots(list):
-    def __init__(self,character_message=False):
-        super().__init__();self.limits={};self.character_message=character_message
+    def __init__(self,character_message=False,center_choices=False):
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.layout={}
 def read_project(data,codec):
     r=Reader(data);types=[]
     for _ in range(r.count(1000)):
@@ -158,8 +167,14 @@ def database_role(table,field):
     field=unicodedata.normalize('NFKC',field).strip()
     if table=='用語設定' and field.startswith(('[メニュー]','[ステータス]')):return 'choice'
     if table=='システム設定' and re.fullmatch(r'■特殊メニュー[A-Z]名称',field):return 'choice'
+    if table=='曜日、時間帯' and re.fullmatch(r'曜日、時間帯[0-6]',field):return 'choice'
+    if table=='主人公状態変化・ヒロイン気持ち' and re.fullmatch(r'段階[0-9]+',field):return 'choice'
     if table=='戦闘コマンド' and field=='コマンド名':return 'choice'
+    if (table,field) in {('技能','技能の名前'),('アイテム','アイテム名'),('武器','武器の名前'),('防具','防具の名前'),('状態設定','表示名')}:
+        return 'choice'
     if field in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):return 'dialogue'
+    if table in ('技能','アイテム','武器','防具','戦闘コマンド') and re.fullmatch(r'(?:説明文|武器の説明|防具の説明|コマンドの説明文)(?:\[2行まで可\])?',field):
+        return 'dialogue'
     return None
 def database(body,project,codec,fmt,review):
     r=Reader(body);schema=read_project(project,codec);n=r.count(2000)
@@ -179,9 +194,9 @@ def database(body,project,codec,fmt,review):
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
-    def __init__(self,data,project=None,ascii_compat=False,character_message=False):
+    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False):
         self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message
-        self.slots=Slots(character_message);self.fit_skipped=0
+        self.center_choices=center_choices;self.slots=Slots(character_message,center_choices);self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
         common=data[:6]==b'\0W\0\0OL'
         db=common and data[7:10]==b'FM\0'
         if db:
@@ -199,26 +214,36 @@ class Resource:
             n=(11 if data[10] in (147,204) else 0) if common else (25 if data[24] in (103,105) else 0)
             self.prefix=data[:n];self.compressed=bool(n)
             self.body=unpack(data[n+8:],int.from_bytes(data[n:n+4],'little')) if n else data
-    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message)
+        if self.center_choices:require(len(self.slots.layout)==1,'LAYOUT_CONTRATO')
+    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices)
+    def normalized_body(self):
+        if not self.slots.layout:return self.body
+        body=bytearray(self.body)
+        for start,value in self.slots.layout.items():body[start:start+len(value)]=value
+        return bytes(body)
     def same_structure(self,other):
         if self.prefix!=other.prefix or self.counts!=other.counts or len(self.slots)!=len(other.slots):return False
-        a=b=0
+        a=b=0;left=self.normalized_body();right=other.normalized_body()
+        if len(self.slots.layout)!=len(other.slots.layout):return False
         for (p,q,role,_),(i,j,kind,_) in zip(self.slots,other.slots):
-            if self.body[a:p]!=other.body[b:i] or role!=kind:return False
+            if left[a:p]!=right[b:i] or role!=kind:return False
             a,b=q,j
-        return self.body[a:]==other.body[b:]
+        return left[a:]==right[b:]
     def build(self,lookup):
-        chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0
+        chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0;self.misses.clear()
+        body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
         for start,end,role,src in self.slots:
             if role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
             else:dst=lookup('choice' if role=='picture' else role,src)
-            if not dst or src==dst:continue
+            if not dst or src==dst:
+                if ESCAPE.sub('',src).strip():self.misses[role]+=1
+                continue
             if self.ascii_compat or self.codec=='cp932':
                 # Never normalize control operands. Preserve Japanese in untranslated fragments.
                 dst=''.join(part if i%2 else compatible(part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',dst)))
-            if ESCAPE.findall(src)!=ESCAPE.findall(dst):continue
+            if ESCAPE.findall(src)!=ESCAPE.findall(dst):self.misses['control']+=1;continue
             limit=self.slots.limits.get(start)
             if limit is not None and width(dst)>limit:
                 short={'save':'Gdar.','load':'Carg.','item':'Obj.','equip':'Eq.','system':'Sist.','continue':'Seguir','new game':'Nuevo','game end':'Salir','change settings':'Ajustes','title screen':'Título','confirm':'OK','delete':'Borrar','keyboard input':'Teclado','back':'Atrás','option':'Opc.','options':'Opc.','next':'Sig.'}
@@ -230,23 +255,23 @@ class Resource:
                         dst=src.replace(visible,fit,1)
                         if self.ascii_compat or self.codec=='cp932':dst=compatible(dst)
                 if width(dst)>limit or ESCAPE.findall(src)!=ESCAPE.findall(dst):
-                    self.fit_skipped+=1;continue
+                    self.fit_skipped+=1;self.misses['fit']+=1;continue
             try:raw=dst.encode(self.codec)
-            except UnicodeEncodeError:continue
+            except UnicodeEncodeError:self.misses['encoding']+=1;continue
             if not raw or b'\0' in raw or len(raw)>4095 or raw==self.body[start+4:end-1]:continue
             if raw.decode(self.codec).encode(self.codec)!=raw:continue
             changes.append((start,end,role,raw.decode(self.codec)))
-            chunks.extend((self.body[pos:start],struct.pack('<I',len(raw)+1),raw,b'\0'))
+            chunks.extend((body[pos:start],struct.pack('<I',len(raw)+1),raw,b'\0'))
             pos=end;choices+=int(role=='choice')
-        if not changes:return self.source,0,0
-        chunks.append(self.body[pos:]);payload=b''.join(chunks)
+        if not changes and not self.layout_applied:return self.source,0,0
+        chunks.append(body[pos:]);payload=b''.join(chunks)
         if self.compressed:
             from lz4.block import compress
             block=compress(payload,store_size=False)
             out=self.prefix+struct.pack('<II',len(payload),len(block))+block
         else:out=self.prefix+payload
         verified=self.reopen(out)
-        require(self.same_structure(verified),'RELECTURA')
+        require(self.same_structure(verified) and verified.normalized_body()==verified.body,'RELECTURA')
         changed={p:v for p,e,k,v in changes}
         for (p,q,role,source),(_,_,_,value) in zip(self.slots,verified.slots):
             require(value==changed.get(p,source),'LITERAL')

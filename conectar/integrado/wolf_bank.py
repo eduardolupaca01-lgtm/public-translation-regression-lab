@@ -15,13 +15,22 @@ LABELS={
  'lower':'minús.','upper':'MAYÚS.','case':'Letra','critical':'Crítico',
  'condition:':'Estado:','affection:':'Afecto:','interest:':'Interés:',
  'day':'Día','next':'Sig.','wary':'Cauta','change name':'Cambiar nombre',
+ 'sun':'Dom','mon':'Lun','tue':'Mar','wed':'Mié','thu':'Jue','fri':'Vie','sat':'Sáb',
+ 'you have nothing.':'No tienes nada.','no label':'Sin etiqueta',
+ 'food:':'Comida:','lord points:':'Puntos:',
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
 BREAKS=re.compile(r'(\r\n|\r|\n)')
+def speaker(text):
+    # Preserve optional leading formatting and speaker line together.
+    pos=0
+    while (match:=ESCAPE.match(text,pos)) is not None:pos=match.end()
+    tail=text[pos:];m=SPEAKER.match(tail) or ACTOR.match(tail)
+    return text[:pos+m.end()] if m else ''
 def parts(text):
-    m=SPEAKER.match(text) or ACTOR.match(text)
-    if m:yield False,m[0];text=text[m.end():]
+    prefix=speaker(text)
+    if prefix:yield False,prefix;text=text[len(prefix):]
     for i,part in enumerate(re.split('('+ESCAPE.pattern+')',text)):
         if not part:continue
         if i%2:yield False,part;continue
@@ -61,13 +70,18 @@ class WolfBank(Bank):
         self.models[lang]=(translator,src,dst,eos)
         self.stats.update(ready=True,state='ready',phase='ready')
         return self.models[lang]
+    def native_keys(self,role,text):
+        return list(dict.fromkeys((role,key) for active,_,key in units(text,role)
+            if active and key.casefold() not in self.names and (role=='choice' and key.casefold() in LABELS or plain(key) and
+            (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)))))
     def segments(self,role,text):
         if not 1<=len(text)<=1200:return []
+        new=self.native_keys(role,text)
         old=Bank.segments(self,role,text)
-        # Preserve thousands of existing translations rather than invalidate the TM.
-        if old and all(self.prior(*k) for k in old):return old
-        new=list(dict.fromkeys((role,key) for active,_,key in units(text,role) if active and key.casefold() not in self.names and (key.casefold() in LABELS or plain(key) and (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)))))
-        return list(dict.fromkeys(old+new))
+        # A soft-wrapped sentence needs one contextual translation, even if
+        # both individual lines already have legacy cached translations.
+        if new and all(self.prior(*k) for k in new):return new
+        return list(dict.fromkeys(new+old))
     def prior(self,role,text):
         if role=='choice' and text.casefold() in LABELS:
             k=role,text
@@ -78,25 +92,24 @@ class WolfBank(Bank):
             return self.known[k]
         return super().prior(role,text)
     def lookup(self,role,text):
+        keys=set(self.native_keys(role,text))
+        actor=speaker(text)
+        if keys:
+            output=[];complete=True
+            for active,src,key in units(text,role):
+                if active and (role,key) in keys:
+                    value=self.prior(role,key)
+                    localized=reflow_context(src,key,value) if value else None
+                    if localized is None:complete=False;break
+                    output.append(localized)
+                else:output.append(src)
+            if complete:
+                value=join_visible(output)
+                if (ESCAPE.findall(value)==ESCAPE.findall(text) and (not actor or value.startswith(actor)) and
+                    not any(text.count(n)!=value.count(n) for n in re.findall(r"\b[A-Z][a-z]{2,}\b",text) if n.casefold() in self.names) and
+                    len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 1.8)))):
+                    return value
         old=Bank.lookup(self,role,text)
-        actor=ACTOR.match(text) or SPEAKER.match(text)
-        if old and old!=text and ESCAPE.findall(old)==ESCAPE.findall(text) and (not actor or old.startswith(actor[0])):
-            # Prefer a native known compact label over an old long menu entry
-            # (Bank.lookup dispatches to our prior for recognized labels).
+        if old and old!=text and ESCAPE.findall(old)==ESCAPE.findall(text) and (not actor or old.startswith(actor)):
             return old
-        keys=set(self.segments(role,text))
-        if not keys:return text
-        output=[]
-        for active,src,key in units(text,role):
-            if active and (role,key) in keys:
-                value=self.prior(role,key)
-                if not value:return text
-                value=reflow_context(src,key,value)
-                if value is None:return text
-                output.append(value)
-            else:output.append(src)
-        value=join_visible(output)
-        if ESCAPE.findall(value)!=ESCAPE.findall(text):return text
-        if any(text.count(n)!=value.count(n) for n in re.findall(r"\b[A-Z][a-z]{2,}\b",text) if n.casefold() in self.names):return text
-        if len(value)>max(35, int(len(text)*(4 if JP.search(text) else 1.8))):return text
-        return value
+        return text
