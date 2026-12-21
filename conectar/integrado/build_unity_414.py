@@ -6,8 +6,8 @@ from build_unity_ra08 import download,entries,write_json
 from unity_ra_experimental import PINNED_LOADER,PLUGIN,sha
 from build_unity_legacy import adapt_source,clr,BOOT
 OLD="ra08-mono-x86-legacy"
-LEGACY=OLD+"-r15"
-MODERN="ra08-mono-x86-corlib-r15"
+LEGACY=OLD+"-r16"
+MODERN="ra08-mono-x86-corlib-r16"
 BASE_NAMES={"mscorlib.dll","System.dll","System.Core.dll","System.Configuration.dll","System.Xml.dll","System.Numerics.dll","System.Drawing.dll","Mono.Security.dll"}
 MORE_NAMES={"System.Runtime.Serialization.dll","System.Xml.Linq.dll","System.Data.dll","System.Security.dll","netstandard.dll"}
 NEEDED={"mscorlib.dll":("MethodBody",),"System.dll":("TraceEventCache","SortedDictionary`2","FileVersionInfo","ProcessModule"),"System.Core.dll":("IGrouping`2",)}
@@ -197,6 +197,8 @@ def prepare_source(src,legacy):
     else:stripped_surfaces(src)
     from unity415.repair import repair
     repair(src,legacy)
+    from unity416.repair import repair as repair16
+    repair16(src,legacy)
 
 def build(out,ident,version,payload,legacy,corlibs=None,loader_sha=None):
     folder=out/ident;folder.mkdir()
@@ -247,7 +249,7 @@ def build(out,ident,version,payload,legacy,corlibs=None,loader_sha=None):
     h=sha(archive.read_bytes())
     evidence={"schema":"unity-ra08-experimental-build-v1","profile":ident,"version":version,"backend":"Mono","arch":"x86","loader":"bepinex5-mono","archive_sha256":h,"plugin_sha256":sha(payload[PLUGIN]),"loader_sha256":loader_sha or PINNED_LOADER["x86"],"references_sha256":refs_sha,"runtime_tested":False}
     proof=write_json(out/(ident+".evidence.json"),evidence)
-    print("UNITY_415_BUILT_NOT_RUNTIME_CERTIFIED",ident,h,flush=True)
+    print("UNITY_416_BUILT_NOT_RUNTIME_CERTIFIED",ident,h,flush=True)
     return dict(ID=ident,Version=version,Backend="Mono",Arch="x86",Loader="bepinex5-mono",ArchiveSHA256=h,BuildEvidenceSHA256=proof)
 
 def modern_loader():
@@ -286,8 +288,8 @@ def main():
     key=b'[{"Arch":"x86","ArchiveSHA256":'
     assert head.count(key)==1
     pins,_=json.JSONDecoder().raw_decode(head[head.index(key):head.index(key)+16384].decode("utf8","replace"))
-    assert len(pins)==6
-    expected={OLD:OLD_SHA,OLD+"-r14":"46a457c623cb9ccfcee63addb6c71819d1c76b462a86119a98a926b0b95034ec","ra08-mono-x86-corlib-r14":"88738ed7c73441c98790a53261d26b719ef931d7d2741975c1acb71b83e064e9"}
+    assert len(pins)==8
+    expected={OLD:OLD_SHA,OLD+"-r14":"46a457c623cb9ccfcee63addb6c71819d1c76b462a86119a98a926b0b95034ec","ra08-mono-x86-corlib-r14":"88738ed7c73441c98790a53261d26b719ef931d7d2741975c1acb71b83e064e9",OLD+"-r15":"1bb26624374603c9d5a70253df3678870b58d3c81afb7ecdc9659f84790a8dc0","ra08-mono-x86-corlib-r15":"31c2d3ab3a41ddb532946ea0c6edb4fa295afdf66689fc9783f26a171452b0f4"}
     extras=[];previousPayload={}
     with zipfile.ZipFile(previous) as z:
         manifest=json.loads(z.read("manifest.json"))["files"]
@@ -297,8 +299,8 @@ def main():
             assert sha(raw)==manifest[member]==pin["ArchiveSHA256"]==h
             (out/(ident+".zip")).write_bytes(raw)
             extras.append(pin);previousPayload[ident]=dict(entries(raw))
-    extras.append(build(out,LEGACY,"2017.2.0f3",previousPayload[OLD+"-r14"],True))
+    extras.append(build(out,LEGACY,"2017.2.0f3",previousPayload[OLD+"-r15"],True))
     # Exact Windows Mono BCL and Doorstop remain byte-identical to v4.14.
-    extras.append(build(out,MODERN,"2021.3.45f1",previousPayload["ra08-mono-x86-corlib-r14"],False,loader_sha=MODERN_LOADER_SHA))
+    extras.append(build(out,MODERN,"2021.3.45f1",previousPayload["ra08-mono-x86-corlib-r15"],False,loader_sha=MODERN_LOADER_SHA))
     write_json(out/"pins14.json",extras)
 if __name__=="__main__": main()
