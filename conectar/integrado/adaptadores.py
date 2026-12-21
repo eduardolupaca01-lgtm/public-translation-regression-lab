@@ -289,7 +289,9 @@ class Adapter:
                     self.worker.update(pre_dialogues=int(a[1]),pre_choices=int(a[2]),pre_ui=int(a[3]),pre_misses=int(a[4]),pre_timeouts=int(a[5]),pre_cache_hits=int(a[6]),pre_runs=int(a[7]))
                 elif len(a)==2 and a[0]=='H' and a[1].isdigit():
                     k=int(a[1])
-                    if k in self.waiting:self.priority.append(k)
+                    if k in self.waiting:
+                        if self.java_profile:self.foreground.appendleft(k)
+                        else:self.priority.append(k)
                     elif 0<k<=1000000 and k not in self.answers and len(self.high_requested)<160000:self.high_requested.add(k)
                 elif len(a)==4 and a[0] in (('Q','P','V','F') if self.slug=='Bakin' or self.java_profile else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary','name') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
                     k=int(a[1]);item=(a[2],decode(a[3]))

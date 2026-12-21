@@ -151,7 +151,7 @@ public final class Bridge {
             }
         }catch(ReflectiveOperationException ignored){}
         for(StackTraceElement frame:Thread.currentThread().getStackTrace())
-            if(frame.getMethodName().equals("activate")||frame.getMethodName().equals("show"))return true;
+            if(frame.getMethodName().equals("activate"))return true;
         return false;
     }
     static Extra state(Object label,String source,boolean typing){
@@ -163,6 +163,8 @@ public final class Bridge {
         Row row=request(e.src);
         if(row!=null&&wait&&!e.waited&&row.dst==null&&row.answer.getCount()>0){
             e.waited=true;
+            // A label built earlier can now be the active scene. Promote its existing request.
+            send.add("H\t"+row.id+"\n");
             long now=System.nanoTime(),until=nextWait.get();
             if(now>=until&&nextWait.compareAndSet(until,now+TimeUnit.MILLISECONDS.toNanos(700))){
                 try{row.answer.await(450,TimeUnit.MILLISECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
@@ -176,7 +178,9 @@ public final class Bridge {
         try{
             if(source==null||!save||Boolean.TRUE.equals(applying.get())||inputPath())return source;
             Extra e=state(label,source,typing);
-            Row row=active(label)?visible(e,false):rows.get(e.src);
+            // A setter may be building an entire encounter off screen. Only use
+            // a known result here; restart/draw issues the truly visible request.
+            Row row=rows.get(e.src);
             if(row!=null&&row.dst!=null){e.applied=row.dst;return row.dst;}
             e.applied=null;return source;
         }catch(Throwable ignored){return source;}
