@@ -124,7 +124,7 @@ func cnDetecta(game string,i int)string{
  switch i{
  case 17:
   if !bytes.Contains(bytes.ToLower(buf),[]byte("wolf rpg editor"))&&!bytes.Contains(buf,[]byte("WOLF\x00")){return ""}
-  if file("Data.wolf")||file("Data/BasicData.wolf")||file("Data/MapData.wolf"){return "WOLF · paquete cerrado sin sustitución compatible"}
+  if file("Data.wolf")||file("Data/BasicData.wolf")||file("Data/MapData.wolf"){return "WOLF · paquete cerrado; se intentará importar una copia de recursos"}
   if file("Data/BasicData/CommonEvent.dat"){return "WOLF · datos sueltos"}
   if file("Data/BasicData/DataBase.dat")&&file("Data/BasicData/DataBase.project"){return "WOLF · base de datos suelta"}
   if godotDir(filepath.Join(root,"Data","MapData")){maps,_:=filepath.Glob(filepath.Join(root,"Data","MapData","*.mps"));for _,m:=range maps{if ordinary(m){return "WOLF · mapas sueltos"}}}
@@ -145,9 +145,9 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
-func cnRevision(i int)string{if i==17{return "nativo-v4.18"};return "nativo-v4.13"}
+func cnRevision(i int)string{if i==17{return "nativo-v4.19"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; completa la preparación antes de abrir (el primer inicio puede tardar). Paquetes cerrados: sin sustitución nativa verificada; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; completa la preparación antes de abrir (el primer inicio puede tardar). Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -416,11 +416,15 @@ func cnReport(ui *iaUI)string{
   records[k]=data
   line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
  }
+ if i==17{
+  var launch map[string]any
+  if b,e:=godotRead(filepath.Join(side,"launch.json"),8192);e==nil&&json.Unmarshal(b,&launch)==nil&&launch["revision"]==cnRevision(i)&&launch["game_sha"]==x.Huella[:12]{line("ARRANQUE",string(b))}
+ }
  l,o,w,session:=records["live"],records["opus"],records["worker"],records["session"]
  switch{
  case missing:line("PENDIENTE","Faltan informes de esta sesión. Abre "+name+" IA.exe.")
  case session["state"]=="error"||w["state"]=="error":line("FALLO",fmt.Sprint("Revisar preparación. ",w["reason"]))
- case w["state"]=="unsupported":line("INCOMPATIBLE",fmt.Sprint("Herramienta instalada, pero juego SIN TRADUCCIÓN. Sin sustitución segura. ",w["reason"]))
+ case w["state"]=="unsupported":line("INCOMPATIBLE",fmt.Sprint("Herramienta instalada, pero juego SIN TRADUCCIÓN. Sin sustitución segura. ",w["reason"]," ",w["archive_error"]))
  case session["state"]=="prepared":line("PREPARADO","Instalación lista para probar. La presentación en partida sigue sin verificar.")
  case l["native_replacements"]!=float64(0):line("NATIVO","El adaptador confirmó sustituciones de texto en el motor. Comprueba su presentación y ajuste dentro del juego.")
  case i==18&&w["dictionary_mode"]==true:

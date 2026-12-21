@@ -208,6 +208,29 @@ jobs:
           python ../conectar/integrado/build_unity_414.py
       - name: Probar OPUS local con datos neutrales
         run: python conectar/pc/test_extra.py
+      - name: Compilar lector de archivos WOLF desde código fijado
+        working-directory: conectar/integrado
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $uw = Join-Path $env:RUNNER_TEMP "uberwolf-source"
+          git clone --no-checkout https://github.com/Sinflower/UberWolf.git $uw
+          git -C $uw checkout --detach 452a57d6e8f6adfbb6cb7bef0b346805a19bf286
+          if ((git -C $uw rev-parse HEAD).Trim() -ne "452a57d6e8f6adfbb6cb7bef0b346805a19bf286") { throw "WOLF_SOURCE_PIN" }
+          git -C $uw submodule update --init --recursive
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
+          if (!$msbuild) { throw "WOLF_MSBUILD" }
+          & $msbuild "$uw/UberWolf.sln" /t:UberWolfCli /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+          Copy-Item "$uw/build/x64/Release/UberWolfCli.exe" ./UberWolfCli.exe
+          Copy-Item "$uw/LICENSE" ./UberWolfCli.LICENSE.txt
+          New-Item -Type Directory -Force ./UberWolfNotices | Out-Null
+          Get-ChildItem "$uw/3rdParty" -Recurse -File | Where-Object { $_.Name -match '^(LICENSE|COPYING|NOTICE)([.-].*)?$' } | ForEach-Object {
+            $relative = $_.FullName.Substring("$uw/3rdParty".Length).TrimStart('\','/')
+            $dest = Join-Path ./UberWolfNotices $relative
+            New-Item -Type Directory -Force (Split-Path $dest) | Out-Null
+            Copy-Item $_.FullName $dest
+          }
+          & ./UberWolfCli.exe --help
+          Get-FileHash ./UberWolfCli.exe
       - name: Compilar adaptadores nativos sin OCR
         working-directory: conectar/integrado
         run: |
@@ -215,7 +238,7 @@ jobs:
           python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
           python test_wolf417.py
           $fugashiDlls = python -c "import pathlib, fugashi; print(pathlib.Path(fugashi.__file__).parent.parent / 'fugashi.libs' / '*.dll')"
-          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Harmony.dll:." --add-data "IA.Bakin.Harmony.LICENSE.txt:." --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --add-data "IA.Java.Native.jar:." --add-data "bakin_kanji.json:." --add-data "BakinKanji.LICENSE.txt:." --collect-all dnfile --collect-all pefile --copy-metadata dnfile --copy-metadata pefile --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --collect-all fugashi --collect-all ipadic --collect-all jaconv --copy-metadata fugashi --copy-metadata ipadic --copy-metadata jaconv --add-binary "${fugashiDlls}:fugashi.libs" --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
+          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Harmony.dll:." --add-data "IA.Bakin.Harmony.LICENSE.txt:." --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --add-data "IA.Java.Native.jar:." --add-data "UberWolfCli.exe:." --add-data "UberWolfCli.LICENSE.txt:." --add-data "UberWolfNotices:UberWolfNotices" --add-data "bakin_kanji.json:." --add-data "BakinKanji.LICENSE.txt:." --collect-all dnfile --collect-all pefile --copy-metadata dnfile --copy-metadata pefile --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --collect-all fugashi --collect-all ipadic --collect-all jaconv --copy-metadata fugashi --copy-metadata ipadic --copy-metadata jaconv --add-binary "${fugashiDlls}:fugashi.libs" --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
           Write-Output "WORKER_BYTES=$((Get-Item dist/Lectura.exe).Length)"
       - name: Compilar calidad japonesa compartida para los runtimes OPUS
         working-directory: servidor_v2
@@ -249,7 +272,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v4_18-Wolf-Nativo-x64
+          name: Servidor-20-Nativo-v4_19-Wolf-Nativo-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

@@ -1,7 +1,9 @@
 """Neutral structural, safety and layout regressions; no commercial game assets."""
-import collections,struct,tempfile
+import collections,struct,tempfile,errno,shutil,subprocess,os
 from pathlib import Path
-from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands,database_role
+from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands,database_role,translation_role
+from wolf_archive import obtain,apply_export,verify
+from wolf_launch import retry_start,session_lock
 from wolf_bank import WolfBank
 from lz4.block import compress
 def u(n):return struct.pack('<I',n)
@@ -32,6 +34,61 @@ def layout_common():
         rows=[cmd(0,[])]*48+[cmd(121,[],[9000003,16,1600088,8192])] if i==63 else []
         events.append(b'\x8e'+u(i)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91')
     return b'\0W\0\0OLUFC\0\x90'+u(64)+b''.join(events)+b'\x90'
+def packed_tests(d):
+    host=Path(d)/'packed';host.mkdir();side=host/'private';side.mkdir()
+    game=host/'Game.exe';game.write_bytes(b'NEUTRAL')
+    package=host/'Data.wolf';package.write_bytes(b'DX\x08\0neutral')
+    reader=side/'provider.exe';reader.write_bytes(b'NEUTRAL')
+    worker={};called=[]
+    def fake(exe,stage,original):
+        assert stage!=host and stage.is_relative_to(side) and (stage/'Data.wolf').is_file()
+        called.append(1)
+        data=stage/'Data';(data/'BasicData').mkdir(parents=True);(data/'MapData').mkdir()
+        (data/'BasicData/CommonEvent.dat').write_bytes(common(144))
+        (data/'MapData/Map001.mps').write_bytes(bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0')
+    exported=obtain(host,side,game,reader,worker,fake)
+    assert worker['archive_slots']==5 and len(called)==1
+    assert obtain(host,side,game,reader,worker,fake)==exported and len(called)==1
+    private=side/'game';private.mkdir();shutil.copyfile(package,private/'Data.wolf')
+    apply_export(host,private,exported)
+    assert package.read_bytes()==b'DX\x08\0neutral' and not (private/'Data.wolf').exists()
+    assert (private/'Data/BasicData/CommonEvent.dat').read_bytes()==common(144)
+    # A damaged export must not be reused.
+    (exported/'Data/BasicData/CommonEvent.dat').write_bytes(b'MODIFIED')
+    try:obtain(host,side,game,reader,worker,fake);raise AssertionError('accepted damaged export')
+    except ValueError:pass
+def real_provider_smoke(d):
+    provider=Path(__file__).with_name('UberWolfCli.exe').resolve()
+    if os.name!='nt' or not provider.is_file():return
+    host=Path(d)/'provider-fixture';host.mkdir();side=host/'private';side.mkdir()
+    game=host/'Game.exe';game.write_bytes(b'NEUTRAL')
+    data=host/'Data';(data/'BasicData').mkdir(parents=True);(data/'MapData').mkdir()
+    (data/'BasicData/CommonEvent.dat').write_bytes(common(144))
+    (data/'MapData/Map001.mps').write_bytes(bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0')
+    # Create/read only synthetic archives; no commercial game material.
+    # The upstream tool offers a data-only pack mode for its own test fixtures.
+    result=subprocess.run([str(provider),str(game),'--pack','0'],cwd=host,timeout=45,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    assert result.returncode==0
+    assert (data/'BasicData.wolf').is_file() and (data/'MapData.wolf').is_file(),'neutral pack fixture'
+    shutil.rmtree(data/'BasicData');shutil.rmtree(data/'MapData')
+    worker={};exported=obtain(host,side,game,provider,worker)
+    assert worker['archive_slots']==5 and (exported/'Data/BasicData/CommonEvent.dat').read_bytes()==common(144)
+    print('WOLF_PROVIDER_REAL_NEUTRAL_ARCHIVE_OK')
+def start_tests(d):
+    calls=[]
+    clock=[0.]
+    def wait(v):clock[0]+=v
+    def action():
+        calls.append(1)
+        if len(calls)<3:raise PermissionError(errno.EACCES,'sharing')
+        return 'ok'
+    assert retry_start(action,clock=lambda:clock[0],sleep=wait)=='ok' and len(calls)==3
+    locks=[]
+    def lock(f,release):
+        locks.append(release)
+        if len(locks)==1:raise PermissionError(errno.EACCES,'sharing')
+    with session_lock(Path(d)/'neutral.lock',locking=lock,seconds=1):assert locks==[False,False]
+    assert locks[-1] is True
 def run():
     with tempfile.TemporaryDirectory() as d:
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
@@ -88,6 +145,20 @@ def run():
         assert out.count(u(9000003)+u(0xffffffff)+u(0)+u(0))==1
         try:doc.reopen(out.replace(u(9000003)+u(0xffffffff),u(9000003)+u(123)));raise AssertionError('unknown layout accepted')
         except ValueError:pass
+        # Consecutive variable-to-display with exact IDs and indentation.
+        slots=Slots(variable_dialogue=True)
+        rows=[cmd(122,[b'Open the door.'],[3000000,0]),cmd(210,[],[500027,0]),
+              cmd(122,[b'Internal identifier'],[3000000,0]),cmd(210,[],[500029,0]),
+              cmd(122,[b'Other variable'],[3000001,0]),cmd(210,[],[500028,0])]
+        commands(Reader(u(len(rows))+b''.join(rows)),collections.Counter(),'utf8',False,slots)
+        assert len(slots)==1 and slots[0][2:]==('dialogue','Open the door.')
+        slots=Slots(variable_dialogue=True)
+        a=cmd(122,[b'Not the same branch'],[3000000,0]);b=bytearray(cmd(210,[],[500027,0]));b[13]=1
+        commands(Reader(u(2)+a+bytes(b)),collections.Counter(),'utf8',False,slots)
+        assert not slots
+        assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
+        assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-    print('WOLF418_CONTEXT_VARIABLES_DB_LAYOUT_NATIVE_ONLY_OK')
+        packed_tests(d);start_tests(d);real_provider_smoke(d)
+    print('WOLF419_VARIABLE_ARCHIVE_PRIVATE_AND_START_RETRY_OK')
 if __name__=='__main__':run()

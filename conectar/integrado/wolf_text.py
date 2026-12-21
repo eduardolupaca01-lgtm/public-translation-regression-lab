@@ -22,11 +22,12 @@ class Reader:
         for _ in range(self.count(4096)):self.string()
 
 def commands(r,counts,encoding,extra=False,review=None):
+    pending=None
     for line in range(r.count(200000)):
         argument_at=r.p+5
         n=r.one()
         require(n>0,'PARAMETROS')
-        op=r.u();args=[r.u() for _ in range(n-1)];r.one()
+        op=r.u();args=[r.u() for _ in range(n-1)];indent=r.one()
         fields=[]
         for _ in range(r.one()):
             pos=r.p
@@ -40,6 +41,17 @@ def commands(r,counts,encoding,extra=False,review=None):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
         if extra:r.take(r.one())
         counts['commands']+=1
+        # Verified display pipeline: assignment to S0 immediately consumed by
+        # the same-indentation log event. Never replace arbitrary variables.
+        if pending is not None:
+            previous_indent,(start,end,raw)=pending
+            if op==210 and args in ([500027,0],[500028,0]) and not fields and previous_indent==indent:
+                counts['dialogue']+=1;counts['variable_dialogue']+=1
+                try:review.append((start,end,'dialogue',raw.decode(encoding)))
+                except UnicodeError:pass
+            pending=None
+        if getattr(review,'variable_dialogue',False) and op==122 and args==[3000000,0] and len(fields)==1:
+            pending=(indent,fields[0])
         if getattr(review,'center_choices',False) and getattr(review,'event',-1)==63 and line==48:
             # The validated message-window initializer sets Sys3 from a scale
             # which can be zero. -1 selects WOLF's native default center.
@@ -142,16 +154,20 @@ def common_events(data,review=None):
 
 
 # Preserve engine escape sequences, variables, format placeholders and line breaks.
-ESCAPE=re.compile(r'\\(?:[A-Za-z]+(?:\[[^\]\r\n]{0,100}\])?|[^\w\s])|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|<<[^>\r\n]+>>')
+ESCAPE=re.compile(r'\\(?:[A-Za-z]+[0-9]*|[^\w\s])(?:\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]{0,100}\]){0,100}\])?|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|<<[^>\r\n]+>>')
 def width(text):
     text=ESCAPE.sub('',text)
     return max((sum(2 if unicodedata.east_asian_width(c) in ('W','F') else 0 if unicodedata.combining(c) else 1 for c in line) for line in text.splitlines()),default=0)
+def translation_role(role,text,detect_picture_dialogue=True):
+    if role!='picture':return role
+    # A picture can be an original text-rendered narration, not just a label.
+    return 'dialogue' if detect_picture_dialogue and (width(text)>45 or len(ESCAPE.sub('',text).splitlines())>1) else 'choice'
 def compatible(text):
     text=text.translate(str.maketrans({'—':'-','–':'-','…':'...','“':'"','”':'"','‘':"'",'’':"'",'¿':'','¡':'',' ':' '}))
     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
 class Slots(list):
-    def __init__(self,character_message=False,center_choices=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.layout={}
+    def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={}
 def read_project(data,codec):
     r=Reader(data);types=[]
     for _ in range(r.count(1000)):
@@ -194,9 +210,9 @@ def database(body,project,codec,fmt,review):
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
-    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False):
+    def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False):
         self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message
-        self.center_choices=center_choices;self.slots=Slots(character_message,center_choices);self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
+        self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
         common=data[:6]==b'\0W\0\0OL'
         db=common and data[7:10]==b'FM\0'
         if db:
@@ -215,7 +231,7 @@ class Resource:
             self.prefix=data[:n];self.compressed=bool(n)
             self.body=unpack(data[n+8:],int.from_bytes(data[n:n+4],'little')) if n else data
         if self.center_choices:require(len(self.slots.layout)==1,'LAYOUT_CONTRATO')
-    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices)
+    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue)
     def normalized_body(self):
         if not self.slots.layout:return self.body
         body=bytearray(self.body)
@@ -236,7 +252,7 @@ class Resource:
             if role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
-            else:dst=lookup('choice' if role=='picture' else role,src)
+            else:dst=lookup(translation_role(role,src,self.variable_dialogue),src)
             if not dst or src==dst:
                 if ESCAPE.sub('',src).strip():self.misses[role]+=1
                 continue
@@ -246,7 +262,7 @@ class Resource:
             if ESCAPE.findall(src)!=ESCAPE.findall(dst):self.misses['control']+=1;continue
             limit=self.slots.limits.get(start)
             if limit is not None and width(dst)>limit:
-                short={'save':'Gdar.','load':'Carg.','item':'Obj.','equip':'Eq.','system':'Sist.','continue':'Seguir','new game':'Nuevo','game end':'Salir','change settings':'Ajustes','title screen':'Título','confirm':'OK','delete':'Borrar','keyboard input':'Teclado','back':'Atrás','option':'Opc.','options':'Opc.','next':'Sig.'}
+                short={'save':'Gdar.','load':'Carg.','item':'Obj.','equip':'Eq.','system':'Sist.','continue':'Seguir','new game':'Nuevo','game end':'Salir','change settings':'Ajustes','title screen':'Título','confirm':'OK','delete':'Borrar','keyboard input':'Teclado','back':'Atrás','option':'Opc.','options':'Opc.','next':'Sig.','escape success chance':'Prob. de huida','use the arrow keys to navigate':'Flechas para navegar','press the cancel key to close':'Cancelar para cerrar'}
                 key=ESCAPE.sub('',src).strip().casefold();fit=short.get(key)
                 if fit:
                     # Only simple single token label with optional outer presentation codes.

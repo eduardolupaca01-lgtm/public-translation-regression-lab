@@ -3,6 +3,7 @@ import ctypes,hashlib,json,os,sys,subprocess,threading,time,tempfile,msvcrt
 from pathlib import Path
 import psutil,win32gui,win32process
 from pantalla import Keys,Panel
+from wolf_launch import session_lock,retry_start,transient
 from adaptadores import Adapter,digest,safe,atom,java_manifest
 root=Path(sys.executable).resolve().parent
 side=root.parent
@@ -35,7 +36,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.18' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.19' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -52,6 +53,8 @@ class Session:
             if not write(key,data):self.live['last_error']='DIAGNOSTICO_ESCRITURA'
     def error(self,phase,e):
         code=phase+'_'+type(e).__name__
+        if getattr(e,'winerror',None):code+='_WIN_'+str(e.winerror)
+        elif isinstance(e,ValueError) and str(e).isascii() and str(e).replace('_','').isalnum() and len(str(e))<=48:code+='_'+str(e)
         self.worker.update(state='error',reason=code,last_error=code)
     def panel(self):
         l,o,w=self.live,self.opus,self.worker
@@ -66,6 +69,8 @@ class Session:
             f"En motor {l['native_replacements']} · Opciones {l['native_choices']}",
             f"Antes de abrir {w.get('prelaunch_applied',0)} · Ajuste {l.get('skipped_fit',0)}" if self.slug=='WOLF' else '',
             f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
+            f"Mensajes por variable {w.get('variable_dialogues',0)}" if w.get('variable_dialogues') else '',
+            "Paquete · "+w.get('archive_phase','') if w.get('archive_phase') else '', 
             f"Posición {w.get('layout_adjustments',0)} · Sin cambio {sum(w.get('unmodified_candidates',{}).values())}" if self.slug=='WOLF' else '',
             f"Para próximo inicio {w.get('prelaunch_pending',0)} · Rechazos {w.get('prelaunch_rejected',0)}" if self.slug=='WOLF' else '', 
             f"Textra {w.get('textra_applied',0)} · Diálogos {w.get('typing_applied',0)}" if w.get('runtime_mode')=='contrato_glyph_textra' else '',
@@ -76,7 +81,7 @@ class Session:
             f"Antes: {w.get('pre_dialogues',0)} · Dinámicos {w.get('dynamic_applied',0)} · Nombres {w.get('names_applied',0)}" if self.slug=='Bakin' else '',
             f"Caché inicial {w.get('startup_cache',0)} · Faltas {w.get('pre_misses',0)}" if self.slug=='Bakin' else '',
             f"Escenas {w.get('catalog_scripts',0)} · Leídas {w.get('catalog_scanned',0)}" if self.slug=='Bakin' else '',  
-            w.get('bridge_error') or w['reason'] or l['last_error']) if t)
+            w.get('archive_error') or w.get('bridge_error') or w['reason'] or l['last_error']) if t)
     def run(self,game,sha,warm,exchange):
         global activos
         self.persist(True)
@@ -122,7 +127,8 @@ class Session:
             self.worker['activation']='config_explicita'
         try:
             args=ad.dictionary.launch(env) if ad.dictionary else [str(ad.procgame)]
-            p=subprocess.Popen(args,cwd=ad.procgame.parent,shell=False,env=env)
+            launch=lambda:subprocess.Popen(args,cwd=ad.procgame.parent,shell=False,env=env)
+            p=retry_start(launch,onretry=lambda n:self.session.update(launch_retries=n)) if self.slug=='WOLF' else launch()
         except BaseException:
             if ad.activation:ad.activation.recover()
             raise
@@ -216,14 +222,37 @@ def main(args):
     nombre,sha,perfil=args[1:] if warm else args
     if Path(nombre).name!=nombre or ':' in nombre or not nombre.lower().endswith('.exe') or nombre.lower().endswith('ia.exe'):raise ValueError('EXE')
     if perfil not in PROFILES or side.name!=PROFILES[perfil][1] or not safe(side) or not safe(root):raise ValueError('MOTOR')
-    with (side/'sesion.lock').open('a+b') as lock:
-        lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
-        s=Session(perfil,sha)
+    wolf=perfil=='WOLF RPG';attempts=0
+    def note(n):
+        nonlocal attempts
+        attempts=max(attempts,n)
+    lockpath=side/'sesion.lock'
+    try:
+        with session_lock(lockpath,seconds=12 if wolf else 0,onretry=note):
+            s=Session(perfil,sha)
+            if wolf:
+                s.session['lock_retries']=attempts
+                if not write('launch',{**s.common,'state':'acquired','attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'}):return 1
+            try:
+                with tempfile.TemporaryDirectory(dir=None if perfil=='RPG Bakin' else side,prefix='ia-sesion-',ignore_cleanup_errors=True) as td:
+                    s.run(game_dir/nombre,sha,warm,Path(td))
+            except Exception as e:
+                s.error('INICIO',e);s.session.update(state='error');s.persist(True)
+                if wolf:write('launch',{**s.common,'state':'error','reason':s.worker['reason'],'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
+                return 1
+    except OSError as e:
+        if not wolf:raise
+        # A second click during a session must not overwrite the current worker
+        # status or spawn a second game. Verify PID/EXE/start before treating it as active.
         try:
-            with tempfile.TemporaryDirectory(dir=None if perfil=='RPG Bakin' else side,prefix='ia-sesion-',ignore_cleanup_errors=True) as td:
-                s.run(game_dir/nombre,sha,warm,Path(td))
-        except Exception as e:
-            s.error('INICIO',e);s.session.update(state='error');s.persist(True);return 1
+            old=json.loads((side/'session.json').read_text('utf8'))
+            pid=int(old['pid']);proc=psutil.Process(pid)
+            loc=Path(proc.exe()).resolve()
+            if old.get('game_sha')==sha[:12] and old.get('state')=='running' and proc.create_time()>=old['started_unix']-3 and loc in ((game_dir/nombre).resolve(),(side/'juego'/nombre).resolve()):
+                return 0
+        except (OSError,ValueError,KeyError,psutil.Error):pass
+        write('launch',{'revision':'nativo-v4.19','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
+        return 1
     return 0
 if __name__=='__main__':
     try:result=main(sys.argv[1:])

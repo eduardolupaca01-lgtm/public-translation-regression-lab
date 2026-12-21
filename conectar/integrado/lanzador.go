@@ -3,16 +3,19 @@ package main
 
 import (
  "crypto/sha256"
+ "crypto/rand"
  "encoding/binary"
  "encoding/hex"
  "encoding/json"
  "errors"
+ "fmt"
  "io"
  "os"
  "os/exec"
  "path/filepath"
  "strings"
  "syscall"
+ "time"
  "unsafe"
 )
 type contrato struct { Juego, Huella, Perfil, Aux, Puente, Ajustes, Motor, Pack string }
@@ -61,9 +64,52 @@ func iniciar()error{
   worker:=filepath.Join(side,"IATraductora.exe")
   if !comprobar(worker,c.Aux){return errors.New("IA_LECTOR_INCOMPLETO. Usa Estado / Diagnóstico.")}
   cmd=exec.Command(worker,c.Juego,c.Huella,c.Motor);cmd.Dir=side
-  return cmd.Run()
+  if c.Motor!="WOLF RPG"{return cmd.Run()}
+  started:=time.Now()
+  var nonce [16]byte
+  if _,e=rand.Read(nonce[:]);e!=nil{return e}
+  launchID:=hex.EncodeToString(nonce[:])
+  makeCmd:=func()*exec.Cmd{
+   next:=exec.Command(worker,c.Juego,c.Huella,c.Motor);next.Dir=side
+   for _,v:=range os.Environ(){if !strings.HasPrefix(strings.ToUpper(v),"IA_WOLF_START_ID="){next.Env=append(next.Env,v)}}
+   next.Env=append(next.Env,"IA_WOLF_START_ID="+launchID)
+   return next
+  }
+  // Retry only failed CreateProcess or an early worker exit before its
+  // mandatory launch receipt. Once the worker can launch a game, never retry.
+  for boot:=0;boot<2;boot++{
+   cmd=makeCmd()
+   for n:=0;;n++{
+    e=cmd.Start()
+    if e==nil{break}
+    if n>=7||!(errors.Is(e,syscall.Errno(5))||errors.Is(e,syscall.Errno(32))||errors.Is(e,syscall.Errno(33))){return fmt.Errorf("IA_WOLF_LANZAR_LECTOR: %w",e)}
+    time.Sleep(time.Duration(n+1)*200*time.Millisecond)
+    cmd=makeCmd()
+   }
+   if e=cmd.Wait();e==nil{return nil}
+   var receipt struct {Launch_id string}
+   raw,err:=os.ReadFile(filepath.Join(filepath.Dir(side),"launch.json"))
+   // Only absence of a valid receipt permits the single early retry.
+   if boot==0&&(err!=nil||json.Unmarshal(raw,&receipt)!=nil||receipt.Launch_id!=launchID){
+    time.Sleep(1200*time.Millisecond);continue
+   }
+   break
+  }
+  // Replace 'exit status 1' with the current session's diagnostic if available.
+  for _,name:=range []string{"launch.json","worker.json"}{
+   file:=filepath.Join(filepath.Dir(side),name)
+   st,err:=os.Stat(file);if err!=nil||st.Size()>8192||st.ModTime().Before(started.Add(-2*time.Second)){continue}
+   raw,err:=os.ReadFile(file);if err!=nil{continue}
+   var info struct { State,Reason,Game_sha,Revision string }
+   if json.Unmarshal(raw,&info)!=nil||info.Game_sha!=c.Huella[:12]||info.Revision!="nativo-v4.19"||info.State!="error"{continue}
+   if info.Reason!=""&&len(info.Reason)<=120&&strings.IndexFunc(info.Reason,func(r rune)bool{return !(r>='A'&&r<='Z'||r>='a'&&r<='z'||r>='0'&&r<='9'||r=='_')})==-1{
+    return fmt.Errorf("IA_WOLF: %s. Consulta Estado / Diagnóstico.",info.Reason)
+   }
+  }
+  return errors.New("IA_WOLF_LECTOR_SIN_DIAGNOSTICO. Copia Estado / Diagnóstico.")
  }
  if c.Perfil!="original"{return errors.New("IA_PERFIL_DESCONOCIDO")}
  return cmd.Run()
 }
 func main(){if e:=iniciar();e!=nil{fallo(e.Error());os.Exit(1)}}
+

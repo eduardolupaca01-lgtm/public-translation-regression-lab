@@ -1,9 +1,10 @@
 """Sesiones separadas de la instalación original. Sin capturas ni entrada de teclado."""
-import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3
+import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,subprocess
 from pathlib import Path
 from collections import deque,defaultdict
-from wolf_text import Resource
+from wolf_text import Resource, translation_role
 from wolf_bank import WolfBank, ACTOR
+from wolf_archive import archives, obtain, apply_export
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
@@ -81,7 +82,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.procgame=game;self.bridge=False;self.wolf_running=False
+        self.copy=side/'juego';self.wolf_source=self.home;self.procgame=game;self.bridge=False;self.wolf_running=False
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -136,9 +137,18 @@ class Adapter:
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR',runtime_verified=False,profile_reason=self.bakin_rejection)
             return
         if self.slug=='WOLF':
-            if any((self.home/n).exists() for n in ['Data.wolf','Data/BasicData.wolf','Data/MapData.wolf']):
-                self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO',native_status='no_verified_renderer');return
-            if not any(p.is_file() and safe(p) for p in candidates(self.home,self.slug)):
+            if archives(self.home):
+                try:
+                    self.worker.update(state='archive_import',reason='')
+                    self.s.persist(True)
+                    self.wolf_source=obtain(self.home,self.side,self.game,Path(__file__).with_name('UberWolfCli.exe'),self.worker)
+                    clone(self.home,self.copy,self.game.name,self.sha)
+                    apply_export(self.home,self.copy,self.wolf_source)
+                    self.worker.update(archive_phase='private_resources',native_status='archive_render_unverified')
+                except (OSError,ValueError,subprocess.TimeoutExpired,RuntimeError) as ex:
+                    code=str(ex) if isinstance(ex,ValueError) and re.fullmatch(r'ARCHIVO_[A-Z_]+',str(ex)) else type(ex).__name__
+                    self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO',archive_error=code,native_status='no_verified_renderer');return
+            if not any(p.is_file() and safe(p) for p in candidates(self.wolf_source,self.slug)):
                 self.worker.update(state='unsupported',reason='WOLF_SIN_RECURSOS_COMPATIBLES',native_status='no_verified_renderer');return
         if self.slug=='JavaScript':
             self.java_profile,why=inspect_game(self.game)
@@ -258,10 +268,11 @@ class Adapter:
             self.java_scan=iter(java_catalog(self.java_profile,self.bank.names))
             self.worker.update(catalog_entries=0,catalog_scanning=True)
             return
-        for path in candidates(self.home,self.slug):
+        source=self.wolf_source if self.slug=='WOLF' else self.home
+        for path in candidates(source,self.slug):
             if self.s.done.is_set():return
             try:
-                if not path.is_file() or not safe(path) or not path.resolve().is_relative_to(self.home):continue
+                if not path.is_file() or not safe(path) or not path.resolve().is_relative_to(source):continue
                 size=path.stat().st_size
                 if size>32<<20 or total+size>160<<20:raise ValueError('LIMITE')
                 data=path.read_bytes();total+=size
@@ -274,7 +285,9 @@ class Adapter:
                     resource_sha=hashlib.sha256(data).hexdigest()
                     character_message=resource_sha=='7987d5d4aa99ef6a8ee69d215f5a8879a9a88dc5901db755d34d4844d98bfad1'
                     center_choices=resource_sha=='cb05e74726ac77ed951230d2d9db72890248ec121bcfbea3a843c7297e61dcd2'
-                    doc=Resource(data,project,self.wolf_ascii,character_message,center_choices)
+                    variable_dialogue=resource_sha=='a8e06424af3238cf57a3e69b3ac09d2e1dedc449784fa5fea5373f61900b66f6'
+                    doc=Resource(data,project,self.wolf_ascii,character_message,center_choices,variable_dialogue)
+                    self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
                     if doc.compressed:self.worker['compressed_maps']+=1
                     self.worker['database_files']=self.worker.get('database_files',0)+int(project is not None)
                     self.worker['picture_texts']=self.worker.get('picture_texts',0)+doc.counts['picture']
@@ -283,7 +296,7 @@ class Adapter:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
                 self.worker['files']+=1
                 if not doc.slots and not (self.slug=='WOLF' and doc.slots.layout):continue
-                target=self.copy/path.relative_to(self.home)
+                target=self.copy/path.relative_to(source)
                 if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('DESTINO')
                 self.docs[target]=doc
                 for _,_,role,text in doc.slots:
@@ -302,7 +315,7 @@ class Adapter:
         for target,doc in self.docs.items():
             first=0
             for _,_,role,text in doc.slots:
-                keys=[] if role=='hud' else self.bank.segments('choice' if role=='picture' else role,text)
+                keys=[] if role=='hud' else self.bank.segments(translation_role(role,text,doc.variable_dialogue) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
                 for k in keys:
                     if not self.bank.prior(*k):
@@ -501,7 +514,7 @@ class Adapter:
             self.issued=set()
             if self.slug=='WOLF':
                 self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear()
-                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,skip_reasons={})
+                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,variable_dialogues=0,skip_reasons={})
             self.index()
             if not self.bridge and not self.docs:
                 self.worker.update(state='unsupported',reason='SIN_RECURSOS_COMPATIBLES');return
@@ -567,7 +580,7 @@ class Adapter:
                 if self.java_profile:
                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
                     self.bank.flush_presentation()
-                if self.dirty and (time.monotonic()>=refresh or not batch):
+                if self.dirty and not (startup and self.slug=='WOLF' and self.wolf_full) and (time.monotonic()>=refresh or not batch):
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch:
                     if self.java_profile and self.live['connected'] and not self.s.opus.get('ready') and not self.s.done.is_set():
