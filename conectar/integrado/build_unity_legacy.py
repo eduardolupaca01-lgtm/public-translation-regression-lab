@@ -41,6 +41,10 @@ def adapt_source(root):
         if p.parent.name not in ("common","unity","mono","boot"):continue
         s=p.read_text(encoding="utf8")
         s=s.replace("string.IsNullOrWhiteSpace(", "LegacyText.IsBlank(")
+        if p.name=="LocalBridge.cs":
+            old="using(var rng=RandomNumberGenerator.Create())rng.GetBytes(b);"
+            assert s.count(old)==1
+            s=s.replace(old,"var rng=RandomNumberGenerator.Create();try{rng.GetBytes(b);}finally{var disposal=rng as IDisposable;if(disposal!=null)disposal.Dispose();}")
         if p.name=="RevealLease.cs":
             old="ConditionalWeakTable<object,RevealLease>"
             assert s.count(old)==2
