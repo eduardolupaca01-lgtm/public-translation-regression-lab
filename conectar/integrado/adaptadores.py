@@ -1,8 +1,10 @@
 """Sesiones separadas de la instalación original. Sin capturas ni entrada de teclado."""
-import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3
+import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,queue
 from pathlib import Path
 from collections import deque,defaultdict
 from wolf_text import Resource
+from wolf_bank import WolfBank, ACTOR
+from wolf_clipboard import settings as clipboard_settings
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
@@ -62,6 +64,9 @@ def nw_setup(source,copy,adapter):
 def candidates(folder,slug):
     if slug=='WOLF':
         yield folder/'Data/BasicData/CommonEvent.dat'
+        for name in ('DataBase.dat','CDataBase.dat','SysDatabase.dat'):
+            p=folder/'Data/BasicData'/name
+            if p.with_suffix('.project').is_file():yield p
         d=folder/'Data/MapData'
         if d.is_dir() and safe(d):yield from sorted(d.glob('*.mps'))[:2048]
     if slug=='JavaScript':
@@ -77,7 +82,16 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.procgame=game;self.bridge=False
+        self.copy=side/'juego';self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_clipboard=False;self.clipboard_queue=queue.Queue(4);self.clipboard_display=""
+        self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
+        if self.slug=='WOLF':
+            mode=side/'wolf-layout.txt'
+            if mode.is_file() and safe(mode) and mode.stat().st_size<64:
+                value=mode.read_text('ascii').strip();self.wolf_ascii={'ascii':True,'unicode':False}.get(value,self.wolf_ascii)
+            self.worker['accent_mode']='ascii-display' if self.wolf_ascii else 'auto-codec'
+            policy=side/'wolf-preparation.txt'
+            self.wolf_full=policy.is_file() and safe(policy) and policy.stat().st_size<64 and policy.read_text('ascii').strip()=='full'
+            self.worker['startup_policy']='full' if self.wolf_full else '30s'
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.read_foreground=0;self.high_requested=set();self.urgent=deque();self.priority=deque();self.visible=deque();self.foreground=deque();self.foreground_ids=set();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
         self.bank=None;self.dictionary=None;self.activation=None;self.bakin_profile=None;self.bakin_rejection="";self.java_profile=None;self.java_scan=None;self.java_queued=set();self.java_audited=set()
@@ -124,7 +138,20 @@ class Adapter:
             return
         if self.slug=='WOLF' and (not (self.home/'Data/BasicData/CommonEvent.dat').is_file() or
             any((self.home/n).exists() for n in ['Data.wolf','Data/BasicData.wolf','Data/MapData.wolf'])):
-            self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO');return
+            opt=self.side/'wolf-clipboard.txt'
+            ini=self.home/'Game.ini'
+            if opt.is_file() and safe(opt) and opt.stat().st_size<64 and opt.read_text('ascii').strip()=='on' and ini.is_file() and safe(ini) and ini.stat().st_size<65536:
+                try:
+                    original=ini.read_bytes();adjusted=clipboard_settings(original)
+                    clone(self.home,self.copy,self.game.name,self.sha)
+                    target=self.copy/'Game.ini'
+                    if not safe(target) or target.read_bytes() not in (original,adjusted):raise ValueError('WOLF_CLIPBOARD_CONFIG')
+                    if target.read_bytes()!=adjusted:atom(target,adjusted)
+                    self.procgame=self.copy/self.game.name;self.wolf_clipboard=True
+                    self.worker.update(state='clipboard',reason='WOLF_PORTAPAPELES_OPT_IN',clipboard_translated=0,clipboard_captured=0)
+                    return
+                except (OSError,ValueError):self.worker['clipboard_error']='CONFIG_NO_VERIFICADA'
+            self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO',clipboard_optional=ini.is_file());return
         if self.slug=='JavaScript':
             self.java_profile,why=inspect_game(self.game)
             if self.java_profile:
@@ -251,8 +278,16 @@ class Adapter:
                 if size>32<<20 or total+size>160<<20:raise ValueError('LIMITE')
                 data=path.read_bytes();total+=size
                 if self.slug=='WOLF':
-                    doc=Resource(data)
-                    if doc.prefix:self.worker['compressed_maps']+=1
+                    project=None
+                    if path.suffix.lower()=='.dat' and path.name.lower()!='commonevent.dat':
+                        schema=path.with_suffix('.project')
+                        if not safe(schema) or schema.stat().st_size>16<<20:raise ValueError('DB_SCHEMA')
+                        project=schema.read_bytes()
+                    character_message=(hashlib.sha256(data).hexdigest()=='7987d5d4aa99ef6a8ee69d215f5a8879a9a88dc5901db755d34d4844d98bfad1')
+                    doc=Resource(data,project,self.wolf_ascii,character_message)
+                    if doc.compressed:self.worker['compressed_maps']+=1
+                    self.worker['database_files']=self.worker.get('database_files',0)+int(project is not None)
+                    self.worker['picture_texts']=self.worker.get('picture_texts',0)+doc.counts['picture']
                 elif path.suffix.lower()=='.json':doc=Locale(data)
                 else:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
@@ -263,16 +298,21 @@ class Adapter:
                 self.docs[target]=doc
                 for _,_,role,text in doc.slots:
                     self.worker['messages' if role=='dialogue' else 'choices']+=1
-                    actor=SPEAKER.match(text)
+                    actor=SPEAKER.match(text) if role=='dialogue' else None
                     if actor:self.bank.names.add((actor[1] or actor[2]).casefold())
-            except (ValueError,OSError,RecursionError,IndexError):self.worker['skipped']+=1
+                    elif self.slug=='WOLF' and role=='dialogue' and ACTOR.match(text):self.bank.names.add(ACTOR.match(text)[1].casefold())
+            except (ValueError,OSError,RecursionError,IndexError) as exc:
+                self.worker['skipped']+=1
+                if self.slug=='WOLF':
+                    code=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z_Ñ]{2,40}',str(exc)) else type(exc).__name__
+                    reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
         ordered={}
         # Un primer bloque de cada mapa antes de completar los guiones largos.
         heads={}
         for target,doc in self.docs.items():
             first=0
             for _,_,role,text in doc.slots:
-                keys=self.bank.segments(role,text)
+                keys=[] if role=='hud' else self.bank.segments('choice' if role=='picture' else role,text)
                 if not keys:self.worker['filtered']+=1
                 for k in keys:
                     if not self.bank.prior(*k):
@@ -311,12 +351,21 @@ class Adapter:
                 f.write(json.dumps(dict(role=item[0],reason=reason,source=item[1]),ensure_ascii=False)+'\n')
         except OSError:self.worker['audit_error']='JAVA_DIAGNOSTICO_ESCRITURA'
     def flush(self,limit=None):
+        if self.slug=='WOLF' and self.wolf_running:
+            self.dirty.clear();return
         for target in sorted(self.dirty,key=lambda p:len(self.docs[p].slots))[:limit]:
             if self.s.done.is_set():return
             doc=self.docs[target]
             try:
                 raw,count,options=doc.build(self.bank.lookup)
-                if count and self.ready.get(target)!=(count,options):
+                if self.slug=='WOLF':
+                    if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
+                    current=target.read_bytes()
+                    if current!=raw:
+                        if current!=doc.source and not doc.same_structure(doc.reopen(current)):raise ValueError('COPIA_DISTINTA')
+                        atom(target,raw)
+                    self.ready[target]=(count,options)
+                elif count and self.ready.get(target)!=(count,options):
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
                     if target.read_bytes()!=raw:atom(target,raw)
                     self.ready[target]=(count,options)
@@ -326,6 +375,7 @@ class Adapter:
             except (OSError,ValueError,IndexError):
                 self.worker['skipped']+=1;self.dirty.discard(target)
         self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
+        if self.slug=='WOLF':self.live['skipped_fit']=sum(d.fit_skipped for d in self.docs.values())
     def poll(self):
         if self.slug=='Bakin' or self.java_profile:self.poll_path('foreground-requests','read_foreground')
         self.poll_path('requests','read')
@@ -435,10 +485,10 @@ class Adapter:
         with (self.exchange/'answers').open('ab') as f:
             f.write((str(k)+'\t'+encode(item[1])+'\t'+encode(target)+'\n').encode('ascii'))
         self.issued.add(k)
-    def work(self,warm=False):
+    def work(self,warm=False,startup=False):
         try:
             if self.worker['state']=='unsupported':return
-            self.bank=(BakinBank if self.slug=='Bakin' else JavaBank if self.java_profile else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
+            self.bank=(BakinBank if self.slug=='Bakin' else JavaBank if self.java_profile else WolfBank if self.slug=='WOLF' else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
             if self.java_profile:self.bank.names.update(self.java_names)
             if self.dictionary:
                 if not warm:
@@ -452,12 +502,30 @@ class Adapter:
                     threading.Thread(target=seed,daemon=True).start()
                     # Priorizar lecturas de memoria incluso mientras OPUS aún no está cargado.
                 else:return
+            if self.wolf_clipboard:
+                if warm:return
+                while not self.s.done.is_set():
+                    try:text=self.clipboard_queue.get(timeout=.25)
+                    except queue.Empty:continue
+                    self.worker['clipboard_captured']+=1
+                    keys=self.bank.segments('dialogue',text)
+                    self.bank.infer(keys)
+                    dst=self.bank.lookup('dialogue',text)
+                    if dst and dst!=text:
+                        self.clipboard_display=dst;self.worker['clipboard_translated']+=1
+                    else:self.clipboard_display=''
+                return
             self.issued=set()
+            if self.slug=='WOLF':
+                self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear()
+                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,skip_reasons={})
             self.index()
             if not self.bridge and not self.docs:
                 self.worker.update(state='unsupported',reason='SIN_RECURSOS_COMPATIBLES');return
-            if self.slug!='Bakin' and not self.java_profile:self.worker['state']='prefetch'
-            until=time.monotonic()+3.0;refresh=time.monotonic()+2
+            if self.slug!='Bakin' and not self.java_profile:
+                if self.slug=='WOLF' and self.worker.get('last_error'):self.worker['previous_error']=self.worker['last_error'];self.worker.update(reason='',last_error='')
+                self.worker['state']='prefetch'
+            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 30.0 if startup else 3.0);refresh=time.monotonic()+2
             while not self.s.done.is_set():
                 if self.bridge and not warm:
                     self.poll()
@@ -512,6 +580,7 @@ class Adapter:
                     for item in batch:
                         self.dirty.update(p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible))
                 self.worker.update(pending=len(self.pending)+len(self.waiting),indexed=len(self.bank.known))
+                if warm and self.slug=='WOLF':self.s.persist()
                 if self.java_profile:
                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
                     self.bank.flush_presentation()
@@ -527,8 +596,10 @@ class Adapter:
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'
                     self.s.done.wait(.065 if self.bridge else .4)
             if warm:self.flush()
+            if self.slug=='WOLF' and warm:self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending))
         except Exception as exc:
-            self.s.error('ADAPTADOR',exc)
+            self.s.error(('WOLF_'+self.s.opus.get('phase','resource').upper()) if self.slug=='WOLF' else 'ADAPTADOR',exc)
         finally:
             if self.bank:self.bank.close()
+
 

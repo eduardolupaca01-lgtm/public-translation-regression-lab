@@ -3,6 +3,8 @@ import ctypes,hashlib,json,os,sys,subprocess,threading,time,tempfile,msvcrt
 from pathlib import Path
 import psutil,win32gui,win32process
 from pantalla import Keys,Panel
+from wolf_clipboard import sample as wolf_clipboard_sample
+import queue
 from adaptadores import Adapter,digest,safe,atom,java_manifest
 root=Path(sys.executable).resolve().parent
 side=root.parent
@@ -35,13 +37,13 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.17' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
-        self.detail=False
+        self.detail=False;self.clipboard_display=''
     def persist(self,force=False):
         now=time.monotonic()
         if not force and now<self.next:return
@@ -64,6 +66,8 @@ class Session:
             f"Memoria {o['cached']} · Nuevas {o['translated']}",
             f"En recursos {l['resource_replacements']} · Opciones {l['resource_choices']}" if self.slug!='Bakin' else '',
             f"En motor {l['native_replacements']} · Opciones {l['native_choices']}",
+            f"Antes de abrir {w.get('prelaunch_applied',0)} · Ajuste {l.get('skipped_fit',0)}" if self.slug=='WOLF' else '',
+            f"BD {w.get('database_files',0)} · Imágenes de texto {w.get('picture_texts',0)}" if self.slug=='WOLF' else '',
             f"Textra {w.get('textra_applied',0)} · Diálogos {w.get('typing_applied',0)}" if w.get('runtime_mode')=='contrato_glyph_textra' else '',
             f"Vista: {w.get('visible_dialogues',0)} diálogos · {w.get('visible_choices',0)} opciones" if w.get('engine_family')=='Java/libGDX' else '',
             f"Caché {w.get('startup_hits',0)} · Anticipo {w.get('ahead_requests',0)} · Esperas {w.get('visible_wait_timeouts',0)}" if w.get('engine_family')=='Java/libGDX' else '',
@@ -72,6 +76,8 @@ class Session:
             f"Antes: {w.get('pre_dialogues',0)} · Dinámicos {w.get('dynamic_applied',0)} · Nombres {w.get('names_applied',0)}" if self.slug=='Bakin' else '',
             f"Caché inicial {w.get('startup_cache',0)} · Faltas {w.get('pre_misses',0)}" if self.slug=='Bakin' else '',
             f"Escenas {w.get('catalog_scripts',0)} · Leídas {w.get('catalog_scanned',0)}" if self.slug=='Bakin' else '',  
+            f"Portapapeles: {w.get('clipboard_translated',0)} · No nativo" if w.get('state')=='clipboard' else '',
+            self.clipboard_display if w.get('state')=='clipboard' else '',
             w.get('bridge_error') or w['reason'] or l['last_error']) if t)
     def run(self,game,sha,warm,exchange):
         global activos
@@ -85,6 +91,10 @@ class Session:
             self.persist(True)
             if self.worker['state']=='error':raise RuntimeError('PREPARACION')
             return
+        if self.slug=='WOLF' and self.worker['state']!='unsupported':
+            self.session['state']='preparing';self.persist(True)
+            ad.work(True,startup=True)
+            self.persist(True)
         user.SetProcessDPIAware()
         keys=Keys();panel=Panel(keys,purple=True)
         env=os.environ.copy()
@@ -120,8 +130,10 @@ class Session:
             raise
         self.session.update(pid=p.pid,state='running',private_copy=ad.procgame!=game)
         vivos={psutil.Process(p.pid)};activos={p.pid}
+        if self.slug=='WOLF':ad.wolf_running=True
         task=threading.Thread(target=ad.work,daemon=True);task.start()
         refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90
+        clipboard_seq=user.GetClipboardSequenceNumber() if ad.wolf_clipboard else 0
         try:
             while True:
                 win32gui.PumpWaitingMessages()
@@ -175,6 +187,12 @@ class Session:
                     if r:
                         self.session['window_ready']=True
                         if 121 in hot:self.detail=not self.detail;l['f10']+=1
+                        if ad.wolf_clipboard:
+                            clipboard_seq,txt=wolf_clipboard_sample(activos,clipboard_seq)
+                            if txt:
+                                try:ad.clipboard_queue.put_nowait(txt)
+                                except queue.Full:pass
+                            self.clipboard_display=ad.clipboard_display
                     if r:
                         visible=panel.show(self.panel() if self.detail else 'IA Traductora | '+self.worker.get('engine_family',self.slug)+' | F10',r,detail=self.detail)
                         l['panel_visible']=bool(visible and self.detail)
@@ -216,4 +234,5 @@ if __name__=='__main__':
     try:result=main(sys.argv[1:])
     except Exception:result=1
     sys.exit(result)
+
 

@@ -1,5 +1,5 @@
 """WOLF. Lectura estructural completa antes de producir una copia con textos localizados."""
-import collections,struct
+import collections,struct,re,unicodedata
 
 def require(ok,code):
     if not ok:raise ValueError(code)
@@ -25,7 +25,7 @@ def commands(r,counts,encoding,extra=False,review=None):
     for line in range(r.count(200000)):
         n=r.one()
         require(n>0,'PARAMETROS')
-        op=r.u();r.take((n-1)*4);r.one()
+        op=r.u();args=[r.u() for _ in range(n-1)];r.one()
         fields=[]
         for _ in range(r.one()):
             pos=r.p
@@ -39,13 +39,27 @@ def commands(r,counts,encoding,extra=False,review=None):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
         if extra:r.take(r.one())
         counts['commands']+=1
-        if (op==101 and len(fields)==1) or (op==102 and 1<=len(fields)<=20):
-            role='dialogue' if op==101 else 'choice'
-            for start,end,field in fields:
+        role=None;selected=fields
+        if op==101 and len(fields)==1:role='dialogue'
+        elif op==102 and 1<=len(fields)<=20:role='choice'
+        # WOLF text-picture display (low byte 0x20); not file images (0x30),
+        # movement/deletion or script strings. All numeric layout operands stay intact.
+        elif op==150 and len(args)>=11 and args[0]&255==32 and len(fields)==1:
+            role='picture'
+        elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and args==[1600005,0,0] and len(fields)==1 and b'Condition:' in fields[0][2]:
+            role='hud'
+        elif op==210 and getattr(review,'character_message',False) and len(args)==4 and args[0]==500246 and args[1]==4113 and len(fields)==2:
+            role='dialogue';selected=fields[1:]
+        if role:
+            group=max((width(v.decode(encoding,errors='replace')) for _,_,v in selected),default=0)
+            for start,end,field in selected:
                 counts[role]+=1
                 try:source=field.decode(encoding)
                 except UnicodeError:continue
-                if review is not None:review.append((start,end,role,source))
+                if review is not None:
+                    review.append((start,end,role,source))
+                    if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*1.25))
+                    if hasattr(review,'limits') and role in ('picture','hud'):review.limits[start]=max(width(source),int(width(source)*1.15))
 def map_events(data,review=None):
     r=Reader(data);r.expect(b'\0'*10+b'WOLFM\0')
     fmt=r.u();version=r.u();mode=r.one()
@@ -85,11 +99,11 @@ def unpack(block,expected):
 
 def common_events(data,review=None):
     r=Reader(data)
-    if data.startswith(b'\0W\0\0OLUFC\0\xcc'):
+    if data[:10]==b'\0W\0\0OLUFC\0' and data[10] in (147,204):
         r.take(11);expected=r.u();size=r.u();require(size+19==len(data),'TAMAÑO')
         r=Reader(unpack(r.take(size),expected))
         encoding='utf8'
-    elif data[:10]==b'\0W\0\0OLUFC\0' and data[10:11] in (b'\x91',b'\xc9'):
+    elif data[:10]==b'\0W\0\0OLUFC\0' and data[10:11] in (b'\x90',b'\x91',b'\xc9'):
         r.take(11);encoding='utf8'
     else:
         r.expect(b'\0W\0\0OL\0FC\0\x8f')
@@ -100,7 +114,8 @@ def common_events(data,review=None):
         require(r.u()==event,'INDICE')
         r.take(11)
         r.string()
-        commands(r,counts,encoding,data[10]==204,review)
+        if isinstance(review,Slots):review.event=event
+        commands(r,counts,encoding,data[10] in (147,204),review)
         r.expect(b'\x01\0\0\0\0')
         r.string();r.expect(b'\x8f')
         r.strings();r.take(r.count(4096))
@@ -113,55 +128,126 @@ def common_events(data,review=None):
         if marker==146:
             r.string();r.u();r.expect(b'\x92')
         else:require(marker==145,'FIN_EVENTO')
-    r.expect(bytes([{143:143,145:145,201:144,204:146}[data[10]]]));require(r.p==len(r.b),'COLA')
+    r.expect(bytes([{143:143,144:144,145:145,147:146,201:144,204:146}[data[10]]]));require(r.p==len(r.b),'COLA')
     return counts
 
 
+# Preserve engine escape sequences, variables, format placeholders and line breaks.
+ESCAPE=re.compile(r'\\(?:[A-Za-z]+(?:\[[^\]\r\n]{0,100}\])?|[^\w\s])|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|<<[^>\r\n]+>>')
+def width(text):
+    text=ESCAPE.sub('',text)
+    return max((sum(2 if unicodedata.east_asian_width(c) in ('W','F') else 0 if unicodedata.combining(c) else 1 for c in line) for line in text.splitlines()),default=0)
+def compatible(text):
+    text=text.translate(str.maketrans({'—':'-','–':'-','…':'...','“':'"','”':'"','‘':"'",'’':"'",'¿':'','¡':'',' ':' '}))
+    return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
+class Slots(list):
+    def __init__(self,character_message=False):
+        super().__init__();self.limits={};self.character_message=character_message
+def read_project(data,codec):
+    r=Reader(data);types=[]
+    for _ in range(r.count(1000)):
+        name=r.string().decode(codec);fields=[r.string().decode(codec) for _ in range(r.count(500))]
+        for _ in range(r.count(100000)):r.string()
+        r.string();r.take(r.count(500));r.take(r.count(500)*5)
+        for _ in range(r.count(500)):
+            for _ in range(r.count(10000)):r.string()
+        for _ in range(r.count(500)):r.take(r.count(10000)*4)
+        r.take(r.count(500)*4);types.append((name,fields))
+    require(r.p==len(data),'PROJECT_COLA');return types
+def database_role(table,field):
+    field=unicodedata.normalize('NFKC',field).strip()
+    if table=='用語設定' and field.startswith(('[メニュー]','[ステータス]')):return 'choice'
+    if table=='システム設定' and re.fullmatch(r'■特殊メニュー[A-Z]名称',field):return 'choice'
+    if table=='戦闘コマンド' and field=='コマンド名':return 'choice'
+    if field in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):return 'dialogue'
+    return None
+def database(body,project,codec,fmt,review):
+    r=Reader(body);schema=read_project(project,codec);n=r.count(2000)
+    require(n==len(schema),'DB_SCHEMA');counts=collections.Counter(database=1,tables=n)
+    for table,fields in schema:
+        require(r.u()==0xfffffffe,'DB_TIPO');r.u()
+        ids=[r.u() for _ in range(r.count(512))]
+        require(len(ids)==len(fields),'DB_CAMPOS')
+        ss=[i for i,v in enumerate(ids) if v//1000==2];ii=[i for i,v in enumerate(ids) if v//1000==1]
+        require(len(ss)+len(ii)==len(ids) and all([ids[i]%1000 for i in slots]==list(range(len(slots))) for slots in (ss,ii)),'DB_INDICES')
+        for _ in range(r.count(200000)):
+            r.take(len(ii)*4)
+            for i in ss:
+                start=r.p;source=r.string().decode(codec);role=database_role(table,fields[i])
+                if role:
+                    counts[role]+=1;review.append((start,r.p,role,source))
+    r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 class Resource:
-    """Offsets are only accepted after the final page and EOF were parsed."""
-    def __init__(self,data):
-        self.source=data
-        self.slots=[]
+    """Offsets accepted only after full schema/EOF validation."""
+    def __init__(self,data,project=None,ascii_compat=False,character_message=False):
+        self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message
+        self.slots=Slots(character_message);self.fit_skipped=0
         common=data[:6]==b'\0W\0\0OL'
-        self.counts=(common_events if common else map_events)(data,self.slots)
-        self.codec='utf-8' if data[6 if common else 16]==85 else 'cp932'
-        n=(11 if data[10]==204 else 0) if common else (25 if data[24] in (103,105) else 0)
-        self.prefix=data[:n]
-        self.body=unpack(data[n+8:],int.from_bytes(data[n:n+4],'little')) if n else data
+        db=common and data[7:10]==b'FM\0'
+        if db:
+            require(project is not None and data[10] in (193,194,196),'DB_VERSION')
+            self.codec='utf8' if data[6]==85 else 'cp932'
+            n=11 if data[10]==196 else 0
+            if n:require(int.from_bytes(data[15:19],'little')+19==len(data),'DB_TAMAÑO')
+            self.prefix=data[:n] if n else data[:11]
+            self.compressed=bool(n)
+            self.body=unpack(data[19:],int.from_bytes(data[11:15],'little')) if n else data[11:]
+            self.counts=database(self.body,project,self.codec,data[10],self.slots)
+        else:
+            self.counts=(common_events if common else map_events)(data,self.slots)
+            self.codec='utf-8' if data[6 if common else 16]==85 else 'cp932'
+            n=(11 if data[10] in (147,204) else 0) if common else (25 if data[24] in (103,105) else 0)
+            self.prefix=data[:n];self.compressed=bool(n)
+            self.body=unpack(data[n+8:],int.from_bytes(data[n:n+4],'little')) if n else data
+    def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message)
+    def same_structure(self,other):
+        if self.prefix!=other.prefix or self.counts!=other.counts or len(self.slots)!=len(other.slots):return False
+        a=b=0
+        for (p,q,role,_),(i,j,kind,_) in zip(self.slots,other.slots):
+            if self.body[a:p]!=other.body[b:i] or role!=kind:return False
+            a,b=q,j
+        return self.body[a:]==other.body[b:]
     def build(self,lookup):
-        chunks=[];pos=0;changes=[];choices=0
+        chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0
         for start,end,role,src in self.slots:
-            dst=lookup(role,src)
+            if role=='hud':
+                terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
+                dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
+            else:dst=lookup('choice' if role=='picture' else role,src)
             if not dst or src==dst:continue
+            if self.ascii_compat or self.codec=='cp932':
+                # Never normalize control operands. Preserve Japanese in untranslated fragments.
+                dst=''.join(part if i%2 else compatible(part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',dst)))
+            if ESCAPE.findall(src)!=ESCAPE.findall(dst):continue
+            limit=self.slots.limits.get(start)
+            if limit is not None and width(dst)>limit:
+                short={'save':'Gdar.','load':'Carg.','item':'Obj.','equip':'Eq.','system':'Sist.','continue':'Seguir','new game':'Nuevo','game end':'Salir','change settings':'Ajustes','title screen':'Título','confirm':'OK','delete':'Borrar','keyboard input':'Teclado','back':'Atrás','option':'Opc.','options':'Opc.','next':'Sig.'}
+                key=ESCAPE.sub('',src).strip().casefold();fit=short.get(key)
+                if fit:
+                    # Only simple single token label with optional outer presentation codes.
+                    visible=ESCAPE.sub('',src)
+                    if visible in src and src.count(visible)==1:
+                        dst=src.replace(visible,fit,1)
+                        if self.ascii_compat or self.codec=='cp932':dst=compatible(dst)
+                if width(dst)>limit or ESCAPE.findall(src)!=ESCAPE.findall(dst):
+                    self.fit_skipped+=1;continue
             try:raw=dst.encode(self.codec)
-            except UnicodeEncodeError:
-                if self.codec!='cp932':continue
-                # No introducir secuencias inválidas en los juegos de una sola página de códigos.
-                raw=dst.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ¿¡','aeiouunAEIOUUN  ')).strip()
-                try:raw=raw.encode(self.codec)
-                except UnicodeEncodeError:continue
+            except UnicodeEncodeError:continue
             if not raw or b'\0' in raw or len(raw)>4095 or raw==self.body[start+4:end-1]:continue
             if raw.decode(self.codec).encode(self.codec)!=raw:continue
             changes.append((start,end,role,raw.decode(self.codec)))
             chunks.extend((self.body[pos:start],struct.pack('<I',len(raw)+1),raw,b'\0'))
             pos=end;choices+=int(role=='choice')
         if not changes:return self.source,0,0
-        chunks.append(self.body[pos:])
-        payload=b''.join(chunks)
-        out=payload
-        if self.prefix:
+        chunks.append(self.body[pos:]);payload=b''.join(chunks)
+        if self.compressed:
             from lz4.block import compress
             block=compress(payload,store_size=False)
             out=self.prefix+struct.pack('<II',len(payload),len(block))+block
-        verified=Resource(out)
-        require(verified.counts==self.counts and len(self.slots)==len(verified.slots),'RELECTURA')
-        # Todos los bytes externos a las cadenas traducidas, incluso comandos, rutas e índices.
-        a=b=0
+        else:out=self.prefix+payload
+        verified=self.reopen(out)
+        require(self.same_structure(verified),'RELECTURA')
         changed={p:v for p,e,k,v in changes}
-        for (p,q,role,source),(i,j,kind,value) in zip(self.slots,verified.slots):
-            require(self.body[a:p]==verified.body[b:i] and role==kind,'ORDEN')
+        for (p,q,role,source),(_,_,_,value) in zip(self.slots,verified.slots):
             require(value==changed.get(p,source),'LITERAL')
-            a,b=q,j
-        require(self.body[a:]==verified.body[b:],'FINAL')
         return out,len(changes),choices
-

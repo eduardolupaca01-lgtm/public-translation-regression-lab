@@ -143,9 +143,10 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
+func cnRevision(i int)string{if i==17{return "nativo-v4.17"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
- return fmt.Sprintf("[%s] Motor %d · %s · nativo v4.13. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prepara traducciones antes de abrir. Paquetes cerrados: sin sustitución nativa verificada; portapapeles opcional y explícito.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
  exe:=filepath.Join(cnSide(game,i),"engine","IATraductora.exe")
@@ -217,10 +218,25 @@ func cnUpgrade(stage,side,path,receipt string,x entradaIA)error{
  }
  if cnExists(oldEntry)||cnExists(oldReceipt)||cnMove(path,oldEntry)!=nil||cnMove(receipt,oldReceipt)!=nil{return restore()}
  if cnMove(stage,side)!=nil{return restore()}
+ migrated:=[]string{}
+ rollbackData:=func()bool{for j:=len(migrated)-1;j>=0;j--{n:=migrated[j];if cnMove(filepath.Join(side,n),filepath.Join(backup,n))!=nil{return false}};return true}
+ if x.Motor=="WOLF RPG"{
+  copyDir:=filepath.Join(backup,"juego")
+  if godotDir(copyDir)&&ordinary(filepath.Join(copyDir,".ia-copia-3"))&&cnHuella(filepath.Join(copyDir,x.Juego))==x.Huella{
+   marker,e:=os.ReadFile(filepath.Join(copyDir,".ia-copia-3"));if e==nil&&string(marker)==x.Huella{
+    if cnMove(copyDir,filepath.Join(side,"juego"))==nil{migrated=append(migrated,"juego")}
+   }
+  }
+  for _,n:=range []string{"memoria-3-"+x.Huella+".sqlite","memoria-3-"+x.Huella+".sqlite-wal","memoria-3-"+x.Huella+".sqlite-shm","wolf-layout.txt","wolf-clipboard.txt","wolf-preparation.txt"}{
+   old:=filepath.Join(backup,n)
+   if ordinary(old)&&!cnExists(filepath.Join(side,n))&&cnMove(old,filepath.Join(side,n))==nil{migrated=append(migrated,n)}
+  }
+ }
  if cnEscribe(receipt,cnRecord(x))==nil{
   if cnEscribe(path,cnBytes(x))==nil{return nil}
   if os.Remove(receipt)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO")}
  }
+ if !rollbackData(){return fmt.Errorf("IA_REVISAR_RESPALDO_DATOS")}
  if cnMove(side,stage)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO")}
  return restore()
 }
@@ -383,14 +399,14 @@ func cnReport(ui *iaUI)string{
  for _,lang:=range []string{"en","ja"}{for _,f:=range []string{"model.bin","source.spm","target.spm","config.json"}{
   if !godotFile(filepath.Join(side,"engine","models","opus_"+lang+"_es",f)){line("ERROR","Falta "+lang+" "+f);return s}
  }}
- line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v4.13 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
+ line("INSTALADO","perfil="+cnSlug[i]+" | revisión="+cnRevision(i)+" | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
  if cnExists(filepath.Join(side,"entrada-v1.bak")){line("ACTUALIZADO","Se conservan el lanzador v1 como entrada-v1.bak y la carpeta anterior.")}
  records:=map[string]map[string]any{}
  missing:=false
  for _,k:=range []string{"live","opus","worker","session"}{
   var data map[string]any
   b,e:=godotRead(filepath.Join(side,k+".json"),8192)
-  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v4.13"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
+  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!=cnRevision(i)||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
   records[k]=data
   line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
  }
@@ -398,6 +414,7 @@ func cnReport(ui *iaUI)string{
  switch{
  case missing:line("PENDIENTE","Faltan informes de esta sesión. Abre "+name+" IA.exe.")
  case session["state"]=="error"||w["state"]=="error":line("FALLO",fmt.Sprint("Revisar preparación. ",w["reason"]))
+ case i==17&&w["state"]=="clipboard":line("PORTAPAPELES",fmt.Sprint("Modo opcional F10; sin sustitución nativa. Capturas=",w["clipboard_captured"]," | traducciones=",w["clipboard_translated"]))
  case w["state"]=="unsupported":line("INCOMPATIBLE",fmt.Sprint("Sin sustitución segura. ",w["reason"]))
  case session["state"]=="prepared":line("PREPARADO","Instalación lista para probar. La presentación en partida sigue sin verificar.")
  case l["native_replacements"]!=float64(0):line("NATIVO","El adaptador confirmó sustituciones de texto en el motor. Comprueba su presentación y ajuste dentro del juego.")
@@ -427,4 +444,5 @@ func cnStart(ui *iaUI){
   out,e=cnInstala(game,i,pkg);if e==nil{e=cnPreparar(game,i)};if e==nil{r="IA_NATIVA_INSTALADA"}else{r=iaSafeInstallCode(e.Error())}
  }()
 }
+
 
