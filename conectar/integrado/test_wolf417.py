@@ -1,7 +1,7 @@
 """Neutral structural, safety and layout regressions; no commercial game assets."""
 import collections,struct,tempfile
 from pathlib import Path
-from wolf_text import Resource,compatible,ESCAPE
+from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands
 from wolf_bank import WolfBank
 from wolf_clipboard import settings
 from lz4.block import compress
@@ -44,6 +44,12 @@ def run():
             assert reread.body.count(b'Save')>=2
             try:Resource(raw[:-1]);raise AssertionError('truncated accepted')
             except ValueError:pass
+        # HUD assignment selection is by verified event/command identity, not by
+        # English text, so the translated copy retains exactly the same schema.
+        for label in (b'Condition:',b'Estado:'):
+            slots=Slots(True);slots.event=250
+            commands(Reader(u(4)+cmd(0,[])*3+cmd(122,[label],[1600005,0,0])),collections.Counter(),'utf8',False,slots)
+            assert len(slots)==1 and slots[0][2]=='hud'
         raw,project=database();doc=Resource(raw,project)
         out,n,c=doc.build(bank.lookup);assert (n,c)==(1,1)
         assert b'Objetos' in out and b'Item' in out and doc.same_structure(doc.reopen(out))

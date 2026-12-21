@@ -17,7 +17,7 @@ LABELS={
  'day':'Día','next':'Sig.','wary':'Cauta','change name':'Cambiar nombre',
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
-ACTOR=re.compile(r"^([A-Z][A-Za-z'-]{1,23}(?: [A-Z][A-Za-z'-]{1,23}){0,2})(\r?\n)(?=[\t ]*[“\"「『])")
+ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
 BREAKS=re.compile(r'(\r\n|\r|\n)')
 def parts(text):
     m=SPEAKER.match(text) or ACTOR.match(text)

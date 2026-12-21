@@ -46,7 +46,7 @@ def commands(r,counts,encoding,extra=False,review=None):
         # movement/deletion or script strings. All numeric layout operands stay intact.
         elif op==150 and len(args)>=11 and args[0]&255==32 and len(fields)==1:
             role='picture'
-        elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and args==[1600005,0,0] and len(fields)==1 and b'Condition:' in fields[0][2]:
+        elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and line in (3,7) and args==[1600005,0,0] and len(fields)==1:
             role='hud'
         elif op==210 and getattr(review,'character_message',False) and len(args)==4 and args[0]==500246 and args[1]==4113 and len(fields)==2:
             role='dialogue';selected=fields[1:]
@@ -58,7 +58,7 @@ def commands(r,counts,encoding,extra=False,review=None):
                 except UnicodeError:continue
                 if review is not None:
                     review.append((start,end,role,source))
-                    if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*1.25))
+                    if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*(1.25 if group<=10 else 1.55)))
                     if hasattr(review,'limits') and role in ('picture','hud'):review.limits[start]=max(width(source),int(width(source)*1.15))
 def map_events(data,review=None):
     r=Reader(data);r.expect(b'\0'*10+b'WOLFM\0')

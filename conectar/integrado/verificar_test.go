@@ -5,7 +5,7 @@ func TestIntegrado20(t *testing.T){
  if len(iaEngineMenuLayout())!=20||len(iaEngineMenuLabels)!=20{t.Fatal("MENU")}
  for _,opt:=range iaEngineMenuLayout(){if s,ok:=iaNavigationCaption(opt.Command);!ok||s!=opt.Label{t.Fatal("BOTON",opt.Label,s)}}
  for _,i:=range []int{0,1,3,4,17,18,19}{
-  d:=t.TempDir();game:=filepath.Join(d,"Muestra prueba.exe")
+  d:=t.TempDir();if i==17{d=filepath.Join(d,"WOLF_日本語");if e:=os.Mkdir(d,0700);e!=nil{t.Fatal(e)}};game:=filepath.Join(d,"Muestra prueba.exe")
   data,e:=os.ReadFile(filepath.Join(os.Getenv("SystemRoot"),"System32","whoami.exe"));if e!=nil{t.Fatal(e)}
   put:=func(p,s string){q:=filepath.Join(d,p);os.MkdirAll(filepath.Dir(q),0700);if e:=os.WriteFile(q,[]byte(s),0600);e!=nil{t.Fatal(e)}}
   if i>=17{data,e=os.ReadFile(os.Getenv("CN_MUESTRA"));if e!=nil{t.Fatal(e)}}
@@ -26,6 +26,7 @@ func TestIntegrado20(t *testing.T){
     prior:=entradaIA{Juego:filepath.Base(game),Huella:hash(data),Motor:nombresIA[i],Aux:hash([]byte("lector anterior")),Perfil:"lectura2"}
     put("IA Traductora/.local/WOLF/engine/IATraductora.exe","lector anterior")
     put("IA Traductora/.local/WOLF/session.json","sesion anterior")
+    put("IA Traductora/.local/WOLF/wolf-layout.txt","unicode")
     put("Save/SaveData01.sav","partida de prueba")
     put(filepath.Base(dest),string(cnBytes(prior)))
     put(filepath.Base(cnReceipt(game,i)),string(cnRecord(prior)))
@@ -56,7 +57,8 @@ func TestIntegrado20(t *testing.T){
    if i==17{
     files,_:=filepath.Glob(filepath.Join(filepath.Dir(cnSide(game,i)),"anterior-WOLF-*","session.json"))
     if len(files)!=1||cnHuella(files[0])!=hash([]byte("sesion anterior"))||cnHuella(filepath.Join(d,"Save","SaveData01.sav"))!=hash([]byte("partida de prueba")){t.Fatal("RESPALDO")}
-    t.Log("MIGRACION_V2_CONSERVA_PARTIDA")
+    if cnHuella(filepath.Join(cnSide(game,i),"wolf-layout.txt"))!=hash([]byte("unicode")){t.Fatal("CONFIG_WOLF_MIGRACION")}
+    t.Log("MIGRACION_V2_CONSERVA_PARTIDA_RUTA_UNICODE")
    }
    cmd:=exec.Command(os.Getenv("CN_PYTHON"),os.Getenv("CN_QA"),dest,cnSlug[i])
    cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
@@ -131,4 +133,5 @@ func TestIntegrado20JavaNative(t *testing.T){
  report:=cnReport(&iaUI{cnPage:19,nexasFile:game})
  if !strings.Contains(report,"IA_JAVASCRIPT_NATIVO]")||!strings.Contains(report,"Java/libGDX"){t.Fatal("JAVA_REPORTE",report)}
 }
+
 
