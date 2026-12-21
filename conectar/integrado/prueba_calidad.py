@@ -107,6 +107,8 @@ assert not truncated_ja("こんにちは！","¡Hola!")
 assert not truncated_ja(long_ja,complete)
 assert not truncated_ja(r"\v[長い名前の変数]こんにちは！","¡Hola!")
 assert status_label("調査状況：２","layout")=="調査状況"
+assert model_input("調査進行度","layout")=="調査の進行度"
+assert repair_candidate("調査進行度","El progreso de la investigación.","layout")=="Avance de investigación"
 assert status_label("調査状況：２","dialogue") is None
 assert status_value("調査状況：２","Estado de investigación","layout")=="Estado de investigación: 2"
 for cls in (Bank,BakinBank):

@@ -163,10 +163,19 @@ namespace IA.Bakin {
       if(String.IsNullOrWhiteSpace(src)||src.Length>80)return null;
       var m=StatPattern.Match(src.Trim().Normalize(NormalizationForm.FormKC));return m.Success?m.Groups[1].Value.Trim():null;
     }
+    static bool ProgressLabel(string src){return !String.IsNullOrEmpty(src)&&src.Trim().EndsWith("進行度",StringComparison.Ordinal)&&src.Trim().Length>3;}
+    static bool ProgressWrong(string src,string dst){
+      return ProgressLabel(src)&&!Japanese(dst)&&!System.Text.RegularExpressions.Regex.IsMatch(dst??"",@"progres|avance|grado|nivel",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+    static string CompactProgress(string src,string dst){
+      if(!ProgressLabel(src)||String.IsNullOrEmpty(dst))return dst;
+      return System.Text.RegularExpressions.Regex.Replace(dst.Trim(),@"^(?:el |la )?(?:progreso|avance) (?:de la |del |de los |de las |de )","Avance de ",System.Text.RegularExpressions.RegexOptions.IgnoreCase).TrimEnd('.');
+    }
     string ComposeStat(string src,string dst){
       if(String.IsNullOrEmpty(dst)||Japanese(dst)||!PlainCache(dst))return src;
       var m=StatPattern.Match(src.Trim().Normalize(NormalizationForm.FormKC));
-      return m.Success?src.Replace(src.Trim(),dst.Trim().TrimEnd(':')+": "+m.Groups[2].Value):src;
+      if(!m.Success||ProgressWrong(m.Groups[1].Value,dst))return src;
+      return src.Replace(src.Trim(),CompactProgress(m.Groups[1].Value,dst).Trim().TrimEnd(':')+": "+m.Groups[2].Value);
     }
     // Una unidad separada de un número es texto de interfaz, no un kanji aislado
     // de diálogo. Solo usar la pareja adyacente y preservar el número.
@@ -227,7 +236,8 @@ namespace IA.Bakin {
       }
     }
     void ResolveDraw(string src,string dst){
-      if(String.IsNullOrEmpty(dst)||Japanese(dst)||src==dst||!DrawCandidate(src))return;
+      if(String.IsNullOrEmpty(dst)||Japanese(dst)||src==dst||!DrawCandidate(src)||ProgressWrong(src,dst))return;
+      dst=CompactProgress(src,dst);
       if(dst.Length>Math.Max(24,src.Length*4)){if(drawNoFit.Count<6000)drawNoFit.Add(src);return;}
       if(drawResolved.Count<6000)drawResolved[src]=dst;
     }
@@ -265,7 +275,7 @@ namespace IA.Bakin {
         if(!startupHashes.TryGetValue(HashKey(r,src),out dst)&&
            (norm==src||!startupHashes.TryGetValue(HashKey(r,norm),out dst)))continue;
         if(Truncated(role,src,dst)){shortCacheBlocked++;continue;}
-        if(!PlainCache(dst)||dst.Length>Math.Max(50,src.Length*(System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]")?4:2)+16))continue;
+        if(!PlainCache(dst)||ProgressWrong(src,dst)||dst.Length>Math.Max(50,src.Length*(System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]")?4:2)+16))continue;
         RememberVisual(role,src,dst);preCache++;return dst;
       }
       if(role!="name"&&!JaFragment(role,src)&&(visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)||

@@ -307,7 +307,13 @@ def dialogue_cache(role,text):
 
 def model_input(text,role):
     if JP_UNSAFE.search(text):return text
-    if role not in ('dialogue','legacy'):return unicodedata.normalize('NFKC',text)
+    if role not in ('dialogue','legacy'):
+        normalized=unicodedata.normalize('NFKC',text)
+        # Los compuestos de indicadores suelen omitir la partícula posesiva.
+        # OPUS interpreta el compuesto unido como «periodo» o «procedimiento».
+        if role in ('layout','glossary','choice') and re.fullmatch(r'[ぁ-ヿ一-鿿々〆ヶー・]{1,35}進行度',normalized) and not normalized.endswith('の進行度'):
+            normalized=normalized[:-3]+'の進行度'
+        return normalized
     source=fragment_input(text,role)
     # Normalización lingüística de compuestos y de un modismo de fantasía,
     # sólo en narración; nunca sustituir valores ni comandos.
@@ -324,7 +330,12 @@ def retry_input(text,role):
     return model_input(compact,role)
 
 def repair_candidate(src,value,role,alias=False):
-    return fragment_output(src,repair_names(src,repair_anchors(src,value),alias),role)
+    value=fragment_output(src,repair_names(src,repair_anchors(src,value),alias),role)
+    if role in ('layout','glossary','choice') and re.fullmatch(r'[ぁ-ヿ一-鿿々〆ヶー・]{1,35}進行度',src) and isinstance(value,str):
+        # Etiquetas nominales compactas: conservar el referente y el grado.
+        value=re.sub(r'^(?:el |la )?(?:progreso|avance) (?:de la |del |de los |de las |de )','Avance de ',value.strip(),flags=re.I)
+        value=value.rstrip('.')
+    return value
 
 def recovery_inputs(text,role):
     """Variantes lingüísticas acotadas; nunca debilitar las comprobaciones."""

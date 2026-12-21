@@ -157,17 +157,17 @@ namespace PruebaHost {
            if(counters.cached!="0 veces"||((Tuple<string,int>)counters.renderContent.DrawTextParams[1]).Item2!=456)return 37;
            bool late=false;
            for(int k=0;k<140;k++){
-             draw.DrawString("調査状況:2",25);g.taskManager.Update();
-             if(draw.last=="Estado de investigación: 2"&&draw.color==25){late=true;break;}
+             draw.DrawString("調査進行度:2",25);g.taskManager.Update();
+             if(draw.last=="Avance de investigación: 2"&&draw.color==25){late=true;break;}
              Thread.Sleep(20);
            }
            if(!late)return 33;
-           draw.DrawString("調査状況:3",25);if(draw.last!="Estado de investigación: 3")return 38;
+           draw.DrawString("調査進行度:3",25);if(draw.last!="Avance de investigación: 3")return 38;
            string longJA="明日は図書館で町の歴史を調べてから友達に会いに行きます。";
            reader.ReadMessage(longJA,null,400,1f,3,Guid.Empty,true);
            if(reader.LastMessage=="Hola.")return 39;
            if(reader.LastMessage!="Mañana investigaré la historia del pueblo en la biblioteca y después iré a ver a mis amigos.")return 40;
-           draw.DrawString("調査状況",25);if(draw.last!="Estado de investigación")return 41;
+           draw.DrawString("調査進行度",25);if(draw.last!="Avance de investigación")return 41;
            string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
            if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,CONFIG,ENTRADA,PLACA,SALIDA,MODAL,DRAW0,DRAW1;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
            File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_EN_JA_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}

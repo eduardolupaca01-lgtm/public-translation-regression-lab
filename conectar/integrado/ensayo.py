@@ -130,7 +130,7 @@ def test_managed(tool):
         cache={('dialogue','The bus leaves at noon.'):'El autobús sale al mediodía.',
                ('choice','Visit the museum'):'Visitar el museo',('choice','Visit the garden'):'Visitar el jardín',('choice','やめる'):'Para.',
                ('dialogue','図書館はどこですか？'):'¿Dónde está la biblioteca?',('name','山田 太郎'):'Yamada Tarou',
-               ('dialogue','明日は図書館で町の歴史を調べてから友達に会いに行きます。'):'Hola.',('layout','攻撃＋50'):'Ataque+50',('layout','　命中＋45'):' Precisión+45'}
+               ('dialogue','明日は図書館で町の歴史を調べてから友達に会いに行きます。'):'Hola.',('layout','調査進行度'):'Período de investigación',('layout','攻撃＋50'):'Ataque+50',('layout','　命中＋45'):' Precisión+45'}
         (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256((('n3/opus-4.8-dialogue/' if r=='dialogue' and len(src.strip())>=12 and __import__('re').search(r'[ぁ-ヿ一-鿿]',src) else 'n3/opus-4.6/')+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('エリア[平原]へ','Ir a zona [Llanura]')])+'C\t'+b64('やめる')+'\t'+b64('Cancelar')+'\n'+''.join(tag+'\t'+b64(k)+'\t'+b64(v)+'\n' for tag,k,v in [('U1','回','vez'),('UN','回','veces'),('U1','人','persona'),('UN','人','personas')]),encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
@@ -167,7 +167,7 @@ def test_managed(tool):
             'The librarian knows all the old stories of the town.':'El bibliotecario conoce todas las historias antiguas del pueblo.',
             'The library opens every morning and has books about the local history and the nearby mountains.':'La biblioteca abre cada mañana y tiene libros sobre la historia local y las montañas cercanas.',
             'Shared control':'Control compartido','The next ferry leaves at sunset.':'El próximo ferry sale al atardecer.','Visit the library':'Visitar la biblioteca',
-            '明日は図書館へ行きます。':'Mañana iré a la biblioteca.', '公園へ行く':'Ir al parque','調査状況':'Estado de investigación','明日は図書館で町の歴史を調べてから友達に会いに行きます。':'Mañana investigaré la historia del pueblo en la biblioteca y después iré a ver a mis amigos.'}
+            '明日は図書館へ行きます。':'Mañana iré a la biblioteca.', '公園へ行く':'Ir al parque','調査進行度':'El progreso de la investigación.','明日は図書館で町の歴史を調べてから友達に会いに行きます。':'Mañana investigaré la historia del pueblo en la biblioteca y después iré a ver a mis amigos.'}
         p=subprocess.Popen([str(launcher)],cwd=game,env=env)
         rows=set();acks=set();sent=set();unchanged=set();visualacks=set();ahead=set()
         def enc(t):return base64.b64encode(t.encode('utf8')).decode('ascii')
@@ -274,6 +274,17 @@ def test_bakin_text(root):
             assert b.lookup("name","山田 太郎（29）")=="Yamada Tarou (29)"
             assert b.lookup("layout","山田 太郎（29）")=="Yamada Tarou (29)"
             assert b.lookup("layout","進行度:1")=="Progreso: 1"
+            # OPUS real: un compuesto sin partícula se rechazaba como periodo.
+            b.infer(b.segments("layout","調査進行度:2"))
+            progress=b.lookup("layout","調査進行度:2")
+            assert progress!="調査進行度:2" and not JP.search(progress) and progress.endswith(": 2"),progress
+            assert b.lookup("layout","調査進行度:3")==progress[:-1]+"3"
+            long_ja="明日は図書館で町の歴史を調べてから友達に会いに行きます。"
+            b.db.execute("INSERT OR REPLACE INTO traduccion VALUES (?,?)",(b.key("dialogue",long_ja),"Hola."))
+            b.db.commit()
+            b.infer(b.segments("dialogue",long_ja))
+            recovered=b.lookup("dialogue",long_ja)
+            assert recovered!=long_ja and not JP.search(recovered) and len(recovered.split())>3,recovered
             assert 'Yamada Tarou' in b.lookup('dialogue',real[0])
             assert re.search(r'progres|avance|grado|nivel',b.lookup('dialogue',real[1]),re.I)
             print("BAKIN_FORMATO_NOMBRES_VARIABLES_MENU_OPUS_OK",flush=True)
