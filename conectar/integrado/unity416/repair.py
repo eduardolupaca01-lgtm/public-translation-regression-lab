@@ -19,7 +19,7 @@ def repair(src,legacy):
             // A limited optional look-ahead for scenario fields, without''')
     p=src/"unity/UnitySurfaces.cs"
     edit(p,"IRevealReadiness\n    {","IRevealReadiness, IScenarioSurface\n    {")
-    edit(p,"        public string Kind {get;private set;}","        public string ScenarioRole{get{return ScenarioPreparation.Role(component);}}\n        public string Kind {get;private set;}")
+    edit(p,"        public string Kind {get;private set;}","        public string ScenarioRole{get{return ScenarioPreparation.Role(component);}}\n        public bool KnownSpeakerName(string value){return ScenarioPreparation.IsSpeakerName(value);}\n        public string Kind {get;private set;}")
     edit(p,"            if(!presentation.HasApplied||!protection.Refresh())return;\n            presentation.MaintainApplied(withinBudget);","""            if(!protection.Refresh())return;
             ScenarioPreparation.Live(presentation,protection,null);
             if(presentation.HasApplied)presentation.MaintainApplied(withinBudget);""")
@@ -28,7 +28,7 @@ def repair(src,legacy):
                 stage="scan";''')
     edit(p,"Discovering=!RuntimeObjectIndex.Complete||ScriptDialoguePreparation.Busy,","Discovering=!RuntimeObjectIndex.Complete||ScriptDialoguePreparation.Busy||ScenarioPreparation.Busy,")
     edit(p,"ScriptsLocated=ScriptDialoguePreparation.Located,","ScriptsLocated=ScriptDialoguePreparation.Located+ScenarioPreparation.Located,")
-    edit(p,'+" | input_guard="+ReflectionUI.LastFailure','+" | input_guard="+ReflectionUI.LastFailure+" | scenario_assets="+ScenarioPreparation.ReadAssets+"/"+ScenarioPreparation.Located+" | scenario_queued="+ScenarioPreparation.Submitted+" | scenario_errors="+ScenarioPreparation.Failed+" | early_render="+presentation.EarlyApplied')
+    edit(p,'+" | input_guard="+ReflectionUI.LastFailure','+" | input_guard="+ReflectionUI.LastFailure+" | scenario_assets="+ScenarioPreparation.ReadAssets+"/"+ScenarioPreparation.Located+" | scenario_queued="+ScenarioPreparation.Submitted+" | scenario_errors="+ScenarioPreparation.Failed+" | early_render="+presentation.EarlyApplied+" | during_reveal="+presentation.DuringReveal')
     edit(p,"            presentation.AbandonForQuit();\n            RuntimeObjectIndex.Reset();\n            bridge.Dispose();","""            try{log("RA16_QUIT presentation");presentation.AbandonForQuit();}
             finally{try{log("RA16_QUIT registry");RuntimeObjectIndex.Reset();}
                 finally{log("RA16_QUIT bridge");bridge.Dispose();log("RA16_QUIT complete");}}""")
@@ -37,12 +37,13 @@ def repair(src,legacy):
 #endif
                 Worker=bridge.Snapshot,Elapsed=""")
     p=src/"common/Presentation.cs"
-    edit(p,"    public sealed class Presentation\n    {","""    public interface IScenarioSurface {string ScenarioRole{get;}}
+    edit(p,"    public sealed class Presentation\n    {","""    public interface IScenarioSurface {string ScenarioRole{get;} bool KnownSpeakerName(string value);}
     public sealed class Presentation
     {
         sealed class CompleteEntry{public string Original,Locale,Applied,Context;public Unit Unit;public double Seen;public bool FontChecked,Terminal;}
         readonly Dictionary<string,CompleteEntry> complete=new Dictionary<string,CompleteEntry>(StringComparer.Ordinal);
         public int EarlyApplied{get;private set;}
+        public int DuringReveal{get;private set;}
         public static Unit ScenarioKey(string text,string locale,string revision)
         {return new Unit{Resource="runtime/scenario",Context="line:"+Identity.Hash(locale,text),Text=text,Locale=locale,ResourceSha=revision};}
         static string VisibleOriginal(string s)
@@ -83,9 +84,10 @@ def repair(src,legacy):
             if(reply.State!="ready"||!Identity.ValidSource(reply.Text)||reply.Text==full){e.Terminal=true;return;}
             if(!e.FontChecked){if(!s.CanRender(reply.Text)){FontRejected++;e.Terminal=true;return;}e.FontChecked=true;}
             if(!s.Alive||s.EditableOrSensitive||s.Context!=context||!MatchesReveal(s.Read(),full))return;
+            bool revealing=VisibleOriginal(current).Length<VisibleOriginal(full).Length||current.IndexOf("<alpha=",StringComparison.OrdinalIgnoreCase)>=0;
             s.Set(reply.Text);
             if(s.Read()==reply.Text){
-                if(e.Applied==null){e.Applied=reply.Text;Applied++;EarlyApplied++;}
+                if(e.Applied==null){e.Applied=reply.Text;Applied++;EarlyApplied++;if(revealing)DuringReveal++;}
             }
         }
         static readonly Dictionary<string,string> choiceLabels=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){
@@ -105,7 +107,7 @@ def repair(src,legacy):
     edit(p,"                var current=s.Read();\n                var revision=bridge.Revision;","""                var current=s.Read();
                 var roleSurface=s as IScenarioSurface;
                 string role=roleSurface==null?null:roleSurface.ScenarioRole;
-                if(role=="speaker"){if(entry!=null)RestoreEntry(entry);states.Remove(id);candidates.Remove(id);return;}
+                if(role=="speaker"||(role=="choice"&&roleSurface.KnownSpeakerName(current))){if(entry!=null)RestoreEntry(entry);states.Remove(id);candidates.Remove(id);return;}
                 CompleteEntry direct;
                 if(complete.TryGetValue(id,out direct)&&now-direct.Seen<.3)return;
                 var revision=bridge.Revision;""")

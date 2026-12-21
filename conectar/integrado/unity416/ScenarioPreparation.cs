@@ -25,7 +25,9 @@ namespace UnityRA.Native
         static readonly Dictionary<string,FieldInfo> fields=new Dictionary<string,FieldInfo>();
         static readonly Queue<Asset> assets=new Queue<Asset>();
         static readonly HashSet<string> assetKeys=new HashSet<string>(StringComparer.Ordinal);
-        static readonly Queue<Caption> captions=new Queue<Caption>();
+        static readonly Queue<Caption> captions=new Queue<Caption>(),urgent=new Queue<Caption>();
+        static readonly HashSet<string> submittedKeys=new HashSet<string>(StringComparer.Ordinal),urgentKeys=new HashSet<string>(StringComparer.Ordinal);
+        static readonly HashSet<string> speakerNames=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> catalog=new HashSet<string>(StringComparer.Ordinal);
         static readonly HashSet<string> errors=new HashSet<string>();
         static object lastIndex,lastEvent,lastScript,legacyDatabase;
@@ -39,7 +41,7 @@ namespace UnityRA.Native
         public static int ReadAssets{get;private set;}
         public static int Failed{get;private set;}
         public static int Choices{get;private set;}
-        public static bool Busy{get{return assets.Count>0||captions.Count>0||indexWalk!=null;}}
+        public static bool Busy{get{return assets.Count>0||captions.Count>0||urgent.Count>0||indexWalk!=null;}}
         static bool Exact(object o,string name){return o!=null&&o.GetType().FullName==name&&o.GetType().Assembly.GetName().Name=="Assembly-CSharp";}
         static object Field(object o,string name)
         {
@@ -91,13 +93,18 @@ namespace UnityRA.Native
         }
         public static Unit Key(string text,string locale,string revision)
         {return new Unit{Resource=Resource,Context="line:"+Identity.Hash(locale,text),Text=text,Locale=locale,ResourceSha=revision};}
-        static void QueueText(string text,string locale)
+        static void QueueText(string text,string locale,bool priority=false)
         {
             if(string.IsNullOrEmpty(text)||catalog.Count>=CatalogLimit)return;
             if(LocaleFor(text,locale)==null)return;
             string k=locale+"\0"+text;
-            if(catalog.Add(k))captions.Enqueue(new Caption{Text=text,Locale=locale});
+            if(submittedKeys.Contains(k))return;
+            bool fresh=catalog.Add(k);
+            if(priority&&urgent.Count<4096&&urgentKeys.Add(k))urgent.Enqueue(new Caption{Text=text,Locale=locale});
+            else if(fresh)captions.Enqueue(new Caption{Text=text,Locale=locale});
         }
+        public static bool IsSpeakerName(string text){return !string.IsNullOrEmpty(text)&&speakerNames.Contains(text.Trim());}
+        static void RememberName(string value){if(!string.IsNullOrEmpty(value)&&value.Length<=120&&speakerNames.Count<4096)speakerNames.Add(value.Trim());}
         static bool SafeKey(string path){return !string.IsNullOrEmpty(path)&&path.Length<=240&&path.IndexOf("..",StringComparison.Ordinal)<0&&path.IndexOf(':')<0&&path.IndexOf('\\')<0&&!path.StartsWith("/");}
         static void AddAsset(object owner,string key,string locale,bool koi)
         {
@@ -109,12 +116,12 @@ namespace UnityRA.Native
             if(string.IsNullOrEmpty(text))return text;
             text=text.TrimStart('\t','\u3000');
             // ScriptKoichoco.DoText strips the separate speaker and comments.
-            if(text.StartsWith("【")){int i=text.IndexOf('】');if(i<0)return null;text=text.Substring(i+1).TrimStart('：','\t','\u3000');}
+            if(text.StartsWith("【")){int i=text.IndexOf('】');if(i<0)return null;RememberName(text.Substring(1,i-1));text=text.Substring(i+1).TrimStart('：','\t','\u3000');}
             int comment=text.IndexOf("//",StringComparison.Ordinal);if(comment>=0)text=text.Substring(0,comment);
             if(text.EndsWith("&",StringComparison.Ordinal)||text.EndsWith(".",StringComparison.Ordinal))text=text.Substring(0,text.Length-1);
             return text.Replace("--","—").Replace('-','–').Replace("\\n","\n").Replace("</i>","</i><size=10> </size>").Replace("<T 0>","");
         }
-        static void KoiRow(string row,string locale)
+        static void KoiRow(string row,string locale,bool priority=false)
         {
             if(string.IsNullOrEmpty(row)||row.Length>12000)return;
             row=row.TrimStart('\t');if(row.Length<2||row.IndexOf("@delete",StringComparison.Ordinal)>=0)return;
@@ -125,7 +132,7 @@ namespace UnityRA.Native
             string s=v[lang<v.Length?lang:0];
             if(s.Length<2||s[0]=='/'||s[0]=='@')return;
             if(row[0]!='\u2405'&&(row[0]=='\u2402'||s[0]>=128||s[0]=='<')){
-                string c=KoiText(s);QueueText(c,locale);return;
+                string c=KoiText(s);QueueText(c,locale,priority);return;
             }
             // Only the recognized select command's quoted E/J display
             // arguments. No redirects, numeric choices or command tokens.
@@ -134,19 +141,26 @@ namespace UnityRA.Native
                 string cmd=variants[lang<variants.Length?lang:0];
                 if(!cmd.TrimStart().StartsWith("select",StringComparison.Ordinal))return;
                 foreach(Match m in Regex.Matches(cmd,@"(?:^|\s)(?:[0-5]|E):""([^""]{1,1800})"""))
-                    QueueText(m.Groups[1].Value,locale);
+                    QueueText(m.Groups[1].Value,locale,priority);
             }
         }
-        static void EventText(string text,int kind)
+        static void EventText(string text,int kind,bool priority=false)
         {
-            if(kind==1){foreach(string x in (text??"").Split('|'))QueueText(x,"en");}
-            else if(kind==0)QueueText(text,"en");
+            if(kind==1){foreach(string x in (text??"").Split('|'))QueueText(x,"en",priority);}
+            else if(kind==0)QueueText(text,"en",priority);
         }
-        static void ReadNodes(object obj)
+        static void ReadNodes(object obj,int current)
         {
             if(!Exact(obj,Legacy+"EventObject"))return;
             var list=Field(obj,"eventNodes") as IList;if(list==null||list.Count>20000)return;
-            foreach(var n in list){if(!Exact(n,Legacy+"EventNode"))continue;var k=Field(n,"nodeType");if(k is int)EventText(Field(n,"text") as string,(int)k);}
+            for(int pass=0;pass<2;pass++){
+                int start=pass==0?Math.Max(0,current):0,end=pass==0?Math.Min(list.Count,Math.Max(0,current)+48):list.Count;
+                for(int i=start;i<end;i++){if(pass==1&&i>=Math.Max(0,current)&&i<Math.Max(0,current)+48)continue;
+                    var n=list[i];if(!Exact(n,Legacy+"EventNode"))continue;
+                    RememberName(Field(n,"speakerName") as string);var k=Field(n,"nodeType");
+                    if(k is int)EventText(Field(n,"text") as string,(int)k,pass==0);
+                }
+            }
         }
         static void Discover(Action<string> log)
         {
@@ -158,7 +172,13 @@ namespace UnityRA.Native
                 koiLocale=locale;
                 var script=Field(engine,"actscr");if(locale!=null&&Exact(script,"ScriptKoichoco")&&(script!=lastScript||lastScriptLocale!=Field(script,"scrName") as string)){
                     lastScript=script;lastScriptLocale=Field(script,"scrName") as string;
-                    var list=Field(script,"lines") as IList;if(list!=null&&list.Count<=20000)foreach(var row in list)KoiRow(row as string,locale);
+                    var list=Field(script,"lines") as IList;
+                    if(list!=null&&list.Count<=20000){
+                        var pos=Field(script,"scrCurLine");int start=pos is int?Math.Max(0,(int)pos):0;
+                        int end=Math.Min(list.Count,start+120);
+                        for(int i=start;i<end;i++)KoiRow(list[i] as string,locale,true);
+                        for(int i=0;i<list.Count;i++)if(i<start||i>=end)KoiRow(list[i] as string,locale);
+                    }
                 }
                 var index=Field(engine,"pkmain");
                 if(locale!=null&&Exact(index,"PkMain")&&(index!=lastIndex||indexedLocale!=locale)){
@@ -179,7 +199,7 @@ namespace UnityRA.Native
                 }
             }catch(Exception e){Note("event-catalog",e,log);}
             var manager=Root(Legacy+"EventManager");
-            if(manager!=null)try{var ev=Field(manager,"currentEventObject");if(ev!=null&&ev!=lastEvent){lastEvent=ev;ReadNodes(ev);}}catch(Exception e){Note("event-current",e,log);}
+            if(manager!=null)try{var ev=Field(manager,"currentEventObject");if(ev!=null&&ev!=lastEvent){lastEvent=ev;var pos=Field(manager,"currentNodeIndex");ReadNodes(ev,pos is int?(int)pos:0);}}catch(Exception e){Note("event-current",e,log);}
         }
         static IEnumerable<Asset> WalkIndex(IList group,string locale)
         {
@@ -233,7 +253,7 @@ namespace UnityRA.Native
             var doc=new System.Xml.XmlDocument();doc.XmlResolver=null;doc.LoadXml(xml);
             var nodes=doc.SelectNodes("/EventObject/eventNodes/EventNode");
             if(nodes==null||nodes.Count>20000)return;
-            foreach(System.Xml.XmlNode n in nodes){var type=n["nodeType"];var text=n["text"];int k;if(type!=null&&text!=null&&int.TryParse(type.InnerText,out k))EventText(text.InnerText,k);}
+            foreach(System.Xml.XmlNode n in nodes){var type=n["nodeType"];var text=n["text"];int k;var speaker=n["speakerName"];if(speaker!=null)RememberName(speaker.InnerText);if(type!=null&&text!=null&&int.TryParse(type.InnerText,out k))EventText(text.InnerText,k);}
         }
         public static void Pump(LocalBridge bridge,Func<bool> budget,Action<string> log)
         {
@@ -248,10 +268,12 @@ namespace UnityRA.Native
             // Bound outstanding work: visible requests retain priority and
             // the user can play during the catalog scan.
             int count=0;
-            while(captions.Count>0&&bridge.PendingRuntimeCount<96&&count++<8&&budget()){
-                var c=captions.Peek();var unit=Key(c.Text,c.Locale,bridge.Revision);
+            while((urgent.Count>0||captions.Count>0)&&bridge.PendingRuntimeCount<96&&count++<8&&budget()){
+                var queue=urgent.Count>0?urgent:captions;var c=queue.Peek();string k=c.Locale+"\0"+c.Text;
+                if(submittedKeys.Contains(k)){queue.Dequeue();continue;}
+                var unit=Key(c.Text,c.Locale,bridge.Revision);
                 if(!bridge.Prepare(unit.Resource,unit.Context,unit.Text,unit.Locale))break;
-                captions.Dequeue();Submitted++;
+                queue.Dequeue();submittedKeys.Add(k);Submitted++;
             }
             long now=Stopwatch.GetTimestamp();
             if(assets.Count>0&&captions.Count<1024&&now>=nextAsset&&budget()){
@@ -267,7 +289,8 @@ namespace UnityRA.Native
                     Mark(speakers,Field(ui,"nametext"));
                     object menu=Field(ui,"choice");
                     if(Exact(menu,"AdvChoice")){
-                        var a=Field(menu,"items") as IList;if(a!=null&&a.Count<=64)foreach(var x in a)if(Exact(x,"ChoiceItem"))Mark(choices,Field(x,"tx"));
+                        var a=Field(menu,"items") as IList;if(a!=null&&a.Count<=64)foreach(var x in a)
+                            if(Exact(x,"AdvChoice+ChoiceItem"))Mark(choices,Field(x,"tx"));
                     }
                     var f=Field(ui,"fader");var c=Field(ui,"advtext") as Component;
                     if(Exact(f,"TextFader")&&c!=null&&Field(f,"tx") as Component==c&&koiLocale!=null){
@@ -284,7 +307,7 @@ namespace UnityRA.Native
                 }
             }catch(Exception e){Note("live-render",e,log);}
         }
-        public static void Reset(){roots.Clear();choices.Clear();speakers.Clear();checkedButtons.Clear();nativeButtons.Clear();fields.Clear();assets.Clear();assetKeys.Clear();captions.Clear();catalog.Clear();errors.Clear();lastIndex=lastEvent=lastScript=legacyDatabase=null;if(indexWalk!=null)indexWalk.Dispose();indexWalk=null;indexedLocale=lastScriptLocale=koiLocale=null;nextDiscovery=nextAsset=0;Submitted=ReadAssets=Failed=Choices=0;}
+        public static void Reset(){roots.Clear();choices.Clear();speakers.Clear();checkedButtons.Clear();nativeButtons.Clear();fields.Clear();assets.Clear();assetKeys.Clear();captions.Clear();urgent.Clear();catalog.Clear();submittedKeys.Clear();urgentKeys.Clear();speakerNames.Clear();errors.Clear();lastIndex=lastEvent=lastScript=legacyDatabase=null;if(indexWalk!=null)indexWalk.Dispose();indexWalk=null;indexedLocale=lastScriptLocale=koiLocale=null;nextDiscovery=nextAsset=0;Submitted=ReadAssets=Failed=Choices=0;}
     }
 }
 #endif

@@ -43,7 +43,7 @@ func TestUnity414Revision15Selection(t *testing.T){
  if !allowedCorlib("BepInEx/unstripped_corlib/System.dll",d)||allowedCorlib("BepInEx/unstripped_corlib/UnityEngine.dll",d){t.Fatal("RA15 corlib scope")}
 }
 
-func TestUnity416SelectionAndUpgrade(t *testing.T){
+func TestUnity414Revision16SelectionAndUpgrade(t *testing.T){
  h:=strings.Repeat("b",64)
  a:=ProfilePin{legacy15,"2017.2.0f3","Mono","x86","bepinex5-mono",h,""}
  b:=ProfilePin{legacy16,"2017.2.0f3","Mono","x86","bepinex5-mono",h,""}
