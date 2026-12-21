@@ -1,7 +1,7 @@
 """Neutral fixtures: real JVM/protocol, exact libGDX render signatures, no game assets."""
 import argparse,base64,hashlib,json,os,shutil,subprocess,tempfile,time,zipfile
 from pathlib import Path
-from java_probe import inspect_game,manifest,catalog,GLYPH,LABEL
+from java_probe import inspect_game,manifest,catalog,GLYPH,LABEL,TYPING,TEXTRA
 SOURCES={
 'com/badlogic/gdx/graphics/Color.java':'package com.badlogic.gdx.graphics; public class Color {}',
 'com/badlogic/gdx/graphics/g2d/BitmapFont.java':'package com.badlogic.gdx.graphics.g2d; public class BitmapFont {}',
@@ -30,19 +30,47 @@ import com.badlogic.gdx.graphics.g2d.*;
 public class TextField {
  public static String text(){GlyphLayout g=new GlyphLayout();g.setText(new BitmapFont(),"Continue");return g.rendered;}
 }''',
+'com/github/tommyettinger/textra/TextraLabel.java':'''package com.github.tommyettinger.textra;
+import com.badlogic.gdx.graphics.g2d.Batch;
+public class TextraLabel {
+ public String storedText, rendered="";
+ public TextraLabel(String s){storedText=s;}
+ public void setText(String s){storedText=s;}
+ public void draw(Batch b,float alpha){rendered=storedText;}
+}''',
+'com/github/tommyettinger/textra/TypingLabel.java':'''package com.github.tommyettinger.textra;
+import com.badlogic.gdx.graphics.g2d.Batch;
+public class TypingLabel extends TextraLabel {
+ private final StringBuilder original=new StringBuilder();
+ private boolean ended;
+ public TypingLabel(String s){super("");setText(s,true,false);}
+ public StringBuilder getOriginalText(){return original;}
+ public void setText(String s,boolean save,boolean restart){
+   if(save){original.setLength(0);original.append(s);}
+   storedText=s;if(restart)restart(original);
+ }
+ public void restart(CharSequence source){String v=source.toString();original.setLength(0);original.append(v);setText(v,false,false);ended=false;}
+ public boolean hasEnded(){return ended;}
+ public boolean isSkipping(){return false;}
+ public void skipToTheEnd(boolean ignoreEvents,boolean ignoreEffects){ended=true;}
+ public void draw(Batch b,float alpha){rendered=storedText;}
+}''',
 'neutral/Sample.java':'''package neutral;
 import javax.swing.*;
 import com.badlogic.gdx.graphics.g2d.*;
 import com.badlogic.gdx.scenes.scene2d.ui.*;
+import com.github.tommyettinger.textra.*;
 public class Sample {
  public static void main(String[] a)throws Exception {
   final Label label=new Label("Continue");
   final Label dialogue=new Label(""); dialogue.setText("The library is open; please come in.");
+  final TypingLabel typing=new TypingLabel("Welcome to the library!");
+  final TextraLabel extra=new TextraLabel("Fight");
   if(a.length>0&&a[0].equals("--window")){
    SwingUtilities.invokeAndWait(()->{
     JFrame f=new JFrame("JavaNativeSample");f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
     JLabel visible=new JLabel("Continue",SwingConstants.CENTER);f.add(visible);f.setSize(480,280);f.setLocationRelativeTo(null);f.setVisible(true);f.toFront();f.requestFocus();
-    new Timer(40,e->{label.draw(null,1);dialogue.draw(null,1);visible.setText(label.layout.rendered+" / "+dialogue.layout.rendered);}).start();
+    new Timer(40,e->{label.draw(null,1);dialogue.draw(null,1);typing.draw(null,1);extra.draw(null,1);visible.setText(label.layout.rendered+" / "+typing.rendered+" / "+extra.rendered);}).start();
    });return;
   }
   String expected=a.length>0&&a[0].equals("original")?"Continue":"Continuar";
@@ -55,6 +83,12 @@ public class Sample {
    if(!direct.rendered.equals("Por favor, abre la puerta.")||direct.endSeen!=direct.rendered.length())throw new AssertionError("direct="+direct.rendered);
    for(int i=0;i<200&&!dialogue.layout.rendered.equals("La biblioteca está abierta; por favor, entra.");i++){Thread.sleep(30);dialogue.draw(null,1);}
    if(!dialogue.getText().equals("The library is open; please come in.")||!dialogue.layout.rendered.equals("La biblioteca está abierta; por favor, entra."))throw new AssertionError("dialogue="+dialogue.layout.rendered);
+   // Separate render path: does not call GlyphLayout at all.
+   typing.skipToTheEnd(true,false);
+   for(int i=0;i<160;i++){typing.draw(null,1);extra.draw(null,1);if(typing.rendered.equals("¡Bienvenido a la biblioteca!")&&extra.rendered.equals("Luchar"))break;Thread.sleep(30);}
+   if(!typing.rendered.equals("¡Bienvenido a la biblioteca!")||!extra.rendered.equals("Luchar")||!typing.hasEnded())throw new AssertionError("textra="+typing.rendered+" / "+extra.rendered);
+   typing.restart(typing.getOriginalText());typing.draw(null,1);
+   if(!typing.rendered.equals("¡Bienvenido a la biblioteca!"))throw new AssertionError("textra restart");
    direct.setText(new BitmapFont(),"Continue",1,4,null,0,0,true,null);
    if(!direct.rendered.equals("ont")||!TextField.text().equals("Continue"))throw new AssertionError("partial/input");
   }
@@ -84,7 +118,7 @@ def build_fixture(folder):
 def test(agent,folder,internal=False):
     game,jar=build_fixture(folder);before=hashlib.sha256(jar.read_bytes()).hexdigest()
     profile,why=inspect_game(game);assert profile and not why,(profile,why)
-    assert set(profile['verified'])=={GLYPH,LABEL}
+    assert set(profile['verified'])=={GLYPH,LABEL,TYPING,TEXTRA}
     assert set(catalog(profile))=={('choice','Continue'),('dialogue','Welcome to the library.'),('dialogue','Please open the door.')}
     for reject in (False,True):
         side=folder/('session rejected' if reject else 'session active');side.mkdir()
@@ -97,7 +131,7 @@ def test(agent,folder,internal=False):
         if internal:env['JAVA_TOOL_OPTIONS']+=' --add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED'
         p=subprocess.Popen(['java','-jar',str(jar.resolve()),*(['original'] if reject else [])],cwd=folder,env=env)
         ack=set();requests=set();priorities={};offsets={}
-        answers={'Continue':'Continuar','Please open the door.':'Por favor, abre la puerta.','The library is open; please come in.':'La biblioteca está abierta; por favor, entra.'}
+        answers={'Continue':'Continuar','Please open the door.':'Por favor, abre la puerta.','The library is open; please come in.':'La biblioteca está abierta; por favor, entra.','Welcome to the library!':'¡Bienvenido a la biblioteca!','Fight':'Luchar'}
         try:
             t=time.monotonic()+25
             while time.monotonic()<t:
@@ -123,8 +157,9 @@ def test(agent,folder,internal=False):
                 assert not (side/'bridge-pid').exists()
                 assert (side/'bridge-error').read_text()=='JAVA_HUELLA_CLASE_DISTINTA'
             else:
-                assert set(answers)<=requests and priorities['The library is open; please come in.']=='F' and priorities['Continue']=='V' and len(ack)>=3 and (side/'bridge-pid').is_file(),(requests,ack)
-                assert (side/'bridge-contract').read_text()=='LIBGDX_GLYPH_LAYOUT'
+                assert set(answers)<=requests and priorities['The library is open; please come in.']=='F' and priorities['Continue']=='V' and len(ack)>=5 and (side/'bridge-pid').is_file(),(requests,ack)
+                assert (side/'bridge-contract').read_text() in ('LIBGDX_GLYPH_LAYOUT','LIBGDX_TEXTRA')
+                assert 'TYPING_LABEL' in (side/'bridge-hooks').read_text() and 'TEXTRA_LABEL' in (side/'bridge-hooks').read_text()
                 assert 'LABEL_REFRESH' in (side/'bridge-hooks').read_text()
         finally:
             if p.poll() is None:p.kill();p.wait()

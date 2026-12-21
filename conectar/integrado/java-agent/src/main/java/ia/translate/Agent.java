@@ -12,6 +12,8 @@ public final class Agent {
     static final String GLYPH="com/badlogic/gdx/graphics/g2d/GlyphLayout";
     static final String LABEL="com/badlogic/gdx/scenes/scene2d/ui/Label";
     static final String PREFIX="(Lcom/badlogic/gdx/graphics/g2d/BitmapFont;Ljava/lang/CharSequence;IILcom/badlogic/gdx/graphics/Color;FIZ";
+    static final String TYPING="com/github/tommyettinger/textra/TypingLabel";
+    static final String TEXTRA="com/github/tommyettinger/textra/TextraLabel";
     static final String DRAW="(Lcom/badlogic/gdx/graphics/g2d/Batch;F)V";
     static final String SET_LABEL="(Ljava/lang/CharSequence;)V";
     public static void premain(String options, Instrumentation inst) {
@@ -23,7 +25,7 @@ public final class Agent {
             final Map<String,Witness> expected=new HashMap<>();
             for(String row:Files.readAllLines(dir.resolve("java-manifest"),StandardCharsets.US_ASCII)){
                 String[] fields=row.split("\t",-1);
-                if(fields.length!=3||(!GLYPH.equals(fields[0])&&!LABEL.equals(fields[0]))||!fields[2].matches("[0-9a-f]{64}"))return;
+                if(fields.length!=3||(!GLYPH.equals(fields[0])&&!LABEL.equals(fields[0])&&!TYPING.equals(fields[0])&&!TEXTRA.equals(fields[0]))||!fields[2].matches("[0-9a-f]{64}"))return;
                 Path file=Paths.get(new String(Base64.getDecoder().decode(fields[1]),StandardCharsets.UTF_8)).toRealPath();
                 if(expected.put(fields[0],new Witness(file,fields[2]))!=null)return;
             }
@@ -39,7 +41,7 @@ public final class Agent {
                         }
                         if(Class.forName("ia.translate.Bridge",false,loader)!=Bridge.class){Bridge.note("bridge-error","JAVA_CLASSLOADER_NO_COMPATIBLE");return null;}
                         byte[] changed=change(name,bytes);
-                        if(changed==null){Bridge.note("bridge-error","JAVA_CONTRATO_"+(GLYPH.equals(name)?"GLYPH":"LABEL")+"_NO_COMPATIBLE");return null;}
+                        if(changed==null){Bridge.note("bridge-error","JAVA_CONTRATO_"+name.substring(name.lastIndexOf('/')+1)+"_NO_COMPATIBLE");return null;}
                         Bridge.hook(name);
                         return changed;
                     }catch(Throwable ex){Bridge.note("bridge-error","JAVA_TRANSFORM_"+ex.getClass().getSimpleName());return null;}
@@ -58,6 +60,7 @@ public final class Agent {
     }
     static byte[] change(final String name,byte[] original){
         ClassReader reader=new ClassReader(original);
+        if(TYPING.equals(name)||TEXTRA.equals(name))return changeTextra(name,reader);
         final String[] selected={null};
         reader.accept(new ClassVisitor(Opcodes.ASM9){
             @Override public MethodVisitor visitMethod(int access,String method,String desc,String sig,String[] ex) {
@@ -100,5 +103,55 @@ public final class Agent {
         },0);
         return writer.toByteArray();
     }
+    static byte[] changeTextra(final String name,ClassReader reader){
+        final boolean typing=TYPING.equals(name);
+        final Set<String> found=new HashSet<>();
+        final String set=typing?"(Ljava/lang/String;ZZ)V":"(Ljava/lang/String;)V";
+        final String restart="(Ljava/lang/CharSequence;)V";
+        reader.accept(new ClassVisitor(Opcodes.ASM9){
+            @Override public MethodVisitor visitMethod(int access,String method,String desc,String sig,String[] ex){
+                if((access&(Opcodes.ACC_STATIC|Opcodes.ACC_ABSTRACT|Opcodes.ACC_NATIVE))==0){
+                    if(method.equals("setText")&&desc.equals(set))found.add("set");
+                    if(method.equals("draw")&&desc.equals(DRAW))found.add("draw");
+                    if(typing&&method.equals("restart")&&desc.equals(restart))found.add("restart");
+                }
+                return null;
+            }
+        },ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
+        if(!found.contains("set")||!found.contains("draw")||(typing&&!found.contains("restart")))return null;
+        ClassWriter writer=new ClassWriter(reader,ClassWriter.COMPUTE_MAXS);
+        reader.accept(new ClassVisitor(Opcodes.ASM9,writer){
+            @Override public MethodVisitor visitMethod(int access,String method,String desc,String sig,String[] ex){
+                MethodVisitor v=super.visitMethod(access,method,desc,sig,ex);
+                if((access&(Opcodes.ACC_STATIC|Opcodes.ACC_ABSTRACT|Opcodes.ACC_NATIVE))!=0)return v;
+                final boolean setter=method.equals("setText")&&desc.equals(set);
+                final boolean drawing=method.equals("draw")&&desc.equals(DRAW);
+                final boolean restarting=typing&&method.equals("restart")&&desc.equals(restart);
+                if(!setter&&!drawing&&!restarting)return v;
+                return new MethodVisitor(Opcodes.ASM9,v){
+                    @Override public void visitCode(){
+                        super.visitCode();
+                        mv.visitVarInsn(Opcodes.ALOAD,0);
+                        if(setter){
+                            mv.visitVarInsn(Opcodes.ALOAD,1);
+                            if(typing)mv.visitVarInsn(Opcodes.ILOAD,2);else mv.visitInsn(Opcodes.ICONST_1);
+                            mv.visitInsn(typing?Opcodes.ICONST_1:Opcodes.ICONST_0);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","textraSet","(Ljava/lang/Object;Ljava/lang/String;ZZ)Ljava/lang/String;",false);
+                            mv.visitVarInsn(Opcodes.ASTORE,1);
+                        }else if(restarting){
+                            mv.visitVarInsn(Opcodes.ALOAD,1);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","textraRestart","(Ljava/lang/Object;Ljava/lang/CharSequence;)Ljava/lang/CharSequence;",false);
+                            mv.visitVarInsn(Opcodes.ASTORE,1);
+                        }else{
+                            mv.visitInsn(typing?Opcodes.ICONST_1:Opcodes.ICONST_0);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","textraDraw","(Ljava/lang/Object;Z)V",false);
+                        }
+                    }
+                };
+            }
+        },0);
+        return writer.toByteArray();
+    }
+
 }
 

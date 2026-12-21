@@ -21,6 +21,10 @@ with TemporaryDirectory() as d:
     assert b.segments('choice','assets/icons/map.png')==[]
     assert b.segments('choice','Alex')==[]
     assert b.lookup('choice','Hide')=='Ocultar'
+    assert b.lookup('choice','Fight')=='Luchar'
+    assert b.lookup('choice','Begin')=='Comenzar'
+    assert b.segments('choice','Hiro')==[]
+    assert b.lookup('dialogue','{NORMAL}{SPEED=1.2}Open the map/inventory.')=='{NORMAL}{SPEED=1.2}Abre el mapa/inventario.'
     src='[GREEN]The library is open; please come in.[]\nOpen the map/inventory.'
     assert b.lookup('dialogue',src)=='[GREEN]La biblioteca está abierta; por favor, entra.[]\nAbre el mapa/inventario.'
     long='The library is open; please come in. '*12+'This last sentence is separate.'

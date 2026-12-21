@@ -4,7 +4,7 @@ from memoria import Bank, CONTROL, pieces
 from regiones import UI
 from calidad_ja import (JP, literal, area_name, area_value, context_parts,
     reflow_context, join_visible, numeric_signature, quality_reason, truncated_ja)
-MARKUP=re.compile(r'(\[(?:#[0-9a-fA-F]{3,8}|[A-Za-z][A-Za-z0-9_]{0,39})?\]|\[\[)')
+MARKUP=re.compile(r'(\[(?:#[0-9a-fA-F]{3,8}|[A-Za-z][A-Za-z0-9_ ]{0,39}|[@+%][^\[\]\r\n]{0,80}|[*/~^_!\-])?\]|\[\[|\{[A-Za-z_][A-Za-z0-9_]*(?:=[^{}\r\n]{0,160})?\})')
 # Unlike script engines, the input at GlyphLayout is already presentation text.
 # Slash, semicolon, parentheses and percentage signs are ordinary prose here.
 UNSAFE=re.compile(r'[\\{}<>_@=|`\x00-\x1f]|(?:https?|file|data)://|\b[\w-]+\.(?:png|jpg|jpeg|webp|gif|ogg|mp3|wav|json|jar|class|java|xml|ttf|fnt|atlas|exe|dll)\b|\b(?:assets|resources|scripts)/[\w/-]+|\b(?:function\s+\w+\s*\(|(?:const|var|let)\s+\w+\s*=)',re.I)
@@ -15,7 +15,40 @@ JAVA_UI={**UI,'hide':'Ocultar','show':'Mostrar','auto':'Auto','skip':'Saltar',
     'stance':'Postura','stances':'Posturas','map':'Mapa','character':'Personaje',
     'adventure':'Aventura','story':'Historia','tutorial':'Tutorial','next':'Siguiente',
     'previous':'Anterior','accept':'Aceptar','decline':'Rechazar','damage':'Daño',
-    'defense':'Defensa','speed':'Velocidad','stats':'Estadísticas','retry':'Reintentar'}
+    'defense':'Defensa','speed':'Velocidad','stats':'Estadísticas','retry':'Reintentar',
+    'loading':'Cargando','begin':'Comenzar','progress':'Progreso','credits':'Créditos',
+    'done':'Listo','default':'Predeterminado','paladin':'Paladín','thief':'Ladrón',
+    'ranger':'Explorador','enchanter':'Encantador','feeble':'Débil','fragile':'Frágil',
+    'slow':'Lento','alert':'Alerta','arcane':'Arcano','likeable':'Agradable','strong':'Fuerte',
+    'stalwart':'Robusto','inept':'Inepto','oblivious':'Despistado','enchanted':'Encantado',
+    'unpleasant':'Desagradable','titanic':'Titánico','mighty':'Poderoso','powerful':'Potente',
+    'mystical':'Místico','durable':'Duradero','swift':'Veloz','mundane':'Común',
+    'uncouth':'Tosco','plain':'Sencillo','aware':'Consciente','aligned':'Alineado',
+    'magic':'Magia','perks':'Ventajas','reset':'Restablecer','apply':'Aplicar',
+    'balanced':'Equilibrado','block':'Bloquear','withdraw':'Retirarse','beg':'Suplicar',
+    'seduce':'Seducir','defensive':'Defensivo','advance':'Avanzar','guard':'Guardia',
+    'center':'Centro','stonewall':'Resistir','parry':'Parar','offensive':'Ofensivo','berserk':'Furioso',
+    'overrun':'Arrollar','footshot':'Tiro al pie','headshot':'Tiro a la cabeza','wristshot':'Tiro a la muñeca',
+    'steal':'Robar','blitz':'Ataque rápido','assault':'Asalto','vault':'Salto',
+    'rage':'Furia','enrage':'Enfurecer','haymaker':'Golpe fuerte','focus':'Concentración',
+    'counter':'Contraataque','riposte':'Réplica','disarm':'Desarmar','trip':'Derribar',
+    'kneeling':'De rodillas','uppercut':'Gancho','gesture':'Gesto','present':'Presentar',
+    'receive':'Recibir','stomp':'Pisar','brace':'Prepararse','stronger':'Más fuerte',
+    'harder':'Más duro','faster':'Más rápido','smarter':'Más inteligente','specialist':'Especialista',
+    'awakened':'Despierto','spellblade':'Espadachín mágico','archmage':'Archimago','versatile':'Versátil',
+    'forager':'Recolector','skilled':'Hábil','surveyor':'Explorador','stealthy':'Sigiloso',
+    'lockpick':'Ganzúa','scentless':'Sin olor','focused':'Concentrado','race':'Raza',
+    'lowlander':'Habitante de llanuras','highlander':'Montañés','hair':'Cabello','black':'Negro',
+    'brown':'Marrón','red':'Rojo','blonde':'Rubio','pink':'Rosa','silver':'Plateado','mix':'Mezcla',
+    'eyes':'Ojos','blue':'Azul','teal':'Verde azulado','golden':'Dorado','lips':'Labios',
+    'thin':'Fino','full':'Lleno','round':'Redondo','cute':'Lindo','tiny':'Diminuto','small':'Pequeño',
+    'average':'Medio','chest':'Pecho','flat':'Plano','little':'Pequeño','style':'Estilo',
+    'masculine':'Masculino','feminine':'Femenino','androgynous':'Andrógino',
+    'avoid':'Evitar','fight':'Luchar','fail':'Fallar','werewolf':'Hombre lobo','stable':'Estable',
+    'surefooted':'Paso firme','pet':'Acariciar','requirements':'Requisitos','class':'Clase',
+    'name':'Nombre','difficulty':'Dificultad','description':'Descripción','select':'Seleccionar',
+    'build':'Construcción','create':'Crear','start':'Empezar','pause':'Pausa',
+    'continue':'Continuar','return':'Regresar','defeat':'Derrota','victory':'Victoria'}
 def java_plain(s):
     return ((len(s)>=2 or literal(s)) and len(s)<=420 and not UNSAFE.search(s)
             and bool(re.search(r'[A-Za-zÀ-ÿぁ-ヿ一-鿿]',s)))

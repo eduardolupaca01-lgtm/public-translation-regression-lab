@@ -3,6 +3,8 @@ import base64,hashlib,json,re,stat,zipfile
 from pathlib import Path
 GLYPH='com/badlogic/gdx/graphics/g2d/GlyphLayout'
 LABEL='com/badlogic/gdx/scenes/scene2d/ui/Label'
+TYPING='com/github/tommyettinger/textra/TypingLabel'
+TEXTRA='com/github/tommyettinger/textra/TextraLabel'
 MAX_CLASSES=4<<20
 def ordinary(p):
     try:
@@ -30,7 +32,7 @@ def read_member(z,name,cap):
     except (KeyError,RuntimeError,OSError,zipfile.BadZipFile,NotImplementedError):return None
 def identity(stem):return re.sub(r'[^a-z0-9]','',stem.lower())
 def inspect_game(game):
-    jars=[];mains=[];witnesses={GLYPH:[],LABEL:[]}
+    jars=[];mains=[];witnesses={n:[] for n in (GLYPH,LABEL,TYPING,TEXTRA)}
     for p in entries(game):
         try:
             with zipfile.ZipFile(p) as z:

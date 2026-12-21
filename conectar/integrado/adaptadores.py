@@ -10,7 +10,7 @@ from calidad_ja import CHOICE_JA,COUNTERS_JA,target_noise
 from bakin_dic import DictionarySession
 from bakin_inicio import Activation, recognize, runtime_manifest
 from bakin_espacio import cleanup
-from java_probe import inspect_game,manifest as java_manifest,catalog as java_catalog
+from java_probe import inspect_game,manifest as java_manifest,catalog as java_catalog,TYPING,TEXTRA
 from java_text import JavaBank
 def safe(path):
     s=path.lstat()
@@ -127,7 +127,7 @@ class Adapter:
             self.java_profile,why=inspect_game(self.game)
             if self.java_profile:
                 self.bridge=True
-                self.worker.update(state='waiting',reason='JAVA_ESPERANDO_REPRODUCTOR',engine_family='Java/libGDX',runtime_mode='contrato_glyph_layout',runtime_verified=False,catalog_status='esperando',java_jar=self.java_profile['main'].name)
+                self.worker.update(state='waiting',reason='JAVA_ESPERANDO_REPRODUCTOR',engine_family='Java/libGDX',runtime_mode='contrato_glyph_textra' if any(x in self.java_profile['verified'] for x in (TYPING,TEXTRA)) else 'contrato_glyph_layout',runtime_verified=False,catalog_status='esperando',java_jar=self.java_profile['main'].name)
                 return
             self.worker['java_probe']=why
         if self.slug=='JavaScript' and not (self.home/'package.json').exists() and not any(p.suffix.lower()=='.json' for p in candidates(self.home,self.slug)):
@@ -314,6 +314,8 @@ class Adapter:
                         self.waiting.add(k)
                         if self.java_profile and a[0]=='F':self.foreground.appendleft(k)
                         else:(self.foreground if a[0]=='F' else self.visible if visual else self.priority if a[0]=='P' or k in self.high_requested else self.layouts if self.slug=='Bakin' and item[0]=='layout' else self.urgent).append(k)
+                elif self.java_profile and len(a)==5 and a[0]=='TEXTRA' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(textra_visible=int(a[1]),textra_applied=int(a[2]),typing_applied=int(a[3]),textra_late=int(a[4]))
                 elif len(a)==2 and a[0] in ('A','SKIP','VA'):
                     k=int(a[1])
                     if k not in self.issued:continue
