@@ -2,7 +2,7 @@
 import hashlib,json,re,sqlite3
 from pathlib import Path
 from regiones import UI
-from calidad_ja import JP,literal,quality_reason,candidates,area_name,area_value,context_parts,reflow_context,fragment_input,fragment_output,repair_anchors,model_input,retry_input,repair_candidate,dialogue_cache,join_visible,numeric_signature,recovery_inputs,fallback_clauses
+from calidad_ja import JP,literal,quality_reason,candidates,area_name,area_value,context_parts,reflow_context,fragment_input,fragment_output,repair_anchors,model_input,retry_input,repair_candidate,dialogue_cache,join_visible,numeric_signature,recovery_inputs,fallback_clauses,truncated_ja
 CONTROL=re.compile(r'(\r\n|[\r\n]|\\n(?=$|[^A-Za-z0-9_\[])|\\(?:[a-zA-Z]{1,12}\[[0-9,+\- :]{1,36}\]|[.!|><^]|E(?![A-Za-z[]))|%\d*\$?[dsif]|\{[A-Za-z_]\w{0,32}\}|@[0-9]+(?=\r?\n))')
 SPEAKER=re.compile(r"^(?:\[([A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{1,35})\][ \t]*\r?\n|([A-Z][a-zA-Z'-]{1,20}(?: [A-Z][a-zA-Z'-]{1,20})?)(?:\s*:\s+|\s+\(\s*))")
 BAD=re.compile(r'[\\/\[\]{}$%<>_@#=|;^\x60\x00-\x1f]|\w+\.\w{2,5}\b|[A-Za-z0-9_]\(|\b(?:https?|data|file):|\b(?:function|var|const|let|return|import|class|eval|goto|switch|call|script|cmd)\s+[a-zA-Z_]\w*',re.I)
@@ -153,7 +153,7 @@ class Bank:
         if CONTROL.findall(text)!=CONTROL.findall(value):return text
         if any(text.count(n)!=value.count(n) for n in re.findall(r"\b[A-Z][a-z]{2,}\b",text) if n.casefold() in self.names):return text
         if role=='choice' and len(value)>max(24,int(len(text)*(4 if JP.search(text) else 1.65))):return text
-        if role=='dialogue' and len(value)>max(35,int(len(text)*(4 if JP.search(text) else 1.65))):return text
+        if role=='dialogue' and (len(value)>max(35,int(len(text)*(4 if JP.search(text) else 1.65))) or truncated_ja(text,value,role)):return text
         return value
     def close(self):self.db.close()
 

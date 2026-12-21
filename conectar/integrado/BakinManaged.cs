@@ -105,7 +105,7 @@ namespace IA.Bakin {
     readonly ConcurrentDictionary<string,byte> drawQueued=new ConcurrentDictionary<string,byte>(StringComparer.Ordinal);
     readonly HashSet<string> entryPreKeys=new HashSet<string>(StringComparer.Ordinal);
     readonly HashSet<string> drawNoFit=new HashSet<string>(StringComparer.Ordinal);
-    int drawRequests, drawDynamic;
+    int drawRequests, drawDynamic, drawCounterParts, drawStatus, shortCacheBlocked, shortAnswersBlocked;
     readonly Dictionary<string,string> startupChoices=new Dictionary<string,string>(StringComparer.Ordinal);
     readonly Dictionary<string,string> startupLabels=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> startupOutputs=new HashSet<string>(StringComparer.Ordinal);
@@ -144,7 +144,43 @@ namespace IA.Bakin {
         return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes((JaFragment(role,text)?"n3/opus-4.8-dialogue/":"n3/opus-4.6/")+role+"\0"+text))).Replace("-","").ToLowerInvariant();
       }
     }
-    string FixedNumeric(string src){
+    static readonly System.Text.RegularExpressions.Regex CoverageControls=new System.Text.RegularExpressions.Regex(@"\\[A-Za-z]{1,12}\[[^\]\r\n]{0,120}\]|\\[A-Za-z]|<[^<>\r\n]{1,120}>|\{[^{}\r\n]{1,120}\}");
+    static readonly System.Text.RegularExpressions.Regex CoverageJA=new System.Text.RegularExpressions.Regex(@"[ぁ-ヿ㐀-鿿豈-﫿ｦ-ﾟ々〆]");
+    static readonly System.Text.RegularExpressions.Regex CoverageWords=new System.Text.RegularExpressions.Regex(@"[A-Za-zÀ-ÖØ-öø-ÿ]+");
+    internal static bool Truncated(string role,string src,string dst){
+      if(role=="name"||!Japanese(src)||String.IsNullOrEmpty(dst)||src==dst)return false;
+      string raw=CoverageControls.Replace(src,""),target=CoverageControls.Replace(dst,"");
+      int count=CoverageJA.Matches(raw).Count-CoverageJA.Matches(target).Count;
+      if(count<12)return false;
+      var words=CoverageWords.Matches(target);
+      string greeting=String.Join(" ",words.Cast<System.Text.RegularExpressions.Match>().Select(m=>m.Value).ToArray());
+      return count>=12&&System.Text.RegularExpressions.Regex.IsMatch(greeting,@"^(?:hola|s[ií]|no|gracias|adi[oó]s|vale|bien|buenos d[ií]as|buenas (?:tardes|noches))$",System.Text.RegularExpressions.RegexOptions.IgnoreCase)||
+        count>=18&&words.Count<=2||count>=32&&words.Count<=3||count>=52&&words.Count<=5;
+    }
+    static readonly System.Text.RegularExpressions.Regex StatPattern=new System.Text.RegularExpressions.Regex(@"^([ぁ-ヿ一-鿿々〆ヶー・][ぁ-ヿ一-鿿々〆ヶー・ ]{1,39})\s*:\s*([+-]?[0-9]+(?:[.,][0-9]+)?%?)$");
+    static readonly System.Text.RegularExpressions.Regex NumberPattern=new System.Text.RegularExpressions.Regex(@"^[+-]?[0-9０-９]+$");
+    static string StatLabel(string src){
+      if(String.IsNullOrWhiteSpace(src)||src.Length>80)return null;
+      var m=StatPattern.Match(src.Trim().Normalize(NormalizationForm.FormKC));return m.Success?m.Groups[1].Value.Trim():null;
+    }
+    string ComposeStat(string src,string dst){
+      if(String.IsNullOrEmpty(dst)||Japanese(dst)||!PlainCache(dst))return src;
+      var m=StatPattern.Match(src.Trim().Normalize(NormalizationForm.FormKC));
+      return m.Success?src.Replace(src.Trim(),dst.Trim().TrimEnd(':')+": "+m.Groups[2].Value):src;
+    }
+    // Una unidad separada de un número es texto de interfaz, no un kanji aislado
+    // de diálogo. Solo usar la pareja adyacente y preservar el número.
+    public string CounterPart(string previous,string src,bool compact){
+      if(String.IsNullOrWhiteSpace(previous)||String.IsNullOrWhiteSpace(src)||!NumberPattern.IsMatch(previous.Trim()))return src;
+      long n;string unit=src.Trim().Normalize(NormalizationForm.FormKC),dst;
+      if(!Int64.TryParse(previous.Trim().Normalize(NormalizationForm.FormKC),out n)||
+        !((n==1||n==-1)?counterOne:counterMany).TryGetValue(unit,out dst))return src;
+      if(compact){if(unit=="人")dst="pers.";else if(unit=="回")dst="v.";}
+      return src.Replace(src.Trim()," "+dst);
+    }
+    [ThreadStatic] static string lastDrawNumber;
+    [ThreadStatic] static long lastDrawNumberTime;
+    public string FixedNumeric(string src){
       if(String.IsNullOrWhiteSpace(src)||src.Length>80||!PlainCache(src))return src;
       string label=src.Trim(),norm=label.Normalize(NormalizationForm.FormKC),dst;
       var m=System.Text.RegularExpressions.Regex.Match(norm,@"^([+-]?[0-9]+)\s*([ぁ-ヿ一-鿿]+)$");
@@ -152,6 +188,9 @@ namespace IA.Bakin {
       if(m.Success&&Int64.TryParse(m.Groups[1].Value,out n)&&
          ((n==1||n==-1)?counterOne:counterMany).TryGetValue(m.Groups[2].Value,out dst))
         return src.Replace(label,m.Groups[1].Value+" "+dst);
+      string key=StatLabel(src);
+      if(key!=null&&(startupLabels.TryGetValue(key,out dst)||drawResolved.TryGetValue(key,out dst)))
+        return ComposeStat(src,dst);
       m=System.Text.RegularExpressions.Regex.Match(norm,@"^([^:]+):\s*([+-]?[0-9]+(?:[.,][0-9]+)?%?)$");
       if(m.Success&&startupLabels.TryGetValue(m.Groups[1].Value.Trim(),out dst)&&!Japanese(dst))
         return src.Replace(label,dst+": "+m.Groups[2].Value);
@@ -209,10 +248,10 @@ namespace IA.Bakin {
       if((role=="choice"||role=="layout"||role=="glossary")&&startupChoices.TryGetValue(src.Trim(),out dst))return src.Replace(src.Trim(),dst);
       if(role!="name"&&Japanese(src)&&startupLabels.TryGetValue(src.Trim(),out dst)&&!Japanese(dst))
         return src.Trim()==src?dst:src.Replace(src.Trim(),dst);
-      if(exactTranslations.TryGetValue(exact,out dst))return dst;
+      if(exactTranslations.TryGetValue(exact,out dst)&&!Truncated(role,src,dst))return dst;
       if((!Japanese(src)&&exactOutputs.Contains(exact))||visualTerminal.Contains(key))return src;
       if(!PlainCache(src))return null;
-      if(visualTranslations.TryGetValue(key,out dst))return dst;
+      if(visualTranslations.TryGetValue(key,out dst)&&!Truncated(role,src,dst))return dst;
       if((!Japanese(src)&&visualOutputs.Contains(key))||visualTerminal.Contains(key))return src;
       if(!PlainCache(src))return null;
       if((role=="layout"||role=="glossary"||role=="choice"||role=="dialogue")&&startupLabels.TryGetValue(src.Trim(),out dst)){
@@ -225,11 +264,12 @@ namespace IA.Bakin {
       foreach(string r in roles){
         if(!startupHashes.TryGetValue(HashKey(r,src),out dst)&&
            (norm==src||!startupHashes.TryGetValue(HashKey(r,norm),out dst)))continue;
+        if(Truncated(role,src,dst)){shortCacheBlocked++;continue;}
         if(!PlainCache(dst)||dst.Length>Math.Max(50,src.Length*(System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]")?4:2)+16))continue;
         RememberVisual(role,src,dst);preCache++;return dst;
       }
       if(role!="name"&&!JaFragment(role,src)&&(visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)||
-         (Japanese(src)&&(visualTranslations.TryGetValue(VisualKey("name",src),out dst)||visualTranslations.TryGetValue(VisualKey("choice",src),out dst)||visualTranslations.TryGetValue(VisualKey("dialogue",src),out dst)))))return dst;
+         (Japanese(src)&&(visualTranslations.TryGetValue(VisualKey("name",src),out dst)||visualTranslations.TryGetValue(VisualKey("choice",src),out dst)||visualTranslations.TryGetValue(VisualKey("dialogue",src),out dst))))&&!Truncated(role,src,dst))return dst;
       return null;
     }
     // Entrada en la ruta de presentación ANTES del parser del motor.
@@ -296,12 +336,23 @@ namespace IA.Bakin {
     // Última ruta nativa de dibujo. Sin esperas, sin cambios de geometría ni de objetos de juego.
     // El diccionario de arranque se publica antes de instalar los hooks y nunca se modifica.
     public string DrawLiteral(string src){
-      if(!active||Faulted||String.IsNullOrWhiteSpace(src)||src.Length>160||!Japanese(src))return src;
+      if(!active||Faulted||String.IsNullOrWhiteSpace(src)||src.Length>160)return src;
       try{
         string label=src.Trim(),dst;
+        if(NumberPattern.IsMatch(label)){
+          lastDrawNumber=label;lastDrawNumberTime=Stopwatch.GetTimestamp();return src;
+        }
+        string prior=lastDrawNumber;long priorTime=lastDrawNumberTime;lastDrawNumber=null;
+        if(!Japanese(src))return src;
+        if(prior!=null&&(Stopwatch.GetTimestamp()-priorTime)*1000/Stopwatch.Frequency<=120){
+          string part=CounterPart(prior,src,true);
+          if(part!=src){Interlocked.Increment(ref drawCounterParts);Interlocked.Increment(ref drawApplied);return part;}
+        }
         string numeric=FixedNumeric(src);
-        if(numeric!=src){Interlocked.Increment(ref drawApplied);return numeric;}
-        if(drawResolved.TryGetValue(src,out dst)&&!Japanese(dst)){
+        if(numeric!=src){if(StatLabel(src)!=null)Interlocked.Increment(ref drawStatus);Interlocked.Increment(ref drawApplied);return numeric;}
+        string stat=StatLabel(src);
+        if(stat!=null){ObserveDraw(stat);return src;}
+        if(drawResolved.TryGetValue(src,out dst)&&!Japanese(dst)&&!Truncated("layout",src,dst)){
           Interlocked.Increment(ref drawApplied);Interlocked.Increment(ref drawDynamic);return dst;
         }
         if(startupLabels.TryGetValue(label,out dst)&&!Japanese(dst)){
@@ -333,6 +384,15 @@ namespace IA.Bakin {
         string fragment=FixedFragments(role,src);
         if(fragment!=src&&!Japanese(fragment)){if(preUIKeys.Add("mixed:"+src))dynamicApplied++;return fragment;}
         string dst=Cached(role,src);
+        if(dst==null&&role=="layout"){
+          string stat=StatLabel(src);
+          if(stat!=null){
+            var report=new StringBuilder();string tr=VisualText(role,stat,report);
+            if(report.Length>0){Send(report);dynamicRequests++;}
+            if(tr!=null){string composed=ComposeStat(src,tr);if(composed!=src)return composed;}
+            return src;
+          }
+        }
         if(dst==null&&Japanese(src)){
           var b=new StringBuilder();dst=VisualText(role,src,b);
           if(b.Length>0){Send(b);dynamicRequests++;}
@@ -361,6 +421,7 @@ namespace IA.Bakin {
     }
     void PresentStats(StringBuilder b){
       b.Append("DRAW\t").Append(drawApplied).Append('\t').Append(drawRequests).Append('\t').Append(drawDynamic).Append('\t').Append(drawNoFit.Count).Append('\n');
+      b.Append("QUALITY\t").Append(shortCacheBlocked).Append('\t').Append(shortAnswersBlocked).Append('\t').Append(drawCounterParts).Append('\t').Append(drawStatus).Append('\n');
       b.Append("DYNAMIC\t").Append(aliases).Append('\t').Append(dynamicRequests).Append('\t').Append(dynamicApplied).Append('\t').Append(namesApplied).Append('\n');
       b.Append("PRE\t").Append(preMessages).Append('\t').Append(preChoices).Append('\t').Append(preUI).Append('\t').Append(preMiss).Append('\t').Append(preTimeout).Append('\t').Append(preCache).Append('\t').Append(preRuns).Append('\n');
     }
@@ -368,7 +429,7 @@ namespace IA.Bakin {
     static string Normal(string text){return System.Text.RegularExpressions.Regex.Replace(text.Replace('“','"').Replace('”','"').Replace('’','\''),@"\s+"," ").Trim();}
     static string VisualKey(string role,string text){return role+"\0"+Normal(text);}
     void RememberVisual(string role,string src,string dst){
-      if(visualTranslations.Count>60000)return;
+      if(visualTranslations.Count>60000||Truncated(role,src,dst))return;
       exactTranslations[role+"\0"+src]=dst;exactOutputs.Add(role+"\0"+dst);
       visualTranslations[VisualKey(role,src)]=dst;
       if(!Japanese(dst)){
@@ -381,7 +442,7 @@ namespace IA.Bakin {
       if(String.IsNullOrWhiteSpace(src)||src.Length>2400)return null;
       string key=VisualKey(role,src),dst;
       dst=Cached(role,src);if(dst!=null)return dst==src?null:dst;
-      if(!JaFragment(role,src)&&(role=="layout"||role=="choice"||role=="dialogue")&&(layoutTranslations.TryGetValue(src,out dst)||visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst)))return dst;
+      if(!JaFragment(role,src)&&(role=="layout"||role=="choice"||role=="dialogue")&&(layoutTranslations.TryGetValue(src,out dst)||visualTranslations.TryGetValue(VisualKey("layout",src),out dst)||visualTranslations.TryGetValue(VisualKey("glossary",src),out dst))&&!Truncated(role,src,dst))return dst;
       if((!Japanese(src)&&visualOutputs.Contains(key))||visualRequests.Count>=60000||!visualRequests.Add(key))return null;
       int id=Interlocked.Increment(ref sequence);
       fields.Add(id,new Campo{Id=id,Kind=role,Source=src,Visual=true});
@@ -663,7 +724,7 @@ namespace IA.Bakin {
         }
     }
     bool Valid(Campo f,string dst){
-        if(bloqueados.Contains(f.Slot)||String.IsNullOrWhiteSpace(dst)||dst.Length>4800||dst.IndexOf('\0')>=0||dst==f.Source||dst=="CANCEL_BRANCH")return false;
+        if(bloqueados.Contains(f.Slot)||Truncated(f.Kind,f.Source,dst)||String.IsNullOrWhiteSpace(dst)||dst.Length>4800||dst.IndexOf('\0')>=0||dst==f.Source||dst=="CANCEL_BRANCH")return false;
         if(f.Direct!=null){
           Dictionary<FieldInfo,Campo> ds;Campo current;
           return directSeen.TryGetValue(f.Slot,out ds)&&ds.TryGetValue(f.Direct,out current)&&Object.ReferenceEquals(current,f)&&(f.Kind=="layout"||f.Kind=="glossary"||f.Kind=="description")&&f.Direct.FieldType==typeof(string)&&(string)f.Direct.GetValue(f.Slot)==f.Source;
@@ -704,6 +765,7 @@ namespace IA.Bakin {
                   string src=Dec(a[1]),dst=Dec(a[2]);
                   if(src!=c.Source||String.IsNullOrWhiteSpace(dst)||dst.Length>4800||dst.IndexOf('\0')>=0)continue;
                   c.Answered=true;
+                  if(Truncated(c.Kind,src,dst)){shortAnswersBlocked++;if(!c.Visual)b.Append("SKIP\t").Append(id).Append('\n');continue;}
                   if(dst==src){if(c.Visual){visualTerminal.Add(PlainCache(src)?VisualKey(c.Kind,src):c.Kind+"\0"+src);b.Append("VA\t").Append(id).Append('\n');}continue;}
                   RememberVisual(c.Kind=="description"?"layout":c.Kind,src,dst);
                   if(c.Visual){c.Last=dst;b.Append("VA\t").Append(id).Append('\n');continue;}
@@ -792,15 +854,20 @@ namespace IA.Bakin {
     static void RenderedParts(object entry,Puente p){
       try{
         var parts=Read(entry,"parts") as IList;if(parts==null||parts.Count>128)return;
+        string previous=null;
         foreach(object part in parts){
-          if(Flag(part,"isIcon")||Flag(part,"wait")||!String.IsNullOrEmpty(Read(part,"command") as string)||!String.IsNullOrEmpty(Read(part,"ruby") as string))continue;
-          var f=part.GetType().GetField("text",All);if(f==null||f.FieldType!=typeof(string)||f.IsInitOnly)continue;
-          string src=f.GetValue(part) as string;
+          if(Flag(part,"isIcon")||Flag(part,"wait")||!String.IsNullOrEmpty(Read(part,"command") as string)||!String.IsNullOrEmpty(Read(part,"ruby") as string)){previous=null;continue;}
+          var f=part.GetType().GetField("text",All);if(f==null||f.FieldType!=typeof(string)||f.IsInitOnly){previous=null;continue;}
+          string src=f.GetValue(part) as string,prior=previous;previous=src;
           if(String.IsNullOrWhiteSpace(src)||src.Length>2400||src.IndexOfAny(new[]{'\\','[',']','{','}','<','>','\0','\n','\r'})>=0||!System.Text.RegularExpressions.Regex.IsMatch(src,@"[ぁ-ヿ一-鿿]"))continue;
           // Para evitar aplicar texto tarde o romper ajuste, aquí solo fragmentos
           // bilingües ya generados y términos exactos genéricos.
-          if(!System.Text.RegularExpressions.Regex.IsMatch(src,@"[A-Za-zÀ-ÿ]")&&src!="主人公")continue;
-          string dst=p.DynamicUI("dialogue",src);
+          string dst=p.CounterPart(prior,src,false);
+          if(dst==src)dst=p.FixedNumeric(src);
+          if(dst==src){
+            if(!System.Text.RegularExpressions.Regex.IsMatch(src,@"[A-Za-zÀ-ÿ]")&&src!="主人公")continue;
+            dst=p.DynamicUI("dialogue",src);
+          }
           if(dst==src||String.IsNullOrWhiteSpace(dst)||dst.IndexOfAny(new[]{'\r','\n'})>=0||dst.Length>Math.Max(50,src.Length*4))continue;
           var speed=part.GetType().GetField("speed",All);
           if(speed!=null&&!speed.IsInitOnly&&speed.FieldType==typeof(float)){
@@ -847,18 +914,30 @@ namespace IA.Bakin {
         var rows=colors.GetValue(c) as IList;object replacement=null;string dst;
         if(rows!=null&&rows.Count>0){
           if(rows.Count>64||rows.IsReadOnly)return;
-          var original=new StringBuilder();var translated=new StringBuilder();
+          var original=new StringBuilder();var translated=new StringBuilder();string previous=null;
           var list=Activator.CreateInstance(rows.GetType()) as IList;if(list==null||list.IsReadOnly)return;
           foreach(object row in rows){
             string part=Prop(row,"Item1") as string;if(part==null)return;
-            original.Append(part);string tr=p.DynamicUI(role,part);translated.Append(tr);
+            original.Append(part);string tr=role=="layout"?p.CounterPart(previous,part,false):part;
+            if(tr==part)tr=p.DynamicUI(role,part);translated.Append(tr);previous=part;
             list.Add(tr==part?row:Activator.CreateInstance(row.GetType(),tr,Prop(row,"Item2")));
           }
           if(original.ToString()!=src){
             // Algunas versiones conservan marcadores en DrawText y filas ya
             // evaluadas. Solo tocar valores de configuración exactos.
             string config=p.FixedConfig(src);
-            if(config==src)return;
+            if(config==src){
+              if(role!="layout"||!Flag(c,"HasVariable"))return;
+              list.Clear();previous=null;bool changed=false;
+              foreach(object row in rows){
+                string part=Prop(row,"Item1") as string,tr=p.CounterPart(previous,part,false);previous=part;
+                if(tr==part)tr=p.FixedNumeric(part);
+                if(tr!=part)changed=true;
+                list.Add(tr==part?row:Activator.CreateInstance(row.GetType(),tr,Prop(row,"Item2")));
+              }
+              if(changed)colors.SetValue(c,list);
+              return;
+            }
             list.Clear();
             foreach(object row in rows){
               string part=Prop(row,"Item1") as string,tr=p.FixedConfig(part);
@@ -1027,7 +1106,7 @@ namespace IA.Bakin {
         if(Plain(src)==null)return;
         Seen(role,src);
         string dst=lookup(role,src);
-        if(Plain(dst)==null||Norm(dst)==Norm(src))return;
+        if(Plain(dst)==null||Norm(dst)==Norm(src)||Puente.Truncated(role,src,dst))return;
         int capacity=lines.Count;
         bool simple=parts.Count==textParts.Count;
         if(role=="dialogue"&&simple){

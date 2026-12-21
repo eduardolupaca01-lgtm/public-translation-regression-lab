@@ -3,7 +3,7 @@ import re,json
 from pathlib import Path
 from memoria import Bank,JP,SPEAKER
 from regiones import UI
-from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value, context_parts, reflow_context, fragment_input, fragment_output, repair_anchors, model_input, retry_input, repair_candidate, dialogue_cache, annotated_names, join_visible, numeric_signature, LINEBREAK
+from calidad_ja import LABELS_JA, literal, quality_reason, candidates, PLACES, area_name, area_value, context_parts, reflow_context, fragment_input, fragment_output, repair_anchors, model_input, retry_input, repair_candidate, dialogue_cache, annotated_names, join_visible, numeric_signature, LINEBREAK,status_label,status_value,truncated_ja
 
 LABELS={**UI,**{
  'config':'Ajustes','credits':'Créditos','locations':'Lugares','tasks':'Tareas','profiles':'Perfiles','history':'Historial',
@@ -222,6 +222,8 @@ class BakinBank(Bank):
         if literal(text,role):return [(role,text)]
         area=area_name(text,role)
         if area:return [(role,area)]
+        label=status_label(text,role)
+        if label:return [(role,label)]
         if role=='name':return [(role,text)] if 0<len(text)<=80 and JP.search(text) else []
         if role not in ('choice','dialogue','layout','glossary') or not 0<len(text)<=2400:return []
         if text.casefold() in ('no','normal') or not text.strip():return []
@@ -301,6 +303,8 @@ class BakinBank(Bank):
         if fixed:return self.prior(role,text) or fixed
         area=area_name(text,role)
         if area:return area_value(text,self.prior(role,area))
+        label=status_label(text,role)
+        if label:return status_value(text,self.prior(role,label),role)
         if role=='name':return self.prior(role,text) or text
         parts=split_text(text,role);keys=set(self.segments(role,text))
         if not parts:return text
@@ -321,5 +325,5 @@ class BakinBank(Bank):
         v=join_visible(out)
         if JP.search(text) and '主人公' in text:v=re.sub(r'(?<=Protagonista)(?=[¿¡A-Za-zÀ-ÿ])',', ',v)
         if [t for a,t in protected(text) if not a]!=[t for a,t in (protected(v) or []) if not a]:return text
-        if len(v)>expansion_limit(text,50,10) or len(v)>4800:return text
+        if len(v)>expansion_limit(text,50,10) or len(v)>4800 or truncated_ja(text,v,role):return text
         return v

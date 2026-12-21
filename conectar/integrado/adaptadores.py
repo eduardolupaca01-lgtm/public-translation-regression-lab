@@ -240,6 +240,8 @@ class Adapter:
                     self.worker.update(ahead_requests=int(a[1]),ahead_applied=int(a[2]),deferred_commands=int(a[3]),description_fields=int(a[4]),description_applied=int(a[5]),visible_early=int(a[6]))
                 elif self.slug=='Bakin' and len(a)==5 and a[0]=='DRAW' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(draw_applied=int(a[1]),draw_requests=int(a[2]),draw_dynamic_applied=int(a[3]),draw_fit_skipped=int(a[4]))
+                elif self.slug=='Bakin' and len(a)==5 and a[0]=='QUALITY' and all(v.isdigit() for v in a[1:]):
+                    self.worker.update(short_cache_blocked=int(a[1]),short_answers_blocked=int(a[2]),draw_counter_parts=int(a[3]),draw_status_values=int(a[4]))
                 elif self.slug=='Bakin' and len(a)==5 and a[0]=='DYNAMIC' and all(v.isdigit() for v in a[1:]):
                     self.worker.update(display_aliases=int(a[1]),dynamic_requests=int(a[2]),dynamic_applied=int(a[3]),names_applied=int(a[4]))
                 elif self.slug=='Bakin' and len(a)==8 and a[0]=='PRE' and all(v.isdigit() for v in a[1:]):

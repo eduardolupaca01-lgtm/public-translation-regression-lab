@@ -95,3 +95,32 @@ assert literal("進行度:1","layout")=="Progreso: 1"
 assert join_visible(["Texto",r"\n","siguiente"])==r"Texto\n siguiente"
 assert [v for a,v in protected(r"日本語\n日本語") if not a]==[v for a,v in protected(r"Español\n siguiente") if not a]
 assert CONTROL.findall(r"日本語\n日本語")==CONTROL.findall(r"Español\n siguiente")
+
+# Regresión de cobertura: el caché antiguo no puede esconder el mensaje completo.
+from calidad_ja import truncated_ja,status_label,status_value
+long_ja="明日は図書館で町の歴史を調べてから友達に会いに行きます。"
+complete="Mañana investigaré la historia del pueblo en la biblioteca y después iré a ver a mis amigos."
+assert quality_reason(long_ja,"Hola.","dialogue")=="IA_QUALITY_JA_TRUNCATED"
+assert native_quality_reason("ja",long_ja,"¡Hola!")=="IA_QUALITY_JA_TRUNCATED"
+assert truncated_ja(long_ja,"Sí.")
+assert not truncated_ja("こんにちは！","¡Hola!")
+assert not truncated_ja(long_ja,complete)
+assert not truncated_ja(r"\v[長い名前の変数]こんにちは！","¡Hola!")
+assert status_label("調査状況：２","layout")=="調査状況"
+assert status_label("調査状況：２","dialogue") is None
+assert status_value("調査状況：２","Estado de investigación","layout")=="Estado de investigación: 2"
+for cls in (Bank,BakinBank):
+    with tempfile.TemporaryDirectory() as tmp:
+        b=cls('.',tmp,'coverage',defaultdict(int))
+        b.db.execute("INSERT INTO traduccion VALUES (?,?)",(b.key("dialogue",long_ja),"Hola."))
+        b.db.commit()
+        assert b.prior("dialogue",long_ja) is None
+        assert b.lookup("dialogue",long_ja)==long_ja
+        b.known["dialogue",long_ja]=complete
+        assert b.lookup("dialogue",long_ja)==complete
+        if cls is BakinBank:
+            b.known["layout","調査状況"]="Estado de investigación"
+            assert b.segments("layout","調査状況:2")==[("layout","調査状況")]
+            assert b.lookup("layout","調査状況:3")=="Estado de investigación: 3"
+        b.close()
+print("REGRESION_COBERTURA_MEMORIA_Y_CONTADORES_OK",flush=True)

@@ -45,6 +45,17 @@ def counter_value(text):
     num=unicodedata.normalize('NFKC',m[1]);unit=COUNTERS_JA[m[2]][0 if abs(int(num))==1 else 1]
     return num+' '+unit
 
+STATUS_RE=re.compile(r'([ぁ-ヿ一-鿿々〆ヶー・][ぁ-ヿ一-鿿々〆ヶー・ 　]{1,39})[ 　]*[:：][ 　]*([+-]?[0-9０-９]+(?:[.,．，][0-9０-９]+)?[%％]?)')
+def status_label(text,role):
+    if role not in ('choice','layout','glossary'):return None
+    m=STATUS_RE.fullmatch(text.strip())
+    return m[1].rstrip() if m else None
+
+def status_value(text,translated,role):
+    m=STATUS_RE.fullmatch(text.strip()) if status_label(text,role) else None
+    if not m or not translated or JP.search(translated) or re.search(r'[\\\[\]{}<>%$@=|\r\n]',translated):return text
+    return text[:len(text)-len(text.lstrip())]+translated.strip().rstrip(':')+': '+unicodedata.normalize('NFKC',m[2])+text[len(text.rstrip()):]
+
 def area_name(text,role):
     if role not in ('choice','layout','glossary'):return None
     m=AREA.fullmatch(text.strip())
@@ -74,9 +85,27 @@ def literal(text, role=''):
             v=re.sub(r'[ぁ-ヿ一-鿿々〆ヶー]+',lambda m:LABELS_JA[m.group()],s)
     return text[:len(text)-len(text.lstrip())]+v+text[len(text.rstrip()):] if v else None
 
+# Control de cobertura: impedir que una frase extensa se convierta en un saludo
+# u otra respuesta mínima. No inferir equivalencia semántica por longitud sola.
+# Se ignoran los argumentos de comandos y los marcadores de presentación.
+_COVER_CONTROL=re.compile(r'\\[A-Za-z]{1,12}\[[^\]\r\n]{0,120}\]|\\[A-Za-z]|<[^<>\r\n]{1,120}>|\{[^{}\r\n]{1,120}\}')
+_COVER_SHORT=re.compile(r'^(?:hola|s[ií]|no|gracias|adi[oó]s|vale|bien|buenos d[ií]as|buenas (?:tardes|noches))$',re.I)
+def truncated_ja(src,dst,role=''):
+    if role=='name' or not isinstance(dst,str):return False
+    raw=_COVER_CONTROL.sub('',src)
+    target=_COVER_CONTROL.sub('',dst)
+    count=len(JP.findall(raw))-len(JP.findall(target))
+    words=re.findall(r'[A-Za-zÀ-ÖØ-öø-ÿ]+',target)
+    greeting=' '.join(words)
+    return (count>=12 and bool(_COVER_SHORT.fullmatch(greeting))
+            or count>=18 and len(words)<=2
+            or count>=32 and len(words)<=3
+            or count>=52 and len(words)<=5)
+
 def quality_reason(src,dst,role=''):
     if not isinstance(dst,str) or not JP.search(src) or role=='name':return None
     if JP.search(dst):return 'IA_QUALITY_JAPANESE_RESIDUAL'
+    if truncated_ja(src,dst,role):return 'IA_QUALITY_JA_TRUNCATED'
     if STAGE_ONLY.fullmatch(dst) and not STAGE_JA.search(src):return 'IA_QUALITY_JA_STAGE_CHAIN'
     if re.search(r'\bD[uú]nedain\b',dst,re.I) and not re.search(r'ド[ゥウュ]ー?ネダ[イィ]ン|D[uú]nedain',src,re.I):return 'IA_QUALITY_JA_INVENTED_ENTITY'
     for anchor,*required in ANCHORS:

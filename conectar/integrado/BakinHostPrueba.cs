@@ -148,13 +148,26 @@ namespace PruebaHost {
            draw.DrawString(@"\v[夜]",22);if(draw.last!=@"\v[夜]")return 29;
            draw.DrawString("0回",23);if(draw.last!="0 veces"||draw.color!=23)return 31;
            draw.DrawString("１人",24);if(draw.last!="1 persona"||draw.color!=24)return 32;
+           draw.DrawString("0",23);draw.DrawString("回",23);if(draw.last!=" v."||draw.color!=23)return 34;
+           draw.DrawString("1",24);draw.DrawString("人",24);if(draw.last!=" pers."||draw.color!=24)return 35;
+           draw.DrawString("otra etiqueta",24);draw.DrawString("回",24);if(draw.last!="回")return 36;
+           var counters=new Yukar.Engine.SpecialTextRenderer();counters.renderContent.HasVariable=true;
+           counters.renderContent.DrawText="0回";counters.renderContent.DrawTextParams.Add(Tuple.Create("0",123));counters.renderContent.DrawTextParams.Add(Tuple.Create("回",456));
+           counters.InitializeText();
+           if(counters.cached!="0 veces"||((Tuple<string,int>)counters.renderContent.DrawTextParams[1]).Item2!=456)return 37;
            bool late=false;
            for(int k=0;k<140;k++){
-             draw.DrawString("調査状況",25);g.taskManager.Update();
-             if(draw.last=="Estado de investigación"&&draw.color==25){late=true;break;}
+             draw.DrawString("調査状況:2",25);g.taskManager.Update();
+             if(draw.last=="Estado de investigación: 2"&&draw.color==25){late=true;break;}
              Thread.Sleep(20);
            }
            if(!late)return 33;
+           draw.DrawString("調査状況:3",25);if(draw.last!="Estado de investigación: 3")return 38;
+           string longJA="明日は図書館で町の歴史を調べてから友達に会いに行きます。";
+           reader.ReadMessage(longJA,null,400,1f,3,Guid.Empty,true);
+           if(reader.LastMessage=="Hola.")return 39;
+           if(reader.LastMessage!="Mañana investigaré la historia del pueblo en la biblioteca y después iré a ver a mis amigos.")return 40;
+           draw.DrawString("調査状況",25);if(draw.last!="Estado de investigación")return 41;
            string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
            if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,CONFIG,ENTRADA,PLACA,SALIDA,MODAL,DRAW0,DRAW1;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
            File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_EN_JA_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}
