@@ -1,9 +1,9 @@
 """Neutral structural, safety and layout regressions; no commercial game assets."""
-import collections,struct,tempfile,errno,shutil,subprocess,os
+import collections,struct,tempfile,errno,shutil,subprocess,os,zipfile,json
 from pathlib import Path
 from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands,database_role,translation_role
 from wolf_archive import obtain,apply_export,verify
-from wolf_launch import retry_start,session_lock
+from wolf_launch import retry_start,session_lock,startup_mode,is_owned_launch,SessionActive
 from wolf_bank import WolfBank
 from lz4.block import compress
 def u(n):return struct.pack('<I',n)
@@ -45,18 +45,41 @@ def packed_tests(d):
         called.append(1)
         data=stage/'Data';(data/'BasicData').mkdir(parents=True);(data/'MapData').mkdir()
         (data/'BasicData/CommonEvent.dat').write_bytes(common(144))
+        (data/'BasicData/CDataBase.dat').write_bytes(b'unsupported optional schema')
+        (data/'BasicData/CDataBase.project').write_bytes(b'new schema')
         (data/'MapData/Map001.mps').write_bytes(bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0')
     exported=obtain(host,side,game,reader,worker,fake)
     assert worker['archive_slots']==5 and len(called)==1
+    assert worker['archive_rejected_resources']==1 and worker['archive_critical_rejections']==0
+    assert worker['archive_checks'][0]['file']=='BasicData/CDataBase.dat'
     assert obtain(host,side,game,reader,worker,fake)==exported and len(called)==1
     private=side/'game';private.mkdir();shutil.copyfile(package,private/'Data.wolf')
     apply_export(host,private,exported)
     assert package.read_bytes()==b'DX\x08\0neutral' and not (private/'Data.wolf').exists()
     assert (private/'Data/BasicData/CommonEvent.dat').read_bytes()==common(144)
+    assert (private/'Data/BasicData/CDataBase.dat').read_bytes()==b'unsupported optional schema'
     # A damaged export must not be reused.
     (exported/'Data/BasicData/CommonEvent.dat').write_bytes(b'MODIFIED')
     try:obtain(host,side,game,reader,worker,fake);raise AssertionError('accepted damaged export')
     except ValueError:pass
+    # Extracted but invalid core resources must produce a bounded private sample.
+    shutil.rmtree(exported)
+    def broken(exe,stage,original):
+        fake(exe,stage,original)
+        data=stage/'Data'
+        (data/'BasicData/CommonEvent.dat').write_bytes(b'bad common')
+        (data/'unrelated.png').write_bytes(b'not collected')
+        (data/'save.dat').write_bytes(b'not collected')
+    try:obtain(host,side,game,reader,worker,broken);raise AssertionError('accepted broken core')
+    except ValueError as exc:assert str(exc)=='ARCHIVO_RECURSOS_NO_COMPATIBLES'
+    assert worker['archive_phase']=='validate_extracted'
+    assert worker['archive_critical_rejections']==1
+    assert worker['archive_probe']=='wolf-probe-v20.zip'
+    with zipfile.ZipFile(side/worker['archive_probe']) as z:
+        assert z.testzip() is None
+        assert set(z.namelist())=={'Data/BasicData/CommonEvent.dat','Data/BasicData/CDataBase.dat','Data/BasicData/CDataBase.project','Data/MapData/Map001.mps','informe.json'}
+        assert json.loads(z.read('informe.json'))['checks'][0]['critical']
+    assert package.read_bytes()==b'DX\x08\0neutral'
 def real_provider_smoke(d):
     provider=Path(__file__).with_name('UberWolfCli.exe').resolve()
     if os.name!='nt' or not provider.is_file():return
@@ -96,6 +119,29 @@ def start_tests(d):
         if len(locks)==1:raise PermissionError(errno.EACCES,'sharing')
     with session_lock(Path(d)/'neutral.lock',locking=lock,seconds=1):assert locks==[False,False]
     assert locks[-1] is True
+    assert startup_mode('auto',8532,12464)=='auto-30s'
+    assert startup_mode('auto',2000,12464)=='full'
+    assert startup_mode('auto',8001,0)=='auto-30s'
+    assert startup_mode('full',99999,123)=='full'
+    assert startup_mode('30s',1,0)=='30s'
+    sha='123456789abc'+'0'*52;worker=Path(d)/'IATraductora.exe'
+    class Proc:
+        def is_running(self):return True
+        def create_time(self):return 123.0
+        def exe(self):return str(worker)
+        def cmdline(self):return [str(worker),'Game.exe',sha,'WOLF RPG']
+    p=Proc();lookup=lambda pid:p
+    rec=dict(game_sha=sha[:12],mode='play',state='preparing',worker_pid=123,worker_started=123.)
+    assert is_owned_launch(rec,sha,worker,'Game.exe',lookup)
+    for wrong in ({'worker_started':100},{'mode':'warm'},{'state':'exited'},{'game_sha':'wrong'}):
+        assert not is_owned_launch({**rec,**wrong},sha,worker,'Game.exe',lookup)
+    assert not is_owned_launch(rec,sha,worker,'Other.exe',lookup)
+    assert not is_owned_launch(rec,sha,worker.with_name('Other.exe'),'Game.exe',lookup)
+    def busy(f,release):raise PermissionError(errno.EACCES,'sharing')
+    def already_active(n):raise SessionActive()
+    try:
+        with session_lock(Path(d)/'busy.lock',locking=busy,seconds=1,onretry=already_active):raise AssertionError('duplicate session')
+    except SessionActive:pass
 def run():
     with tempfile.TemporaryDirectory() as d:
         stats=collections.defaultdict(int);bank=WolfBank(d,d,'neutral',stats)
@@ -167,5 +213,5 @@ def run():
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
         packed_tests(d);start_tests(d);real_provider_smoke(d)
-    print('WOLF419_VARIABLE_ARCHIVE_PRIVATE_AND_START_RETRY_OK')
+    print('WOLF420_VARIABLE_ARCHIVE_VALIDATION_AND_START_POLICY_OK')
 if __name__=='__main__':run()

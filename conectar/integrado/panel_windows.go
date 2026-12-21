@@ -145,9 +145,9 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
-func cnRevision(i int)string{if i==17{return "nativo-v4.19"};return "nativo-v4.13"}
+func cnRevision(i int)string{if i==17{return "nativo-v4.20"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; completa la preparación antes de abrir (el primer inicio puede tardar). Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prepara los textos antes de abrir; los catálogos muy grandes tienen inicio acotado, con la cola restante para próximos inicios. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -424,6 +424,7 @@ func cnReport(ui *iaUI)string{
  switch{
  case missing:line("PENDIENTE","Faltan informes de esta sesión. Abre "+name+" IA.exe.")
  case session["state"]=="error"||w["state"]=="error":line("FALLO",fmt.Sprint("Revisar preparación. ",w["reason"]))
+ case i==17&&session["state"]=="preparing":line("PREPARANDO",fmt.Sprint("Sesión activa: textos pendientes=",w["pending"],". No es necesario volver a abrir el lanzador."))
  case w["state"]=="unsupported":line("INCOMPATIBLE",fmt.Sprint("Herramienta instalada, pero juego SIN TRADUCCIÓN. Sin sustitución segura. ",w["reason"]," ",w["archive_error"]))
  case session["state"]=="prepared":line("PREPARADO","Instalación lista para probar. La presentación en partida sigue sin verificar.")
  case l["native_replacements"]!=float64(0):line("NATIVO","El adaptador confirmó sustituciones de texto en el motor. Comprueba su presentación y ajuste dentro del juego.")
@@ -434,6 +435,7 @@ func cnReport(ui *iaUI)string{
  case l["resource_replacements"]!=float64(0):line("RECURSOS","Se verificaron textos en la copia privada. Falta comprobar la lectura de esos recursos por el juego.")
  default:line("PENDIENTE","Todavía no hay sustituciones confirmadas.")
  }
+ if i==17&&w["archive_probe"]=="wolf-probe-v20.zip"{line("MUESTRA","Diagnóstico local, no publicado: IA Traductora/.local/WOLF/wolf-probe-v20.zip. Compártelo solo si autorizas la revisión de sus recursos textuales.")}
  if !missing{
   line("RESUMEN",fmt.Sprint("En motor=",l["native_replacements"]," | opciones en motor=",l["native_choices"]," | en recursos=",l["resource_replacements"]," | OPUS=",o["translated"]," | memoria=",o["cached"]," | pendientes=",w["pending"]))
  }

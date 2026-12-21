@@ -5,6 +5,7 @@ from collections import deque,defaultdict
 from wolf_text import Resource, translation_role
 from wolf_bank import WolfBank, ACTOR
 from wolf_archive import archives, obtain, apply_export
+from wolf_launch import startup_mode
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
@@ -90,8 +91,12 @@ class Adapter:
                 value=mode.read_text('ascii').strip();self.wolf_ascii={'ascii':True,'unicode':False}.get(value,self.wolf_ascii)
             self.worker['accent_mode']='ascii-display' if self.wolf_ascii else 'auto-codec'
             policy=side/'wolf-preparation.txt'
-            self.wolf_full=not (policy.is_file() and safe(policy) and policy.stat().st_size<64 and policy.read_text('ascii').strip() in ('fast','30s'))
-            self.worker['startup_policy']='full' if self.wolf_full else '30s'
+            self.wolf_policy='auto'
+            if policy.is_file() and safe(policy) and policy.stat().st_size<64:
+                value=policy.read_text('ascii').strip()
+                if value in ('fast','30s','full'):self.wolf_policy=value
+            self.wolf_full=self.wolf_policy not in ('fast','30s')
+            self.worker['startup_policy']=self.wolf_policy
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.read_foreground=0;self.high_requested=set();self.urgent=deque();self.priority=deque();self.visible=deque();self.foreground=deque();self.foreground_ids=set();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
         self.bank=None;self.dictionary=None;self.activation=None;self.bakin_profile=None;self.bakin_rejection="";self.java_profile=None;self.java_scan=None;self.java_queued=set();self.java_audited=set()
@@ -521,6 +526,11 @@ class Adapter:
             if self.slug!='Bakin' and not self.java_profile:
                 if self.slug=='WOLF' and self.worker.get('last_error'):self.worker['previous_error']=self.worker['last_error'];self.worker.update(reason='',last_error='')
                 self.worker['state']='prefetch'
+            if self.slug=='WOLF':
+                self.worker['pending']=len(self.pending)
+                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0))
+                self.wolf_full=mode=='full';self.worker['startup_policy']=mode
+                self.s.persist(True)
             until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 30.0 if startup else 3.0);refresh=time.monotonic()+2
             while not self.s.done.is_set():
                 if self.bridge and not warm:

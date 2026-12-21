@@ -3,7 +3,8 @@ import ctypes,hashlib,json,os,sys,subprocess,threading,time,tempfile,msvcrt
 from pathlib import Path
 import psutil,win32gui,win32process
 from pantalla import Keys,Panel
-from wolf_launch import session_lock,retry_start,transient
+from wolf_launch import session_lock,retry_start,transient,SessionActive,is_owned_launch
+from wolf_preparation import PreparationWindow,focus_preparation
 from adaptadores import Adapter,digest,safe,atom,java_manifest
 root=Path(sys.executable).resolve().parent
 side=root.parent
@@ -36,7 +37,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.19' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.20' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -87,17 +88,24 @@ class Session:
         self.persist(True)
         if digest(game)!=sha:raise ValueError('CAMBIO')
         ad=Adapter(self,game,side,sha,exchange)
-        ad.prepare()
-        if warm:
-            ad.work(True)
-            self.session.update(state='prepared')
-            self.persist(True)
-            if self.worker['state']=='error':raise RuntimeError('PREPARACION')
-            return
-        if self.slug=='WOLF' and self.worker['state']!='unsupported':
+        status=None
+        if self.slug=='WOLF' and not warm:
             self.session['state']='preparing';self.persist(True)
-            ad.work(True,startup=True)
-            self.persist(True)
+            status=PreparationWindow(self)
+        try:
+            ad.prepare()
+            if warm:
+                ad.work(True)
+                self.session.update(state='prepared')
+                self.persist(True)
+                if self.worker['state']=='error':raise RuntimeError('PREPARACION')
+                return
+            if self.slug=='WOLF' and self.worker['state']!='unsupported':
+                self.session['state']='preparing';self.persist(True)
+                ad.work(True,startup=True)
+                self.persist(True)
+        finally:
+            if status:status.close()
         user.SetProcessDPIAware()
         keys=Keys();panel=Panel(keys,purple=True)
         env=os.environ.copy()
@@ -226,12 +234,18 @@ def main(args):
     def note(n):
         nonlocal attempts
         attempts=max(attempts,n)
+        if wolf and not warm:
+            try:old=json.loads((side/'session.json').read_text('utf8'))
+            except (OSError,ValueError):return
+            if is_owned_launch(old,sha,Path(sys.executable),nombre,psutil.Process):
+                focus_preparation(int(old['worker_pid']))
+                raise SessionActive()
     lockpath=side/'sesion.lock'
     try:
         with session_lock(lockpath,seconds=12 if wolf else 0,onretry=note):
             s=Session(perfil,sha)
             if wolf:
-                s.session['lock_retries']=attempts
+                s.session.update(lock_retries=attempts,worker_pid=os.getpid(),worker_started=psutil.Process().create_time(),mode='warm' if warm else 'play')
                 if not write('launch',{**s.common,'state':'acquired','attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'}):return 1
             try:
                 with tempfile.TemporaryDirectory(dir=None if perfil=='RPG Bakin' else side,prefix='ia-sesion-',ignore_cleanup_errors=True) as td:
@@ -240,6 +254,7 @@ def main(args):
                 s.error('INICIO',e);s.session.update(state='error');s.persist(True)
                 if wolf:write('launch',{**s.common,'state':'error','reason':s.worker['reason'],'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
                 return 1
+    except SessionActive:return 0
     except OSError as e:
         if not wolf:raise
         # A second click during a session must not overwrite the current worker
@@ -251,7 +266,7 @@ def main(args):
             if old.get('game_sha')==sha[:12] and old.get('state')=='running' and proc.create_time()>=old['started_unix']-3 and loc in ((game_dir/nombre).resolve(),(side/'juego'/nombre).resolve()):
                 return 0
         except (OSError,ValueError,KeyError,psutil.Error):pass
-        write('launch',{'revision':'nativo-v4.19','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
+        write('launch',{'revision':'nativo-v4.20','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
         return 1
     return 0
 if __name__=='__main__':
