@@ -168,6 +168,7 @@ namespace PruebaHost {
            if(reader.LastMessage=="Hola.")return 39;
            if(reader.LastMessage!="Mañana investigaré la historia del pueblo en la biblioteca y después iré a ver a mis amigos.")return 40;
            draw.DrawString("調査進行度",25);if(draw.last!="Avance de investigación")return 41;
+           draw.DrawString("探索進行度:2",25);if(draw.last!="Avance de exploración: 2")return 42;
            string hooks=File.ReadAllText(Path.Combine(folder,"bridge-hooks"));
            if(!hooks.Contains("OK:MENSAJE,OPCIONES,EVENTO,ETIQUETA,ESPECIAL,CONFIG,ENTRADA,PLACA,SALIDA,MODAL,DRAW0,DRAW1;FALLO:")||hooks.Split(new[]{";FALLO:"},StringSplitOptions.None)[1]!="")return 16;
            File.WriteAllText(Path.Combine(folder,"result"),"BAKIN_PRE_RENDER_EN_JA_MEMORIA_OPCIONES_Y_MODAL_SIN_TAREAS_OK");return 0;}

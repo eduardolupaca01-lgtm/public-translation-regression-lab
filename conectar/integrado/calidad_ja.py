@@ -26,6 +26,11 @@ LABELS_JA = {
     '公式ホームページ':'Página web oficial', '公式サイト':'Sitio web oficial',
     '主人公':'Protagonista', '侵食':'Erosión', '浸食':'Erosión', '侵蝕':'Erosión',
 }
+# Términos nominales de interfaz compositivos. Los compuestos conocidos
+# se forman por significado, nunca a partir de identificadores de un juego.
+_PROGRESS_NOUNS={'探索':'exploración','研究':'investigación','訓練':'entrenamiento',
+    '成長':'crecimiento','催淫':'excitación','催眠':'hipnosis'}
+LABELS_JA.update({term+'進行度':'Avance de '+noun for term,noun in _PROGRESS_NOUNS.items()})
 # Verbos ambiguos: como opción, no como texto narrativo ni nombre.
 CHOICE_JA={'やめる':'Cancelar','止める':'Cancelar','買う':'Comprar','売る':'Vender','逃げる':'Huir'}
 AREA = re.compile(r'エリア\[([^\[\]\\\r\n]{1,24})\]へ')
