@@ -36,8 +36,8 @@ def write(part,values):
 class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
-        self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.20' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.t0=time.monotonic();self.next=0;self.done=threading.Event();self.preparation_early=threading.Event()
+        self.common=dict(revision='nativo-v4.21' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -103,6 +103,12 @@ class Session:
             if self.slug=='WOLF' and self.worker['state']!='unsupported':
                 self.session['state']='preparing';self.persist(True)
                 ad.work(True,startup=True)
+                if ad.procgame!=game and self.worker['state'] not in ('error','unsupported'):
+                    from wolf_archive import legacy_aliases
+                    try:legacy_aliases(ad.wolf_source,ad.copy,side,self.worker)
+                    except (ValueError,OSError,UnicodeError) as exc:self.worker['legacy_path_error']=type(exc).__name__
+                if self.worker['state']=='unsupported':
+                    ad.procgame=game
                 self.persist(True)
         finally:
             if status:status.close()
@@ -266,7 +272,7 @@ def main(args):
             if old.get('game_sha')==sha[:12] and old.get('state')=='running' and proc.create_time()>=old['started_unix']-3 and loc in ((game_dir/nombre).resolve(),(side/'juego'/nombre).resolve()):
                 return 0
         except (OSError,ValueError,KeyError,psutil.Error):pass
-        write('launch',{'revision':'nativo-v4.20','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
+        write('launch',{'revision':'nativo-v4.21','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
         return 1
     return 0
 if __name__=='__main__':

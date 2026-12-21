@@ -316,7 +316,7 @@ class Adapter:
                     reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
         ordered={}
         # Un primer bloque de cada mapa antes de completar los guiones largos.
-        heads={}
+        heads={};labels={}
         for target,doc in self.docs.items():
             first=0
             for _,_,role,text in doc.slots:
@@ -325,11 +325,12 @@ class Adapter:
                 for k in keys:
                     if not self.bank.prior(*k):
                         if first<8:heads.setdefault(k,None);first+=1
+                        if self.slug=='WOLF' and k[0]=='choice':labels.setdefault(k,None)
                         ordered.setdefault(k,None)
                         if not self.slots[k] or self.slots[k][-1]!=target:self.slots[k].append(target)
             if not isinstance(doc,Visible):self.dirty.add(target)
         self.worker['indexed']=len(self.bank.known)
-        self.pending.extend(heads);self.pending.extend(k for k in ordered if k not in heads)
+        self.pending.extend(heads);self.pending.extend(k for k in labels if k not in heads);self.pending.extend(k for k in ordered if k not in heads and k not in labels)
         self.flush()
         if not self.pending and self.s.opus["cached"]:self.s.opus["state"]="memoria"
     def scan_java(self,limit=256):
@@ -528,7 +529,7 @@ class Adapter:
                 self.worker['state']='prefetch'
             if self.slug=='WOLF':
                 self.worker['pending']=len(self.pending)
-                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0))
+                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0)) if warm else self.worker.get('startup_policy','full')
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.s.persist(True)
             until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 30.0 if startup else 3.0);refresh=time.monotonic()+2
@@ -555,6 +556,8 @@ class Adapter:
                     # visible string arrives, process it without scanning first.
                     if not self.foreground and not self.visible:self.scan_java(256)
                     elif not warm and len(self.pending)<12:self.scan_java(16)
+                if warm and startup and self.slug=='WOLF' and self.s.preparation_early.is_set():
+                    self.worker['startup_policy']='manual-early';break
                 if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None)):break
                 ids=[]
                 for queue in (self.foreground,self.visible,self.priority,self.urgent,self.layouts):

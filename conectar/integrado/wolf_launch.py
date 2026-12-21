@@ -32,10 +32,8 @@ class SessionActive(Exception):
     """The lock belongs to a verified live launch of this same game."""
 
 def startup_mode(config,pending,variable_dialogues):
-    """Keep existing complete preparation for small catalogs and explicit full."""
+    """Prepare all verified texts unless the user explicitly chooses fast mode."""
     if config in ('30s','fast'):return '30s'
-    if config=='full':return 'full'
-    if pending>8000 or (variable_dialogues and pending>3000):return 'auto-30s'
     return 'full'
 
 def is_owned_launch(record,game_sha,worker_exe,game_name,lookup):

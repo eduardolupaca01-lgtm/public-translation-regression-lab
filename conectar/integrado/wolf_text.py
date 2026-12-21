@@ -181,6 +181,19 @@ def read_project(data,codec):
     require(r.p==len(data),'PROJECT_COLA');return types
 def database_role(table,field):
     field=unicodedata.normalize('NFKC',field).strip()
+    # Typed localization columns: English slot 2 is verified by the
+    # project's schema, not inferred from arbitrary strings or file paths.
+    if table=='ゲーム内テキスト':
+        if field=='Language2':return 'choice'
+        if re.fullmatch(r'説明[12]_Language2',field):return 'dialogue'
+    if table=='料理・特性テキスト':
+        if field=='商品名 言語2':return 'choice'
+        if field=='説明文 言語2':return 'dialogue'
+    if table=='名称テキスト' and field=='説明文 言語2':return 'dialogue'
+    if table=='客層' and field=='表示名-言語2':return 'choice'
+    if table=='店舗設備':
+        if field=='設備名称-英':return 'choice'
+        if field=='説明文-英':return 'dialogue'
     if table=='用語設定' and field.startswith(('[メニュー]','[ステータス]')):return 'choice'
     if table=='システム設定' and re.fullmatch(r'■特殊メニュー[A-Z]名称',field):return 'choice'
     if table=='曜日、時間帯' and re.fullmatch(r'曜日、時間帯[0-6]',field):return 'choice'
@@ -198,7 +211,7 @@ def database(body,project,codec,fmt,review):
     for table,fields in schema:
         require(r.u()==0xfffffffe,'DB_TIPO');r.u()
         ids=[r.u() for _ in range(r.count(512))]
-        require(len(ids)==len(fields),'DB_CAMPOS')
+        require(len(ids)==len(fields) or (not ids and fields==['']),'DB_CAMPOS')
         ss=[i for i,v in enumerate(ids) if v//1000==2];ii=[i for i,v in enumerate(ids) if v//1000==1]
         require(len(ss)+len(ii)==len(ids) and all([ids[i]%1000 for i in slots]==list(range(len(slots))) for slots in (ss,ii)),'DB_INDICES')
         for _ in range(r.count(200000)):

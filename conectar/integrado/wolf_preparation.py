@@ -26,18 +26,23 @@ class PreparationWindow:
         if self.stop.wait(.7):return
         try:
             cls=gui.WNDCLASS();cls.hInstance=api.GetModuleHandle(None)
-            cls.lpszClassName='IA_WOLF_Preparacion_v20'
+            cls.lpszClassName='IA_WOLF_Preparacion_v21'
             def proc(h,m,w,l):
                 if m==wc.WM_CLOSE:gui.ShowWindow(h,wc.SW_HIDE);return 0
+                if m==wc.WM_COMMAND and (w&0xffff)==1001:
+                    self.session.preparation_early.set();return 0
                 return gui.DefWindowProc(h,m,w,l)
             cls.lpfnWndProc=proc;gui.RegisterClass(cls)
-            width,height=450,170
+            width,height=475,210
             x=max(0,(api.GetSystemMetrics(0)-width)//2);y=max(0,(api.GetSystemMetrics(1)-height)//2)
             hwnd=gui.CreateWindow(cls.lpszClassName,TITLE,wc.WS_OVERLAPPED|wc.WS_CAPTION|wc.WS_SYSMENU|wc.WS_MINIMIZEBOX,
                                   x,y,width,height,0,0,cls.hInstance,None)
-            label=gui.CreateWindow('STATIC','Preparando recursos...',wc.WS_CHILD|wc.WS_VISIBLE|wc.SS_LEFT,
+            label=gui.CreateWindow('STATIC','Preparando recursos...',wc.WS_CHILD|wc.WS_VISIBLE,
                                    16,12,width-45,106,hwnd,0,cls.hInstance,None)
-            gui.SendMessage(label,wc.WM_SETFONT,gui.GetStockObject(wc.DEFAULT_GUI_FONT),1)
+            button=gui.CreateWindow('BUTTON','Jugar con lo preparado',wc.WS_CHILD|wc.WS_VISIBLE|wc.WS_DISABLED,
+                                    16,120,205,32,hwnd,1001,cls.hInstance,None)
+            # SS_LEFT and default GUI font constants differ between pywin32 builds.
+            self.session.session['preparation_ui_ready']=True
             gui.ShowWindow(hwnd,wc.SW_SHOW);gui.UpdateWindow(hwnd)
             while not self.stop.is_set():
                 gui.PumpWaitingMessages()
@@ -46,7 +51,8 @@ class PreparationWindow:
                     msg='Leyendo el paquete en una copia privada.\r\nNo se modificará tu juego original.'
                 elif w.get('indexed',0):
                     mode=w.get('startup_policy','auto')
-                    last='Abrirá con los textos preparados; los demás quedarán en memoria.' if mode in ('30s','auto-30s') else 'Preparando todos los textos antes de abrir.'
+                    gui.EnableWindow(button,not self.session.preparation_early.is_set())
+                    last='Abrirá con los textos preparados; los demás quedarán en memoria.' if mode in ('30s','manual-early') or self.session.preparation_early.is_set() else 'Preparando todos los textos antes de abrir.'
                     msg=f"OPUS y memoria: {o.get('translated',0)+o.get('cached',0)} textos\r\nPendientes: {w.get('pending',0)}\r\n{last}\r\nNo pulses nuevamente el lanzador."
                 else:msg='Comprobando la copia privada y leyendo los textos.\r\nNo pulses nuevamente el lanzador.'
                 gui.SetWindowText(label,msg)

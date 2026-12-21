@@ -2,7 +2,7 @@
 import collections,struct,tempfile,errno,shutil,subprocess,os,zipfile,json
 from pathlib import Path
 from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands,database_role,translation_role
-from wolf_archive import obtain,apply_export,verify
+from wolf_archive import obtain,apply_export,verify,legacy_aliases
 from wolf_launch import retry_start,session_lock,startup_mode,is_owned_launch,SessionActive
 from wolf_bank import WolfBank
 from lz4.block import compress
@@ -28,6 +28,49 @@ def database():
     project=u(1)+code('用語設定')+u(2)+code('[ﾒﾆｭｰ]アイテム')+code('内部ID')+u(1)+code('Row')+code('')+u(0)*5
     raw=b'\0W\0\0OLUFM\0\xc2'+u(1)+u(0xfffffffe)+u(0)+u(2)+u(2000)+u(2001)+u(1)+st(b'Item')+st(b'Item')+b'\xc2'
     return raw,project
+def empty_field_database():
+    project=u(1)+st(b'Unused')+u(1)+st(b'')+u(0)+st(b'')+u(0)*5
+    raw=b'\0W\0\0OLUFM\0\xc2'+u(1)+u(0xfffffffe)+u(0)+u(0)+u(0)+b'\xc2'
+    return raw,project
+
+def alias_tests(d):
+    root=Path(d)/'alias';source=root/'source';copy=root/'copy';side=root/'side'
+    for a in (source,copy):
+        (a/'Data/MapData').mkdir(parents=True);(a/'Data/BasicData').mkdir()
+        (a/'Data/BasicData/CommonEvent.dat').write_bytes(common(143))
+        (a/'Data/MapData'/'会社.mps').write_bytes(b'original' if a==source else b'translated')
+    side.mkdir();w={};convert=lambda b:b.decode('cp1252')
+    legacy_aliases(source,copy,side,w,convert)
+    alias=copy/'Data/MapData'/('会社.mps'.encode('cp932').decode('cp1252'))
+    assert w['legacy_path_aliases']==1 and alias.read_bytes()==b'translated'
+    (copy/'Data/MapData'/'会社.mps').write_bytes(b'new translation')
+    legacy_aliases(source,copy,side,w,convert)
+    assert alias.read_bytes()==b'new translation'
+    alias.write_bytes(b'unrelated file')
+    legacy_aliases(source,copy,side,w,convert)
+    assert w['legacy_path_unresolved']==1 and alias.read_bytes()==b'unrelated file'
+    assert (source/'Data/MapData'/'会社.mps').read_bytes()==b'original'
+    # Never produce aliases for verified Unicode common events.
+    (source/'Data/BasicData/CommonEvent.dat').write_bytes(common(144))
+    legacy_aliases(source,copy,side,w,convert);assert w['legacy_path_aliases']==0
+
+def prep_window_smoke():
+    if os.name!='nt':return
+    import threading,time
+    from wolf_preparation import PreparationWindow
+    class TestSession:
+        worker={'indexed':3,'pending':2,'startup_policy':'full'}
+        opus={'translated':1,'cached':0}
+        session={}
+        preparation_early=threading.Event()
+    session=TestSession();window=PreparationWindow(session)
+    try:
+        limit=time.monotonic()+8
+        while not session.session and time.monotonic()<limit:time.sleep(.1)
+        assert session.session.get('preparation_ui_ready') and not session.session.get('preparation_ui_error'),session.session
+    finally:window.close()
+    assert not window.thread.is_alive()
+
 def layout_common():
     events=[]
     for i in range(64):
@@ -58,6 +101,15 @@ def packed_tests(d):
     assert package.read_bytes()==b'DX\x08\0neutral' and not (private/'Data.wolf').exists()
     assert (private/'Data/BasicData/CommonEvent.dat').read_bytes()==common(144)
     assert (private/'Data/BasicData/CDataBase.dat').read_bytes()==b'unsupported optional schema'
+    # A normal direct-file retry must work after the full-game reader returns
+    # a failure, without executing or changing the original executable.
+    shutil.rmtree(exported)
+    def direct(exe,stage,original):
+        if original.name=='Game.exe':return 1
+        assert original.name=='Data.wolf'
+        fake(exe,stage,original);return 0
+    exported=obtain(host,side,game,reader,worker,direct)
+    assert worker['archive_reader_exit']==1 and worker['archive_direct_exit']==0
     # A damaged export must not be reused.
     (exported/'Data/BasicData/CommonEvent.dat').write_bytes(b'MODIFIED')
     try:obtain(host,side,game,reader,worker,fake);raise AssertionError('accepted damaged export')
@@ -119,9 +171,9 @@ def start_tests(d):
         if len(locks)==1:raise PermissionError(errno.EACCES,'sharing')
     with session_lock(Path(d)/'neutral.lock',locking=lock,seconds=1):assert locks==[False,False]
     assert locks[-1] is True
-    assert startup_mode('auto',8532,12464)=='auto-30s'
+    assert startup_mode('auto',8532,12464)=='full'
     assert startup_mode('auto',2000,12464)=='full'
-    assert startup_mode('auto',8001,0)=='auto-30s'
+    assert startup_mode('auto',8001,0)=='full'
     assert startup_mode('full',99999,123)=='full'
     assert startup_mode('30s',1,0)=='30s'
     sha='123456789abc'+'0'*52;worker=Path(d)/'IATraductora.exe'
@@ -170,6 +222,13 @@ def run():
         assert b'Objetos' in out and b'Item' in out and doc.same_structure(doc.reopen(out))
         try:Resource(raw);raise AssertionError('database without schema')
         except ValueError:pass
+        empty,shape=empty_field_database();assert Resource(empty,shape).counts['tables']==1
+        try:Resource(empty,shape.replace(st(b'')+u(0)+st(b''),st(b'internal')+u(0)+st(b''),1));raise AssertionError('nonempty phantom field')
+        except ValueError:pass
+        assert database_role('ゲーム内テキスト','Language2')=='choice'
+        assert database_role('ゲーム内テキスト','説明1_Language2')=='dialogue'
+        assert database_role('ゲーム内テキスト','Language1') is None
+        assert database_role('名称テキスト','言語2') is None
         # Additional argument is a second numeric parameter, not a speaker.
         slots=Slots(True);slots.event=231
         commands(Reader(u(1)+cmd(210,[b'Name',b'Please rest.'],[500246,4114,3,0,0])),collections.Counter(),'utf8',False,slots)
@@ -212,6 +271,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);real_provider_smoke(d)
-    print('WOLF420_VARIABLE_ARCHIVE_VALIDATION_AND_START_POLICY_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF421_TYPED_DATABASE_LEGACY_PATHS_AND_FULL_PREPARATION_OK')
 if __name__=='__main__':run()

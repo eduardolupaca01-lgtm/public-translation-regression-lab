@@ -214,8 +214,8 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $uw = Join-Path $env:RUNNER_TEMP "uberwolf-source"
           git clone --no-checkout https://github.com/Sinflower/UberWolf.git $uw
-          git -C $uw checkout --detach 452a57d6e8f6adfbb6cb7bef0b346805a19bf286
-          if ((git -C $uw rev-parse HEAD).Trim() -ne "452a57d6e8f6adfbb6cb7bef0b346805a19bf286") { throw "WOLF_SOURCE_PIN" }
+          git -C $uw checkout --detach f4191375d289171b1f29dbc5ca320133b2b4b96a
+          if ((git -C $uw rev-parse HEAD).Trim() -ne "f4191375d289171b1f29dbc5ca320133b2b4b96a") { throw "WOLF_SOURCE_PIN" }
           git -C $uw submodule update --init --recursive
           $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
           if (!$msbuild) { throw "WOLF_MSBUILD" }
@@ -272,7 +272,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v4_20-Wolf-Nativo-x64
+          name: Servidor-20-Nativo-v4_21-Wolf-Nativo-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

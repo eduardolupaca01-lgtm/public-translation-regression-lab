@@ -109,8 +109,8 @@ def provider_run(provider,stage,game):
     # No unprotect, repack, password/keys, or logging of archive contents.
     r=subprocess.run([str(provider),str(stage/game.name)],cwd=stage,shell=False,
                      stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                     timeout=300,creationflags=flags)
-    if r.returncode:raise ValueError('ARCHIVO_LECTOR_FALLO')
+                     timeout=45 if game.name in ('AddLanguage.wolf','Evtext.wolf') else 300,creationflags=flags)
+    return r.returncode
 
 def obtain(home,side,game,provider,worker,runner=provider_run):
     packs=archives(home)
@@ -128,6 +128,7 @@ def obtain(home,side,game,provider,worker,runner=provider_run):
         files,count,slots=verify(cached/'Data',worker)
         if saved.get('files')!={p.relative_to(cached/'Data').as_posix():sha(p) for p in files}:raise ValueError('ARCHIVO_EXPORTACION_DISTINTA')
         worker.update(archive_phase='structurally_verified',archive_files=count,archive_slots=slots,archive_reused=True)
+        discover_auxiliary(home,side,provider,worker,runner)
         return cached
     worker['archive_phase']='extract_private'
     with tempfile.TemporaryDirectory(prefix='wolf-import-',dir=side,ignore_cleanup_errors=True) as tmp:
@@ -137,7 +138,20 @@ def obtain(home,side,game,provider,worker,runner=provider_run):
         for p in packs:
             dst=stage/p.relative_to(home);dst.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,dst)
         # No original path is given to the archive provider.
-        runner(provider,stage,game)
+        code=runner(provider,stage,game) or 0
+        worker['archive_reader_exit']=code
+        # Full-game detection may fail for a single Data.wolf. Try the
+        # documented direct-file entry in a fresh isolated directory only.
+        if (code or not (stage/'Data').is_dir()) and len(packs)==1 and packs[0].name=='Data.wolf':
+            direct=stage/'direct';direct.mkdir()
+            shutil.copyfile(packs[0],direct/'Data.wolf')
+            direct_code=runner(provider,direct,packs[0]) or 0
+            worker.update(archive_direct_exit=direct_code,archive_reader_mode='direct_file')
+            if not direct_code and (direct/'Data').is_dir():
+                if (stage/'Data').exists():shutil.rmtree(stage/'Data')
+                (direct/'Data').rename(stage/'Data')
+                code=0
+        if code:raise ValueError('ARCHIVO_LECTOR_FALLO')
         # Split packs may coexist with a loose companion directory. Import it
         # only when that component wasn't packed; never override extracted data.
         for n in ('BasicData','MapData'):
@@ -155,7 +169,63 @@ def obtain(home,side,game,provider,worker,runner=provider_run):
         (export/'receipt.json').write_text(json.dumps({'identity':identity,'files':manifest},sort_keys=True),encoding='utf8')
         export.rename(cached)
     worker.update(archive_phase='structurally_verified',archive_files=count,archive_slots=slots,archive_reused=False)
+    discover_auxiliary(home,side,provider,worker,runner)
     return cached
+
+def discover_auxiliary(home,side,provider,worker,runner):
+    """Study optional external script/catalog packs without changing runtime precedence."""
+    info={};receipt=side/'wolf-aux-receipt-v1.json';previous={}
+    try:
+        if ordinary(receipt) and receipt.is_file() and receipt.stat().st_size<1<<20:previous=json.loads(receipt.read_text('utf8'))
+    except (OSError,ValueError):pass
+    fingerprint=sha(provider);records={}
+    for name in ('AddLanguage','Evtext'):
+        src=home/'Data'/(name+'.wolf')
+        if not ordinary(src) or not src.is_file():continue
+        status={'state':'unverified','format':profile(src)};identity=None
+        try:
+            identity={'archive':sha(src),'provider':fingerprint}
+            prior=previous.get(name,{})
+            if prior.get('identity')==identity and isinstance(prior.get('status'),dict):
+                prior_status=prior['status'];bundle=side/('wolf-aux-'+name+'.zip')
+                if not prior_status.get('probe') or ordinary(bundle) and bundle.is_file():
+                    info[name]=dict(prior_status,reused=True);records[name]=prior;continue
+            if src.stat().st_size>512<<20:raise ValueError('ARCHIVO_AUX_LIMITE')
+            with tempfile.TemporaryDirectory(prefix='wolf-aux-',dir=side,ignore_cleanup_errors=True) as tmp:
+                stage=Path(tmp);target=stage/src.name;shutil.copyfile(src,target)
+                code=runner(provider,stage,target) or 0
+                status['exit']=code
+                root=stage/name
+                if code or not root.is_dir():status['state']='reader_failed'
+                else:
+                    files=walk(root);ext={}
+                    for p in files:ext[p.suffix.lower()]=ext.get(p.suffix.lower(),0)+1
+                    status.update(state='catalog_unverified',files=len(files),text_files=sum(ext.get(e,0) for e in ('.txt','.csv','.tsv','.json')),extensions=ext)
+                    # Local diagnostic sample of text resources only. No archive
+                    # or keys, and never upload these files automatically.
+                    bundle=side/('wolf-aux-'+name+'.zip')
+                    if bundle.exists() and not ordinary(bundle):raise ValueError('ARCHIVO_AUX_RUTA')
+                    with tempfile.NamedTemporaryFile(dir=side,delete=False) as f:archive=Path(f.name)
+                    try:
+                        total=0
+                        with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
+                            for p in files:
+                                if p.suffix.lower() not in ('.txt','.csv','.tsv','.json') or re.search(r'(?i)key|password|protect',p.name):continue
+                                size=p.stat().st_size
+                                if size>4<<20 or total+size>48<<20:continue
+                                z.write(p,name+'/'+p.relative_to(root).as_posix());total+=size
+                        archive.replace(bundle);status['probe']=bundle.name
+                    finally:archive.unlink(missing_ok=True)
+        except (OSError,ValueError,subprocess.TimeoutExpired) as exc:status['error']=type(exc).__name__
+        info[name]=status
+        if identity is not None:records[name]={'identity':identity,'status':status}
+    if info:
+        worker['archive_auxiliary_status']=info
+        if not receipt.exists() or ordinary(receipt):
+            with tempfile.NamedTemporaryFile(dir=side,delete=False) as f:tmp=Path(f.name)
+            try:tmp.write_text(json.dumps(records,ensure_ascii=False),'utf8');tmp.replace(receipt)
+            except OSError:worker['archive_auxiliary_receipt_error']='IO'
+            finally:tmp.unlink(missing_ok=True)
 
 def apply_export(home,copy,export):
     data=export/'Data';files,_,_=verify(data)
@@ -176,3 +246,69 @@ def apply_export(home,copy,export):
         if dst.exists():
             if sha(dst)!=sha(p):raise ValueError('ARCHIVO_COPIA_DISTINTA')
             dst.unlink()
+
+def ansi_codec():
+    """Convert legacy narrow CP932 file names as the current Windows ACP does."""
+    if os.name!='nt':return None,None
+    import ctypes
+    k=ctypes.WinDLL('kernel32',use_last_error=True)
+    acp=k.GetACP()
+    if acp==932:return acp,None
+    f=k.MultiByteToWideChar
+    f.argtypes=[ctypes.c_uint,ctypes.c_ulong,ctypes.c_char_p,ctypes.c_int,ctypes.c_wchar_p,ctypes.c_int]
+    f.restype=ctypes.c_int
+    def convert(raw):
+        n=f(acp,0,raw,len(raw),None,0)
+        if not n:raise UnicodeError('ANSI_PATH')
+        buf=ctypes.create_unicode_buffer(n)
+        if f(acp,0,raw,len(raw),buf,n)!=n:raise UnicodeError('ANSI_PATH')
+        return buf[:n]
+    return acp,convert
+
+def legacy_aliases(source,copy,side,worker,decoder=None):
+    """Only legacy map paths, preserving both names and final map contents."""
+    acp,convert=ansi_codec() if decoder is None else (1252,decoder)
+    worker.update(legacy_path_acp=acp,legacy_path_aliases=0,legacy_path_unresolved=0)
+    if convert is None:return
+    common=source/'Data/BasicData/CommonEvent.dat'
+    if not ordinary(common) or not common.is_file():return
+    with common.open('rb') as f:
+        if f.read(11)[:10]!=b'\0W\0\0OL\0FC\0':return
+    original=source/'Data/MapData';private=copy/'Data/MapData'
+    if not ordinary(original) or not ordinary(private):return
+    receipt=side/'wolf-path-aliases-v1.json';owned={}
+    if receipt.exists():
+        if not ordinary(receipt):raise ValueError('ARCHIVO_ALIAS_RUTA')
+        previous=json.loads(receipt.read_text('utf8'))
+        if previous.get('acp')==acp:owned=previous.get('files',{})
+    current={};failures=0
+    original_names={p.name.casefold() for p in original.glob('*.mps')}
+    targets={}
+    for p in original.glob('*.mps'):
+        try:name=convert(p.name.encode('cp932'))
+        except UnicodeError:failures+=1;continue
+        if name==p.name:continue
+        if not name or name[-1] in ' .' or any(c in name for c in '/\\:*?"<>|') or any(ord(c)<32 for c in name) or name.casefold() in original_names:
+            failures+=1;continue
+        key=name.casefold()
+        if key in targets:targets[key]=None;failures+=1
+        else:targets[key]=(p.name,name)
+    for value in targets.values():
+        if value is None:continue
+        srcname,name=value;src=private/srcname;dst=private/name
+        if not ordinary(src) or not src.is_file():failures+=1;continue
+        wanted=sha(src)
+        if dst.exists():
+            if not ordinary(dst) or not dst.is_file():failures+=1;continue
+            have=sha(dst)
+            if have!=wanted and have!=owned.get(name):failures+=1;continue
+        if not dst.exists() or sha(dst)!=wanted:
+            with tempfile.NamedTemporaryFile(dir=private,delete=False) as handle:tmp=Path(handle.name)
+            try:shutil.copyfile(src,tmp);tmp.replace(dst)
+            finally:tmp.unlink(missing_ok=True)
+        current[name]=wanted
+    # Never remove unrecognized files. Persist only aliases created or verified.
+    with tempfile.NamedTemporaryFile(dir=side,delete=False) as handle:tmp=Path(handle.name)
+    try:tmp.write_text(json.dumps({'acp':acp,'files':current},ensure_ascii=False),'utf8');tmp.replace(receipt)
+    finally:tmp.unlink(missing_ok=True)
+    worker.update(legacy_path_aliases=len(current),legacy_path_unresolved=failures)

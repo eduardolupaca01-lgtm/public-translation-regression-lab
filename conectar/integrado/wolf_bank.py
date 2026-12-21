@@ -17,6 +17,7 @@ LABELS={
  'day':'Día','next':'Sig.','wary':'Cauta','change name':'Cambiar nombre',
  'sun':'Dom','mon':'Lun','tue':'Mar','wed':'Mié','thu':'Jue','fri':'Vie','sat':'Sáb',
  'you have nothing.':'No tienes nada.','no label':'Sin etiqueta',
+ 'escape success chance':'Prob. de huida','go for delivery':'Ir a entrega','stop':'Parar','to destination':'A destino',
  'food:':'Comida:','lord points:':'Puntos:',
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
