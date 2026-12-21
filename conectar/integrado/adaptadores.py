@@ -1,10 +1,9 @@
 """Sesiones separadas de la instalación original. Sin capturas ni entrada de teclado."""
-import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,queue
+import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3
 from pathlib import Path
 from collections import deque,defaultdict
 from wolf_text import Resource
 from wolf_bank import WolfBank, ACTOR
-from wolf_clipboard import settings as clipboard_settings
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
 from bakin_texto import BakinBank,LABELS,JP,protected
@@ -82,7 +81,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_clipboard=False;self.clipboard_queue=queue.Queue(4);self.clipboard_display=""
+        self.copy=side/'juego';self.procgame=game;self.bridge=False;self.wolf_running=False
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -136,22 +135,11 @@ class Adapter:
                 if not dst.exists():atom(dst,adapter.read_bytes())
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR',runtime_verified=False,profile_reason=self.bakin_rejection)
             return
-        if self.slug=='WOLF' and (not (self.home/'Data/BasicData/CommonEvent.dat').is_file() or
-            any((self.home/n).exists() for n in ['Data.wolf','Data/BasicData.wolf','Data/MapData.wolf'])):
-            opt=self.side/'wolf-clipboard.txt'
-            ini=self.home/'Game.ini'
-            if opt.is_file() and safe(opt) and opt.stat().st_size<64 and opt.read_text('ascii').strip()=='on' and ini.is_file() and safe(ini) and ini.stat().st_size<65536:
-                try:
-                    original=ini.read_bytes();adjusted=clipboard_settings(original)
-                    clone(self.home,self.copy,self.game.name,self.sha)
-                    target=self.copy/'Game.ini'
-                    if not safe(target) or target.read_bytes() not in (original,adjusted):raise ValueError('WOLF_CLIPBOARD_CONFIG')
-                    if target.read_bytes()!=adjusted:atom(target,adjusted)
-                    self.procgame=self.copy/self.game.name;self.wolf_clipboard=True
-                    self.worker.update(state='clipboard',reason='WOLF_PORTAPAPELES_OPT_IN',clipboard_translated=0,clipboard_captured=0)
-                    return
-                except (OSError,ValueError):self.worker['clipboard_error']='CONFIG_NO_VERIFICADA'
-            self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO',clipboard_optional=ini.is_file());return
+        if self.slug=='WOLF':
+            if any((self.home/n).exists() for n in ['Data.wolf','Data/BasicData.wolf','Data/MapData.wolf']):
+                self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO',native_status='no_verified_renderer');return
+            if not any(p.is_file() and safe(p) for p in candidates(self.home,self.slug)):
+                self.worker.update(state='unsupported',reason='WOLF_SIN_RECURSOS_COMPATIBLES',native_status='no_verified_renderer');return
         if self.slug=='JavaScript':
             self.java_profile,why=inspect_game(self.game)
             if self.java_profile:
@@ -298,7 +286,7 @@ class Adapter:
                 self.docs[target]=doc
                 for _,_,role,text in doc.slots:
                     self.worker['messages' if role=='dialogue' else 'choices']+=1
-                    actor=SPEAKER.match(text) if role=='dialogue' else None
+                    actor=SPEAKER.match(text) if self.slug!='WOLF' or role=='dialogue' else None
                     if actor:self.bank.names.add((actor[1] or actor[2]).casefold())
                     elif self.slug=='WOLF' and role=='dialogue' and ACTOR.match(text):self.bank.names.add(ACTOR.match(text)[1].casefold())
             except (ValueError,OSError,RecursionError,IndexError) as exc:
@@ -502,19 +490,6 @@ class Adapter:
                     threading.Thread(target=seed,daemon=True).start()
                     # Priorizar lecturas de memoria incluso mientras OPUS aún no está cargado.
                 else:return
-            if self.wolf_clipboard:
-                if warm:return
-                while not self.s.done.is_set():
-                    try:text=self.clipboard_queue.get(timeout=.25)
-                    except queue.Empty:continue
-                    self.worker['clipboard_captured']+=1
-                    keys=self.bank.segments('dialogue',text)
-                    self.bank.infer(keys)
-                    dst=self.bank.lookup('dialogue',text)
-                    if dst and dst!=text:
-                        self.clipboard_display=dst;self.worker['clipboard_translated']+=1
-                    else:self.clipboard_display=''
-                return
             self.issued=set()
             if self.slug=='WOLF':
                 self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear()

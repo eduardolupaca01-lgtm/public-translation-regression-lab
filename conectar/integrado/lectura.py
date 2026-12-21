@@ -3,8 +3,6 @@ import ctypes,hashlib,json,os,sys,subprocess,threading,time,tempfile,msvcrt
 from pathlib import Path
 import psutil,win32gui,win32process
 from pantalla import Keys,Panel
-from wolf_clipboard import sample as wolf_clipboard_sample
-import queue
 from adaptadores import Adapter,digest,safe,atom,java_manifest
 root=Path(sys.executable).resolve().parent
 side=root.parent
@@ -43,7 +41,7 @@ class Session:
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
         self.worker=dict(state='starting',reason='',last_error='',messages=0,choices=0,indexed=0,pending=0)
         self.opus=dict(ready=False,state='standby',translated=0,cached=0,rejected=0,dictionary=0,errors=0)
-        self.detail=False;self.clipboard_display=''
+        self.detail=False
     def persist(self,force=False):
         now=time.monotonic()
         if not force and now<self.next:return
@@ -76,8 +74,6 @@ class Session:
             f"Antes: {w.get('pre_dialogues',0)} · Dinámicos {w.get('dynamic_applied',0)} · Nombres {w.get('names_applied',0)}" if self.slug=='Bakin' else '',
             f"Caché inicial {w.get('startup_cache',0)} · Faltas {w.get('pre_misses',0)}" if self.slug=='Bakin' else '',
             f"Escenas {w.get('catalog_scripts',0)} · Leídas {w.get('catalog_scanned',0)}" if self.slug=='Bakin' else '',  
-            f"Portapapeles: {w.get('clipboard_translated',0)} · No nativo" if w.get('state')=='clipboard' else '',
-            self.clipboard_display if w.get('state')=='clipboard' else '',
             w.get('bridge_error') or w['reason'] or l['last_error']) if t)
     def run(self,game,sha,warm,exchange):
         global activos
@@ -133,7 +129,6 @@ class Session:
         if self.slug=='WOLF':ad.wolf_running=True
         task=threading.Thread(target=ad.work,daemon=True);task.start()
         refresh=0;l=self.live;config_restored=False;child_deadline=time.monotonic()+90
-        clipboard_seq=user.GetClipboardSequenceNumber() if ad.wolf_clipboard else 0
         try:
             while True:
                 win32gui.PumpWaitingMessages()
@@ -187,12 +182,6 @@ class Session:
                     if r:
                         self.session['window_ready']=True
                         if 121 in hot:self.detail=not self.detail;l['f10']+=1
-                        if ad.wolf_clipboard:
-                            clipboard_seq,txt=wolf_clipboard_sample(activos,clipboard_seq)
-                            if txt:
-                                try:ad.clipboard_queue.put_nowait(txt)
-                                except queue.Full:pass
-                            self.clipboard_display=ad.clipboard_display
                     if r:
                         visible=panel.show(self.panel() if self.detail else 'IA Traductora | '+self.worker.get('engine_family',self.slug)+' | F10',r,detail=self.detail)
                         l['panel_visible']=bool(visible and self.detail)

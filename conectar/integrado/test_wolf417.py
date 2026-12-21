@@ -3,7 +3,6 @@ import collections,struct,tempfile
 from pathlib import Path
 from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands
 from wolf_bank import WolfBank
-from wolf_clipboard import settings
 from lz4.block import compress
 def u(n):return struct.pack('<I',n)
 def st(s):return u(len(s)+1)+s+b'\0'
@@ -55,8 +54,6 @@ def run():
         assert b'Objetos' in out and b'Item' in out and doc.same_structure(doc.reopen(out))
         try:Resource(raw);raise AssertionError('database without schema')
         except ValueError:pass
-        conf=b'[DEFAULT]\r\nClipBoard_Use=1\r\nMainText_to_ClipBoard=0\r\nSelectedText_to_ClipBoard_F2=0\r\nOther=0\r\n'
-        assert settings(conf)==conf.replace(b'to_ClipBoard=0',b'to_ClipBoard=1').replace(b'F2=0',b'F2=1')
         bank.close()
-    print('WOLF417_FORMATS_DATABASE_LAYOUT_CLIPBOARD_OK')
+    print('WOLF417_FORMATS_DATABASE_LAYOUT_NATIVE_ONLY_OK')
 if __name__=='__main__':run()
