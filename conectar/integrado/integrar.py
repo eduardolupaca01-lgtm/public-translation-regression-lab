@@ -153,10 +153,10 @@ def build():
     print('CATALOGO_UNITY_ORIGINAL_OK',flush=True)
     legacy=Path(os.environ['RUNNER_TEMP'])/'unity-legacy'
     extras=json.loads((legacy/'pins14.json').read_text(encoding='utf8'))
-    assert {p['ID'] for p in extras} in ({'ra08-mono-x86-legacy','ra08-mono-x86-legacy-r14'},{'ra08-mono-x86-legacy','ra08-mono-x86-legacy-r14','ra08-mono-x86-corlib-r14'})
+    assert {p['ID'] for p in extras}=={'ra08-mono-x86-legacy','ra08-mono-x86-legacy-r14','ra08-mono-x86-corlib-r14','ra08-mono-x86-legacy-r15','ra08-mono-x86-corlib-r15'}
     for p in extras:
         assert hashlib.sha256((legacy/(p['ID']+'.zip')).read_bytes()).hexdigest()==p['ArchiveSHA256']
-        if p['ID']!='ra08-mono-x86-legacy':
+        if p['ID'].endswith('-r15'):
             assert hashlib.sha256((legacy/(p['ID']+'.evidence.json')).read_bytes()).hexdigest()==p['BuildEvidenceSHA256']
     dst.write_text(json.dumps(catalog+extras,sort_keys=True,separators=(',',':'))+'\n',encoding='utf8')
     assert len(read_experimental_catalog(dst.parent))==3+len(extras)
@@ -189,3 +189,4 @@ def build():
 if __name__=='__main__':
     overlay()
     if '--check' not in sys.argv:build()
+

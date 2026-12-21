@@ -6,8 +6,8 @@ from build_unity_ra08 import download,entries,write_json
 from unity_ra_experimental import PINNED_LOADER,PLUGIN,sha
 from build_unity_legacy import adapt_source,clr,BOOT
 OLD="ra08-mono-x86-legacy"
-LEGACY=OLD+"-r14"
-MODERN="ra08-mono-x86-corlib-r14"
+LEGACY=OLD+"-r15"
+MODERN="ra08-mono-x86-corlib-r15"
 BASE_NAMES={"mscorlib.dll","System.dll","System.Core.dll","System.Configuration.dll","System.Xml.dll","System.Numerics.dll","System.Drawing.dll","Mono.Security.dll"}
 MORE_NAMES={"System.Runtime.Serialization.dll","System.Xml.Linq.dll","System.Data.dll","System.Security.dll","netstandard.dll"}
 NEEDED={"mscorlib.dll":("MethodBody",),"System.dll":("TraceEventCache","SortedDictionary`2","FileVersionInfo","ProcessModule"),"System.Core.dll":("IGrouping`2",)}
@@ -195,6 +195,8 @@ def prepare_source(src,legacy):
     shutil.copyfile(Path(__file__).parent/"unity414/PurpleHud.cs",src/"unity/LiveHud.cs")
     if legacy:adapt_source(src)
     else:stripped_surfaces(src)
+    from unity415.repair import repair
+    repair(src,legacy)
 
 def build(out,ident,version,payload,legacy,corlibs=None,loader_sha=None):
     folder=out/ident;folder.mkdir()
@@ -245,7 +247,7 @@ def build(out,ident,version,payload,legacy,corlibs=None,loader_sha=None):
     h=sha(archive.read_bytes())
     evidence={"schema":"unity-ra08-experimental-build-v1","profile":ident,"version":version,"backend":"Mono","arch":"x86","loader":"bepinex5-mono","archive_sha256":h,"plugin_sha256":sha(payload[PLUGIN]),"loader_sha256":loader_sha or PINNED_LOADER["x86"],"references_sha256":refs_sha,"runtime_tested":False}
     proof=write_json(out/(ident+".evidence.json"),evidence)
-    print("UNITY_414_BUILT_NOT_RUNTIME_CERTIFIED",ident,h,flush=True)
+    print("UNITY_415_BUILT_NOT_RUNTIME_CERTIFIED",ident,h,flush=True)
     return dict(ID=ident,Version=version,Backend="Mono",Arch="x86",Loader="bepinex5-mono",ArchiveSHA256=h,BuildEvidenceSHA256=proof)
 
 def modern_loader():
@@ -272,17 +274,31 @@ def modern_loader():
 
 def main():
     out=Path(os.environ["RUNNER_TEMP"])/"unity-legacy";out.mkdir()
-    pin,old=old_delivery(out)
-    with zipfile.ZipFile(os.environ["CN_SERVER"]) as z:
-        archive=z.read("unity-ra/ra08-mono-x86.zip")
-        assert sha(archive)==json.loads(z.read("manifest.json"))["files"]["unity-ra/ra08-mono-x86.zip"]
-    pins=[pin,build(out,LEGACY,"2017.2.0f3",dict(entries(old)),True)]
-    try:
-        payload,loader_sha=modern_loader()
-        pins.append(build(out,MODERN,"2021.3.45f1",payload,False,lambda:exact_corlibs(out),loader_sha))
-    except Exception as e:
-        print("UNITY_414_MODERN_NOT_PACKAGED",type(e).__name__,str(e)[:220],flush=True)
-        if os.environ.get("CN_UNITY_ALLOW_LEGACY_ONLY")!="1":raise
-
-    write_json(out/"pins14.json",pins)
-if __name__=="__main__":main()
+    previous=Path(os.environ["CN_UNITY_PREV"])
+    with previous.open("rb") as f:
+        f.seek(-56,2);size,digest,magic=struct.unpack("<Q32s16s",f.read(56))
+        assert magic==b"SERVIDOR2ZIPSHA1" and 0<size<=900<<20
+        f.seek(0);head=f.read(previous.stat().st_size-size-56)
+        remaining=size;actual=hashlib.sha256()
+        while remaining:
+            chunk=f.read(min(remaining,1<<20));assert chunk;actual.update(chunk);remaining-=len(chunk)
+        assert actual.digest()==digest
+    key=b'[{"Arch":"x86","ArchiveSHA256":'
+    assert head.count(key)==1
+    pins,_=json.JSONDecoder().raw_decode(head[head.index(key):head.index(key)+16384].decode("utf8","replace"))
+    assert len(pins)==6
+    expected={OLD:OLD_SHA,OLD+"-r14":"46a457c623cb9ccfcee63addb6c71819d1c76b462a86119a98a926b0b95034ec","ra08-mono-x86-corlib-r14":"88738ed7c73441c98790a53261d26b719ef931d7d2741975c1acb71b83e064e9"}
+    extras=[];previousPayload={}
+    with zipfile.ZipFile(previous) as z:
+        manifest=json.loads(z.read("manifest.json"))["files"]
+        for ident,h in expected.items():
+            pin=next(p for p in pins if p["ID"]==ident)
+            member="unity-ra/"+ident+".zip";raw=z.read(member)
+            assert sha(raw)==manifest[member]==pin["ArchiveSHA256"]==h
+            (out/(ident+".zip")).write_bytes(raw)
+            extras.append(pin);previousPayload[ident]=dict(entries(raw))
+    extras.append(build(out,LEGACY,"2017.2.0f3",previousPayload[OLD+"-r14"],True))
+    # Exact Windows Mono BCL and Doorstop remain byte-identical to v4.14.
+    extras.append(build(out,MODERN,"2021.3.45f1",previousPayload["ra08-mono-x86-corlib-r14"],False,loader_sha=MODERN_LOADER_SHA))
+    write_json(out/"pins14.json",extras)
+if __name__=="__main__": main()

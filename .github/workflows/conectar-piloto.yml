@@ -175,14 +175,14 @@ jobs:
           "CN_SERVER=$exe" >> $env:GITHUB_ENV
           "CN_DATA=$env:RUNNER_TEMP/neutral" >> $env:GITHUB_ENV
           Write-Output "VERIFIED_BASE_17"
-      - name: Conservar el perfil Unity CLR2 exacto de v4.13
+      - name: Conservar perfiles Unity exactos de v4.14
         env:
           GH_TOKEN: ${{ github.token }}
           IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          gh run download 50760589101 --name Servidor-20-Nativo-v4_13-x64 --dir "$env:RUNNER_TEMP/unity-prev"
-          if ((Get-FileHash "$env:RUNNER_TEMP/unity-prev/Servidor.7z").Hash -ne '1b8b38c54560a7910bb83691656378f8657ec1970a66ff582609aba565cd7f96') { throw "old Unity archive" }
+          gh run download 50769576570 --name Servidor-20-Nativo-v4_14-Unity-x64 --dir "$env:RUNNER_TEMP/unity-prev"
+          if ((Get-FileHash "$env:RUNNER_TEMP/unity-prev/Servidor.7z").Hash -ne '5377CEF1A1FE095629AADD42344D27B09BBF13330E6F3FBD349A3D1230C319EE') { throw "old Unity archive" }
           & "C:\Program Files\7-Zip\7z.exe" e "-p$env:IA_PASSWORD" "-o$env:RUNNER_TEMP/unity-prev" -y "$env:RUNNER_TEMP/unity-prev/Servidor.7z" Servidor.exe | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "old Unity archive extraction" }
           "CN_UNITY_PREV=$env:RUNNER_TEMP/unity-prev/Servidor.exe" >> $env:GITHUB_ENV
@@ -248,7 +248,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v4_14-Unity-x64
+          name: Servidor-20-Nativo-v4_15-Unity-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
@@ -293,5 +293,6 @@ jobs:
           go test ./cmd/servidor -run '^Test(BGIInstallCreatesDedicatedLauncherWithoutChangingGame|BGIRestoreRefusesModifiedOwnedLauncher|BGIInstallRefusesForeignLauncher|CatSystem2KIFHeader|RA07FlashRA02PackageSet|MAGESMPKHeader|NEXASPACHeader|NEXASRejectUnknown|QLIEFooter|REALLIVESeen|SiglusLiveInstallVerifyAndRestoreKeepsGameOriginal|SiglusLiveInstallRejectsForeignLauncher|SoftpalQuickInstallDoesNotTranslateBeforePlay|TYRANOArchiveExtractionAndOriginal|TYRANORejectTraversalDuplicatesNative|VisualNovelInjectLoaderPreservesOriginalAndAddsOneBridge|VisualNovelWriteExclusiveNeverOverwrites|WebClonePlanOnlyIncludesFrontend)$' -count=1 -v
           go test ./srpg_ra -count=1 -v
           go test ./unity_ra -run '^Test(Unity413|Unity414|Fix11)' -v -count=1
+
 
 

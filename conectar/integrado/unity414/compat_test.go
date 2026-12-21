@@ -27,3 +27,18 @@ func TestUnity414VersionSelection(t *testing.T){
     allowedCorlib("BepInEx/unstripped_corlib/UnityEngine.dll",stripped)||
     allowedCorlib("BepInEx/unstripped_corlib/../UnityEngine.dll",stripped){t.Fatal("unsafe corlib scope")}
 }
+
+
+func TestUnity414Revision15Selection(t *testing.T){
+ h:=strings.Repeat("a",64)
+ a:=ProfilePin{legacy14,"2017.2.0f3","Mono","x86","bepinex5-mono",h,""}
+ b:=ProfilePin{legacy15,"2017.2.0f3","Mono","x86","bepinex5-mono",h,""}
+ c:=ProfilePin{corlib14,"2021.3.45f1","Mono","x86","bepinex5-mono",h,""}
+ d:=ProfilePin{corlib15,"2021.3.45f1","Mono","x86","bepinex5-mono",h,""}
+ r:=Report{State:"candidate-detected",Family:"modern",Version:"2021.3.45f1",Backend:"Mono",Architecture:"x86",MonoStripped:true}
+ if p,ok:=preferred14(r,[]ProfilePin{c,a,b,d});!ok||p!=d{t.Fatal("RA15 modern priority")}
+ r.Version="2017.2.0f3";r.Family="transitional";r.MonoStripped=false;r.TransitionalMono35=true
+ if p,ok:=preferred14(r,[]ProfilePin{a,c,d,b});!ok||p!=b{t.Fatal("RA15 legacy priority")}
+ if !upgradePair(a,b)||!upgradePair(c,d)||upgradePair(a,d)||upgradePair(b,a){t.Fatal("RA15 upgrade scope")}
+ if !allowedCorlib("BepInEx/unstripped_corlib/System.dll",d)||allowedCorlib("BepInEx/unstripped_corlib/UnityEngine.dll",d){t.Fatal("RA15 corlib scope")}
+}
