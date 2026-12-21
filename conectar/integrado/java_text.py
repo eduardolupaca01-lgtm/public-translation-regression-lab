@@ -1,9 +1,9 @@
 """Java presentation: natural prose, markup and complete, validated paragraphs."""
-import re
+import re,time
 from memoria import Bank, CONTROL, pieces
 from regiones import UI
 from calidad_ja import (JP, literal, area_name, area_value, context_parts,
-    reflow_context, join_visible, numeric_signature, quality_reason, truncated_ja)
+    reflow_context, join_visible, numeric_signature, quality_reason, truncated_ja, candidates)
 MARKUP=re.compile(r'(\[(?:#[0-9a-fA-F]{3,8}|[A-Za-z][A-Za-z0-9_ ]{0,39}|[@+%][^\[\]\r\n]{0,80}|[*/~^_!\-])?\]|\[\[|\{[A-Za-z_][A-Za-z0-9_]*(?:=[^{}\r\n]{0,160})?\})')
 # Unlike script engines, the input at GlyphLayout is already presentation text.
 # Slash, semicolon, parentheses and percentage signs are ordinary prose here.
@@ -48,7 +48,15 @@ JAVA_UI={**UI,'hide':'Ocultar','show':'Mostrar','auto':'Auto','skip':'Saltar',
     'surefooted':'Paso firme','pet':'Acariciar','requirements':'Requisitos','class':'Clase',
     'name':'Nombre','difficulty':'Dificultad','description':'Descripción','select':'Seleccionar',
     'build':'Construcción','create':'Crear','start':'Empezar','pause':'Pausa',
-    'continue':'Continuar','return':'Regresar','defeat':'Derrota','victory':'Victoria'}
+    'continue':'Continuar','return':'Regresar','defeat':'Derrota','victory':'Victoria',
+    'attack':'Atacar','equip':'Equipar','unequip':'Desequipar','learn':'Aprender',
+    'inspect':'Examinar','explore':'Explorar','rest':'Descansar','buy':'Comprar','sell':'Vender',
+    'unlock':'Desbloquear','locked':'Bloqueado','unlocked':'Desbloqueado','choose':'Elegir',
+    'wait':'Esperar','leave':'Salir','enter':'Entrar','open':'Abrir','close':'Cerrar',
+    'confirm':'Confirmar','cancel':'Cancelar','back':'Atrás','menu':'Menú','help':'Ayuda',
+    'requires':'Requiere','available':'Disponible','unavailable':'No disponible',
+    'training':'Entrenamiento','inventory':'Inventario','equipment':'Equipo',
+    'abilities':'Habilidades','items':'Objetos','options':'Opciones','settings':'Configuración'}
 def java_plain(s):
     return ((len(s)>=2 or literal(s)) and len(s)<=420 and not UNSAFE.search(s)
             and bool(re.search(r'[A-Za-zÀ-ÿぁ-ヿ一-鿿]',s)))
@@ -73,6 +81,47 @@ def java_parts(text,role):
         parts.extend(((False,lead),(True,v.strip()),(False,tail)))
     return list(context_parts(parts,role))
 class JavaBank(Bank):
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.db.execute('CREATE TABLE IF NOT EXISTS java_presentation_v1(src TEXT PRIMARY KEY,dst TEXT NOT NULL)')
+        self.presentation_dirty=False;self.presentation_flush=0;self.explicit_choices=set()
+    def remember_presentation(self,src,dst):
+        # Only complete native presentation strings; never save partial results.
+        if src==dst or not dst.strip() or MARKUP.findall(src)!=MARKUP.findall(dst) or CONTROL.findall(src)!=CONTROL.findall(dst):return
+        self.db.execute('INSERT OR REPLACE INTO java_presentation_v1 VALUES (?,?)',(src,dst))
+        self.presentation_dirty=True
+    def flush_presentation(self):
+        if self.presentation_dirty and time.monotonic()>=self.presentation_flush:
+            self.db.commit();self.presentation_dirty=False;self.presentation_flush=time.monotonic()+1.0
+    def close(self):
+        if self.presentation_dirty:self.db.commit()
+        super().close()
+    def infer(self,items):
+        # Keep the usual model/quality gate. Retry failed English prose with the
+        # complete alternatives or all its clauses, not a truncated first line.
+        before=set(self.rejected)
+        super().infer(items)
+        failed=[k for k in dict.fromkeys(items) if k in self.rejected and k not in before and not JP.search(k[1])]
+        if not failed:return
+        m,src,dst,eos=self.load('en')
+        def decode(paragraphs,beam=4):
+            results=m.translate_batch([src.encode(t,out_type=str)+eos for t in paragraphs],beam_size=beam,num_hypotheses=beam,max_decoding_length=320,repetition_penalty=1.07,max_batch_size=4)
+            return [[dst.decode(h).strip() for h in r.hypotheses] for r in results]
+        for item in failed:
+            role,text=item
+            result=candidates(text,decode([text])[0],self.acceptable,role)
+            if not result and len(text)>=90:
+                parts=[p.strip() for p in re.split(r'(?<=[.!?;])\s+|(?<=,)\s+(?=(?:but|and|however|while)\b)',text) if p.strip()]
+                if 2<=len(parts)<=6 and all(len(p)>=8 for p in parts):
+                    values=[candidates(part,alts,self.acceptable,role) for part,alts in zip(parts,decode(parts,3))]
+                    if all(values):
+                        whole=' '.join(values)
+                        if self.acceptable(text,whole):result=whole
+            if result:
+                self.rejected.discard(item);self.stats['rejected']=max(0,self.stats['rejected']-1)
+                self.save_recovery(item,result)
+        self.db.commit()
+
     def acceptable(self,src,dst):
         if not isinstance(dst,str) or not java_plain(dst) or quality_reason(src,dst):return False
         if src.casefold()==dst.casefold() or numeric_signature(src)!=numeric_signature(dst):return False
@@ -98,8 +147,11 @@ class JavaBank(Bank):
         parts=java_parts(text,role);self.remember_context(role,parts)
         if any(active and UNSAFE.search(t) for active,_,t in parts):return []
         return [(role,t) for active,_,t in parts if active and java_plain(t)
-                and (t.casefold() in JAVA_UI or JP.search(t) or ' ' in t or not re.fullmatch(r'[A-Z][a-z]+',t))
-                and t.casefold() not in self.names]
+                and (t.casefold() in JAVA_UI or JP.search(t) or ' ' in t or not re.fullmatch(r'[A-Z][a-z]+',t) or role=='choice' and t.casefold() in self.explicit_choices)
+                and (t.casefold() in JAVA_UI or t.casefold() not in self.names)]
+    def explain(self,role,text):
+        if text.strip().casefold() in self.names and text.strip().casefold() not in JAVA_UI:return 'NAME_PRESERVED'
+        return super().explain(role,text)
     def segments(self,role,text):
         if not 1<=len(text)<=2400 or text in self.outputs:return []
         return list(dict.fromkeys(k for active,part in blocks(text) if active for k in self.unit_keys(role,part)))

@@ -3,7 +3,7 @@ import argparse,base64,hashlib,json,os,shutil,subprocess,tempfile,time,zipfile
 from pathlib import Path
 from java_probe import inspect_game,manifest,catalog,GLYPH,LABEL,TYPING,TEXTRA
 SOURCES={
-'com/badlogic/gdx/graphics/Color.java':'package com.badlogic.gdx.graphics; public class Color {}',
+'com/badlogic/gdx/graphics/Color.java':'package com.badlogic.gdx.graphics; public class Color { public float a=1; }',
 'com/badlogic/gdx/graphics/g2d/BitmapFont.java':'package com.badlogic.gdx.graphics.g2d; public class BitmapFont {}',
 'com/badlogic/gdx/graphics/g2d/Batch.java':'package com.badlogic.gdx.graphics.g2d; public interface Batch {}',
 'com/badlogic/gdx/graphics/g2d/GlyphLayout.java':'''package com.badlogic.gdx.graphics.g2d;
@@ -25,6 +25,8 @@ public class Label {
  public void invalidateHierarchy(){dirty=true;}
  public void draw(Batch b,float a){if(dirty){layout.setText(new BitmapFont(),value);dirty=false;}}
 }''',
+ 'com/badlogic/gdx/scenes/scene2d/ui/TextButton.java':'''package com.badlogic.gdx.scenes.scene2d.ui;
+public class TextButton { public Object getParent(){return null;} public boolean isVisible(){return true;} }''',
 'com/badlogic/gdx/scenes/scene2d/ui/TextField.java':'''package com.badlogic.gdx.scenes.scene2d.ui;
 import com.badlogic.gdx.graphics.g2d.*;
 public class TextField {
@@ -34,6 +36,12 @@ public class TextField {
 import com.badlogic.gdx.graphics.g2d.Batch;
 public class TextraLabel {
  public String storedText, rendered="";
+ public Object parent; public boolean visible=true;
+ public final com.badlogic.gdx.graphics.Color color=new com.badlogic.gdx.graphics.Color();
+ public Object getParent(){return parent;}
+ public Object getStage(){return parent;}
+ public boolean isVisible(){return visible;}
+ public com.badlogic.gdx.graphics.Color getColor(){return color;}
  public TextraLabel(String s){storedText=s;}
  public void setText(String s){storedText=s;}
  public void draw(Batch b,float alpha){rendered=storedText;}
@@ -61,6 +69,14 @@ import com.badlogic.gdx.graphics.g2d.*;
 import com.badlogic.gdx.scenes.scene2d.ui.*;
 import com.github.tommyettinger.textra.*;
 public class Sample {
+ public static class MockScene {
+  public boolean enabled;
+  public MockScene(boolean enabled){this.enabled=enabled;}
+  public boolean isActive(){return enabled;}
+  public void setActive(){enabled=true;}
+  public boolean isVisible(){return true;}
+  public Object getParent(){return null;}
+ }
  public static void main(String[] a)throws Exception {
   final Label label=new Label("Continue");
   final Label dialogue=new Label(""); dialogue.setText("The library is open; please come in.");
@@ -74,6 +90,20 @@ public class Sample {
    });return;
   }
   String expected=a.length>0&&a[0].equals("original")?"Continue":"Continuar";
+  // Hundreds of inactive scenes and transparent labels must not
+  // enqueue hidden strings, even if the game calls their draw method.
+  MockScene hidden=new MockScene(false);
+  for(int i=0;i<260;i++){
+    TypingLabel off=new TypingLabel("Invisible scene paragraph number "+i+".");
+    off.parent=hidden;off.restart(off.getOriginalText());off.draw(null,1);
+  }
+  TextraLabel transparent=new TextraLabel("Transparent hidden option");
+  transparent.draw(null,0);
+  TextraLabel faded=new TextraLabel("Transparent actor option");
+  faded.color.a=0;faded.draw(null,1);
+  TextraLabel invisible=new TextraLabel("Invisible actor option");
+  invisible.visible=false;invisible.draw(null,1);
+  typing.parent=new MockScene(true);extra.parent=new TextButton();
   label.draw(null,1);
   for(int i=0;i<200&&!expected.equals(label.layout.rendered);i++){Thread.sleep(30);label.draw(null,1);}
   if(!expected.equals(label.layout.rendered)||!label.getText().equals("Continue"))throw new AssertionError("label="+label.layout.rendered);
@@ -126,6 +156,10 @@ def test(agent,folder,internal=False):
         raw=manifest(profile)
         if reject:raw=raw.replace(profile['verified'][GLYPH][1].encode(),b'0'*64)
         (side/'java-manifest').write_bytes(raw)
+        if not reject:
+            with (side/'java-presentation-cache').open('w',encoding='ascii') as cache:
+                for src,dst in [('Continue','Continuar'),('Fight','Luchar')]:
+                    cache.write(base64.b64encode(src.encode()).decode()+'\t'+base64.b64encode(dst.encode()).decode()+'\n')
         env=os.environ.copy();env['IA_JAVA_SESSION']=str(side)
         env['JAVA_TOOL_OPTIONS']='"-javaagent:'+str(agent.resolve())+'"'
         if internal:env['JAVA_TOOL_OPTIONS']+=' --add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED'
@@ -142,7 +176,7 @@ def test(agent,folder,internal=False):
                         f.seek(offsets.get(name,0));block=f.read()
                     for line in block.split(b'\n')[:-1]:
                         offsets[name]=offsets.get(name,0)+len(line)+1;a=line.decode('ascii').split('\t')
-                        if len(a)==4 and a[0] in ('F','V'):
+                        if len(a)==4 and a[0] in ('F','V','Q','B'):
                             text=base64.b64decode(a[3]).decode();requests.add(text);priorities[text]=a[0]
                             if text in answers:
                                 dst=base64.b64encode(answers[text].encode()).decode()
@@ -157,7 +191,8 @@ def test(agent,folder,internal=False):
                 assert not (side/'bridge-pid').exists()
                 assert (side/'bridge-error').read_text()=='JAVA_HUELLA_CLASE_DISTINTA'
             else:
-                assert set(answers)<=requests and priorities['The library is open; please come in.']=='F' and priorities['Continue']=='V' and len(ack)>=5 and (side/'bridge-pid').is_file(),(requests,ack)
+                assert not any(t.startswith(('Invisible scene','Transparent hidden','Transparent actor','Invisible actor')) for t in requests), "Hidden scene polluted foreground"
+                assert set(answers)<=requests and priorities['The library is open; please come in.']=='F' and priorities['Continue']=='V' and priorities['Fight']=='B' and len(ack)>=5 and (side/'bridge-pid').is_file(),(requests,ack)
                 assert (side/'bridge-contract').read_text() in ('LIBGDX_GLYPH_LAYOUT','LIBGDX_TEXTRA')
                 assert 'TYPING_LABEL' in (side/'bridge-hooks').read_text() and 'TEXTRA_LABEL' in (side/'bridge-hooks').read_text()
                 assert 'LABEL_REFRESH' in (side/'bridge-hooks').read_text()

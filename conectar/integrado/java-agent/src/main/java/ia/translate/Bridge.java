@@ -17,6 +17,53 @@ public final class Bridge {
     static final ThreadLocal<Boolean> applying=new ThreadLocal<>();
     static final AtomicInteger extraVisible=new AtomicInteger(),extraApplied=new AtomicInteger(),typingApplied=new AtomicInteger(),extraLate=new AtomicInteger();
     static final AtomicLong nextWait=new AtomicLong();
+    static final AtomicInteger hiddenDraws=new AtomicInteger(),urgentRequests=new AtomicInteger(),startupHits=new AtomicInteger(),waitTimeouts=new AtomicInteger();
+    static final Map<String,String> startup=new HashMap<>();
+    static final Map<Class<?>,ActorMethods> actorMethods=new ConcurrentHashMap<>();
+    static class ActorMethods {
+        final Method parent,visible,stage,color,sceneActive;
+        final Field alpha;
+        ActorMethods(Class<?> c){
+            parent=optional(c,"getParent");visible=optional(c,"isVisible");stage=optional(c,"getStage");color=optional(c,"getColor");
+            Method active=optional(c,"isActive");
+            // Only scene containers expose the paired activation contract.
+            // Do not use isActive on button/skill models (disabled options are visible).
+            Method activate=optional(c,"setActive");
+            sceneActive=active!=null&&active.getReturnType()==boolean.class&&activate!=null&&activate.getReturnType()==void.class?active:null;
+            Field a=null;if(color!=null)try{a=color.getReturnType().getField("a");}catch(ReflectiveOperationException ignored){}
+            alpha=a;
+        }
+    }
+    static ActorMethods actorAccess(Object a){
+        return actorMethods.computeIfAbsent(a.getClass(),ActorMethods::new);
+    }
+    static boolean button(Object label){
+        try{
+            Object actor=label;
+            for(int i=0;actor!=null&&i<16;i++){
+                for(Class<?> c=actor.getClass();c!=null;c=c.getSuperclass()){
+                    String name=c.getName();
+                    if(name.equals("com.badlogic.gdx.scenes.scene2d.ui.TextButton")||name.equals("com.github.tommyettinger.textra.TextraButton")||name.equals("com.badlogic.gdx.scenes.scene2d.ui.CheckBox"))return true;
+                }
+                Method parent=actorAccess(actor).parent;actor=parent==null?null:parent.invoke(actor);
+            }
+        }catch(ReflectiveOperationException|RuntimeException ignored){}
+        return false;
+    }
+    static boolean shown(Object label,float parentAlpha){
+        if(parentAlpha<=0.01f)return false;
+        try{
+            Object actor=label;
+            for(int i=0;actor!=null&&i<40;i++){
+                ActorMethods m=actorAccess(actor);
+                if(m.visible!=null&&Boolean.FALSE.equals(m.visible.invoke(actor)))return false;
+                if(m.sceneActive!=null&&Boolean.FALSE.equals(m.sceneActive.invoke(actor)))return false;
+                if(m.alpha!=null&&m.alpha.getFloat(m.color.invoke(actor))<=0.01f)return false;
+                actor=m.parent==null?null:m.parent.invoke(actor);
+            }
+        }catch(ReflectiveOperationException|RuntimeException ignored){}
+        return true;
+    }
     static final Map<Class<?>,ExtraMethods> extraMethods=new ConcurrentHashMap<>();
     static class Extra {
         final String src; final boolean typing; String applied; boolean seen; boolean waited; boolean counted;
@@ -52,11 +99,26 @@ public final class Bridge {
     static volatile Path dir;
     static final int MAX=60000;
     static class Row {
-        final int id;final String src; volatile String dst; final AtomicBoolean ack=new AtomicBoolean();final CountDownLatch answer=new CountDownLatch(1);
+        final int id;final String src; volatile String dst; final AtomicBoolean ack=new AtomicBoolean(),priority=new AtomicBoolean();final CountDownLatch answer=new CountDownLatch(1);
         Row(int i,String s){id=i;src=s;}
     }
     static void init(Path d)throws IOException {
         dir=d;note("bridge-boot","JAVA_PREMAIN");
+        Path cache=d.resolve("java-presentation-cache");
+        try {
+            if(Files.isRegularFile(cache)&&Files.size(cache)<=24L*1024*1024){
+                try(BufferedReader reader=Files.newBufferedReader(cache,StandardCharsets.US_ASCII)){
+                    String line;while((line=reader.readLine())!=null&&startup.size()<60000){
+                        String[] a=line.split("\t",-1);
+                        if(a.length!=2)continue;
+                        try{
+                            String src=dec(a[0]),dst=dec(a[1]);
+                            if(useful(src)&&!src.equals(dst)&&!dst.trim().isEmpty()&&dst.length()<=4800&&dst.indexOf('\0')<0)startup.put(src,dst);
+                        }catch(RuntimeException ignored){}
+                    }
+                }
+            }
+        }catch(IOException ignored){}
         Thread t=new Thread(()->pump(),"IA-Traduccion-Java");t.setDaemon(true);t.start();
     }
     static void note(String key,String text){
@@ -65,6 +127,7 @@ public final class Bridge {
     static void hook(String cls){
         hooks.add(cls.endsWith("GlyphLayout")?"GLYPH_LAYOUT":cls.endsWith("TypingLabel")?"TYPING_LABEL":cls.endsWith("TextraLabel")?"TEXTRA_LABEL":"LABEL_REFRESH");
         note("bridge-hooks",hooks.toString());note("bridge-attach",Integer.toString(hooks.size()));
+        if(ready.get()&&(hooks.contains("TYPING_LABEL")||hooks.contains("TEXTRA_LABEL")))note("bridge-contract","LIBGDX_TEXTRA");
     }
     static void connected(){
         if(ready.compareAndSet(false,true)){
@@ -81,16 +144,44 @@ public final class Bridge {
     static String role(String s){
         return s.length()<=64&&!s.matches("(?s).*[.!?;。！？；\\r\\n].*")?"choice":"dialogue";
     }
-    static Row request(String s){
+    static void promote(Row row){
+        if(row!=null&&row.priority.compareAndSet(false,true)){
+            urgentRequests.incrementAndGet();
+            foreground.add("H\t"+row.id+"\n");
+        }
+    }
+    static Row request(String s,boolean urgent){return request(s,urgent,false);}
+    static Row request(String s,boolean urgent,boolean option){
         Row row=rows.get(s);
-        if(row!=null||!useful(s)||rows.size()>=MAX)return row;
+        if(row!=null){if(urgent)promote(row);return row;}
+        if(!useful(s)||rows.size()>=MAX)return null;
         Row fresh=new Row(seq.incrementAndGet(),s);
+        String cached=startup.get(s);
+        if(cached!=null){fresh.dst=cached;fresh.answer.countDown();}
         row=rows.putIfAbsent(s,fresh);
-        if(row!=null)return row;
+        if(row!=null){if(urgent)promote(row);return row;}
+        if(cached!=null)startupHits.incrementAndGet();
         byId.put(fresh.id,fresh);
-        String kind=role(s);
-        foreground.add((kind.equals("dialogue")?"F":"V")+"\t"+fresh.id+"\t"+kind+"\t"+enc(s)+"\n");
+        String kind=option?"choice":role(s);
+        String line="\t"+fresh.id+"\t"+kind+"\t"+enc(s)+"\n";
+        if(urgent){
+            fresh.priority.set(true);urgentRequests.incrementAndGet();
+            foreground.add((option?"B":kind.equals("dialogue")?"F":"V")+line);
+        }else send.add("Q"+line);
         return fresh;
+    }
+    static boolean labelLayout(){
+        for(StackTraceElement f:Thread.currentThread().getStackTrace())
+            if(f.getClassName().equals("com.badlogic.gdx.scenes.scene2d.ui.Label"))return true;
+        return false;
+    }
+    static boolean rendering(){
+        for(StackTraceElement f:Thread.currentThread().getStackTrace()){
+            String name=f.getMethodName();
+            if(name.equals("getPrefWidth")||name.equals("getPrefHeight")||name.equals("getMinWidth")||name.equals("getMinHeight"))return false;
+            if(name.equals("draw")||name.equals("render")||name.equals("drawText"))return true;
+        }
+        return false;
     }
     static boolean inputPath(){
         for(StackTraceElement f:Thread.currentThread().getStackTrace()){
@@ -103,7 +194,13 @@ public final class Bridge {
         try{
             connected();
             if(value==null||start!=0||end!=value.length()||end<1||end>2400||inputPath())return value;
-            Row row=request(value.toString());
+            String source=value.toString();
+            Row row=rows.get(source);
+            // Label.draw already requests only from visible actors. Measuring
+            // the preferred size of an inactive Label must not flood OPUS.
+            if(labelLayout()){
+                if(row==null){String cached=startup.get(source);return cached==null?value:cached;}
+            }else row=request(source,rendering());
             if(row==null||row.dst==null)return value;
             acknowledge(row);
             return row.dst;
@@ -111,16 +208,16 @@ public final class Bridge {
     }
     public static int end(CharSequence next,CharSequence original,int originalEnd){return next==original?originalEnd:next.length();}
     public static void preload(CharSequence source){
-        try{if(source!=null&&!inputPath())request(source.toString());}catch(Throwable ignored){}
+        try{if(source!=null&&!inputPath()&&startup.containsKey(source.toString()))request(source.toString(),false);}catch(Throwable ignored){}
     }
-    public static void refreshLabel(Object label){
+    public static void refreshLabel(Object label,float alpha){
         try{
-            if(label==null)return;
+            if(label==null||!shown(label,alpha))return;
             Method[] pair=methods.get(label.getClass());if(pair==null){
                 pair=new Method[]{label.getClass().getMethod("getText"),label.getClass().getMethod("invalidateHierarchy")};methods.put(label.getClass(),pair);
             }
             Object original=pair[0].invoke(label);if(original==null)return;
-            String source=original.toString();Row row=request(source);
+            String source=original.toString();Row row=request(source,true,button(label));
             if(row==null||row.dst==null)return;
             String key=source+"\0"+row.dst;
             if(!key.equals(labels.get(label))){
@@ -138,17 +235,10 @@ public final class Bridge {
         return a;
     }
     static boolean active(Object label){
-        // Constructors populate many labels. Only active/attached ones need immediate OPUS.
-        try {
-            Object stage=label.getClass().getMethod("getStage").invoke(label);
-            if(stage!=null){
-                Object actor=label;
-                for(int i=0;actor!=null&&i<40;i++){
-                    if(Boolean.FALSE.equals(actor.getClass().getMethod("isVisible").invoke(actor)))return false;
-                    actor=actor.getClass().getMethod("getParent").invoke(actor);
-                }
-                return true;
-            }
+        if(!shown(label,1f))return false;
+        try{
+            ActorMethods m=actorAccess(label);
+            if(m.stage!=null&&m.stage.invoke(label)!=null)return true;
         }catch(ReflectiveOperationException ignored){}
         for(StackTraceElement frame:Thread.currentThread().getStackTrace())
             if(frame.getMethodName().equals("activate"))return true;
@@ -159,15 +249,16 @@ public final class Bridge {
         if(prev!=null&&(source.equals(prev.src)||source.equals(prev.applied)))return prev;
         Extra e=new Extra(source,typing);extras.put(label,e);return e;
     }
-    static Row visible(Extra e,boolean wait){
-        Row row=request(e.src);
+    static Row visible(Object label,Extra e,boolean wait){
+        Row row=request(e.src,true,button(label));
         if(row!=null&&wait&&!e.waited&&row.dst==null&&row.answer.getCount()>0){
             e.waited=true;
-            // A label built earlier can now be the active scene. Promote its existing request.
-            send.add("H\t"+row.id+"\n");
+            // Never wait for hidden/preloaded actors or for every frame or option.
+            // One bounded wait for a new current paragraph, then refresh native text.
+            if(!e.typing&&role(e.src).equals("choice"))return row;
             long now=System.nanoTime(),until=nextWait.get();
-            if(now>=until&&nextWait.compareAndSet(until,now+TimeUnit.MILLISECONDS.toNanos(700))){
-                try{row.answer.await(450,TimeUnit.MILLISECONDS);}catch(InterruptedException ex){Thread.currentThread().interrupt();}
+            if(now>=until&&nextWait.compareAndSet(until,now+TimeUnit.MILLISECONDS.toNanos(1100))){
+                try{if(!row.answer.await(850,TimeUnit.MILLISECONDS))waitTimeouts.incrementAndGet();}catch(InterruptedException ex){Thread.currentThread().interrupt();}
             }
         }
         return row;
@@ -181,6 +272,8 @@ public final class Bridge {
             // A setter may be building an entire encounter off screen. Only use
             // a known result here; restart/draw issues the truly visible request.
             Row row=rows.get(e.src);
+            String cached=startup.get(e.src);
+            if(row==null&&cached!=null){e.applied=cached;return cached;}
             if(row!=null&&row.dst!=null){e.applied=row.dst;return row.dst;}
             e.applied=null;return source;
         }catch(Throwable ignored){return source;}
@@ -189,25 +282,26 @@ public final class Bridge {
         try{
             if(source==null||Boolean.TRUE.equals(applying.get())||inputPath())return source;
             Extra e=state(label,source.toString(),true);
-            Row row=active(label)?visible(e,true):rows.get(e.src);
+            Row row=active(label)?visible(label,e,true):rows.get(e.src);
             if(row!=null&&row.dst!=null){e.applied=row.dst;return row.dst;}
             return source;
         }catch(Throwable ignored){return source;}
     }
-    public static void textraDraw(Object label,boolean typing){
+    public static void textraDraw(Object label,boolean typing,float alpha){
         try{
             if(label==null||Boolean.TRUE.equals(applying.get())||inputPath())return;
             if(!typing){
                 // Some TypingLabel builds invoke super.draw(); the typing hook owns it.
                 if(optional(label.getClass(),"getOriginalText")!=null)return;
             }
+            if(!shown(label,alpha)){hiddenDraws.incrementAndGet();return;}
             connected();
             ExtraMethods methods=access(label,typing);
             Object raw=typing?methods.original.invoke(label):methods.stored.get(label);
             if(raw==null)return;
             Extra e=state(label,raw.toString(),typing);
             if(!e.seen){e.seen=true;extraVisible.incrementAndGet();}
-            Row row=visible(e,true);
+            Row row=visible(label,e,true);
             if(row==null||row.dst==null)return;
             if(!row.dst.equals(e.applied)){
                 // Keep parser commands and event offsets. If an event-driven text
@@ -269,7 +363,8 @@ public final class Bridge {
             try{
                 long now=System.nanoTime();
                 if(now-lastStats>TimeUnit.MILLISECONDS.toNanos(500)){
-                    send.add("TEXTRA\t"+extraVisible.get()+"\t"+extraApplied.get()+"\t"+typingApplied.get()+"\t"+extraLate.get()+"\n");lastStats=now;
+                    send.add("TEXTRA\t"+extraVisible.get()+"\t"+extraApplied.get()+"\t"+typingApplied.get()+"\t"+extraLate.get()+"\n");
+                    send.add("JAVA_PRIORITY\t"+hiddenDraws.get()+"\t"+urgentRequests.get()+"\t"+startupHits.get()+"\t"+waitTimeouts.get()+"\n");lastStats=now;
                 }
                 flush(foreground,"foreground-requests");
                 flush(send,"requests");

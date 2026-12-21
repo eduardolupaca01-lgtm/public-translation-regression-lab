@@ -95,7 +95,8 @@ public final class Agent {
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","preload","(Ljava/lang/CharSequence;)V",false);
                         }else{
                             mv.visitVarInsn(Opcodes.ALOAD,0);
-                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","refreshLabel","(Ljava/lang/Object;)V",false);
+                            mv.visitVarInsn(Opcodes.FLOAD,2);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","refreshLabel","(Ljava/lang/Object;F)V",false);
                         }
                     }
                 };
@@ -144,7 +145,8 @@ public final class Agent {
                             mv.visitVarInsn(Opcodes.ASTORE,1);
                         }else{
                             mv.visitInsn(typing?Opcodes.ICONST_1:Opcodes.ICONST_0);
-                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","textraDraw","(Ljava/lang/Object;Z)V",false);
+                            mv.visitVarInsn(Opcodes.FLOAD,2);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","textraDraw","(Ljava/lang/Object;ZF)V",false);
                         }
                     }
                 };

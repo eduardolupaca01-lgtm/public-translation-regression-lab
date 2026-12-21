@@ -70,16 +70,18 @@ def role(text):
     return 'choice' if len(text)<=64 and not re.search(r'[.!?;。！？；\r\n]',text) else 'dialogue'
 TEXT_KEYS={'text','message','dialogue','description','caption','label','title','tooltip','choice','option','narration','prompt','button','summary','help','content'}
 GROUP_KEYS={'choices','options','messages','dialogues','descriptions','lines'}
-def json_strings(obj,active=False):
+def json_strings(obj,active=False,names=None):
     if isinstance(obj,str):
         if active and 2<=len(obj)<=2400:yield obj
     elif isinstance(obj,list):
-        for item in obj:yield from json_strings(item,active)
+        for item in obj:yield from json_strings(item,active,names)
     elif isinstance(obj,dict):
         for k,v in obj.items():
             lk=str(k).lower()
-            if lk in ('name','id','key','path','speaker','actor','character','script','condition','event','action'):continue
-            yield from json_strings(v,lk in TEXT_KEYS or lk in GROUP_KEYS)
+            if names is not None and lk in ('speaker','charactername','actorname') and isinstance(v,str) and 1<=len(v.strip())<=60:
+                names.add(v.strip().casefold())
+            if lk in ('name','id','key','path','speaker','actor','character','charactername','actorname','script','condition','event','action'):continue
+            yield from json_strings(v,lk in TEXT_KEYS or lk in GROUP_KEYS,names)
 def properties_strings(data):
     try:s=data.decode('utf-8-sig')
     except UnicodeDecodeError:s=data.decode('latin1')
@@ -94,7 +96,7 @@ def properties_strings(data):
         if m:
             v=re.sub(r'\\(u[0-9a-fA-F]{4}|.)',unescape,m[1])
             if 2<=len(v)<=2400 and not re.search(r'[\ud800-\udfff]',v):yield v
-def catalog(profile):
+def catalog(profile,names=None):
     total=0;count=0;seen=set()
     for p in profile['archives']:
         try:
@@ -109,7 +111,7 @@ def catalog(profile):
                     if raw is None:continue
                     total+=len(raw)
                     try:
-                        values=properties_strings(raw) if properties else json_strings(json.loads(raw.decode('utf-8-sig')))
+                        values=properties_strings(raw) if properties else json_strings(json.loads(raw.decode('utf-8-sig')),names=names)
                         for s in values:
                             if s in seen:continue
                             seen.add(s);count+=1
