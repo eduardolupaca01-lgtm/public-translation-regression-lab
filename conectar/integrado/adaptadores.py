@@ -10,6 +10,8 @@ from calidad_ja import CHOICE_JA,COUNTERS_JA,target_noise
 from bakin_dic import DictionarySession
 from bakin_inicio import Activation, recognize, runtime_manifest
 from bakin_espacio import cleanup
+from java_probe import inspect_game,manifest as java_manifest,catalog as java_catalog
+from java_text import JavaBank
 def safe(path):
     s=path.lstat()
     return not (stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&stat.FILE_ATTRIBUTE_REPARSE_POINT)
@@ -78,7 +80,7 @@ class Adapter:
         self.copy=side/'juego';self.procgame=game;self.bridge=False
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.read_foreground=0;self.high_requested=set();self.urgent=deque();self.priority=deque();self.visible=deque();self.foreground=deque();self.foreground_ids=set();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
-        self.bank=None;self.dictionary=None;self.activation=None;self.bakin_profile=None;self.bakin_rejection=""
+        self.bank=None;self.dictionary=None;self.activation=None;self.bakin_profile=None;self.bakin_rejection="";self.java_profile=None
         self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
     def prepare(self):
         if self.slug=='Bakin':
@@ -121,6 +123,13 @@ class Adapter:
         if self.slug=='WOLF' and (not (self.home/'Data/BasicData/CommonEvent.dat').is_file() or
             any((self.home/n).exists() for n in ['Data.wolf','Data/BasicData.wolf','Data/MapData.wolf'])):
             self.worker.update(state='unsupported',reason='WOLF_PAQUETE_CERRADO');return
+        if self.slug=='JavaScript':
+            self.java_profile,why=inspect_game(self.game)
+            if self.java_profile:
+                self.bridge=True
+                self.worker.update(state='waiting',reason='JAVA_ESPERANDO_REPRODUCTOR',engine_family='Java/libGDX',runtime_mode='contrato_glyph_layout',runtime_verified=False,catalog_status='esperando',java_jar=self.java_profile['main'].name)
+                return
+            self.worker['java_probe']=why
         if self.slug=='JavaScript' and not (self.home/'package.json').exists() and not any(p.suffix.lower()=='.json' for p in candidates(self.home,self.slug)):
             self.worker.update(state='unsupported',reason='JS_SIN_RECURSOS_EXTERNOS');return
         self.worker.update(state='copy')
@@ -160,6 +169,17 @@ class Adapter:
     def index(self):
         total=0
         if self.slug=='Bakin':return
+        if self.java_profile:
+            count=0;ordered={}
+            for item in java_catalog(self.java_profile):
+                if self.s.done.is_set():return
+                count+=1
+                self.worker['messages' if item[0]=='dialogue' else 'choices']+=1
+                for k in self.bank.segments(*item):
+                    if not self.bank.prior(*k):ordered.setdefault(k,None)
+            self.worker.update(catalog_entries=count,indexed=len(self.bank.known))
+            self.pending.extend(ordered)
+            return
         for path in candidates(self.home,self.slug):
             if self.s.done.is_set():return
             try:
@@ -231,7 +251,7 @@ class Adapter:
                 a=line.decode('ascii').split('\t')
                 if a==['READY']:
                     self.live['connected']=True;self.worker.update(state='active',reason='',catalog_status='conectado')
-                    if self.bakin_profile:self.worker['runtime_verified']=True
+                    if self.bakin_profile or self.java_profile:self.worker['runtime_verified']=True
                 elif len(a)==2 and a[0] in ('CAT','SCAN') and a[1].isdigit():
                     self.worker['catalog_scripts' if a[0]=='CAT' else 'catalog_scanned']=min(100000,int(a[1]))
                 elif len(a)==5 and a[0]=='PROG' and all(v.isdigit() for v in a[1:]):
@@ -303,7 +323,7 @@ class Adapter:
     def work(self,warm=False):
         try:
             if self.worker['state']=='unsupported':return
-            self.bank=(BakinBank if self.slug=='Bakin' else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
+            self.bank=(BakinBank if self.slug=='Bakin' else JavaBank if self.java_profile else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
             if self.dictionary:
                 if not warm:
                     # Mantiene la primera frase ya comprobada, pero el catálogo vivo es el origen principal.
@@ -320,7 +340,7 @@ class Adapter:
             self.index()
             if not self.bridge and not self.docs:
                 self.worker.update(state='unsupported',reason='SIN_RECURSOS_COMPATIBLES');return
-            if self.slug!='Bakin':self.worker['state']='prefetch'
+            if self.slug!='Bakin' and not self.java_profile:self.worker['state']='prefetch'
             until=time.monotonic()+3.0;refresh=time.monotonic()+2
             while not self.s.done.is_set():
                 if self.bridge and not warm:
@@ -362,10 +382,12 @@ class Adapter:
                 if self.dirty and (time.monotonic()>=refresh or not batch):
                     self.flush(8);refresh=time.monotonic()+2
                 if not batch:
+                    if self.java_profile and self.live['connected'] and not self.s.opus.get('ready') and not self.s.done.is_set():
+                        self.bank.load('en')
                     if self.slug=='Bakin' and self.dictionary and not self.s.opus.get('ready'):
                         self.bank.load(self.bakin_profile['lang'] if self.bakin_profile and self.bakin_profile['lang'] in ('en','ja') else 'ja')
                     if self.bridge and not self.live['connected'] and time.monotonic()-self.s.t0>20:
-                        self.worker.update(state='unconfirmed',reason=('BAKIN_CLR_'+('SIN_CATALOGO' if self.worker.get('bridge_boot') else 'SIN_ARRANQUE')) if self.activation else (self.bakin_rejection or self.slug.upper()+'_SIN_PUENTE'),catalog_status='sin_conexion')
+                        self.worker.update(state='unconfirmed',reason=('BAKIN_CLR_'+('SIN_CATALOGO' if self.worker.get('bridge_boot') else 'SIN_ARRANQUE')) if self.activation else ('JAVA_SIN_CONEXION_'+('SIN_RENDERIZADOR' if self.worker.get('bridge_boot') else 'SIN_PREMAIN') if self.java_profile else self.bakin_rejection or self.slug.upper()+'_SIN_PUENTE'),catalog_status='sin_conexion')
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'
                     self.s.done.wait(.065 if self.bridge else .4)
             if warm:self.flush()

@@ -1,6 +1,7 @@
 package main
 
 import (
+ "archive/zip"
  "bytes"
  "crypto/sha256"
  _ "embed"
@@ -73,6 +74,34 @@ func cnEntrada(game string,i int,legacy,retirar bool)string{
  }
  return "IA_ENTRADA_LISTA · "+filepath.Base(dst)
 }
+// Java and JavaScript are distinct runtimes, sharing slot 20 only.
+func cnJavaDetect(game string)bool{
+ root:=filepath.Dir(game);paths:=[]string{game}
+ for _,sub:=range []string{"","app","lib","libs","jars","resources","bin","app/lib","resources/app"}{
+  dir:=filepath.Join(root,filepath.FromSlash(sub))
+  if !godotDir(dir){continue}
+  entries,e:=os.ReadDir(dir);if e!=nil{continue}
+  for n,d:=range entries{if n>=1500{break};if !d.IsDir()&&strings.EqualFold(filepath.Ext(d.Name()),".jar"){
+   p:=filepath.Join(dir,d.Name());if ordinary(p)&&vxaceCloneOrdinaryPath(p){paths=append(paths,p)}
+  }}
+ }
+ main,glyph:=false,false
+ for _,p:=range paths{
+  z,e:=zip.OpenReader(p);if e!=nil{continue}
+  if len(z.File)>200000{z.Close();continue}
+  for _,f:=range z.File{
+   if f.Name=="META-INF/MANIFEST.MF"&&f.UncompressedSize64<=65536{
+    r,e:=f.Open();if e==nil{b,e:=io.ReadAll(io.LimitReader(r,65537));r.Close();if e==nil&&bytes.Contains(bytes.ToLower(b),[]byte("main-class:")){main=true}}
+   }
+   if f.Name=="com/badlogic/gdx/graphics/g2d/GlyphLayout.class"&&f.UncompressedSize64>4&&f.UncompressedSize64<=4<<20{
+    r,e:=f.Open();if e==nil{var m [4]byte;_,e=io.ReadFull(r,m[:]);r.Close();if e==nil&&m==([4]byte{0xca,0xfe,0xba,0xbe}){glyph=true}}
+   }
+  }
+  z.Close()
+  if main&&glyph{return true}
+ }
+ return false
+}
 func cnDetecta(game string,i int)string{
  if !strings.EqualFold(filepath.Ext(game),".exe")||strings.HasSuffix(strings.ToLower(game),"ia.exe")||!ordinary(game)||!vxaceCloneOrdinaryPath(game){return ""}
  f,e:=os.Open(game);if e!=nil{return ""};defer f.Close()
@@ -92,6 +121,7 @@ func cnDetecta(game string,i int)string{
   var b [8]byte
   if _,e=io.ReadFull(p,b[:]);e==nil&&string(b[:6])=="BKNPAK"{return "Bakin · BKNPAK · se comprobará el contrato del reproductor"}
  case 19:
+  if cnJavaDetect(game){return "Java · JVM/libGDX · se comprobará el contrato del renderizador"}
   for _,n:=range []string{"tyrano/tyrano.js","www/tyrano/tyrano.js","www/js/rpg_core.js","www/js/rmmz_core.js","js/rpg_core.js","js/rmmz_core.js","ENGINE.js","data/ENGINE.js","www/data/ENGINE.js"}{if file(n){return ""}}
   if file("resources/app.asar")&&file("resources.pak"){return "JavaScript · Electron · candidato sin inspección del ASAR"}
   if file("nw.dll")&&(file("package.nw")||file("package.json")&&file("index.html")){return "JavaScript · NW.js"}
@@ -102,8 +132,8 @@ var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"DOM de NW.js y recursos JSON externos compatibles en copia jugable. No modifica scripts ni ASAR."}
- return fmt.Sprintf("[%s] Motor %d · %s · nativo v4.8. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
+ text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa previa al cálculo de glifos, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ return fmt.Sprintf("[%s] Motor %d · %s · nativo v4.9. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
  exe:=filepath.Join(cnSide(game,i),"engine","IATraductora.exe")
@@ -341,14 +371,14 @@ func cnReport(ui *iaUI)string{
  for _,lang:=range []string{"en","ja"}{for _,f:=range []string{"model.bin","source.spm","target.spm","config.json"}{
   if !godotFile(filepath.Join(side,"engine","models","opus_"+lang+"_es",f)){line("ERROR","Falta "+lang+" "+f);return s}
  }}
- line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v4.8 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
+ line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v4.9 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
  if cnExists(filepath.Join(side,"entrada-v1.bak")){line("ACTUALIZADO","Se conservan el lanzador v1 como entrada-v1.bak y la carpeta anterior.")}
  records:=map[string]map[string]any{}
  missing:=false
  for _,k:=range []string{"live","opus","worker","session"}{
   var data map[string]any
   b,e:=godotRead(filepath.Join(side,k+".json"),8192)
-  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v4.8"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
+  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v4.9"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
   records[k]=data
   line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
  }
@@ -361,6 +391,7 @@ func cnReport(ui *iaUI)string{
  case l["native_replacements"]!=float64(0):line("NATIVO","El adaptador confirmó sustituciones de texto en el motor. Comprueba su presentación y ajuste dentro del juego.")
  case i==18&&w["dictionary_mode"]==true:
   if l["dic_written"]==true{line("DICCIONARIO",fmt.Sprint("Glosario inicial=",l["dic_entries"]," | catálogo vivo=",w["catalog_status"]," | scripts=",w["catalog_scripts"],". Verifica los diálogos y las opciones en el juego."))}else{line("SIN_DICCIONARIO",fmt.Sprint("No se confirmó la entrega. ",w["reason"]))}
+ case i==19&&w["engine_family"]=="Java/libGDX"&&l["connected"]!=true:line("SIN_PUENTE",fmt.Sprint("La JVM no confirmó el renderizador Java/libGDX. Causa: ",w["reason"]))
  case i==18&&l["connected"]!=true:line("SIN_PUENTE",fmt.Sprint("El reproductor no confirmó el complemento C# de Bakin. Se conserva el texto original. Causa: ",w["reason"]))
  case l["resource_replacements"]!=float64(0):line("RECURSOS","Se verificaron textos en la copia privada. Falta comprobar la lectura de esos recursos por el juego.")
  default:line("PENDIENTE","Todavía no hay sustituciones confirmadas.")
@@ -372,7 +403,7 @@ func cnReport(ui *iaUI)string{
 }
 func cnStart(ui *iaUI){
  if !ui.nexasActive||ui.nexasFile==""||ui.busy{return}
- question:="Con el juego cerrado se conservará la instalación anterior. WOLF y JavaScript pueden requerir espacio para una copia jugable completa. Las nuevas partidas locales de la copia quedan en IA Traductora/.local dentro del perfil. No se modifican los datos originales. ¿Continuar?"
+ question:="Con el juego cerrado se conservará la instalación anterior. WOLF y JavaScript/NW.js pueden requerir una copia jugable. Java/libGDX usa el juego original. Las nuevas partidas locales de la copia quedan en IA Traductora/.local dentro del perfil. No se modifican los datos originales. ¿Continuar?"
  if ui.cnPage==18 {question="Cierra el juego. Se instalará el traductor sin duplicar el juego compatible. El gestor del reproductor leerá los diálogos y opciones durante la partida; su configuración se restaura. Se conservan partidas y archivos únicos. ¿Continuar?"}
  yes,_,_:=iaUser32.NewProc("MessageBoxW").Call(ui.hwnd,uintptr(unsafe.Pointer(iaUTF16(question))),uintptr(unsafe.Pointer(iaUTF16("Servidor · "+nombresIA[ui.cnPage]))),0x24|0x100);if yes!=6{return}
  game,i:=ui.nexasFile,ui.cnPage;if i==18{ui.nexasLogText=cnDescription(i)+"\r\n["+cnCode(i)+"_DETECTADO] "+cnDetecta(game,i)+" | juego="+filepath.Base(game);iaSet(ui.nexasLogs,ui.nexasLogText)};ui.busy=true;iaRefreshNEXAS(ui);iaSet(ui.nexasStatus,"Verificando y extrayendo OPUS local…")

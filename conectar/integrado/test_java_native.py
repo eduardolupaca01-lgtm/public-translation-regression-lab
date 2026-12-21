@@ -1,0 +1,134 @@
+"""Neutral fixtures: real JVM/protocol, exact libGDX render signatures, no game assets."""
+import argparse,base64,hashlib,json,os,shutil,subprocess,tempfile,time,zipfile
+from pathlib import Path
+from java_probe import inspect_game,manifest,catalog,GLYPH,LABEL
+SOURCES={
+'com/badlogic/gdx/graphics/Color.java':'package com.badlogic.gdx.graphics; public class Color {}',
+'com/badlogic/gdx/graphics/g2d/BitmapFont.java':'package com.badlogic.gdx.graphics.g2d; public class BitmapFont {}',
+'com/badlogic/gdx/graphics/g2d/Batch.java':'package com.badlogic.gdx.graphics.g2d; public interface Batch {}',
+'com/badlogic/gdx/graphics/g2d/GlyphLayout.java':'''package com.badlogic.gdx.graphics.g2d;
+import com.badlogic.gdx.graphics.Color;
+public class GlyphLayout {
+ public String rendered=""; public int endSeen;
+ public void setText(BitmapFont f,CharSequence s){setText(f,s,0,s.length(),null,0,0,true,null);}
+ public void setText(BitmapFont f,CharSequence s,int start,int end,Color c,float w,int align,boolean wrap,String truncate){
+  rendered=s.subSequence(start,end).toString();endSeen=end;
+ }
+}''',
+'com/badlogic/gdx/scenes/scene2d/ui/Label.java':'''package com.badlogic.gdx.scenes.scene2d.ui;
+import com.badlogic.gdx.graphics.g2d.*;
+public class Label {
+ private final String value; public final GlyphLayout layout=new GlyphLayout();boolean dirty=true;
+ public Label(String v){value=v;}
+ public CharSequence getText(){return value;}
+ public void invalidateHierarchy(){dirty=true;}
+ public void draw(Batch b,float a){if(dirty){layout.setText(new BitmapFont(),value);dirty=false;}}
+}''',
+'com/badlogic/gdx/scenes/scene2d/ui/TextField.java':'''package com.badlogic.gdx.scenes.scene2d.ui;
+import com.badlogic.gdx.graphics.g2d.*;
+public class TextField {
+ public static String text(){GlyphLayout g=new GlyphLayout();g.setText(new BitmapFont(),"Continue");return g.rendered;}
+}''',
+'neutral/Sample.java':'''package neutral;
+import javax.swing.*;
+import com.badlogic.gdx.graphics.g2d.*;
+import com.badlogic.gdx.scenes.scene2d.ui.*;
+public class Sample {
+ public static void main(String[] a)throws Exception {
+  final Label label=new Label("Continue");
+  if(a.length>0&&a[0].equals("--window")){
+   SwingUtilities.invokeAndWait(()->{
+    JFrame f=new JFrame("JavaNativeSample");f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+    JLabel visible=new JLabel("Continue",SwingConstants.CENTER);f.add(visible);f.setSize(480,280);f.setLocationRelativeTo(null);f.setVisible(true);f.toFront();f.requestFocus();
+    new Timer(40,e->{label.draw(null,1);visible.setText(label.layout.rendered);}).start();
+   });return;
+  }
+  String expected=a.length>0&&a[0].equals("original")?"Continue":"Continuar";
+  label.draw(null,1);
+  for(int i=0;i<200&&!expected.equals(label.layout.rendered);i++){Thread.sleep(30);label.draw(null,1);}
+  if(!expected.equals(label.layout.rendered)||!label.getText().equals("Continue"))throw new AssertionError("label="+label.layout.rendered);
+  GlyphLayout direct=new GlyphLayout();direct.setText(new BitmapFont(),"Please open the door.");
+  if(!expected.equals("Continue")){
+   for(int i=0;i<200&&!direct.rendered.equals("Por favor, abre la puerta.");i++){Thread.sleep(30);direct.setText(new BitmapFont(),"Please open the door.");}
+   if(!direct.rendered.equals("Por favor, abre la puerta.")||direct.endSeen!=direct.rendered.length())throw new AssertionError("direct="+direct.rendered);
+   direct.setText(new BitmapFont(),"Continue",1,4,null,0,0,true,null);
+   if(!direct.rendered.equals("ont")||!TextField.text().equals("Continue"))throw new AssertionError("partial/input");
+  }
+  Thread.sleep(150);
+  System.out.println("JAVA_GLYPHS_LABEL_REFRESH_ORIGINAL_INPUTS_OK "+expected);
+ }
+}'''
+}
+def java_tool(name,args):
+    tool=shutil.which(name)
+    if tool:return [tool,*args]
+    module={'javac':'jdk.compiler/com.sun.tools.javac.Main','jar':'jdk.jartool/sun.tools.jar.Main'}[name]
+    return ['java','-m',module,*args]
+def build_fixture(folder):
+    src=folder/'src';out=folder/'classes';src.mkdir(parents=True,exist_ok=True);out.mkdir()
+    files=[]
+    for name,txt in SOURCES.items():
+        p=src/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(txt,encoding='utf8');files.append(str(p))
+    subprocess.run(java_tool('javac',(['--release','8'] if shutil.which('javac') else ['-source','8','-target','8'])+['-encoding','UTF-8','-d',str(out),*files]),check=True)
+    jar=folder/'NeutralJava.jar'
+    subprocess.run(java_tool('jar',['cfe',str(jar),'neutral.Sample','-C',str(out),'.']),check=True)
+    with zipfile.ZipFile(jar,'a') as z:
+        z.writestr('i18n/strings.properties','continue=Continue\nwelcome=Welcome to the library.\n')
+        z.writestr('scripts/encounters.json',json.dumps([{'text':'Please open the door.','name':'Alex','id':'internal'}]))
+    game=folder/'NeutralJava.exe';game.write_bytes(b'neutral')
+    return game,jar
+def test(agent,folder,internal=False):
+    game,jar=build_fixture(folder);before=hashlib.sha256(jar.read_bytes()).hexdigest()
+    profile,why=inspect_game(game);assert profile and not why,(profile,why)
+    assert set(profile['verified'])=={GLYPH,LABEL}
+    assert set(catalog(profile))=={('choice','Continue'),('dialogue','Welcome to the library.'),('dialogue','Please open the door.')}
+    for reject in (False,True):
+        side=folder/('session rejected' if reject else 'session active');side.mkdir()
+        (side/'ia-session-v3').touch()
+        raw=manifest(profile)
+        if reject:raw=raw.replace(profile['verified'][GLYPH][1].encode(),b'0'*64)
+        (side/'java-manifest').write_bytes(raw)
+        env=os.environ.copy();env['IA_JAVA_SESSION']=str(side)
+        env['JAVA_TOOL_OPTIONS']='"-javaagent:'+str(agent.resolve())+'"'
+        if internal:env['JAVA_TOOL_OPTIONS']+=' --add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED'
+        p=subprocess.Popen(['java','-jar',str(jar.resolve()),*(['original'] if reject else [])],cwd=folder,env=env)
+        ack=set();requests=set();offset=0
+        answers={'Continue':'Continuar','Please open the door.':'Por favor, abre la puerta.'}
+        try:
+            t=time.monotonic()+25
+            while time.monotonic()<t:
+                path=side/'requests'
+                if path.is_file():
+                    with path.open('rb') as f:
+                        f.seek(offset);block=f.read()
+                    for line in block.split(b'\n')[:-1]:
+                        offset+=len(line)+1;a=line.decode('ascii').split('\t')
+                        if len(a)==4 and a[0]=='P':
+                            text=base64.b64decode(a[3]).decode();requests.add(text)
+                            if text in answers:
+                                dst=base64.b64encode(answers[text].encode()).decode()
+                                with (side/'answers').open('a',encoding='ascii') as f:f.write(a[1]+'\t'+a[3]+'\t'+dst+'\n')
+                        elif len(a)==2 and a[0]=='A':ack.add(a[1])
+                if p.poll() is not None:
+                    # ACK writer is asynchronous; wait for the output already flushed by Java.
+                    break
+                time.sleep(.025)
+            assert p.wait(timeout=4)==0
+            if reject:
+                assert not (side/'bridge-pid').exists()
+                assert (side/'bridge-error').read_text()=='JAVA_HUELLA_CLASE_DISTINTA'
+            else:
+                assert set(answers)<=requests and len(ack)>=2 and (side/'bridge-pid').is_file(),(requests,ack)
+                assert (side/'bridge-contract').read_text()=='LIBGDX_GLYPH_LAYOUT'
+                assert 'LABEL_REFRESH' in (side/'bridge-hooks').read_text()
+        finally:
+            if p.poll() is None:p.kill();p.wait()
+            (side/'ia-session-v3').unlink()
+    assert hashlib.sha256(jar.read_bytes()).hexdigest()==before
+    print('JAVA_CONTRATO_CATALOGO_HUELLA_RECHAZO_Y_ORIGINAL_INTACTO_OK',flush=True)
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('agent',type=Path);p.add_argument('--fixture',type=Path);p.add_argument('--internal',action='store_true');args=p.parse_args()
+    if args.fixture:
+        args.fixture.mkdir(parents=True,exist_ok=True);test(args.agent,args.fixture,args.internal)
+    else:
+        with tempfile.TemporaryDirectory(prefix='java-fixture-') as d:test(args.agent,Path(d),args.internal)

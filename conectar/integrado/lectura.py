@@ -3,7 +3,7 @@ import ctypes,hashlib,json,os,sys,subprocess,threading,time,tempfile,msvcrt
 from pathlib import Path
 import psutil,win32gui,win32process
 from pantalla import Keys,Panel
-from adaptadores import Adapter,digest,safe
+from adaptadores import Adapter,digest,safe,atom,java_manifest
 root=Path(sys.executable).resolve().parent
 side=root.parent
 game_dir=side.parents[2]
@@ -35,7 +35,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.8',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.9',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -56,9 +56,10 @@ class Session:
     def panel(self):
         l,o,w=self.live,self.opus,self.worker
         return '\n'.join(t for t in (
-            'IA Traductora | '+self.slug+' | F10',
+            'IA Traductora | '+self.worker.get('engine_family',self.slug)+' | F10',
             'OPUS '+o['state']+' · '+w['state'],
             ('Bakin '+w['runtime_version']+' · '+w.get('language_hint','')+'→ES') if w.get('runtime_version') else '',
+            ('JVM · '+w.get('runtime_mode','')+' · Catálogo '+str(w.get('catalog_entries',0))) if w.get('engine_family')=='Java/libGDX' else '',
             f"Índice {w['indexed']} · En cola {w['pending']}",
             f"Memoria {o['cached']} · Nuevas {o['translated']}",
             f"En recursos {l['resource_replacements']} · Opciones {l['resource_choices']}" if self.slug!='Bakin' else '',
@@ -86,6 +87,14 @@ class Session:
         if ad.bridge:
             env['IA_BAKIN_SESSION' if self.slug=='Bakin' else 'IA_JS_SESSION']=str(exchange)
             (exchange/'ia-session-v3').touch()
+        if ad.java_profile:
+            # One private session-scoped standard JVM agent; no modification of game files/JAR.
+            agent=exchange/'IA.Java.Native.jar'
+            bundled=Path(__file__).with_name(agent.name)
+            if not bundled.is_file():raise ValueError('JAVA_AGENTE_AUSENTE')
+            atom(agent,bundled.read_bytes());atom(exchange/'java-manifest',java_manifest(ad.java_profile))
+            env.pop('IA_JS_SESSION',None);env['IA_JAVA_SESSION']=str(exchange)
+            env['JAVA_TOOL_OPTIONS']=(env.get('JAVA_TOOL_OPTIONS','')+' "-javaagent:'+str(agent)+'"').strip()
         if ad.activation:
             ad.prepare_presentation()
             for k in ('APPDOMAIN_MANAGER_ASM','APPDOMAIN_MANAGER_TYPE','IA_BAKIN_SESSION'):env.pop(k,None)
@@ -119,7 +128,7 @@ class Session:
                             for ch in q.children(recursive=True):
                                 try:
                                     exe=Path(ch.exe()).resolve()
-                                    if exe.is_relative_to(game_dir):
+                                    if exe.is_relative_to(game_dir) or (ad.java_profile and exe.name.lower() in ('java.exe','javaw.exe')):
                                         vivos.add(ch)
                                         if self.slug=='Bakin' and exe.name.lower()=='bakinplayer.exe':
                                             self.session['player_ready']=True
@@ -138,11 +147,21 @@ class Session:
                                     if not marker.is_file() or marker.read_text('ascii').strip()!=str(child.pid):continue
                                 vivos.add(child);activos.add(child.pid);self.session['player_ready']=True;break
                             except (OSError,psutil.Error):pass
+                    if ad.java_profile and not self.session.get('java_ready'):
+                        marker=exchange/'bridge-pid'
+                        try:
+                            pid=int(marker.read_text('ascii').strip())
+                            candidate=psutil.Process(pid)
+                            path=Path(candidate.exe()).resolve()
+                            # Marker only comes from the class-hash-verified agent in this session.
+                            if candidate.create_time()>=self.common['started_unix']-3 and (path.is_relative_to(game_dir) or path.name.lower() in ('java.exe','javaw.exe')):
+                                vivos.add(candidate);activos.add(pid);self.session['java_ready']=True
+                        except (OSError,ValueError,psutil.Error):pass
                     if ad.activation and not config_restored and (exchange/'bridge-boot').is_file():
                         ad.activation.restore_config();config_restored=True
                         self.worker['activation']='config_restaurada'
                     if not vivos:
-                        if ad.activation and not self.session.get('player_ready') and time.monotonic()<child_deadline:
+                        if ((ad.activation and not self.session.get('player_ready')) or (ad.java_profile and not self.session.get('java_ready'))) and time.monotonic()<child_deadline:
                             self.persist();time.sleep(.1);continue
                         break
                 try:
@@ -152,7 +171,7 @@ class Session:
                         self.session['window_ready']=True
                         if 121 in hot:self.detail=not self.detail;l['f10']+=1
                     if r:
-                        visible=panel.show(self.panel() if self.detail else 'IA Traductora | '+self.slug+' | F10',r,detail=self.detail)
+                        visible=panel.show(self.panel() if self.detail else 'IA Traductora | '+self.worker.get('engine_family',self.slug)+' | F10',r,detail=self.detail)
                         l['panel_visible']=bool(visible and self.detail)
                         l['badge_visible']=bool(visible and not self.detail)
                     else:panel.hide();l['panel_visible']=False;l['badge_visible']=False
@@ -169,6 +188,8 @@ class Session:
                     self.worker['activation']='restaurada'
                 except (OSError,ValueError):
                     self.worker['activation']='restauracion_pendiente'
+            if ad.java_profile and not l['connected']:
+                self.worker.update(state='unconfirmed',reason=self.worker.get('bridge_error') or ('JAVA_SIN_RENDERIZADOR' if self.worker.get('bridge_boot') else 'JAVA_SIN_PREMAIN'))
             if ad.bridge and not l['connected'] and self.worker.get('reason','') in ('','BAKIN_ESPERANDO_CATALOGO'):self.worker['reason']=self.slug.upper()+'_SIN_PUENTE'
             self.persist(True)
 

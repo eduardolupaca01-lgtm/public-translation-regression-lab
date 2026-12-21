@@ -115,6 +115,21 @@ jobs:
         with:
           go-version: '1.23.2'
           cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compilar y probar puente JVM libGDX sin modificar el juego
+        working-directory: conectar/integrado
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          mvn -B -f java-agent/pom.xml "-DskipTests" package
+          Copy-Item java-agent/target/native-java-1.0.0.jar IA.Java.Native.jar
+          $fixture = Join-Path $env:RUNNER_TEMP "IA Java fixture"
+          python test_java_native.py IA.Java.Native.jar --fixture "$fixture"
+          $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /target:winexe "/out:$fixture/NeutralJava.exe" JavaLauncherPrueba.cs
+          "CN_JAVA_FIXTURE=$fixture" >> $env:GITHUB_ENV
       - name: Verificar catálogo localizado de Bakin entre tres ensamblados y tres escenas
         working-directory: conectar/integrado
         run: |
@@ -181,7 +196,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install pyinstaller==6.16.0 lz4==4.4.5 numpy==1.26.4
           $fugashiDlls = python -c "import pathlib, fugashi; print(pathlib.Path(fugashi.__file__).parent.parent / 'fugashi.libs' / '*.dll')"
-          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Harmony.dll:." --add-data "IA.Bakin.Harmony.LICENSE.txt:." --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --add-data "bakin_kanji.json:." --add-data "BakinKanji.LICENSE.txt:." --collect-all dnfile --collect-all pefile --copy-metadata dnfile --copy-metadata pefile --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --collect-all fugashi --collect-all ipadic --collect-all jaconv --copy-metadata fugashi --copy-metadata ipadic --copy-metadata jaconv --add-binary "${fugashiDlls}:fugashi.libs" --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
+          python -m PyInstaller --onefile --noconfirm --windowed --name Lectura --add-data "IA.Bakin.Harmony.dll:." --add-data "IA.Bakin.Harmony.LICENSE.txt:." --add-data "IA.Bakin.Managed.dll:." --add-data "IA.Bakin.Managed.name:." --add-data "IATraductoraBakin.cs:." --add-data "CatalogoBakin.cs:." --add-data "nativo.js:." --add-data "IA.Java.Native.jar:." --add-data "bakin_kanji.json:." --add-data "BakinKanji.LICENSE.txt:." --collect-all dnfile --collect-all pefile --copy-metadata dnfile --copy-metadata pefile --collect-binaries ctranslate2 --collect-data ctranslate2 --collect-all sentencepiece --collect-all fugashi --collect-all ipadic --collect-all jaconv --copy-metadata fugashi --copy-metadata ipadic --copy-metadata jaconv --add-binary "${fugashiDlls}:fugashi.libs" --exclude-module torch --exclude-module tensorflow --exclude-module transformers --exclude-module scipy --exclude-module matplotlib --exclude-module pandas --exclude-module tkinter --hidden-import lz4.block lectura.py
           Write-Output "WORKER_BYTES=$((Get-Item dist/Lectura.exe).Length)"
       - name: Compilar calidad japonesa compartida para los runtimes OPUS
         working-directory: servidor_v2
@@ -215,7 +230,7 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v4_8-x64
+          name: Servidor-20-Nativo-v4_9-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21

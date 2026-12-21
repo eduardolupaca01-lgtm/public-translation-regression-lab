@@ -1,0 +1,97 @@
+package ia.translate;
+
+import java.lang.instrument.*;
+import java.security.*;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.objectweb.asm.*;
+
+/** Only the verified game renderer; no game bytecode or files are written to disk. */
+public final class Agent {
+    static final String GLYPH="com/badlogic/gdx/graphics/g2d/GlyphLayout";
+    static final String LABEL="com/badlogic/gdx/scenes/scene2d/ui/Label";
+    static final String PREFIX="(Lcom/badlogic/gdx/graphics/g2d/BitmapFont;Ljava/lang/CharSequence;IILcom/badlogic/gdx/graphics/Color;FIZ";
+    static final String DRAW="(Lcom/badlogic/gdx/graphics/g2d/Batch;F)V";
+    public static void premain(String options, Instrumentation inst) {
+        try {
+            String env=System.getenv("IA_JAVA_SESSION");
+            if(env==null)return;
+            Path dir=Paths.get(env).toRealPath();
+            if(!Files.isRegularFile(dir.resolve("ia-session-v3")))return;
+            final Map<String,Witness> expected=new HashMap<>();
+            for(String row:Files.readAllLines(dir.resolve("java-manifest"),StandardCharsets.US_ASCII)){
+                String[] fields=row.split("\t",-1);
+                if(fields.length!=3||(!GLYPH.equals(fields[0])&&!LABEL.equals(fields[0]))||!fields[2].matches("[0-9a-f]{64}"))return;
+                Path file=Paths.get(new String(Base64.getDecoder().decode(fields[1]),StandardCharsets.UTF_8)).toRealPath();
+                if(expected.put(fields[0],new Witness(file,fields[2]))!=null)return;
+            }
+            if(!expected.containsKey(GLYPH))return;
+            Bridge.init(dir);
+            inst.addTransformer(new ClassFileTransformer(){
+                @Override public byte[] transform(ClassLoader loader,String name,Class<?> cls,ProtectionDomain domain,byte[] bytes) {
+                    Witness witness=expected.get(name);
+                    if(witness==null||loader==null||cls!=null)return null;
+                    try{
+                        if(domain==null||domain.getCodeSource()==null||!witness.path.equals(Paths.get(domain.getCodeSource().getLocation().toURI()).toRealPath())||!witness.sha.equals(sha(bytes))){
+                            Bridge.note("bridge-error","JAVA_HUELLA_CLASE_DISTINTA");return null;
+                        }
+                        if(Class.forName("ia.translate.Bridge",false,loader)!=Bridge.class){Bridge.note("bridge-error","JAVA_CLASSLOADER_NO_COMPATIBLE");return null;}
+                        byte[] changed=change(name,bytes);
+                        if(changed==null){Bridge.note("bridge-error","JAVA_CONTRATO_"+(GLYPH.equals(name)?"GLYPH":"LABEL")+"_NO_COMPATIBLE");return null;}
+                        Bridge.hook(name);
+                        return changed;
+                    }catch(Throwable ex){Bridge.note("bridge-error","JAVA_TRANSFORM_"+ex.getClass().getSimpleName());return null;}
+                }
+            });
+        }catch(Throwable ignored){/* preserve the game on unsupported JVMs */}
+    }
+    static final class Witness {
+        final Path path; final String sha;
+        Witness(Path p,String s){path=p;sha=s;}
+    }
+    static String sha(byte[] b)throws Exception{
+        StringBuilder s=new StringBuilder();
+        for(byte v:MessageDigest.getInstance("SHA-256").digest(b))s.append(String.format(Locale.ROOT,"%02x",v&255));
+        return s.toString();
+    }
+    static byte[] change(final String name,byte[] original){
+        ClassReader reader=new ClassReader(original);
+        final String[] selected={null};
+        reader.accept(new ClassVisitor(Opcodes.ASM9){
+            @Override public MethodVisitor visitMethod(int access,String method,String desc,String sig,String[] ex) {
+                if((access&(Opcodes.ACC_STATIC|Opcodes.ACC_ABSTRACT|Opcodes.ACC_NATIVE))!=0)return null;
+                boolean match=GLYPH.equals(name)?method.equals("setText")&&desc.startsWith(PREFIX)&&desc.endsWith(")V"):
+                    method.equals("draw")&&desc.equals(DRAW);
+                // New libGDX versions add a Justify argument; use the innermost full-range overload.
+                if(match&&(selected[0]==null||Type.getArgumentTypes(desc).length>Type.getArgumentTypes(selected[0]).length))selected[0]=desc;
+                return null;
+            }
+        },ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
+        if(selected[0]==null)return null;
+        ClassWriter writer=new ClassWriter(reader,ClassWriter.COMPUTE_MAXS);
+        reader.accept(new ClassVisitor(Opcodes.ASM9,writer){
+            @Override public MethodVisitor visitMethod(int access,String method,String desc,String sig,String[] ex){
+                MethodVisitor v=super.visitMethod(access,method,desc,sig,ex);
+                if(!selected[0].equals(desc)||!(GLYPH.equals(name)?method.equals("setText"):method.equals("draw")))return v;
+                return new MethodVisitor(Opcodes.ASM9,v){
+                    @Override public void visitCode(){
+                        super.visitCode();
+                        if(GLYPH.equals(name)){
+                            // Replace the argument only before native measuring/wrapping.
+                            mv.visitVarInsn(Opcodes.ALOAD,2);mv.visitVarInsn(Opcodes.ILOAD,3);mv.visitVarInsn(Opcodes.ILOAD,4);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","render","(Ljava/lang/CharSequence;II)Ljava/lang/CharSequence;",false);
+                            mv.visitInsn(Opcodes.DUP);mv.visitVarInsn(Opcodes.ALOAD,2);mv.visitVarInsn(Opcodes.ILOAD,4);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","end","(Ljava/lang/CharSequence;Ljava/lang/CharSequence;I)I",false);
+                            mv.visitVarInsn(Opcodes.ISTORE,4);mv.visitVarInsn(Opcodes.ASTORE,2);
+                        }else{
+                            mv.visitVarInsn(Opcodes.ALOAD,0);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","refreshLabel","(Ljava/lang/Object;)V",false);
+                        }
+                    }
+                };
+            }
+        },0);
+        return writer.toByteArray();
+    }
+}

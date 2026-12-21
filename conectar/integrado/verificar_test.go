@@ -1,5 +1,5 @@
 package main
-import("os";"path/filepath";"os/exec";"testing";"strings";"time";"context";"syscall")
+import("archive/zip";"os";"path/filepath";"os/exec";"testing";"strings";"time";"context";"syscall")
 func TestIntegrado20(t *testing.T){
  pkg,e:=readPackage(os.Getenv("CN_FINAL"));if e!=nil{t.Fatal(e)};defer pkg.Close()
  if len(iaEngineMenuLayout())!=20||len(iaEngineMenuLabels)!=20{t.Fatal("MENU")}
@@ -83,4 +83,40 @@ func TestIntegrado20Publicar(t *testing.T){
  if err:=os.Mkdir(src,0700);err!=nil{t.Fatal(err)}
  if err:=cnMoveRetryWith(src,dst,transient,func(time.Duration){});err==nil||calls!=3||!godotDir(src){t.Fatal("COLISION")}
  t.Log("PUBLICACION_PRIMER_INTENTO_REINTENTA_BLOQUEO_SIN_SOBREESCRIBIR")
+}
+
+
+func TestIntegrado20JavaDetect(t *testing.T){
+ d:=t.TempDir()
+ game:=filepath.Join(d,"NeutralJava.exe")
+ // cnJavaDetect reads the JAR contract; it never executes the launcher.
+ if e:=os.WriteFile(game,[]byte("neutral"),0600);e!=nil{t.Fatal(e)}
+ jar:=filepath.Join(d,"NeutralJava.jar")
+ f,e:=os.Create(jar);if e!=nil{t.Fatal(e)}
+ w:=zip.NewWriter(f)
+ for name,contents:=range map[string]string{"META-INF/MANIFEST.MF":"Manifest-Version: 1.0\r\nMain-Class: neutral.Sample\r\n","com/badlogic/gdx/graphics/g2d/GlyphLayout.class":"\xca\xfe\xba\xbe\x00"}{
+  a,e:=w.Create(name);if e!=nil{t.Fatal(e)};if _,e=a.Write([]byte(contents));e!=nil{t.Fatal(e)}
+ }
+ if e=w.Close();e!=nil{t.Fatal(e)};f.Close()
+ if !cnJavaDetect(game){t.Fatal("JAR_NO_DETECTADO")}
+ if e=os.Remove(jar);e!=nil{t.Fatal(e)}
+ if cnJavaDetect(game){t.Fatal("FALSO_POSITIVO")}
+ t.Log("JAVA_LIBGDX_DETECTOR_OK")
+}
+
+func TestIntegrado20JavaNative(t *testing.T){
+ pkg,e:=readPackage(os.Getenv("CN_FINAL"));if e!=nil{t.Fatal(e)};defer pkg.Close()
+ d:=t.TempDir()
+ for _,n:=range []string{"NeutralJava.exe","NeutralJava.jar"}{
+  b,e:=os.ReadFile(filepath.Join(os.Getenv("CN_JAVA_FIXTURE"),n));if e!=nil{t.Fatal(e)}
+  if e=os.WriteFile(filepath.Join(d,n),b,0600);e!=nil{t.Fatal(e)}
+ }
+ game:=filepath.Join(d,"NeutralJava.exe")
+ if !strings.Contains(cnDetecta(game,19),"Java · JVM/libGDX"){t.Fatal("JAVA_DETECTA",cnDetecta(game,19))}
+ launcher,e:=cnInstala(game,19,pkg);if e!=nil{t.Fatal(e)}
+ cmd:=exec.Command(os.Getenv("CN_PYTHON"),filepath.Join(filepath.Dir(os.Getenv("CN_QA")),"test_java_windows.py"),launcher)
+ cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
+ if e=cmd.Run();e!=nil{t.Fatal("JAVA_F10",e)}
+ report:=cnReport(&iaUI{cnPage:19,nexasFile:game})
+ if !strings.Contains(report,"IA_JAVASCRIPT_NATIVO]")||!strings.Contains(report,"Java/libGDX"){t.Fatal("JAVA_REPORTE",report)}
 }
