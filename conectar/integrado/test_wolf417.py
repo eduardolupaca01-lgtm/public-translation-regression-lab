@@ -268,9 +268,26 @@ def run():
         a=cmd(122,[b'Not the same branch'],[3000000,0]);b=bytearray(cmd(210,[],[500027,0]));b[13]=1
         commands(Reader(u(2)+a+bytes(b)),collections.Counter(),'utf8',False,slots)
         assert not slots
+        # Script-level choice fields: only the exact verified resource profile.
+        slots=Slots(variable_dialogue=True)
+        rows=[cmd(250,[b'Go for delivery',b'',b'',b''],[0,0,33,2]),
+              cmd(250,[b'Stop',b'',b'',b''],[0,0,34,2]),
+              cmd(250,[b'Internal name',b'',b'',b''],[0,0,37,2]),
+              cmd(250,[b'Internal data',b'ID',b'',b''],[0,0,33,2])]
+        c=collections.Counter()
+        commands(Reader(u(4)+b''.join(rows)),c,'utf8',False,slots)
+        assert c['variable_choice']==2 and [t[3] for t in slots]==['Go for delivery','Stop']
+        assert bank.lookup('choice','Go for delivery')=='Ir a entrega'
+        assert bank.lookup('choice','Stop')=='Parar'
+        assert database_role('ﾒｲﾝ','選択肢文字①')=='choice'
+        key=('dialogue','You cannot open this door')
+        bank.known[key]='No puedes abrir esta puerta'
+        phrase=r'\c[1] [You cannot open this door]'
+        assert key in bank.segments('dialogue',phrase)
+        assert bank.lookup('dialogue',phrase)==r'\c[1] [No puedes abrir esta puerta]'
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
         packed_tests(d);start_tests(d);alias_tests(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF421_TYPED_DATABASE_LEGACY_PATHS_AND_FULL_PREPARATION_OK')
+    print('WOLF422_TYPED_DATABASE_CUSTOM_CHOICES_LEGACY_PATHS_AND_FULL_PREPARATION_OK')
 if __name__=='__main__':run()

@@ -64,6 +64,10 @@ def commands(r,counts,encoding,extra=False,review=None):
         # movement/deletion or script strings. All numeric layout operands stay intact.
         elif op==150 and len(args)>=11 and args[0]&255==32 and len(fields)==1:
             role='picture'
+        elif op==250 and getattr(review,'variable_dialogue',False) and len(args)==4 and args[:2]==[0,0] and 33<=args[2]<=36 and args[3]==2 and len(fields)==4 and not any(v for _,_,v in fields[1:]):
+            # Exact verified catalog: database row 0, display-choice string
+            # fields 33..36. Do not translate unrelated database assignments.
+            role='choice';selected=fields[:1];counts['variable_choice']+=1
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==250 and line in (3,7) and args==[1600005,0,0] and len(fields)==1:
             role='hud'
         elif op==122 and getattr(review,'character_message',False) and getattr(review,'event',-1)==245 and line==36 and args==[1600005,0,0] and len(fields)==1:
@@ -183,6 +187,7 @@ def database_role(table,field):
     field=unicodedata.normalize('NFKC',field).strip()
     # Typed localization columns: English slot 2 is verified by the
     # project's schema, not inferred from arbitrary strings or file paths.
+    if unicodedata.normalize('NFKC',table)=='メイン' and re.fullmatch(r'選択肢文字[1-4]',field):return 'choice'
     if table=='ゲーム内テキスト':
         if field=='Language2':return 'choice'
         if re.fullmatch(r'説明[12]_Language2',field):return 'dialogue'

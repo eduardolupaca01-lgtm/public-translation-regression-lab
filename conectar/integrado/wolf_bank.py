@@ -38,7 +38,14 @@ def parts(text):
         for j,line in enumerate(BREAKS.split(part)):
             if j%2 or not line.strip():yield False,line;continue
             if line!=line.lstrip():yield False,line[:len(line)-len(line.lstrip())]
-            yield True,line.strip()
+            visible=line.strip()
+            # A complete visible [sentence] is punctuation, not a WOLF
+            # escape/variable. Keep the brackets byte-for-byte; never unwrap
+            # identifier-like bracket tokens or speaker labels.
+            match=re.fullmatch(r'\[([A-Za-z][^\[\]\r\n]{3,399})\]',visible)
+            if match and ' ' in match[1] and plain(match[1]):
+                yield False,'[';yield True,match[1];yield False,']'
+            else:yield True,visible
             if line!=line.rstrip():yield False,line[len(line.rstrip()):]
 def units(text,role):
     # Merge incomplete English lines without crossing control codes or pages.

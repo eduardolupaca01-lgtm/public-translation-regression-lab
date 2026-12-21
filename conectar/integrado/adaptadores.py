@@ -293,6 +293,7 @@ class Adapter:
                     variable_dialogue=resource_sha=='a8e06424af3238cf57a3e69b3ac09d2e1dedc449784fa5fea5373f61900b66f6'
                     doc=Resource(data,project,self.wolf_ascii,character_message,center_choices,variable_dialogue)
                     self.worker['variable_dialogues']=self.worker.get('variable_dialogues',0)+doc.counts['variable_dialogue']
+                    self.worker['variable_choices']=self.worker.get('variable_choices',0)+doc.counts['variable_choice']
                     if doc.compressed:self.worker['compressed_maps']+=1
                     self.worker['database_files']=self.worker.get('database_files',0)+int(project is not None)
                     self.worker['picture_texts']=self.worker.get('picture_texts',0)+doc.counts['picture']
@@ -520,7 +521,7 @@ class Adapter:
             self.issued=set()
             if self.slug=='WOLF':
                 self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear()
-                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,variable_dialogues=0,skip_reasons={})
+                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,variable_dialogues=0,variable_choices=0,skip_reasons={})
             self.index()
             if not self.bridge and not self.docs:
                 self.worker.update(state='unsupported',reason='SIN_RECURSOS_COMPATIBLES');return
