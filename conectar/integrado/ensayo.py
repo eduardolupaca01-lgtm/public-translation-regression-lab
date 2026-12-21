@@ -37,6 +37,28 @@ def check():
 def test_bakin_profiles():
     from bakin_inicio import PROFILES, recognize, CONFIG,make_config
     from bakin_texto import LABELS, valid_visible, expansion_limit
+    # Probar las combinaciones reales de PE/CLR, no inferir la arquitectura
+    # del reproductor por el ejecutable que lo inicia.
+    from bakin_probe import managed_arch,runtime_architecture
+    def image(machine=0x14c,magic=0x10b,flags=1,clr=4):
+        return dict(machine=machine,pe_magic=magic,clr_flags=flags,refs={'mscorlib':(clr,0,0,0)})
+    anycpu=image();x86=image(flags=3);prefer32=image(flags=0x20003);x64=image(0x8664,0x20b)
+    assert managed_arch(anycpu)=='anycpu'
+    assert managed_arch(x86,True)=='x86'
+    assert managed_arch(prefer32,True)=='x86' and managed_arch(prefer32) is None
+    for launcher in (x64,x86,prefer32,anycpu):
+        for player in (x64,x86,prefer32,anycpu):
+            runtime=managed_arch(player,True)
+            target=x64 if runtime in ('x64','anycpu') else x86
+            info,reason=runtime_architecture(player,target,anycpu,launcher)
+            assert info and not reason,(info,reason)
+            assert info['player_arch']==managed_arch(target)
+    assert runtime_architecture(x64,x86,anycpu,prefer32)[1]=='BAKIN_BIBLIOTECA_ARQUITECTURA'
+    assert runtime_architecture(x86,x64,anycpu,prefer32)[1]=='BAKIN_BIBLIOTECA_ARQUITECTURA'
+    assert runtime_architecture(x64,x64,x86,prefer32)[1]=='BAKIN_BIBLIOTECA_ARQUITECTURA'
+    assert runtime_architecture(x64,x64,anycpu,image(flags=0x10))[1]=='BAKIN_LANZADOR_ARQUITECTURA'
+    assert runtime_architecture(x64,x64,anycpu,image(clr=2))[1]=='BAKIN_CLR_NO_COMPATIBLE'
+    print('BAKIN_ARQUITECTURAS_CLR_X86_X64_ANYCPU_OK',flush=True)
     assert {p['version'] for p in PROFILES.values()}=={'2.6.0.4','2.7.0.4'}
     assert {p['lang'] for p in PROFILES.values()}=={'en','ja'}
     for launcher,profile in PROFILES.items():
@@ -114,7 +136,17 @@ namespace Yukar.Common {
         finally:bakin_dic.COMMON=old
 
 def test_managed(tool):
-    """Comprueba el arranque real CLR y la segunda escena con un catálogo de prueba."""
+    """Mismo adaptador, varias versiones y arquitecturas de lanzamiento."""
+    for version,launcher_platform,player_platform in (
+        ('1.13.0.0','x64','x64'),
+        ('2.4.0.3','anycpu32bitpreferred','x64'),
+        ('1.0.0.0','x86','x86'),
+    ):
+        _test_managed(tool,version,launcher_platform,player_platform)
+
+def _test_managed(tool,version,launcher_platform,player_platform):
+    """Comprueba el arranque CLR real, opciones y segunda escena neutral."""
+    print('BAKIN_PRUEBA_CLR',version,launcher_platform,player_platform,flush=True)
     import tempfile,base64
     from bakin_inicio import Activation,DLL,POINTER,sha
     from adaptadores import digest,atom,safe
@@ -134,13 +166,13 @@ def test_managed(tool):
         (exchange/'presentation-cache').write_text(''.join('K\t'+hashlib.sha256((('n3/opus-4.8-dialogue/' if r=='dialogue' and len(src.strip())>=12 and __import__('re').search(r'[ぁ-ヿ一-鿿]',src) else 'n3/opus-4.6/')+r+'\0'+src).encode()).hexdigest()+'\t'+b64(dst)+'\n' for (r,src),dst in cache.items())+''.join('D\t'+b64(src)+'\t'+b64(dst)+'\n' for src,dst in [('はい','Sí'),('いいえ','No'),('通常','Normal'),('記憶する','Recordar'),('速い','Rápido'),('主人公','Protagonista'),('夜','Noche'),('探索進行度','Avance de exploración'),('エリア[平原]へ','Ir a zona [Llanura]')])+'C\t'+b64('やめる')+'\t'+b64('Cancelar')+'\n'+''.join(tag+'\t'+b64(k)+'\t'+b64(v)+'\n' for tag,k,v in [('U1','回','vez'),('UN','回','veces'),('U1','人','persona'),('UN','人','personas')]),encoding='ascii')
         exe=data/'bakinplayer.exe' ;launcher=game/'Launcher.exe'
         common=data/'common.dll';engine=data/'bakinengine.dll'
-        ver=path/'Version.cs';ver.write_text('[assembly:System.Reflection.AssemblyVersion("1.13.0.0")]',encoding='ascii')
+        ver=path/'Version.cs';ver.write_text('[assembly:System.Reflection.AssemblyVersion("'+version+'")]',encoding='ascii')
         subprocess.run([str(tool),'/nologo','/target:library','/out:'+str(common),str(here/'BakinCommonPrueba.cs'),str(ver)],check=True)
-        subprocess.run([str(tool),'/nologo','/target:library','/platform:x64','/out:'+str(engine),'/r:'+str(common),str(here/'BakinEnginePrueba.cs'),str(ver)],check=True)
+        subprocess.run([str(tool),'/nologo','/target:library','/platform:'+player_platform,'/out:'+str(engine),'/r:'+str(common),str(here/'BakinEnginePrueba.cs'),str(ver)],check=True)
         # El lanzador no tiene referencias a las bibliotecas del motor.
         candidate=game/'bakinplayer_launcher.exe'
-        subprocess.run([str(tool),'/nologo','/target:exe','/platform:x64','/out:'+str(candidate),str(here/'BakinLauncherPrueba.cs'),str(ver)],check=True);candidate.rename(launcher)
-        subprocess.run([str(tool),'/nologo','/target:exe','/platform:x64','/out:'+str(exe),'/r:'+str(common),'/r:'+str(engine),str(here/'BakinHostPrueba.cs'),str(ver)],check=True)
+        subprocess.run([str(tool),'/nologo','/target:exe','/platform:'+launcher_platform,'/out:'+str(candidate),str(here/'BakinLauncherPrueba.cs'),str(ver)],check=True);candidate.rename(launcher)
+        subprocess.run([str(tool),'/nologo','/target:exe','/platform:'+player_platform,'/out:'+str(exe),'/r:'+str(common),'/r:'+str(engine),str(here/'BakinHostPrueba.cs'),str(ver)],check=True)
         cfg=b'\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?>\r\n<configuration><startup><supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.6.2" /></startup><runtime> </runtime></configuration>'
         cfgpath=Path(str(exe)+'.config');cfgpath.write_bytes(cfg)
         initial=digest(exe)
@@ -148,7 +180,9 @@ def test_managed(tool):
         from zipfile import ZipFile,ZIP_DEFLATED
         with ZipFile(data/'bakinplayer.pak','w',ZIP_DEFLATED) as z:z.write(exe,'bakinplayer.exe')
         dynamic,why=recognize(data,digest(launcher),digest,launcher)
-        assert dynamic and dynamic['version']=='1.13.0.0' and dynamic['mode']=='contrato',(dynamic,why)
+        assert dynamic and dynamic['version']==version and dynamic['mode']=='contrato',(dynamic,why)
+        assert dynamic['launcher_arch']==('x86' if launcher_platform=='anycpu32bitpreferred' else launcher_platform)
+        assert dynamic['player_arch']==player_platform and dynamic['engine_arch']==player_platform and dynamic['common_arch']=='anycpu'
         with ZipFile(data/'bakinplayer.pak','w') as z:z.writestr('bakinplayer.exe',b'invalid')
         assert recognize(data,digest(launcher),digest,launcher)[1]=='BAKIN_PAK_REPRODUCTOR_DISTINTO'
         (data/'bakinplayer.pak').unlink()

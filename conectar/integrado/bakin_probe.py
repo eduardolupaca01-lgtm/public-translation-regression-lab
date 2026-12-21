@@ -25,7 +25,9 @@ def inspect(path):
             methods=[(str(m.row.Name),m.row.Signature.value.hex(),sum(x.row.Sequence>0 for x in m.row.ParamList),bool(m.row.Flags.mdPublic),bool(m.row.Flags.mdStatic)) for m in row.MethodList]
             names[fullname(row)]=(fields,methods)
         refs={str(r.Name):version(r) for r in t.AssemblyRef.rows}
-        return dict(name=str(a.Name),version=version(a),refs=refs,types=names,machine=p.FILE_HEADER.Machine)
+        return dict(name=str(a.Name),version=version(a),refs=refs,types=names,
+                    machine=p.FILE_HEADER.Machine,pe_magic=p.OPTIONAL_HEADER.Magic,
+                    clr_flags=p.net.struct.Flags)
     finally:p.close()
 
 def contract(engine,common):
@@ -49,6 +51,37 @@ def contract(engine,common):
     if not all(req):return False
     return True
 
+def managed_arch(info,executable=False):
+    """Arquitectura del ensamblado IL, no la del proceso que lo inició.
+
+    Un PE32 con ILONLY puede ser AnyCPU. 32BITPREFERRED en un EXE significa
+    que puede arrancar un proceso x86, incluso si Windows es x64. Un lanzador
+    x86 puede iniciar un reproductor x64; sus arquitecturas no se comparan.
+    """
+    machine,magic,flags=info['machine'],info['pe_magic'],info['clr_flags']
+    if not flags&0x1 or flags&0x10:return None # ILONLY; no entrada nativa
+    if machine==0x8664 and magic==0x20b and not flags&0x20002:return 'x64'
+    if machine!=0x14c or magic!=0x10b:return None
+    if flags&0x20000:return 'x86' if executable else None
+    if flags&0x2:return 'x86'
+    return 'anycpu'
+
+def runtime_architecture(player,engine,common,launcher):
+    """Devuelve (arquitecturas, motivo) sin ejecutar el juego."""
+    if any(x['refs'].get('mscorlib',(0,))[0]!=4 for x in (player,engine,common,launcher)):
+        return None,'BAKIN_CLR_NO_COMPATIBLE'
+    launch=managed_arch(launcher,True)
+    if not launch:return None,'BAKIN_LANZADOR_ARQUITECTURA'
+    play=managed_arch(player,True)
+    if not play:return None,'BAKIN_REPRODUCTOR_ARQUITECTURA'
+    # La distribución de IA es Windows x64. Un EXE AnyCPU no prefer32
+    # se ejecuta en x64; las bibliotecas deben ser AnyCPU o coincidir.
+    process='x64' if play=='anycpu' else play
+    eng=managed_arch(engine);com=managed_arch(common)
+    if eng not in (process,'anycpu') or com not in (process,'anycpu'):
+        return None,'BAKIN_BIBLIOTECA_ARQUITECTURA'
+    return dict(launcher_arch=launch,player_arch=process,engine_arch=eng,common_arch=com),''
+
 def probe(data,launcher,hashfile):
     """Valida identidad y coherencia de todos los componentes, incluso el PAK si existe."""
     try:
@@ -56,12 +89,12 @@ def probe(data,launcher,hashfile):
         if [x['name'].lower() for x in (e,c,p,l)]!=['bakinengine','common','bakinplayer','bakinplayer_launcher']:
             return None,'BAKIN_IDENTIDAD_DISTINTA'
         version=p['version']
-        if version[0]<1 or e['version']!=version or c['version']!=version or l['version']!=version:
+        if e['version']!=version or c['version']!=version or l['version']!=version:
             return None,'BAKIN_VERSION_MEZCLADA'
         if p['refs'].get('bakinengine')!=version or p['refs'].get('common')!=version or e['refs'].get('common')!=version:
             return None,'BAKIN_REFERENCIAS_DISTINTAS'
-        if any(x['refs'].get('mscorlib',(0,))[0]!=4 for x in (p,e,c,l)) or any(x['machine']!=0x8664 for x in (p,e,l)):
-            return None,'BAKIN_CLR_NO_COMPATIBLE'
+        arch,reason=runtime_architecture(p,e,c,l)
+        if not arch:return None,reason
         if not contract(e,c):return None,'BAKIN_CONTRATO_NO_COMPATIBLE'
         files={n:hashfile(data/n) for n in ('bakinplayer.exe','bakinengine.dll','common.dll')}
         pak=data/'bakinplayer.pak'
@@ -74,7 +107,7 @@ def probe(data,launcher,hashfile):
                 with z.open(rows[0]) as stream:
                     if hashlib.file_digest(stream,'sha256').hexdigest()!=files['bakinplayer.exe']:return None,'BAKIN_PAK_REPRODUCTOR_DISTINTO'
             files[pak.name]=hashfile(pak)
-        return dict(version='.'.join(map(str,version)),lang='auto',files=files,mode='contrato'),''
+        return dict(version='.'.join(map(str,version)),lang='auto',files=files,mode='contrato',**arch),''
     except (OSError,ValueError,AttributeError,IndexError,TypeError,zipfile.BadZipFile,ImportError):
         return None,'BAKIN_METADATA_NO_VERIFICADA'
     except Exception:return None,'BAKIN_METADATA_INVALIDA'

@@ -89,6 +89,8 @@ class Adapter:
             if self.bakin_profile:
                 profile=self.bakin_profile
                 self.worker.update(runtime_version=profile['version'],language_hint=profile['lang'],runtime_verified=profile.get('mode')!='contrato',runtime_mode=profile.get('mode','huella'))
+                for key in ('launcher_arch','player_arch','engine_arch','common_arch'):
+                    if key in profile:self.worker['runtime_'+key]=profile[key]
                 import psutil
                 old=self.side.parent/('bakin-juego-'+self.sha[:16])
                 for proc in psutil.process_iter(['name']):
