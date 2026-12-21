@@ -18,9 +18,10 @@ public class GlyphLayout {
 'com/badlogic/gdx/scenes/scene2d/ui/Label.java':'''package com.badlogic.gdx.scenes.scene2d.ui;
 import com.badlogic.gdx.graphics.g2d.*;
 public class Label {
- private final String value; public final GlyphLayout layout=new GlyphLayout();boolean dirty=true;
+ private String value; public final GlyphLayout layout=new GlyphLayout();boolean dirty=true;
  public Label(String v){value=v;}
  public CharSequence getText(){return value;}
+ public void setText(CharSequence v){value=v.toString();dirty=true;}
  public void invalidateHierarchy(){dirty=true;}
  public void draw(Batch b,float a){if(dirty){layout.setText(new BitmapFont(),value);dirty=false;}}
 }''',
@@ -36,11 +37,12 @@ import com.badlogic.gdx.scenes.scene2d.ui.*;
 public class Sample {
  public static void main(String[] a)throws Exception {
   final Label label=new Label("Continue");
+  final Label dialogue=new Label(""); dialogue.setText("The library is open; please come in.");
   if(a.length>0&&a[0].equals("--window")){
    SwingUtilities.invokeAndWait(()->{
     JFrame f=new JFrame("JavaNativeSample");f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
     JLabel visible=new JLabel("Continue",SwingConstants.CENTER);f.add(visible);f.setSize(480,280);f.setLocationRelativeTo(null);f.setVisible(true);f.toFront();f.requestFocus();
-    new Timer(40,e->{label.draw(null,1);visible.setText(label.layout.rendered);}).start();
+    new Timer(40,e->{label.draw(null,1);dialogue.draw(null,1);visible.setText(label.layout.rendered+" / "+dialogue.layout.rendered);}).start();
    });return;
   }
   String expected=a.length>0&&a[0].equals("original")?"Continue":"Continuar";
@@ -51,6 +53,8 @@ public class Sample {
   if(!expected.equals("Continue")){
    for(int i=0;i<200&&!direct.rendered.equals("Por favor, abre la puerta.");i++){Thread.sleep(30);direct.setText(new BitmapFont(),"Please open the door.");}
    if(!direct.rendered.equals("Por favor, abre la puerta.")||direct.endSeen!=direct.rendered.length())throw new AssertionError("direct="+direct.rendered);
+   for(int i=0;i<200&&!dialogue.layout.rendered.equals("La biblioteca está abierta; por favor, entra.");i++){Thread.sleep(30);dialogue.draw(null,1);}
+   if(!dialogue.getText().equals("The library is open; please come in.")||!dialogue.layout.rendered.equals("La biblioteca está abierta; por favor, entra."))throw new AssertionError("dialogue="+dialogue.layout.rendered);
    direct.setText(new BitmapFont(),"Continue",1,4,null,0,0,true,null);
    if(!direct.rendered.equals("ont")||!TextField.text().equals("Continue"))throw new AssertionError("partial/input");
   }
@@ -92,19 +96,20 @@ def test(agent,folder,internal=False):
         env['JAVA_TOOL_OPTIONS']='"-javaagent:'+str(agent.resolve())+'"'
         if internal:env['JAVA_TOOL_OPTIONS']+=' --add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED'
         p=subprocess.Popen(['java','-jar',str(jar.resolve()),*(['original'] if reject else [])],cwd=folder,env=env)
-        ack=set();requests=set();offset=0
-        answers={'Continue':'Continuar','Please open the door.':'Por favor, abre la puerta.'}
+        ack=set();requests=set();priorities={};offsets={}
+        answers={'Continue':'Continuar','Please open the door.':'Por favor, abre la puerta.','The library is open; please come in.':'La biblioteca está abierta; por favor, entra.'}
         try:
             t=time.monotonic()+25
             while time.monotonic()<t:
-                path=side/'requests'
-                if path.is_file():
+                for name in ('foreground-requests','requests'):
+                    path=side/name
+                    if not path.is_file():continue
                     with path.open('rb') as f:
-                        f.seek(offset);block=f.read()
+                        f.seek(offsets.get(name,0));block=f.read()
                     for line in block.split(b'\n')[:-1]:
-                        offset+=len(line)+1;a=line.decode('ascii').split('\t')
-                        if len(a)==4 and a[0]=='P':
-                            text=base64.b64decode(a[3]).decode();requests.add(text)
+                        offsets[name]=offsets.get(name,0)+len(line)+1;a=line.decode('ascii').split('\t')
+                        if len(a)==4 and a[0] in ('F','V'):
+                            text=base64.b64decode(a[3]).decode();requests.add(text);priorities[text]=a[0]
                             if text in answers:
                                 dst=base64.b64encode(answers[text].encode()).decode()
                                 with (side/'answers').open('a',encoding='ascii',newline='\r\n') as f:f.write(a[1]+'\t'+a[3]+'\t'+dst+'\n')
@@ -118,7 +123,7 @@ def test(agent,folder,internal=False):
                 assert not (side/'bridge-pid').exists()
                 assert (side/'bridge-error').read_text()=='JAVA_HUELLA_CLASE_DISTINTA'
             else:
-                assert set(answers)<=requests and len(ack)>=2 and (side/'bridge-pid').is_file(),(requests,ack)
+                assert set(answers)<=requests and priorities['The library is open; please come in.']=='F' and priorities['Continue']=='V' and len(ack)>=3 and (side/'bridge-pid').is_file(),(requests,ack)
                 assert (side/'bridge-contract').read_text()=='LIBGDX_GLYPH_LAYOUT'
                 assert 'LABEL_REFRESH' in (side/'bridge-hooks').read_text()
         finally:
@@ -132,3 +137,4 @@ if __name__=='__main__':
         args.fixture.mkdir(parents=True,exist_ok=True);test(args.agent,args.fixture,args.internal)
     else:
         with tempfile.TemporaryDirectory(prefix='java-fixture-') as d:test(args.agent,Path(d),args.internal)
+

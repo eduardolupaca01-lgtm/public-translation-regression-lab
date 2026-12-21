@@ -15,6 +15,7 @@ public final class Bridge {
     static final Map<Integer,Row> byId=new ConcurrentHashMap<>();
     static final Map<Object,String> labels=Collections.synchronizedMap(new WeakHashMap<Object,String>());
     static final Queue<String> send=new ConcurrentLinkedQueue<>();
+    static final Queue<String> foreground=new ConcurrentLinkedQueue<>();
     static final AtomicInteger seq=new AtomicInteger();
     static final AtomicBoolean ready=new AtomicBoolean();
     static final Set<String> hooks=Collections.synchronizedSet(new TreeSet<String>());
@@ -49,7 +50,7 @@ public final class Bridge {
             &&!s.matches("(?s)^(https?://|file:|[A-Za-z]:\\\\).*");
     }
     static String role(String s){
-        return s.length()<=64&&!s.matches("(?s).*[.!?。！？\\r\\n].*")?"choice":"dialogue";
+        return s.length()<=64&&!s.matches("(?s).*[.!?;。！？；\\r\\n].*")?"choice":"dialogue";
     }
     static Row request(String s){
         Row row=rows.get(s);
@@ -57,7 +58,10 @@ public final class Bridge {
         Row fresh=new Row(seq.incrementAndGet(),s);
         row=rows.putIfAbsent(s,fresh);
         if(row!=null)return row;
-        byId.put(fresh.id,fresh);send.add("P\t"+fresh.id+"\t"+role(s)+"\t"+enc(s)+"\n");return fresh;
+        byId.put(fresh.id,fresh);
+        String kind=role(s);
+        foreground.add((kind.equals("dialogue")?"F":"V")+"\t"+fresh.id+"\t"+kind+"\t"+enc(s)+"\n");
+        return fresh;
     }
     static boolean inputPath(){
         for(StackTraceElement f:Thread.currentThread().getStackTrace()){
@@ -77,6 +81,9 @@ public final class Bridge {
         }catch(Throwable ignored){return value;}
     }
     public static int end(CharSequence next,CharSequence original,int originalEnd){return next==original?originalEnd:next.length();}
+    public static void preload(CharSequence source){
+        try{if(source!=null&&!inputPath())request(source.toString());}catch(Throwable ignored){}
+    }
     public static void refreshLabel(Object label){
         try{
             if(label==null)return;
@@ -105,16 +112,20 @@ public final class Bridge {
             r.dst=dst;
         }catch(RuntimeException ignored){}
     }
+    static void flush(Queue<String> queue,String file){
+        StringBuilder buf=new StringBuilder();String row;
+        while(buf.length()<256*1024&&(row=queue.poll())!=null)buf.append(row);
+        if(buf.length()>0){
+            try{Files.write(dir.resolve(file),buf.toString().getBytes(StandardCharsets.US_ASCII),StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
+            catch(IOException ex){queue.add(buf.toString());}
+        }
+    }
     static void pump(){
         long at=0;String carry="";
         while(dir!=null&&Files.isRegularFile(dir.resolve("ia-session-v3"))){
             try{
-                StringBuilder buf=new StringBuilder();String row;
-                while(buf.length()<256*1024&&(row=send.poll())!=null)buf.append(row);
-                if(buf.length()>0){
-                    try{Files.write(dir.resolve("requests"),buf.toString().getBytes(StandardCharsets.US_ASCII),StandardOpenOption.CREATE,StandardOpenOption.APPEND);}
-                    catch(IOException ex){send.add(buf.toString());}
-                }
+                flush(foreground,"foreground-requests");
+                flush(send,"requests");
                 Path path=dir.resolve("answers");
                 if(Files.isRegularFile(path)){
                     try(RandomAccessFile in=new RandomAccessFile(path.toFile(),"r")){
@@ -131,3 +142,4 @@ public final class Bridge {
         }
     }
 }
+

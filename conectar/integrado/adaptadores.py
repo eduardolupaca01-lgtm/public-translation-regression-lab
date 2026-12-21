@@ -80,7 +80,7 @@ class Adapter:
         self.copy=side/'juego';self.procgame=game;self.bridge=False
         self.docs={};self.ready={};self.slots=defaultdict(list)
         self.answers={};self.read=0;self.read_foreground=0;self.high_requested=set();self.urgent=deque();self.priority=deque();self.visible=deque();self.foreground=deque();self.foreground_ids=set();self.layouts=deque();self.waiting=set();self.pending=deque();self.dirty=set()
-        self.bank=None;self.dictionary=None;self.activation=None;self.bakin_profile=None;self.bakin_rejection="";self.java_profile=None
+        self.bank=None;self.dictionary=None;self.activation=None;self.bakin_profile=None;self.bakin_rejection="";self.java_profile=None;self.java_scan=None;self.java_queued=set();self.java_audited=set()
         self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,pending=0)
     def prepare(self):
         if self.slug=='Bakin':
@@ -170,15 +170,8 @@ class Adapter:
         total=0
         if self.slug=='Bakin':return
         if self.java_profile:
-            count=0;ordered={}
-            for item in java_catalog(self.java_profile):
-                if self.s.done.is_set():return
-                count+=1
-                self.worker['messages' if item[0]=='dialogue' else 'choices']+=1
-                for k in self.bank.segments(*item):
-                    if not self.bank.prior(*k):ordered.setdefault(k,None)
-            self.worker.update(catalog_entries=count,indexed=len(self.bank.known))
-            self.pending.extend(ordered)
+            self.java_scan=iter(java_catalog(self.java_profile))
+            self.worker.update(catalog_entries=0,catalog_scanning=True)
             return
         for path in candidates(self.home,self.slug):
             if self.s.done.is_set():return
@@ -221,6 +214,29 @@ class Adapter:
         self.pending.extend(heads);self.pending.extend(k for k in ordered if k not in heads)
         self.flush()
         if not self.pending and self.s.opus["cached"]:self.s.opus["state"]="memoria"
+    def scan_java(self,limit=256):
+        if self.java_scan is None:return
+        for _ in range(limit):
+            if self.s.done.is_set():return
+            item=next(self.java_scan,None)
+            if item is None:
+                self.java_scan=None;self.worker['catalog_scanning']=False;break
+            self.worker['catalog_entries']+=1
+            self.worker['messages' if item[0]=='dialogue' else 'choices']+=1
+            for k in self.bank.segments(*item):
+                if k not in self.java_queued and k not in self.bank.rejected and not self.bank.prior(*k):
+                    self.java_queued.add(k);self.pending.append(k)
+        self.worker['indexed']=len(self.bank.known)
+    def audit_java(self,item,reason):
+        # Only visible misses, local to this game's memory; not the full catalog.
+        if item in self.java_audited or len(self.java_audited)>=300:return
+        self.java_audited.add(item)
+        path=self.side/'java-visible-misses.jsonl'
+        try:
+            if path.exists() and (not safe(path) or path.stat().st_size>=1<<20):return
+            with path.open('a',encoding='utf8') as f:
+                f.write(json.dumps(dict(role=item[0],reason=reason,source=item[1]),ensure_ascii=False)+'\n')
+        except OSError:self.worker['audit_error']='JAVA_DIAGNOSTICO_ESCRITURA'
     def flush(self,limit=None):
         for target in sorted(self.dirty,key=lambda p:len(self.docs[p].slots))[:limit]:
             if self.s.done.is_set():return
@@ -238,7 +254,7 @@ class Adapter:
                 self.worker['skipped']+=1;self.dirty.discard(target)
         self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
     def poll(self):
-        if self.slug=='Bakin':self.poll_path('foreground-requests','read_foreground')
+        if self.slug=='Bakin' or self.java_profile:self.poll_path('foreground-requests','read_foreground')
         self.poll_path('requests','read')
     def poll_path(self,name,offset):
         path=self.exchange/name
@@ -275,13 +291,17 @@ class Adapter:
                     k=int(a[1])
                     if k in self.waiting:self.priority.append(k)
                     elif 0<k<=1000000 and k not in self.answers and len(self.high_requested)<160000:self.high_requested.add(k)
-                elif len(a)==4 and a[0] in (('Q','P','V','F') if self.slug=='Bakin' else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary','name') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
+                elif len(a)==4 and a[0] in (('Q','P','V','F') if self.slug=='Bakin' or self.java_profile else ('Q','P')) and a[2] in (('choice','dialogue','layout','glossary','name') if self.slug=='Bakin' else ('choice','dialogue')) and len(a[3])<=13000 and a[1].isdigit():
                     k=int(a[1]);item=(a[2],decode(a[3]))
                     if not 0<k<=1000000 or k in self.answers or len(self.answers)>160000:continue
                     self.answers[k]=item
                     visual=a[0] in ('V','F')
-                    if a[0]=='F':self.foreground_ids.add(k)
-                    if visual:self.worker['visible_requests']=self.worker.get('visible_requests',0)+1
+                    if a[0]=='F' or self.java_profile and visual:self.foreground_ids.add(k)
+                    if visual:
+                        self.worker['visible_requests']=self.worker.get('visible_requests',0)+1
+                        if self.java_profile:
+                            key='visible_dialogues' if item[0]=='dialogue' else 'visible_choices'
+                            self.worker[key]=self.worker.get(key,0)+1
                     bucket={'choice':'choices','dialogue':'messages','layout':'layout_requests','glossary':'glossary_requests','name':'name_requests'}[a[2]]
                     if not visual:self.worker[bucket]=self.worker.get(bucket,0)+1
                     keys=self.bank.segments(*item)
@@ -292,7 +312,8 @@ class Adapter:
                     if self.bank.lookup(*item)!=item[1]:self.reply(k)
                     else:
                         self.waiting.add(k)
-                        (self.foreground if a[0]=='F' else self.visible if visual else self.priority if a[0]=='P' or k in self.high_requested else self.layouts if self.slug=='Bakin' and item[0]=='layout' else self.urgent).append(k)
+                        if self.java_profile and a[0]=='F':self.foreground.appendleft(k)
+                        else:(self.foreground if a[0]=='F' else self.visible if visual else self.priority if a[0]=='P' or k in self.high_requested else self.layouts if self.slug=='Bakin' and item[0]=='layout' else self.urgent).append(k)
                 elif len(a)==2 and a[0] in ('A','SKIP','VA'):
                     k=int(a[1])
                     if k not in self.issued:continue
@@ -306,10 +327,11 @@ class Adapter:
     def reply(self,k):
         item=self.answers[k];target=self.bank.lookup(*item)
         if target==item[1]:
-            if JP.search(item[1]):
+            if JP.search(item[1]) or self.java_profile:
                 reason=item[0]+":"+self.bank.explain(*item)
                 causes=self.worker.setdefault('unresolved_causes',{})
                 causes[reason]=causes.get(reason,0)+1
+                if self.java_profile and k in self.foreground_ids:self.audit_java(item,reason)
             self.worker['unresolved_'+item[0]]=self.worker.get('unresolved_'+item[0],0)+1
             if k not in self.foreground_ids:return
         elif item[0]=='dialogue' and JP.search(item[1]):
@@ -360,18 +382,30 @@ class Adapter:
                     error=self.exchange/'bridge-error'
                     if error.is_file() and safe(error):
                         self.worker['bridge_error']=error.read_text('utf8')[:100]
-                if warm and (time.monotonic()>=until or not self.pending):break
+                if self.java_profile and self.java_scan is not None:
+                    # Poll the runtime before reading a large archive. Once a
+                    # visible string arrives, process it without scanning first.
+                    if not self.waiting:self.scan_java(256)
+                    elif not warm and len(self.pending)<12:self.scan_java(16)
+                if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None)):break
                 ids=[]
                 for queue in (self.foreground,self.visible,self.priority,self.urgent,self.layouts):
                     # No mezclar textos ya visibles con un lote largo de fondo.
-                    if ids and self.slug=='Bakin':break
-                    while queue and len(ids)<(3 if self.slug=='Bakin' and queue is self.visible else 6):
+                    if ids and (self.slug=='Bakin' or self.java_profile):break
+                    while queue and len(ids)<(1 if self.java_profile and queue is self.foreground else 3 if self.java_profile or self.slug=='Bakin' and queue is self.visible else 6):
                         k=queue.popleft()
                         if k in self.waiting:
                             ids.append(k);self.waiting.remove(k)
                 if ids:
                     batch=[t for k in ids for t in self.bank.segments(*self.answers[k])]
-                else:batch=[self.pending.popleft() for i in range(min(6,len(self.pending)))]
+                else:
+                    batch=[]
+                    while self.pending and len(batch)<(2 if self.java_profile and not warm else 6):
+                        item=self.pending.popleft()
+                        if self.java_profile:
+                            self.java_queued.discard(item)
+                            if self.bank.prior(*item) or item in self.bank.rejected:continue
+                        batch.append(item)
                 if batch:
                     # Las respuestas de memoria recién completadas no deben esperar a otro lote OPUS.
                     self.bank.infer(batch)
@@ -395,3 +429,4 @@ class Adapter:
             self.s.error('ADAPTADOR',exc)
         finally:
             if self.bank:self.bank.close()
+

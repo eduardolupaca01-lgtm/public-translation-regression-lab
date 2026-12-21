@@ -35,7 +35,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event()
-        self.common=dict(revision='nativo-v4.9',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.10',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -64,6 +64,8 @@ class Session:
             f"Memoria {o['cached']} · Nuevas {o['translated']}",
             f"En recursos {l['resource_replacements']} · Opciones {l['resource_choices']}" if self.slug!='Bakin' else '',
             f"En motor {l['native_replacements']} · Opciones {l['native_choices']}",
+            f"Vista: {w.get('visible_dialogues',0)} diálogos · {w.get('visible_choices',0)} opciones" if w.get('engine_family')=='Java/libGDX' else '',
+            f"Sin resultado: {w.get('unresolved_dialogue',0)} diálogos · {w.get('unresolved_choice',0)} opciones" if w.get('engine_family')=='Java/libGDX' else '', 
             f"Menús {l.get('native_ui',0)} · Vista {l.get('native_visible',0)}" if self.slug=='Bakin' else '',
             f"Antes: {w.get('pre_dialogues',0)} · Dinámicos {w.get('dynamic_applied',0)} · Nombres {w.get('names_applied',0)}" if self.slug=='Bakin' else '',
             f"Caché inicial {w.get('startup_cache',0)} · Faltas {w.get('pre_misses',0)}" if self.slug=='Bakin' else '',
@@ -211,3 +213,4 @@ if __name__=='__main__':
     try:result=main(sys.argv[1:])
     except Exception:result=1
     sys.exit(result)
+

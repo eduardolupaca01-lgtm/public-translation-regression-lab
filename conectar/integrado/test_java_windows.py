@@ -23,7 +23,7 @@ def demo(launcher):
         win32api.keybd_event(121,0,0,0);time.sleep(.12);win32api.keybd_event(121,0,2,0)
     try:
         until(lambda:hwnd() and read('session').get('java_ready') and read('live').get('connected'),60)
-        until(lambda:read('live').get('native_replacements',0)>=1 and read('live').get('native_choices',0)>=1)
+        until(lambda:read('live').get('native_replacements',0)>=2 and read('live').get('native_choices',0)>=1 and read('worker').get('visible_dialogues',0)>=1)
         until(lambda:read('live').get('badge_visible') and read('session').get('window_ready'))
         f10();until(lambda:read('live').get('panel_visible') and not read('live').get('badge_visible'),8)
         assert hwnd()
@@ -39,3 +39,4 @@ def demo(launcher):
     assert read('session').get('state')=='exited'
     assert (hashlib.sha256(jar.read_bytes()).hexdigest(),hashlib.sha256(game.read_bytes()).hexdigest())==before
 if __name__=='__main__':demo(Path(sys.argv[1]))
+

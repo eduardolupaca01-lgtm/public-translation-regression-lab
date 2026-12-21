@@ -114,9 +114,21 @@ func TestIntegrado20JavaNative(t *testing.T){
  game:=filepath.Join(d,"NeutralJava.exe")
  if !strings.Contains(cnDetecta(game,19),"Java · JVM/libGDX"){t.Fatal("JAVA_DETECTA",cnDetecta(game,19))}
  launcher,e:=cnInstala(game,19,pkg);if e!=nil{t.Fatal(e)}
+ // Simulate interruption after receipt publication, before the launcher.
+ side:=cnSide(game,19)
+ receipt,e:=os.ReadFile(cnReceipt(game,19));if e!=nil{t.Fatal(e)}
+ marker:=filepath.Join(side,".ia-instalando-javascript")
+ if e=os.WriteFile(marker,receipt,0600);e!=nil{t.Fatal(e)}
+ memory:=filepath.Join(side,"memoria-prueba")
+ if e=os.WriteFile(memory,[]byte("preservar"),0600);e!=nil{t.Fatal(e)}
+ if e=os.Remove(launcher);e!=nil{t.Fatal(e)}
+ if _,e=cnInstala(game,19,pkg);e!=nil{t.Fatal("JAVA_REANUDAR",e)}
+ if cnExists(marker)||!cnExists(launcher){t.Fatal("JAVA_RECIBO_REANUDADO")}
+ if b,e:=os.ReadFile(memory);e!=nil||string(b)!="preservar"{t.Fatal("JAVA_MEMORIA_CONSERVADA",e)}
  cmd:=exec.Command(os.Getenv("CN_PYTHON"),filepath.Join(filepath.Dir(os.Getenv("CN_QA")),"test_java_windows.py"),launcher)
  cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
  if e=cmd.Run();e!=nil{t.Fatal("JAVA_F10",e)}
  report:=cnReport(&iaUI{cnPage:19,nexasFile:game})
  if !strings.Contains(report,"IA_JAVASCRIPT_NATIVO]")||!strings.Contains(report,"Java/libGDX"){t.Fatal("JAVA_REPORTE",report)}
 }
+

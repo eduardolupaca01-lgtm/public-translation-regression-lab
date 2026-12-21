@@ -65,7 +65,7 @@ def inspect_game(game):
 def manifest(profile):
     return ''.join(name+'\t'+base64.b64encode(str(p.resolve()).encode()).decode('ascii')+'\t'+h+'\n' for name,(p,h) in sorted(profile['verified'].items())).encode('ascii')
 def role(text):
-    return 'choice' if len(text)<=64 and not re.search(r'[.!?。！？\r\n]',text) else 'dialogue'
+    return 'choice' if len(text)<=64 and not re.search(r'[.!?;。！？；\r\n]',text) else 'dialogue'
 TEXT_KEYS={'text','message','dialogue','description','caption','label','title','tooltip','choice','option','narration','prompt','button','summary','help','content'}
 GROUP_KEYS={'choices','options','messages','dialogues','descriptions','lines'}
 def json_strings(obj,active=False):
@@ -97,7 +97,7 @@ def catalog(profile):
     for p in profile['archives']:
         try:
             with zipfile.ZipFile(p) as z:
-                for entry in z.infolist():
+                for entry in sorted(z.infolist(),key=lambda e: not e.filename.lower().endswith('.properties')):
                     name=entry.filename.rsplit('/',1)[-1].lower()
                     properties=bool(re.fullmatch(r'(?:strings|messages|ui|localization)(?:_(?:en|ja)(?:_[a-z]{2})?)?\.properties',name))
                     structured=bool(re.fullmatch(r'(?:encounters|messages|dialogues?|strings|ui|choices|story|scenes?|chapter\d+)\.json',name))
@@ -115,3 +115,4 @@ def catalog(profile):
                             if count>=50000:return
                     except (ValueError,UnicodeError,RecursionError):continue
         except (ValueError,OSError,zipfile.BadZipFile,RuntimeError):continue
+

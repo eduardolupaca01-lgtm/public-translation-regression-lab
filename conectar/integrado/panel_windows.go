@@ -35,8 +35,20 @@ func cnBytes(x entradaIA)[]byte{
  binary.Write(&w,binary.LittleEndian,uint32(len(b)));w.WriteString("IAGAME02")
  return w.Bytes()
 }
+func cnOpenNew(p string,mode os.FileMode)(*os.File,error){
+ var err error
+ for i:=0;i<9;i++{
+  var f *os.File
+  f,err=os.OpenFile(p,os.O_WRONLY|os.O_CREATE|os.O_EXCL,mode)
+  if err==nil{return f,nil}
+  var code syscall.Errno
+  if !errors.As(err,&code)||(code!=5&&code!=32&&code!=33&&code!=170)||cnExists(p){return nil,err}
+  if i<8{time.Sleep(time.Duration(120+80*i)*time.Millisecond)}
+ }
+ return nil,err
+}
 func cnEscribe(p string,data []byte)error{
- f,e:=os.OpenFile(p,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0700);if e!=nil{return e}
+ f,e:=cnOpenNew(p,0700);if e!=nil{return e}
  _,e=f.Write(data);if err:=f.Close();e==nil{e=err}
  if e!=nil||cnHuella(p)!=hash(data){os.Remove(p);return fmt.Errorf("IA_VERIFICAR_ESCRITURA")};return nil
 }
@@ -133,7 +145,7 @@ func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
 func cnDescription(i int)string{
  text:=map[int]string{17:"Copia jugable con mapas y eventos comunes compatibles. Los paquetes .wolf cerrados quedan en el idioma original.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa previa al cálculo de glifos, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
- return fmt.Sprintf("[%s] Motor %d · %s · nativo v4.9. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
+ return fmt.Sprintf("[%s] Motor %d · %s · nativo v4.10. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
  exe:=filepath.Join(cnSide(game,i),"engine","IATraductora.exe")
@@ -212,11 +224,11 @@ func cnUpgrade(stage,side,path,receipt string,x entradaIA)error{
  if cnMove(side,stage)!=nil{return fmt.Errorf("IA_REVISAR_RESPALDO")}
  return restore()
 }
-// Bakin publica directamente en el destino final. Un marcador verificado permite
+// Bakin y JavaScript publican directamente en el destino final. Un marcador verificado permite
 // reanudar una instalación interrumpida sin adoptar ni sobrescribir archivos ajenos.
-func cnBakinDirect(game,side,path,receipt string,x entradaIA,pkg *packageReader,resume,upgrade,legacy bool)error{
- marker:=filepath.Join(side,".ia-instalando-bakin")
- backup:=filepath.Join(side,".actualizando-bakin")
+func cnDirect(game,side,path,receipt string,x entradaIA,pkg *packageReader,i int,resume,upgrade,legacy bool)error{
+ marker:=filepath.Join(side,".ia-instalando-"+strings.ToLower(cnSlug[i]))
+ backup:=filepath.Join(side,".actualizando-"+strings.ToLower(cnSlug[i]))
  if upgrade{
   if !cnPrevious(path,side,receipt,x){return fmt.Errorf("IA_INSTALACION_DISTINTA_CONSERVADA")}
   if cnExists(backup){return fmt.Errorf("IA_RESPALDO_ANTERIOR_EXISTENTE")}
@@ -249,7 +261,7 @@ func cnBakinDirect(game,side,path,receipt string,x entradaIA,pkg *packageReader,
   }
   if cnExists(dst){if cnHuella(dst)!=expected{return fmt.Errorf("IA_MODELO_EXISTENTE_NO_VERIFICADO")};count++;continue}
   r,e:=pkg.files[name].Open();if e!=nil{return e}
-  w,e:=os.OpenFile(dst,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if e!=nil{r.Close();return cnPublishError(e)}
+  w,e:=cnOpenNew(dst,0600);if e!=nil{r.Close();return cnPublishError(e)}
   _,e=io.Copy(w,r);r.Close();ce:=w.Close()
   if e!=nil||ce!=nil||cnHuella(dst)!=expected{os.Remove(dst);return fmt.Errorf("IA_MODELO_HUELLA")}
   count++
@@ -263,7 +275,7 @@ func cnBakinDirect(game,side,path,receipt string,x entradaIA,pkg *packageReader,
  if e:=ensure(worker,lecturaIA);e!=nil{return e}
  if cnHuella(game)!=x.Huella{return fmt.Errorf("IA_JUEGO_CAMBIADO")}
  if legacy{
-  if !cnLegacy(path,game,18,x.Huella){return fmt.Errorf("IA_ENTRADA_EXISTENTE_CONSERVADA")}
+  if !cnLegacy(path,game,i,x.Huella){return fmt.Errorf("IA_ENTRADA_EXISTENTE_CONSERVADA")}
   if e:=cnMove(path,filepath.Join(side,"entrada-v1.bak"));e!=nil{return cnPublishError(e)}
  }
  // El lanzador se publica último; no se ofrece un inicio con el trabajador incompleto.
@@ -296,7 +308,7 @@ func cnInstala(game string,i int,pkg *packageReader)(string,error){
   if !godotDir(d){return "",fmt.Errorf("IA_RUTA_NO_VALIDA")}
  }
  upgrade:=false
- pending:=i==18&&godotDir(side)&&cnHuella(filepath.Join(side,".ia-instalando-bakin"))==hash(cnRecord(x))&&(!cnExists(receipt)||cnHuella(receipt)==hash(cnRecord(x)))
+ pending:=(i==18||i==19)&&godotDir(side)&&cnHuella(filepath.Join(side,".ia-instalando-"+strings.ToLower(cnSlug[i])))==hash(cnRecord(x))&&(!cnExists(receipt)||cnHuella(receipt)==hash(cnRecord(x)))
  if !pending&&(cnExists(side)||cnExists(receipt)){
   if godotDir(side)&&cnHuella(receipt)==hash(cnRecord(x))&&cnHuella(path)==hash(cnBytes(x))&&cnHuella(filepath.Join(side,"engine","IATraductora.exe"))==x.Aux{
    for name,expected:=range pkg.manifest.Files{
@@ -307,7 +319,7 @@ func cnInstala(game string,i int,pkg *packageReader)(string,error){
   if !cnPrevious(path,side,receipt,x){return "",fmt.Errorf("IA_INSTALACION_DISTINTA_CONSERVADA")};upgrade=true
  }
  old:=cnExists(path)&&!upgrade&&!(pending&&cnHuella(path)==hash(cnBytes(x)));if old&&!cnLegacy(path,game,i,x.Huella){return "",fmt.Errorf("IA_ENTRADA_EXISTENTE_CONSERVADA")}
- if i==18{if e:=cnBakinDirect(game,side,path,receipt,x,pkg,pending,upgrade,old);e!=nil{return "",e};return path,nil}
+ if i==18||i==19{if e:=cnDirect(game,side,path,receipt,x,pkg,i,pending,upgrade,old);e!=nil{return "",e};return path,nil}
  stage,e:=os.MkdirTemp(parent,".instalar-"+cnSlug[i]+"-");if e!=nil{return "",e};defer os.RemoveAll(stage)
  work:=filepath.Join(stage,"engine");if e=os.Mkdir(work,0700);e!=nil{return "",e}
  if e=cnEscribe(filepath.Join(work,"IATraductora.exe"),lecturaIA);e!=nil{return "",e}
@@ -371,14 +383,14 @@ func cnReport(ui *iaUI)string{
  for _,lang:=range []string{"en","ja"}{for _,f:=range []string{"model.bin","source.spm","target.spm","config.json"}{
   if !godotFile(filepath.Join(side,"engine","models","opus_"+lang+"_es",f)){line("ERROR","Falta "+lang+" "+f);return s}
  }}
- line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v4.9 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
+ line("INSTALADO","perfil="+cnSlug[i]+" | revisión=nativo-v4.10 | copia="+x.Huella[:12]+" | entrada="+filepath.Base(path)+" | OPUS en/ja | sin caja añadida")
  if cnExists(filepath.Join(side,"entrada-v1.bak")){line("ACTUALIZADO","Se conservan el lanzador v1 como entrada-v1.bak y la carpeta anterior.")}
  records:=map[string]map[string]any{}
  missing:=false
  for _,k:=range []string{"live","opus","worker","session"}{
   var data map[string]any
   b,e:=godotRead(filepath.Join(side,k+".json"),8192)
-  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v4.9"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
+  if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!="nativo-v4.10"||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
   records[k]=data
   line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
  }
@@ -415,3 +427,4 @@ func cnStart(ui *iaUI){
   out,e=cnInstala(game,i,pkg);if e==nil{e=cnPreparar(game,i)};if e==nil{r="IA_NATIVA_INSTALADA"}else{r=iaSafeInstallCode(e.Error())}
  }()
 }
+

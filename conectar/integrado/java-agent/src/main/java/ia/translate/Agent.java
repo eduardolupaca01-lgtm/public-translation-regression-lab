@@ -13,6 +13,7 @@ public final class Agent {
     static final String LABEL="com/badlogic/gdx/scenes/scene2d/ui/Label";
     static final String PREFIX="(Lcom/badlogic/gdx/graphics/g2d/BitmapFont;Ljava/lang/CharSequence;IILcom/badlogic/gdx/graphics/Color;FIZ";
     static final String DRAW="(Lcom/badlogic/gdx/graphics/g2d/Batch;F)V";
+    static final String SET_LABEL="(Ljava/lang/CharSequence;)V";
     public static void premain(String options, Instrumentation inst) {
         try {
             String env=System.getenv("IA_JAVA_SESSION");
@@ -73,7 +74,9 @@ public final class Agent {
         reader.accept(new ClassVisitor(Opcodes.ASM9,writer){
             @Override public MethodVisitor visitMethod(int access,String method,String desc,String sig,String[] ex){
                 MethodVisitor v=super.visitMethod(access,method,desc,sig,ex);
-                if(!selected[0].equals(desc)||!(GLYPH.equals(name)?method.equals("setText"):method.equals("draw")))return v;
+                if((access&(Opcodes.ACC_STATIC|Opcodes.ACC_ABSTRACT|Opcodes.ACC_NATIVE))!=0)return v;
+                boolean preload=LABEL.equals(name)&&method.equals("setText")&&desc.equals(SET_LABEL);
+                if(!preload&&(!selected[0].equals(desc)||!(GLYPH.equals(name)?method.equals("setText"):method.equals("draw"))))return v;
                 return new MethodVisitor(Opcodes.ASM9,v){
                     @Override public void visitCode(){
                         super.visitCode();
@@ -84,6 +87,9 @@ public final class Agent {
                             mv.visitInsn(Opcodes.DUP);mv.visitVarInsn(Opcodes.ALOAD,2);mv.visitVarInsn(Opcodes.ILOAD,4);
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","end","(Ljava/lang/CharSequence;Ljava/lang/CharSequence;I)I",false);
                             mv.visitVarInsn(Opcodes.ISTORE,4);mv.visitVarInsn(Opcodes.ASTORE,2);
+                        }else if(preload){
+                            mv.visitVarInsn(Opcodes.ALOAD,1);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","preload","(Ljava/lang/CharSequence;)V",false);
                         }else{
                             mv.visitVarInsn(Opcodes.ALOAD,0);
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC,"ia/translate/Bridge","refreshLabel","(Ljava/lang/Object;)V",false);
@@ -95,3 +101,4 @@ public final class Agent {
         return writer.toByteArray();
     }
 }
+

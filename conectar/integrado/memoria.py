@@ -97,14 +97,15 @@ class Bank:
         if any(active and BAD.search(t) for active,_,t in parts):return []
         return [(role,t) for active,_,t in parts if active and plain(t) and t.casefold() not in self.names and
             (t.casefold() in UI or JP.search(t) or ' ' in t or not re.fullmatch(r'[A-Z][a-z]+',t))]
+    def acceptable(self,src,dst):return allowed(src,dst)
     def prior(self,role,text):
         k=(role,text)
         if k in self.known:return self.known[k]
         dst=literal(text,role) or UI.get(text.casefold())
-        if dst and (literal(text,role)==dst or allowed(text,dst)):
+        if dst and (literal(text,role)==dst or self.acceptable(text,dst)):
             self.stats['dictionary']+=1;self.known[k]=dst;self.outputs.add(dst);return dst
         row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(*k),)).fetchone()
-        if row and allowed(text,row[0]) and not quality_reason(text,row[0],role):
+        if row and self.acceptable(text,row[0]) and not quality_reason(text,row[0],role):
             self.stats['cached']+=1;self.known[k]=row[0];self.outputs.add(row[0]);return row[0]
         self.known[k]=None
     def infer(self,items):
@@ -116,7 +117,7 @@ class Bank:
             inputs=[src.encode(model_input(t,r) if lang=="ja" else t,out_type=str)+eos for r,t in batch]
             results=m.translate_batch(inputs,beam_size=3,num_hypotheses=3,max_decoding_length=480 if lang=="ja" else 192,no_repeat_ngram_size=3,repetition_penalty=1.12,max_batch_size=6)
             def accept(item,result,alias=False):
-                t=item[1];value=candidates(t,(repair_candidate(t,dst.decode(h).strip(),item[0],alias) if lang=="ja" else dst.decode(h).strip() for h in result.hypotheses),allowed,item[0])
+                t=item[1];value=candidates(t,(repair_candidate(t,dst.decode(h).strip(),item[0],alias) if lang=="ja" else dst.decode(h).strip() for h in result.hypotheses),self.acceptable,item[0])
                 if not value:return False
                 self.stats['translated']+=1
                 self.known[item]=value;self.outputs.add(value)
@@ -127,7 +128,7 @@ class Bank:
                 results=m.translate_batch([src.encode(retry_input(t,r),out_type=str)+eos for r,t in failed],beam_size=4,num_hypotheses=4,max_decoding_length=480,no_repeat_ngram_size=3,repetition_penalty=1.10,max_batch_size=6)
                 failed=[item for item,result in zip(failed,results) if not accept(item,result,True)]
             for item in failed:
-                value=self.recover(item,allowed) if lang=="ja" else None
+                value=self.recover(item,self.acceptable) if lang=="ja" else None
                 if value:self.save_recovery(item,value)
                 else:self.rejected.add(item);self.stats['rejected']+=1
             self.db.commit()
@@ -156,4 +157,5 @@ class Bank:
         if role=='dialogue' and (len(value)>max(35,int(len(text)*(4 if JP.search(text) else 1.65))) or truncated_ja(text,value,role)):return text
         return value
     def close(self):self.db.close()
+
 
