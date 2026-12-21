@@ -97,10 +97,7 @@ func chooseActivation(exe string)string{
   names,e:=importedProxyNames(p);if e!=nil{return "winhttp.dll"} // unknown is not permission to guess
   for name:=range names{found[name]=true}
  }
- // Prefer the early VERSION import on 32-bit players when present. In
- // particular WinHTTP can already be loaded from System32 at startup.
- // The x64 default stays unchanged.
- if found["version.dll"]&&(!found["winhttp.dll"]||architecture(exe)=="x86"){return "version.dll"}
+ if !found["winhttp.dll"]&&found["version.dll"]{return "version.dll"}
  return "winhttp.dll"
 }
 func bindActivation(exe string,a *AdapterPackage)(*AdapterPackage,error){
@@ -114,9 +111,6 @@ func bindActivation(exe string,a *AdapterPackage)(*AdapterPackage,error){
   for _,v:=range receipt.Files{if v.Name=="winhttp.dll"||v.Name=="version.dll"{want=v.Name;count++}}
   if count!=1{return nil,errors.New("ACTIVATION_RECEIPT_INVALID")}
  }else if os.IsNotExist(e){want=chooseActivation(exe)}else{return nil,e}
- return bindActivationName(a,want)
-}
-func bindActivationName(a *AdapterPackage,want string)(*AdapterPackage,error){
  current:=activationName(a);if want==current{return a,nil}
  if current!="winhttp.dll"{return nil,errors.New("ACTIVATION_SOURCE_INVALID")}
  raw,e:=a.read(current);if e!=nil{return nil,e}

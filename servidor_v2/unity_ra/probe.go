@@ -20,8 +20,6 @@ type Report struct {
  Evidence, Warnings []string
  // Recognition is never an installation authorization.
  Installable bool
- // Transitional .NET 4.x compatibility evidence; never a runtime certificate.
- TransitionalMono4,TransitionalMono35 bool
 }
 
 func (r Report) Summary() string {
@@ -157,7 +155,6 @@ func Inspect(exe string) Report {
  }
  if r.Version==""{r.Code="VERSION_UNKNOWN";return r}
  if r.Family=="unclassified" {r.Code="VERSION_UNCLASSIFIED";return r}
- inspectTransitional(data,&r)
  r.State="candidate-detected";r.Code="PROFILE_CANDIDATE"
  if r.Architecture=="arm64"{r.Warnings=append(r.Warnings,"Windows ARM64: fuera de los perfiles x86/x64 iniciales.")}
  return r

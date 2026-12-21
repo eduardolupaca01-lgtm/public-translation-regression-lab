@@ -1,5 +1,6 @@
 """Final Unity-only overlay, applied once after the pinned RA08 Fix11 composition."""
 from pathlib import Path
+import shutil
 
 def edit(path, old, new):
     p=Path(path)
@@ -9,6 +10,11 @@ def edit(path, old, new):
     p.write_text(data.replace(old,new,1),encoding="utf8")
 
 def apply():
+    source=Path(__file__).resolve().parent/"unity413"
+    for name in ("activation.go","transitional.go","proxy_repair.go","unity413_test.go"):
+        shutil.copyfile(source/name,Path("unity_ra")/name)
+    edit("unity_ra/probe.go"," Installable bool", " Installable bool\n TransitionalMono4,TransitionalMono35 bool")
+    edit("unity_ra/probe.go",' r.State="candidate-detected";r.Code="PROFILE_CANDIDATE"', ' inspectTransitional(data,&r)\n r.State="candidate-detected";r.Code="PROFILE_CANDIDATE"')
     edit("unity_ra/experimental.go", "func IsExperimentalPin(p ProfilePin)bool{",
          '''func IsExperimentalPin(p ProfilePin)bool{
  if p.ID=="ra08-mono-x86-legacy"{return p.Version=="2017.2.0f3"&&p.Backend=="Mono"&&p.Arch=="x86"&&p.Loader=="bepinex5-mono"&&validDigest(p.ArchiveSHA256)&&p.AcceptanceSHA256==""}''')
