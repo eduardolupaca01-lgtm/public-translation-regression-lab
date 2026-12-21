@@ -76,16 +76,17 @@ def revised_archive(base,root,output):
     jsonroot=root/'dist-quality-json'/'IATraductora'
     from pack import json_runtime_assets
     replacements.update(json_runtime_assets(jsonroot))
-    legacy='unity-ra/ra08-mono-x86-legacy.zip'
-    replacements[legacy]=Path(os.environ['RUNNER_TEMP'])/'unity-legacy'/'ra08-mono-x86-legacy.zip'
+    revisions=Path(os.environ['RUNNER_TEMP'])/'unity-legacy'
+    additions={'unity-ra/'+p['ID']+'.zip' for p in json.loads((revisions/'pins14.json').read_text(encoding='utf8'))}
+    replacements.update({name:revisions/Path(name).name for name in additions})
     assert {'IATraductora.exe','siglus/IATraductoraSiglus.exe','json-runtime/IATraductora.exe'}<=set(replacements)
     assert all(f.is_file() and not f.is_symlink() for f in replacements.values())
     assert all(replacements[n].stat().st_size>0 for n in ('IATraductora.exe','siglus/IATraductoraSiglus.exe'))
     with zipfile.ZipFile(base) as original, zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=False) as revised:
         manifest=json.loads(original.read('manifest.json'))
         old=manifest['files']
-        assert legacy not in old
-        assert set(replacements)-set(old)<=set(n for n in replacements if n.startswith('json-runtime/') or n==legacy)
+        assert not (additions&set(old))
+        assert set(replacements)-set(old)<=set(n for n in replacements if n.startswith('json-runtime/') or n in additions)
         new={}
         for info in original.infolist():
             name=info.filename
@@ -151,13 +152,15 @@ def build():
         pin=m['IATraductora.exe']
     print('CATALOGO_UNITY_ORIGINAL_OK',flush=True)
     legacy=Path(os.environ['RUNNER_TEMP'])/'unity-legacy'
-    extra=json.loads((legacy/'pin.json').read_text(encoding='utf8'))
-    assert extra['ID']=='ra08-mono-x86-legacy'
-    assert hashlib.sha256((legacy/'ra08-mono-x86-legacy.zip').read_bytes()).hexdigest()==extra['ArchiveSHA256']
-    assert hashlib.sha256((legacy/'ra08-mono-x86-legacy.evidence.json').read_bytes()).hexdigest()==extra['BuildEvidenceSHA256']
-    dst.write_text(json.dumps(catalog+[extra],sort_keys=True,separators=(',',':'))+'\n',encoding='utf8')
-    assert len(read_experimental_catalog(dst.parent))==4
-    print('CATALOGO_UNITY_CLR2_SEPARADO_OK',flush=True)
+    extras=json.loads((legacy/'pins14.json').read_text(encoding='utf8'))
+    assert {p['ID'] for p in extras}=={'ra08-mono-x86-legacy','ra08-mono-x86-legacy-r14','ra08-mono-x86-corlib-r14'}
+    for p in extras:
+        assert hashlib.sha256((legacy/(p['ID']+'.zip')).read_bytes()).hexdigest()==p['ArchiveSHA256']
+        if p['ID']!='ra08-mono-x86-legacy':
+            assert hashlib.sha256((legacy/(p['ID']+'.evidence.json')).read_bytes()).hexdigest()==p['BuildEvidenceSHA256']
+    dst.write_text(json.dumps(catalog+extras,sort_keys=True,separators=(',',':'))+'\n',encoding='utf8')
+    assert len(read_experimental_catalog(dst.parent))==6
+    print('CATALOGO_UNITY_R14_NUEVO_Y_RESTAURACION_ANTERIOR_OK',flush=True)
     revised=Path(os.environ['RUNNER_TEMP'])/'payload-quality.zip'
     pin=revised_archive(base,Path.cwd(),revised)
     size=revised.stat().st_size
