@@ -1,7 +1,7 @@
-name: Servidor 20 y Conectar local · pruebas
+name: Servidor 20 · WOLF aislado · validación
 on:
   push:
-    branches: [dev/conectar-piloto-20261220]
+    branches: [feature/engine-18-wolf-rpg]
     paths: ['conectar/**', '.github/workflows/conectar-piloto.yml']
   workflow_dispatch:
 permissions:
@@ -23,81 +23,9 @@ jobs:
           python tools/publication_guard.py
           python servidor_v2/tools/verify_engine_isolation.py --head 3d9515c9cef2f06a1f7d2d26ba0410f8445600b8
           python conectar/base.py
-  android:
-    if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-windows]')
-    needs: base
-    runs-on: ubuntu-latest
-    timeout-minutes: 23
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: brunodev85/winlator-app
-          ref: dce5d3f6486ad36981ec0d74e780f99e5a0a4530
-          path: android-local
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Compilar Conectar con Wine y Box64
-        working-directory: android-local
-        run: |
-          set -eu
-          python ../conectar/movil/integrar.py
-          python ../conectar/qa/muestra.py
-          gradle --no-daemon assembleDebug assembleDebugAndroidTest
-          unzip -Z1 app/build/outputs/apk/debug/app-debug.apk | grep -E "lib/(x86_64|x86|arm64-v8a|armeabi-v7a)/libarchive-jni.so"
-          cp app/build/outputs/apk/debug/app-debug.apk ../Conectar.apk
-          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose ../Conectar.apk
-          "$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)" dump badging ../Conectar.apk | grep -E "sdkVersion|native-code|package:|launchable-activity"
-      - name: Proteger el APK y comprobar el archivo
-        env:
-          IA_PASSWORD: ${{ secrets.EDUARDO_RPG_SOURCE_TOKEN }}
-        run: |
-          set -eu
-          test -n "$IA_PASSWORD"
-          test -f Conectar.apk && test ! -L Conectar.apk
-          7z a -t7z -mx=1 -mhe=on "-p$IA_PASSWORD" Conectar.7z Conectar.apk >/dev/null
-          7z t "-p$IA_PASSWORD" Conectar.7z >/dev/null
-          sha256sum Conectar.7z
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Conectar-Local
-          path: Conectar.7z
-          if-no-files-found: error
-          retention-days: 21
-          compression-level: 0
-      - name: Preparar emulador
-        run: sudo chown "$USER" /dev/kvm
-      - uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 33
-          arch: x86_64
-          target: default
-          working-directory: android-local
-          script: bash ../conectar/qa/local.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Inicio-pruebas
-          path: Inicio.png
-          retention-days: 14
-      - name: Probar la versión mínima en Android 8
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 26
-          arch: x86
-          target: default
-          working-directory: android-local
-          script: bash ../conectar/qa/local.sh
+          python conectar/integrado/verify_wolf_isolation.py
   windows:
-    if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && github.ref == 'refs/heads/dev/conectar-piloto-20261220' && !contains(github.event.head_commit.message, '[solo-android]')
+    if: success() && !contains(github.event.head_commit.message, '[solo-regresion]') && github.ref == 'refs/heads/feature/engine-18-wolf-rpg' && !contains(github.event.head_commit.message, '[solo-android]')
     needs: base
     runs-on: windows-2022
     timeout-minutes: 45
@@ -276,13 +204,13 @@ jobs:
           Get-FileHash Servidor.7z
       - uses: actions/upload-artifact@v4
         with:
-          name: Servidor-20-Nativo-v4_33-Wolf-Nativo-x64
+          name: Servidor-20-Nativo-v4_33-WOLF-Aislado-x64
           path: Servidor.7z
           if-no-files-found: error
           retention-days: 21
           compression-level: 0
   regresion:
-    if: github.ref == 'refs/heads/dev/conectar-piloto-20261220'
+    if: github.ref == 'refs/heads/feature/engine-18-wolf-rpg'
     needs: base
     runs-on: windows-2022
     timeout-minutes: 14
