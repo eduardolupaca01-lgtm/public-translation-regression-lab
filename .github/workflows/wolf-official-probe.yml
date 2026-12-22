@@ -1,0 +1,47 @@
+name: WOLF oficial - prueba de compatibilidad aislada
+on:
+  push:
+    branches: [feature/engine-18-wolf-official-probe-v1]
+    paths:
+      - conectar/wolf_official_probe/**
+      - .github/workflows/wolf-official-probe.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  neutral:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: conectar/wolf_official_probe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.2'
+          cache: false
+      - run: go vet ./...
+      - run: go test -count=3 -v ./...
+      - name: Compilar prueba para Windows x64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force deliver | Out-Null
+          go build -trimpath -ldflags "-s -w" -o deliver/Prueba_WOLF_Oficial.exe .
+          Copy-Item LEEME.txt deliver/LEEME.txt
+          $hash = (Get-FileHash deliver/Prueba_WOLF_Oficial.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Prueba_WOLF_Oficial.exe" | Set-Content -Encoding ascii deliver/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: WOLF-Prueba-Oficial-v1-Windows-x64
+          path: conectar/wolf_official_probe/deliver/*
+          if-no-files-found: error

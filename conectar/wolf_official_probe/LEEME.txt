@@ -1,0 +1,33 @@
+IA Traductora / WOLF RPG / prueba del lector oficial
+===================================================
+Esta utilidad pequena NO es una nueva version de Servidor.
+Es una prueba de compatibilidad, no un traductor, parche ni lanzador de juegos.
+
+1) Descarga y descomprime la version de prueba oficial de WOLF Translation
+   Support Tool (2.21), desde la pagina del autor:
+   https://silversecond.booth.pm/items/5151747
+   La descarga puede pedir una cuenta de BOOTH; no se incluye el programa.
+2) Cierra el juego. Ejecuta Prueba_WOLF_Oficial.exe.
+3) Introduce la ruta de GamePro.exe (o la carpeta del juego) y la ruta del
+   ejecutable de WOLF Translation Support Tool, ya descomprimido.
+   Se usa la copia privada de IA Traductora si existe.
+4) El programa creara una copia temporal de los recursos de texto y llamara
+   solamente EXTRACT con el ejecutable oficial. No copia imagenes, sonidos,
+   partidas guardadas ni el dump. Nunca ejecuta GamePro.exe.
+5) Comparte solo el archivo wolf-official-probe.json que se indica al final.
+   El informe no contiene los dialogos del juego: solo datos tecnicos.
+   Si falta el libro Excel, el resultado no confirma que el formato sea
+   incompatible: puede requerir configuracion inicial o recursos adicionales.
+   Si la herramienta oficial muestra una configuracion, se debe completar
+   segun su manual; no se omite ninguna proteccion ni licencia.
+
+La prueba tiene un limite independiente de 120 segundos. NO cambia el limite
+de 15 segundos del arranque habitual de WOLF RPG IA.exe.
+No hay subtitulos, ventanas encima del juego, inyeccion ni escritura de RAM.
+El lector oficial de prueba tiene limites de contenido; no permite afirmar
+que una traduccion completa es posible.
+
+Opcional, desde consola:
+Prueba_WOLF_Oficial.exe -game "D:\Juego\GamePro.exe" -tool "D:\WOLF\WOLF_TranslationSupportTool_Trial.exe"
+La opcion -keep conserva la copia de prueba y la lista generada localmente.
+No compartas la lista ni la copia completa; comparte el informe.
