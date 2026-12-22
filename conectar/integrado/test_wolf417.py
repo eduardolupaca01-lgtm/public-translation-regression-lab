@@ -67,6 +67,7 @@ def prep_window_smoke():
         opus={'translated':1,'cached':0}
         session={}
         preparation_early=threading.Event()
+        preparation_full=threading.Event()
     session=TestSession();window=PreparationWindow(session)
     try:
         limit=time.monotonic()+8
@@ -331,6 +332,69 @@ def regression427(d):
     (source/'Data/BasicData/CommonEvent.dat').write_bytes(common(144))
     legacy_aliases(source,copy,side,w,decoder);assert w['legacy_asset_aliases']==0
 
+def regression428(d):
+    from wolf_bank import parts,lost_names,display_reflow
+    from wolf_text import display_encoding,picture_capacity
+    import types
+    folder=Path(d)/'neutral428';folder.mkdir()
+    bank=WolfBank(folder,folder,'e'*64,collections.Counter())
+    bank.names.add('alex')
+    source='Jordan：\nAlex? What did you say?'
+    bank.known['dialogue','Alex? What did you say?']='¿Qué dijiste?'
+    assert bank.lookup('dialogue',source)==source
+    assert ('dialogue','What did you say?') in bank.segments('dialogue',source)
+    bank.known['dialogue','What did you say?']='¿Qué dijiste?'
+    assert bank.lookup('dialogue',source)=='Jordan：\nAlex? ¿Qué dijiste?'
+    assert lost_names("Alex's book", 'El libro',bank.names)
+    assert not lost_names("Alex's book", 'El libro de Alex',bank.names)
+    assert display_reflow('Please\nwait\nthere.','Please wait there.','Espera allí.')=='Espera allí.'
+    assert display_encoding('«Área»'+r'\v[1]','cp932')[0]=='"Area"'+r'\v[1]'
+    try:display_encoding('Hola 🧩','cp932');raise AssertionError('unsupported glyph accepted')
+    except UnicodeEncodeError:pass
+    # An old cached choice can recover a new hypothesis without overwriting memory.
+    item=('choice','Information');bank.known[item]='Información detallada'
+    assert bank.fit_alternative(*item,bank.known[item],12) is None and item in bank.fit_requests
+    model=types.SimpleNamespace(translate_batch=lambda inputs,**kw:[types.SimpleNamespace(hypotheses=[['Información']])])
+    tokenizer=types.SimpleNamespace(encode=lambda t,**kw:[t],decode=lambda ts:ts[0])
+    bank.load=lambda lang:(model,tokenizer,tokenizer,[])
+    assert bank.retry_fit()==[item]
+    assert bank.fit_alternative(*item,bank.known[item],12)=='Información'
+    assert bank.known[item]=='Información detallada'
+    assert not bank.fit_requests
+    slots=Slots()
+    for i,n in enumerate((20,24,30,35,38,44,48,50,52)):
+        slots.append((i,i+1,'picture','A'*n));slots.picture_geometry[i]=(1,(32,100))
+    slots.append((99,100,'picture','A'*64));slots.picture_geometry[99]=(2,(32,100))
+    assert picture_capacity(slots)=={(1,(32,100)):50}
+    assert startup_mode('auto',5000,0,10,4900)=='static'
+    assert startup_mode('cached',5000,0,10,4900)=='cached'
+    ev=ExternalCatalog(b'/fin\r\nGood morning!\r\nPlease wait.\r\n\r\nOpen the door.\r\n','evtext')
+    assert list(map(len,ev.groups()))==[2,1]
+    bank.close()
+    # Custom graphics folders and inverse mojibake: independent of title.
+    source=folder/'source';copy=folder/'copy';side=folder/'side';side.mkdir()
+    decoder=lambda b:b.decode('cp1252')
+    moji=decoder('会社'.encode('cp932'))
+    reverse=decoder('会社2'.encode('cp932'))
+    for root in (source,copy):
+        (root/'Data/BasicData').mkdir(parents=True)
+        (root/'Data/BasicData/CommonEvent.dat').write_bytes(common(143))
+        (root/'Data/CustomArt').mkdir()
+        (root/'Data/CustomArt'/'会社.png').write_bytes(b'neutral-1')
+        (root/'Data/CustomArt'/(reverse+'.png')).write_bytes(b'neutral-2')
+        (root/'Data/Save').mkdir()
+        (root/'Data/Save'/'会社.png').write_bytes(b'not a media candidate')
+    w={};legacy_aliases(source,copy,side,w,decoder)
+    assert (copy/'Data/CustomArt'/(moji+'.png')).read_bytes()==b'neutral-1'
+    assert (copy/'Data/CustomArt'/'会社2.png').read_bytes()==b'neutral-2'
+    assert w['legacy_asset_inverse']==1 and w['legacy_asset_aliases']==2
+    assert not (copy/'Data/Save'/(moji+'.png')).exists()
+    assert not (source/'Data/CustomArt'/(moji+'.png')).exists()
+    # Must not replace conflicting paths or write to the original.
+    (copy/'Data/CustomArt'/(moji+'.png')).write_bytes(b'conflict')
+    legacy_aliases(source,copy,side,w,decoder)
+    assert w['legacy_asset_unresolved']>=1 and (copy/'Data/CustomArt'/(moji+'.png')).read_bytes()==b'conflict'
+
 def deferred_tests(d):
     from adaptadores import Adapter
     import types,threading
@@ -547,6 +611,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF427_ATOMIC_DIALOGUE_REFLOW_LEGACY_MEDIA_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF428_STATIC_PREP_VOCATIVE_FIT_MEDIA_OK')
 if __name__=='__main__':run()

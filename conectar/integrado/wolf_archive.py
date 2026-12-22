@@ -268,49 +268,79 @@ def ansi_codec():
         return buf[:n]
     return acp,convert
 
-MEDIA_DIRS=frozenset(('mapchip','picture','pictures','charachip','character','systemfile','bgm','bgs','se','voice','sound','effect','enemygraphic','battleeffect','graphic','graphics'))
+MEDIA_EXCLUDE=frozenset(('basicdata','mapdata','save','savedata','saves','backup','backups','system','script','scripts','text','evtext','addlanguage','ia traductora','.local'))
 MEDIA_EXT=frozenset(('.png','.bmp','.jpg','.jpeg','.webp','.ogg','.wav','.mp3','.flac','.mid','.ico','.edg'))
 def windows_component(name):
     return bool(name and name not in ('.','..') and name[-1] not in ' .' and
         not any(c in name for c in '/\\:*?"<>|') and not any(ord(c)<32 for c in name) and
         name.split('.')[0].upper() not in ('CON','PRN','AUX','NUL',*(f'COM{i}' for i in range(1,10)),*(f'LPT{i}' for i in range(1,10))))
 
-def legacy_media_aliases(source,copy,side,worker,convert):
+def legacy_media_aliases(source,copy,side,worker,convert,acp=1252):
     """Only media files with a reversible, unique alias under the private Data tree."""
     worker.update(legacy_asset_aliases=0,legacy_asset_unresolved=0,legacy_asset_bytes=0)
     data=source/'Data';private=copy/'Data'
     if not ordinary(data) or not ordinary(private):return
-    files=[];failures=0;truncated=False
-    for root in data.iterdir():
-        if root.name.casefold() not in MEDIA_DIRS or not ordinary(root) or not root.is_dir():continue
-        for folder,dirs,names in os.walk(root,followlinks=False):
-            base=Path(folder);dirs[:]=[n for n in dirs if ordinary(base/n)]
-            for n in names:
-                p=base/n
-                if ordinary(p) and p.is_file() and p.suffix.lower() in MEDIA_EXT:
-                    files.append(p.relative_to(data))
-                    if len(files)>=30000:truncated=True;break
-            if truncated:break
+    files=[];reasons={};truncated=False;examined=0
+    def fail(reason):reasons[reason]=reasons.get(reason,0)+1
+    # WOLF accepts custom subdirectories for graphics/sound. Do not assume
+    # standard folder names, but scan media extensions only and exclude all
+    # save/script/database paths and reparse points.
+    for folder,dirs,names in os.walk(data,followlinks=False):
+        base=Path(folder)
+        dirs[:]=[n for n in dirs if n.casefold() not in MEDIA_EXCLUDE and ordinary(base/n)]
+        for n in names:
+            examined+=1
+            p=base/n
+            if ordinary(p) and p.is_file() and p.suffix.lower() in MEDIA_EXT:
+                files.append(p.relative_to(data))
+            if len(files)>=30000 or examined>=80000:truncated=True;break
         if truncated:break
     if truncated:
         worker['legacy_asset_unresolved']=1;worker['legacy_asset_limit']=True;return
     original={p.as_posix().casefold() for p in files};targets={}
+    def reverse(n):
+        # Inverse only if strictly reversible through the actual ACP. A
+        # filename containing ordinary Latin letters is not guessed at.
+        if n.isascii():return n
+        value=n.encode('cp'+str(acp)).decode('cp932')
+        if not re.search('[ぁ-ヿ一-鿿]',value) or convert(value.encode('cp932'))!=n:raise UnicodeError('MEDIA_INVERSA')
+        return value
     for rel in files:
-        try:parts=tuple(convert(n.encode('cp932')) for n in rel.parts)
-        except UnicodeError:failures+=1;continue
-        alias=Path(*parts)
-        if alias==rel:continue
-        key=alias.as_posix().casefold()
-        if not all(windows_component(n) for n in parts) or key in original or alias.suffix.lower() not in MEDIA_EXT:
-            failures+=1;continue
-        if key in targets:targets[key]=None;failures+=1
-        else:targets[key]=(rel,alias)
-    size=0;count=0
+        possibilities=[]
+        for direction,mapper in (('forward',lambda n:convert(n.encode('cp932'))),('reverse',reverse)):
+            try:parts=tuple(mapper(n) for n in rel.parts)
+            except (UnicodeError,LookupError):continue
+            alias=Path(*parts)
+            if alias==rel:continue
+            key=alias.as_posix().casefold()
+            if not all(windows_component(n) for n in parts) or alias.suffix.lower() not in MEDIA_EXT:
+                fail('invalid_component');continue
+            # Existing canonical path is sufficient only when its exact
+            # content matches. No ambiguous alias may overwrite it.
+            if key in original:
+                if key!=rel.as_posix().casefold():
+                    try:
+                        if not ordinary(private/alias) or sha(private/rel)!=sha(private/alias):fail('original_collision')
+                    except (OSError,ValueError):fail('original_collision')
+                continue
+            possibilities.append((key,rel,alias,direction))
+        if not possibilities and not rel.as_posix().isascii():
+            try:rel.as_posix().encode('cp932')
+            except UnicodeError:
+                try:tuple(reverse(n) for n in rel.parts)
+                except (UnicodeError,LookupError):fail('conversion')
+        for key,rel,alias,direction in possibilities:
+            if key in targets:
+                if targets[key] and targets[key][0]==rel:continue
+                targets[key]=None;fail('alias_collision')
+            else:targets[key]=(rel,alias,direction)
+    size=0;count=0;inverse=0
     for pair in targets.values():
         if pair is None:continue
-        rel,alias=pair;src=private/rel;dst=private/alias
+        rel,alias,direction=pair;src=private/rel;dst=private/alias
         try:
-            if not ordinary(src) or not src.is_file():raise ValueError('MEDIA_ORIGEN')
+            if not ordinary(src) or not src.is_file() or not src.resolve().is_relative_to(private.resolve()):raise ValueError('MEDIA_ORIGEN')
+            if any(not ordinary(parent) for parent in src.parents if parent!=private and parent.is_relative_to(private)):raise ValueError('MEDIA_RUTA')
             # Check every ancestor before any mkdir or write.
             cursor=private
             for component in alias.parts[:-1]:
@@ -330,9 +360,10 @@ def legacy_media_aliases(source,copy,side,worker,convert):
                     except OSError:
                         b.close();dst.unlink(missing_ok=True);raise
                 size+=n
-            count+=1
-        except (OSError,ValueError):failures+=1
-    worker.update(legacy_asset_aliases=count,legacy_asset_unresolved=failures,legacy_asset_bytes=size)
+            count+=1;inverse+=int(direction=='reverse')
+        except (OSError,ValueError) as exc:fail(str(exc) if isinstance(exc,ValueError) and str(exc).startswith('MEDIA_') else 'io')
+    worker.update(legacy_asset_aliases=count,legacy_asset_unresolved=sum(reasons.values()),legacy_asset_bytes=size,
+                  legacy_asset_inverse=inverse,legacy_asset_examined=len(files),legacy_asset_reasons=reasons)
 
 def legacy_aliases(source,copy,side,worker,decoder=None):
     """Legacy map/media paths, preserving canonical names and private contents."""
@@ -343,7 +374,7 @@ def legacy_aliases(source,copy,side,worker,decoder=None):
     if not ordinary(common) or not common.is_file():return
     with common.open('rb') as f:
         if f.read(11)[:10]!=b'\0W\0\0OL\0FC\0':return
-    legacy_media_aliases(source,copy,side,worker,convert)
+    legacy_media_aliases(source,copy,side,worker,convert,acp)
     original=source/'Data/MapData';private=copy/'Data/MapData'
     if not ordinary(original) or not ordinary(private):return
     receipt=side/'wolf-path-aliases-v1.json';owned={}

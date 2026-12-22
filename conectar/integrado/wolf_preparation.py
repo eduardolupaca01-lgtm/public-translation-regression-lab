@@ -31,6 +31,8 @@ class PreparationWindow:
                 if m==wc.WM_CLOSE:gui.ShowWindow(h,wc.SW_HIDE);return 0
                 if m==wc.WM_COMMAND and (w&0xffff)==1001:
                     self.session.preparation_early.set();return 0
+                if m==wc.WM_COMMAND and (w&0xffff)==1002:
+                    self.session.preparation_full.set();return 0
                 return gui.DefWindowProc(h,m,w,l)
             cls.lpfnWndProc=proc;gui.RegisterClass(cls)
             width,height=475,210
@@ -41,6 +43,8 @@ class PreparationWindow:
                                    16,12,width-45,106,hwnd,0,cls.hInstance,None)
             button=gui.CreateWindow('BUTTON','Jugar con lo preparado',wc.WS_CHILD|wc.WS_VISIBLE|wc.WS_DISABLED,
                                     16,120,205,32,hwnd,1001,cls.hInstance,None)
+            full=gui.CreateWindow('BUTTON','Preparar todos los textos',wc.WS_CHILD|wc.WS_VISIBLE|wc.WS_DISABLED,
+                                  236,120,208,32,hwnd,1002,cls.hInstance,None)
             # SS_LEFT and default GUI font constants differ between pywin32 builds.
             self.session.session['preparation_ui_ready']=True
             gui.ShowWindow(hwnd,wc.SW_SHOW);gui.UpdateWindow(hwnd)
@@ -52,7 +56,8 @@ class PreparationWindow:
                 elif w.get('indexed',0):
                     mode=w.get('startup_policy','auto')
                     gui.EnableWindow(button,not self.session.preparation_early.is_set())
-                    last='Priorizando el inicio (hasta 15 segundos de traducción).' if mode=='opening' else 'Abrirá con los textos preparados; los demás quedarán en memoria.' if mode in ('30s','manual-early','cached') or self.session.preparation_early.is_set() else 'Preparando recursos antes de abrir.'
+                    gui.EnableWindow(full,mode!='full' and not self.session.preparation_early.is_set())
+                    last='Priorizando el inicio (hasta 15 segundos de traducción).' if mode=='opening' else 'Preparando bases antes de abrir (hasta 45 s).' if mode=='static' else 'Preparando todos los textos; puedes jugar antes.' if mode=='full' else 'Abrirá con los textos preparados; los demás quedarán en memoria.' if mode in ('30s','manual-early','cached') or self.session.preparation_early.is_set() else 'Preparando recursos antes de abrir.'
                     msg=f"OPUS y memoria: {o.get('translated',0)+o.get('cached',0)} textos\r\nPendientes: {w.get('pending',0)}\r\n{last}\r\nNo pulses nuevamente el lanzador."
                 else:msg='Comprobando la copia privada y leyendo los textos.\r\nNo pulses nuevamente el lanzador.'
                 gui.SetWindowText(label,msg)

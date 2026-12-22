@@ -31,10 +31,11 @@ def session_lock(path,locking=None,seconds=12,onretry=lambda n:None):
 class SessionActive(Exception):
     """The lock belongs to a verified live launch of this same game."""
 
-def startup_mode(config,pending,variable_dialogues,opening_pending=0):
+def startup_mode(config,pending,variable_dialogues,opening_pending=0,static_pending=0):
     """Default: apply cached resources, then translate asynchronously."""
     if config=='30s':return '30s'
     if config=='full':return 'full'
+    if config=='auto' and pending>=200 and static_pending>=max(120,pending*.6):return 'static'
     if config=='auto' and opening_pending:return 'opening'
     return 'cached'
 

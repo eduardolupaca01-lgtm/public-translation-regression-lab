@@ -1,6 +1,6 @@
 """Verified loose multilingual WOLF catalogs; only visible text spans change."""
 import collections,csv,io,re,codecs
-from wolf_text import ESCAPE,compatible,require
+from wolf_text import ESCAPE,compatible,require,display_encoding
 
 TAG=re.compile(r'<<#([A-Za-z0-9][A-Za-z0-9_-]{0,80})>>|<</#>>')
 LINES=re.compile(r'[^\r\n]*(?:\r\n|\r|\n|$)')
@@ -125,8 +125,7 @@ class ExternalCatalog:
             if r!=k or self.body[a:p]!=other.body[b:i]:return False
             a,b=q,j
         return self.body[a:]==other.body[b:]
-    def build(self,lookup):
-        chunks=[];pos=0;changed=choices=0;self.misses.clear()
+    def groups(self):
         groups=[]
         for slot in self.slots:
             a,b,role,src=slot
@@ -134,8 +133,11 @@ class ExternalCatalog:
                     groups[-1][-1][2]=='dialogue' and self.body[groups[-1][-1][1]:a] in ('\r\n','\n','\r')):
                 groups[-1].append(slot)
             else:groups.append([slot])
+        return groups
+    def build(self,lookup):
+        chunks=[];pos=0;changed=choices=0;self.misses.clear();self.encoding_normalized=0
         needs=getattr(lookup,'needs_translation',None)
-        for group in groups:
+        for group in self.groups():
             replacements=[];blocked=False
             for a,b,role,src in group:
                 dst=lookup(role,src)
@@ -143,7 +145,9 @@ class ExternalCatalog:
                     if src.strip():self.misses[role]+=1
                     if needs and needs(role,src):blocked=True
                     continue
-                if self.codec=='cp932':dst=''.join(p if i%2 else compatible(p) for i,p in enumerate(re.split('('+ESCAPE.pattern+')',dst)))
+                try:dst,normal=display_encoding(dst,self.codec)
+                except UnicodeEncodeError:self.misses['encoding']+=1;blocked=True;continue
+                self.encoding_normalized+=normal
                 if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or '\r' in dst or '\n' in dst:
                     self.misses['control']+=1;blocked=True;continue
                 if self.kind=='restaurant' and (self.body[a:b].startswith('"') or any(c in dst for c in ',"')):dst='"'+dst.replace('"','""')+'"'

@@ -116,6 +116,7 @@ def commands(r,counts,encoding,extra=False,review=None):
                     if isinstance(review,Slots):
                         review.events[start]=getattr(review,'event',-1)
                         if op==101:review.native_dialogue[start]=getattr(review,'layout_group',getattr(review,'event',-1))
+                        elif op==150 and role=='picture':review.picture_geometry[start]=(getattr(review,'layout_group',getattr(review,'event',-1)),tuple(args))
                     if getattr(review,'variable_dialogue',False) and getattr(review,'event',-1) in (110,111,112,113,114):review.priority.add(start)
                     if getattr(review,'opening_events',()) and getattr(review,'event',-1) in review.opening_events and role=='dialogue':review.priority.add(start)
                     if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*(1.25 if group<=10 else 1.55)))
@@ -203,13 +204,36 @@ def translation_role(role,text,detect_picture_dialogue=True):
     # A picture can be an original text-rendered narration, not just a label.
     return 'dialogue' if detect_picture_dialogue and (width(text)>45 or len(ESCAPE.sub('',text).splitlines())>1) else 'choice'
 def compatible(text):
-    text=text.translate(str.maketrans({'—':'-','–':'-','…':'...','“':'"','”':'"','‘':"'",'’':"'",'¿':'','¡':'',' ':' ','：':':'}))
+    text=text.translate(str.maketrans({'—':'-','–':'-','‑':'-','−':'-','…':'...','“':'"','”':'"','„':'"','‘':"'",'’':"'",'ʼ':"'",'‹':"'",'›':"'",'«':'"','»':'"','¿':'','¡':'',' ':' ',' ':' ','：':':'}))
     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
+def display_encoding(text,codec,ascii_compat=False):
+    """Only normalize visible typography. Reject unknown glyphs; never use '?'."""
+    normalized=0;out=[]
+    for i,part in enumerate(re.split('('+ESCAPE.pattern+')',text)):
+        if i%2:out.append(part);continue
+        current=compatible(part) if ascii_compat or codec=='cp932' else part
+        if codec=='cp932':
+            chars=[]
+            for c in current:
+                try:c.encode(codec);chars.append(c);continue
+                except UnicodeEncodeError:pass
+                # Safe transliteration for Latin diacritic variants only.
+                base=''.join(q for q in unicodedata.normalize('NFKD',c) if not unicodedata.combining(q))
+                if base and all(q.isascii() and q.isalpha() for q in base) and 'LATIN' in unicodedata.name(c,''):
+                    chars.append(base)
+                elif c in ('\u200b','\ufeff'):continue
+                else:raise UnicodeEncodeError(codec,c,0,1,'unsupported display glyph')
+            current=''.join(chars)
+        if current!=part:normalized+=1
+        out.append(current)
+    result=''.join(out);result.encode(codec)
+    return result,normalized
+
 LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA','JP','CN','TW'})
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={}
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={}
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -228,6 +252,18 @@ def dialogue_geometry(slots):
         if cols<24:continue
         geometry[group]=(min(56,cols),max(r for _,r in rows))
     return geometry
+
+def picture_capacity(slots):
+    # Compare messages displayed using the exact same drawing arguments,
+    # inside the same event. Never borrow capacities across UI elements.
+    groups=collections.defaultdict(list)
+    for start,_,role,src in slots:
+        group=slots.picture_geometry.get(start)
+        if not group or ESCAPE.search(src) or role!='picture':continue
+        if width(src)<18 or len(src.splitlines())>4:continue
+        groups[group].append(width(src))
+    return {key:min(72,sorted(values)[int((len(values)-1)*.9)]) for key,values in groups.items()
+            if len(values)>=8 and max(values)>=32 and max(values)-min(values)>=12}
 
 def wrap_dialogue(src,dst,columns,rows):
     """Return a complete reflow or None; no truncation/new commands/pages."""
@@ -350,6 +386,7 @@ class Resource:
             self.body=unpack(data[n+8:],int.from_bytes(data[n:n+4],'little')) if n else data
         if self.center_choices:require(len(self.slots.layout)==1,'LAYOUT_CONTRATO')
         self.dialogue_geometry=dialogue_geometry(self.slots)
+        self.picture_capacity=picture_capacity(self.slots)
     def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile)
     def normalized_body(self):
         if not self.slots.layout:return self.body
@@ -365,7 +402,7 @@ class Resource:
             a,b=q,j
         return left[a:]==right[b:]
     def build(self,lookup):
-        chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0
+        chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0;self.picture_fit_recovered=0;self.encoding_normalized=0
         body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
         for start,end,role,src in self.slots:
             if src.strip() in LANGUAGE_IDS:continue
@@ -376,9 +413,9 @@ class Resource:
             if not dst or src==dst:
                 if ESCAPE.sub('',src).strip():self.misses[role]+=1
                 continue
-            if self.ascii_compat or self.codec=='cp932':
-                # Never normalize control operands. Preserve Japanese in untranslated fragments.
-                dst=''.join(part if i%2 else compatible(part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',dst)))
+            try:dst,normal=display_encoding(dst,self.codec,self.ascii_compat)
+            except UnicodeEncodeError:self.misses['encoding']+=1;continue
+            self.encoding_normalized+=normal
             if ESCAPE.findall(src)!=ESCAPE.findall(dst):self.misses['control']+=1;continue
             geometry=self.dialogue_geometry.get(self.slots.native_dialogue.get(start)) if start in self.slots.native_dialogue else None
             if geometry and not ESCAPE.search(src):
@@ -390,6 +427,12 @@ class Resource:
                     if adjusted is None:self.misses['dialogue_fit']+=1;self.fit_skipped+=1;continue
                     if adjusted!=dst:self.wrapped+=1;dst=adjusted
             limit=self.slots.limits.get(start)
+            # Expand only to a width proven by another message using the
+            # exact same draw command and event; no changes to coordinates.
+            if role=='picture' and limit is not None and not ESCAPE.search(src) and (width(src)>=28 or len(src.splitlines())>1):
+                observed=self.picture_capacity.get(self.slots.picture_geometry.get(start),0)
+                if limit<width(dst)<=observed and len(dst.splitlines())<=len(src.splitlines()):
+                    self.picture_fit_recovered+=1;limit=observed
             if limit is not None and width(dst)>limit:
                 short={'save':'Gdar.','load':'Carg.','item':'Obj.','equip':'Eq.','system':'Sist.','continue':'Seguir','new game':'Nuevo','game end':'Salir','change settings':'Ajustes','title screen':'Título','confirm':'OK','delete':'Borrar','keyboard input':'Teclado','back':'Atrás','option':'Opc.','options':'Opc.','next':'Sig.','escape success chance':'Prob. de huida','use the arrow keys to navigate':'Flechas para navegar','press the cancel key to close':'Cancelar para cerrar'}
                 key=ESCAPE.sub('',src).strip().casefold();fit=short.get(key)
