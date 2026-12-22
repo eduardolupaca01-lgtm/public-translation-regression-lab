@@ -24,6 +24,7 @@ LABELS={
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
+COLON_ACTOR=re.compile(r"^([A-ZÀ-Üぁ-ヿ一-鿿][A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{0,34})[:：][ \t]*(?:\r\n|\n|\r)")
 AT_ACTOR=re.compile(r"^[＠@]([A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{1,35})(?:\r\n|\n|\r)")
 NARRATION=re.compile(r'^[>＞]+[ \t]*')
 HONORIFIC=re.compile(r'-(?:kun|chan|san|sama|sensei|senpai)[.!?,…]*\Z',re.I)
@@ -39,7 +40,7 @@ def speaker(text):
     # Preserve optional leading formatting and speaker line together.
     pos=0
     while (match:=ESCAPE.match(text,pos)) is not None:pos=match.end()
-    tail=text[pos:];m=SPEAKER.match(tail) or ACTOR.match(tail) or AT_ACTOR.match(tail)
+    tail=text[pos:];m=COLON_ACTOR.match(tail) or SPEAKER.match(tail) or ACTOR.match(tail) or AT_ACTOR.match(tail)
     return text[:pos+m.end()] if m else ''
 def parts(text):
     prefix=speaker(text)
@@ -76,13 +77,52 @@ def units(text,role):
             while j+2<len(p) and not p[j+1][0] and BREAKS.fullmatch(p[j+1][1]) and p[j+2][0] and not re.search(r'[.!?…。！？]["”」』]?$',key) and len(key)+len(p[j+2][1])<400:
                 src+=p[j+1][1]+p[j+2][1];key+=' '+p[j+2][1];j+=2
         yield active,src,key;i=j+1
+ENGLISH_MARKERS=frozenset(("the","you","your","you're","you've","they","their","this","that","these","those","with","without","don't","doesn't","didn't","would","could","should","have","has","had","there","were","what","when","where","which","from","because","will","won't","can't","cannot","not"))
+def english_residual(source,target):
+    # Reject only an intact English phrase copied from the source. Shared
+    # international words, names and isolated ambiguous words are not evidence.
+    if JP.search(source):return False
+    tokens=lambda v:re.findall(r"[a-z]+(?:'[a-z]+)?",v.lower().replace('’',"'"))
+    a=tokens(source);b=tokens(target)
+    for n in (2,3,4):
+        copied={tuple(a[i:i+n]) for i in range(len(a)-n+1) if sum(w in ENGLISH_MARKERS for w in a[i:i+n])>=(2 if n<=3 else 1)}
+        if any(tuple(b[i:i+n]) in copied for i in range(len(b)-n+1)):return True
+    return False
+
 class WolfBank(Bank):
     def __init__(self,root,side,sha,stats,content_id=None):
         super().__init__(root,side,content_id or sha,stats)
         from wolf_memory import local_vault,legacy_rows
         self.vault=local_vault(content_id or sha,self.db,stats)
         self.legacy=legacy_rows(side,sha) if content_id and content_id!=sha else {}
-        self.partial_pairs=set()
+        self.partial_pairs=set();self.incomplete_pairs=set()
+        self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit(k TEXT,dst TEXT,PRIMARY KEY(k,dst))")
+    def acceptable(self,src,dst):
+        return super().acceptable(src,dst) and not english_residual(src,dst)
+    def remember_alternatives(self,item,values):
+        # Fit alternatives only for short, single-slot UI strings; never
+        # shorten narration or discard words just to fit a rectangle.
+        from calidad_ja import quality_reason
+        if item[0]!='choice' or len(item[1])>80:return
+        for value in values:
+            if self.acceptable(item[1],value) and not quality_reason(item[1],value,item[0]):
+                self.db.execute('INSERT OR IGNORE INTO wolf_fit VALUES (?,?)',(self.key(*item),value))
+    def fit_alternative(self,role,source,primary,limit,legacy=False):
+        from wolf_text import width,compatible
+        from calidad_ja import quality_reason
+        if role!='choice' or len(source)>80:return None
+        active=[v for active,v in parts(source) if active and self.eligible(role,v)]
+        if len(active)!=1 or source.count(active[0])!=1:return None
+        key=active[0]
+        if '\n' in source or '\r' in source:return None
+        for (candidate,) in self.db.execute('SELECT dst FROM wolf_fit WHERE k=? ORDER BY length(dst)',(self.key(role,key),)):
+            if not self.acceptable(key,candidate) or quality_reason(key,candidate,role):continue
+            prev=self.prior(role,key)
+            if prev and len(candidate.split())<max(1,int(len(prev.split())*.8)):continue
+            value=source.replace(key,candidate,1)
+            if legacy:value=''.join(v if i%2 else compatible(v) for i,v in enumerate(re.split('('+ESCAPE.pattern+')',value)))
+            if width(value)<=limit and ESCAPE.findall(value)==ESCAPE.findall(source):return value
+        return None
     def infer(self,items):
         items=list(items);before=set(self.rejected)
         super().infer(items)
@@ -126,19 +166,30 @@ class WolfBank(Bank):
         self.models[lang]=(translator,src,dst,eos)
         self.stats.update(ready=True,state='ready',phase='ready')
         return self.models[lang]
+    def protected(self,key):
+        return (key.strip() in LANGUAGE_IDS or key.casefold() in self.names or
+                bool(re.fullmatch(r'[0-9\W]+',key)) or key in ('HP','MP','SP','EXP','LV','OK'))
+    def eligible(self,role,key):
+        if self.protected(key):return False
+        return (role=='choice' and key.casefold() in LABELS or bool(literal(key,role)) or wolf_plain(key) and
+            (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)
+             or key.casefold() in ('hello','hi','hey','thanks','sorry','wait','stop','welcome','goodbye','yes','no','please','okay')))
     def native_keys(self,role,text):
-        return list(dict.fromkeys((role,key) for active,_,key in units(text,role)
-            if active and key.strip() not in LANGUAGE_IDS and key.casefold() not in self.names and (role=='choice' and key.casefold() in LABELS or wolf_plain(key) and
-            (role=='choice' or JP.search(key) or ' ' in key or not re.fullmatch(r'[A-Z][a-z]+',key)))))
+        return list(dict.fromkeys((role,key) for active,_,key in units(text,role) if active and self.eligible(role,key)))
+    def needs_translation(self,role,text):
+        return any(active and not self.protected(key) and re.search(r'[A-Za-zぁ-ヿ一-鿿]',key) for active,key in parts(text))
     def segments(self,role,text):
         if not 1<=len(text)<=1200 or text.strip() in LANGUAGE_IDS:return []
         new=self.native_keys(role,text)
-        old=Bank.segments(self,role,text) if not AT_ACTOR.match(text) and not NARRATION.match(text) else [(role,k) for active,k in parts(text) if active and wolf_plain(k) and k.casefold() not in self.names]
-        # A soft-wrapped sentence needs one contextual translation, even if
-        # both individual lines already have legacy cached translations.
-        if new and all(self.prior(*k) for k in new):return new
-        fallback=[(role,k) for active,k in parts(text) if new and role=="dialogue" and active and wolf_plain(k) and k.casefold() not in self.names and (not plain(k) or not old)]
-        return list(dict.fromkeys(k for k in new+old+fallback if k[1].strip() not in LANGUAGE_IDS))
+        if role=='dialogue':
+            # Queue a whole contextual sentence first; independently cached
+            # pieces are useful only when every visible fragment is ready.
+            fallback=[(role,k) for active,k in parts(text) if active and self.eligible(role,k)]
+            if new and all(self.prior(*k) for k in new):return new
+            if fallback and all(self.prior(*k) for k in fallback):return fallback
+            return list(dict.fromkeys(new+fallback))
+        old=Bank.segments(self,role,text)
+        return list(dict.fromkeys(k for k in new+old if k[1].strip() not in LANGUAGE_IDS))
     def prior(self,role,text):
         if text.strip() in LANGUAGE_IDS:return text
         if role=='choice' and text.casefold() in LABELS:
@@ -162,41 +213,35 @@ class WolfBank(Bank):
                 return legacy
         return value
     def lookup(self,role,text):
-        self.partial_pairs.discard((role,text))
+        item=(role,text);self.partial_pairs.discard(item);self.incomplete_pairs.discard(item)
         if text.strip() in LANGUAGE_IDS:return text
-        keys=set(self.native_keys(role,text))
         actor=speaker(text)
-        if keys:
-            output=[];complete=True
-            for active,src,key in units(text,role):
-                if active and (role,key) in keys:
-                    value=self.prior(role,key)
-                    localized=reflow_context(src,key,value) if value else None
-                    if localized is None:complete=False;break
-                    output.append(localized)
-                else:output.append(src)
-            if complete:
-                value=join_visible(output)
-                if (ESCAPE.findall(value)==ESCAPE.findall(text) and (not actor or value.startswith(actor)) and
+        def valid(value):
+            return (value and value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and
+                    (not actor or value.startswith(actor)) and
                     not any(text.count(n)!=value.count(n) for n in re.findall(r"\b[A-Z][a-z]{2,}\b",text) if n.casefold() in self.names) and
-                    len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 1.8)))):
-                    return value
-        # A single missing/rejected contextual key must not suppress every
-        # already validated line. Try individual visible lines only; preserve
-        # original controls, names, separators and untranslated fragments.
-        if role=='dialogue' and keys:
-            out=[]
-            for active,src in parts(text):
-                value=self.prior(role,src) if active and wolf_plain(src) and src.casefold() not in self.names and src.strip() not in LANGUAGE_IDS else None
-                out.append(value or src)
-            value=join_visible(out)
-            if value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and (not actor or value.startswith(actor)) and not any(text.count(n)!=value.count(n) for n in re.findall(r"\b[A-Z][a-z]{2,}\b",text) if n.casefold() in self.names) and len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 1.8))):
-                # Keep legacy whole-block translation preferable if available.
-                old=Bank.lookup(self,role,text)
-                if old and old!=text and ESCAPE.findall(old)==ESCAPE.findall(text) and (not actor or old.startswith(actor)):return old
-                self.partial_pairs.add((role,text))
-                return value
+                    len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 1.8))))
+        plans=[list(units(text,role))]
+        if role=='dialogue':plans.append([(active,k,k) for active,k in parts(text)])
+        found=False
+        for plan in plans:
+            out=[];complete=True
+            for active,src,key in plan:
+                if not active or self.protected(key):out.append(src);continue
+                if self.eligible(role,key):
+                    value=self.prior(role,key)
+                    localized=reflow_context(src,key,value) if value and value!=key else None
+                    if localized is not None:found=True;out.append(localized);continue
+                # A linguistic fragment never ships mixed with a localized one.
+                if role=='dialogue' and re.search(r'[A-Za-zぁ-ヿ一-鿿]',key):complete=False
+                elif role!='dialogue' and self.eligible(role,key):complete=False
+                out.append(src)
+            if complete:
+                value=join_visible(out)
+                if valid(value):return value
+        if role=='dialogue':
+            if found:self.incomplete_pairs.add(item)
+            return text
         old=Bank.lookup(self,role,text)
-        if old and old!=text and ESCAPE.findall(old)==ESCAPE.findall(text) and (not actor or old.startswith(actor)):
-            return old
+        if valid(old):return old
         return text

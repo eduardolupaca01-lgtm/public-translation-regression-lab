@@ -252,7 +252,7 @@ def generalized425_tests(d):
     assert speaker(t)=='＠Alex\n' and bank.lookup('dialogue',t)=='＠Alex\n¡Buenos días!\nEspera, por favor.'
     assert all('＠Alex' not in k[1] for k in bank.segments('dialogue',t))
     assert bank.lookup('dialogue','>Please wait.')=='>Espera, por favor.'
-    assert bank.lookup('dialogue','＠Alex\nGood morning!\nUncached line.')=='＠Alex\n¡Buenos días!\nUncached line.'
+    assert bank.lookup('dialogue','＠Alex\nGood morning!\nUncached line.')=='＠Alex\nGood morning!\nUncached line.'
     bank.close()
     script='【★シーン１００】\r\n◆背景：４０\r\n＠１\r\nPlease open the door.\r\n\r\n＠２\r\nPlease wait.\r\n'
     doc=ExternalCatalog(script.encode('utf-8-sig'),'scene_script')
@@ -270,6 +270,66 @@ def generalized425_tests(d):
     slots=Slots();counts=collections.Counter()
     commands(Reader(u(1)+cmd(150,[b'Picture/OPtext_01.png'],[0,1,60,1,1,1,255,0,0,100,0])),counts,'utf8',False,slots)
     assert counts['image_text_assets']==1 and not slots
+
+def regression427(d):
+    from wolf_bank import speaker,english_residual
+    from wolf_text import wrap_dialogue,compatible,dialogue_geometry,width
+    folder=Path(d)/'neutral427';folder.mkdir()
+    bank=WolfBank(folder,folder,'f'*64,collections.Counter())
+    sample='Alex：\nGood morning!\nPlease wait.'
+    bank.names.add('alex')
+    bank.known['dialogue','Good morning!']='Buenos días!'
+    assert speaker(sample)=='Alex：\n'
+    assert bank.lookup('dialogue',sample)==sample
+    assert ('dialogue',sample) in bank.incomplete_pairs
+    bank.known['dialogue','Please wait.']='Espera, por favor.'
+    assert bank.lookup('dialogue',sample)=='Alex：\nBuenos días!\nEspera, por favor.'
+    assert compatible('Alex：\n')=='Alex:\n'
+    assert english_residual("You should go with them.", "Deberías ir, you should go.")
+    assert not english_residual("You should go with them.", "Deberías ir con ellos.")
+    bank.known['choice','Information']='Información detallada'
+    bank.remember_alternatives(('choice','Information'),['Información'])
+    assert bank.fit_alternative('choice','Information','Información detallada',12)=='Información'
+    src='The decision was made a long time ago.'
+    dst='La decisión ya estaba tomada desde hacía muchísimo tiempo.'
+    adjusted=wrap_dialogue(src,dst,34,3)
+    assert adjusted and '\n' in adjusted and width(adjusted)<=34 and adjusted.split()==dst.split()
+    assert wrap_dialogue(src,dst,34,1) is None
+    assert wrap_dialogue(src,r'La decisión \v[1] ya estaba tomada.',20,3) is None
+    slots=Slots()
+    for i in range(7):slots.append((i,i+1,'dialogue','A neutral message with several words.\nPlease wait.'));slots.native_dialogue[i]=0
+    assert dialogue_geometry(slots)[0][1]==2
+    rows=[cmd(101,[b'A neutral message with several words.\nPlease wait.']) for _ in range(7)]
+    rows.extend([cmd(101,[src.encode('utf8')]),cmd(122,[b'Unchanged command.'],[1,0,0])])
+    evdat=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    doc=Resource(b'\0W\0\0OLUFC\0\x90'+u(1)+evdat+b'\x90')
+    output,n,_=doc.build(lambda r,t:dst if t==src else t)
+    assert n==1 and doc.wrapped==1 and doc.same_structure(doc.reopen(output))
+    assert doc.reopen(output).slots[-1][3].split()==dst.split()
+    ev=ExternalCatalog(b'/fin\r\nGood morning!\r\nPlease wait.\r\n','evtext')
+    def lookup(r,t):return bank.lookup(r,t)
+    lookup.needs_translation=bank.needs_translation
+    bank.known.pop(('dialogue','Please wait.'))
+    assert ev.build(lookup)[0]==ev.source
+    bank.known['dialogue','Please wait.']='Espera, por favor.'
+    raw,n,_=ev.build(lookup)
+    assert n==2 and ev.same_structure(ev.reopen(raw))
+    bank.close()
+    source=folder/'source';copy=folder/'copy';side=folder/'side';side.mkdir()
+    for root in (source,copy):
+        (root/'Data/BasicData').mkdir(parents=True)
+        (root/'Data/BasicData/CommonEvent.dat').write_bytes(common(143))
+        (root/'Data/MapChip'/'会社').mkdir(parents=True)
+        (root/'Data/MapChip'/'会社'/'会社.png').write_bytes(b'neutral image fixture')
+    w={};decoder=lambda b:b.decode('cp1252')
+    legacy_aliases(source,copy,side,w,decoder)
+    name=decoder('会社'.encode('cp932'));alias=copy/'Data/MapChip'/name/(name+'.png')
+    assert w['legacy_asset_aliases']==1 and alias.read_bytes()==b'neutral image fixture'
+    assert not (source/'Data/MapChip'/name).exists()
+    alias.write_bytes(b'unrelated');legacy_aliases(source,copy,side,w,decoder)
+    assert w['legacy_asset_unresolved']==1 and alias.read_bytes()==b'unrelated'
+    (source/'Data/BasicData/CommonEvent.dat').write_bytes(common(144))
+    legacy_aliases(source,copy,side,w,decoder);assert w['legacy_asset_aliases']==0
 
 def deferred_tests(d):
     from adaptadores import Adapter
@@ -487,6 +547,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF426_SCENE_FLOW_COVERAGE_COMPACT_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF427_ATOMIC_DIALOGUE_REFLOW_LEGACY_MEDIA_OK')
 if __name__=='__main__':run()

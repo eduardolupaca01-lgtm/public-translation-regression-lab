@@ -268,15 +268,82 @@ def ansi_codec():
         return buf[:n]
     return acp,convert
 
+MEDIA_DIRS=frozenset(('mapchip','picture','pictures','charachip','character','systemfile','bgm','bgs','se','voice','sound','effect','enemygraphic','battleeffect','graphic','graphics'))
+MEDIA_EXT=frozenset(('.png','.bmp','.jpg','.jpeg','.webp','.ogg','.wav','.mp3','.flac','.mid','.ico','.edg'))
+def windows_component(name):
+    return bool(name and name not in ('.','..') and name[-1] not in ' .' and
+        not any(c in name for c in '/\\:*?"<>|') and not any(ord(c)<32 for c in name) and
+        name.split('.')[0].upper() not in ('CON','PRN','AUX','NUL',*(f'COM{i}' for i in range(1,10)),*(f'LPT{i}' for i in range(1,10))))
+
+def legacy_media_aliases(source,copy,side,worker,convert):
+    """Only media files with a reversible, unique alias under the private Data tree."""
+    worker.update(legacy_asset_aliases=0,legacy_asset_unresolved=0,legacy_asset_bytes=0)
+    data=source/'Data';private=copy/'Data'
+    if not ordinary(data) or not ordinary(private):return
+    files=[];failures=0;truncated=False
+    for root in data.iterdir():
+        if root.name.casefold() not in MEDIA_DIRS or not ordinary(root) or not root.is_dir():continue
+        for folder,dirs,names in os.walk(root,followlinks=False):
+            base=Path(folder);dirs[:]=[n for n in dirs if ordinary(base/n)]
+            for n in names:
+                p=base/n
+                if ordinary(p) and p.is_file() and p.suffix.lower() in MEDIA_EXT:
+                    files.append(p.relative_to(data))
+                    if len(files)>=30000:truncated=True;break
+            if truncated:break
+        if truncated:break
+    if truncated:
+        worker['legacy_asset_unresolved']=1;worker['legacy_asset_limit']=True;return
+    original={p.as_posix().casefold() for p in files};targets={}
+    for rel in files:
+        try:parts=tuple(convert(n.encode('cp932')) for n in rel.parts)
+        except UnicodeError:failures+=1;continue
+        alias=Path(*parts)
+        if alias==rel:continue
+        key=alias.as_posix().casefold()
+        if not all(windows_component(n) for n in parts) or key in original or alias.suffix.lower() not in MEDIA_EXT:
+            failures+=1;continue
+        if key in targets:targets[key]=None;failures+=1
+        else:targets[key]=(rel,alias)
+    size=0;count=0
+    for pair in targets.values():
+        if pair is None:continue
+        rel,alias=pair;src=private/rel;dst=private/alias
+        try:
+            if not ordinary(src) or not src.is_file():raise ValueError('MEDIA_ORIGEN')
+            # Check every ancestor before any mkdir or write.
+            cursor=private
+            for component in alias.parts[:-1]:
+                cursor=cursor/component
+                if cursor.exists():
+                    if not ordinary(cursor) or not cursor.is_dir():raise ValueError('MEDIA_RUTA')
+                else:cursor.mkdir()
+            if not dst.parent.resolve().is_relative_to(private.resolve()):raise ValueError('MEDIA_RUTA')
+            if dst.exists():
+                if not ordinary(dst) or not dst.is_file() or sha(dst)!=sha(src):raise ValueError('MEDIA_COLISION')
+            else:
+                n=src.stat().st_size
+                if size+n>256<<20:raise ValueError('MEDIA_LIMITE')
+                # Exclusive create: do not overwrite any existing unrelated file.
+                with src.open('rb') as a,dst.open('xb') as b:
+                    try:shutil.copyfileobj(a,b)
+                    except OSError:
+                        b.close();dst.unlink(missing_ok=True);raise
+                size+=n
+            count+=1
+        except (OSError,ValueError):failures+=1
+    worker.update(legacy_asset_aliases=count,legacy_asset_unresolved=failures,legacy_asset_bytes=size)
+
 def legacy_aliases(source,copy,side,worker,decoder=None):
-    """Only legacy map paths, preserving both names and final map contents."""
+    """Legacy map/media paths, preserving canonical names and private contents."""
     acp,convert=ansi_codec() if decoder is None else (1252,decoder)
-    worker.update(legacy_path_acp=acp,legacy_path_aliases=0,legacy_path_unresolved=0)
+    worker.update(legacy_path_acp=acp,legacy_path_aliases=0,legacy_path_unresolved=0,legacy_asset_aliases=0,legacy_asset_unresolved=0,legacy_asset_bytes=0)
     if convert is None:return
     common=source/'Data/BasicData/CommonEvent.dat'
     if not ordinary(common) or not common.is_file():return
     with common.open('rb') as f:
         if f.read(11)[:10]!=b'\0W\0\0OL\0FC\0':return
+    legacy_media_aliases(source,copy,side,worker,convert)
     original=source/'Data/MapData';private=copy/'Data/MapData'
     if not ordinary(original) or not ordinary(private):return
     receipt=side/'wolf-path-aliases-v1.json';owned={}
@@ -284,7 +351,7 @@ def legacy_aliases(source,copy,side,worker,decoder=None):
         if not ordinary(receipt):raise ValueError('ARCHIVO_ALIAS_RUTA')
         previous=json.loads(receipt.read_text('utf8'))
         if previous.get('acp')==acp:owned=previous.get('files',{})
-    current={};failures=0
+    current={};sources={};failures=0
     original_names={p.name.casefold() for p in original.glob('*.mps')}
     targets={}
     for p in original.glob('*.mps'):
@@ -309,12 +376,13 @@ def legacy_aliases(source,copy,side,worker,decoder=None):
             with tempfile.NamedTemporaryFile(dir=private,delete=False) as handle:tmp=Path(handle.name)
             try:shutil.copyfile(src,tmp);tmp.replace(dst)
             finally:tmp.unlink(missing_ok=True)
-        current[name]=wanted
+        current[name]=wanted;sources[name]=srcname
     # Never remove unrecognized files. Persist only aliases created or verified.
     with tempfile.NamedTemporaryFile(dir=side,delete=False) as handle:tmp=Path(handle.name)
-    try:tmp.write_text(json.dumps({'acp':acp,'files':current},ensure_ascii=False),'utf8');tmp.replace(receipt)
+    try:tmp.write_text(json.dumps({'acp':acp,'files':current,'sources':sources},ensure_ascii=False),'utf8');tmp.replace(receipt)
     finally:tmp.unlink(missing_ok=True)
     worker.update(legacy_path_aliases=len(current),legacy_path_unresolved=failures)
+    return {n.casefold() for n in sources.values()}
 
 def install_catalogs(home,copy,side,worker):
     """Materialize complete auxiliary archives as loose, verified local files."""

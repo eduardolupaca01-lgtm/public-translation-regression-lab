@@ -3,7 +3,7 @@ import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,sub
 from pathlib import Path
 from collections import deque,defaultdict
 from wolf_text import Resource, translation_role
-from wolf_bank import WolfBank, ACTOR, AT_ACTOR
+from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR
 from wolf_memory import content_identity
 from wolf_archive import archives, obtain, apply_export, install_catalogs
 from wolf_catalog import ExternalCatalog, catalog_kind, opening_slots
@@ -342,7 +342,7 @@ class Adapter:
                     self.worker['messages' if role=='dialogue' else 'choices']+=1
                     actor=SPEAKER.match(text) if self.slug!='WOLF' or role=='dialogue' else None
                     if actor:self.bank.names.add((actor[1] or actor[2]).casefold())
-                    elif self.slug=='WOLF' and role=='dialogue' and (ACTOR.match(text) or AT_ACTOR.match(text)):self.bank.names.add((ACTOR.match(text) or AT_ACTOR.match(text))[1].casefold())
+                    elif self.slug=='WOLF' and role=='dialogue' and (COLON_ACTOR.match(text) or ACTOR.match(text) or AT_ACTOR.match(text)):self.bank.names.add((COLON_ACTOR.match(text) or ACTOR.match(text) or AT_ACTOR.match(text))[1].casefold())
             except (ValueError,OSError,RecursionError,IndexError) as exc:
                 self.worker['skipped']+=1
                 if self.slug=='WOLF':
@@ -353,13 +353,16 @@ class Adapter:
             self.worker['opening_resources']=opening_priority(self.docs)
         ordered={}
         # Un primer bloque de cada mapa antes de completar los guiones largos.
-        heads={};labels={};openers={};opening_all={}
+        heads={};labels={};openers={};opening_all={};completions={}
         if not self.wolf_running:self.wolf_probe_pairs=[]
         for target,doc in sorted(self.docs.items(),key=lambda item: 0 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 1):
             first=0
             for start,_,role,text in doc.slots:
                 keys=[] if role=='hud' else self.bank.segments(translation_role(role,text,doc.variable_dialogue) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
+                if self.slug=='WOLF' and role=='dialogue' and any(self.bank.prior(*k) for k in keys):
+                    for k in keys:
+                        if not self.bank.prior(*k):completions.setdefault(k,None)
                 for k in keys:
                     priority=start in getattr(doc.slots,'priority',()) or start in getattr(doc,'opening_priority',())
                     if self.slug=='WOLF' and priority:opening_all.setdefault(k,None)
@@ -371,10 +374,12 @@ class Adapter:
                         if not self.slots[k] or self.slots[k][-1]!=target:self.slots[k].append(target)
             if not isinstance(doc,Visible):self.dirty.add(target)
         self.worker['indexed']=len(self.bank.known)
-        self.pending.extend(dict.fromkeys((*openers,*heads,*labels,*ordered)))
+        self.pending.extend(dict.fromkeys((*openers,*list(completions)[:64],*heads,*labels,*completions,*ordered)))
         if self.slug=='WOLF':
             self.wolf_opening=opening_all
-            self.worker.update(opening_keys=len(opening_all),opening_pending=len(openers))
+            self.wolf_repair=list(completions)
+            self.wolf_start_priority=dict.fromkeys((*opening_all,*list(completions)[:64],*list(heads)[:48]))
+            self.worker.update(opening_keys=len(opening_all),opening_pending=len(openers),repair_pending=len(completions),startup_pending=sum(not self.bank.prior(*k) for k in self.wolf_start_priority))
         self.flush()
         if not self.pending and self.s.opus["cached"]:self.s.opus["state"]="memoria"
     def scan_java(self,limit=256):
@@ -410,7 +415,7 @@ class Adapter:
             # scripts and non-aliased maps can be atomically replaced for
             # subsequent reads during the session.
             deferred={p for p in self.dirty if not isinstance(self.docs[p],ExternalCatalog) and
-                      (p.suffix.lower()!='.mps' or self.worker.get('legacy_path_aliases',0))}
+                      (p.suffix.lower()!='.mps' or (self.worker.get('legacy_path_aliases',0) and (getattr(self,'wolf_alias_sources',None) is None or p.name.casefold() in self.wolf_alias_sources)))}
             self.worker['deferred_static_files']=len(set(getattr(self,'wolf_deferred',set()))|deferred)
             self.wolf_deferred=set(getattr(self,'wolf_deferred',set()))|deferred
             self.dirty.difference_update(deferred)
@@ -419,12 +424,16 @@ class Adapter:
             if after_exit and not self.s.game_exited.is_set():return
             doc=self.docs[target]
             try:
-                partial=0
+                partial=0;incomplete=0
                 def lookup(role,text):
-                    nonlocal partial
+                    nonlocal partial,incomplete
                     result=self.bank.lookup(role,text)
                     if (role,text) in getattr(self.bank,'partial_pairs',()):partial+=1
+                    if (role,text) in getattr(self.bank,'incomplete_pairs',()):incomplete+=1
                     return result
+                if self.slug=='WOLF':
+                    lookup.needs_translation=getattr(self.bank,'needs_translation',None)
+                    lookup.fit_alternative=getattr(self.bank,'fit_alternative',None)
                 raw,count,options=doc.build(lookup if self.slug=='WOLF' else self.bank.lookup)
                 if self.slug=='WOLF':
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
@@ -435,6 +444,7 @@ class Adapter:
                     self.ready[target]=(count,options)
                     if hasattr(self,'wolf_doc_partial'):self.wolf_doc_partial[target]=min(partial,count)
                     self.wolf_doc_misses[target]=dict(doc.misses);self.wolf_doc_fit[target]=doc.fit_skipped
+                    self.wolf_doc_misses[target]['incomplete_dialogue']=incomplete
                 elif count and self.ready.get(target)!=(count,options):
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
                     if target.read_bytes()!=raw:atom(target,raw)
@@ -453,6 +463,9 @@ class Adapter:
                 for k,v in d.items():misses[k]+=v
             self.worker['unmodified_candidates']=dict(misses)
             self.worker['partial_candidates']=sum(getattr(self,'wolf_doc_partial',{}).values())
+            self.worker['dialogue_wrapped']=sum(getattr(d,'wrapped',0) for d in self.docs.values())
+            self.worker['fit_alternatives']=sum(getattr(d,'fit_alternatives',0) for d in self.docs.values())
+            self.worker['dialogue_incomplete']=misses.get('incomplete_dialogue',0)+misses.get('incomplete_page',0)
             if self.wolf_running:self.worker['background_applied']=max(0,self.live['resource_replacements']-self.worker.get('prelaunch_applied',0))
     def poll(self):
         if self.slug=='Bakin' or self.java_profile:self.poll_path('foreground-requests','read_foreground')
@@ -592,7 +605,7 @@ class Adapter:
                 self.worker['state']='prefetch'
             if self.slug=='WOLF':
                 self.worker['pending']=len(self.pending)
-                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('opening_pending',0)) if warm else self.worker.get('startup_policy','cached')
+                mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('startup_pending',0)) if warm else self.worker.get('startup_policy','cached')
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.s.persist(True)
             until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 15.0 if startup and mode=='opening' else 30.0 if startup else 35.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
@@ -621,7 +634,7 @@ class Adapter:
                     elif not warm and len(self.pending)<12:self.scan_java(16)
                 if warm and startup and self.slug=='WOLF' and self.s.preparation_early.is_set():
                     self.worker['startup_policy']='manual-early';break
-                if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None) or (startup and mode=='opening' and not any(not self.bank.prior(*k) and k not in self.bank.rejected for k in self.wolf_opening))):break
+                if warm and (time.monotonic()>=until or (not self.pending and self.java_scan is None) or (startup and mode=='opening' and not any(not self.bank.prior(*k) and k not in self.bank.rejected for k in self.wolf_start_priority))):break
                 ids=[]
                 for queue in (self.foreground,self.visible,self.priority,self.urgent,self.layouts):
                     # No mezclar textos ya visibles con un lote largo de fondo.
@@ -653,7 +666,10 @@ class Adapter:
                         self.dirty.update(p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible))
                 self.worker.update(pending=len(self.pending)+len(self.waiting),indexed=len(self.bank.known))
                 if warm and self.slug=='WOLF':self.s.persist()
-                if self.slug=='WOLF' and (warm or not batch):self.worker['opening_pending']=sum(not self.bank.prior(*k) for k in self.wolf_opening)
+                if self.slug=='WOLF' and (warm or not batch):
+                    self.worker['opening_pending']=sum(not self.bank.prior(*k) for k in self.wolf_opening)
+                    self.worker['startup_pending']=sum(not self.bank.prior(*k) for k in self.wolf_start_priority)
+                    self.worker['repair_pending']=sum(not self.bank.prior(*k) for k in self.wolf_repair)
                 if self.java_profile:
                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
                     self.bank.flush_presentation()

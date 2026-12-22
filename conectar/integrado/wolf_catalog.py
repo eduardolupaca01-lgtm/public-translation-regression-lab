@@ -127,21 +127,34 @@ class ExternalCatalog:
         return self.body[a:]==other.body[b:]
     def build(self,lookup):
         chunks=[];pos=0;changed=choices=0;self.misses.clear()
-        for a,b,role,src in self.slots:
-            dst=lookup(role,src)
-            if not dst or dst==src:
-                if src.strip():self.misses[role]+=1
+        groups=[]
+        for slot in self.slots:
+            a,b,role,src=slot
+            if (self.kind in ('evtext','tags','scene_script') and role=='dialogue' and groups and
+                    groups[-1][-1][2]=='dialogue' and self.body[groups[-1][-1][1]:a] in ('\r\n','\n','\r')):
+                groups[-1].append(slot)
+            else:groups.append([slot])
+        needs=getattr(lookup,'needs_translation',None)
+        for group in groups:
+            replacements=[];blocked=False
+            for a,b,role,src in group:
+                dst=lookup(role,src)
+                if not dst or dst==src:
+                    if src.strip():self.misses[role]+=1
+                    if needs and needs(role,src):blocked=True
+                    continue
+                if self.codec=='cp932':dst=''.join(p if i%2 else compatible(p) for i,p in enumerate(re.split('('+ESCAPE.pattern+')',dst)))
+                if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip() or '\r' in dst or '\n' in dst:
+                    self.misses['control']+=1;blocked=True;continue
+                if self.kind=='restaurant' and (self.body[a:b].startswith('"') or any(c in dst for c in ',"')):dst='"'+dst.replace('"','""')+'"'
+                try:dst.encode(self.codec)
+                except UnicodeError:self.misses['encoding']+=1;blocked=True;continue
+                replacements.append((a,b,role,dst))
+            if needs and blocked and len(group)>1:
+                if replacements:self.misses['incomplete_page']+=1
                 continue
-            if self.codec=='cp932':dst=''.join(p if i%2 else compatible(p) for i,p in enumerate(re.split('('+ESCAPE.pattern+')',dst)))
-            if (self.kind=='scene_script' and SCENE_CONTROL.match(dst.strip())) or ESCAPE.findall(src)!=ESCAPE.findall(dst) or '\0' in dst or re.search(r'<<#|<</#>>',dst) or dst.lstrip().startswith(('/', '@','---')) or not dst.strip():
-                self.misses['control']+=1;continue
-            if self.kind!='restaurant' and ('\r' in dst or '\n' in dst):self.misses['control']+=1;continue
-            if self.kind=='restaurant':
-                if '\r' in dst or '\n' in dst:self.misses['control']+=1;continue
-                if self.body[a:b].startswith('"') or any(c in dst for c in ',"'):dst='"'+dst.replace('"','""')+'"'
-            try:dst.encode(self.codec)
-            except UnicodeError:self.misses['encoding']+=1;continue
-            chunks.extend((self.body[pos:a],dst));pos=b;changed+=1;choices+=int(role=='choice')
+            for a,b,role,dst in replacements:
+                chunks.extend((self.body[pos:a],dst));pos=b;changed+=1;choices+=int(role=='choice')
         chunks.append(self.body[pos:]);raw=''.join(chunks).encode(self.codec)
         if changed:require(self.same_structure(self.reopen(raw)),'CATALOGO_RELECTURA')
         return raw,changed,choices

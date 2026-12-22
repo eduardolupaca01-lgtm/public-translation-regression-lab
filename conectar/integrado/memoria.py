@@ -117,7 +117,10 @@ class Bank:
             inputs=[src.encode(model_input(t,r) if lang=="ja" else t,out_type=str)+eos for r,t in batch]
             results=m.translate_batch(inputs,beam_size=3,num_hypotheses=3,max_decoding_length=480 if lang=="ja" else 192,no_repeat_ngram_size=3,repetition_penalty=1.12,max_batch_size=6)
             def accept(item,result,alias=False):
-                t=item[1];value=candidates(t,(repair_candidate(t,dst.decode(h).strip(),item[0],alias) if lang=="ja" else dst.decode(h).strip() for h in result.hypotheses),self.acceptable,item[0])
+                t=item[1];variants=[repair_candidate(t,dst.decode(h).strip(),item[0],alias) if lang=="ja" else dst.decode(h).strip() for h in result.hypotheses]
+                value=candidates(t,variants,self.acceptable,item[0])
+                remember=getattr(self,'remember_alternatives',None)
+                if remember:remember(item,variants)
                 if not value:return False
                 self.stats['translated']+=1
                 self.known[item]=value;self.outputs.add(value)
@@ -157,5 +160,6 @@ class Bank:
         if role=='dialogue' and (len(value)>max(35,int(len(text)*(4 if JP.search(text) else 1.65))) or truncated_ja(text,value,role)):return text
         return value
     def close(self):self.db.close()
+
 
 

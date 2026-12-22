@@ -113,7 +113,9 @@ def commands(r,counts,encoding,extra=False,review=None):
                 except UnicodeError:continue
                 if review is not None:
                     review.append((start,end,role,source))
-                    if isinstance(review,Slots):review.events[start]=getattr(review,'event',-1)
+                    if isinstance(review,Slots):
+                        review.events[start]=getattr(review,'event',-1)
+                        if op==101:review.native_dialogue[start]=getattr(review,'layout_group',getattr(review,'event',-1))
                     if getattr(review,'variable_dialogue',False) and getattr(review,'event',-1) in (110,111,112,113,114):review.priority.add(start)
                     if getattr(review,'opening_events',()) and getattr(review,'event',-1) in review.opening_events and role=='dialogue':review.priority.add(start)
                     if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*(1.25 if group<=10 else 1.55)))
@@ -135,7 +137,8 @@ def map_events(data,review=None):
     counts=collections.Counter(maps=1,map_events=num)
     for _ in range(num):
         r.expect(b'o9\x30\0\0')
-        r.u();r.string();r.take(8);pages=r.count(500);r.expect(bytes(4))
+        event_id=r.u();r.string();r.take(8);pages=r.count(500);r.expect(bytes(4))
+        if isinstance(review,Slots):review.layout_group=event_id
         for _ in range(pages):
             r.expect(b'y');r.u();r.string();r.take(41+6)
             for _ in range(r.count(65536)):
@@ -200,13 +203,57 @@ def translation_role(role,text,detect_picture_dialogue=True):
     # A picture can be an original text-rendered narration, not just a label.
     return 'dialogue' if detect_picture_dialogue and (width(text)>45 or len(ESCAPE.sub('',text).splitlines())>1) else 'choice'
 def compatible(text):
-    text=text.translate(str.maketrans({'—':'-','–':'-','…':'...','“':'"','”':'"','‘':"'",'’':"'",'¿':'','¡':'',' ':' '}))
+    text=text.translate(str.maketrans({'—':'-','–':'-','…':'...','“':'"','”':'"','‘':"'",'’':"'",'¿':'','¡':'',' ':' ','：':':'}))
     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
 LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA','JP','CN','TW'})
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={}
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={}
+def dialogue_geometry(slots):
+    # Inference from original, plain direct message commands in the same
+    # event. A custom renderer or control sequence is not assumed to wrap.
+    from wolf_bank import speaker
+    samples=collections.defaultdict(list)
+    for start,_,role,src in slots:
+        if start not in slots.native_dialogue or ESCAPE.search(src):continue
+        clean=src[len(speaker(src)):]
+        rows=src.splitlines()
+        if width(clean)>=12 and 1<=len(rows)<=4:
+            samples[slots.native_dialogue[start]].append((width(clean),len(rows)))
+    geometry={}
+    for group,rows in samples.items():
+        if len(rows)<6 or max(r for _,r in rows)<2:continue
+        widths=sorted(w for w,_ in rows);cols=widths[int((len(widths)-1)*.95)]
+        if cols<24:continue
+        geometry[group]=(min(56,cols),max(r for _,r in rows))
+    return geometry
+
+def wrap_dialogue(src,dst,columns,rows):
+    """Return a complete reflow or None; no truncation/new commands/pages."""
+    from wolf_bank import speaker
+    if width(dst)<=columns and len(dst.splitlines())<=rows:return dst
+    if ESCAPE.search(src) or ESCAPE.search(dst):return None
+    source_actor=speaker(src);actor=speaker(dst)
+    if bool(source_actor)!=bool(actor):return None
+    newline='\r\n' if '\r\n' in dst else '\r' if '\r' in dst and '\n' not in dst else '\n'
+    body=dst[len(actor):]
+    paragraphs=re.split(r'((?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)(?:(?:[ \t]*)(?:\r\n|\r|\n))*)',body)
+    result=[]
+    for i,part in enumerate(paragraphs):
+        if i%2:result.append(part);continue
+        words=part.split();lines=[];line=''
+        for word in words:
+            if width(word)>columns:return None
+            candidate=(line+' '+word).strip()
+            if line and width(candidate)>columns:lines.append(line);line=word
+            else:line=candidate
+        if line:lines.append(line)
+        result.append(newline.join(lines))
+    value=actor+''.join(result)
+    if width(value)>columns or len(value.splitlines())>rows or re.findall(r'\S+',value)!=re.findall(r'\S+',dst):return None
+    return value
+
 def read_project(data,codec):
     r=Reader(data);types=[]
     for _ in range(r.count(1000)):
@@ -302,6 +349,7 @@ class Resource:
             self.prefix=data[:n];self.compressed=bool(n)
             self.body=unpack(data[n+8:],int.from_bytes(data[n:n+4],'little')) if n else data
         if self.center_choices:require(len(self.slots.layout)==1,'LAYOUT_CONTRATO')
+        self.dialogue_geometry=dialogue_geometry(self.slots)
     def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile)
     def normalized_body(self):
         if not self.slots.layout:return self.body
@@ -317,7 +365,7 @@ class Resource:
             a,b=q,j
         return left[a:]==right[b:]
     def build(self,lookup):
-        chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0;self.misses.clear()
+        chunks=[];pos=0;changes=[];choices=0;self.fit_skipped=0;self.misses.clear();self.wrapped=0;self.fit_alternatives=0
         body=self.normalized_body();self.layout_applied=sum(self.body[p:p+len(v)]!=v for p,v in self.slots.layout.items())
         for start,end,role,src in self.slots:
             if src.strip() in LANGUAGE_IDS:continue
@@ -332,6 +380,15 @@ class Resource:
                 # Never normalize control operands. Preserve Japanese in untranslated fragments.
                 dst=''.join(part if i%2 else compatible(part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',dst)))
             if ESCAPE.findall(src)!=ESCAPE.findall(dst):self.misses['control']+=1;continue
+            geometry=self.dialogue_geometry.get(self.slots.native_dialogue.get(start)) if start in self.slots.native_dialogue else None
+            if geometry and not ESCAPE.search(src):
+                # Preserve originally wider/taller layouts; apply only to
+                # translated text, never to untouched source or other fields.
+                columns=max(geometry[0],width(src));rows=max(geometry[1],len(src.splitlines()))
+                if width(dst)>columns or len(dst.splitlines())>rows:
+                    adjusted=wrap_dialogue(src,dst,columns,rows)
+                    if adjusted is None:self.misses['dialogue_fit']+=1;self.fit_skipped+=1;continue
+                    if adjusted!=dst:self.wrapped+=1;dst=adjusted
             limit=self.slots.limits.get(start)
             if limit is not None and width(dst)>limit:
                 short={'save':'Gdar.','load':'Carg.','item':'Obj.','equip':'Eq.','system':'Sist.','continue':'Seguir','new game':'Nuevo','game end':'Salir','change settings':'Ajustes','title screen':'Título','confirm':'OK','delete':'Borrar','keyboard input':'Teclado','back':'Atrás','option':'Opc.','options':'Opc.','next':'Sig.','escape success chance':'Prob. de huida','use the arrow keys to navigate':'Flechas para navegar','press the cancel key to close':'Cancelar para cerrar'}
@@ -342,6 +399,11 @@ class Resource:
                     if visible in src and src.count(visible)==1:
                         dst=src.replace(visible,fit,1)
                         if self.ascii_compat or self.codec=='cp932':dst=compatible(dst)
+                if width(dst)>limit:
+                    alternative=getattr(lookup,'fit_alternative',None)
+                    if alternative:
+                        fitted=alternative(translation_role(role,src,self.variable_dialogue),src,dst,limit,self.ascii_compat or self.codec=='cp932')
+                        if fitted:dst=fitted;self.fit_alternatives+=1
                 if width(dst)>limit or ESCAPE.findall(src)!=ESCAPE.findall(dst):
                     self.fit_skipped+=1;self.misses['fit']+=1;continue
             try:raw=dst.encode(self.codec)
