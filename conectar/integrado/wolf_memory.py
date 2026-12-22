@@ -1,5 +1,6 @@
 """WOLF-only local, per-game recovery vault. No publication or original-game writes."""
 import os,re,sqlite3,time
+from contextlib import closing
 from pathlib import Path
 
 KEY=re.compile(r'[0-9a-f]{64}\Z')
@@ -17,7 +18,7 @@ def safe_dir(p):
 
 def checked_rows(path):
     if not ordinary(path) or not path.is_file() or path.stat().st_size>LIMIT:return []
-    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.5) as db:
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.5)) as db:
         if db.execute('PRAGMA quick_check').fetchone()!=('ok',):raise ValueError('MEMORIA_INTEGRIDAD')
         if [r[1] for r in db.execute('PRAGMA table_info(traduccion)')]!=['k','dst']:raise ValueError('MEMORIA_ESQUEMA')
         return [(k,v) for k,v in db.execute('SELECT k,dst FROM traduccion') if isinstance(k,str) and KEY.fullmatch(k) and isinstance(v,str) and 0<len(v)<=4096 and '\0' not in v]
@@ -49,7 +50,7 @@ class Vault:
         try:
             if self.path.exists() and (not ordinary(self.path) or self.path.stat().st_size>LIMIT):raise ValueError('MEMORIA_RUTA')
             rows=self.db.execute('SELECT k,dst FROM traduccion').fetchall()
-            with sqlite3.connect(str(self.path),timeout=.75) as out:
+            with closing(sqlite3.connect(str(self.path),timeout=.75)) as out:
                 out.execute('CREATE TABLE IF NOT EXISTS traduccion(k TEXT PRIMARY KEY,dst TEXT NOT NULL)')
                 if [r[1] for r in out.execute('PRAGMA table_info(traduccion)')]!=['k','dst']:raise ValueError('MEMORIA_ESQUEMA')
                 out.executemany('INSERT OR IGNORE INTO traduccion VALUES (?,?)',rows)

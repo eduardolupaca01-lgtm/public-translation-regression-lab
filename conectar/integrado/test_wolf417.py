@@ -204,14 +204,20 @@ def recovery_tests(d):
     db=sqlite3.connect(':memory:');db.execute('CREATE TABLE traduccion(k TEXT PRIMARY KEY,dst TEXT NOT NULL)')
     db.execute('INSERT INTO traduccion VALUES (?,?)',('a'*64,'Nuevo'))
     v=Vault(folder,sha,db,stats);v.checkpoint(True)
-    with sqlite3.connect(v.seed) as seed:
+    from contextlib import closing
+    with closing(sqlite3.connect(v.seed)) as seed:
         seed.execute('CREATE TABLE traduccion(k TEXT PRIMARY KEY,dst TEXT NOT NULL)')
         seed.executemany('INSERT INTO traduccion VALUES (?,?)',[('a'*64,'Antiguo'),('b'*64,'Recuperado'),('bad','invalid')])
+        seed.commit()
     assert v.merge()==1 and db.execute('SELECT dst FROM traduccion WHERE k=?',('a'*64,)).fetchone()==('Nuevo',)
     v.checkpoint(True)
     new=sqlite3.connect(':memory:');new.execute('CREATE TABLE traduccion(k TEXT PRIMARY KEY,dst TEXT NOT NULL)')
     assert Vault(folder,sha,new,stats).merge()==2
     assert len(checked_rows(v.path))==2
+    # On Windows these renames fail if a SQLite connection was left open.
+    for path in (v.path,v.seed):
+        moved=path.with_suffix('.closed')
+        path.rename(moved);moved.rename(path)
     db.close();new.close()
     sig=patterns([('A neutral sentence for tests','Una frase neutral de prueba')])
     src=set();dst=set();match_chunk('A neutral sentence for tests'.encode('utf-16-le'),sig,src,dst)
