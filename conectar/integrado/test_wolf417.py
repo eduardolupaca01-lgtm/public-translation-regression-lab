@@ -3,7 +3,10 @@ import collections,struct,tempfile,errno,shutil,subprocess,os,zipfile,json
 from pathlib import Path
 from wolf_text import Resource,compatible,ESCAPE,Reader,Slots,commands,database_role,translation_role
 from wolf_archive import obtain,apply_export,verify,legacy_aliases,install_catalogs,sha
-from wolf_catalog import ExternalCatalog,RESTAURANT
+from wolf_catalog import ExternalCatalog,RESTAURANT,opening_slots
+from wolf_memory import Vault,checked_rows
+from wolf_runtime import patterns,match_chunk
+import sqlite3
 from wolf_launch import retry_start,session_lock,startup_mode,is_owned_launch,SessionActive
 from wolf_bank import WolfBank
 from lz4.block import compress
@@ -194,6 +197,48 @@ def real_provider_smoke(d):
     worker={};exported=obtain(host,side,game,provider,worker)
     assert worker['archive_slots']==5 and (exported/'Data/BasicData/CommonEvent.dat').read_bytes()==common(144)
     print('WOLF_PROVIDER_REAL_NEUTRAL_ARCHIVE_OK')
+def recovery_tests(d):
+    folder=Path(d)/'local-vault';folder.mkdir()
+    sha='4'*64;stats=collections.Counter()
+    db=sqlite3.connect(':memory:');db.execute('CREATE TABLE traduccion(k TEXT PRIMARY KEY,dst TEXT NOT NULL)')
+    db.execute('INSERT INTO traduccion VALUES (?,?)',('a'*64,'Nuevo'))
+    v=Vault(folder,sha,db,stats);v.checkpoint(True)
+    with sqlite3.connect(v.seed) as seed:
+        seed.execute('CREATE TABLE traduccion(k TEXT PRIMARY KEY,dst TEXT NOT NULL)')
+        seed.executemany('INSERT INTO traduccion VALUES (?,?)',[('a'*64,'Antiguo'),('b'*64,'Recuperado'),('bad','invalid')])
+    assert v.merge()==1 and db.execute('SELECT dst FROM traduccion WHERE k=?',('a'*64,)).fetchone()==('Nuevo',)
+    v.checkpoint(True)
+    new=sqlite3.connect(':memory:');new.execute('CREATE TABLE traduccion(k TEXT PRIMARY KEY,dst TEXT NOT NULL)')
+    assert Vault(folder,sha,new,stats).merge()==2
+    assert len(checked_rows(v.path))==2
+    db.close();new.close()
+    sig=patterns([('A neutral sentence for tests','Una frase neutral de prueba')])
+    src=set();dst=set();match_chunk('A neutral sentence for tests'.encode('utf-16-le'),sig,src,dst)
+    match_chunk(b'Una frase neutral de prueba',sig,src,dst);assert src==dst=={0}
+    text=b'<<#001001>>\nA neutral sentence.\n<</#>>\n'
+    c=ExternalCatalog(text,'tags')
+    assert opening_slots(Path('AddLanguage/ENG/EventScene.txt'),c)=={c.slots[0][0]}
+    slots=Slots(variable_dialogue=True);slots.event=110
+    commands(Reader(u(2)+cmd(122,[b'A neutral opening sentence.'],[3000000,0])+cmd(210,[],[500027,0])),collections.Counter(),'utf8',False,slots)
+    assert len(slots)==1 and slots[0][0] in slots.priority
+
+def deferred_tests(d):
+    from adaptadores import Adapter
+    import types,threading
+    folder=Path(d)/'deferred';folder.mkdir()
+    raw,project=database();target=folder/'DataBase.dat';target.write_bytes(raw)
+    doc=Resource(raw,project)
+    session=types.SimpleNamespace(done=threading.Event(),game_exited=threading.Event())
+    ad=types.SimpleNamespace(slug='WOLF',wolf_running=True,dirty={target},docs={target:doc},worker={},live={},wolf_deferred=set(),wolf_doc_misses={},wolf_doc_fit={},copy=folder,s=session,ready={},bank=types.SimpleNamespace(lookup=lambda r,t:'Objetos' if t=='Item' else t))
+    Adapter.flush(ad)
+    assert target.read_bytes()==raw and target in ad.wolf_deferred and not ad.dirty
+    ad.wolf_running=False;ad.dirty.update(ad.wolf_deferred);session.done.set()
+    Adapter.flush(ad,after_exit=True)
+    assert target.read_bytes()==raw
+    session.game_exited.set();Adapter.flush(ad,after_exit=True)
+    assert target.read_bytes()!=raw and doc.same_structure(doc.reopen(target.read_bytes())) and not ad.dirty
+    assert ad.live['resource_replacements']==1
+
 def start_tests(d):
     calls=[]
     clock=[0.]
@@ -342,6 +387,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF423_MULTILINGUAL_CATALOGS_AND_CACHED_START_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);deferred_tests(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF424_OPENERS_RECOVERY_AND_READONLY_PROBE_OK')
 if __name__=='__main__':run()

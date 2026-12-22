@@ -132,3 +132,11 @@ def catalog_kind(relative):
     if len(p)==3 and p[:2]==('AddLanguage','ENG') and p[2] in ('EventErotic.txt','EventMasturbation.txt','EventScene.txt','EventSexualContact.txt','GameGuide.txt','MiniEvent.txt','TaskList.txt'):return 'tags'
     if p==('AddLanguage','Restaurant.csv'):return 'restaurant'
     return None
+
+def opening_slots(relative,doc):
+    p=relative.parts
+    if p[:2]==('AddLanguage','ENG') and p[-1] in ('EventScene.txt','GameGuide.txt','TaskList.txt'):
+        return {a for a,_,_,_ in doc.slots[:100 if p[-1]=='EventScene.txt' else 24]}
+    if p[:1]==('Evtext',) and p[-1].startswith('000_'):
+        return {a for a,_,_,_ in doc.slots[:24]}
+    return set()

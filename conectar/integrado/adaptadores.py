@@ -5,7 +5,7 @@ from collections import deque,defaultdict
 from wolf_text import Resource, translation_role
 from wolf_bank import WolfBank, ACTOR
 from wolf_archive import archives, obtain, apply_export, install_catalogs
-from wolf_catalog import ExternalCatalog, catalog_kind
+from wolf_catalog import ExternalCatalog, catalog_kind, opening_slots
 from wolf_launch import startup_mode
 from regiones import Locale,Visible
 from memoria import Bank,SPEAKER,pieces
@@ -84,7 +84,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False
+        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_probe_pairs=[];self.wolf_deferred=set()
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -291,6 +291,7 @@ class Adapter:
                 data=path.read_bytes();total+=size
                 if self.slug=='WOLF' and kind:
                     doc=ExternalCatalog(data,kind)
+                    doc.opening_priority=opening_slots(path.relative_to(root/'Data'),doc)
                     self.worker['external_catalog_files']=self.worker.get('external_catalog_files',0)+1
                     self.worker['external_catalog_slots']=self.worker.get('external_catalog_slots',0)+len(doc.slots)
                 elif self.slug=='WOLF':
@@ -329,15 +330,18 @@ class Adapter:
                     reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
         ordered={}
         # Un primer bloque de cada mapa antes de completar los guiones largos.
-        heads={};labels={};openers={}
+        heads={};labels={};openers={};opening_all={}
+        if not self.wolf_running:self.wolf_probe_pairs=[]
         for target,doc in self.docs.items():
             first=0
             for start,_,role,text in doc.slots:
                 keys=[] if role=='hud' else self.bank.segments(translation_role(role,text,doc.variable_dialogue) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
                 for k in keys:
+                    priority=start in getattr(doc.slots,'priority',()) or start in getattr(doc,'opening_priority',())
+                    if self.slug=='WOLF' and priority:opening_all.setdefault(k,None)
                     if not self.bank.prior(*k):
-                        if start in getattr(doc.slots,'priority',()):openers.setdefault(k,None)
+                        if priority:openers.setdefault(k,None)
                         if first<8:heads.setdefault(k,None);first+=1
                         if self.slug=='WOLF' and k[0]=='choice':labels.setdefault(k,None)
                         ordered.setdefault(k,None)
@@ -345,6 +349,9 @@ class Adapter:
             if not isinstance(doc,Visible):self.dirty.add(target)
         self.worker['indexed']=len(self.bank.known)
         self.pending.extend(dict.fromkeys((*openers,*heads,*labels,*ordered)))
+        if self.slug=='WOLF':
+            self.wolf_opening=opening_all
+            self.worker.update(opening_keys=len(opening_all),opening_pending=len(openers))
         self.flush()
         if not self.pending and self.s.opus["cached"]:self.s.opus["state"]="memoria"
     def scan_java(self,limit=256):
@@ -373,7 +380,7 @@ class Adapter:
             with path.open('a',encoding='utf8') as f:
                 f.write(json.dumps(dict(role=item[0],reason=reason,source=item[1]),ensure_ascii=False)+'\n')
         except OSError:self.worker['audit_error']='JAVA_DIAGNOSTICO_ESCRITURA'
-    def flush(self,limit=None):
+    def flush(self,limit=None,after_exit=False):
         if self.slug=='WOLF' and self.wolf_running:
             # WOLF commonly holds BasicData in memory. Do not mutate already
             # loaded databases or promise live renderer updates. External
@@ -385,7 +392,8 @@ class Adapter:
             self.wolf_deferred=set(getattr(self,'wolf_deferred',set()))|deferred
             self.dirty.difference_update(deferred)
         for target in sorted(self.dirty,key=lambda p:len(self.docs[p].slots))[:limit]:
-            if self.s.done.is_set():return
+            if self.s.done.is_set() and not after_exit:return
+            if after_exit and not self.s.game_exited.is_set():return
             doc=self.docs[target]
             try:
                 raw,count,options=doc.build(self.bank.lookup)
@@ -396,6 +404,7 @@ class Adapter:
                         if current!=doc.source and not doc.same_structure(doc.reopen(current)):raise ValueError('COPIA_DISTINTA')
                         atom(target,raw)
                     self.ready[target]=(count,options)
+                    self.wolf_doc_misses[target]=dict(doc.misses);self.wolf_doc_fit[target]=doc.fit_skipped
                 elif count and self.ready.get(target)!=(count,options):
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
                     if target.read_bytes()!=raw:atom(target,raw)
@@ -407,11 +416,11 @@ class Adapter:
                 self.worker['skipped']+=1;self.dirty.discard(target)
         self.live.update(resource_replacements=sum(n for n,c in self.ready.values()),resource_choices=sum(c for n,c in self.ready.values()))
         if self.slug=='WOLF':
-            self.live['skipped_fit']=sum(d.fit_skipped for d in self.docs.values())
+            self.live['skipped_fit']=sum(self.wolf_doc_fit.values())
             self.worker['layout_adjustments']=sum(d.layout_applied for d in self.docs.values())
             misses=defaultdict(int)
-            for d in self.docs.values():
-                for k,v in d.misses.items():misses[k]+=v
+            for d in self.wolf_doc_misses.values():
+                for k,v in d.items():misses[k]+=v
             self.worker['unmodified_candidates']=dict(misses)
             if self.wolf_running:self.worker['background_applied']=max(0,self.live['resource_replacements']-self.worker.get('prelaunch_applied',0))
     def poll(self):
@@ -555,7 +564,7 @@ class Adapter:
                 mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0)) if warm else self.worker.get('startup_policy','cached')
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.s.persist(True)
-            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 30.0 if startup else 12.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
+            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 30.0 if startup else 35.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
             while not self.s.done.is_set():
                 if self.bridge and not warm:
                     self.poll()
@@ -613,6 +622,7 @@ class Adapter:
                         self.dirty.update(p for p in self.slots.get(item,()) if not isinstance(self.docs[p],Visible))
                 self.worker.update(pending=len(self.pending)+len(self.waiting),indexed=len(self.bank.known))
                 if warm and self.slug=='WOLF':self.s.persist()
+                if self.slug=='WOLF' and (warm or not batch):self.worker['opening_pending']=sum(not self.bank.prior(*k) for k in self.wolf_opening)
                 if self.java_profile:
                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
                     self.bank.flush_presentation()
@@ -628,7 +638,17 @@ class Adapter:
                     elif self.worker['state']=='prefetch':self.worker['state']='resources'
                     self.s.done.wait(.065 if self.bridge else .4)
             if warm:self.flush()
-            if self.slug=='WOLF' and warm:self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected))
+            if self.slug=='WOLF' and warm:
+                self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected),opening_pending=sum(not self.bank.prior(*k) for k in self.wolf_opening))
+                if startup:
+                    self.wolf_probe_pairs=[(k[1],self.bank.prior(*k) or '') for k in self.wolf_opening if k[0]=='dialogue' and 18<=len(k[1])<=240][:12]
+            if self.slug=='WOLF' and not warm and getattr(self.s,'game_exited',None) is not None and self.s.game_exited.is_set():
+                # The live game is gone; finish committing verified pending resources
+                # to its private copy, not the original and not an in-memory database.
+                before=self.live['resource_replacements'];self.wolf_running=False
+                self.dirty.update(self.wolf_deferred);self.flush(after_exit=True)
+                self.worker.update(postexit_applied=max(0,self.live['resource_replacements']-before),next_open_applied=self.live['resource_replacements'],deferred_static_files=len(self.dirty))
+                self.s.persist(True)
         except Exception as exc:
             self.s.error(('WOLF_'+self.s.opus.get('phase','resource').upper()) if self.slug=='WOLF' else 'ADAPTADOR',exc)
         finally:

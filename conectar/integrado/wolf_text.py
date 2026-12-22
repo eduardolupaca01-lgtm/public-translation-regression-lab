@@ -47,6 +47,7 @@ def commands(r,counts,encoding,extra=False,review=None):
             previous_indent,(start,end,raw)=pending
             if op==210 and args in ([500027,0],[500028,0]) and not fields and previous_indent==indent:
                 counts['dialogue']+=1;counts['variable_dialogue']+=1
+                if getattr(review,'event',-1)==110:review.priority.add(start)
                 try:review.append((start,end,'dialogue',raw.decode(encoding)))
                 except UnicodeError:pass
             pending=None
@@ -83,6 +84,8 @@ def commands(r,counts,encoding,extra=False,review=None):
                 except UnicodeError:continue
                 if review is not None:
                     review.append((start,end,role,source))
+                    if getattr(review,'variable_dialogue',False) and getattr(review,'event',-1) in (110,111,112,113,114):review.priority.add(start)
+                    if getattr(review,'opening_events',()) and getattr(review,'event',-1) in review.opening_events and role=='dialogue':review.priority.add(start)
                     if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*(1.25 if group<=10 else 1.55)))
                     if hasattr(review,'limits') and role in ('picture','hud'):review.limits[start]=max(width(source),int(width(source)*1.15))
 def map_events(data,review=None):
@@ -238,13 +241,13 @@ def database(body,project,codec,fmt,review):
                 start=r.p;source=r.string().decode(codec);role=database_role(table,fields[i],row)
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
-                    if table=='【Txt13】イベント会話' and 90<=row<=110 and fields[i]=='英語':review.priority.add(start)
+                    if table=='【Txt13】イベント会話' and 90<=row<=150 and fields[i]=='英語':review.priority.add(start)
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
     def __init__(self,data,project=None,ascii_compat=False,character_message=False,center_choices=False,variable_dialogue=False):
         self.source=data;self.project=project;self.ascii_compat=ascii_compat;self.character_message=character_message
-        self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
+        self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.slots=Slots(character_message,center_choices,variable_dialogue);self.slots.opening_events=(73,72) if __import__('hashlib').sha256(data).hexdigest()=='57dabd0b7e09faa663510cf4f30e55e606f4f6da2f537a0710faacc241f3d54d' else ();self.fit_skipped=0;self.misses=collections.Counter();self.layout_applied=0
         common=data[:6]==b'\0W\0\0OL'
         db=common and data[7:10]==b'FM\0'
         if db:

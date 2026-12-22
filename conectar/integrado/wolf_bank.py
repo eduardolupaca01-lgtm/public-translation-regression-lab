@@ -57,6 +57,16 @@ def units(text,role):
                 src+=p[j+1][1]+p[j+2][1];key+=' '+p[j+2][1];j+=2
         yield active,src,key;i=j+1
 class WolfBank(Bank):
+    def __init__(self,root,side,sha,stats):
+        super().__init__(root,side,sha,stats)
+        from wolf_memory import local_vault
+        self.vault=local_vault(sha,self.db,stats)
+    def infer(self,items):
+        super().infer(items)
+        if self.vault:self.vault.checkpoint()
+    def close(self):
+        if self.vault:self.vault.checkpoint(True)
+        super().close()
     def load(self,lang):
         if lang in self.models:return self.models[lang]
         import ctranslate2 as ct,sentencepiece as sp
