@@ -1,7 +1,7 @@
 """Sesiones separadas de la instalación original. Sin capturas ni entrada de teclado."""
 import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,subprocess
 from pathlib import Path
-from collections import deque,defaultdict
+from collections import deque,defaultdict,Counter
 from wolf_text import Resource, translation_role
 from wolf_bank import WolfBank, ACTOR, AT_ACTOR, COLON_ACTOR
 from wolf_memory import content_identity
@@ -85,7 +85,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha
+        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_doc_lookup={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha;self.wolf_keys=set();self.wolf_all_static=set();self.wolf_coverage_next=0
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -351,7 +351,7 @@ class Adapter:
         if self.slug=='WOLF':
             from wolf_text import opening_priority
             self.worker['opening_resources']=opening_priority(self.docs)
-        ordered={}
+        ordered={};all_keys=set();all_static=set()
         # Un primer bloque de cada mapa antes de completar los guiones largos.
         heads={};labels={};openers={};opening_all={};completions={};static_keys={};scene_heads={}
         if not self.wolf_running:self.wolf_probe_pairs=[]
@@ -359,13 +359,16 @@ class Adapter:
             first=0;scene_first=0;slot_keys={}
             static=self.slug=='WOLF' and not isinstance(doc,ExternalCatalog) and target.suffix.lower()!='.mps'
             for start,_,role,text in doc.slots:
-                keys=[] if role=='hud' else self.bank.segments(translation_role(role,text,doc.variable_dialogue) if self.slug=='WOLF' else role,text)
+                keys=[] if role=='hud' else self.bank.segments(translation_role(role,text) if self.slug=='WOLF' else role,text)
                 if not keys:self.worker['filtered']+=1
                 if self.slug=='WOLF':slot_keys[start]=keys
                 if self.slug=='WOLF' and role=='dialogue' and any(self.bank.prior(*k) for k in keys):
                     for k in keys:
                         if not self.bank.prior(*k):completions.setdefault(k,None)
                 for k in keys:
+                    if self.slug=='WOLF':
+                        all_keys.add(k)
+                        if static:all_static.add(k)
                     priority=start in getattr(doc.slots,'priority',()) or start in getattr(doc,'opening_priority',())
                     if self.slug=='WOLF' and priority:opening_all.setdefault(k,None)
                     known=self.bank.prior(*k)
@@ -389,14 +392,49 @@ class Adapter:
                             if not self.bank.prior(*k):completions.setdefault(k,None)
             if not isinstance(doc,Visible):self.dirty.add(target)
         self.worker['indexed']=len(self.bank.known)
-        self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*list(static_keys)[:256],*labels,*completions,*ordered)))
+        self.pending.extend(dict.fromkeys((*openers,*list(completions)[:128],*scene_heads,*heads,*static_keys,*labels,*completions,*ordered)))
         if self.slug=='WOLF':
             self.wolf_opening=opening_all
-            self.wolf_repair=list(completions);self.wolf_static_keys=list(static_keys)
+            self.wolf_repair=list(completions);self.wolf_static_keys=list(static_keys);self.wolf_keys=all_keys;self.wolf_all_static=all_static
             self.wolf_start_priority=dict.fromkeys((*opening_all,*list(completions)[:128],*list(scene_heads)[:96],*list(heads)[:48]))
             self.worker.update(opening_keys=len(opening_all),opening_pending=len(openers),repair_pending=len(completions),static_pending=len(static_keys),startup_pending=sum(not self.bank.prior(*k) for k in self.wolf_start_priority))
         self.flush()
+        if self.slug=='WOLF':self.coverage(True)
         if not self.pending and self.s.opus["cached"]:self.s.opus["state"]="memoria"
+    def coverage(self,force=False):
+        """Distinguish missing results from an exhausted work queue and
+        unverified presentation routes. No dialogue or filenames in report."""
+        if self.slug!='WOLF' or not hasattr(self,'wolf_keys'):return
+        now=time.monotonic()
+        if not force and now<self.wolf_coverage_next:return
+        self.wolf_coverage_next=now+3
+        known=self.bank.known;rejected=self.bank.rejected
+        missing={k for k in self.wolf_keys if not known.get(k)}
+        rejected_now=len(missing&rejected)
+        self.worker.update(candidate_keys=len(self.wolf_keys),resolved_keys=len(self.wolf_keys)-len(missing),
+                           unresolved_keys=len(missing),rejected_keys=rejected_now,
+                           static_pending=len(self.wolf_all_static & missing))
+        if not force:return
+        audit=Counter();refs=Counter();resources=[]
+        for target,doc in self.docs.items():
+            a=getattr(doc,'audit',{});r=getattr(doc,'references',{})
+            audit.update(a);refs.update(r)
+            n,c=self.ready.get(target,(0,0))
+            resources.append(dict(path_id=hashlib.sha256(target.relative_to(self.copy).as_posix().encode()).hexdigest()[:16],
+                                  kind='catalog' if isinstance(doc,ExternalCatalog) else 'map' if target.suffix.lower()=='.mps' else 'database' if getattr(doc,'project',None) is not None else 'common',
+                                  slots=len(doc.slots),applied=n,choices=c,unmodified=self.wolf_doc_misses.get(target,{}),
+                                  unclassified=dict(Counter(a).most_common(24)),refs=dict(r),
+                                  scan_limited=getattr(doc.slots,'audit_limited',False),deferred=target in self.wolf_deferred))
+        self.worker.update(unclassified_text_fields=sum(audit.values()),display_references=dict(refs),
+                           coverage_report='wolf-coverage-v1.json')
+        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.29',
+                    content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
+                    resolved_keys=len(self.wolf_keys)-len(missing),unresolved_keys=len(missing),rejected_keys=rejected_now,
+                    static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
+                    display_references=dict(refs),resources=resources)
+        try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
+        except (OSError,ValueError):self.worker['coverage_report']='unavailable'
+
     def scan_java(self,limit=256):
         if self.java_scan is None:return
         for _ in range(limit):
@@ -632,7 +670,7 @@ class Adapter:
                 mode=startup_mode(self.wolf_policy,len(self.pending),self.worker.get('variable_dialogues',0),self.worker.get('startup_pending',0),self.worker.get('static_pending',0)) if warm else self.worker.get('startup_policy','cached')
                 self.wolf_full=mode=='full';self.worker['startup_policy']=mode
                 self.s.persist(True)
-            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 15.0 if startup and mode=='opening' else 45.0 if startup and mode=='static' else 30.0 if startup else 35.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
+            until=time.monotonic()+(float('inf') if startup and self.slug=='WOLF' and self.wolf_full else 0.0 if startup and self.slug=='WOLF' and mode=='cached' else 15.0 if startup and mode=='opening' else 120.0 if startup and mode=='static' else 30.0 if startup else 35.0 if warm and self.slug=='WOLF' else 3.0);refresh=time.monotonic()+2
             fit_budget=48 if startup else 96;iteration=0
             while not self.s.done.is_set():
                 if self.bridge and not warm:
@@ -704,7 +742,8 @@ class Adapter:
                     self.worker['opening_pending']=sum(not self.bank.prior(*k) for k in self.wolf_opening)
                     self.worker['startup_pending']=sum(not self.bank.prior(*k) for k in self.wolf_start_priority)
                     self.worker['repair_pending']=sum(not self.bank.prior(*k) for k in self.wolf_repair)
-                    if not batch or time.monotonic()>=refresh:self.worker['static_pending']=sum(not self.bank.prior(*k) for k in self.wolf_static_keys)
+                    
+                if self.slug=='WOLF':self.coverage()
                 if self.java_profile:
                     self.worker.update(pending_visible=len(self.waiting & self.java_presented),pending_background=len(self.pending)+len(self.waiting-self.java_presented),pending_ahead=len(self.java_ahead))
                     self.bank.flush_presentation()
@@ -728,6 +767,7 @@ class Adapter:
                         self.worker['fit_retried']=self.s.opus.get('fit_retried',0);self.s.persist()
                     self.flush()
             if self.slug=='WOLF' and warm:
+                self.coverage(True)
                 self.worker.update(prelaunch_applied=self.live['resource_replacements'],prelaunch_pending=len(self.pending),prelaunch_rejected=len(self.bank.rejected),opening_pending=sum(not self.bank.prior(*k) for k in self.wolf_opening))
                 if startup:
                     # Select distributed known pairs instead of the first 12
@@ -747,6 +787,7 @@ class Adapter:
                 try:legacy_aliases(self.wolf_source,self.copy,self.side,self.worker)
                 except (OSError,ValueError,UnicodeError) as e:self.worker['legacy_path_error']=type(e).__name__
                 self.worker.update(postexit_applied=max(0,self.live['resource_replacements']-before),next_open_applied=self.live['resource_replacements'],deferred_static_files=len(self.dirty))
+                self.wolf_deferred.clear();self.coverage(True)
                 self.s.persist(True)
         except Exception as exc:
             self.s.error(('WOLF_'+self.s.opus.get('phase','resource').upper()) if self.slug=='WOLF' else 'ADAPTADOR',exc)

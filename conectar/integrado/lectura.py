@@ -37,7 +37,7 @@ class Session:
     def __init__(self,perfil,sha):
         self.idx,self.slug=PROFILES[perfil];self.perfil=perfil
         self.t0=time.monotonic();self.next=0;self.done=threading.Event();self.preparation_early=threading.Event();self.preparation_full=threading.Event();self.game_exited=threading.Event()
-        self.common=dict(revision='nativo-v4.28' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
+        self.common=dict(revision='nativo-v4.29' if self.slug=='WOLF' else 'nativo-v4.13',motor=self.idx,profile=self.slug,game_sha=sha[:12],started_unix=int(time.time()))
         self.session=dict(state='starting',pid=0,duration_ms=0,exit_code='pending',window_ready=False)
         self.live=dict(connected=False,resource_replacements=0,resource_choices=0,native_replacements=0,native_choices=0,
                        skipped_fit=0,f10=0,panel_visible=False,badge_visible=False,overlay_visible=False,last_error='')
@@ -81,7 +81,8 @@ class Session:
             f"Ajustes: {w.get('fit_alternatives',0)+w.get('picture_fit_recovered',0)} · Reintentos {w.get('fit_retried',0)}" if self.slug=='WOLF' and (w.get('fit_retried') or w.get('picture_fit_recovered') or w.get('fit_alternatives')) else '',
             f"Imagen fija: {w.get('image_text_assets',0)} · Mem. migrada {o.get('legacy_memory_imported',0)}" if self.slug=='WOLF' and (w.get('image_text_assets',0) or o.get('legacy_memory_imported',0)) else '',
             f"RAM: original {w['native_memory_probe'].get('source',0)} · ES {w['native_memory_probe'].get('target',0)}" if self.slug=='WOLF' and 'native_memory_probe' in w else '',
-            f"Rechazos {o.get('rejected',0)}" if self.slug=='WOLF' else '', 
+            f"Sin resolver: {w.get('unresolved_keys',0)} · rechazo {w.get('rejected_keys',0)}" if self.slug=='WOLF' else '',
+            f"Campos no clasificados {w.get('unclassified_text_fields',0)}" if self.slug=='WOLF' else '', 
             f"Textra {w.get('textra_applied',0)} · Diálogos {w.get('typing_applied',0)}" if w.get('runtime_mode')=='contrato_glyph_textra' else '',
             f"Vista: {w.get('visible_dialogues',0)} diálogos · {w.get('visible_choices',0)} opciones" if w.get('engine_family')=='Java/libGDX' else '',
             f"Caché {w.get('startup_hits',0)} · Anticipo {w.get('ahead_requests',0)} · Esperas {w.get('visible_wait_timeouts',0)}" if w.get('engine_family')=='Java/libGDX' else '',
@@ -305,7 +306,7 @@ def main(args):
             if old.get('game_sha')==sha[:12] and old.get('state')=='running' and proc.create_time()>=old['started_unix']-3 and loc in ((game_dir/nombre).resolve(),(side/'juego'/nombre).resolve()):
                 return 0
         except (OSError,ValueError,KeyError,psutil.Error):pass
-        write('launch',{'revision':'nativo-v4.28','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
+        write('launch',{'revision':'nativo-v4.29','game_sha':sha[:12],'started_unix':int(time.time()),'state':'error','reason':'SESION_BLOQUEADA' if transient(e) else 'SESION_ACCESO','winerror':getattr(e,'winerror',0),'attempts':attempts,'launch_id':os.environ.get('IA_WOLF_START_ID',''),'schema':'ia-wolf-launch-v1'})
         return 1
     return 0
 if __name__=='__main__':

@@ -21,6 +21,21 @@ class Reader:
     def strings(self):
         for _ in range(self.count(4096)):self.string()
 
+def probable_display_text(value):
+    # Diagnostic only: human-like text outside a verified presentation slot.
+    # Exclude common paths, controls, identifiers and code-like delimiters.
+    if not 5<=len(value)<=1200 or re.search(r'[\\/{}<>=$@|_\x00]',value):return False
+    if re.search(r'[ぁ-ヿ一-鿿]',value):return len(value)>=8 and bool(re.search(r'[。！？、…\s]',value))
+    return len(re.findall(r"[A-Za-zÀ-ÿ]{2,}",value))>=3
+
+def audit_field(review,start,kind,raw,encoding):
+    if not isinstance(review,Slots):return
+    try:value=raw.decode(encoding)
+    except UnicodeError:return
+    if probable_display_text(value):
+        if len(review.audit_fields)<50000:review.audit_fields[start]=kind
+        else:review.audit_limited=True
+
 def commands(r,counts,encoding,extra=False,review=None):
     pending=None;scene_pending=None
     scene=getattr(review,"scene_profile",False)
@@ -105,6 +120,11 @@ def commands(r,counts,encoding,extra=False,review=None):
             role='choice'
         elif op==210 and getattr(review,'character_message',False) and ((len(args)==4 and args[:2]==[500246,4113]) or (len(args)==5 and args[:2]==[500246,4114])) and len(fields)==2:
             role='dialogue';selected=fields[1:]
+        # Count unclassified strings by opcode and field index, never expose
+        # their content or auto-promote assignments / identifiers.
+        marked={a for a,_,_ in selected} if role else set()
+        for idx,(start,_,raw) in enumerate(fields):
+            if start not in marked:audit_field(review,start,('command',op,len(args),idx),raw,encoding)
         if role:
             group=max((width(v.decode(encoding,errors='replace')) for _,_,v in selected),default=0)
             for start,end,field in selected:
@@ -202,7 +222,12 @@ def width(text):
 def translation_role(role,text,detect_picture_dialogue=True):
     if role!='picture':return role
     # A picture can be an original text-rendered narration, not just a label.
-    return 'dialogue' if detect_picture_dialogue and (width(text)>45 or len(ESCAPE.sub('',text).splitlines())>1) else 'choice'
+    # Text-picture command 150 is already a verified presentation slot.
+    # Long or multiline prose does not become a menu because a particular
+    # per-title variable profile was not recognized.
+    plain=ESCAPE.sub('',text)
+    return 'dialogue' if (len(plain.splitlines())>1 or width(plain)>45 or
+        (len(re.findall(r"[A-Za-zÀ-ÿ]+",plain))>=7 and re.search(r'[.!?…]$',plain.strip()))) else 'choice' 
 def compatible(text):
     text=text.translate(str.maketrans({'—':'-','–':'-','‑':'-','−':'-','…':'...','“':'"','”':'"','„':'"','‘':"'",'’':"'",'ʼ':"'",'‹':"'",'›':"'",'«':'"','»':'"','¿':'','¡':'',' ':' ',' ':' ','：':':'}))
     return text.translate(str.maketrans('áéíóúüñÁÉÍÓÚÜÑ','aeiouunAEIOUUN'))
@@ -233,7 +258,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={}
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={};self.native_dialogue={};self.picture_geometry={};self.audit_fields={};self.audit_limited=False
 def dialogue_geometry(slots):
     # Inference from original, plain direct message commands in the same
     # event. A custom renderer or control sequence is not assumed to wrap.
@@ -332,14 +357,19 @@ def database_role(table,field,row=None):
     if (table,field) in {('★カタログ一覧','カタログ名'),('★自室のメニュー','メニュー名'),('★曜日一覧','英語')}:return 'choice'
     if (table,field) in {('技能','技能の名前'),('アイテム','アイテム名'),('武器','武器の名前'),('防具','防具の名前'),('状態設定','表示名')}:
         return 'choice'
-    if field in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):return 'dialogue'
+    # Explicit typed message catalogs: only known presentation column names
+    # in named dialogue/message tables. Never localize row IDs or script fields.
+    norm=unicodedata.normalize('NFKC',table).strip().casefold()
+    display_table=norm in ('dialogues','dialogue','messages','message','npc dialogues','npc dialogue','event dialogue','event dialogues','event messages','会話','台詞','セリフ','イベント会話','会話テキスト','メッセージ')
+    if display_table and field.casefold() in ('text','message','dialogue','line','english','english text','英語','本文','文章','会話文','台詞','セリフ','メッセージ'):return 'dialogue'
+    if field in ('説明','アイテム説明','スキル説明','解説','Description','Help Text'):return 'dialogue' 
     if table in ('技能','アイテム','武器','防具','戦闘コマンド') and re.fullmatch(r'(?:説明文|武器の説明|防具の説明|コマンドの説明文)(?:\[2行まで可\])?',field):
         return 'dialogue'
     return None
 def database(body,project,codec,fmt,review):
     r=Reader(body);schema=read_project(project,codec);n=r.count(2000)
     require(n==len(schema),'DB_SCHEMA');counts=collections.Counter(database=1,tables=n)
-    for table,fields in schema:
+    for table_idx,(table,fields) in enumerate(schema):
         require(r.u()==0xfffffffe,'DB_TIPO');id_mode=r.u()
         fields_count=r.count(512)
         # WOLF 3.x data ID method 120000 stores a metadata string before
@@ -356,6 +386,7 @@ def database(body,project,codec,fmt,review):
                 if role:
                     counts[role]+=1;review.append((start,r.p,role,source))
                     if table=='【Txt13】イベント会話' and 90<=row<=150 and fields[i]=='英語':review.priority.add(start)
+                else:audit_field(review,start,('database',table_idx,i,0),source.encode(codec),codec)
     r.expect(bytes([fmt]));require(r.p==len(body),'DB_COLA');return counts
 class Resource:
     """Offsets accepted only after full schema/EOF validation."""
@@ -387,6 +418,19 @@ class Resource:
         if self.center_choices:require(len(self.slots.layout)==1,'LAYOUT_CONTRATO')
         self.dialogue_geometry=dialogue_geometry(self.slots)
         self.picture_capacity=picture_capacity(self.slots)
+        self.picture_rows=collections.defaultdict(int)
+        for a,_,role,src in self.slots:
+            group=self.slots.picture_geometry.get(a)
+            if role=='picture' and group in self.picture_capacity and not ESCAPE.search(src) and 1<=len(src.splitlines())<=4:
+                self.picture_rows[group]=max(self.picture_rows[group],len(src.splitlines()))
+        chosen={a for a,_,_,_ in self.slots}
+        self.audit=collections.Counter(':'.join(map(str,k)) for a,k in self.slots.audit_fields.items() if a not in chosen)
+        self.references=collections.Counter()
+        for _,_,role,value in self.slots:
+            if role in ('dialogue','choice','picture'):
+                for control in ESCAPE.findall(value):
+                    m=re.match(r'\\(udb|cdb|sdb|cself|self|s)\[',control)
+                    if m:self.references[m[1]]+=1
     def reopen(self,data):return Resource(data,self.project,self.ascii_compat,self.character_message,self.center_choices,self.variable_dialogue,self.scene_profile)
     def normalized_body(self):
         if not self.slots.layout:return self.body
@@ -409,7 +453,7 @@ class Resource:
             if role=='hud':
                 terms={'Condition:':'Estado:','Affection:':'Afecto:','Interest:':'Interés:'}
                 dst=''.join(part if i%2 else re.sub(r'Condition:|Affection:|Interest:',lambda m:terms[m[0]],part) for i,part in enumerate(re.split('('+ESCAPE.pattern+')',src)))
-            else:dst=lookup(translation_role(role,src,self.variable_dialogue),src)
+            else:dst=lookup(translation_role(role,src),src)
             if not dst or src==dst:
                 if ESCAPE.sub('',src).strip():self.misses[role]+=1
                 continue
@@ -430,9 +474,16 @@ class Resource:
             # Expand only to a width proven by another message using the
             # exact same draw command and event; no changes to coordinates.
             if role=='picture' and limit is not None and not ESCAPE.search(src) and (width(src)>=28 or len(src.splitlines())>1):
-                observed=self.picture_capacity.get(self.slots.picture_geometry.get(start),0)
+                group=self.slots.picture_geometry.get(start)
+                observed=self.picture_capacity.get(group,0)
                 if limit<width(dst)<=observed and len(dst.splitlines())<=len(src.splitlines()):
                     self.picture_fit_recovered+=1;limit=observed
+                elif observed and translation_role(role,src)=='dialogue' and self.picture_rows.get(group,0)>1 and not ESCAPE.search(dst):
+                    cols=max(width(src),observed);rows=max(len(src.splitlines()),self.picture_rows[group])
+                    if width(dst)>cols or len(dst.splitlines())>rows:
+                        adjusted=wrap_dialogue(src,dst,cols,rows)
+                        if adjusted is not None and adjusted!=dst:
+                            dst=adjusted;limit=cols;self.wrapped+=1;self.picture_fit_recovered+=1
             if limit is not None and width(dst)>limit:
                 short={'save':'Gdar.','load':'Carg.','item':'Obj.','equip':'Eq.','system':'Sist.','continue':'Seguir','new game':'Nuevo','game end':'Salir','change settings':'Ajustes','title screen':'Título','confirm':'OK','delete':'Borrar','keyboard input':'Teclado','back':'Atrás','option':'Opc.','options':'Opc.','next':'Sig.','escape success chance':'Prob. de huida','use the arrow keys to navigate':'Flechas para navegar','press the cancel key to close':'Cancelar para cerrar'}
                 key=ESCAPE.sub('',src).strip().casefold();fit=short.get(key)
@@ -445,7 +496,7 @@ class Resource:
                 if width(dst)>limit:
                     alternative=getattr(lookup,'fit_alternative',None)
                     if alternative:
-                        fitted=alternative(translation_role(role,src,self.variable_dialogue),src,dst,limit,self.ascii_compat or self.codec=='cp932')
+                        fitted=alternative(translation_role(role,src),src,dst,limit,self.ascii_compat or self.codec=='cp932')
                         if fitted:dst=fitted;self.fit_alternatives+=1
                 if width(dst)>limit or ESCAPE.findall(src)!=ESCAPE.findall(dst):
                     self.fit_skipped+=1;self.misses['fit']+=1;continue

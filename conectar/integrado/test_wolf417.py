@@ -395,6 +395,64 @@ def regression428(d):
     legacy_aliases(source,copy,side,w,decoder)
     assert w['legacy_asset_unresolved']>=1 and (copy/'Data/CustomArt'/(moji+'.png')).read_bytes()==b'conflict'
 
+def regression429(d):
+    from wolf_text import translation_role,database_role,probable_display_text
+    from adaptadores import Adapter
+    import types,threading
+    folder=Path(d)/'neutral429';folder.mkdir()
+    bank=WolfBank(folder,folder,'a'*64,collections.Counter())
+    # Same generic text-picture opcode, no per-game variable profile:
+    # long dialogue is independently translated rather than treated as a menu.
+    old="The library closes at six, so please return the book before then."
+    value="La biblioteca cierra a las seis; devuelve el libro antes."
+    assert translation_role('picture',old,False)=='dialogue'
+    assert translation_role('picture','Open map',False)=='choice'
+    assert translation_role('picture',"The library closes now.\nPlease wait outside.",False)=='dialogue'
+    bank.known['choice',old]=value
+    assert bank.lookup('dialogue',old)==value
+    assert bank.stats['picture_memory_migrated']==1
+    long=' '.join(['Please wait at the library.']*20)
+    bank.known['dialogue','Please wait at the library.']='Espera en la biblioteca.'
+    assert bank.lookup('dialogue',long)==' '.join(['Espera en la biblioteca.']*20)
+    two='Please return the book before the library closes. The librarian will be waiting at the front desk.'
+    bank.known['dialogue','Please return the book before the library closes.']='Devuelve el libro antes de que cierre la biblioteca.'
+    assert bank.lookup('dialogue',two)==two
+    bank.known['dialogue','The librarian will be waiting at the front desk.']='El bibliotecario estará esperando en recepción.'
+    assert bank.lookup('dialogue',two)=='Devuelve el libro antes de que cierre la biblioteca. El bibliotecario estará esperando en recepción.'
+    assert bank.acceptable('Please return the book; wait there.','Devuelve el libro; espera allí.')
+    assert not bank.acceptable('Please return the book.','Devuelve el libro. Data/secret.png')
+    assert database_role('NPC Dialogues','Text')=='dialogue'
+    assert database_role('NPC Dialogues','Internal Script') is None
+    assert database_role('Quest IDs','Text') is None
+    assert probable_display_text('An unclassified neutral phrase.')
+    assert not probable_display_text('Data/Graphics/neutral.png')
+    rows=[cmd(150,[old.encode('utf8')],[32,0,0,1,1,1,255,0,0,100,0]),
+          cmd(122,[b'Unclassified example text.'],[1600005,0,0]),
+          cmd(101,[br'\cself[5]']),
+          cmd(101,[br'\udb[1:2:3]'])]
+    ev=b'\x8e'+u(0)+bytes(11)+st(b'Neutral')+u(len(rows))+b''.join(rows)+b'\x01'+u(0)+st(b'')+b'\x8f'+u(0)*5+b'\x90'+u(0)+st(b'')*100+b'\x91'+st(b'')+b'\x91'
+    doc=Resource(b'\0W\0\0OLUFC\0\x90'+u(1)+ev+b'\x90')
+    assert doc.audit=={'command:122:3:0':1}
+    assert doc.references=={'cself':1,'udb':1}
+    raw,n,c=doc.build(bank.lookup)
+    assert n==1 and doc.same_structure(doc.reopen(raw))
+    assert b'Unclassified example text.' in raw and br'\cself[5]' in raw and br'\udb[1:2:3]' in raw
+    # Report distinguishes actual unresolved keys from the queue and never
+    # includes original dialogue, translations, full paths or filenames.
+    target=folder/'CommonEvent.dat'
+    bad=('dialogue','Read another book.')
+    key=('dialogue',old);bank.rejected.add(bad)
+    fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key,bad},wolf_all_static={bad},wolf_coverage_next=0,
+        bank=bank,worker={'pending':0},docs={target:doc},ready={target:(1,0)},copy=folder,side=folder,
+        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.29'}))
+    Adapter.coverage(fake,True)
+    report=(folder/'wolf-coverage-v1.json').read_text()
+    assert fake.worker['pending']==0 and fake.worker['unresolved_keys']==1 and fake.worker['rejected_keys']==1 and fake.worker['static_pending']==1
+    assert 'CommonEvent.dat' not in report and 'library' not in report and 'Unclassified example' not in report
+    assert json.loads(report)['unclassified']=={'command:122:3:0':1}
+    assert startup_mode('auto',100,0,0,38)=='static'
+    bank.close()
+
 def deferred_tests(d):
     from adaptadores import Adapter
     import types,threading
@@ -611,6 +669,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF428_STATIC_PREP_VOCATIVE_FIT_MEDIA_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF429_PICTURE_DIALOGUE_COVERAGE_DETECTION_OK')
 if __name__=='__main__':run()

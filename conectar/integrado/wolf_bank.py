@@ -2,7 +2,7 @@
 import re,json,collections
 from memoria import Bank,plain,SPEAKER,BAD,literal
 from wolf_text import ESCAPE,LANGUAGE_IDS
-from calidad_ja import JP,reflow_context,context_parts,join_visible
+from calidad_ja import JP,reflow_context,context_parts,join_visible,quality_reason,numeric_signature
 
 LABELS={
  'start':'Jugar','continue':'Seguir','game end':'Salir','quit game':'Salir',
@@ -76,6 +76,12 @@ def parts(text,names=()):
             match=re.fullmatch(r'\[([A-Za-z][^\[\]\r\n]{3,399})\]',visible)
             if match and ' ' in match[1] and wolf_plain(match[1]):
                 yield False,'[';yield True,match[1];yield False,']'
+            elif len(visible)>400 and not ESCAPE.search(visible):
+                # Bounded sentence chunks preserve every separator. If a
+                # sentence cannot be safely segmented it remains unmodified.
+                chunks=re.split(r'(?<=[.!?。！？])([ \t]+)',visible)
+                for turn,chunk in enumerate(chunks):
+                    if chunk:yield turn%2==0,chunk
             else:yield True,visible
             if line!=line.rstrip():yield False,line[len(line.rstrip()):]
 def units(text,role,names=()):
@@ -87,6 +93,21 @@ def units(text,role,names=()):
             while j+2<len(p) and not p[j+1][0] and BREAKS.fullmatch(p[j+1][1]) and p[j+2][0] and not re.search(r'[.!?…。！？]["”」』]?$',key) and len(key)+len(p[j+2][1])<400:
                 src+=p[j+1][1]+p[j+2][1];key+=' '+p[j+2][1];j+=2
         yield active,src,key;i=j+1
+def sentence_plan(text,names=()):
+    for active,part in parts(text,names):
+        if not active or len(part)<80 or JP.search(part) or ESCAPE.search(part):
+            yield active,part,part;continue
+        # Only strong English sentence boundary. Avoid common abbreviations
+        # and initials; never divide WOLF escape tokens or change separators.
+        cuts=list(re.finditer(r'(?<=[.!?])([ \t]+)(?=[A-Z])',part))
+        start=0
+        for m in cuts:
+            preceding=part[start:m.start()].rstrip()
+            if len(preceding)<16 or re.search(r'(?i)\b(?:mr|mrs|ms|dr|st|vs|etc|[A-Z])\.$',preceding):continue
+            yield True,preceding,preceding
+            yield False,m[0],m[0];start=m.end()
+        if start<len(part):yield True,part[start:],part[start:]
+
 ENGLISH_MARKERS=frozenset(("the","you","your","you're","you've","they","their","this","that","these","those","with","without","don't","doesn't","didn't","would","could","should","have","has","had","there","were","what","when","where","which","from","because","will","won't","can't","cannot","not"))
 def english_residual(source,target):
     # Reject only an intact English phrase copied from the source. Shared
@@ -123,7 +144,10 @@ class WolfBank(Bank):
         self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit(k TEXT,dst TEXT,PRIMARY KEY(k,dst))")
         self.db.execute("CREATE TABLE IF NOT EXISTS wolf_fit_attempt(k TEXT,n INTEGER,PRIMARY KEY(k,n))")
     def acceptable(self,src,dst):
-        return isinstance(dst,str) and super().acceptable(src,prose_punctuation(dst)) and not english_residual(src,dst) and not lost_names(src,dst,self.names)
+        return (isinstance(dst,str) and wolf_plain(dst) and not quality_reason(src,dst)
+                and src.casefold()!=dst.casefold() and len(dst)<=max(24,len(src)*(4 if JP.search(src) else 2)+5)
+                and numeric_signature(src)==numeric_signature(dst) and not re.search(r'(\b\w+\b)(?:\s+\1){3,}',dst,re.I)
+                and not english_residual(src,dst) and not lost_names(src,dst,self.names))
     def remember_alternatives(self,item,values):
         # Fit alternatives only for short, single-slot UI strings; never
         # shorten narration or discard words just to fit a rectangle.
@@ -178,9 +202,9 @@ class WolfBank(Bank):
     def infer(self,items):
         items=list(items);before=set(self.rejected)
         super().infer(items)
-        # Retry at most two newly rejected English segments with a different
+        # Retry the newly rejected English segments in this bounded batch with a different
         # search width. All old validators still apply; no forced translation.
-        failed=[k for k in items if k in self.rejected and k not in before and not JP.search(k[1])][:2]
+        failed=[k for k in items if k in self.rejected and k not in before and not JP.search(k[1])][:6]
         if failed:
             from calidad_ja import candidates
             model,src,dst,eos=self.load('en')
@@ -239,7 +263,8 @@ class WolfBank(Bank):
             fallback=[(role,k) for active,k in parts(text,self.names) if active and self.eligible(role,k)]
             if new and all(self.prior(*k) for k in new) and self.lookup(role,text)!=text:return new
             if fallback and all(self.prior(*k) for k in fallback) and self.lookup(role,text)!=text:return fallback
-            return list(dict.fromkeys(new+fallback))
+            sentences=[(role,k) for active,_,k in sentence_plan(text,self.names) if active and self.eligible(role,k)]
+            return list(dict.fromkeys(new+fallback+sentences))
         old=Bank.segments(self,role,text)
         return list(dict.fromkeys(k for k in new+old if k[1].strip() not in LANGUAGE_IDS))
     def prior(self,role,text):
@@ -253,11 +278,19 @@ class WolfBank(Bank):
             return self.known[k]
         value=super().prior(role,text)
         if value:return value
+        if role=='dialogue' and (len(text)>=35 and len(text.split())>=5) and wolf_plain(text):
+            # Previous revisions classified long text pictures as choices.
+            # Reuse only exact, independently valid same-game cached prose.
+            old=super().prior('choice',text)
+            if old and self.acceptable(text,old) and not quality_reason(text,old,'dialogue'):
+                self.known[(role,text)]=old;self.outputs.add(old)
+                self.db.execute('INSERT OR REPLACE INTO traduccion VALUES (?,?)',(self.key(role,text),old))
+                self.stats['picture_memory_migrated']=self.stats.get('picture_memory_migrated',0)+1
+                return old
         # Old executable-keyed stores are migration sources only. Copy just
         # the exact requested text/role after normal validation, not entire DBs.
         legacy=self.legacy.get(self.key(role,text))
         if legacy and self.acceptable(text,legacy):
-            from calidad_ja import quality_reason
             if not quality_reason(text,legacy,role):
                 self.known[(role,text)]=legacy;self.outputs.add(legacy)
                 self.db.execute('INSERT OR IGNORE INTO traduccion VALUES (?,?)',(self.key(role,text),legacy))
@@ -274,7 +307,9 @@ class WolfBank(Bank):
                     not lost_names(text,value,self.names) and
                     len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 2))+5))
         plans=[list(units(text,role,self.names))]
-        if role=='dialogue':plans.append([(active,k,k) for active,k in parts(text,self.names)])
+        if role=='dialogue':
+            plans.append([(active,k,k) for active,k in parts(text,self.names)])
+            plans.append(list(sentence_plan(text,self.names)))
         found=False;reasons=set()
         for plan in plans:
             out=[];complete=True

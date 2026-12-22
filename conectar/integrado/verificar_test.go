@@ -1,6 +1,7 @@
 package main
 import("archive/zip";"os";"path/filepath";"os/exec";"testing";"strings";"time";"context";"syscall")
 func TestIntegrado20(t *testing.T){
+ testWolfEvidence(t)
  pkg,e:=readPackage(os.Getenv("CN_FINAL"));if e!=nil{t.Fatal(e)};defer pkg.Close()
  if len(iaEngineMenuLayout())!=20||len(iaEngineMenuLabels)!=20{t.Fatal("MENU")}
  for _,opt:=range iaEngineMenuLayout(){if s,ok:=iaNavigationCaption(opt.Command);!ok||s!=opt.Label{t.Fatal("BOTON",opt.Label,s)}}
@@ -148,3 +149,21 @@ func TestIntegrado20JavaNative(t *testing.T){
 }
 
 
+
+func testWolfEvidence(t *testing.T){
+ d:=t.TempDir();game:=filepath.Join(d,"Neutral.exe")
+ data,e:=os.ReadFile(filepath.Join(os.Getenv("SystemRoot"),"System32","whoami.exe"));if e!=nil{t.Fatal(e)}
+ if cnWolfMarker(data){t.Fatal("FIXTURE_HAS_WOLF_MARKER")}
+ put:=func(n,v string){p:=filepath.Join(d,n);if e:=os.MkdirAll(filepath.Dir(p),0700);e!=nil{t.Fatal(e)};if e:=os.WriteFile(p,[]byte(v),0600);e!=nil{t.Fatal(e)}}
+ put("Neutral.exe",string(data))
+ put("Data/BasicData/CommonEvent.dat","\x00W\x00\x00OLUFC\x00\x90"+strings.Repeat("\x00",20))
+ if cnDetecta(game,17)!=""{t.Fatal("WOLF_SINGLE_EVIDENCE")}
+ put("Data/MapData/Scene.mps",strings.Repeat("\x00",10)+"WOLFM\x00"+ "\x55\x00\x00\x00\x64\x00\x00\x00\x66")
+ if !strings.Contains(cnDetecta(game,17),"candidato sin marcador"){t.Fatal("WOLF_STRUCTURAL_FALLBACK",cnDetecta(game,17))}
+ put("Data/MapData/Scene.mps","not a WOLF map")
+ if cnDetecta(game,17)!=""{t.Fatal("WOLF_UNKNOWN_FORMAT")}
+ wide:="";for _,c:=range "WOLF RPG Editor"{wide+=string(c)+"\x00"}
+ put("Neutral.exe",string(data)+wide)
+ if !cnWolfMarker([]byte(wide))||cnDetecta(game,17)==""{t.Fatal("WOLF_UTF16_MARKER")}
+ t.Log("WOLF_STRUCTURAL_DETECTION_OK")
+}

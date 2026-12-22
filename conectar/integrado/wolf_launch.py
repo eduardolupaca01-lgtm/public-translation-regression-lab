@@ -35,7 +35,7 @@ def startup_mode(config,pending,variable_dialogues,opening_pending=0,static_pend
     """Default: apply cached resources, then translate asynchronously."""
     if config=='30s':return '30s'
     if config=='full':return 'full'
-    if config=='auto' and pending>=200 and static_pending>=max(120,pending*.6):return 'static'
+    if config=='auto' and pending and ((pending<=250 and static_pending>0) or (pending>=200 and static_pending>=max(120,pending*.6))):return 'static'
     if config=='auto' and opening_pending:return 'opening'
     return 'cached'
 

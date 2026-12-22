@@ -114,6 +114,56 @@ func cnJavaDetect(game string)bool{
  }
  return false
 }
+// A distribution can omit the ASCII marker or expose UTF-16 resources.
+// A missing marker is only accepted with independent loose-format headers.
+func cnWolfMarker(buf []byte)bool{
+ low:=bytes.ToLower(buf)
+ if bytes.Contains(low,[]byte("wolf rpg editor"))||bytes.Contains(buf,[]byte("WOLF\x00")){return true}
+ for _,word:=range []string{"wolf rpg editor","wolf rpg"}{
+  var wide []byte
+  for _,c:=range []byte(word){wide=append(wide,c,0)}
+  if bytes.Contains(low,wide){return true}
+ }
+ return false
+}
+func cnWolfHeader(path string,kind int)bool{
+ if !ordinary(path)||!vxaceCloneOrdinaryPath(path){return false}
+ f,e:=os.Open(path);if e!=nil{return false};defer f.Close()
+ b:=make([]byte,25);n,e:=io.ReadFull(f,b);if e!=nil&&e!=io.ErrUnexpectedEOF{return false}
+ b=b[:n]
+ if kind==1{
+  if len(b)<11{return false}
+  if bytes.Equal(b[:11],[]byte("\x00W\x00\x00OL\x00FC\x00\x8f")){return true}
+  return bytes.Equal(b[:10],[]byte("\x00W\x00\x00OLUFC\x00"))&&(b[10]==144||b[10]==145||b[10]==147||b[10]==201||b[10]==204)
+ }
+ if kind==2{
+  if len(b)<25||!bytes.Equal(b[:16],[]byte("\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00WOLFM\x00")){return false}
+  fmt:=binary.LittleEndian.Uint32(b[16:20]);version:=binary.LittleEndian.Uint32(b[20:24]);mode:=b[24]
+  return (fmt==0||fmt==85)&&version==100&&(mode==101||mode==102)||fmt==85&&((version==101&&mode==103)||(version==103&&mode==105))
+ }
+ if kind==3{return len(b)>=11&&bytes.Equal(b[:6],[]byte("\x00W\x00\x00OL"))&&bytes.Equal(b[7:10],[]byte("FM\x00"))&&(b[10]==193||b[10]==194||b[10]==196)}
+ return false
+}
+func cnWolfLooseEvidence(root string)(common,db,maps int){
+ if cnWolfHeader(filepath.Join(root,"Data","BasicData","CommonEvent.dat"),1){common=1}
+ for _,name:=range []string{"DataBase","CDataBase","SysDatabase"}{
+  base:=filepath.Join(root,"Data","BasicData",name)
+  if cnWolfHeader(base+".dat",3)&&ordinary(base+".project")&&vxaceCloneOrdinaryPath(base+".project"){db++}
+ }
+ if godotDir(filepath.Join(root,"Data","MapData")){
+  files,_:=filepath.Glob(filepath.Join(root,"Data","MapData","*.mps"))
+  for i,p:=range files{if i>=2048{break};if cnWolfHeader(p,2){maps++}}
+ }
+ return
+}
+func cnWolfRejectedDiagnostic(game string)string{
+ root:=filepath.Dir(game);common,db,maps:=cnWolfLooseEvidence(root)
+ packed:=0
+ for _,n:=range []string{"Data.wolf","Data/BasicData.wolf","Data/MapData.wolf"}{if ordinary(filepath.Join(root,n)){packed++}}
+ marker:=false
+ if ordinary(game)&&vxaceCloneOrdinaryPath(game){if f,e:=os.Open(game);e==nil{b,e:=io.ReadAll(io.LimitReader(f,32<<20));f.Close();if e==nil{marker=cnWolfMarker(b)}}}
+ return fmt.Sprintf("WOLF: marcador EXE=%t | cabeceras CommonEvent=%d | BD=%d | mapas=%d | paquetes=%d. Se requieren evidencias de formato compatibles.",marker,common,db,maps,packed)
+}
 func cnDetecta(game string,i int)string{
  if !strings.EqualFold(filepath.Ext(game),".exe")||strings.HasSuffix(strings.ToLower(game),"ia.exe")||!ordinary(game)||!vxaceCloneOrdinaryPath(game){return ""}
  f,e:=os.Open(game);if e!=nil{return ""};defer f.Close()
@@ -123,7 +173,11 @@ func cnDetecta(game string,i int)string{
  file:=func(n string)bool{return ordinary(filepath.Join(root,n))}
  switch i{
  case 17:
-  if !bytes.Contains(bytes.ToLower(buf),[]byte("wolf rpg editor"))&&!bytes.Contains(buf,[]byte("WOLF\x00")){return ""}
+  if !cnWolfMarker(buf){
+   common,db,maps:=cnWolfLooseEvidence(root)
+   if common>0&&(db>0||maps>0)||db>0&&maps>0{return "WOLF · formato de recursos verificado; candidato sin marcador EXE"}
+   return ""
+  }
   if file("Data.wolf")||file("Data/BasicData.wolf")||file("Data/MapData.wolf"){return "WOLF · paquete cerrado; se intentará importar una copia de recursos"}
   if file("Data/BasicData/CommonEvent.dat"){return "WOLF · datos sueltos"}
   if file("Data/BasicData/DataBase.dat")&&file("Data/BasicData/DataBase.project"){return "WOLF · base de datos suelta"}
@@ -145,9 +199,9 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
-func cnRevision(i int)string{if i==17{return "nativo-v4.28"};return "nativo-v4.13"}
+func cnRevision(i int)string{if i==17{return "nativo-v4.29"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales al instalar y al abrir; memoria por huella de recursos, conserva nombres y comandos; aplica diálogos completos y ajusta líneas según geometría observada; lee guiones Text y catálogos; valida rutas multimedia antiguas y carpetas personalizadas; ofrece preparación completa y reintentos de ajuste. Modo de almacenamiento compacto opcional. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales al instalar y al abrir; memoria por huella de recursos, conserva nombres y comandos; aplica diálogos completos y ajusta líneas según geometría observada; lee guiones Text y catálogos; valida rutas multimedia antiguas y carpetas personalizadas; ofrece preparación completa, clasificación de texto dibujado, reintentos de ajuste y cobertura por recurso. Modo de almacenamiento compacto opcional. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -158,7 +212,7 @@ func cnPreparar(game string,i int)error{
  if cmd.Run()!=nil{return fmt.Errorf("IA_REVISAR_PREPARACION")}
  if i==17{
   var w map[string]any
-  if b,e:=godotRead(filepath.Join(cnSide(game,i),"worker.json"),8192);e==nil&&json.Unmarshal(b,&w)==nil&&w["state"]=="unsupported"{return fmt.Errorf("IA_WOLF_SIN_SUSTITUCION_NATIVA")}
+  if b,e:=godotRead(filepath.Join(cnSide(game,i),"worker.json"),65536);e==nil&&json.Unmarshal(b,&w)==nil&&w["state"]=="unsupported"{return fmt.Errorf("IA_WOLF_SIN_SUSTITUCION_NATIVA")}
  }
  return nil
 }
@@ -389,7 +443,7 @@ func cnSelect(ui *iaUI){
  p,e:=iaChooseFile(ui.hwnd,iaExeFilterUTF16(),"Selecciona el EXE de "+nombresIA[ui.cnPage]);if e!=nil||p==""{return}
  ui.nexasOutput="";ui.nexasFile="";ui.nexasLogText=cnDescription(ui.cnPage);iaSet(ui.nexasInput,p);defer iaRefreshNEXAS(ui)
  info:=cnDetecta(p,ui.cnPage)
- if info==""{iaNEXASLog(ui,"[IA_PERFIL_NO_RECONOCIDO] Se conserva el juego original. Revisa el motor y copia el diagnóstico.");iaSet(ui.nexasStatus,"No se reconoció un perfil compatible.");return}
+ if info==""{iaNEXASLog(ui,"[IA_PERFIL_NO_RECONOCIDO] Se conserva el juego original. Revisa el motor y copia el diagnóstico.");if ui.cnPage==17{iaNEXASLog(ui,"[IA_WOLF_DETECCION] "+cnWolfRejectedDiagnostic(p))};iaSet(ui.nexasStatus,"No se reconoció un perfil compatible.");return}
  ui.nexasFile=p;iaNEXASLog(ui,"["+cnCode(ui.cnPage)+"_DETECTADO] "+info+" | juego="+filepath.Base(p));iaSet(ui.nexasStatus,"Juego reconocido. Cierra el juego antes de instalar.")
 }
 func cnReport(ui *iaUI)string{
@@ -413,7 +467,7 @@ func cnReport(ui *iaUI)string{
  missing:=false
  for _,k:=range []string{"live","opus","worker","session"}{
   var data map[string]any
-  b,e:=godotRead(filepath.Join(side,k+".json"),8192)
+  b,e:=godotRead(filepath.Join(side,k+".json"),65536)
   if e!=nil||json.Unmarshal(b,&data)!=nil||data["motor"]!=float64(i+1)||data["revision"]!=cnRevision(i)||data["game_sha"]!=x.Huella[:12]{missing=true;continue}
   records[k]=data
   line(map[string]string{"session":"SESION","worker":"WORKER","live":"LIVE","opus":"OPUS"}[k],string(b))
@@ -438,6 +492,7 @@ func cnReport(ui *iaUI)string{
  default:line("PENDIENTE","Todavía no hay sustituciones confirmadas.")
  }
  if i==17&&w["archive_probe"]=="wolf-probe-v20.zip"{line("MUESTRA","Diagnóstico local, no publicado: IA Traductora/.local/WOLF/wolf-probe-v20.zip. Compártelo solo si autorizas la revisión de sus recursos textuales.")}
+ if i==17&&w["coverage_report"]=="wolf-coverage-v1.json"{line("COBERTURA","Informe local sin texto del juego: IA Traductora/.local/WOLF/wolf-coverage-v1.json. Incluye rutas representadas por hashes, campos sin clasificar y rechazos.")}
  if !missing{
   line("RESUMEN",fmt.Sprint("En motor=",l["native_replacements"]," | opciones en motor=",l["native_choices"]," | en recursos=",l["resource_replacements"]," | OPUS=",o["translated"]," | memoria=",o["cached"]," | pendientes=",w["pending"]))
  }
