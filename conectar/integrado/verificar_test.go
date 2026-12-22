@@ -169,6 +169,10 @@ func testWolfEvidence(t *testing.T){
  if !cnWolfMarker([]byte(wide))||cnDetecta(game,17)==""{t.Fatal("WOLF_UTF16_MARKER")}
  put("Data/BasicData/CommonEvent.dat","neutral")
  if cnDetecta(game,17)!=""{t.Fatal("WOLF_INVALID_COMMON_FIXTURE_ACCEPTED")}
+ if !cnWolfExecutableMarker(game){t.Fatal("WOLF_CANDIDATE_MARKER_LOST")}
+ if _,e:=cnInstala(game,17,nil);e==nil||e.Error()!="IA_WOLF_RECURSOS_NO_VERIFICADOS"{t.Fatal("WOLF_MARKER_ONLY_INSTALLATION_NOT_BLOCKED",e)}
+ if _,e:=os.Stat(filepath.Join(d,"IA Traductora"));!os.IsNotExist(e){t.Fatal("WOLF_MARKER_ONLY_UNEXPECTED_COPY")}
+ t.Log("WOLF_CANDIDATE_NO_INSTALL_OK")
  put("Data/BasicData/CommonEvent.dat",wolfNeutralCommon())
  put("Neutral.exe",string(data)+"WOLF RPG Editor")
  for k:=17;k<20;k++{if (cnDetecta(game,k)!="")!=(k==17){t.Fatal("WOLF_INSTALL_FIXTURE_IDENTITY",k)}}
@@ -179,10 +183,13 @@ func testWolfEvidence(t *testing.T){
  pack:=make([]byte,256);copy(pack,[]byte("DX\x08\x00"));binary.LittleEndian.PutUint32(pack[4:8],32);binary.LittleEndian.PutUint64(pack[8:16],64);binary.LittleEndian.PutUint64(pack[16:24],128)
  put("Data/BasicData.data",string(pack))
  if cnDetecta(game,17)!=""{t.Fatal("WOLF_DX8_SINGLE_PACK")}
+ if !strings.Contains(cnWolfRejectedDiagnostic(game),"paquetes .data presentes=1 | cabeceras DX8=1"){t.Fatal("WOLF_DX8_SINGLE_METADATA")}
  put("Data/MapData.data","DX\x08\x00")
  if cnDetecta(game,17)!=""{t.Fatal("WOLF_DX8_TRUNCATED")}
+ if !strings.Contains(cnWolfRejectedDiagnostic(game),"paquetes .data presentes=2 | cabeceras DX8=1"){t.Fatal("WOLF_DX8_TRUNCATED_METADATA")}
  put("Data/MapData.data",string(pack))
  if cnDetecta(game,17)!=cnWolfAlternateNotice{t.Fatal("WOLF_DX8_ALTERNATE",cnDetecta(game,17))}
+ if !strings.Contains(cnWolfRejectedDiagnostic(game),"paquetes .data presentes=2 | cabeceras DX8=2"){t.Fatal("WOLF_DX8_PAIR_METADATA")}
  if _,e:=cnInstala(game,17,nil);e==nil||e.Error()!="IA_WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS"{t.Fatal("WOLF_DX8_NOT_BLOCKED",e)}
  if _,e:=os.Stat(filepath.Join(d,"IA Traductora"));!os.IsNotExist(e){t.Fatal("WOLF_DX8_UNEXPECTED_COPY")}
  put("Neutral.exe",string(data))

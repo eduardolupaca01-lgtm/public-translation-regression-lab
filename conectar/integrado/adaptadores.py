@@ -457,7 +457,7 @@ class Adapter:
                            parsed_resource_gap=max(0,self.worker.get('files',len(resources))-len(resources)),
                            unclassified_text_fields=sum(audit.values()),display_references=dict(refs),
                            coverage_report='wolf-coverage-v1.json',coverage_resources=len(resources),coverage_audit_only=len(getattr(self,'wolf_audit_only',{})),presentation_verified=False)
-        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.32',
+        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.33',
                     content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
                     resolved_keys=len(self.wolf_keys)-len(missing),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
