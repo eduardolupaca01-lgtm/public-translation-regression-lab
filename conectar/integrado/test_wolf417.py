@@ -754,7 +754,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);translatorpp_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -966,6 +966,93 @@ def translation_list_tests(d):
         except ValueError:continue
         raise AssertionError('WOLF_TRANSLATION_LIST_ACCEPTED_INVALID_INPUT')
     print('WOLF_OFFICIAL_TRANSLATION_LIST_NEUTRAL_OK',flush=True)
+
+
+
+def translatorpp_tests(d):
+    import csv,io,json
+    from wolf_translatorpp import ExportIndex,output_bytes,parse,project_rows,read_dump
+    root=Path(d)/'translatorpp-open';root.mkdir()
+    for sub in ('common','db','mps'):(root/sub).mkdir()
+    def cmd(code,kind,strings,args=()):
+        return dict(code=code,codeStr=kind,stringArgs=strings,intArgs=list(args))
+    common_doc=dict(id=1,name='Save here',description='Fixture',commands=[
+        cmd(101,'Message',['Please open the door.']),
+        cmd(102,'Choices',['Save here','Continue']),
+        cmd(103,'Comment',['Do not translate this comment.']),
+        cmd(150,'Picture',['Blue sign'],[32]+[0]*10),
+        cmd(150,'Picture',['Picture/example.png'],[48]+[0]*10)])
+    db_doc=dict(types=[dict(name='GeneralEv基本情報',
+        fields=[dict(name='表示メッセージ'),dict(name='画像ファイル')],
+        data=[dict(name='neutral',data=[dict(name='表示メッセージ',value='There is a message.'),
+                    dict(name='画像ファイル',value='Picture/example.png')])]),
+        dict(name='特殊処理設定(汎用)',fields=[dict(name='選択肢1')],
+             data=[dict(name='neutral',data=[dict(name='選択肢1',value='Go outside')])])])
+    map_doc=dict(events=[dict(name='Fixture',pages=[dict(list=[
+        cmd(101,'Message',[r'Look at \v[5].']),
+        cmd(101,'Message',['Mia:\nWelcome to the town.']),
+        cmd(101,'Message',['Please wait here.'])
+    ])])])
+    originals={}
+    for rel,doc in [('common/1.json',common_doc),('db/DataBase.json',db_doc),('mps/1.json',map_doc)]:
+        raw=json.dumps(doc,ensure_ascii=False).encode('utf-8')
+        (root/rel).write_bytes(raw);originals[rel]=raw
+    idx=read_dump(root)
+    assert idx.stats['campos_dialogue']==5 and idx.stats['campos_choice']==3
+    assert idx.stats['campos_picture']==1
+    assert ('choice','Save here') not in list(idx.pairs())
+    def resource(rows,refs,tags=None):
+        return dict(data=rows,context=refs,tags=tags or [],metadata={'preserved':17})
+    project={'project':{'gameEngine':'wolfrpg','parser':'wolfTL','files':{
+        'common/1.json':resource([['Please open the door.',''],['Save here',''],['Continue','Ya revisado']],
+        [['common/1.json/commands/0/Message/stringArgs/0'],
+         ['common/1.json/commands/1/Choices/stringArgs/0'],
+         ['common/1.json/commands/1/Choices/stringArgs/1']]),
+        'db/DataBase.json':resource([['There is a message.',''],['Picture/example.png','']],
+        [['db/DataBase.json/types/0/data/0/data/0/value'],
+         ['db/DataBase.json/types/0/data/0/data/1/value']]),
+        'mps/1.json':resource([[r'Look at \v[5].',''],['Mia:\nWelcome to the town.',''],['Please wait here.','']],
+        [['dump/mps/1.json/events/0/pages/0/list/0/Message/stringArgs/0'],
+         ['mps/1.json/events/0/pages/0/list/1/Message/stringArgs/0'],
+         ['mps/1.json/events/0/pages/0/list/99/Message/stringArgs/0']])}}}
+    catalog={'Please open the door.':'Abre la puerta.', 'There is a message.':'Hay un mensaje.',
+             'Continue':'Continuar', 'Blue sign':'Cartel azul', 'Go outside':'Salir',
+             r'Look at \v[5].':r'Mira \v[5].','Mia:\nWelcome to the town.':'Mia:\nBienvenida al pueblo.',
+             'Please wait here.':'Please espera aquí.'}
+    class Stub:
+        names={'mia'}
+        def segments(self,*args):return []
+        def lookup(self,role,src):return catalog.get(src,src)
+    plan=list(project_rows(idx,project,1))
+    assert len(plan)==4 and idx.stats['proyecto_contexto_distinto']==1
+    output=json.loads(output_bytes(idx,Stub(),project))
+    files=output['project']['files']
+    assert files['common/1.json']['data']==[['Please open the door.','Abre la puerta.'],['Save here',''],['Continue','Ya revisado']]
+    assert files['db/DataBase.json']['data'][0][1]=='Hay un mensaje.'
+    assert files['mps/1.json']['data'][0][1]==r'Mira \v[5].'
+    assert files['mps/1.json']['data'][1][1]=='Mia:\nBienvenida al pueblo.'
+    assert files['mps/1.json']['data'][2][1]=='' and files['mps/1.json']['metadata']=={'preserved':17}
+    idx=read_dump(root)
+    pairs=dict(csv.reader(io.StringIO(output_bytes(idx,Stub()).decode('utf-8-sig'),newline='')))
+    assert pairs['There is a message.']=='Hay un mensaje.' and 'Save here' not in pairs
+    assert 'Please wait here.' not in pairs and 'Picture/example.png' not in pairs
+    assert all((root/rel).read_bytes()==raw for rel,raw in originals.items())
+    assert idx.inspect()['presentacion_verificada'] is False
+    # The same new schema role is usable by the existing native writer on
+    # an open WOLF database. Internal text must stay byte-identical.
+    enc=lambda value:st(value.encode('utf-8'))
+    schema=u(1)+enc('GeneralEv基本情報')+u(2)+enc('表示メッセージ')+enc('内部ID')+u(1)+enc('Row')+enc('')+u(0)*5
+    raw=b'\0W\0\0OLUFM\0\xc2'+u(1)+u(0xfffffffe)+u(0)+u(2)+u(2000)+u(2001)+u(1)+st(b'There is a message.')+st(b'There is a message.')+b'\xc2'
+    native=Resource(raw,schema)
+    assert len(native.slots)==1 and native.slots[0][2]=='dialogue'
+    rebuilt,n,c=native.build(lambda role,text:'Hay un mensaje.')
+    assert n==1 and c==0 and rebuilt.count(b'There is a message.')==1
+    checked=Resource(rebuilt,schema)
+    assert checked.slots[0][3]=='Hay un mensaje.' and native.same_structure(checked)
+    try:parse(b'{"key":1,"key":2}')
+    except ValueError:pass
+    else:raise AssertionError('TPLUS_DUPLICATE')
+    print('WOLF_TRANSLATORPP_OPEN_CONTEXT_AND_CSV_OK',flush=True)
 
 
 def isolated_test_run():

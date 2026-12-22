@@ -111,7 +111,7 @@ def sentence_plan(text,names=()):
 ENGLISH_MARKERS=frozenset(("the","you","your","you're","you've","they","their","this","that","these","those","with","without","don't","doesn't","didn't","would","could","should","have","has","had","there","were","what","when","where","which","from","because","will","won't","can't","cannot","not"))
 # Unambiguous English function words copied from an English source into
 # Spanish. Avoid words with valid Spanish readings (he, no, a, me, etc.).
-ENGLISH_ONLY=frozenset(("the","you","with","what","when","from","were","this","that","who","why","how","there","they","their","your","should","would","could","without","cannot","because","where","which","these","those","you've","you're","don't","doesn't","didn't"))
+ENGLISH_ONLY=frozenset(("the","you","with","what","when","from","were","this","that","who","why","how","there","they","their","your","should","would","could","without","cannot","because","where","which","these","those","you've","you're","don't","doesn't","didn't","please"))
 def english_residual(source,target,names=()):
     # Revalidate even a cached result. An exact copied English function word
     # is meaningful, but a shared term, a name, or Spanish "he leído" is not.

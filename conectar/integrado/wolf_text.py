@@ -348,6 +348,11 @@ def read_project(data,codec):
     require(r.p==len(data),'PROJECT_COLA');return types
 def database_role(table,field,row=None):
     field=unicodedata.normalize('NFKC',field).strip()
+    # Explicit display-message column in event-info databases, including
+    # modern WolfTL exports. Do not infer a role from arbitrary value prose.
+    table_norm=unicodedata.normalize('NFKC',table).strip()
+    if field=='表示メッセージ' and re.fullmatch(r'[\w・]{0,40}Ev基本情報',table_norm,re.I):return 'dialogue'
+    if re.fullmatch(r'特殊処理設定(?:\([^()]{1,16}\))?',table_norm) and re.fullmatch(r'選択肢[1-9][0-9]?',field):return 'choice'
     # Typed localization columns: English slot 2 is verified by the
     # project's schema, not inferred from arbitrary strings or file paths.
     # Explicit English columns of the multilingual catalog. Never localize
