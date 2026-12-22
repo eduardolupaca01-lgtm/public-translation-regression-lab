@@ -38,6 +38,25 @@ def alternate_dx8(home):
         except OSError:return {}
     return result
 
+def preview_open_dx8(home,worker):
+    """Explicit laboratory preflight for the open, stored profile only.
+
+    No export/installation, archive provider, memory sampler or game launch
+    is invoked. Standard WOLF launch gates remain unchanged until runtime
+    presentation of this profile can also be independently established.
+    """
+    from wolf_dx8 import verify_open_core
+    worker.pop('dx8_preview',None)
+    worker.update(dx8_preview_state='checking',dx8_preview_reason='',presentation_verified=False)
+    try:
+        core=verify_open_core(home/'Data')
+    except (OSError,ValueError) as exc:
+        code=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'DX8_[A-Z_]+',str(exc)) else 'DX8_IO'
+        worker.update(dx8_preview_state='unsupported',dx8_preview_reason=code)
+        return None
+    worker.update(dx8_preview_state='resources_verified',dx8_preview_reason='',dx8_preview=core.report)
+    return core
+
 def profile(path):
     with path.open('rb') as f:h=f.read(4)
     if h[:2]==b'DX':return 'DX'+str(int.from_bytes(h[2:4],'little'))

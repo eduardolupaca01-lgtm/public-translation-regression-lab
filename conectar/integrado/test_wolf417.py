@@ -754,7 +754,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -925,6 +925,11 @@ def regression436(d):
     assert target.read_bytes()==verified and ad.worker['disk_verified_resources']==1
     assert ad.live['resource_replacements']==1
     print('WOLF436_NEUTRAL_BOM_AND_DISK_READBACK_OK',flush=True)
+
+def regression437(d):
+    from test_wolf_dx8 import regression437 as test_open_dx8
+    test_open_dx8(d,common,database,u,st)
+
 
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,

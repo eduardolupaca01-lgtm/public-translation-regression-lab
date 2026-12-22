@@ -18,7 +18,7 @@ SHARED = {
     "verificar_test.go": "9248599f3fea0e5be2ab0ecbe5717588cac9a7e8",
 }
 # A limited, explicitly owned set for this release. New modules need review.
-OWNED = {"wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "test_wolf417.py", "verify_wolf_isolation.py"}
+OWNED = {"wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}
 WORKFLOW = ".github/workflows/conectar-piloto.yml"
 
 
