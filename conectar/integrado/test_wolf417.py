@@ -754,7 +754,7 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);regression435(d);regression436(d);regression437(d);translation_list_tests(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
 def regression434(d):
     from wolf_bank import english_residual
@@ -929,6 +929,43 @@ def regression436(d):
 def regression437(d):
     from test_wolf_dx8 import regression437 as test_open_dx8
     test_open_dx8(d,common,database,u,st)
+
+
+def translation_list_tests(d):
+    import csv,io
+    from wolf_translation_list import PREFIX,plan,translate,encode_column
+    header=PREFIX+('Translated text 1 / English','Translated text 2 / European','Text 3')
+    def row(n,source,flag='',dest='',info='文章の表示',code=None):
+        details='CEv2 [index'+str(n)+']('+info+')'
+        return (code or 'COMMON-2-'+str(n)+'-0',flag,'',details,'','テスト',source,dest)
+    rows=[header,row(1,'Save',info='選択肢',code='MAP-1-Ev001-Page2-0-1'),
+          row(2,'Keep this.',dest='Texto ya revisado.'),
+          row(3,'Save','COPY-FROM-COMMON-2-1-0'),
+          row(4,'Image/Start.png','<FILENAME>'),row(5,'New Game',info='文字列操作'),
+          row(6,'Save',code='BASICDATA-0'),row(7,r'Open \v[5]'),
+          row(8,'Mia:\nPlease open the door.'),row(9,'There is a problem.'),
+          row(10,'=1+2'),row(11,'Please open the door.')]
+    expected=tuple(rows)
+    values,todo,stats=plan(rows,2,1)
+    assert [i for i,_,_ in todo]==[0,7,8,10] and stats['controles_distintos']==1
+    class Stub:
+        names={'mia'}
+        def segments(self,*args):return []
+        def lookup(self,role,text):
+            return {'Save':'Guardar','Mia:\nPlease open the door.':'Mia:\nAbre la puerta.',
+                    'There is a problem.':'There hay un problema.',
+                    'Please open the door.':'=unsafe'}[text]
+    translate(Stub(),values,todo,stats)
+    assert stats['nuevas']==2 and stats['revisar']==2
+    assert values==['Guardar','Texto ya revisado.']+['']*5+['Mia:\nAbre la puerta.']+['']*3
+    assert list(csv.reader(io.StringIO(encode_column(values).decode('utf-8-sig'),newline=''),delimiter='\t'))==[[x] for x in values]
+    assert tuple(rows)==expected
+    for bad,dst,src in [(rows,1,None),(rows,3,None),(rows,2,2),
+                        ([header,row(2,'Test',dest='=A1')],2,1),([('Invalid',),row(2,'Test')],2,1)]:
+        try:plan(bad,dst,src)
+        except ValueError:continue
+        raise AssertionError('WOLF_TRANSLATION_LIST_ACCEPTED_INVALID_INPUT')
+    print('WOLF_OFFICIAL_TRANSLATION_LIST_NEUTRAL_OK',flush=True)
 
 
 def isolated_test_run():
