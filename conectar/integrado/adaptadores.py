@@ -317,6 +317,11 @@ class Adapter:
                         if kind and p.is_file() and safe(p) and p.resolve().is_relative_to(directory.resolve()):
                             catalogs[rel]=(root,p,kind)
             paths.extend(catalogs.values())
+            # Scope is independent of parser coverage: metadata only.
+            from wolf_inventory import metadata_inventory
+            selected={p.relative_to(root).as_posix() for root,p,_ in paths}
+            selected.update(p.relative_to(root).with_suffix('.project').as_posix() for root,p,kind in paths if kind is None and p.suffix.lower()=='.dat' and p.with_suffix('.project').is_file())
+            self.worker['metadata_inventory']=metadata_inventory(self.home,selected)
         for root,path,kind in paths:
             if self.s.done.is_set():return
             try:
@@ -457,14 +462,14 @@ class Adapter:
                            parsed_resource_gap=max(0,self.worker.get('files',len(resources))-len(resources)),
                            unclassified_text_fields=sum(audit.values()),display_references=dict(refs),
                            coverage_report='wolf-coverage-v1.json',coverage_resources=len(resources),coverage_audit_only=len(getattr(self,'wolf_audit_only',{})),presentation_verified=False)
-        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.33',
+        report=dict(schema='ia-wolf-coverage-v1',revision=self.s.common['revision'] if hasattr(self.s,'common') else 'nativo-v4.34',
                     content_sha=self.worker.get('content_sha',''),candidate_keys=len(self.wolf_keys),
                     resolved_keys=len(self.wolf_keys)-len(missing),unresolved_keys=len(missing),rejected_keys=rejected_now,
                     static_pending=self.worker['static_pending'],unclassified=dict(audit.most_common(80)),
                     display_references=dict(refs),resources=resources,presentation_verified=False,resources_audited=len(resources),resources_without_verified_slots=len(getattr(self,'wolf_audit_only',{})),
                     field_inventory=dict(inventory),inventory_scope='parsed command string arguments and database row string fields; excludes metadata, catalogs, images, runtime-generated text and unparsed resources',
                     inventory_limited_resources=limited_resources,parsed_resource_gap=self.worker['parsed_resource_gap'],
-                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}))
+                    skipped_resources=self.worker.get('skipped',0),skip_reasons=self.worker.get('skip_reasons',{}),metadata_inventory=self.worker.get('metadata_inventory',{}))
         try:atom(self.side/'wolf-coverage-v1.json',json.dumps(report,ensure_ascii=True,separators=(',',':')).encode())
         except (OSError,ValueError):self.worker['coverage_report']='unavailable'
 

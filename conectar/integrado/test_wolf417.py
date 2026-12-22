@@ -444,7 +444,7 @@ def regression429(d):
     key=('dialogue',old);bank.rejected.add(bad)
     fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key,bad},wolf_all_static={bad},wolf_coverage_next=0,
         bank=bank,worker={'pending':0},docs={target:doc},ready={target:(1,0)},copy=folder,side=folder,
-        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.33'}))
+        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.34'}))
     Adapter.coverage(fake,True)
     report=(folder/'wolf-coverage-v1.json').read_text()
     assert fake.worker['pending']==0 and fake.worker['unresolved_keys']==1 and fake.worker['rejected_keys']==1 and fake.worker['static_pending']==1
@@ -509,7 +509,7 @@ def regression431(d):
         wolf_coverage_next=0,bank=types.SimpleNamespace(known={key:'Frase neutra.'},rejected=set()),worker={},
         docs={},ready={},copy=folder,side=folder,wolf_doc_misses={},wolf_deferred=set(),
         wolf_audit_only={folder/'Unclassified.mps':({'command:103:0:0':3},{},False,{'parsed_string_fields':4,'unclassified_probable':3,'unclassified_other':1},False)},
-        s=types.SimpleNamespace(common={'revision':'nativo-v4.33'}))
+        s=types.SimpleNamespace(common={'revision':'nativo-v4.34'}))
     Adapter.coverage(fake,True)
     report=json.loads((folder/'wolf-coverage-v1.json').read_text())
     assert report['resources_audited']==1 and report['resources_without_verified_slots']==1
@@ -754,8 +754,48 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);regression427(d);regression428(d);regression429(d);regression430(d);regression431(d);regression432(d);regression434(d);deferred_tests(d);regression426(d);real_provider_smoke(d);prep_window_smoke()
     print('WOLF432_DETECTION_BUDGET_STORAGE_COVERAGE_OK')
+def regression434(d):
+    from wolf_bank import english_residual
+    from wolf_inventory import metadata_inventory
+    from unittest.mock import patch
+    assert english_residual('There are books on the table.','There hay libros en la mesa.')
+    assert english_residual('He brought the book.','He ella trajo el libro.')
+    assert not english_residual('I have read the book.','He leído el libro.')
+    assert not english_residual('There are books on the table.','Hay libros en la mesa.')
+    assert not english_residual('We went with Where.','Fuimos con Where.',{'where'})
+    folder=Path(d)/'neutral434'
+    folder.mkdir()
+    bank=WolfBank(folder,folder,'abcd'*16,collections.Counter())
+    src='There are books on the table.'
+    bad='There hay libros en la mesa.'
+    good='Hay libros en la mesa.'
+    key=bank.key('dialogue',src)
+    bank.db.execute('INSERT INTO traduccion VALUES (?,?)',(key,bad))
+    assert bank.prior('dialogue',src) is None
+    assert bank.stats['cache_language_rejected']==1
+    assert bank.prior('dialogue',src) is None and bank.stats['cache_language_rejected']==1
+    assert bank.db.execute('SELECT dst FROM traduccion WHERE k=?',(key,)).fetchone()[0]==bad
+    bank.known.pop(('dialogue',src),None)
+    bank.db.execute('UPDATE traduccion SET dst=? WHERE k=?',(good,key))
+    assert bank.prior('dialogue',src)==good
+    bank.close()
+    root=folder/'dummy'
+    for fn in ('Data/MapData/neutral.mps','Data/BasicData/test.dat','Data/BasicData/test.project','Data/Extras/note.txt','Data/Extras/catalog.json','Data/Picture/shape.png','Save/old.json','IA Traductora/internal.json'):
+        file=root/fn
+        file.parent.mkdir(parents=True,exist_ok=True)
+        file.write_bytes(b'neutral fixture')
+    selected={'Data/MapData/neutral.mps','Data/BasicData/test.dat','Data/BasicData/test.project'}
+    with patch.object(Path,'read_bytes',side_effect=AssertionError('content read')):
+        report=metadata_inventory(root,selected)
+    assert report['selected_files']==3 and report['not_selected_files']==2
+    assert report['not_selected_extensions']=={'.txt':1,'.json':1}
+    assert not report['limited'] and 'note.txt' not in json.dumps(report)
+    bounded=metadata_inventory(root,selected,max_entries=1)
+    assert bounded['limited'] and bounded['entries_examined']<=1
+    print('WOLF434_NEUTRAL_VALIDATION_AND_INVENTORY_OK',flush=True)
+
 def isolated_test_run():
     # Each regression process gets its own recovery vault. On Windows,
     # LOCALAPPDATA otherwise persists SQLite rows across CI runs.

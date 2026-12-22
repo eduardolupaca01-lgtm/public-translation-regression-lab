@@ -109,12 +109,18 @@ def sentence_plan(text,names=()):
         if start<len(part):yield True,part[start:],part[start:]
 
 ENGLISH_MARKERS=frozenset(("the","you","your","you're","you've","they","their","this","that","these","those","with","without","don't","doesn't","didn't","would","could","should","have","has","had","there","were","what","when","where","which","from","because","will","won't","can't","cannot","not"))
-def english_residual(source,target):
-    # Reject only an intact English phrase copied from the source. Shared
-    # international words, names and isolated ambiguous words are not evidence.
+# Unambiguous English function words copied from an English source into
+# Spanish. Avoid words with valid Spanish readings (he, no, a, me, etc.).
+ENGLISH_ONLY=frozenset(("there","they","their","your","should","would","could","without","cannot","because","where","which","these","those","you've","you're","don't","doesn't","didn't"))
+def english_residual(source,target,names=()):
+    # Revalidate even a cached result. An exact copied English function word
+    # is meaningful, but a shared term, a name, or Spanish "he leído" is not.
     if JP.search(source):return False
-    tokens=lambda v:re.findall(r"[a-z]+(?:'[a-z]+)?",v.lower().replace('’',"'"))
+    tokens=lambda v:re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?",v.casefold().replace('’',"'"))
     a=tokens(source);b=tokens(target)
+    protected_names={n.casefold() for n in names}
+    if (set(a)&set(b)&ENGLISH_ONLY)-protected_names:return True
+    if 'he' in a and 'he' not in protected_names and re.search(r'(?i)\bhe[ \t]+(?:ella|ellas|ellos|él|yo|tú|usted|ustedes|nosotros|nosotras)\b',target):return True
     for n in (2,3,4):
         copied={tuple(a[i:i+n]) for i in range(len(a)-n+1) if sum(w in ENGLISH_MARKERS for w in a[i:i+n])>=(2 if n<=3 else 1)}
         if any(tuple(b[i:i+n]) in copied for i in range(len(b)-n+1)):return True
@@ -147,7 +153,7 @@ class WolfBank(Bank):
         return (isinstance(dst,str) and wolf_plain(dst) and not quality_reason(src,dst)
                 and src.casefold()!=dst.casefold() and len(dst)<=max(24,len(src)*(4 if JP.search(src) else 2)+5)
                 and numeric_signature(src)==numeric_signature(dst) and not re.search(r'(\b\w+\b)(?:\s+\1){3,}',dst,re.I)
-                and not english_residual(src,dst) and not lost_names(src,dst,self.names))
+                and not english_residual(src,dst,self.names) and not lost_names(src,dst,self.names))
     def remember_alternatives(self,item,values):
         # Fit alternatives only for short, single-slot UI strings; never
         # shorten narration or discard words just to fit a rectangle.
@@ -276,8 +282,13 @@ class WolfBank(Bank):
                 if text.isupper():value=value.upper()
                 self.known[k]=value;self.stats['dictionary']+=1
             return self.known[k]
+        item=(role,text);first=item not in self.known
         value=super().prior(role,text)
         if value:return value
+        if first:
+            row=self.db.execute('SELECT dst FROM traduccion WHERE k=?',(self.key(*item),)).fetchone()
+            if row and isinstance(row[0],str) and english_residual(text,row[0],self.names):
+                self.stats['cache_language_rejected']=self.stats.get('cache_language_rejected',0)+1
         if role=='dialogue' and (len(text)>=35 and len(text.split())>=5) and wolf_plain(text):
             # Previous revisions classified long text pictures as choices.
             # Reuse only exact, independently valid same-game cached prose.
