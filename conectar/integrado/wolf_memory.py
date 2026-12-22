@@ -64,3 +64,43 @@ def local_vault(sha,db,stats):
         if not safe_dir(root):return None
         v=Vault(root/'WOLF',sha,db,stats);v.merge();return v
     except (OSError,ValueError,sqlite3.Error):stats['memory_recovery_error']='MEMORIA_NO_DISPONIBLE';return None
+
+
+def legacy_rows(side,exe_sha):
+    if not KEY.fullmatch(exe_sha):return {}
+    name='memoria-3-'+exe_sha+'.sqlite'
+    paths=[Path(side)/name]
+    if os.name=='nt' and os.environ.get('LOCALAPPDATA'):
+        root=Path(os.environ['LOCALAPPDATA'])/'IA Traductora'/'WOLF'
+        paths.extend((root/name,root/'importar'/name))
+    result={}
+    for p in paths:
+        try:
+            for k,v in checked_rows(p):result.setdefault(k,v)
+        except (OSError,ValueError,sqlite3.Error):pass
+    return result
+
+def content_identity(home,exe_sha):
+    """Stable content identity, independent of engine version and install path."""
+    import hashlib
+    from wolf_archive import archives,sha
+    home=Path(home)
+    data=home/'Data'
+    paths=set(archives(home))
+    for folder,ext in (('BasicData',{'.dat','.project'}),('MapData',{'.mps'}),('Text',{'.txt'}),('Evtext',{'.txt'}),('AddLanguage',{'.txt','.csv'})):
+        root=data/folder
+        if not ordinary(root) or not root.is_dir():continue
+        for base,dirs,files in os.walk(root,followlinks=False):
+            base=Path(base);dirs[:]=[n for n in dirs if ordinary(base/n)]
+            for name in files:
+                p=base/name
+                if p.suffix.lower() in ext and ordinary(p):paths.add(p)
+    for name in ('Evtext.wolf','AddLanguage.wolf','Text.wolf'):
+        p=data/name
+        if ordinary(p) and p.is_file():paths.add(p)
+    if not paths:return exe_sha
+    if len(paths)>10000:raise ValueError('MEMORIA_RECURSOS_LIMITE')
+    h=hashlib.sha256(b'WOLF-content-v1\0'+exe_sha.encode('ascii'))
+    for p in sorted(paths,key=lambda p:p.relative_to(home).as_posix().casefold()):
+        h.update(p.relative_to(home).as_posix().casefold().encode('utf8')+b'\0'+sha(p).encode('ascii')+b'\0')
+    return h.hexdigest()

@@ -41,6 +41,10 @@ def commands(r,counts,encoding,extra=False,review=None):
                 r.one();r.take(r.one()*4);r.expect(b'\x01\x00')
         if extra:r.take(r.one())
         counts['commands']+=1
+        if isinstance(review,Slots) and op==210 and args and 500000<=args[0]<510000:
+            review.calls.setdefault(getattr(review,'event',-1),set()).add(args[0]-500000)
+        if isinstance(review,Slots) and op==150 and fields and any(re.fullmatch(r'(?i)(?:Picture[/\\])?(?:OPtext|IntroText|TitleText)[_-]?\d+\.(?:png|bmp|jpg)',raw.decode(encoding,errors='replace')) for _,_,raw in fields):
+            counts['image_text_assets']+=1
         # Verified display pipeline: assignment to S0 immediately consumed by
         # the same-indentation log event. Never replace arbitrary variables.
         if pending is not None:
@@ -84,6 +88,7 @@ def commands(r,counts,encoding,extra=False,review=None):
                 except UnicodeError:continue
                 if review is not None:
                     review.append((start,end,role,source))
+                    if isinstance(review,Slots):review.events[start]=getattr(review,'event',-1)
                     if getattr(review,'variable_dialogue',False) and getattr(review,'event',-1) in (110,111,112,113,114):review.priority.add(start)
                     if getattr(review,'opening_events',()) and getattr(review,'event',-1) in review.opening_events and role=='dialogue':review.priority.add(start)
                     if hasattr(review,'limits') and role=='choice':review.limits[start]=max(group+1,int(group*(1.25 if group<=10 else 1.55)))
@@ -176,7 +181,7 @@ LANGUAGE_IDS=frozenset({'ENG','JPN','KOR','CHS','CHT','ZH-cn','ZH-tw','EN','JA',
 
 class Slots(list):
     def __init__(self,character_message=False,center_choices=False,variable_dialogue=False):
-        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set()
+        super().__init__();self.limits={};self.character_message=character_message;self.center_choices=center_choices;self.variable_dialogue=variable_dialogue;self.layout={};self.priority=set();self.calls={};self.events={}
 def read_project(data,codec):
     r=Reader(data);types=[]
     for _ in range(r.count(1000)):
@@ -328,3 +333,28 @@ class Resource:
         for (p,q,role,source),(_,_,_,value) in zip(self.slots,verified.slots):
             require(value==changed.get(p,source),'LITERAL')
         return out,len(changes),choices
+
+
+def opening_priority(docs):
+    """Prioritize direct startup maps and only their explicit common-event calls."""
+    title=re.compile(r'(?i)(?:title(?:map)?|start(?:map)?|opening|prologue|intro|op)(?:[_ -]?\d+)?')
+    calls=set();marked=0;common=None
+    for path,doc in docs.items():
+        if not isinstance(doc,Resource):continue
+        if path.name.casefold()=='commonevent.dat':common=doc;continue
+        if path.suffix.lower()=='.mps' and title.fullmatch(path.stem):
+            doc.opening_rank=0
+            selected=[p for p,e,role,t in doc.slots if role in ('dialogue','choice')][:128]
+            doc.slots.priority.update(selected);marked+=int(bool(selected))
+            calls.update(doc.slots.calls.get(-1,set()))
+    if common and calls:
+        # Bounded direct call graph. No inference of branches or variables.
+        first=set(calls)
+        for event in sorted(first)[:32]:calls.update(common.slots.calls.get(event,set()))
+        candidates=[(p,common.slots.events.get(p)) for p,e,role,t in common.slots if role=='dialogue' and common.slots.events.get(p) in calls]
+        counts=collections.Counter()
+        for p,event in candidates:
+            if len(common.slots.priority)>=1200:break
+            if counts[event]<96:common.slots.priority.add(p);counts[event]+=1
+        marked+=int(bool(counts))
+    return marked

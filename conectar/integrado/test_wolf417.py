@@ -222,6 +222,55 @@ def recovery_tests(d):
     commands(Reader(u(2)+cmd(122,[b'A neutral opening sentence.'],[3000000,0])+cmd(210,[],[500027,0])),collections.Counter(),'utf8',False,slots)
     assert len(slots)==1 and slots[0][0] in slots.priority
 
+def generalized425_tests(d):
+    from wolf_memory import content_identity
+    from wolf_text import opening_priority
+    from wolf_bank import speaker
+    from wolf_catalog import catalog_kind
+    folder=Path(d)/'identity';folder.mkdir()
+    a=folder/'a';b=folder/'b'
+    exe='7'*64
+    for root,body in ((a,b'neutral one'),(b,b'neutral two')):
+        (root/'Data/BasicData').mkdir(parents=True)
+        (root/'Data/BasicData/CommonEvent.dat').write_bytes(body)
+    ia,ib=content_identity(a,exe),content_identity(b,exe)
+    assert ia!=ib and ia==content_identity(a,exe)
+    # Same game moved to another directory retains its resource identity.
+    shutil.copytree(a,folder/'copy');assert content_identity(folder/'copy',exe)==ia
+    old=WolfBank(a,a,exe,collections.Counter())
+    source='Please open the window.'
+    old.db.execute('INSERT INTO traduccion VALUES (?,?)',(old.key('dialogue',source),'Abre la ventana, por favor.'))
+    old.db.execute('INSERT INTO traduccion VALUES (?,?)',('a'*64,'Unrelated'))
+    old.close()
+    bank=WolfBank(a,a,exe,collections.Counter(),ia)
+    assert bank.prior('dialogue',source)=='Abre la ventana, por favor.'
+    assert bank.db.execute('SELECT count(*) FROM traduccion').fetchone()[0]==1
+    assert bank.stats['legacy_memory_imported']==1
+    bank.known[('dialogue','Good morning!')]='¡Buenos días!'
+    bank.known[('dialogue','Please wait.')]='Espera, por favor.'
+    t='＠Alex\nGood morning!\nPlease wait.'
+    assert speaker(t)=='＠Alex\n' and bank.lookup('dialogue',t)=='＠Alex\n¡Buenos días!\nEspera, por favor.'
+    assert all('＠Alex' not in k[1] for k in bank.segments('dialogue',t))
+    assert bank.lookup('dialogue','>Please wait.')=='>Espera, por favor.'
+    assert bank.lookup('dialogue','＠Alex\nGood morning!\nUncached line.')=='＠Alex\n¡Buenos días!\nUncached line.'
+    bank.close()
+    script='【★シーン１００】\r\n◆背景：４０\r\n＠１\r\nPlease open the door.\r\n\r\n＠２\r\nPlease wait.\r\n'
+    doc=ExternalCatalog(script.encode('utf-8-sig'),'scene_script')
+    assert catalog_kind(Path('Text/OP.txt'))=='scene_script' and len(doc.slots)==2
+    out,n,c=doc.build(lambda role,t:'Espera.' if 'wait' in t else 'Abre la puerta.')
+    assert n==2 and doc.same_structure(doc.reopen(out)) and out.startswith(b'\xef\xbb\xbf') and '＠１'.encode() in out
+    assert opening_slots(Path('Text/ＯＰ.txt'),doc)=={p for p,_,_,_ in doc.slots}
+    assert doc.build(lambda r,t:'◆背景：５０')[0]==doc.source
+    ev=ExternalCatalog(b'/fin\r\nThe sun rose.\r\n\r\nAlex:\r\nPlease wait.\r\n','evtext')
+    assert [x[3] for x in ev.slots]==['The sun rose.','Please wait.']
+    m=Resource(common(144));m.slots.calls[-1]={0}
+    c=Resource(common(144));c.slots.events={p:0 for p,e,r,t in c.slots}
+    assert opening_priority({Path('title.mps'):m,Path('CommonEvent.dat'):c})==2
+    assert m.slots.priority and c.slots.priority
+    slots=Slots();counts=collections.Counter()
+    commands(Reader(u(1)+cmd(150,[b'Picture/OPtext_01.png'],[0,1,60,1,1,1,255,0,0,100,0])),counts,'utf8',False,slots)
+    assert counts['image_text_assets']==1 and not slots
+
 def deferred_tests(d):
     from adaptadores import Adapter
     import types,threading
@@ -387,6 +436,6 @@ def run():
         assert ESCAPE.findall(r'\v2[1] \-[5] \udb[19:1:\v[10]]')==[r'\v2[1]',r'\-[5]',r'\udb[19:1:\v[10]]']
         assert translation_role('picture','Save')=='choice' and translation_role('picture','First line\nSecond line')=='dialogue'
         bank.close()
-        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);deferred_tests(d);real_provider_smoke(d);prep_window_smoke()
-    print('WOLF424_OPENERS_RECOVERY_AND_READONLY_PROBE_OK')
+        packed_tests(d);start_tests(d);alias_tests(d);catalog_tests(d);recovery_tests(d);generalized425_tests(d);deferred_tests(d);real_provider_smoke(d);prep_window_smoke()
+    print('WOLF425_CONTENT_ID_SCENE_SPEAKER_OPENERS_OK')
 if __name__=='__main__':run()

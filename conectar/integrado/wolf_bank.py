@@ -22,12 +22,14 @@ LABELS={
 }
 # A standalone speaker line followed by quoted speech is not dialogue.
 ACTOR=re.compile(r"^((?:[A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}(?: [A-ZÀ-Ü][A-Za-zÀ-ÿ'-]{1,23}){0,2}|[ぁ-ヿ一-鿿]{1,12}))(\r?\n)(?=[\t ]*[“\"「『])")
+AT_ACTOR=re.compile(r"^[＠@]([A-Za-zÀ-ÿぁ-ヿ一-鿿 ・.'’-]{1,35})(?:\r\n|\n|\r)")
+NARRATION=re.compile(r'^[>＞]+[ \t]*')
 BREAKS=re.compile(r'(\r\n|\r|\n)')
 def speaker(text):
     # Preserve optional leading formatting and speaker line together.
     pos=0
     while (match:=ESCAPE.match(text,pos)) is not None:pos=match.end()
-    tail=text[pos:];m=SPEAKER.match(tail) or ACTOR.match(tail)
+    tail=text[pos:];m=SPEAKER.match(tail) or ACTOR.match(tail) or AT_ACTOR.match(tail)
     return text[:pos+m.end()] if m else ''
 def parts(text):
     prefix=speaker(text)
@@ -39,6 +41,10 @@ def parts(text):
             if j%2 or not line.strip():yield False,line;continue
             if line!=line.lstrip():yield False,line[:len(line)-len(line.lstrip())]
             visible=line.strip()
+            # A leading narration glyph is presentation, not a script expression.
+            marker=NARRATION.match(visible)
+            if marker and len(visible)>marker.end()+2:
+                yield False,marker[0];visible=visible[marker.end():]
             # A complete visible [sentence] is punctuation, not a WOLF
             # escape/variable. Keep the brackets byte-for-byte; never unwrap
             # identifier-like bracket tokens or speaker labels.
@@ -57,14 +63,32 @@ def units(text,role):
                 src+=p[j+1][1]+p[j+2][1];key+=' '+p[j+2][1];j+=2
         yield active,src,key;i=j+1
 class WolfBank(Bank):
-    def __init__(self,root,side,sha,stats):
-        super().__init__(root,side,sha,stats)
-        from wolf_memory import local_vault
-        self.vault=local_vault(sha,self.db,stats)
+    def __init__(self,root,side,sha,stats,content_id=None):
+        super().__init__(root,side,content_id or sha,stats)
+        from wolf_memory import local_vault,legacy_rows
+        self.vault=local_vault(content_id or sha,self.db,stats)
+        self.legacy=legacy_rows(side,sha) if content_id and content_id!=sha else {}
+        self.partial_pairs=set()
     def infer(self,items):
+        items=list(items);before=set(self.rejected)
         super().infer(items)
+        # Retry at most two newly rejected English segments with a different
+        # search width. All old validators still apply; no forced translation.
+        failed=[k for k in items if k in self.rejected and k not in before and not JP.search(k[1])][:2]
+        if failed:
+            from calidad_ja import candidates
+            model,src,dst,eos=self.load('en')
+            try:
+                decoded=model.translate_batch([src.encode(k[1],out_type=str)+eos for k in failed],beam_size=5,num_hypotheses=5,max_decoding_length=192,no_repeat_ngram_size=3,repetition_penalty=1.06,max_batch_size=2)
+                for item,result in zip(failed,decoded):
+                    value=candidates(item[1],(dst.decode(h).strip() for h in result.hypotheses),self.acceptable,item[0])
+                    if value:
+                        self.rejected.discard(item);self.stats['rejected']=max(0,self.stats.get('rejected',0)-1);self.save_recovery(item,value)
+                self.db.commit()
+            except (ValueError,RuntimeError,OSError):self.stats['english_retry_error']='REINTENTO_OMITIDO'
         if self.vault:self.vault.checkpoint()
     def close(self):
+        self.db.commit()
         if self.vault:self.vault.checkpoint(True)
         super().close()
     def load(self,lang):
@@ -95,7 +119,7 @@ class WolfBank(Bank):
     def segments(self,role,text):
         if not 1<=len(text)<=1200 or text.strip() in LANGUAGE_IDS:return []
         new=self.native_keys(role,text)
-        old=Bank.segments(self,role,text)
+        old=Bank.segments(self,role,text) if not AT_ACTOR.match(text) and not NARRATION.match(text) else [(role,k) for active,k in parts(text) if active and plain(k) and k.casefold() not in self.names]
         # A soft-wrapped sentence needs one contextual translation, even if
         # both individual lines already have legacy cached translations.
         if new and all(self.prior(*k) for k in new):return new
@@ -109,8 +133,21 @@ class WolfBank(Bank):
                 if text.isupper():value=value.upper()
                 self.known[k]=value;self.stats['dictionary']+=1
             return self.known[k]
-        return super().prior(role,text)
+        value=super().prior(role,text)
+        if value:return value
+        # Old executable-keyed stores are migration sources only. Copy just
+        # the exact requested text/role after normal validation, not entire DBs.
+        legacy=self.legacy.get(self.key(role,text))
+        if legacy and self.acceptable(text,legacy):
+            from calidad_ja import quality_reason
+            if not quality_reason(text,legacy,role):
+                self.known[(role,text)]=legacy;self.outputs.add(legacy)
+                self.db.execute('INSERT OR IGNORE INTO traduccion VALUES (?,?)',(self.key(role,text),legacy))
+                self.stats['legacy_memory_imported']=self.stats.get('legacy_memory_imported',0)+1
+                return legacy
+        return value
     def lookup(self,role,text):
+        self.partial_pairs.discard((role,text))
         if text.strip() in LANGUAGE_IDS:return text
         keys=set(self.native_keys(role,text))
         actor=speaker(text)
@@ -129,6 +166,21 @@ class WolfBank(Bank):
                     not any(text.count(n)!=value.count(n) for n in re.findall(r"\b[A-Z][a-z]{2,}\b",text) if n.casefold() in self.names) and
                     len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 1.8)))):
                     return value
+        # A single missing/rejected contextual key must not suppress every
+        # already validated line. Try individual visible lines only; preserve
+        # original controls, names, separators and untranslated fragments.
+        if role=='dialogue' and keys:
+            out=[]
+            for active,src in parts(text):
+                value=self.prior(role,src) if active and plain(src) and src.casefold() not in self.names and src.strip() not in LANGUAGE_IDS else None
+                out.append(value or src)
+            value=join_visible(out)
+            if value!=text and ESCAPE.findall(value)==ESCAPE.findall(text) and (not actor or value.startswith(actor)) and not any(text.count(n)!=value.count(n) for n in re.findall(r"\b[A-Z][a-z]{2,}\b",text) if n.casefold() in self.names) and len(value)<=max(35,int(len(text)*(4 if JP.search(text) else 1.8))):
+                # Keep legacy whole-block translation preferable if available.
+                old=Bank.lookup(self,role,text)
+                if old and old!=text and ESCAPE.findall(old)==ESCAPE.findall(text) and (not actor or old.startswith(actor)):return old
+                self.partial_pairs.add((role,text))
+                return value
         old=Bank.lookup(self,role,text)
         if old and old!=text and ESCAPE.findall(old)==ESCAPE.findall(text) and (not actor or old.startswith(actor)):
             return old

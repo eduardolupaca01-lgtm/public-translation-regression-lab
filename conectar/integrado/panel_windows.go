@@ -145,9 +145,9 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
-func cnRevision(i int)string{if i==17{return "nativo-v4.24"};return "nativo-v4.13"}
+func cnRevision(i int)string{if i==17{return "nativo-v4.25"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales durante la instalación, recupera memoria local al abrir y finaliza recursos estáticos al cerrar; catálogos externos se actualizan para lecturas posteriores. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza mapas de inicio y eventos vinculados durante la instalación; memoria por huella de recursos, conserva nombres y saltos; lee guiones Text y catálogos externos. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -233,7 +233,9 @@ func cnUpgrade(stage,side,path,receipt string,x entradaIA)error{
     if cnMove(copyDir,filepath.Join(side,"juego"))==nil{migrated=append(migrated,"juego")}
    }
   }
-  for _,n:=range []string{"memoria-3-"+x.Huella+".sqlite","memoria-3-"+x.Huella+".sqlite-wal","memoria-3-"+x.Huella+".sqlite-shm","wolf-layout.txt","wolf-preparation.txt"}{
+  names:=[]string{"memoria-3-"+x.Huella+".sqlite","memoria-3-"+x.Huella+".sqlite-wal","memoria-3-"+x.Huella+".sqlite-shm","wolf-layout.txt","wolf-preparation.txt"}
+  if entries,e:=os.ReadDir(backup);e==nil{for _,entry:=range entries{n:=entry.Name();if strings.HasPrefix(n,"memoria-3-")&&strings.HasSuffix(n,".sqlite")&&len(n)==len("memoria-3-")+64+len(".sqlite")&&ordinary(filepath.Join(backup,n)){valid:=true;for _,ch:=range n[len("memoria-3-"):len("memoria-3-")+64]{if !strings.ContainsRune("0123456789abcdef",ch){valid=false;break}};if valid{names=append(names,n)}}}}
+  for _,n:=range names{
    old:=filepath.Join(backup,n)
    if ordinary(old)&&!cnExists(filepath.Join(side,n))&&cnMove(old,filepath.Join(side,n))==nil{migrated=append(migrated,n)}
   }

@@ -3,7 +3,8 @@ import base64,hashlib,json,os,re,shutil,stat,tempfile,time,threading,sqlite3,sub
 from pathlib import Path
 from collections import deque,defaultdict
 from wolf_text import Resource, translation_role
-from wolf_bank import WolfBank, ACTOR
+from wolf_bank import WolfBank, ACTOR, AT_ACTOR
+from wolf_memory import content_identity
 from wolf_archive import archives, obtain, apply_export, install_catalogs
 from wolf_catalog import ExternalCatalog, catalog_kind, opening_slots
 from wolf_launch import startup_mode
@@ -84,7 +85,7 @@ class Adapter:
     def __init__(self,s,game,side,sha,exchange):
         self.s=s;self.game=game;self.home=game.parent;self.side=side;self.sha=sha;self.exchange=exchange
         self.slug=s.slug;self.worker=s.worker;self.live=s.live
-        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_probe_pairs=[];self.wolf_deferred=set()
+        self.copy=side/'juego';self.wolf_source=self.home;self.wolf_catalog_source=None;self.procgame=game;self.bridge=False;self.wolf_running=False;self.wolf_doc_misses={};self.wolf_doc_fit={};self.wolf_doc_partial={};self.wolf_probe_pairs=[];self.wolf_deferred=set();self.wolf_content_id=sha
         self.wolf_ascii=sha=='4672342c2abbc3d4d352908b79ccf0bcbd790c0f55a7d3b2159eee2cd8fae2bd'
         if self.slug=='WOLF':
             mode=side/'wolf-layout.txt'
@@ -143,6 +144,8 @@ class Adapter:
                 self.bridge=True;self.worker.update(state='waiting',reason='BAKIN_SIN_CONFIRMAR',runtime_verified=False,profile_reason=self.bakin_rejection)
             return
         if self.slug=='WOLF':
+            self.wolf_content_id=content_identity(self.home,self.sha)
+            self.worker['content_sha']=self.wolf_content_id[:12]
             if archives(self.home):
                 try:
                     self.worker.update(state='archive_import',reason='')
@@ -277,11 +280,20 @@ class Adapter:
             return
         source=self.wolf_source if self.slug=='WOLF' else self.home
         paths=[(source,p,None) for p in candidates(source,self.slug)]
-        if self.slug=='WOLF' and self.wolf_catalog_source:
-            data=self.wolf_catalog_source/'Data'
-            for p in sorted(data.rglob('*')):
-                rel=p.relative_to(data);kind=catalog_kind(rel)
-                if kind and self.worker.get('catalog_imports',{}).get(rel.parts[0],{}).get('state')=='loose_verified':paths.append((self.wolf_catalog_source,p,kind))
+        if self.slug=='WOLF':
+            roots=list(dict.fromkeys([self.home,source]+([self.wolf_catalog_source] if self.wolf_catalog_source else [])))
+            catalogs={}
+            for root in roots:
+                data=root/'Data'
+                for name in ('Text','Evtext','AddLanguage'):
+                    directory=data/name
+                    if not directory.is_dir() or not safe(directory):continue
+                    if root==self.wolf_catalog_source and self.worker.get('catalog_imports',{}).get(name,{}).get('state')!='loose_verified':continue
+                    for p in sorted(directory.rglob('*'))[:3000]:
+                        rel=p.relative_to(data);kind=catalog_kind(rel)
+                        if kind and p.is_file() and safe(p) and p.resolve().is_relative_to(directory.resolve()):
+                            catalogs[rel]=(root,p,kind)
+            paths.extend(catalogs.values())
         for root,path,kind in paths:
             if self.s.done.is_set():return
             try:
@@ -310,6 +322,7 @@ class Adapter:
                     if doc.compressed:self.worker['compressed_maps']+=1
                     self.worker['database_files']=self.worker.get('database_files',0)+int(project is not None)
                     self.worker['picture_texts']=self.worker.get('picture_texts',0)+doc.counts['picture']
+                    self.worker['image_text_assets']=self.worker.get('image_text_assets',0)+doc.counts['image_text_assets']
                 elif path.suffix.lower()=='.json':doc=Locale(data)
                 else:
                     doc=Visible();doc.source=data;doc.feed(data.decode('utf-8-sig'));doc.close()
@@ -322,17 +335,20 @@ class Adapter:
                     self.worker['messages' if role=='dialogue' else 'choices']+=1
                     actor=SPEAKER.match(text) if self.slug!='WOLF' or role=='dialogue' else None
                     if actor:self.bank.names.add((actor[1] or actor[2]).casefold())
-                    elif self.slug=='WOLF' and role=='dialogue' and ACTOR.match(text):self.bank.names.add(ACTOR.match(text)[1].casefold())
+                    elif self.slug=='WOLF' and role=='dialogue' and (ACTOR.match(text) or AT_ACTOR.match(text)):self.bank.names.add((ACTOR.match(text) or AT_ACTOR.match(text))[1].casefold())
             except (ValueError,OSError,RecursionError,IndexError) as exc:
                 self.worker['skipped']+=1
                 if self.slug=='WOLF':
                     code=str(exc) if isinstance(exc,ValueError) and re.fullmatch(r'[A-Z_Ñ]{2,40}',str(exc)) else type(exc).__name__
                     reasons=self.worker.setdefault('skip_reasons',{});reasons[code]=reasons.get(code,0)+1
+        if self.slug=='WOLF':
+            from wolf_text import opening_priority
+            self.worker['opening_resources']=opening_priority(self.docs)
         ordered={}
         # Un primer bloque de cada mapa antes de completar los guiones largos.
         heads={};labels={};openers={};opening_all={}
         if not self.wolf_running:self.wolf_probe_pairs=[]
-        for target,doc in self.docs.items():
+        for target,doc in sorted(self.docs.items(),key=lambda item: 0 if self.slug=='WOLF' and getattr(item[1],'opening_rank',1)==0 else 1):
             first=0
             for start,_,role,text in doc.slots:
                 keys=[] if role=='hud' else self.bank.segments(translation_role(role,text,doc.variable_dialogue) if self.slug=='WOLF' else role,text)
@@ -396,7 +412,13 @@ class Adapter:
             if after_exit and not self.s.game_exited.is_set():return
             doc=self.docs[target]
             try:
-                raw,count,options=doc.build(self.bank.lookup)
+                partial=0
+                def lookup(role,text):
+                    nonlocal partial
+                    result=self.bank.lookup(role,text)
+                    if (role,text) in getattr(self.bank,'partial_pairs',()):partial+=1
+                    return result
+                raw,count,options=doc.build(lookup if self.slug=='WOLF' else self.bank.lookup)
                 if self.slug=='WOLF':
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
                     current=target.read_bytes()
@@ -404,6 +426,7 @@ class Adapter:
                         if current!=doc.source and not doc.same_structure(doc.reopen(current)):raise ValueError('COPIA_DISTINTA')
                         atom(target,raw)
                     self.ready[target]=(count,options)
+                    if hasattr(self,'wolf_doc_partial'):self.wolf_doc_partial[target]=min(partial,count)
                     self.wolf_doc_misses[target]=dict(doc.misses);self.wolf_doc_fit[target]=doc.fit_skipped
                 elif count and self.ready.get(target)!=(count,options):
                     if not target.resolve().is_relative_to(self.copy) or not safe(target):raise ValueError('COPIA')
@@ -422,6 +445,7 @@ class Adapter:
             for d in self.wolf_doc_misses.values():
                 for k,v in d.items():misses[k]+=v
             self.worker['unmodified_candidates']=dict(misses)
+            self.worker['partial_candidates']=sum(getattr(self,'wolf_doc_partial',{}).values())
             if self.wolf_running:self.worker['background_applied']=max(0,self.live['resource_replacements']-self.worker.get('prelaunch_applied',0))
     def poll(self):
         if self.slug=='Bakin' or self.java_profile:self.poll_path('foreground-requests','read_foreground')
@@ -535,7 +559,7 @@ class Adapter:
     def work(self,warm=False,startup=False):
         try:
             if self.worker['state']=='unsupported':return
-            self.bank=(BakinBank if self.slug=='Bakin' else JavaBank if self.java_profile else WolfBank if self.slug=='WOLF' else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
+            self.bank=WolfBank(self.side/'engine',self.side,self.sha,self.s.opus,self.wolf_content_id) if self.slug=='WOLF' else (BakinBank if self.slug=='Bakin' else JavaBank if self.java_profile else Bank)(self.side/'engine',self.side,self.sha,self.s.opus)
             if self.java_profile:self.bank.names.update(self.java_names)
             if self.dictionary:
                 if not warm:
@@ -552,7 +576,7 @@ class Adapter:
             self.issued=set()
             if self.slug=='WOLF':
                 self.docs.clear();self.slots.clear();self.pending.clear();self.dirty.clear()
-                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,variable_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
+                self.worker.update(files=0,skipped=0,indexed=0,messages=0,choices=0,filtered=0,compressed_maps=0,database_files=0,picture_texts=0,image_text_assets=0,variable_dialogues=0,variable_choices=0,external_catalog_files=0,external_catalog_slots=0,skip_reasons={})
             self.index()
             if not self.bridge and not self.docs:
                 self.worker.update(state='unsupported',reason='SIN_RECURSOS_COMPATIBLES');return
@@ -647,6 +671,9 @@ class Adapter:
                 # to its private copy, not the original and not an in-memory database.
                 before=self.live['resource_replacements'];self.wolf_running=False
                 self.dirty.update(self.wolf_deferred);self.flush(after_exit=True)
+                from wolf_archive import legacy_aliases
+                try:legacy_aliases(self.wolf_source,self.copy,self.side,self.worker)
+                except (OSError,ValueError,UnicodeError) as e:self.worker['legacy_path_error']=type(e).__name__
                 self.worker.update(postexit_applied=max(0,self.live['resource_replacements']-before),next_open_applied=self.live['resource_replacements'],deferred_static_files=len(self.dirty))
                 self.s.persist(True)
         except Exception as exc:
