@@ -10,12 +10,12 @@ PREFIX = "conectar/integrado/"
 # Reviewed WOLF-only changes in shared host code; exact Git blob hashes
 # make any future unreviewed change to these files fail the build.
 SHARED = {
-    "adaptadores.py": "1cdba2a5c6625c9b2553284f11b771997e5ff042",
-    "lanzador.go": "3becadc99d56fefd82a557daf9610136ad8b579d",
-    "lectura.py": "c83c636e5b454222b72ab47562e0df18ecd306c4",
-    "panel_windows.go": "86f2f7013113cdd72d54112338d768e6c3037d7c",
+    "adaptadores.py": "20a6c41c06ba5682a4e3a63d050789cc3513d6a5",
+    "lanzador.go": "4bc0b4d71a66cbdc926903ad3f91851ff0a0aef7",
+    "lectura.py": "5cb324870bb6e1a271a226fb698ad6780df5a727",
+    "panel_windows.go": "4cb91ab503497d4b1bef12747f75fd5253b653ef",
     "integrar.py": "100b7e7a758d7898775651917d9afc0cff54f8ac",
-    "verificar_test.go": "9248599f3fea0e5be2ab0ecbe5717588cac9a7e8",
+    "verificar_test.go": "6328e10fedcbff8a36eaa4c7704c35a9e311477a",
 }
 # A limited, explicitly owned set for this release. New modules need review.
 OWNED = {"wolf_text.py", "wolf_bank.py", "wolf_launch.py", "wolf_inventory.py", "wolf_catalog.py", "wolf_archive.py", "wolf_dx8.py", "test_wolf_dx8.py", "test_wolf417.py", "verify_wolf_isolation.py"}

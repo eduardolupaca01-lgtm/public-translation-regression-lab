@@ -48,6 +48,15 @@ def mutate(raw, offset, fmt, value):
     return bytes(b)
 
 
+def make_preview_fixture(home, common, database, u, st):
+    root=Path(home)/'Data'
+    root.mkdir(parents=True)
+    raw_db, schema=database()
+    raw_map=bytes(10)+b'WOLFM\0'+u(0)+u(100)+bytes([101])+st(b'Neutral')+u(0)+u(1)+u(1)+u(0)+b'\xa0'
+    (root/'BasicData.data').write_bytes(fixture([('CommonEvent.dat',common(144)),('DataBase.dat',raw_db),('DataBase.project',schema),('Unused.png',b'NEUTRAL-NOT-READ')]))
+    (root/'MapData.data').write_bytes(fixture([('Map001.mps',raw_map)]))
+
+
 def regression437(tmp, common, database, u, st):
     home=Path(tmp).resolve()/'dx8-neutral-open'
     root=home/'Data'
@@ -81,7 +90,11 @@ def regression437(tmp, common, database, u, st):
     assert n==1 and c==0 and b'Abre la puerta.' in translated and doc.same_structure(doc.reopen(translated))
     assert [sha256(p.read_bytes()).hexdigest() for p in (basic,maps)]==expected
     assert sorted(p.name for p in root.iterdir())==['BasicData.data','MapData.data']
-    from wolf_archive import preview_open_dx8
+    from wolf_archive import preview_open_dx8,open_dx8_report
+    import json
+    aggregate=open_dx8_report(home)
+    assert aggregate['schema']=='ia-wolf-dx8-preview-v1' and aggregate['dx8_preview']==result.report
+    assert 'Please open the door' not in json.dumps(aggregate) and 'Map001.mps' not in json.dumps(aggregate)
     worker={}
     assert preview_open_dx8(home,worker).report==result.report
     assert worker['dx8_preview_state']=='resources_verified' and not worker['presentation_verified']
@@ -164,3 +177,12 @@ def regression437(tmp, common, database, u, st):
     basic.write_bytes(basic_raw)
     assert [sha256(p.read_bytes()).hexdigest() for p in (basic,maps)]==expected
     print('WOLF437_OPEN_DX8_NEUTRAL_READ_ROUNDTRIP_AND_REJECTIONS_OK',flush=True)
+
+
+if __name__=='__main__':
+    # Only for the Windows regression that invokes the actual embedded EXE.
+    import sys
+    from test_wolf417 import common,database,u,st
+    if len(sys.argv)!=3 or sys.argv[1]!='--fixture':
+        raise SystemExit(2)
+    make_preview_fixture(Path(sys.argv[2]),common,database,u,st)

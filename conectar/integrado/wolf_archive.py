@@ -57,6 +57,12 @@ def preview_open_dx8(home,worker):
     worker.update(dx8_preview_state='resources_verified',dx8_preview_reason='',dx8_preview=core.report)
     return core
 
+def open_dx8_report(home):
+    """Bounded report for the compiled WOLF preview. No document content."""
+    worker={}
+    preview_open_dx8(home,worker)
+    return dict(schema='ia-wolf-dx8-preview-v1',**worker)
+
 def profile(path):
     with path.open('rb') as f:h=f.read(4)
     if h[:2]==b'DX':return 'DX'+str(int.from_bytes(h[2:4],'little'))

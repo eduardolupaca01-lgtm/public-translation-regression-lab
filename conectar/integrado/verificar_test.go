@@ -197,3 +197,33 @@ func testWolfEvidence(t *testing.T){
  t.Log("WOLF_DX8_ALTERNATE_DIAGNOSTIC_OK")
  t.Log("WOLF_STRUCTURAL_DETECTION_OK")
 }
+
+
+// Independently written neutral resources are processed by the compiled
+// embedded worker. This checks the actual executable transport, not a
+// native WOLF presentation, and never starts the fixture's PE.
+func TestIntegrado20WolfDX8Preview(t *testing.T){
+ d:=t.TempDir()
+ game:=filepath.Join(d,"Neutral.exe")
+ pe,e:=os.ReadFile(os.Getenv("CN_MUESTRA"));if e!=nil{t.Fatal(e)}
+ pe=append(pe,[]byte("WOLF RPG Editor")...)
+ if e=os.WriteFile(game,pe,0600);e!=nil{t.Fatal(e)}
+ fixture:=filepath.Join(filepath.Dir(os.Getenv("CN_QA")),"test_wolf_dx8.py")
+ cmd:=exec.Command(os.Getenv("CN_PYTHON"),"-B",fixture,"--fixture",d)
+ if b,e:=cmd.CombinedOutput();e!=nil{t.Fatal("DX8_FIXTURE",e,string(b))}
+ basic:=filepath.Join(d,"Data","BasicData.data");maps:=filepath.Join(d,"Data","MapData.data")
+ bHash,mHash,gHash:=cnHuella(basic),cnHuella(maps),cnHuella(game)
+ if !cnWolfDX8OpenCandidate(d)||cnDetecta(game,17)!=cnWolfAlternateNotice{t.Fatal("DX8_OPEN_METADATA")}
+ report,e:=cnWolfPreviewReport(game)
+ if e!=nil||report.Preview==nil||report.State!="resources_verified"||report.Preview.Resources!=3||report.Preview.Slots!=6||report.Preview.Indexed!=5||report.Presentation{t.Fatalf("DX8_COMPILED_PREVIEW %v %+v",e,report)}
+ if cnHuella(basic)!=bHash||cnHuella(maps)!=mHash||cnHuella(game)!=gHash{t.Fatal("DX8_ORIGINAL_CHANGED")}
+ if _,e:=cnInstala(game,17,nil);e==nil||e.Error()!="IA_WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS"{t.Fatal("DX8_STILL_NOT_PLAY_PROVEN",e)}
+ if _,e:=os.Stat(filepath.Join(d,"IA Traductora"));!os.IsNotExist(e){t.Fatal("DX8_COPY_CREATED")}
+ // Unknown/closed profile never reaches the embedded worker.
+ raw,e:=os.ReadFile(maps);if e!=nil{t.Fatal(e)}
+ binary.LittleEndian.PutUint32(raw[44:48],0)
+ if e=os.WriteFile(maps,raw,0600);e!=nil{t.Fatal(e)}
+ if cnWolfDX8OpenCandidate(d){t.Fatal("DX8_CLOSED_ACCEPTED")}
+ if _,e=cnWolfPreviewReport(game);e==nil||e.Error()!="DX8_PERFIL_NO_ABIERTO"{t.Fatal("DX8_CLOSED_PREVIEW",e)}
+ t.Log("WOLF437_COMPILED_OPEN_DX8_PREVIEW_OK")
+}

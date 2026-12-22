@@ -444,7 +444,7 @@ def regression429(d):
     key=('dialogue',old);bank.rejected.add(bad)
     fake=types.SimpleNamespace(slug='WOLF',wolf_keys={key,bad},wolf_all_static={bad},wolf_coverage_next=0,
         bank=bank,worker={'pending':0},docs={target:doc},ready={target:(1,0)},copy=folder,side=folder,
-        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.36'}))
+        wolf_doc_misses={target:{'dialogue':2}},wolf_deferred=set(),s=types.SimpleNamespace(common={'revision':'nativo-v4.37'}))
     Adapter.coverage(fake,True)
     report=(folder/'wolf-coverage-v1.json').read_text()
     assert fake.worker['pending']==0 and fake.worker['unresolved_keys']==1 and fake.worker['rejected_keys']==1 and fake.worker['static_pending']==1
@@ -509,7 +509,7 @@ def regression431(d):
         wolf_coverage_next=0,bank=types.SimpleNamespace(known={key:'Frase neutra.'},rejected=set()),worker={},
         docs={},ready={},copy=folder,side=folder,wolf_doc_misses={},wolf_deferred=set(),
         wolf_audit_only={folder/'Unclassified.mps':({'command:103:0:0':3},{},False,{'parsed_string_fields':4,'unclassified_probable':3,'unclassified_other':1},False)},
-        s=types.SimpleNamespace(common={'revision':'nativo-v4.36'}))
+        s=types.SimpleNamespace(common={'revision':'nativo-v4.37'}))
     Adapter.coverage(fake,True)
     report=json.loads((folder/'wolf-coverage-v1.json').read_text())
     assert report['resources_audited']==1 and report['resources_without_verified_slots']==1

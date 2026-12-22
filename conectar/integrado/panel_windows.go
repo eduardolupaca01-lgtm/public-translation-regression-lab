@@ -4,6 +4,7 @@ import (
  "archive/zip"
  "bytes"
  "crypto/sha256"
+ "context"
  _ "embed"
  "encoding/binary"
  "encoding/json"
@@ -178,6 +179,59 @@ func cnWolfAlternateEvidence(root string)(present,headers int){
  }
  return
 }
+// The preview gate recognizes only the explicitly open, uncompressed-index
+// format. The worker independently revalidates the full index and resources.
+func cnWolfDX8OpenCandidate(root string)bool{
+ for _,name:=range []string{"BasicData.data","MapData.data"}{
+  p:=filepath.Join(root,"Data",name)
+  if !cnWolfDX8Header(p){return false}
+  f,e:=os.Open(p);if e!=nil{return false}
+  var b [64]byte;_,e=io.ReadFull(f,b[:]);f.Close()
+  if e!=nil||string(b[:4])!="DX\x08\x00"||binary.LittleEndian.Uint32(b[44:48])!=3||!bytes.Equal(b[49:],make([]byte,15)){return false}
+ }
+ return true
+}
+type cnDX8Report struct{
+ Schema string `json:"schema"`
+ State string `json:"dx8_preview_state"`
+ Reason string `json:"dx8_preview_reason"`
+ Presentation bool `json:"presentation_verified"`
+ Preview *struct{
+  Profile string `json:"profile"`
+  Packages int `json:"packages"`
+  Indexed int `json:"indexed_files"`
+  Resources int `json:"verified_resources"`
+  Slots int `json:"candidate_slots"`
+  ReadBytes int64 `json:"read_bytes"`
+  Presentation bool `json:"presentation_verified"`
+  SourceModified bool `json:"source_modified"`
+ } `json:"dx8_preview"`
+}
+func cnWolfPreviewReport(game string)(cnDX8Report,error){
+ var report cnDX8Report
+ home:=filepath.Dir(game)
+ if !cnWolfAlternateOnly(home)||!cnWolfExecutableMarker(game)||!cnWolfDX8OpenCandidate(home){return report,fmt.Errorf("DX8_PERFIL_NO_ABIERTO")}
+ // Do not install or duplicate the game. A temporary copy of our own
+ // embedded worker is sufficient; remove it after the read-only preflight.
+ dir,e:=os.MkdirTemp("","ia-wolf-dx8-");if e!=nil{return report,fmt.Errorf("DX8_TEMPORAL")}
+ defer os.RemoveAll(dir)
+ workerDir:=filepath.Join(dir,"local","WOLF","engine")
+ if e=os.MkdirAll(workerDir,0700);e!=nil{return report,fmt.Errorf("DX8_TEMPORAL")}
+ worker:=filepath.Join(workerDir,"IATraductora.exe")
+ if e=cnEscribe(worker,lecturaIA);e!=nil{return report,fmt.Errorf("DX8_LECTOR")}
+ abs,e:=filepath.Abs(home);if e!=nil{return report,fmt.Errorf("DX8_RUTA")}
+ ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
+ cmd:=exec.CommandContext(ctx,worker,"--wolf-dx8-preview",abs)
+ cmd.Dir=workerDir
+ cmd.SysProcAttr=&syscall.SysProcAttr{HideWindow:true,CreationFlags:0x08000000}
+ if e=cmd.Run();e!=nil{if ctx.Err()!=nil{return report,fmt.Errorf("DX8_TIEMPO")};return report,fmt.Errorf("DX8_LECTOR")}
+ b,e:=godotRead(filepath.Join(workerDir,"wolf-dx8-preview.json"),8192)
+ if e!=nil||json.Unmarshal(b,&report)!=nil||report.Schema!="ia-wolf-dx8-preview-v1"||report.Presentation{return cnDX8Report{},fmt.Errorf("DX8_INFORME")}
+ if report.State=="unsupported"&&report.Preview==nil&&strings.HasPrefix(report.Reason,"DX8_")&&len(report.Reason)<=64&&strings.IndexFunc(report.Reason,func(r rune)bool{return !(r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='_')})<0{return report,nil}
+ p:=report.Preview
+ if report.State!="resources_verified"||report.Reason!=""||p==nil||p.Profile!="DX8_open_stored"||p.Packages!=2||p.Indexed<1||p.Indexed>40000||p.Resources<2||p.Resources>p.Indexed||p.Slots<1||p.ReadBytes<1||p.ReadBytes>160<<20||p.Presentation||p.SourceModified{return cnDX8Report{},fmt.Errorf("DX8_INFORME")}
+ return report,nil
+}
 func cnWolfAlternateOnly(root string)bool{
  _,headers:=cnWolfAlternateEvidence(root);if headers!=2{return false}
  for _,n:=range []string{"Data.wolf","Data/BasicData.wolf","Data/MapData.wolf"}{if ordinary(filepath.Join(root,n)){return false}}
@@ -238,9 +292,9 @@ func cnDetecta(game string,i int)string{
 var cnSlug=map[int]string{17:"WOLF",18:"Bakin",19:"JavaScript"}
 func cnSide(game string,i int)string{return filepath.Join(filepath.Dir(game),"IA Traductora",".local",cnSlug[i])}
 func cnCode(i int)string{return "IA_"+strings.ToUpper(cnSlug[i])}
-func cnRevision(i int)string{if i==17{return "nativo-v4.36"};return "nativo-v4.13"}
+func cnRevision(i int)string{if i==17{return "nativo-v4.37"};return "nativo-v4.13"}
 func cnDescription(i int)string{
- text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales al instalar y al abrir; memoria por huella de recursos, conserva nombres y comandos; aplica diálogos completos y ajusta líneas según geometría observada; lee guiones Text y catálogos; valida rutas multimedia antiguas y carpetas personalizadas; ofrece preparación completa, clasificación de texto dibujado, reintentos de ajuste y cobertura por recurso; reconoce variantes DX8 .data sin afirmar compatibilidad de lectura. Preparación automática de traducción hasta 15 s; almacenamiento compacto opcional después de cerrar, con restauración antes de abrir. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
+ text:=map[int]string{17:"Copia jugable con mapas, eventos comunes y bases tipadas compatibles; prioriza escenas iniciales al instalar y al abrir; memoria por huella de recursos, conserva nombres y comandos; aplica diálogos completos y ajusta líneas según geometría observada; lee guiones Text y catálogos; valida rutas multimedia antiguas y carpetas personalizadas; ofrece preparación completa, clasificación de texto dibujado, reintentos de ajuste y cobertura por recurso; previsualiza recursos DX8 .data abiertos en solo lectura, sin habilitar su instalación hasta verificar la presentación. Preparación automática de traducción hasta 15 s; almacenamiento compacto opcional después de cerrar, con restauración antes de abrir. Finaliza recursos estáticos al cerrar. Sondeo RAM de solo lectura, no sustitución nativa confirmada. Paquetes: importación privada experimental si el formato y los recursos se validan; no se presentan traducciones externas.",18:"Catálogo vivo, edición por huella o contrato CLR compatible y traducción previa a la presentación sin duplicar el juego; activación temporal y reversible.",19:"JavaScript: DOM NW.js y JSON externos compatibles en copia jugable. Java/libGDX: sustitución nativa GlyphLayout y Textra/TypingLabel con prioridad visible y memoria inmediata antes de presentar, sin copiar el juego. No modifica scripts, ASAR ni JAR."}
  return fmt.Sprintf("[%s] Motor %d · %s · %s. %s OPUS local, calidad JA y memoria por juego. F10 alterna el indicador y las estadísticas. Abre %s IA.exe.",cnCode(i),i+1,nombresIA[i],cnRevision(i),text[i],nombresIA[i])
 }
 func cnPreparar(game string,i int)error{
@@ -493,7 +547,21 @@ func cnSelect(ui *iaUI){
   }
   iaNEXASLog(ui,"[IA_PERFIL_NO_RECONOCIDO] Se conserva el juego original. Revisa el motor y copia el diagnóstico.");if ui.cnPage==17{iaNEXASLog(ui,"[IA_WOLF_DETECCION] "+cnWolfRejectedDiagnostic(p))};iaSet(ui.nexasStatus,"No se reconoció un perfil compatible.");return
  }
- if ui.cnPage==17&&info==cnWolfAlternateNotice{iaNEXASLog(ui,"[IA_WOLF_DETECTADO] "+info+" | juego="+filepath.Base(p));iaNEXASLog(ui,"[IA_WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS] No se instaló ni duplicó el juego. Se necesitan mapas y eventos compatibles verificados.");iaSet(ui.nexasStatus,"Motor reconocido; recursos no compatibles.");return}
+ if ui.cnPage==17&&info==cnWolfAlternateNotice{
+  iaNEXASLog(ui,"[IA_WOLF_DETECTADO] "+info+" | juego="+filepath.Base(p))
+  if !cnWolfDX8OpenCandidate(filepath.Dir(p)){
+   iaNEXASLog(ui,"[IA_WOLF_DX8_PERFIL_NO_ABIERTO] La cabecera no corresponde a la variante DX8 abierta verificada. No se leyó el índice ni el contenido.")
+  }else{
+   iaSet(ui.nexasStatus,"Verificando recursos DX8 abiertos (solo lectura)…")
+   report,e:=cnWolfPreviewReport(p)
+   if e!=nil{iaNEXASLog(ui,"[IA_WOLF_DX8_REVISION] "+e.Error())}else{
+    b,_:=json.Marshal(report)
+    iaNEXASLog(ui,"[IA_WOLF_DX8_PREVIEW] "+string(b))
+   }
+  }
+  iaNEXASLog(ui,"[IA_WOLF_PAQUETE_ALTERNATIVO_SIN_RECURSOS] No se instaló ni duplicó el juego. La lectura de recursos por el motor en partida sigue sin verificar.")
+  iaSet(ui.nexasStatus,"Motor reconocido; instalación DX8 aún no habilitada.");return
+ }
  ui.nexasFile=p;iaNEXASLog(ui,"["+cnCode(ui.cnPage)+"_DETECTADO] "+info+" | juego="+filepath.Base(p));iaSet(ui.nexasStatus,"Juego reconocido. Cierra el juego antes de instalar.")
 }
 func cnReport(ui *iaUI)string{
